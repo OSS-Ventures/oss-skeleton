@@ -1,0 +1,4 @@
+#!/bin/sh
+# Git runs pre-merge-commit instead of pre-commit for a merge, and never falls
+# back to pre-commit. Without this file, a merge commit onto main slips through.
+"$(dirname "$0")/protected-branches" commit || exit 1

@@ -1,0 +1,417 @@
+# AGENTS.md
+
+Single source of truth for every agent on this repo. Codex reads it natively;
+Claude Code reaches it through a one-line `CLAUDE.md` containing `@AGENTS.md` —
+a pointer, not a second memory file. Verified on Claude Code 2.1.231: a bare
+`AGENTS.md` with no `CLAUDE.md` beside it is **not** loaded, so keep the pointer.
+
+**Never write project instructions anywhere but here.** Not in `CLAUDE.md`, not
+in `.codex/AGENTS.md`, not in `GEMINI.md` — those are one-line pointers or
+nothing at all. One file, no drift.
+
+Replace the `<…>` placeholders when this skeleton is cloned into a real project.
+
+## Project
+
+- **Stack**: `<language / framework>`
+- **Package manager**: `<pnpm | uv | cargo | go | …>`
+- **Entry points**: `<where the app starts>`
+
+## Setup
+
+Once per clone, before anything else:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+This activates the protected-branch guard (`.githooks/`), which is what actually
+stops a commit or push landing on `main`. It is **not** installed by cloning —
+Git ignores repo hooks until `core.hooksPath` points at them, so a fresh clone is
+unprotected until someone runs that line. Verify with
+`bash .githooks/protected-branches.test.sh`.
+
+Then: `<install deps>`, `<start services>`, `<seed data>`.
+
+## Docs map
+
+Reference detail lives in `docs/`. `AGENTS.md` stays lean and points here — if a
+section of this file is growing into reference material, it belongs in a doc.
+
+| Doc | Covers |
+| --- | ------ |
+| `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
+| `<docs/data-model.md>` | `<entities, invariants>` |
+| `<docs/infrastructure.md>` | `<what is managed where, deploy contract, rollback>` |
+
+## LLM Docs
+
+**Fetch and read the relevant URL before working with that library.** Your memory
+of a library's API is unreliable and silently out of date; the `llms.txt` costs
+one fetch and settles it. Fill this in per project — an empty table means every
+library task starts with a guess.
+
+| Library | URL | Notes |
+| ------- | --- | ----- |
+| `<Library>` | `<https://…/llms.txt>` | Index only |
+| `<Library>` | `<https://…/llms-full.txt>` | Full docs — deep reference |
+| Claude Code | https://code.claude.com/docs/llms.txt | CLI, agents, hooks, MCP |
+
+For a framework whose docs are large and version-sensitive, embed or link its
+docs index here and search it before the task, rather than trusting recall.
+
+## Pipeline
+
+The end-to-end path for any non-trivial change. Each step links to its detail
+section below; do not re-derive the rules here.
+
+### 0. Research & reuse
+
+Before writing anything new:
+
+- **Search this repo first** — the code-index tool if one is set up
+  (`<codegraph | sourcegraph | none>`), otherwise grep and read.
+- **Read the library's own docs** — § LLM Docs above, for the version this repo
+  pins, not from memory. Confirm behavior via Context7 or the vendor's primary
+  docs.
+- **Scan for an existing implementation** — `gh search repos`, `gh search code`,
+  and the package registry (`<npm | PyPI | crates.io | pkg.go.dev | …>`).
+
+Prefer adopting or porting a proven approach over net-new code. Say what you
+found and why you did or did not use it.
+
+### 1. Spec
+
+Brainstorm, then plan mode. The plan is challenged by Codex before it reaches you
+(§ Plan challenge) — that is automatic, not optional. Get sign-off before writing
+non-trivial code.
+
+**Always branch. Never commit to `main`.** Use a worktree only when you need
+isolation, and create it only under `<repo-root>/worktrees/<name>` (create
+`worktrees/` first, and gitignore it). Never `/tmp`, never `~/.worktrees`, never
+`.claude/worktrees`.
+
+Env and secret files are gitignored, so a fresh worktree has none: copy them in at
+creation (`cp .env <worktree>/`, plus any local override the project uses). This
+matters beyond convenience — if local services read their ports or hostnames from
+that file, a worktree without it silently binds the *default* port instead of the
+one the rest of your setup expects, and you debug the wrong process. Then run
+dev/test commands from inside the worktree.
+
+**Every command you hand the developer includes the absolute worktree path**:
+`cd /abs/path/to/worktree && …`.
+
+### 2. Build
+
+Implement the whole slice in one batch, not drip-fed micro-diffs. Follow § TDD
+and § Conventions, plus this project's own:
+`<domain layering, seeding rules, i18n locales, config module, …>`.
+
+### 3. Verify locally
+
+Run the gate below. **Assume CI gates nothing until you have read the workflow
+files and confirmed otherwise** — jobs gated on a label, on a branch, or on a
+path filter do not run on your PR, and a suite that exists is not a suite that
+ran. State what actually gates this change:
+`<which workflow, which trigger, what it skips>`.
+
+### 4. Update docs
+
+Rewrite the affected section as a clean whole — no dated changelog, no "as of
+today" notes. Conventions go in `AGENTS.md`, reference and state in `docs/*`.
+Docs land in the same commit as the code.
+
+### 5. Code review
+
+Spawn the `code-reviewer` sub-agent on **all** modified files, docs included.
+Challenge each finding against the real code and apply only what survives — false
+positives are common. Detail in § Review cycle.
+
+### 6. Fix
+
+Address the surviving Must Fix / Should Fix, update docs for any resulting
+behavior change, then re-review **only if the fixes touched production code**
+(§ Review cycle). Three cycles maximum.
+
+### 7. Commit
+
+Commit on the feature branch — **never on `main`**. Stage explicit paths, never
+`git add -A`. Never `--no-verify`: the hooks are the point. Conventional-commit
+format; for a multi-line message write it to a temp file and use
+`git commit -F <file>` rather than stacking `-m` flags. No attribution trailer,
+no issue-reference footer.
+
+### 8. Push
+
+Push the feature branch directly: `git push -u origin <branch>`. `.githooks/pre-push`
+blocks pushes to `main`/`master`/`develop` (§ Hooks) — changes land via a PR.
+That guard is inert until `core.hooksPath` is set, so § Setup is not optional.
+
+### 9. PR
+
+`gh pr create --body-file <file>` — never inline `--body` for anything
+multi-line. PR and issue bodies are written in `<languages, e.g. English then
+French>`.
+
+## Gate
+
+The gate is the set of commands that must pass before anything is committed.
+Fill this in first — an unrun gate reported as green is the failure this repo
+cares most about preventing.
+
+| Step     | Command                        |
+| -------- | ------------------------------ |
+| Lint     | `<lint cmd>`                   |
+| Types    | `<typecheck cmd>`              |
+| Tests    | `<test cmd>`                   |
+| Coverage | `<coverage cmd>`               |
+| IaC      | `<fmt -check + validate>`      |
+| All      | `<one-shot cmd>`               |
+
+Report what the gate printed. Never assume it passed, never report a fix whose
+gate you did not run.
+
+## TDD — 80% coverage, enforced
+
+Non-negotiable, and enforced by the runner's own threshold rather than by
+inspection, so a drop fails the gate instead of being noticed later.
+
+1. **RED** — write the failing test first, run it, watch it fail.
+2. **GREEN** — the smallest implementation that passes.
+3. **REFACTOR** — clean up with the test still green.
+
+Rules:
+
+- Any behavioral change ships with a test that fails before the fix and passes
+  after. A fix with no failing test first is a guess.
+- Coverage floor is **80%** (lines and branches), configured in the test runner
+  so CI enforces it: `<vitest coverage.thresholds | pytest --cov-fail-under=80 |
+  go test -coverprofile + threshold check | …>`.
+- Never weaken a test, delete an assertion, or soften a guard to make the gate
+  pass. That is the fix inverted.
+- Tests are hermetic: no real network, no real model calls, no shared mutable
+  state between tests. A test that *can* reach a live service is non-hermetic
+  even if today's fixture happens to keep it unreachable.
+- Coverage is a floor, not a target. 80% of meaningless assertions is 0%.
+
+## Conventions
+
+- Immutability by default: return new values, do not mutate inputs.
+- Files stay focused (~400 lines, 800 hard max); organize by feature, not by type.
+- Errors handled explicitly at every level — never silently swallowed.
+- Validate at system boundaries (user input, API responses, file content).
+- No secrets in source. Config through one typed module, never scattered
+  `process.env` / `os.environ` reads.
+- Conventional commit types: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
+  `chore:`, `perf:`, `ci:`. Git rules live in pipeline step 7.
+
+## Infrastructure — Terraform, no exceptions
+
+**Every piece of infrastructure is code in `terraform/`.** If it exists in the
+cloud and nobody can point to the file that declares it, that is a bug, not a
+shortcut. This covers compute, jobs and schedules, registries, buckets,
+databases, secret *containers*, networking, IAM, DNS, and alerting.
+
+### Ownership split
+
+| Owner | Owns |
+| ----- | ---- |
+| **Terraform** | The resource shell: env vars, secret mounts, scaling, CPU/memory, concurrency, timeouts, ports, runtime identity, IAM bindings, schedules, alerts |
+| **CI** | The artifact only: build the image, push it, point the existing resource at the new tag |
+
+Nothing else. A pipeline that *creates* or *reconfigures* a resource has taken
+over Terraform's job.
+
+### Never mutate a managed resource imperatively
+
+No console clicks, and no imperative CLI call that changes configuration —
+`--set-env-vars`, `--set-secrets`, `--update-*`, `--scale`, or the AWS/Azure
+equivalents — against something Terraform manages.
+
+This is the failure worth naming: it **works the first time**, which is exactly
+why it gets repeated. The state file no longer matches reality, nothing
+complains, and the next apply silently reverts it — days later, in production,
+with no obvious cause and a diff nobody connects to the incident. Deploying a new
+image tag is the one imperative call that is fine, because the tag is CI's to
+own.
+
+### Commands
+
+| Command | Rule |
+| ------- | ---- |
+| `plan`, `validate`, `fmt` | Free — run them, and run `plan` before proposing any change |
+| `apply` | **Only when the human explicitly asks.** Never on your own initiative, whatever else § Codex allows — this one mutates real infrastructure |
+| `destroy`, `state rm/mv/push` | Confirm the exact target with the human first, then run |
+
+`fmt` and `validate` belong in the gate. State files are never committed and
+never hand-edited — the `state` subcommands exist for that.
+
+### Drift and exceptions
+
+A plan showing changes nobody made is **drift**. Report it with the diff; do not
+quietly apply it away — the reason it drifted usually matters more than the
+drift.
+
+Anything deliberately left unmanaged (per-PR preview environments are the common
+case) is named in `docs/infrastructure.md` with the reason it is an exception. An
+unmanaged resource nobody wrote down is indistinguishable from one somebody
+forgot.
+
+## Review cycle
+
+Driven directly, not through a slash command: implement → update docs → run the
+gate → spawn the **code-reviewer** sub-agent on the complete diff → challenge its
+findings against the real code → fix what survives → re-run the gate.
+
+**Re-review only if the fixes touched real code.** Look at what the fix commit
+actually changed:
+
+- Only tests, fixtures, or docs → **stop.** Nothing a reviewer reads has changed
+  in a way that can hide a defect; a second pass there invents work.
+- Any production source file → **one more cycle** on the new diff. New code is
+  unreviewed code, and a fix is exactly where a regression gets introduced.
+
+Three cycles maximum, and stop earlier the moment a cycle produces no surviving
+finding. Say which branch you took and why — "fixes were tests only, no
+re-review" is a reportable decision, not a silent skip.
+
+Every finding is a claim to verify, not an instruction to execute. Read the cited
+code before accepting anything. Never accept a finding whose fix is to weaken a
+test, delete an assertion, or soften a guard — that is the fix inverted.
+
+## Codex
+
+Codex reads this same `AGENTS.md`. `.codex/config.toml` holds only its model and
+sandbox defaults.
+
+**Codex may be invoked on your own initiative** — no human authorisation needed.
+Reach for it when a second, differently-wrong model earns its cost: challenging a
+plan (mandatory, below), refuting review findings, or a second opinion on
+something you are not sure about. Keep runs read-only (no `--write`) unless the
+human asked for edits.
+
+### Driving Codex from Claude Code
+
+`/codex:review`, `/codex:adversarial-review`, `/codex:status`, `/codex:result`,
+`/codex:cancel` and `/codex:transfer` carry `disable-model-invocation: true`, so
+an agent cannot call them. (`/codex:rescue` and `/codex:setup` do **not** carry
+it — that is the trap.) Those commands are a wrapper around a Node CLI the agent
+*can* run, so when a human asks for a Codex review, drive that CLI directly:
+
+```bash
+CC=$(ls ~/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | tail -1)
+node "$CC" review --background --base main --scope branch
+node "$CC" adversarial-review --background --base main --scope branch
+node "$CC" status <job-id> --json && node "$CC" result <job-id> --json
+```
+
+Resolve the path by glob — the plugin version directory moves. Launch it through
+the **Bash tool's own background mode**; the `--background` flag does not
+reliably return the shell. `--scope` accepts `auto`, `working-tree`, `branch`.
+
+**Never the `codex-rescue` sub-agent for a review.** It shells out to the generic
+`task` subcommand with a free-form prompt, bypassing the built-in reviewer
+entirely — no diff scoping, no structured findings, no verdict — then hands back
+a job id it will not follow up on.
+
+### Plan challenge — automatic, every plan
+
+**A plan does not reach the human until Codex has argued against it.** Before
+`ExitPlanMode`, send the plan to Codex to be attacked, read-only:
+
+```bash
+node "$CC" task --background --effort high "<challenge prompt + full plan text>"
+node "$CC" status <job-id> --json && node "$CC" result <job-id> --json
+```
+
+Ask it to attack, not to approve: wrong assumptions, constraints missed, a
+simpler approach that makes most of the plan unnecessary, what breaks first in
+production, what the plan silently decided without saying so.
+
+Objections are **claims, not instructions** — verify each against the real code.
+Fold in what survives; list what you rejected and why in the plan itself, so the
+human sees the disagreement rather than a plan that quietly absorbed it.
+
+Enforced by `.claude/hooks/plan-challenge-gate.sh` (PreToolUse on
+`ExitPlanMode`): it denies the first call with the exact commands, allows the
+retry once the challenge ran, and **fails open** if `jq` or the Codex CLI is
+missing — a broken hook must never strand you in plan mode. Remove the hook entry
+from `.claude/settings.json` to turn the gate off.
+
+For a trivial or purely mechanical plan, skip the challenge — but say in the plan
+that you skipped it, and why. A silent skip reads as a plan that was challenged.
+
+### full-review
+
+The **`full-review` skill** (`.claude/skills/full-review/`) packages that
+request: the project `code-reviewer` on Opus and the Codex built-in reviewer run
+concurrently on the same diff, then **each side's findings go to the other model
+to be refuted** — Codex's to Opus, Opus's to Codex. You referee what survives:
+every finding verified against the real code, rejections quoted, drops reported,
+and the surviving fixes committed and pushed to the PR.
+
+**One pass by default** — the cross-challenge is what a second cycle used to buy.
+A second cycle runs only if the fixes touched production code; tests-and-docs-only
+fixes stop there. Same rule as the ordinary review cycle above.
+
+It carries `disable-model-invocation: true` — a budget lock, not a permission
+lock. It costs two full reviews plus a challenge pass, so a human triggers it;
+step 5 of the pipeline is the default.
+
+### Codex permissions
+
+`.codex/rules/default.rules` mirrors the allowlist in `.claude/settings.json`.
+Since Codex runs on its own initiative here, without those rules it stops for
+approval on every command. **Keep the two in sync** — a permission granted on one
+side and not the other is a workflow that behaves differently depending on which
+agent is driving, and that difference surfaces as a mystery stall.
+
+`.codex/` may also carry agent, command, and skill definitions, but **no hooks**:
+Codex resolves hooks through its plugin system (`~/.codex/config.toml` plugin
+entries plus a per-hook `trusted_hash`), so a project-level `.codex/hooks.json`
+is never loaded and any guard placed there is silently inert.
+
+## Hooks
+
+Three layers, deliberately. The lower a guard sits, the more clients it covers.
+
+**Git — `.githooks/`** (needs `core.hooksPath`, see § Setup). Protected-branch
+guard on `pre-commit`, `pre-merge-commit` and `pre-push`. Git enforces it, so it
+covers Claude Code, Codex, a plain terminal and an IDE alike. `pre-merge-commit`
+is not redundant: Git runs it *instead of* `pre-commit` for a merge and never
+falls back, so without it a merge commit onto `main` walks straight through.
+Self-test: `bash .githooks/protected-branches.test.sh`.
+
+Known gaps, accepted: cherry-pick, rebase, fast-forward merge, and `--no-verify`
+are not caught. A `reference-transaction` hook would catch them, and would also
+block a plain `git pull` on `main`. Add it only if those paths become a real
+problem.
+
+**Claude Code — `.claude/hooks/`**, registered in `.claude/settings.json`:
+
+| Hook | Event | Does |
+| ---- | ----- | ---- |
+| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Blocks destructive commands, publishes, `--no-verify`, writes to secret files, writes outside the project |
+| `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | Denies the first call until Codex has challenged the plan |
+| `docs-review-reminder.sh` | PreToolUse `Task\|Agent` | Non-blocking nudge that docs precede review |
+| `auto-format.sh` | PostToolUse `Write\|Edit` | Formats the edited file by extension |
+
+Every one of them **fails open** when `jq` or a required tool is missing. A guard
+that bricks the session is worse than the risk it covers, so failure is a
+no-op — which also means a silently missing `jq` silently disables them all.
+
+`dangerous-actions-blocker.sh` refuses writes outside the project; widen it with
+`ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` rather
+than editing the script. It deliberately does **not** parse branch names — shell
+syntax makes that incomplete by construction, which is why that guard lives in
+Git.
+
+**Codex — none.** See § Codex permissions above.
+
+## Keeping this file current
+
+Update `AGENTS.md` whenever a change affects how agents work with the project —
+new env vars, new commands, new structure, changed conventions. Rewrite the
+affected section as a clean whole; docs land in the same commit as the code.
+Reference detail belongs in `docs/*`; conventions belong here.
+

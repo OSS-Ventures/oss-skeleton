@@ -1,0 +1,23 @@
+# Worktrees live under the repo root (AGENTS.md pipeline step 1) but are never committed.
+worktrees/
+
+# Secrets. Commit the example, never the real thing.
+.env
+.env.*
+!.env.example
+
+# IaC — state carries secrets in plaintext and is owned by the remote backend.
+# Committing it is both a leak and a source of conflicting truth.
+.terraform/
+.terraform.lock.hcl.bak
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+.DS_Store

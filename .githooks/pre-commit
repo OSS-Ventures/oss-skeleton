@@ -1,0 +1,7 @@
+#!/bin/sh
+"$(dirname "$0")/protected-branches" commit || exit 1
+
+# Fast checks only — anything slow belongs in the gate (AGENTS.md § Gate), not
+# in every commit. Uncomment and point at the project's own:
+# <lint --fix on staged files> || exit 1
+# <typecheck> || exit 1

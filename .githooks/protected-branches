@@ -1,0 +1,39 @@
+#!/bin/sh
+# Shared protected-branch guard, invoked by pre-commit, pre-merge-commit, and
+# pre-push.
+#
+# Git enforces this itself, so it also covers commits made outside an agent
+# session — terminal, IDE, another CLI — where a PreToolUse hook never runs.
+#
+# Activate once per clone:  git config core.hooksPath .githooks
+#
+# ponytail: these hooks do not catch cherry-pick/rebase, fast-forward merges, or
+# `--no-verify`. A `reference-transaction` hook would, but it also blocks a plain
+# `git pull` on main. Add it only if those local paths become a real problem.
+
+PROTECTED="main master develop"
+
+block_protected() {
+    branch=${1#refs/heads/}
+    for p in $PROTECTED; do
+        if [ "$branch" = "$p" ]; then
+            echo "Git $2 on protected branch '$branch' is forbidden. Use a feature branch." >&2
+            exit 1
+        fi
+    done
+}
+
+case "$1" in
+    commit)
+        block_protected "$(git branch --show-current)" commit
+        ;;
+    push)
+        # Git feeds "<local ref> <local oid> <remote ref> <remote oid>" per ref
+        # on stdin, so the remote name and the shell syntax used never matter.
+        while read -r _ _ remote_ref _; do
+            block_protected "$remote_ref" push
+        done
+        ;;
+esac
+
+exit 0

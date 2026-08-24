@@ -1,0 +1,144 @@
+---
+name: full-review
+description: Two independent reviews of the same diff — the project code-reviewer on Opus and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Use when a human asks for a full, double, or Opus+Codex review of the current branch.
+disable-model-invocation: true
+---
+
+# Full review
+
+Two reviewers on one diff, each one's findings handed to the other to refute, and you referee what is left. **The review is not finished until the surviving fixes are committed and pushed to the PR** — §8, and the step a long run drops, because by then the interesting work feels done.
+
+**One pass by default** — the rigour comes from the cross-challenge in §4, not from repeating the review. A second cycle runs only when the fixes touched production code, never for a tests-and-docs-only fix (§7).
+
+**Human-triggered, for cost — not for permission.** Codex runs freely elsewhere (`AGENTS.md` § Codex); this skill is gated because it spends two full reviews plus a challenge pass on every finding. If the human did not type `/full-review` or ask for a double review in their own words, run the ordinary review cycle instead. The `disable-model-invocation` flag is a second lock on that same budget rule.
+
+Read the project's conventions from `AGENTS.md` — this repo's single source of truth. Where this says "the gate", read the gate table in `AGENTS.md` (`npm test`, `make all`, `cargo test`, `pytest`, whatever the repo actually runs). If there is no gate, say so plainly rather than inventing one: an unrun gate reported as green is among the failures this skill exists to prevent.
+
+## 1. Scope the diff
+
+```bash
+git branch --show-current
+git diff --stat main...HEAD
+git status --short
+```
+
+Pick the Codex scope from the tree: dirty → `--scope working-tree`, clean → `--scope branch`. Both reviewers must see the same set of files, so state that set explicitly in the Opus prompt.
+
+If the tree carries modified files unrelated to the branch's work, list them separately and say they are out of scope — a finding against pre-existing work attributed to this branch wastes a fix cycle.
+
+## 2. Launch both — in one message
+
+Concurrency is the point; two tool calls in a single message, never sequentially.
+
+**Opus review** — the `code-reviewer` agent with the model overridden (its frontmatter says `sonnet`; the `model` parameter takes precedence):
+
+```
+Agent(subagent_type: "code-reviewer", model: "opus", prompt: "<scope + file list + what the branch is trying to do>")
+```
+
+**Codex review** — drive the CLI directly. Never the `codex-rescue` sub-agent: it calls the generic `task` subcommand with a free-form prompt, which bypasses the built-in reviewer (no diff scope, no structured findings, no verdict) and returns a job id it then refuses to poll.
+
+```bash
+CC=$(ls ~/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | tail -1)
+node "$CC" review --background --base main --scope branch
+```
+
+Resolve the path by glob — the version directory moves. Launch it with the Bash tool's own `run_in_background`: `--background` does not reliably return the shell.
+
+Add `adversarial-review` as a third reviewer only when the human asks for the design and the tradeoffs to be challenged, not just the defects. It costs a full extra run.
+
+## 3. Collect Codex
+
+```bash
+node "$CC" status <job-id> --json
+node "$CC" result <job-id> --json
+```
+
+Poll spaced out, not in a tight loop. If the job fails or returns nothing usable, say so and continue with the Opus findings alone — one reviewer's silence is a fact to report, not a reason to stall.
+
+## 4. Cross-challenge — each finding goes to the other model
+
+A reviewer is a bad judge of its own claim. Send **Codex's findings to Opus to refute, and Opus's findings to Codex to refute** — the model that did not write the claim is the one that argues against it.
+
+Batch per side, not per finding: one call carrying that side's whole list. Both calls go out in a single message.
+
+**Codex findings → Opus:**
+
+```
+Agent(subagent_type: "code-reviewer", model: "opus", prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
+```
+
+**Opus findings → Codex** — the generic `task` subcommand is correct here (a free-form claim, not a diff review), read-only, no `--write`:
+
+```bash
+node "$CC" task --background --effort high "Refute each of these findings against the real code in this repo. For each: quote the code that confirms or refutes it, and give a concrete failure scenario or say there is none. Default to REFUTED when uncertain. <findings>"
+```
+
+Then collect with `status` / `result` as in §3.
+
+Skip the challenge for findings **both reviewers raised independently** — that cross-check already happened. Everything else gets challenged, including findings that look obviously right; the ones that survive an adversarial pass are the ones worth a fix cycle.
+
+A challenge is evidence, not a verdict. The refutation is a claim too — you still read the code in §5.
+
+## 5. Referee — the actual work
+
+Every finding is a **claim to verify**, not an instruction to execute. Read the cited code before accepting anything — the original claim *and* its challenge. Then classify each one:
+
+- **CONFIRMED** — you can state the failure concretely: these inputs or this state → this wrong output or crash. No concrete failure means it is not confirmed.
+- **REJECTED** — quote the code that refutes it. Reviewers hallucinate guards that are absent and miss guards that are present.
+- **DECISION** — a real tradeoff with no defect. The human's call; list it, do not silently pick.
+
+Reading a finding against its challenge:
+
+- **Both raised it independently** → strongest signal, fix first. Agreement is not proof: two models share priors and are wrong together often enough that you still verify.
+- **Survived the challenge** → the challenger could not produce code refuting it. Treat as confirmed once you have read the code yourself.
+- **Refuted with a quote** → dropped. Record which reviewer was wrong; one wrong about the same class of thing twice in a run earns less weight for the rest of it.
+- **Neither the claim nor the challenge points to real code** → drop it, and _report the drop_. Dropping findings silently reads as "nothing was found there".
+
+Never accept a finding whose fix is to weaken a test, delete an assertion, or soften a guard. That is the fix inverted.
+
+## 6. Fix what survived
+
+Must Fix and Should Fix (🔴/🟡). 💡 Consider goes in the report, not into the code — this is a review pass, not a refactor.
+
+A behavioral change ships with a test that fails before the fix and passes after — the 80% coverage floor in `AGENTS.md` still binds. So do the rest of the project rules: immutability, feature layout, explicit error handling, config through one typed module.
+
+## 7. Gate
+
+Run the project's gate from the repo root, or the affected side alone when the repo splits it. Green is not optional and not assumed: report what it printed, including the coverage number.
+
+**Then decide on a second cycle from what the fixes actually changed** — `git diff --name-only` over the fix, not from how the run felt:
+
+- Only tests, fixtures, or docs → **stop.** Nothing a reviewer reads has changed in a way that can hide a defect.
+- Any production source file → **run §2–§7 once more** on the new diff. New code is unreviewed code, and a fix is exactly where a regression gets introduced.
+
+Three cycles maximum, and stop earlier the moment a cycle produces no surviving finding. Report which branch you took: "fixes were tests and docs only — no second cycle" is a decision the reader needs, not a silent skip.
+
+## 8. Docs, then land the fixes on the PR
+
+Update `AGENTS.md` / `docs/*` for anything the fixes changed about how the project works, rewriting the affected section as a clean whole. Docs belong in the same commit as the code.
+
+Then **commit and push what survived, onto the branch under review** — the same branch, so the open PR carries the fixes rather than leaving them on a laptop. A review whose result never reaches the PR is a review nobody else can see, and the next reader diffs the reviewed code against a comment describing code that no longer exists.
+
+- Stage explicit paths, never `git add -A`. Conventional-commit format, no attribution trailer, no issue-reference footer.
+- **Only after the gate passed on the state being committed.** If a fix landed after the run, re-run it — the run that counts is the one covering the commit.
+- One commit for the review pass is usually right; split it when the fixes are unrelated to each other. The message says what the review found, not "address review comments".
+- Push to the same branch (`git push`), then update the PR body: the findings, and what was refuted or dropped and why. A reviewer reading the PR later should not have to reconstruct that from the commits.
+- If the branch has no PR yet, open one. If the work is not on a branch at all, say so and stop — do not commit to `main`.
+
+**Do not merge**, and do not close the PR. Landing the fixes is the review finishing its job; deciding the change ships is the human's.
+
+## Report shape
+
+| Finding | Raised by | Challenged by | Verdict | Action |
+| ------- | --------- | ------------- | ------- | ------ |
+
+Then, in order: what was dropped and why (naming the quote that refuted it); what needs a human decision; the gate output; and **the commit SHA that carries the fixes, with the PR it went to**. No SHA means the review is unfinished — say that instead of summarising as if it were done.
+
+## Never
+
+- The `codex-rescue` sub-agent for a review (see §2) — it bypasses the built-in reviewer entirely
+- `git commit --no-verify`, `git push --no-verify`, `git add -A`, or a commit on `main`
+- Reporting a fix whose gate you did not run
+- **Ending the review with a fix uncommitted** — a finding you fixed only in the working tree is a finding nobody else will ever see, and the next reader diffs reviewed code against a report describing code that no longer exists. If something genuinely blocks the commit, say what and stop there; do not report the review as complete.
+- Merging the PR, or closing it — §8 lands the fixes and stops there
