@@ -202,6 +202,17 @@ Rules:
 - Validate at system boundaries (user input, API responses, file content).
 - No secrets in source. Config through one typed module, never scattered
   `process.env` / `os.environ` reads.
+- **A comment that restates a rule owned by a named constant or function points to
+  it — it never paraphrases it.** `see IDENTITY_FACTORS` cannot be wrong and cannot
+  drift; a paraphrase does both the moment that constant changes, silently, because
+  nothing type-checks a sentence. This is what makes the docs-only stop in § Review
+  cycle cheap: a pointer needs no reviewer.
+- **A sentence asserting a measured fact is a claim, and is verified like code.**
+  Every figure in a doc and every "because X" in a comment is checked against the
+  thing it cites *before* it is written — the review may deliberately not run on it.
+  Name the population a number was measured over and the instrument that produced
+  it; the common failure is a statistic that is true of some population and not of
+  the one the sentence is about.
 - Conventional commit types: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
   `chore:`, `perf:`, `ci:`. Git rules live in pipeline step 7.
 
@@ -274,6 +285,13 @@ actually changed:
 Three cycles maximum, and stop earlier the moment a cycle produces no surviving
 finding. Say which branch you took and why — "fixes were tests only, no
 re-review" is a reportable decision, not a silent skip.
+
+The stop is deliberate and it has a price: a false sentence in a comment or a doc
+ships and lives until somebody reads it. Paying it down belongs upstream — the two
+prose rules in § Conventions — not in extra cycles. Measured on one real run, three
+cycles produced findings in prose ONLY, and each was an error introduced by the
+previous cycle's own fix: more prose written each round, more surface for the next
+round to find. That is a treadmill, not a convergence.
 
 Every finding is a claim to verify, not an instruction to execute. Read the cited
 code before accepting anything. Never accept a finding whose fix is to weaken a
