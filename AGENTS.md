@@ -212,7 +212,11 @@ Rules:
   thing it cites *before* it is written — the review may deliberately not run on it.
   Name the population a number was measured over and the instrument that produced
   it; the common failure is a statistic that is true of some population and not of
-  the one the sentence is about.
+  the one the sentence is about. For a **figure quoted in this file**, that means
+  carrying the command that produced it, re-runnable verbatim, or not quoting the
+  figure. Provenance, not proof — a command can be pasted without being run, and a
+  figure so decorated carries more authority than a bare one — but it leaves a
+  population somebody else can inspect and re-derive.
 - Conventional commit types: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
   `chore:`, `perf:`, `ci:`. Git rules live in pipeline step 7.
 
@@ -277,10 +281,18 @@ findings against the real code → fix what survives → re-run the gate.
 **Re-review only if the fixes touched real code.** Look at what the fix commit
 actually changed:
 
-- Only tests, fixtures, or docs → **stop.** Nothing a reviewer reads has changed
-  in a way that can hide a defect; a second pass there invents work.
-- Any production source file → **one more cycle** on the new diff. New code is
-  unreviewed code, and a fix is exactly where a regression gets introduced.
+- Docs, comments, or a brand-new test file → **stop.** Nothing a reviewer reads
+  has changed in a way that can hide a defect; a second pass there invents work.
+- Any production source file, **or any edit to a line of an existing test or
+  fixture** → **one more cycle** on the new diff. New code is unreviewed code, and
+  a fix is exactly where a regression gets introduced.
+
+Read that off the shape of the diff, never off your own reading of your own fix.
+The classic bad fix is a weakened assertion — production behaviour wearing a test
+costume — and "weakened or merely adjusted?" is a judgement the fixer makes about
+its own work, the same self-classification that already decides "production or
+docs?". So it is not asked for: touching an existing test line buys the pass
+whatever the intent, and only a wholly new test file is free.
 
 Three cycles maximum, and stop earlier the moment a cycle produces no surviving
 finding. Say which branch you took and why — "fixes were tests only, no
@@ -350,14 +362,25 @@ Objections are **claims, not instructions** — verify each against the real cod
 Fold in what survives; list what you rejected and why in the plan itself, so the
 human sees the disagreement rather than a plan that quietly absorbed it.
 
-Enforced by `.claude/hooks/plan-challenge-gate.sh` (PreToolUse on
-`ExitPlanMode`): it denies the first call with the exact commands, allows the
-retry once the challenge ran, and **fails open** if `jq` or the Codex CLI is
-missing — a broken hook must never strand you in plan mode. Remove the hook entry
-from `.claude/settings.json` to turn the gate off.
+Held by `.claude/hooks/plan-challenge-gate.sh` (PreToolUse on `ExitPlanMode`):
+it denies until the marker names a **Codex job Codex itself confirms exists**
+(`echo <job-id> > "$MARKER"`, checked with `status`), then consumes it, so the
+gate denies once per plan and cannot loop.
 
-For a trivial or purely mechanical plan, skip the challenge — but say in the plan
-that you skipped it, and why. A silent skip reads as a plan that was challenged.
+The job id is the whole of it. The first version took an empty file the agent
+created with `touch`: that proves nothing, and it teaches something worse — that
+the way past a `deny` is to manufacture the evidence, a habit which generalises to
+every guard added later. Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh`,
+nine fixtures, the two that matter being an empty marker and an invented job id.
+
+It still **fails open** if `jq` or the Codex CLI is missing — a broken hook must
+never strand you in plan mode — so read the gate for what it is: **a stop for a
+rushed agent, never for a determined one.** Remove the hook entry from
+`.claude/settings.json` to turn it off.
+
+A trivial or purely mechanical plan still gets a challenge: say in the plan that
+it was trivial and keep the challenge short. The gate asks for evidence that one
+happened, not for a long one.
 
 ### full-review
 
@@ -410,7 +433,7 @@ problem.
 | Hook | Event | Does |
 | ---- | ----- | ---- |
 | `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Blocks destructive commands, publishes, `--no-verify`, writes to secret files, writes outside the project |
-| `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | Denies the first call until Codex has challenged the plan |
+| `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | Denies until the marker names a Codex job Codex confirms ran. Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh` |
 | `docs-review-reminder.sh` | PreToolUse `Task\|Agent` | Non-blocking nudge that docs precede review |
 | `auto-format.sh` | PostToolUse `Write\|Edit` | Formats the edited file by extension |
 
