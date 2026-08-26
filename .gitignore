@@ -21,3 +21,6 @@ override.tf.json
 *_override.tf.json
 
 .DS_Store
+
+# Code index (AGENTS.md § Setup) — per-clone, rebuilt by `codegraph init`.
+.codegraph/
