@@ -31,6 +31,20 @@ Git ignores repo hooks until `core.hooksPath` points at them, so a fresh clone i
 unprotected until someone runs that line. Verify with
 `bash .githooks/protected-branches.test.sh`.
 
+Then the code index that pipeline step 0 sends you to:
+
+```bash
+codegraph install   # once per machine — wires the MCP server into Claude Code, Codex, Cursor
+codegraph init      # once per clone — creates .codegraph/ and builds the graph
+```
+
+Two separate steps, and the first one indexes nothing: `install` only writes
+agent config, `init` is what builds the graph. From there a file watcher keeps it
+current, so there is no re-index command in the pipeline. `.codegraph/` is
+gitignored — the index is per-clone, never committed. This skeleton carries no
+source in a language CodeGraph parses, so `init` is worth running once the clone
+has real code in it, not before.
+
 Then: `<install deps>`, `<start services>`, `<seed data>`.
 
 ## Docs map
@@ -69,8 +83,12 @@ section below; do not re-derive the rules here.
 
 Before writing anything new:
 
-- **Search this repo first** — the code-index tool if one is set up
-  (`<codegraph | sourcegraph | none>`), otherwise grep and read.
+- **Search this repo first** — **CodeGraph** is the code index (§ Setup). Ask it
+  before you grep: `codegraph explore "<question>"` for an area, `codegraph node
+  <symbol>` for one symbol's source and call trail, `codegraph impact <symbol>`
+  before you change a signature. Grep and read are the fallback, not the opening
+  move. Its payoff is a dense answer that then *stays* in the window, so on a
+  narrow question in a long session, grep is still the cheaper tool.
 - **Read the library's own docs** — § LLM Docs above, for the version this repo
   pins, not from memory. Confirm behavior via Context7 or the vendor's primary
   docs.
