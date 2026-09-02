@@ -117,6 +117,30 @@ Brainstorm, then plan mode. The plan is challenged by Codex before it reaches yo
 (§ Plan challenge) — that is automatic, not optional. Get sign-off before writing
 non-trivial code.
 
+**Once signed off, the plan becomes a GitHub issue — that is where it lives.**
+
+```bash
+gh issue create --title "<what is being built>" --body-file <file>
+```
+
+`--body-file`, never inline `--body`, same rule as the PR in step 9.
+
+**Neither plans nor specs are ever committed to this repo.** The plan file is
+scratch and lives outside the tree (`~/.claude/plans/…`). A plan committed
+alongside the code starts rotting the moment the code diverges from it, silently,
+because nothing type-checks a plan — the same failure the prose rules in
+§ Conventions exist for, with a whole document's surface instead of a sentence's.
+The issue is the durable record, and unlike a file it carries the discussion and
+a number the PRs can point at.
+
+The body carries the agreed plan **and the Codex objections you rejected, with
+why**. That disagreement is the most useful thing in the issue six months later
+and the first thing a plan file loses.
+
+If the plan changes materially after sign-off, comment on the issue rather than
+editing it into agreement with what you ended up doing. The issue is a record,
+not a document to keep tidy.
+
 **Always branch. Never commit to `main`.** Use a worktree only when you need
 isolation, and create it only under `<repo-root>/worktrees/<name>` (create
 `worktrees/` first, and gitignore it). Never `/tmp`, never `~/.worktrees`, never
@@ -183,6 +207,20 @@ That guard is inert until `core.hooksPath` is set, so § Setup is not optional.
 `gh pr create --body-file <file>` — never inline `--body` for anything
 multi-line. PR and issue bodies are written in `<languages, e.g. English then
 French>`.
+
+**Every PR links the issue from step 1**, in its body:
+
+- `Closes #<n>` on the PR that finishes the plan.
+- `Refs #<n>` on a PR that only advances it. `Closes` on a partial PR shuts the
+  record while the work is half done, and the PRs that follow have nothing left
+  to hang off.
+
+The link goes in the **PR body, not the commit message** — step 7 still forbids
+an issue-reference footer, and the two rules are one decision, not a
+contradiction. Commits describe a change, the PR describes the work, the issue
+holds the plan. Keeping them separate is what lets a commit be cherry-picked or
+reverted without dragging a stale issue number into a history where it means
+nothing.
 
 ## Gate
 
