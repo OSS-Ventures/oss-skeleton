@@ -7,15 +7,38 @@
 # fresh clone is the correct answer to "is this project's gate ready?".
 #
 # Replace each `$(call todo,…)` with the real command. Delete a target only if
-# the project genuinely has no such step, and remove it from `all` in the same
+# the project genuinely has no such step, and remove it from PARALLEL in the same
 # edit.
 
 .PHONY: all lint types test coverage iac
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
-## all: the gate — every step below, in order, stopping at the first failure
-all: lint types test coverage iac
+# --- parallelism ------------------------------------------------------------
+#
+# The gate runs once per commit, so the one thing worth optimising is how long
+# that once takes. Everything that can share the machine does.
+#
+# PARALLEL holds the targets that contend for nothing. Move a target OUT of it
+# the moment it fights over a real resource — a fixed port, a test database, a
+# shared build directory, a lockfile. Two targets writing the same path do not
+# fail cleanly; they fail intermittently, which is worse than failing slowly.
+#
+# `test` is absent on purpose: `coverage` runs the same suite with the threshold
+# attached, so listing both would run it twice. `test` stays for the tight loop
+# of pipeline step 3, where the coverage pass is dead weight.
+PARALLEL = lint types coverage iac
+
+JOBS ?= $(shell (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+
+# --output-sync arrived in GNU make 4.0. macOS ships 3.81, where parallel output
+# interleaves line by line and a failure is genuinely hard to read. Detected
+# rather than assumed; `brew install make && gmake all` is the way to get it.
+OUTPUT_SYNC := $(shell $(MAKE) --help 2>/dev/null | grep -q output-sync && echo --output-sync=target)
+
+## all: the gate — every step, in parallel where possible
+all:
+	@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)
 	@printf '\033[32mgate: all steps passed\033[0m\n'
 
 ## lint: style and static checks
@@ -30,7 +53,7 @@ types:
 test:
 	$(call todo,<test cmd>)
 
-## coverage: 80% floor on lines and branches, enforced by the runner itself
+## coverage: the suite plus the 80% floor, enforced by the runner itself
 coverage:
 	$(call todo,<coverage cmd — configure the threshold in the runner, not here>)
 
