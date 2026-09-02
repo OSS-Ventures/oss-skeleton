@@ -7,25 +7,37 @@
 # This is the belt to the Git hooks' braces: protected branches are enforced in
 # `.githooks/` because Git covers every client, not just an agent session. Do not
 # re-implement branch parsing here — shell syntax makes it incomplete by
-# construction.
+# construction. The same goes for a force-push to `main`: `.githooks/pre-push`
+# refuses every push to a protected branch, forced or not, so there is no
+# pattern for it here. (There was one. It matched the exact string
+# `git push --force origin main` and nothing else — `-f`, `--force-with-lease`,
+# and flags after the refspec all walked past it.)
 #
-# Fails OPEN if jq is missing: a broken guard must not brick the session. The
-# hook-bypass check below also needs python3 and fails open without it.
+# Fails OPEN when jq is missing: a broken guard must not brick the session.
+# When python3 is missing the tokenised checks below are off and a systemMessage
+# says so; the two substring lists still apply, which means that without python3
+# the guard keeps its false positives and loses its true ones.
 #
-# Two matchers, deliberately:
+# Bash commands are tokenised with shlex, split into segments, and each check
+# reads the command word and its operands. The command word is found past shell
+# keywords (`then`, `do`), assignments, and wrappers with their options (`sudo -u
+# x`, `env -i`, `timeout 5`, `nice -n 10`). An option whose value is a command
+# string — `env -S '"'"'rm -rf /'"'"'`, `sh -c '"'"'…'"'"'` — is re-lexed and checked in its own
+# right: skipping it as an opaque value is a complete pass-through, which is what
+# `env -S` was until a third review cycle found it. That is the difference between
+# refusing `rm -rf /` and refusing `rm -rf /tmp/build`, or between
+# `mkfs.ext4 /dev/sdb` and `echo mkfs`. An earlier version claimed to match at
+# the command position and actually matched substrings per segment, so every
+# `rm -rf` on an absolute path was refused, including the scratch directory. Its
+# first tokenised rewrite took the first token of a segment as the command, so
+# `cd /tmp⏎rm -rf /` and `sudo mkfs.ext4 /dev/sda1` walked through; both
+# reviewers caught it, and both shapes are in the suite now.
 #
-#   * SHELL_PATTERNS are matched against the *command position* of each
-#     `&&`-separated segment, so a command that mentions one in a message or a
-#     heredoc is not refused. This was a substring match, and it blocked the very
-#     commit that documented it — twice in one session.
-#   * SQL_PATTERNS stay substrings, because a `DROP TABLE` arrives inside a
-#     client's argument or a heredoc where there is no command position to look
-#     at. That is a **named gap**: a commit message mentioning `DROP TABLE` is
-#     still refused, and the workaround is `git commit -F <file>`, which pipeline
-#     step 7 asks for anyway.
-#
-# The rule behind both: a guard that fires on prose fires hardest on whoever is
-# documenting the rule, and what it teaches is rewording rather than compliance.
+# Two things stay substrings on the whole command, named so a future fix has to
+# update the suite: the SQL patterns (`DROP TABLE` arrives inside a client's
+# argument or a heredoc, where there is no command word — so a commit message
+# mentioning it is still refused, and `git commit -F <file>` is the way
+# through), and the fork bomb, which nobody writes as prose.
 #
 # Self-test: bash .claude/hooks/dangerous-actions-blocker.test.sh
 
@@ -39,140 +51,271 @@ TOOL_INPUT=$(echo "$INPUT" | jq -c '.tool_input // {}')
 if [[ "$TOOL_NAME" == "Bash" ]]; then
     COMMAND=$(echo "$TOOL_INPUT" | jq -r '.command // empty')
 
-    # Matched at the command position of each segment — see the header.
-    SHELL_PATTERNS=(
-        "rm -rf /"
-        "rm -rf ~"
-        "rm -rf \$HOME"
-        "dd if="
-        "mkfs"
-        ":(){:|:&};:"          # fork bomb
-        "> /dev/sda"
-        "chmod -R 777 /"
-        "sudo rm"
-        "--no-preserve-root"
-        "git push --force origin main"
-        "git reset --hard origin/main"
-    )
-
-    # Substrings, and a named gap: there is no command position to inspect.
-    SQL_PATTERNS=(
+    # Substrings, and a named gap — see the header.
+    RAW_PATTERNS=(
         "DROP DATABASE"
         "DROP TABLE"
         "TRUNCATE TABLE"
+        ":(){:|:&};:"          # fork bomb
     )
-
-    for pattern in "${SQL_PATTERNS[@]}"; do
+    for pattern in "${RAW_PATTERNS[@]}"; do
         if [[ "$COMMAND" == *"$pattern"* ]]; then
             echo "BLOCKED: dangerous command detected: '$pattern'" >&2
             exit 2
         fi
     done
 
-    # Split on shell separators and test each segment's own text, so a pattern
-    # quoted inside an argument or a heredoc body is not a match. Falls back to
-    # the whole command when python3 is absent, which is the old behaviour and
-    # errs toward blocking.
-    if command -v python3 >/dev/null 2>&1; then
-        SEGMENTS=$(printf '%s' "$COMMAND" | python3 -c '
-import re, sys
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo '{"systemMessage": "dangerous-actions-blocker: python3 is not on PATH, so the tokenised checks are off (fail open). Only the SQL and fork-bomb substrings still apply."}'
+        exit 0
+    fi
+
+    REASON=$(printf '%s' "$COMMAND" | python3 -c '
+import os, re, shlex, sys
+
 cmd = sys.stdin.read()
-# Drop heredoc bodies: everything after <<MARKER up to a line equal to MARKER.
-cmd = re.sub(r"<<-?\s*[\x27\"]?(\w+)[\x27\"]?.*?^\s*\1\s*$", " ", cmd,
+# Heredoc bodies are prose: drop everything after <<MARKER up to the MARKER line.
+cmd = re.sub(r"<<-?\s*[\x27\"]?([\w.-]+)[\x27\"]?.*?^\s*\1\s*$", " ", cmd,
              flags=re.S | re.M)
-# Drop quoted argument bodies, which is where prose lives.
-cmd = re.sub(r"\x27[^\x27]*\x27|\"[^\"]*\"", " ", cmd)
-for seg in re.split(r"&&|\|\||;|\||\n", cmd):
-    seg = seg.strip()
-    if seg:
-        print(seg)
-' 2>/dev/null)
-    else
-        SEGMENTS="$COMMAND"
-    fi
+# A newline ends a command the way `;` does. shlex would swallow it as whitespace
+# and glue two lines into one segment, so make it a separator first. A
+# backslash-newline is a continuation and disappears.
+cmd = cmd.replace("\\\n", " ")
+cmd = re.sub(r"[\r\n]+", " ; ", cmd)
 
-    while IFS= read -r segment; do
-        [ -n "$segment" ] || continue
-        for pattern in "${SHELL_PATTERNS[@]}"; do
-            if [[ "$segment" == *"$pattern"* ]]; then
-                echo "BLOCKED: dangerous command detected: '$pattern'" >&2
-                exit 2
-            fi
-        done
-    done <<<"$SEGMENTS"
-
-    # Publishing is outward-facing and hard to reverse — human-only.
-    if echo "$COMMAND" | grep -qE "(npm|pnpm|yarn) publish|cargo publish|twine upload|gem push"; then
-        echo "BLOCKED: package publication requires a human. Ask, do not run it." >&2
-        exit 2
-    fi
-
-    # The hooks exist for a reason.
-    #
-    # Matched on tokens, not on the command string. The regex this replaced was
-    # `git[[:space:]].*(commit|push).*--no-verify`, which fired on the flag name
-    # appearing ANYWHERE after `git commit` — including inside a `-m` message or a
-    # heredoc. So `git commit -m "explain why --no-verify is banned"` was refused,
-    # and a guard that fires on prose fires hardest on whoever is documenting the
-    # rule. It teaches rewording, not compliance.
-    #
-    # Also catches `git -c core.hooksPath=… commit`, which disables every hook
-    # without using a flag at all, and which the old regex missed entirely.
-    if command -v python3 >/dev/null 2>&1; then
-        BYPASS=$(printf '%s' "$COMMAND" | python3 -c '
-import shlex, sys
+# punctuation_chars splits ; | & ( ) < > and the backtick into their own tokens,
+# so `cd /tmp;rm`, `echo x >/dev/sda` and a backtick substitution come apart.
+# Quoted text stays one token, which is how a message or an echo argument never
+# reaches a command position. A mid-word # is literal in bash; only shlex thinks
+# it opens a comment, so comments are off.
+PUNCT = "();<>|&`"
+lexer = shlex.shlex(cmd, posix=True, punctuation_chars=PUNCT)
+lexer.whitespace_split = True
+lexer.commenters = ""
 try:
-    tokens = shlex.split(sys.stdin.read(), comments=False)
+    tokens = list(lexer)
 except ValueError:
     sys.exit(0)                      # unbalanced quotes: not ours to judge
 
-SEPARATORS = {"&&", "||", ";", "|", "&"}
+REDIRECTS = {">", ">>", "&>", "&>>", ">&", ">|", ">>&"}
+
+def is_separator(t):
+    # Runs of punctuation merge into one token (`);`, `<(`), so test the
+    # characters: anything made of punctuation that is not purely a redirect
+    # ends a segment. A process substitution `<(cmd)` runs cmd, so `<(` counts.
+    return (bool(t) and set(t) <= set(PUNCT) and t not in REDIRECTS
+            and bool(set(t) & set("();|&`")))
+
+def split(tokens):
+    segments, current = [], []
+    for t in tokens:
+        if is_separator(t):
+            segments.append(current); current = []
+        else:
+            current.append(t)
+    segments.append(current)
+    return segments
+
+def relex(text):
+    """A command carried inside a string: `env -S '"'"'rm -rf /'"'"'`, `sh -c '"'"'…'"'"'`.
+    Skipping it as an opaque option value is a complete pass-through, so lex it
+    and hand back its segments."""
+    lx = shlex.shlex(text, posix=True, punctuation_chars=PUNCT)
+    lx.whitespace_split = True
+    lx.commenters = ""
+    try:
+        return split(list(lx))
+    except ValueError:
+        return []
+
+segments = split(tokens)
+
+def block(reason):
+    print(reason); sys.exit(0)
+
+warn = False   # a recursive delete that is allowed but worth a second look
+
+HOME = os.path.expanduser("~").rstrip("/")
+
+def is_protected(path):
+    """/, the home directory, or a first-level directory such as /usr — never a
+    subtree. A bare * or a relative path is the cwd'"'"'s business."""
+    if path.startswith(("~", "$HOME", "${HOME}")):
+        return path.rstrip("/*") in ("~", "$HOME", "${HOME}")
+    if not path.startswith("/"):
+        return False
+    p = re.sub(r"^/+", "/", os.path.normpath(path.rstrip("*") or "/"))
+    return p == "/" or p == HOME or p.count("/") == 1
+
+def is_recursive(flags):
+    return any(f == "--recursive"
+               or (not f.startswith("--") and ("r" in f[1:] or "R" in f[1:]))
+               for f in flags)
+
+BLOCK_DEVICE = re.compile(r"/dev/(sd|hd|vd|xvd|nvme|disk|rdisk|mmcblk|md|dm-|mapper/|loop|nbd|zd)")
+PUBLISH = {("npm", "publish"), ("pnpm", "publish"), ("yarn", "publish"),
+           ("cargo", "publish"), ("twine", "upload"), ("gem", "push")}
 # -n means --no-verify for commit. For push it means --dry-run, so it is not here.
 HOOKED = {"commit": {"--no-verify", "-n"}, "push": {"--no-verify"},
           "merge": {"--no-verify"}, "rebase": {"--no-verify"}, "am": {"--no-verify"}}
+GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace"}
+# Short commit options that take a value: everything after them in a cluster is
+# that value, not more flags — `-m'rename'` tokenises to `-mrename`.
+COMMIT_VALUE_SHORTS = set("mFCctSu")
 
-segments, current = [], []
-for t in tokens:
-    if t in SEPARATORS:
-        segments.append(current); current = []
-    else:
-        current.append(t)
-segments.append(current)
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "coproc",
+            "builtin", "{", "}", "!", "$"}
+# wrapper -> the wrapper'"'"'s own options that take a separate value. A
+# `--opt=value` form is one token and needs no entry.
+# option -> its value is a command string, re-lexed rather than skipped
+CMD_STRING_OPTS = {
+    "env": {"-S", "--split-string"},
+    "sh": {"-c"}, "bash": {"-c"}, "zsh": {"-c"}, "dash": {"-c"}, "ksh": {"-c"},
+}
+WRAPPERS = {
+    "env": {"-u", "--unset", "-C", "--chdir"},
+    "command": set(), "exec": {"-a"}, "nohup": set(), "time": set(),
+    "sudo": {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
+             "-C", "--close-from", "-D", "--chdir", "-r", "--role", "-t", "--type",
+             "-T", "--command-timeout", "-U", "--other-user"},
+    "doas": {"-u", "-C"},
+    "nice": {"-n", "--adjustment"},
+    "ionice": {"-c", "--class", "-n", "--classdata", "-p", "--pid"},
+    "stdbuf": {"-i", "--input", "-o", "--output", "-e", "--error"},
+    "timeout": {"-s", "--signal", "-k", "--kill-after"},
+    "xargs": {"-n", "--max-args", "-I", "--replace", "-L", "--max-lines", "-P",
+              "--max-procs", "-d", "--delimiter", "-s", "--max-chars", "-a",
+              "--arg-file", "-E", "--eof"},
+}
 
-for seg in segments:
-    i = 0
-    while i < len(seg) and (seg[i] == "env" or ("=" in seg[i] and not seg[i].startswith("-"))):
+def command_at(seg, nested):
+    """Index of the real command word, past keywords, assignments, and wrappers
+    with their options; and whether a privilege wrapper was crossed. Any option
+    whose value is a command string is appended to `nested` to be checked in its
+    own right rather than skipped over."""
+    i, privileged = 0, False
+    while i < len(seg):
+        t = seg[i]
+        if t in KEYWORDS or ("=" in t and not t.startswith("-")):
+            i += 1
+            continue
+        name = t.rsplit("/", 1)[-1]
+        strings = CMD_STRING_OPTS.get(name, set())
+        if name not in WRAPPERS and not strings:
+            break
+        privileged = privileged or name in ("sudo", "doas")
         i += 1
-    if i >= len(seg) or seg[i].rsplit("/", 1)[-1] != "git":
+        while i < len(seg) and seg[i].startswith("-"):
+            if seg[i] in strings and i + 1 < len(seg):
+                nested.extend(relex(seg[i + 1])); i += 2
+            elif seg[i] in WRAPPERS.get(name, set()):
+                i += 2
+            else:
+                i += 1
+        if name == "timeout":
+            i += 1                   # the duration
+        if name in strings or (strings and name not in WRAPPERS):
+            break                    # a bare `sh script.sh` is not ours to read
+    return i, privileged
+
+def bundles_n(t):
+    for c in t[1:]:
+        if c == "n":
+            return True
+        if c in COMMIT_VALUE_SHORTS or not c.isalpha():
+            return False
+    return False
+
+queue, seen = list(segments), 0
+while queue:
+    seg = queue.pop(0)
+    seen += 1
+    if seen > 200:                   # a pathological nest is not a real command
+        break
+    # A redirection onto a disk device is destructive whatever the command is.
+    for j, t in enumerate(seg):
+        if t in REDIRECTS and j + 1 < len(seg) and BLOCK_DEVICE.match(seg[j + 1]):
+            block("redirecting onto %s overwrites a disk" % seg[j + 1])
+
+    nested = []
+    i, privileged = command_at(seg, nested)
+    queue.extend(nested)
+    if i >= len(seg):
         continue
+    word = seg[i].rsplit("/", 1)[-1]
     rest = seg[i + 1:]
+    flags = [t for t in rest if t.startswith("-")]
+    operands = [t for t in rest if not t.startswith("-")]
+
+    if word == "rm":
+        if privileged:
+            block("sudo rm: deleting as root is a human'"'"'s job")
+        if "--no-preserve-root" in flags:
+            block("rm --no-preserve-root")
+        if is_recursive(flags) and any(is_protected(p) for p in operands):
+            block("rm -r on /, on the home directory, or on a first-level directory")
+        warn = warn or is_recursive(flags)
+    if word in ("rmdir", "unlink"):
+        warn = True
+    if word == "chmod" and is_recursive(flags) and any(is_protected(p) for p in operands):
+        block("chmod -R on /, on the home directory, or on a first-level directory")
+    if word == "dd" and any(t.startswith("of=") and BLOCK_DEVICE.match(t[3:]) for t in rest):
+        block("dd onto a disk device")
+    if word.startswith("mkfs"):
+        block("%s formats a filesystem" % word)
+
+    # Publishing is outward-facing and hard to reverse — human-only.
+    sub = next((t for t in rest if not t.startswith("-")), None)
+    if (word, sub) in PUBLISH:
+        block("%s %s publishes a package. Ask the human; do not run it." % (word, sub))
+
+    if word != "git":
+        continue
+
+    # The hooks exist for a reason (AGENTS.md pipeline step 7).
+    # `git -c core.hooksPath=…` disables every hook without any flag on the
+    # subcommand, so it is checked before the subcommand is even found.
     for j, t in enumerate(rest):
         low = t.lower()
         if low.startswith("-ccore.hookspath=") or (
             t == "-c" and j + 1 < len(rest) and rest[j + 1].lower().startswith("core.hookspath=")
         ):
-            print("git -c core.hooksPath=… disables every Git hook"); sys.exit(0)
-    sub = next((t for t in rest if not t.startswith("-")), None)
+            block("git -c core.hooksPath=... disables every Git hook (AGENTS.md pipeline step 7)")
+
+    # The subcommand is the first token that is neither an option nor the value
+    # of one — `git -c user.name=x commit` is still a commit.
+    sub, j = None, 0
+    while j < len(rest):
+        t = rest[j]
+        if t in GIT_OPTS_WITH_VALUE:
+            j += 2; continue
+        if t.startswith("-"):
+            j += 1; continue
+        sub = t; break
     if sub not in HOOKED:
         continue
-    for t in rest:
+    for t in rest[j + 1:]:
         if t in HOOKED[sub]:
-            print("git %s %s skips the Git hooks" % (sub, t)); sys.exit(0)
-        if ("-n" in HOOKED[sub] and len(t) > 1 and t[0] == "-"
-                and not t.startswith("--") and "n" in t[1:] and t[1:].isalpha()):
-            print("git %s %s bundles -n, which skips the Git hooks" % (sub, t)); sys.exit(0)
-' 2>/dev/null)
-        if [ -n "$BYPASS" ]; then
-            echo "BLOCKED: $BYPASS (AGENTS.md pipeline step 7)." >&2
-            echo "The hooks are the point. If one is wrong, fix the hook." >&2
-            exit 2
-        fi
-    fi
+            block("git %s %s skips the Git hooks (AGENTS.md pipeline step 7). The hooks are the point; if one is wrong, fix the hook." % (sub, t))
+        if "-n" in HOOKED[sub] and t.startswith("-") and not t.startswith("--") and bundles_n(t):
+            block("git %s %s bundles -n, which skips the Git hooks (AGENTS.md pipeline step 7)" % (sub, t))
 
-    # Deletion is allowed but worth a second look.
-    if echo "$COMMAND" | grep -qE "(^|[[:space:]])(rm -r|rmdir|unlink)([[:space:]]|$)"; then
-        echo '{"systemMessage": "Warning: file deletion detected. Verify this is intentional."}'
+if warn:
+    print("WARN")
+' 2>/dev/null)
+    PY_RC=$?
+    if [ "$PY_RC" -ne 0 ]; then
+        # A crash inside the checker must be visible, or fail-open is silent.
+        echo '{"systemMessage": "dangerous-actions-blocker: the tokenised checks crashed and were skipped (fail open)."}'
     fi
+    case "$REASON" in
+        "") ;;
+        WARN)  # Deletion is allowed but worth a second look.
+            echo '{"systemMessage": "Warning: recursive deletion detected. Verify this is intentional."}' ;;
+        *)
+            echo "BLOCKED: $REASON" >&2
+            exit 2 ;;
+    esac
 fi
 
 # === EDIT / WRITE ===

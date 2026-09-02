@@ -943,25 +943,64 @@ problem.
 
 Every one of them **fails open** when `jq` or a required tool is missing. A guard
 that bricks the session is worse than the risk it covers, so failure is a
-no-op — which also means a silently missing `jq` silently disables them all. The
-Git-hook-bypass check additionally needs `python3` and fails open without it.
+no-op — which also means a silently missing `jq` silently disables them all.
+`dangerous-actions-blocker.sh`'s **tokenised** checks additionally need
+`python3` and fail open without it, `rm -rf /` included; the two substring lists
+still fire, so what the guard keeps without `python3` is its false positives
+rather than its true ones. That is worth saying out loud because it is the wrong
+half to keep, and it is why the hook now prints a `systemMessage` when `python3`
+is absent instead of going quiet — the same for a crash inside the checker. The
+suite asserts three commands on a stripped `PATH`.
 
 **A guard that fires on prose fires hardest on whoever is documenting the rule,
 and what it teaches is rewording rather than compliance.** That is not
 hypothetical: `dangerous-actions-blocker.sh` matched its patterns as substrings
 of the whole command, and it refused two separate commits *whose purpose was to
-document those very patterns* — once on `--no-verify` inside a commit message,
-once on `mkfs` inside the paragraph explaining the flaw. Both are now matched at
-the **command position** of each shell segment, with quoted arguments and heredoc
-bodies stripped first. Tokenising also closed a gap the old regex never saw:
-`git -c core.hooksPath=… commit` disables every hook without using a flag.
+document those very patterns*. Its second version said "command position" in its
+header and still matched substrings per segment, so it refused every `rm -rf` on
+an absolute path — the scratch directory included — while `git push -f origin
+main` walked past an exact-string pattern that knew only `--force`. The header
+claimed one thing, the code did another, and the suite tested neither case.
+
+Now every Bash command is **tokenised** (`shlex`, heredoc bodies dropped first),
+split into segments, and each check reads the command word and its operands:
+`rm -r` and `chmod -R` on `/`, on the home directory, or on a first-level
+directory such as `/usr` — never on a subtree, and never on a bare `*`; `sudo
+rm`; `dd` and redirections onto a disk device, including the `/dev/mapper`,
+`/dev/md` and `/dev/dm-` names a Linux volume manager uses; `mkfs*`; package
+publishes; and the Git-hook bypasses, including `git -c core.hooksPath=…`, which
+disables every hook without a flag. The force-push patterns are gone on purpose:
+`.githooks/pre-push` refuses every push to a protected branch, forced or not,
+and `git reset --hard origin/main` is a local resync, not a loss.
+
+**Finding the command word is the whole of it, and every review cycle found a
+place the parser lost it.** Cycle 1: a newline is a separator, not whitespace, so
+`cd /tmp⏎rm -rf /` was one segment starting with `cd`; and the word sits past
+shell keywords and past wrappers with their own options, so `sudo mkfs.ext4`,
+`timeout 5 rm -rf /` and `then rm -rf /` were read as commands named `sudo`,
+`timeout` and `then`. Cycle 2: process substitution (`cat <(rm -rf /)`), a
+wrapper option taking a separate value (`env -u FOO rm`), and `coproc`. Cycle 3:
+an option whose value is a **command string** — `env -S 'rm -rf /'`, and `sh -c`
+with it — was skipped as an opaque value, which is a complete pass-through; and
+`&>>` was not in the redirect list, so it fell through to being a separator and
+split the disk-device check in two. Command strings are now re-lexed and checked
+in their own right, which also closed `sh -c` as a named limitation.
+
+Every one of those shapes had been caught, crudely, by the substring version this
+replaced. **A guard whose parser is more precise than its predecessor is not
+automatically stricter** — it is stricter exactly where the parse is right, and
+silent everywhere the parse is wrong, which is worse than a false positive
+because nothing announces it. Three cycles, three holes, all in the same place.
+The suite is 115 cases; each of those shapes is one of them. **The next reader
+should assume a fourth hole exists**: the wrapper table is a list, not a grammar.
 
 One **named gap** remains, and the suite asserts it so a future fix has to
 update the test rather than discover it: the SQL patterns (`DROP TABLE` and
 friends) are still substrings, because they arrive inside a client's argument or
-a heredoc where there is no command position to inspect. A commit message
-mentioning `DROP TABLE` is therefore still refused; `git commit -F <file>` is the
-way through, which step 7 asks for anyway.
+a heredoc where there is no command word to inspect. A commit message mentioning
+`DROP TABLE` is therefore still refused; `git commit -F <file>` is the way
+through, which step 7 asks for anyway. The fork bomb is a substring too, and
+nobody writes that one as prose.
 
 `dangerous-actions-blocker.sh` refuses writes outside the project; widen it with
 `ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` rather
