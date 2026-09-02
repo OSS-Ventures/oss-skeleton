@@ -97,9 +97,23 @@ obviously stale, and nothing type-checks either. So: **keep one rules directory,
 delete the other**, and when ECC's guidance and this `AGENTS.md` disagree, this
 file wins — it is the one that describes *this* project.
 
-`.claude/agents/` here also takes precedence over ECC's user-level agents, which
-is deliberate: this repo's `code-reviewer` is tuned to its own conventions and its
-own severity vocabulary.
+ECC also ships an agent named `code-reviewer`, and so did this repo, which made
+the two indistinguishable by name. Measured once, Claude Code 2.1.258: spawning
+`code-reviewer` got ECC's (CRITICAL/HIGH vocabulary, no mention of this file).
+That is not evidence against the documented precedence — the sub-agents docs'
+scope table ranks `.claude/agents/` above `~/.claude/agents/` on a name clash —
+because the project file had never been loaded: `.claude/agents/` was created
+mid-session, and the same docs name that as the case their file watcher does not
+cover ("the watcher covers only directories that existed when the session
+started"). Observed in that session, though the docs scope `/reload-skills` to
+skills and commands: it made the new agent spawnable without a restart. The
+rename makes precedence moot either way: this repo's reviewer is
+**`oss-reviewer`**, a name ECC does not use. It is tuned to this file's
+conventions and severity vocabulary, so do not substitute ECC's for it.
+
+**A clone's first agent file needs `/reload-skills` or a new session before it
+can be spawned.** Edits to a file the watcher already covers are live within
+seconds, per the docs — not measured here.
 
 Then: `<install deps>`, `<start services>`, `<seed data>`.
 
@@ -264,7 +278,7 @@ Docs land in the same commit as the code.
 
 ### 5. Code review
 
-Spawn the `code-reviewer` sub-agent (`.claude/agents/code-reviewer.md`) on
+Spawn the `oss-reviewer` sub-agent (`.claude/agents/oss-reviewer.md`) on
 **all** modified files, docs included.
 Challenge each finding against the real code and apply only what survives — false
 positives are common. Detail in § Review cycle.
@@ -574,7 +588,7 @@ from the task.
 | Research & fan-out (step 0) | **Sonnet**, `medium` effort | `Agent` tool `model: "sonnet"` |
 | Spec & plan (step 1) | **Fable** — `claude-fable-5-1` | Including the specs the plan rests on |
 | Build (step 2) | **an Opus sub-agent**, by default | Delegated, not done inline |
-| Code review (step 5) | `code-reviewer` on **Opus**, driven by the main agent | The reviewer is a sub-agent; the judgement is not |
+| Code review (step 5) | `oss-reviewer` on **Opus** (pinned in its frontmatter), driven by the main agent | The reviewer is a sub-agent; the judgement is not |
 
 **Fan-out is cheap on purpose.** Searching a tree, listing call sites,
 summarising a file: the cheaper model is the default because nothing in that work
@@ -589,7 +603,7 @@ the delegation for a one-line or purely mechanical edit, where the handoff costs
 more than the work.
 
 **The review runs in a sub-agent; the judgement around it does not.** Step 5
-spawns `code-reviewer`, so of course that part is delegated — what stays with the
+spawns `oss-reviewer`, so of course that part is delegated — what stays with the
 main agent is everything the sub-agent must not decide:
 
 - **which depth** — ordinary cycle or `full-review`;
@@ -645,7 +659,7 @@ of step 0.
 ## Review cycle
 
 Driven directly, not through a slash command: implement → update docs → run the
-gate → spawn the **code-reviewer** sub-agent on the complete diff → challenge its
+gate → spawn the **oss-reviewer** sub-agent on the complete diff → challenge its
 findings against the real code → fix what survives → gate on the way to the
 commit (step 7, once — § Gate).
 
@@ -821,7 +835,7 @@ happened, not for a long one.
 ### full-review
 
 The **`full-review` skill** (`.claude/skills/full-review/`) packages that
-request: the project `code-reviewer` on Opus and the Codex built-in reviewer run
+request: the project `oss-reviewer` on Opus and the Codex built-in reviewer run
 concurrently on the same diff, then **each side's findings go to the other model
 to be refuted** — Codex's to Opus, Opus's to Codex. You referee what survives:
 every finding verified against the real code, rejections quoted, drops reported,

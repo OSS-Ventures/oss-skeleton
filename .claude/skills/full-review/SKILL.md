@@ -1,6 +1,6 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project code-reviewer on Opus and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff crosses the size and sensitivity threshold in AGENTS.md § full-review, or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which of the three in the report. Not the default review for a small change.
+description: Two independent reviews of the same diff — the project oss-reviewer on Opus and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff crosses the size and sensitivity threshold in AGENTS.md § full-review, or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which of the three in the report. Not the default review for a small change.
 ---
 
 # Full review
@@ -41,10 +41,10 @@ If the tree carries modified files unrelated to the branch's work, list them sep
 
 Concurrency is the point; two tool calls in a single message, never sequentially.
 
-**Opus review** — the `code-reviewer` agent with the model overridden (its frontmatter says `sonnet`; the `model` parameter takes precedence):
+**Opus review** — the `oss-reviewer` agent. Its frontmatter pins `opus`, so no `model` override is needed:
 
 ```
-Agent(subagent_type: "code-reviewer", model: "opus", prompt: "<scope + file list + what the branch is trying to do>")
+Agent(subagent_type: "oss-reviewer", prompt: "<scope + file list + what the branch is trying to do>")
 ```
 
 **Codex review** — `.claude/bin/codex-run`, the repo's only Codex entry point (`AGENTS.md` § Driving Codex):
@@ -77,7 +77,7 @@ Batch per side, not per finding: one call carrying that side's whole list. Both 
 **Codex findings → Opus:**
 
 ```
-Agent(subagent_type: "code-reviewer", model: "opus", prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
+Agent(subagent_type: "oss-reviewer", prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
 ```
 
 **Opus findings → Codex** — `ask` is correct here (a free-form claim, not a diff review); it forces `--sandbox read-only`:
