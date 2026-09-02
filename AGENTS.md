@@ -948,20 +948,23 @@ place the parser lost it.** Cycle 1: a newline is a separator, not whitespace, s
 shell keywords and past wrappers with their own options, so `sudo mkfs.ext4`,
 `timeout 5 rm -rf /` and `then rm -rf /` were read as commands named `sudo`,
 `timeout` and `then`. Cycle 2: process substitution (`cat <(rm -rf /)`), a
-wrapper option taking a separate value (`env -u FOO rm`), and `coproc`. Cycle 3:
-an option whose value is a **command string** — `env -S 'rm -rf /'`, and `sh -c`
-with it — was skipped as an opaque value, which is a complete pass-through; and
-`&>>` was not in the redirect list, so it fell through to being a separator and
-split the disk-device check in two. Command strings are now re-lexed and checked
-in their own right, which also closed `sh -c` as a named limitation.
+wrapper option taking a separate value (`env -u FOO rm`), and `coproc`. Cycle 3,
+six more: an option whose value is a **command string** (`env -S 'rm -rf /'`, and
+`sh -c` with it) was skipped as opaque, a complete pass-through; `&>>` and `1<>`
+were missing from the redirect list, so they fell through to being separators and
+split the disk-device check in two; a home prefix returned before normalising, so
+`$HOME/../*` escaped it; `time -o <file>` left the file as the command word; and
+a dispatcher (`busybox rm -rf /usr`) stopped resolution at the dispatcher.
 
 Every one of those shapes had been caught, crudely, by the substring version this
 replaced. **A guard whose parser is more precise than its predecessor is not
 automatically stricter** — it is stricter exactly where the parse is right, and
 silent everywhere the parse is wrong, which is worse than a false positive
-because nothing announces it. Three cycles, three holes, all in the same place.
-The suite is 115 cases; each of those shapes is one of them. **The next reader
-should assume a fourth hole exists**: the wrapper table is a list, not a grammar.
+because nothing announces it. Three cycles, three sets of holes, all in the same
+two places: resolving the command word, and deciding what an operand refers to.
+The suite is 125 cases; each of those shapes is one of them. **The next reader
+should assume more holes exist** — the wrapper and redirect tables are lists, not
+a grammar, and every cycle so far has found one.
 
 One **named gap** remains, and the suite asserts it so a future fix has to
 update the test rather than discover it: the SQL patterns (`DROP TABLE` and

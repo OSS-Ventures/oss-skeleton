@@ -137,6 +137,16 @@ bash_case block 'echo trashed &>> /dev/sda'
 bash_case block "sh -c 'rm -rf /'"
 bash_case block "bash -c 'sudo mkfs.ext4 /dev/sda1'"
 bash_case block "env -S 'cd /tmp && rm -rf /'"
+# Third cycle, Codex: a home prefix returned early instead of normalising, so
+# `..` escaped it; `<>` opens read-write; `time -o` takes a value; and a
+# dispatcher runs the applet named after it.
+bash_case block 'rm -rf $HOME/../*'
+bash_case block 'rm -rf ${HOME}/../../*'
+bash_case block 'rm -rf ~/../*'
+bash_case block 'printf x 1<> /dev/sda'
+bash_case block '/usr/bin/time -o /tmp/t sudo rm -rf /'
+bash_case block 'busybox rm -rf /usr'
+bash_case block 'toybox rm -rf /'
 # A first-level directory is the system, not a subtree.
 bash_case block 'rm -rf /usr'
 bash_case block 'rm -rf /etc/'
@@ -175,6 +185,9 @@ bash_case allow 'env -u DEBUG npm test'
 bash_case allow "sh -c 'npm run build'"
 bash_case allow 'bash scripts/deploy.sh'
 bash_case allow 'echo done &>> build.log'
+bash_case allow 'busybox ls'
+bash_case allow 'time -o /tmp/t make all'
+bash_case warn  'rm -rf $HOME/.cache/x'
 # A heredoc marker is not always \w+.
 bash_case allow $'cat <<\'EOF-1\'\nrm -rf /\nEOF-1'
 
