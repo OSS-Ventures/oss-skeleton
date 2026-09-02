@@ -1,16 +1,20 @@
 # The gate. `make all` is what authorises a commit (AGENTS.md § Gate) and what
 # CI calls — the same target, so the two cannot drift.
 #
-# Every target below fails until it is filled in. That is deliberate: a gate that
-# silently passes because nobody wrote it yet is precisely the "unrun gate
-# reported as green" this repo cares most about preventing. A red `make all` on a
-# fresh clone is the correct answer to "is this project's gate ready?".
+# Every target carrying `$(call todo,…)` fails until it is filled in. That is
+# deliberate: a gate that silently passes because nobody wrote it yet is
+# precisely the "unrun gate reported as green" this repo cares most about
+# preventing. A red `make all` on a fresh clone is the correct answer to "is this
+# project's gate ready?".
+#
+# `harness` is the exception and needs nothing filled in: it runs this repo's own
+# guard suites, which travel into every copy, so it is green from day one.
 #
 # Replace each `$(call todo,…)` with the real command. Delete a target only if
 # the project genuinely has no such step, and remove it from PARALLEL in the same
 # edit.
 
-.PHONY: all lint types test coverage iac
+.PHONY: all harness lint types test coverage iac
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -27,7 +31,10 @@ todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nS
 # `test` is absent on purpose: `coverage` runs the same suite with the threshold
 # attached, so listing both would run it twice. `test` stays for the tight loop
 # of pipeline step 3, where the coverage pass is dead weight.
-PARALLEL = lint types coverage iac
+#
+# `harness` is present because the guards are code in this repo too, and they
+# travel into every clone. Its suites use mktemp and contend for nothing.
+PARALLEL = harness lint types coverage iac
 
 JOBS ?= $(shell (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
@@ -40,6 +47,14 @@ OUTPUT_SYNC := $(shell $(MAKE) --help 2>/dev/null | grep -q output-sync && echo 
 all:
 	@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)
 	@printf '\033[32mgate: all steps passed\033[0m\n'
+
+## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher.
+## Filled in already; green on a fresh clone, and the one target CI can trust here.
+harness:
+	@bash .githooks/protected-branches.test.sh
+	@bash .claude/hooks/dangerous-actions-blocker.test.sh
+	@bash .claude/hooks/plan-challenge-gate.test.sh
+	@bash .claude/bin/codex-run.test.sh
 
 ## lint: style and static checks
 lint:
