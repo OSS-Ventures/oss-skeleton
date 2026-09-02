@@ -174,13 +174,17 @@ Implement the whole slice in one batch, not drip-fed micro-diffs. Follow § TDD
 and § Conventions, plus this project's own:
 `<domain layering, seeding rules, i18n locales, config module, …>`.
 
-### 3. Verify locally
+### 3. Verify locally — the fast loop
 
-Run the gate below. **Assume CI gates nothing until you have read the workflow
-files and confirmed otherwise** — jobs gated on a label, on a branch, or on a
-path filter do not run on your PR, and a suite that exists is not a suite that
-ran. State what actually gates this change:
-`<which workflow, which trigger, what it skips>`.
+Run `make all` (§ Gate) now, to fail before spending a review pass on code that
+does not build. **This is not the run that authorises the commit**: steps 4 to 6
+change the tree after it, so step 7 runs the gate again on what is actually
+staged.
+
+**Assume CI gates nothing until you have read the workflow files and confirmed
+otherwise** — jobs gated on a label, on a branch, or on a path filter do not run
+on your PR, and a suite that exists is not a suite that ran. State what actually
+gates this change: `<which workflow, which trigger, what it skips>`.
 
 ### 4. Update docs
 
@@ -201,6 +205,11 @@ behavior change, then re-review **only if the fixes touched production code**
 (§ Review cycle). Three cycles maximum.
 
 ### 7. Commit
+
+**Run `make all` first, on the tree you are about to commit** (§ Gate). This is
+the run of record, not the one from step 3 — docs and review fixes have landed
+since, and a gate that passed on a different tree has verified a different
+change. Report what it printed.
 
 Commit on the feature branch — **never on `main`**. Stage explicit paths, never
 `git add -A`. Never `--no-verify`: the hooks are the point. Conventional-commit
@@ -312,9 +321,9 @@ Two failures, opposite and both easy:
 
 ## Gate
 
-The gate is the set of commands that must pass before anything is committed.
-Fill this in first — an unrun gate reported as green is the failure this repo
-cares most about preventing.
+**`make all` is the gate.** One target, in every project, that replays what CI
+replays. Fill it in first — an unrun gate reported as green is the failure this
+repo cares most about preventing.
 
 | Step     | Command                        |
 | -------- | ------------------------------ |
@@ -323,10 +332,37 @@ cares most about preventing.
 | Tests    | `<test cmd>`                   |
 | Coverage | `<coverage cmd>`               |
 | IaC      | `<fmt -check + validate>`      |
-| All      | `<one-shot cmd>`               |
+| **All**  | **`make all`** — the rows above, in order |
 
-Report what the gate printed. Never assume it passed, never report a fix whose
-gate you did not run.
+The individual rows are for the tight loop while writing; `make all` is what
+authorises a commit.
+
+The `Makefile` ships with every target **failing until it is filled in**, and
+`make all` on a fresh clone is red on purpose. A gate that passes because nobody
+wrote it yet is exactly the "unrun gate reported as green" above, and a red one
+is the correct answer to "is this project's gate ready?".
+
+**CI calls `make all` too.** Not a job that happens to run the same tools — the
+same target, so the two cannot drift. A CI config that re-lists the steps will
+disagree with the Makefile eventually, and it will disagree silently, in the
+direction of CI being greener than your machine.
+
+**The run that counts is the one covering the commit.** A gate that passed before
+docs were written, before review fixes landed, or before a rebase, has verified a
+tree that no longer exists. Step 3 is the fast loop; step 7 is the run of record,
+and it happens on exactly what is staged.
+
+Report what the gate printed, including the coverage number. Never assume it
+passed, never report a fix whose gate you did not run.
+
+**`make all` deliberately does not live in a Git hook.** It could — `pre-commit`
+would make it unskippable — and that is the trap: a full CI replay on every
+commit makes committing slow, and a slow guard is the one people reach past. The
+flag they reach for is exactly what `dangerous-actions-blocker.sh` spends its
+effort refusing. So the Git hooks stay fast and mechanical (branch protection
+only), and the gate is a discipline the pipeline states rather than a wall the
+tooling builds. If that discipline turns out to fail in practice, the fix is a CI
+job that blocks the merge, not a slower commit.
 
 ## TDD — 80% coverage, enforced
 
