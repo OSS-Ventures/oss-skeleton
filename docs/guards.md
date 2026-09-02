@@ -1,0 +1,129 @@
+# Guards — reference
+
+The rules are in `AGENTS.md` § Hooks. This is the detail behind them: how the
+permission matcher actually decides, what that means for the guard's completeness
+target, and where each layer stops. `docs/decisions.md` carries what each of
+these cost to learn.
+
+## Three layers, and what each covers
+
+| Layer | Enforced by | Covers |
+| ----- | ----------- | ------ |
+| `.githooks/` | Git itself | Every client — Claude Code, Codex, a terminal, an IDE, an agent nobody planned for |
+| `.claude/hooks/` | Claude Code | Claude Code sessions only |
+| Permission allowlist | Claude Code | Which commands run without asking a human |
+
+The lower a guard sits, the more clients it covers. That is why branch
+protection lives in Git and not in an agent hook.
+
+## The permission matcher
+
+Two behaviours decide what the guard has to cover, and both are easy to get
+wrong by reading the allowlist as a set of substrings.
+
+**A trailing wildcard requires the space before it.** `Bash(git diff:*)` is
+equivalent to `Bash(git diff *)`, and the space is part of the rule. So:
+
+| Rule | Matches | Does not match |
+| ---- | ------- | -------------- |
+| `Bash(git diff:*)` | `git diff`, `git diff --stat` | `git difftool` |
+| `Bash(git fetch:*)` | `git fetch origin`, `git fetch --all` | `git -c core.pager=x fetch` |
+| `Bash(ls*)` — no space | `ls -la`, `lsof` | |
+
+The consequence worth holding on to: a command that does not *begin* with an
+allowlisted prefix prompts a human, whatever dangerous option it carries.
+
+**The matcher strips wrappers before matching**: `timeout`, `time`, `nice`,
+`nohup`, `stdbuf`, `command`, `builtin`, zsh's `noglob`, and a bare `xargs`
+(with flags, `xargs` is matched as itself). It also strips a leading assignment
+of a small set of known-safe environment variables. So `timeout 30 <allowed
+command>` is auto-approved, and `dangerous-actions-blocker.sh` resolves the
+command word past the same wrappers plus `sudo`, `doas`, `env` and the shell
+keywords.
+
+A rule with a `*` in the middle is wider than it looks. The vendor docs say of
+`Bash(git * main)` that the wildcard covers every subcommand *and every option
+before it*, "including `-c`, which makes git run a program you name." This repo
+has no such rule, deliberately.
+
+## The bounded completeness target
+
+**The guard's job is to cover what the allowlist auto-approves. Nothing more.**
+
+That bound is the difference between a finite job and an endless one. "Every way
+git can execute something" failed three review cycles in a row. "Every way a
+command the allowlist auto-approves can execute something" is a list you can
+finish, because the allowlist is short and you wrote it.
+
+Measured on this repo, against the fourteen git forms below — every one of which
+runs a command, and all of which were reproduced doing so:
+
+| Form | Auto-approved? |
+| ---- | -------------- |
+| `git fetch --upload-pack=<cmd> <repo>` | **yes**, via `Bash(git fetch:*)` — and the hook blocks it |
+| `git fetch --upl=<cmd> <repo>` (abbreviation) | **yes**, same rule — hook blocks it |
+| `git -c core.sshCommand=<cmd> fetch ssh://…` | no |
+| `git -c alias.X='!<cmd>' X` | no |
+| `git -c core.fsmonitor=<cmd> status` | no |
+| `git -c pager.log=<cmd> log` | no |
+| `git -c protocol.allow=always clone "ext::<cmd>"` | no |
+| `git rebase -x '<cmd>' HEAD~2` | no |
+| `git difftool -x '<cmd>'` | no |
+| `git bisect run <cmd>` | no |
+| `git submodule foreach '<cmd>'` | no |
+| `git filter-branch --tree-filter '<cmd>'` | no |
+| `git config core.sshCommand '<cmd>'` | no |
+| `GIT_SSH_COMMAND='<cmd>' git fetch ssh://…` | no |
+
+**Two** are auto-approved — the option and its abbreviation, which git treats as
+the same option and the counting must too — and the hook blocks both. The other
+twelve do not begin with an allowlisted prefix, so they prompt a human, which is
+where an irreducibly dangerous command belongs.
+
+Those two are the guard's whole mandatory surface. Everything else it blocks is
+defence in depth.
+
+The instrument, re-runnable: `.claude/bin/allowlist-reach` prints this table from
+`.claude/settings.json`, so a project that widens its allowlist gets its own
+answer rather than inheriting this one. It is worth running rather than trusting
+the figure above — writing the count by hand gave "one of thirteen" here, because
+an option and its abbreviation were counted as one form and the script counts
+them as two.
+
+So when the guard does not cover something, the honest move is to say so and
+leave it to the prompt, not to grow the guard. **A guard that claims a surface it
+does not cover is worse than one with a stated bound**, because the claim is what
+stops the next person checking.
+
+## What each hook does, and what fails open
+
+| Hook | Event | Blocks |
+| ---- | ----- | ------ |
+| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Destructive commands, publishes, Git-hook bypasses, git options and config keys that name a program, writes to secret files, writes outside the project |
+| `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | An `ExitPlanMode` with no finished Codex challenge behind it |
+
+Both **fail open** when `jq` is missing. Every tokenised Bash check additionally
+needs `python3` and fails open without it, `rm -rf /` included, printing a
+`systemMessage` so the failure is visible rather than silent. The two substring
+lists — the SQL patterns and the fork bomb — keep working without `python3`,
+which means what the guard retains in that state is its false positives rather
+than its true positives.
+
+`ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` widens
+the write boundary. Do not edit the script for that.
+
+## Named gaps, asserted by the suite
+
+- **The SQL patterns** (`DROP TABLE` and friends) are substrings, because they
+  arrive inside a client's argument or a heredoc where there is no command word.
+  A commit message mentioning `DROP TABLE` is refused; `git commit -F <file>` is
+  the way through, which pipeline step 7 asks for anyway.
+- **The fork bomb** is a substring too. Nobody writes that one as prose.
+- **`eval`** is not inspected. `sh -c` and `env -S` are, by name, so a shell this
+  repo has not listed carries a command string past the checks.
+- **Branch names are not parsed here.** Shell syntax makes that incomplete by
+  construction, which is why that guard lives in Git.
+
+The suite asserts each of these, so a future fix has to update a test rather
+than discover the gap: `bash .claude/hooks/dangerous-actions-blocker.test.sh`,
+163 cases.

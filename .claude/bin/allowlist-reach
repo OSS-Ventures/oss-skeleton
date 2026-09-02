@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Which command-executing git forms does this repo's allowlist auto-approve?
+#
+# The guard's completeness target is what the allowlist reaches without a human
+# (AGENTS.md § Hooks, docs/guards.md). That set is small and checkable, and this
+# prints it — so a project that widens its allowlist gets its own answer instead
+# of inheriting the figure measured here.
+#
+# Matching follows the documented rules: `Bash(x:*)` is `Bash(x *)`, the space
+# before the trailing wildcard is part of the rule, and a fixed wrapper list is
+# stripped before matching.
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
+command -v jq >/dev/null 2>&1 || { echo "allowlist-reach: needs jq"; exit 0; }
+
+FORMS=(
+    'git fetch --upload-pack=CMD ./repo'
+    'git fetch --upl=CMD ./repo'
+    'git -c core.sshCommand=CMD fetch ssh://h/r'
+    "git -c alias.x=!CMD x"
+    'git -c core.fsmonitor=CMD status'
+    'git -c pager.log=CMD log'
+    'git -c protocol.allow=always clone ext::CMD d'
+    'git rebase -x CMD HEAD~2'
+    'git difftool -x CMD'
+    'git bisect run CMD'
+    'git submodule foreach CMD'
+    'git filter-branch --tree-filter CMD HEAD'
+    'git config core.sshCommand CMD'
+    'GIT_SSH_COMMAND=CMD git fetch ssh://h/r'
+)
+WRAPPERS='^(timeout|time|nice|nohup|stdbuf|command|builtin|xargs) '
+
+# No mapfile: macOS ships Bash 3.2, where it does not exist — the same trap as
+# `shopt -s globstar`, which this repo's hooks already document.
+PREFIXES=()
+while IFS= read -r line; do
+    [ -n "$line" ] && PREFIXES+=("$line")
+done < <(jq -r '.permissions.allow[]
+    | select(startswith("Bash("))
+    | ltrimstr("Bash(") | rtrimstr(")")
+    | sub(":\\*$"; " ") | sub(" \\*$"; " ")' .claude/settings.json)
+
+reach=0
+printf '%-52s %s\n' "form" "auto-approved"
+for f in "${FORMS[@]}"; do
+    probe=$(printf '%s' "$f" | sed -E "s/$WRAPPERS//")
+    hit="no"
+    for p in "${PREFIXES[@]}"; do
+        case "$probe " in "$p"*) hit="YES via ${p% }"; reach=$((reach + 1)); break ;; esac
+    done
+    printf '%-52s %s\n' "$f" "$hit"
+done
+echo
+echo "$reach of ${#FORMS[@]} reach the allowlist; the rest prompt a human."
+echo "Every one of those $reach must be covered by .claude/hooks/dangerous-actions-blocker.sh."

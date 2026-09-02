@@ -27,6 +27,21 @@ truth for all of this — this list is a pointer, not a second copy.
 that passes because nobody wrote it yet is the failure this repo cares most
 about. `make harness` is the part that is green from day one.
 
+## Which agents it supports
+
+The rules in `AGENTS.md` are a cross-tool convention that ~23 agents read
+natively. The guards are not portable, and the difference matters:
+
+| Agent | Gets |
+| ----- | ---- |
+| Claude Code | Everything |
+| Codex | Rules, Git hooks, permissions — no hooks |
+| Any other `AGENTS.md` reader | Rules and Git hooks |
+| Anything else, Grok included | Git hooks, which Git enforces itself |
+
+`AGENTS.md` § Which agents this supports has the detail, and marks the sections
+that only apply to one tool.
+
 ## What is here
 
 | Path | Holds |
@@ -37,6 +52,7 @@ about. `make harness` is the part that is green from day one.
 | `.github/workflows/gate.yml` | CI — calls those two targets and nothing else, so CI and local cannot drift |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, and the plan challenge |
+| `docs/guards.md` | How those guards work, and what they deliberately do not cover |
 | `.claude/bin/codex-run` | The only way this repo calls Codex |
 | `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` agent and the `full-review` skill |
 | `.codex/` | Codex model, sandbox and permission defaults |
