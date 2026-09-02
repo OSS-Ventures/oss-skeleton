@@ -151,4 +151,61 @@ the argument for not reading an overlap count as a quality score. The cycle that
 found the most, cycle 3, is the one where a rate limit meant neither reviewer was
 the one the pipeline specifies.
 
-The suite is 125 cases, from 27. Each shape above is one of them.
+The suite is 163 cases, from 27. Each shape above is one of them.
+
+## `Bash(git fetch:*)` opened arbitrary execution, and the guard closed it
+
+`Bash(git fetch)` as an exact match did not cover `git fetch origin`, so the most
+common spelling prompted every time. Widening it to `Bash(git fetch:*)` fixed
+that and opened something else, which Codex caught in review:
+
+```bash
+git fetch --upload-pack="touch /tmp/PWNED; git-upload-pack" ./src   # runs it
+```
+
+Git executes the value of `--upload-pack`, so a permission broad enough to cover
+`git fetch <anything>` is a permission to run any command with no approval. The
+payload looks ordinary because it ends with the real `git-upload-pack`, and the
+fetch succeeds.
+
+Two fixes were possible. Narrowing the permission back would have solved this one
+spelling and left `git clone --upload-pack`, `git push --receive-pack` and
+`git ls-remote --exec` untouched — none of them allowlisted today, all of them a
+prompt away from the same thing. So the fix went in `dangerous-actions-blocker.sh`
+instead: `--upload-pack`, `--receive-pack` and `--exec` refused on any git
+subcommand.
+
+**Then the fix was enumerated three times and was wrong three times.** This is
+the useful part of the entry, because the pattern is more instructive than any of
+the vectors.
+
+| Round | Found | By |
+| ----- | ----- | -- |
+| 1 | `--upload-pack` on a fetch | Codex, reviewing the widened permission |
+| 2 | `-c core.sshCommand`, `-c alias.X=!<cmd>` | me, checking the class before shipping round 1 |
+| 3 | `-c core.fsmonitor`, `-c pager.<cmd>`, bare `-c protocol.allow` | the project reviewer, probing round 2 |
+| 3 | `--upl` — git accepts any unambiguous long-option abbreviation | Codex, same cycle |
+
+Every one reproduced executing a command. Round 3 also caught round 2 *creating*
+a false positive: scanning every token for `--upload-pack` refused
+`git commit -m "--upload-pack=x"`, the guard firing on its own documentation
+again.
+
+**So the design changed instead of the list growing a fourth time.** `git -c` is
+now an allowlist: only keys that cannot name a program pass, everything else is
+refused with a message to ask a human. `git config` has too many program-naming
+keys to enumerate, and a blocklist fails open on the one nobody thought of. The
+command-bearing options are matched by prefix, and free-text option values are
+skipped.
+
+**Three rules this leaves.**
+
+1. Widening an allowlist entry and checking that the guard covers the new surface
+   is one decision, not two. The permission and the guard are the same fence.
+2. **When a second cycle finds the same class again, change the design rather
+   than extending the list.** Two data points in one class is the signal; a third
+   patch is how you get a fourth.
+3. An allowlist that refuses something harmless costs a question. A blocklist
+   that misses something costs a command running unseen. For a guard, pick the
+   first.
+
