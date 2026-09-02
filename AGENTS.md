@@ -123,7 +123,8 @@ non-trivial code.
 gh issue create --title "<what is being built>" --body-file <file>
 ```
 
-`--body-file`, never inline `--body`, same rule as the PR in step 9.
+`--body-file`, never inline `--body` — and English then French in the body, both
+as step 9 spells out.
 
 **Neither plans nor specs are ever committed to this repo.** The plan file is
 scratch and lives outside the tree (`~/.claude/plans/…`). A plan committed
@@ -205,8 +206,29 @@ That guard is inert until `core.hooksPath` is set, so § Setup is not optional.
 ### 9. PR
 
 `gh pr create --body-file <file>` — never inline `--body` for anything
-multi-line. PR and issue bodies are written in `<languages, e.g. English then
-French>`.
+multi-line.
+
+**Issue and PR bodies are written in English, then French.** Both, in that
+order, in the same body — separated by a flagged heading so a reader can jump
+straight to theirs:
+
+```markdown
+## 🇬🇧 English
+
+…
+
+## 🇫🇷 Français
+
+…
+```
+
+English first because it is this repo's own language and what a stranger reads.
+The French is a **translation, not a summary** — the temptation is to shorten the
+second pass, and a body whose two halves disagree about what was decided is worse
+than a body in one language.
+
+Titles stay English-only: they are one line and they live in lists, where a
+bilingual title is unreadable.
 
 **Every PR links the issue from step 1**, in its body:
 
