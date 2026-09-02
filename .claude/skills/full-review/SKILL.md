@@ -117,7 +117,9 @@ A behavioral change ships with a test that fails before the fix and passes after
 
 ## 7. Gate
 
-Run the project's gate from the repo root, or the affected side alone when the repo splits it. Green is not optional and not assumed: report what it printed, including the coverage number.
+Run `make all` from the repo root once, on the tree you are about to commit — the same single run pipeline step 7 asks for, not an extra one for the review (`AGENTS.md` § Gate). Green is not optional and not assumed: report what it printed, including the coverage number.
+
+Do the docs of §8 **before** this run, not after, or the run will not cover what gets committed and you will owe a second one.
 
 **Then decide on a second cycle from what the fixes actually changed** — `git diff --name-only` over the fix, not from how the run felt:
 
