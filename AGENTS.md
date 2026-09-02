@@ -31,6 +31,19 @@ Git ignores repo hooks until `core.hooksPath` points at them, so a fresh clone i
 unprotected until someone runs that line. Verify with
 `bash .githooks/protected-branches.test.sh`.
 
+Then the Codex CLI, which this repo depends on directly — there is no plugin
+between the two any more:
+
+```bash
+codex --version   # must be >= the floor .claude/bin/codex-run enforces (0.146.0)
+codex login       # if `codex doctor` reports auth is not configured
+```
+
+`codex-run` refuses rather than guesses below that floor: the flags and event
+names it pins are a 0.146.0 contract, and § Codex lists what silently changes
+shape when they are wrong. `codex doctor` is the fastest way to see auth, sandbox
+and effective config in one place.
+
 Then the code index that pipeline step 0 sends you to:
 
 ```bash
@@ -329,38 +342,73 @@ test, delete an assertion, or soften a guard — that is the fix inverted.
 
 ## Codex
 
-Codex reads this same `AGENTS.md`. `.codex/config.toml` holds only its model and
-sandbox defaults.
+Codex reads this same `AGENTS.md`. It needs no plugin here: the `codex` CLI is a
+hard dependency (§ Setup) and `.claude/bin/codex-run` is the only way this repo
+calls it.
+
+`.codex/config.toml` sets the model and sandbox defaults, and it **is** layered
+over `~/.codex/config.toml` — which is worth stating because the obvious check
+says otherwise. `codex doctor`'s `config.toml` row prints only
+`~/.codex/config.toml` wherever you run it; the effective model is what tells you
+the truth:
+
+```bash
+cd <repo> && codex doctor | grep -A1 '✓ config'   # → gpt-5.6-sol, the project file
+cd ~       && codex doctor | grep -A1 '✓ config'   # → gpt-5.6-terra, the user file
+```
+
+Project `.codex/rules/` is loaded too — `codex exec --help` on `--ignore-rules`:
+*"Do not load user or project execpolicy `.rules` files"*. Hooks are the
+exception, and still silently inert (§ Codex permissions).
 
 **Codex may be invoked on your own initiative** — no human authorisation needed.
 Reach for it when a second, differently-wrong model earns its cost: challenging a
 plan (mandatory, below), refuting review findings, or a second opinion on
-something you are not sure about. Keep runs read-only (no `--write`) unless the
-human asked for edits.
+something you are not sure about.
 
 ### Driving Codex from Claude Code
 
-`/codex:review`, `/codex:adversarial-review`, `/codex:status`, `/codex:result`,
-`/codex:cancel` and `/codex:transfer` carry `disable-model-invocation: true`, so
-an agent cannot call them. (`/codex:rescue` and `/codex:setup` do **not** carry
-it — that is the trap.) Those commands are a wrapper around a Node CLI the agent
-*can* run, so when a human asks for a Codex review, drive that CLI directly:
+One command, backgrounded through the **Bash tool's own background mode**:
 
 ```bash
-CC=$(ls ~/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | tail -1)
-node "$CC" review --background --base main --scope branch
-node "$CC" adversarial-review --background --base main --scope branch
-node "$CC" status <job-id> --json && node "$CC" result <job-id> --json
+.claude/bin/codex-run review --base main      # the built-in reviewer, scoped
+.claude/bin/codex-run review --uncommitted    # …against the working tree instead
+.claude/bin/codex-run ask "<prompt>"          # free-form, forced read-only
 ```
 
-Resolve the path by glob — the plugin version directory moves. Launch it through
-the **Bash tool's own background mode**; the `--background` flag does not
-reliably return the shell. `--scope` accepts `auto`, `working-tree`, `branch`.
+It prints `thread_id=<id>` and `output=<path>`; the findings are in that file. It
+exits non-zero unless the CLI met the version floor, `codex` exited 0, **and** the
+event stream carried a terminal `turn.completed` — a thread that opened and died
+is not a run. Only then does it write the receipt the plan gate reads.
 
-**Never the `codex-rescue` sub-agent for a review.** It shells out to the generic
-`task` subcommand with a free-form prompt, bypassing the built-in reviewer
-entirely — no diff scoping, no structured findings, no verdict — then hands back
-a job id it will not follow up on.
+Call the CLI through the launcher, not directly. Everything below is why, and
+each line was found by getting it wrong:
+
+| Trap | What actually happens |
+| ---- | --------------------- |
+| `codex exec` without `</dev/null` | Prints `Reading additional input from stdin...` and hangs forever when stdin is neither a TTY nor closed |
+| `codex exec review --base main "<instructions>"` | `error: the argument '--base <BRANCH>' cannot be used with '[PROMPT]'`. Same for `--uncommitted` |
+| A prompt-only `codex exec review "<instructions>"` | Accepted, and silently an unscoped `Custom` target — the free-form path with no diff scope |
+| `--output-schema` on a review | Accepted and **ignored** (openai/codex#38545). Output is prose. Do not write a parser expecting JSON |
+| `codex exec review --sandbox read-only` | `error: unexpected argument '--sandbox' found`. Review takes its sandbox from config; only `codex exec` accepts the flag |
+| `-o FILE` to get the thread id | `-o` holds only the final message. The id needs `--json` |
+
+**Adversarial review is `ask`, not `review`.** Since custom instructions and a
+semantic target cannot be combined, scope the diff yourself and hand it over:
+
+```bash
+.claude/bin/codex-run ask "$(printf 'Argue against this change…\n\n%s' "$(git diff main...HEAD)")"
+```
+
+**Never a sub-agent that shells out to a generic Codex turn for a review.** That
+was the `codex-rescue` trap and it outlived the plugin: any free-form run used
+*as* a review — including `codex exec review "<prompt>"` and the `codex`
+tool exposed by `codex mcp-server` — loses the diff scope and the verdict.
+
+That last point is why this repo does not drive Codex over MCP at all.
+`codex mcp-server` exposes exactly two tools, `codex` and `codex-reply`, both
+free-form sessions; there is no reviewer among them. It also blocks the turn,
+which the concurrent double review in § full-review depends on not doing.
 
 ### Plan challenge — automatic, every plan
 
@@ -368,8 +416,7 @@ a job id it will not follow up on.
 `ExitPlanMode`, send the plan to Codex to be attacked, read-only:
 
 ```bash
-node "$CC" task --background --effort high "<challenge prompt + full plan text>"
-node "$CC" status <job-id> --json && node "$CC" result <job-id> --json
+.claude/bin/codex-run ask "<challenge prompt + full plan text>"
 ```
 
 Ask it to attack, not to approve: wrong assumptions, constraints missed, a
@@ -381,31 +428,51 @@ Fold in what survives; list what you rejected and why in the plan itself, so the
 human sees the disagreement rather than a plan that quietly absorbed it.
 
 Held by `.claude/hooks/plan-challenge-gate.sh` (PreToolUse on `ExitPlanMode`):
-it denies until the marker names a **Codex job Codex itself confirms exists**
-(`echo <job-id> > "$MARKER"`, checked with `status`), then consumes it, so the
-gate denies once per plan and cannot loop.
+it denies until the marker names a **Codex thread this repo can show actually ran
+here** (`echo <thread-id> > "$MARKER"`), then consumes it, so the gate denies once
+per plan and cannot loop.
 
-The job id is the whole of it. The first version took an empty file the agent
+The thread id is the whole of it. The first version took an empty file the agent
 created with `touch`: that proves nothing, and it teaches something worse — that
 the way past a `deny` is to manufacture the evidence, a habit which generalises to
-every guard added later. Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh`,
-ten fixtures; the two that matter are an empty marker and an invented job id, and
-the tenth is the one that was missing.
+every guard added later.
 
-It **fails open** if `jq`, `node`, or the Codex CLI is missing — a broken hook
-must never strand you in plan mode — so read the gate for what it is: **a stop
-for a rushed agent, never for a determined one.** Remove the hook entry from
-`.claude/settings.json` to turn it off.
+Two legs, because neither is enough alone:
 
-`node` is on that list because it was not, and the gate then denied *every* plan
-under a real hook PATH. Hooks get a minimal PATH; a Homebrew or version-manager
-`node` is not on it, so the probe exited 127 for "command not found" and the hook
-reported "Codex does not know job `<id>`" — blaming the evidence for a missing
-tool. The suite could not catch it: `run_case` stubs the companion as a `.mjs`
-run *through* `node`, and the shell running the suite always has `node`. **A
-fail-open promise is only as good as the case that strips the tool from `PATH`**,
-which is what the tenth fixture does, and it needs `jq` and `tr` left on that
-PATH or it passes for the wrong reason.
+1. **The receipt** `.codex-runs/receipts/<thread-id>`, which `codex-run` writes
+   only after a finished run. It carries the `cwd` and a finish time, so a
+   challenge from another checkout or from yesterday does not count. It is
+   self-issued, and therefore forgeable.
+2. **The rollout** Codex itself wrote under `~/.codex/sessions` for that thread.
+   This is the leg the agent does not author, found with `find` and never a `**`
+   glob — these hooks run under macOS Bash 3.2, where `shopt -s globstar` is an
+   error and `**` stays a literal.
+
+Leg 2 is not the upgrade it looks like, and the honest comparison matters: the
+probe this replaced (`codex-companion status <job>`) read a **local JSON file**
+under `~/.claude/plugins/data`, no less writable by hand than a receipt. What
+actually improved is that nothing shells out any more.
+
+Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh`, thirteen fixtures.
+The ones that carry the design: an empty marker, a receipt from another checkout,
+a receipt outside the age window, and a perfectly shaped receipt with no rollout
+behind it.
+
+It **fails open** if `jq` is missing, if the input is unreadable, or if
+`~/.codex/sessions` does not exist — the last of those skips leg 2 rather than
+denying, because `--ephemeral` and a custom `CODEX_HOME` both legitimately leave
+no session to find. A broken hook must never strand you in plan mode, so read the
+gate for what it is: **a stop for a rushed agent, never for a determined one.**
+Remove the hook entry from `.claude/settings.json` to turn it off.
+
+An earlier version of this gate shelled out to `node`, and that is the failure
+worth keeping on the record: hooks get a minimal PATH, a Homebrew or
+version-manager `node` is not on it, the probe exited 127 for "command not
+found", and the hook reported "Codex does not know job `<id>`" — denying *every*
+plan while blaming the evidence for a missing tool. Its suite could not catch it,
+because the stub it ran was a `.mjs` executed *through* `node`. **A fail-open
+promise is only as good as the case that strips the tool from `PATH`**, and the
+better fix was removing the subprocess rather than adding a check for it.
 
 A trivial or purely mechanical plan still gets a challenge: say in the plan that
 it was trivial and keep the challenge short. The gate asks for evidence that one
@@ -462,7 +529,7 @@ problem.
 | Hook | Event | Does |
 | ---- | ----- | ---- |
 | `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Blocks destructive commands, publishes, `--no-verify`, writes to secret files, writes outside the project |
-| `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | Denies until the marker names a Codex job Codex confirms ran. Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh` |
+| `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | Denies until the marker names a Codex thread with both a `codex-run` receipt and a Codex rollout behind it. Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh` |
 | `docs-review-reminder.sh` | PreToolUse `Task\|Agent` | Non-blocking nudge that docs precede review |
 | `auto-format.sh` | PostToolUse `Write\|Edit` | Formats the edited file by extension |
 

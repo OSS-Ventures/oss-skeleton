@@ -17,6 +17,7 @@
       "Bash(terraform init:*)",
       "Bash(terraform output:*)",
       "Bash(terraform show:*)",
+      "Bash(.claude/bin/codex-run:*)",
       "WebSearch"
     ]
   },

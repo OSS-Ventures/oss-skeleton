@@ -22,7 +22,7 @@ git diff --stat main...HEAD
 git status --short
 ```
 
-Pick the Codex scope from the tree: dirty → `--scope working-tree`, clean → `--scope branch`. Both reviewers must see the same set of files, so state that set explicitly in the Opus prompt.
+Pick the Codex scope from the tree: dirty → `--uncommitted`, clean → `--base main`. Both reviewers must see the same set of files, so state that set explicitly in the Opus prompt.
 
 If the tree carries modified files unrelated to the branch's work, list them separately and say they are out of scope — a finding against pre-existing work attributed to this branch wastes a fix cycle.
 
@@ -36,25 +36,26 @@ Concurrency is the point; two tool calls in a single message, never sequentially
 Agent(subagent_type: "code-reviewer", model: "opus", prompt: "<scope + file list + what the branch is trying to do>")
 ```
 
-**Codex review** — drive the CLI directly. Never the `codex-rescue` sub-agent: it calls the generic `task` subcommand with a free-form prompt, which bypasses the built-in reviewer (no diff scope, no structured findings, no verdict) and returns a job id it then refuses to poll.
+**Codex review** — `.claude/bin/codex-run`, the repo's only Codex entry point (`AGENTS.md` § Driving Codex):
 
 ```bash
-CC=$(ls ~/.claude/plugins/cache/openai-codex/codex/*/scripts/codex-companion.mjs | tail -1)
-node "$CC" review --background --base main --scope branch
+.claude/bin/codex-run review --base main        # clean tree
+.claude/bin/codex-run review --uncommitted      # dirty tree
 ```
 
-Resolve the path by glob — the version directory moves. Launch it with the Bash tool's own `run_in_background`: `--background` does not reliably return the shell.
+Launch it with the Bash tool's own `run_in_background`. It prints `thread_id=` and `output=<path>`, and exits non-zero unless the run actually finished — a Codex that opened a thread and died is a reviewer that said nothing, not a reviewer that found nothing.
 
-Add `adversarial-review` as a third reviewer only when the human asks for the design and the tradeoffs to be challenged, not just the defects. It costs a full extra run.
+**Never a free-form Codex turn used as a review.** That was the `codex-rescue` trap and it outlived the plugin: `codex exec review "<prompt>"` is accepted and silently becomes an unscoped `Custom` target, and the `codex` tool from `codex mcp-server` is the same thing with extra steps. Both lose the diff scope and the verdict.
+
+For the design and the tradeoffs rather than the defects, add a third pass with `codex-run ask` carrying the diff you scoped yourself — `review` cannot take custom instructions and a scope at once. It costs a full extra run, so only when the human asks.
 
 ## 3. Collect Codex
 
-```bash
-node "$CC" status <job-id> --json
-node "$CC" result <job-id> --json
-```
+Read the `output=` path the run printed. Poll spaced out, not in a tight loop.
 
-Poll spaced out, not in a tight loop. If the job fails or returns nothing usable, say so and continue with the Opus findings alone — one reviewer's silence is a fact to report, not a reason to stall.
+**Codex returns prose, not JSON** — `[P1] summary — path:line` blocks with a paragraph each. `--output-schema` is accepted on the review path and then ignored (openai/codex#38545), so do not add it and do not write a parser expecting objects.
+
+If the run exits non-zero or returns nothing usable, say so and continue with the Opus findings alone — one reviewer's silence is a fact to report, not a reason to stall.
 
 ## 4. Cross-challenge — each finding goes to the other model
 
@@ -68,13 +69,13 @@ Batch per side, not per finding: one call carrying that side's whole list. Both 
 Agent(subagent_type: "code-reviewer", model: "opus", prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
 ```
 
-**Opus findings → Codex** — the generic `task` subcommand is correct here (a free-form claim, not a diff review), read-only, no `--write`:
+**Opus findings → Codex** — `ask` is correct here (a free-form claim, not a diff review); it forces `--sandbox read-only`:
 
 ```bash
-node "$CC" task --background --effort high "Refute each of these findings against the real code in this repo. For each: quote the code that confirms or refutes it, and give a concrete failure scenario or say there is none. Default to REFUTED when uncertain. <findings>"
+.claude/bin/codex-run ask "Refute each of these findings against the real code in this repo. For each: quote the code that confirms or refutes it, and give a concrete failure scenario or say there is none. Default to REFUTED when uncertain. <findings>"
 ```
 
-Then collect with `status` / `result` as in §3.
+Then read its `output=` path as in §3.
 
 Skip the challenge for findings **both reviewers raised independently** — that cross-check already happened. Everything else gets challenged, including findings that look obviously right; the ones that survive an adversarial pass are the ones worth a fix cycle.
 
@@ -137,7 +138,7 @@ Then, in order: what was dropped and why (naming the quote that refuted it); wha
 
 ## Never
 
-- The `codex-rescue` sub-agent for a review (see §2) — it bypasses the built-in reviewer entirely
+- A free-form Codex turn used as a review (see §2) — `codex exec review "<prompt>"`, the MCP `codex` tool, or any sub-agent that shells out to one. All three drop the diff scope
 - `git commit --no-verify`, `git push --no-verify`, `git add -A`, or a commit on `main`
 - Reporting a fix whose gate you did not run
 - **Ending the review with a fix uncommitted** — a finding you fixed only in the working tree is a finding nobody else will ever see, and the next reader diffs reviewed code against a report describing code that no longer exists. If something genuinely blocks the commit, say what and stop there; do not report the review as complete.
