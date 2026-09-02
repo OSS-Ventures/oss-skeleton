@@ -1,6 +1,6 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project code-reviewer on Opus and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Use ONLY when the user explicitly asked for a full, double, adversarial, or Opus+Codex review — never on your own initiative, and never as the default review for a change.
+description: Two independent reviews of the same diff — the project code-reviewer on Opus and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff crosses the size and sensitivity threshold in AGENTS.md § full-review, or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which of the three in the report. Not the default review for a small change.
 ---
 
 # Full review
@@ -11,9 +11,17 @@ Two reviewers on one diff, each one's findings handed to the other to refute, an
 
 **User-triggered, for cost — not for permission.** Codex runs freely elsewhere (`AGENTS.md` § Codex); this skill is expensive, spending two full reviews plus a challenge pass on every finding.
 
-An agent may invoke it, but **only on an explicit request from the user** — `/full-review`, or "give this a full review", "double review this", "have Codex and Opus both look at it" in their own words. Anything short of that gets the ordinary review cycle (pipeline step 5), including a change that merely *looks* like it deserves more scrutiny. "This diff is risky enough to justify it" is exactly the reasoning this rule exists to refuse: the budget is the user's to spend, and a skill that talks itself into spending it has no budget at all.
+An agent may invoke it through **three doors** (`AGENTS.md` § full-review holds the authoritative version):
 
-There is no longer a `disable-model-invocation` lock. That flag made the rule unbreakable and also unusable — a user asking an agent for a full review could not get one. The rule now lives here, in prose, which means it binds only as far as it is read: if you are reaching for this skill, the user's own words are the thing to check first.
+1. **The user asked** — `/full-review`, or "give this a full review", "double review this", "have Codex and Opus both look at it" in their own words.
+2. **The diff crosses the threshold in `AGENTS.md` § full-review** — a file count, a line count, and a short list of paths this project cannot get wrong. A standing authorisation, so no per-change permission is needed.
+3. **Your judgement** — a key feature, a critical debug, a change whose failure would be expensive to discover later. No authorisation needed here either.
+
+**Open the report by naming the door, and for door three name the reason in one line.** That is the whole of what replaces the old lock. A discretion that has to state its ground stays auditable and can be overruled next time; a silent one is a blank cheque, and the two full reviews land on the human's budget either way.
+
+Below every trigger and with no reason to reach for door three, the ordinary review cycle (pipeline step 5) is the default. It is a small diff in the wrong place that door three exists for — not a large diff you feel good about reviewing twice.
+
+There is no longer a `disable-model-invocation` lock. That flag made the rule unbreakable and also unusable — a user asking an agent for a full review could not get one. The rule is prose now, which means it binds as far as it is read.
 
 Read the project's conventions from `AGENTS.md` — this repo's single source of truth. Where this says "the gate", read the gate table in `AGENTS.md` (`npm test`, `make all`, `cargo test`, `pytest`, whatever the repo actually runs). If there is no gate, say so plainly rather than inventing one: an unrun gate reported as green is among the failures this skill exists to prevent.
 
@@ -133,6 +141,11 @@ Then **commit and push what survived, onto the branch under review** — the sam
 **Do not merge**, and do not close the PR. Landing the fixes is the review finishing its job; deciding the change ships is the human's.
 
 ## Report shape
+
+Open with **which door this run came through** (§ above) — and if it was door
+three, your own judgement, the one-line reason. First line, before the findings:
+it is the only part of the report a human can use to overrule the decision to
+spend two reviews here.
 
 | Finding | Raised by | Challenged by | Verdict | Action |
 | ------- | --------- | ------------- | ------- | ------ |

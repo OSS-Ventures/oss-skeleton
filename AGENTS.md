@@ -491,17 +491,46 @@ and the surviving fixes committed and pushed to the PR.
 A second cycle runs only if the fixes touched production code; tests-and-docs-only
 fixes stop there. Same rule as the ordinary review cycle above.
 
-It costs two full reviews plus a challenge pass, so **the user triggers it** —
-an agent may run it, but only on an explicit request (`/full-review`, or asking
-for a double or adversarial review in their own words). Step 5 of the pipeline is
-the default for everything else, including a diff that looks like it deserves
-more.
+It costs two full reviews plus a challenge pass, so it is not the default. **Three
+doors:**
 
-It used to carry `disable-model-invocation: true`. That made the budget rule
-unbreakable and also unusable, since a user asking an agent for a full review
-could not get one. The rule is prose now, which is weaker on purpose: it binds as
-far as it is read, and the thing to read is what the user actually asked for —
-not your own estimate of how risky the change is.
+- **The user asked** — `/full-review`, or "double review this", "have Codex and
+  Opus both look at it" in their own words.
+- **The diff crosses the threshold below** — a standing authorisation, written
+  here, so no per-change permission is needed.
+- **Your judgement** — a key feature, a critical debug, a change whose failure
+  would be expensive to discover later. No authorisation needed for this either.
+  **Say which door you came through, and for this one say why, in one line.** A
+  discretion that has to name its ground stays auditable; a silent one is a blank
+  cheque, and the cost lands on the human either way.
+
+Read the threshold off `git diff --stat main...HEAD` rather than off how much
+work the change felt like — not because judgement is unwelcome, but because a
+number you can check beats a feeling you cannot. Any one trigger is enough; tune
+per project:
+
+| Trigger | Default |
+| ------- | ------- |
+| Production source files changed | ≥ 5 |
+| Lines changed in production source | ≥ 200 |
+| A new module, subsystem, or public interface | any |
+| A change under `terraform/`, `.githooks/`, or `.claude/hooks/` | any |
+| `<auth, payments, migrations — whatever this project cannot get wrong>` | any |
+
+Tests, fixtures and docs do not count toward the counts: a large test file is not
+a large risk, and counting it would make the threshold trip on exactly the diffs
+§ Review cycle says to stop reviewing.
+
+Below every trigger, the ordinary review cycle is the default — but door three is
+open, and a small diff in the wrong place is exactly what it is for. What keeps
+it honest is the naming, not a prohibition: "full review, door three — this is
+the auth path" is a decision the human can overrule next time. "Full review"
+with no reason given is the one to distrust.
+
+It used to carry `disable-model-invocation: true`. That made the rule unbreakable
+and also unusable, since a user asking an agent for a full review could not get
+one. The rule is prose now, which is weaker on purpose: it binds as far as it is
+read.
 
 ### Codex permissions
 
