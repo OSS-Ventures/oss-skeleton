@@ -58,6 +58,49 @@ gitignored — the index is per-clone, never committed. This skeleton carries no
 source in a language CodeGraph parses, so `init` is worth running once the clone
 has real code in it, not before.
 
+### Install ECC — recommended, once per machine
+
+[ECC](https://github.com/affaan-m/ECC) is the agent harness this skeleton assumes
+around it: agents, skills, commands and language rule packs. The pipeline works
+without it; it works better with it.
+
+```bash
+npx ecc-universal setup      # guided; handles the plugin install and updates
+```
+
+**One install method, never two.** ECC's own documentation says *"Do not stack
+install methods"* — the plugin path and `./install.sh` place files in different
+locations, and stacking them leaves two copies that drift. Install **only** from
+the official repository or npm package: the project warns that *"third-party
+re-uploads and unofficial mirrors are not maintained or reviewed by the project
+and may contain malware"*.
+
+It installs **per machine**, into `~/.claude/`, not into the clone. So a fresh
+clone of this skeleton does not bring it, and this line is a recommendation to
+the human rather than a step an agent can complete.
+
+**What it does to this repo's single-source-of-truth rule**, stated plainly
+because it is a real cost and not a hypothetical one: ECC ships rule packs into
+`~/.claude/rules/ecc/`, which is a second place project-shaped instructions live.
+Measured on one real machine — both `~/.claude/rules/common/` and
+`~/.claude/rules/ecc/common/` present, ten files each:
+
+```bash
+diff ~/.claude/rules/common/git-workflow.md ~/.claude/rules/ecc/common/git-workflow.md
+# < Note: Attribution disabled globally via ~/.claude/settings.json.
+# > Note: To disable co-author attribution on commits, set "includeCoAuthoredBy": false …
+#   (Claude Code appends Co-Authored-By by default; ECC does not ship this setting)
+```
+
+Two loaded rule files contradicting each other on a checkable fact. Neither is
+obviously stale, and nothing type-checks either. So: **keep one rules directory,
+delete the other**, and when ECC's guidance and this `AGENTS.md` disagree, this
+file wins — it is the one that describes *this* project.
+
+`.claude/agents/` here also takes precedence over ECC's user-level agents, which
+is deliberate: this repo's `code-reviewer` is tuned to its own conventions and its
+own severity vocabulary.
+
 Then: `<install deps>`, `<start services>`, `<seed data>`.
 
 ## Docs map
@@ -221,7 +264,8 @@ Docs land in the same commit as the code.
 
 ### 5. Code review
 
-Spawn the `code-reviewer` sub-agent on **all** modified files, docs included.
+Spawn the `code-reviewer` sub-agent (`.claude/agents/code-reviewer.md`) on
+**all** modified files, docs included.
 Challenge each finding against the real code and apply only what survives — false
 positives are common. Detail in § Review cycle.
 
