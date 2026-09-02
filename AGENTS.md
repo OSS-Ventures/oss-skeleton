@@ -230,6 +230,26 @@ than a body in one language.
 Titles stay English-only: they are one line and they live in lists, where a
 bilingual title is unreadable.
 
+**Three sections are required**, in both languages, after the description:
+
+| English | Français | Holds |
+| ------- | -------- | ----- |
+| `## Next steps` | `## Prochaines étapes` | What is not done, and who does it next |
+| `## What you need to know` | `## Ce qu'il faut savoir` | What the reader would otherwise find out the hard way |
+| `## Limitations` | `## Limitations` | What this does not do, what was not verified, what is known broken |
+
+These three are mandatory because they are the three a writer drops first: by the
+time the work is done they read as admissions rather than as content, and the
+person they were for is the one who merges without them and finds out later.
+
+**"None" is a valid answer, and it is written out.** An absent heading is
+ambiguous between "nothing to say here" and "forgot", and the reader cannot tell
+which — so the heading stays and says `None`.
+
+`## Limitations` is the one to keep honest. Anything the work does not cover, and
+anything claimed but not actually verified, belongs there rather than in a
+sentence phrased to survive a skim.
+
 **Every PR links the issue from step 1**, in its body:
 
 - `Closes #<n>` on the PR that finishes the plan.
