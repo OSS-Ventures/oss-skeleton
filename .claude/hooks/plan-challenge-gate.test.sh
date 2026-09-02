@@ -5,6 +5,12 @@
 #
 # The Codex CLI is stubbed through CODEX_COMPANION, so "does this job exist" is
 # deterministic and the suite needs neither the plugin nor a network.
+#
+# That stub is also this suite's blind spot, and worth knowing before adding a
+# case: it is a .mjs the hook runs *through* node, so every `run_case` silently
+# depends on node being on PATH. A fail-open leg for a tool the suite itself
+# needs can only be tested by stripping it from PATH by hand — see the last two
+# cases.
 set -uo pipefail
 
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/plan-challenge-gate.sh"
@@ -91,6 +97,36 @@ if [ -z "$out" ]; then
 else
   echo "  FAIL no jq should fail open, got: ${out:0:120}"
   FAIL=$((FAIL + 1))
+fi
+
+# No node, but jq present — the leg the rest of this suite structurally cannot
+# reach, because `run_case` stubs the companion as a .mjs the hook runs *through*
+# node, and the shell running the suite always has node on PATH. That blind spot
+# is why the hook shipped denying every plan under a real hook PATH: node exited
+# 127, and the hook reported "Codex does not know job <id>".
+#
+# Everything the hook touches before and after the node probe has to be on this
+# PATH, or the case passes for the wrong reason: without jq the jq check fires
+# first, and without tr the marker read dies at line 69 — either way the node leg
+# is never evaluated and the test proves something other than its own name.
+NONODE="$TMPROOT/nonode"
+mkdir -p "$NONODE"
+for tool in cat jq tr rm; do
+  bin=$(command -v "$tool") && ln -sf "$bin" "$NONODE/$tool"
+done
+if env PATH="$NONODE" sh -c 'command -v node' >/dev/null 2>&1; then
+  echo "  SKIP no node: node is reachable on the stripped PATH"
+else
+  echo "job-real" >"$(marker_for s8)"
+  out=$(printf '{"session_id":"s8"}' \
+    | env PATH="$NONODE" TMPDIR="$TMPROOT" CODEX_COMPANION="$STUB" /bin/bash "$HOOK" 2>&1)
+  if [ -z "$out" ]; then
+    echo "  ok   no node allows"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL no node should fail open, got: ${out:0:120}"
+    FAIL=$((FAIL + 1))
+  fi
 fi
 
 echo "  $PASS passed, $FAIL failed"

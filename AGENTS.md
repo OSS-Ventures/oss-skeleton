@@ -389,12 +389,23 @@ The job id is the whole of it. The first version took an empty file the agent
 created with `touch`: that proves nothing, and it teaches something worse — that
 the way past a `deny` is to manufacture the evidence, a habit which generalises to
 every guard added later. Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh`,
-nine fixtures, the two that matter being an empty marker and an invented job id.
+ten fixtures; the two that matter are an empty marker and an invented job id, and
+the tenth is the one that was missing.
 
-It still **fails open** if `jq` or the Codex CLI is missing — a broken hook must
-never strand you in plan mode — so read the gate for what it is: **a stop for a
-rushed agent, never for a determined one.** Remove the hook entry from
+It **fails open** if `jq`, `node`, or the Codex CLI is missing — a broken hook
+must never strand you in plan mode — so read the gate for what it is: **a stop
+for a rushed agent, never for a determined one.** Remove the hook entry from
 `.claude/settings.json` to turn it off.
+
+`node` is on that list because it was not, and the gate then denied *every* plan
+under a real hook PATH. Hooks get a minimal PATH; a Homebrew or version-manager
+`node` is not on it, so the probe exited 127 for "command not found" and the hook
+reported "Codex does not know job `<id>`" — blaming the evidence for a missing
+tool. The suite could not catch it: `run_case` stubs the companion as a `.mjs`
+run *through* `node`, and the shell running the suite always has `node`. **A
+fail-open promise is only as good as the case that strips the tool from `PATH`**,
+which is what the tenth fixture does, and it needs `jq` and `tr` left on that
+PATH or it passes for the wrong reason.
 
 A trivial or purely mechanical plan still gets a challenge: say in the plan that
 it was trivial and keep the challenge short. The gate asks for evidence that one
