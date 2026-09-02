@@ -491,9 +491,17 @@ and the surviving fixes committed and pushed to the PR.
 A second cycle runs only if the fixes touched production code; tests-and-docs-only
 fixes stop there. Same rule as the ordinary review cycle above.
 
-It carries `disable-model-invocation: true` — a budget lock, not a permission
-lock. It costs two full reviews plus a challenge pass, so a human triggers it;
-step 5 of the pipeline is the default.
+It costs two full reviews plus a challenge pass, so **the user triggers it** —
+an agent may run it, but only on an explicit request (`/full-review`, or asking
+for a double or adversarial review in their own words). Step 5 of the pipeline is
+the default for everything else, including a diff that looks like it deserves
+more.
+
+It used to carry `disable-model-invocation: true`. That made the budget rule
+unbreakable and also unusable, since a user asking an agent for a full review
+could not get one. The rule is prose now, which is weaker on purpose: it binds as
+far as it is read, and the thing to read is what the user actually asked for —
+not your own estimate of how risky the change is.
 
 ### Codex permissions
 
