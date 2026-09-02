@@ -1,0 +1,37 @@
+# CI calls the same Makefile targets a developer runs (AGENTS.md § Gate), and
+# names no tool of its own, so CI and local cannot drift.
+#
+# Two jobs on purpose. `make all` is red on the unfilled skeleton by design, so
+# on this repo `make harness` is the check that carries a signal. On a filled
+# project both are green, and `all` runs the harness a second time.
+name: gate
+
+# Least privilege, declared here rather than inherited: this file is copied into
+# every project, and a copy landing in an org whose default is write would hand a
+# read-write GITHUB_TOKEN to a job that runs whatever the Makefile says — which
+# in a filled project means third-party install hooks.
+permissions:
+  contents: read
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  harness:
+    name: make harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make harness
+
+  gate:
+    name: make all
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # <toolchain setup goes here once the stack exists: actions/setup-node,
+      #  actions/setup-python, hashicorp/setup-terraform, … — the versions the
+      #  project pins, not the runner's defaults>
+      - run: make all

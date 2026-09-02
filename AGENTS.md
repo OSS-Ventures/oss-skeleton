@@ -19,6 +19,13 @@ Replace the `<…>` placeholders when this skeleton is cloned into a real projec
 
 ## Setup
 
+Start a project with a template copy, not a clone — a copy begins with one
+commit, a clone carries this skeleton's own history into every project:
+
+```bash
+gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone
+```
+
 Once per clone, before anything else:
 
 ```bash
@@ -417,7 +424,12 @@ repo cares most about preventing.
 | Tests    | `<test cmd>`                   |
 | Coverage | `<coverage cmd>`               |
 | IaC      | `<fmt -check + validate>`      |
-| **All**  | **`make all`** — the rows above, in order |
+| Harness  | `make harness` — the guard suites, filled in already |
+| **All**  | **`make all`** — the rows above except `Tests`, in parallel |
+
+`Tests` is absent from `make all` on purpose: `Coverage` runs the same suite with
+the threshold attached, so listing both would run it twice. `Tests` is for the
+tight loop of step 3, where the coverage pass is dead weight.
 
 The individual rows are for the tight loop while writing; `make all` is what
 authorises a commit.
@@ -450,15 +462,20 @@ first, which is what you want from a gate. The cost is interleaved output:
 detects it and uses it when present. `brew install make && gmake all` is how to
 get readable parallel output on a Mac.
 
-The `Makefile` ships with every target **failing until it is filled in**, and
-`make all` on a fresh clone is red on purpose. A gate that passes because nobody
-wrote it yet is exactly the "unrun gate reported as green" above, and a red one
-is the correct answer to "is this project's gate ready?".
+The `Makefile` ships with every **placeholder** target failing until it is
+filled in, and `make all` on a fresh clone is red on purpose. A gate that passes
+because nobody wrote it yet is exactly the "unrun gate reported as green" above,
+and a red one is the correct answer to "is this project's gate ready?".
+`harness` is the one target that needs no filling in — it runs this repo's own
+guard suites — so it is green from the first copy.
 
 **CI calls `make all` too.** Not a job that happens to run the same tools — the
 same target, so the two cannot drift. A CI config that re-lists the steps will
 disagree with the Makefile eventually, and it will disagree silently, in the
-direction of CI being greener than your machine.
+direction of CI being greener than your machine. `.github/workflows/gate.yml`
+ships with two jobs, `make harness` and `make all`, and names no tool of its
+own. On this skeleton the second is red by design and the first is the signal;
+on a filled project both are green, and `all` runs the harness a second time.
 
 **The run that counts is the one covering the commit.** A gate that passed before
 docs were written, before review fixes landed, or before a rebase, has verified a
