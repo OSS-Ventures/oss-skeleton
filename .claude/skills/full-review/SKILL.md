@@ -1,7 +1,6 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project code-reviewer on Opus and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Use when a human asks for a full, double, or Opus+Codex review of the current branch.
-disable-model-invocation: true
+description: Two independent reviews of the same diff — the project code-reviewer on Opus and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Use ONLY when the user explicitly asked for a full, double, adversarial, or Opus+Codex review — never on your own initiative, and never as the default review for a change.
 ---
 
 # Full review
@@ -10,7 +9,11 @@ Two reviewers on one diff, each one's findings handed to the other to refute, an
 
 **One pass by default** — the rigour comes from the cross-challenge in §4, not from repeating the review. A second cycle runs only when the fixes touched production code, never for a tests-and-docs-only fix (§7).
 
-**Human-triggered, for cost — not for permission.** Codex runs freely elsewhere (`AGENTS.md` § Codex); this skill is gated because it spends two full reviews plus a challenge pass on every finding. If the human did not type `/full-review` or ask for a double review in their own words, run the ordinary review cycle instead. The `disable-model-invocation` flag is a second lock on that same budget rule.
+**User-triggered, for cost — not for permission.** Codex runs freely elsewhere (`AGENTS.md` § Codex); this skill is expensive, spending two full reviews plus a challenge pass on every finding.
+
+An agent may invoke it, but **only on an explicit request from the user** — `/full-review`, or "give this a full review", "double review this", "have Codex and Opus both look at it" in their own words. Anything short of that gets the ordinary review cycle (pipeline step 5), including a change that merely *looks* like it deserves more scrutiny. "This diff is risky enough to justify it" is exactly the reasoning this rule exists to refuse: the budget is the user's to spend, and a skill that talks itself into spending it has no budget at all.
+
+There is no longer a `disable-model-invocation` lock. That flag made the rule unbreakable and also unusable — a user asking an agent for a full review could not get one. The rule now lives here, in prose, which means it binds only as far as it is read: if you are reaching for this skill, the user's own words are the thing to check first.
 
 Read the project's conventions from `AGENTS.md` — this repo's single source of truth. Where this says "the gate", read the gate table in `AGENTS.md` (`npm test`, `make all`, `cargo test`, `pytest`, whatever the repo actually runs). If there is no gate, say so plainly rather than inventing one: an unrun gate reported as green is among the failures this skill exists to prevent.
 
