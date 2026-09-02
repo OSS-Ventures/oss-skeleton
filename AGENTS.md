@@ -350,6 +350,24 @@ refuse.
 A second commit gets a second run. That is not the gate running twice; that is
 two commits.
 
+**Everything that can run at once does.** The gate runs once per commit, so the
+only thing left worth optimising is how long that once takes. `make all` recurses
+with `-j`, so the parallelism is the default rather than a flag someone has to
+remember. Measured on four stub targets sleeping a second each: **4.06s
+sequential, 1.09s through `all`** (`make -f <stub> lint types coverage iac` vs
+`make -f <stub> all`).
+
+Move a target out of `PARALLEL` in the `Makefile` the moment it contends for a
+real resource — a fixed port, a test database, a shared build directory, a
+lockfile. Two targets writing the same path do not fail cleanly; they fail
+intermittently, and an intermittent gate is worse than a slow one.
+
+A parallel failure prints **every** broken target rather than stopping at the
+first, which is what you want from a gate. The cost is interleaved output:
+`--output-sync` arrived in GNU make 4.0 and macOS ships 3.81, so the `Makefile`
+detects it and uses it when present. `brew install make && gmake all` is how to
+get readable parallel output on a Mac.
+
 The `Makefile` ships with every target **failing until it is filled in**, and
 `make all` on a fresh clone is red on purpose. A gate that passes because nobody
 wrote it yet is exactly the "unrun gate reported as green" above, and a red one
