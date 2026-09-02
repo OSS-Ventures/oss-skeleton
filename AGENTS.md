@@ -30,6 +30,7 @@ Once per clone, before anything else:
 
 ```bash
 git config core.hooksPath .githooks
+make doctor                       # says what is still missing, and exits 1
 ```
 
 This activates the protected-branch guard (`.githooks/`), which is what actually
@@ -47,9 +48,21 @@ codex login       # if `codex doctor` reports auth is not configured
 ```
 
 `codex-run` refuses rather than guesses below that floor: the flags and event
-names it pins are a 0.146.0 contract, and § Codex lists what silently changes
-shape when they are wrong. `codex doctor` is the fastest way to see auth, sandbox
-and effective config in one place.
+names it pins are a 0.146.0 contract, and `docs/codex.md` lists what silently
+changes shape when they are wrong. `codex doctor` is the fastest way to see auth,
+sandbox and effective config in one place.
+
+**`make doctor` is the check that a clone is actually set up**, and it exists
+because every guard in this repo fails open. A missing `jq` disables every
+`.claude/hooks` guard silently; a `core.hooksPath` nobody set leaves `main`
+unprotected while every rule in this file still says it is guarded. A guard that
+fails open needs something that notices, or its failure mode is
+indistinguishable from working. `✗` lines are blocking and exit 1; `·` lines are
+informational.
+
+It asks `codex-run check` rather than `command -v codex`, so the answer is the
+launcher's own version floor and cannot drift from it — a CLI that is present
+and too old fails every later run, which is not "set up".
 
 Then the code index that pipeline step 0 sends you to:
 
@@ -58,12 +71,10 @@ codegraph install   # once per machine — wires the MCP server into Claude Code
 codegraph init      # once per clone — creates .codegraph/ and builds the graph
 ```
 
-Two separate steps, and the first one indexes nothing: `install` only writes
-agent config, `init` is what builds the graph. From there a file watcher keeps it
-current, so there is no re-index command in the pipeline. `.codegraph/` is
-gitignored — the index is per-clone, never committed. This skeleton carries no
-source in a language CodeGraph parses, so `init` is worth running once the clone
-has real code in it, not before.
+Two separate steps, and the first indexes nothing: `install` only writes agent
+config, `init` builds the graph. A file watcher then keeps it current, so there
+is no re-index command. `.codegraph/` is gitignored — per-clone, never committed
+— and `init` is worth running once the clone has real code in it, not before.
 
 ### Install ECC — recommended, once per machine
 
@@ -86,41 +97,21 @@ It installs **per machine**, into `~/.claude/`, not into the clone. So a fresh
 clone of this skeleton does not bring it, and this line is a recommendation to
 the human rather than a step an agent can complete.
 
-**What it does to this repo's single-source-of-truth rule**, stated plainly
-because it is a real cost and not a hypothetical one: ECC ships rule packs into
-`~/.claude/rules/ecc/`, which is a second place project-shaped instructions live.
-Measured on one real machine — both `~/.claude/rules/common/` and
-`~/.claude/rules/ecc/common/` present, ten files each:
+**What it costs, stated plainly because it is real:** ECC ships rule packs into
+`~/.claude/rules/ecc/`, a second place project-shaped instructions live. Two
+copies of one rule file have been observed contradicting each other on a
+checkable fact (`docs/decisions.md`). So: **keep one rules directory, delete the
+other**, and when ECC's guidance and this `AGENTS.md` disagree, **this file
+wins** — it is the one that describes *this* project.
 
-```bash
-diff ~/.claude/rules/common/git-workflow.md ~/.claude/rules/ecc/common/git-workflow.md
-# < Note: Attribution disabled globally via ~/.claude/settings.json.
-# > Note: To disable co-author attribution on commits, set "includeCoAuthoredBy": false …
-#   (Claude Code appends Co-Authored-By by default; ECC does not ship this setting)
-```
-
-Two loaded rule files contradicting each other on a checkable fact. Neither is
-obviously stale, and nothing type-checks either. So: **keep one rules directory,
-delete the other**, and when ECC's guidance and this `AGENTS.md` disagree, this
-file wins — it is the one that describes *this* project.
-
-ECC also ships an agent named `code-reviewer`, and so did this repo, which made
-the two indistinguishable by name. Measured once, Claude Code 2.1.258: spawning
-`code-reviewer` got ECC's (CRITICAL/HIGH vocabulary, no mention of this file).
-That is not evidence against the documented precedence — the sub-agents docs'
-scope table ranks `.claude/agents/` above `~/.claude/agents/` on a name clash —
-because the project file had never been loaded: `.claude/agents/` was created
-mid-session, and the same docs name that as the case their file watcher does not
-cover ("the watcher covers only directories that existed when the session
-started"). Observed in that session, though the docs scope `/reload-skills` to
-skills and commands: it made the new agent spawnable without a restart. The
-rename makes precedence moot either way: this repo's reviewer is
-**`oss-reviewer`**, a name ECC does not use. It is tuned to this file's
-conventions and severity vocabulary, so do not substitute ECC's for it.
+ECC also ships an agent named `code-reviewer`; this repo's is **`oss-reviewer`**,
+renamed after the two collided, and it is tuned to this file's conventions and
+severity vocabulary. Do not substitute ECC's for it.
 
 **A clone's first agent file needs `/reload-skills` or a new session before it
-can be spawned.** Edits to a file the watcher already covers are live within
-seconds, per the docs — not measured here.
+can be spawned** — the sub-agents docs' file watcher covers only directories that
+existed at session start. Edits to a file it already covers are live in
+seconds.
 
 Then: `<install deps>`, `<start services>`, `<seed data>`.
 
@@ -131,9 +122,16 @@ section of this file is growing into reference material, it belongs in a doc.
 
 | Doc | Covers |
 | --- | ------ |
+| `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's two legs |
+| `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
 | `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
 | `<docs/data-model.md>` | `<entities, invariants>` |
 | `<docs/infrastructure.md>` | `<what is managed where, deploy contract, rollback>` |
+
+**A decision that cost something to learn goes in `docs/decisions.md`**, not into
+a paragraph here explaining what an earlier version got wrong. This file tells an
+agent what to do; a reader who wants to know why a rule has its shape goes there.
+That split is what keeps this file readable as it accumulates rules.
 
 ## LLM Docs
 
@@ -226,35 +224,22 @@ turned out unnecessary — strike it (`- [x] ~~…~~ not needed: <why>`), becaus
 thing you decided against is the part a reader six months out cannot reconstruct.
 
 **Neither plans nor specs are ever committed to this repo.** The plan file is
-scratch and lives outside the tree (`~/.claude/plans/…`). A plan committed
-alongside the code starts rotting the moment the code diverges from it, silently,
-because nothing type-checks a plan — the same failure the prose rules in
-§ Conventions exist for, with a whole document's surface instead of a sentence's.
-The issue is the durable record, and unlike a file it carries the discussion and
-a number the PRs can point at.
+scratch, outside the tree (`~/.claude/plans/…`): a committed plan rots the moment
+the code diverges from it, silently, because nothing type-checks a plan. The
+issue is the durable record, and it carries the discussion and a number the PRs
+point at.
 
 The body carries the agreed plan **and the Codex objections you rejected, with
-why**. That disagreement is the most useful thing in the issue six months later
-and the first thing a plan file loses.
-
-If the plan changes materially after sign-off, comment on the issue rather than
-editing it into agreement with what you ended up doing. The issue is a record,
-not a document to keep tidy.
+why** — the most useful thing in the issue six months later, and the first thing
+a plan file loses. If the plan changes materially after sign-off, comment on the
+issue rather than editing it into agreement with what you ended up doing.
 
 **Always branch. Never commit to `main`.** Use a worktree only when you need
-isolation, and create it only under `<repo-root>/worktrees/<name>` (create
-`worktrees/` first, and gitignore it). Never `/tmp`, never `~/.worktrees`, never
-`.claude/worktrees`.
-
-Env and secret files are gitignored, so a fresh worktree has none: copy them in at
-creation (`cp .env <worktree>/`, plus any local override the project uses). This
-matters beyond convenience — if local services read their ports or hostnames from
-that file, a worktree without it silently binds the *default* port instead of the
-one the rest of your setup expects, and you debug the wrong process. Then run
-dev/test commands from inside the worktree.
-
-**Every command you hand the developer includes the absolute worktree path**:
-`cd /abs/path/to/worktree && …`.
+isolation, and only under `<repo-root>/worktrees/<name>` — never `/tmp`, never
+`~/.worktrees`. Copy the gitignored env files in at creation (`cp .env
+<worktree>/`): a worktree without them silently binds default ports, and you
+debug the wrong process. Run every command from inside it, and **hand the
+developer the absolute path**: `cd /abs/path/to/worktree && …`.
 
 ### 2. Build
 
@@ -334,13 +319,10 @@ straight to theirs:
 …
 ```
 
-English first because it is this repo's own language and what a stranger reads.
-The French is a **translation, not a summary** — the temptation is to shorten the
-second pass, and a body whose two halves disagree about what was decided is worse
-than a body in one language.
-
-Titles stay English-only: they are one line and they live in lists, where a
-bilingual title is unreadable.
+English first, and the French is a **translation, not a summary**: a body whose
+two halves disagree about what was decided is worse than a body in one language.
+Titles stay English-only — they live in lists, where a bilingual title is
+unreadable.
 
 **Three sections are required**, in both languages, after the description:
 
@@ -354,13 +336,10 @@ These three are mandatory because they are the three a writer drops first: by th
 time the work is done they read as admissions rather than as content, and the
 person they were for is the one who merges without them and finds out later.
 
-**"None" is a valid answer, and it is written out.** An absent heading is
-ambiguous between "nothing to say here" and "forgot", and the reader cannot tell
-which — so the heading stays and says `None`.
-
-`## Limitations` is the one to keep honest. Anything the work does not cover, and
-anything claimed but not actually verified, belongs there rather than in a
-sentence phrased to survive a skim.
+**"None" is a valid answer, and it is written out** — an absent heading is
+ambiguous between "nothing to say" and "forgot". `## Limitations` is the one to
+keep honest: anything not covered, and anything claimed but not verified, belongs
+there rather than in a sentence phrased to survive a skim.
 
 **A PR that has an issue links it**, in its body — and a fix or small feature
 that never needed one (step 1) links nothing and says so in a line:
@@ -402,14 +381,10 @@ promised that was dropped or deferred — with the reason. An issue that closes
 without a word ends the record mid-sentence, and the plan it held is exactly what
 the next reader came for.
 
-Two failures, opposite and both easy:
-
-- **Closing an issue a merge only partly delivered**, because a PR merging feels
-  like finishing. Read the issue against what actually shipped, not against how
-  done the work feels.
-- **Leaving a delivered issue open** because the interesting part is over. That
-  is the same drop as an uncommitted fix after a review: work nobody else can see
-  is work that did not happen.
+Two failures, opposite and both easy: **closing an issue a merge only partly
+delivered**, because a PR merging feels like finishing; and **leaving a delivered
+issue open** because the interesting part is over. Read the issue against what
+actually shipped, not against how done the work feels.
 
 ## Gate
 
@@ -425,6 +400,7 @@ repo cares most about preventing.
 | Coverage | `<coverage cmd>`               |
 | IaC      | `<fmt -check + validate>`      |
 | Harness  | `make harness` — the guard suites, filled in already |
+| Setup    | `make doctor` — not part of the gate; see § Setup |
 | **All**  | **`make all`** — the rows above except `Tests`, in parallel |
 
 `Tests` is absent from `make all` on purpose: `Coverage` runs the same suite with
@@ -447,9 +423,7 @@ two commits.
 **Everything that can run at once does.** The gate runs once per commit, so the
 only thing left worth optimising is how long that once takes. `make all` recurses
 with `-j`, so the parallelism is the default rather than a flag someone has to
-remember. Measured on four stub targets sleeping a second each: **4.06s
-sequential, 1.09s through `all`** (`make -f <stub> lint types coverage iac` vs
-`make -f <stub> all`).
+remember (the measurement is in `docs/decisions.md`).
 
 Move a target out of `PARALLEL` in the `Makefile` the moment it contends for a
 real resource — a fixed port, a test database, a shared build directory, a
@@ -473,9 +447,15 @@ guard suites — so it is green from the first copy.
 same target, so the two cannot drift. A CI config that re-lists the steps will
 disagree with the Makefile eventually, and it will disagree silently, in the
 direction of CI being greener than your machine. `.github/workflows/gate.yml`
-ships with two jobs, `make harness` and `make all`, and names no tool of its
-own. On this skeleton the second is red by design and the first is the signal;
-on a filled project both are green, and `all` runs the harness a second time.
+ships with two jobs, `make harness` and `make all`, and names no tool of its own.
+
+The second **skips itself while the gate is unfilled**, and says so in the job
+summary. It asks `make gate-ready`, which is true when every target `all` runs
+has a real command — so a project that fills them in starts being gated with no
+edit to the workflow. A permanently red check is not a stricter gate, it is a
+check people learn to scroll past, which is the same failure as an unrun gate
+reported as green. `make harness` is green from the first copy and is the one
+that carries a signal until then.
 
 **The run that counts is the one covering the commit.** A gate that passed before
 docs were written, before review fixes landed, or before a rebase, has verified a
@@ -662,11 +642,9 @@ both:
   passed" gets reported by someone who did not watch it pass — the failure
   § Gate names first.
 
-Both are the rule § Conventions already applies to prose ("a sentence asserting a
-measured fact is a claim, and is verified like code") and § Gate to tests ("never
-report a fix whose gate you did not run"). A delegation boundary is a place
-claims get copied across, and every copy is a chance for the claim to outrun the
-thing it describes.
+A delegation boundary is a place claims get copied across, and every copy is a
+chance for the claim to outrun the thing it describes — the rule § Conventions
+already applies to prose and § Gate to tests.
 
 The exception, and it is a real one: **bulk mechanical git with no narrative** —
 "which of these thirty PRs are green", "rebase these twelve branches". There is
@@ -692,9 +670,8 @@ actually changed:
 Read that off the shape of the diff, never off your own reading of your own fix.
 The classic bad fix is a weakened assertion — production behaviour wearing a test
 costume — and "weakened or merely adjusted?" is a judgement the fixer makes about
-its own work, the same self-classification that already decides "production or
-docs?". So it is not asked for: touching an existing test line buys the pass
-whatever the intent, and only a wholly new test file is free.
+its own work. So it is not asked for: touching an existing test line buys the
+pass whatever the intent, and only a wholly new test file is free.
 
 Three cycles maximum, and stop earlier the moment a cycle produces no surviving
 finding. Say which branch you took and why — "fixes were tests only, no
@@ -702,10 +679,9 @@ re-review" is a reportable decision, not a silent skip.
 
 The stop is deliberate and it has a price: a false sentence in a comment or a doc
 ships and lives until somebody reads it. Paying it down belongs upstream — the two
-prose rules in § Conventions — not in extra cycles. Measured on one real run, three
-cycles produced findings in prose ONLY, and each was an error introduced by the
-previous cycle's own fix: more prose written each round, more surface for the next
-round to find. That is a treadmill, not a convergence.
+prose rules in § Conventions — not in extra cycles. `docs/decisions.md` carries the
+run that showed why: three cycles, findings in prose only, each one an error the
+previous cycle's own fix had introduced.
 
 Every finding is a claim to verify, not an instruction to execute. Read the cited
 code before accepting anything. Never accept a finding whose fix is to weaken a
@@ -713,33 +689,17 @@ test, delete an assertion, or soften a guard — that is the fix inverted.
 
 ## Codex
 
-Codex reads this same `AGENTS.md`. It needs no plugin here: the `codex` CLI is a
-hard dependency (§ Setup) and `.claude/bin/codex-run` is the only way this repo
-calls it.
-
-`.codex/config.toml` sets the model and sandbox defaults, and it **is** layered
-over `~/.codex/config.toml` — which is worth stating because the obvious check
-says otherwise. `codex doctor`'s `config.toml` row prints only
-`~/.codex/config.toml` wherever you run it; the effective model is what tells you
-the truth:
-
-```bash
-cd <repo> && codex doctor | grep -A1 '✓ config'   # → gpt-5.6-sol, the project file
-cd ~       && codex doctor | grep -A1 '✓ config'   # → gpt-5.6-terra, the user file
-```
-
-Project `.codex/rules/` is loaded too — `codex exec --help` on `--ignore-rules`:
-*"Do not load user or project execpolicy `.rules` files"*. Hooks are the
-exception, and still silently inert (§ Codex permissions).
+Codex reads this same `AGENTS.md`. It needs no plugin: the `codex` CLI is a hard
+dependency (§ Setup) and **`.claude/bin/codex-run` is the only way this repo
+calls it** — never `codex exec` directly, whose flags have six ways of silently
+doing something other than what they look like. `docs/codex.md` is the
+reference: config layering, the trap table, the launcher's contract, the plan
+gate's two legs, and the permission split.
 
 **Codex may be invoked on your own initiative** — no human authorisation needed.
 Reach for it when a second, differently-wrong model earns its cost: challenging a
 plan (mandatory, below), refuting review findings, or a second opinion on
 something you are not sure about.
-
-### Driving Codex from Claude Code
-
-One command, backgrounded through the **Bash tool's own background mode**:
 
 ```bash
 .claude/bin/codex-run review --base main      # the built-in reviewer, scoped
@@ -747,44 +707,29 @@ One command, backgrounded through the **Bash tool's own background mode**:
 .claude/bin/codex-run ask "<prompt>"          # free-form, forced read-only
 ```
 
-It prints `thread_id=<id>` and `output=<path>`; the findings are in that file. It
-exits non-zero unless the CLI met the version floor, `codex` exited 0, **and** the
-event stream carried a terminal `turn.completed` — a thread that opened and died
-is not a run. Only then does it write the receipt the plan gate reads.
+Background it through the Bash tool's own background mode. It prints
+`thread_id=` and `output=<path>`, and exits non-zero unless the run actually
+finished — a thread that opened and died is a reviewer that said nothing, not a
+reviewer that found nothing. Review output is prose; do not write a parser
+expecting JSON.
 
-Call the CLI through the launcher, not directly. Everything below is why, and
-each line was found by getting it wrong:
+**Adversarial review is `ask`, not `review`**: the CLI refuses custom
+instructions and a diff scope together, so scope the diff yourself and hand it
+over. **Never a sub-agent that shells out to a generic Codex turn for a review** —
+a free-form run used as a review loses the diff scope and the verdict, which is
+also why this repo does not drive Codex over MCP at all.
 
-| Trap | What actually happens |
-| ---- | --------------------- |
-| `codex exec` without `</dev/null` | Prints `Reading additional input from stdin...` and hangs forever when stdin is neither a TTY nor closed |
-| `codex exec review --base main "<instructions>"` | `error: the argument '--base <BRANCH>' cannot be used with '[PROMPT]'`. Same for `--uncommitted` |
-| A prompt-only `codex exec review "<instructions>"` | Accepted, and silently an unscoped `Custom` target — the free-form path with no diff scope |
-| `--output-schema` on a review | Accepted and **ignored** (openai/codex#38545). Output is prose. Do not write a parser expecting JSON |
-| `codex exec review --sandbox read-only` | `error: unexpected argument '--sandbox' found`. Review takes its sandbox from config; only `codex exec` accepts the flag |
-| `-o FILE` to get the thread id | `-o` holds only the final message. The id needs `--json` |
-
-**Adversarial review is `ask`, not `review`.** Since custom instructions and a
-semantic target cannot be combined, scope the diff yourself and hand it over:
-
-```bash
-.claude/bin/codex-run ask "$(printf 'Argue against this change…\n\n%s' "$(git diff main...HEAD)")"
-```
-
-**Never a sub-agent that shells out to a generic Codex turn for a review.** That
-was the `codex-rescue` trap and it outlived the plugin: any free-form run used
-*as* a review — including `codex exec review "<prompt>"` and the `codex`
-tool exposed by `codex mcp-server` — loses the diff scope and the verdict.
-
-That last point is why this repo does not drive Codex over MCP at all.
-`codex mcp-server` exposes exactly two tools, `codex` and `codex-reply`, both
-free-form sessions; there is no reviewer among them. It also blocks the turn,
-which the concurrent double review in § full-review depends on not doing.
+`.codex/rules/default.rules` mirrors the allowlist in `.claude/settings.json`.
+**Keep the two in sync** — a permission granted on one side and not the other is
+a workflow that behaves differently depending on which agent is driving, and
+that difference surfaces as a mystery stall. `.codex/` may also carry agent,
+command and skill definitions, but **no hooks**: Codex resolves those through its
+plugin system, so a project-level `.codex/hooks.json` is silently inert.
 
 ### Plan challenge — automatic, every plan
 
 **A plan does not reach the human until Codex has argued against it.** Before
-`ExitPlanMode`, send the plan to Codex to be attacked, read-only:
+`ExitPlanMode`:
 
 ```bash
 .claude/bin/codex-run ask "<challenge prompt + full plan text>"
@@ -798,52 +743,12 @@ Objections are **claims, not instructions** — verify each against the real cod
 Fold in what survives; list what you rejected and why in the plan itself, so the
 human sees the disagreement rather than a plan that quietly absorbed it.
 
-Held by `.claude/hooks/plan-challenge-gate.sh` (PreToolUse on `ExitPlanMode`):
-it denies until the marker names a **Codex thread this repo can show actually ran
-here** (`echo <thread-id> > "$MARKER"`), then consumes it, so the gate denies once
-per plan and cannot loop.
-
-The thread id is the whole of it. The first version took an empty file the agent
-created with `touch`: that proves nothing, and it teaches something worse — that
-the way past a `deny` is to manufacture the evidence, a habit which generalises to
-every guard added later.
-
-Two legs, because neither is enough alone:
-
-1. **The receipt** `.codex-runs/receipts/<thread-id>`, which `codex-run` writes
-   only after a finished run. It carries the `cwd` and a finish time, so a
-   challenge from another checkout or from yesterday does not count. It is
-   self-issued, and therefore forgeable.
-2. **The rollout** Codex itself wrote under `~/.codex/sessions` for that thread.
-   This is the leg the agent does not author, found with `find` and never a `**`
-   glob — these hooks run under macOS Bash 3.2, where `shopt -s globstar` is an
-   error and `**` stays a literal.
-
-Leg 2 is not the upgrade it looks like, and the honest comparison matters: the
-probe this replaced (`codex-companion status <job>`) read a **local JSON file**
-under `~/.claude/plugins/data`, no less writable by hand than a receipt. What
-actually improved is that nothing shells out any more.
-
-Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh`, thirteen fixtures.
-The ones that carry the design: an empty marker, a receipt from another checkout,
-a receipt outside the age window, and a perfectly shaped receipt with no rollout
-behind it.
-
-It **fails open** if `jq` is missing, if the input is unreadable, or if
-`~/.codex/sessions` does not exist — the last of those skips leg 2 rather than
-denying, because `--ephemeral` and a custom `CODEX_HOME` both legitimately leave
-no session to find. A broken hook must never strand you in plan mode, so read the
-gate for what it is: **a stop for a rushed agent, never for a determined one.**
-Remove the hook entry from `.claude/settings.json` to turn it off.
-
-An earlier version of this gate shelled out to `node`, and that is the failure
-worth keeping on the record: hooks get a minimal PATH, a Homebrew or
-version-manager `node` is not on it, the probe exited 127 for "command not
-found", and the hook reported "Codex does not know job `<id>`" — denying *every*
-plan while blaming the evidence for a missing tool. Its suite could not catch it,
-because the stub it ran was a `.mjs` executed *through* `node`. **A fail-open
-promise is only as good as the case that strips the tool from `PATH`**, and the
-better fix was removing the subprocess rather than adding a check for it.
+`.claude/hooks/plan-challenge-gate.sh` holds the door: it denies until the
+marker names a Codex thread this repo can show actually ran here (`echo
+<thread-id> > "$MARKER"`), then consumes it, so the gate denies once per plan and
+cannot loop. Two legs — a `codex-run` receipt and the rollout Codex itself wrote
+— and both fail-open conditions are in `docs/codex.md`. Read the gate for what it
+is: **a stop for a rushed agent, never for a determined one.**
 
 A trivial or purely mechanical plan still gets a challenge: say in the plan that
 it was trivial and keep the challenge short. The gate asks for evidence that one
@@ -851,16 +756,15 @@ happened, not for a long one.
 
 ### full-review
 
-The **`full-review` skill** (`.claude/skills/full-review/`) packages that
-request: the project `oss-reviewer` on Opus and the Codex built-in reviewer run
-concurrently on the same diff, then **each side's findings go to the other model
-to be refuted** — Codex's to Opus, Opus's to Codex. You referee what survives:
-every finding verified against the real code, rejections quoted, drops reported,
-and the surviving fixes committed and pushed to the PR.
+The **`full-review` skill** (`.claude/skills/full-review/`) runs `oss-reviewer`
+on Opus and the Codex built-in reviewer concurrently on the same diff, then hands
+**each side's findings to the other model to be refuted**. You referee what
+survives: every finding verified against the real code, rejections quoted, drops
+reported, and the surviving fixes committed and pushed to the PR. The skill is
+the procedure; this section is the authority on *when* it runs.
 
 **One pass by default** — the cross-challenge is what a second cycle used to buy.
-A second cycle runs only if the fixes touched production code; tests-and-docs-only
-fixes stop there. Same rule as the ordinary review cycle above.
+A second cycle runs only if the fixes touched production code.
 
 It costs two full reviews plus a challenge pass, so it is not the default. **Three
 doors:**
@@ -876,9 +780,8 @@ doors:**
   cheque, and the cost lands on the human either way.
 
 Read the threshold off `git diff --stat main...HEAD` rather than off how much
-work the change felt like — not because judgement is unwelcome, but because a
-number you can check beats a feeling you cannot. Any one trigger is enough; tune
-per project:
+work the change felt like — a number you can check beats a feeling you cannot.
+Any one trigger is enough; tune per project:
 
 | Trigger | Default |
 | ------- | ------- |
@@ -897,24 +800,6 @@ open, and a small diff in the wrong place is exactly what it is for. What keeps
 it honest is the naming, not a prohibition: "full review, door three — this is
 the auth path" is a decision the human can overrule next time. "Full review"
 with no reason given is the one to distrust.
-
-It used to carry `disable-model-invocation: true`. That made the rule unbreakable
-and also unusable, since a user asking an agent for a full review could not get
-one. The rule is prose now, which is weaker on purpose: it binds as far as it is
-read.
-
-### Codex permissions
-
-`.codex/rules/default.rules` mirrors the allowlist in `.claude/settings.json`.
-Since Codex runs on its own initiative here, without those rules it stops for
-approval on every command. **Keep the two in sync** — a permission granted on one
-side and not the other is a workflow that behaves differently depending on which
-agent is driving, and that difference surfaces as a mystery stall.
-
-`.codex/` may also carry agent, command, and skill definitions, but **no hooks**:
-Codex resolves hooks through its plugin system (`~/.codex/config.toml` plugin
-entries plus a per-hook `trusted_hash`), so a project-level `.codex/hooks.json`
-is never loaded and any guard placed there is silently inert.
 
 ## Hooks
 
@@ -953,51 +838,28 @@ is absent instead of going quiet — the same for a crash inside the checker. Th
 suite asserts three commands on a stripped `PATH`.
 
 **A guard that fires on prose fires hardest on whoever is documenting the rule,
-and what it teaches is rewording rather than compliance.** That is not
-hypothetical: `dangerous-actions-blocker.sh` matched its patterns as substrings
-of the whole command, and it refused two separate commits *whose purpose was to
-document those very patterns*. Its second version said "command position" in its
-header and still matched substrings per segment, so it refused every `rm -rf` on
-an absolute path — the scratch directory included — while `git push -f origin
-main` walked past an exact-string pattern that knew only `--force`. The header
-claimed one thing, the code did another, and the suite tested neither case.
+and what it teaches is rewording rather than compliance.** That is why every Bash
+command is **tokenised**: each check reads the command word and its operands, so
+a pattern quoted in a message or a heredoc is not a match, and `rm -rf /tmp/x` is
+not `rm -rf /`.
 
-Now every Bash command is **tokenised** (`shlex`, heredoc bodies dropped first),
-split into segments, and each check reads the command word and its operands:
-`rm -r` and `chmod -R` on `/`, on the home directory, or on a first-level
-directory such as `/usr` — never on a subtree, and never on a bare `*`; `sudo
-rm`; `dd` and redirections onto a disk device, including the `/dev/mapper`,
-`/dev/md` and `/dev/dm-` names a Linux volume manager uses; `mkfs*`; package
-publishes; and the Git-hook bypasses, including `git -c core.hooksPath=…`, which
-disables every hook without a flag. The force-push patterns are gone on purpose:
-`.githooks/pre-push` refuses every push to a protected branch, forced or not,
-and `git reset --hard origin/main` is a local resync, not a loss.
+What it refuses: `rm -r` and `chmod -R` on `/`, on the home directory, or on a
+first-level directory such as `/usr` — never a subtree, never a bare `*`; `sudo
+rm`; `dd` and write redirections onto a disk device, `/dev/mapper` and `/dev/md`
+included; `mkfs*`; package publishes; and the Git-hook bypasses, `git -c
+core.hooksPath=…` among them. A command carried inside an option value — `env -S
+'…'`, `sh -c '…'` — is re-lexed and checked in its own right. Force-push patterns
+are deliberately absent: `.githooks/pre-push` refuses every push to a protected
+branch, forced or not.
 
-**Finding the command word is the whole of it, and every review cycle found a
-place the parser lost it.** Cycle 1: a newline is a separator, not whitespace, so
-`cd /tmp⏎rm -rf /` was one segment starting with `cd`; and the word sits past
-shell keywords and past wrappers with their own options, so `sudo mkfs.ext4`,
-`timeout 5 rm -rf /` and `then rm -rf /` were read as commands named `sudo`,
-`timeout` and `then`. Cycle 2: process substitution (`cat <(rm -rf /)`), a
-wrapper option taking a separate value (`env -u FOO rm`), and `coproc`. Cycle 3,
-six more: an option whose value is a **command string** (`env -S 'rm -rf /'`, and
-`sh -c` with it) was skipped as opaque, a complete pass-through; `&>>` and `1<>`
-were missing from the redirect list, so they fell through to being separators and
-split the disk-device check in two; a home prefix returned before normalising, so
-`$HOME/../*` escaped it; `time -o <file>` left the file as the command word; and
-a dispatcher (`busybox rm -rf /usr`) stopped resolution at the dispatcher.
+**The next reader should assume a gap remains.** The wrapper and redirect tables
+are lists, not a grammar, and all three review cycles found one — `docs/
+decisions.md` has the shapes and what each cost to learn. A guard whose parser is
+more precise than its predecessor is not automatically stricter: it is stricter
+where the parse is right and silent where it is wrong, and nothing announces the
+silence.
 
-Every one of those shapes had been caught, crudely, by the substring version this
-replaced. **A guard whose parser is more precise than its predecessor is not
-automatically stricter** — it is stricter exactly where the parse is right, and
-silent everywhere the parse is wrong, which is worse than a false positive
-because nothing announces it. Three cycles, three sets of holes, all in the same
-two places: resolving the command word, and deciding what an operand refers to.
-The suite is 125 cases; each of those shapes is one of them. **The next reader
-should assume more holes exist** — the wrapper and redirect tables are lists, not
-a grammar, and every cycle so far has found one.
-
-One **named gap** remains, and the suite asserts it so a future fix has to
+One **named gap** is deliberate, and the suite asserts it so a future fix has to
 update the test rather than discover it: the SQL patterns (`DROP TABLE` and
 friends) are still substrings, because they arrive inside a client's argument or
 a heredoc where there is no command word to inspect. A commit message mentioning
@@ -1011,7 +873,7 @@ than editing the script. It deliberately does **not** parse branch names — she
 syntax makes that incomplete by construction, which is why that guard lives in
 Git.
 
-**Codex — none.** See § Codex permissions above.
+**Codex — none.** § Codex says why, and `docs/codex.md` § Permissions has the detail.
 
 ## Keeping this file current
 

@@ -11,9 +11,12 @@ that stays red until the project fills it in.
 gh repo create OSS-Ventures/<name> --template OSS-Ventures/oss-skeleton --private --clone
 cd <name>
 git config core.hooksPath .githooks   # protected-branch guard — inert until this runs
-codex --version                       # >= 0.146.0, see AGENTS.md § Setup
-codex doctor                          # `codex login` only if auth is unconfigured
+make doctor                           # what is still missing, and why it matters
 ```
+
+`make doctor` is worth running first and again later: every guard here fails
+open, so a missing `jq` or an unset `core.hooksPath` leaves the rules true on
+paper and unenforced in fact.
 
 Then replace every `<…>` placeholder in `AGENTS.md` and the `Makefile`.
 `codegraph install` is once per machine; `codegraph init` once per clone, worth
@@ -29,7 +32,8 @@ about. `make harness` is the part that is green from day one.
 | Path | Holds |
 | ---- | ----- |
 | `AGENTS.md` | The rules — single source of truth. Codex reads it natively; `CLAUDE.md` is a one-line pointer to it |
-| `Makefile` | The gate: `make all` replays CI; `make harness` runs the guard suites |
+| `docs/` | Reference behind the rules: `codex.md` for the CLI and the plan gate, `decisions.md` for what was tried and replaced |
+| `Makefile` | `make all` is the gate; `make harness` runs the guard suites; `make doctor` checks the clone is set up |
 | `.github/workflows/gate.yml` | CI — calls those two targets and nothing else, so CI and local cannot drift |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, plan challenge, docs-before-review, formatting |

@@ -4,6 +4,7 @@
 #
 #   codex-run review [--base <branch> | --uncommitted]   the built-in reviewer
 #   codex-run ask "<prompt>"                             free-form, read-only
+#   codex-run check                                      CLI present and new enough
 #
 # Why a script instead of the raw commands in the docs: every one of these
 # details was found by getting it wrong, and prose cannot enforce any of them.
@@ -37,7 +38,7 @@ CODEX_MIN_VERSION="0.146.0"
 die() { printf 'codex-run: %s\n' "$1" >&2; exit 1; }
 
 usage() {
-    sed -n '5,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '5,7p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -75,6 +76,10 @@ sha256() {
 MODE="${1:-}"; shift 2>/dev/null || true
 case "$MODE" in
     review|ask) ;;
+    # Everything above this line already ran: the CLI is on PATH and meets the
+    # floor, or we died. `make doctor` asks for exactly that and nothing more,
+    # rather than re-implementing the comparison and drifting from it.
+    check) printf 'codex %s (>= %s)\n' "$CODEX_VERSION" "$CODEX_MIN_VERSION"; exit 0 ;;
     *) usage ;;
 esac
 
