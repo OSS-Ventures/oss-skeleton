@@ -97,7 +97,11 @@ try:
 except ValueError:
     sys.exit(0)                      # unbalanced quotes: not ours to judge
 
-REDIRECTS = {">", ">>", "&>", "&>>", ">&", ">|", ">>&"}
+# Every write-capable redirect. `<>` opens read-write, and `1<>` carries its fd
+# in the same token — anything not listed here falls through is_separator into
+# being a separator, which is how `&>>` split the disk check in two.
+REDIRECTS = {">", ">>", "&>", "&>>", ">&", ">|", ">>&", "<>",
+             "1>", "2>", "1>>", "2>>", "1<>", "2<>", "0<>", "1>&", "2>&"}
 
 def is_separator(t):
     # Runs of punctuation merge into one token (`);`, `<(`), so test the
@@ -139,9 +143,13 @@ HOME = os.path.expanduser("~").rstrip("/")
 
 def is_protected(path):
     """/, the home directory, or a first-level directory such as /usr — never a
-    subtree. A bare * or a relative path is the cwd'"'"'s business."""
-    if path.startswith(("~", "$HOME", "${HOME}")):
-        return path.rstrip("/*") in ("~", "$HOME", "${HOME}")
+    subtree. A bare * or a relative path is the cwd'"'"'s business. A home prefix is
+    expanded to its real path FIRST: `$HOME/../*` is every sibling home, and
+    returning early on the prefix let it through."""
+    for prefix in ("${HOME}", "$HOME", "~"):
+        if path == prefix or path.startswith(prefix + "/"):
+            path = HOME + path[len(prefix):]
+            break
     if not path.startswith("/"):
         return False
     p = re.sub(r"^/+", "/", os.path.normpath(path.rstrip("*") or "/"))
@@ -174,12 +182,15 @@ CMD_STRING_OPTS = {
 }
 WRAPPERS = {
     "env": {"-u", "--unset", "-C", "--chdir"},
-    "command": set(), "exec": {"-a"}, "nohup": set(), "time": set(),
+    "command": set(), "exec": {"-a"}, "nohup": set(),
+    "time": {"-o", "--output", "-f", "--format", "-a", "--append"},
     "sudo": {"-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt",
              "-C", "--close-from", "-D", "--chdir", "-r", "--role", "-t", "--type",
              "-T", "--command-timeout", "-U", "--other-user"},
     "doas": {"-u", "-C"},
     "nice": {"-n", "--adjustment"},
+    # A dispatcher runs the applet named after it: `busybox rm -rf /usr` is `rm`.
+    "busybox": set(), "toybox": set(),
     "ionice": {"-c", "--class", "-n", "--classdata", "-p", "--pid"},
     "stdbuf": {"-i", "--input", "-o", "--output", "-e", "--error"},
     "timeout": {"-s", "--signal", "-k", "--kill-after"},
