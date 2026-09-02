@@ -176,10 +176,13 @@ and § Conventions, plus this project's own:
 
 ### 3. Verify locally — the fast loop
 
-Run `make all` (§ Gate) now, to fail before spending a review pass on code that
-does not build. **This is not the run that authorises the commit**: steps 4 to 6
-change the tree after it, so step 7 runs the gate again on what is actually
-staged.
+Run **the individual targets you are touching** — `make test`, `make lint`,
+`make types` — to fail before spending a review pass on code that does not build.
+
+**Not `make all`.** That runs exactly once per commit, at step 7, on the tree
+being committed. Running the whole gate here buys nothing: steps 4 to 6 change
+the tree afterwards, so this run would be superseded before it mattered, and a
+gate people run three times per commit is a gate people start skipping.
 
 **Assume CI gates nothing until you have read the workflow files and confirmed
 otherwise** — jobs gated on a label, on a branch, or on a path filter do not run
@@ -336,6 +339,16 @@ repo cares most about preventing.
 
 The individual rows are for the tight loop while writing; `make all` is what
 authorises a commit.
+
+**`make all` runs once per commit, at step 7.** Not at step 3, not after each
+review fix. Once, on the tree being committed — that is the only run whose result
+means anything, and every extra one costs the same minutes while proving nothing
+new. A gate run three times per commit is a gate people start skipping, and then
+the flag they reach for is the one `dangerous-actions-blocker.sh` exists to
+refuse.
+
+A second commit gets a second run. That is not the gate running twice; that is
+two commits.
 
 The `Makefile` ships with every target **failing until it is filled in**, and
 `make all` on a fresh clone is red on purpose. A gate that passes because nobody
@@ -547,7 +560,8 @@ of step 0.
 
 Driven directly, not through a slash command: implement → update docs → run the
 gate → spawn the **code-reviewer** sub-agent on the complete diff → challenge its
-findings against the real code → fix what survives → re-run the gate.
+findings against the real code → fix what survives → gate on the way to the
+commit (step 7, once — § Gate).
 
 **Re-review only if the fixes touched real code.** Look at what the fix commit
 actually changed:
