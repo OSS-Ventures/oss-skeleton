@@ -137,6 +137,30 @@ gh issue create --title "<what is being built>" --body-file <file>
 `--body-file`, never inline `--body` — and English then French in the body, both
 as step 9 spells out.
 
+**The issue body carries an ordered task checklist.** GitHub renders `- [ ]` and
+counts it, so progress is visible on the issue itself without a status comment
+nobody writes:
+
+```markdown
+## Tasks
+- [ ] <one commit or one PR of work>
+- [ ] <the next one, in the order they must happen>
+```
+
+Three rules, and they are what stop this becoming ceremony:
+
+- **A task is the size of a commit or a PR**, never the size of a thought. If a
+  task cannot be finished and merged on its own, it is a heading, not a task.
+- **Tick it when it is merged**, not when it is written. A checklist ticked at
+  write time tracks intent, and intent is the one thing nobody needed recording.
+- **Do not decompose a small feature.** A change that did not warrant an issue
+  does not warrant a checklist; twelve tasks on a two-hour change is the failure
+  mode this borrows *from*, not the reason to borrow it.
+
+Reorder or add tasks as the work teaches you things. Do not delete one that
+turned out unnecessary — strike it (`- [x] ~~…~~ not needed: <why>`), because the
+thing you decided against is the part a reader six months out cannot reconstruct.
+
 **Neither plans nor specs are ever committed to this repo.** The plan file is
 scratch and lives outside the tree (`~/.claude/plans/…`). A plan committed
 alongside the code starts rotting the moment the code diverges from it, silently,
