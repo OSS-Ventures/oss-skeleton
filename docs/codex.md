@@ -1,0 +1,130 @@
+# Codex — reference
+
+The rules are in `AGENTS.md` § Codex. This is the detail behind them: how the
+CLI actually behaves, what the launcher pins, and how the plan gate reads its
+evidence. Every claim here was found by getting it wrong on `codex-cli 0.146.0`,
+and the version matters — § Setup pins it as a floor for that reason.
+
+## Config layering
+
+`.codex/config.toml` sets the model and sandbox defaults, and it **is** layered
+over `~/.codex/config.toml` — which is worth proving because the obvious check
+says otherwise. `codex doctor`'s `config.toml` row prints only
+`~/.codex/config.toml` wherever you run it; the effective model is what tells you
+the truth:
+
+```bash
+cd <repo> && codex doctor | grep -A1 '✓ config'   # → gpt-5.6-sol, the project file
+cd ~       && codex doctor | grep -A1 '✓ config'   # → gpt-5.6-terra, the user file
+```
+
+Project `.codex/rules/` is loaded too — `codex exec --help` on `--ignore-rules`:
+*"Do not load user or project execpolicy `.rules` files"*. Hooks are the
+exception: Codex resolves hooks through its plugin system (`~/.codex/config.toml`
+plugin entries plus a per-hook `trusted_hash`), so a project-level
+`.codex/hooks.json` is never loaded and any guard placed there is silently inert.
+
+## The launcher
+
+```bash
+.claude/bin/codex-run review --base main      # the built-in reviewer, scoped
+.claude/bin/codex-run review --uncommitted    # …against the working tree instead
+.claude/bin/codex-run ask "<prompt>"          # free-form, forced read-only
+.claude/bin/codex-run check                   # CLI present and >= the floor
+```
+
+`check` runs everything up to the version comparison and exits, printing what it
+found. It exists so `make doctor` can ask whether Codex is usable without
+re-implementing the floor and drifting from it: a CLI that is present and too old
+fails every later run, which is not "set up".
+
+Background the other two through the Bash tool's own background mode. It prints
+`thread_id=<id>` and `output=<path>`; the findings are in that file. It exits
+non-zero unless the CLI met the version floor, `codex` exited 0, **and** the
+event stream carried a terminal `turn.completed` — a thread that opened and died
+is not a run. Only then does it write the receipt the plan gate reads, at
+`.codex-runs/receipts/<thread-id>`: thread id, kind, `cwd`, branch, `HEAD`, a
+hash of the prompt, and a finish time.
+
+`review` shells to `codex exec review --json <scope>` with no prompt argument.
+`ask` shells to `codex exec --json --sandbox read-only` with the prompt. The
+asymmetry is the CLI's, not ours — see the table.
+
+## Why the launcher exists — the traps
+
+| Trap | What actually happens |
+| ---- | --------------------- |
+| `codex exec` without `</dev/null` | Prints `Reading additional input from stdin...` and hangs forever when stdin is neither a TTY nor closed |
+| `codex exec review --base main "<instructions>"` | `error: the argument '--base <BRANCH>' cannot be used with '[PROMPT]'`. Same for `--uncommitted` |
+| A prompt-only `codex exec review "<instructions>"` | Accepted, and silently an unscoped `Custom` target — the free-form path with no diff scope |
+| `--output-schema` on a review | Accepted and **ignored** (openai/codex#38545). Output is prose. Do not write a parser expecting JSON |
+| `codex exec review --sandbox read-only` | `error: unexpected argument '--sandbox' found`. Review takes its sandbox from config; only `codex exec` accepts the flag |
+| `-o FILE` to get the thread id | `-o` holds only the final message. The id needs `--json` |
+
+Review output is prose: `[P1] summary — path:line` blocks with a paragraph each.
+
+**Adversarial review is `ask`, not `review`.** Since custom instructions and a
+semantic target cannot be combined, scope the diff yourself and hand it over:
+
+```bash
+.claude/bin/codex-run ask "$(printf 'Argue against this change…\n\n%s' "$(git diff main...HEAD)")"
+```
+
+**Never a sub-agent that shells out to a generic Codex turn for a review.** Any
+free-form run used *as* a review — `codex exec review "<prompt>"`, or the `codex`
+tool exposed by `codex mcp-server` — loses the diff scope and the verdict.
+
+That is also why this repo does not drive Codex over MCP. `codex mcp-server`
+exposes exactly two tools, `codex` and `codex-reply`, both free-form sessions;
+there is no reviewer among them (probed with a `tools/list` request over stdio).
+It also blocks the turn, which the concurrent double review in `full-review`
+depends on not doing.
+
+## The plan gate
+
+`.claude/hooks/plan-challenge-gate.sh` runs as PreToolUse on `ExitPlanMode`. It
+denies until the marker `${TMPDIR:-/tmp}/claude-plan-challenged-<session>` names
+a Codex thread this repo can show actually ran here, then consumes the marker,
+so it denies once per plan and cannot loop.
+
+Two legs, because neither is enough alone:
+
+1. **The receipt** `.codex-runs/receipts/<thread-id>`, written by `codex-run`
+   only after a finished run. Its `cwd` must be this checkout and its
+   `finished_at` within `MAX_AGE_SECONDS` (two hours), so a challenge from
+   another checkout or from yesterday does not count. It is self-issued, and
+   therefore forgeable.
+2. **The rollout** Codex itself wrote under `~/.codex/sessions` for that thread
+   id. This is the leg the agent does not author. It is found with `find`, never
+   a `**` glob — these hooks run under macOS Bash 3.2, where `shopt -s globstar`
+   is an error and `**` stays a literal.
+
+Leg 2 is not the upgrade it looks like: the probe it replaced read a local JSON
+file under a plugin's data directory, no less writable by hand than a receipt.
+What actually improved is that nothing shells out any more.
+
+It **fails open** if `jq` is missing, if the input is unreadable, or if
+`~/.codex/sessions` does not exist — the last of those skips leg 2 rather than
+denying, because `--ephemeral` and a custom `CODEX_HOME` both legitimately leave
+no session to find. A broken hook must never strand you in plan mode. Read the
+gate for what it is: **a stop for a rushed agent, never for a determined one.**
+Remove the hook entry from `.claude/settings.json` to turn it off.
+
+Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh`, thirteen fixtures.
+The ones that carry the design: an empty marker, a receipt from another checkout,
+a receipt outside the age window, and a perfectly shaped receipt with no rollout
+behind it. The two failures that shaped this design — an empty marker anyone
+could `touch`, and a probe through a `node` that hooks cannot find — are in
+`docs/decisions.md`.
+
+## Permissions
+
+`.codex/rules/default.rules` mirrors `.claude/settings.json`'s allowlist with
+`prefix_rule` entries. `codex exec` itself is deliberately **not** allowed on
+either side: `.codex/config.toml` sets `sandbox_mode = "workspace-write"`, so a
+bare prefix would authorise a write-capable session on any prompt, and would also
+cover `--dangerously-bypass-approvals-and-sandbox`. The read-only guarantee for
+`ask` lives inside `codex-run`, where a permission prefix cannot reach. Verified
+behaviourally, since a rollout's `session_meta` does not record the sandbox
+policy: an `ask` told to write a file answered *"Denied: the read-only sandbox
+blocked the write"*.

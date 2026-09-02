@@ -162,5 +162,13 @@ STUB_MODE=ok run 'review defaults to --uncommitted' 0 -- review
 check 'so a bare review is still scoped, never a Custom target' \
     argv_is 'exec review --json --uncommitted -o FILE'
 
+# --- check mode: presence AND the version floor, which is what make doctor asks
+STUB_VERSION=0.146.0 run "check passes on a CLI at the floor" 0 -- check
+case "$LAST_OUT" in
+    *0.146.0*) echo "  ok   and reports the version it found"; PASS=$((PASS+1)) ;;
+    *) echo "  FAIL check should print the version: $LAST_OUT"; FAIL=$((FAIL+1)) ;;
+esac
+STUB_VERSION=0.145.0 run "check refuses a CLI below the floor" nonzero -- check
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
