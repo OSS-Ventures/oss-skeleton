@@ -209,3 +209,71 @@ skipped.
    that misses something costs a command running unseen. For a guard, pick the
    first.
 
+
+## The review cycle: what a council took apart
+
+The cycle produced three rounds of patches on one defect class (see the entry
+above), then hit its three-cycle cap with holes still open — found the next day
+by an unrelated review of adjacent code. Four voices were convened on how to fix
+that, and the surviving proposal was then attacked by Codex and by a sub-agent
+with read access to this repo. **Four of six original points did not survive**,
+which is the useful part of this entry.
+
+### What stands
+
+| Rule | Enforced by |
+| ---- | ----------- |
+| The guard's completeness target is what the permission allowlist auto-approves, plus the wrappers the matcher strips | prose, plus the bound being finite |
+| The reviewer gathers `main...HEAD` | one line in `.claude/agents/oss-reviewer.md` |
+| Only a finished review counts as a cycle; a dead, rate-limited or substituted run is a retry | prose |
+| A fix lands the blocking input and one that must remain allowed | prose |
+| Docs after the source freezes — pipeline 4, 5, 6 | the step order itself, plus `docs-check` |
+
+### What was rejected, and by what argument
+
+- **"No counter — stop when a cycle produces no finding."** Mine. Termination
+  would run through "fix what survives", and the fixer decides what survives, so
+  the fastest exit becomes rejecting every finding. Worse: a degraded reviewer
+  returning zero is indistinguishable from convergence. Both a rate-limited
+  reviewer and a substitute model occurred in the session that produced this
+  entry. The fix was not an argument about counters but a **health state** —
+  count finished reviews.
+- **"The reviewer states the invariant violated."** A vacuous invariant ("the
+  guard blocks dangerous input") satisfies the rule and constrains nothing. The
+  repo-reading challenger went further and showed the third round *did* state a
+  true invariant, in a comment, and still shipped a three-entry blocklist beside
+  it. Kept in weaker form, in the reviewer's own file: name the class and the
+  boundary when a finding could have siblings, and do not inflate a narrow one.
+- **"A second fix that only extends a list means redesign."** It fires on the
+  right move: widening an allowlist *is* a list extension, so the rule would
+  demand redesigning the very fix it exists to produce. Also gameable by wrapping
+  an entry in a helper. Dropped; the lesson survives as history, above.
+- **"Prose findings are fixed by subtraction, net doc lines ≤ 0."** Line count
+  has no relationship to truth, is gamed by rewrapping, and discourages the
+  longer properly-qualified correction when that is what a wrong sentence needs.
+  And in this repo agent instructions are executable policy: "never re-reviewed"
+  would be an escape hatch for a policy regression.
+
+### The measurement that reframed the whole thing
+
+Asked which of fourteen command-executing git forms the allowlist actually
+auto-approves, the answer was **two** — `git fetch --upload-pack=<cmd>` and its
+abbreviation. The vendor docs settle why the rest are not: a trailing wildcard
+requires the space before it, so `Bash(git diff:*)` does not cover `git
+difftool`, and `git -c … fetch` does not begin with `git fetch`.
+
+The count is itself a small lesson. Written by hand it came out "one of
+thirteen", because an option and its abbreviation read as one form to a person
+and are two to the matcher. `.claude/bin/allowlist-reach` now prints it, and the
+script disagreeing with the sentence is how the sentence got fixed — which is
+what § Conventions means by naming the instrument.
+
+So two of the three patch rounds had hardened a surface that already prompted a
+human. The guard was being asked to be a completeness oracle for all of git,
+which is unbounded; bounding it to the auto-approved set made it finite.
+`docs/guards.md` carries the detail.
+
+**The rule this leaves**: before hardening a guard, check what is actually
+reachable without a human in the loop. A guard is defence in depth for the
+auto-approved surface; everything else has a prompt in front of it, and a prompt
+is a real gate.
