@@ -12,9 +12,16 @@
 # Codex whether the job exists is the cheapest check that cannot be satisfied
 # from the shell alone.
 #
-# Fails OPEN: no jq, no codex CLI, unreadable input -> allow. A broken hook must
-# not strand the user in plan mode. That is deliberate, and it is why this gate
-# stops a rushed agent and never a determined one.
+# Fails OPEN: no jq, no node, no codex CLI, unreadable input -> allow. A broken
+# hook must not strand the user in plan mode. That is deliberate, and it is why
+# this gate stops a rushed agent and never a determined one.
+#
+# `node` earns its own check because the probe below runs through it, and hooks
+# get a minimal PATH: a Homebrew or version-manager node is simply not on it.
+# Without the check, `node` exiting 127 for "command not found" was read as
+# "Codex does not know this job" and the gate denied every plan forever, with a
+# message blaming the evidence. A missing tool and invalid evidence must never
+# reach the same branch — that conflation is the bug this file shipped with.
 #
 # Register in .claude/settings.json under PreToolUse, matcher "ExitPlanMode".
 # Remove that entry to turn the gate off.
@@ -22,6 +29,7 @@
 INPUT=$(cat)
 
 command -v jq >/dev/null 2>&1 || exit 0
+command -v node >/dev/null 2>&1 || exit 0
 
 # CODEX_COMPANION overrides the lookup — the test suite sets it, and so can a
 # non-default plugin install.
