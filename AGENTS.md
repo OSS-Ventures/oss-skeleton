@@ -313,7 +313,7 @@ from the task.
 | Research & fan-out (step 0) | **Sonnet**, `medium` effort | `Agent` tool `model: "sonnet"` |
 | Spec & plan (step 1) | **Fable** — `claude-fable-5-1` | Including the specs the plan rests on |
 | Build (step 2) | **an Opus sub-agent**, by default | Delegated, not done inline |
-| Code review (step 5) | **the main agent**, never delegated | It chooses the depth — below |
+| Code review (step 5) | `code-reviewer` on **Opus**, driven by the main agent | The reviewer is a sub-agent; the judgement is not |
 
 **Fan-out is cheap on purpose.** Searching a tree, listing call sites,
 summarising a file: the cheaper model is the default because nothing in that work
@@ -323,15 +323,25 @@ would want the population and the instrument if it did.
 
 **Build is delegated.** An Opus sub-agent implements the slice; the main agent
 holds the plan, the diff and the decisions. Keeping the implementer separate from
-the reviewer is the point — an agent reviewing its own fresh code is the
-self-classification § Review cycle already refuses elsewhere. Skip the delegation
-for a one-line or purely mechanical edit, where the handoff costs more than the
-work.
+the reviewer is half the point, and the review row below is the other half. Skip
+the delegation for a one-line or purely mechanical edit, where the handoff costs
+more than the work.
 
-**Review is not delegated, and the main agent picks its depth.** It spawns
-`code-reviewer` itself (or runs `full-review`), reads the findings, and referees
-them. A sub-agent must never be the one deciding how hard its own work gets
-looked at.
+**The review runs in a sub-agent; the judgement around it does not.** Step 5
+spawns `code-reviewer`, so of course that part is delegated — what stays with the
+main agent is everything the sub-agent must not decide:
+
+- **which depth** — ordinary cycle or `full-review`;
+- **which findings survive** — every one is a claim to verify against the real
+  code, and a reviewer is a bad judge of its own claim;
+- **whether another cycle is owed** (§ Review cycle).
+
+Two things follow. The agent that *built* the slice is never the agent that
+reviews it — that is half the reason step 2 is delegated at all. And no sub-agent
+decides how hard its own work gets looked at, because that is the same
+self-classification § Review cycle already refuses when it says to read the
+re-review decision off the shape of the diff rather than off the fixer's account
+of their own fix.
 
 - **Ordinary review cycle** (§ Review cycle) — the default, for a small change.
 - **`full-review`** — three doors, all listed in § full-review: the user asked,
