@@ -36,7 +36,7 @@ about. `make harness` is the part that is green from day one.
 | `Makefile` | `make all` is the gate; `make harness` runs the guard suites; `make doctor` checks the clone is set up |
 | `.github/workflows/gate.yml` | CI — calls those two targets and nothing else, so CI and local cannot drift |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
-| `.claude/hooks/` | Agent guards: destructive commands, plan challenge, docs-before-review, formatting |
+| `.claude/hooks/` | Agent guards: destructive commands, and the plan challenge |
 | `.claude/bin/codex-run` | The only way this repo calls Codex |
 | `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` agent and the `full-review` skill |
 | `.codex/` | Codex model, sandbox and permission defaults |

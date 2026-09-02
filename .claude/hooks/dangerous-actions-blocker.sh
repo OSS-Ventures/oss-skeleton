@@ -167,6 +167,42 @@ PUBLISH = {("npm", "publish"), ("pnpm", "publish"), ("yarn", "publish"),
 HOOKED = {"commit": {"--no-verify", "-n"}, "push": {"--no-verify"},
           "merge": {"--no-verify"}, "rebase": {"--no-verify"}, "am": {"--no-verify"}}
 GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace"}
+# Git options whose value is a command git executes. `git fetch
+# --upload-pack="touch X; git-upload-pack" ./repo` runs it — reproduced. Any
+# allowlist entry broad enough to cover `git fetch <args>` therefore covers
+# arbitrary execution unless this is checked here.
+GIT_CMD_OPTS = {"--upload-pack", "--receive-pack", "--exec"}
+# `git -c <key>=<value>` is an ALLOWLIST, not a blocklist, and that inversion is
+# the point. Three rounds of review enumerated dangerous keys and three times the
+# enumeration was incomplete: --upload-pack, then core.sshCommand and alias.X,
+# then core.fsmonitor, pager.<cmd> and a bare protocol.allow. Every one was
+# reproduced running a command. git config has too many keys naming a program to
+# list, and a blocklist fails open on the one nobody thought of.
+#
+# So only keys that cannot name a program pass, and anything else is refused with
+# a message telling the agent to ask. The failure direction is now a human
+# answering a question instead of a command running unseen. Widen the list when a
+# legitimate key is refused: two lines, and it leaves a trace in the diff, which
+# the reverse never did.
+GIT_CFG_SAFE = re.compile(
+    r"^(user\.(name|email)"
+    r"|advice\..+|color\..+"
+    r"|core\.(autocrlf|safecrlf|filemode|ignorecase|quotepath|longpaths|precomposeunicode|bare|logallrefupdates)"
+    r"|commit\.gpgsign|tag\.(gpgsign|forcesignannotated|sort)"
+    r"|push\.(default|autosetupremote|followtags)"
+    r"|pull\.(rebase|ff)|rebase\.(autostash|abbreviatecommands)"
+    r"|fetch\.(prune|prunetags|parallel)|merge\.ff"
+    r"|log\.(date|decorate|showsignature)|status\.(short|branch|showuntrackedfiles)"
+    r"|init\.defaultbranch|gc\.auto|safe\.directory"
+    r"|diff\.(noprefix|mnemonicprefix|algorithm)|apply\.whitespace"
+    r"|submodule\.recurse|checkout\.defaultremote)$",
+    re.I)
+
+# Options whose value carries free text a human wrote. Their value is skipped, so
+# `git commit -m "--upload-pack=x"` is a message and not an option — the guard
+# firing on its own documentation is the failure this file exists to avoid.
+GIT_TEXT_OPTS = {"-m", "--message", "-F", "--file", "-C", "--reuse-message",
+                 "-t", "--template", "--author", "--date", "-S", "--gpg-sign"}
 # Short commit options that take a value: everything after them in a cluster is
 # that value, not more flags — `-m'rename'` tokenises to `-mrename`.
 COMMIT_VALUE_SHORTS = set("mFCctSu")
@@ -283,15 +319,53 @@ while queue:
     if word != "git":
         continue
 
+    # An option whose value git runs. Blocked rather than re-lexed: there is no
+    # legitimate use of one in this repo, and `git-upload-pack` on the end of the
+    # string is what makes the payload work while looking ordinary.
+    #
+    # Matched by PREFIX, because git accepts any unambiguous abbreviation of a
+    # long option: `git fetch --upl=<cmd> <repo>` runs <cmd>, verified, and so do
+    # --uplo and --uploa. Three characters is where ambiguity stops (`--up` is
+    # rejected), so that is the floor.
+    skip_next = False
+    for j, t in enumerate(rest):
+        if skip_next:
+            skip_next = False
+            continue
+        name = t.split("=", 1)[0]
+        if name in GIT_TEXT_OPTS:
+            skip_next = "=" not in t
+            continue
+        if not name.startswith("--") or len(name) < 5:
+            continue
+        # No value means nothing for git to run; it errors out instead.
+        if "=" not in t and j + 1 >= len(rest):
+            continue
+        for full in GIT_CMD_OPTS:
+            if full.startswith(name):
+                block("git %s abbreviates %s, whose value git runs as a command "
+                      "(AGENTS.md § Hooks)" % (name, full)
+                      if name != full else
+                      "git %s runs its value as a command (AGENTS.md § Hooks)" % full)
+
     # The hooks exist for a reason (AGENTS.md pipeline step 7).
     # `git -c core.hooksPath=…` disables every hook without any flag on the
     # subcommand, so it is checked before the subcommand is even found.
     for j, t in enumerate(rest):
-        low = t.lower()
-        if low.startswith("-ccore.hookspath=") or (
-            t == "-c" and j + 1 < len(rest) and rest[j + 1].lower().startswith("core.hookspath=")
-        ):
+        cfg = None
+        if t.startswith("-c") and len(t) > 2:
+            cfg = t[2:]
+        elif t == "-c" and j + 1 < len(rest):
+            cfg = rest[j + 1]
+        if cfg is None:
+            continue
+        key = cfg.partition("=")[0]
+        if key.lower() == "core.hookspath":
             block("git -c core.hooksPath=... disables every Git hook (AGENTS.md pipeline step 7)")
+        if not GIT_CFG_SAFE.match(key):
+            block("git -c %s=... is not on the short list of config keys that cannot "
+                  "name a program (AGENTS.md § Hooks). Ask the human, or widen "
+                  "GIT_CFG_SAFE if the key is genuinely inert." % key)
 
     # The subcommand is the first token that is neither an option nor the value
     # of one — `git -c user.name=x commit` is still a commit.

@@ -823,8 +823,44 @@ problem.
 | ---- | ----- | ---- |
 | `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Blocks destructive commands, publishes, Git-hook bypasses, writes to secret files, writes outside the project. Self-test: `bash .claude/hooks/dangerous-actions-blocker.test.sh` |
 | `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | Denies until the marker names a Codex thread with both a `codex-run` receipt and a Codex rollout behind it. Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh` |
-| `docs-review-reminder.sh` | PreToolUse `Task\|Agent` | Non-blocking nudge that docs precede review |
-| `auto-format.sh` | PostToolUse `Write\|Edit` | Formats the edited file by extension |
+
+**A broad allowlist entry needs the guard to cover what it opens.** `Bash(git
+fetch:*)` auto-approves every argument, and git runs the value of several
+options. Six were reproduced running a command here, not theorised:
+`--upload-pack` on a fetch, its abbreviation `--upl`, `-c core.sshCommand` with
+an `ssh://` remote, `-c alias.X=!<cmd>`, `-c core.fsmonitor`, and `-c pager.log`.
+
+Two shapes, guarded two different ways:
+
+- **Command-bearing options** — `--upload-pack`, `--receive-pack`, `--exec` —
+  matched **by prefix**, because git accepts any unambiguous abbreviation of a
+  long option. `--upl` runs the value; `--up` is ambiguous and git rejects it, so
+  three characters is the floor. A value carried by `-m`, `--author` and the
+  other free-text options is skipped, or the guard fires on its own docs.
+- **`git -c <key>=<value>` is an allowlist, not a blocklist.** Only keys that
+  cannot name a program pass; anything else is refused with a message to ask.
+  That inversion is the fix, and it is here because **three review cycles
+  enumerated dangerous keys and all three enumerations were incomplete.** git
+  config has too many keys naming a program to list, and a blocklist fails open
+  on the one nobody thought of. `-c user.name=x` and `-c color.ui=always` pass;
+  `-c http.sslVerify=false` does not, which is the cost.
+
+Two rules this leaves. **Widening a permission and checking that the guard
+covers the new surface is one decision, not two** — the permission and the guard
+are the same fence. And **when a second review cycle finds the same class again,
+change the design rather than extending the list**: that is what turned a
+blocklist that failed three times into an allowlist that fails closed.
+
+**Two hooks, and that is the ceiling.** A hook runs a subprocess on every matching
+tool call, so one that neither blocks nor decides anything is a tax on every
+call. Two were removed for failing that test: a non-blocking nudge that docs
+precede review (already pipeline step 4, and it fired on every sub-agent spawn
+including ten-second probes), and a formatter that resolved `prettier` and
+friends from `PATH` — a globally-installed formatter disagreeing with the version
+a project pins is diff churn, which is why its own header said to point it at the
+repo's tooling. Formatting belongs in `make lint` or in `.githooks/pre-commit`,
+where the project's own pinned tool is what runs. **Add a hook only if it blocks
+something or decides something.**
 
 Every one of them **fails open** when `jq` or a required tool is missing. A guard
 that bricks the session is worse than the risk it covers, so failure is a

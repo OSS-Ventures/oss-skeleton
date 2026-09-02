@@ -72,6 +72,60 @@ bash_case allow 'git reset --hard origin/main'
 # exact-string pattern that lived here matched none of these three anyway.
 bash_case allow 'git push -f origin feature'
 
+# --- git options whose value git executes ---------------------------------
+# `Bash(git fetch:*)` auto-approves every argument, so without these the
+# allowlist covers arbitrary execution. Reproduced before it was fixed.
+bash_case block 'git fetch --upload-pack="touch /tmp/pwned; git-upload-pack" ./src'
+bash_case block 'git fetch --upload-pack "sh -c whoami" origin'
+bash_case block 'git clone --upload-pack=/tmp/evil ssh://host/repo'
+bash_case block 'git push --receive-pack=/tmp/evil origin main'
+bash_case block 'git ls-remote --exec=/tmp/evil origin'
+bash_case allow 'git fetch origin'
+bash_case allow 'git fetch --all --prune'
+bash_case allow 'git fetch --depth 1 origin main'
+# `-c` was skipped as an option value, so it carried the same class. Both of
+# these were reproduced executing before the fix.
+bash_case block 'git -c core.sshCommand="touch /tmp/pwned; ssh" fetch ssh://h/r'
+bash_case block "git -c alias.p='!touch /tmp/pwned' p"
+bash_case block 'git -c credential.helper="!sh -c evil" fetch origin'
+bash_case block 'git -c diff.external=/tmp/evil diff'
+bash_case block 'git -c protocol.ext.allow=always fetch "ext::sh -c evil"'
+bash_case block 'git -ccore.pager=/tmp/evil log'
+bash_case block 'git -c uploadpack.packObjectsHook=/tmp/evil fetch origin'
+# Cycle 2 found three more keys the enumeration missed, each reproduced
+# executing. They are cases now, but the real fix was inverting to an allowlist:
+# the next key nobody thought of is refused by default rather than let through.
+bash_case block 'git -c core.fsmonitor=/tmp/evil.sh status'
+bash_case block 'git -c pager.log=/tmp/evil.sh log --oneline -1'
+bash_case block 'git -c pager.diff=/tmp/evil.sh diff'
+bash_case block 'git -c protocol.allow=always clone "ext::/bin/sh -c evil" dst'
+bash_case block 'git -c core.gitProxy=/tmp/evil fetch origin'
+bash_case block 'git -c sequence.editor=/tmp/evil rebase -i HEAD~2'
+# Git accepts any unambiguous abbreviation of a long option. --upl runs the
+# value; --up is ambiguous and git rejects it. Both verified against real repos.
+bash_case block 'git fetch --upl=/tmp/evil ./src'
+bash_case block 'git fetch --uplo=/tmp/evil ./src'
+bash_case block 'git fetch --uploa /tmp/evil ./src'
+bash_case block 'git push --receive=/tmp/evil origin main'
+# Ordinary -c use stays allowed: identity, and the suite's own commit case.
+bash_case allow 'git -c user.name=x -c user.email=y commit -m "fix: thing"'
+bash_case allow 'git -c advice.detachedHead=false checkout abc123'
+bash_case allow 'git -c color.ui=always log --oneline -5'
+bash_case allow 'git -c commit.gpgsign=false commit -m "fix: thing"'
+bash_case allow 'git -c fetch.prune=true fetch origin'
+bash_case allow 'git -c safe.directory=/repo status'
+# An unlisted key is refused even when harmless. That is the cost of inverting,
+# and it is the direction a guard should fail in.
+bash_case block 'git -c http.sslVerify=false fetch origin'
+# The value of a message option is free text, not an option. The guard firing on
+# its own documentation is the failure this file exists to avoid.
+bash_case allow 'git commit -m "--upload-pack=/tmp/example is blocked"'
+bash_case allow 'git commit -m "and --upl abbreviates it"'
+bash_case allow 'git commit --author="A --upload-pack B" -m "x"'
+bash_case allow 'git fetch origin --upload-pack'
+bash_case allow 'git fetch --update-shallow origin'
+bash_case allow 'git fetch --unshallow'
+
 # --- destructive commands, refused ----------------------------------------
 bash_case block 'rm -rf /'
 bash_case block 'rm -rf /*'
