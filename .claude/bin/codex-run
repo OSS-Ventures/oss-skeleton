@@ -1,0 +1,152 @@
+#!/bin/bash
+# The only Codex entry point in this repo, and the only Codex command in the
+# `.claude/settings.json` allowlist.
+#
+#   codex-run review [--base <branch> | --uncommitted]   the built-in reviewer
+#   codex-run ask "<prompt>"                             free-form, read-only
+#
+# Why a script instead of the raw commands in the docs: every one of these
+# details was found by getting it wrong, and prose cannot enforce any of them.
+#
+#   * `</dev/null` is mandatory. With stdin neither a TTY nor closed, `codex
+#     exec` prints "Reading additional input from stdin..." and hangs forever.
+#   * `codex exec review` rejects `--sandbox` ("unexpected argument"), while
+#     `codex exec` requires it to be read-only — the repo's .codex/config.toml
+#     sets sandbox_mode = "workspace-write", so `ask` without the flag would run
+#     write-capable. Two modes, two invocations, one place to get it right.
+#   * `--base`/`--uncommitted` CANNOT be combined with a PROMPT argument
+#     ("the argument '--base <BRANCH>' cannot be used with '[PROMPT]'"). A
+#     prompt-only review is an unscoped Custom target — the free-form path this
+#     repo does not want a review to take. So `review` never passes a prompt,
+#     and an adversarial pass is `ask` with a diff you scoped yourself.
+#   * `--output-schema` is accepted and then IGNORED on the review path in
+#     0.146.0 (openai/codex#38545). Review output is prose. Do not add the flag
+#     back and do not write a parser that expects JSON.
+#   * `-o FILE` holds only the final message; the thread id needs `--json`.
+#
+# Exit 0 means: the CLI met the version floor, the run exited 0, and the event
+# stream carried a terminal turn.completed. Anything else is a non-zero exit and
+# no receipt — a run that started is not a run that finished.
+set -uo pipefail
+
+# The flags and event names above are a 0.146.0 contract. Refuse rather than
+# guess on an older CLI; a newer one is allowed through and may still surprise
+# you, which is the tradeoff a skeleton can live with.
+CODEX_MIN_VERSION="0.146.0"
+
+die() { printf 'codex-run: %s\n' "$1" >&2; exit 1; }
+
+usage() {
+    sed -n '5,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+}
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
+RUNS_DIR="${CODEX_RUNS_DIR:-$REPO_ROOT/.codex-runs}"
+RECEIPTS_DIR="$RUNS_DIR/receipts"
+
+command -v codex >/dev/null 2>&1 || die "codex CLI not found on PATH (see AGENTS.md § Setup)"
+
+# `codex --version` prints e.g. "codex-cli 0.146.0". Compare numerically field by
+# field: `sort -V` is not portable enough to rely on across macOS and Linux.
+version_lt() {
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        na = split(a, x, "."); nb = split(b, y, ".")
+        n = (na > nb ? na : nb)
+        for (i = 1; i <= n; i++) {
+            xi = (i <= na ? x[i] + 0 : 0); yi = (i <= nb ? y[i] + 0 : 0)
+            if (xi < yi) { print "yes"; exit }
+            if (xi > yi) { exit }
+        }
+    }'
+}
+
+CODEX_VERSION=$(codex --version 2>/dev/null | tr -cd '0-9.\n' | tr -s '\n' ' ' | awk '{print $1}')
+[ -n "$CODEX_VERSION" ] || die "could not parse 'codex --version'"
+[ -n "$(version_lt "$CODEX_VERSION" "$CODEX_MIN_VERSION")" ] \
+    && die "codex $CODEX_VERSION is below the $CODEX_MIN_VERSION this repo's invocations were verified against"
+
+sha256() {
+    if command -v shasum >/dev/null 2>&1; then shasum -a 256 | awk '{print $1}'
+    elif command -v sha256sum >/dev/null 2>&1; then sha256sum | awk '{print $1}'
+    else echo "unavailable"; fi
+}
+
+MODE="${1:-}"; shift 2>/dev/null || true
+case "$MODE" in
+    review|ask) ;;
+    *) usage ;;
+esac
+
+# Build the invocation. Nothing here is reachable from a permission prefix, which
+# is the point: the allowlist trusts this file, and this file pins the flags.
+PROMPT=""
+case "$MODE" in
+    review)
+        SCOPE_ARGS=()
+        case "${1:-}" in
+            --base)       [ -n "${2:-}" ] || die "--base needs a branch"; SCOPE_ARGS=(--base "$2") ;;
+            --uncommitted) SCOPE_ARGS=(--uncommitted) ;;
+            "")           SCOPE_ARGS=(--uncommitted) ;;
+            *)            die "review takes --base <branch> or --uncommitted, not '$1'" ;;
+        esac
+        # No PROMPT argument, deliberately — see the header.
+        CMD=(codex exec review --json "${SCOPE_ARGS[@]}")
+        PROMPT="review ${SCOPE_ARGS[*]}"
+        ;;
+    ask)
+        PROMPT="${1:-}"
+        [ -n "$PROMPT" ] || die "ask needs a prompt"
+        CMD=(codex exec --json --sandbox read-only -c model_reasoning_effort=high "$PROMPT")
+        ;;
+esac
+
+RUN_DIR="$RUNS_DIR/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+mkdir -p "$RUN_DIR" "$RECEIPTS_DIR" || die "cannot create $RUN_DIR"
+EVENTS="$RUN_DIR/events.jsonl"
+FINAL="$RUN_DIR/final.txt"
+
+"${CMD[@]}" -o "$FINAL" </dev/null >"$EVENTS" 2>"$RUN_DIR/stderr.txt"
+RC=$?
+
+[ "$RC" -eq 0 ] || die "codex exited $RC — see $RUN_DIR/stderr.txt"
+
+# A terminal turn.completed is the difference between "a thread was created" and
+# "a turn finished". The first event of any run is thread.started, so anything
+# that checks only for a thread accepts a crash.
+grep -q '"type":[[:space:]]*"turn\.completed"' "$EVENTS" \
+    || die "no terminal turn.completed in $EVENTS — the run did not finish"
+
+THREAD_ID=$(sed -n 's/.*"thread_id":[[:space:]]*"\([^"]*\)".*/\1/p' "$EVENTS" | head -1)
+[ -n "$THREAD_ID" ] || die "no thread_id in $EVENTS"
+
+# The receipt is what the plan-challenge gate reads. Flat key=value so the hook
+# needs nothing but grep and cut, and named by thread id so the hook does a plain
+# file test — no glob, which matters because the hooks run under macOS Bash 3.2
+# where `**` is a literal and `shopt -s globstar` is an error.
+#
+# A receipt is self-issued and therefore forgeable, which is why it is not the
+# gate's only check: the thread id it carries also names a rollout that Codex
+# itself wrote under ~/.codex/sessions, and the gate looks for that too. Note
+# that the probe this replaced was no more independent — `codex-companion status`
+# read a local JSON file under ~/.claude/plugins/data, equally writable by hand.
+#
+# Checked by result, not by status. This script runs without `set -e`, and a
+# failed redirection on a group does not reliably surface as a non-zero status
+# either — verified: `if ! { echo hi; } >/unwritable; then` takes the *else*
+# branch. So the run would report success with no receipt written, which reads to
+# the gate as "no challenge happened". Test for the file instead.
+{
+    echo "thread_id=$THREAD_ID"
+    echo "kind=$MODE"
+    echo "cwd=$REPO_ROOT"
+    echo "branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+    echo "head=$(git rev-parse HEAD 2>/dev/null)"
+    echo "prompt_sha256=$(printf '%s' "$PROMPT" | sha256)"
+    echo "finished_at=$(date -u +%s)"
+    echo "run_dir=$RUN_DIR"
+} >"$RECEIPTS_DIR/$THREAD_ID" 2>/dev/null
+[ -s "$RECEIPTS_DIR/$THREAD_ID" ] \
+    || die "run finished but no receipt could be written to $RECEIPTS_DIR"
+
+printf 'thread_id=%s\noutput=%s\n' "$THREAD_ID" "$FINAL"
