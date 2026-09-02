@@ -1,13 +1,35 @@
 # AGENTS.md
 
-Single source of truth for every agent on this repo. Codex reads it natively;
-Claude Code reaches it through a one-line `CLAUDE.md` containing `@AGENTS.md` —
-a pointer, not a second memory file. Verified on Claude Code 2.1.231: a bare
-`AGENTS.md` with no `CLAUDE.md` beside it is **not** loaded, so keep the pointer.
+Single source of truth for the rules on this repo. `AGENTS.md` is a cross-tool
+convention — [agents.md](https://agents.md) lists Codex, Cursor, Gemini CLI,
+Copilot's coding agent, Devin, Zed, Aider, Amp, Jules, Windsurf, opencode, goose,
+Junie and others as reading it natively. **An agent that does not read it gets
+none of these rules**, and the table below says what it does get.
 
 **Never write project instructions anywhere but here.** Not in `CLAUDE.md`, not
 in `.codex/AGENTS.md`, not in `GEMINI.md` — those are one-line pointers or
 nothing at all. One file, no drift.
+
+## Which agents this supports
+
+The rules travel everywhere. **The guards do not**, and that gap is what to know
+before trusting this repo with an unfamiliar tool.
+
+| Agent | Gets |
+| ----- | ---- |
+| **Claude Code** | Everything. It is not on the agents.md list and reads this file only through the one-line `CLAUDE.md` — verified on 2.1.231, so keep that pointer |
+| **Codex** | Rules, Git hooks, `.codex/` permissions. No hooks: it resolves those through its plugin system, so a project-level `.codex/hooks.json` is silently inert |
+| **Any other agents.md reader** | Rules and Git hooks. None of the `.claude/` guards |
+| **Anything else** — Grok included, it is not on that list | Git hooks, because Git enforces those itself |
+
+**Sections marked `[Claude Code]` or `[Codex]` are tool-bound: skip them if you
+are neither.** Everything else applies — the pipeline, the gate, the conventions,
+TDD, the infrastructure rules.
+
+**If the guards do not cover you, say so once at the start of a session.**
+`.githooks/` still stops a commit or push to `main` and that is genuinely all:
+nothing will stop you running a destructive command or handing over an
+unchallenged plan. The human should know which of the two they have.
 
 Replace the `<…>` placeholders when this skeleton is cloned into a real project.
 
@@ -39,8 +61,13 @@ Git ignores repo hooks until `core.hooksPath` points at them, so a fresh clone i
 unprotected until someone runs that line. Verify with
 `bash .githooks/protected-branches.test.sh`.
 
-Then the Codex CLI, which this repo depends on directly — there is no plugin
-between the two any more:
+The two lines above are the whole of the universal setup: they work for any
+agent and for a human at a terminal. Everything below is per-tool.
+
+### The Codex CLI `[Claude Code]` `[Codex]`
+
+A hard dependency for the plan challenge and for `full-review`, and for nothing
+else — an agent that is neither can skip this and lose those two things:
 
 ```bash
 codex --version   # must be >= the floor .claude/bin/codex-run enforces (0.146.0)
@@ -64,7 +91,11 @@ It asks `codex-run check` rather than `command -v codex`, so the answer is the
 launcher's own version floor and cannot drift from it — a CLI that is present
 and too old fails every later run, which is not "set up".
 
-Then the code index that pipeline step 0 sends you to:
+### The code index
+
+Pipeline step 0 sends you here. CodeGraph wires itself into Claude Code, Codex
+and Cursor; an agent it does not support falls back to grep, which step 0 already
+names as the fallback:
 
 ```bash
 codegraph install   # once per machine — wires the MCP server into Claude Code, Codex, Cursor
@@ -76,7 +107,7 @@ config, `init` builds the graph. A file watcher then keeps it current, so there
 is no re-index command. `.codegraph/` is gitignored — per-clone, never committed
 — and `init` is worth running once the clone has real code in it, not before.
 
-### Install ECC — recommended, once per machine
+### Install ECC — recommended, once per machine `[Claude Code]`
 
 [ECC](https://github.com/affaan-m/ECC) is the agent harness this skeleton assumes
 around it: agents, skills, commands and language rule packs. The pipeline works
@@ -113,7 +144,9 @@ can be spawned** — the sub-agents docs' file watcher covers only directories t
 existed at session start. Edits to a file it already covers are live in
 seconds.
 
-Then: `<install deps>`, `<start services>`, `<seed data>`.
+### The project itself
+
+`<install deps>`, `<start services>`, `<seed data>`.
 
 ## Docs map
 
@@ -124,6 +157,7 @@ section of this file is growing into reference material, it belongs in a doc.
 | --- | ------ |
 | `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's two legs |
 | `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
+| `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
 | `<docs/data-model.md>` | `<entities, invariants>` |
 | `<docs/infrastructure.md>` | `<what is managed where, deploy contract, rollback>` |
@@ -262,24 +296,35 @@ otherwise** — jobs gated on a label, on a branch, or on a path filter do not r
 on your PR, and a suite that exists is not a suite that ran. State what actually
 gates this change: `<which workflow, which trigger, what it skips>`.
 
-### 4. Update docs
+### 4. Review and fix the source
 
-Rewrite the affected section as a clean whole — no dated changelog, no "as of
-today" notes. Conventions go in `AGENTS.md`, reference and state in `docs/*`.
-Docs land in the same commit as the code.
+§ Review cycle, on the source alone. **Docs come after, at step 6** — writing
+them before the review means every surviving finding invalidates a paragraph,
+and the next cycle then finds the stale paragraph rather than a defect. That is
+the prose treadmill `docs/decisions.md` records, and its cause is the order of
+these two steps, not the reviewer.
 
-### 5. Code review
+### 5. Freeze the source
 
-Spawn the `oss-reviewer` sub-agent (`.claude/agents/oss-reviewer.md`) on
-**all** modified files, docs included.
-Challenge each finding against the real code and apply only what survives — false
-positives are common. Detail in § Review cycle.
+The last surviving finding is fixed and the source is settled. Nothing below
+changes behaviour; if something does, go back to step 4.
 
-### 6. Fix
+### 6. Update docs
 
-Address the surviving Must Fix / Should Fix, update docs for any resulting
-behavior change, then re-review **only if the fixes touched production code**
-(§ Review cycle). Three cycles maximum.
+Now, against the frozen source. Rewrite the affected section as a clean whole —
+no dated changelog, no "as of today" notes. Conventions go in `AGENTS.md`,
+reference and history in `docs/*` (§ Docs map). Docs land in the same commit as
+the code.
+
+Docs get **one pass and no review cycle of their own**, and `make harness` runs
+`docs-check` to earn that: every `§` pointer resolves to a heading that exists,
+every referenced `docs/*.md` exists, every documented self-test script exists.
+A dangling pointer fails CI.
+
+**What no script checks is whether a sentence is true**, and that is the failure
+this repo suffers from most. It stays yours, under the two prose rules in
+§ Conventions: a quoted figure carries the command that produced it, and a
+"because X" is checked against X before it is written.
 
 ### 7. Commit
 
@@ -571,21 +616,30 @@ quietly apply it away — the reason it drifted usually matters more than the
 drift.
 
 Anything deliberately left unmanaged (per-PR preview environments are the common
-case) is named in `docs/infrastructure.md` with the reason it is an exception. An
+case) is named in `<docs/infrastructure.md>` with the reason it is an exception. An
 unmanaged resource nobody wrote down is indistinguishable from one somebody
 forgot.
 
-## Sub-agents
+## Sub-agents `[Claude Code]`
 
 Who runs which phase of the pipeline. Say which you picked when it is not obvious
-from the task.
+from the task. An agent with no sub-agent mechanism does every phase itself; the
+rest of this section still tells it which parts of the work are worth separating.
 
-| Phase | Runs on | Note |
-| ----- | ------- | ---- |
-| Research & fan-out (step 0) | **Sonnet**, `medium` effort | `Agent` tool `model: "sonnet"` |
-| Spec & plan (step 1) | **Fable** — `claude-fable-5-1` | Including the specs the plan rests on |
-| Build (step 2) | **an Opus sub-agent**, by default | Delegated, not done inline |
-| Code review (step 5) | `oss-reviewer` on **Opus** (pinned in its frontmatter), driven by the main agent | The reviewer is a sub-agent; the judgement is not |
+**The rule is about capability tiers, not about model names.** Fan-out goes to
+the cheapest model that can do it; the work and the judgement go to the most
+capable one available. Names date fast — these are the current instantiation, not
+the rule:
+
+| Phase | Tier | This project's pick |
+| ----- | ---- | ------------------- |
+| Research & fan-out (step 0) | cheapest that can search and summarise | **Sonnet**, `medium` effort — `Agent` tool `model: "sonnet"` |
+| Spec & plan (step 1) | most capable | **Fable** — `claude-fable-5-1` |
+| Build (step 2) | most capable, and **delegated** | an **Opus** sub-agent by default, not done inline |
+| Code review (step 4) | most capable, **and not the agent that built it** | `oss-reviewer` on **Opus**, pinned in its frontmatter, driven by the main agent |
+
+The last two rows carry the part that is not about cost: the agent that built the
+slice is never the agent that reviews it.
 
 **Fan-out is cheap on purpose.** Searching a tree, listing call sites,
 summarising a file: the cheaper model is the default because nothing in that work
@@ -599,7 +653,7 @@ the reviewer is half the point, and the review row below is the other half. Skip
 the delegation for a one-line or purely mechanical edit, where the handoff costs
 more than the work.
 
-**The review runs in a sub-agent; the judgement around it does not.** Step 5
+**The review runs in a sub-agent; the judgement around it does not.** Step 4
 spawns `oss-reviewer`, so of course that part is delegated — what stays with the
 main agent is everything the sub-agent must not decide:
 
@@ -653,10 +707,15 @@ of step 0.
 
 ## Review cycle
 
-Driven directly, not through a slash command: implement → update docs → run the
-gate → spawn the **oss-reviewer** sub-agent on the complete diff → challenge its
-findings against the real code → fix what survives → gate on the way to the
-commit (step 7, once — § Gate).
+Driven directly, not through a slash command: implement → spawn the
+**oss-reviewer** sub-agent on the complete diff → challenge its findings against
+the real code → fix what survives → repeat while a finished cycle still finds
+something → freeze → docs → gate on the way to the commit (step 7, once —
+§ Gate).
+
+**Docs are not in that loop.** They come after the source freezes, at pipeline
+step 6, because writing them earlier means every surviving finding invalidates a
+paragraph and the next cycle finds the stale paragraph instead of a defect.
 
 **Re-review only if the fixes touched real code.** Look at what the fix commit
 actually changed:
@@ -673,9 +732,30 @@ costume — and "weakened or merely adjusted?" is a judgement the fixer makes ab
 its own work. So it is not asked for: touching an existing test line buys the
 pass whatever the intent, and only a wholly new test file is free.
 
-Three cycles maximum, and stop earlier the moment a cycle produces no surviving
-finding. Say which branch you took and why — "fixes were tests only, no
-re-review" is a reportable decision, not a silent skip.
+**A fix lands two inputs, not one.** The reviewer's reproducing input as a test
+case that fails before the fix, **and one input that must remain allowed** — in
+the same commit. The allow case is the half that matters: two more blocking
+inputs never catch a fix that started refusing legitimate work, which is how a
+guard ends up firing on its own documentation. If you cannot name the input that
+must keep working, you do not yet know what the fix changed.
+
+**Three cycles maximum, and only a finished review counts as a cycle.** A run
+that died, hit a rate limit, or fell back to a different model is a **retry**,
+not a cycle — a degraded reviewer returning nothing is indistinguishable from
+convergence, and treating it as a cycle spends the cap on a review that never
+happened. Say which model actually ran.
+
+Stop earlier the moment a finished cycle produces no surviving finding. Say
+which branch you took and why — "fixes were tests only, no re-review" is a
+reportable decision, not a silent skip.
+
+**Hitting the cap is never silent.** It writes a named residual into the PR's
+`## Limitations`: which findings are unresolved, and what completeness was not
+established. The cap is a budget, not evidence of correctness, and a change that
+hits it with an unresolved finding on a security boundary does not land — it
+goes to a human or to a redesign. `docs/decisions.md` carries the run where a
+cap-out shipped silently and the residual was found the next day by an unrelated
+review.
 
 The stop is deliberate and it has a price: a false sentence in a comment or a doc
 ships and lives until somebody reads it. Paying it down belongs upstream — the two
@@ -687,7 +767,11 @@ Every finding is a claim to verify, not an instruction to execute. Read the cite
 code before accepting anything. Never accept a finding whose fix is to weaken a
 test, delete an assertion, or soften a guard — that is the fix inverted.
 
-## Codex
+## Codex `[Claude Code]` `[Codex]`
+
+If you are neither, skip this section — nothing in it applies, and the pipeline
+works without it. What you lose is the plan challenge (step 1) and the second
+opinion in `full-review`; say so rather than reporting a plan as challenged.
 
 Codex reads this same `AGENTS.md`. It needs no plugin: the `codex` CLI is a hard
 dependency (§ Setup) and **`.claude/bin/codex-run` is the only way this repo
@@ -729,7 +813,8 @@ plugin system, so a project-level `.codex/hooks.json` is silently inert.
 ### Plan challenge — automatic, every plan
 
 **A plan does not reach the human until Codex has argued against it.** Before
-`ExitPlanMode`:
+`ExitPlanMode` (the Claude Code tool the gate hooks; on another agent, before you
+hand the plan over):
 
 ```bash
 .claude/bin/codex-run ask "<challenge prompt + full plan text>"
@@ -803,7 +888,9 @@ with no reason given is the one to distrust.
 
 ## Hooks
 
-Three layers, deliberately. The lower a guard sits, the more clients it covers.
+Three layers, deliberately. **The lower a guard sits, the more clients it covers**
+— which is why branch protection lives in Git and not in an agent hook, and why
+an agent that is neither Claude Code nor Codex still cannot commit to `main`.
 
 **Git — `.githooks/`** (needs `core.hooksPath`, see § Setup). Protected-branch
 guard on `pre-commit`, `pre-merge-commit` and `pre-push`. Git enforces it, so it
@@ -817,97 +904,38 @@ are not caught. A `reference-transaction` hook would catch them, and would also
 block a plain `git pull` on `main`. Add it only if those paths become a real
 problem.
 
-**Claude Code — `.claude/hooks/`**, registered in `.claude/settings.json`:
+**Claude Code — `.claude/hooks/`**: `dangerous-actions-blocker.sh` on
+PreToolUse `Bash|Edit|Write`, and `plan-challenge-gate.sh` on PreToolUse
+`ExitPlanMode`. Registered in `.claude/settings.json`. `docs/guards.md` has what
+each blocks, what fails open, and the named gaps the suite asserts.
 
-| Hook | Event | Does |
-| ---- | ----- | ---- |
-| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Blocks destructive commands, publishes, Git-hook bypasses, writes to secret files, writes outside the project. Self-test: `bash .claude/hooks/dangerous-actions-blocker.test.sh` |
-| `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | Denies until the marker names a Codex thread with both a `codex-run` receipt and a Codex rollout behind it. Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh` |
-
-**A broad allowlist entry needs the guard to cover what it opens.** `Bash(git
-fetch:*)` auto-approves every argument, and git runs the value of several
-options. Six were reproduced running a command here, not theorised:
-`--upload-pack` on a fetch, its abbreviation `--upl`, `-c core.sshCommand` with
-an `ssh://` remote, `-c alias.X=!<cmd>`, `-c core.fsmonitor`, and `-c pager.log`.
-
-Two shapes, guarded two different ways:
-
-- **Command-bearing options** — `--upload-pack`, `--receive-pack`, `--exec` —
-  matched **by prefix**, because git accepts any unambiguous abbreviation of a
-  long option. `--upl` runs the value; `--up` is ambiguous and git rejects it, so
-  three characters is the floor. A value carried by `-m`, `--author` and the
-  other free-text options is skipped, or the guard fires on its own docs.
-- **`git -c <key>=<value>` is an allowlist, not a blocklist.** Only keys that
-  cannot name a program pass; anything else is refused with a message to ask.
-  That inversion is the fix, and it is here because **three review cycles
-  enumerated dangerous keys and all three enumerations were incomplete.** git
-  config has too many keys naming a program to list, and a blocklist fails open
-  on the one nobody thought of. `-c user.name=x` and `-c color.ui=always` pass;
-  `-c http.sslVerify=false` does not, which is the cost.
-
-Two rules this leaves. **Widening a permission and checking that the guard
-covers the new surface is one decision, not two** — the permission and the guard
-are the same fence. And **when a second review cycle finds the same class again,
-change the design rather than extending the list**: that is what turned a
-blocklist that failed three times into an allowlist that fails closed.
-
-**Two hooks, and that is the ceiling.** A hook runs a subprocess on every matching
-tool call, so one that neither blocks nor decides anything is a tax on every
-call. Two were removed for failing that test: a non-blocking nudge that docs
-precede review (already pipeline step 4, and it fired on every sub-agent spawn
-including ten-second probes), and a formatter that resolved `prettier` and
+**Two hooks, and that is the ceiling. Add one only if it blocks something or
+decides something.** A hook runs a subprocess on every matching tool call, so one
+that only prints is a tax on every call. Two were removed for failing that test:
+a nudge that docs precede review, and a formatter resolving `prettier` and
 friends from `PATH` — a globally-installed formatter disagreeing with the version
-a project pins is diff churn, which is why its own header said to point it at the
-repo's tooling. Formatting belongs in `make lint` or in `.githooks/pre-commit`,
-where the project's own pinned tool is what runs. **Add a hook only if it blocks
-something or decides something.**
-
-Every one of them **fails open** when `jq` or a required tool is missing. A guard
-that bricks the session is worse than the risk it covers, so failure is a
-no-op — which also means a silently missing `jq` silently disables them all.
-`dangerous-actions-blocker.sh`'s **tokenised** checks additionally need
-`python3` and fail open without it, `rm -rf /` included; the two substring lists
-still fire, so what the guard keeps without `python3` is its false positives
-rather than its true ones. That is worth saying out loud because it is the wrong
-half to keep, and it is why the hook now prints a `systemMessage` when `python3`
-is absent instead of going quiet — the same for a crash inside the checker. The
-suite asserts three commands on a stripped `PATH`.
+a project pins is diff churn. Formatting belongs in `make lint` or
+`.githooks/pre-commit`, where the pinned tool runs.
 
 **A guard that fires on prose fires hardest on whoever is documenting the rule,
-and what it teaches is rewording rather than compliance.** That is why every Bash
-command is **tokenised**: each check reads the command word and its operands, so
-a pattern quoted in a message or a heredoc is not a match, and `rm -rf /tmp/x` is
+and what it teaches is rewording rather than compliance.** That is why the Bash
+checks are tokenised: each reads the **command word and its operands**, so a
+pattern quoted in a message or a heredoc is not a match, and `rm -rf /tmp/x` is
 not `rm -rf /`.
 
-What it refuses: `rm -r` and `chmod -R` on `/`, on the home directory, or on a
-first-level directory such as `/usr` — never a subtree, never a bare `*`; `sudo
-rm`; `dd` and write redirections onto a disk device, `/dev/mapper` and `/dev/md`
-included; `mkfs*`; package publishes; and the Git-hook bypasses, `git -c
-core.hooksPath=…` among them. A command carried inside an option value — `env -S
-'…'`, `sh -c '…'` — is re-lexed and checked in its own right. Force-push patterns
-are deliberately absent: `.githooks/pre-push` refuses every push to a protected
-branch, forced or not.
+**The guard's completeness target is what the allowlist auto-approves, and
+nothing more.** That bound is the difference between a finite job and an endless
+one: "every way git can execute something" failed three review cycles in a row,
+while "every way an auto-approved command can execute something" is a list you
+can finish, because you wrote the allowlist. Read it as prefixes-plus-space, not
+substrings, and remember the matcher strips wrappers before matching —
+`docs/guards.md` has both, with the measurement. Anything outside the target
+prompts a human, which is where an irreducibly dangerous command belongs. **Say
+so rather than growing the guard**: a guard that claims a surface it does not
+cover is worse than one with a stated bound.
 
-**The next reader should assume a gap remains.** The wrapper and redirect tables
-are lists, not a grammar, and all three review cycles found one — `docs/
-decisions.md` has the shapes and what each cost to learn. A guard whose parser is
-more precise than its predecessor is not automatically stricter: it is stricter
-where the parse is right and silent where it is wrong, and nothing announces the
-silence.
-
-One **named gap** is deliberate, and the suite asserts it so a future fix has to
-update the test rather than discover it: the SQL patterns (`DROP TABLE` and
-friends) are still substrings, because they arrive inside a client's argument or
-a heredoc where there is no command word to inspect. A commit message mentioning
-`DROP TABLE` is therefore still refused; `git commit -F <file>` is the way
-through, which step 7 asks for anyway. The fork bomb is a substring too, and
-nobody writes that one as prose.
-
-`dangerous-actions-blocker.sh` refuses writes outside the project; widen it with
-`ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` rather
-than editing the script. It deliberately does **not** parse branch names — shell
-syntax makes that incomplete by construction, which is why that guard lives in
-Git.
+**Widen the write boundary with `ALLOWED_PATHS` in `.claude/settings.json`**,
+not by editing the script.
 
 **Codex — none.** § Codex says why, and `docs/codex.md` § Permissions has the detail.
 

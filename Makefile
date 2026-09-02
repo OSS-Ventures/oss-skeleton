@@ -77,13 +77,15 @@ doctor:
 	[ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC"; \
 	if [ "$$fail" -eq 0 ]; then echo "✓ clone is set up"; else exit 1; fi
 
-## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher.
+## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher — plus
+## the mechanical doc checks pipeline step 6 asks for.
 ## Filled in already; green on a fresh clone, and the one target CI can trust here.
 harness:
 	@bash .githooks/protected-branches.test.sh
 	@bash .claude/hooks/dangerous-actions-blocker.test.sh
 	@bash .claude/hooks/plan-challenge-gate.test.sh
 	@bash .claude/bin/codex-run.test.sh
+	@bash .claude/bin/docs-check
 
 ## lint: style and static checks
 lint:

@@ -19,7 +19,7 @@ An agent may invoke it through **three doors** (`AGENTS.md` § full-review holds
 
 **Open the report by naming the door, and for door three name the reason in one line.** That is the whole of what replaces the old lock. A discretion that has to state its ground stays auditable and can be overruled next time; a silent one is a blank cheque, and the two full reviews land on the human's budget either way.
 
-Below every trigger and with no reason to reach for door three, the ordinary review cycle (pipeline step 5) is the default. It is a small diff in the wrong place that door three exists for — not a large diff you feel good about reviewing twice.
+Below every trigger and with no reason to reach for door three, the ordinary review cycle (pipeline step 4) is the default. It is a small diff in the wrong place that door three exists for — not a large diff you feel good about reviewing twice.
 
 There is no longer a `disable-model-invocation` lock. That flag made the rule unbreakable and also unusable — a user asking an agent for a full review could not get one. The rule is prose now, which means it binds as far as it is read.
 
@@ -47,7 +47,7 @@ Concurrency is the point; two tool calls in a single message, never sequentially
 Agent(subagent_type: "oss-reviewer", prompt: "<scope + file list + what the branch is trying to do>")
 ```
 
-**Codex review** — `.claude/bin/codex-run`, the repo's only Codex entry point (`AGENTS.md` § Driving Codex):
+**Codex review** — `.claude/bin/codex-run`, the repo's only Codex entry point (`AGENTS.md` § Codex, and `docs/codex.md` for the flags it pins):
 
 ```bash
 .claude/bin/codex-run review --base main        # clean tree
@@ -115,18 +115,18 @@ Must Fix and Should Fix (🔴/🟡). 💡 Consider goes in the report, not into 
 
 A behavioral change ships with a test that fails before the fix and passes after — the 80% coverage floor in `AGENTS.md` still binds. So do the rest of the project rules: immutability, feature layout, explicit error handling, config through one typed module.
 
-## 7. Gate
+## 7. Decide the cycle, then docs, then gate
 
-Run `make all` from the repo root once, on the tree you are about to commit — the same single run pipeline step 7 asks for, not an extra one for the review (`AGENTS.md` § Gate). Green is not optional and not assumed: report what it printed, including the coverage number.
+In that order, and the order is the point: **docs come after the last cycle, not after each fix.** Writing them before you know whether another cycle is owed means the next cycle reviews and invalidates them, which is what `AGENTS.md` pipeline steps 4-6 exist to prevent — review, freeze, docs.
 
-Do the docs of §8 **before** this run, not after, or the run will not cover what gets committed and you will owe a second one.
+**Decide the cycle from what the fixes actually changed**, `git diff --name-only` over the fix, not from how the run felt:
 
-**Then decide on a second cycle from what the fixes actually changed** — `git diff --name-only` over the fix, not from how the run felt:
+- Only tests, fixtures, or docs → **no second cycle.** Nothing a reviewer reads has changed in a way that can hide a defect.
+- Any production source file → **run §2–§6 once more** on the new diff. New code is unreviewed code, and a fix is exactly where a regression gets introduced.
 
-- Only tests, fixtures, or docs → **stop.** Nothing a reviewer reads has changed in a way that can hide a defect.
-- Any production source file → **run §2–§7 once more** on the new diff. New code is unreviewed code, and a fix is exactly where a regression gets introduced.
+Three cycles maximum, and **only a finished review counts as a cycle** — a run that died, hit a rate limit, or fell back to another model is a retry (`AGENTS.md` § Review cycle). Stop earlier the moment a finished cycle produces no surviving finding. Report which branch you took: "fixes were tests and docs only — no second cycle" is a decision the reader needs, not a silent skip. Hitting the cap writes a named residual into the PR's `## Limitations`.
 
-Three cycles maximum, and stop earlier the moment a cycle produces no surviving finding. Report which branch you took: "fixes were tests and docs only — no second cycle" is a decision the reader needs, not a silent skip.
+**Once no cycle is owed, write the docs (§8), then run `make all` once** on the tree you are about to commit — the same single run pipeline step 7 asks for, not an extra one for the review (`AGENTS.md` § Gate). Green is not optional and not assumed: report what it printed, including the coverage number.
 
 ## 8. Docs, then land the fixes on the PR
 

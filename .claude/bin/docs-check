@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Mechanical checks on this repo's own docs, run by `make harness`.
+#
+# Pipeline step 6 gives docs one pass and no review cycle of their own. That is
+# only defensible if something checks them, or the rule is prose asking to be
+# believed. This is the something, and it checks exactly three things:
+#
+#   1. every `§ Name` pointer resolves to a heading that exists, across every
+#      file that carries one — markdown, the Makefile, the hooks, the launcher
+#   2. every `docs/x.md` path referenced actually exists
+#   3. every self-test command named in the docs points at a real file
+#
+# It does NOT check whether a sentence is true, whether a quoted figure matches
+# what its command prints, or whether a fenced command runs. Those stay
+# § Conventions' rules for the writer, and pipeline step 6 says so rather than
+# implying this script covers them: a gate that claims a check it does not
+# perform is worse than one with a stated scope.
+#
+# The pointer check matches a heading as a PREFIX of the text after `§ `, taking
+# the longest heading that fits. An earlier version guessed where a pointer
+# ended by stripping a hand-written list of trailing connectives, and that list
+# was a weakening vector — adding a word to make the check pass silently
+# shortened a real pointer (`§ Review cycle` became `Review`, which then matched
+# by substring). There is no list to widen now.
+set -uo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
+FAIL=0
+# Every file that carries a `§` pointer, not just the markdown ones. The
+# Makefile, the hooks and the launcher all cite AGENTS.md sections, and a
+# checker that skips them reports a clean pass while those go stale — measured:
+# renaming `## Gate` and updating every markdown reference still passed while
+# `Makefile` said `§ Gate`.
+FILES=(AGENTS.md README.md)
+for f in docs/*.md .claude/agents/*.md .claude/skills/*/*.md \
+         Makefile .claude/hooks/*.sh .claude/bin/codex-run .githooks/*; do
+    case "$f" in *.test.sh) continue ;; esac
+    [ -f "$f" ] && FILES+=("$f")
+done
+
+HEADINGS=$(mktemp); REFS=$(mktemp)
+trap 'rm -f "$HEADINGS" "$REFS"' EXIT
+
+# --- 1. section pointers ---------------------------------------------------
+# Headings from every doc, since a pointer may cross files. Normalised the way a
+# pointer writes them: no hashes, no step number, no tool marker, no em-dash
+# tail, no backticks, lowercase.
+grep -h '^#\{1,4\} ' "${FILES[@]}" 2>/dev/null \
+    | sed 's/^#\{1,4\} //; s/^[0-9]\{1,2\}\. //; s/ *`\[[^]]*\]`//g; s/ *—.*//' \
+    | tr -d '`' | tr '[:upper:]' '[:lower:]' | sed 's/ *$//' \
+    | grep -v '^$' | sort -u > "$HEADINGS"
+
+# `§ ` plus a capital, and what follows. Newlines are collapsed first: these
+# docs wrap at ~80 columns, so a pointer is regularly split across a line break
+# and a line-based grep reports the first half as dangling. A `§` before a digit
+# is a skill's own numbered section, not a heading pointer.
+# Per file, so a pointer at the end of one cannot absorb the start of the next.
+# Case-insensitive on the first letter: `§ full-review` points at a real
+# lowercase heading, and an `[A-Z]` class skipped four of them silently.
+for f in "${FILES[@]}"; do
+    tr '\n' ' ' < "$f" | tr -s ' ' | grep -oE '§ [A-Za-z][^§]{0,70}'
+done 2>/dev/null | sed 's/^§ //' \
+    | grep -viE '^(above|below)\b' | sort -u > "$REFS"
+
+while IFS= read -r rest; do
+    [ -n "$rest" ] || continue
+    # Emphasis, quotes and shell punctuation ride along with a pointer when it
+    # ends a bold run or sits inside a Makefile recipe. Strip them, or the
+    # candidate is `full-review**` and no heading can ever match it.
+    lower=$(printf '%s' "$rest" | tr '[:upper:]' '[:lower:]' | tr -d '`*"'"'")
+    matched=""
+    while IFS= read -r h; do
+        case "$lower" in
+            "$h"|"$h "*|"$h,"*|"$h."*|"$h;"*|"$h:"*|"$h)"*|"$h'"*)
+                if [ "${#h}" -gt "${#matched}" ]; then matched="$h"; fi ;;
+        esac
+    done < "$HEADINGS"
+    if [ -z "$matched" ]; then
+        echo "  FAIL dangling pointer: § ${rest:0:60}"
+        FAIL=$((FAIL + 1))
+    fi
+done < "$REFS"
+
+# --- 2. referenced docs exist ---------------------------------------------
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in *'<'*|*'>'*) continue ;; esac   # a placeholder, not a path
+    if [ ! -f "$p" ]; then
+        echo "  FAIL referenced file does not exist: $p"
+        FAIL=$((FAIL + 1))
+    fi
+done < <(grep -ohE '`docs/[A-Za-z0-9._/-]+\.md`' "${FILES[@]}" 2>/dev/null | tr -d '`' | sort -u)
+
+# --- 3. documented self-test scripts exist --------------------------------
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ ! -f "$p" ]; then
+        echo "  FAIL documented script does not exist: $p"
+        FAIL=$((FAIL + 1))
+    fi
+done < <(grep -ohE 'bash (\.claude|\.githooks)/[A-Za-z0-9._/-]+' "${FILES[@]}" 2>/dev/null \
+    | sed 's/^bash //' | sort -u)
+
+if [ "$FAIL" -eq 0 ]; then
+    echo "docs-check: pointers, paths and scripts all resolve"
+else
+    echo "docs-check: $FAIL problem(s)"
+    exit 1
+fi
