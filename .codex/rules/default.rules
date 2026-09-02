@@ -19,6 +19,14 @@ prefix_rule(pattern = ["gh", "pr"], decision = "allow", justification = "Reposit
 prefix_rule(pattern = ["gh", "issue"], decision = "allow", justification = "Repository pull request workflow is allowed")
 prefix_rule(pattern = ["rg"], decision = "allow", justification = "Repository search is allowed")
 
+# The only Codex entry point here, and deliberately the only one allowlisted.
+# `codex exec` itself is NOT allowed: .codex/config.toml sets sandbox_mode =
+# "workspace-write", so a bare prefix would authorise a write-capable session on
+# any prompt — and would also cover --dangerously-bypass-approvals-and-sandbox,
+# which dangerous-actions-blocker.sh does not catch. The read-only guarantee
+# lives inside the script, where a permission prefix cannot reach.
+prefix_rule(pattern = [".claude/bin/codex-run"], decision = "allow", justification = "Repo-owned Codex launcher, read-only by construction")
+
 # IaC — read-only subcommands only. `apply`, `destroy` and `state` mutations are
 # deliberately absent so they fall through to approval: they change real
 # infrastructure, and AGENTS.md § Infrastructure reserves them for an explicit
