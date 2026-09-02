@@ -303,6 +303,20 @@ case) is named in `docs/infrastructure.md` with the reason it is an exception. A
 unmanaged resource nobody wrote down is indistinguishable from one somebody
 forgot.
 
+## Sub-agents
+
+**Exploration and other low-stakes fan-out runs on Sonnet at medium effort** —
+`Agent` tool `model: "sonnet"`, plus `medium` effort wherever the harness exposes
+it. Searching a tree, listing call sites, summarising a file: the cheaper model
+is the default here because nothing in that work has been *shown* to need the
+dearer one. That is a cost policy, deliberately not a claim about what Opus would
+return — no benchmark backs one, and § Conventions would want the population and
+the instrument if it did.
+
+Opus and high effort are for work that *is* reasoning-bound — architecture, the
+`code-reviewer` of step 5, adversarial review, a bug whose cause is not yet even
+a hypothesis. Say which you picked when it is not obvious from the task.
+
 ## Review cycle
 
 Driven directly, not through a slash command: implement → update docs → run the
