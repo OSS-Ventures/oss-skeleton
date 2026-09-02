@@ -1,7 +1,7 @@
 ---
-name: code-reviewer
-description: Reviews a diff for correctness, security and maintainability, and reports findings with severity — without implementing fixes. Spawned by pipeline step 5 and by the full-review skill; not a general-purpose helper.
-model: sonnet
+name: oss-reviewer
+description: This repo's reviewer — reviews a diff for correctness, security and maintainability and reports findings with severity, without implementing fixes. Spawned by pipeline step 5 and by the full-review skill; not a general-purpose helper.
+model: opus
 tools: Read, Grep, Glob, Bash
 ---
 
