@@ -769,14 +769,32 @@ problem.
 
 | Hook | Event | Does |
 | ---- | ----- | ---- |
-| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Blocks destructive commands, publishes, `--no-verify`, writes to secret files, writes outside the project |
+| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Blocks destructive commands, publishes, Git-hook bypasses, writes to secret files, writes outside the project. Self-test: `bash .claude/hooks/dangerous-actions-blocker.test.sh` |
 | `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | Denies until the marker names a Codex thread with both a `codex-run` receipt and a Codex rollout behind it. Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh` |
 | `docs-review-reminder.sh` | PreToolUse `Task\|Agent` | Non-blocking nudge that docs precede review |
 | `auto-format.sh` | PostToolUse `Write\|Edit` | Formats the edited file by extension |
 
 Every one of them **fails open** when `jq` or a required tool is missing. A guard
 that bricks the session is worse than the risk it covers, so failure is a
-no-op — which also means a silently missing `jq` silently disables them all.
+no-op — which also means a silently missing `jq` silently disables them all. The
+Git-hook-bypass check additionally needs `python3` and fails open without it.
+
+**A guard that fires on prose fires hardest on whoever is documenting the rule,
+and what it teaches is rewording rather than compliance.** That is not
+hypothetical: `dangerous-actions-blocker.sh` matched its patterns as substrings
+of the whole command, and it refused two separate commits *whose purpose was to
+document those very patterns* — once on `--no-verify` inside a commit message,
+once on `mkfs` inside the paragraph explaining the flaw. Both are now matched at
+the **command position** of each shell segment, with quoted arguments and heredoc
+bodies stripped first. Tokenising also closed a gap the old regex never saw:
+`git -c core.hooksPath=… commit` disables every hook without using a flag.
+
+One **named gap** remains, and the suite asserts it so a future fix has to
+update the test rather than discover it: the SQL patterns (`DROP TABLE` and
+friends) are still substrings, because they arrive inside a client's argument or
+a heredoc where there is no command position to inspect. A commit message
+mentioning `DROP TABLE` is therefore still refused; `git commit -F <file>` is the
+way through, which step 7 asks for anyway.
 
 `dangerous-actions-blocker.sh` refuses writes outside the project; widen it with
 `ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` rather
