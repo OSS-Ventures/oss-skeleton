@@ -222,6 +222,40 @@ holds the plan. Keeping them separate is what lets a commit be cherry-picked or
 reverted without dragging a stale issue number into a history where it means
 nothing.
 
+### 10. Land
+
+**A merged PR whose plan is delivered leaves no open issue.** The issue is the
+record that the work landed; leaving it open says the opposite.
+
+Half of this is automatic and half is not, which is the whole reason the step
+exists:
+
+- `Closes #<n>` — GitHub closes the issue itself when the PR merges into the
+  default branch. Nothing to do.
+- `Refs #<n>` — closes nothing, by design. So after that merge, **look at the
+  issue and decide**: fully delivered → close it; work remaining → leave it open
+  and say what is left.
+
+Either way, **close it with a comment**, never silently:
+
+```bash
+gh issue close <n> --comment "$(cat <file>)"
+```
+
+One short paragraph: what landed, which PRs delivered it, and anything the plan
+promised that was dropped or deferred — with the reason. An issue that closes
+without a word ends the record mid-sentence, and the plan it held is exactly what
+the next reader came for.
+
+Two failures, opposite and both easy:
+
+- **Closing an issue a merge only partly delivered**, because a PR merging feels
+  like finishing. Read the issue against what actually shipped, not against how
+  done the work feels.
+- **Leaving a delivered issue open** because the interesting part is over. That
+  is the same drop as an uncommitted fix after a review: work nobody else can see
+  is work that did not happen.
+
 ## Gate
 
 The gate is the set of commands that must pass before anything is committed.
