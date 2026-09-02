@@ -349,6 +349,38 @@ of their own fix.
   warrants it (a key feature, a critical debug). None needs per-change
   permission; the third one names its reason in the report.
 
+### What is not worth delegating
+
+**Delegate work whose output is the work. Do not delegate work whose output is a
+claim about work.**
+
+That line settles the two cases people reach for next, and the answer is no to
+both:
+
+- **Git — commits, pushes, PRs.** The mechanics are three commands; the work is
+  the *message*, and the message needs why-this-change, what-was-rejected, and
+  what the gate printed. Handing that context to a sub-agent costs more than
+  writing the message with it. Worse, an agent that commits is an agent that no
+  longer knows what it landed. The guards catch bulk staging and hook bypasses
+  (§ Hooks); nothing catches a hollow message.
+- **Tests.** *Writing* them is the build — RED before GREEN — so they are already
+  inside step 2 and cannot leave it. *Running* the gate is one command, and
+  *debugging* a failure is reasoning-bound. What a sub-agent adds in between is a
+  paraphrase of the gate output, and a paraphrase is exactly how "the gate
+  passed" gets reported by someone who did not watch it pass — the failure
+  § Gate names first.
+
+Both are the rule § Conventions already applies to prose ("a sentence asserting a
+measured fact is a claim, and is verified like code") and § Gate to tests ("never
+report a fix whose gate you did not run"). A delegation boundary is a place
+claims get copied across, and every copy is a chance for the claim to outrun the
+thing it describes.
+
+The exception, and it is a real one: **bulk mechanical git with no narrative** —
+"which of these thirty PRs are green", "rebase these twelve branches". There is
+no claim in that, so it is ordinary fan-out and belongs on Sonnet like the rest
+of step 0.
+
 ## Review cycle
 
 Driven directly, not through a slash command: implement → update docs → run the
