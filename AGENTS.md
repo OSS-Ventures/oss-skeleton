@@ -334,9 +334,10 @@ them. A sub-agent must never be the one deciding how hard its own work gets
 looked at.
 
 - **Ordinary review cycle** (§ Review cycle) — the default, for a small change.
-- **`full-review`** — when the change crosses the threshold in § full-review, or
-  when the user asks for it. Read that threshold off the diff, not off how much
-  work the change felt like.
+- **`full-review`** — three doors, all listed in § full-review: the user asked,
+  the diff crosses the threshold there, or your own judgement says the change
+  warrants it (a key feature, a critical debug). None needs per-change
+  permission; the third one names its reason in the report.
 
 ## Review cycle
 
