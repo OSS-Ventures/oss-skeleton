@@ -305,17 +305,38 @@ forgot.
 
 ## Sub-agents
 
-**Exploration and other low-stakes fan-out runs on Sonnet at medium effort** —
-`Agent` tool `model: "sonnet"`, plus `medium` effort wherever the harness exposes
-it. Searching a tree, listing call sites, summarising a file: the cheaper model
-is the default here because nothing in that work has been *shown* to need the
-dearer one. That is a cost policy, deliberately not a claim about what Opus would
-return — no benchmark backs one, and § Conventions would want the population and
-the instrument if it did.
+Who runs which phase of the pipeline. Say which you picked when it is not obvious
+from the task.
 
-Opus and high effort are for work that *is* reasoning-bound — architecture, the
-`code-reviewer` of step 5, adversarial review, a bug whose cause is not yet even
-a hypothesis. Say which you picked when it is not obvious from the task.
+| Phase | Runs on | Note |
+| ----- | ------- | ---- |
+| Research & fan-out (step 0) | **Sonnet**, `medium` effort | `Agent` tool `model: "sonnet"` |
+| Spec & plan (step 1) | **Fable** — `claude-fable-5-1` | Including the specs the plan rests on |
+| Build (step 2) | **an Opus sub-agent**, by default | Delegated, not done inline |
+| Code review (step 5) | **the main agent**, never delegated | It chooses the depth — below |
+
+**Fan-out is cheap on purpose.** Searching a tree, listing call sites,
+summarising a file: the cheaper model is the default because nothing in that work
+has been *shown* to need the dearer one. That is a cost policy, deliberately not
+a claim about what Opus would return — no benchmark backs one, and § Conventions
+would want the population and the instrument if it did.
+
+**Build is delegated.** An Opus sub-agent implements the slice; the main agent
+holds the plan, the diff and the decisions. Keeping the implementer separate from
+the reviewer is the point — an agent reviewing its own fresh code is the
+self-classification § Review cycle already refuses elsewhere. Skip the delegation
+for a one-line or purely mechanical edit, where the handoff costs more than the
+work.
+
+**Review is not delegated, and the main agent picks its depth.** It spawns
+`code-reviewer` itself (or runs `full-review`), reads the findings, and referees
+them. A sub-agent must never be the one deciding how hard its own work gets
+looked at.
+
+- **Ordinary review cycle** (§ Review cycle) — the default, for a small change.
+- **`full-review`** — when the change crosses the threshold in § full-review, or
+  when the user asks for it. Read that threshold off the diff, not off how much
+  work the change felt like.
 
 ## Review cycle
 
