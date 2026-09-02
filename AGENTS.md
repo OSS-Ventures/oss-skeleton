@@ -117,7 +117,18 @@ Brainstorm, then plan mode. The plan is challenged by Codex before it reaches yo
 (§ Plan challenge) — that is automatic, not optional. Get sign-off before writing
 non-trivial code.
 
-**Once signed off, the plan becomes a GitHub issue — that is where it lives.**
+**A medium or large feature gets a GitHub issue once signed off — that is where
+its plan lives.** A fix or a small feature does not: its PR body is the whole
+record, and an issue that only restates one PR is a second place to keep in sync.
+
+Open one when any of these holds, decided at plan time, before a diff exists:
+
+- the work will span **more than one PR**;
+- the plan carries **decisions or rejected objections** worth reading later;
+- it changes a **convention, a public interface, or infrastructure**.
+
+Otherwise skip it and say so in the PR. Under all three, the three mandatory
+sections of step 9 already carry what the issue would have held.
 
 ```bash
 gh issue create --title "<what is being built>" --body-file <file>
@@ -250,7 +261,8 @@ which — so the heading stays and says `None`.
 anything claimed but not actually verified, belongs there rather than in a
 sentence phrased to survive a skim.
 
-**Every PR links the issue from step 1**, in its body:
+**A PR that has an issue links it**, in its body — and a fix or small feature
+that never needed one (step 1) links nothing and says so in a line:
 
 - `Closes #<n>` on the PR that finishes the plan.
 - `Refs #<n>` on a PR that only advances it. `Closes` on a partial PR shuts the
