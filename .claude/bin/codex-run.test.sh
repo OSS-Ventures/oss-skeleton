@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Drive codex-run against a stub `codex` on PATH: no network, no real model, no
+# plugin. Same discipline as the other guard suites here — every case was written
+# by breaking its own rule and watching the script flip.
+#
+# What the stub exists to prove is not that codex-run calls codex, but that it
+# refuses the three ways a run can look successful without being one: a CLI below
+# the version floor, a non-zero exit, and an event stream that stops before
+# turn.completed. Each of those wrote a receipt in an earlier draft.
+set -uo pipefail
+
+RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/codex-run"
+PASS=0
+FAIL=0
+
+TMPROOT=$(mktemp -d)
+trap 'rm -rf "$TMPROOT"' EXIT
+
+STUBDIR="$TMPROOT/bin"
+mkdir -p "$STUBDIR"
+
+# The stub records its argv for the caller to assert on, then behaves as
+# STUB_MODE dictates. `-o FILE` is honoured so the happy path looks real.
+cat >"$STUBDIR/codex" <<'STUBEOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"$STUB_ARGV"
+if [ "${1:-}" = "--version" ]; then
+    echo "codex-cli ${STUB_VERSION:-0.146.0}"
+    exit 0
+fi
+out=""
+prev=""
+for a in "$@"; do
+    [ "$prev" = "-o" ] && out="$a"
+    prev="$a"
+done
+[ -n "$out" ] && echo "stub final message" >"$out"
+echo '{"type":"thread.started","thread_id":"thread-stub-1"}'
+case "${STUB_MODE:-ok}" in
+    ok)         echo '{"type":"turn.completed","usage":{}}' ;;
+    truncated)  : ;;                       # started, never finished
+    crash)      exit 3 ;;
+esac
+exit 0
+STUBEOF
+chmod +x "$STUBDIR/codex"
+
+# Keep the real tools codex-run needs; only `codex` is stubbed.
+PATH_WITH_STUB="$STUBDIR:$PATH"
+
+# run <label> <want-exit: 0|nonzero> [-- args...]
+run() {
+    local label="$1" want="$2"; shift 2
+    [ "${1:-}" = "--" ] && shift
+    local runs="$TMPROOT/runs-$RANDOM"
+    STUB_ARGV="$TMPROOT/argv-$RANDOM"
+    : >"$STUB_ARGV"
+    local out rc
+    out=$(env PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$runs" STUB_ARGV="$STUB_ARGV" \
+            STUB_MODE="${STUB_MODE:-ok}" STUB_VERSION="${STUB_VERSION:-0.146.0}" \
+            bash "$RUNNER" "$@" 2>&1)
+    rc=$?
+    LAST_OUT="$out"; LAST_RUNS="$runs"; LAST_ARGV="$STUB_ARGV"
+    local got="nonzero"; [ "$rc" -eq 0 ] && got="0"
+    if [ "$got" != "$want" ]; then
+        echo "  FAIL $label (want exit $want, got $rc)"
+        echo "       ${out:0:200}"
+        FAIL=$((FAIL + 1)); return 1
+    fi
+    echo "  ok   $label"
+    PASS=$((PASS + 1))
+}
+
+check() {
+    local label="$1"; shift
+    if "$@"; then
+        echo "  ok   $label"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL $label"; FAIL=$((FAIL + 1))
+    fi
+}
+
+receipts_count() { ls "$LAST_RUNS/receipts" 2>/dev/null | wc -l | tr -d ' '; }
+
+echo "codex-run:"
+
+# --- refusals -------------------------------------------------------------
+# A version floor that is checked but not enforced is decoration.
+STUB_VERSION=0.145.0 STUB_MODE=ok run 'a CLI below the version floor refuses' nonzero -- ask "hi"
+check 'and writes no receipt' [ "$(receipts_count)" = "0" ]
+case "$LAST_OUT" in *"below the"*) echo "  ok   and says which version it found"; PASS=$((PASS+1));;
+  *) echo "  FAIL refusal did not name the version: ${LAST_OUT:0:120}"; FAIL=$((FAIL+1));; esac
+
+STUB_VERSION=0.146.0 STUB_MODE=crash run 'a non-zero codex exit refuses' nonzero -- ask "hi"
+check 'and writes no receipt' [ "$(receipts_count)" = "0" ]
+
+# The case the whole receipt design exists for: thread.started is written when the
+# thread opens, so a run that dies mid-turn still looks started.
+STUB_MODE=truncated run 'a stream with no terminal turn.completed refuses' nonzero -- ask "hi"
+check 'and writes no receipt' [ "$(receipts_count)" = "0" ]
+
+# Without `set -e` a failed redirection leaves the trailing printf returning 0, so
+# the run reported success with no receipt written — success the gate cannot see.
+if [ "$(id -u)" = "0" ]; then
+    echo "  SKIP unwritable receipts dir: running as root, chmod would not bite"
+else
+    RO_RUNS="$TMPROOT/runs-readonly"
+    mkdir -p "$RO_RUNS/receipts"
+    chmod 500 "$RO_RUNS/receipts"
+    ro_out=$(env PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$RO_RUNS" \
+        STUB_ARGV="$TMPROOT/argv-ro" STUB_MODE=ok STUB_VERSION=0.146.0 \
+        bash "$RUNNER" ask "hi" 2>&1)
+    ro_rc=$?
+    chmod 700 "$RO_RUNS/receipts"
+    if [ "$ro_rc" -ne 0 ] && [ "$(ls "$RO_RUNS/receipts" | wc -l | tr -d ' ')" = "0" ]; then
+        echo "  ok   an unwritable receipts dir fails the run"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL unwritable receipts dir returned $ro_rc: ${ro_out:0:120}"
+        FAIL=$((FAIL + 1))
+    fi
+fi
+
+STUB_MODE=ok run 'an unknown mode shows usage' nonzero -- frobnicate
+STUB_MODE=ok run 'ask with no prompt refuses' nonzero -- ask
+STUB_MODE=ok run 'review with a bogus scope refuses' nonzero -- review --sideways
+
+# --- the happy path -------------------------------------------------------
+STUB_MODE=ok run 'a finished ask succeeds' 0 -- ask "hi"
+check 'and writes exactly one receipt' [ "$(receipts_count)" = "1" ]
+RECEIPT="$LAST_RUNS/receipts/thread-stub-1"
+check 'named by thread id, so the gate needs no glob' [ -f "$RECEIPT" ]
+check 'recording cwd'  grep -q "^cwd=$(git rev-parse --show-toplevel)$" "$RECEIPT"
+check 'recording kind' grep -q '^kind=ask$' "$RECEIPT"
+check 'recording a finished_at' grep -qE '^finished_at=[0-9]+$' "$RECEIPT"
+case "$LAST_OUT" in *"thread_id=thread-stub-1"*) echo "  ok   and prints the thread id"; PASS=$((PASS+1));;
+  *) echo "  FAIL thread id not printed: ${LAST_OUT:0:120}"; FAIL=$((FAIL+1));; esac
+
+# --- the flag contract ----------------------------------------------------
+# ask must be read-only: .codex/config.toml sets workspace-write, so the flag is
+# the only thing standing between a challenge pass and a writable session.
+check 'ask forces --sandbox read-only' grep -q -- '--sandbox read-only' "$LAST_ARGV"
+
+# Assert the whole argv, not a substring. "no prompt argument" cannot be written
+# as a negative grep: `-o <file>` legitimately trails --base, so any pattern loose
+# enough to catch a stray prompt also catches that. Normalise the -o path and
+# compare the line exactly — then a prompt sneaking in fails by definition.
+argv_is() {
+    local want="$1" got
+    got=$(sed 's| -o /.*| -o FILE|' "$LAST_ARGV" | tail -1)
+    [ "$got" = "$want" ] || { echo "       argv was: $got" >&2; return 1; }
+}
+
+STUB_MODE=ok run 'review --base passes the scope through' 0 -- review --base main
+# 0.146.0: "the argument '--base <BRANCH>' cannot be used with '[PROMPT]'". A
+# prompt here would silently downgrade the run to an unscoped Custom review, and
+# review also rejects --sandbox outright.
+check 'as exactly --json --base main, no prompt, no --sandbox' \
+    argv_is 'exec review --json --base main -o FILE'
+
+STUB_MODE=ok run 'review defaults to --uncommitted' 0 -- review
+check 'so a bare review is still scoped, never a Custom target' \
+    argv_is 'exec review --json --uncommitted -o FILE'
+
+echo "  $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
