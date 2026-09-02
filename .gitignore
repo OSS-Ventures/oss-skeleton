@@ -24,3 +24,7 @@ override.tf.json
 
 # Code index (AGENTS.md § Setup) — per-clone, rebuilt by `codegraph init`.
 .codegraph/
+
+# Codex run logs and gate receipts (.claude/bin/codex-run) — per-clone evidence
+# of runs that happened here, never shared history.
+.codex-runs/
