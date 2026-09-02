@@ -5,9 +5,11 @@
 #
 # This guard had the widest surface in the repo and no suite at all, which is how
 # its hook-bypass check shipped matching `--no-verify` as a substring of the whole
-# command — refusing `git commit -m "explain why --no-verify is banned"`. The
-# false-positive cases below are the reason the suite exists, so they are cases
-# and not afterthoughts.
+# command — refusing `git commit -m "explain why --no-verify is banned"`. Then
+# the destructive-command check shipped matching substrings per segment while
+# its header said "command position" — refusing `rm -rf /tmp/anything` and
+# letting `git push -f origin main` through. The false-positive cases below are
+# the reason the suite exists, so they are cases and not afterthoughts.
 set -uo pipefail
 
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dangerous-actions-blocker.sh"
@@ -24,7 +26,7 @@ bash_case() {
     else got="allow"; fi
 
     if [ "$got" = "$want" ]; then
-        echo "  ok   $want: $cmd"
+        echo "  ok   $want: ${cmd//$'\n'/ ⏎ }"
         PASS=$((PASS + 1))
     else
         echo "  FAIL want $want, got $got: $cmd"
@@ -43,6 +45,10 @@ bash_case block 'git commit -nm "x"'
 bash_case block 'cd /tmp && git commit --no-verify'
 # No flag at all, and the old regex missed it entirely.
 bash_case block 'git -c core.hooksPath=/dev/null commit -m "x"'
+# A -c that is not hooksPath must not hide the subcommand behind it.
+bash_case block 'git -c user.name=x commit --no-verify -m "x"'
+# No space around the separator: shlex with punctuation_chars still splits it.
+bash_case block 'cd /tmp;git commit --no-verify'
 
 # --- hook bypass, the false positives that motivated the rewrite ---------
 # The flag name in a message is prose, not an argument. A guard that fires here
@@ -59,23 +65,131 @@ bash_case allow 'git push -n origin feature'
 bash_case allow 'git commit -m "fix: thing"'
 bash_case allow 'git push -u origin feature'
 bash_case allow 'npm test'
+# A local resync is not destructive to anything shared. This used to be blocked
+# by an exact-string pattern, and the workaround was `git checkout -B`.
+bash_case allow 'git reset --hard origin/main'
+# Protected-branch pushes, forced or not, are .githooks/pre-push's job — the
+# exact-string pattern that lived here matched none of these three anyway.
+bash_case allow 'git push -f origin feature'
 
-# --- the other guards still bite ----------------------------------------
+# --- destructive commands, refused ----------------------------------------
 bash_case block 'rm -rf /'
-bash_case block 'npm publish'
-bash_case block 'git reset --hard origin/main'
+bash_case block 'rm -rf /*'
+bash_case block 'rm -rf ~'
+bash_case block 'rm -rf ~/'
+bash_case block 'rm -rf $HOME'
+bash_case block 'rm -rf "$HOME"'
+bash_case block 'rm -rf ${HOME}/*'
+bash_case block 'rm -Rf /'
+bash_case block 'rm -r --no-preserve-root /opt'
 bash_case block 'cd /tmp && rm -rf /'
-bash_case warn  'rm -r build'
+bash_case block 'cd /tmp;rm -rf /'
+bash_case block 'sudo rm -rf /var/lib/x'
+bash_case block 'chmod -R 777 /'
+bash_case block 'mkfs.ext4 /dev/sdb1'
+bash_case block 'dd if=/dev/zero of=/dev/sda bs=1M'
+bash_case block 'echo x > /dev/sda'
+bash_case block 'echo x >/dev/nvme0n1'
+bash_case block 'npm publish'
+bash_case block 'cargo publish --dry-run'
+bash_case block ':(){:|:&};:'
+# A newline ends a command like `;` does. The first tokenised rewrite glued the
+# lines into one segment and allowed every one of these.
+bash_case block $'cd /tmp\nrm -rf /'
+bash_case block $'echo hi\nsudo rm -rf /'
+bash_case block $'echo hi\nmkfs.ext4 /dev/sda1'
+bash_case block $'cat <<EOF\nsafe\nEOF\nrm -rf /'
+# The command word is not the first token of a segment: keywords, privilege
+# wrappers and their options, and wrappers that take a value all precede it.
+bash_case block 'if true; then rm -rf /; fi'
+bash_case block 'for f in a b; do rm -rf /; done'
+bash_case block 'true && { rm -rf /; }'
+bash_case block 'sudo mkfs.ext4 /dev/sda1'
+bash_case block 'sudo dd if=/dev/zero of=/dev/sda bs=1M'
+bash_case block 'sudo chmod -R 777 /'
+bash_case block 'sudo /bin/rm -rf /'
+bash_case block 'sudo -u root rm -rf /tmp/x'
+bash_case block 'doas rm -rf /'
+bash_case block 'timeout 5 rm -rf /'
+bash_case block 'nice -n 10 rm -rf /'
+bash_case block 'env -i /bin/rm -rf /'
+bash_case block 'command -- rm -rf /'
+bash_case block 'time -p rm -rf /'
+bash_case block 'echo `rm -rf /`'
+bash_case block 'echo $(rm -rf /)'
+# `#` is literal mid-word in bash; only shlex thought it opened a comment.
+bash_case block 'echo a#b && rm -rf /'
+# Linux volume managers put real disks outside /dev/sd*.
+bash_case block 'dd if=/dev/zero of=/dev/mapper/vg-root'
+bash_case block 'dd if=/dev/zero of=/dev/md0'
+# Second cycle, Codex: a process substitution runs its command; a wrapper option
+# that takes a separate value hides the command behind it; coproc executes.
+bash_case block 'cat <(rm -rf /)'
+bash_case block 'echo >(mkfs.ext4 /dev/sda)'
+bash_case block 'env -u FOO rm -rf /'
+bash_case block 'sudo --user root rm -rf /tmp/x'
+bash_case block 'nice --adjustment 5 rm -rf /'
+bash_case block 'coproc mkfs.ext4 /dev/sdb1'
+# Third cycle, Sonnet: an option whose value is a command string was skipped as
+# an opaque value, and `&>>` fell through is_separator into being a separator.
+bash_case block "env -S 'rm -rf /'"
+bash_case block 'echo trashed &>> /dev/sda'
+bash_case block "sh -c 'rm -rf /'"
+bash_case block "bash -c 'sudo mkfs.ext4 /dev/sda1'"
+bash_case block "env -S 'cd /tmp && rm -rf /'"
+# A first-level directory is the system, not a subtree.
+bash_case block 'rm -rf /usr'
+bash_case block 'rm -rf /etc/'
+bash_case block "rm -rf $HOME"
+bash_case block 'rm -rf /tmp/../*'
 
-# --- shell patterns quoted as prose, not as commands ---------------------
+# --- destructive-looking, allowed: a subtree is not the tree ---------------
+# The old substring match refused every one of these.
+bash_case warn  'rm -rf /tmp/scratch/x'
+bash_case warn  'rm -rf /private/tmp/claude-502/foo'
+bash_case warn  'rm -rf ~/.claude/plugins/cache/openai-codex'
+bash_case warn  'rm -rf $HOME/.cache/thing'
+bash_case warn  'rm -rf ./build'
+bash_case warn  'rm -r build'
+bash_case allow 'rm -f /tmp/one-file'
+bash_case allow 'dd if=/dev/zero of=./fixture.img bs=1M count=1'
+bash_case allow 'echo x > /dev/null'
+bash_case allow 'chmod -R 755 ./public'
+# A bare glob is the cwd's business. rstrip("/*") read it as the filesystem root
+# and refused it, with a message naming a directory the command never mentioned.
+bash_case warn  'rm -rf *'
+bash_case warn  'cd dist && rm -rf *'
+bash_case warn  'rm -rf ./*'
+bash_case warn  'rm -rf /etc/nginx/sites-enabled'
+bash_case warn  "rm -rf $HOME/.cache"
+bash_case allow 'dd if=/dev/zero of=/tmp/disk.img bs=1M count=10'
+# A value attached to a short option is not a flag cluster. `-m'rename'`
+# tokenises to `-mrename`, and the old cluster test saw the `n` in it.
+bash_case allow "git commit -m'rename the thing'"
+bash_case allow 'git commit -am"another one"'
+bash_case allow 'git commit -F- --amend'
+# Redirects and process substitutions must not swallow a legitimate command.
+bash_case allow 'diff <(sort a.txt) <(sort b.txt)'
+bash_case allow 'make all 2>&1 | tee build.log'
+bash_case allow 'env -u DEBUG npm test'
+bash_case allow "sh -c 'npm run build'"
+bash_case allow 'bash scripts/deploy.sh'
+bash_case allow 'echo done &>> build.log'
+# A heredoc marker is not always \w+.
+bash_case allow $'cat <<\'EOF-1\'\nrm -rf /\nEOF-1'
+
+# --- patterns quoted as prose, not run as commands -----------------------
 # These are the cases that blocked the commit documenting this very guard.
 bash_case allow 'git commit -m "explain that rm -rf / is blocked"'
 bash_case allow 'echo "mkfs is on the list"'
+bash_case allow 'echo mkfs'
 bash_case allow 'git commit -m "and git reset --hard origin/main too"'
 bash_case allow 'grep -rn "no-preserve-root" AGENTS.md'
+bash_case allow 'git commit -m "docs: say why npm publish is human-only"'
+bash_case allow $'cat <<EOF\nrm -rf /\nsudo rm -rf /x && mkfs.ext4 /dev/sda\nEOF'
 
 # --- the named gap, asserted so a future fix has to update this ----------
-# SQL patterns are still substrings: there is no command position to inspect.
+# SQL patterns are still substrings: there is no command word to inspect.
 # This case documents the false positive rather than pretending it is gone.
 bash_case block 'git commit -m "never run DROP TABLE in prod"'
 
@@ -96,7 +210,9 @@ else
     FAIL=$((FAIL + 1))
 fi
 
-# No python3, jq present: the bypass check cannot run, so it must not block.
+# No python3, jq present: every tokenised check is off, so nothing it covers may
+# block — including rm -rf /. The two substring lists still fire, so what the
+# guard keeps without python3 is its false positives, not its true positives.
 NOPY=$(mktemp -d)
 trap 'rm -rf "$NOJQ" "$NOPY"' EXIT
 for tool in cat jq grep sed; do
@@ -105,16 +221,18 @@ done
 if env PATH="$NOPY" sh -c 'command -v python3' >/dev/null 2>&1; then
     echo "  SKIP no python3: python3 is reachable on the stripped PATH"
 else
-    out=$(jq -n '{tool_name:"Bash", tool_input:{command:"git commit --no-verify"}}' \
-        | env PATH="$NOPY" /bin/bash "$HOOK" 2>&1)
-    rc=$?
-    if [ "$rc" -eq 0 ]; then
-        echo "  ok   no python3 allows (bypass check fails open)"
-        PASS=$((PASS + 1))
-    else
-        echo "  FAIL no python3 should fail open, got rc=$rc: ${out:0:120}"
-        FAIL=$((FAIL + 1))
-    fi
+    for cmd in 'git commit --no-verify' 'rm -rf /' 'sudo mkfs.ext4 /dev/sda1'; do
+        out=$(jq -n --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}' \
+            | env PATH="$NOPY" /bin/bash "$HOOK" 2>&1)
+        rc=$?
+        if [ "$rc" -eq 0 ]; then
+            echo "  ok   no python3 allows: $cmd (fails open)"
+            PASS=$((PASS + 1))
+        else
+            echo "  FAIL no python3 should fail open, got rc=$rc: $cmd — ${out:0:100}"
+            FAIL=$((FAIL + 1))
+        fi
+    done
 fi
 
 echo "  $PASS passed, $FAIL failed"
