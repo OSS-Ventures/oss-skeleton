@@ -277,3 +277,106 @@ which is unbounded; bounding it to the auto-approved set made it finite.
 reachable without a human in the loop. A guard is defence in depth for the
 auto-approved surface; everything else has a prompt in front of it, and a prompt
 is a real gate.
+
+## The review cycle, challenged again: three proposals, nothing changed
+
+A second attempt to fix the same two defects the council above left open — the
+reviewer is blind to intent, and the cap counts the wrong unit. Two adversaries
+with read access to this repo (Codex, and a Fable sub-agent) attacked each round.
+**Every proposal died and no rule changed.** The entry exists because the
+arguments that killed them are reusable, and because two of the proposals were
+already in `AGENTS.md`.
+
+### Round 1 — the author writes a completeness target
+
+The proposal: a change states what class of input it must handle before review;
+the reviewer attacks the target first; termination is "the target stopped
+moving". Three arguments, all accepted:
+
+- **A target written by the fixer is stable when it is vague.** The metric is
+  maximised by the worst behaviour: "handle command execution correctly" never
+  needs revising, so the laziest author terminates first.
+- **Handing the reviewer the author's frame first anchors it.**
+  `.claude/agents/oss-reviewer.md` already warns that *"inheriting the frame is
+  how the next instance of the same class survives another round"*, and this
+  would have made that frame the reviewer's opening input. Scope becomes a
+  permission slip.
+- **The target is downstream of the finding, not upstream.** The good bound in
+  the motivating run — "what the permission allowlist auto-approves" — was only
+  writable *after* `.claude/bin/allowlist-reach` measured it, and the
+  hand-written version of that same count was wrong. Round 1's honest target
+  would have been "every way git can execute a command": stated with confidence,
+  and unbounded.
+
+The third argument also kills the repair that suggests itself — *make the target
+an enumeration rather than a sentence*. The instrument was an output of the
+cycle. A round-0 rule cannot require an artefact that exists only because rounds
+1 to 3 happened.
+
+### Round 2 — the reviewer states the bound it searched
+
+The survivor of round 1, moved to the adversary's side: the reviewer ends its
+report with `Searched:` / `Not searched:`, and a cycle whose bound differs from
+the last is not converged. It reads better and dies on this repo's own data.
+
+**The motivating run refutes it directly.** Cycles 1, 2 and 3 all searched one
+class — shell command-word resolution — and each found new instances (the table
+in *The blocker*, above). A `Searched:` line would have read identically three
+times, and the rule reads a stable bound as convergence. It would have signalled
+"converged" at exactly the point where nothing was converging.
+
+**An honest `Not searched:` cannot hold the useful half.** A reviewer that knows
+it did not exhaust class X is holding an instance of X — that is a finding, and
+the pre-report gate already requires it be written as one. What remains is scope,
+and the scope entry covering the real holes of that run would have been
+`Not searched: unchanged code` — which the reviewer is *told* to skip, and which
+is true of every review ever run. A residual that fires on every PR signals
+nothing.
+
+**Both fields fail the same way, in opposite directions.** `Not searched` is an
+unbounded complement; `Searched` is an unmeasured claim. The block cannot
+distinguish a thorough review from a cursory one described convincingly, and
+because omitting it would downgrade a run to a retry, the cheapest compliant
+output is vacuous — the failure that killed "state the invariant".
+
+A path manifest checked against `git diff --name-only` was the one form that
+escapes, because its trigger is mechanical rather than a judgement of adequacy.
+It was dropped for a different reason: Codex returns prose and cannot emit the
+block, so the retry rule would classify every Codex leg of `full-review` as a
+retry — and retries are capped nowhere.
+
+### Two proposals were already the rule
+
+"Raise the cap and make it a circuit breaker" and "re-key the residual on
+completeness, not just unresolved findings" are both already in `AGENTS.md`
+§ Review cycle, which says the cap is a budget rather than evidence of
+correctness and asks the residual for *"which findings are unresolved, and what
+completeness was not established"*.
+
+The premise behind the second was also wrong on the facts. The motivating
+cap-out's zero-finding cycles were a reviewer that died on a rate limit and a
+substitute model — both already classified as **retries, not cycles**. Nothing
+had "stopped producing findings".
+
+Both errors have one cause, and it is not the process: the proposals were derived
+from memory of the session rather than from the file. `AGENTS.md` is large enough
+that its own author re-derives its contents wrongly — which is what § LLM Docs
+says about libraries, turned on the rules file itself. **Re-read the section
+before proposing to change it.**
+
+### What is owed instead
+
+The weak-form fix the council kept — *report the class and the boundary, not just
+the instance*, in the reviewer's own file — has **zero runs behind it**. Adding a
+second mechanism to the same defect before measuring the first is what this repo
+refuses when a guard extends a blocklist twice, applied to its own process.
+
+So the next move is data, and the population and instrument are these: over N
+real reviews, a post-merge defect landing in a file the reviewer never opened
+means a bound would have carried something; a defect in a file it did open, or
+outside the diff entirely, means the bound was never the missing part. Until
+those runs exist, the honest state of this question is **open, and unmeasured**.
+
+**The rule this leaves**: a process change is a claim like any other. Before
+adding a mechanism, name the run it would have caught — and check it against what
+that run actually did, not against the memory of it.
