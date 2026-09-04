@@ -380,3 +380,57 @@ those runs exist, the honest state of this question is **open, and unmeasured**.
 **The rule this leaves**: a process change is a claim like any other. Before
 adding a mechanism, name the run it would have caught — and check it against what
 that run actually did, not against the memory of it.
+
+## Parallel lots: requested, unmeasured, and what Codex took out of it
+
+`AGENTS.md` gained **lots** — a plan names the pieces several builders can build
+at once, each in its own worktree, each getting one review. It was **requested**,
+not derived from a run that went wrong, and the entry above asks a process change
+to name the run it would have caught. This one cannot: a skeleton has no past
+feature builds to replay. That is the honest status, recorded rather than dressed
+up as a derived fix.
+
+Codex was asked to attack the plan and returned nine objections. **Eight changed
+it.** Five rewrote something worth recording:
+
+| Objection | What it changed |
+| --------- | --------------- |
+| Exclusive file ownership does not make a shared tree safe — formatters, generators, snapshots, lockfiles, build directories and whole-repo test runs all cross lot lines | A worktree per lot, where the plan had said one tree was fine |
+| "A lot's own diff" does not exist in a shared uncommitted tree: the reviewer gathers the whole branch, and a file list is not a semantic diff | Same fix — the worktree is what makes a lot's diff real, and the caller names its base |
+| The plan conflated issue tasks, lots, commits and PRs; a checklist task is ticked when it merges to `main` through a PR, which a lot never does — it merges into the feature branch | "Lots are an execution plan, not a delivery plan" — never checklist items, never ticked |
+| "One cycle per lot" broke the cycle/retry vocabulary the two entries above spent a council establishing | Renamed to a *lot review*: one pass, and a dead or substituted run is a retry there too |
+| Seams fixed up front assume the architecture is already known, and "two lots touching one file are one lot" collapses a feature the moment a barrel export or a lockfile is involved | Registry files belong to the integrator; a lot that finds a seam wrong stops and reports instead of adapting around it |
+
+Three more landed as single clauses rather than as redesigns: **portability**
+(step 2 sends a sequential agent down a sequential path and names § Sub-agents as
+skippable), the **concurrency cost** (a wave ends at its slowest lot, and its
+width is capped by what one agent can brief and integrate), and the **process
+record** this entry and issue #19 are.
+
+One objection was rejected on the facts:
+
+- **"Replay two or three past builds before changing policy."** The right
+  instinct, and there is nothing here to replay. Recorded as unmeasured instead,
+  with the population below.
+
+Two proposals from Codex's own "smaller approach" were rejected too:
+
+- **"Drop lot reviews; review only the integrated diff and measure first."** A
+  fair argument — the integrated cycle does cover the same code — and overruled
+  by the request, which was explicitly a per-builder review capped at one. What
+  survived is a narrower claim than the plan first made for it: a lot review buys
+  the *next wave* not building on unread code, not defect-catching in general.
+- **Dependency-graph readiness instead of waves.** More precise, and it does not
+  render in a GitHub checklist. The barrier cost is written down instead.
+Codex never proposed a **formal concurrency budget** — objection 8 observed that
+the plan silently *assumed* one. What landed for it is the qualitative bound
+above: the slowest lot sets the wave, and the width is capped by what one agent
+can brief and integrate. A stipulation, not a measurement, and written as one
+after a review caught it quoting a bare number. It is recorded here because a
+first draft of this entry filed the criticism as a proposal, and the run it cites
+is gitignored — so this paragraph is the only thing a later reader can check.
+
+**What would settle it**: over N real parallel builds, count integration
+conflicts, reviewer retries, and defects the lot review caught that the
+integrated cycle would not have caught anyway. If that third number stays zero,
+the lot review is ceremony and the per-lot cap should be zero rather than one.

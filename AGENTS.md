@@ -257,6 +257,38 @@ Reorder or add tasks as the work teaches you things. Do not delete one that
 turned out unnecessary — strike it (`- [x] ~~…~~ not needed: <why>`), because the
 thing you decided against is the part a reader six months out cannot reconstruct.
 
+**Write the plan so several builders can run at once.** A plan that reads as
+one sequence gets built as one sequence, whatever the tooling underneath would
+have allowed. Split the work into **lots** — one builder's whole batch — and say
+what makes them independent at plan time, where saying it is cheap:
+
+- **The seams are decided in the plan, before the fan-out**: shared types,
+  signatures, file paths, the config contract. Lots left to invent their own
+  seams do not compose, and integration is where you find that out.
+- **A lot owns its files exclusively.** No two lots running at once write the
+  same file. **The shared registry files stay the integrator's** — the barrel
+  export, the router table, the schema index, the lockfile, the migration list.
+  That is what stops "they both touch one file" collapsing a whole feature into
+  a single lot: overlap on a registry is not architectural dependence.
+- **Lots run in waves.** Everything in a wave runs at once, and the next wave
+  starts when the previous one is integrated. A wave ends at its slowest lot, so
+  the lot after the slowest one is free and widening past it is not. Cap the
+  width at what you can brief well and integrate in one sitting; nothing has
+  measured the right number.
+- **Not too small — this is the rule that gets broken first.** A lot is at least
+  a commit's worth of work and reviewable on its own. Three disqualifiers, and
+  any one of them means it is not a lot: you cannot name a test it lands; the
+  brief costs more than the work; it cannot be described without describing its
+  neighbour. Fold it into a neighbour, or do it inline. **Never split to raise
+  the count** — invented independence is paid for at integration, by the one
+  agent that cannot parallelise, and a wave of six trivial lots is slower than
+  two real ones once the briefs, the worktrees and the reviews are counted.
+- **Lots are an execution plan, not a delivery plan.** They are not checklist
+  items and are never ticked. The checklist above tracks what merges; lots track
+  who builds what inside it.
+
+Step 2 says how a wave actually runs.
+
 **Neither plans nor specs are ever committed to this repo.** The plan file is
 scratch, outside the tree (`~/.claude/plans/…`): a committed plan rots the moment
 the code diverges from it, silently, because nothing type-checks a plan. The
@@ -268,18 +300,69 @@ why** — the most useful thing in the issue six months later, and the first thi
 a plan file loses. If the plan changes materially after sign-off, comment on the
 issue rather than editing it into agreement with what you ended up doing.
 
-**Always branch. Never commit to `main`.** Use a worktree only when you need
-isolation, and only under `<repo-root>/worktrees/<name>` — never `/tmp`, never
-`~/.worktrees`. Copy the gitignored env files in at creation (`cp .env
-<worktree>/`): a worktree without them silently binds default ports, and you
-debug the wrong process. Run every command from inside it, and **hand the
-developer the absolute path**: `cd /abs/path/to/worktree && …`.
+**Always branch. Never commit to `main`.** Use a worktree when you need
+isolation, which **parallel lots always do** (step 2), and only under
+`<repo-root>/worktrees/<name>` — never `/tmp`, never `~/.worktrees`. A worktree
+needs a branch of its own, because Git refuses to check the same branch out
+twice, so create both in one command:
+`git worktree add -b lot/<name> worktrees/<name> <base>`. **Remove it once its
+work is merged** (`git worktree remove`, and delete the branch). Nothing collects
+them for you: a differently-named lot next wave collides with nothing and
+succeeds, so the stale trees accumulate under the repo root, each holding a copy
+of the env files below.
+
+Copy the gitignored env files in at creation (`cp .env <worktree>/`): a worktree
+without them silently binds default ports, and you debug the wrong process.
+**Then give each one its own ports and its own database** — a straight copy hands
+every lot the same values, and the second lot to run its tests binds a port the
+first already holds, or truncates a table the first is asserting against. That
+failure is intermittent, it blames whichever lot ran second, and § Gate says an
+intermittent gate is worse than a slow one. Fill in the per-lot overrides for
+this project: `<PORT, DATABASE_URL / schema, cache prefix, fixture dir, …>`. If
+they cannot be made disjoint, **the lots do not run their tests at once** — build
+in parallel, test in sequence, and say so in the brief. Run every
+command from inside it, and **hand the developer the absolute path**:
+`cd /abs/path/to/worktree && …`.
 
 ### 2. Build
 
 Implement the whole slice in one batch, not drip-fed micro-diffs. Follow § TDD
 and § Conventions, plus this project's own:
 `<domain layering, seeding rules, i18n locales, config module, …>`.
+
+**One builder per lot, and a wave's lots all run at the same time.** The builder
+is the most capable model available — `[Claude Code]`'s picks are in
+§ Sub-agents, and an agent that is not it can skip that section. **Each lot
+builds in its own worktree and on its own branch** (step 1). Exclusive file
+ownership does not make a shared tree safe: formatters, generators, snapshots,
+lockfiles, build directories and any whole-repo test run all cross lot lines, and
+a RED test that failed because a neighbour is half-written is evidence of
+nothing.
+
+**An agent that cannot run lots at once does not pay for them.** It builds them
+in sequence, in one tree, and reviews the assembled diff — no worktree per lot,
+no brief, no lot review. That machinery is the price of parallelism; buying it
+without the parallelism is pure cost.
+
+A lot brief carries five things — the goal, the files it owns, the files it may
+read, the seams it must honour, and the tests it must land. **A lot that finds a
+seam wrong stops and says so**; it never changes the seam itself. The integrator
+changes it and re-briefs, because a seam quietly adapted in one lot is a break in
+another, discovered later and further away. A lot runs the step 3 targets that
+mean something in a partial tree — its own tests — and no more: a whole-repo
+typecheck in a worktree missing another lot's files fails for reasons that are
+not the lot's.
+
+**The integrator merges each lot into the feature branch; the commit that lands
+the feature is still written by hand, at step 7.** The builder commits its own
+lot, which § Sub-agents allows as narrative-free git: a lot commit is a ref for
+the lot review to diff against, and the message that explains the change is
+written once, by the agent holding the plan. **Those commits are squashed into it
+at step 7**, so what reaches `main` is the hand-written commit and not a row of
+narrative-free refs — otherwise the feature's whole history is the hollow
+messages § Sub-agents exempted them from writing, and step 7 has nothing left to
+commit. **The gate runs once, at step 7, on the integrated tree**, which § Gate
+says in full.
 
 ### 3. Verify locally — the fast loop
 
@@ -403,8 +486,21 @@ nothing.
 
 ### 10. Land
 
+**Never merge the PR. The human does, and only when they say so.** Not when the
+gate is green, not when the reviews came back clean, not when the PR "is
+obviously ready" — those make it *mergeable*, which is a different question from
+whether it should merge now. Open it, report it, and stop. A standing "merge it
+when it's green" from the human is the only thing that changes this, and it lasts
+for the change it was given for, not for the next one.
+
+The lot merges of step 2 are **not** this and need no permission: a lot branch
+into the feature branch is internal plumbing on a branch nobody else has. The
+line is `main` — everything before it is yours, the crossing is theirs. Closing a
+PR is theirs too, for the same reason: it ends the record.
+
 **A merged PR whose plan is delivered leaves no open issue.** The issue is the
-record that the work landed; leaving it open says the opposite.
+record that the work landed; leaving it open says the opposite. Everything below
+happens *after* the human merges.
 
 Half of this is automatic and half is not, which is the whole reason the step
 exists:
@@ -430,6 +526,23 @@ Two failures, opposite and both easy: **closing an issue a merge only partly
 delivered**, because a PR merging feels like finishing; and **leaving a delivered
 issue open** because the interesting part is over. Read the issue against what
 actually shipped, not against how done the work feels.
+
+**Then clean up, in the same sitting.** A merged PR leaves the feature branch and
+every `lot/*` branch and worktree it spawned, and nothing collects them:
+
+```bash
+git worktree list                              # what is still checked out
+git worktree remove worktrees/<name>           # per lot, then:
+git branch -d lot/<name> && git push origin --delete <feature-branch>
+git worktree prune                             # stale admin files
+```
+
+Do it whoever merged — a sub-agent that merged its own lot, or the integrator
+after the PR. Two reasons it is a step and not housekeeping: a stale worktree
+holds a copy of the env files with real credentials in it, and the next feature's
+`git worktree add` refuses on any name that survived, which is a confusing
+failure far from its cause. `git worktree list` returning only the main checkout
+is the check that this step actually happened.
 
 ## Gate
 
@@ -464,6 +577,15 @@ refuse.
 
 A second commit gets a second run. That is not the gate running twice; that is
 two commits.
+
+**Building in lots is the one exception.** Nothing on a lot branch is gated, nor
+is the integrator's merge of each wave into the feature branch: those are refs
+and fixes on the way to a delivery, not the delivery. The run of record stays the
+one on the integrated tree at step 7. Gating a lot commit would run the whole
+suite against a tree missing the other lots, which fails for reasons no lot can
+fix; gating each wave would run it once
+per wave on a feature that is not finished, which is the "gate people start
+skipping" above, arrived at from the other direction.
 
 **Everything that can run at once does.** The gate runs once per commit, so the
 only thing left worth optimising is how long that once takes. `make all` recurses
@@ -635,7 +757,7 @@ the rule:
 | ----- | ---- | ------------------- |
 | Research & fan-out (step 0) | cheapest that can search and summarise | **Sonnet**, `medium` effort — `Agent` tool `model: "sonnet"` |
 | Spec & plan (step 1) | most capable | **Fable** — `claude-fable-5-1` |
-| Build (step 2) | most capable, and **delegated** | an **Opus** sub-agent by default, not done inline |
+| Build (step 2) | most capable, and **delegated** | an **Opus** sub-agent **per lot**, in parallel, not done inline |
 | Code review (step 4) | most capable, **and not the agent that built it** | `oss-reviewer` on **Opus**, pinned in its frontmatter, driven by the main agent |
 
 The last two rows carry the part that is not about cost: the agent that built the
@@ -648,10 +770,13 @@ a claim about what Opus would return — no benchmark backs one, and § Conventi
 would want the population and the instrument if it did.
 
 **Build is delegated.** An Opus sub-agent implements the slice; the main agent
-holds the plan, the diff and the decisions. Keeping the implementer separate from
-the reviewer is half the point, and the review row below is the other half. Skip
-the delegation for a one-line or purely mechanical edit, where the handoff costs
-more than the work.
+holds the plan, the seams, the diff and the decisions. One sub-agent **per lot**
+(step 1), and **a wave is spawned in a single message** — sub-agents launched one
+call at a time run one at a time, which is the whole difference between a plan
+written for parallelism and a plan that merely permits it. Keeping the
+implementer separate from the reviewer is half the point, and the review row
+below is the other half. Skip the delegation for a one-line or purely mechanical
+edit, where the handoff costs more than the work.
 
 **The review runs in a sub-agent; the judgement around it does not.** Step 4
 spawns `oss-reviewer`, so of course that part is delegated — what stays with the
@@ -688,7 +813,9 @@ both:
   what the gate printed. Handing that context to a sub-agent costs more than
   writing the message with it. Worse, an agent that commits is an agent that no
   longer knows what it landed. The guards catch bulk staging and hook bypasses
-  (§ Hooks); nothing catches a hollow message.
+  (§ Hooks); nothing catches a hollow message. **A lot commit is outside this**
+  (step 2) — a ref with no narrative in it, like the bulk git below, and the
+  commit that lands is still written here.
 - **Tests.** *Writing* them is the build — RED before GREEN — so they are already
   inside step 2 and cannot leave it. *Running* the gate is one command, and
   *debugging* a failure is reasoning-bound. What a sub-agent adds in between is a
@@ -716,6 +843,44 @@ something → freeze → docs → gate on the way to the commit (step 7, once �
 **Docs are not in that loop.** They come after the source freezes, at pipeline
 step 6, because writing them earlier means every surviving finding invalidates a
 paragraph and the next cycle finds the stale paragraph instead of a defect.
+
+**Two budgets, and they do not share.** Read this table before reaching for
+either:
+
+| What is being reviewed | Who runs it | Budget |
+| ---------------------- | ----------- | ------ |
+| One lot, on its own branch, before it merges | the integrator, spawning `oss-reviewer` | **one review, once.** Not a cycle. Its fixes buy no second pass |
+| The assembled diff, after every lot has merged | the integrator | **three cycles maximum**, at the depth the three doors in § full-review decide — a `full-review` when the PR is critical |
+
+Neither budget is spent from the other: five lots cost five lot reviews *plus*
+the assembled loop, and a lot review is never a reason to shorten that loop.
+
+**A lot gets one review, and it is not a cycle.** When a lot's builder finishes,
+and before that lot is merged, spawn `oss-reviewer` with two things: the
+worktree's **absolute path** and the lot's **base commit**. Both are needed — a
+linked worktree shares the repo's refs, so `main...HEAD` inside one still spans
+every wave merged before this lot, and a sub-agent inherits no working directory
+of yours, so **every** path it resolves lands in the main repo until the path
+anchors it — its file reads as much as its git commands. That is the lot's single
+pass: fixes from it never buy it a second one. A run that died, was rate-limited
+or fell back to another model is a **retry** here too, on the same reasoning as
+the cap below — and a retry is not the review, so a lot whose review never
+finishes does not merge.
+
+**The integrator owns the findings, not the builder.** It challenges them against
+the real code and fixes what survives, in the lot's worktree, before the merge —
+§ Sub-agents already reserves "which findings survive" for the agent holding the
+plan, and re-briefing a finished builder to fix its own review is the
+self-classification that section refuses.
+
+The assembled diff then enters the loop above, and **that is where the
+three-cycle cap lives** — not per lot. Its depth is whatever the three doors in
+§ full-review say. **A lot review is not a cheaper substitute for it**: a defect
+in how two lots compose only exists once they are composed, and an integrator's
+edit inside a lot's own files — a seam that had to move, a conflict that had to
+be resolved — is reviewed there and nowhere else. What a lot review buys is the
+next wave not building on code nobody has read, and a reviewer reading one lot
+rather than five at once.
 
 **Re-review only if the fixes touched real code.** Look at what the fix commit
 actually changed:
