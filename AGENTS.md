@@ -486,8 +486,21 @@ nothing.
 
 ### 10. Land
 
+**Never merge the PR. The human does, and only when they say so.** Not when the
+gate is green, not when the reviews came back clean, not when the PR "is
+obviously ready" — those make it *mergeable*, which is a different question from
+whether it should merge now. Open it, report it, and stop. A standing "merge it
+when it's green" from the human is the only thing that changes this, and it lasts
+for the change it was given for, not for the next one.
+
+The lot merges of step 2 are **not** this and need no permission: a lot branch
+into the feature branch is internal plumbing on a branch nobody else has. The
+line is `main` — everything before it is yours, the crossing is theirs. Closing a
+PR is theirs too, for the same reason: it ends the record.
+
 **A merged PR whose plan is delivered leaves no open issue.** The issue is the
-record that the work landed; leaving it open says the opposite.
+record that the work landed; leaving it open says the opposite. Everything below
+happens *after* the human merges.
 
 Half of this is automatic and half is not, which is the whole reason the step
 exists:
