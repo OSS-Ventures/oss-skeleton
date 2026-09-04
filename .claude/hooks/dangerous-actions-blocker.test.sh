@@ -121,6 +121,28 @@ bash_case allow 'git switch -c feat/agent-loop'
 bash_case allow 'git switch -c feat/x main'
 bash_case allow 'git branch -c old-name new-name'
 
+# Cycle 4 measured the set the exempt list was guessing at. On git 2.50.1,
+#   for c in $(git help -a); do git $c -h | grep -E "^ +-c(,| )"; done
+# names thirteen subcommands, and log/show/diff take -c for combined diffs
+# without documenting it. Listing three of them refused the other ten, and three
+# of those are auto-approved prefixes in .claude/settings.json, so the friction
+# landed where the agent is told not to expect any. Stating the CONFIG side
+# instead is one entry.
+bash_case allow 'git grep -c TODO'
+bash_case allow 'git ls-files -c --exclude-standard'
+bash_case allow 'git ls-files -cdmo --exclude-standard'
+bash_case allow 'git blame -c AGENTS.md'
+bash_case allow 'git shortlog -c -n -s'
+bash_case allow 'git log -c HEAD~1'
+bash_case allow 'git show -c HEAD'
+bash_case allow 'git diff -c HEAD'
+bash_case allow 'git am -c mail.patch'
+bash_case allow 'git diff-tree -c HEAD'
+# Same defect, other face: the config scan read the value of a text option, so
+# quoting the rule in a message refused the message.
+bash_case allow 'git stash push -m "-c is refused here"'
+bash_case allow 'git tag -a v1 -m "see --config note"'
+
 # Cycle 3 reproduced three ways past the window above, all executing. The prose
 # that justified it was simply false: `-c` after a subcommand is not always the
 # subcommand's own. `git clone -c` IS git config — the man page says it "takes
@@ -138,6 +160,17 @@ bash_case block 'git clone --config=core.pager=/tmp/evil https://h/r dst'
 # knew the first five.
 bash_case block "git --attr-source HEAD -c alias.pwn='!touch /tmp/pwned' pwn"
 bash_case block 'git --config-env=core.pager=EVIL log'
+# --shallow-file was the one missing from that table, and naming the exempt side
+# made the omission fail OPEN rather than merely mis-scan: git eats `switch` as
+# the option value so its real subcommand is `clone`, while the guard read
+# `switch` as the subcommand and stopped scanning. Reproduced executing.
+bash_case block 'git --shallow-file switch clone -c protocol.ext.allow=always ext::/tmp/e dst'
+bash_case block 'git --shallow-file /dev/null clone -c core.sshCommand=/tmp/e ssh://h/r'
+# The abbreviation floor was five on the strength of a claim that --co is
+# ambiguous. It is not, once an `=` drops the boolean candidates: measured
+# parsing, and reproduced executing, one character below the old floor.
+bash_case block 'git clone --co=protocol.ext.allow=always ext::/tmp/e dst'
+bash_case block 'git clone --con=core.pager=/tmp/e https://h/r dst'
 bash_case block 'git -c sequence.editor=/tmp/evil rebase -i HEAD~2'
 # Git accepts any unambiguous abbreviation of a long option. --upl runs the
 # value; --up is ambiguous and git rejects it. Both verified against real repos.

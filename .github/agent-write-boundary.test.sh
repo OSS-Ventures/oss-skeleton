@@ -66,9 +66,37 @@ printf 'src/\n.github/\n' > "$ALLOW"
 run_paths 1 "an allowlist granting .github/ cannot override the deny core" ".github/workflows/x.yml"
 printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
 
+# A nested control file DEFEATS the root one rather than duplicating it, so an
+# exact-name deny core only protected the root copy. Demonstrated: with
+# `* -diff` in src/.gitattributes, git renders every file under src/ as
+# "Binary files differ", and the human reviewing the pull request sees no code
+# at all. Same shape for the instructions files and for directory-scoped agent
+# definitions under a nested .claude/.
+run_paths 1 "a nested .gitattributes is refused"        "src/.gitattributes"
+run_paths 1 "a deeply nested .gitattributes is refused" "src/a/b/.gitattributes"
+run_paths 1 "a nested AGENTS.md is refused"             "src/AGENTS.md"
+run_paths 1 "a nested CLAUDE.md is refused"             "src/CLAUDE.md"
+run_paths 1 "a nested .claude/ is refused"              "src/.claude/agents/x.md"
+run_paths 1 "a nested .github/ is refused"              "tests/.github/workflows/x.yml"
+
 # --- must remain allowed ---------------------------------------------------
 run_paths 0 "an allowlisted source path is allowed"     "src/thing.py"
 run_paths 0 "allowlisted tests and docs are allowed"    "tests/test_a.py" "docs/note.md"
+# The half that matters: refusing at every depth must not start refusing
+# ordinary names that merely contain a denied one, or a directory that shares a
+# word with one. A boundary that refuses legitimate work is how the lane ends up
+# unused rather than safe.
+run_paths 0 "a source file named after a control file is allowed" \
+    "src/gitattributes_helper.py"
+run_paths 0 "a directory named agents is allowed"       "src/agents/loader.py"
+# Deliberately root-anchored: the gate is the root Makefile, and a nested one is
+# an ordinary build file in any project whose build recurses.
+run_paths 0 "a nested Makefile is allowed"              "src/Makefile"
+# read returns non-zero on an unterminated final line while still having read
+# it, so the last entry of a hand-edited allowlist was dropped.
+printf 'src/' > "$ALLOW"
+run_paths 0 "an allowlist line with no trailing newline still counts" "src/a.py"
+printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
 
 echo
 echo "agent-write-boundary — the workflow's enumeration"

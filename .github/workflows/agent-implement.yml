@@ -302,8 +302,10 @@ jobs:
       - name: Say so on the issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          PROBLEM: ${{ needs.agent.outputs.problem || needs.publish.outputs.problem }}
+          CONTRACT_PROBLEM: ${{ needs.agent.outputs.problem }}
+          PUBLISH_PROBLEM: ${{ needs.publish.outputs.problem }}
           PR_URL: ${{ needs.publish.outputs.url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -312,8 +314,10 @@ jobs:
               "Implemented: $PR_URL — open and unmerged. Merging is the human's (AGENTS.md § Land), and its checks need one click to start: \"Approve workflows to run\"."
             exit 0
           fi
-          if [ -n "$PROBLEM" ]; then
-            body="Not implemented: $PROBLEM. See AGENTS.md § Autonomous agent. No model time was spent."
+          if [ -n "$CONTRACT_PROBLEM" ]; then
+            body="Not implemented: $CONTRACT_PROBLEM. The contract is checked before the model is invoked, so no model time was spent."
+          elif [ -n "$PUBLISH_PROBLEM" ]; then
+            body="Not implemented: $PUBLISH_PROBLEM. The model had already run when this was refused, so the run spent model time and produced nothing."
           else
             body="The agent run failed. Log: $RUN_URL — a branch may exist with no pull request."
           fi

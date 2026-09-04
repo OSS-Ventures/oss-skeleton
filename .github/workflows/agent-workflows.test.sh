@@ -36,7 +36,29 @@ BOUNDARY = ROOT / ".github/agent-write-boundary"
 
 CREDENTIALS = ("anthropic_api_key", "claude_code_oauth_token",
                "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+               "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
                "OPENAI_API_KEY", "OPENROUTER_API_KEY")
+# Wrappers and shell indirection are REFUSED in the write job rather than
+# resolved through. Resolving is what .claude/hooks/dangerous-actions-blocker.sh
+# has to do, because it judges commands a human typed; this suite judges a file
+# under review, whose commands can simply be required to be written plainly.
+# `env git push origin HEAD:refs/heads/main` scored 70/70 against a check
+# anchored on `toks[0] == "git"`: a wrapped push never entered the list every
+# refspec assertion hangs off, while the legitimate push kept that list
+# non-empty. So do the four variants /usr/bin/git, sh -c, and xargs.
+INDIRECTION = ("env", "command", "exec", "nohup", "time", "sudo", "doas",
+               "nice", "ionice", "stdbuf", "timeout", "xargs", "busybox",
+               "toybox", "eval", "source", "watch", "parallel")
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
+# What the write job legitimately needs from `gh`, as an allowlist. A denylist
+# here has to stay complete for ever against everything `contents: write`
+# grants — the Contents API, the merges API, tags, releases, GraphQL — which is
+# the argument .github/agent-write-boundary makes against denylists in this same
+# branch. Verified passing before this existed: `gh pr merge --squash --admin`,
+# `gh pr merge --auto`, `gh pr review --approve`, `gh api --method PUT
+# repos/.../contents/x -f branch=main`, and `gh api graphql` with a createRef
+# mutation.
+GH_ALLOWED = (("pr", "list"), ("pr", "create"))
 UNTRUSTED = ("github.event.issue.title", "github.event.issue.body",
              "github.event.comment.body")
 
@@ -105,8 +127,16 @@ for name, job in cred_jobs.items():
           "job `%s` declares contents: read" % name)
     check(not any(v == "write" for v in perms.values()),
           "job `%s` declares no write permission" % name)
-    check(any("github_token" in (s.get("with") or {}) for s in steps(job)),
-          "job `%s` passes an explicit github_token" % name)
+    tokens = [(s.get("with") or {})["github_token"] for s in steps(job)
+              if "github_token" in (s.get("with") or {})]
+    check(bool(tokens), "job `%s` passes an explicit github_token" % name)
+    # Presence is not identity. `github_token: ${{ secrets.AGENT_PAT }}` passed
+    # the presence check, and a PAT is not bounded by the job permissions block
+    # above — one word un-doing the whole credential split while the comment
+    # beside it still called the explicit token load-bearing.
+    for tok in tokens:
+        check(" ".join(str(tok).split()) == "${{ secrets.GITHUB_TOKEN }}",
+              "job `%s` passes the job token itself, not another secret" % name)
     # Resolved on THIS job, not joined across every job in the file: the old
     # suite passed when both guards sat on a decorative third job and the
     # model-bearing one was left ungated.
@@ -122,6 +152,24 @@ for name, job in cred_jobs.items():
           "job `%s` has no disjunction in its authorisation guard" % name)
 
 # --- the job that can write ------------------------------------------------
+# A job with no checkout has no git remote, and `gh` resolves the repository
+# from one — so `gh issue comment` there dies on `not a git repository` unless
+# GH_REPO is in scope. GITHUB_REPOSITORY, which Actions sets for every job, is
+# not a variable `gh` reads. The reporting job shipped without it, so the only
+# thing that makes a failure visible on the issue could never post.
+for name, job in jobs.items():
+    if any("actions/checkout" in str(s.get("uses") or "") for s in steps(job)):
+        continue
+    for st in steps(job):
+        if re.search(r"(^|\n)\s*gh\s", st.get("run", "")):
+            # The KEY, not a substring of the scope text: `GH_REPO_UNUSED: x`
+            # satisfied a substring check while setting nothing gh reads.
+            env = {}
+            for scope in (wf, job, st):
+                env.update((scope.get("env") or {}))
+            check("GH_REPO" in env,
+                  "`%s` runs gh with no checkout, so it sets GH_REPO" % name)
+
 write_jobs = {n: j for n, j in jobs.items()
               if (j.get("permissions") or {}).get("contents") == "write"}
 check(len(write_jobs) >= 1, "at least one job may write contents")
@@ -150,9 +198,24 @@ for name, job in write_jobs.items():
                 # ValueError and became invisible to every check below.
                 check(False, "a `run:` line in `%s` could not be lexed" % name)
                 continue
-            if toks and toks[0] == "git" and "push" in toks:
+            if toks and toks[0].rsplit("/", 1)[-1] == "git" and "push" in toks:
                 pushes.append((line.strip(), toks))
     check(bool(pushes), "write job `%s` pushes something" % name)
+
+    for _, r in runs:
+        for line in logical_lines(r):
+            try:
+                toks = shlex.split(line, comments=True)
+            except ValueError:
+                continue
+            for i, tok in enumerate(toks):
+                word = tok.rsplit("/", 1)[-1]
+                if word in INDIRECTION:
+                    check(False, "write job `%s` runs nothing through `%s` (%s)"
+                          % (name, word, line.strip()[:40]))
+                if word in SHELLS and "-c" in toks[i + 1:]:
+                    check(False, "write job `%s` runs no `%s -c` string (%s)"
+                          % (name, word, line.strip()[:40]))
     for line, toks in pushes:
         after = toks[toks.index("push") + 1:]
         check(not any(t.startswith("-") for t in after),
@@ -168,10 +231,25 @@ for name, job in write_jobs.items():
             check(dest.startswith("refs/heads/agent/"),
                   "every refspec destination in `%s` is under refs/heads/agent/ (%s)" % (name, dest))
 
-    # A ref moves through the API just as well as through push.
+    # A ref moves through the API just as well as through push — and through
+    # the Contents API, the merges API, tags, releases and GraphQL, which is why
+    # this is an allowlist of what the job needs rather than a list of routes
+    # somebody remembered.
     joined = "\n".join(r for _, r in runs)
-    check(not re.search(r"gh api[^\n]*git/refs", joined),
-          "write job `%s` does not touch the refs API" % name)
+    for mo in re.finditer(r"\bgh\b\s+(\S+)(?:\s+(\S+))?", joined):
+        pair = (mo.group(1), mo.group(2))
+        check(pair in GH_ALLOWED,
+              "write job `%s` runs only known gh commands (gh %s %s)"
+              % (name, pair[0], pair[1] or ""))
+
+    # Only known actions, too: `- uses: some/action@<sha>` inserted into the
+    # write job scored 72/70, gaining two passes for being SHA-pinned while
+    # putting third-party code in the job that holds the push token.
+    for st in steps(job):
+        u = str(st.get("uses") or "")
+        if u:
+            check(u.split("@")[0] in ("actions/checkout", "actions/download-artifact"),
+                  "write job `%s` uses only known actions (%s)" % (name, u.split("@")[0]))
 
     # The patch is applied to a throwaway index and never to the worktree: that
     # is what stops the agent's own patch replacing the boundary script before
@@ -237,6 +315,18 @@ for name, job in write_jobs.items():
     if boundary_idx and push_idx:
         check(min(boundary_idx) < min(push_idx),
               "the boundary runs BEFORE the push in `%s`" % name)
+
+    # Ordering alone is not enough: a second `git apply --cached` in the step
+    # that builds the commit satisfies every check above — it IS --cached, it is
+    # not checkout-index, and the order check is step-granular — while adding
+    # paths to the index after the boundary has read it. The tree pushed is then
+    # a tree the boundary never saw, and `.agent/` is model-authored and
+    # uploaded wholesale, so a second patch file is something the model supplies.
+    writers = [i for i, r in runs
+               if re.search(r"git\s+(?:apply|read-tree|update-index|checkout-index)", r)]
+    if boundary_idx and writers:
+        check(max(writers) <= min(boundary_idx),
+              "nothing in `%s` writes the index after the boundary reads it" % name)
 
 check(BOUNDARY.exists() and BOUNDARY.stat().st_mode & 0o111,
       "the write boundary exists and is executable")

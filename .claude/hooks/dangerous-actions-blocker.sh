@@ -172,15 +172,28 @@ HOOKED = {"commit": {"--no-verify", "-n"}, "push": {"--no-verify"},
 # `git --attr-source HEAD -c alias.pwn=...` reached an alias that runs a
 # command, with the scan window below collapsed to nothing.
 GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace",
-                       "--attr-source", "--config-env"}
-# Subcommands whose own `-c` is an argument rather than config: `git switch -c
-# <branch>` creates, `git branch -c <old> <new>` copies, `git commit -c <rev>`
-# reuses a message. An ALLOWLIST, because the blanket rule it replaces — after
-# the subcommand, -c is harmless — is false. `git clone -c` IS git config,
-# applied per git-clone(1) "immediately after the repository is initialized, but
-# before the remote history is fetched", early enough for core.sshCommand,
-# alias.* and protocol.ext.allow to execute. Three of those reproduced.
-SUB_C_IS_ARGUMENT = {"switch", "branch", "commit"}
+                       "--attr-source", "--config-env", "--shallow-file"}
+# The subcommands after which `-c` is git CONFIG. Everywhere else after a
+# subcommand it is that subcommand’s own option, so it is not config and is not
+# scanned. Stated this way round because the set is one entry and measurable,
+# where its inverse was thirteen and was wrong: on git 2.50.1,
+#
+#   for c in $(git help -a); do git $c -h | grep -E "^ +-c(,| )"; done
+#
+# names am annotate blame branch clone commit diff-tree grep help ls-files
+# shortlog stripspace switch, and `log`/`show`/`diff` take `-c` for combined
+# diffs without documenting it. Of all of them only `clone` means config
+# (`-c, --config <key=value>`), applied per git-clone(1) "immediately after the
+# repository is initialized, but before the remote history is fetched" — early
+# enough for core.sshCommand, alias.* and protocol.ext.allow to execute.
+#
+# The version that listed the exempt side instead refused eight ordinary
+# commands, three of them (`git log -c`, `git show -c`, `git diff -c`) under
+# prefixes .claude/settings.json auto-approves, which is the rewording-not-
+# compliance failure AGENTS.md § Hooks names. It also failed OPEN, because a
+# global option missing from the table above has its value read as the
+# subcommand, and an attacker chose a value that landed in the exempt set.
+SUB_C_IS_CONFIG = {"clone"}
 # Git options whose value is a command git executes. `git fetch
 # --upload-pack="touch X; git-upload-pack" ./repo` runs it — reproduced. Any
 # allowlist entry broad enough to cover `git fetch <args>` therefore covers
@@ -372,17 +385,13 @@ while queue:
         if t.startswith("-"):
             j += 1; continue
         sub = t; break
-    # Which tokens count as config. Everything before the subcommand always
-    # does. What follows does too, EXCEPT for SUB_C_IS_ARGUMENT — scanning those
-    # refused `git switch -c <branch>`, the first instruction pipeline step 1
-    # gives, and taught the agent to write `git checkout -b` instead: rewording,
-    # not compliance, the failure AGENTS.md § Hooks names.
-    #
-    # A first attempt exempted EVERYTHING after the subcommand and opened a hole
-    # in `git clone`. The suite carries both directions now, because a fix for a
-    # false positive is exactly where a false negative gets introduced.
+    # Which tokens count as config: everything at global position, i.e. before
+    # the subcommand, plus everything after it only for SUB_C_IS_CONFIG. The
+    # suite carries both directions, because a fix for a false positive is
+    # exactly where a false negative gets introduced — that has happened twice
+    # here, once in each direction.
     scanned = list(rest[:j]) if sub is not None else list(rest)
-    if sub is not None and sub not in SUB_C_IS_ARGUMENT:
+    if sub is not None and sub in SUB_C_IS_CONFIG:
         scanned += rest[j + 1:]
 
     # The hooks exist for a reason (AGENTS.md pipeline step 7).
@@ -396,9 +405,13 @@ while queue:
         elif t == "-c" and k + 1 < len(scanned):
             cfg = scanned[k + 1]
         # `--config` is the same option spelled long, and git accepts any
-        # unambiguous abbreviation. `--con` is where ambiguity stops for clone
-        # (`--co` also matches --checkout), so five characters is the floor.
-        elif len(name) >= 5 and ("--config".startswith(name)
+        # unambiguous abbreviation. Measured on git 2.50.1 rather than reasoned
+        # about: `git clone --co=<key>=<value>` parses and executes, because an
+        # `=` drops boolean candidates such as --checkout from the candidate
+        # set, while `--c=` is the one git calls ambiguous. So the floor is
+        # three, and the earlier floor of five let `--co=` through — reproduced
+        # running a command.
+        elif len(name) >= 3 and ("--config".startswith(name)
                                  or "--config-env".startswith(name)):
             cfg = t.partition("=")[2] if "=" in t else (
                 scanned[k + 1] if k + 1 < len(scanned) else None)

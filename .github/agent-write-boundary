@@ -40,22 +40,42 @@ ALLOWLIST=${1:-}
 [ -n "$ALLOWLIST" ] || { echo "usage: agent-write-boundary <allowlist-file>" >&2; exit 2; }
 [ -f "$ALLOWLIST" ] || { echo "boundary: no allowlist at $ALLOWLIST" >&2; exit 2; }
 
-# Paths the allowlist may never grant. Anchored at the repo root.
+# Paths the allowlist may never grant, anchored at the repo root. The gate is
+# the root Makefile, so a nested one is an ordinary build file: refusing it at
+# every depth would refuse legitimate work in any project whose build recurses.
 DENY_CORE=(
     "Makefile"
     "GNUmakefile"
     "makefile"
+)
+
+# Control files whose mechanism is scoped to the directory holding them, so a
+# nested copy defeats the root one rather than duplicating it: git reads the
+# nearest .gitattributes for a subtree, the agents.md convention reads the
+# nearest instructions file, and directory-scoped agent and skill definitions
+# are read out of a nested .claude/. Refused at every depth.
+#
+# .gitattributes is the one with a demonstrated escape: `* -diff` in
+# src/.gitattributes renders every file under src/ as "Binary files differ" in
+# the pull request, and this lane leaves half its contract to the human reading
+# that diff.
+DENY_ANYWHERE=(
+    ".gitattributes"
     "AGENTS.md"
     "CLAUDE.md"
-    ".github/"
-    ".githooks/"
-    ".claude/"
-    ".codex/"
-    ".gitattributes"
+    ".github"
+    ".githooks"
+    ".claude"
+    ".codex"
 )
 
 patterns=()
-while IFS= read -r line; do
+# `|| [ -n "$line" ]` because read returns non-zero on a final line with no
+# terminating newline while still having read it. Without it the last entry of a
+# hand-edited allowlist is dropped, and the diagnostic below then reports an
+# empty allowlist for a file that is not empty — a boundary refusing legitimate
+# work and pointing at the wrong cause.
+while IFS= read -r line || [ -n "$line" ]; do
     line=${line%%#*}
     line=$(printf '%s' "$line" | tr -d '[:space:]')
     [ -n "$line" ] && patterns+=("$line")
@@ -70,8 +90,14 @@ while IFS= read -r -d '' path; do
     denied=""
     for core in "${DENY_CORE[@]}"; do
         case "$core" in
-            */) [ "${path##"$core"}" != "$path" ] && denied=$core ;;
-            *)  [ "$path" = "$core" ] && denied=$core ;;
+            */) [ "${path##"$core"}" != "$path" ] && denied="$core" ;;
+            *)  [ "$path" = "$core" ] && denied="$core" ;;
+        esac
+    done
+    # Leading slash so the root copy matches the same pattern as a nested one.
+    for core in "${DENY_ANYWHERE[@]}"; do
+        case "/$path" in
+            */"$core"|*/"$core"/*) denied="$core, at any depth" ;;
         esac
     done
     if [ -n "$denied" ]; then
