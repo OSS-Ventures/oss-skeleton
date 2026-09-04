@@ -15,12 +15,21 @@ worktrees/
 *.tfvars
 !*.tfvars.example
 crash.log
+# A saved plan carries the same plaintext values tfstate does (AGENTS.md
+# section Applying), and is handed to the human to apply, never committed.
+*.tfplan
+tfplan
 override.tf
 override.tf.json
 *_override.tf
 *_override.tf.json
 
 .DS_Store
+
+# The permission dialog's "always allow" writes a standing rule here — a
+# granted `terraform apply:*` no rule in AGENTS.md can see. Per-clone, never
+# committed; do not rely on a machine-level global ignore for it.
+.claude/settings.local.json
 
 # Code index (AGENTS.md § Setup) — per-clone, rebuilt by `codegraph init`.
 .codegraph/
