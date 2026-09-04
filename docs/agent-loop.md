@@ -1,0 +1,189 @@
+# The autonomous agent loop — operations
+
+`AGENTS.md` § Autonomous agent is the contract. This is everything else: what a
+clone needs before the loop runs, which credential goes where, and what is
+deliberately not guarded.
+
+## What ships, and what does not
+
+Shipped: `.github/workflows/agent-implement.yml` — one labelled issue becomes
+one pull request — plus `.github/agent-write-boundary` and its suite,
+`.github/agent-allowed-paths` (which ships **empty**, so the lane can write
+nothing until a project fills it in), and
+`.github/workflows/agent-workflows.test.sh`, which `make harness` runs.
+
+Not yet built, named here rather than implied by `AGENTS.md`:
+
+- **The class postconditions.** The workflow checks that an issue declares
+  exactly one class and a `## Tests to land` section, that an `agent:fix`
+  produced a RED record, and that the pull request body is non-empty. It does
+  **not** check that a coverage patch left production untouched, that a refactor
+  left test contents unchanged, or that a RED run fails at the pre-fix commit.
+  Those need the project's own path layout and coverage tooling. Until then they
+  are the reviewer's job.
+- **A provider selector.** V1 authenticates with `ANTHROPIC_API_KEY` and nothing
+  else. There is no `AGENT_PROVIDER` variable, no OAuth path, and no rejection
+  of other values, because none of that is written yet — an earlier draft of
+  this file described the selector as though it existed.
+- The weekly audit lane that files `agent:tech` issues, the Dependabot
+  configuration, and `terraform/github.tf`.
+
+## Bootstrap, per repository
+
+A GitHub template copies branches, directories and files. It does **not** copy
+labels, secrets, App installations, Actions policy or rulesets. A fresh clone
+ships the workflow inert, on purpose, and needs:
+
+1. **The `ANTHROPIC_API_KEY` secret.** Without it the workflow writes a line to
+   the job summary and exits 0. It does not fail: a workflow that fails weekly
+   in every new project is the permanently-red check `gate.yml` refuses, and
+   people learn to scroll past red.
+2. **`.github/agent-allowed-paths`**, filled in with the project's source and
+   test roots. Empty means every patch is refused *after* the model has been
+   paid for, so this belongs in setup and not in the first failure.
+3. **The labels**: `agent:go`, and the three classes `agent:coverage`,
+   `agent:refactor`, `agent:fix`.
+4. **Settings → Actions → "Allow GitHub Actions to create and approve pull
+   requests".** Off by default on new personal-account repositories. Without it
+   `gh pr create` fails after the model has run and the branch has been pushed —
+   the most expensive possible place to discover a checkbox.
+5. **The toolchain block** in `agent-implement.yml`, filled in with the versions
+   the project pins — the same block `gate.yml` leaves as a comment.
+
+The official Claude GitHub App is installed on a **selected list** of
+repositories, so a project is opt-in. Passing an explicit `github_token` — which
+this workflow does, and which the harness asserts — substitutes for the App's
+own token, so the App matters for Anthropic's other features rather than for
+this lane.
+
+`make doctor` cannot see the App installation: those endpoints need App-JWT auth
+and return 401 to a user token. It checks what it can, including PyYAML, which
+`make harness` needs to parse these workflows.
+
+## Where each credential lives
+
+**No job holds a write token, a model credential and project code at once.**
+`gate.yml` already declares `contents: read` because a filled project's Makefile
+runs third-party install hooks; a job holding all three lets a compromised
+`postinstall` read the model key and push with the write token.
+
+| Job | Holds | Runs | Permissions |
+| --- | ----- | ---- | ----------- |
+| `agent` | the model credential | the model, and the toolchain for a RED run | `contents: read`, `issues: read` |
+| `publish` | the write token | four git plumbing commands and `gh pr create` | `contents: write`, `pull-requests: write` |
+| `report` | nothing else | one `gh issue comment` | `issues: write` |
+| `gate.yml` | nothing | the project's `make all` | `contents: read` (unchanged) |
+
+`report` exists because neither of the first two may hold `issues: write`, and a
+failure nobody is told about is a human waiting on a label that will never move.
+
+**No issue text reaches a `run:` block.** `${{ }}` is substituted into the
+script text before bash parses it, so a quote in an issue title ends the string
+and what follows executes. Titles and bodies arrive through `env:`, and the
+harness fails any `run:` in **any** job that mentions them.
+
+## The write boundary, and why the patch is never applied to the worktree
+
+`publish` verifies the patch in a **throwaway index** and never writes the
+working tree:
+
+```
+GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git read-tree HEAD
+GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git apply --cached  .agent/agent.patch
+GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git diff-index --cached -z --no-renames --name-only HEAD \
+  | .github/agent-write-boundary .github/agent-allowed-paths
+```
+
+then builds the commit from that same index with `write-tree` / `commit-tree`
+and pushes the resulting object. Two properties follow, and both were bought the
+hard way:
+
+- **Nothing agent-authored is ever executed.** An earlier version applied the
+  patch to the worktree and then ran `bash .github/agent-write-boundary` — the
+  copy the patch had just rewritten. That was a guard bypass and arbitrary code
+  execution in the job holding the write token.
+- **The tree that was checked is the tree that is pushed**, because both come
+  from one index. There is no window between the check and the apply.
+
+`git apply --numstat` was the obvious way to list a patch's paths and is wrong
+twice: it rejects `--no-renames` outright, and without it a rename reports only
+its destination — so `git mv .github/workflows/gate.yml docs/old-gate.yml` reads
+as a new file in an allowed directory and deletes the CI gate.
+`.github/agent-write-boundary.test.sh` runs that exact patch through the exact
+enumeration above, so the suite cannot pass while production regresses.
+
+`.github/agent-allowed-paths` lists what the agent may write; anything else is
+refused. `Makefile` with its `GNUmakefile` and `makefile` shadows, `AGENTS.md`,
+`CLAUDE.md`, `.github/`, `.githooks/`, `.claude/` and `.codex/` are a deny core
+the allowlist cannot grant — a floor for this skeleton's own guards, not a claim
+of completeness.
+
+## What CI does and does not prove
+
+**A green gate on a bot pull request is not evidence.** The agent writes the
+tests, and a test runner's configuration lives in the test root it is allowed to
+write: a three-line `conftest.py` or a `pytest.ini` makes a failing suite exit
+0. This is true of any contributor's pull request, human or not — it is the
+reason code review exists, not a defect of this lane. The reviewer reads the
+test and configuration files the diff adds.
+
+A pull request opened with `GITHUB_TOKEN` creates `gate.yml`'s runs in an
+**approval-required** state: they exist but do not start until someone with
+write access selects "Approve workflows to run". Deliberate — an autonomous
+agent's pull request should not start CI with nobody having touched it — and the
+success comment on the issue says so, because it is not guessable. A `push` with
+that token triggers nothing at all, which is why the pull request event is the
+one relied on.
+
+## Branch protection
+
+Required, and it must be configured rather than merely switched on:
+
+- require a pull request before merging, **at least one approval**;
+- **dismiss stale approvals** when new commits are pushed, and require approval
+  of the most recent push — otherwise a pull request approved at 80% keeps its
+  approval after the next commit changes it;
+- require the `make harness` and `make all` checks;
+- **no bypass for apps or administrators** — the box most often left ticked, and
+  the one that lets an App walk past everything above;
+- block force pushes.
+
+Until it is in place, the only thing between this lane and the default branch is
+that `.github/` is in the boundary's deny core: a pull request that could edit a
+workflow file could raise its own `permissions:` to `contents: write` and push.
+That is one line of defence, not two, and it is a shell script.
+
+## Caps
+
+At most 2 open pull requests on `agent/` branches; a third labelled issue is
+refused and `report` says so. Counted by head-branch prefix rather than by a
+label, because a label the model forgets to apply counts zero for ever.
+
+**The cap can be exceeded, and is a budget rather than a lock.** The count and
+the push are not atomic, and `concurrency` is keyed on the issue, so two
+*different* issues labelled at the same moment can both observe one open pull
+request and both proceed. Serialising every publish globally would queue
+unrelated work behind a slow run; the cap exists to stop a runaway, and three
+open agent pull requests is not one.
+
+`--max-turns` bounds turns, not tokens or spend. **There is no spend control**;
+a Console workspace limit is the only place to set one.
+
+## Providers
+
+V1 is Claude-only, with an API key. What a switch would cost, since none of it
+is a configuration change:
+
+| | claude-code-action | openai/codex-action |
+| --- | --- | --- |
+| Opens pull requests | yes (unused here — `publish` does it) | **no**, applies patches only |
+| Subscription auth | yes | no, API key only |
+| Interactive `@claude` | yes | none |
+| Reads `.claude/skills` | yes | no |
+
+**OpenRouter is not a provider switch for Claude Code**: routing Claude Code to
+non-Claude models through a gateway is unsupported. It is either a billing route
+for Claude models, or a way to reach other models through the Codex CLI.
+Unverified and gating that path: Codex deprecated the `chat/completions` wire
+protocol, a custom provider with `wire_api = "chat"` or none now fails at
+startup, and OpenRouter's own Codex guide does not mention `wire_api`.

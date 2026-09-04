@@ -1,0 +1,112 @@
+#!/bin/bash
+# The write boundary for the autonomous agent lane (AGENTS.md § Autonomous agent).
+#
+#   <NUL-separated paths on stdin> | agent-write-boundary <allowlist-file>
+#
+# Exits non-zero if any path is one the project has not explicitly allowed the
+# agent to write.
+#
+# Paths arrive on stdin rather than being read from the index here, because the
+# caller must enumerate them from a THROWAWAY index — see agent-implement.yml.
+# `git apply --numstat` was the obvious alternative and is wrong twice: it
+# rejects --no-renames outright ("unknown option"), and without it a patch that
+# renames a file lists only the destination, so `git mv
+# .github/workflows/gate.yml docs/old-gate.yml` reads as a new file under docs/
+# and the CI gate is deleted by a patch that passed.
+#
+# Why an allowlist and not a list of protected paths: a denylist is an
+# enumeration that has to stay complete for ever, and it was not complete. The
+# first version prefix-matched `git diff --cached --name-only` against four
+# paths, and three separate escapes were demonstrated against it:
+#
+#   * `git mv .github/workflows/gate.yml docs/old-gate.yml` deleted the whole CI
+#     gate and passed, because --name-only prints only the DESTINATION of a
+#     detected rename. Hence --no-renames, which decomposes a rename into its
+#     delete and its add so both sides are seen.
+#   * `.github/workflows/gaté.yml` passed, because --name-only quotes a
+#     non-ASCII path and the quoted form starts with `"`, matching no prefix.
+#     Hence -z, which emits raw NUL-separated paths and never quotes.
+#   * `.claude/bin/docs-check` was writable while `make harness` executes it.
+#     An allowlist has no equivalent of that gap: a path nobody allowed is
+#     refused whether or not anyone thought of it.
+#
+# DENY_CORE is the second net, not the mechanism. It holds the files that make
+# this repo's own guards work, and the allowlist cannot grant them — so a project
+# that writes a careless allowlist still cannot let the agent edit the gate that
+# judges it.
+set -uo pipefail
+
+ALLOWLIST=${1:-}
+[ -n "$ALLOWLIST" ] || { echo "usage: agent-write-boundary <allowlist-file>" >&2; exit 2; }
+[ -f "$ALLOWLIST" ] || { echo "boundary: no allowlist at $ALLOWLIST" >&2; exit 2; }
+
+# Paths the allowlist may never grant. Anchored at the repo root.
+DENY_CORE=(
+    "Makefile"
+    "GNUmakefile"
+    "makefile"
+    "AGENTS.md"
+    "CLAUDE.md"
+    ".github/"
+    ".githooks/"
+    ".claude/"
+    ".codex/"
+)
+
+patterns=()
+while IFS= read -r line; do
+    line=${line%%#*}
+    line=$(printf '%s' "$line" | tr -d '[:space:]')
+    [ -n "$line" ] && patterns+=("$line")
+done < "$ALLOWLIST"
+
+refused=()
+allowed=0
+
+while IFS= read -r -d '' path; do
+    [ -n "$path" ] || continue
+
+    denied=""
+    for core in "${DENY_CORE[@]}"; do
+        case "$core" in
+            */) [ "${path##"$core"}" != "$path" ] && denied=$core ;;
+            *)  [ "$path" = "$core" ] && denied=$core ;;
+        esac
+    done
+    if [ -n "$denied" ]; then
+        refused+=("$path  (deny core: $denied)")
+        continue
+    fi
+
+    ok=""
+    for p in ${patterns[@]+"${patterns[@]}"}; do
+        case "$p" in
+            */) [ "${path##"$p"}" != "$path" ] && ok=yes ;;
+            *)  case "$path" in $p) ok=yes ;; esac ;;
+        esac
+    done
+    if [ -n "$ok" ]; then
+        allowed=$((allowed + 1))
+    else
+        refused+=("$path  (not in $ALLOWLIST)")
+    fi
+done < <(cat)
+
+# The workflow guarantees a non-empty patch, so zero paths means the caller broke
+# rather than that the patch was clean. AGENTS.md § Setup: a guard that fails
+# open needs something that notices.
+if [ "$allowed" -eq 0 ] && [ ${#refused[@]} -eq 0 ]; then
+    echo "boundary: refused — no paths on stdin; the caller enumerated nothing" >&2
+    exit 1
+fi
+
+if [ ${#refused[@]} -gt 0 ]; then
+    echo "boundary: refused — the patch touches paths the agent may not write:" >&2
+    printf '  %s\n' "${refused[@]}" >&2
+    if [ ${#patterns[@]} -eq 0 ]; then
+        echo "  (the allowlist is empty, so every path is refused — see AGENTS.md § Autonomous agent)" >&2
+    fi
+    exit 1
+fi
+
+echo "boundary: ok — $allowed path(s), all inside $ALLOWLIST"
