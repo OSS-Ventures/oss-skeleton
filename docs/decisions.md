@@ -883,25 +883,56 @@ own, so they are unreviewed by anything but the referee and the suite. Named in
 the PR's `## Limitations` rather than left for a reader to infer from the commit
 order.
 
-## The blocker refused the pipeline's own first instruction
+## The blocker refused the pipeline, and the first fix opened a hole
 
-`git -c <key>=<value>` is a global option: git accepts it only ahead of the
-subcommand. The blocker scanned **every** token for `-c`, so it read the `-c` in
-`git switch -c <branch>` as a config key and denied it — while pipeline step 1
-opens with "Always branch. Never commit to `main`."
+`git -c <key>=<value>` before a subcommand is git config. The blocker scanned
+**every** token for `-c`, so it read the `-c` in `git switch -c <branch>` as a
+config key and denied it — while pipeline step 1 opens with "Always branch."
 
-Found by running into it: creating the branch for this feature was refused with
-`git -c feat/agent-loop=... is not on the short list of config keys`.
+The shape mattered more than the bug. `git checkout -b` uses a different letter
+and worked, so an agent hits the wall once, learns a synonym and moves on:
+nothing is reported, the guard looks effective, and what it taught was a
+rewording. That is § Hooks on guards firing on prose, arriving from the other
+side — the cost is not a false positive anyone escalates, it is a rule quietly
+routed around.
 
-What makes it worth recording is the shape rather than the bug. `git checkout -b`
-uses a different letter, so it worked — and an agent that hits the wall once
-learns to write `checkout -b` and moves on. Nothing is reported, the guard looks
-effective, and what it actually taught was a synonym. That is § Hooks' own
-sentence about a guard firing on prose, arriving from the other direction: the
-cost is not a false positive anyone notices, it is a rule quietly routed around.
+**The first fix exempted everything after the subcommand, and that was false.**
+Three escapes were reproduced against it, all executing:
 
-The fix moves the subcommand detection above the scan and bounds the scan to the
-tokens before it. The suite carries a command holding **both** a global `-c` and
-a subcommand `-c` (`git -c core.hooksPath=… switch -c feature`), because that is the case
-a narrower fix gets wrong, and three commands that must remain allowed — two more
-blocking cases would never have caught a guard that started refusing real work.
+```
+git clone -c protocol.ext.allow=always "ext::sh -c <script>" dst
+git clone -c core.sshCommand=<script> ssh://git@127.0.0.1/x/y dst
+git --attr-source HEAD -c "alias.pwn=!touch <path>" pwn
+```
+
+`git clone -c` **is** git config — applied per git-clone(1) "immediately after
+the repository is initialized, but before the remote history is fetched", early
+enough for `core.sshCommand`, `alias.*` and `protocol.ext.allow` to run a
+command. And `--attr-source` was missing from the table of global options taking
+a separate value, so its value was misread as the subcommand and the scan window
+collapsed to nothing.
+
+What replaced it is the lesson this repo keeps relearning: an **allowlist**.
+`SUB_C_IS_ARGUMENT = {switch, branch, commit}` names the three subcommands whose
+own `-c` is an argument; everything else is scanned on both sides. A subcommand
+nobody thought of is scanned by default rather than exempted by default, and the
+misidentification that opened the hole now fails closed.
+
+The suite carries both directions, because a fix for a false positive is exactly
+where a false negative gets introduced.
+
+## A syntax error in a hook locks out every tool that could fix it
+
+Reached while writing the fix above. The blocker embeds its Python inside a
+single-quoted shell string, so one apostrophe in a comment ends the string and
+the script stops parsing. The hook is registered on `Bash|Edit|Write`, so all
+three then fail — including the edit that would repair the file. Recovery needed
+a human running `git checkout` outside the agent.
+
+`docs/guards.md` documents a fail-open path for a crash *inside* the Python. A
+syntax error in the shell around it has the opposite mode: it fails closed, on
+everything, until someone outside intervenes. `make harness` now runs `bash -n`
+over both hooks, so the harness that tests them refuses to call them well-formed
+when they are not. Writing a hook through a temp file checked with `bash -n`
+before it is moved into place is the other half, and that one is a habit rather
+than a mechanism.

@@ -166,7 +166,21 @@ PUBLISH = {("npm", "publish"), ("pnpm", "publish"), ("yarn", "publish"),
 # -n means --no-verify for commit. For push it means --dry-run, so it is not here.
 HOOKED = {"commit": {"--no-verify", "-n"}, "push": {"--no-verify"},
           "merge": {"--no-verify"}, "rebase": {"--no-verify"}, "am": {"--no-verify"}}
-GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace"}
+# Probed against git 2.50: the global options taking a SEPARATE value. This
+# table has to match the way git parses its own options, because one missing
+# from it has its VALUE misread as the subcommand — which is how
+# `git --attr-source HEAD -c alias.pwn=...` reached an alias that runs a
+# command, with the scan window below collapsed to nothing.
+GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace",
+                       "--attr-source", "--config-env"}
+# Subcommands whose own `-c` is an argument rather than config: `git switch -c
+# <branch>` creates, `git branch -c <old> <new>` copies, `git commit -c <rev>`
+# reuses a message. An ALLOWLIST, because the blanket rule it replaces — after
+# the subcommand, -c is harmless — is false. `git clone -c` IS git config,
+# applied per git-clone(1) "immediately after the repository is initialized, but
+# before the remote history is fetched", early enough for core.sshCommand,
+# alias.* and protocol.ext.allow to execute. Three of those reproduced.
+SUB_C_IS_ARGUMENT = {"switch", "branch", "commit"}
 # Git options whose value is a command git executes. `git fetch
 # --upload-pack="touch X; git-upload-pack" ./repo` runs it — reproduced. Any
 # allowlist entry broad enough to cover `git fetch <args>` therefore covers
@@ -358,25 +372,36 @@ while queue:
         if t.startswith("-"):
             j += 1; continue
         sub = t; break
-    # `-c` is a GLOBAL option and git accepts it only ahead of the subcommand.
-    # After one it belongs to the subcommand, where it means ordinary things:
-    # `git switch -c <branch>` creates a branch, `git branch -c` copies one,
-    # `git commit -c <rev>` reuses a message. Scanning every token refused the
-    # first instruction of pipeline step 1 ("Always branch") and taught the agent
-    # to write `git checkout -b` instead — rewording, not compliance, which is
-    # the failure AGENTS.md § Hooks names. So the scan is scoped here, and the
-    # suite carries a command holding both a global and a subcommand `-c`.
-    global_opts = rest[:j] if sub is not None else rest
+    # Which tokens count as config. Everything before the subcommand always
+    # does. What follows does too, EXCEPT for SUB_C_IS_ARGUMENT — scanning those
+    # refused `git switch -c <branch>`, the first instruction pipeline step 1
+    # gives, and taught the agent to write `git checkout -b` instead: rewording,
+    # not compliance, the failure AGENTS.md § Hooks names.
+    #
+    # A first attempt exempted EVERYTHING after the subcommand and opened a hole
+    # in `git clone`. The suite carries both directions now, because a fix for a
+    # false positive is exactly where a false negative gets introduced.
+    scanned = list(rest[:j]) if sub is not None else list(rest)
+    if sub is not None and sub not in SUB_C_IS_ARGUMENT:
+        scanned += rest[j + 1:]
 
     # The hooks exist for a reason (AGENTS.md pipeline step 7).
     # `git -c core.hooksPath=…` disables every hook without any flag on the
     # subcommand, so it is checked before the subcommand is even found.
-    for k, t in enumerate(global_opts):
+    for k, t in enumerate(scanned):
         cfg = None
+        name = t.split("=", 1)[0]
         if t.startswith("-c") and len(t) > 2:
             cfg = t[2:]
-        elif t == "-c" and k + 1 < len(global_opts):
-            cfg = global_opts[k + 1]
+        elif t == "-c" and k + 1 < len(scanned):
+            cfg = scanned[k + 1]
+        # `--config` is the same option spelled long, and git accepts any
+        # unambiguous abbreviation. `--con` is where ambiguity stops for clone
+        # (`--co` also matches --checkout), so five characters is the floor.
+        elif len(name) >= 5 and ("--config".startswith(name)
+                                 or "--config-env".startswith(name)):
+            cfg = t.partition("=")[2] if "=" in t else (
+                scanned[k + 1] if k + 1 < len(scanned) else None)
         if cfg is None:
             continue
         key = cfg.partition("=")[0]

@@ -27,6 +27,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # `make harness` parses the agent workflows with PyYAML, which is not in
+      # the standard library and is not something this repo can assume a runner
+      # image ships. The suite fails closed without it, so the install is what
+      # keeps `harness` green from the first copy.
+      - run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
       - run: make harness
 
   gate:

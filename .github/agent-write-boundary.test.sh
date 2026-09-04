@@ -53,6 +53,10 @@ run_paths 1 ".claude/bin/docs-check is refused"         ".claude/bin/docs-check"
 # The agent does not get to amend the rules it is judged by in the pull request
 # it wants merged.
 run_paths 1 "AGENTS.md is refused"                      "AGENTS.md"
+# `* linguist-generated=true` collapses a subtree in the pull request diff and
+# `-diff` renders it binary. The lane leaves half its contract to the human
+# reading that diff, so hiding it is the same class as weakening the gate.
+run_paths 1 ".gitattributes is refused"                 ".gitattributes"
 run_paths 1 "a path outside the allowlist is refused"   "vendor/thing.py"
 run_paths 1 "one bad path among good ones is refused"   "src/a.py" "Makefile" "tests/b.py"
 # A guard whose answer to "nothing" is "fine" fails open.

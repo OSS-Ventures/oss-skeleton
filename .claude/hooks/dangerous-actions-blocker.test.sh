@@ -120,6 +120,24 @@ bash_case block 'git -c core.hooksPath=/dev/null commit -c HEAD'
 bash_case allow 'git switch -c feat/agent-loop'
 bash_case allow 'git switch -c feat/x main'
 bash_case allow 'git branch -c old-name new-name'
+
+# Cycle 3 reproduced three ways past the window above, all executing. The prose
+# that justified it was simply false: `-c` after a subcommand is not always the
+# subcommand's own. `git clone -c` IS git config — the man page says it "takes
+# effect immediately after the repository is initialized, but before the remote
+# history is fetched", which is early enough for core.sshCommand, alias.* and
+# protocol.ext.allow to run a command.
+bash_case block 'git clone -c protocol.ext.allow=always "ext::sh -c evil" dst'
+bash_case block 'git clone -c core.sshCommand=/tmp/evil ssh://h/r dst'
+bash_case block 'git clone --config core.gitProxy=/tmp/evil ssh://h/r dst'
+bash_case block 'git clone --config=core.pager=/tmp/evil https://h/r dst'
+
+# And a global option the table did not model swallows the subcommand slot, so
+# everything after it stopped being scanned. git 2.50 takes a separate value for
+# -c -C --git-dir --work-tree --namespace --attr-source --config-env; the guard
+# knew the first five.
+bash_case block "git --attr-source HEAD -c alias.pwn='!touch /tmp/pwned' pwn"
+bash_case block 'git --config-env=core.pager=EVIL log'
 bash_case block 'git -c sequence.editor=/tmp/evil rebase -i HEAD~2'
 # Git accepts any unambiguous abbreviation of a long option. --upl runs the
 # value; --up is ambiguous and git rejects it. Both verified against real repos.

@@ -70,7 +70,7 @@ runs third-party install hooks; a job holding all three lets a compromised
 | Job | Holds | Runs | Permissions |
 | --- | ----- | ---- | ----------- |
 | `agent` | the model credential | the model, and the toolchain for a RED run | `contents: read`, `issues: read` |
-| `publish` | the write token | four git plumbing commands and `gh pr create` | `contents: write`, `pull-requests: write` |
+| `publish` | the write token | seven git invocations, five of them plumbing, plus `gh pr list` and `gh pr create` | `contents: write`, `pull-requests: write` |
 | `report` | nothing else | one `gh issue comment` | `issues: write` |
 | `gate.yml` | nothing | the project's `make all` | `contents: read` (unchanged) |
 
@@ -129,7 +129,13 @@ test and configuration files the diff adds.
 
 A pull request opened with `GITHUB_TOKEN` creates `gate.yml`'s runs in an
 **approval-required** state: they exist but do not start until someone with
-write access selects "Approve workflows to run". Deliberate — an autonomous
+write access selects "Approve workflows to run". Provenance, because this is a
+claim two reviewers have disputed and it decides whether the lane has CI at all
+— GitHub, [Trigger a
+workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow):
+"the resulting `pull_request` event creates workflow runs in an
+**approval-required** state", contrasted in the same page with a `push`, where
+"a new workflow will not run". Deliberate — an autonomous
 agent's pull request should not start CI with nobody having touched it — and the
 success comment on the issue says so, because it is not guessable. A `push` with
 that token triggers nothing at all, which is why the pull request event is the
