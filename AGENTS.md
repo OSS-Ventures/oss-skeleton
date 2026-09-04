@@ -275,11 +275,14 @@ what makes them independent at plan time, where saying it is cheap:
   the lot after the slowest one is free and widening past it is not. Cap the
   width at what you can brief well and integrate in one sitting; nothing has
   measured the right number.
-- **Not too small.** A lot is at least a commit's worth of work and reviewable on
-  its own. If writing the brief costs more than doing the work, it is not a lot:
-  fold it into a neighbour, or do it inline. Never split to raise the count —
-  invented independence is paid for at integration, by the one agent that cannot
-  parallelise.
+- **Not too small — this is the rule that gets broken first.** A lot is at least
+  a commit's worth of work and reviewable on its own. Three disqualifiers, and
+  any one of them means it is not a lot: you cannot name a test it lands; the
+  brief costs more than the work; it cannot be described without describing its
+  neighbour. Fold it into a neighbour, or do it inline. **Never split to raise
+  the count** — invented independence is paid for at integration, by the one
+  agent that cannot parallelise, and a wave of six trivial lots is slower than
+  two real ones once the briefs, the worktrees and the reviews are counted.
 - **Lots are an execution plan, not a delivery plan.** They are not checklist
   items and are never ticked. The checklist above tracks what merges; lots track
   who builds what inside it.
@@ -306,9 +309,18 @@ twice, so create both in one command:
 work is merged** (`git worktree remove`, and delete the branch). Nothing collects
 them for you: a differently-named lot next wave collides with nothing and
 succeeds, so the stale trees accumulate under the repo root, each holding a copy
-of the env files below. Copy the
-gitignored env files in at creation (`cp .env <worktree>/`): a worktree without
-them silently binds default ports, and you debug the wrong process. Run every
+of the env files below.
+
+Copy the gitignored env files in at creation (`cp .env <worktree>/`): a worktree
+without them silently binds default ports, and you debug the wrong process.
+**Then give each one its own ports and its own database** — a straight copy hands
+every lot the same values, and the second lot to run its tests binds a port the
+first already holds, or truncates a table the first is asserting against. That
+failure is intermittent, it blames whichever lot ran second, and § Gate says an
+intermittent gate is worse than a slow one. Fill in the per-lot overrides for
+this project: `<PORT, DATABASE_URL / schema, cache prefix, fixture dir, …>`. If
+they cannot be made disjoint, **the lots do not run their tests at once** — build
+in parallel, test in sequence, and say so in the brief. Run every
 command from inside it, and **hand the developer the absolute path**:
 `cd /abs/path/to/worktree && …`.
 
@@ -501,6 +513,23 @@ Two failures, opposite and both easy: **closing an issue a merge only partly
 delivered**, because a PR merging feels like finishing; and **leaving a delivered
 issue open** because the interesting part is over. Read the issue against what
 actually shipped, not against how done the work feels.
+
+**Then clean up, in the same sitting.** A merged PR leaves the feature branch and
+every `lot/*` branch and worktree it spawned, and nothing collects them:
+
+```bash
+git worktree list                              # what is still checked out
+git worktree remove worktrees/<name>           # per lot, then:
+git branch -d lot/<name> && git push origin --delete <feature-branch>
+git worktree prune                             # stale admin files
+```
+
+Do it whoever merged — a sub-agent that merged its own lot, or the integrator
+after the PR. Two reasons it is a step and not housekeeping: a stale worktree
+holds a copy of the env files with real credentials in it, and the next feature's
+`git worktree add` refuses on any name that survived, which is a confusing
+failure far from its cause. `git worktree list` returning only the main checkout
+is the check that this step actually happened.
 
 ## Gate
 
@@ -801,6 +830,17 @@ something → freeze → docs → gate on the way to the commit (step 7, once �
 **Docs are not in that loop.** They come after the source freezes, at pipeline
 step 6, because writing them earlier means every surviving finding invalidates a
 paragraph and the next cycle finds the stale paragraph instead of a defect.
+
+**Two budgets, and they do not share.** Read this table before reaching for
+either:
+
+| What is being reviewed | Who runs it | Budget |
+| ---------------------- | ----------- | ------ |
+| One lot, on its own branch, before it merges | the integrator, spawning `oss-reviewer` | **one review, once.** Not a cycle. Its fixes buy no second pass |
+| The assembled diff, after every lot has merged | the integrator | **three cycles maximum**, at the depth the three doors in § full-review decide — a `full-review` when the PR is critical |
+
+Neither budget is spent from the other: five lots cost five lot reviews *plus*
+the assembled loop, and a lot review is never a reason to shorten that loop.
 
 **A lot gets one review, and it is not a cycle.** When a lot's builder finishes,
 and before that lot is merged, spawn `oss-reviewer` with two things: the
