@@ -1,0 +1,120 @@
+#!/bin/bash
+# Self-check for the agent write boundary.
+# Run: bash .github/agent-write-boundary.test.sh
+#
+# Two parts, and the second is the one that matters most.
+#
+# Part A checks the guard's own logic by piping paths in. Part B checks the
+# ENUMERATION the workflow uses to produce those paths, end to end from a real
+# patch — because a guard that is correct about the paths it is given is
+# worthless if the caller hands it the wrong ones. That split is not
+# hypothetical: an earlier fix enumerated paths with `git apply --numstat`,
+# which silently reports only a rename's destination, so `git mv
+# .github/workflows/gate.yml docs/old-gate.yml` would have deleted the CI gate
+# while this suite stayed green, because the suite enumerated differently from
+# production.
+#
+# The last two cases in Part A are the paths that MUST REMAIN ALLOWED
+# (AGENTS.md § Review cycle): a boundary that refuses legitimate work is how the
+# lane ends up unused rather than safe.
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+BOUNDARY="$ROOT/.github/agent-write-boundary"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+pass=0
+fail=0
+ALLOW="$TMP/allow"
+printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
+
+# paths… | boundary
+run_paths() {
+    local expected=$1 label=$2; shift 2
+    printf '%s\0' "$@" | "$BOUNDARY" "$ALLOW" >/dev/null 2>&1
+    local actual=$?
+    if [ "$actual" = "$expected" ]; then
+        echo "  ok   $label"; pass=$((pass + 1))
+    else
+        echo "  FAIL $label (expected exit $expected, got $actual)"; fail=$((fail + 1))
+    fi
+}
+
+echo "agent-write-boundary — logic"
+
+run_paths 1 "Makefile is refused"                       "Makefile"
+# GNU make reads GNUmakefile first, then makefile, then Makefile: a shadow
+# decides what `make all` runs without touching the protected name.
+run_paths 1 "the GNUmakefile shadow is refused"         "GNUmakefile"
+run_paths 1 "the lowercase makefile shadow is refused"  "makefile"
+run_paths 1 "a workflow file is refused"                ".github/workflows/gate.yml"
+run_paths 1 "a non-ASCII path in .github/ is refused"   ".github/workflows/gaté.yml"
+run_paths 1 ".claude/bin/docs-check is refused"         ".claude/bin/docs-check"
+# The agent does not get to amend the rules it is judged by in the pull request
+# it wants merged.
+run_paths 1 "AGENTS.md is refused"                      "AGENTS.md"
+run_paths 1 "a path outside the allowlist is refused"   "vendor/thing.py"
+run_paths 1 "one bad path among good ones is refused"   "src/a.py" "Makefile" "tests/b.py"
+# A guard whose answer to "nothing" is "fine" fails open.
+run_paths 1 "no paths at all is refused"
+
+printf 'src/\n.github/\n' > "$ALLOW"
+run_paths 1 "an allowlist granting .github/ cannot override the deny core" ".github/workflows/x.yml"
+printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
+
+# --- must remain allowed ---------------------------------------------------
+run_paths 0 "an allowlisted source path is allowed"     "src/thing.py"
+run_paths 0 "allowlisted tests and docs are allowed"    "tests/test_a.py" "docs/note.md"
+
+echo
+echo "agent-write-boundary — the workflow's enumeration"
+
+# Exactly the commands agent-implement.yml runs. If they drift, this suite stops
+# testing production — which is the failure the header describes.
+REPO="$TMP/repo"; mkdir -p "$REPO"
+git -C "$REPO" init --quiet
+git -C "$REPO" config user.email t@t; git -C "$REPO" config user.name t
+mkdir -p "$REPO/.github/workflows" "$REPO/src" "$REPO/docs"
+printf 'gate\n' > "$REPO/.github/workflows/gate.yml"
+printf 'x = 1\n' > "$REPO/src/thing.py"
+git -C "$REPO" add -A >/dev/null; git -C "$REPO" commit --quiet -m base
+
+# The agent's patch: rename the CI gate out of .github/, exactly the escape.
+git -C "$REPO" mv .github/workflows/gate.yml docs/old-gate.yml >/dev/null
+git -C "$REPO" add -A >/dev/null
+git -C "$REPO" diff --cached --binary > "$TMP/agent.patch"
+git -C "$REPO" reset --hard --quiet HEAD
+
+enumerate() {
+    local idx="$TMP/idx"; rm -f "$idx"
+    GIT_INDEX_FILE="$idx" git -C "$REPO" read-tree HEAD
+    GIT_INDEX_FILE="$idx" git -C "$REPO" apply --cached --whitespace=nowarn "$TMP/agent.patch"
+    GIT_INDEX_FILE="$idx" git -C "$REPO" diff-index --cached -z --no-renames --name-only HEAD
+}
+
+names=$(enumerate | tr '\0' ' ')
+if [[ "$names" == *".github/workflows/gate.yml"* ]]; then
+    echo "  ok   the enumeration decomposes a rename into both sides"; pass=$((pass + 1))
+else
+    echo "  FAIL the enumeration hides a rename's source (got: $names)"; fail=$((fail + 1))
+fi
+
+printf 'docs/\n' > "$ALLOW"
+if enumerate | "$BOUNDARY" "$ALLOW" >/dev/null 2>&1; then
+    echo "  FAIL renaming the CI gate into an allowlisted dir passes the boundary"; fail=$((fail + 1))
+else
+    echo "  ok   renaming the CI gate into an allowlisted dir is refused"; pass=$((pass + 1))
+fi
+
+# The check must not have touched the worktree: that is the whole point of the
+# throwaway index, and it is what stops the agent's patch replacing the guard
+# before the guard runs.
+if [ -z "$(git -C "$REPO" status --porcelain)" ] && [ -f "$REPO/.github/workflows/gate.yml" ]; then
+    echo "  ok   enumerating wrote nothing to the worktree"; pass=$((pass + 1))
+else
+    echo "  FAIL the enumeration modified the worktree"; fail=$((fail + 1))
+fi
+
+echo
+echo "  $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

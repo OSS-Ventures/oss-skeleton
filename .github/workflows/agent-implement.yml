@@ -1,0 +1,314 @@
+# One labelled issue becomes one pull request. The rules are AGENTS.md
+# § Autonomous agent; this file is the mechanism.
+#
+# Automation mode on the `labeled` event — deliberately NOT the action's own
+# `label_trigger` input, which drives interactive mode and needs write access to
+# post its progress comments. That would put a write token in the same job as
+# the model credential, which is what the job split below exists to prevent.
+#
+# No issue text is ever interpolated into a `run:` block. `${{ }}` is
+# substituted into the script TEXT before bash parses it, so a quote in an issue
+# title ends the string and everything after it runs — in the job holding the
+# write token, on a repository with no branch protection. Titles and bodies
+# reach the shell through `env:` only, and agent-workflows.test.sh asserts that
+# no `run:` block mentions them.
+name: agent implement
+
+# Deny by default at the top, grant per job. This file is copied into every
+# project, and a copy landing in an org whose default is write inherits it.
+permissions: {}
+
+on:
+  issues:
+    types: [labeled]
+
+# Keyed on the issue, so two labels on the SAME issue queue instead of racing.
+# `cancel-in-progress: false` because cancelling would drop the queued one with
+# nothing said anywhere. Two DIFFERENT issues are in different groups and are
+# not serialised by this — the open-PR cap is what bounds them, and it can race
+# (see docs/agent-loop.md § Caps).
+concurrency:
+  group: agent-implement-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  # Job 1 holds the model credential and nothing else. contents: read, so a
+  # third-party install hook running under the project's toolchain has no write
+  # token to steal — gate.yml declares the same thing for the same reason.
+  agent:
+    name: agent
+    # Two authorisations. The label is what a human applied; the author check
+    # stops a bot-written issue running, which closes the path where repository
+    # content is laundered into an issue body and then executed.
+    if: >-
+      github.event.label.name == 'agent:go' &&
+      github.event.issue.user.type == 'User' &&
+      github.event.sender.type == 'User'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      ready: ${{ steps.configured.outputs.ready }}
+      class: ${{ steps.contract.outputs.class }}
+      problem: ${{ steps.contract.outputs.problem }}
+    steps:
+      # The App is installed on selected repositories, so most clones of this
+      # skeleton are not configured. Skip and say so; do not fail. A workflow
+      # that fails weekly in every new project is the permanently-red check
+      # gate.yml refuses, and people learn to scroll past red.
+      #
+      # A step and not a job `if:`, because the `secrets` context is available
+      # in no `if:` expression at either level — only `vars` is.
+      - id: configured
+        name: Is the agent configured on this repository?
+        env:
+          MODEL_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$MODEL_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Agent not configured on this repository"
+              echo
+              echo "No \`ANTHROPIC_API_KEY\` secret, so nothing ran."
+              echo "See \`docs/agent-loop.md\` for the per-repository bootstrap."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Checked BEFORE the model is invoked, because the alternative is spending
+      # a full run and publishing a guess. AGENTS.md § Autonomous agent says the
+      # workflow stops and comments rather than guessing; this is that step.
+      - id: contract
+        if: steps.configured.outputs.ready == 'true'
+        name: Validate the issue contract
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_LABELS: ${{ toJSON(github.event.issue.labels.*.name) }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          classes=$(printf '%s' "$ISSUE_LABELS" \
+            | jq -r '.[] | select(. == "agent:coverage" or . == "agent:refactor" or . == "agent:fix")')
+          count=$(printf '%s' "$classes" | grep -c . || true)
+          problem=""
+          if [ "$count" -ne 1 ]; then
+            problem="the issue carries $count change-class labels; it needs exactly one of \`agent:coverage\`, \`agent:refactor\`, \`agent:fix\`"
+          elif ! printf '%s' "$ISSUE_BODY" | grep -qF '## Tests to land'; then
+            problem="the issue has no \`## Tests to land\` section naming the cases to land"
+          fi
+          if [ -n "$problem" ]; then
+            echo "problem=$problem" >> "$GITHUB_OUTPUT"
+            echo "refused: $problem" >&2
+            exit 1
+          fi
+          echo "class=$classes" >> "$GITHUB_OUTPUT"
+
+      - if: steps.configured.outputs.ready == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          # This job will run the project's toolchain, i.e. third-party install
+          # hooks. checkout writes the job token into .git/config as an
+          # extraheader by default; there is nothing here that needs it.
+          persist-credentials: false
+
+      # <toolchain setup goes here once the stack exists: actions/setup-node,
+      #  actions/setup-python, … — the versions the project pins, not the
+      #  runner's defaults. The agent needs it to produce the RED run an
+      #  `agent:fix` issue owes; it does NOT run `make all`, which is gate.yml's
+      #  job on the resulting pull request.>
+
+      - if: steps.configured.outputs.ready == 'true'
+        name: Implement the issue
+        uses: anthropics/claude-code-action@ef8bb1e43bf303cff727a1dd0b8837029fe982a2
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Explicit, and load-bearing. Omitted, the action exchanges its OIDC
+          # token for an App token that defaults to contents, issues and
+          # pull-requests WRITE — and this job's `permissions:` block would then
+          # be bounding a token nothing was using.
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Only the issue NUMBER is interpolated. The agent reads the body
+          # through the API, so no untrusted text passes through this template.
+          prompt: >-
+            Implement issue #${{ github.event.issue.number }} following
+            AGENTS.md § Autonomous agent. Honour the change class the issue
+            declares and land the tests it names. Write the pull request body to
+            .agent/pr-body.md, English then French, with the three mandatory
+            sections. For an agent:fix issue, write the failing-test run to
+            .agent/red-run.txt with its command and exit status before you
+            implement the fix. Do not run git, do not push, and do not open a
+            pull request: a later job does all of that.
+          claude_args: --max-turns 40
+
+      - if: steps.configured.outputs.ready == 'true'
+        name: Collect the patch
+        env:
+          CLASS: ${{ steps.contract.outputs.class }}
+        run: |
+          test -s .agent/pr-body.md || {
+            echo "the agent wrote no non-empty .agent/pr-body.md" >&2
+            exit 1
+          }
+          if [ "$CLASS" = "agent:fix" ] && [ ! -s .agent/red-run.txt ]; then
+            echo "an agent:fix issue owes a RED run in .agent/red-run.txt" >&2
+            exit 1
+          fi
+          git add -A -- . ':(exclude).agent'
+          git diff --cached --binary > .agent/agent.patch
+          test -s .agent/agent.patch || {
+            echo "the agent produced no change" >&2
+            exit 1
+          }
+
+      - if: steps.configured.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-patch
+          path: .agent/
+          # Actions logs keep 90 days by default, and the artefact exists
+          # BECAUSE a log reference stops being checkable. A shorter retention
+          # here would defeat the reason for choosing it.
+          retention-days: 90
+
+
+  # Job 2 holds the write token and runs no model and no project code. Its git
+  # ref is a literal `agent/` branch: it cannot address the default branch even
+  # though its token could — which matters because branch protection is
+  # unavailable on these repositories and .githooks/ is inert in a runner.
+  publish:
+    name: publish
+    needs: agent
+    if: needs.agent.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      url: ${{ steps.pr.outputs.url }}
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: agent-patch
+          path: .agent
+
+      # Counted by head-branch prefix, not by a label the model has to remember
+      # to apply: a forgotten label counts zero for ever. This check and the
+      # push are not atomic — two issues labelled at once can both see one open
+      # PR and both proceed. Named in docs/agent-loop.md rather than pretended
+      # away; the cap is a budget, not a lock.
+      - name: Cap open agent pull requests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          open=$(gh pr list --state open --limit 100 --json headRefName \
+                 --jq '[.[] | select(.headRefName | startswith("agent/"))] | length')
+          if [ "$open" -ge 2 ]; then
+            echo "refused: $open agent pull requests are already open" >&2
+            exit 1
+          fi
+
+      # NOTHING agent-authored is written to the worktree, so nothing
+      # agent-authored is ever executed and the boundary below is read from the
+      # clean checkout. The previous version applied the patch first and then ran
+      # `bash .github/agent-write-boundary` — i.e. the copy the patch had just
+      # rewritten, which was both a guard bypass and arbitrary code execution in
+      # the job holding the write token.
+      #
+      # `git apply --numstat` was the obvious way to list a patch's paths and is
+      # wrong twice: it rejects --no-renames, and without it a rename reports
+      # only its destination, so moving gate.yml out of .github/ reads as a new
+      # file in an allowed directory.
+      - name: Verify the patch in a throwaway index
+        run: |
+          export GIT_INDEX_FILE="$RUNNER_TEMP/agent.idx"
+          rm -f "$GIT_INDEX_FILE"
+          git read-tree HEAD
+          git apply --cached --whitespace=nowarn .agent/agent.patch
+          git diff-index --cached -z --no-renames --name-only HEAD \
+            | bash .github/agent-write-boundary .github/agent-allowed-paths
+
+      # The tree that was checked is the tree that is pushed, by construction:
+      # both come from the same throwaway index, and no worktree is involved.
+      - id: build
+        name: Build the commit from the verified tree
+        env:
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          CLASS: ${{ needs.agent.outputs.class }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          export GIT_INDEX_FILE="$RUNNER_TEMP/agent.idx"
+          {
+            printf 'feat: %s\n\n' "$ISSUE_TITLE"
+            printf 'Implements the plan on issue #%s, class %s.\n' "$ISSUE_NUMBER" "$CLASS"
+            printf 'Issue body SHA acted on: %s\n' \
+              "$(printf '%s' "$ISSUE_BODY" | git hash-object --stdin)"
+          } > "$RUNNER_TEMP/commit-msg.txt"
+          tree=$(git write-tree)
+          commit=$(git commit-tree "$tree" -p HEAD -F "$RUNNER_TEMP/commit-msg.txt")
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Push the verified commit to a literal agent ref
+        env:
+          COMMIT: ${{ steps.build.outputs.commit }}
+        run: |
+          git push origin "$COMMIT:refs/heads/agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}"
+
+      - id: pr
+        name: Open the pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          BASE: ${{ github.event.repository.default_branch }}
+          BRANCH: agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}
+        run: |
+          url=$(gh pr create --base "$BASE" --head "$BRANCH" \
+            --title "$ISSUE_TITLE" --body-file .agent/pr-body.md)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+  # Reporting needs `issues: write`, which neither job above may hold: `agent`
+  # runs the model and the project toolchain, `publish` holds the push token.
+  # So it is a third job that holds nothing else — no checkout, no secrets, no
+  # project code — and exists only to make a failure visible on the issue
+  # instead of only in a red run nobody is watching.
+  report:
+    name: report
+    needs: [agent, publish]
+    if: always() && needs.agent.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Say so on the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          PROBLEM: ${{ needs.agent.outputs.problem }}
+          PR_URL: ${{ needs.publish.outputs.url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -n "$PR_URL" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body \
+              "Implemented: $PR_URL — open and unmerged. Merging is the human's (AGENTS.md § Land), and its checks need one click to start: \"Approve workflows to run\"."
+            exit 0
+          fi
+          if [ -n "$PROBLEM" ]; then
+            body="Not implemented: $PROBLEM. See AGENTS.md § Autonomous agent. No model time was spent."
+          else
+            body="The agent run failed. Log: $RUN_URL — a branch may exist with no pull request."
+          fi
+          gh issue comment "$ISSUE_NUMBER" --body "$body The \`agent:go\` label has been removed; re-apply it to retry."
+          gh issue edit "$ISSUE_NUMBER" --remove-label 'agent:go'

@@ -70,6 +70,7 @@ doctor:
 	[ "$$(git config core.hooksPath)" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)"; fail=1; }; \
 	command -v jq >/dev/null 2>&1      || { echo "✗ jq missing: every .claude/hooks guard fails open"; fail=1; }; \
 	command -v python3 >/dev/null 2>&1 || { echo "✗ python3 missing: dangerous-actions-blocker keeps only its false positives"; fail=1; }; \
+	python3 -c 'import yaml' >/dev/null 2>&1 || { echo "✗ PyYAML missing (pip install pyyaml): make harness cannot check the agent workflows"; fail=1; }; \
 	.claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; }; \
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
 	[ -z "$(filter-out $(PARALLEL),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL),$(UNFILLED))"; \
@@ -87,6 +88,8 @@ harness:
 	@bash .claude/hooks/plan-challenge-gate.test.sh
 	@bash .claude/bin/codex-run.test.sh
 	@bash .claude/bin/tf-apply.test.sh
+	@bash .github/workflows/agent-workflows.test.sh
+	@bash .github/agent-write-boundary.test.sh
 	@bash .claude/bin/docs-check
 
 ## lint: style and static checks
