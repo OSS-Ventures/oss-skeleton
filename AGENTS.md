@@ -272,8 +272,9 @@ what makes them independent at plan time, where saying it is cheap:
   a single lot: overlap on a registry is not architectural dependence.
 - **Lots run in waves.** Everything in a wave runs at once, and the next wave
   starts when the previous one is integrated. A wave ends at its slowest lot, so
-  more lots is not more speed. Cap the width at what you can brief well and
-  integrate in one sitting; nothing has measured the right number.
+  the lot after the slowest one is free and widening past it is not. Cap the
+  width at what you can brief well and integrate in one sitting; nothing has
+  measured the right number.
 - **Not too small.** A lot is at least a commit's worth of work and reviewable on
   its own. If writing the brief costs more than doing the work, it is not a lot:
   fold it into a neighbour, or do it inline. Never split to raise the count —
@@ -302,8 +303,10 @@ isolation, which **parallel lots always do** (step 2), and only under
 needs a branch of its own, because Git refuses to check the same branch out
 twice, so create both in one command:
 `git worktree add -b lot/<name> worktrees/<name> <base>`. **Remove it once its
-work is merged** (`git worktree remove`, and delete the branch): the next wave's
-`add` refuses if either the path or the branch is still there. Copy the
+work is merged** (`git worktree remove`, and delete the branch). Nothing collects
+them for you: a differently-named lot next wave collides with nothing and
+succeeds, so the stale trees accumulate under the repo root, each holding a copy
+of the env files below. Copy the
 gitignored env files in at creation (`cp .env <worktree>/`): a worktree without
 them silently binds default ports, and you debug the wrong process. Run every
 command from inside it, and **hand the developer the absolute path**:
@@ -315,13 +318,14 @@ Implement the whole slice in one batch, not drip-fed micro-diffs. Follow § TDD
 and § Conventions, plus this project's own:
 `<domain layering, seeding rules, i18n locales, config module, …>`.
 
-**One builder per lot, all running at the same time.** The builder is the most
-capable model available — `[Claude Code]`'s picks are in § Sub-agents, and an
-agent that is not it can skip that section. **Each lot builds in its own worktree
-and on its own branch** (step 1). Exclusive file ownership does not make a shared
-tree safe: formatters, generators, snapshots, lockfiles, build directories and
-any whole-repo test run all cross lot lines, and a RED test that failed because a
-neighbour is half-written is evidence of nothing.
+**One builder per lot, and a wave's lots all run at the same time.** The builder
+is the most capable model available — `[Claude Code]`'s picks are in
+§ Sub-agents, and an agent that is not it can skip that section. **Each lot
+builds in its own worktree and on its own branch** (step 1). Exclusive file
+ownership does not make a shared tree safe: formatters, generators, snapshots,
+lockfiles, build directories and any whole-repo test run all cross lot lines, and
+a RED test that failed because a neighbour is half-written is evidence of
+nothing.
 
 **An agent that cannot run lots at once does not pay for them.** It builds them
 in sequence, in one tree, and reviews the assembled diff — no worktree per lot,
@@ -341,9 +345,12 @@ not the lot's.
 the feature is still written by hand, at step 7.** The builder commits its own
 lot, which § Sub-agents allows as narrative-free git: a lot commit is a ref for
 the lot review to diff against, and the message that explains the change is
-written once, by the agent holding the plan. Lot commits and wave merges are both
-intermediate — squashed or kept, as the project prefers — and **the gate runs
-once, at step 7, on the integrated tree**, which § Gate says in full.
+written once, by the agent holding the plan. **Those commits are squashed into it
+at step 7**, so what reaches `main` is the hand-written commit and not a row of
+narrative-free refs — otherwise the feature's whole history is the hollow
+messages § Sub-agents exempted them from writing, and step 7 has nothing left to
+commit. **The gate runs once, at step 7, on the integrated tree**, which § Gate
+says in full.
 
 ### 3. Verify locally — the fast loop
 
@@ -529,12 +536,12 @@ refuse.
 A second commit gets a second run. That is not the gate running twice; that is
 two commits.
 
-**Building in lots is the one exception.** It produces two kinds of commit that
-are not deliveries — a lot's own commits, which are refs for its review to diff
-against, and the integrator's merge of each wave into the feature branch — and
-neither is gated. The run of record stays the one on the integrated tree at step
-7. Gating a lot commit would run the whole suite against a tree missing the other
-lots, which fails for reasons no lot can fix; gating each wave would run it once
+**Building in lots is the one exception.** Nothing on a lot branch is gated, nor
+is the integrator's merge of each wave into the feature branch: those are refs
+and fixes on the way to a delivery, not the delivery. The run of record stays the
+one on the integrated tree at step 7. Gating a lot commit would run the whole
+suite against a tree missing the other lots, which fails for reasons no lot can
+fix; gating each wave would run it once
 per wave on a feature that is not finished, which is the "gate people start
 skipping" above, arrived at from the other direction.
 
@@ -802,9 +809,10 @@ linked worktree shares the repo's refs, so `main...HEAD` inside one still spans
 every wave merged before this lot, and a sub-agent inherits no working directory
 of yours, so **every** path it resolves lands in the main repo until the path
 anchors it — its file reads as much as its git commands. That is the lot's single
-pass: fixes from it never buy it a
-second one. A run that died, was rate-limited or fell back to another model is a
-**retry** here too, on the same reasoning as the cap below.
+pass: fixes from it never buy it a second one. A run that died, was rate-limited
+or fell back to another model is a **retry** here too, on the same reasoning as
+the cap below — and a retry is not the review, so a lot whose review never
+finishes does not merge.
 
 **The integrator owns the findings, not the builder.** It challenges them against
 the real code and fixes what survives, in the lot's worktree, before the merge —

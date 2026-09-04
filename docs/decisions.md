@@ -413,7 +413,7 @@ One objection was rejected on the facts:
   instinct, and there is nothing here to replay. Recorded as unmeasured instead,
   with the population below.
 
-Three proposals from Codex's own "smaller approach" were rejected too:
+Two proposals from Codex's own "smaller approach" were rejected too:
 
 - **"Drop lot reviews; review only the integrated diff and measure first."** A
   fair argument — the integrated cycle does cover the same code — and overruled
@@ -422,9 +422,13 @@ Three proposals from Codex's own "smaller approach" were rejected too:
   the *next wave* not building on unread code, not defect-catching in general.
 - **Dependency-graph readiness instead of waves.** More precise, and it does not
   render in a GitHub checklist. The barrier cost is written down instead.
-- **A formal concurrency budget.** The slowest lot sets the wave, and the width
-  is capped by what one agent can brief and integrate — a stipulation, not a
-  measurement, and written as one after a review caught it quoting a bare number.
+Codex never proposed a **formal concurrency budget** — objection 8 observed that
+the plan silently *assumed* one. What landed for it is the qualitative bound
+above: the slowest lot sets the wave, and the width is capped by what one agent
+can brief and integrate. A stipulation, not a measurement, and written as one
+after a review caught it quoting a bare number. It is recorded here because a
+first draft of this entry filed the criticism as a proposal, and the run it cites
+is gitignored — so this paragraph is the only thing a later reader can check.
 
 **What would settle it**: over N real parallel builds, count integration
 conflicts, reviewer retries, and defects the lot review caught that the
