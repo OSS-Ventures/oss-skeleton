@@ -100,6 +100,26 @@ bash_case block 'git -c pager.log=/tmp/evil.sh log --oneline -1'
 bash_case block 'git -c pager.diff=/tmp/evil.sh diff'
 bash_case block 'git -c protocol.allow=always clone "ext::/bin/sh -c evil" dst'
 bash_case block 'git -c core.gitProxy=/tmp/evil fetch origin'
+
+# `git -c` is a GLOBAL option: git accepts it only BEFORE the subcommand. After
+# one, `-c` belongs to the subcommand and means something ordinary — creating a
+# branch, copying one, reusing a message. Scanning every token for `-c` refused
+# `git switch -c <branch>`, which is pipeline step 1's own first instruction
+# ("Always branch"), and taught the agent to reach for `git checkout -b`.
+# AGENTS.md § Hooks: what a guard like that teaches is rewording, not compliance.
+#
+# Two inputs, per § Review cycle. The ones that must STILL be blocked first —
+# including the command carrying BOTH a global `-c` and a subcommand `-c`, which
+# is the case a narrower fix gets wrong.
+bash_case block 'git -c core.hooksPath=/dev/null switch -c feature'
+bash_case block 'git -c core.pager=/tmp/evil branch -c old new'
+bash_case block 'git -c core.hooksPath=/dev/null commit -c HEAD'
+
+# And the ones that must be ALLOWED. Two more blocking cases would never catch a
+# guard that started refusing legitimate work.
+bash_case allow 'git switch -c feat/agent-loop'
+bash_case allow 'git switch -c feat/x main'
+bash_case allow 'git branch -c old-name new-name'
 bash_case block 'git -c sequence.editor=/tmp/evil rebase -i HEAD~2'
 # Git accepts any unambiguous abbreviation of a long option. --upl runs the
 # value; --up is ambiguous and git rejects it. Both verified against real repos.
