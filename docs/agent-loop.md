@@ -71,7 +71,7 @@ runs third-party install hooks; a job holding all three lets a compromised
 | --- | ----- | ---- | ----------- |
 | `agent` | the model credential | the model, and the toolchain for a RED run | `contents: read`, `issues: read` |
 | `publish` | the write token | seven git invocations, five of them plumbing, plus `gh pr list` and `gh pr create` | `contents: write`, `pull-requests: write` |
-| `report` | nothing else | one `gh issue comment` | `issues: write` |
+| `report` | nothing else | one `gh issue comment`, and `GH_REPO` because it has no checkout | `issues: write` |
 | `gate.yml` | nothing | the project's `make all` | `contents: read` (unchanged) |
 
 `report` exists because neither of the first two may hold `issues: write`, and a
@@ -113,10 +113,20 @@ as a new file in an allowed directory and deletes the CI gate.
 enumeration above, so the suite cannot pass while production regresses.
 
 `.github/agent-allowed-paths` lists what the agent may write; anything else is
-refused. `Makefile` with its `GNUmakefile` and `makefile` shadows, `AGENTS.md`,
-`CLAUDE.md`, `.github/`, `.githooks/`, `.claude/` and `.codex/` are a deny core
-the allowlist cannot grant — a floor for this skeleton's own guards, not a claim
-of completeness.
+refused. On top of it sits a deny core the allowlist cannot grant — a floor for
+this skeleton's own guards, not a claim of completeness — in two tiers:
+
+| Tier | Paths | Why that tier |
+| ---- | ----- | ------------- |
+| Root only | `Makefile`, `GNUmakefile`, `makefile` | the gate is the root one; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
+| Every depth | `.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `.github/`, `.githooks/`, `.claude/`, `.codex/` | a nested copy **defeats** the root one rather than duplicating it |
+
+The second tier is the one that cost something to learn. An exact-name deny core
+protected only the root copy, and git reads the nearest `.gitattributes` for a
+subtree: `* -diff` in `src/.gitattributes` renders every file under `src/` as
+`Binary files differ` in the pull request — demonstrated — which hides the diff
+this lane leaves half its contract to a human reading. The instructions files and
+a nested `.claude/` are the same shape, resolved nearest-first.
 
 ## What CI does and does not prove
 

@@ -912,14 +912,102 @@ command. And `--attr-source` was missing from the table of global options taking
 a separate value, so its value was misread as the subcommand and the scan window
 collapsed to nothing.
 
-What replaced it is the lesson this repo keeps relearning: an **allowlist**.
-`SUB_C_IS_ARGUMENT = {switch, branch, commit}` names the three subcommands whose
-own `-c` is an argument; everything else is scanned on both sides. A subcommand
-nobody thought of is scanned by default rather than exempted by default, and the
-misidentification that opened the hole now fails closed.
+The second fix named the exempt side — `SUB_C_IS_ARGUMENT = {switch, branch,
+commit}` — and claimed that a subcommand nobody thought of was therefore scanned
+by default and that the misidentification now failed closed. **Both halves of
+that sentence were false**, and the next cycle measured it:
+
+```
+for c in $(git help -a); do git $c -h | grep -E "^ +-c(,| )"; done
+```
+
+names thirteen subcommands on git 2.50.1 — `am annotate blame branch clone
+commit diff-tree grep help ls-files shortlog stripspace switch` — and
+`log`/`show`/`diff` take `-c` for combined diffs without documenting it. Naming
+three of them refused ten, and `git log -c`, `git show -c` and `git diff -c` sit
+under prefixes `.claude/settings.json` auto-approves, so the friction landed
+exactly where the agent is told not to expect any: the same rewording dynamic,
+arriving on a different letter.
+
+It also **failed open**, which is the part the sentence got backwards. A global
+option missing from the separate-value table has its value read as the
+subcommand, and an attacker picks that value — so it can be made to land in the
+exempt set:
+
+```
+git --shallow-file switch clone -c protocol.ext.allow=always ext::<script> dst
+```
+
+git eats `switch` as the option value, so its real subcommand is `clone` and the
+config applies; the guard read `switch` as the subcommand and stopped scanning.
+Reproduced executing. Naming the exempt side is what turned a missing table
+entry from a mis-scan into a bypass.
+
+What replaced it states the **config** side instead, which is one entry and
+measurable: `SUB_C_IS_CONFIG = {clone}`. Of the thirteen, only `clone` means
+config. `--shallow-file` joined the table in the same pass, but the point is
+that it no longer has to be complete for the guard to fail closed.
+
+The lesson is not "prefer allowlists" — both versions were allowlists. It is
+that **an allowlist has a safe side, and which side you enumerate decides the
+failure direction.** Enumerate the side whose members are dangerous, never the
+side whose members are exempt.
 
 The suite carries both directions, because a fix for a false positive is exactly
-where a false negative gets introduced.
+where a false negative gets introduced — that has now happened twice here, once
+in each direction.
+
+## A suite that asserts shape needs the shape to be small, not the list to be long
+
+The workflow assertion suite was rewritten once already, after 28
+presence-of-string checks reported 28/28 on six workflows that each broke an
+invariant they claimed to hold. The rewrite made them structural — parse the
+YAML, resolve guards on the job that carries the credential, check step order —
+and a fourth review cycle still landed **sixteen** one-line mutations of the
+workflow that it scored green on. Four shapes, and each one is the same mistake:
+
+| Mutation | Why it passed |
+| -------- | ------------- |
+| `env git push origin HEAD:refs/heads/main` beside the legitimate push | the push collector was anchored on `toks[0] == "git"`, so a wrapped push never entered the list every refspec assertion hangs off — while the legitimate push kept that list non-empty |
+| `gh pr merge --admin`, `gh api --method PUT .../contents/x -f branch=main`, `gh api graphql` with a `createRef` mutation | one regex refused the refs API. `contents: write` also grants the Contents API, the merges API, tags, releases and GraphQL |
+| `- uses: some/action@<sha>` added to the write job | scored **72/70** — it gained two passes for being SHA-pinned, while putting third-party code in the job holding the push token |
+| a second `git apply --cached` in the step that builds the commit | it *is* `--cached`, it is not `checkout-index`, and the order check is step-granular, so nothing noticed the index gaining paths after the boundary read it |
+
+The fix is not sixteen more assertions. Three of those four are enumeration
+problems — the same one `.github/agent-write-boundary` refuses to take on — and
+the answer is the same: **allowlist what the job needs.** Two actions, two `gh`
+subcommands, no wrapper, no shell indirection, and nothing writing the index
+after the boundary. Four positive constraints replace an open-ended list of
+routes.
+
+Refusing indirection is also what made the first row cheap. The obvious fix was
+to resolve wrappers the way `command_at()` in the blocker does — but the blocker
+has to, because it judges commands a human typed. A suite judges a file under
+review, and a file can simply be **required** to write its commands plainly. The
+mutation then fails on the construct rather than on where the construct led.
+
+One assertion in this pass was itself written wrong in the same style it was
+fixing: `"GH_REPO" in scope_text(...)` is a substring test, and `GH_REPO_UNUSED:
+x` satisfied it while setting nothing. Caught by mutating the assertion rather
+than the code it guards, which is the only thing that finds this class.
+
+## The job that reports failures could not report anything
+
+`gh` resolves the repository from a git remote. The reporting job has no
+checkout — deliberately, it holds `issues: write` and must hold nothing else —
+and `GITHUB_REPOSITORY`, which Actions sets for every job, is **not** a variable
+`gh` reads. So every command in it exited on `not a git repository`: the one job
+whose whole purpose is making a failure visible failed itself, on every run, in
+every project.
+
+Nothing caught it because nothing had ever run, and the two guard suites both
+asserted the job's *permissions* rather than whether its commands could work.
+`GH_REPO` is one line; the assertion that any job running `gh` without a
+checkout sets it is the durable half.
+
+The general shape is worth keeping: **a guard reviewed only for what it forbids
+is not reviewed.** Every check in these suites was about denying something, and
+the failure was a job that denied correctly and did nothing.
 
 ## A syntax error in a hook locks out every tool that could fix it
 

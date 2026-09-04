@@ -1491,13 +1491,25 @@ different from any other.
 
 **The lane may write only what `.github/agent-allowed-paths` grants**, and that
 file ships empty, so a fresh clone's agent can write nothing until the project
-fills in its own source and test roots. `Makefile` with its `GNUmakefile` and
-`makefile` shadows, `AGENTS.md`, `CLAUDE.md`, `.github/`, `.githooks/`,
-`.claude/`, `.codex/` and `.gitattributes` are a deny core the allowlist cannot
-grant, whatever it says. `.gitattributes` is in that list for a different reason
-from the rest: `* linguist-generated=true` collapses a subtree in the pull
-request diff and `-diff` renders it binary, and a lane that leaves half its
-contract to the human reading that diff cannot let the diff be hidden.
+fills in its own source and test roots. On top of it sits a deny core the
+allowlist cannot grant, whatever it says, in **two tiers**:
+
+- **Root only** — `Makefile` and its `GNUmakefile` and `makefile` shadows. The
+  gate is the root one; a nested `Makefile` is an ordinary build file, and
+  refusing it at every depth would refuse legitimate work.
+- **Every depth** — `.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `.github/`,
+  `.githooks/`, `.claude/`, `.codex/`. These are refused everywhere because a
+  nested copy **defeats** the root one rather than duplicating it: git reads the
+  nearest `.gitattributes` for a subtree, the agents.md convention reads the
+  nearest instructions file, and directory-scoped agent definitions are read out
+  of a nested `.claude/`.
+
+`.gitattributes` is the tier-two entry with a demonstrated escape, and the
+reason the tier exists at all: `* -diff` in `src/.gitattributes` renders every
+file under `src/` as `Binary files differ` in the pull request, and
+`* linguist-generated=true` collapses the subtree. A lane that leaves half its
+contract to the human reading that diff cannot let the diff be hidden — and an
+exact-name deny core protected only the root copy.
 
 An allowlist rather than a list of protected paths, because the first version
 was a denylist and three escapes were demonstrated against it: a rename moved
@@ -1513,11 +1525,21 @@ that refuses legitimate work is how the lane ends up unused rather than safe.
 `.github/workflows/agent-workflows.test.sh` asserts the invariants that would
 otherwise break silently, and `make harness` runs it. Its assertions are
 structural rather than textual: credentials are computed per job across
-workflow, job and step scope; the label and author guards are resolved on the
-specific job that carries a credential; step **order** is checked. An earlier
-version was presence-of-string checks and reported 28/28 on six workflows that
-each broke an invariant it claimed to hold — one of them holding the model
-credential in the job that can push.
+workflow, job and step scope, and checked for **identity** rather than presence;
+the label and author guards are resolved on the specific job that carries a
+credential; step **order** is checked, and so is what may touch the index after
+the boundary has read it. An earlier version was presence-of-string checks and
+reported 28/28 on six workflows that each broke an invariant it claimed to hold
+— one of them holding the model credential in the job that can push.
+
+**What the write job may do is an allowlist, not a list of routes somebody
+remembered**: two actions, two `gh` subcommands, no wrapper and no shell
+indirection. `contents: write` grants the Contents API, the merges API, tags,
+releases and GraphQL, so enumerating the dangerous ones is the completeness
+problem the write boundary itself refuses to take on. Requiring the job's
+commands to be written plainly is also what removes the need to resolve
+wrappers: a check anchored on the first token scored green on `env git push
+origin HEAD:refs/heads/main` added beside the legitimate push.
 
 ## Keeping this file current
 
