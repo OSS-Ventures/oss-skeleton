@@ -434,3 +434,33 @@ is gitignored — so this paragraph is the only thing a later reader can check.
 conflicts, reviewer retries, and defects the lot review caught that the
 integrated cycle would not have caught anyway. If that third number stays zero,
 the lot review is ceremony and the per-lot cap should be zero rather than one.
+
+## Waves over dependency readiness: the recorded reason does not discriminate
+
+The entry above rejects "dependency-graph readiness instead of waves" because it
+"does not render in a GitHub checklist". That reason cannot do the work it was
+asked to do. `AGENTS.md` § Spec says lots "are not checklist items and are never
+ticked" — and the *same* Codex round is what put that line there. The checklist
+tracks what merges to `main` through a PR; a wave does not render there either.
+So the stated reason eliminates neither option.
+
+The discriminating reason exists and was never written down. **A wave is
+expressible as ordered prose a sequential agent can follow** — the portability
+clause of that same entry — and **a dependency graph is not**: it needs a
+per-lot dependency declaration, and the five-item lot brief (goal, owned files,
+readable files, seams, tests) carries none. That missing field is the
+representation the proposal quietly assumed it did not need.
+
+A second proposal died on the same fact, and is recorded here because it looked
+cheap. **"A barrier only where the next lots consume a seam the current wave
+produces"** fires never: § Spec decides seams *before the fan-out*, so no lot
+produces one. The rule dispatches every lot at once and deletes the wave
+wholesale — the opposite of the checkpoint it was written to preserve. The real
+inter-wave dependency is on *implementation*, which is exactly the declaration
+the brief lacks.
+
+Nothing here reopens waves. What changes is the ground they stand on:
+portability, and a representation nobody has written — not a checklist that
+never held them. Both claims were put to Codex and to a Fable sub-agent, which
+agreed on this one and disagreed elsewhere; the counts that would settle any of
+it remain the ones the entry above names, and are still unmeasured.

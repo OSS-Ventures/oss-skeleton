@@ -725,11 +725,43 @@ own.
 | Command | Rule |
 | ------- | ---- |
 | `plan`, `validate`, `fmt` | Free — run them, and run `plan` before proposing any change |
-| `apply` | **Only when the human explicitly asks.** Never on your own initiative, whatever else § Codex allows — this one mutates real infrastructure |
+| `apply` | **The human runs it, in their own terminal** — you produce the plan and show it. § Applying |
 | `destroy`, `state rm/mv/push` | Confirm the exact target with the human first, then run |
 
 `fmt` and `validate` belong in the gate. State files are never committed and
 never hand-edited — the `state` subcommands exist for that.
+
+### Applying
+
+**You never run `apply`. You produce the plan, show it, and the human applies
+it** — in their own terminal, against the artifact you showed them.
+
+```bash
+terraform plan -out=<file>   # yours
+terraform show <file>        # yours — this output is what the human approves
+terraform apply <file>       # theirs
+```
+
+The reason is a trap in Terraform's own interface, not a preference. A bare
+`terraform apply` **re-plans**: it builds a fresh plan at apply time, so what
+runs is not what you showed. Passing a saved plan fixes that and breaks
+something else — Terraform then *"performs the operations in the saved plan
+without prompting you for confirmation"*
+([`terraform apply`](https://developer.hashicorp.com/terraform/cli/commands/apply)).
+So the safe-looking sequence deletes the vendor's own gate, and the only prompt
+left is a harness dialog showing `terraform apply <file>`: a filename, never a
+diff. Handing the command over restores a confirmation that reads the plan.
+
+A saved plan carries the same plaintext values `.gitignore` refuses `tfstate`
+for. `*.tfplan` is ignored; anything named otherwise is written outside the tree
+and deleted once applied.
+
+`apply` is absent from both allowlists (§ Codex), and that is **defence in
+depth, not the authorisation**. A permission dialog approves a *command*, not a
+diff; a permission mode can suppress it entirely; and its "always allow" writes
+a standing `terraform apply:*` into `.claude/settings.local.json` that no rule
+in this file can see. The authorisation is the human's own message, and it
+covers the change it was given for, not the next one.
 
 ### Drift and exceptions
 
