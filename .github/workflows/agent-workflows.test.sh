@@ -52,6 +52,10 @@ def check(ok, label):
 def steps(job):
     return job.get("steps") or []
 
+def logical_lines(run):
+    """Backslash continuations joined, so a push split across lines is seen."""
+    return run.replace("\\\n", " ").splitlines()
+
 def scope_text(wf, job, step=None):
     """Everything in scope for a step: workflow env, job env, and the step.
 
@@ -137,10 +141,14 @@ for name, job in write_jobs.items():
     # the denylist of protected paths lost.
     pushes = []
     for _, r in runs:
-        for line in r.splitlines():
+        for line in logical_lines(r):
             try:
                 toks = shlex.split(line, comments=True)
             except ValueError:
+                # A security assertion that cannot parse a line must fail, not
+                # skip it: `git push origin \\` across a continuation raised
+                # ValueError and became invisible to every check below.
+                check(False, "a `run:` line in `%s` could not be lexed" % name)
                 continue
             if toks and toks[0] == "git" and "push" in toks:
                 pushes.append((line.strip(), toks))
@@ -149,9 +157,13 @@ for name, job in write_jobs.items():
         after = toks[toks.index("push") + 1:]
         check(not any(t.startswith("-") for t in after),
               "no flags on the push in `%s` (%s)" % (name, line[:48]))
-        refspecs = [t for t in after if ":" in t]
-        check(bool(refspecs), "the push in `%s` names an explicit refspec" % name)
-        for spec in refspecs:
+        check(len(after) >= 2,
+              "the push in `%s` names a remote and a refspec" % name)
+        # EVERY positional after the remote, not only the ones containing a
+        # colon: a bare `main` is a refspec too, and it updates that branch.
+        for spec in after[1:]:
+            check(":" in spec,
+                  "refspec `%s` in `%s` is explicit, not bare" % (spec, name))
             dest = spec.rpartition(":")[2]
             check(dest.startswith("refs/heads/agent/"),
                   "every refspec destination in `%s` is under refs/heads/agent/ (%s)" % (name, dest))
@@ -166,17 +178,54 @@ for name, job in write_jobs.items():
     # the boundary runs, and what makes the checked tree the pushed tree.
     for line in joined.splitlines():
         if re.search(r"git .*\bapply\b", line):
-            check("--cached" in line,
-                  "every `git apply` in `%s` is --cached (%s)" % (name, line.strip()[:40]))
+            check("--cached" in line and "--index" not in line,
+                  "every `git apply` in `%s` is --cached and not --index (%s)"
+                  % (name, line.strip()[:40]))
     check("--no-renames" in joined,
           "the path enumeration in `%s` uses --no-renames" % name)
 
     # The boundary is a script with its own tests, not an inline grep and not a
     # step that merely mentions the paths: the old assertion was satisfied by
     # `run: echo "TODO Makefile .github/ ..."`.
+    # The boundary invocation is PARSED, not matched. Five single-edit mutations
+    # passed a substring test: running `.agent/agent-write-boundary` (a script
+    # the agent itself writes) or `.agent/agent-allowed-paths` (an allowlist it
+    # writes), pathspec-limiting the enumeration with `-- src tests`, filtering
+    # it through `grep -zv`, and swapping the throwaway index for
+    # `apply --index` plus `checkout-index`. The first two are arbitrary code
+    # execution in the job holding the write token.
     boundary_idx = [i for i, r in runs if "agent-write-boundary" in r]
     check(bool(boundary_idx),
           "write job `%s` invokes .github/agent-write-boundary" % name)
+    for i in boundary_idx:
+        pipe = [l for l in logical_lines(dict(runs)[i])
+                if "agent-write-boundary" in l]
+        for line in pipe:
+            stages = [shlex.split(x) for x in line.split("|")]
+            check(len(stages) == 2,
+                  "the boundary pipeline in `%s` has no stage between the "
+                  "enumeration and the guard" % name)
+            if len(stages) != 2:
+                continue
+            enum, guard = stages
+            check(enum[:2] == ["git", "diff-index"],
+                  "the enumeration in `%s` is `git diff-index`" % name)
+            for flag in ("--cached", "-z", "--no-renames", "--name-only"):
+                check(flag in enum,
+                      "the enumeration in `%s` passes %s" % (name, flag))
+            check(enum[-1] == "HEAD",
+                  "nothing follows HEAD in `%s` — a pathspec would hide paths "
+                  "from the guard" % name)
+            check(".github/agent-write-boundary" in guard,
+                  "the guard run in `%s` is the repo copy, not one from the "
+                  "patch" % name)
+            check(".github/agent-allowed-paths" in guard,
+                  "the allowlist in `%s` is the repo copy" % name)
+            check(not any(t.startswith(".agent") for t in guard),
+                  "nothing in the guard invocation in `%s` comes from .agent/" % name)
+    joined_runs = "\n".join(r for _, r in runs)
+    check("checkout-index" not in joined_runs,
+          "write job `%s` never writes the patch into the worktree" % name)
     for i in boundary_idx:
         st = steps(job)[i]
         check("if" not in st, "the boundary step in `%s` is unconditional" % name)

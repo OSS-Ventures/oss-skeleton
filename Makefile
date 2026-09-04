@@ -83,6 +83,8 @@ doctor:
 ## the mechanical doc checks pipeline step 6 asks for.
 ## Filled in already; green on a fresh clone, and the one target CI can trust here.
 harness:
+	@bash -n .claude/hooks/dangerous-actions-blocker.sh
+	@bash -n .claude/hooks/plan-challenge-gate.sh
 	@bash .githooks/protected-branches.test.sh
 	@bash .claude/hooks/dangerous-actions-blocker.test.sh
 	@bash .claude/hooks/plan-challenge-gate.test.sh

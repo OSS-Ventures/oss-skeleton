@@ -51,6 +51,7 @@ DENY_CORE=(
     ".githooks/"
     ".claude/"
     ".codex/"
+    ".gitattributes"
 )
 
 patterns=()

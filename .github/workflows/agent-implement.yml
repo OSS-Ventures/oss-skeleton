@@ -168,6 +168,10 @@ jobs:
         with:
           name: agent-patch
           path: .agent/
+          # `.agent/` is hidden, and this action skips hidden files by default:
+          # without this the upload only warns, and `publish` then fails to
+          # download on every configured run.
+          include-hidden-files: true
           # Actions logs keep 90 days by default, and the artefact exists
           # BECAUSE a log reference stops being checkable. A shorter retention
           # here would defeat the reason for choosing it.
@@ -186,6 +190,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       url: ${{ steps.pr.outputs.url }}
+      problem: ${{ steps.cap.outputs.problem }}
     permissions:
       contents: write
       pull-requests: write
@@ -204,13 +209,15 @@ jobs:
       # push are not atomic — two issues labelled at once can both see one open
       # PR and both proceed. Named in docs/agent-loop.md rather than pretended
       # away; the cap is a budget, not a lock.
-      - name: Cap open agent pull requests
+      - id: cap
+        name: Cap open agent pull requests
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           open=$(gh pr list --state open --limit 100 --json headRefName \
                  --jq '[.[] | select(.headRefName | startswith("agent/"))] | length')
           if [ "$open" -ge 2 ]; then
+            echo "problem=$open agent pull requests are already open; merge or close one first" >> "$GITHUB_OUTPUT"
             echo "refused: $open agent pull requests are already open" >&2
             exit 1
           fi
@@ -296,7 +303,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          PROBLEM: ${{ needs.agent.outputs.problem }}
+          PROBLEM: ${{ needs.agent.outputs.problem || needs.publish.outputs.problem }}
           PR_URL: ${{ needs.publish.outputs.url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |

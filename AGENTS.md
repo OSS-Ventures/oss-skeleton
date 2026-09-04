@@ -1491,8 +1491,13 @@ different from any other.
 
 **The lane may write only what `.github/agent-allowed-paths` grants**, and that
 file ships empty, so a fresh clone's agent can write nothing until the project
-fills in its own source and test roots. `Makefile`, `.github/`, `.githooks/` and
-`.claude/` are a deny core the allowlist cannot grant, whatever it says.
+fills in its own source and test roots. `Makefile` with its `GNUmakefile` and
+`makefile` shadows, `AGENTS.md`, `CLAUDE.md`, `.github/`, `.githooks/`,
+`.claude/`, `.codex/` and `.gitattributes` are a deny core the allowlist cannot
+grant, whatever it says. `.gitattributes` is in that list for a different reason
+from the rest: `* linguist-generated=true` collapses a subtree in the pull
+request diff and `-diff` renders it binary, and a lane that leaves half its
+contract to the human reading that diff cannot let the diff be hidden.
 
 An allowlist rather than a list of protected paths, because the first version
 was a denylist and three escapes were demonstrated against it: a rename moved
