@@ -882,3 +882,26 @@ measured).
 own, so they are unreviewed by anything but the referee and the suite. Named in
 the PR's `## Limitations` rather than left for a reader to infer from the commit
 order.
+
+## The blocker refused the pipeline's own first instruction
+
+`git -c <key>=<value>` is a global option: git accepts it only ahead of the
+subcommand. The blocker scanned **every** token for `-c`, so it read the `-c` in
+`git switch -c <branch>` as a config key and denied it — while pipeline step 1
+opens with "Always branch. Never commit to `main`."
+
+Found by running into it: creating the branch for this feature was refused with
+`git -c feat/agent-loop=... is not on the short list of config keys`.
+
+What makes it worth recording is the shape rather than the bug. `git checkout -b`
+uses a different letter, so it worked — and an agent that hits the wall once
+learns to write `checkout -b` and moves on. Nothing is reported, the guard looks
+effective, and what it actually taught was a synonym. That is § Hooks' own
+sentence about a guard firing on prose, arriving from the other direction: the
+cost is not a false positive anyone notices, it is a rule quietly routed around.
+
+The fix moves the subcommand detection above the scan and bounds the scan to the
+tokens before it. The suite carries a command holding **both** a global `-c` and
+a subcommand `-c` (`git -c core.hooksPath=… switch -c feature`), because that is the case
+a narrower fix gets wrong, and three commands that must remain allowed — two more
+blocking cases would never have caught a guard that started refusing real work.

@@ -348,25 +348,6 @@ while queue:
                       if name != full else
                       "git %s runs its value as a command (AGENTS.md § Hooks)" % full)
 
-    # The hooks exist for a reason (AGENTS.md pipeline step 7).
-    # `git -c core.hooksPath=…` disables every hook without any flag on the
-    # subcommand, so it is checked before the subcommand is even found.
-    for j, t in enumerate(rest):
-        cfg = None
-        if t.startswith("-c") and len(t) > 2:
-            cfg = t[2:]
-        elif t == "-c" and j + 1 < len(rest):
-            cfg = rest[j + 1]
-        if cfg is None:
-            continue
-        key = cfg.partition("=")[0]
-        if key.lower() == "core.hookspath":
-            block("git -c core.hooksPath=... disables every Git hook (AGENTS.md pipeline step 7)")
-        if not GIT_CFG_SAFE.match(key):
-            block("git -c %s=... is not on the short list of config keys that cannot "
-                  "name a program (AGENTS.md § Hooks). Ask the human, or widen "
-                  "GIT_CFG_SAFE if the key is genuinely inert." % key)
-
     # The subcommand is the first token that is neither an option nor the value
     # of one — `git -c user.name=x commit` is still a commit.
     sub, j = None, 0
@@ -377,6 +358,34 @@ while queue:
         if t.startswith("-"):
             j += 1; continue
         sub = t; break
+    # `-c` is a GLOBAL option and git accepts it only ahead of the subcommand.
+    # After one it belongs to the subcommand, where it means ordinary things:
+    # `git switch -c <branch>` creates a branch, `git branch -c` copies one,
+    # `git commit -c <rev>` reuses a message. Scanning every token refused the
+    # first instruction of pipeline step 1 ("Always branch") and taught the agent
+    # to write `git checkout -b` instead — rewording, not compliance, which is
+    # the failure AGENTS.md § Hooks names. So the scan is scoped here, and the
+    # suite carries a command holding both a global and a subcommand `-c`.
+    global_opts = rest[:j] if sub is not None else rest
+
+    # The hooks exist for a reason (AGENTS.md pipeline step 7).
+    # `git -c core.hooksPath=…` disables every hook without any flag on the
+    # subcommand, so it is checked before the subcommand is even found.
+    for k, t in enumerate(global_opts):
+        cfg = None
+        if t.startswith("-c") and len(t) > 2:
+            cfg = t[2:]
+        elif t == "-c" and k + 1 < len(global_opts):
+            cfg = global_opts[k + 1]
+        if cfg is None:
+            continue
+        key = cfg.partition("=")[0]
+        if key.lower() == "core.hookspath":
+            block("git -c core.hooksPath=... disables every Git hook (AGENTS.md pipeline step 7)")
+        if not GIT_CFG_SAFE.match(key):
+            block("git -c %s=... is not on the short list of config keys that cannot "
+                  "name a program (AGENTS.md § Hooks). Ask the human, or widen "
+                  "GIT_CFG_SAFE if the key is genuinely inert." % key)
     if sub not in HOOKED:
         continue
     for t in rest[j + 1:]:
