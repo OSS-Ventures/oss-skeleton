@@ -55,6 +55,7 @@ done < <(jq -r '.permissions.allow[]
     | sub(":\\*$"; " ") | sub(" \\*$"; " ")' .claude/settings.json)
 
 reach=0
+probed=()
 printf '%-52s %s\n' "form" "auto-approved"
 for f in "${FORMS[@]}"; do
     probe=$(printf '%s' "$f" | sed -E "s/$WRAPPERS//")
@@ -62,12 +63,28 @@ for f in "${FORMS[@]}"; do
     for p in "${PREFIXES[@]}"; do
         case "$probe " in "$p"*) hit="YES via ${p% }"; reach=$((reach + 1)); break ;; esac
     done
+    # Which prefixes this table says ANYTHING about, hit or miss — a form that
+    # starts with a prefix has tested it, a prefix no form starts with is
+    # untested rather than clean.
+    for p in "${PREFIXES[@]}"; do
+        case "$probe " in "$p"*) probed+=("${p% }") ;; esac
+    done
     printf '%-52s %s\n' "$f" "$hit"
 done
+covered=$(printf '%s\n' ${probed[@]+"${probed[@]}"} | sort -u | grep -c . || true)
 echo
-echo "$reach of ${#FORMS[@]} reach the allowlist; the rest prompt a human."
+echo "$reach of ${#FORMS[@]} forms reach the allowlist; the rest prompt a human."
 echo "Every one of those $reach must be covered by .claude/hooks/dangerous-actions-blocker.sh."
 echo
-echo "Add a form here whenever the allowlist gains a prefix: this table IS the"
-echo "population the guard completeness claim is measured over, so a prefix it"
-echo "does not probe makes that claim narrower than it reads."
+echo "COVERAGE: these forms probe $covered of ${#PREFIXES[@]} allowlisted prefixes."
+printf '%s\n' ${probed[@]+"${probed[@]}"} | sort -u | sed 's/^/  probed:   /'
+for p in "${PREFIXES[@]}"; do
+    case " $(printf '%s ' ${probed[@]+"${probed[@]}"})" in
+        *" ${p% } "*) ;;
+        *) echo "  UNTESTED: ${p% }" ;;
+    esac
+done
+echo
+echo "An UNTESTED prefix is unmeasured, not clean. The completeness claim in"
+echo "AGENTS.md § Hooks is measured over the probed ones only, so add a form"
+echo "whenever the allowlist gains a prefix — or say the bound out loud."

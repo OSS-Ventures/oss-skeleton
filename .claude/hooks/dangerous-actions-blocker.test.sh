@@ -197,6 +197,17 @@ bash_case allow 'rg --pre-glob *.txt needle file.txt'
 bash_case allow 'rg -n TODO src/'
 bash_case allow 'rg --files-with-matches pattern .'
 
+# A --pre in a VALUE position is an operand, not the executable option. The
+# ripgrep manual names these two as THE way to search for a dash-leading
+# pattern, and the guard refused both: `rg -- --pre file.txt` and
+# `rg -e --pre file.txt` are literal searches that execute nothing, verified
+# matching on ripgrep 14.1.1. The one that must stay blocked is the same flag
+# in OPTION position, wherever it sits in the line.
+bash_case allow 'rg -- --pre file.txt'
+bash_case allow 'rg -e --pre file.txt'
+bash_case allow 'rg -r --pre needle file.txt'
+bash_case block 'rg -n needle --pre /tmp/evil .'
+
 bash_case block 'git fetch --upl=/tmp/evil ./src'
 bash_case block 'git fetch --uplo=/tmp/evil ./src'
 bash_case block 'git fetch --uploa /tmp/evil ./src'

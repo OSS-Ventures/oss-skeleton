@@ -1450,6 +1450,7 @@ claiming an absent guarantee is the failure § Conventions names first.
 | `agent:fix` produces a non-empty RED record | that the RED run fails at the pre-fix commit, and that the allow case is present |
 | a non-empty pull request body | that the body carries both languages and the three sections |
 | the write boundary below | the production-diff and coverage-delta obligations in the table above |
+| that the project gate is **filled in** — `make gate-ready`, checked before the model, because `gate.yml` skips `make all` and reports success while it is not | that the gate, once it runs, is testing anything |
 | nothing about the gate's **verdict** | **a green gate on a bot pull request is not evidence.** The agent writes the tests, and a test runner's configuration lives in the test root it is allowed to write — a three-line `conftest.py` makes a failing suite exit 0. This is true of any contributor's pull request, human or not; it is why review exists. Read the test and configuration files the diff adds |
 
 The unenforced half needs the project's own path layout and coverage tooling,
@@ -1471,6 +1472,17 @@ downloadable rather than something to scroll.
 **The bot does not run `make all`.** `gate.yml` on the pull request is the run of
 record, and keeping it there is what stops a second copy of that workflow's
 toolchain setup drifting from the first.
+
+That sentence is only true where the gate exists, so **the lane refuses to start
+until it does**. `gate.yml` skips `make all` and reports SUCCESS while the
+Makefile still holds placeholders — deliberately, per § Gate — and a bot pull
+request would then reach a reviewer carrying a green required check that ran no
+test and no coverage, with nothing saying so. A human author knows their own
+gate is unfilled; nobody is standing behind a bot pull request to know it. So
+the workflow asks `make gate-ready` **after the checkout and before the model**,
+and refuses with the list of unfilled targets, spending nothing. One consequence,
+stated because it surprises: **this skeleton cannot run its own lane** — its gate
+is placeholders by design, and a clone must fill them in first.
 
 ### Which pipeline steps a bot pull request skips
 
@@ -1522,7 +1534,10 @@ writable while `make harness` executes it. A denylist has to stay complete for
 ever; an allowlist refuses what nobody thought of.
 
 `.github/agent-write-boundary` is the guard and its own suite tests the
-behaviour, including the two paths that must remain **allowed** — a boundary
+behaviour — **every deny-core entry against an allowlist that grants it**, which
+is the only form of that test that can fail; run under an allowlist that does
+not grant them, all seven passed on a boundary whose deny core had been deleted.
+It also tests the paths that must remain **allowed** — a boundary
 that refuses legitimate work is how the lane ends up unused rather than safe.
 
 `.github/workflows/agent-workflows.test.sh` asserts the invariants that would
@@ -1538,10 +1553,11 @@ reported 28/28 on six workflows that each broke an invariant it claimed to hold
 **What the write job may do is an allowlist, not a list of routes somebody
 remembered**. Its `run:` blocks are read as commands, not as text: lexed, split
 on the shell operators, and the **command word** of each segment allowlisted —
-plus two actions, two `gh` subcommands, no container, no service, and no shell
-this suite cannot read. `contents: write` grants the Contents API, the merges
-API, tags, releases and GraphQL, so enumerating the dangerous ones is the
-completeness problem the write boundary itself refuses to take on.
+plus two actions, seven `git` subcommands, two `gh` subcommands, no container,
+no service, and no shell this suite cannot read. `contents: write` grants the
+Contents API, the merges API, tags, releases and GraphQL, so enumerating the
+dangerous ones is the completeness problem the write boundary itself refuses to
+take on.
 
 Enumerating wrappers was tried first and is what the command word replaced. It
 closed `env`, `sh -c` and `xargs`, and `G=git; $G push origin
@@ -1549,6 +1565,22 @@ HEAD:refs/heads/main` walked through; testing every token rather than the
 command word then refused `echo Built from the verified tree in record time` for
 containing the word `time`. One allowlist fixes both, and lexing normalises
 `g"h"` to `gh` for free.
+
+**One parse feeds every check in that section**, which is a rule about the suite
+and not about the workflow. Three checks once used three readers — the command
+allowlist a lexer, the push rules a second raw lex, the index ordering a regex —
+and each weaker reader had a hole the strongest did not: `echo $(git push origin
+HEAD:refs/heads/main)` was an `echo` to one and an allowlisted `git` to another,
+and `git -c core.fileMode=false apply --cached` slipped a regex needing the two
+words adjacent. Two readers of one line that disagree are a hole on their own,
+whatever either misses separately.
+
+The `git` subcommand allowlist is what makes the ordering check finite rather
+than hopeful: of the seven allowed, only `apply` and `read-tree` write an index,
+so "every index write precedes the boundary read" is a claim over a closed set.
+Before it, `git send-pack` with a resolved URL reached the default branch
+(the nickname form does not — it is plumbing) and `git rm --cached -r
+.github` deleted the CI gate from the verified tree, both scoring a clean run.
 
 ## Keeping this file current
 

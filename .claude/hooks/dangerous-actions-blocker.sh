@@ -176,22 +176,20 @@ GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace",
 # The subcommands after which `-c` is git CONFIG. Everywhere else after a
 # subcommand it is that subcommand’s own option, so it is not config and is not
 # scanned. Stated this way round because the set is one entry and measurable,
-# where its inverse was thirteen and was wrong: on git 2.50.1,
-#
-#   for c in $(git help -a); do git $c -h | grep -E "^ +-c(,| )"; done
-#
-# names am annotate blame branch clone commit diff-tree grep help ls-files
-# shortlog stripspace switch, and `log`/`show`/`diff` take `-c` for combined
-# diffs without documenting it. Of all of them only `clone` means config
+# where its inverse was thirteen and was wrong. Thirteen git subcommands take a
+# `-c` of their own on git 2.50.1, and `log`/`show`/`diff` take it for combined
+# diffs without documenting it; the command that enumerates them is in
+# docs/decisions.md, because it contains apostrophes and this comment lives in
+# a single-quoted shell string. Of all of them only `clone` means config
 # (`-c, --config <key=value>`), applied per git-clone(1) "immediately after the
 # repository is initialized, but before the remote history is fetched" — early
 # enough for core.sshCommand, alias.* and protocol.ext.allow to execute.
 #
-# The version that listed the exempt side instead refused TWELVE ordinary
+# The version that listed the exempt side instead refused twelve ordinary
 # commands, three of them (`git log -c`, `git show -c`, `git diff -c`) under
 # prefixes .claude/settings.json auto-approves, which is the rewording-not-
-# compliance failure AGENTS.md § Hooks names. The count and the command that
-# produces it are in docs/decisions.md — pointed at rather than repeated,
+# compliance failure AGENTS.md § Hooks names. The command that produces that
+# figure is in docs/decisions.md — pointed at rather than repeated,
 # because this comment lives in a single-quoted shell string and the command
 # contains apostrophes, and because a figure copied into three files was
 # already wrong in two of them. It also failed OPEN, because a
@@ -207,6 +205,29 @@ GIT_CMD_OPTS = {"--upload-pack", "--receive-pack", "--exec"}
 # inside the guard completeness target AGENTS.md § Hooks defines, not defence
 # in depth. .claude/bin/allowlist-reach probes them.
 RG_CMD_OPTS = {"--pre", "--hostname-bin"}
+# The options rg consumes a VALUE for, so a --pre in a value position is an
+# operand and not the executable option. The ripgrep manual names `rg -e -foo`
+# and `rg -- -foo` as THE two ways to search for a dash-leading pattern, and
+# this guard refused both: an ordinary literal search, blocked, which is the
+# guard-fires-on-prose failure AGENTS.md § Hooks names. Measured on ripgrep
+# 14.1.1 over every line of its own help that declares a value:
+#
+#   rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"
+#
+# 14 short and 35 long. Over-listing here would skip a real --pre, so the set
+# is what that command printed and nothing added by hand.
+RG_OPTS_WITH_VALUE = {
+    "-A", "-B", "-C", "-E", "-M", "-T", "-d", "-e", "-f", "-g", "-j", "-m",
+    "-r", "-t",
+    "--after-context", "--before-context", "--color", "--colors", "--context",
+    "--context-separator", "--dfa-size-limit", "--encoding", "--engine",
+    "--field-context-separator", "--field-match-separator", "--file",
+    "--generate", "--glob", "--hostname-bin", "--hyperlink-format", "--iglob",
+    "--ignore-file", "--max-columns", "--max-count", "--max-depth",
+    "--max-filesize", "--path-separator", "--pre", "--pre-glob",
+    "--regex-size-limit", "--regexp", "--replace", "--sort", "--sortr",
+    "--threads", "--type", "--type-add", "--type-clear", "--type-not",
+}
 # `git -c <key>=<value>` is an ALLOWLIST, not a blocklist, and that inversion is
 # the point. Three rounds of review enumerated dangerous keys and three times the
 # enumeration was incomplete: --upload-pack, then core.sshCommand and alias.X,
@@ -361,11 +382,18 @@ while queue:
     #
     # which leaves --pre-glob, a different option that runs nothing, allowed.
     if word == "rg":
-        for t2 in rest:
-            if t2.split("=", 1)[0] in RG_CMD_OPTS:
+        i2 = 0
+        while i2 < len(rest):
+            t2 = rest[i2]
+            if t2 == "--":
+                break                # everything after is an operand
+            head = t2.split("=", 1)[0]
+            if head in RG_CMD_OPTS:
                 block("rg %s names a program ripgrep executes (AGENTS.md § Hooks). "
-                      "Ask the human, or use rg without it."
-                      % t2.split("=", 1)[0])
+                      "Ask the human, or use rg without it." % head)
+            # Skip what this option consumes, so the next token is read as a
+            # value and not as an option. `--pre=x` consumes nothing further.
+            i2 += 2 if head in RG_OPTS_WITH_VALUE and "=" not in t2 else 1
         continue
 
     if word != "git":
