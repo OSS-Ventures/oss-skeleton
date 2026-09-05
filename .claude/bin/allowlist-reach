@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Which command-executing git forms does this repo's allowlist auto-approve?
+# Which command-executing forms does this repo's allowlist auto-approve?
 #
 # The guard's completeness target is what the allowlist reaches without a human
 # (AGENTS.md § Hooks, docs/guards.md). That set is small and checkable, and this
@@ -28,7 +28,20 @@ FORMS=(
     'git filter-branch --tree-filter CMD HEAD'
     'git config core.sshCommand CMD'
     'GIT_SSH_COMMAND=CMD git fetch ssh://h/r'
+    # Not git. The table was git-only while the sentence it supports is about
+    # the whole allowlist, so its answer was measured over a narrower population
+    # than the claim — the mismatch AGENTS.md § Conventions names. `rg` is
+    # allowlisted and runs a program two ways; both reproduced on 14.1.1.
+    'rg --pre CMD needle file.txt'
+    'rg --hostname-bin CMD needle file.txt'
+    'gh api -X POST /repos/o/r/git/refs -f sha=x'
 )
+# Deliberately absent: `terraform plan`. It executes programs — a `data
+# "external"` block runs one at plan time — but through the configuration in
+# the working directory, not through a flag, and § Infrastructure requires
+# running plan. A guard cannot separate that from the intended use, so it is a
+# named gap in docs/guards.md rather than a row here that the blocker would
+# have to break the documented workflow to cover.
 WRAPPERS='^(timeout|time|nice|nohup|stdbuf|command|builtin|xargs) '
 
 # No mapfile: macOS ships Bash 3.2, where it does not exist — the same trap as
@@ -54,3 +67,7 @@ done
 echo
 echo "$reach of ${#FORMS[@]} reach the allowlist; the rest prompt a human."
 echo "Every one of those $reach must be covered by .claude/hooks/dangerous-actions-blocker.sh."
+echo
+echo "Add a form here whenever the allowlist gains a prefix: this table IS the"
+echo "population the guard completeness claim is measured over, so a prefix it"
+echo "does not probe makes that claim narrower than it reads."

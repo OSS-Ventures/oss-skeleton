@@ -59,10 +59,13 @@ DENY_CORE=(
 # src/.gitattributes renders every file under src/ as "Binary files differ" in
 # the pull request, and this lane leaves half its contract to the human reading
 # that diff.
+# Lowercase, because the comparison below folds case: the mechanisms these
+# protect are case-insensitive on a macOS or Windows clone, where
+# `open(".gitattributes")` finds `.GITATTRIBUTES`.
 DENY_ANYWHERE=(
     ".gitattributes"
-    "AGENTS.md"
-    "CLAUDE.md"
+    "agents.md"
+    "claude.md"
     ".github"
     ".githooks"
     ".claude"
@@ -94,9 +97,14 @@ while IFS= read -r -d '' path; do
             *)  [ "$path" = "$core" ] && denied="$core" ;;
         esac
     done
-    # Leading slash so the root copy matches the same pattern as a nested one.
+    # Leading slash so the root copy matches the same pattern as a nested one,
+    # and case-folded because the mechanisms these protect are case-insensitive
+    # on a macOS or Windows clone: `open(".gitattributes")` there finds
+    # `.GITATTRIBUTES`. The dot is still required, so an ordinary `src/claude/`
+    # package is untouched — only `src/.claude/` is refused.
+    lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
     for core in "${DENY_ANYWHERE[@]}"; do
-        case "/$path" in
+        case "/$lower" in
             */"$core"|*/"$core"/*) denied="$core, at any depth" ;;
         esac
     done

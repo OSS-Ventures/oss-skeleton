@@ -187,10 +187,14 @@ GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace",
 # repository is initialized, but before the remote history is fetched" — early
 # enough for core.sshCommand, alias.* and protocol.ext.allow to execute.
 #
-# The version that listed the exempt side instead refused eight ordinary
+# The version that listed the exempt side instead refused TWELVE ordinary
 # commands, three of them (`git log -c`, `git show -c`, `git diff -c`) under
 # prefixes .claude/settings.json auto-approves, which is the rewording-not-
-# compliance failure AGENTS.md § Hooks names. It also failed OPEN, because a
+# compliance failure AGENTS.md § Hooks names. The count and the command that
+# produces it are in docs/decisions.md — pointed at rather than repeated,
+# because this comment lives in a single-quoted shell string and the command
+# contains apostrophes, and because a figure copied into three files was
+# already wrong in two of them. It also failed OPEN, because a
 # global option missing from the table above has its value read as the
 # subcommand, and an attacker chose a value that landed in the exempt set.
 SUB_C_IS_CONFIG = {"clone"}
@@ -199,6 +203,10 @@ SUB_C_IS_CONFIG = {"clone"}
 # allowlist entry broad enough to cover `git fetch <args>` therefore covers
 # arbitrary execution unless this is checked here.
 GIT_CMD_OPTS = {"--upload-pack", "--receive-pack", "--exec"}
+# The same shape outside git. `Bash(rg:*)` is on the allowlist, so these are
+# inside the guard completeness target AGENTS.md § Hooks defines, not defence
+# in depth. .claude/bin/allowlist-reach probes them.
+RG_CMD_OPTS = {"--pre", "--hostname-bin"}
 # `git -c <key>=<value>` is an ALLOWLIST, not a blocklist, and that inversion is
 # the point. Three rounds of review enumerated dangerous keys and three times the
 # enumeration was incomplete: --upload-pack, then core.sshCommand and alias.X,
@@ -342,6 +350,23 @@ while queue:
     sub = next((t for t in rest if not t.startswith("-")), None)
     if (word, sub) in PUBLISH:
         block("%s %s publishes a package. Ask the human; do not run it." % (word, sub))
+
+    # ripgrep runs a program too, and `Bash(rg:*)` auto-approves every form of
+    # it: `rg --pre <script> <pattern> <file>` executes the script once per file
+    # searched, and --hostname-bin is the same shape. Reproduced executing on
+    # ripgrep 14.1.1. Exact names, not prefixes — unlike git, rg refuses
+    # abbreviations, measured with:
+    #
+    #   for f in --pre --pr --hostname-bin --hos; do rg $f /bin/echo x y; done
+    #
+    # which leaves --pre-glob, a different option that runs nothing, allowed.
+    if word == "rg":
+        for t2 in rest:
+            if t2.split("=", 1)[0] in RG_CMD_OPTS:
+                block("rg %s names a program ripgrep executes (AGENTS.md § Hooks). "
+                      "Ask the human, or use rg without it."
+                      % t2.split("=", 1)[0])
+        continue
 
     if word != "git":
         continue

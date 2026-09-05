@@ -1481,7 +1481,7 @@ whole class of PRs is not is worse than a rule with a stated bound:
 | ------- | ------------------------- |
 | step 1's Codex plan challenge | the issue is the plan, and a human wrote or promoted it |
 | step 3's fast loop | there is no author at a terminal; `gate.yml` on the PR is the only run |
-| step 7's single hand-written commit | the bot lands one machine-written commit; the message names the issue and the SHA of the body it acted on |
+| step 7's single hand-written commit | the bot lands one machine-written commit, typed from the change class; the message names the issue and the SHA of the body the workflow validated and handed to the model |
 | The standing threshold in § full-review | a routine refactor trips it and there is no second reviewer in CI. **A bot PR over that threshold gets one before it merges**, driven by a human |
 
 Nothing about § Land is skipped. **Merging is the human's**, and a bot PR is no
@@ -1497,12 +1497,15 @@ allowlist cannot grant, whatever it says, in **two tiers**:
 - **Root only** — `Makefile` and its `GNUmakefile` and `makefile` shadows. The
   gate is the root one; a nested `Makefile` is an ordinary build file, and
   refusing it at every depth would refuse legitimate work.
-- **Every depth** — `.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `.github/`,
-  `.githooks/`, `.claude/`, `.codex/`. These are refused everywhere because a
-  nested copy **defeats** the root one rather than duplicating it: git reads the
-  nearest `.gitattributes` for a subtree, the agents.md convention reads the
-  nearest instructions file, and directory-scoped agent definitions are read out
-  of a nested `.claude/`.
+- **Every depth, case-folded** — `.gitattributes`, `AGENTS.md`, `CLAUDE.md`,
+  `.github/`, `.githooks/`, `.claude/`, `.codex/`. These are refused everywhere
+  because a nested copy **defeats** the root one rather than duplicating it: git
+  reads the nearest `.gitattributes` for a subtree, the agents.md convention
+  reads the nearest instructions file, and directory-scoped agent definitions
+  are read out of a nested `.claude/`. Case-folded because those mechanisms are
+  case-insensitive on a macOS or Windows clone, where `.GITATTRIBUTES` is the
+  file git opens. The leading dot is still required, so an ordinary
+  `src/claude/` package is untouched.
 
 `.gitattributes` is the tier-two entry with a demonstrated escape, and the
 reason the tier exists at all: `* -diff` in `src/.gitattributes` renders every
@@ -1533,13 +1536,19 @@ reported 28/28 on six workflows that each broke an invariant it claimed to hold
 — one of them holding the model credential in the job that can push.
 
 **What the write job may do is an allowlist, not a list of routes somebody
-remembered**: two actions, two `gh` subcommands, no wrapper and no shell
-indirection. `contents: write` grants the Contents API, the merges API, tags,
-releases and GraphQL, so enumerating the dangerous ones is the completeness
-problem the write boundary itself refuses to take on. Requiring the job's
-commands to be written plainly is also what removes the need to resolve
-wrappers: a check anchored on the first token scored green on `env git push
-origin HEAD:refs/heads/main` added beside the legitimate push.
+remembered**. Its `run:` blocks are read as commands, not as text: lexed, split
+on the shell operators, and the **command word** of each segment allowlisted —
+plus two actions, two `gh` subcommands, no container, no service, and no shell
+this suite cannot read. `contents: write` grants the Contents API, the merges
+API, tags, releases and GraphQL, so enumerating the dangerous ones is the
+completeness problem the write boundary itself refuses to take on.
+
+Enumerating wrappers was tried first and is what the command word replaced. It
+closed `env`, `sh -c` and `xargs`, and `G=git; $G push origin
+HEAD:refs/heads/main` walked through; testing every token rather than the
+command word then refused `echo Built from the verified tree in record time` for
+containing the word `time`. One allowlist fixes both, and lexing normalises
+`g"h"` to `gh` for free.
 
 ## Keeping this file current
 

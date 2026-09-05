@@ -55,8 +55,11 @@ git can execute something" failed three review cycles in a row. "Every way a
 command the allowlist auto-approves can execute something" is a list you can
 finish, because the allowlist is short and you wrote it.
 
-Measured on this repo, against the fourteen git forms below — every one of which
-runs a command, and all of which were reproduced doing so:
+Measured on this repo, against the seventeen forms below — every one of which
+runs a command, and all of which were reproduced doing so. **Not only git**:
+the table was git-only for three cycles while the sentence it supports is about
+the whole allowlist, so its answer was measured over a narrower population than
+the claim — the mismatch AGENTS.md § Conventions names, in the file that names it.
 
 | Form | Auto-approved? |
 | ---- | -------------- |
@@ -74,14 +77,25 @@ runs a command, and all of which were reproduced doing so:
 | `git filter-branch --tree-filter '<cmd>'` | no |
 | `git config core.sshCommand '<cmd>'` | no |
 | `GIT_SSH_COMMAND='<cmd>' git fetch ssh://…` | no |
+| `rg --pre <script> <pattern> <file>` | **yes**, via `Bash(rg:*)` — and the guard blocks it |
+| `rg --hostname-bin <script> …` | **yes**, same rule — guard blocks it |
+| `gh api -X POST /repos/o/r/git/refs` | no |
 
-**Two** are auto-approved — the option and its abbreviation, which git treats as
-the same option and the counting must too — and the hook blocks both. The other
-twelve do not begin with an allowlisted prefix, so they prompt a human, which is
-where an irreducibly dangerous command belongs.
+**Four** are auto-approved — two git forms (an option and its abbreviation, which
+git treats as the same option and the counting must too) and two ripgrep forms
+— and the guard blocks all four. The other thirteen do not begin with an
+allowlisted prefix, so they prompt a human, which is where an irreducibly
+dangerous command belongs. ripgrep, unlike git, refuses abbreviations, so the
+two exact names are the whole of it there.
 
-Those two are the guard's whole mandatory surface. Everything else it blocks is
+Those four are the guard's whole mandatory surface. Everything else it blocks is
 defence in depth.
+
+**One named gap, deliberately not guarded:** `terraform plan` is allowlisted and
+executes programs — a `data "external"` block runs one at plan time — but through
+the configuration in the working directory rather than through a flag, and
+AGENTS.md § Infrastructure requires running plan. A guard cannot separate that
+from the intended use, so it is named here instead of pretended away.
 
 The instrument, re-runnable: `.claude/bin/allowlist-reach` prints this table from
 `.claude/settings.json`, so a project that widens its allowlist gets its own
