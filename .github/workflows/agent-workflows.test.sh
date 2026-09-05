@@ -50,6 +50,19 @@ INDIRECTION = ("env", "command", "exec", "nohup", "time", "sudo", "doas",
                "nice", "ionice", "stdbuf", "timeout", "xargs", "busybox",
                "toybox", "eval", "source", "watch", "parallel")
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
+# A command word reached through a variable or a backtick, which is the same
+# refusal one line further down: `GH=gh; $GH pr merge --admin` and `G=git; $G
+# push origin HEAD:refs/heads/main` both scored green against the allowlists
+# below, because neither the literal `gh` nor the literal `git` appears in
+# command position. Anchored to command position on purpose — an unanchored
+# backtick check fires on the backticks every message in this file uses to quote
+# a filename, which is the guard-fires-on-prose failure AGENTS.md § Hooks names.
+CMD_INDIRECT = re.compile(r"""(?:^|[;&|]\s*)\s*"?(?:\$\{?[A-Za-z_]|`)""")
+# Anything token-shaped like a credential. The identity check below applies to
+# all of them, not only to the action input `github_token`: fixing that one
+# input left `GH_TOKEN: ${{ secrets.AGENT_PAT }}` on the step that runs
+# `gh pr create`, which is the same defect one key away.
+TOKEN_KEY = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)$", re.I)
 # What the write job legitimately needs from `gh`, as an allowlist. A denylist
 # here has to stay complete for ever against everything `contents: write`
 # grants — the Contents API, the merges API, tags, releases, GraphQL — which is
@@ -77,6 +90,79 @@ def steps(job):
 def logical_lines(run):
     """Backslash continuations joined, so a push split across lines is seen."""
     return run.replace("\\\n", " ").splitlines()
+
+# --- reading a `run:` block as commands, not as text -----------------------
+# Three mutations got past text matching, and they are one shape: the command
+# word is not the literal string the pattern looked for. `G=git; $G push origin
+# HEAD:refs/heads/main` and `G=gh; "$G" pr merge` hide it behind a variable;
+# `g"h" pr merge` hides it behind a quote. So the write job is read as commands:
+# lexed, split on the shell operators, and the command WORD of each segment
+# allowlisted. shlex normalises `g"h"` to `gh` for free, and a variable is a
+# word no allowlist contains.
+OPERATORS = (";", "&&", "||", "|", "&", ";;")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# What the write job legitimately runs. Shell keywords are here because a
+# `run:` block is a script, not a command line.
+CMD_ALLOWED = {
+    "git", "gh", "bash", "echo", "printf", "export", "rm", "mkdir", "test",
+    "exit", "cat", "true", "false", "set",
+    "if", "then", "elif", "else", "fi", "for", "while", "do", "done",
+    "case", "esac", "{", "}", "[", "[[",
+}
+
+def substitutions(line):
+    """(line with every $(...) replaced by a literal, [the inner commands]).
+    `open=$(gh pr list ...)` is an assignment whose command lives inside the
+    substitution, so the inner text is read as a command in its own right.
+    Quote-aware, because the closing paren is not the first one: a `--jq`
+    filter carries `startswith("agent/"))` and a naive scan ends the
+    substitution inside it, leaving an unbalanced quote that shlex rejects."""
+    out, inner, i, n = [], [], 0, len(line)
+    while i < n:
+        if line.startswith("$(", i):
+            depth, i, buf, q = 1, i + 2, "", None
+            while i < n and depth:
+                c = line[i]
+                if q:
+                    if c == q:
+                        q = None
+                    buf += c; i += 1; continue
+                if c in "\"'":
+                    q = c; buf += c; i += 1; continue
+                if line.startswith("$(", i):
+                    depth += 1; buf += "$("; i += 2; continue
+                if c == ")":
+                    depth -= 1; i += 1
+                    if not depth:
+                        break
+                    buf += c; continue
+                buf += c; i += 1
+            inner.append(buf); out.append("SUBSTITUTION")
+        else:
+            out.append(line[i]); i += 1
+    return "".join(out), inner
+
+def command_words(line):
+    """Every command word in one logical line, or None if it cannot be lexed.
+    A segment that is only assignments has no command word and yields nothing."""
+    base, inners = substitutions(line)
+    words = []
+    for text in [base] + inners:
+        try:
+            toks = shlex.split(text, comments=True)
+        except ValueError:
+            return None
+        segment = []
+        for tok in toks + [";"]:
+            if tok in OPERATORS:
+                while segment and ASSIGNMENT.match(segment[0]):
+                    segment.pop(0)
+                if segment:
+                    words.append((segment[0].rsplit("/", 1)[-1], segment))
+                segment = []
+                continue
+            segment.append(tok)
+    return words
 
 def scope_text(wf, job, step=None):
     """Everything in scope for a step: workflow env, job env, and the step.
@@ -161,7 +247,16 @@ for name, job in jobs.items():
     if any("actions/checkout" in str(s.get("uses") or "") for s in steps(job)):
         continue
     for st in steps(job):
-        if re.search(r"(^|\n)\s*gh\s", st.get("run", "")):
+        # By command word, not by line start: `url=$(gh pr create …)` is how
+        # this workflow already calls gh, and a line-anchored regex does not see
+        # it — so the next checkout-less job written that way would reproduce
+        # the defect this assertion exists to prevent.
+        calls_gh = any(
+            w == "gh"
+            for line in logical_lines(st.get("run", ""))
+            for w, _ in (command_words(line) or [])
+        )
+        if calls_gh:
             # The KEY, not a substring of the scope text: `GH_REPO_UNUSED: x`
             # satisfied a substring check while setting nothing gh reads.
             env = {}
@@ -169,6 +264,66 @@ for name, job in jobs.items():
                 env.update((scope.get("env") or {}))
             check("GH_REPO" in env,
                   "`%s` runs gh with no checkout, so it sets GH_REPO" % name)
+
+# The execution environment itself, for EVERY job. A `container:` or a
+# `services:` image supplies git, gh and bash, so it is arbitrary code in a job
+# holding a credential; `defaults: run: shell: python` makes every shell-text
+# assertion in this file meaningless while changing nothing they can see. All
+# three scored green.
+for name, job in jobs.items():
+    check("container" not in job,
+          "job `%s` runs on the runner, not in a supplied container" % name)
+    check("services" not in job,
+          "job `%s` starts no service containers" % name)
+    shell = ((job.get("defaults") or {}).get("run") or {}).get("shell")
+    check(shell in (None, "bash", "sh"),
+          "job `%s` defaults to a shell this suite can read (%s)" % (name, shell))
+    for st in steps(job):
+        sh = st.get("shell")
+        check(sh in (None, "bash", "sh"),
+              "a step in `%s` uses a shell this suite can read (%s)" % (name, sh))
+    # Every credential-shaped value in scope, not just the action input.
+    env = {}
+    for scope in (wf, job):
+        env.update(scope.get("env") or {})
+    for st in steps(job):
+        merged = dict(env); merged.update(st.get("env") or {})
+        merged.update({k: v for k, v in (st.get("with") or {}).items()})
+        for k, v in merged.items():
+            if not TOKEN_KEY.search(str(k)):
+                continue
+            v = " ".join(str(v).split())
+            check(v in ("${{ secrets.GITHUB_TOKEN }}",) + tuple(
+                      "${{ secrets.%s }}" % c for c in CREDENTIALS),
+                  "`%s` sets %s from a known secret, not an arbitrary one (%s)"
+                  % (name, k, v[:40]))
+
+# The model gets the body the contract validated, and gets it AFTER the
+# checkout: `actions/checkout` defaults to `clean: true`, so a snapshot written
+# before it is deleted and the model silently falls back on the live issue —
+# which is the thing the snapshot exists to prevent, since a body is editable by
+# anyone with write access once the label has landed.
+for name, job in cred_jobs.items():
+    idx = {"checkout": None, "snapshot": None, "model": None}
+    for i, st in enumerate(steps(job)):
+        uses = str(st.get("uses") or "")
+        if "actions/checkout" in uses:
+            idx["checkout"] = i
+        if "issue-body.md" in st.get("run", ""):
+            idx["snapshot"] = i
+        if "claude-code-action" in uses:
+            idx["model"] = i
+    check(idx["snapshot"] is not None,
+          "job `%s` writes the validated issue body for the model" % name)
+    if None not in idx.values():
+        check(idx["checkout"] < idx["snapshot"] < idx["model"],
+              "the snapshot in `%s` is written after checkout and before the model"
+              % name)
+    for i, st in enumerate(steps(job)):
+        if "claude-code-action" in str(st.get("uses") or ""):
+            prompt = str((st.get("with") or {}).get("prompt", ""))
+            check("issue-body.md" in prompt,
+                  "the prompt in `%s` points the model at the snapshot" % name)
 
 write_jobs = {n: j for n, j in jobs.items()
               if (j.get("permissions") or {}).get("contents") == "write"}
@@ -202,20 +357,28 @@ for name, job in write_jobs.items():
                 pushes.append((line.strip(), toks))
     check(bool(pushes), "write job `%s` pushes something" % name)
 
+    gh_calls = []
     for _, r in runs:
         for line in logical_lines(r):
-            try:
-                toks = shlex.split(line, comments=True)
-            except ValueError:
+            words = command_words(line)
+            if words is None:
+                check(False, "a `run:` line in `%s` could not be lexed" % name)
                 continue
-            for i, tok in enumerate(toks):
-                word = tok.rsplit("/", 1)[-1]
-                if word in INDIRECTION:
-                    check(False, "write job `%s` runs nothing through `%s` (%s)"
-                          % (name, word, line.strip()[:40]))
-                if word in SHELLS and "-c" in toks[i + 1:]:
+            for word, segment in words:
+                # The allowlist IS the check. Enumerating dangerous wrappers
+                # closed `env`, `sh -c` and `xargs` and left `$G` open, and
+                # testing every token rather than the command word refused
+                # `echo Built ... in record time` for containing `time` — the
+                # guard-fires-on-prose failure AGENTS.md § Hooks names.
+                check(word in CMD_ALLOWED,
+                      "write job `%s` runs only known commands (`%s` in %s)"
+                      % (name, word[:24], line.strip()[:34]))
+                if word in SHELLS and "-c" in segment[1:]:
                     check(False, "write job `%s` runs no `%s -c` string (%s)"
                           % (name, word, line.strip()[:40]))
+                if word == "gh":
+                    args = [a for a in segment[1:] if not a.startswith("-")]
+                    gh_calls.append((tuple(args[:2]), line.strip()))
     for line, toks in pushes:
         after = toks[toks.index("push") + 1:]
         check(not any(t.startswith("-") for t in after),
@@ -236,11 +399,10 @@ for name, job in write_jobs.items():
     # this is an allowlist of what the job needs rather than a list of routes
     # somebody remembered.
     joined = "\n".join(r for _, r in runs)
-    for mo in re.finditer(r"\bgh\b\s+(\S+)(?:\s+(\S+))?", joined):
-        pair = (mo.group(1), mo.group(2))
+    for pair, line in gh_calls:
         check(pair in GH_ALLOWED,
-              "write job `%s` runs only known gh commands (gh %s %s)"
-              % (name, pair[0], pair[1] or ""))
+              "write job `%s` runs only known gh commands (%s)"
+              % (name, " ".join(("gh",) + tuple(x for x in pair if x))))
 
     # Only known actions, too: `- uses: some/action@<sha>` inserted into the
     # write job scored 72/70, gaining two passes for being SHA-pinned while
@@ -322,11 +484,23 @@ for name, job in write_jobs.items():
     # paths to the index after the boundary has read it. The tree pushed is then
     # a tree the boundary never saw, and `.agent/` is model-authored and
     # uploaded wholesale, so a second patch file is something the model supplies.
-    writers = [i for i, r in runs
-               if re.search(r"git\s+(?:apply|read-tree|update-index|checkout-index)", r)]
-    if boundary_idx and writers:
-        check(max(writers) <= min(boundary_idx),
-              "nothing in `%s` writes the index after the boundary reads it" % name)
+    # Sequenced by LINE across the whole job, not by step. The step-granular
+    # version compared `max(writers) <= min(boundary_idx)` with both equal to
+    # the boundary step, so a second `git apply --cached` appended to that very
+    # step scored 77/0 — one pass MORE than clean, because the extra apply also
+    # satisfied the "every git apply is --cached" loop. The tree pushed then
+    # holds paths the boundary never saw, and `.agent/` is model-supplied.
+    seq_writer, seq_boundary, n = [], [], 0
+    for st in steps(job):
+        for line in logical_lines(st.get("run", "")):
+            n += 1
+            if re.search(r"git\s+(?:apply|read-tree|update-index|checkout-index)", line):
+                seq_writer.append(n)
+            if "agent-write-boundary" in line:
+                seq_boundary.append(n)
+    if seq_boundary and seq_writer:
+        check(max(seq_writer) < min(seq_boundary),
+              "every index write in `%s` precedes the boundary read" % name)
 
 check(BOUNDARY.exists() and BOUNDARY.stat().st_mode & 0o111,
       "the write boundary exists and is executable")

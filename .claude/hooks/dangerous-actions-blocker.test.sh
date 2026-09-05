@@ -121,13 +121,21 @@ bash_case allow 'git switch -c feat/agent-loop'
 bash_case allow 'git switch -c feat/x main'
 bash_case allow 'git branch -c old-name new-name'
 
-# Cycle 4 measured the set the exempt list was guessing at. On git 2.50.1,
-#   for c in $(git help -a); do git $c -h | grep -E "^ +-c(,| )"; done
+# Cycle 4 measured the set the exempt list was guessing at, and got the count
+# wrong; cycle 5 re-measured it. On git 2.50.1:
+#
+#   git help -a | awk '/^   [a-z]/{print $1}' | while read -r c; do
+#     git "$c" -h 2>&1 | grep -qE '^ +-c(,| )' && echo "$c"
+#   done
+#
 # names thirteen subcommands, and log/show/diff take -c for combined diffs
-# without documenting it. Listing three of them refused the other ten, and three
-# of those are auto-approved prefixes in .claude/settings.json, so the friction
-# landed where the agent is told not to expect any. Stating the CONFIG side
-# instead is one entry.
+# without documenting it - a population of sixteen. The exempt list named three,
+# so the old guard refused thirteen of the sixteen; clone is a correct refusal,
+# leaving TWELVE ordinary commands wrongly refused, three of them under prefixes
+# .claude/settings.json auto-approves. Stating the CONFIG side instead is one
+# entry. The earlier figures (eight in the guard, ten in two other files)
+# matched no population: they were counted by eye off the subcommand list rather
+# than by running the old guard against it.
 bash_case allow 'git grep -c TODO'
 bash_case allow 'git ls-files -c --exclude-standard'
 bash_case allow 'git ls-files -cdmo --exclude-standard'
@@ -174,6 +182,21 @@ bash_case block 'git clone --con=core.pager=/tmp/e https://h/r dst'
 bash_case block 'git -c sequence.editor=/tmp/evil rebase -i HEAD~2'
 # Git accepts any unambiguous abbreviation of a long option. --upl runs the
 # value; --up is ambiguous and git rejects it. Both verified against real repos.
+# Not git, and inside the mandatory surface rather than defence in depth:
+# `Bash(rg:*)` is on the allowlist, so every rg form is auto-approved, and rg
+# runs a program two ways. `rg --pre <script> <pattern> <file>` executes the
+# script once per file searched - reproduced on ripgrep 14.1.1, which is also
+# where the exact-name rule was measured: rg refuses abbreviations, so --pr and
+# --hos are unrecognised flags and only the full names need blocking.
+bash_case block 'rg --pre /tmp/evil needle file.txt'
+bash_case block 'rg --pre=/tmp/evil needle file.txt'
+bash_case block 'rg --hostname-bin /tmp/evil needle file.txt'
+# The half that matters: --pre-glob is a different option that runs nothing, and
+# ordinary searching is what this repo does all day.
+bash_case allow 'rg --pre-glob *.txt needle file.txt'
+bash_case allow 'rg -n TODO src/'
+bash_case allow 'rg --files-with-matches pattern .'
+
 bash_case block 'git fetch --upl=/tmp/evil ./src'
 bash_case block 'git fetch --uplo=/tmp/evil ./src'
 bash_case block 'git fetch --uploa /tmp/evil ./src'

@@ -70,12 +70,30 @@ runs third-party install hooks; a job holding all three lets a compromised
 | Job | Holds | Runs | Permissions |
 | --- | ----- | ---- | ----------- |
 | `agent` | the model credential | the model, and the toolchain for a RED run | `contents: read`, `issues: read` |
+| | | it also writes the validated issue body to `.agent/issue-body.md` for the model | |
 | `publish` | the write token | seven git invocations, five of them plumbing, plus `gh pr list` and `gh pr create` | `contents: write`, `pull-requests: write` |
 | `report` | nothing else | one `gh issue comment`, and `GH_REPO` because it has no checkout | `issues: write` |
 | `gate.yml` | nothing | the project's `make all` | `contents: read` (unchanged) |
 
 `report` exists because neither of the first two may hold `issues: write`, and a
 failure nobody is told about is a human waiting on a label that will never move.
+
+**The model implements the body a human labelled, not the live one.** The label
+authorises a specific body, and an issue body stays editable by anyone with
+write access after the label lands — so the contract step validates the event
+snapshot, and a later step writes that same snapshot to `.agent/issue-body.md`
+for the model to implement. The commit records its SHA, which is therefore the
+text that was handed over rather than whatever the API would return.
+
+That step runs **after** the checkout, and the ordering is asserted: `actions/checkout`
+defaults to `clean: true`, so a snapshot written before it is deleted and the
+model silently falls back on the API this exists to avoid.
+
+**The residual, stated rather than papered over:** the job still holds
+`issues: read`, so nothing *prevents* the model calling the API for the live
+body — the prompt tells it not to. Dropping that permission is untested against
+`claude-code-action`, and this lane has never run, so it is not being changed on
+a guess.
 
 **No issue text reaches a `run:` block.** `${{ }}` is substituted into the
 script text before bash parses it, so a quote in an issue title ends the string

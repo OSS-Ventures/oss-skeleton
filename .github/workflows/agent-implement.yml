@@ -95,8 +95,16 @@ jobs:
           problem=""
           if [ "$count" -ne 1 ]; then
             problem="the issue carries $count change-class labels; it needs exactly one of \`agent:coverage\`, \`agent:refactor\`, \`agent:fix\`"
-          elif ! printf '%s' "$ISSUE_BODY" | grep -qF '## Tests to land'; then
-            problem="the issue has no \`## Tests to land\` section naming the cases to land"
+          else
+            # An anchored heading WITH content under it. A fixed-string search
+            # matched the words in prose ("I will add a ## Tests to land
+            # section later") and matched a heading with nothing beneath it,
+            # and either one invoked the model to guess the cases it owes.
+            named=$(printf '%s' "$ISSUE_BODY" \
+              | awk '/^## Tests to land[[:space:]]*$/{f=1;next} /^## /{f=0} f && NF {n++} END{print n+0}')
+            if [ "$named" -eq 0 ]; then
+              problem="the issue has no \`## Tests to land\` section naming the cases to land"
+            fi
           fi
           if [ -n "$problem" ]; then
             echo "problem=$problem" >> "$GITHUB_OUTPUT"
@@ -120,6 +128,20 @@ jobs:
       #  `agent:fix` issue owes; it does NOT run `make all`, which is gate.yml's
       #  job on the resulting pull request.>
 
+      # After the checkout, never before it: `actions/checkout` defaults to
+      # `clean: true` and deletes untracked files, so a snapshot written by the
+      # contract step above vanishes before the model can read it — silently,
+      # leaving the model on the API copy this step exists to avoid.
+      - if: steps.configured.outputs.ready == 'true'
+        id: snapshot
+        name: Hand the model the body that was authorised
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          mkdir -p .agent
+          printf '%s' "$ISSUE_BODY" > .agent/issue-body.md
+          test -s .agent/issue-body.md
+
       - if: steps.configured.outputs.ready == 'true'
         name: Implement the issue
         uses: anthropics/claude-code-action@ef8bb1e43bf303cff727a1dd0b8837029fe982a2
@@ -133,9 +155,13 @@ jobs:
           # Only the issue NUMBER is interpolated. The agent reads the body
           # through the API, so no untrusted text passes through this template.
           prompt: >-
-            Implement issue #${{ github.event.issue.number }} following
-            AGENTS.md § Autonomous agent. Honour the change class the issue
-            declares and land the tests it names. Write the pull request body to
+            Implement the issue whose body is in .agent/issue-body.md,
+            following AGENTS.md § Autonomous agent. That file is the authorised
+            text and the only one to act on: it is what a human labelled and
+            what the commit records. Do not fetch issue
+            #${{ github.event.issue.number }} through the API — a body edited
+            after the label landed has been reviewed by nobody. Honour the
+            change class the issue declares and land the tests it names. Write the pull request body to
             .agent/pr-body.md, English then French, with the three mandatory
             sections. For an agent:fix issue, write the failing-test run to
             .agent/red-run.txt with its command and exit status before you
@@ -257,8 +283,13 @@ jobs:
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
           export GIT_INDEX_FILE="$RUNNER_TEMP/agent.idx"
+          if [ "$CLASS" = "agent:coverage" ]; then type=test
+          elif [ "$CLASS" = "agent:refactor" ]; then type=refactor
+          elif [ "$CLASS" = "agent:fix" ]; then type=fix
+          else echo "unknown change class: $CLASS" >&2; exit 1
+          fi
           {
-            printf 'feat: %s\n\n' "$ISSUE_TITLE"
+            printf '%s: %s\n\n' "$type" "$ISSUE_TITLE"
             printf 'Implements the plan on issue #%s, class %s.\n' "$ISSUE_NUMBER" "$CLASS"
             printf 'Issue body SHA acted on: %s\n' \
               "$(printf '%s' "$ISSUE_BODY" | git hash-object --stdin)"

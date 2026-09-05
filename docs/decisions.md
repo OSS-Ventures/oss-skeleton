@@ -917,17 +917,21 @@ commit}` — and claimed that a subcommand nobody thought of was therefore scann
 by default and that the misidentification now failed closed. **Both halves of
 that sentence were false**, and the next cycle measured it:
 
-```
-for c in $(git help -a); do git $c -h | grep -E "^ +-c(,| )"; done
+```bash
+git help -a | awk '/^   [a-z]/{print $1}' | while read -r c; do
+  git "$c" -h 2>&1 | grep -qE '^ +-c(,| )' && echo "$c"
+done
 ```
 
-names thirteen subcommands on git 2.50.1 — `am annotate blame branch clone
-commit diff-tree grep help ls-files shortlog stripspace switch` — and
-`log`/`show`/`diff` take `-c` for combined diffs without documenting it. Naming
-three of them refused ten, and `git log -c`, `git show -c` and `git diff -c` sit
-under prefixes `.claude/settings.json` auto-approves, so the friction landed
-exactly where the agent is told not to expect any: the same rewording dynamic,
-arriving on a different letter.
+names thirteen subcommands on git 2.50.1 - `am annotate blame branch clone
+commit diff-tree grep help ls-files shortlog stripspace switch` - and
+`log`/`show`/`diff` take `-c` for combined diffs without documenting it, so the
+population is sixteen. Feeding each of the sixteen to the previous guard refuses
+thirteen; `clone` is a correct refusal, so **twelve** ordinary commands were
+wrongly refused, and `git log -c`, `git show -c` and `git diff -c` sit under
+prefixes `.claude/settings.json` auto-approves - the friction landing exactly
+where the agent is told not to expect any: the same rewording dynamic, arriving
+on a different letter.
 
 It also **failed open**, which is the part the sentence got backwards. A global
 option missing from the separate-value table has its value read as the
@@ -1008,6 +1012,92 @@ checkout sets it is the durable half.
 The general shape is worth keeping: **a guard reviewed only for what it forbids
 is not reviewed.** Every check in these suites was about denying something, and
 the failure was a job that denied correctly and did nothing.
+
+## Both fixes solved the instance at the granularity the instance was found at
+
+Cycle 4 closed sixteen mutations of the workflow. Cycle 5 reopened two of them
+with one line each, and the shape is the same both times: the fix was written at
+the granularity of the example, not of the property.
+
+| Cycle 4 fix | What reopened it |
+| ----------- | ---------------- |
+| enumerate the wrapper binaries — `env`, `sh -c`, `xargs`, an absolute path | `G=git; $G push origin HEAD:refs/heads/main`. A variable is not a wrapper, and the literal `git` never appears in command position, so the push never entered the list every refspec assertion hangs off. `g"h" pr merge` does it with a quote instead |
+| compare step indices: no index write after the boundary step | a second `git apply --cached` appended to the boundary step **itself**. Both indices are that step, `3 <= 3` holds, and it scored **77/0** — a pass MORE than clean, because the extra apply also satisfied the every-apply-is-cached loop |
+
+The property in each case is one level below where the fix was written: the
+command *word*, not the command's wrapper; the *line*, not the step. Writing the
+check at the property's granularity closes the class and is no bigger:
+
+- each `run:` line is lexed, split on the shell operators, and the command word
+  of each segment must be in a small allowlist. shlex normalises `g"h"` to
+  `gh`, and `$G` is a word no allowlist contains.
+- index writes and boundary reads are numbered by line across the whole job.
+
+It also fixed a false positive the enumeration had introduced. Testing *every
+token* rather than the command word refused `echo Built from the verified tree
+in record time` for containing `time`, and `command -v gh` for containing
+`command` — the guard-fires-on-prose failure AGENTS.md § Hooks names, in the
+suite written to enforce it.
+
+Two smaller things came from the same pass. `container:`, `services:` and a
+job-level `defaults: run: shell: python` were unasserted, and any of the three
+puts code the maintainer does not control, or a language the suite cannot read,
+into the job holding the write token. And credential *identity* had been fixed
+for the action input `github_token` only, leaving `GH_TOKEN: ${{ secrets.AGENT_PAT }}`
+on the step that runs `gh pr create` — the same defect one key away, which is
+what a fix written for one occurrence looks like.
+
+## The instrument was measured over a narrower population than the sentence it supports
+
+`.claude/bin/allowlist-reach` answers "which command-executing forms does the
+allowlist auto-approve", and AGENTS.md § Hooks sets the guard's completeness
+target by that answer. Its table held fourteen **git** forms and nothing else,
+while `.claude/settings.json` also auto-approves `rg`, `gh` and four `terraform`
+subcommands. So it reported `2 of 14` and the sentence read as though it covered
+the allowlist.
+
+It does not. `rg --pre <script> <pattern> <file>` executes the script once per
+file searched, `--hostname-bin` likewise, and `Bash(rg:*)` auto-approves both —
+inside the mandatory surface, not defence in depth. Reproduced executing on
+ripgrep 14.1.1. The guard had no `rg` branch at all: its command-executing-option
+logic sat behind `if word != "git": continue`.
+
+The table now probes seventeen forms across git, ripgrep and `gh`, and reports
+`4 of 17`. `terraform plan` is named as a gap rather than added as a row: it
+executes programs through a `data "external"` block in the working directory
+rather than through a flag, § Infrastructure requires running plan, and a guard
+cannot separate the two.
+
+The general lesson is the one AGENTS.md § Conventions already states and this
+repo keeps paying for: **name the population a number was measured over.** The
+figure was correct about git and wrong about the claim it was cited for, and
+nothing in "2 of 14" said which.
+
+## A figure copied into three files was wrong in all three
+
+Cycle 4 corrected two false measured claims and introduced a third. The count of
+ordinary commands the old guard refused appears in the guard, in its suite, and
+in this file — as **eight**, **ten** and **ten**. Measured by running the
+previous guard against each of the sixteen subcommands that accept `-c` on git
+2.50.1: thirteen refused, `clone` correctly, so **twelve**. None of the three
+figures matched any population; they were counted by eye off a subcommand list
+rather than by running the thing being described.
+
+The provenance command quoted beside them did not run either. `for c in $(git
+help -a); do git $c -h | …; done` iterates the prose words of the help header and
+prints `git: 'See' is not a git command`. The figure it was offered as evidence
+for was right; the command was not the way anyone got it.
+
+Two rules came out of it, both cheap:
+
+- **Run the command you are about to quote, in the state you are quoting it
+  from.** A provenance command that does not run is worse than none: it looks
+  checkable and is not.
+- **A measured figure lives in one place.** The other two now point at it.
+  AGENTS.md § Conventions already says a comment pointing at a named constant
+  cannot drift while a paraphrase does; a number is the same thing. The guard's
+  copy is a pointer now also because its comment sits inside a single-quoted
+  shell string, and the corrected command contains apostrophes.
 
 ## A syntax error in a hook locks out every tool that could fix it
 

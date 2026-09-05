@@ -92,6 +92,14 @@ run_paths 0 "a directory named agents is allowed"       "src/agents/loader.py"
 # Deliberately root-anchored: the gate is the root Makefile, and a nested one is
 # an ordinary build file in any project whose build recurses.
 run_paths 0 "a nested Makefile is allowed"              "src/Makefile"
+# Case-folded: a macOS or Windows clone resolves .GITATTRIBUTES to the file git
+# reads. The leading dot is still required, so an ordinary package directory is
+# not caught by folding.
+run_paths 1 "an uppercase nested .GITATTRIBUTES is refused" "src/.GITATTRIBUTES"
+run_paths 1 "a lowercase nested agents.md is refused"       "src/agents.md"
+run_paths 1 "a mixed-case nested Claude.md is refused"      "src/Claude.md"
+run_paths 0 "an ordinary src/claude package is allowed"     "src/claude/__init__.py"
+run_paths 0 "an ordinary src/github helper is allowed"      "src/github/api.py"
 # read returns non-zero on an unterminated final line while still having read
 # it, so the last entry of a hand-edited allowlist was dropped.
 printf 'src/' > "$ALLOW"
