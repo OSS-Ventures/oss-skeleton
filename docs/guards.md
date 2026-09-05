@@ -88,14 +88,37 @@ allowlisted prefix, so they prompt a human, which is where an irreducibly
 dangerous command belongs. ripgrep, unlike git, refuses abbreviations, so the
 two exact names are the whole of it there.
 
-Those four are the guard's whole mandatory surface. Everything else it blocks is
-defence in depth.
+Both are matched in **option position only**. `rg -- --pre file.txt` and
+`rg -e --pre file.txt` are literal searches for the string `--pre`, they execute
+nothing, and the ripgrep manual names those two as the way to search for a
+dash-leading pattern — the guard blocked both until it learned to read operands:
+stop at `--`, and skip what an option consumes. The value-taking option set is
+measured rather than remembered, because over-listing it would skip a real
+`--pre`:
 
-**One named gap, deliberately not guarded:** `terraform plan` is allowlisted and
-executes programs — a `data "external"` block runs one at plan time — but through
-the configuration in the working directory rather than through a flag, and
-AGENTS.md § Infrastructure requires running plan. A guard cannot separate that
-from the intended use, so it is named here instead of pretended away.
+```bash
+rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"
+```
+
+14 short and 35 long, on ripgrep 14.1.1.
+
+Those four are the guard's whole mandatory surface **as measured**, and that
+qualifier is the honest part. The table probes *forms*, and its seventeen forms
+concentrate on two of the seventeen `Bash(…)` prefixes in
+`.claude/settings.json`: `git fetch` and `rg`. The other fifteen — `git status`,
+`git diff`, `git log`, `git show`, `git branch`, `git rev-parse`, `gh pr`,
+`gh issue`, six `terraform` prefixes and `.claude/bin/codex-run` — have no probe,
+so they are **unmeasured, not clean**. Widening the probe is how that changes;
+until it does, the claim these four bound is a claim about `git fetch` and `rg`.
+
+**Gaps deliberately not guarded, and the reason is the same for all of them:**
+`terraform` is allowlisted at six prefixes and terraform executes programs —
+a `data "external"` block runs one at plan time, and `init` fetches and runs
+provider binaries — but through the configuration and the working directory
+rather than through a flag anyone typed, and AGENTS.md § Infrastructure requires
+running `plan` and `validate`. A guard reading a command line cannot separate
+that from the intended use. Naming it is the alternative to a guard that claims
+a surface it does not cover.
 
 The instrument, re-runnable: `.claude/bin/allowlist-reach` prints this table from
 `.claude/settings.json`, so a project that widens its allowlist gets its own

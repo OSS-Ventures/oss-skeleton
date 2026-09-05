@@ -121,7 +121,13 @@ hard way:
   copy the patch had just rewritten. That was a guard bypass and arbitrary code
   execution in the job holding the write token.
 - **The tree that was checked is the tree that is pushed**, because both come
-  from one index. There is no window between the check and the apply.
+  from one index. There is no window between the check and the apply — and the
+  suite enforces that rather than trusting it: only seven git subcommands are
+  allowed in that job, of which just `apply` and `read-tree` write an index, and
+  both must appear on a line before the boundary read. An earlier version named
+  four index writers in a regex, and `git add -f .github/workflows/gate.yml`
+  after the boundary produced a pushed commit that deleted the CI gate while the
+  boundary reported one allowed path.
 
 `git apply --numstat` was the obvious way to list a patch's paths and is wrong
 twice: it rejects `--no-renames` outright, and without it a rename reports only
@@ -147,6 +153,27 @@ this lane leaves half its contract to a human reading. The instructions files an
 a nested `.claude/` are the same shape, resolved nearest-first.
 
 ## What CI does and does not prove
+
+**The lane refuses to start until the gate is filled in.** `gate.yml` asks
+`make gate-ready`, and while the answer is no it **skips** `make all` and
+reports the job as a success — deliberate, so a skeleton clone does not carry a
+permanently red check people learn to scroll past (AGENTS.md § Gate). For a
+human pull request that is fine: the author knows their own gate is unfilled.
+For a bot pull request there is no such author, and the reviewer would be
+handed a green required check that ran no test and no coverage, in a lane whose
+contract already leaves the production-diff and coverage obligations to them.
+
+So the `agent` job asks `make gate-ready` after the checkout and before the
+model, and refuses with the list of unfilled targets. Before the model, so a
+project that filled in `.github/agent-allowed-paths` and forgot the `Makefile`
+pays nothing to find out; after the checkout, because the question needs the
+tree. Two consequences worth stating:
+
+- **This skeleton cannot run its own lane.** Its gate is placeholders by design,
+  so a clone fills them in first. Validating the lane needs a project with a
+  real `make all`.
+- It is the gate's **existence** that is checked, never its verdict. A gate that
+  runs and passes proves only what the next paragraph says it proves.
 
 **A green gate on a bot pull request is not evidence.** The agent writes the
 tests, and a test runner's configuration lives in the test root it is allowed to

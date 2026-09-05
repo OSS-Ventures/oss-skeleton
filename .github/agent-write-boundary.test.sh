@@ -62,8 +62,37 @@ run_paths 1 "one bad path among good ones is refused"   "src/a.py" "Makefile" "t
 # A guard whose answer to "nothing" is "fine" fails open.
 run_paths 1 "no paths at all is refused"
 
-printf 'src/\n.github/\n' > "$ALLOW"
-run_paths 1 "an allowlist granting .github/ cannot override the deny core" ".github/workflows/x.yml"
+# EVERY deny-core entry gets a case run against an allowlist that GRANTS it.
+# The cases above run under `src/ tests/ docs/`, where Makefile, AGENTS.md,
+# .gitattributes and .github/ are refused as "not in the allowlist" whether or
+# not a deny core exists — so they pass on a boundary with no deny core at all.
+# Measured: replacing DENY_CORE with a single `__never__` entry, and deleting
+# .githooks and .codex from DENY_ANYWHERE, both scored 32/32 before these.
+# A deny core is exactly the thing a careless allowlist must not be able to
+# grant, so the granting allowlist is the only test of it that can fail.
+deny_case() {  # <path> <allowlist line that grants it>
+    printf '%s\n' "$2" > "$ALLOW"
+    run_paths 1 "an allowlist granting $2 cannot write $1" "$1"
+    printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
+}
+
+deny_case "Makefile"                     "Makefile"
+deny_case "GNUmakefile"                  "GNUmakefile"
+deny_case "makefile"                     "makefile"
+deny_case ".gitattributes"               ".gitattributes"
+deny_case "src/.gitattributes"           "src/"
+deny_case "AGENTS.md"                    "AGENTS.md"
+deny_case "CLAUDE.md"                    "CLAUDE.md"
+deny_case ".github/workflows/gate.yml"   ".github/"
+deny_case ".githooks/pre-push"           ".githooks/"
+deny_case ".claude/bin/docs-check"       ".claude/"
+deny_case ".codex/rules/default.rules"   ".codex/"
+
+# The tier-one entries are ROOT-anchored on purpose, so the nested forms of
+# those three must stay allowed — a project whose build recurses has real
+# Makefiles under it, and refusing them is how the lane ends up unused.
+printf 'src/\n' > "$ALLOW"
+run_paths 0 "a nested Makefile is allowed under a granting allowlist" "src/Makefile"
 printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
 
 # A nested control file DEFEATS the root one rather than duplicating it, so an

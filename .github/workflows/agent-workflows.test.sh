@@ -42,22 +42,13 @@ CREDENTIALS = ("anthropic_api_key", "claude_code_oauth_token",
 # resolved through. Resolving is what .claude/hooks/dangerous-actions-blocker.sh
 # has to do, because it judges commands a human typed; this suite judges a file
 # under review, whose commands can simply be required to be written plainly.
-# `env git push origin HEAD:refs/heads/main` scored 70/70 against a check
-# anchored on `toks[0] == "git"`: a wrapped push never entered the list every
-# refspec assertion hangs off, while the legitimate push kept that list
-# non-empty. So do the four variants /usr/bin/git, sh -c, and xargs.
-INDIRECTION = ("env", "command", "exec", "nohup", "time", "sudo", "doas",
-               "nice", "ionice", "stdbuf", "timeout", "xargs", "busybox",
-               "toybox", "eval", "source", "watch", "parallel")
+# Wrappers and indirection were once enumerated here, in two constants that
+# nothing read any more: CMD_ALLOWED subsumes both, and strictly — `env git
+# push`, `G=git; $G push`, `` `git push` `` and `/usr/bin/git push` are all
+# refused because the command word is not in the allowlist, without any of them
+# being named. Twenty lines of comment describing a mechanism that is not wired
+# up is what a maintainer edits when the real check is elsewhere.
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
-# A command word reached through a variable or a backtick, which is the same
-# refusal one line further down: `GH=gh; $GH pr merge --admin` and `G=git; $G
-# push origin HEAD:refs/heads/main` both scored green against the allowlists
-# below, because neither the literal `gh` nor the literal `git` appears in
-# command position. Anchored to command position on purpose — an unanchored
-# backtick check fires on the backticks every message in this file uses to quote
-# a filename, which is the guard-fires-on-prose failure AGENTS.md § Hooks names.
-CMD_INDIRECT = re.compile(r"""(?:^|[;&|]\s*)\s*"?(?:\$\{?[A-Za-z_]|`)""")
 # Anything token-shaped like a credential. The identity check below applies to
 # all of them, not only to the action input `github_token`: fixing that one
 # input left `GH_TOKEN: ${{ secrets.AGENT_PAT }}` on the step that runs
@@ -72,6 +63,36 @@ TOKEN_KEY = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)$", re.I)
 # repos/.../contents/x -f branch=main`, and `gh api graphql` with a createRef
 # mutation.
 GH_ALLOWED = (("pr", "list"), ("pr", "create"))
+# The same allowlist, for git. Only `push` was ever checked, and the comment
+# above the push parser already named why that loses — "enumerating ways to
+# move a ref loses the same way the denylist of protected paths lost" — while
+# the code below it enumerated exactly one. `git send-pack
+# "$(git remote get-url origin)" HEAD:refs/heads/main` scored 142/0 — and it
+# moves the ref, verified on git 2.50.1 against a scratch bare repo; the
+# nickname form `send-pack origin` does NOT, which is why the URL is spelled
+# out here. `git rm --cached -r .github` after the boundary read scored 142/0
+# too, while deleting the CI gate from the tree about to be pushed. A closed subcommand set also makes the
+# index-ordering check below finite: of these seven, only `apply` and
+# `read-tree` write an index, so a writer the regex misses cannot get in.
+GIT_ALLOWED = {"apply", "commit-tree", "diff-index", "hash-object",
+               "push", "read-tree", "write-tree"}
+# git's own options, before the subcommand. `git -c user.name=x push` has its
+# subcommand in position 3, and reading position 1 finds `user.name=x`.
+GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace",
+                       "--exec-path", "--config-env"}
+
+def git_subcommand(segment):
+    """The subcommand of a git segment, skipping global options and values."""
+    i = 1
+    while i < len(segment):
+        tok = segment[i]
+        if tok in GIT_OPTS_WITH_VALUE:
+            i += 2
+        elif tok.startswith("-"):
+            i += 1
+        else:
+            return tok
+    return ""
 UNTRUSTED = ("github.event.issue.title", "github.event.issue.body",
              "github.event.comment.body")
 
@@ -304,17 +325,31 @@ for name, job in jobs.items():
 # which is the thing the snapshot exists to prevent, since a body is editable by
 # anyone with write access once the label has landed.
 for name, job in cred_jobs.items():
-    idx = {"checkout": None, "snapshot": None, "model": None}
+    idx = {"checkout": None, "snapshot": None, "gate": None, "model": None}
     for i, st in enumerate(steps(job)):
         uses = str(st.get("uses") or "")
+        run = st.get("run", "")
         if "actions/checkout" in uses:
             idx["checkout"] = i
-        if "issue-body.md" in st.get("run", ""):
+        if "issue-body.md" in run:
             idx["snapshot"] = i
+        if "gate-ready" in run:
+            idx["gate"] = i
         if "claude-code-action" in uses:
             idx["model"] = i
     check(idx["snapshot"] is not None,
           "job `%s` writes the validated issue body for the model" % name)
+    # A green required check that ran nothing is the failure this refuses, and
+    # it only helps BEFORE the model: after it, the run has already been paid
+    # for and the lane may as well publish. It needs the tree, so it cannot
+    # move up beside the contract step either.
+    check(idx["gate"] is not None,
+          "job `%s` refuses a project whose gate is still placeholders" % name)
+    if idx["checkout"] is not None and idx["gate"] is not None \
+            and idx["model"] is not None:
+        check(idx["checkout"] < idx["gate"] < idx["model"],
+              "the gate check in `%s` runs after checkout and before the model"
+              % name)
     if None not in idx.values():
         check(idx["checkout"] < idx["snapshot"] < idx["model"],
               "the snapshot in `%s` is written after checkout and before the model"
@@ -336,32 +371,24 @@ for name, job in write_jobs.items():
 
     runs = [(i, s.get("run", "")) for i, s in enumerate(steps(job)) if s.get("run")]
 
-    # Pushes are PARSED, not matched. Substring tests passed on
-    # `git push origin HEAD:refs/heads/agent/x HEAD:refs/heads/master`, on
-    # `git push -f`, on `git push --mirror origin # refs/heads/agent/`, and on
-    # `git -c protocol.version=2 push origin HEAD:main`, because `\bgit push\b`
-    # requires adjacency. Enumerating "ways to move a ref" loses the same way
-    # the denylist of protected paths lost.
-    pushes = []
-    for _, r in runs:
-        for line in logical_lines(r):
-            try:
-                toks = shlex.split(line, comments=True)
-            except ValueError:
-                # A security assertion that cannot parse a line must fail, not
-                # skip it: `git push origin \\` across a continuation raised
-                # ValueError and became invisible to every check below.
-                check(False, "a `run:` line in `%s` could not be lexed" % name)
-                continue
-            if toks and toks[0].rsplit("/", 1)[-1] == "git" and "push" in toks:
-                pushes.append((line.strip(), toks))
-    check(bool(pushes), "write job `%s` pushes something" % name)
-
-    gh_calls = []
+    # Commands are PARSED, not matched — and ONE parse feeds every check
+    # below. Two parses that disagree are a hole in themselves: the push check
+    # used to lex the raw line while the command-word check resolved
+    # substitutions, so `echo $(git push origin $COMMIT:refs/heads/main)` was a
+    # plain `echo` to the first and an allowlisted `git` to the second. It
+    # scored 143/0 — two passes MORE than clean, while pushing to the default
+    # branch. Substring tests had already lost on
+    # `git push origin HEAD:refs/heads/agent/x HEAD:refs/heads/master`,
+    # `git push -f`, `git push --mirror origin # refs/heads/agent/`, and
+    # `git -c protocol.version=2 push origin HEAD:main`.
+    pushes, gh_calls = [], []
     for _, r in runs:
         for line in logical_lines(r):
             words = command_words(line)
             if words is None:
+                # A security assertion that cannot parse a line must FAIL, not
+                # skip it: `git push origin \\` across a continuation raised
+                # ValueError and became invisible to every check below.
                 check(False, "a `run:` line in `%s` could not be lexed" % name)
                 continue
             for word, segment in words:
@@ -379,6 +406,27 @@ for name, job in write_jobs.items():
                 if word == "gh":
                     args = [a for a in segment[1:] if not a.startswith("-")]
                     gh_calls.append((tuple(args[:2]), line.strip()))
+                # `.agent/` is model-authored wholesale — the upload takes the
+                # whole directory — so a path from it is data, never a program
+                # and never a shell. `bash .agent/setup.sh` and
+                # `cat .agent/extra >> "$GITHUB_ENV"` both scored the clean
+                # baseline in the job holding the push token. The two
+                # legitimate consumers pass it to a reader: `git apply` and
+                # `gh pr create --body-file`.
+                agentish = [t for t in segment[1:] if t.startswith(".agent")]
+                if agentish and word not in ("git", "gh"):
+                    check(False,
+                          "write job `%s` hands model-authored `%s` to `%s`"
+                          % (name, agentish[0][:28], word))
+                if word == "git":
+                    sub = git_subcommand(segment)
+                    check(sub in GIT_ALLOWED,
+                          "write job `%s` runs only known git subcommands "
+                          "(`git %s` in %s)" % (name, sub[:20], line.strip()[:30]))
+                    if sub == "push":
+                        pushes.append((line.strip(), segment))
+    check(bool(pushes), "write job `%s` pushes something" % name)
+
     for line, toks in pushes:
         after = toks[toks.index("push") + 1:]
         check(not any(t.startswith("-") for t in after),
@@ -456,6 +504,18 @@ for name, job in write_jobs.items():
             check(enum[-1] == "HEAD",
                   "nothing follows HEAD in `%s` — a pathspec would hide paths "
                   "from the guard" % name)
+            # The INTERPRETER, not just the arguments. Swapping `bash` for
+            # `echo` leaves both path strings in the stage, satisfies every
+            # check below, and scored the clean baseline exactly — while the
+            # boundary never runs and the stage exits 0 ignoring its stdin.
+            # `cat` does the same. This suite exists partly to catch
+            # "replacing the write-boundary step with an echo" (see the header),
+            # and it checked the command word of the enumeration stage one line
+            # above while leaving the guard stage to be identified by the fact
+            # that it mentions a filename.
+            check(guard[:1] == ["bash"],
+                  "the guard stage in `%s` is run by bash, not by `%s`"
+                  % (name, (guard[:1] or ["nothing"])[0]))
             check(".github/agent-write-boundary" in guard,
                   "the guard run in `%s` is the repo copy, not one from the "
                   "patch" % name)
@@ -473,7 +533,15 @@ for name, job in write_jobs.items():
               "the boundary step in `%s` cannot be ignored" % name)
         check("|| true" not in st.get("run", ""),
               "the boundary step in `%s` does not swallow its own exit code" % name)
-    push_idx = [i for i, r in runs if re.search(r"\bgit push\b", r)]
+    # Segments again, not a regex: `\bgit push\b` needs the words adjacent, so
+    # a job whose only push were `git -c x=y push …` would leave this list
+    # empty and the boundary-before-push ordering check would silently not run.
+    push_idx = []
+    for i, r in runs:
+        for line in logical_lines(r):
+            for word, segment in (command_words(line) or []):
+                if word == "git" and git_subcommand(segment) == "push":
+                    push_idx.append(i)
     if boundary_idx and push_idx:
         check(min(boundary_idx) < min(push_idx),
               "the boundary runs BEFORE the push in `%s`" % name)
@@ -490,12 +558,26 @@ for name, job in write_jobs.items():
     # step scored 77/0 — one pass MORE than clean, because the extra apply also
     # satisfied the "every git apply is --cached" loop. The tree pushed then
     # holds paths the boundary never saw, and `.agent/` is model-supplied.
+    # Parsed, not regexed, for the same reason the push check is: a regex needs
+    # `git apply` ADJACENT, so `git -c core.fileMode=false apply --cached
+    # .agent/second.patch` after the boundary read scored 151/0 — a second
+    # model-supplied patch applied to the verified index, invisible. The push
+    # comment above had already named that exact adjacency failure for
+    # `git -c protocol.version=2 push`; this check simply had not learned it.
+    # Two of these four are refused outright by GIT_ALLOWED; keeping all four
+    # means adding one back to that allowlist cannot silently un-sequence it.
+    INDEX_WRITERS = {"apply", "read-tree", "update-index", "checkout-index"}
     seq_writer, seq_boundary, n = [], [], 0
     for st in steps(job):
         for line in logical_lines(st.get("run", "")):
             n += 1
-            if re.search(r"git\s+(?:apply|read-tree|update-index|checkout-index)", line):
-                seq_writer.append(n)
+            words = command_words(line)
+            if words is None:
+                check(False, "a `run:` line in `%s` could not be lexed" % name)
+                continue
+            for word, segment in words:
+                if word == "git" and git_subcommand(segment) in INDEX_WRITERS:
+                    seq_writer.append(n)
             if "agent-write-boundary" in line:
                 seq_boundary.append(n)
     if seq_boundary and seq_writer:

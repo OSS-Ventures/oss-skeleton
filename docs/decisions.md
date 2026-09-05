@@ -1114,3 +1114,187 @@ over both hooks, so the harness that tests them refuses to call them well-formed
 when they are not. Writing a hook through a temp file checked with `bash -n`
 before it is moved into place is the other half, and that one is a habit rather
 than a mechanism.
+
+## Three checks, three parsers, and the two weaker ones each had a hole
+
+Cycle 5 replaced a text match with a lexer and closed two mutations. Cycle 6
+found that the lexer had been wired into **one** of the three checks in that
+section, and the other two kept their old readers:
+
+| Check | What it parsed with | What walked through |
+| ----- | ------------------- | ------------------- |
+| command allowlist | `command_words()` — shlex, split on operators, substitutions resolved | nothing |
+| the push refspec rules | a second raw `shlex.split` of the line | `echo $(git push origin $COMMIT:refs/heads/main)` — a plain `echo` to this reader, an allowlisted `git` to the one above. **143/0**, two passes more than clean |
+| index writes before the boundary | a raw regex, `git\s+(?:apply\|read-tree\|…)` | `git -c core.fileMode=false apply --cached .agent/second.patch` — the regex needs the words adjacent. **151/0** |
+
+The comment above the push parser already named the failure — *"enumerating
+ways to move a ref loses the same way the denylist of protected paths lost"* —
+and the code under it enumerated exactly one way. `git send-pack
+"$(git remote get-url origin)" HEAD:refs/heads/main` scored **142/0**, and
+`git rm --cached -r --ignore-unmatch .github` after the boundary read scored
+**142/0** while deleting the CI gate from the tree about to be pushed.
+
+The URL in that first form is load-bearing and was got wrong once here.
+`git send-pack origin …` **fails** — *"fatal: 'origin' does not appear to be a
+git repository"* — because `send-pack` is plumbing and does not read the remote
+nicknames. With the URL resolved it moves the ref, verified on git 2.50.1
+against a scratch bare repo, and `actions/checkout` leaves the job token in
+`.git/config` as an extraheader, so the transport is authenticated. A suite
+result is not an exploit until the command it let through actually runs.
+
+Two changes, and the second is what makes the first finite:
+
+- **one parse feeds all three checks.** Two readers of the same line that
+  disagree are a hole in themselves, independent of what either one misses.
+- **git subcommands are allowlisted**, the way `gh` subcommands already were:
+  `apply`, `commit-tree`, `diff-index`, `hash-object`, `push`, `read-tree`,
+  `write-tree`. With that set closed, the index-ordering check is complete
+  rather than hopeful — of the seven, only two write an index.
+
+The lesson is not "we missed `send-pack`". It is that **`gh` had been given an
+allowlist in cycle 4 and `git` had not**, in the same function, and nothing
+noticed for two cycles because the checks that were weaker were also the ones
+nobody re-read after the strong one was written.
+
+### The mutation harness reported five greens against the wrong tree
+
+Every mutation above was first run through a harness that copied the workflow
+into a scratch directory and invoked `bash <suite> <that directory>`. All five
+came back **141/0**, including `curl` and a bare `git push origin
+HEAD:refs/heads/main` that the suite demonstrably catches. The suite takes no
+argument: its line 22 is
+
+```bash
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+```
+
+so it had been re-reading the real repository each time and `sys.argv[1]` was
+ignored. Copying the suite itself into the scratch tree fixed it.
+
+What caught this was the **positive controls** — mutations that must fail. A
+harness with only negative cases is indistinguishable from a broken one, which
+is the fail-open shape AGENTS.md § Setup describes for the guards themselves.
+Two of them in every mutation run since.
+
+## A required check that is green because it ran nothing
+
+`gate.yml` asks `make gate-ready` and **skips** `make all` when the gate still
+holds placeholders, reporting success. That is deliberate: a permanently red
+check is one people learn to scroll past (§ Gate). It is also what made one
+sentence in § Autonomous agent false in exactly the projects least equipped to
+notice it: *"the bot does not run `make all`, `gate.yml` on the pull request is
+the run of record"*.
+
+The asymmetry is the point. A human author knows their own gate is unfilled. A
+bot pull request arrives at a reviewer with a green required check that ran no
+test and no coverage, and nothing anywhere says so — in a lane whose contract
+already leaves the production-diff and coverage obligations to that reviewer.
+
+So the lane refuses to start when `make gate-ready` fails, **before the model
+is invoked**, and says which targets are still placeholders. A project that has
+filled in `.github/agent-allowed-paths` but not the `Makefile` spends nothing
+finding out. The consequence worth stating: **this skeleton cannot run its own
+agent lane**, because its own gate is placeholders by design.
+
+Rejected: warning instead of refusing. The warning lands in the same job
+summary nobody reads, and the pull request still carries the green check.
+
+## The guard blocked the manual's own example
+
+`rg --pre <script>` executes that script, `Bash(rg:*)` auto-approves every form
+of `rg`, and cycle 5 added a branch that blocked `--pre` and `--hostname-bin`
+anywhere in the command. It scanned every token, so it also blocked:
+
+```
+rg -- --pre file.txt
+rg -e --pre file.txt
+```
+
+Both are literal searches that execute nothing, and the ripgrep manual names
+these two as *the* way to search for a pattern beginning with a dash. Verified
+matching on ripgrep 14.1.1. The guard then blocked the command written to
+verify it, mid-review — the guard-fires-on-prose failure AGENTS.md § Hooks
+describes, arrived at from the inside.
+
+The fix reads operands: stop at `--`, and skip what an option consumes. The
+value-taking set is measured rather than remembered, because over-listing it
+would skip a real `--pre`:
+
+```
+rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"
+```
+
+14 short and 35 long, on 14.1.1.
+
+What cycle 5 shipped was three blocking cases and three allowing cases, and the
+three allowing cases were all *ordinary* searches. None of them put the flag in
+a value position, which is the only place the difference lives. **An allow case
+that does not sit next to the block case tests nothing** — the two-input rule in
+§ Review cycle asks for the input that must remain allowed, not merely for an
+input that is allowed.
+
+## The guard stage was identified by the filename it mentions, not by what runs it
+
+The boundary invocation is a two-stage pipe, and the suite parsed it properly:
+the enumeration stage is checked for its command word (`git diff-index`), for
+four required flags, and for nothing following `HEAD`. The guard stage was
+checked for **containing** two path strings and for nothing coming from
+`.agent/`. Its first word was never looked at.
+
+| Guard stage | Suite | Effect |
+| ----------- | ----- | ------ |
+| `bash .github/agent-write-boundary .github/agent-allowed-paths` | 152/0 | the guard runs |
+| `echo .github/agent-write-boundary .github/agent-allowed-paths` | **152/0** | exits 0, ignores stdin, guard never runs |
+| `cat …` | **152/0** | the same |
+
+Identical to clean, and this suite's own header lists *"replacing the
+write-boundary step with an `echo`"* among the six mutations the 28-check
+version scored 28/28 on and that the rewrite exists to catch. It had been
+caught for one stage of the pipe and not the other, in adjacent lines.
+
+## A deny core nothing could test
+
+`agent-write-boundary.test.sh` ran its deny-core cases under the allowlist
+`src/ tests/ docs/`. Under that allowlist `Makefile`, `AGENTS.md`,
+`.gitattributes` and `.github/workflows/gate.yml` are refused **as not in the
+allowlist**, whether or not a deny core exists. Seven assertions that could not
+fail:
+
+| Mutation to the boundary | Suite before | Suite now |
+| ------------------------ | ------------ | --------- |
+| `DENY_CORE=("__never__")` — the whole root tier gone | 32/0 | 40/3 |
+| `.githooks` and `.codex` deleted from `DENY_ANYWHERE` | 32/0 | 42/1 each |
+| `.gitattributes` deleted | 32/0 | 38/5 |
+
+`.githooks` and `.codex` had **zero** occurrences in the test file. `.githooks/`
+is the only guard layer AGENTS.md § Hooks says covers every client, and it was
+protected by an untested list entry.
+
+The deny core exists precisely so a careless allowlist cannot grant these, so
+**the only test of it that can fail is one run against an allowlist that grants
+it**. The suite already had exactly one case in that shape, for `.github/`; it
+now has one per entry, plus the must-remain-allowed `src/Makefile` under an
+allowlist granting `src/`, because tier one is root-anchored on purpose.
+
+The general form, and it is the same as the mutation-harness lesson above: **an
+assertion is only worth its line if some reachable state makes it fail.** Adding
+a case is cheap; checking that the case can fail is the part that gets skipped.
+
+## Model-authored data was one command word away from being model-authored code
+
+`.agent/` is uploaded wholesale and downloaded into the write job's workspace.
+Two legitimate consumers read from it — `git apply` takes the patch, `gh pr
+create --body-file` takes the body — and the suite checked provenance on the
+boundary invocation line only. Elsewhere in the job:
+
+| Inserted into `publish` | Suite |
+| ----------------------- | ----- |
+| `bash .agent/setup.sh` | **153/0** — model-authored code, in the job holding `contents: write` |
+| `cat .agent/extra >> "$GITHUB_ENV"` | **153/0** — model-authored environment injection |
+
+Neither is in the file today; the gap was in the assertion. The rule is now the
+one sentence that was already true and unenforced: a path under `.agent/` is
+**data**, so it may be an argument to `git` or `gh` and never a program, a
+shell, or the input of anything else. The check reads the command word of the
+segment the path appears in — the same parse every other check in this section
+now shares — and refuses any word but those two.
