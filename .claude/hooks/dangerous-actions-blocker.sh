@@ -508,19 +508,83 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
     FILE_PATH=$(echo "$TOOL_INPUT" | jq -r '.file_path // empty')
     [[ -z "$FILE_PATH" ]] && exit 0
 
+    PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+
+    # A lot's worktree gets a copy of the env files at creation, and AGENTS.md
+    # pipeline step 1 then requires giving each lot its own ports and database —
+    # which means writing that copy. So the protected-name check below is skipped
+    # inside a worktree: that tree is gitignored, per-lot, and removed with the
+    # lot. The repo-root file carries the real credentials and stays refused.
+    #
+    # Called only when the name is protected, which is almost never: it forks git
+    # and `find`, and a hook pays that on every matching tool call.
+    is_in_lot_worktree() {
+        local project_p exempt admin recorded parent_p
+        project_p=$(cd "$PROJECT_DIR" 2>/dev/null && pwd -P)
+        [[ -z "$project_p" ]] && return 1
+        exempt="$project_p/worktrees"
+
+        # Step 1 says to run every command from inside the worktree, so the
+        # project root can itself be a lot worktree — and then there is no
+        # `worktrees/` segment below it to match. Two independent things have to
+        # agree, because each alone was forged:
+        #
+        #   * the **path**, which the agent cannot choose — step 1 puts every lot
+        #     at `<repo>/worktrees/<name>` and forbids anywhere else;
+        #   * **git**, via a `.git` that is a *file* (a main checkout's is a
+        #     directory, and Edit/Write cannot replace a directory) whose admin
+        #     dir carries a `gitdir` back-pointer naming this very root.
+        #
+        # Nothing read out of `.git` can carry this alone: matching a `gitdir:`
+        # line exempted any root that claimed one, and asking git instead was no
+        # better — one Write of `.git/gitdir` in an ordinary checkout made git's
+        # own back-pointer name that checkout, and the root file went from
+        # refused to allowed. Both escapes are cases in the suite.
+        if [[ "$project_p" == */worktrees/* && -f "$project_p/.git" ]]; then
+            admin=$(git -C "$project_p" rev-parse --absolute-git-dir 2>/dev/null)
+            if [[ -n "$admin" && -f "$admin/gitdir" ]]; then
+                recorded=$(cd "$(dirname "$(<"$admin/gitdir")")" 2>/dev/null && pwd -P)
+                [[ -n "$recorded" && "$recorded" == "$project_p" ]] && exempt="$project_p"
+            fi
+        fi
+
+        # **Physical** paths, because a lexical match is escaped by a directory
+        # symlink pointing back out of the worktree and by the leaf itself being
+        # a link to the root file; `cd … && pwd -P` resolves `..` and directory
+        # links, `-L` covers the leaf, and a hard link — same inode, no tell,
+        # `cp -l` plants one — is refused by its link count, which a copied file
+        # never has. A parent that does not exist yet resolves to nothing and
+        # gets no exemption: fail closed, and no existing secret file lives at a
+        # path whose directory is not there.
+        parent_p=$(cd "$(dirname "$FILE_PATH")" 2>/dev/null && pwd -P)
+        [[ -z "$parent_p" || -L "$FILE_PATH" ]] && return 1
+        [[ "$parent_p" != "$exempt" && "$parent_p" != "$exempt"/* ]] && return 1
+        [[ -n "$(find "$FILE_PATH" -maxdepth 0 -links +1 2>/dev/null)" ]] && return 1
+        return 0
+    }
+
     # Secret-bearing files are read, never written, by an agent.
     PROTECTED_FILES=(
         ".env" ".env.local" ".env.production" ".env.staging" ".env.development"
-        "credentials.json" "serviceAccountKey.json"
+        "credentials.json" "serviceaccountkey.json"
         "id_rsa" "id_ed25519" "id_ecdsa"
         ".npmrc" ".pypirc" ".netrc"
         "secrets.yml" "secrets.yaml"
     )
+    # Case-folded, for the reason .github/agent-write-boundary folds its own deny
+    # core: on a macOS or Windows clone `SECRETS.YML` and `secrets.yml` are one
+    # file, so an exact match left the real credentials writable under another
+    # spelling. **Every entry above is therefore lowercase** — a mixed-case one
+    # can never match, which is how the fold silently unprotected
+    # serviceaccountkey.json for one review cycle. The message keeps the name as
+    # the caller typed it.
     FILENAME=$(basename "$FILE_PATH")
+    FILENAME_LC=$(printf '%s' "$FILENAME" | tr '[:upper:]' '[:lower:]')
     for protected in "${PROTECTED_FILES[@]}"; do
-        if [[ "$FILENAME" == "$protected" ]]; then
+        if [[ "$FILENAME_LC" == "$protected" ]] && ! is_in_lot_worktree; then
             echo "BLOCKED: editing '$FILENAME' is forbidden — it carries secrets." >&2
             echo "Change the example/template file instead, and ask the human to apply it." >&2
+            echo "A lot's own copy under <repo>/worktrees/<name>/ is writable (AGENTS.md step 1) — but only in a real worktree, with the parent directory already there, and never through a link." >&2
             exit 2
         fi
     done
@@ -531,7 +595,6 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
     fi
 
     # Stay inside the project. Widen with ALLOWED_PATHS="/a:/b" in settings.json env.
-    PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
     is_allowed=false
     [[ "$FILE_PATH" == "$PROJECT_DIR"* ]] && is_allowed=true
     [[ "$FILE_PATH" == "$HOME/.claude"* ]] && is_allowed=true

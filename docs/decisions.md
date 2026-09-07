@@ -1298,3 +1298,38 @@ one sentence that was already true and unenforced: a path under `.agent/` is
 shell, or the input of anything else. The check reads the command word of the
 segment the path appears in — the same parse every other check in this section
 now shares — and refuses any word but those two.
+
+## Every signal the guard trusted was one the guarded tool could write
+
+`dangerous-actions-blocker.sh` refused `Edit`/`Write` on any file *named* like a
+secret, at any path. AGENTS.md pipeline step 1 hands every lot's worktree a copy
+of the gitignored env files and then requires giving each lot its own ports and
+database — so the guard forbade what the pipeline mandates, and the Bash route is
+closed too. Exempting the worktree took four attempts, and the first three were
+escaped in review before they shipped:
+
+| Version | What it trusted | What walked through |
+| ------- | --------------- | ------------------- |
+| lexical prefix on `worktrees/` | the path string | a directory symlink out of the worktree, and a leaf symlinked to the root file — `rc=0` on both |
+| physical paths, `pwd -P` plus `-L` | the resolved parent | a hard link: same inode, no tell, `cp -l` plants one |
+| the `.git` file's `gitdir:` line | a file inside the write boundary | one `Write` of `.git/gitdir` in an ordinary checkout, and the root file went from refused to allowed |
+| git's own back-pointer | git, reading files under `.git` | the same forge, since every file git reads is one `Write` can author |
+
+The pattern only became visible on the fourth pass: **a guard cannot establish
+identity from data the tool it guards can write.** What holds now is a
+conjunction of one thing the agent cannot choose — the project root's own path,
+which step 1 fixes at `<repo>/worktrees/<name>` — with one it cannot forge: a
+repository checkout's `.git` is a *directory*, and `Edit`/`Write` cannot replace
+a directory with a file. Where neither holds (a project root that is not a repo
+at all), `docs/guards.md` states the gap rather than implying it is covered.
+
+Two smaller things came out of the same run. Case-folding the filename comparison
+— on a case-insensitive clone `SECRETS.YML` opens the file `secrets.yml` names —
+silently unprotected the one **mixed-case entry** in the list it compares
+against, so the suite now asserts the *property* (every entry is lowercase) and
+not only the entry that broke. And the fixture that proved the symlink escape
+hard-linked its own root file, which raised that file's link count and made the
+symlink case pass on the link check whatever the path check did: a `pwd -P` to
+`pwd -L` regression scored green until the hard-link case was given a source file
+of its own. Same lesson as the deny core above, in a new place — an assertion is
+only worth its line if some reachable state makes it fail.
