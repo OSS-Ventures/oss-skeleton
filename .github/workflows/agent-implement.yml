@@ -140,15 +140,7 @@ jobs:
       - if: steps.configured.outputs.ready == 'true'
         id: gate
         name: Is the project gate filled in?
-        run: |
-          if not_ready=$(make -s gate-ready 2>&1); then
-            echo "the gate is filled in; gate.yml will run it on the pull request"
-          else
-            problem="the project gate is not filled in ($(printf '%s' "$not_ready" | head -1)), so gate.yml would skip \`make all\` on the pull request and report success without running it"
-            echo "problem=$problem" >> "$GITHUB_OUTPUT"
-            echo "refused: $problem" >&2
-            exit 1
-          fi
+        run: bash .github/agent-gate-ready
 
       # After the checkout, never before it: `actions/checkout` defaults to
       # `clean: true` and deletes untracked files, so a snapshot written by the
@@ -174,8 +166,8 @@ jobs:
           # pull-requests WRITE — and this job's `permissions:` block would then
           # be bounding a token nothing was using.
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          # Only the issue NUMBER is interpolated, and a number carries no
-          # quote to end the string with. The body reaches the model as a FILE
+          # Only the issue NUMBER and validated class enum are interpolated.
+          # The body reaches the model as a FILE
           # written from the event payload — never through this template, and
           # never through the API, which the prompt itself forbids because a
           # body edited after the label landed has been reviewed by nobody.
@@ -185,8 +177,8 @@ jobs:
             text and the only one to act on: it is what a human labelled and
             what the commit records. Do not fetch issue
             #${{ github.event.issue.number }} through the API — a body edited
-            after the label landed has been reviewed by nobody. Honour the
-            change class the issue declares and land the tests it names. Write the pull request body to
+            after the label landed has been reviewed by nobody. The validated change class is ${{ steps.contract.outputs.class }}.
+            Honour that class and land the tests the issue names. Write the pull request body to
             .agent/pr-body.md, English then French, with the three mandatory
             sections. For an agent:fix issue, write the failing-test run to
             .agent/red-run.txt with its command and exit status before you

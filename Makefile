@@ -91,6 +91,7 @@ harness:
 	@bash .claude/bin/codex-run.test.sh
 	@bash .claude/bin/tf-apply.test.sh
 	@bash .github/workflows/agent-workflows.test.sh
+	@python3 .github/workflows/agent-regressions.test.py
 	@bash .github/agent-write-boundary.test.sh
 	@bash .claude/bin/docs-check
 
