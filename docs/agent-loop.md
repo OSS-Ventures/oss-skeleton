@@ -9,8 +9,10 @@ deliberately not guarded.
 Shipped: `.github/workflows/agent-implement.yml` — one labelled issue becomes
 one pull request — plus `.github/agent-write-boundary` and its suite,
 `.github/agent-allowed-paths` (which ships **empty**, so the lane can write
-nothing until a project fills it in), and
-`.github/workflows/agent-workflows.test.sh`, which `make harness` runs.
+nothing until a project fills it in), and `.github/agent-gate-ready`, which
+refuses an unfilled gate before invoking the model. `make harness` runs the
+structural checks in `.github/workflows/agent-workflows.test.sh` and the
+mutation and handoff tests in `.github/workflows/agent-regressions.test.py`.
 
 Not yet built, named here rather than implied by `AGENTS.md`:
 
@@ -85,6 +87,11 @@ snapshot, and a later step writes that same snapshot to `.agent/issue-body.md`
 for the model to implement. The commit records its SHA, which is therefore the
 text that was handed over rather than whatever the API would return.
 
+The change class comes from the event's labels, not from that body. The
+contract's validated output is passed explicitly in the prompt; the model does
+not have to infer whether this is coverage, refactoring or a fix. The regression
+suite exercises all three classes with an issue body that repeats none of them.
+
 That step runs **after** the checkout, and the ordering is asserted: `actions/checkout`
 defaults to `clean: true`, so a snapshot written before it is deleted and the
 model silently falls back on the API this exists to avoid.
@@ -136,6 +143,17 @@ as a new file in an allowed directory and deletes the CI gate.
 `.github/agent-write-boundary.test.sh` runs that exact patch through the exact
 enumeration above, so the suite cannot pass while production regresses.
 
+The workflow checker accepts a deliberately small shell subset, not arbitrary
+Bash. It keeps the command's full spelling, restricts shell execution to the
+exact trusted boundary invocation, and treats `.agent/` paths as data only for
+the patch and pull request body readers. Normalized paths such as
+`./.agent/agent.patch` remain valid data; interpreter flags such as `bash -n`,
+artifact executables and environment imports are refused. Live process
+substitutions and backticks are unsupported and fail closed; quoted examples
+remain data. The mutation suite tests these refusals without executing the
+mutated publishing commands. This is a regression guard for reviewed workflow
+source, not a general-purpose shell sandbox.
+
 `.github/agent-allowed-paths` lists what the agent may write; anything else is
 refused. On top of it sits a deny core the allowlist cannot grant — a floor for
 this skeleton's own guards, not a claim of completeness — in two tiers:
@@ -163,11 +181,15 @@ For a bot pull request there is no such author, and the reviewer would be
 handed a green required check that ran no test and no coverage, in a lane whose
 contract already leaves the production-diff and coverage obligations to them.
 
-So the `agent` job asks `make gate-ready` after the checkout and before the
-model, and refuses with the list of unfilled targets. Before the model, so a
+So the `agent` job runs `bash .github/agent-gate-ready` after the checkout and
+before the model. That script asks `make -s gate-ready` and refuses with the
+list of unfilled targets. Before the model, so a
 project that filled in `.github/agent-allowed-paths` and forgot the `Makefile`
 pays nothing to find out; after the checkout, because the question needs the
-tree. Two consequences worth stating:
+tree. The structural suite requires the exact script invocation and checks
+that neither this step nor the model can bypass its failure. The behavioral
+tests run it with a local fake `make`, asserting the actual arguments, successful
+continuation, and refusal on nonzero exits. Two consequences worth stating:
 
 - **This skeleton cannot run its own lane.** Its gate is placeholders by design,
   so a clone fills them in first. Validating the lane needs a project with a

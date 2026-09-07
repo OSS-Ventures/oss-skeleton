@@ -22,7 +22,7 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
 python3 - "$ROOT" <<'PY'
-import sys, pathlib, re, shlex
+import sys, pathlib, posixpath, re, shlex
 
 try:
     import yaml
@@ -126,47 +126,72 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # `run:` block is a script, not a command line.
 CMD_ALLOWED = {
     "git", "gh", "bash", "echo", "printf", "export", "rm", "mkdir", "test",
-    "exit", "cat", "true", "false", "set",
+    "exit", "true", "false", "set",
     "if", "then", "elif", "else", "fi", "for", "while", "do", "done",
     "case", "esac", "{", "}", "[", "[[",
 }
+GUARD_COMMAND = ["bash", ".github/agent-write-boundary", ".github/agent-allowed-paths"]
+
+def artifact_path(token):
+    """Keep provenance through ./, ../, absolute paths and option=value forms."""
+    value = token.split("=", 1)[-1]
+    normalized = posixpath.normpath(value)
+    if ".agent" in value.split("/") or ".agent" in normalized.split("/"):
+        return normalized
+    return None
 
 def substitutions(line):
-    """(line with every $(...) replaced by a literal, [the inner commands]).
-    `open=$(gh pr list ...)` is an assignment whose command lives inside the
-    substitution, so the inner text is read as a command in its own right.
-    Quote-aware, because the closing paren is not the first one: a `--jq`
-    filter carries `startswith("agent/"))` and a naive scan ends the
-    substitution inside it, leaving an unbalanced quote that shlex rejects."""
-    out, inner, i, n = [], [], 0, len(line)
-    while i < n:
-        if line.startswith("$(", i):
-            depth, i, buf, q = 1, i + 2, "", None
-            while i < n and depth:
-                c = line[i]
-                if q:
-                    if c == q:
-                        q = None
-                    buf += c; i += 1; continue
-                if c in "\"'":
-                    q = c; buf += c; i += 1; continue
-                if line.startswith("$(", i):
-                    depth += 1; buf += "$("; i += 2; continue
-                if c == ")":
-                    depth -= 1; i += 1
-                    if not depth:
-                        break
-                    buf += c; continue
-                buf += c; i += 1
-            inner.append(buf); out.append("SUBSTITUTION")
-        else:
-            out.append(line[i]); i += 1
-    return "".join(out), inner
+    """Extract live $(...) recursively; reject unsupported executable syntax.
+
+    This is a deliberately small shell subset, not a Bash parser. Process
+    substitution and backticks fail closed; quoted examples are just data.
+    Each substitution has its own quoting context, including inside double
+    quotes. A single-quoted $(...) must never become a command here.
+    """
+    def scan(i, closing=False):
+        out, inner, quote = [], [], None
+        while i < len(line):
+            c = line[i]
+            if c == "\\" and quote != "'":
+                out.append(line[i:i + 2]); i += 2; continue
+            if quote == "'":
+                if c == quote:
+                    quote = None
+                out.append(c); i += 1; continue
+            if line.startswith("$(", i):
+                base, nested, i = scan(i + 2, closing=True)
+                inner.extend([base] + nested); out.append("SUBSTITUTION")
+                continue
+            if c == "`" or (not quote and line[i:i + 2] in ("<(", ">(")):
+                raise ValueError("unsupported shell substitution")
+            if c in "\"'":
+                if not quote:
+                    quote = c
+                elif c == quote:
+                    quote = None
+            elif not quote and c == "#" and (i == 0 or line[i - 1].isspace()):
+                out.append(line[i:]); i = len(line); break
+            elif not quote and c == ")":
+                if closing:
+                    return "".join(out), inner, i + 1
+                raise ValueError("unmatched closing parenthesis")
+            elif not quote and c == "(":
+                raise ValueError("unsupported shell grouping")
+            out.append(c); i += 1
+        if closing or quote:
+            raise ValueError("unterminated shell expression")
+        return "".join(out), inner, i
+
+    base, inner, _ = scan(0)
+    return base, inner
 
 def command_words(line):
     """Every command word in one logical line, or None if it cannot be lexed.
     A segment that is only assignments has no command word and yields nothing."""
-    base, inners = substitutions(line)
+    try:
+        base, inners = substitutions(line)
+    except ValueError:
+        return None
     words = []
     for text in [base] + inners:
         try:
@@ -177,9 +202,11 @@ def command_words(line):
         for tok in toks + [";"]:
             if tok in OPERATORS:
                 while segment and ASSIGNMENT.match(segment[0]):
+                    if artifact_path(segment[0]):
+                        return None
                     segment.pop(0)
                 if segment:
-                    words.append((segment[0].rsplit("/", 1)[-1], segment))
+                    words.append((segment[0], segment))
                 segment = []
                 continue
             segment.append(tok)
@@ -333,8 +360,14 @@ for name, job in cred_jobs.items():
             idx["checkout"] = i
         if "issue-body.md" in run:
             idx["snapshot"] = i
-        if "gate-ready" in run:
+        if st.get("id") == "gate":
             idx["gate"] = i
+            check(run.strip() == "bash .github/agent-gate-ready",
+                  "the readiness step calls the tested script, not decorative text")
+            check(st.get("if") == "steps.configured.outputs.ready == 'true'",
+                  "the readiness check runs whenever the model is configured")
+            check(not st.get("continue-on-error"),
+                  "a failed readiness check cannot be ignored")
         if "claude-code-action" in uses:
             idx["model"] = i
     check(idx["snapshot"] is not None,
@@ -359,6 +392,10 @@ for name, job in cred_jobs.items():
             prompt = str((st.get("with") or {}).get("prompt", ""))
             check("issue-body.md" in prompt,
                   "the prompt in `%s` points the model at the snapshot" % name)
+            check("${{ steps.contract.outputs.class }}" in prompt,
+                  "the prompt passes the validated class, not a guess from the body")
+            check(st.get("if") == "steps.configured.outputs.ready == 'true'",
+                  "the model retains the implicit success() guard after readiness")
 
 write_jobs = {n: j for n, j in jobs.items()
               if (j.get("permissions") or {}).get("contents") == "write"}
@@ -400,9 +437,10 @@ for name, job in write_jobs.items():
                 check(word in CMD_ALLOWED,
                       "write job `%s` runs only known commands (`%s` in %s)"
                       % (name, word[:24], line.strip()[:34]))
-                if word in SHELLS and "-c" in segment[1:]:
-                    check(False, "write job `%s` runs no `%s -c` string (%s)"
-                          % (name, word, line.strip()[:40]))
+                if word in SHELLS:
+                    check(segment == GUARD_COMMAND,
+                          "write job `%s` runs only the exact trusted guard invocation"
+                          % name)
                 if word == "gh":
                     args = [a for a in segment[1:] if not a.startswith("-")]
                     gh_calls.append((tuple(args[:2]), line.strip()))
@@ -413,11 +451,18 @@ for name, job in write_jobs.items():
                 # baseline in the job holding the push token. The two
                 # legitimate consumers pass it to a reader: `git apply` and
                 # `gh pr create --body-file`.
-                agentish = [t for t in segment[1:] if t.startswith(".agent")]
-                if agentish and word not in ("git", "gh"):
-                    check(False,
-                          "write job `%s` hands model-authored `%s` to `%s`"
-                          % (name, agentish[0][:28], word))
+                for arg_index, token in enumerate(segment):
+                    path = artifact_path(token)
+                    if path is None:
+                        continue
+                    patch_reader = segment[:4] == ["git", "apply", "--cached", "--whitespace=nowarn"] \
+                        and len(segment) == 5 and arg_index == 4 and path == ".agent/agent.patch"
+                    body_reader = segment[:3] == ["gh", "pr", "create"] \
+                        and arg_index > 3 and segment[arg_index - 1] == "--body-file" \
+                        and path == ".agent/pr-body.md"
+                    check(patch_reader or body_reader,
+                          "write job `%s` uses artifact `%s` only as patch or PR body data"
+                          % (name, token[:48]))
                 if word == "git":
                     sub = git_subcommand(segment)
                     check(sub in GIT_ALLOWED,
@@ -516,6 +561,8 @@ for name, job in write_jobs.items():
             check(guard[:1] == ["bash"],
                   "the guard stage in `%s` is run by bash, not by `%s`"
                   % (name, (guard[:1] or ["nothing"])[0]))
+            check(guard == GUARD_COMMAND,
+                  "the guard invocation has no inert flags, extra arguments or redirects")
             check(".github/agent-write-boundary" in guard,
                   "the guard run in `%s` is the repo copy, not one from the "
                   "patch" % name)

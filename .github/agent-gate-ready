@@ -1,0 +1,13 @@
+#!/bin/bash
+# Refuse placeholders before model invocation. Kept separate so the workflow
+# checker can require this exact call and the regression suite can run it.
+set -euo pipefail
+
+if not_ready=$(make -s gate-ready 2>&1); then
+  echo "the gate is filled in; gate.yml will run it on the pull request"
+else
+  problem="the project gate is not filled in ($(printf '%s' "$not_ready" | head -1)), so gate.yml would skip \`make all\` on the pull request and report success without running it"
+  echo "problem=$problem" >> "$GITHUB_OUTPUT"
+  echo "refused: $problem" >&2
+  exit 1
+fi
