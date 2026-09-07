@@ -9,6 +9,7 @@
       "Bash(git rev-parse:*)",
       "Bash(git fetch:*)",
       "Bash(rg:*)",
+      "Bash(cp .env*)",
       "Bash(gh pr:*)",
       "Bash(gh issue:*)",
       "Bash(terraform plan:*)",

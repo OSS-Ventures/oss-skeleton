@@ -104,12 +104,23 @@ rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"
 
 Those four are the guard's whole mandatory surface **as measured**, and that
 qualifier is the honest part. The table probes *forms*, and its seventeen forms
-concentrate on two of the seventeen `Bash(…)` prefixes in
-`.claude/settings.json`: `git fetch` and `rg`. The other fifteen — `git status`,
+concentrate on two of the eighteen `Bash(…)` prefixes in
+`.claude/settings.json`: `git fetch` and `rg`. The other sixteen — `git status`,
 `git diff`, `git log`, `git show`, `git branch`, `git rev-parse`, `gh pr`,
-`gh issue`, six `terraform` prefixes and `.claude/bin/codex-run` — have no probe,
-so they are **unmeasured, not clean**. Widening the probe is how that changes;
-until it does, the claim these four bound is a claim about `git fetch` and `rg`.
+`gh issue`, `cp .env`, six `terraform` prefixes and `.claude/bin/codex-run` —
+have no probe, so they are **unmeasured, not clean**. Widening the probe is how
+that changes; until it does, the claim these four bound is a claim about
+`git fetch` and `rg`.
+
+`cp .env*` has no probe for a different reason, and it is the honest one: `cp`
+runs no program, so the table's question does not apply to it. What it *does*
+grant is a write — the destination is unconstrained, so an auto-approved
+`cp .env <anywhere the filesystem allows>` can overwrite a file with credential
+content, and neither the hook nor the permission matcher bounds that. It is on
+the allowlist because pipeline step 1 mandates exactly one copy per worktree and
+the prefix is narrow enough to cover little else; the destination is the part
+nobody is checking, and this paragraph is the alternative to pretending
+otherwise.
 
 **Gaps deliberately not guarded, and the reason is the same for all of them:**
 `terraform` is allowlisted at six prefixes and terraform executes programs —
@@ -200,8 +211,13 @@ almost never: it forks `git` and `find`, and a hook pays that on every matching
 tool call. `git` runs rarer still — only when the project root's own path
 carries a `worktrees/` segment.
 
-Copying the files in is `cp`, which the allowlist does not cover, so it prompts a
-human once per worktree.
+Copying the files in is `cp`, and the allowlist carries exactly one prefix for
+it: `Bash(cp .env*)`, so `cp .env worktrees/lot-a/` runs without a prompt and
+`cp` on anything else still asks. `.codex/rules/default.rules` mirrors it as
+`["cp", ".env"]`; the two matchers cannot be made identical — a string prefix
+also covers `.env.local`, argv tokens do not — so Codex prompts where Claude
+Code does not, which is the safer side of the asymmetry. What that prefix grants,
+and what nothing bounds, is above.
 
 **Three refusals of legitimate work, all fail-closed and all deliberate**, since
 the block message names the exemption but not which condition failed: a parent

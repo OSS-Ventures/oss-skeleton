@@ -19,6 +19,15 @@ prefix_rule(pattern = ["gh", "pr"], decision = "allow", justification = "Reposit
 prefix_rule(pattern = ["gh", "issue"], decision = "allow", justification = "Repository pull request workflow is allowed")
 prefix_rule(pattern = ["rg"], decision = "allow", justification = "Repository search is allowed")
 
+# The one copy pipeline step 1 mandates, per worktree. Narrow on purpose: the
+# source must be an env file, so `cp` on anything else still prompts. The two
+# sides cannot match exactly — settings.json says `Bash(cp .env*)`, a string
+# prefix that also covers `.env.local`, while this matches argv tokens and so
+# covers `cp .env <dest>` only. Codex therefore prompts where Claude Code does
+# not; a wider token rule here would be the looser of the two, which is the
+# wrong direction for a rule about credentials.
+prefix_rule(pattern = ["cp", ".env"], decision = "allow", justification = "Seeding a lot worktree with its env file (AGENTS.md pipeline step 1)")
+
 # The only Codex entry point here, and deliberately the only one allowlisted.
 # `codex exec` itself is NOT allowed: .codex/config.toml sets sandbox_mode =
 # "workspace-write", so a bare prefix would authorise a write-capable session on
