@@ -35,6 +35,32 @@ bash_case() {
     fi
 }
 
+# write <want: allow|block> <file_path> [Write|Edit]
+# CLAUDE_PROJECT_DIR is set explicitly: the worktree exemption is relative to the
+# project root, and $(pwd) is whatever ran the suite. $WRITE_PROJECT is the root
+# in force — the fixtures below point it at temp trees, because the symlink and
+# root-is-a-worktree shapes need real files on disk to be tested at all.
+write_case() {
+    local want="$1" path="$2" tool="${3:-Write}" out rc got
+    out=$(jq -n --arg p "$path" --arg t "$tool" \
+        '{tool_name:$t, tool_input:{file_path:$p, content:"x"}}' \
+        | env CLAUDE_PROJECT_DIR="$WRITE_PROJECT" bash "$HOOK" 2>&1)
+    rc=$?
+    if [ "$rc" -eq 2 ]; then got="block"; else got="allow"; fi
+
+    if [ "$got" = "$want" ]; then
+        echo "  ok   $want: $tool $path"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL want $want, got $got: $tool $path"
+        echo "       ${out:0:130}"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+REPO="$(cd "$(dirname "$HOOK")/../.." && pwd)"
+WRITE_PROJECT="$REPO"
+
 echo "dangerous-actions-blocker:"
 
 # --- hook bypass, refused ------------------------------------------------
@@ -403,6 +429,118 @@ bash_case allow 'git push origin HEAD:refs/heads/main'
 # operand position. So the two cases above pin an unread ref, not an unread
 # command line.
 bash_case block 'git push --exec=/tmp/evil origin main'
+
+# --- Edit/Write: secret files, and the per-lot copies that must stay writable
+# The repo-root file carries the real credentials, and nothing an agent does may
+# rewrite it.
+write_case block "$REPO/.env"
+write_case block "$REPO/.env.production"
+write_case block "$REPO/credentials.json" Edit
+# Case-folded: a case-insensitive clone opens the same file under this spelling,
+# and the exact match let it through.
+write_case block "$REPO/SECRETS.YML"
+write_case block "$REPO/.ENV" Edit
+# One list entry was mixed-case, so folding the filename made it unmatchable —
+# the fold has to cover every entry, and both spellings of this one say so.
+write_case block "$REPO/serviceAccountKey.json"
+write_case block "$REPO/SERVICEACCOUNTKEY.JSON"
+# The rest of the Edit/Write surface, unchanged by the exemption.
+write_case allow "$REPO/src/config.ts"
+write_case block "/etc/hosts"
+# The exemption is anchored to this project's root. A worktrees/ tree belonging
+# to nobody — under a temp dir, which the write boundary allows on its own
+# account — is not a lot of ours.
+write_case block "${TMPDIR:-/tmp}/worktrees/lot-a/.env"
+
+# A worktree's copy is the whole point: AGENTS.md pipeline step 1 requires each
+# lot to get its own ports and database, which means editing the copy it was
+# handed. The tree is real on disk here because the escapes are symlinks, and a
+# lexical check passed all three of them.
+FIX=$(mktemp -d)
+mkdir -p "$FIX/worktrees/lot-a/apps/api"
+: > "$FIX/.env"
+: > "$FIX/worktrees/lot-a/.env.local"
+ln -s "$FIX" "$FIX/worktrees/lot-a/out"        # a directory link back out
+ln -s "$FIX/.env" "$FIX/worktrees/lot-a/.env"  # the leaf itself is a link out
+# The hard link gets its own source file. Linking $FIX/.env would raise *its*
+# link count, and the symlink case below resolves to that same inode — it would
+# then pass on the link check whatever the physical-path check did, and a
+# `pwd -P` → `pwd -L` regression would ship green.
+: > "$FIX/other-secret"
+ln "$FIX/other-secret" "$FIX/worktrees/lot-a/.env.staging"  # same inode, no tell
+WRITE_PROJECT="$FIX"
+write_case allow "$FIX/worktrees/lot-a/.env.local"
+write_case allow "$FIX/worktrees/lot-a/apps/api/.env" Edit
+write_case block "$FIX/.env"
+write_case block "$FIX/worktrees/lot-a/out/.env"
+write_case block "$FIX/worktrees/lot-a/.env"
+write_case block "$FIX/worktrees/lot-a/.env.staging"
+write_case block "$FIX/worktrees/../.env"
+write_case block "$FIX/worktrees/lot-a/../../.env"
+rm -rf "$FIX"
+
+# The project root can itself be a lot worktree — step 1 says to run from inside
+# it — and then there is no worktrees/ segment below it to match. The fixture is
+# a real `git worktree add` at the mandated `<repo>/worktrees/<name>`, because
+# the exemption needs the path *and* git to agree: everything read out of `.git`
+# is writable by the tool this guard governs, and the path is the half an agent
+# cannot choose.
+WT=$(mktemp -d)
+git init -q "$WT/main" 2>/dev/null
+git -C "$WT/main" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$WT/main" worktree add -q "$WT/main/worktrees/lot-a" -b lot-a 2>/dev/null
+git -C "$WT/main" worktree add -q "$WT/elsewhere" -b lot-b 2>/dev/null
+WRITE_PROJECT="$WT/main/worktrees/lot-a"
+write_case allow "$WT/main/worktrees/lot-a/.env"
+# A real worktree parked outside <repo>/worktrees/ — which step 1 forbids — gets
+# no exemption. Fail closed on a layout the rule does not allow.
+WRITE_PROJECT="$WT/elsewhere"
+write_case block "$WT/elsewhere/.env"
+# The repo the worktree belongs to is not a worktree.
+WRITE_PROJECT="$WT/main"
+write_case block "$WT/main/.env"
+# The forge that killed the git-only version: `.git/gitdir` is not a protected
+# name and sits inside the write boundary, so one Write in an ordinary checkout
+# made git's own back-pointer name that checkout and opened the whole project.
+printf '%s/main/.git\n' "$WT" > "$WT/main/.git/gitdir"
+mkdir -p "$WT/main/src"   # the parent must exist, or the case blocks for that
+write_case block "$WT/main/.env"
+write_case block "$WT/main/src/secrets.yml"
+rm -f "$WT/main/.git/gitdir"
+# A hand-written .git file claiming to be a worktree, including one whose path
+# carries a worktrees/ segment — the string match this replaced said yes to both.
+mkdir -p "$WT/spoof" "$WT/worktrees/proj/sub"
+printf 'gitdir: %s/main/.git/worktrees/lot-a\n' "$WT" > "$WT/spoof/.git"
+printf 'gitdir: %s/worktrees/proj/.git/modules/sub\n' "$WT" > "$WT/worktrees/proj/sub/.git"
+WRITE_PROJECT="$WT/spoof"
+write_case block "$WT/spoof/.env"
+WRITE_PROJECT="$WT/worktrees/proj/sub"
+write_case block "$WT/worktrees/proj/sub/.env"
+# The whole forge, on a project root that is not a repo at all: every file git
+# reads to answer "is this a linked worktree" is one an agent can Write. The
+# path is what refuses it — this root is not under a worktrees/ segment, and an
+# agent cannot move its own project root. docs/guards.md names what is left.
+mkdir -p "$WT/nogit/fake/objects" "$WT/nogit/fake/refs"
+printf 'ref: refs/heads/main\n' > "$WT/nogit/fake/HEAD"
+printf '%s/nogit/.git\n' "$WT" > "$WT/nogit/fake/gitdir"
+printf 'gitdir: %s/nogit/fake\n' "$WT" > "$WT/nogit/.git"
+WRITE_PROJECT="$WT/nogit"
+write_case block "$WT/nogit/.env"
+rm -rf "$WT"
+WRITE_PROJECT="$REPO"
+
+# The list only works while every entry is lowercase — a mixed-case one can
+# never equal a folded filename, which is how serviceAccountKey.json went
+# unprotected for a cycle. Assert the property, not just the entry that broke.
+bad_entries=$(sed -n '/^    PROTECTED_FILES=(/,/^    )$/p' "$HOOK" \
+    | grep -oE '"[^"]+"' | tr -d '"' | grep -E '[A-Z]' || true)
+if [ -z "$bad_entries" ]; then
+    echo "  ok   every PROTECTED_FILES entry is lowercase"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL PROTECTED_FILES entries a folded filename can never match: $bad_entries"
+    FAIL=$((FAIL + 1))
+fi
 
 # --- fail open -----------------------------------------------------------
 # No jq: the hook must be a no-op rather than a wall. Shadowing jq with a failing

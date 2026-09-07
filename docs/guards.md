@@ -136,7 +136,7 @@ stops the next person checking.
 
 | Hook | Event | Blocks |
 | ---- | ----- | ------ |
-| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Destructive commands, publishes, Git-hook bypasses, git options and config keys that name a program, writes to secret files, writes outside the project |
+| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Destructive commands, publishes, Git-hook bypasses, git options and config keys that name a program, writes to secret files outside a lot worktree, writes outside the project |
 | `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | An `ExitPlanMode` with no finished Codex challenge behind it |
 
 Both **fail open** when `jq` is missing. Every tokenised Bash check additionally
@@ -148,6 +148,83 @@ than its true positives.
 
 `ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` widens
 the write boundary. Do not edit the script for that.
+
+**A secret-bearing filename** (`.env` and its variants, `credentials.json`, an
+SSH key, `.netrc`, `secrets.yml`) is refused for `Edit` and `Write` — except
+inside a lot's worktree, where it is allowed. That worktree is handed a copy of
+those files at creation and AGENTS.md pipeline step 1 then requires giving each
+lot its own ports and database, which means writing the copy; the tree is
+gitignored and is removed with the lot. The repo-root file, the one carrying the
+real credentials, stays refused.
+
+**The name is matched case-folded**, for the reason
+`.github/agent-write-boundary` folds its own deny core: on a case-insensitive
+macOS or Windows clone `SECRETS.YML` and `secrets.yml` are one file, and the
+exact comparison this replaced allowed the first spelling straight onto the real
+credentials, no worktree involved.
+
+Three shapes of the exemption are worth knowing, because a lexical version had
+two demonstrated escapes and one demonstrated false refusal:
+
+- **Physical paths decide it.** The write's parent directory is resolved with
+  `cd … && pwd -P` and compared against the resolved worktree root, and the leaf
+  must be neither a symlink nor a hard link. A lexical match let
+  `worktrees/lot-a/link-out/.env` and a `worktrees/lot-a/.env` symlinked to the
+  root file through to rewrite the real credentials — both scored `rc=0` on that
+  version. A hard link is the same inode with none of the tells, and `cp -l`
+  plants one, so a leaf with more than one link gets no exemption; a copied env
+  file has exactly one. A parent that does not exist yet resolves to nothing and
+  gets no exemption either: fail closed, and no existing secret file lives at
+  such a path anyway.
+- **The project root can be the worktree.** Step 1 says to run every command
+  from inside it, so `CLAUDE_PROJECT_DIR` is often the lot's own root and there
+  is no `worktrees/` segment below it to match. Nothing read out of `.git`
+  settles this on its own, because every file under it is writable by the very
+  tool the check governs: matching a `gitdir:` line for `/worktrees/` exempted
+  any root that claimed one, and asking git instead was no better — a single
+  `Write` of `.git/gitdir` in an ordinary checkout made git's own back-pointer
+  name that checkout, and the root file went from `block` to `allow`. So two
+  independent things must agree. The **path**, which no agent can choose: step 1
+  puts every lot at `<repo>/worktrees/<name>` and forbids anywhere else, and a
+  real worktree parked elsewhere is refused rather than trusted. And **git**: a
+  `.git` that is a *file* — a main checkout's is a directory, and `Edit`/`Write`
+  cannot replace a directory with a file — whose admin dir carries a `gitdir`
+  back-pointer naming this very root, which rejects a `.git` file pointing at
+  somebody else's admin dir.
+- **It is anchored to this project.** Someone else's `worktrees/` tree — under
+  `/tmp`, say, which the write boundary allows on its own account — is not a lot
+  of ours and is refused.
+
+The whole exemption is computed only when the filename is protected, which is
+almost never: it forks `git` and `find`, and a hook pays that on every matching
+tool call. `git` runs rarer still — only when the project root's own path
+carries a `worktrees/` segment.
+
+Copying the files in is `cp`, which the allowlist does not cover, so it prompts a
+human once per worktree.
+
+**Three refusals of legitimate work, all fail-closed and all deliberate**, since
+the block message names the exemption but not which condition failed: a parent
+directory that does not exist yet (create it first — `Write` would have created
+it), a worktree outside `<repo>/worktrees/`, and `git` failing or absent (a
+container, a stripped `PATH`, `safe.directory` on a worktree owned by another
+uid) when the project root *is* the worktree. The exemption is a convenience;
+losing it costs a prompt, not the work.
+
+**A project root with no `.git` at all is outside the guarantee.** Every file git
+reads to answer "is this a linked worktree" is one an agent can write, so where
+`.git` does not already exist as a directory, a fabricated git dir plus a `.git`
+file forges the answer — the path condition then carries the whole check, and it
+holds only because an agent cannot move its own project root. It does not arise
+in a clone of this skeleton: AGENTS.md § Setup opens with `git config
+core.hooksPath .githooks`, so the root is a repo and its `.git` is a directory.
+
+**The bound, stated rather than implied:** this check governs `Edit` and `Write`,
+so what it refuses is those two tools. A link or a `.git` file planted through
+Bash — or a link planted between the check and the write — is outside it, and
+always was: `cp`, `mv` and `ln` reach a secret file directly, and no path check
+run before a write can see one appear after it. Bash is the other layers' job,
+and for a secret file it is the human's prompt.
 
 ## Named gaps, asserted by the suite
 
