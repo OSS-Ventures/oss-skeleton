@@ -782,15 +782,15 @@ rest of this section still tells it which parts of the work are worth separating
 
 **The rule is about capability tiers, not about model names.** Fan-out goes to
 the cheapest model that can do it; the work and the judgement go to the most
-capable one available. Names date fast — these are the current instantiation, not
-the rule:
+capable one available; the review goes to the tier the diff earns (§ Reviewer
+tiers). Names date fast — these are the current instantiation, not the rule:
 
 | Phase | Tier | This project's pick |
 | ----- | ---- | ------------------- |
 | Research & fan-out (step 0) | cheapest that can search and summarise | **Sonnet**, `medium` effort — `Agent` tool `model: "sonnet"` |
 | Spec & plan (step 1) | most capable | **Fable** — `claude-fable-5-1` |
 | Build (step 2) | most capable, and **delegated** | an **Opus** sub-agent **per lot**, in parallel, not done inline |
-| Code review (step 4) | most capable, **and not the agent that built it** | `oss-reviewer` on **Opus**, pinned in its frontmatter, driven by the main agent |
+| Code review (step 4) | matched to the diff, **and not the agent that built it** | `oss-reviewer` **and** the Codex reviewer, cross-challenged; the Claude side is Opus by default, Sonnet where § Reviewer tiers says so, driven by the main agent |
 
 The last two rows carry the part that is not about cost: the agent that built the
 slice is never the agent that reviews it.
@@ -815,6 +815,8 @@ spawns `oss-reviewer`, so of course that part is delegated — what stays with t
 main agent is everything the sub-agent must not decide:
 
 - **which depth** — ordinary cycle or `full-review`;
+- **which tier** the Claude reviewer runs at (§ Reviewer tiers) — a reviewer
+  picking its own model is picking how hard its own work gets looked at;
 - **which findings survive** — every one is a claim to verify against the real
   code, and a reviewer is a bad judge of its own claim;
 - **whether another cycle is owed** (§ Review cycle).
@@ -826,9 +828,12 @@ self-classification § Review cycle already refuses when it says to read the
 re-review decision off the shape of the diff rather than off the fixer's account
 of their own fix.
 
-- **Ordinary review cycle** (§ Review cycle) — the default, for a small change.
-- **`full-review`** — three doors, all listed in § full-review: the user asked,
-  the diff crosses the threshold there, or your own judgement says the change
+- **Ordinary review cycle** (§ Review cycle) — the default, for a small change
+  that was not built in lots.
+- **`full-review`** — **standing for anything built in lots**, with no door to
+  come through: once per lot, once on the assembled diff (§ Review cycle). For
+  anything else, three doors, all listed in § full-review: the user asked, the
+  diff crosses the threshold there, or your own judgement says the change
   warrants it (a key feature, a critical debug). None needs per-change
   permission; the third one names its reason in the report.
 
@@ -866,7 +871,8 @@ of step 0.
 
 ## Review cycle
 
-Driven directly, not through a slash command: implement → spawn the
+The ordinary cycle, for a change that was not built in lots. Driven directly,
+not through a slash command: implement → spawn the
 **oss-reviewer** sub-agent on the complete diff → challenge its findings against
 the real code → fix what survives → repeat while a finished cycle still finds
 something → freeze → docs → gate on the way to the commit (step 7, once —
@@ -881,14 +887,58 @@ either:
 
 | What is being reviewed | Who runs it | Budget |
 | ---------------------- | ----------- | ------ |
-| One lot, on its own branch, before it merges | the integrator, spawning `oss-reviewer` | **one review, once.** Not a cycle. Its fixes buy no second pass |
-| The assembled diff, after every lot has merged | the integrator | **three cycles maximum**, at the depth the three doors in § full-review decide — a `full-review` when the PR is critical |
+| One lot, on its own branch, before it merges | the integrator, running `full-review` scoped to the lot | **one review, once** — both reviewers, cross-challenged, the Claude side at the lot's tier. Not a cycle. Its fixes buy no second pass |
+| The assembled diff, after every lot has merged | the integrator | **`full-review` on Opus, always** — no door to come through — then **at most two more cycles**, each owed only by the re-review rule below |
 
 Neither budget is spent from the other: five lots cost five lot reviews *plus*
 the assembled loop, and a lot review is never a reason to shorten that loop.
 
+**Both reviewers once beats one reviewer three times.** A lot review used to be a
+single `oss-reviewer` pass, and its weakness was never the model — it was that
+nothing argued against what came back, so a hallucinated guard and a real defect
+arrived in one table wearing the same confidence. The cross-challenge in the
+`full-review` skill is what separates them, and it earns more on a lot than a
+second pass would: a lot's single pass is the only reading that code gets before
+the next wave builds on it.
+
+**The two cycles after the assembled review are conditional, not budgeted.** The
+re-review rule below decides whether either is owed, and a tests-and-docs-only
+fix spends neither — so the common shape is one review, not three. Three finished
+reviews of the assembled diff stays the ceiling.
+
+### Reviewer tiers
+
+**The Claude reviewer's model is read off the diff, not fixed.** `oss-reviewer`
+pins `opus` in its frontmatter, so the tier is chosen by passing `model:
+"sonnet"` on the `Agent` call and by nothing else. The override is **downward
+only**, which is the direction that fails safe: forget it and you get the more
+careful reviewer, not the cheaper one. Codex's own model is its config's business
+and is not varied here.
+
+| The diff is | Tier |
+| ----------- | ---- |
+| On any `any` row of the threshold table in § full-review: `terraform/`, `.githooks/`, `.claude/hooks/`, a new public interface, whatever this project cannot get wrong | **Opus** |
+| Carrying an invariant no single test states — concurrency, a parser, a permission check, a state machine, money | **Opus** |
+| The assembled diff of a lot-built feature | **Opus**, always — a composition defect is the one no lot review could have seen |
+| Presentation front-end: components, layout, styling, copy, a story or a snapshot | **Sonnet** |
+| Mechanical: config, fixtures, a rename, a generated file, a scripted refactor | **Sonnet** |
+| Anything you had to deliberate over to place | **Opus** |
+
+**Front-end is a default, not a tier.** The rows are read against what the code
+*does*, never the directory it sits in: a component that interpolates untrusted
+HTML, decides what a user may see, or holds a token is on the second row and gets
+Opus whatever else is in that folder. The Sonnet rows exist because a layout
+defect is cheap to find late and an authorisation defect is not — not because
+front-end code is simple.
+
+**Name the tier in the report.** A review whose model is not stated cannot be
+weighed, and the cheap tier is precisely the one a reader wants told about. It is
+also what makes the retry rule below checkable: "say which model actually ran"
+needs a declared model to differ from.
+
 **A lot gets one review, and it is not a cycle.** When a lot's builder finishes,
-and before that lot is merged, spawn `oss-reviewer` with two things: the
+and before that lot is merged, run `full-review` scoped to the lot — both
+reviewers and the cross-challenge, one pass. `oss-reviewer` needs two things: the
 worktree's **absolute path** and the lot's **base commit**. Both are needed — a
 linked worktree shares the repo's refs, so `main...HEAD` inside one still spans
 every wave merged before this lot, and a sub-agent inherits no working directory
@@ -906,8 +956,8 @@ plan, and re-briefing a finished builder to fix its own review is the
 self-classification that section refuses.
 
 The assembled diff then enters the loop above, and **that is where the
-three-cycle cap lives** — not per lot. Its depth is whatever the three doors in
-§ full-review say. **A lot review is not a cheaper substitute for it**: a defect
+three-cycle cap lives** — not per lot. It opens at full depth and on Opus, with
+no door to come through. **A lot review is not a cheaper substitute for it**: a defect
 in how two lots compose only exists once they are composed, and an integrator's
 edit inside a lot's own files — a seam that had to move, a conflict that had to
 be resolved — is reviewed there and nowhere else. What a lot review buys is the
@@ -1039,8 +1089,10 @@ happened, not for a long one.
 ### full-review
 
 The **`full-review` skill** (`.claude/skills/full-review/`) runs `oss-reviewer`
-on Opus and the Codex built-in reviewer concurrently on the same diff, then hands
-**each side's findings to the other model to be refuted**. You referee what
+and the Codex built-in reviewer concurrently on the same diff, then hands
+**each side's findings to the other model to be refuted**. The Claude side's
+model comes from § Reviewer tiers — Opus unless the diff earns Sonnet, and Opus
+always on an assembled diff. You referee what
 survives: every finding verified against the real code, rejections quoted, drops
 reported, and the surviving fixes committed and pushed to the PR. The skill is
 the procedure; this section is the authority on *when* it runs.
@@ -1048,8 +1100,14 @@ the procedure; this section is the authority on *when* it runs.
 **One pass by default** — the cross-challenge is what a second cycle used to buy.
 A second cycle runs only if the fixes touched production code.
 
-It costs two full reviews plus a challenge pass, so it is not the default. **Three
-doors:**
+**Anything built in lots needs no door.** § Review cycle makes this the standing
+shape there: one scoped run per lot at the lot's tier, then one on the assembled
+diff on Opus, then at most two conditional cycles. The doors below are for a
+change that was **not** built in lots, where the ordinary single-reviewer cycle
+is still the default.
+
+For that change it costs two reviews plus a challenge pass, so it is not the
+default. **Three doors:**
 
 - **The user asked** — `/full-review`, or "double review this", "have Codex and
   Opus both look at it" in their own words.
@@ -1076,6 +1134,11 @@ Any one trigger is enough; tune per project:
 Tests, fixtures and docs do not count toward the counts: a large test file is not
 a large risk, and counting it would make the threshold trip on exactly the diffs
 § Review cycle says to stop reviewing.
+
+**Which tier the Claude side runs at is a separate question from whether this
+skill runs at all** — § Reviewer tiers answers the first, the doors the second. A
+`full-review` at Sonnet is still a full review: two reviewers and a
+cross-challenge, which is the whole of what a door buys.
 
 Below every trigger, the ordinary review cycle is the default — but door three is
 open, and a small diff in the wrong place is exactly what it is for. What keeps
