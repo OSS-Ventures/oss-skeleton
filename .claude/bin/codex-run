@@ -4,6 +4,7 @@
 #
 #   codex-run review [--base <branch> | --uncommitted]   the built-in reviewer
 #   codex-run ask "<prompt>"                             free-form, read-only
+#   codex-run challenge "<prompt>"                       ask, recorded as a plan challenge
 #   codex-run check                                      CLI present and new enough
 #
 # Why a script instead of the raw commands in the docs: every one of these
@@ -38,7 +39,7 @@ CODEX_MIN_VERSION="0.146.0"
 die() { printf 'codex-run: %s\n' "$1" >&2; exit 1; }
 
 usage() {
-    sed -n '5,7p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '5,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -75,7 +76,7 @@ sha256() {
 
 MODE="${1:-}"; shift 2>/dev/null || true
 case "$MODE" in
-    review|ask) ;;
+    review|ask|challenge) ;;
     # Everything above this line already ran: the CLI is on PATH and meets the
     # floor, or we died. `make doctor` asks for exactly that and nothing more,
     # rather than re-implementing the comparison and drifting from it.
@@ -99,9 +100,13 @@ case "$MODE" in
         CMD=(codex exec review --json "${SCOPE_ARGS[@]}")
         PROMPT="review ${SCOPE_ARGS[*]}"
         ;;
-    ask)
+    ask|challenge)
+        # Same invocation, two modes. `challenge` exists so the receipt says what
+        # the run was for: the plan gate accepts nothing else, and `ask` is also
+        # how AGENTS.md § Codex refutes review findings and asks for a second
+        # opinion, so accepting it would make any free-form turn a challenge.
         PROMPT="${1:-}"
-        [ -n "$PROMPT" ] || die "ask needs a prompt"
+        [ -n "$PROMPT" ] || die "$MODE needs a prompt"
         CMD=(codex exec --json --sandbox read-only -c model_reasoning_effort=high "$PROMPT")
         ;;
 esac
