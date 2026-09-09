@@ -28,12 +28,15 @@ mkdir -p "$RECEIPTS" "$SESSIONS"
 
 marker_for() { echo "$TMPROOT/claude-plan-challenged-$1"; }
 
-# receipt <thread> [cwd] [age-seconds]
+# receipt <thread> [cwd] [age-seconds] [kind]
+# `kind` defaults to the one the gate accepts. Every other value is a case, not
+# a variation: the gate's job is to tell a plan challenge from any other Codex
+# run that happened to finish here.
 receipt() {
-    local thread="$1" cwd="${2:-$PROJECT_DIR}" age="${3:-60}"
+    local thread="$1" cwd="${2:-$PROJECT_DIR}" age="${3:-60}" kind="${4:-challenge}"
     {
         echo "thread_id=$thread"
-        echo "kind=ask"
+        echo "kind=$kind"
         echo "cwd=$cwd"
         echo "finished_at=$(( $(date -u +%s) - age ))"
     } >"$RECEIPTS/$thread"
@@ -72,7 +75,7 @@ run_case() {
 echo "plan-challenge-gate:"
 
 # No marker at all: the ordinary first call.
-run_case 'no marker denies, with the commands' s1 deny 'codex-run ask'
+run_case 'no marker denies, with the commands' s1 deny 'codex-run challenge'
 
 # The case the thread id exists for. An empty marker is what `touch` leaves, and
 # accepting it taught that a deny is cleared by manufacturing the evidence file.
@@ -106,7 +109,7 @@ echo "thread-noroll" >"$(marker_for s6)"
 run_case 'a receipt with no Codex rollout denies' s6 deny 'no session rollout'
 
 # Malformed rather than absent: must deny, and must not crash on the arithmetic.
-{ echo "thread_id=thread-bad"; echo "cwd=$PROJECT_DIR"; echo "finished_at=soon"; } >"$RECEIPTS/thread-bad"
+{ echo "thread_id=thread-bad"; echo "kind=challenge"; echo "cwd=$PROJECT_DIR"; echo "finished_at=soon"; } >"$RECEIPTS/thread-bad"
 rollout thread-bad
 echo "thread-bad" >"$(marker_for s7)"
 run_case 'an unparseable finish time denies' s7 deny 'no readable finish time'
@@ -122,6 +125,30 @@ run_case 'a finished challenge in this project allows' s8 allow
 # Whitespace around the id is the shape `echo` leaves; it must not read as empty.
 printf '  thread-real \n' >"$(marker_for s9)"
 run_case 'a padded id still allows' s9 allow
+
+# The hole this suite was written blind to: the gate read the receipt's checkout
+# and its age but never what the run *was*, so a `codex-run review` finished in
+# the same session satisfied a plan challenge. 12 such receipts were on disk in
+# the clone where this was found.
+receipt thread-review "$PROJECT_DIR" 60 review
+rollout thread-review
+echo "thread-review" >"$(marker_for s14)"
+run_case 'a review receipt is not a plan challenge' s14 deny 'kind=review'
+
+# `ask` is refused for the same reason one step smaller. AGENTS.md § Codex uses
+# it for refuting review findings and for second opinions, so accepting it would
+# make any free-form turn count as a challenge.
+receipt thread-ask "$PROJECT_DIR" 60 ask
+rollout thread-ask
+echo "thread-ask" >"$(marker_for s15)"
+run_case 'a free-form ask receipt is not a plan challenge' s15 deny 'kind=ask'
+
+# A receipt with the line absent rather than wrong — a hand-written one, or one
+# from before codex-run recorded the mode. Absent must not read as acceptable.
+{ echo "thread_id=thread-nokind"; echo "cwd=$PROJECT_DIR"; echo "finished_at=$(date -u +%s)"; } >"$RECEIPTS/thread-nokind"
+rollout thread-nokind
+echo "thread-nokind" >"$(marker_for s16)"
+run_case 'a receipt with no kind at all denies' s16 deny 'kind=<none>'
 
 # Fails open on leg 2 only: --ephemeral runs, or a custom CODEX_HOME, persist no
 # session to look at. The receipt checks still stand.

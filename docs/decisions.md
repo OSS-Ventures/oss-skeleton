@@ -507,3 +507,66 @@ twice as expensive per lot. The tier table is what pays for it — a Sonnet lot
 review plus Codex is not obviously dearer than the Opus single pass it replaces —
 but that is an argument, not a measurement, and no benchmark here compares the
 two. The counts that would settle it are still the ones that entry names.
+
+## The plan gate never read what the Codex run was, so a review satisfied it
+
+`.claude/hooks/plan-challenge-gate.sh` checked the receipt's `cwd`, its
+`finished_at` against a two-hour window, and the rollout Codex wrote. It never
+checked the `kind` the receipt had carried since the launcher was written. So any
+`codex-run` finishing in the checkout inside the window passed the plan gate, and
+the one that actually occurs is `codex-run review`: **a code review counted as a
+plan challenge.** Measured in the clone where it was found —
+`cat .codex-runs/receipts/* | grep '^kind=' | sort | uniq -c` — 12 `kind=review`
+beside 11 `kind=ask`.
+
+This is the third time this one hook has proved less than the prose above it
+claimed. The first was an empty marker anyone could `touch`; the second a probe
+through a `node` the hooks could not find. Both entries are above. The pattern
+worth naming is not the hook's: **each version checked the evidence's shape and
+not its subject**, and each time the gap was found by someone looking at
+something else.
+
+**How it was found**, because the route matters more than the bug. A proposal was
+on the table to give § Plan challenge a *second adversary* — Codex plus a Claude
+sub-agent — after the review path gained two reviewers. The proposal was put to
+both. Both rejected it, and the Codex leg rejected it by arguing that enforcement
+should be fixed before an unenforced leg is added — which is when the missing
+`kind` check surfaced. The proposal was dropped and this replaced it.
+
+### What was rejected, and by what argument
+
+- **The second adversary itself.** Four grounds survived verification. It named
+  no run it would have caught, which is the rule the entry above leaves; its two
+  cited precedents both record the two adversaries *agreeing*, on rejection,
+  rather than one catching what the other missed; § Reviewer tiers cannot
+  classify a plan, because it is read from what code does and a plan has no diff
+  yet; and the tier default it proposed was already the rule. The deeper one:
+  both recorded defects in this path are enforceability, and the answer proposed
+  for them was a leg nothing could enforce.
+- **A canonical plan hash, validated by the hook.** Codex's own alternative, and
+  the most attractive rejected idea here. It cannot work while § Plan challenge
+  requires folding surviving objections into the plan: the plan reaching
+  `ExitPlanMode` is then *by design* not the plan that was challenged, so strict
+  matching would deny exactly those plans whose challenge did something. The
+  bound is stated in `AGENTS.md` instead, per § Hooks.
+- **Accepting `kind=ask`.** One character cheaper and it narrows the hole rather
+  than closing it: § Codex spends `ask` on refuting review findings and on second
+  opinions, so the gate would still take any free-form turn. A dedicated mode
+  makes the receipt state what it was for.
+
+### Two things the review found that the fix rests on
+
+Both came from mutation, not from reading, and both are now pinned by tests
+rather than by comments.
+
+- **`kind=` must be written before `cwd=` and `run_dir=`.** With
+  `CODEX_RUNS_DIR=".../runs\nkind=challenge"`, the receipt really does end up
+  with two `kind=` lines; the gate's `head -1` reads the genuine one only because
+  the launcher writes it first. Reorder that block and the leg is spoofable with
+  an environment variable.
+- **A deny message rewritten to satisfy an assertion is not automatically an
+  inverted fix, and this one was forced.** The message read `was a "review" run`
+  and `jq --arg` JSON-encodes the quotes, so no test could assert it without
+  guessing the escaping. It reads `was kind=review` now, and the three cases
+  assert three distinct modes where they had shared one substring — so any two of
+  them could previously have been deleted with the suite still green.

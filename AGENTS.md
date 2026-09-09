@@ -1104,8 +1104,15 @@ plugin system, so a project-level `.codex/hooks.json` is silently inert.
 hand the plan over):
 
 ```bash
-.claude/bin/codex-run ask "<challenge prompt + full plan text>"
+.claude/bin/codex-run challenge "<challenge prompt + full plan text>"
 ```
+
+**`challenge`, not `ask`.** The same invocation, and the gate accepts nothing
+else. `ask` is also how § Codex refutes review findings and asks for a second
+opinion, so a gate that took it would count any free-form Codex turn
+as a plan challenge. It took anything at all until recently — the receipt carried
+the mode and nothing read it, so a `codex-run review` finishing in the checkout
+passed the plan gate (`docs/decisions.md`).
 
 Ask it to attack, not to approve: wrong assumptions, constraints missed, a
 simpler approach that makes most of the plan unnecessary, what breaks first in
@@ -1118,9 +1125,16 @@ human sees the disagreement rather than a plan that quietly absorbed it.
 `.claude/hooks/plan-challenge-gate.sh` holds the door: it denies until the
 marker names a Codex thread this repo can show actually ran here (`echo
 <thread-id> > "$MARKER"`), then consumes it, so the gate denies once per plan and
-cannot loop. Two legs — a `codex-run` receipt and the rollout Codex itself wrote
-— and both fail-open conditions are in `docs/codex.md`. Read the gate for what it
-is: **a stop for a rushed agent, never for a determined one.**
+cannot loop. Three legs — what the run *was*, a `codex-run` receipt, and the
+rollout Codex itself wrote — and every fail-open condition is in `docs/codex.md`.
+
+**What it proves, and what it does not.** It proves a challenge run finished in
+this checkout inside the window. It does **not** prove *which plan* was
+challenged, and a plan hash cannot close that here: this section requires folding
+the surviving objections into the plan, so the plan reaching `ExitPlanMode` is by
+design **not** the plan that was challenged — strict matching would deny exactly
+those plans whose challenge did something. Read the gate for what it is: **a stop
+for a rushed agent, never for a determined one.**
 
 A trivial or purely mechanical plan still gets a challenge: say in the plan that
 it was trivial and keep the challenge short. The gate asks for evidence that one
