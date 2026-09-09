@@ -464,3 +464,46 @@ portability, and a representation nobody has written — not a checklist that
 never held them. Both claims were put to Codex and to a Fable sub-agent, which
 agreed on this one and disagreed elsewhere; the counts that would settle any of
 it remain the ones the entry above names, and are still unmeasured.
+
+## Reviewer model read off the diff, and both reviewers on every lot
+
+Two changes to § Review cycle, both **requested**, neither derived from a run
+that went wrong — the same honest status the parallel-lots entry above carries,
+and for the same reason: a skeleton has no feature builds to replay.
+
+**A lot now gets both reviewers instead of one.** The per-lot budget is unchanged
+at one pass; what changed is that the pass is a scoped `full-review` — Codex and
+`oss-reviewer`, each side's findings handed to the other to refute — rather than
+a single `oss-reviewer` call. The argument for it does not depend on model
+quality: a lone reviewer's findings arrive unchallenged, so a hallucinated guard
+and a real defect land in the same table with the same confidence, and the
+integrator pays a verification pass on both. The lot is also the place where that
+costs most, because its single pass is the only reading the code gets before the
+next wave builds on it.
+
+**The assembled diff starts at that depth rather than choosing it.** It was
+"three cycles maximum, at the depth the three doors decide"; it is now one
+`full-review` on Opus, then at most two further cycles, each owed only by the
+re-review rule. Three finished reviews stays the ceiling, so the cap did not
+move — what moved is which review is mandatory and which are conditional. The
+common shape is now one review, not three, because a tests-and-docs-only fix
+buys no cycle and the cross-challenge is what a second cycle used to be for.
+
+**The Claude reviewer's model is now read off the diff** (§ Reviewer tiers) where
+it was pinned to Opus for every review. The override is deliberately downward
+only — `oss-reviewer` still pins `opus` in its frontmatter, and Sonnet is an
+explicit `model:` argument — so the failure mode of forgetting it is the dearer
+reviewer, not the cheaper one. The requested example was "front-end reviews could
+be Sonnet"; what landed is narrower, because a directory is not a risk level: the
+tier is read from what the code *does*, and a component that interpolates
+untrusted HTML or decides what a user may see is on the Opus row whatever folder
+it sits in.
+
+**What this costs, stated because the entry above already flagged the risk.** The
+parallel-lots entry says that if a lot review never catches a defect the
+integrated cycle would have caught anyway, "the lot review is ceremony and the
+per-lot cap should be zero rather than one". This change makes that ceremony
+twice as expensive per lot. The tier table is what pays for it — a Sonnet lot
+review plus Codex is not obviously dearer than the Opus single pass it replaces —
+but that is an argument, not a measurement, and no benchmark here compares the
+two. The counts that would settle it are still the ones that entry names.

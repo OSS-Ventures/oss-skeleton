@@ -1,6 +1,6 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project oss-reviewer on Opus and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff crosses the size and sensitivity threshold in AGENTS.md § full-review, or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which of the three in the report. Not the default review for a small change.
+description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Standing for anything built in lots: once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff crosses the size and sensitivity threshold in AGENTS.md § full-review, or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which door in the report. Not the default review for a small change.
 ---
 
 # Full review
@@ -11,7 +11,9 @@ Two reviewers on one diff, each one's findings handed to the other to refute, an
 
 **User-triggered, for cost — not for permission.** Codex runs freely elsewhere (`AGENTS.md` § Codex); this skill is expensive, spending two full reviews plus a challenge pass on every finding.
 
-An agent may invoke it through **three doors** (`AGENTS.md` § full-review holds the authoritative version):
+**A change built in lots comes through no door at all.** `AGENTS.md` § Review cycle makes this skill the standing shape there — one scoped run per lot before it merges, then one on the assembled diff — so the doors below apply to a change that was *not* built in lots.
+
+For that change, an agent may invoke it through **three doors** (`AGENTS.md` § full-review holds the authoritative version):
 
 1. **The user asked** — `/full-review`, or "give this a full review", "double review this", "have Codex and Opus both look at it" in their own words.
 2. **The diff crosses the threshold in `AGENTS.md` § full-review** — a file count, a line count, and a short list of paths this project cannot get wrong. A standing authorisation, so no per-change permission is needed.
@@ -33,19 +35,32 @@ git diff --stat main...HEAD
 git status --short
 ```
 
-Pick the Codex scope from the tree: dirty → `--uncommitted`, clean → `--base main`. Both reviewers must see the same set of files, so state that set explicitly in the Opus prompt.
+Pick the Codex scope from the tree: dirty → `--uncommitted`, clean → `--base main`. Both reviewers must see the same set of files, so state that set explicitly in the Claude reviewer's prompt.
 
 If the tree carries modified files unrelated to the branch's work, list them separately and say they are out of scope — a finding against pre-existing work attributed to this branch wastes a fix cycle.
+
+**Scoping a lot run.** A lot is reviewed in its own worktree, against its own base, and the caller has both. Run every command from inside the worktree and pass the absolute path *and* the base to `oss-reviewer`: a linked worktree shares the repo's refs, so `main...HEAD` inside one spans every wave already merged, and a sub-agent resolves every path against the main repo until the worktree path anchors it.
+
+```bash
+cd <absolute worktree path>
+git diff --stat <base>...HEAD
+.claude/bin/codex-run review --base <base>     # the lot's base ref, not main
+```
+
+**A lot run ends at §6.** It gets one pass — §7 decides no cycle for it, and §8 pushes nothing, because the lot has no PR: the integrator fixes what survived in the worktree and merges the lot into the feature branch. Everything from §2 to §6 is identical.
 
 ## 2. Launch both — in one message
 
 Concurrency is the point; two tool calls in a single message, never sequentially.
 
-**Opus review** — the `oss-reviewer` agent. Its frontmatter pins `opus`, so no `model` override is needed:
+**The Claude review** — the `oss-reviewer` agent, at the tier `AGENTS.md` § Reviewer tiers gives this diff. Its frontmatter pins `opus`, so Opus needs no override and Sonnet is an explicit one:
 
 ```
 Agent(subagent_type: "oss-reviewer", prompt: "<scope + file list + what the branch is trying to do>")
+Agent(subagent_type: "oss-reviewer", model: "sonnet", prompt: "<same>")   # presentation front-end, or a mechanical diff
 ```
+
+An assembled lot diff is Opus whatever its lots ran at — a composition defect is the one no lot review could have seen. **Name the tier you ran in the report**; a review whose model is not stated cannot be weighed.
 
 **Codex review** — `.claude/bin/codex-run`, the repo's only Codex entry point (`AGENTS.md` § Codex, and `docs/codex.md` for the flags it pins):
 
@@ -66,21 +81,21 @@ Read the `output=` path the run printed. Poll spaced out, not in a tight loop.
 
 **Codex returns prose, not JSON** — `[P1] summary — path:line` blocks with a paragraph each. `--output-schema` is accepted on the review path and then ignored (openai/codex#38545), so do not add it and do not write a parser expecting objects.
 
-If the run exits non-zero or returns nothing usable, say so and continue with the Opus findings alone — one reviewer's silence is a fact to report, not a reason to stall.
+If the run exits non-zero or returns nothing usable, say so and continue with the Claude reviewer's findings alone — one reviewer's silence is a fact to report, not a reason to stall.
 
 ## 4. Cross-challenge — each finding goes to the other model
 
-A reviewer is a bad judge of its own claim. Send **Codex's findings to Opus to refute, and Opus's findings to Codex to refute** — the model that did not write the claim is the one that argues against it.
+A reviewer is a bad judge of its own claim. Send **Codex's findings to the Claude reviewer to refute, and its findings to Codex to refute** — the model that did not write the claim is the one that argues against it.
 
 Batch per side, not per finding: one call carrying that side's whole list. Both calls go out in a single message.
 
-**Codex findings → Opus:**
+**Codex findings → the Claude reviewer:**
 
 ```
-Agent(subagent_type: "oss-reviewer", prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
+Agent(subagent_type: "oss-reviewer", model: <same tier as §2>, prompt: "Refute each of these findings against the real code. For each: quote the code that confirms or refutes it, and state a concrete failure (inputs/state → wrong output) or say there is none. Default to REFUTED when uncertain. <findings>")
 ```
 
-**Opus findings → Codex** — `ask` is correct here (a free-form claim, not a diff review); it forces `--sandbox read-only`:
+**Claude findings → Codex** — `ask` is correct here (a free-form claim, not a diff review); it forces `--sandbox read-only`:
 
 ```bash
 .claude/bin/codex-run ask "Refute each of these findings against the real code in this repo. For each: quote the code that confirms or refutes it, and give a concrete failure scenario or say there is none. Default to REFUTED when uncertain. <findings>"
@@ -124,7 +139,7 @@ In that order, and the order is the point: **docs come after the last cycle, not
 - Only tests, fixtures, or docs → **no second cycle.** Nothing a reviewer reads has changed in a way that can hide a defect.
 - Any production source file → **run §2–§6 once more** on the new diff. New code is unreviewed code, and a fix is exactly where a regression gets introduced.
 
-Three cycles maximum, and **only a finished review counts as a cycle** — a run that died, hit a rate limit, or fell back to another model is a retry (`AGENTS.md` § Review cycle). Stop earlier the moment a finished cycle produces no surviving finding. Report which branch you took: "fixes were tests and docs only — no second cycle" is a decision the reader needs, not a silent skip. Hitting the cap writes a named residual into the PR's `## Limitations`.
+This pass plus **at most two more cycles** — three finished reviews of the assembled diff, and **only a finished review counts as a cycle**: a run that died, hit a rate limit, or fell back to another model is a retry (`AGENTS.md` § Review cycle). The two are conditional on the rule above, not a budget to spend, so the common shape is one review. A lot run does not reach this section at all (§1). Stop earlier the moment a finished cycle produces no surviving finding. Report which branch you took: "fixes were tests and docs only — no second cycle" is a decision the reader needs, not a silent skip. Hitting the cap writes a named residual into the PR's `## Limitations`.
 
 **Once no cycle is owed, write the docs (§8), then run `make all` once** on the tree you are about to commit — the same single run pipeline step 7 asks for, not an extra one for the review (`AGENTS.md` § Gate). Green is not optional and not assumed: report what it printed, including the coverage number.
 
