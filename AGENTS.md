@@ -247,8 +247,10 @@ Three rules, and they are what stop this becoming ceremony:
 
 - **A task is the size of a commit or a PR**, never the size of a thought. If a
   task cannot be finished and merged on its own, it is a heading, not a task.
-- **Tick it when it is merged**, not when it is written. A checklist ticked at
-  write time tracks intent, and intent is the one thing nobody needed recording.
+- **Tick it when it is merged**, not when it is written — step 10 is where that
+  happens, and the PR that merges names which tasks it delivered (step 9). A
+  checklist ticked at write time tracks intent, and intent is the one thing
+  nobody needed recording.
 - **Do not decompose a small feature.** A change that did not warrant an issue
   does not warrant a checklist; twelve tasks on a two-hour change is the failure
   mode this borrows *from*, not the reason to borrow it.
@@ -477,6 +479,22 @@ that never needed one (step 1) links nothing and says so in a line:
   record while the work is half done, and the PRs that follow have nothing left
   to hang off.
 
+**Then name the tasks it delivers**, on the line after the link — the issue's
+checklist items, in the words the issue uses:
+
+```markdown
+Refs #19 — delivers "the write boundary" and "its own suite"
+```
+
+One line, **never a copy of the checklist**: the issue holds the list, the PR
+says which of it just landed. Two lists are two things to keep in sync, which is
+the same objection step 1 makes to an issue that only restates one PR. What this
+buys is step 10 ticking without re-reading the diff to guess what got done.
+
+A PR that delivers no whole task says that instead. It is not a problem to fix
+in the PR — it means a task was cut too coarse, and seeing it is how the next
+plan cuts better.
+
 The link goes in the **PR body, not the commit message** — step 7 still forbids
 an issue-reference footer, and the two rules are one decision, not a
 contradiction. Commits describe a change, the PR describes the work, the issue
@@ -502,30 +520,52 @@ PR is theirs too, for the same reason: it ends the record.
 record that the work landed; leaving it open says the opposite. Everything below
 happens *after* the human merges.
 
-Half of this is automatic and half is not, which is the whole reason the step
-exists:
+**Three things happen to the issue, and only the first is ever automatic.** The
+step exists because the other two are not, and because the first one arriving on
+its own is what makes them easy to forget:
 
-- `Closes #<n>` — GitHub closes the issue itself when the PR merges into the
-  default branch. Nothing to do.
-- `Refs #<n>` — closes nothing, by design. So after that merge, **look at the
-  issue and decide**: fully delivered → close it; work remaining → leave it open
-  and say what is left.
+- **Its state.** `Closes #<n>` — GitHub closes the issue when the PR merges into
+  the default branch, so there is nothing to do to the state. `Refs #<n>` closes
+  nothing, by design: after that merge, **look at the issue and decide** — fully
+  delivered → close it; work remaining → leave it open.
+- **Its checklist.** Tick the tasks the PR delivered, the ones its body named
+  (step 9), and only those. This is the moment step 1's *tick it when it is
+  merged* refers to, and it is the one part of the record nothing else in this
+  pipeline produces. An unticked checklist on a half-delivered issue reads as no
+  progress at all, which is worse than having no checklist.
+- **Its comment.** Always, on every issue a merge touched — closed or still
+  open, `Closes` or `Refs`. A state change is not a record: it says the issue
+  ended, never what landed.
 
-Either way, **close it with a comment**, never silently:
+**Never silently, and not the same command in both cases.** Reaching for `close`
+on an issue GitHub already closed is the usual slip:
 
 ```bash
-gh issue close <n> --comment "$(cat <file>)"
+gh issue comment <n> --body-file <file>          # already closed by `Closes`, or staying open
+gh issue close   <n> --comment "$(cat <file>)"   # you are the one closing it, after `Refs`
 ```
 
-One short paragraph: what landed, which PRs delivered it, and anything the plan
-promised that was dropped or deferred — with the reason. An issue that closes
-without a word ends the record mid-sentence, and the plan it held is exactly what
-the next reader came for.
+The second is inline where step 1 and step 9 forbid it, because `gh issue close`
+has no `--body-file`. That is the flag's limit and not an exception to the rule —
+the body is still written to a file first, so the two paths carry the same text.
+
+One short paragraph either way: what landed, which PRs delivered it, and anything
+the plan promised that was dropped or deferred, with the reason. On an issue
+staying open, add what is left. An issue that closes without a word ends the
+record mid-sentence, and the plan it held is exactly what the next reader came
+for.
 
 Two failures, opposite and both easy: **closing an issue a merge only partly
 delivered**, because a PR merging feels like finishing; and **leaving a delivered
 issue open** because the interesting part is over. Read the issue against what
 actually shipped, not against how done the work feels.
+
+**`Closes` is a hazard as much as a convenience**, and it is the first failure
+arriving by itself: GitHub acts on the keyword, not on the work. A `Closes` that
+should have been a `Refs` shuts a live plan the moment the PR merges, nothing
+warns you, and the checklist it was holding stops being anywhere a reader looks.
+So the keyword is chosen at step 9 against what the PR actually finishes — and if
+it was chosen wrong, reopening the issue is part of this step.
 
 **Then clean up, in the same sitting.** A merged PR leaves the feature branch and
 every `lot/*` branch and worktree it spawned, and nothing collects them:
