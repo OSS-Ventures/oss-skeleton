@@ -87,8 +87,23 @@ denies until the marker `${TMPDIR:-/tmp}/claude-plan-challenged-<session>` names
 a Codex thread this repo can show actually ran here, then consumes the marker,
 so it denies once per plan and cannot loop.
 
-Two legs, because neither is enough alone:
+Three legs, because none is enough alone:
 
+0. **The mode.** The receipt's `kind` must be `challenge`. Absent counts as
+   wrong, so a hand-written receipt cannot pass by omitting the line, and the
+   comparison is exact rather than a prefix — `challenger` and `CHALLENGE` are
+   both refused. This leg is newer than the other two and the reason is in
+   `docs/decisions.md`: the receipt always carried the mode, nothing read it, and
+   a `codex-run review` therefore satisfied the plan gate. `ask` is refused as
+   well, because `AGENTS.md` § Codex spends it on refuting review findings and on
+   second opinions.
+
+   It is checked first, and that ordering is load-bearing in one direction only:
+   `codex-run` writes `kind=` ahead of every field whose value an invoker can
+   influence, so a newline smuggled through `CODEX_RUNS_DIR` appends a *second*
+   `kind=` line that `head -1` never reads. `.claude/bin/codex-run.test.sh` pins
+   that order, because a reordering of that block would make this leg spoofable
+   with an environment variable.
 1. **The receipt** `.codex-runs/receipts/<thread-id>`, written by `codex-run`
    only after a finished run. Its `cwd` must be this checkout and its
    `finished_at` within `MAX_AGE_SECONDS` (two hours), so a challenge from

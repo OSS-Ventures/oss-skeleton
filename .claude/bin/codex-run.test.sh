@@ -123,6 +123,7 @@ fi
 
 STUB_MODE=ok run 'an unknown mode shows usage' nonzero -- frobnicate
 STUB_MODE=ok run 'ask with no prompt refuses' nonzero -- ask
+STUB_MODE=ok run 'challenge with no prompt refuses' nonzero -- challenge
 STUB_MODE=ok run 'review with a bogus scope refuses' nonzero -- review --sideways
 
 # --- the happy path -------------------------------------------------------
@@ -140,6 +141,29 @@ case "$LAST_OUT" in *"thread_id=thread-stub-1"*) echo "  ok   and prints the thr
 # ask must be read-only: .codex/config.toml sets workspace-write, so the flag is
 # the only thing standing between a challenge pass and a writable session.
 check 'ask forces --sandbox read-only' grep -q -- '--sandbox read-only' "$LAST_ARGV"
+
+# --- the challenge mode --------------------------------------------------
+# It is `ask` with one difference, and that difference is the only thing the plan
+# gate reads: a receipt saying what the run was for. Assert the line, not the
+# behaviour it shares with ask.
+STUB_MODE=ok run 'a finished challenge succeeds' 0 -- challenge "attack this plan"
+CHALLENGE_RECEIPT="$LAST_RUNS/receipts/thread-stub-1"
+check 'recording kind=challenge, which is what the plan gate reads' \
+    grep -q '^kind=challenge$' "$CHALLENGE_RECEIPT"
+check 'challenge forces --sandbox read-only, like ask' \
+    grep -q -- '--sandbox read-only' "$LAST_ARGV"
+
+# `kind=` must stay AHEAD of every field whose value an invoker can influence:
+# `cwd` comes from the checkout and `run_dir` from CODEX_RUNS_DIR, so a newline
+# smuggled through either appends a SECOND `kind=` line. The plan gate reads
+# `head -1`, so the genuine line wins — but only because it is first. Reorder
+# that block and leg 0 becomes spoofable with an environment variable, which is
+# why the order is a test rather than a comment.
+line_of() { grep -n "^$1=" "$CHALLENGE_RECEIPT" | head -1 | cut -d: -f1; }
+check 'writes kind= before cwd=, which the checkout supplies' \
+    [ "$(line_of kind)" -lt "$(line_of cwd)" ]
+check 'writes kind= before run_dir=, which CODEX_RUNS_DIR supplies' \
+    [ "$(line_of kind)" -lt "$(line_of run_dir)" ]
 
 # Assert the whole argv, not a substring. "no prompt argument" cannot be written
 # as a negative grep: `-o <file>` legitimately trails --base, so any pattern loose
