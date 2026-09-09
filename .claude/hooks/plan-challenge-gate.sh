@@ -4,20 +4,27 @@
 #
 # Denies ExitPlanMode until the marker names a Codex thread this repo can show
 # actually ran here. The agent runs the challenge with `.claude/bin/codex-run
-# ask`, writes the thread id into the marker, retries; the retry is allowed and
-# the marker is consumed.
+# challenge`, writes the thread id into the marker, retries; the retry is allowed
+# and the marker is consumed. `ask` is the same invocation and is NOT accepted:
+# see leg 0.
 #
 # The thread id is the whole point. The first version took an empty file the
 # agent created with `touch`: that proves nothing, and it teaches something
 # worse — that the way past a `deny` is to manufacture the evidence, a habit
 # which generalises to every guard added later.
 #
-# Two checks, because neither is sufficient alone:
+# Three checks, because none is sufficient alone:
 #
+#   0. The receipt's `kind`, which must be `challenge`. The receipt always
+#      carried the mode and nothing read it, so any codex-run finishing here
+#      inside the window passed — a `codex-run review` most of all. Absent counts
+#      as wrong. `ask` is refused too: AGENTS.md § Codex uses it for refuting
+#      review findings and for second opinions, so accepting it would make any
+#      free-form turn a challenge.
 #   1. The receipt `.codex-runs/receipts/<thread-id>`, written by codex-run only
-#      after the run exited 0 with a terminal turn.completed. It carries the cwd
-#      and a finish time, so a run from another checkout or from last month does
-#      not count. It is self-issued, and therefore forgeable.
+#      after the run exited 0 with a terminal turn.completed. It carries the
+#      mode, the cwd and a finish time, so a run from another checkout or from
+#      last month does not count. It is self-issued, and therefore forgeable.
 #   2. The rollout Codex itself wrote under ~/.codex/sessions for that thread id.
 #      This is the leg the agent does not author. It is found with `find`, never
 #      a `**` glob: these hooks run under macOS Bash 3.2, where `shopt -s
@@ -74,7 +81,7 @@ deny() {
 }
 
 INSTRUCTIONS="1. Send the plan to Codex to be argued against — read-only, in the background:
-   .claude/bin/codex-run ask \"<challenge prompt + full plan text>\"
+   .claude/bin/codex-run challenge \"<challenge prompt + full plan text>\"
 2. It prints thread_id=<id> and output=<path>. Read that file for the objections.
 3. Fold the surviving objections into the plan, and list what you rejected and why.
 4. Record the thread: echo <thread-id> > \"$MARKER\" — then call ExitPlanMode again.
@@ -104,6 +111,21 @@ if [ ! -f "$RECEIPT" ]; then
     deny "No codex-run receipt for thread \"$THREAD\", so this plan has no finished challenge behind it.
 
 codex-run writes a receipt only after the run exits 0 with a terminal turn.completed — a thread that opened and died leaves none.
+
+$INSTRUCTIONS"
+fi
+
+# Leg 0 - what the run WAS. The receipt has always recorded the mode and nothing
+# read it, so any codex-run that finished here inside the window satisfied a plan
+# challenge. `codex-run review` is the one that actually occurred: 12 such
+# receipts sat on disk in the clone where this was found, beside 11 `ask`. Absent
+# counts as wrong, so a hand-written receipt cannot pass by omitting the line.
+RECEIPT_KIND=$(sed -n 's/^kind=//p' "$RECEIPT" | head -1)
+if [ "$RECEIPT_KIND" != "challenge" ]; then
+    rm -f "$MARKER"
+    deny "The run behind thread \"$THREAD\" was kind=${RECEIPT_KIND:-<none>}, not a plan challenge.
+
+Use codex-run challenge, which is ask recorded as a challenge. A review, or a free-form ask used for something else, is not evidence that this plan was argued against.
 
 $INSTRUCTIONS"
 fi
