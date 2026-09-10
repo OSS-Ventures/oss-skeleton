@@ -155,7 +155,7 @@ section of this file is growing into reference material, it belongs in a doc.
 
 | Doc | Covers |
 | --- | ------ |
-| `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's two legs |
+| `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
 | `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
@@ -483,7 +483,7 @@ that never needed one (step 1) links nothing and says so in a line:
 checklist items, in the words the issue uses:
 
 ```markdown
-Refs #19 — delivers "the write boundary" and "its own suite"
+Refs #<n> — delivers "<one checklist item, in the issue's words>" and "<the next>"
 ```
 
 One line, **never a copy of the checklist**: the issue holds the list, the PR
@@ -727,6 +727,17 @@ Rules:
   figure. Provenance, not proof — a command can be pasted without being run, and a
   figure so decorated carries more authority than a bare one — but it leaves a
   population somebody else can inspect and re-derive.
+- **A count of this repo's own files, checks or cases does not go in prose.** It
+  is the one figure class that rots with nobody touching the sentence: the file
+  changes, the number does not, and the command quoted beside it is what a reader
+  uses to disprove you. Provenance is not enough here — name the command and let
+  it answer. A doc claiming "306 cases" while the suite prints 318 is worse than
+  a doc that never counted, because the first one spends the reader's trust.
+  **A comparison rots the most quietly** — "under two thirds", "about half" —
+  since re-running the quoted command does not re-check the adjective. Keep the
+  figure only where the number *is* the finding, such as a review's counts or a
+  version floor, and write it in the past tense tied to the run that produced it,
+  where it stays true.
 - Conventional commit types: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
   `chore:`, `perf:`, `ci:`. Git rules live in pipeline step 7.
 
@@ -1159,7 +1170,7 @@ dependency (§ Setup) and **`.claude/bin/codex-run` is the only way this repo
 calls it** — never `codex exec` directly, whose flags have six ways of silently
 doing something other than what they look like. `docs/codex.md` is the
 reference: config layering, the trap table, the launcher's contract, the plan
-gate's two legs, and the permission split.
+gate's three legs, and the permission split.
 
 **Codex may be invoked on your own initiative** — no human authorisation needed.
 Reach for it when a second, differently-wrong model earns its cost: challenging a

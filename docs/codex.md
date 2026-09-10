@@ -15,7 +15,7 @@ the truth:
 
 ```bash
 cd <repo> && codex doctor | grep -A1 '✓ config'   # → gpt-5.6-sol, the project file
-cd ~       && codex doctor | grep -A1 '✓ config'   # → gpt-5.6-terra, the user file
+cd ~       && codex doctor | grep -A1 '✓ config'   # → whatever ~/.codex sets
 ```
 
 Project `.codex/rules/` is loaded too — `codex exec --help` on `--ignore-rules`:
@@ -125,7 +125,8 @@ no session to find. A broken hook must never strand you in plan mode. Read the
 gate for what it is: **a stop for a rushed agent, never for a determined one.**
 Remove the hook entry from `.claude/settings.json` to turn it off.
 
-Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh`, thirteen fixtures.
+Self-test: `bash .claude/hooks/plan-challenge-gate.test.sh`, which prints its
+own count — it said thirteen here until the `kind` leg above added to it.
 The ones that carry the design: an empty marker, a receipt from another checkout,
 a receipt outside the age window, and a perfectly shaped receipt with no rollout
 behind it. The two failures that shaped this design — an empty marker anyone
