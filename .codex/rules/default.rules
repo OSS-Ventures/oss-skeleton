@@ -42,6 +42,11 @@ prefix_rule(pattern = ["terraform", "show"], decision = "allow", justification =
 # prompt identify a diff instead of a filename (AGENTS.md § Applying).
 prefix_rule(pattern = [".claude/bin/tf-apply", "plan"], decision = "allow", justification = "planning is read-only")
 prefix_rule(pattern = [".claude/bin/tf-apply", "check"], decision = "allow", justification = "reports toolchain state only")
+# The launcher runs from the Terraform working directory, which AGENTS.md puts one
+# level down, so the relative path a working invocation uses is ../ — the root
+# form above never matched it.
+prefix_rule(pattern = ["../.claude/bin/tf-apply", "plan"], decision = "allow", justification = "planning is read-only")
+prefix_rule(pattern = ["../.claude/bin/tf-apply", "check"], decision = "allow", justification = "reports toolchain state only")
 # `plan:*` does auto-approve `tf-apply plan -destroy`. That is deliberate — a
 # destroy plan still has to be read and its digest confirmed before anything
 # applies — but it is worth knowing that the plan half of the deferred destroy
