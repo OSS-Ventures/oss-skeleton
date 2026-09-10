@@ -703,6 +703,9 @@ Rules:
   state between tests. A test that *can* reach a live service is non-hermetic
   even if today's fixture happens to keep it unreachable.
 - Coverage is a floor, not a target. 80% of meaningless assertions is 0%.
+- Structure a test Arrange-Act-Assert, and name it for the behavior it pins
+  (`returns empty array when no rows match`), never for the function under test
+  (`test getRows`) — the name is what a failure report shows first.
 
 ## Conventions
 
@@ -712,6 +715,10 @@ Rules:
 - Validate at system boundaries (user input, API responses, file content).
 - No secrets in source. Config through one typed module, never scattered
   `process.env` / `os.environ` reads.
+- Naming: `camelCase` for variables and functions, `PascalCase` for types,
+  interfaces and components, `UPPER_SNAKE_CASE` for constants, a boolean
+  prefixed `is`/`has`/`should`/`can`, a custom hook prefixed `use`. The
+  `<placeholder>` convention in this file is the one deliberate exception.
 - **A comment that restates a rule owned by a named constant or function points to
   it — it never paraphrases it.** `see IDENTITY_FACTORS` cannot be wrong and cannot
   drift; a paraphrase does both the moment that constant changes, silently, because
@@ -740,6 +747,32 @@ Rules:
   where it stays true.
 - Conventional commit types: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
   `chore:`, `perf:`, `ci:`. Git rules live in pipeline step 7.
+
+## Security
+
+Checked at review time by `oss-reviewer`'s context-loading table
+(§ Review cycle) — auth/tokens/crypto, an HTTP route's middleware chain, a
+database query — not by a second, separately-run checklist that nobody
+actually re-reads before committing. The substance of that table, so a human
+skimming a diff has it without opening the agent file:
+
+- No secret, key, or credential in source, a fixture, or a log line — through
+  the one typed config module (above), never inline.
+- Every query against a datastore is parameterized; never built by
+  concatenating untrusted input into a query string.
+- Output rendered as HTML is escaped, or comes from a templating layer that
+  escapes by default; untrusted input never reaches `innerHTML` or its
+  equivalent unsanitized.
+- An HTTP route carries the authorization check and the rate limiting it
+  needs — read off the diff and its middleware chain, never assumed from a
+  sibling route that happens to have one.
+- An error surfaced to a caller never repeats a secret, a stack trace, or an
+  internal path; log the detail server-side and return a generic message.
+
+**Found one anyway?** Stop before shipping anything else. Fix it, rotate
+whatever secret was exposed, and check the rest of the diff — and adjacent
+code with the same shape — for the same defect: one instance of a pattern is
+rarely the only one.
 
 ## Infrastructure — Terraform, no exceptions
 
