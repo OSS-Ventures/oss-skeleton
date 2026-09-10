@@ -31,8 +31,11 @@ because the stub it ran was a `.mjs` executed *through* `node`.
 
 Two lessons kept. **A fail-open promise is only as good as the case that strips
 the tool from `PATH`** — every hook suite now has one. And the better fix was
-removing the subprocess rather than adding a check for it: the gate reads two
-files and shells out to nothing.
+removing the subprocess rather than adding a check for it: the gate reads its
+evidence out of two files instead of probing a process for it. It still shells
+out to `jq`, `sed`, `find` and friends — that is the fail-open `docs/guards.md`
+documents — and the contrast that mattered was with the plugin probe, not with
+`/bin`.
 
 ## Codex: the plugin gave way to a repo-owned launcher
 
@@ -747,7 +750,8 @@ is a stronger guarantee than the one claimed — but the reasons were wrong, and
 they were repeated in three files.
 
 That is § Conventions' rule about a "because X" being checked against X, applied
-to the one paragraph that justified deleting a hundred and sixty lines. **A
+to the one paragraph that justified deleting a hundred and sixty lines — the
+launcher's 284 down to 124, before three review cycles put 63 back. **A
 deletion argued from a mechanism nobody measured is not cheaper than the code it
 removes; it is the same debt in a shorter form.**
 
@@ -816,9 +820,12 @@ have been the wrong move.
 **The suite's own hygiene fix was undone by the fix that shipped with it.** Cycle
 2 scrubbed `TF_CLI_ARGS*` inside the test harness's `run()` — and in the same
 commit added a scenario that builds its own `env` line, bypassing it. With
-`TF_CLI_ARGS_plan` exported, `make harness` is **85 passed, 3 failed** on a
-developer's machine and green in CI, which is the `stat -f '%OLp'` failure of
-attempt 3 in mirror image. This is the fifth cycle this one class has appeared
+`TF_CLI_ARGS_plan` exported, the `tf-apply` suite **printed 85 passed, 3 failed**
+on a developer's machine while CI stayed green — the `stat -f '%OLp'` failure of
+attempt 3 in mirror image. Past tense on purpose: the condition no longer
+produces it, and the figure was over an 88-case suite that is no longer 88. (The
+first version of this sentence said `make harness` *is* 85/3, which no command
+prints — `make harness` runs six suites and never sums them.) This is the fifth cycle this one class has appeared
 in. It is now unset **once, in the suite**, where a new scenario cannot forget
 it: the fix belonged to the file, not to the function, and a per-call-site fix
 for a per-process problem is what kept it alive.
