@@ -154,7 +154,18 @@ the argument for not reading an overlap count as a quality score. The cycle that
 found the most, cycle 3, is the one where a rate limit meant neither reviewer was
 the one the pipeline specifies.
 
-The suite is 163 cases, from 27. Each shape above is one of them.
+That review run grew the suite from 27 cases to 125, and each shape above is one
+of them — the figure at its last cycle, not the file's total today. Extract the
+hook and its suite at `610482f` and run it; the 163 an earlier version of this
+line claimed belongs to `0312a9c`, a later and unrelated change that closed the
+git option-execution class documented under the next heading.
+
+That correction is the rule in § Conventions catching its own author. The
+present-tense total was true when written, so it read as safe; rewriting it into
+the past tense without re-deriving it moved 38 cases onto the wrong commit and
+made a false attribution out of a stale number, which is worse. A count of this
+repo's own cases is not made safe by a tense — it is made safe by naming the run
+and the command that reproduces it.
 
 ## `Bash(git fetch:*)` opened arbitrary execution, and the guard closed it
 

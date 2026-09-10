@@ -118,12 +118,20 @@ the write boundary. Do not edit the script for that.
   arrive inside a client's argument or a heredoc where there is no command word.
   A commit message mentioning `DROP TABLE` is refused; `git commit -F <file>` is
   the way through, which pipeline step 7 asks for anyway.
-- **The fork bomb** is a substring too. Nobody writes that one as prose.
+- **The fork bomb** is a substring too. Nobody writes that one as prose — so
+  the suite pins a prose mention of it, the way it pins one for the SQL
+  patterns. An invocation would block under a prefix match as well and pin
+  nothing.
 - **`eval`** is not inspected. `sh -c` and `env -S` are, by name, so a shell this
-  repo has not listed carries a command string past the checks.
+  repo has not listed carries a command string past the checks. The suite pins
+  `eval npm publish` as allowed, beside the same payload under `sh -c` and
+  `timeout`, which the guard does resolve.
 - **Branch names are not parsed here.** Shell syntax makes that incomplete by
-  construction, which is why that guard lives in Git.
+  construction, which is why that guard lives in Git: `.githooks/protected-branches`
+  reads the resolved remote ref off `pre-push`'s stdin, where the remote name and
+  the shell syntax used never matter. The suite pins a forced push and a refspec
+  push to `main` as allowed at this layer.
 
 The suite asserts each of these, so a future fix has to update a test rather
-than discover the gap: `bash .claude/hooks/dangerous-actions-blocker.test.sh`,
-163 cases.
+than discover the gap. Run it and read the count off its last line:
+`bash .claude/hooks/dangerous-actions-blocker.test.sh`.
