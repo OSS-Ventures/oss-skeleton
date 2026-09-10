@@ -711,6 +711,14 @@ Rules:
 
 - Immutability by default: return new values, do not mutate inputs.
 - Files stay focused (~400 lines, 800 hard max); organize by feature, not by type.
+- Functions stay small — roughly 50 lines is the signal to split, not a hard cap
+  the way file size is. Nesting past four levels gets restructured with early
+  returns or a guard clause rather than another `if`.
+- A repeated or non-obvious literal gets a named constant; a well-known one
+  (an HTTP status, `0`/`-1` as an index, a single-use local whose name already
+  says what it is) does not — `oss-reviewer`'s own "skip these" list refuses to
+  flag those, so a rule demanding them here would fight the reviewer that
+  enforces it.
 - Errors handled explicitly at every level — never silently swallowed.
 - Validate at system boundaries (user input, API responses, file content).
 - No secrets in source. Config through one typed module, never scattered
