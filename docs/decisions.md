@@ -570,3 +570,142 @@ rather than by comments.
   guessing the escaping. It reads `was kind=review` now, and the three cases
   assert three distinct modes where they had shared one substring — so any two of
   them could previously have been deleted with the suite still green.
+
+## `terraform apply` moved to the agent, and the first four attempts were too big
+
+§ Applying said "You never run `apply`." The human asked for that to change,
+having been shown the mechanism argument behind it, and reaffirmed. What follows
+is not the decision — that was theirs — but the four shapes it took before one
+was small enough to be right.
+
+**What the old rule was protecting.** Neither form of `apply` leaves a usable
+confirmation: a bare one re-plans, so what runs is not what was shown, and a
+saved one skips the prompt because Terraform *"interprets the act of passing the
+plan file as the approval"*. Handing the command to the human restored someone
+reading the diff — and carried the execution environment with it, which is the
+half a prose relaxation drops silently.
+
+### Attempt 1 — prose. Killed by `codex-run challenge`
+
+Three conditions in § Applying: the human has seen `terraform show`, the
+confirmation came after, and it names that plan. Three of four CRITICAL
+objections held.
+
+- **Consent tied to a mutable pathname.** `plan A → show → confirm → replace the
+  file with plan B → apply it` satisfies every condition. Same defect as the plan
+  gate two entries above: that receipt named a thread without recording what the
+  run *was*.
+- **"Confirmed after seeing the diff" is self-graded** — the shape § Review cycle
+  refuses when it reads re-review depth off the diff rather than off the fixer's
+  account.
+- **`TF_CLI_ARGS_apply` and its siblings inject flags the approved command never
+  showed.** Verified: `.claude/settings.json` allowlists `terraform plan` and
+  `terraform show` with arbitrary arguments.
+
+### Attempts 2 and 3 — a launcher, reviewed three times, blocked three times
+
+284 lines and a 455-line suite, pinning the workspace, a cloud-identity probe,
+four Terraform environment variables, a plan age, an atomic claim and a
+consume-on-artifact / refuse-on-ambient taxonomy. Three full-review cycles, the
+cap, and the pattern across them is the entry:
+
+| Cycle | Verdict | What was actually wrong |
+| ----- | ------- | ----------------------- |
+| 1 | BLOCK | The code. `run` hashed a path, ran two probes, then applied the path — a reproduced apply of bytes the approved digest never covered, exit 0 |
+| 2 | BLOCK | The test. The redesign held under a rebuilt race (60/60 refusals), but shipped without the case that fails before it: cycle 1's pre-fix arrangement passed all 67 cases, and so did `terraform apply ""` |
+| 3 | BLOCK | The test again. `stat -f '%OLp'` is BSD-only, so `make harness` was green on the author's macOS and red on the `ubuntu-latest` runner that gates it — the worst failure § Gate names, in mirror image. Plus eleven checks still surviving mutation |
+
+**The code converged and the evidence lagged one step behind at every cycle.**
+Each cycle's suite was audited against the checks that existed *at that moment*,
+so every check the fix itself introduced landed uncovered — 14 of 15 mutations
+survived after cycle 1, 11 of 15 after cycle 2.
+
+### Attempt 4 — delete four fifths of it
+
+At the cap, § Review cycle offers a human or a redesign. The human asked the
+question that produced the redesign: *why is this so complicated?*
+
+The answer was in this file already. Attempt 2 was built against an adversary;
+when that was challenged the threat model was settled as **the mistake, not the
+intention** — and the adversary machinery was never deleted, only repaired. Most
+of the defects across three cycles were in code the stated threat model does not
+require:
+
+| Layer | Defects it produced |
+| ----- | ------------------- |
+| The identity probe | comparing only its first line (`aws sts get-caller-identity` returns JSON starting with `{` for every account); a transient failure destroying a good approval; **and widening the race it sat inside** |
+| The pinned environment set | an ambiguous `;`-joined key, three of four members with no test |
+| The plan age window | a check-then-use gap between the check and the claim |
+| The refusal taxonomy | one branch on the wrong side, and its own message printing `""` |
+| The atomic claim | needed only for concurrent applies, which Terraform's state lock already refuses |
+
+What replaced them is Terraform itself: a wrong workspace shows in the diff you
+read, a second apply meets the state lock, a genuinely cold plan fails on the
+state serial. **124 lines and a 199-line suite** (`wc -l .claude/bin/tf-apply
+.claude/bin/tf-apply.test.sh`), and a third of the launcher is comment.
+
+**One move does three jobs**, which is the whole of what the deletion bought.
+`run` **moves** the plan into a directory made for that run alone: `mv` is
+atomic, so exactly one concurrent caller wins it; the source is gone, so nothing
+can rewrite the file between the hash and the apply; and the directory is deleted
+on exit, so no cleartext plan outlives the command. Attempts 2 and 3 spent an
+atomic claim, a copy, a receipt, a `retire()` and a `cleanup()` on those three
+properties separately, and leaked a plan on the paths where they disagreed.
+
+### The rules this leaves, none of them about Terraform
+
+- **When the threat model narrows, delete the machinery for the wider one.**
+  Repairing it instead is what three cycles were spent on. The question "does
+  this need to exist at all?" has to be re-asked *after* the threat model
+  changes, not only before.
+- **A suite is not evidence until every check has been mutated.** Not the checks
+  you remember adding — every check, enumerated from the file, re-run after each
+  change. The previous version of this sentence claimed "all fifteen checks" and
+  a reviewer counted **23** refusal sites plus 2 traps, six of them uncovered —
+  a false completeness claim inside the sentence that makes completeness a rule,
+  which is the sharpest form of the failure this whole entry is about.
+  Nineteen were mutated on the current launcher and each is caught, from 1 to 24
+  cases; the balance are `|| die` sites where a later refusal catches the same
+  condition, and they are uncovered on purpose rather than by omission.
+  `grep -cE '\|\| die|; die |\) die |usage$' .claude/bin/tf-apply` is the count.
+- **Run the suite on the platform CI runs it on.** One `docker run` settles a
+  portability question that a reviewer otherwise finds after the push. This was
+  the repo's first `stat`, so nothing had established that a `make harness` suite
+  must be GNU-clean.
+- **`terraform apply` is still not blocked by anything**, and § Applying says so
+  rather than claiming exclusivity it cannot enforce.
+
+### The redesign's own review: right in the large, wrong in one place, and its prose was false
+
+One full-review cycle on the small version returned 1 🔴, 4 🟡 and 2 💡 — against
+1 🔴 + 6 🟡 + 5 💡 for the first cycle of the big one. The design held: the
+deletions were confirmed correct, the `mv` was measured to earn all three of its
+jobs (1 apply out of 40 concurrent, 0 leftover run directories, cleanup surviving
+TERM/INT/HUP), and every escape tried against the digest-as-filename path was
+refused.
+
+**The 🔴 was a deletion that went one step too far.** Terraform state is
+directory-scoped; the plan store was repo-scoped. A plan read in `terraform/` and
+applied from the repo root landed in the wrong state file, at exit 0, and the
+next plan proposed the resource again — reproduced end to end. The
+working-directory binding had existed in the big version, and was deleted with
+the environment machinery on the reasoning that Terraform covers it. It does not.
+**The lesson is not "delete less" but "a deletion is a claim":** each layer
+removed needs the concrete failure it now permits named and checked, and this one
+was checked against the wrong mechanism.
+
+**And the justification prose was measurably false in three places.** The
+sentence licensing the whole redesign said Terraform covers a wrong workspace
+"in the diff you read", a second apply "at the state lock", and a cold plan "on
+the state serial". Measured: `terraform show` never names the workspace and two
+workspaces' diffs of one config are byte-identical; the second apply is refused
+by the *serial*, not the lock, which covers only concurrent applies; and a plan
+backdated by a year applies cleanly when the state has not moved. All three
+conclusions survive — Terraform hard-refuses a cross-workspace saved plan, which
+is a stronger guarantee than the one claimed — but the reasons were wrong, and
+they were repeated in three files.
+
+That is § Conventions' rule about a "because X" being checked against X, applied
+to the one paragraph that justified deleting a hundred and sixty lines. **A
+deletion argued from a mechanism nobody measured is not cheaper than the code it
+removes; it is the same debt in a shorter form.**
