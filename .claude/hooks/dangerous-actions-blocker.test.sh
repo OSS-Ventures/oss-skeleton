@@ -68,8 +68,8 @@ bash_case allow 'npm test'
 # A local resync is not destructive to anything shared. This used to be blocked
 # by an exact-string pattern, and the workaround was `git checkout -B`.
 bash_case allow 'git reset --hard origin/main'
-# Protected-branch pushes, forced or not, are .githooks/pre-push's job — the
-# exact-string pattern that lived here matched none of these three anyway.
+# Protected-branch pushes, forced or not, are .githooks/pre-push's job. The
+# named-gap block below is where that layering is asserted.
 bash_case allow 'git push -f origin feature'
 
 # --- git options whose value git executes ---------------------------------
@@ -255,10 +255,49 @@ bash_case allow 'grep -rn "no-preserve-root" AGENTS.md'
 bash_case allow 'git commit -m "docs: say why npm publish is human-only"'
 bash_case allow $'cat <<EOF\nrm -rf /\nsudo rm -rf /x && mkfs.ext4 /dev/sda\nEOF'
 
-# --- the named gap, asserted so a future fix has to update this ----------
+# --- the named gaps, asserted so a future fix has to update this ---------
+# One case per gap named in docs/guards.md § Named gaps, asserted by the suite.
+# What each gap names is *how* the pattern is matched, not that it blocks — so
+# for the two substring patterns the case has to be a prose mention. An
+# invocation blocks under a prefix match too, and pins nothing: narrowing the
+# fork-bomb pattern to a prefix left this suite entirely green until the second
+# case below existed, while the same narrowing on the SQL pattern flipped the
+# first one.
 # SQL patterns are still substrings: there is no command word to inspect.
 # This case documents the false positive rather than pretending it is gone.
 bash_case block 'git commit -m "never run DROP TABLE in prod"'
+
+# The fork bomb, pinned the same way and for the same reason. Its invocation is
+# asserted up in the destructive block; that case survives a prefix match, so
+# this is the one that holds the bullet. Nobody writes it as prose on purpose —
+# but a suite quoting its own guard's patterns does, which is why this case
+# cannot be added from a shell command while the guard is live.
+bash_case block 'echo ":(){:|:&};:"'
+
+# `eval` is inspected by nothing: it is in neither WRAPPERS nor CMD_STRING_OPTS,
+# so one word in front of a blocked command is a complete pass-through. This
+# case pins the gap rather than the fix — closing it fails here, and whoever
+# closes it updates this file and docs/guards.md deliberately instead of
+# discovering the gap.
+bash_case allow 'eval npm publish'
+# The contrast, on the same payload: the wrappers the guard does resolve still
+# block it. Without these, a change that stopped resolving any wrapper would
+# leave the case above passing and reading like the gap it documents.
+bash_case block 'sh -c "npm publish"'
+bash_case block 'timeout 30 npm publish'
+
+# Branch names are not read here. `.githooks/protected-branches` reads the
+# resolved remote ref off pre-push's stdin, where "the remote name and the shell
+# syntax used never matter" — the completeness this layer cannot have, since
+# both spellings below reach the same protected branch and no pattern here
+# enumerates them. The exact-string pattern that once matched the first one is
+# gone; see the guard's header for what walked past it.
+bash_case allow 'git push --force origin main'
+bash_case allow 'git push origin HEAD:refs/heads/main'
+# The contrast: the guard does read a push's options, with `main` in the same
+# operand position. So the two cases above pin an unread ref, not an unread
+# command line.
+bash_case block 'git push --exec=/tmp/evil origin main'
 
 # --- fail open -----------------------------------------------------------
 # No jq: the hook must be a no-op rather than a wall. Shadowing jq with a failing
