@@ -773,12 +773,23 @@ never hand-edited — the `state` subcommands exist for that.
 
 ### Applying
 
-**Apply through `.claude/bin/tf-apply`, never `terraform apply` directly.**
+**Apply through `.claude/bin/tf-apply`, never `terraform apply` directly** —
+and **from the Terraform working directory**, which is the one the plan store is
+keyed on. This file puts the config in `terraform/`, so the launcher is one
+level up from where you run it:
 
 ```bash
-.claude/bin/tf-apply plan            # prints the diff, and a sha256 of the plan
-.claude/bin/tf-apply run sha256:<…>  # applies exactly that plan, once
+cd terraform
+../.claude/bin/tf-apply plan            # prints the diff, and a sha256 of the plan
+../.claude/bin/tf-apply run sha256:<…>  # applies exactly that plan, once
 ```
+
+Both relative forms are allowlisted for `plan` and `check` (§ Codex) — this one
+and the root-relative `.claude/bin/tf-apply` a project keeping its config at the
+top level would use. A prefix rule cannot hold a machine-specific absolute path,
+so a Terraform root at any other depth prompts rather than matching, which is
+the safe direction. The `run` line `plan` prints for you is absolute and works
+from anywhere; `run` is on neither allowlist regardless.
 
 **The digest is the whole mechanism.** At the moment a command runs, the only
 channel to the human is a permission dialog showing a command string.
@@ -793,11 +804,18 @@ apply; and the directory is deleted on exit, so no cleartext plan outlives the
 command. It then re-hashes what it moved and refuses if the digest changed.
 
 **Both paths refuse `TF_CLI_ARGS*`** — those inject flags the approved command
-never showed. Most are inert on a saved-plan apply; `-lock=false` is not, and it
-is the mechanism the concurrency argument above rests on. `plan` additionally
-refuses `-out` and `-detailed-exitcode` in either spelling, because the first
-decides where the cleartext plan lands and the second makes a success exit 2. `plan` and `check` are on both allowlists (§ Codex); **`run` is deliberately
-on neither**, so it prompts.
+never showed. Terraform does not reject them on a saved-plan apply — each of
+`-refresh=false`, `-target`, `-replace`, `-destroy` and `-lock=false` was
+measured applying a saved plan without complaint on v1.15.5, and `-target` was
+measured being *ignored* (both resources created) — so nothing downstream would
+catch an injected flag. **`run` also refuses any argument after the digest**, for the same reason
+in miniature — the dialog shows every token of the command, and reading one of
+them while obeying the rest is the failure this launcher exists to prevent.
+
+`plan` refuses three groups, in either spelling: `-out`, which decides where the
+cleartext plan lands; `-state`, `-state-out` and `-backup`, which redirect state
+that `run` cannot carry through to the apply, so the apply would land in the
+default state file; and `-detailed-exitcode`, which makes a success exit 2.
 
 **Nothing enforces any of this, and the honesty matters more than the slogan.**
 No hook blocks a bare `terraform apply` — `dangerous-actions-blocker.sh` passes
@@ -805,6 +823,13 @@ it, and `apply` is absent from both allowlists so it costs one permission dialog
 showing a filename. `tf-apply` is the path worth taking, not a wall (§ Hooks: a
 guard claiming a surface it does not cover is worse than one with a stated
 bound).
+
+**One bound worth naming: a destroy *plan* is auto-approved.** The allowlists
+grant `tf-apply plan:*`, and `-destroy` is a plan argument like any other, so
+`tf-apply plan -destroy` needs no dialog. That is deliberate — the diff is read
+and the digest confirmed exactly as for any other plan. The rule in § Commands
+— confirm the exact target with the human first — bites on the apply, which is
+`run`, which prompts.
 
 **What it guards, and what it does not.** It guards the **mistake**: applying a
 plan other than the one that was read, applying the same approval twice, leaving

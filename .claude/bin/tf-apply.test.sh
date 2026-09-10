@@ -10,6 +10,7 @@
 set -uo pipefail
 
 RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tf-apply"
+for v in $(compgen -v); do case "$v" in TF_CLI_ARGS*) unset "$v" ;; esac; done
 PASS=0; FAIL=0
 TMPROOT=$(mktemp -d); trap 'rm -rf "$TMPROOT"' EXIT
 STUBDIR="$TMPROOT/bin"; mkdir -p "$STUBDIR"
@@ -49,9 +50,7 @@ run() {                                   # run <label> <0|nonzero> -- args...
     local label="$1" want="$2"; shift 2; [ "${1:-}" = "--" ] && shift
     STUB_ARGV="$TMPROOT/argv-$RANDOM"; : >"$STUB_ARGV"
     local out rc
-    local scrub=(); local v
-    for v in $(compgen -v); do case "$v" in TF_CLI_ARGS*) scrub+=(-u "$v") ;; esac; done
-    out=$(cd "$WORKDIR" && env ${scrub[@]+"${scrub[@]}"} \
+    out=$(cd "$WORKDIR" && env \
             PATH="$PATH_STUB" TF_APPLY_DIR="$STATEDIR" STUB_ARGV="$STUB_ARGV" \
             STUB_PLAN_BODY="${STUB_PLAN_BODY:-plan-A-bytes}" \
             STUB_PLAN_RC="${STUB_PLAN_RC:-0}" STUB_APPLY_RC="${STUB_APPLY_RC:-0}" \
@@ -117,6 +116,16 @@ check 'and no run directory survives, so nothing cleartext is left behind' \
     [ -z "$(find "$STATEDIR" -maxdepth 1 -name 'run.*' 2>/dev/null)" ]
 run 'the same digest a second time refuses' nonzero -- run "sha256:$D"
 said 'because the move that applied it also claimed it' 'already been applied'
+
+# The dialog shows every token of the command; run used to read only the first
+# and apply anyway, so the string approved and the string obeyed could differ.
+scenario extraargv
+run 'plan' 0 -- plan
+D=$(digest_of_last)
+run 'a digest with anything after it refuses' nonzero -- run "sha256:$D" -target=module.x
+said 'rather than silently honouring the digest alone' 'exactly one argument'
+check 'and the plan is still there, so the refusal cost nothing' \
+    [ -n "$(find "$STATEDIR/plans" -name "$D.tfplan" 2>/dev/null)" ]
 
 # --- the refusals ----------------------------------------------------------
 scenario swap
@@ -192,8 +201,11 @@ run 'an injected flag is refused on the run path too' nonzero -- run "sha256:$D"
 
 scenario intree
 STATEDIR="$WORKDIR/inside"
+mkdir -p "$WORKDIR/umask-ref"
 run 'a TF_APPLY_DIR inside the checkout refuses' nonzero -- plan
 said 'naming why' 'outside this checkout'
+check 'and never chmods the in-tree path, because containment is checked first' \
+    [ "$(mode_of "$WORKDIR/inside")" = "$(mode_of "$WORKDIR/umask-ref")" ]
 scenario nogit
 rm -rf "$WORKDIR/.git"
 run 'outside a git repository it refuses' nonzero -- plan
@@ -226,7 +238,7 @@ check 'and the plan is gone anyway, because it holds plaintext values' \
 scenario nohasher
 NH="$TMPROOT/nh"; mkdir -p "$NH"
 ln -sf "$STUBDIR/terraform" "$NH/terraform"
-for t in bash awk sed date id cksum mkdir mktemp rm ls cp mv git dirname head stat chmod compgen; do
+for t in bash awk sed date id mkdir mktemp rm ls cp mv git dirname head stat chmod; do
     src=$(command -v "$t" 2>/dev/null) && ln -sf "$src" "$NH/$t"
 done
 out=$(cd "$WORKDIR" && env -i PATH="$NH" TF_APPLY_DIR="$STATEDIR" HOME="$HOME" \

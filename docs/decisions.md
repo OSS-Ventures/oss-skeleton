@@ -641,12 +641,17 @@ require:
 
 What replaced them is Terraform itself: a wrong workspace shows in the diff you
 read, a second apply meets the state lock, a genuinely cold plan fails on the
-state serial. **178 lines and a 306-line suite** (`wc -l .claude/bin/tf-apply
-.claude/bin/tf-apply.test.sh`), half of the launcher being comment — still under
-two thirds of what it replaced. A first version of this sentence quoted 124 and
-199: measured before the review fixes and never re-measured, with the command
-sitting beside it disproving all three figures. Quoting the instrument does not
-help if the number is stale.
+state serial. **187 lines and a 318-line suite** (`wc -l .claude/bin/tf-apply
+.claude/bin/tf-apply.test.sh`), half of the launcher being comment — 505 lines
+against the 739 they replaced, so about two thirds.
+
+**This one sentence has now been wrong twice, in the same way, and it is the
+reason § Conventions asks for the instrument.** It first quoted 124 and 199,
+measured before that cycle's fixes and never re-measured. Corrected to 178 and
+306, it then said "still under two thirds", which the next cycle's own fixes
+falsified while nobody was looking — 505 is 68% of 739, not under two thirds. A
+figure and a *comparison* both go stale, and the comparison goes stale more
+quietly, because re-running the command does not re-check the adjective.
 
 **One move does three jobs**, which is the whole of what the deletion bought.
 `run` **moves** the plan into a directory made for that run alone: `mv` is
@@ -667,11 +672,27 @@ properties separately, and leaked a plan on the paths where they disagreed.
   change. The previous version of this sentence claimed "all fifteen checks" and
   a reviewer counted **23** refusal sites plus 2 traps, six of them uncovered —
   a false completeness claim inside the sentence that makes completeness a rule,
-  which is the sharpest form of the failure this whole entry is about.
-  Nineteen were mutated on the current launcher and each is caught, from 1 to 24
-  cases; the balance are `|| die` sites where a later refusal catches the same
-  condition, and they are uncovered on purpose rather than by omission.
-  `grep -cE '\|\| die|; die |\) die |usage$' .claude/bin/tf-apply` is the count.
+  which is the sharpest form of the failure this whole entry is about. It then
+  happened twice more in the same sentence, which is why the numbers below carry
+  their instrument: **the enumeration has to be blind to formatting**, or it is a
+  claim about the pattern. The `grep -cE '\|\| die|; die |\) die |usage$'` this
+  sentence used to quote needed particular spacing and so could not see an
+  `else die`, an aligned `) die` or a `die` opening its own line — including the
+  `-state` refusal added by the cycle that quoted it.
+
+  Re-measured on the current launcher, population and instrument together:
+
+  ```
+  grep -vE '^[[:space:]]*#' .claude/bin/tf-apply | grep -cE '(^|[^a-z_])(die|usage)( |$)'
+  ```
+
+  **29 sites; neutralising each in turn (`die "` → `: "`) fails the suite for
+  15.** Of the 14 that survive, 13 are traced to a later refusal catching the
+  same condition — `91`→`97`→`105`→`135`→`138`, the plan-path digest checks to
+  `run`'s own, `72` and `160` to each other — and each trace was run, not
+  reasoned. **One is genuinely uncovered**: `check`'s `terraform version | head
+  -1`, whose whole blast radius is one advisory `·` line from `make doctor`. That
+  is the honest shape of "uncovered on purpose": thirteen traced, one named.
 - **Run the suite on the platform CI runs it on.** One `docker run` settles a
   portability question that a reviewer otherwise finds after the push. This was
   the repo's first `stat`, so nothing had established that a `make harness` suite
@@ -752,3 +773,78 @@ Two smaller ones worth keeping:
   the first time that pass earned its cost on this author's own work rather than
   on a reviewer's report. Bracketed properly afterwards: `-mmin +1440` reaps 25h,
   47h and 49h and spares 23h; `-mtime +1` reaps only 49h.
+
+### Cycle 3: the fifth appearance of one class, and a guard dissolved instead of tested
+
+The last cycle the cap allows. **Zero must-fix from either reviewer**, and the
+findings that survived refereeing were four should-fix and five consider — of
+which the two that mattered were both about *evidence* rather than behaviour.
+
+**The plan store's key stopped being a guard.** Codex reproduced a 32-bit `cksum`
+collision between two Terraform roots, sharing one store and applying a plan from
+the wrong directory at exit 0 — the same 🔴 the directory keying exists to
+prevent, reached the other way. Independently, `oss-reviewer` found that the
+previous cycle's fix for that guard (validating the key) **survived mutation**:
+deleting the line left 88/88 green, and with `cksum` off `PATH` the original 🔴
+reproduced end to end. Two reviewers, two routes, one line.
+
+The fix was neither a bigger guard nor a test for it: **key on the hasher already
+resolved and `die`-checked fifteen lines above.** One validated tool instead of
+two removes the collision domain, the `cksum` dependency, and the guard that had
+no covering case, all at once — and the validation left behind is now traceably
+masked by a later refusal (measured: with `awk` absent and the check neutralised,
+the launcher still refuses, at the digest). *A guard nothing can test is often a
+guard that should not need to exist*, and the third attempt at covering it would
+have been the wrong move.
+
+**The suite's own hygiene fix was undone by the fix that shipped with it.** Cycle
+2 scrubbed `TF_CLI_ARGS*` inside the test harness's `run()` — and in the same
+commit added a scenario that builds its own `env` line, bypassing it. With
+`TF_CLI_ARGS_plan` exported, `make harness` is **85 passed, 3 failed** on a
+developer's machine and green in CI, which is the `stat -f '%OLp'` failure of
+attempt 3 in mirror image. This is the fifth cycle this one class has appeared
+in. It is now unset **once, in the suite**, where a new scenario cannot forget
+it: the fix belonged to the file, not to the function, and a per-call-site fix
+for a per-process problem is what kept it alive.
+
+Everything else was prose and config following the code:
+
+- **The documented command could not run.** `.claude/bin/tf-apply plan` is
+  repo-root-relative, the launcher plans in its own working directory, and
+  § Infrastructure puts the config in `terraform/` — where that path does not
+  resolve. Cycle 2 made the printed `run` command absolute for exactly this
+  reason and did not bring along the two places carrying `plan`. Worse silently:
+  both allowlists granted only the form that fails, so every real `plan` prompted
+  while `AGENTS.md` said it did not — fail-closed, and a false claim about a
+  guard's effect.
+- **Advice that could not be followed.** The `-state` refusal ended "or use
+  `-chdir`". Measured: `terraform plan -chdir=.` exits 1 with *"flag provided but
+  not defined: -chdir"* — it is a global option, and every caller argument here
+  lands after the subcommand. It would also move the directory the store is keyed
+  on, so the advice was wrong twice.
+- **"Most are inert on a saved-plan apply"** was never measured. It is now:
+  Terraform 1.15.5 applies a saved plan carrying `-refresh=false`, `-target`,
+  `-replace`, `-destroy` or `-lock=false` without complaint, so *nothing*
+  downstream catches an injected flag. The measurement makes the refusal's case
+  stronger than the sentence that guessed at it.
+- **`run` read one token of a string the dialog shows whole.** `ARG="${1:-}"`
+  with no `$#` check, so `run sha256:<D> -target=module.x` applied. Inert in
+  Terraform's hands — it drops `-target` on a saved plan too — but the gap
+  between the approved string and the executed one is the one thing this file
+  exists to close, so it is closed rather than excused.
+
+**Rejected, with the measurement:** an unconditional `chmod 700` on a
+pre-existing `TF_APPLY_DIR` (no exposure to fix — every plan file is 600 on every
+path, and chmodding a directory the user chose for their own reasons is a real
+cost); a `SIGPIPE` risk in `check`'s `terraform version | head -1` (the shape
+reproduces with a slow writer, but `terraform version` is 192 bytes over five
+lines — smaller than any pipe buffer on any platform, so the writer never blocks
+and never reaches the `write` that would take the signal; 0 in 8 runs); and a concern of the
+referee's own, that `git rev-parse --show-toplevel` might return a logical path
+where the store returns a physical one (it does not — git resolves symlinks,
+measured).
+
+**The residual, because the cap is spent.** These fixes are the third cycle's
+own, so they are unreviewed by anything but the referee and the suite. Named in
+the PR's `## Limitations` rather than left for a reader to infer from the commit
+order.
