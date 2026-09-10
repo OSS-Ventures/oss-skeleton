@@ -810,6 +810,22 @@ implementer separate from the reviewer is half the point, and the review row
 below is the other half. Skip the delegation for a one-line or purely mechanical
 edit, where the handoff costs more than the work.
 
+**Any code-writing sub-agent works in its own worktree, lot or not.** Step 2
+already isolates a lot this way; the same holds for an ad-hoc `Agent` dispatch
+outside the lot machinery — create or point it at a worktree under
+`<repo-root>/worktrees/<name>`, from an explicit `<base>` (step 1), before it
+edits or commits anything. The tool's own `isolation:"worktree"`/`"remote"`
+flags don't substitute for this out of the box: by default they branch from the
+default branch rather than your own HEAD, and `"worktree"` lands outside the one
+location this repo ignores and cleans up, with none of the env/port setup above.
+A dispatched sub-agent inherits no isolation of its own — `fork` included, since
+it can run in the background while the parent keeps editing the same shared
+checkout: left there, it can collide with whatever else is in flight — a commit
+from another session picked up by mistake on the sub-agent's own branch, then
+overwritten on its own force-push. Merge its worktree back exactly as a lot's
+(step 2): a narrative-free commit on its own branch, folded into the branch you
+are actually working on, by you.
+
 **The review runs in a sub-agent; the judgement around it does not.** Step 4
 spawns `oss-reviewer`, so of course that part is delegated — what stays with the
 main agent is everything the sub-agent must not decide:
