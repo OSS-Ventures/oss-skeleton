@@ -74,6 +74,7 @@ doctor:
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
 	[ -z "$(filter-out $(PARALLEL),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL),$(UNFILLED))"; \
 	[ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep"; \
+	.claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here"; \
 	[ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC"; \
 	if [ "$$fail" -eq 0 ]; then echo "✓ clone is set up"; else exit 1; fi
 
@@ -85,6 +86,7 @@ harness:
 	@bash .claude/hooks/dangerous-actions-blocker.test.sh
 	@bash .claude/hooks/plan-challenge-gate.test.sh
 	@bash .claude/bin/codex-run.test.sh
+	@bash .claude/bin/tf-apply.test.sh
 	@bash .claude/bin/docs-check
 
 ## lint: style and static checks

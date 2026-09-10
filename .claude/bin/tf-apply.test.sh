@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# Drive tf-apply against a stub `terraform`: no cloud, no state, no provider.
+#
+# The case that matters most is 'the bytes terraform received hash to the
+# approved digest'. An earlier suite asserted only that the argv line began with
+# `apply `, which was true of the source path, of a copy, and of an empty string
+# — so a version that hashed one file and applied another passed all 67 of its
+# cases. Every check below was confirmed by mutating the launcher and watching
+# this suite fail; the list is in docs/decisions.md.
+set -uo pipefail
+
+RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tf-apply"
+for v in $(compgen -v); do case "$v" in TF_CLI_ARGS*) unset "$v" ;; esac; done
+PASS=0; FAIL=0
+TMPROOT=$(mktemp -d); trap 'rm -rf "$TMPROOT"' EXIT
+STUBDIR="$TMPROOT/bin"; mkdir -p "$STUBDIR"
+
+cat >"$STUBDIR/terraform" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$*" >>"$STUB_ARGV"
+if   command -v shasum    >/dev/null 2>&1; then H=(shasum -a 256)
+elif command -v sha256sum >/dev/null 2>&1; then H=(sha256sum)
+else H=(false); fi
+case "${1:-}" in
+    version) echo "Terraform v1.9.0"; exit 0 ;;
+    show)    [ "${STUB_SHOW_RC:-0}" = 0 ] || exit "$STUB_SHOW_RC"
+             echo "STUB PLAN DIFF for ${2:-}"; exit 0 ;;
+    plan)    out=""; for a in "$@"; do case "$a" in -out=*) out="${a#-out=}" ;; esac; done
+             # Writes BEFORE honouring STUB_PLAN_RC, which is the combination a
+             # real -detailed-exitcode produces and the one that used to leave a
+             # cleartext plan behind under a message saying it had not.
+             [ -n "$out" ] && [ -z "${STUB_PLAN_NOWRITE:-}" ] && printf '%s' "${STUB_PLAN_BODY:-plan-A-bytes}" >"$out"
+             [ "${STUB_PLAN_RC:-0}" = 0 ] || exit "$STUB_PLAN_RC"
+             echo "stub plan written"; exit 0 ;;
+    apply)   # The invariant the launcher exists for: digest what it was handed.
+             if [ -n "${STUB_APPLIED:-}" ]; then
+                 printf 'path=%s\n' "${2:-}" >"$STUB_APPLIED"
+                 if [ -f "${2:-}" ]
+                 then printf 'digest=%s\n' "$("${H[@]}" < "$2" | awk '{print $1}')" >>"$STUB_APPLIED"
+                 else printf 'digest=NO-SUCH-FILE\n' >>"$STUB_APPLIED"; fi
+             fi
+             echo "stub apply of ${2:-}"; exit "${STUB_APPLY_RC:-0}" ;;
+esac
+exit 0
+STUB
+chmod +x "$STUBDIR/terraform"
+PATH_STUB="$STUBDIR:$PATH"
+
+run() {                                   # run <label> <0|nonzero> -- args...
+    local label="$1" want="$2"; shift 2; [ "${1:-}" = "--" ] && shift
+    STUB_ARGV="$TMPROOT/argv-$RANDOM"; : >"$STUB_ARGV"
+    local out rc
+    out=$(cd "$WORKDIR" && env \
+            PATH="$PATH_STUB" TF_APPLY_DIR="$STATEDIR" STUB_ARGV="$STUB_ARGV" \
+            STUB_PLAN_BODY="${STUB_PLAN_BODY:-plan-A-bytes}" \
+            STUB_PLAN_RC="${STUB_PLAN_RC:-0}" STUB_APPLY_RC="${STUB_APPLY_RC:-0}" \
+            STUB_SHOW_RC="${STUB_SHOW_RC:-0}" STUB_PLAN_NOWRITE="${STUB_PLAN_NOWRITE:-}" \
+            ${INJECT+"$INJECT"} ${STUB_APPLIED+STUB_APPLIED="$STUB_APPLIED"} \
+            bash "$RUNNER" "$@" 2>&1); rc=$?
+    LAST_OUT="$out"
+    local got=nonzero; [ "$rc" -eq 0 ] && got=0
+    if [ "$got" != "$want" ]; then
+        echo "  FAIL $label (want exit $want, got $rc)"; echo "       ${out:0:200}"
+        FAIL=$((FAIL+1)); return 1
+    fi
+    echo "  ok   $label"; PASS=$((PASS+1))
+}
+check() { local l="$1"; shift; if "$@"; then echo "  ok   $l"; PASS=$((PASS+1));
+          else echo "  FAIL $l"; FAIL=$((FAIL+1)); fi; }
+said()  { case "$LAST_OUT" in *"$2"*) check "$1" true ;; *) check "$1" false ;; esac; }
+
+scenario() {
+    WORKDIR="$TMPROOT/w-$1"; STATEDIR="$TMPROOT/s-$1"
+    mkdir -p "$WORKDIR" && (cd "$WORKDIR" && git init -q 2>/dev/null)
+    STUB_PLAN_BODY=plan-A-bytes; STUB_PLAN_RC=0; STUB_APPLY_RC=0; STUB_SHOW_RC=0
+    STUB_PLAN_NOWRITE=
+    unset STUB_APPLIED INJECT
+}
+digest_of_last() { printf '%s' "$LAST_OUT" | sed -n 's/.*sha256:\([0-9a-f]\{64\}\).*/\1/p' | head -1; }
+mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%OLp' "$1" 2>/dev/null; }
+
+echo "tf-apply:"
+
+scenario usage
+run 'no mode shows usage'        nonzero
+run 'an unknown mode shows usage' nonzero -- deploy
+run 'run with no digest refuses'  nonzero -- run
+run 'check reports the toolchain' 0 -- check
+
+# --- plan: a readable diff, and a digest that names it --------------------
+scenario plan
+run 'plan shows the diff and succeeds' 0 -- plan
+said 'and prints the diff itself, not just a filename' 'STUB PLAN DIFF'
+D=$(digest_of_last)
+check 'and a 64-character digest' [ ${#D} = 64 ]
+said 'and the exact run command, digest included' "tf-apply run sha256:$D"
+P=$(find "$STATEDIR/plans" -name "$D.tfplan" | head -1)
+check 'the plan is named by its digest, so run needs no receipt' [ -f "$P" ]
+check 'it is not group- or world-readable' [ "$(mode_of "$P")" = 600 ]
+case "$P" in "$WORKDIR"/*) check 'and it is outside the checkout' false ;;
+             *)            check 'and it is outside the checkout' true ;; esac
+
+# --- run: the bytes, and only once ----------------------------------------
+STUB_APPLIED="$TMPROOT/applied"; : >"$STUB_APPLIED"
+run 'run applies' 0 -- run "sha256:$D"
+check 'and the bytes terraform received hash to the approved digest' \
+    grep -q "^digest=$D$" "$STUB_APPLIED"
+# The launcher resolves its state dir, so compare the resolved form — /var and
+# /private/var are the same directory and never match as strings.
+RSTATE=$(cd "$STATEDIR" && pwd -P)
+check 'and it was handed the run copy, never the plans path' \
+    grep -qE "^path=$RSTATE/run\.[A-Za-z0-9]+/plan\.tfplan$" "$STUB_APPLIED"
+check 'the plan is gone afterwards, so nothing cleartext outlives the apply' [ ! -f "$P" ]
+unset STUB_APPLIED
+check 'and no run directory survives, so nothing cleartext is left behind' \
+    [ -z "$(find "$STATEDIR" -maxdepth 1 -name 'run.*' 2>/dev/null)" ]
+run 'the same digest a second time refuses' nonzero -- run "sha256:$D"
+said 'because the move that applied it also claimed it' 'already been applied'
+
+# The dialog shows every token of the command; run used to read only the first
+# and apply anyway, so the string approved and the string obeyed could differ.
+scenario extraargv
+run 'plan' 0 -- plan
+D=$(digest_of_last)
+run 'a digest with anything after it refuses' nonzero -- run "sha256:$D" -target=module.x
+said 'rather than silently honouring the digest alone' 'exactly one argument'
+check 'and the plan is still there, so the refusal cost nothing' \
+    [ -n "$(find "$STATEDIR/plans" -name "$D.tfplan" 2>/dev/null)" ]
+
+# --- the refusals ----------------------------------------------------------
+scenario swap
+run 'plan' 0 -- plan
+D=$(digest_of_last)
+printf '%s' 'plan-B-bytes' >"$(find "$STATEDIR/plans" -name "$D.tfplan" | head -1)"
+run 'a rewritten plan file refuses' nonzero -- run "sha256:$D"
+said 'naming the digest it now has' 'no longer hashes'
+
+scenario unknown
+run 'a digest nothing planned refuses' nonzero -- \
+    run sha256:0000000000000000000000000000000000000000000000000000000000000000
+scenario malformed
+run 'a non-hex digest refuses' nonzero -- run notadigest
+run 'a short digest refuses' nonzero -- run sha256:000000000000000000000000000000000000000000000000000000000000000
+said 'for its length, not for being missing' '64-character'
+
+for v in TF_CLI_ARGS TF_CLI_ARGS_plan TF_CLI_ARGS_apply; do
+    scenario "inj$v"; INJECT="$v=-refresh=false"
+    run "$v is refused, by prefix rather than by a list" nonzero -- plan
+done
+
+for dash in - --; do
+    scenario "out$dash"
+    C="$WORKDIR/caller.tfplan"
+    run "a caller-supplied ${dash}out refuses" nonzero -- plan "${dash}out=$C"
+    check "and writes no cleartext plan at the caller's path (${dash}out)" [ ! -f "$C" ]
+    scenario "dx$dash"
+    run "${dash}detailed-exitcode refuses" nonzero -- plan "${dash}detailed-exitcode"
+done
+
+# A plan that exits 0 having written nothing: without the -s check the launcher
+# would digest an empty file and hand out an authorisation for no changes at all.
+scenario nowrite
+STUB_PLAN_NOWRITE=1
+run 'a plan that exits 0 writing nothing refuses' nonzero -- plan
+said 'saying so' 'wrote no plan'
+
+# 64 characters and not hex: the length check cannot catch this one, so without
+# the charset check the digest would reach a filesystem path.
+scenario nonhex
+run 'a 64-character non-hex digest refuses' nonzero -- \
+    run sha256:zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+said 'as not being a digest at all' 'not a plan digest'
+
+# The blocking half of the 🔴: Terraform state is directory-scoped, so a plan
+# read in terraform/ and applied from the repo root landed in the wrong state
+# file at exit 0. Both halves are asserted — refused from elsewhere, and still
+# applied from where it was planned — with TF_APPLY_DIR deliberately shared, the
+# case a store keyed only on the directory name would have missed.
+scenario crossdir
+mkdir -p "$WORKDIR/tf"
+TOP="$WORKDIR"
+WORKDIR="$TOP/tf"
+run 'plan in a nested terraform root' 0 -- plan
+D=$(digest_of_last)
+WORKDIR="$TOP"
+run 'and running it from the repo root refuses' nonzero -- run "sha256:$D"
+said 'saying it was never planned there' 'never planned here'
+WORKDIR="$TOP/tf"
+STUB_APPLIED="$TMPROOT/applied-cross"; : >"$STUB_APPLIED"
+run 'while the same digest still applies where it was planned' 0 -- run "sha256:$D"
+check 'with the approved bytes' grep -q "^digest=$D$" "$STUB_APPLIED"
+unset STUB_APPLIED
+
+# The scan sits before the mode split, so it covers run as well — and nothing
+# asserted that, which would have licensed moving it into the plan branch.
+scenario injrun
+run 'plan' 0 -- plan
+D=$(digest_of_last)
+INJECT="TF_CLI_ARGS_apply=-lock=false"
+run 'an injected flag is refused on the run path too' nonzero -- run "sha256:$D"
+
+scenario intree
+STATEDIR="$WORKDIR/inside"
+mkdir -p "$WORKDIR/umask-ref"
+run 'a TF_APPLY_DIR inside the checkout refuses' nonzero -- plan
+said 'naming why' 'outside this checkout'
+check 'and never chmods the in-tree path, because containment is checked first' \
+    [ "$(mode_of "$WORKDIR/inside")" = "$(mode_of "$WORKDIR/umask-ref")" ]
+scenario nogit
+rm -rf "$WORKDIR/.git"
+run 'outside a git repository it refuses' nonzero -- plan
+said 'for that reason, not another' 'not inside a git repository'
+
+scenario shownodiff
+STUB_SHOW_RC=1
+run 'a failed terraform show refuses rather than printing a digest' nonzero -- plan
+said 'saying nothing was authorised' 'Nothing was authorised'
+check 'and leaves no plan' [ -z "$(find "$STATEDIR/plans" -name '*.tfplan' 2>/dev/null)" ]
+
+scenario writethenfail
+STUB_PLAN_RC=2
+run 'a plan that writes and then fails refuses' nonzero -- plan
+check 'and deletes what it wrote, whatever its message said' \
+    [ -z "$(find "$STATEDIR/plans" -type f 2>/dev/null)" ]
+
+scenario applyfail
+run 'plan' 0 -- plan
+D=$(digest_of_last)
+STUB_APPLY_RC=2
+run 'a failed terraform apply exits non-zero' nonzero -- run "sha256:$D"
+check 'and the plan is gone anyway, because it holds plaintext values' \
+    [ -z "$(find "$STATEDIR/plans" -name "$D.tfplan" 2>/dev/null)" ]
+
+# --- no hasher: a refusal, never a degraded run ---------------------------
+# The previous version of this case put no `bash` on the restricted PATH, so
+# `env` exited 127 before the launcher ran and both assertions passed with the
+# check deleted. Everything the script needs is linked in except the hashers.
+scenario nohasher
+NH="$TMPROOT/nh"; mkdir -p "$NH"
+ln -sf "$STUBDIR/terraform" "$NH/terraform"
+for t in bash awk sed date id mkdir mktemp rm ls cp mv git dirname head stat chmod; do
+    src=$(command -v "$t" 2>/dev/null) && ln -sf "$src" "$NH/$t"
+done
+out=$(cd "$WORKDIR" && env -i PATH="$NH" TF_APPLY_DIR="$STATEDIR" HOME="$HOME" \
+        STUB_ARGV="$TMPROOT/argv-nh" "$NH/bash" "$RUNNER" plan 2>&1); rc=$?
+check 'plan refuses with no sha256 tool on PATH' [ "$rc" -ne 0 ]
+case "$out" in *"sha256:"[0-9a-f]*) check 'and never prints a digest' false ;;
+               *)                   check 'and never prints a digest' true ;; esac
+case "$out" in *shasum*) check 'and says which tools it looked for' true ;;
+               *)        check 'and says which tools it looked for' false ;; esac
+
+# --- the reaper, which had no test at all --------------------------------
+# -mtime +1 matched only beyond two whole days, so a 24-48h plan survived a
+# guarantee written as one day. Bracketed here rather than asserted loosely.
+scenario reap
+run 'plan' 0 -- plan
+D=$(digest_of_last)
+P=$(find "$STATEDIR/plans" -name "$D.tfplan" | head -1)
+PD=$(dirname "$P")
+# LOCAL time: `touch -t` reads local, and a first version fed it `date -u`,
+# which on a UTC+2 box aged the fixture 49h instead of 47 and stopped it
+# distinguishing the two predicates at all.
+age() { printf '%s' "$(date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "$1 hours ago" +%Y%m%d%H%M)"; }
+cp "$P" "$PD/h23.tfplan"; touch -t "$(age 23)" "$PD/h23.tfplan"
+cp "$P" "$PD/h25.tfplan"; touch -t "$(age 25)" "$PD/h25.tfplan"
+run 'a second plan reaps what aged past a day' 0 -- plan
+# 25h is the case that separates the predicates: -mmin +1440 reaps it, and
+# -mtime +1 keeps it because it only matches beyond two whole days.
+check 'the 25-hour plan is gone, which -mtime +1 would have kept' [ ! -f "$PD/h25.tfplan" ]
+check 'and the 23-hour one survives, so the reaper is not simply deleting everything' \
+    [ -f "$PD/h23.tfplan" ]
+
+# --- the default state dir: TF_APPLY_DIR is set on every other invocation,
+# so the branch every real user takes was never executed. Mutating that default
+# to something that dies for everyone left the suite green.
+scenario defaultdir
+DEF="$TMPROOT/deftmp"; mkdir -p "$DEF"
+out=$(cd "$WORKDIR" && env PATH="$PATH_STUB" TMPDIR="$DEF" STUB_ARGV="$TMPROOT/argv-def" \
+        STUB_PLAN_BODY=plan-A-bytes bash "$RUNNER" plan 2>&1); rc=$?
+check 'plan works with TF_APPLY_DIR unset' [ "$rc" -eq 0 ]
+check 'and the default store is under TMPDIR, outside any checkout' \
+    [ -n "$(find "$DEF" -name '*.tfplan' 2>/dev/null)" ]
+check 'and nothing landed in the working tree' \
+    [ -z "$(find "$WORKDIR" -name '*.tfplan' 2>/dev/null)" ]
+# A relative `.claude/bin/tf-apply` does not resolve from the nested terraform/
+# root this repo requires, so the printed command must be absolute.
+if printf '%s' "$out" | grep -qE '^ +/.+ run sha256:[0-9a-f]{64}$'; then
+    check 'the printed run command is absolute, so it resolves from a nested root' true
+else
+    check 'the printed run command is absolute, so it resolves from a nested root' false
+fi
+
+# --- the exact-root arm of the containment refusal ------------------------
+scenario introot
+STATEDIR="$WORKDIR"
+run 'TF_APPLY_DIR equal to the checkout root refuses' nonzero -- plan
+said 'naming containment' 'outside this checkout'
+
+# --- the store's mode, and that it is set only after containment ----------
+scenario mode
+run 'plan' 0 -- plan
+check 'the state dir it created is not group- or world-readable' \
+    [ "$(mode_of "$STATEDIR")" = 700 ]
+
+# --- the state-redirecting flags: the third instance of the flag class ----
+for f in -state --state -state-out --state-out -backup --backup; do
+    scenario "st${f}"
+    run "$f is refused, because run cannot carry it to the apply" nonzero -- plan "$f=x"
+    said 'saying why' 'redirects where state is written'
+done
+
+# --- usage names every mode it accepts ------------------------------------
+scenario usagecontent
+run 'no mode shows usage' nonzero
+for m in plan run check; do said "usage names $m" "$m"; done
+
+echo "  $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
