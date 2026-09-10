@@ -765,7 +765,7 @@ own.
 | Command | Rule |
 | ------- | ---- |
 | `plan`, `validate`, `fmt` | Free — run them, and run `plan` before proposing any change |
-| `apply` | **The human runs it, in their own terminal** — you produce the plan and show it. § Applying |
+| `apply` | **Only through `.claude/bin/tf-apply`** — you plan, the human confirms the digest, you run it. § Applying |
 | `destroy`, `state rm/mv/push` | Confirm the exact target with the human first, then run |
 
 `fmt` and `validate` belong in the gate. State files are never committed and
@@ -773,35 +773,79 @@ never hand-edited — the `state` subcommands exist for that.
 
 ### Applying
 
-**You never run `apply`. You produce the plan, show it, and the human applies
-it** — in their own terminal, against the artifact you showed them.
+**Apply through `.claude/bin/tf-apply`, never `terraform apply` directly.**
 
 ```bash
-terraform plan -out=<file>   # yours
-terraform show <file>        # yours — this output is what the human approves
-terraform apply <file>       # theirs
+.claude/bin/tf-apply plan            # prints the diff, and a sha256 of the plan
+.claude/bin/tf-apply run sha256:<…>  # applies exactly that plan, once
 ```
 
-The reason is a trap in Terraform's own interface, not a preference. A bare
-`terraform apply` **re-plans**: it builds a fresh plan at apply time, so what
-runs is not what you showed. Passing a saved plan fixes that and breaks
-something else — Terraform then *"performs the operations in the saved plan
-without prompting you for confirmation"*
-([`terraform apply`](https://developer.hashicorp.com/terraform/cli/commands/apply)).
-So the safe-looking sequence deletes the vendor's own gate, and the only prompt
-left is a harness dialog showing `terraform apply <file>`: a filename, never a
-diff. Handing the command over restores a confirmation that reads the plan.
+**The digest is the whole mechanism.** At the moment a command runs, the only
+channel to the human is a permission dialog showing a command string.
+`terraform apply tfplan` names a filename any file could occupy;
+`run sha256:<…>` names the plan. So `plan` prints `terraform show` and the
+plan's digest, and the human confirms the command carrying that digest.
+
+`run` **moves** the plan into a directory made for that run alone, and that one
+move does three jobs: `mv` is atomic, so exactly one concurrent caller wins it;
+the source is gone, so nothing can rewrite the file between the hash and the
+apply; and the directory is deleted on exit, so no cleartext plan outlives the
+command. It then re-hashes what it moved and refuses if the digest changed.
+
+**Both paths refuse `TF_CLI_ARGS*`** — those inject flags the approved command
+never showed. Most are inert on a saved-plan apply; `-lock=false` is not, and it
+is the mechanism the concurrency argument above rests on. `plan` additionally
+refuses `-out` and `-detailed-exitcode` in either spelling, because the first
+decides where the cleartext plan lands and the second makes a success exit 2. `plan` and `check` are on both allowlists (§ Codex); **`run` is deliberately
+on neither**, so it prompts.
+
+**Nothing enforces any of this, and the honesty matters more than the slogan.**
+No hook blocks a bare `terraform apply` — `dangerous-actions-blocker.sh` passes
+it, and `apply` is absent from both allowlists so it costs one permission dialog
+showing a filename. `tf-apply` is the path worth taking, not a wall (§ Hooks: a
+guard claiming a surface it does not cover is worse than one with a stated
+bound).
+
+**What it guards, and what it does not.** It guards the **mistake**: applying a
+plan other than the one that was read, applying the same approval twice, leaving
+a cleartext plan behind. It is **not** an adversarial boundary — the plan lives
+in the invoking user's own temp directory, and anyone who is that user can run
+`terraform apply` directly. It does not establish that the human read the diff;
+nothing local can. And it says nothing about approver identity, policy checks,
+prod-versus-preview or CI: a project adding those is adding a deployment system,
+and names it in `<docs/infrastructure.md>`.
+
+**It deliberately does not pin the workspace, a cloud identity, or the Terraform
+environment.** An earlier version did all three and each layer produced defects
+of its own. What Terraform covers instead was measured, not assumed, because a
+first draft of this paragraph got all three claims wrong:
+
+- **the workspace** — Terraform hard-refuses a saved plan from another one
+  (*"The plan file describes changes to the "dev" workspace, but the "prod"
+  workspace is currently in use"*). It does **not** show in the diff: `terraform
+  show` never names the workspace, and two workspaces' diffs of the same config
+  are byte-identical.
+- **a second apply of the same plan** — refused as `Error: Saved plan is stale`,
+  the serial check. The state *lock* covers only concurrent applies, which is
+  what the `mv` above is for.
+- **a cold plan** — refused only if the state serial actually moved. An old plan
+  against unmoved state applies cleanly, which is why `plan` reaps abandoned
+  plans older than a day rather than trusting an age check at apply time.
+
+**Directory, not workspace, is the one that needed pinning.** Terraform state is
+directory-scoped, so a plan read in `terraform/` and applied from the repo root
+lands in the wrong state file at exit 0 — and the next plan proposes the resource
+again. Nothing in Terraform catches it. The plan store is keyed on the working
+directory, so a plan is simply not found from anywhere else.
+
+`docs/decisions.md` carries the count and the reasoning.
 
 A saved plan carries the same plaintext values `.gitignore` refuses `tfstate`
-for. `*.tfplan` is ignored; anything named otherwise is written outside the tree
-and deleted once applied.
-
-`apply` is absent from both allowlists (§ Codex), and that is **defence in
-depth, not the authorisation**. A permission dialog approves a *command*, not a
-diff; a permission mode can suppress it entirely; and its "always allow" writes
-a standing `terraform apply:*` into `.claude/settings.local.json` that no rule
-in this file can see. The authorisation is the human's own message, and it
-covers the change it was given for, not the next one.
+for. `tf-apply` keeps it outside the tree at mode 600, deletes it when the apply
+returns whatever the apply did, and reaps plans older than a day on the next
+`plan` — the abandoned ones, where the human read a diff and asked for a change
+instead of running it, which is the only case where cleartext would otherwise
+persist.
 
 ### Drift and exceptions
 
