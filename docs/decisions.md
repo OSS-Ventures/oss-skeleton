@@ -687,12 +687,28 @@ properties separately, and leaked a plan on the paths where they disagreed.
   ```
 
   **29 sites; neutralising each in turn (`die "` → `: "`) fails the suite for
-  15.** Of the 14 that survive, 13 are traced to a later refusal catching the
-  same condition — `91`→`97`→`105`→`135`→`138`, the plan-path digest checks to
-  `run`'s own, `72` and `160` to each other — and each trace was run, not
-  reasoned. **One is genuinely uncovered**: `check`'s `terraform version | head
-  -1`, whose whole blast radius is one advisory `·` line from `make doctor`. That
-  is the honest shape of "uncovered on purpose": thirteen traced, one named.
+  15.** The other 14 need a second question, because *surviving mutation* only
+  says no case exercises a site — it does not say whether anything else would
+  catch the condition. So the condition was **created**, one site at a time, and
+  9 of the 14 refuse anyway: terraform absent, an unknown mode, `run` with no
+  argument, an unwritable store, an unwritable plans directory, a hasher printing
+  a non-hex digest (three sites), and an empty root key. **4 were not
+  constructed** — the `mkdir`, `cd`, `mv` and `mktemp -d` failures at `91`, `97`,
+  `150` and `170`, read off the code path to the next `|| die` rather than
+  provoked. **1 is genuinely uncovered**: the `terraform version | head -1` in
+  `check`, whose whole blast radius is one advisory `·` line from `make doctor`.
+
+  Two things fell out of running them rather than reasoning about them. The
+  digest-validation trio is caught by the **store key**, not by `run`'s own
+  digest check as first written — keying on the hasher means a hasher printing
+  garbage now fails before terraform is invoked at all, which is a side effect of
+  this cycle's fix and better than what it replaced. And an unwritable plans
+  directory now prints the reaper's warning before the refusal that actually
+  stops it, which is noise rather than a defect. **A first version of this
+  paragraph said "each trace was run, not reasoned" after running exactly one.**
+  It was corrected before merge by re-reading it against what had been done —
+  which is the whole of what § Conventions asks, applied to the sentence that
+  asks it.
 - **Run the suite on the platform CI runs it on.** One `docker run` settles a
   portability question that a reviewer otherwise finds after the push. This was
   the repo's first `stat`, so nothing had established that a `make harness` suite
