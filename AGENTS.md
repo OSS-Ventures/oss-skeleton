@@ -155,7 +155,7 @@ section of this file is growing into reference material, it belongs in a doc.
 
 | Doc | Covers |
 | --- | ------ |
-| `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's two legs |
+| `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
 | `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
@@ -483,7 +483,7 @@ that never needed one (step 1) links nothing and says so in a line:
 checklist items, in the words the issue uses:
 
 ```markdown
-Refs #19 — delivers "the write boundary" and "its own suite"
+Refs #<n> — delivers "<one checklist item, in the issue's words>" and "<the next>"
 ```
 
 One line, **never a copy of the checklist**: the issue holds the list, the PR
@@ -727,6 +727,17 @@ Rules:
   figure. Provenance, not proof — a command can be pasted without being run, and a
   figure so decorated carries more authority than a bare one — but it leaves a
   population somebody else can inspect and re-derive.
+- **A count of this repo's own files, checks or cases does not go in prose.** It
+  is the one figure class that rots with nobody touching the sentence: the file
+  changes, the number does not, and the command quoted beside it is what a reader
+  uses to disprove you. Provenance is not enough here — name the command and let
+  it answer. A doc claiming "306 cases" while the suite prints 318 is worse than
+  a doc that never counted, because the first one spends the reader's trust.
+  **A comparison rots the most quietly** — "under two thirds", "about half" —
+  since re-running the quoted command does not re-check the adjective. Keep the
+  figure only where the number *is* the finding, such as a review's counts or a
+  version floor, and write it in the past tense tied to the run that produced it,
+  where it stays true.
 - Conventional commit types: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
   `chore:`, `perf:`, `ci:`. Git rules live in pipeline step 7.
 
@@ -765,7 +776,7 @@ own.
 | Command | Rule |
 | ------- | ---- |
 | `plan`, `validate`, `fmt` | Free — run them, and run `plan` before proposing any change |
-| `apply` | **The human runs it, in their own terminal** — you produce the plan and show it. § Applying |
+| `apply` | **Only through `.claude/bin/tf-apply`** — you plan, the human confirms the digest, you run it. § Applying |
 | `destroy`, `state rm/mv/push` | Confirm the exact target with the human first, then run |
 
 `fmt` and `validate` belong in the gate. State files are never committed and
@@ -773,35 +784,113 @@ never hand-edited — the `state` subcommands exist for that.
 
 ### Applying
 
-**You never run `apply`. You produce the plan, show it, and the human applies
-it** — in their own terminal, against the artifact you showed them.
+**Apply through `.claude/bin/tf-apply`, never `terraform apply` directly** —
+and **from the Terraform working directory**, which is the one the plan store is
+keyed on. This file puts the config in `terraform/`, so the launcher is one
+level up from where you run it:
 
 ```bash
-terraform plan -out=<file>   # yours
-terraform show <file>        # yours — this output is what the human approves
-terraform apply <file>       # theirs
+cd terraform
+../.claude/bin/tf-apply plan            # prints the diff, and a sha256 of the plan
+../.claude/bin/tf-apply run sha256:<…>  # applies exactly that plan, once
 ```
 
-The reason is a trap in Terraform's own interface, not a preference. A bare
-`terraform apply` **re-plans**: it builds a fresh plan at apply time, so what
-runs is not what you showed. Passing a saved plan fixes that and breaks
-something else — Terraform then *"performs the operations in the saved plan
-without prompting you for confirmation"*
-([`terraform apply`](https://developer.hashicorp.com/terraform/cli/commands/apply)).
-So the safe-looking sequence deletes the vendor's own gate, and the only prompt
-left is a harness dialog showing `terraform apply <file>`: a filename, never a
-diff. Handing the command over restores a confirmation that reads the plan.
+Both relative forms are allowlisted for `plan` and `check` (§ Codex) — this one
+and the root-relative `.claude/bin/tf-apply` a project keeping its config at the
+top level would use. A prefix rule cannot hold a machine-specific absolute path,
+so a Terraform root at any other depth prompts rather than matching, which is
+the safe direction. The `run` line `plan` prints for you is absolute and works
+from anywhere; `run` is on neither allowlist regardless.
+
+**The digest is the whole mechanism.** At the moment a command runs, the only
+channel to the human is a permission dialog showing a command string.
+`terraform apply tfplan` names a filename any file could occupy;
+`run sha256:<…>` names the plan. So `plan` prints `terraform show` and the
+plan's digest, and the human confirms the command carrying that digest.
+
+`run` **moves** the plan into a directory made for that run alone, and that one
+move does three jobs: `mv` is atomic, so exactly one concurrent caller wins it;
+the source is gone, so nothing can rewrite the file between the hash and the
+apply; and the directory is deleted on exit, so no cleartext plan outlives the
+command. It then re-hashes what it moved and refuses if the digest changed.
+
+**Both paths refuse `TF_CLI_ARGS*`** — those inject flags the approved command
+never showed. Terraform does not reject them on a saved-plan apply — each of
+`-refresh=false`, `-target`, `-replace`, `-destroy` and `-lock=false` was
+measured applying a saved plan without complaint on v1.15.5, and `-target` was
+measured being *ignored* (both resources created) — so nothing downstream would
+catch an injected flag. **`run` also refuses any argument after the digest**, for the same reason
+in miniature — the dialog shows every token of the command, and reading one of
+them while obeying the rest is the failure this launcher exists to prevent.
+
+`plan` refuses three groups, in either spelling: `-out`, which decides where the
+cleartext plan lands; `-state`, `-state-out` and `-backup`, which redirect state
+that `run` cannot carry through to the apply, so the apply would land in the
+default state file; and `-detailed-exitcode`, which makes a success exit 2.
+
+**Nothing enforces any of this, and the honesty matters more than the slogan.**
+No hook blocks a bare `terraform apply` — `dangerous-actions-blocker.sh` passes
+it, and `apply` is absent from both allowlists so it costs one permission dialog
+showing a filename. `tf-apply` is the path worth taking, not a wall (§ Hooks: a
+guard claiming a surface it does not cover is worse than one with a stated
+bound).
+
+**One bound worth naming: a destroy *plan* is auto-approved.** The allowlists
+grant `tf-apply plan:*`, and `-destroy` is a plan argument like any other, so
+`tf-apply plan -destroy` needs no dialog. That is deliberate — the diff is read
+and the digest confirmed exactly as for any other plan. The rule in § Commands
+— confirm the exact target with the human first — bites on the apply, which is
+`run`, which prompts.
+
+**What it guards, and what it does not.** It guards the **mistake**: applying a
+plan other than the one that was read, applying the same approval twice, leaving
+a cleartext plan behind. It is **not** an adversarial boundary — the plan lives
+in the invoking user's own temp directory, and anyone who is that user can run
+`terraform apply` directly. It does not establish that the human read the diff;
+nothing local can. And it says nothing about approver identity, policy checks,
+prod-versus-preview or CI: a project adding those is adding a deployment system,
+and names it in `<docs/infrastructure.md>`.
+
+**It deliberately does not pin the workspace, a cloud identity, or the Terraform
+environment.** An earlier version did all three and each layer produced defects
+of its own. What Terraform covers instead was measured, not assumed, because a
+first draft of this paragraph got all three claims wrong:
+
+- **the workspace** — Terraform hard-refuses a saved plan from another one
+  (*"The plan file describes changes to the "dev" workspace, but the "prod"
+  workspace is currently in use"*). It does **not** show in the diff: `terraform
+  show` never names the workspace, and two workspaces' diffs of the same config
+  are byte-identical.
+- **a second apply of the same plan** — refused as `Error: Saved plan is stale`,
+  the serial check. The state *lock* covers only concurrent applies, which is
+  what the `mv` above is for.
+- **a cold plan** — refused only if the state serial actually moved. An old plan
+  against unmoved state applies cleanly, which is why `plan` reaps abandoned
+  plans older than a day on any invocation — `run` included, so it can reap the
+  plan it was about to apply, and its refusal says so.
+
+**Directory, not workspace, is the one that needed pinning.** Terraform state is
+directory-scoped, so a plan read in `terraform/` and applied from the repo root
+lands in the wrong state file at exit 0 — and the next plan proposes the resource
+again. Nothing in Terraform catches it. The plan store is keyed on the working
+directory, so a plan is simply not found from anywhere else.
+
+`docs/decisions.md` carries the count and the reasoning.
 
 A saved plan carries the same plaintext values `.gitignore` refuses `tfstate`
-for. `*.tfplan` is ignored; anything named otherwise is written outside the tree
-and deleted once applied.
+for. `tf-apply` keeps it outside the tree at mode 600, deletes it when the apply
+returns whatever the apply did, and reaps plans older than a day on any
+invocation — the abandoned ones, where the human read a diff and asked for a
+change instead of running it. The threshold is `-mmin +1440`, not `-mtime +1`:
+the latter matches only beyond two whole days on BSD and GNU alike, so a plan
+aged 24 to 48 hours survived a guarantee written as one day.
 
-`apply` is absent from both allowlists (§ Codex), and that is **defence in
-depth, not the authorisation**. A permission dialog approves a *command*, not a
-diff; a permission mode can suppress it entirely; and its "always allow" writes
-a standing `terraform apply:*` into `.claude/settings.local.json` that no rule
-in this file can see. The authorisation is the human's own message, and it
-covers the change it was given for, not the next one.
+**Two cleartext paths the reaper cannot see**, stated rather than implied: a
+staging file from a `plan` killed between writing and naming, and a run
+directory from a `run` killed mid-apply. The `EXIT` trap covers TERM, INT and
+HUP, so reaching either takes SIGKILL, an OOM kill or power loss — and the
+default location under `$TMPDIR` is cleared by the system where a
+`TF_APPLY_DIR` pointing somewhere persistent is not.
 
 ### Drift and exceptions
 
@@ -1081,7 +1170,7 @@ dependency (§ Setup) and **`.claude/bin/codex-run` is the only way this repo
 calls it** — never `codex exec` directly, whose flags have six ways of silently
 doing something other than what they look like. `docs/codex.md` is the
 reference: config layering, the trap table, the launcher's contract, the plan
-gate's two legs, and the permission split.
+gate's three legs, and the permission split.
 
 **Codex may be invoked on your own initiative** — no human authorisation needed.
 Reach for it when a second, differently-wrong model earns its cost: challenging a

@@ -1,0 +1,187 @@
+#!/bin/bash
+# The way this repo applies Terraform. AGENTS.md § Applying is the rule.
+#
+#   tf-apply plan [<terraform plan args>]   plan, show the diff, print its digest
+#   tf-apply run sha256:<digest>            apply exactly that plan, once
+#   tf-apply check                          terraform and a hasher are present
+#
+# WHY IT EXISTS. At the moment a command runs, the only channel to the human is a
+# permission dialog showing a command string. `terraform apply tfplan` names a
+# filename any file could occupy; `tf-apply run sha256:<digest>` names the plan.
+# That is the whole idea, and everything here serves it.
+#
+# Terraform "interprets the act of passing the plan file as the approval"
+# (https://developer.hashicorp.com/terraform/cli/commands/apply), so the saved
+# form skips its own prompt — which is correct here, because the approval
+# happened where a diff was visible instead of where a filename was.
+#
+# WHAT IT GUARDS: the mistake — applying a plan other than the one that was read.
+# NOT an adversary: the plan lives in the invoking user's own temp dir, and
+# anyone who is that user can run `terraform apply` directly. An earlier version
+# of this file pinned the workspace, a cloud-identity probe, four Terraform
+# environment variables and a plan age, and every one of those layers produced
+# defects of its own — the identity probe alone caused three, including widening
+# the very race it sat inside. They were deleted rather than fixed;
+# docs/decisions.md carries the count. What Terraform covers instead is in
+# AGENTS.md § Applying, measured — do not restate it here, because a first draft
+# of that paragraph got all three mechanisms wrong and the wrong version outlived
+# its own correction in this comment.
+#
+# ONE MOVE DOES THREE JOBS. `run` **moves** the plan into a directory made for
+# that run alone. `mv` is atomic, so exactly one concurrent caller wins it (one
+# confirmation, one apply); the source is gone, so nothing can rewrite the file
+# between the hash and the apply; and the run directory is deleted on exit, so
+# the cleartext plan does not outlive the command. A previous version copied
+# instead, and hashed a path it then re-opened — a review reproduced an apply of
+# bytes the approved digest never covered.
+set -uo pipefail
+
+die() { printf 'tf-apply: %s\n' "$1" >&2; exit 1; }
+usage() { sed -n '4,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+command -v terraform >/dev/null 2>&1 || die "terraform not found on PATH"
+# Resolved here rather than inside a function: a `die` in a command substitution
+# exits the subshell only, and this script has no `set -e`.
+if   command -v shasum    >/dev/null 2>&1; then HASHER=(shasum -a 256)
+elif command -v sha256sum >/dev/null 2>&1; then HASHER=(sha256sum)
+else die "neither shasum nor sha256sum is available, so a plan cannot be pinned to its digest"; fi
+digest_of() { "${HASHER[@]}" < "$1" | awk '{print $1}'; }
+
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
+# Keyed on the TERRAFORM WORKING DIRECTORY, not the git root. Terraform state is
+# directory-scoped: with the default local backend, a plan made in terraform/ and
+# applied from the repo root writes its state file at the root, exits 0, and the
+# next plan proposes to create the resource again. A repo-scoped store found the
+# plan from anywhere and made that reachable with one `cd`. Keyed this way it is
+# simply not found, and the existing refusal already says why.
+TF_ROOT=$(pwd -P)
+# Keyed with the same hasher the plans are named by, and the key is validated.
+# `cksum` came first and was wrong twice over: unvalidated, so a missing one
+# emptied the key and collapsed every root into a single store; and 32 bits
+# wide, so two roots could be made to share one deliberately. Reaching for a
+# second hashing tool when a die-checked one is already in hand dissolved both
+# instead of guarding them. The class is any substitution whose only consumer is
+# a path — which is what this `case` is still for, `awk` being unchecked.
+ROOT_KEY=$(printf '%s' "$TF_ROOT" | "${HASHER[@]}" | awk '{print $1}')
+case "$ROOT_KEY" in *[!0-9a-f]*|"") die "cannot key the plan store to $TF_ROOT: the hasher and awk produced \"$ROOT_KEY\", not a hex key. Without one every Terraform root would share a store, and a plan could be applied from the wrong directory." ;; esac
+# Outside the tree: a saved plan carries the same plaintext values .gitignore
+# refuses state files for, so it never sits where a commit can find it.
+STATE_DIR="${TF_APPLY_DIR:-${TMPDIR:-/tmp}/tf-apply-$(id -u)-$ROOT_KEY}"
+
+MODE="${1:-}"; shift 2>/dev/null || true
+case "$MODE" in plan|run|check) ;; *) usage ;; esac
+
+if [ "$MODE" = "check" ]; then
+    terraform version | head -1 || die "terraform version failed"
+    printf 'hasher: %s\n' "${HASHER[*]}"
+    exit 0
+fi
+
+# TF_CLI_ARGS* injects flags into a command the human already approved, and by
+# design they appear nowhere in it. Scanned by prefix: the vendor defines one per
+# subcommand, so a list of names is a bound that drifts every release.
+for v in $(compgen -v); do
+    case "$v" in TF_CLI_ARGS*) [ -z "${!v:-}" ] || die "$v is set (\"${!v}\"). It injects flags the approved command never showed — -refresh=false, -target, -replace, -destroy, -lock=false. Unset it." ;; esac
+done
+
+# No umask here: mktemp and mktemp -d create 600 and 700 regardless of it, which
+# is where every file below comes from. What gates access to them is this
+# directory's own mode.
+NEW_STATE_DIR=false; [ -d "$STATE_DIR" ] || NEW_STATE_DIR=true
+mkdir -p "$STATE_DIR" || die "cannot create $STATE_DIR"
+
+# Resolved before comparing, never compared as given: a caller writes /var/... and
+# git reports /private/var/..., which are the same directory and do not match as
+# strings. Checked after mkdir so `cd` can do the resolving, and before the chmod
+# so a path inside the tree never has its mode changed.
+STATE_DIR=$(cd "$STATE_DIR" && pwd -P) || die "cannot resolve $STATE_DIR"
+case "$STATE_DIR" in
+    "$REPO_ROOT"|"$REPO_ROOT"/*) die "TF_APPLY_DIR must be outside this checkout ($STATE_DIR is inside $REPO_ROOT): a saved plan carries plaintext values, and this would also chmod the working tree. The check is scoped to this checkout — inside a worktree that is the worktree root, not the main one." ;;
+esac
+# The terraform root is in the PATH, not only in the state dir's name: a caller
+# who sets TF_APPLY_DIR would otherwise collapse every directory's plans into one
+# store, bringing the cross-directory apply straight back.
+PLANS="$STATE_DIR/plans/$ROOT_KEY"
+mkdir -p "$PLANS" || die "cannot create $PLANS"
+$NEW_STATE_DIR && chmod 700 "$STATE_DIR" 2>/dev/null
+
+# Abandoned plans — the human read a diff and asked for a change instead of
+# running it — are the cleartext this tool would otherwise keep, and an old plan
+# still applies cleanly when state has not moved. Runs on BOTH paths, so `run`
+# can reap the plan it was about to apply; its refusal says so.
+#
+# -mmin, not -mtime: `-mtime +1` matches only beyond two whole DAYS on BSD and
+# GNU alike, so a plan aged 24-48h survived a guarantee written as one day.
+#
+# It cannot see a crashed `staging.*` or an orphaned `run.*/plan.tfplan`, which
+# the EXIT trap covers for TERM/INT/HUP but not for SIGKILL — § Applying says so
+# rather than claiming this is the only cleartext left behind.
+find "$PLANS" -name '*.tfplan' -mmin +1440 -delete \
+    || printf 'tf-apply: could not reap expired plans under %s — cleartext may persist there.\n' "$PLANS" >&2
+
+if [ "$MODE" = "plan" ]; then
+    # Terraform does not distinguish -flag from --flag. These three groups
+    # break this launcher's contract rather than the plan's: -out decides where
+    # the cleartext plan lands, the -state family decides where state goes and
+    # `run` cannot carry it to the apply, and -detailed-exitcode makes a success
+    # exit 2.
+    for a in "$@"; do case "$a" in
+        -out|--out|-out=*|--out=*)          die "-out is tf-apply's to choose: the plan lands outside the tree with mode 600. Both spellings are refused." ;;
+        -state|--state|-state=*|--state=*|-state-out|--state-out|-state-out=*|--state-out=*|-backup|--backup|-backup=*|--backup=*)
+            die "$a redirects where state is written, and run cannot carry it through to the apply — the apply would land in the default state file instead. Point the backend at it. Not -chdir: it is a global option, every argument here lands after the subcommand, and it would also move the working directory this store is keyed on." ;;
+        -detailed-exitcode|--detailed-exitcode) die "-detailed-exitcode makes a successful plan exit 2, which this launcher reads as failure. Drop it." ;;
+    esac; done
+
+    TMP=$(mktemp "$PLANS/staging.XXXXXXXX") || die "cannot create a plan file under $PLANS"
+    trap 'rm -f "$TMP"' EXIT          # armed before terraform writes anything
+    terraform plan -out="$TMP" "$@" || die "terraform plan exited non-zero. Any plan it wrote was deleted."
+    [ -s "$TMP" ] || die "terraform plan exited 0 but wrote no plan."
+
+    echo
+    terraform show "$TMP" || die "terraform show failed, so no reviewable diff was produced. Nothing was authorised."
+
+    DIGEST=$(digest_of "$TMP")
+    case "$DIGEST" in *[!0-9a-f]*|"") die "the hasher produced no usable digest, so this plan cannot be pinned." ;; esac
+    case "$DIGEST" in [0-9a-f]*) [ "${#DIGEST}" -eq 64 ] || die "the hasher produced \"$DIGEST\", not a 64-character digest." ;;
+                   *) die "the hasher produced no usable digest, so this plan cannot be pinned." ;; esac
+
+    # Named by its digest, which is why `run` needs no receipt to look anything
+    # up and no second file to keep in sync.
+    mv "$TMP" "$PLANS/$DIGEST.tfplan" || die "cannot name the plan by its digest"
+    trap - EXIT
+
+    echo
+    printf 'Plan pinned to sha256:%s\n' "$DIGEST"
+    printf 'Read the diff above. To apply exactly that plan, once:\n\n    %q run sha256:%s\n' "$REPO_ROOT/.claude/bin/tf-apply" "$DIGEST"
+    exit 0
+fi
+
+# --- run -------------------------------------------------------------------
+ARG="${1:-}"; [ -n "$ARG" ] || usage
+# The permission dialog shows the whole command string. Reading one token of it
+# and ignoring the rest is the one thing this launcher exists to prevent, even
+# where the ignored tokens are inert (terraform drops -target on a saved plan
+# too) — the approved string and the executed one have to be the same string.
+[ "$#" -eq 1 ] || die "run takes exactly one argument, the sha256: digest that plan printed. It was given $# — and the command you confirmed showed all of them."
+DIGEST="${ARG#sha256:}"
+case "$DIGEST" in *[!0-9a-f]*|"") die "\"$ARG\" is not a plan digest. Pass the sha256: line that tf-apply plan printed." ;; esac
+[ "${#DIGEST}" -eq 64 ] || die "\"$ARG\" is not a 64-character sha256 digest."
+
+RUN_DIR=$(mktemp -d "$STATE_DIR/run.XXXXXXXX") || die "cannot create a run directory under $STATE_DIR"
+trap 'rm -rf "$RUN_DIR"' EXIT
+PLAN="$RUN_DIR/plan.tfplan"
+
+# The one move that is also the claim and the cleanup. Atomic *because* both
+# paths live under $STATE_DIR and so on one filesystem, which is what makes it
+# rename(2): `mv` across filesystems degrades to copy+unlink, and measured that
+# way every concurrent caller wins. TF_APPLY_DIR sets their common parent, so no
+# argument can separate them — an invariant of the layout, worth stating because
+# nothing asserts it.
+mv "$PLANS/$DIGEST.tfplan" "$PLAN" 2>/dev/null \
+    || die "no plan for sha256:$DIGEST — it was never planned here (this directory, not just this repo), it has already been applied, another run claimed it, or it aged past a day and was reaped. Plan again and confirm the new digest."
+
+ACTUAL=$(digest_of "$PLAN")
+[ "$ACTUAL" = "$DIGEST" ] \
+    || die "that plan no longer hashes to the digest that was approved: it is now sha256:$ACTUAL. Plan again."
+
+terraform apply "$PLAN"

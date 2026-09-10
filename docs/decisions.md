@@ -31,8 +31,11 @@ because the stub it ran was a `.mjs` executed *through* `node`.
 
 Two lessons kept. **A fail-open promise is only as good as the case that strips
 the tool from `PATH`** — every hook suite now has one. And the better fix was
-removing the subprocess rather than adding a check for it: the gate reads two
-files and shells out to nothing.
+removing the subprocess rather than adding a check for it: the gate reads its
+evidence out of two files instead of probing a process for it. It still shells
+out to `jq`, `sed`, `find` and friends — that is the fail-open `docs/guards.md`
+documents — and the contrast that mattered was with the plugin probe, not with
+`/bin`.
 
 ## Codex: the plugin gave way to a repo-owned launcher
 
@@ -570,3 +573,301 @@ rather than by comments.
   guessing the escaping. It reads `was kind=review` now, and the three cases
   assert three distinct modes where they had shared one substring — so any two of
   them could previously have been deleted with the suite still green.
+
+## `terraform apply` moved to the agent, and the first four attempts were too big
+
+§ Applying said "You never run `apply`." The human asked for that to change,
+having been shown the mechanism argument behind it, and reaffirmed. What follows
+is not the decision — that was theirs — but the four shapes it took before one
+was small enough to be right.
+
+**What the old rule was protecting.** Neither form of `apply` leaves a usable
+confirmation: a bare one re-plans, so what runs is not what was shown, and a
+saved one skips the prompt because Terraform *"interprets the act of passing the
+plan file as the approval"*. Handing the command to the human restored someone
+reading the diff — and carried the execution environment with it, which is the
+half a prose relaxation drops silently.
+
+### Attempt 1 — prose. Killed by `codex-run challenge`
+
+Three conditions in § Applying: the human has seen `terraform show`, the
+confirmation came after, and it names that plan. Three of four CRITICAL
+objections held.
+
+- **Consent tied to a mutable pathname.** `plan A → show → confirm → replace the
+  file with plan B → apply it` satisfies every condition. Same defect as the plan
+  gate two entries above: that receipt named a thread without recording what the
+  run *was*.
+- **"Confirmed after seeing the diff" is self-graded** — the shape § Review cycle
+  refuses when it reads re-review depth off the diff rather than off the fixer's
+  account.
+- **`TF_CLI_ARGS_apply` and its siblings inject flags the approved command never
+  showed.** Verified: `.claude/settings.json` allowlists `terraform plan` and
+  `terraform show` with arbitrary arguments.
+
+### Attempts 2 and 3 — a launcher, reviewed three times, blocked three times
+
+284 lines and a 455-line suite, pinning the workspace, a cloud-identity probe,
+four Terraform environment variables, a plan age, an atomic claim and a
+consume-on-artifact / refuse-on-ambient taxonomy. Three full-review cycles, the
+cap, and the pattern across them is the entry:
+
+| Cycle | Verdict | What was actually wrong |
+| ----- | ------- | ----------------------- |
+| 1 | BLOCK | The code. `run` hashed a path, ran two probes, then applied the path — a reproduced apply of bytes the approved digest never covered, exit 0 |
+| 2 | BLOCK | The test. The redesign held under a rebuilt race (60/60 refusals), but shipped without the case that fails before it: cycle 1's pre-fix arrangement passed all 67 cases, and so did `terraform apply ""` |
+| 3 | BLOCK | The test again. `stat -f '%OLp'` is BSD-only, so `make harness` was green on the author's macOS and red on the `ubuntu-latest` runner that gates it — the worst failure § Gate names, in mirror image. Plus eleven checks still surviving mutation |
+
+**The code converged and the evidence lagged one step behind at every cycle.**
+Each cycle's suite was audited against the checks that existed *at that moment*,
+so every check the fix itself introduced landed uncovered — 14 of 15 mutations
+survived after cycle 1, 11 of 15 after cycle 2.
+
+### Attempt 4 — delete four fifths of it
+
+At the cap, § Review cycle offers a human or a redesign. The human asked the
+question that produced the redesign: *why is this so complicated?*
+
+The answer was in this file already. Attempt 2 was built against an adversary;
+when that was challenged the threat model was settled as **the mistake, not the
+intention** — and the adversary machinery was never deleted, only repaired. Most
+of the defects across three cycles were in code the stated threat model does not
+require:
+
+| Layer | Defects it produced |
+| ----- | ------------------- |
+| The identity probe | comparing only its first line (`aws sts get-caller-identity` returns JSON starting with `{` for every account); a transient failure destroying a good approval; **and widening the race it sat inside** |
+| The pinned environment set | an ambiguous `;`-joined key, three of four members with no test |
+| The plan age window | a check-then-use gap between the check and the claim |
+| The refusal taxonomy | one branch on the wrong side, and its own message printing `""` |
+| The atomic claim | needed only for concurrent applies, which Terraform's state lock already refuses |
+
+What replaced them is Terraform itself: a wrong workspace shows in the diff you
+read, a second apply meets the state lock, a genuinely cold plan fails on the
+state serial. **187 lines and a 318-line suite** (`wc -l .claude/bin/tf-apply
+.claude/bin/tf-apply.test.sh`), half of the launcher being comment — 505 lines
+against the 739 they replaced, so about two thirds.
+
+**This one sentence has now been wrong twice, in the same way, and it is the
+reason § Conventions asks for the instrument.** It first quoted 124 and 199,
+measured before that cycle's fixes and never re-measured. Corrected to 178 and
+306, it then said "still under two thirds", which the next cycle's own fixes
+falsified while nobody was looking — 505 is 68% of 739, not under two thirds. A
+figure and a *comparison* both go stale, and the comparison goes stale more
+quietly, because re-running the command does not re-check the adjective.
+
+**One move does three jobs**, which is the whole of what the deletion bought.
+`run` **moves** the plan into a directory made for that run alone: `mv` is
+atomic, so exactly one concurrent caller wins it; the source is gone, so nothing
+can rewrite the file between the hash and the apply; and the directory is deleted
+on exit, so no cleartext plan outlives the command. Attempts 2 and 3 spent an
+atomic claim, a copy, a receipt, a `retire()` and a `cleanup()` on those three
+properties separately, and leaked a plan on the paths where they disagreed.
+
+### The rules this leaves, none of them about Terraform
+
+- **When the threat model narrows, delete the machinery for the wider one.**
+  Repairing it instead is what three cycles were spent on. The question "does
+  this need to exist at all?" has to be re-asked *after* the threat model
+  changes, not only before.
+- **A suite is not evidence until every check has been mutated.** Not the checks
+  you remember adding — every check, enumerated from the file, re-run after each
+  change. The previous version of this sentence claimed "all fifteen checks" and
+  a reviewer counted **23** refusal sites plus 2 traps, six of them uncovered —
+  a false completeness claim inside the sentence that makes completeness a rule,
+  which is the sharpest form of the failure this whole entry is about. It then
+  happened twice more in the same sentence, which is why the numbers below carry
+  their instrument: **the enumeration has to be blind to formatting**, or it is a
+  claim about the pattern. The `grep -cE '\|\| die|; die |\) die |usage$'` this
+  sentence used to quote needed particular spacing and so could not see an
+  `else die`, an aligned `) die` or a `die` opening its own line — including the
+  `-state` refusal added by the cycle that quoted it.
+
+  Re-measured on the current launcher, population and instrument together:
+
+  ```
+  grep -vE '^[[:space:]]*#' .claude/bin/tf-apply | grep -cE '(^|[^a-z_])(die|usage)( |$)'
+  ```
+
+  **29 sites; neutralising each in turn (`die "` → `: "`) fails the suite for
+  15.** The other 14 need a second question, because *surviving mutation* only
+  says no case exercises a site — it does not say whether anything else would
+  catch the condition. So the condition was **created**, one site at a time, and
+  9 of the 14 refuse anyway: terraform absent, an unknown mode, `run` with no
+  argument, an unwritable store, an unwritable plans directory, a hasher printing
+  a non-hex digest (three sites), and an empty root key. **4 were not
+  constructed** — the `mkdir`, `cd`, `mv` and `mktemp -d` failures at `91`, `97`,
+  `150` and `170`, read off the code path to the next `|| die` rather than
+  provoked. **1 is genuinely uncovered**: the `terraform version | head -1` in
+  `check`, whose whole blast radius is one advisory `·` line from `make doctor`.
+
+  Two things fell out of running them rather than reasoning about them. The
+  digest-validation trio is caught by the **store key**, not by `run`'s own
+  digest check as first written — keying on the hasher means a hasher printing
+  garbage now fails before terraform is invoked at all, which is a side effect of
+  this cycle's fix and better than what it replaced. And an unwritable plans
+  directory now prints the reaper's warning before the refusal that actually
+  stops it, which is noise rather than a defect. **A first version of this
+  paragraph said "each trace was run, not reasoned" after running exactly one.**
+  It was corrected before merge by re-reading it against what had been done —
+  which is the whole of what § Conventions asks, applied to the sentence that
+  asks it.
+- **Run the suite on the platform CI runs it on.** One `docker run` settles a
+  portability question that a reviewer otherwise finds after the push. This was
+  the repo's first `stat`, so nothing had established that a `make harness` suite
+  must be GNU-clean.
+- **`terraform apply` is still not blocked by anything**, and § Applying says so
+  rather than claiming exclusivity it cannot enforce.
+
+### The redesign's own review: right in the large, wrong in one place, and its prose was false
+
+One full-review cycle on the small version returned 1 🔴, 4 🟡 and 2 💡 — against
+1 🔴 + 6 🟡 + 5 💡 for the first cycle of the big one. The design held: the
+deletions were confirmed correct, the `mv` was measured to earn all three of its
+jobs (1 apply out of 40 concurrent, 0 leftover run directories, cleanup surviving
+TERM/INT/HUP), and every escape tried against the digest-as-filename path was
+refused.
+
+**The 🔴 was a deletion that went one step too far.** Terraform state is
+directory-scoped; the plan store was repo-scoped. A plan read in `terraform/` and
+applied from the repo root landed in the wrong state file, at exit 0, and the
+next plan proposed the resource again — reproduced end to end. The
+working-directory binding had existed in the big version, and was deleted with
+the environment machinery on the reasoning that Terraform covers it. It does not.
+**The lesson is not "delete less" but "a deletion is a claim":** each layer
+removed needs the concrete failure it now permits named and checked, and this one
+was checked against the wrong mechanism.
+
+**And the justification prose was measurably false in three places.** The
+sentence licensing the whole redesign said Terraform covers a wrong workspace
+"in the diff you read", a second apply "at the state lock", and a cold plan "on
+the state serial". Measured: `terraform show` never names the workspace and two
+workspaces' diffs of one config are byte-identical; the second apply is refused
+by the *serial*, not the lock, which covers only concurrent applies; and a plan
+backdated by a year applies cleanly when the state has not moved. All three
+conclusions survive — Terraform hard-refuses a cross-workspace saved plan, which
+is a stronger guarantee than the one claimed — but the reasons were wrong, and
+they were repeated in three files.
+
+That is § Conventions' rule about a "because X" being checked against X, applied
+to the one paragraph that justified deleting a hundred and sixty lines — the
+launcher's 284 down to 124, before three review cycles put 63 back. **A
+deletion argued from a mechanism nobody measured is not cheaper than the code it
+removes; it is the same debt in a shorter form.**
+
+### The lean version's second cycle: no 🔴, and two lessons about evidence
+
+Verdict WARNING — 0 🔴, 3 🟡, 3 💡 from one leg and 1 P1 / 3 P2 / 1 P3 from the
+other, against 1 🔴 + 6 🟡 + 5 💡 for the big version's first. The design was not
+challenged; every finding was a hole in a guard or a false sentence.
+
+**A missing `cksum` silently reverted the previous cycle's 🔴.** The plan store's
+key came from `printf … | cksum | awk …`, and with `cksum` off `PATH` the
+substitution yielded the empty string, every Terraform root shared one store, and
+a plan applied from the wrong directory at exit 0 — reproduced. The class is
+sharper than the tool: **a substitution whose only consumer is a path fails open;
+one whose output is validated fails closed.** The digest had the same shape two
+functions away and failed closed, because its output is checked. So the fix is to
+refuse an empty key, not to probe for `cksum`.
+
+**The mutation population was defined so that three findings were invisible to
+it.** The entry above states the rule as "every check, enumerated from the file"
+and then names its population with a `grep` for *refusal sites*. The reaper, the
+`chmod` and the default state-dir expression are not refusal sites, so no number
+of mutations over that population could ever have reached them — and that is
+exactly where three surviving mutations were found, including one that made the
+tool die for every real user while the suite stayed green. **A completeness claim
+is only as good as the enumeration behind it, and an enumeration by grep pattern
+is a claim about the pattern.**
+
+Two smaller ones worth keeping:
+
+- **The `wc -l` figures were stale**, with the command quoted verbatim beside
+  them disproving all three: measured before the review fixes and never
+  re-measured. Quoting the instrument does not help if the number is old — the
+  provenance rule in § Conventions buys checkability, not correctness.
+- **The reaper's own test did not test the reaper.** It backdated a fixture with
+  `date -u` and fed it to `touch -t`, which reads local time, so on a UTC+2 box
+  the "47-hour" file was 49 hours old and both predicates matched it. The
+  mutation pass caught it — restoring `-mtime +1` left the suite green — which is
+  the first time that pass earned its cost on this author's own work rather than
+  on a reviewer's report. Bracketed properly afterwards: `-mmin +1440` reaps 25h,
+  47h and 49h and spares 23h; `-mtime +1` reaps only 49h.
+
+### Cycle 3: the fifth appearance of one class, and a guard dissolved instead of tested
+
+The last cycle the cap allows. **Zero must-fix from either reviewer**, and the
+findings that survived refereeing were four should-fix and five consider — of
+which the two that mattered were both about *evidence* rather than behaviour.
+
+**The plan store's key stopped being a guard.** Codex reproduced a 32-bit `cksum`
+collision between two Terraform roots, sharing one store and applying a plan from
+the wrong directory at exit 0 — the same 🔴 the directory keying exists to
+prevent, reached the other way. Independently, `oss-reviewer` found that the
+previous cycle's fix for that guard (validating the key) **survived mutation**:
+deleting the line left 88/88 green, and with `cksum` off `PATH` the original 🔴
+reproduced end to end. Two reviewers, two routes, one line.
+
+The fix was neither a bigger guard nor a test for it: **key on the hasher already
+resolved and `die`-checked fifteen lines above.** One validated tool instead of
+two removes the collision domain, the `cksum` dependency, and the guard that had
+no covering case, all at once — and the validation left behind is now traceably
+masked by a later refusal (measured: with `awk` absent and the check neutralised,
+the launcher still refuses, at the digest). *A guard nothing can test is often a
+guard that should not need to exist*, and the third attempt at covering it would
+have been the wrong move.
+
+**The suite's own hygiene fix was undone by the fix that shipped with it.** Cycle
+2 scrubbed `TF_CLI_ARGS*` inside the test harness's `run()` — and in the same
+commit added a scenario that builds its own `env` line, bypassing it. With
+`TF_CLI_ARGS_plan` exported, the `tf-apply` suite **printed 85 passed, 3 failed**
+on a developer's machine while CI stayed green — the `stat -f '%OLp'` failure of
+attempt 3 in mirror image. Past tense on purpose: the condition no longer
+produces it, and the figure was over an 88-case suite that is no longer 88. (The
+first version of this sentence said `make harness` *is* 85/3, which no command
+prints — `make harness` runs six suites and never sums them.) This is the fifth cycle this one class has appeared
+in. It is now unset **once, in the suite**, where a new scenario cannot forget
+it: the fix belonged to the file, not to the function, and a per-call-site fix
+for a per-process problem is what kept it alive.
+
+Everything else was prose and config following the code:
+
+- **The documented command could not run.** `.claude/bin/tf-apply plan` is
+  repo-root-relative, the launcher plans in its own working directory, and
+  § Infrastructure puts the config in `terraform/` — where that path does not
+  resolve. Cycle 2 made the printed `run` command absolute for exactly this
+  reason and did not bring along the two places carrying `plan`. Worse silently:
+  both allowlists granted only the form that fails, so every real `plan` prompted
+  while `AGENTS.md` said it did not — fail-closed, and a false claim about a
+  guard's effect.
+- **Advice that could not be followed.** The `-state` refusal ended "or use
+  `-chdir`". Measured: `terraform plan -chdir=.` exits 1 with *"flag provided but
+  not defined: -chdir"* — it is a global option, and every caller argument here
+  lands after the subcommand. It would also move the directory the store is keyed
+  on, so the advice was wrong twice.
+- **"Most are inert on a saved-plan apply"** was never measured. It is now:
+  Terraform 1.15.5 applies a saved plan carrying `-refresh=false`, `-target`,
+  `-replace`, `-destroy` or `-lock=false` without complaint, so *nothing*
+  downstream catches an injected flag. The measurement makes the refusal's case
+  stronger than the sentence that guessed at it.
+- **`run` read one token of a string the dialog shows whole.** `ARG="${1:-}"`
+  with no `$#` check, so `run sha256:<D> -target=module.x` applied. Inert in
+  Terraform's hands — it drops `-target` on a saved plan too — but the gap
+  between the approved string and the executed one is the one thing this file
+  exists to close, so it is closed rather than excused.
+
+**Rejected, with the measurement:** an unconditional `chmod 700` on a
+pre-existing `TF_APPLY_DIR` (no exposure to fix — every plan file is 600 on every
+path, and chmodding a directory the user chose for their own reasons is a real
+cost); a `SIGPIPE` risk in `check`'s `terraform version | head -1` (the shape
+reproduces with a slow writer, but `terraform version` is 192 bytes over five
+lines — smaller than any pipe buffer on any platform, so the writer never blocks
+and never reaches the `write` that would take the signal; 0 in 8 runs); and a concern of the
+referee's own, that `git rev-parse --show-toplevel` might return a logical path
+where the store returns a physical one (it does not — git resolves symlinks,
+measured).
+
+**The residual, because the cap is spent.** These fixes are the third cycle's
+own, so they are unreviewed by anything but the referee and the suite. Named in
+the PR's `## Limitations` rather than left for a reader to infer from the commit
+order.
