@@ -830,7 +830,8 @@ first draft of this paragraph got all three claims wrong:
   what the `mv` above is for.
 - **a cold plan** — refused only if the state serial actually moved. An old plan
   against unmoved state applies cleanly, which is why `plan` reaps abandoned
-  plans older than a day rather than trusting an age check at apply time.
+  plans older than a day on any invocation — `run` included, so it can reap the
+  plan it was about to apply, and its refusal says so.
 
 **Directory, not workspace, is the one that needed pinning.** Terraform state is
 directory-scoped, so a plan read in `terraform/` and applied from the repo root
@@ -842,10 +843,18 @@ directory, so a plan is simply not found from anywhere else.
 
 A saved plan carries the same plaintext values `.gitignore` refuses `tfstate`
 for. `tf-apply` keeps it outside the tree at mode 600, deletes it when the apply
-returns whatever the apply did, and reaps plans older than a day on the next
-`plan` — the abandoned ones, where the human read a diff and asked for a change
-instead of running it, which is the only case where cleartext would otherwise
-persist.
+returns whatever the apply did, and reaps plans older than a day on any
+invocation — the abandoned ones, where the human read a diff and asked for a
+change instead of running it. The threshold is `-mmin +1440`, not `-mtime +1`:
+the latter matches only beyond two whole days on BSD and GNU alike, so a plan
+aged 24 to 48 hours survived a guarantee written as one day.
+
+**Two cleartext paths the reaper cannot see**, stated rather than implied: a
+staging file from a `plan` killed between writing and naming, and a run
+directory from a `run` killed mid-apply. The `EXIT` trap covers TERM, INT and
+HUP, so reaching either takes SIGKILL, an OOM kill or power loss — and the
+default location under `$TMPDIR` is cleared by the system where a
+`TF_APPLY_DIR` pointing somewhere persistent is not.
 
 ### Drift and exceptions
 

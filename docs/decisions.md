@@ -641,8 +641,12 @@ require:
 
 What replaced them is Terraform itself: a wrong workspace shows in the diff you
 read, a second apply meets the state lock, a genuinely cold plan fails on the
-state serial. **124 lines and a 199-line suite** (`wc -l .claude/bin/tf-apply
-.claude/bin/tf-apply.test.sh`), and a third of the launcher is comment.
+state serial. **178 lines and a 306-line suite** (`wc -l .claude/bin/tf-apply
+.claude/bin/tf-apply.test.sh`), half of the launcher being comment — still under
+two thirds of what it replaced. A first version of this sentence quoted 124 and
+199: measured before the review fixes and never re-measured, with the command
+sitting beside it disproving all three figures. Quoting the instrument does not
+help if the number is stale.
 
 **One move does three jobs**, which is the whole of what the deletion bought.
 `run` **moves** the plan into a directory made for that run alone: `mv` is
@@ -709,3 +713,42 @@ That is § Conventions' rule about a "because X" being checked against X, applie
 to the one paragraph that justified deleting a hundred and sixty lines. **A
 deletion argued from a mechanism nobody measured is not cheaper than the code it
 removes; it is the same debt in a shorter form.**
+
+### The lean version's second cycle: no 🔴, and two lessons about evidence
+
+Verdict WARNING — 0 🔴, 3 🟡, 3 💡 from one leg and 1 P1 / 3 P2 / 1 P3 from the
+other, against 1 🔴 + 6 🟡 + 5 💡 for the big version's first. The design was not
+challenged; every finding was a hole in a guard or a false sentence.
+
+**A missing `cksum` silently reverted the previous cycle's 🔴.** The plan store's
+key came from `printf … | cksum | awk …`, and with `cksum` off `PATH` the
+substitution yielded the empty string, every Terraform root shared one store, and
+a plan applied from the wrong directory at exit 0 — reproduced. The class is
+sharper than the tool: **a substitution whose only consumer is a path fails open;
+one whose output is validated fails closed.** The digest had the same shape two
+functions away and failed closed, because its output is checked. So the fix is to
+refuse an empty key, not to probe for `cksum`.
+
+**The mutation population was defined so that three findings were invisible to
+it.** The entry above states the rule as "every check, enumerated from the file"
+and then names its population with a `grep` for *refusal sites*. The reaper, the
+`chmod` and the default state-dir expression are not refusal sites, so no number
+of mutations over that population could ever have reached them — and that is
+exactly where three surviving mutations were found, including one that made the
+tool die for every real user while the suite stayed green. **A completeness claim
+is only as good as the enumeration behind it, and an enumeration by grep pattern
+is a claim about the pattern.**
+
+Two smaller ones worth keeping:
+
+- **The `wc -l` figures were stale**, with the command quoted verbatim beside
+  them disproving all three: measured before the review fixes and never
+  re-measured. Quoting the instrument does not help if the number is old — the
+  provenance rule in § Conventions buys checkability, not correctness.
+- **The reaper's own test did not test the reaper.** It backdated a fixture with
+  `date -u` and fed it to `touch -t`, which reads local time, so on a UTC+2 box
+  the "47-hour" file was 49 hours old and both predicates matched it. The
+  mutation pass caught it — restoring `-mtime +1` left the suite green — which is
+  the first time that pass earned its cost on this author's own work rather than
+  on a reviewer's report. Bracketed properly afterwards: `-mmin +1440` reaps 25h,
+  47h and 49h and spares 23h; `-mtime +1` reaps only 49h.

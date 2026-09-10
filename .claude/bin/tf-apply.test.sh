@@ -49,7 +49,9 @@ run() {                                   # run <label> <0|nonzero> -- args...
     local label="$1" want="$2"; shift 2; [ "${1:-}" = "--" ] && shift
     STUB_ARGV="$TMPROOT/argv-$RANDOM"; : >"$STUB_ARGV"
     local out rc
-    out=$(cd "$WORKDIR" && env -u TF_CLI_ARGS -u TF_CLI_ARGS_plan -u TF_CLI_ARGS_apply \
+    local scrub=(); local v
+    for v in $(compgen -v); do case "$v" in TF_CLI_ARGS*) scrub+=(-u "$v") ;; esac; done
+    out=$(cd "$WORKDIR" && env ${scrub[@]+"${scrub[@]}"} \
             PATH="$PATH_STUB" TF_APPLY_DIR="$STATEDIR" STUB_ARGV="$STUB_ARGV" \
             STUB_PLAN_BODY="${STUB_PLAN_BODY:-plan-A-bytes}" \
             STUB_PLAN_RC="${STUB_PLAN_RC:-0}" STUB_APPLY_RC="${STUB_APPLY_RC:-0}" \
@@ -191,7 +193,7 @@ run 'an injected flag is refused on the run path too' nonzero -- run "sha256:$D"
 scenario intree
 STATEDIR="$WORKDIR/inside"
 run 'a TF_APPLY_DIR inside the checkout refuses' nonzero -- plan
-said 'naming why' 'outside the checkout'
+said 'naming why' 'outside this checkout'
 scenario nogit
 rm -rf "$WORKDIR/.git"
 run 'outside a git repository it refuses' nonzero -- plan
@@ -234,6 +236,71 @@ case "$out" in *"sha256:"[0-9a-f]*) check 'and never prints a digest' false ;;
                *)                   check 'and never prints a digest' true ;; esac
 case "$out" in *shasum*) check 'and says which tools it looked for' true ;;
                *)        check 'and says which tools it looked for' false ;; esac
+
+# --- the reaper, which had no test at all --------------------------------
+# -mtime +1 matched only beyond two whole days, so a 24-48h plan survived a
+# guarantee written as one day. Bracketed here rather than asserted loosely.
+scenario reap
+run 'plan' 0 -- plan
+D=$(digest_of_last)
+P=$(find "$STATEDIR/plans" -name "$D.tfplan" | head -1)
+PD=$(dirname "$P")
+# LOCAL time: `touch -t` reads local, and a first version fed it `date -u`,
+# which on a UTC+2 box aged the fixture 49h instead of 47 and stopped it
+# distinguishing the two predicates at all.
+age() { printf '%s' "$(date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "$1 hours ago" +%Y%m%d%H%M)"; }
+cp "$P" "$PD/h23.tfplan"; touch -t "$(age 23)" "$PD/h23.tfplan"
+cp "$P" "$PD/h25.tfplan"; touch -t "$(age 25)" "$PD/h25.tfplan"
+run 'a second plan reaps what aged past a day' 0 -- plan
+# 25h is the case that separates the predicates: -mmin +1440 reaps it, and
+# -mtime +1 keeps it because it only matches beyond two whole days.
+check 'the 25-hour plan is gone, which -mtime +1 would have kept' [ ! -f "$PD/h25.tfplan" ]
+check 'and the 23-hour one survives, so the reaper is not simply deleting everything' \
+    [ -f "$PD/h23.tfplan" ]
+
+# --- the default state dir: TF_APPLY_DIR is set on every other invocation,
+# so the branch every real user takes was never executed. Mutating that default
+# to something that dies for everyone left the suite green.
+scenario defaultdir
+DEF="$TMPROOT/deftmp"; mkdir -p "$DEF"
+out=$(cd "$WORKDIR" && env PATH="$PATH_STUB" TMPDIR="$DEF" STUB_ARGV="$TMPROOT/argv-def" \
+        STUB_PLAN_BODY=plan-A-bytes bash "$RUNNER" plan 2>&1); rc=$?
+check 'plan works with TF_APPLY_DIR unset' [ "$rc" -eq 0 ]
+check 'and the default store is under TMPDIR, outside any checkout' \
+    [ -n "$(find "$DEF" -name '*.tfplan' 2>/dev/null)" ]
+check 'and nothing landed in the working tree' \
+    [ -z "$(find "$WORKDIR" -name '*.tfplan' 2>/dev/null)" ]
+# A relative `.claude/bin/tf-apply` does not resolve from the nested terraform/
+# root this repo requires, so the printed command must be absolute.
+if printf '%s' "$out" | grep -qE '^ +/.+ run sha256:[0-9a-f]{64}$'; then
+    check 'the printed run command is absolute, so it resolves from a nested root' true
+else
+    check 'the printed run command is absolute, so it resolves from a nested root' false
+fi
+
+# --- the exact-root arm of the containment refusal ------------------------
+scenario introot
+STATEDIR="$WORKDIR"
+run 'TF_APPLY_DIR equal to the checkout root refuses' nonzero -- plan
+said 'naming containment' 'outside this checkout'
+
+# --- the store's mode, and that it is set only after containment ----------
+scenario mode
+run 'plan' 0 -- plan
+check 'the state dir it created is not group- or world-readable' \
+    [ "$(mode_of "$STATEDIR")" = 700 ]
+
+# --- the state-redirecting flags: the third instance of the flag class ----
+for f in -state --state -state-out --state-out -backup --backup; do
+    scenario "st${f}"
+    run "$f is refused, because run cannot carry it to the apply" nonzero -- plan "$f=x"
+    said 'saying why' 'redirects where state is written'
+done
+
+# --- usage names every mode it accepts ------------------------------------
+scenario usagecontent
+run 'no mode shows usage' nonzero
+for m in plan run check; do said "usage names $m" "$m"; done
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
