@@ -65,15 +65,27 @@ jobs:
         name: Is the agent configured on this repository?
         env:
           MODEL_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
-          if [ -n "$MODEL_KEY" ]; then
+          if [ -n "$MODEL_KEY" ] && [ -n "$MODEL_TOKEN" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Two model credentials are configured"
+              echo
+              echo "Both \`ANTHROPIC_API_KEY\` and \`CLAUDE_CODE_OAUTH_TOKEN\` are set."
+              echo "Claude Code always prefers the API key in non-interactive mode, so"
+              echo "the second secret would be silently ignored rather than authenticate"
+              echo "anything. Delete the one you don't want billed."
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$MODEL_KEY" ] || [ -n "$MODEL_TOKEN" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
             {
               echo "### Agent not configured on this repository"
               echo
-              echo "No \`ANTHROPIC_API_KEY\` secret, so nothing ran."
+              echo "Neither \`ANTHROPIC_API_KEY\` nor \`CLAUDE_CODE_OAUTH_TOKEN\` is set,"
+              echo "so nothing ran."
               echo "See \`docs/agent-loop.md\` for the per-repository bootstrap."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -160,7 +172,16 @@ jobs:
         name: Implement the issue
         uses: anthropics/claude-code-action@ef8bb1e43bf303cff727a1dd0b8837029fe982a2
         with:
+          # Exactly one of these is set whenever this step runs — the
+          # readiness step above refuses the both-set case, because Claude
+          # Code always prefers the API key in non-interactive mode
+          # (code.claude.com/docs/en/team, "Authentication precedence"), which
+          # would otherwise silently bill a leftover key instead of the
+          # subscription. An unset secret arrives as an empty string, which
+          # the action's own validation treats as absent
+          # (base-action/src/validate-env.ts at the pinned SHA).
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Explicit, and load-bearing. Omitted, the action exchanges its OIDC
           # token for an App token that defaults to contents, issues and
           # pull-requests WRITE — and this job's `permissions:` block would then

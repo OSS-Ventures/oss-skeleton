@@ -59,6 +59,15 @@ class WorkflowRegressions(unittest.TestCase):
         self.assertEqual(status, 0 if allowed else 1,
                          "\n".join(failures) or output.splitlines()[-1])
 
+    def assert_fails_with(self, workflow, substring):
+        """Rejected, AND for the reason under test — not just rejected somehow.
+        A mutant can fail a DIFFERENT check and still "prove" this one wrong."""
+        status, output = evaluate(workflow)
+        failures = [line for line in output.splitlines() if "FAIL" in line]
+        self.assertNotEqual(status, 0, output)
+        self.assertTrue(any(substring in line for line in failures),
+                        "no FAIL line contains %r:\n%s" % (substring, "\n".join(failures)))
+
     def test_current_workflow_remains_allowed(self):
         self.assert_verdict(BASE, True)
 
@@ -183,6 +192,61 @@ class WorkflowRegressions(unittest.TestCase):
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertFalse(output.exists())
+
+    def test_either_credential_configures_the_lane_and_both_or_neither_refuse_it(self):
+        """The test that actually proves the requirement: a subscription token
+        alone is sufficient — and that a repo holding both isn't silently left
+        to Claude Code's own precedence (it always prefers the API key)."""
+        configured = step(BASE, "agent", "configured")
+        cases = (({"MODEL_KEY": "sk-ant-fixture"}, "true", False),
+                 ({"MODEL_TOKEN": "sk-ant-oat-fixture"}, "true", False),
+                 ({"MODEL_KEY": "sk-ant-fixture", "MODEL_TOKEN": "sk-ant-oat-fixture"},
+                  "false", True),
+                 ({}, "false", True))
+        for present, ready, has_summary in cases:
+            with self.subTest(present=sorted(present)), tempfile.TemporaryDirectory() as tmp:
+                output, summary = Path(tmp) / "output", Path(tmp) / "summary"
+                env = {"PATH": os.defpath, "GITHUB_OUTPUT": str(output),
+                       "GITHUB_STEP_SUMMARY": str(summary), **present}
+                result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", configured["run"]],
+                                        env=env, cwd=tmp, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text().strip(), "ready=" + ready)
+                if not has_summary:
+                    self.assertFalse(summary.exists())
+                else:
+                    text = summary.read_text()
+                    self.assertIn("ANTHROPIC_API_KEY", text)
+                    self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", text)
+
+    def test_credential_skew_between_readiness_and_model_is_rejected(self):
+        def drop_model_oauth_input(wf):
+            for s in wf["jobs"]["agent"]["steps"]:
+                if "claude-code-action" in s.get("uses", ""):
+                    del s["with"]["claude_code_oauth_token"]
+
+        def drop_gate_oauth_env(wf):
+            del step(wf, "agent", "configured")["env"]["MODEL_TOKEN"]
+
+        cases = ((drop_model_oauth_input, "is passed both model credentials"),
+                 (drop_gate_oauth_env, "checks exactly the credentials the model"))
+        for mutate, expect in cases:
+            with self.subTest(mutation=mutate.__name__):
+                workflow = copy.deepcopy(BASE)
+                mutate(workflow)
+                self.assert_fails_with(workflow, expect)
+
+    def test_an_arbitrary_secret_as_a_model_credential_is_rejected(self):
+        # Each input mutated ALONE: mutating both together (as an earlier draft
+        # of this test did) doesn't prove which of the two guards fired — the
+        # pre-existing TOKEN_KEY identity check, or the new exact-set check.
+        for key in ("anthropic_api_key", "claude_code_oauth_token"):
+            with self.subTest(input=key):
+                workflow = copy.deepcopy(BASE)
+                for s in workflow["jobs"]["agent"]["steps"]:
+                    if "claude-code-action" in s.get("uses", ""):
+                        s["with"][key] = "${{ secrets.AGENT_PAT }}"
+                self.assert_fails_with(workflow, "not an arbitrary one")
 
     def test_live_process_substitutions_are_rejected(self):
         for command in ('cat <(git push origin HEAD:refs/heads/main)',
