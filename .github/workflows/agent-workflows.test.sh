@@ -397,6 +397,50 @@ for name, job in cred_jobs.items():
             check(st.get("if") == "steps.configured.outputs.ready == 'true'",
                   "the model retains the implicit success() guard after readiness")
 
+# --- the credential the gate checks is the credential the model gets --------
+# Two secrets authenticate this lane and the readiness step decides whether the
+# model runs at all, so a drift between them fails silently in both directions:
+# a repo holding only CLAUDE_CODE_OAUTH_TOKEN reads as "not configured" and
+# every labelled issue no-ops with a line nobody reads, or readiness passes on a
+# secret the model step never receives and the run dies after the checkout and
+# the project toolchain have already been paid for. Compared as SETS, so the
+# two places cannot be edited apart.
+SECRET_REF = re.compile(r"\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+MODEL_SECRETS = {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
+
+for name, job in cred_jobs.items():
+    gate_step = next((s for s in steps(job) if s.get("id") == "configured"), None)
+    model_steps = [s for s in steps(job)
+                   if "claude-code-action" in str(s.get("uses") or "")]
+    check(gate_step is not None, "job `%s` has a readiness step" % name)
+    # The ordering checks above keep only the LAST matching step's index, so a
+    # second model step would be ordered against nothing rather than flagged.
+    check(len(model_steps) == 1, "job `%s` invokes the model exactly once" % name)
+    if gate_step is None or len(model_steps) != 1:
+        continue
+
+    model_with = model_steps[0].get("with") or {}
+    model_secrets = {m for k in ("anthropic_api_key", "claude_code_oauth_token")
+                      for m in SECRET_REF.findall(str(model_with.get(k, "")))}
+    check(model_secrets == MODEL_SECRETS,
+          "the model step in `%s` is passed both model credentials (got %s)"
+          % (name, ", ".join(sorted(model_secrets)) or "none"))
+
+    gate_secrets = {m for v in (gate_step.get("env") or {}).values()
+                    for m in SECRET_REF.findall(str(v))}
+    check(gate_secrets == MODEL_SECRETS,
+          "the readiness step in `%s` checks exactly the credentials the model "
+          "is passed (gate %s, model %s)"
+          % (name, sorted(gate_secrets), sorted(model_secrets)))
+
+    # The refusal names what to set. "No ANTHROPIC_API_KEY" on a repo that
+    # configured the OAuth token alone sends the reader to the wrong secret.
+    gate_run = gate_step.get("run", "")
+    for secret_name in sorted(MODEL_SECRETS):
+        check(secret_name in gate_run,
+              "the readiness step in `%s` names `%s` in its messages"
+              % (name, secret_name))
+
 write_jobs = {n: j for n, j in jobs.items()
               if (j.get("permissions") or {}).get("contents") == "write"}
 check(len(write_jobs) >= 1, "at least one job may write contents")

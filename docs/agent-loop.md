@@ -23,10 +23,12 @@ Not yet built, named here rather than implied by `AGENTS.md`:
   left test contents unchanged, or that a RED run fails at the pre-fix commit.
   Those need the project's own path layout and coverage tooling. Until then they
   are the reviewer's job.
-- **A provider selector.** V1 authenticates with `ANTHROPIC_API_KEY` and nothing
-  else. There is no `AGENT_PROVIDER` variable, no OAuth path, and no rejection
-  of other values, because none of that is written yet — an earlier draft of
-  this file described the selector as though it existed.
+- **A provider selector.** V1 authenticates against Anthropic's own API, with
+  either `ANTHROPIC_API_KEY` or a subscription `CLAUDE_CODE_OAUTH_TOKEN` — the
+  workflow passes both to `claude-code-action` and whichever secret is set is
+  the one that authenticates (§ Bootstrap, per repository). There is no
+  `AGENT_PROVIDER` variable, no Bedrock, Vertex or Foundry path, and no
+  rejection of other values, because none of that is written yet.
 - The weekly audit lane that files `agent:tech` issues, the Dependabot
   configuration, and `terraform/github.tf`.
 
@@ -36,10 +38,29 @@ A GitHub template copies branches, directories and files. It does **not** copy
 labels, secrets, App installations, Actions policy or rulesets. A fresh clone
 ships the workflow inert, on purpose, and needs:
 
-1. **The `ANTHROPIC_API_KEY` secret.** Without it the workflow writes a line to
-   the job summary and exits 0. It does not fail: a workflow that fails weekly
-   in every new project is the permanently-red check `gate.yml` refuses, and
-   people learn to scroll past red.
+1. **One model credential.** Either:
+
+   - **`ANTHROPIC_API_KEY`** — a Console key. Expiration is chosen at
+     creation, from a preset (3h/1d/7d/30d), a custom duration, an
+     organization-imposed maximum, or Never — not universally "no expiry".
+   - **`CLAUDE_CODE_OAUTH_TOKEN`** — a Pro/Max/Team/Enterprise subscription
+     token. Run `claude setup-token` locally (a one-year, inference-only
+     token, built for exactly this: CI pipelines and unattended scripts — see
+     `code.claude.com/docs/en/team`), then `gh secret set
+     CLAUDE_CODE_OAUTH_TOKEN` and paste the value when prompted, so it never
+     touches shell history.
+
+   Without either, the workflow writes a line to the job summary and exits 0.
+   It does not fail: a workflow that fails weekly in every new project is the
+   permanently-red check `gate.yml` refuses, and people learn to scroll past
+   red.
+
+   **The workflow refuses if both are set**, rather than picking one. Claude
+   Code always prefers the API key in non-interactive mode
+   (`code.claude.com/docs/en/team`, "Authentication precedence") — so a
+   leftover key would silently be the one billed, not the subscription the
+   second secret was added for. Delete the one you don't want used; the
+   readiness step's job-summary message says so.
 2. **`.github/agent-allowed-paths`**, filled in with the project's source and
    test roots. Empty means every patch is refused *after* the model has been
    paid for, so this belongs in setup and not in the first failure.
@@ -71,7 +92,7 @@ runs third-party install hooks; a job holding all three lets a compromised
 
 | Job | Holds | Runs | Permissions |
 | --- | ----- | ---- | ----------- |
-| `agent` | the model credential | the model, and the toolchain for a RED run | `contents: read`, `issues: read` |
+| `agent` | the model credential — `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, not both (§ Bootstrap, per repository) | the model, and the toolchain for a RED run | `contents: read`, `issues: read` |
 | | | it also writes the validated issue body to `.agent/issue-body.md` for the model | |
 | `publish` | the write token | seven git invocations, five of them plumbing, plus `gh pr list` and `gh pr create` | `contents: write`, `pull-requests: write` |
 | `report` | nothing else | one `gh issue comment`, and `GH_REPO` because it has no checkout | `issues: write` |
@@ -249,18 +270,28 @@ request and both proceed. Serialising every publish globally would queue
 unrelated work behind a slow run; the cap exists to stop a runaway, and three
 open agent pull requests is not one.
 
-`--max-turns` bounds turns, not tokens or spend. **There is no spend control**;
-a Console workspace limit is the only place to set one.
+`--max-turns` bounds turns, not tokens or spend. **There is no spend control on
+an `ANTHROPIC_API_KEY` run**; a Console workspace limit is the only place to
+set one. On a `CLAUDE_CODE_OAUTH_TOKEN` run there is no per-token spend to cap
+at all — the bound is the subscription's own usage limit, and a run that
+reaches it fails like any other model error, indistinguishable in the log from
+an expired token. **This also makes one person's subscription the CI service
+identity** for every `agent:go` issue on the repo: who owns and rotates that
+token, what happens when they leave or change plan, and who with label
+permission may draw on their subscription allowance are single-maintainer,
+accepted-risk questions this lane does not solve — named here rather than
+implied solved.
 
 ## Providers
 
-V1 is Claude-only, with an API key. What a switch would cost, since none of it
-is a configuration change:
+V1 is Claude-only, on Anthropic's own API, authenticated with a Console key or
+a subscription token (§ Bootstrap, per repository). What a switch would cost,
+since none of it is a configuration change:
 
 | | claude-code-action | openai/codex-action |
 | --- | --- | --- |
 | Opens pull requests | yes (unused here — `publish` does it) | **no**, applies patches only |
-| Subscription auth | yes | no, API key only |
+| Subscription auth | yes, and wired up here | no, API key only |
 | Interactive `@claude` | yes | none |
 | Reads `.claude/skills` | yes | no |
 
