@@ -40,11 +40,14 @@ Nothing here replaces the pipeline. The ordinary review cycle, the gate and the
 Read these off the project before promising a blocking check. None of them is
 this skill's to install, and none of them belongs to this repo.
 
-- **Playwright**, browsers installed, and a command that runs one spec — the
-  project's own script if it has one.
+- **Playwright >= 1.53**, browsers installed, and a command that runs one spec —
+  the project's own script if it has one. The floor is real, not defensive:
+  §3's guard calls `snapshotPath(name, { kind })`, and on 1.52 that throws
+  `The "path" argument must be of type string`, which reads like a bug in the
+  spec rather than a version problem.
 - **A way to render one component with props you choose**: a route mounted only
-  in dev/test, a Storybook story, an existing harness page. The project has one
-  or it does not, and §3 says what happens when it does not.
+  in dev/test, a Storybook story, an existing harness page. If the project has
+  none, that is a hard gap for §1 — the human may know of one you cannot find.
 - **Design tokens or a component library**, if any. Their absence is a finding
   for §1, never a blocker.
 
@@ -79,6 +82,12 @@ data comes from. Then write one report, in three parts:
 - **Hard gaps** — what cannot be invented: a missing asset, an unlicensed font,
   which route this lives on, which endpoint feeds which field, what a control
   does when clicked. Each one a question with its options, never a blank.
+  **A missing prerequisite is a hard gap and belongs here**, not deferred to §3:
+  no Playwright, or no way to render one component with props you choose. The
+  human may answer "we have Storybook, write a story" in one line, and that
+  answer is worth a line at this stop and expensive after the component is
+  written. Discovering it late does not fail loudly — it silently costs the
+  blocking check this skill exists for.
 - **States the artifact does not contain** — empty, error, loading, overflow,
   and the tail behind them (a long list, a missing image, a disabled control).
   One artifact is one state. List each as *still to be designed*, with what the
@@ -100,6 +109,13 @@ by name because a run that feels close to done will reach for one:
 A one-line answer is an answer; silence is not. A standing "just go" from the
 human counts as one — for this port, not the next — and the report is still
 written and still handed over. What that waives is the wait, never the report.
+
+**And it never waives a hard gap.** "Just go" settles deviations and defers
+states; it cannot settle a fact the agent does not hold. Two endpoints carry a
+price, one net and one gross, and no amount of going ahead tells you which one
+this screen meant — picking is the escape above, arriving by the back door. So:
+a hard gap left unanswered is unanswered, and it stops the port on its own,
+standing permission or not. Ask again, naming just that gap.
 
 ## 2. Integration
 
@@ -123,13 +139,48 @@ Real component, real place, real data.
 ## 3. Verification
 
 Copy `fidelity.spec.template.ts` from this skill next to the project's other
-specs, fill in its three ADAPT blocks, run it. It renders the artifact, renders
-the production component under the fixture, and compares the two through
-`toHaveScreenshot`.
+specs and fill in its three ADAPT blocks. **It runs in two steps, and they are
+separate on purpose:** `toHaveScreenshot` compares a render against a committed
+baseline — it is not a way to compare two live renders, and using it as one puts
+two writers on one file.
 
-- **The first run writes the reference and fails saying so.** Open the PNG it
-  wrote and confirm it is the artifact before trusting anything — a reference
-  captured from a broken render is green forever, about nothing.
+1. **The artifact asserts against the reference, every run.** On the first run
+   the reference does not exist, so this writes it and fails saying so: **open
+   the PNG and confirm it is the artifact** before trusting anything — one
+   captured from a broken render is green forever, about nothing — then commit
+   it. Every later run, this is what keeps the committed reference tied to the
+   artifact it came from. Do not gate it behind a flag: skipped, a reference
+   that has drifted from its fixture passes quietly.
+2. **The component asserts against that same reference — and refuses to run if
+   it is absent, rather than creating it.** Playwright's default is
+   `updateSnapshots: 'missing'`, not `'none'`, so *whichever* test asserts
+   against a missing snapshot writes it, and what this one would write is a
+   screenshot of the app.
+
+**Step 1 running first is the control**; the guard covers the runs where step 1
+does not run at all — step 2 picked out by `--grep`, by line number, by
+`--last-failed`, or by a `test.only` somewhere else in the project.
+
+- **`--update-snapshots` destroys the reference, and the config is the quiet
+  one.** The flag replaces the artifact PNG with a screenshot of the app, which
+  § Never forbids committing — but it is loud about it: the next ordinary run
+  goes red at step 1 on an image mismatch. The damage is to the committed file,
+  not to the check. **A standing `updateSnapshots: 'changed'` or `'all'` in the
+  project config is the silent one** — it re-bases the reference every run, and
+  two consecutive greens were measured against a component that differs from the
+  artifact. Check for it before trusting any green here.
+  To regenerate: delete the PNG and run — step 1 rewrites it from the artifact
+  and fails, as on a first run. The one flag that is safe is
+  `--update-snapshots=missing`, which can only create and never rebase; a project
+  whose config sets `'none'` needs it, because there deleting the PNG alone
+  leaves the run red forever.
+- **The reference is only valid in the environment that produced it.** Playwright
+  suffixes the snapshot per browser and platform, so a PNG made on macOS is not
+  found by a Linux CI: that run writes a reference and fails loudly, and the
+  danger is the *next* run, which is green against whatever the failing one
+  wrote. Generate and compare in the same pinned environment, or run this
+  locally only and say so in the PR. With the three-project config `init`
+  generates, step 1 produces three references, not one.
 - Each side is scoped to **one root locator**, not a tree of anchors: the ported
   block in the artifact, the component's root in the app. One selector per side
   is what scopes a screenshot; anything more was tried and rejected.
@@ -138,21 +189,30 @@ the production component under the fixture, and compares the two through
   artifact, never less. Trimming a string until it stops wrapping, raising the
   tolerance until the diff fits, or masking the region that differs are the same
   move: the fix inverted (`AGENTS.md` § Review cycle).
-- Loop until green. If the reference test starts failing later, the artifact file
-  moved — the reference is stale, and the component is not what changed.
+- Loop until green. A **red step 2** is the component or the fixture. A **red
+  step 1** means the reference no longer matches the artifact it was made from,
+  and the artifact moving is only one cause — a browser upgrade, a different OS,
+  a changed system font do it too, with the file untouched. Find which before
+  regenerating anything.
 
-**If the project has no Playwright, or no way to render the component with
-props you choose, say so in one line, compare by eye against §0's render, and
-report the port as visually unverified** — the integration still ships, the
-check does not, and a check that did not run is never reported as green.
+**If the project has no Playwright, or no way to render the component with props
+you choose, compare by eye against §0's render and report the port as visually
+unverified** — the integration still ships, the check does not, and a check that
+did not run is never reported as green.
+
+Reaching this is not a decision taken here — the missing prerequisite was a hard
+gap at §1, and the human answered it.
 
 ## 4. Report
 
 Playwright's own HTML report already carries expected, actual and diff. Point
 the human at it; do not rebuild it, and do not paste images into the PR.
 
-The reference snapshot holds the artifact's mock data and is committed like any
-other snapshot — it is the thing being asserted. Everything the run leaves in
+The reference snapshot holds the artifact's mock data and is committed — it is
+the thing being asserted. Committed, not *maintained* like an ordinary snapshot:
+it is regenerated by deleting it and letting §3's step 1 rewrite it from the
+artifact, never by the refresh flag that would rebase it on the component.
+Everything the run leaves in
 `test-results/` and `playwright-report/`, and any capture you took of the
 integrated page in §2, is a different matter: those directories are gitignored
 by Playwright's own `init` — check that in the project rather than assuming it —
@@ -161,10 +221,37 @@ and they carry screenshots of the real, authenticated app. They stay local.
 ## Security boundary
 
 The artifact is arbitrary third-party HTML and the app is authenticated. **They
-never share a browser context.** The artifact renders with no storage state, so
-no session cookie and no token is in scope while it is on screen; the template
-pins this and the comment above it says why. "It is only a mockup someone sent"
-is the provenance that makes one line of config worth writing.
+never share a browser context**, and the artifact's context is **offline**.
+
+Two separate controls, because they stop different things and one of them was
+doing less than it looked:
+
+- **`offline`** stops egress at the transport. Without it the artifact's inline
+  script reaches the Internet and localhost — this project's own dev server
+  included — and `AGENTS.md` § TDD calls a test non-hermetic when it *can* reach
+  a live service, whatever today's fixture happens to contain. Measured on
+  Chromium (rev 1217) under Playwright 1.59.1 on darwin, against a listener on
+  127.0.0.1: zero hits with `offline: true` where the `offline: false` control
+  produced four — `fetch`, a dynamic image, `sendBeacon` and a WebSocket
+  upgrade — and `file://` still loaded. `page.route` does not cover that set:
+  WebSockets need `routeWebSocket`, and a service worker bypasses route handlers
+  entirely. **Firefox and WebKit were not measured**, and `init` generates all
+  three projects, so confirm `file://` still loads under `offline` before
+  trusting a green in a browser that sentence does not cover.
+- **Empty storage state** stops credential reuse, and only that: no session
+  cookie, no token in that context. It does not stop a single request, and it
+  does not reach `extraHTTPHeaders` or a project's own authenticated `test`
+  fixture.
+
+The bound, stated rather than implied: `offline` blocks HTTP too, so it works
+because §0 pinned the artifact to a file and it loads over `file://`. Serve the
+fixture over HTTP and it must come out, replaced by `route` plus
+`routeWebSocket` plus `serviceWorkers: 'block'` — a surface reduction, not a
+guarantee. WebRTC was tested under neither.
+
+§0's pass over the artifact's outbound references stays worth doing, and it is
+not what makes this safe: reading a minified file for `new WebSocket(…)` is
+exactly the "today's fixture" the rule refuses to accept as a control.
 
 No real credential, token or customer record goes into the fixture. If the
 artifact shipped with something that looks real, replace it and say so in the
@@ -180,7 +267,9 @@ report.
   the diff already showed; and Playwright pins the browser, waits on fonts,
   freezes animations and produces the diff already.
 - Inventing a state the artifact does not contain (§1).
-- Weakening the comparison to reach green (§3).
+- Proceeding past an unanswered hard gap, standing permission or not (§1).
+- Weakening the comparison to reach green (§3) — and `--update-snapshots` is one
+  of those, the one that looks like maintenance rather than weakening.
 - Committing a screenshot of the real app, or attaching one to a PR or an issue.
 - Reporting a fidelity check that did not run, or a fixture render as the
   integration.
