@@ -52,7 +52,7 @@ jobs:
     outputs:
       ready: ${{ steps.configured.outputs.ready }}
       class: ${{ steps.contract.outputs.class }}
-      problem: ${{ steps.contract.outputs.problem || steps.gate.outputs.problem }}
+      problem: ${{ steps.configured.outputs.problem || steps.contract.outputs.problem || steps.gate.outputs.problem }}
     steps:
       # The App is installed on selected repositories, so most clones of this
       # skeleton are not configured. Skip and say so; do not fail. A workflow
@@ -69,13 +69,17 @@ jobs:
         run: |
           if [ -n "$MODEL_KEY" ] && [ -n "$MODEL_TOKEN" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
+            # A problem output, unlike the neither-set branch below: that one is
+            # a fresh clone's default state and stays quiet by design, but both
+            # secrets set is an active misconfiguration by someone who tried —
+            # report's whole reason to exist is not leaving that human waiting
+            # on a label that will never move.
+            problem="both \`ANTHROPIC_API_KEY\` and \`CLAUDE_CODE_OAUTH_TOKEN\` are set; Claude Code always prefers the API key in non-interactive mode, so the second secret would be silently ignored rather than authenticate anything. Delete the one you don't want billed."
+            echo "problem=$problem" >> "$GITHUB_OUTPUT"
             {
               echo "### Two model credentials are configured"
               echo
-              echo "Both \`ANTHROPIC_API_KEY\` and \`CLAUDE_CODE_OAUTH_TOKEN\` are set."
-              echo "Claude Code always prefers the API key in non-interactive mode, so"
-              echo "the second secret would be silently ignored rather than authenticate"
-              echo "anything. Delete the one you don't want billed."
+              echo "$problem"
             } >> "$GITHUB_STEP_SUMMARY"
           elif [ -n "$MODEL_KEY" ] || [ -n "$MODEL_TOKEN" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
@@ -112,7 +116,11 @@ jobs:
             # matched the words in prose ("I will add a ## Tests to land
             # section later") and matched a heading with nothing beneath it,
             # and either one invoked the model to guess the cases it owes.
-            named=$(printf '%s' "$ISSUE_BODY" \
+            # `tr -d '\r'` first: a web-UI-authored body arrives CRLF, and a
+            # lone `\r` record has NF==1 under awk's default field splitting —
+            # an empty section between two CRLF headings counted as one named
+            # case.
+            named=$(printf '%s' "$ISSUE_BODY" | tr -d '\r' \
               | awk '/^## Tests to land[[:space:]]*$/{f=1;next} /^## /{f=0} f && NF {n++} END{print n+0}')
             if [ "$named" -eq 0 ]; then
               problem="the issue has no \`## Tests to land\` section naming the cases to land"
@@ -366,7 +374,11 @@ jobs:
   report:
     name: report
     needs: [agent, publish]
-    if: always() && needs.agent.outputs.ready == 'true'
+    # `ready == 'true'` covers a contract/gate refusal after the model was
+    # configured; `problem != ''` also lets through the one refusal that sets
+    # ready=false on purpose — both credentials configured at once — without
+    # reopening the neither-configured case, which never sets a problem.
+    if: always() && (needs.agent.outputs.ready == 'true' || needs.agent.outputs.problem != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

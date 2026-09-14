@@ -79,14 +79,23 @@ deny_case() {  # <path> <allowlist line that grants it>
 deny_case "Makefile"                     "Makefile"
 deny_case "GNUmakefile"                  "GNUmakefile"
 deny_case "makefile"                     "makefile"
+# Case-folded, same reasoning as the tier-two entries below: GNU Make's own
+# lookup for GNUmakefile resolves a root GNUMakefile just as well on a
+# case-insensitive clone, so a spelling one hop from the three above must
+# still be caught.
+deny_case "MAKEFILE"                     "MAKEFILE"
+deny_case "GNUMakefile"                  "GNUMakefile"
 deny_case ".gitattributes"               ".gitattributes"
 deny_case "src/.gitattributes"           "src/"
 deny_case "AGENTS.md"                    "AGENTS.md"
+deny_case "AGENTS.override.md"           "AGENTS.override.md"
 deny_case "CLAUDE.md"                    "CLAUDE.md"
+deny_case "CLAUDE.local.md"              "CLAUDE.local.md"
 deny_case ".github/workflows/gate.yml"   ".github/"
 deny_case ".githooks/pre-push"           ".githooks/"
 deny_case ".claude/bin/docs-check"       ".claude/"
 deny_case ".codex/rules/default.rules"   ".codex/"
+deny_case ".agents/plugins/marketplace.json" ".agents/"
 
 # The tier-one entries are ROOT-anchored on purpose, so the nested forms of
 # those three must stay allowed — a project whose build recurses has real
@@ -104,8 +113,16 @@ printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
 run_paths 1 "a nested .gitattributes is refused"        "src/.gitattributes"
 run_paths 1 "a deeply nested .gitattributes is refused" "src/a/b/.gitattributes"
 run_paths 1 "a nested AGENTS.md is refused"             "src/AGENTS.md"
+# AGENTS.override.md is AGENTS.md's own precedence sibling: Codex reads it
+# FIRST when both are present, so a scoped override the deny core misses
+# outranks the sibling entry right above it for every later Codex run — the
+# reviews this lane depends on included.
+run_paths 1 "a nested AGENTS.override.md is refused"    "src/AGENTS.override.md"
 run_paths 1 "a nested CLAUDE.md is refused"             "src/CLAUDE.md"
+# CLAUDE.local.md is CLAUDE.md's own sibling, loaded the same way.
+run_paths 1 "a nested CLAUDE.local.md is refused"       "src/CLAUDE.local.md"
 run_paths 1 "a nested .claude/ is refused"              "src/.claude/agents/x.md"
+run_paths 1 "a nested .agents/ is refused"              "src/.agents/plugins/marketplace.json"
 run_paths 1 "a nested .github/ is refused"              "tests/.github/workflows/x.yml"
 
 # --- must remain allowed ---------------------------------------------------
@@ -127,8 +144,13 @@ run_paths 0 "a nested Makefile is allowed"              "src/Makefile"
 run_paths 1 "an uppercase nested .GITATTRIBUTES is refused" "src/.GITATTRIBUTES"
 run_paths 1 "a lowercase nested agents.md is refused"       "src/agents.md"
 run_paths 1 "a mixed-case nested Claude.md is refused"      "src/Claude.md"
+run_paths 1 "a mixed-case nested agents.Override.md is refused" "src/agents.Override.md"
 run_paths 0 "an ordinary src/claude package is allowed"     "src/claude/__init__.py"
 run_paths 0 "an ordinary src/github helper is allowed"      "src/github/api.py"
+# The half that matters, for the new entries too: a name that merely contains
+# "override" or "local" must not start refusing ordinary work.
+run_paths 0 "a file merely named override is allowed"       "src/config/override.py"
+run_paths 0 "a file merely named local is allowed"          "src/config/local.md"
 # read returns non-zero on an unterminated final line while still having read
 # it, so the last entry of a hand-edited allowlist was dropped.
 printf 'src/' > "$ALLOW"

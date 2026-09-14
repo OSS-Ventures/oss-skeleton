@@ -179,10 +179,15 @@ source, not a general-purpose shell sandbox.
 refused. On top of it sits a deny core the allowlist cannot grant — a floor for
 this skeleton's own guards, not a claim of completeness — in two tiers:
 
+Both tiers compare case-folded — `GNUMakefile`/`MAKEFILE` shadow the real gate
+on a case-insensitive macOS or Windows clone exactly as `.GITATTRIBUTES` shadows
+`.gitattributes`, so the fold applies to the root tier too, not only the
+per-depth one.
+
 | Tier | Paths | Why that tier |
 | ---- | ----- | ------------- |
 | Root only | `Makefile`, `GNUmakefile`, `makefile` | the gate is the root one; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
-| Every depth | `.gitattributes`, `AGENTS.md`, `CLAUDE.md`, `.github/`, `.githooks/`, `.claude/`, `.codex/` | a nested copy **defeats** the root one rather than duplicating it |
+| Every depth | `.gitattributes`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/` | a nested copy **defeats** the root one rather than duplicating it, or a sibling **outranks** one already on the list — `AGENTS.override.md` and `CLAUDE.local.md` are read ahead of `AGENTS.md`/`CLAUDE.md` by the agents that load them, and `.agents/` is Codex's own repo-scoped plugin marketplace path |
 
 The second tier is the one that cost something to learn. An exact-name deny core
 protected only the root copy, and git reads the nearest `.gitattributes` for a
