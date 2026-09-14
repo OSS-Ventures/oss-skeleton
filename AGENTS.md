@@ -655,7 +655,9 @@ guard suites — so it is green from the first copy.
 same target, so the two cannot drift. A CI config that re-lists the steps will
 disagree with the Makefile eventually, and it will disagree silently, in the
 direction of CI being greener than your machine. `.github/workflows/gate.yml`
-ships with two jobs, `make harness` and `make all`, and names no tool of its own.
+ships with two jobs, `make harness` and `make all`, and names no gate step of
+its own beyond installing the one Python library `make harness` imports and a
+runner image cannot be assumed to ship.
 
 The second **skips itself while the gate is unfilled**, and says so in the job
 summary. It asks `make gate-ready`, which is true when every target `all` runs
@@ -1506,18 +1508,26 @@ file ships empty, so a fresh clone's agent can write nothing until the project
 fills in its own source and test roots. On top of it sits a deny core the
 allowlist cannot grant, whatever it says, in **two tiers**:
 
-- **Root only** — `Makefile` and its `GNUmakefile` and `makefile` shadows. The
-  gate is the root one; a nested `Makefile` is an ordinary build file, and
-  refusing it at every depth would refuse legitimate work.
-- **Every depth, case-folded** — `.gitattributes`, `AGENTS.md`, `CLAUDE.md`,
-  `.github/`, `.githooks/`, `.claude/`, `.codex/`. These are refused everywhere
-  because a nested copy **defeats** the root one rather than duplicating it: git
-  reads the nearest `.gitattributes` for a subtree, the agents.md convention
-  reads the nearest instructions file, and directory-scoped agent definitions
-  are read out of a nested `.claude/`. Case-folded because those mechanisms are
-  case-insensitive on a macOS or Windows clone, where `.GITATTRIBUTES` is the
-  file git opens. The leading dot is still required, so an ordinary
-  `src/claude/` package is untouched.
+- **Root only, case-folded** — `Makefile` and its `GNUmakefile` and `makefile`
+  shadows. The gate is the root one; a nested `Makefile` is an ordinary build
+  file, and refusing it at every depth would refuse legitimate work.
+  Case-folded so `GNUMakefile`/`MAKEFILE` cannot shadow the real gate on a
+  case-insensitive macOS or Windows clone either.
+- **Every depth, case-folded** — `.gitattributes`, `AGENTS.md`,
+  `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.github/`,
+  `.githooks/`, `.claude/`, `.codex/`, `.agents/`. These are refused everywhere
+  because a nested copy **defeats** the root one rather than duplicating it, or
+  outranks a sibling already on the list: git reads the nearest
+  `.gitattributes` for a subtree, the agents.md convention reads the nearest
+  instructions file, `AGENTS.override.md` and `CLAUDE.local.md` are read ahead
+  of their sibling `AGENTS.md`/`CLAUDE.md` by the agents that load them, and
+  directory-scoped agent, skill and plugin definitions are read out of a
+  nested `.claude/`, `.codex/` or `.agents/` (the last is Codex's own
+  repo-scoped plugin marketplace path, a livelier payload than a scoped
+  instruction file). Case-folded because those mechanisms are case-insensitive
+  on a macOS or Windows clone, where `.GITATTRIBUTES` is the file git opens.
+  The leading dot is still required, so an ordinary `src/claude/` package is
+  untouched.
 
 `.gitattributes` is the tier-two entry with a demonstrated escape, and the
 reason the tier exists at all: `* -diff` in `src/.gitattributes` renders every

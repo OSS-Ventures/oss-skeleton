@@ -104,13 +104,15 @@ rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"
 
 Those four are the guard's whole mandatory surface **as measured**, and that
 qualifier is the honest part. The table probes *forms*, and its seventeen forms
-concentrate on two of the eighteen `Bash(…)` prefixes in
-`.claude/settings.json`: `git fetch` and `rg`. The other sixteen — `git status`,
-`git diff`, `git log`, `git show`, `git branch`, `git rev-parse`, `gh pr`,
-`gh issue`, `cp .env`, six `terraform` prefixes and `.claude/bin/codex-run` —
-have no probe, so they are **unmeasured, not clean**. Widening the probe is how
-that changes; until it does, the claim these four bound is a claim about
-`git fetch` and `rg`.
+concentrate on two prefixes — `git fetch` and `rg` — out of everything
+`.claude/settings.json` allowlists. Every other prefix — the rest of `git`,
+`gh pr`, `gh issue`, `cp .env`, the `terraform` and `.claude/bin/tf-apply`
+prefixes, and `.claude/bin/codex-run` — has no probe, so it is **unmeasured,
+not clean**. The exact count is not written here on purpose: it already went
+stale once, when the `tf-apply` prefixes joined the allowlist and this
+sentence did not. `.claude/bin/allowlist-reach` prints the current count and
+the exact list. Widening the probe is how the unmeasured share shrinks; until
+it does, the claim these four bound is a claim about `git fetch` and `rg`.
 
 `cp .env*` has no probe for a different reason, and it is the honest one: `cp`
 runs no program, so the table's question does not apply to it. What it *does*

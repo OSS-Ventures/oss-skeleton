@@ -43,6 +43,10 @@ ALLOWLIST=${1:-}
 # Paths the allowlist may never grant, anchored at the repo root. The gate is
 # the root Makefile, so a nested one is an ordinary build file: refusing it at
 # every depth would refuse legitimate work in any project whose build recurses.
+# Compared case-folded, same reasoning as DENY_ANYWHERE below: on a
+# case-insensitive macOS or Windows clone, GNU Make's own lookup for
+# `GNUmakefile` resolves a root `GNUMakefile` just as well, so a spelling this
+# list does not fold past is a shadow gate the real one never sees run.
 DENY_CORE=(
     "Makefile"
     "GNUmakefile"
@@ -59,13 +63,42 @@ DENY_CORE=(
 # src/.gitattributes renders every file under src/ as "Binary files differ" in
 # the pull request, and this lane leaves half its contract to the human reading
 # that diff.
+#
+# agents.override.md is agents.md's own precedence sibling, not a separate
+# mechanism: Codex reads root and scoped instruction files in the order
+# AGENTS.override.md, AGENTS.md, then a configured fallback list — so a scoped
+# override the deny core does not also catch outranks the agents.md entry
+# right above it for every later Codex run touching that directory, including
+# the reviews this lane depends on. Not a general chase of every agent tool's
+# instruction filename, which AGENTS.md itself says is unenumerable — this one
+# earns its place by outranking a name already on the list.
+#
+# claude.local.md is claude.md's own sibling, same reasoning: Claude Code's own
+# text names the local file (./CLAUDE.local.md) alongside the project file
+# (./CLAUDE.md) and the alternate project file (./.claude/CLAUDE.md) as loaded
+# instructions. Five names load this way in this repo's own tools — AGENTS.md,
+# AGENTS.override.md, CLAUDE.md, the nested .claude/CLAUDE.md (already caught
+# by the .claude entry below), and CLAUDE.local.md — and this list now holds
+# all five, still without chasing any other tool's filename.
+#
+# .agents joins .claude and .codex for the same reason those two are there: a
+# repo-root-relative directory the tool itself reads for more than prose.
+# `<repo-root>/.agents/plugins/marketplace.json` is Codex's own "repo/team
+# plugin" marketplace path (`codex --marketplace-path`), so an agent patch
+# planting one under an allowlisted directory registers a plugin for every
+# later Codex run touching that tree — the reviews this lane depends on
+# included, and a plugin is a livelier payload than a scoped instruction file.
+#
 # Lowercase, because the comparison below folds case: the mechanisms these
 # protect are case-insensitive on a macOS or Windows clone, where
 # `open(".gitattributes")` finds `.GITATTRIBUTES`.
 DENY_ANYWHERE=(
     ".gitattributes"
     "agents.md"
+    "agents.override.md"
     "claude.md"
+    "claude.local.md"
+    ".agents"
     ".github"
     ".githooks"
     ".claude"
@@ -90,11 +123,13 @@ allowed=0
 while IFS= read -r -d '' path; do
     [ -n "$path" ] || continue
 
+    lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
     denied=""
     for core in "${DENY_CORE[@]}"; do
-        case "$core" in
-            */) [ "${path##"$core"}" != "$path" ] && denied="$core" ;;
-            *)  [ "$path" = "$core" ] && denied="$core" ;;
+        core_lower=$(printf '%s' "$core" | tr '[:upper:]' '[:lower:]')
+        case "$core_lower" in
+            */) [ "${lower##"$core_lower"}" != "$lower" ] && denied="$core" ;;
+            *)  [ "$lower" = "$core_lower" ] && denied="$core" ;;
         esac
     done
     # Leading slash so the root copy matches the same pattern as a nested one,
@@ -102,7 +137,6 @@ while IFS= read -r -d '' path; do
     # on a macOS or Windows clone: `open(".gitattributes")` there finds
     # `.GITATTRIBUTES`. The dot is still required, so an ordinary `src/claude/`
     # package is untouched — only `src/.claude/` is refused.
-    lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
     for core in "${DENY_ANYWHERE[@]}"; do
         case "/$lower" in
             */"$core"|*/"$core"/*) denied="$core, at any depth" ;;

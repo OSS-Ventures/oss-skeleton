@@ -90,6 +90,26 @@ class WorkflowRegressions(unittest.TestCase):
                 rendered = prompt.replace("${{ steps.contract.outputs.class }}", change_class)
                 self.assertIn("validated change class is " + change_class, rendered)
 
+    def test_crlf_tests_to_land_section_with_no_content_is_rejected(self):
+        """A web-UI-authored issue body arrives CRLF. awk splits records on \\n
+        only, so a lone \\r was NF==1 — non-blank — and an empty section
+        between two CRLF headings counted as a named case."""
+        contract = step(BASE, "agent", "contract")
+        for line_ending in ("\n", "\r\n"):
+            with self.subTest(line_ending=repr(line_ending)), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "output"
+                lines = ["Implement the agreed change.", "",
+                         "## Tests to land", "", "## Next steps", "- x"]
+                body = line_ending.join(lines) + line_ending
+                env = {"PATH": os.path.dirname(shutil.which("jq") or "") + os.pathsep + os.defpath,
+                       "GITHUB_OUTPUT": str(output), "ISSUE_BODY": body,
+                       "ISSUE_LABELS": json.dumps(["agent:go", "agent:fix"])}
+                result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", contract["run"]],
+                                        env=env, cwd=tmp, capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("no `## Tests to land` section naming the cases",
+                              output.read_text())
+
     def test_missing_class_handoff_is_rejected(self):
         workflow = copy.deepcopy(BASE)
         for s in workflow["jobs"]["agent"]["steps"]:
@@ -198,12 +218,15 @@ class WorkflowRegressions(unittest.TestCase):
         alone is sufficient — and that a repo holding both isn't silently left
         to Claude Code's own precedence (it always prefers the API key)."""
         configured = step(BASE, "agent", "configured")
-        cases = (({"MODEL_KEY": "sk-ant-fixture"}, "true", False),
-                 ({"MODEL_TOKEN": "sk-ant-oat-fixture"}, "true", False),
+        # has_problem: only the both-set case gets a `problem=` output, so
+        # `report` can comment on it — unlike neither-set, a fresh clone's
+        # default state, which stays quiet by design (§ Bootstrap).
+        cases = (({"MODEL_KEY": "sk-ant-fixture"}, "true", False, False),
+                 ({"MODEL_TOKEN": "sk-ant-oat-fixture"}, "true", False, False),
                  ({"MODEL_KEY": "sk-ant-fixture", "MODEL_TOKEN": "sk-ant-oat-fixture"},
-                  "false", True),
-                 ({}, "false", True))
-        for present, ready, has_summary in cases:
+                  "false", True, True),
+                 ({}, "false", True, False))
+        for present, ready, has_summary, has_problem in cases:
             with self.subTest(present=sorted(present)), tempfile.TemporaryDirectory() as tmp:
                 output, summary = Path(tmp) / "output", Path(tmp) / "summary"
                 env = {"PATH": os.defpath, "GITHUB_OUTPUT": str(output),
@@ -211,7 +234,15 @@ class WorkflowRegressions(unittest.TestCase):
                 result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", configured["run"]],
                                         env=env, cwd=tmp, capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(output.read_text().strip(), "ready=" + ready)
+                out_lines = output.read_text().splitlines()
+                self.assertIn("ready=" + ready, out_lines)
+                problem_lines = [l for l in out_lines if l.startswith("problem=")]
+                if has_problem:
+                    self.assertTrue(problem_lines)
+                    self.assertIn("ANTHROPIC_API_KEY", problem_lines[0])
+                    self.assertIn("CLAUDE_CODE_OAUTH_TOKEN", problem_lines[0])
+                else:
+                    self.assertFalse(problem_lines)
                 if not has_summary:
                     self.assertFalse(summary.exists())
                 else:
