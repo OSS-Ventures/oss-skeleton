@@ -709,8 +709,10 @@ properties separately, and leaked a plan on the paths where they disagreed.
   a non-hex digest (three sites), and an empty root key. **4 were not
   constructed** — the `mkdir`, `cd`, `mv` and `mktemp -d` failures at `91`, `97`,
   `150` and `170`, read off the code path to the next `|| die` rather than
-  provoked. **1 is genuinely uncovered**: the `terraform version | head -1` in
-  `check`, whose whole blast radius is one advisory `·` line from `make doctor`.
+  provoked. **1 was genuinely uncovered**: the `terraform version | head -1` in
+  `check`, whose whole blast radius was one advisory `·` line from `make doctor`.
+  That site is covered now — and the defect this campaign was not looking for
+  was sitting inside it. See *The SIGPIPE that was rejected, then reproduced*.
 
   Two things fell out of running them rather than reasoning about them. The
   digest-validation trio is caught by the **store key**, not by `run`'s own
@@ -870,10 +872,12 @@ Everything else was prose and config following the code:
 **Rejected, with the measurement:** an unconditional `chmod 700` on a
 pre-existing `TF_APPLY_DIR` (no exposure to fix — every plan file is 600 on every
 path, and chmodding a directory the user chose for their own reasons is a real
-cost); a `SIGPIPE` risk in `check`'s `terraform version | head -1` (the shape
+cost); a `SIGPIPE` risk in `check`'s `terraform version | head -1` (**overturned — it
+was later reproduced in the wild**; the reasoning as written was: the shape
 reproduces with a slow writer, but `terraform version` is 192 bytes over five
 lines — smaller than any pipe buffer on any platform, so the writer never blocks
-and never reaches the `write` that would take the signal; 0 in 8 runs); and a concern of the
+and never reaches the `write` that would take the signal; 0 in 8 runs. Why that
+is the wrong mechanism is below); and a concern of the
 referee's own, that `git rev-parse --show-toplevel` might return a logical path
 where the store returns a physical one (it does not — git resolves symlinks,
 measured).
@@ -882,3 +886,57 @@ measured).
 own, so they are unreviewed by anything but the referee and the suite. Named in
 the PR's `## Limitations` rather than left for a reader to infer from the commit
 order.
+
+## The SIGPIPE that was rejected, then reproduced
+
+`check`'s `terraform version | head -1` was raised as a SIGPIPE risk, measured,
+and rejected. The entry above keeps that reasoning verbatim, because being
+wrong in a checkable way is the useful part. It shipped, and it fires.
+
+**The rejection argued the wrong mechanism.** It reasoned from pipe buffer
+capacity: 192 bytes cannot fill a buffer, so the writer never blocks, so it
+never reaches a `write` that takes the signal. Buffer capacity is irrelevant
+here. `head -1` does not sit in the pipe waiting to be fed — it **exits**, and
+its exit closes the read end. Every subsequent write to that pipe takes
+`SIGPIPE` however few bytes it carries.
+
+What decides whether it fires is *when* the second write happens. `terraform
+version` prints the version immediately, performs a network checkpoint, and
+only then writes its "out of date" notice — by which time `head` is long gone:
+
+```bash
+# a late second write, which is the shape terraform actually has
+( set -uo pipefail; { echo a; echo b; sleep 0.3; echo c; } | head -1 >/dev/null; echo $? )   # 141
+# the same bytes, written at once
+( set -uo pipefail; printf 'a\nb\nc\n' | head -1 >/dev/null; echo $? )                      # 0
+```
+
+**`0 in 8 runs` sampled the wrong population.** Those runs used a terraform with
+no pending upgrade, where the notice is never emitted at all — so the sample
+contained none of the condition it was meant to falsify. § Conventions names
+this directly: a figure true of some population and not of the one the sentence
+is about. The number was honest and it measured nothing.
+
+**The class, stated so it stays checkable:** any pipeline whose exit status is
+consumed under `set -o pipefail` and whose consumer can exit before the producer
+finishes — `head -n`, `grep -q`, `grep -m`, `read`, `sed -n '1q'`. Buffer size is
+not part of it. Enumerated across `.claude/` and `.githooks/`, this was the only
+site that both consumed the status and had an early-exiting consumer:
+`codex-run`'s `| head -1` discards the status and tests the resulting value, and
+`plan-challenge-gate.sh` sets no shell options at all, so pipefail never applies
+there. A one-instance class, so it was closed rather than generalised.
+
+**What it cost.** One advisory `·` line — the blast radius the original entry
+named was right even though its mechanism was not. `make doctor` intermittently
+reported terraform missing on a machine where it worked. The intermittency was
+the real cost: the same command disagreed with itself between two runs minutes
+apart, which is what sent somebody looking.
+
+**The fix** captures the output whole and slices it with parameter expansion, so
+no pipe exists to close. Both halves are pinned, each confirmed by mutating the
+launcher and watching the suite go red: reverting to the original shape, wrapping
+the pipe inside the substitution (the obvious wrong fix, which still prints the
+right first line), dropping the slice, and dropping the `|| die`. That last one
+is the inverse defect — `check` exits 0 on a broken terraform and `make doctor`
+calls the toolchain present — and it had been live and unasserted until the
+review's first cycle found it.
