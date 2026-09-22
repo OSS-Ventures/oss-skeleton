@@ -171,9 +171,21 @@ recall of it is worth nothing.
 
 | Tailwind | Where the colours live | How to find it |
 | -------- | ---------------------- | -------------- |
-| v4 | An `@theme` block in the CSS entry file — `--color-*` custom properties, usually `src/app/globals.css`, `app/globals.css` or `src/index.css` | `grep -rl '@theme' --include='*.css' .` |
-| v4 with a JS config | The path in its `@config` directive | `grep -rn '@config' --include='*.css' .` |
-| v3 | `theme.extend.colors` in `tailwind.config.{js,ts,mjs,cjs}` | `ls tailwind.config.*` |
+| v4 | An `@theme` block in the CSS entry file — `--color-*` custom properties, usually `src/app/globals.css`, `app/globals.css` or `src/index.css` | `Grep` for `@theme`, `glob: *.css` |
+| v4 with a JS config | The path in its `@config` directive | `Grep` for `@config`, `glob: *.css` |
+| v3 | `theme.extend.colors` in `tailwind.config.{js,ts,mjs,cjs}` | `Glob` for `**/tailwind.config.*` |
+
+**Anchor the `path`, and ignore what the project did not write.** Pass the tree
+under review explicitly — in a lot review that is the worktree, never your own
+working directory, exactly as § Review process demands of every file you read,
+grep or glob. Anchoring is the whole finding here: an unanchored search reads
+the main repo, finds no theme, and the inertness rule below then turns a
+wrong-tree read into silence. Skip `node_modules`, `dist` and `.next` — a
+vendored stylesheet can carry an `@theme` block of its own, and the project's
+theme is the one its CSS entry point imports. A monorepo has one per app, so
+take the one this diff belongs to rather than the first hit. Use the `Grep` and
+`Glob` tools, which are anchored by construction; `grep -r` and `ls` are not on
+this repo's allowlist and cost a permission prompt for a worse answer.
 
 Which version is the manifest's business — `tailwindcss` in `package.json`, the
 row the context table already sends you to. **If no theme file exists, this
@@ -200,9 +212,11 @@ break, it is 💡, not 🟡. It is never 🔴.
   trusting it. Say whether the match is exact or near. v4's defaults are
   `oklch()`, so "close" judged against a hex by eye is a claim you cannot
   support — if you cannot show it, it belongs in the second branch.
-- **The theme has nothing close** — do not force the nearest one. Report it as
-  💡 and **propose the token**: its name, its value, and the file it would go in.
-  The caller decides whether the palette grows; you propose, they add.
+- **The theme has nothing close** — do not force the nearest one. **Propose the
+  token**: its name, its value, and the file it would go in. Severity is still
+  the paragraph above's, not a lower one: a missing token changes what the fix
+  is, never how the literal fails. The caller decides whether the palette grows;
+  you propose, they add.
 
 Never edit the theme file yourself, and never stretch a token's meaning to cover
 a literal that does not fit it.
@@ -231,9 +245,11 @@ branch or the code:
 3. **Which variant or state** — default, hover, disabled, dark, the empty case?
 4. **Is that frame current**, or has the code moved past it?
 
-**Cannot answer one of them? Ask the caller.** Do not pick the closest-looking
-frame. A confident answer from the wrong frame is worse than no answer, because
-nothing downstream marks it as a guess.
+**Cannot answer one of them? Do not query, and do not pick the closest-looking
+frame.** A confident answer from the wrong frame is worse than no answer, because
+nothing downstream marks it as a guess. You have no mid-run channel to ask, so
+the anchor you could not establish goes in the report as a 💡 — the shape the
+absence rule below already uses — and you review that element from the code.
 
 **Report the file and frame you read**, as you read them, so a consult of the
 wrong frame shows in your own output instead of arriving as a fact.
