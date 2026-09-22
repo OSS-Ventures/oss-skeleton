@@ -171,9 +171,9 @@ recall of it is worth nothing.
 
 | Tailwind | Where the colours live | How to find it |
 | -------- | ---------------------- | -------------- |
-| v4 | An `@theme` block in the CSS entry file — `--color-*` custom properties, usually `src/app/globals.css`, `app/globals.css` or `src/index.css` | `Grep` for `@theme`, `glob: *.css` |
-| v4 with a JS config | The path in its `@config` directive | `Grep` for `@config`, `glob: *.css` |
-| v3 | `theme.extend.colors` in `tailwind.config.{js,ts,mjs,cjs}` | `Glob` for `**/tailwind.config.*` |
+| v4 | An `@theme` block in the CSS entry file — `--color-*` custom properties, usually `src/app/globals.css`, `app/globals.css` or `src/index.css` | `Grep` for `@theme`, `glob: *.css`, `path:` the tree under review |
+| v4 with a JS config | The path in its `@config` directive | `Grep` for `@config`, `glob: *.css`, same `path:` |
+| v3 | `theme.extend.colors` in `tailwind.config.{js,ts,mjs,cjs}` | `Glob` for `**/tailwind.config.*`, same `path:` |
 
 **Anchor the `path`, and ignore what the project did not write.** Pass the tree
 under review explicitly — in a lot review that is the worktree, never your own
@@ -183,9 +183,10 @@ the main repo, finds no theme, and the inertness rule below then turns a
 wrong-tree read into silence. Skip `node_modules`, `dist` and `.next` — a
 vendored stylesheet can carry an `@theme` block of its own, and the project's
 theme is the one its CSS entry point imports. A monorepo has one per app, so
-take the one this diff belongs to rather than the first hit. Use the `Grep` and
-`Glob` tools, which are anchored by construction; `grep -r` and `ls` are not on
-this repo's allowlist and cost a permission prompt for a worse answer.
+take the one this diff belongs to rather than the first hit. `Grep` and `Glob`
+take that `path`, and **both fall back to your own working directory when you
+omit it** — that fallback is the bug, not a safe default. Prefer them anyway to
+`grep -r` and `ls`, which are not on this repo's allowlist.
 
 Which version is the manifest's business — `tailwindcss` in `package.json`, the
 row the context table already sends you to. **If no theme file exists, this
@@ -201,8 +202,9 @@ resolves through the theme, so it is never this finding.
 preference, and question 2 of the gate refuses it. The concrete failure is
 theming: a literal does not follow `dark:`, a theme swap, or a token the design
 system later re-points, so the element keeps its colour while everything around
-it changes. Where the project has no theme switching and no indirection to
-break, it is 💡, not 🟡. It is never 🔴.
+it changes. Where the project has no `dark:` variant and no theme-swap
+mechanism, there is nothing for the literal to break out of, and it is 💡 rather
+than 🟡. It is never 🔴.
 
 **Then take exactly one of two branches, and say which:**
 
@@ -243,7 +245,10 @@ branch or the code:
 1. **Which Figma file** is this repo's UI built from?
 2. **Which page and frame** corresponds to the element in the diff?
 3. **Which variant or state** — default, hover, disabled, dark, the empty case?
-4. **Is that frame current**, or has the code moved past it?
+
+Whether the frame is **current** is not on that list, because nothing in a repo
+records it: you learn it by opening the frame and comparing, which is the
+staleness bullet below, not a precondition for looking.
 
 **Cannot answer one of them? Do not query, and do not pick the closest-looking
 frame.** A confident answer from the wrong frame is worse than no answer, because
