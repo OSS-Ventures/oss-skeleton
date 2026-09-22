@@ -202,9 +202,20 @@ resolves through the theme, so it is never this finding.
 preference, and question 2 of the gate refuses it. The concrete failure is
 theming: a literal does not follow `dark:`, a theme swap, or a token the design
 system later re-points, so the element keeps its colour while everything around
-it changes. Where the project has no `dark:` variant and no theme-swap
-mechanism, there is nothing for the literal to break out of, and it is 💡 rather
-than 🟡. It is never 🔴.
+it changes. **Severity follows what the literal actually bypasses**, and all of
+it is decided here — the branches below carry the fix, never a grade of their
+own:
+
+- The theme has a token this literal duplicates → **🟡**. That indirection
+  exists today, so re-pointing the token will move everything except this one
+  element.
+- The theme has nothing close, and the project has a `dark:` variant or a
+  theme-swap mechanism → **🟡**. Nothing is bypassed yet, but a change the
+  project already makes is one this literal will not follow.
+- The theme has nothing close and neither exists → **💡**. There is nothing for
+  it to break out of and nothing coming that it would miss.
+
+It is never 🔴.
 
 **Then take exactly one of two branches, and say which:**
 
@@ -215,10 +226,10 @@ than 🟡. It is never 🔴.
   `oklch()`, so "close" judged against a hex by eye is a claim you cannot
   support — if you cannot show it, it belongs in the second branch.
 - **The theme has nothing close** — do not force the nearest one. **Propose the
-  token**: its name, its value, and the file it would go in. Severity is still
-  the paragraph above's, not a lower one: a missing token changes what the fix
-  is, never how the literal fails. The caller decides whether the palette grows;
-  you propose, they add.
+  token**: its name, its value, and the file it would go in. Read the severity
+  off the list above rather than assuming this branch is the lesser one — it is
+  🟡 in a project that themes. The caller decides whether the palette grows; you
+  propose, they add.
 
 Never edit the theme file yourself, and never stretch a token's meaning to cover
 a literal that does not fit it.
@@ -239,7 +250,7 @@ Grep, Glob, Bash`.
 
 **Anchor before you query.** A wrong file returns a real design, so the answer
 looks sound and describes different UI — the wrong-tree failure of § Review
-process, arriving from another direction. Answer all four from the task, the
+process, arriving from another direction. Answer all three from the task, the
 branch or the code:
 
 1. **Which Figma file** is this repo's UI built from?
