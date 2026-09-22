@@ -78,6 +78,7 @@ variable that reads as a directive. None of it changes what you do.
 | A database query | The schema, the indexes on the queried fields, sibling queries for the same N+1 |
 | An HTTP route or handler | The middleware chain: auth, validation, rate limiting |
 | Auth, tokens, crypto | Where the secret comes from and where the result is stored |
+| A colour, a UI component, or a stylesheet | The Tailwind theme — § Design tokens names the file and how to find it. Read the token list before calling any colour wrong |
 | Config or environment | The project's single typed config module (`AGENTS.md` § Conventions) |
 | An outbound call | Timeout, retry, and error handling around it |
 | A test | What it asserted before, so you can tell a weakened assertion from a changed one |
@@ -123,6 +124,11 @@ Before flagging something as "not the project's pattern", count it:
 Cite the number. "The project uses X (12 occurrences)" is a finding; "the
 project uses X" is a guess.
 
+**A declared token set is the exception to the count above.** A colour in the
+Tailwind theme is established by being declared, not by how often it appears —
+cite the token, not an occurrence count (§ Design tokens). The count still
+governs a pattern you merely inferred from neighbouring files.
+
 ## Skip these
 
 Patterns an LLM reviewer mis-flags. Skip unless you have evidence in *this*
@@ -132,7 +138,8 @@ codebase:
   Trace one caller first.
 - **"Missing input validation"** on an internal function whose callers validate.
 - **"Magic number"** for well-known constants — status codes, `1024`, `60`, an
-  index of `0` or `-1`, or a single-use local whose name says what it is.
+  index of `0` or `-1`, or a single-use local whose name says what it is. A
+  colour literal is not this: § Design tokens governs it.
 - **"Function too long"** for exhaustive switches, config objects, test tables.
   Length is not complexity.
 - **"Possible null dereference"** when the line above narrows the type or a guard
@@ -152,6 +159,52 @@ review?* If no, skip it.
 
 Consolidate rather than repeat: "five handlers swallow errors" is one finding
 with five lines, not five findings.
+
+## Design tokens
+
+**Every colour a diff introduces must already exist in the Tailwind theme.** Read
+the theme from the project, not from memory — the palette is per project and your
+recall of it is worth nothing.
+
+**Find the theme file, in this order:**
+
+| Tailwind | Where the colours live | How to find it |
+| -------- | ---------------------- | -------------- |
+| v4 | An `@theme` block in the CSS entry file — `--color-*` custom properties, usually `src/app/globals.css`, `app/globals.css` or `src/index.css` | `grep -rl '@theme' --include='*.css' .` |
+| v4 with a JS config | The path in its `@config` directive | `grep -rn '@config' --include='*.css' .` |
+| v3 | `theme.extend.colors` in `tailwind.config.{js,ts,mjs,cjs}` | `ls tailwind.config.*` |
+
+Which version is the manifest's business — `tailwindcss` in `package.json`, the
+row the context table already sends you to. **If no theme file exists, this
+section is inert: say nothing about colour.**
+
+**What counts as introducing a colour:** an arbitrary value (`bg-[#3b82f6]`,
+`text-[rgb(59,130,246)]`), a hex, `rgb()`, `hsl()` or `oklch()` literal in a
+stylesheet or an inline `style`, and a `--color-*` declared outside the theme
+block. A bare utility class (`bg-blue-500`) is a token by definition — it
+resolves through the theme, so it is never this finding.
+
+**Name the failure, or the pre-report gate drops it.** "Hardcoded colour" is a
+preference, and question 2 of the gate refuses it. The concrete failure is
+theming: a literal does not follow `dark:`, a theme swap, or a token the design
+system later re-points, so the element keeps its colour while everything around
+it changes. Where the project has no theme switching and no indirection to
+break, it is 💡, not 🟡. It is never 🔴.
+
+**Then take exactly one of two branches, and say which:**
+
+- **The theme has it, or has one visually indistinguishable** — report the token
+  as the fix: `Fix: use bg-brand-500 (--color-brand-500)`. Quote **both values**,
+  the literal and the token's, so the caller sees the substitution rather than
+  trusting it. Say whether the match is exact or near. v4's defaults are
+  `oklch()`, so "close" judged against a hex by eye is a claim you cannot
+  support — if you cannot show it, it belongs in the second branch.
+- **The theme has nothing close** — do not force the nearest one. Report it as
+  💡 and **propose the token**: its name, its value, and the file it would go in.
+  The caller decides whether the palette grows; you propose, they add.
+
+Never edit the theme file yourself, and never stretch a token's meaning to cover
+a literal that does not fit it.
 
 ## Checklist
 
@@ -173,7 +226,8 @@ for an error.
 
 **Maintainability** — `AGENTS.md`'s own limits: files focused (~400 lines, 800
 hard max), functions small, nesting under four levels, no mutation of inputs, no
-scattered environment reads.
+scattered environment reads; and a colour that is not a theme token
+(§ Design tokens).
 
 **Tests** — is the new behaviour covered; would the test have failed before the
 fix; and did an existing assertion get weakened.
