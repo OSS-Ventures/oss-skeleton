@@ -62,3 +62,9 @@ that only apply to one tool.
 [ECC](https://github.com/affaan-m/ECC) — `npx ecc-universal setup`, from the
 official package only. `AGENTS.md` § Install ECC says what it adds and what it
 costs.
+
+[Figma MCP](https://developers.figma.com/docs/figma-mcp-server/) — for a project
+with UI:
+`claude mcp add --transport http figma https://mcp.figma.com/mcp --scope user`.
+`oss-reviewer` § The design source says what it adds, and why a clone names its
+tools itself.
