@@ -432,18 +432,25 @@ bash_case block 'git push --exec=/tmp/evil origin main'
 
 # --- Edit/Write: secret files, and the per-lot copies that must stay writable
 # The repo-root file carries the real credentials, and nothing an agent does may
-# rewrite it.
-write_case block "$REPO/.env"
-write_case block "$REPO/.env.production"
-write_case block "$REPO/credentials.json" Edit
+# rewrite it. The root here is a plain temp dir, not $REPO: run from a lot's
+# worktree — which step 1 says to do — $REPO *is* a lot worktree, the exemption
+# below rightly applies, and these seven read as allow for a reason no guard
+# change caused.
+PLAIN=$(mktemp -d)
+WRITE_PROJECT="$PLAIN"
+write_case block "$PLAIN/.env"
+write_case block "$PLAIN/.env.production"
+write_case block "$PLAIN/credentials.json" Edit
 # Case-folded: a case-insensitive clone opens the same file under this spelling,
 # and the exact match let it through.
-write_case block "$REPO/SECRETS.YML"
-write_case block "$REPO/.ENV" Edit
+write_case block "$PLAIN/SECRETS.YML"
+write_case block "$PLAIN/.ENV" Edit
 # One list entry was mixed-case, so folding the filename made it unmatchable —
 # the fold has to cover every entry, and both spellings of this one say so.
-write_case block "$REPO/serviceAccountKey.json"
-write_case block "$REPO/SERVICEACCOUNTKEY.JSON"
+write_case block "$PLAIN/serviceAccountKey.json"
+write_case block "$PLAIN/SERVICEACCOUNTKEY.JSON"
+rm -rf "$PLAIN"
+WRITE_PROJECT="$REPO"
 # The rest of the Edit/Write surface, unchanged by the exemption.
 write_case allow "$REPO/src/config.ts"
 write_case block "/etc/hosts"
