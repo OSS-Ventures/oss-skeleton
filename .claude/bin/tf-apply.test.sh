@@ -22,7 +22,15 @@ if   command -v shasum    >/dev/null 2>&1; then H=(shasum -a 256)
 elif command -v sha256sum >/dev/null 2>&1; then H=(sha256sum)
 else H=(false); fi
 case "${1:-}" in
-    version) echo "Terraform v1.9.0"; exit 0 ;;
+    version) echo "Terraform v1.9.0"
+             # Real terraform prints the version, then does a network
+             # checkpoint, THEN writes the upgrade notice. The pause is what
+             # makes the second write land after a `head -1` has already gone.
+             if [ -n "${STUB_VERSION_LATE:-}" ]; then
+                 sleep 0.3
+                 echo "Your version of Terraform is out of date!"
+             fi
+             exit "${STUB_VERSION_RC:-0}" ;;
     show)    [ "${STUB_SHOW_RC:-0}" = 0 ] || exit "$STUB_SHOW_RC"
              echo "STUB PLAN DIFF for ${2:-}"; exit 0 ;;
     plan)    out=""; for a in "$@"; do case "$a" in -out=*) out="${a#-out=}" ;; esac; done
@@ -68,6 +76,7 @@ run() {                                   # run <label> <0|nonzero> -- args...
 check() { local l="$1"; shift; if "$@"; then echo "  ok   $l"; PASS=$((PASS+1));
           else echo "  FAIL $l"; FAIL=$((FAIL+1)); fi; }
 said()  { case "$LAST_OUT" in *"$2"*) check "$1" true ;; *) check "$1" false ;; esac; }
+unsaid(){ case "$LAST_OUT" in *"$2"*) check "$1" false ;; *) check "$1" true ;; esac; }
 
 scenario() {
     WORKDIR="$TMPROOT/w-$1"; STATEDIR="$TMPROOT/s-$1"
@@ -86,6 +95,33 @@ run 'no mode shows usage'        nonzero
 run 'an unknown mode shows usage' nonzero -- deploy
 run 'run with no digest refuses'  nonzero -- run
 run 'check reports the toolchain' 0 -- check
+
+# --- check: a version notice written after head -1 has exited --------------
+# terraform prints the version, does a network checkpoint, then writes "out of
+# date". By then `head -1` has closed the pipe, so that late write kills
+# terraform with SIGPIPE (141) and `set -o pipefail` turns it into a die --
+# `make doctor` then reports terraform missing on a machine where it works.
+# Non-deterministic in the wild: it fires only when the checkpoint actually
+# emits. The stub wrote one line and exited, which is why this never showed.
+scenario checklate
+INJECT="STUB_VERSION_LATE=1"
+run 'check survives a version notice written after head -1 exits' 0 -- check
+said 'and still reports the hasher' 'hasher:'
+said 'and reports the version it found' 'Terraform v1.9.0'
+unsaid 'and prints the first line only, not the late notice' 'out of date'
+
+# The other half, and the one that bites. This change moved the detection of a
+# broken terraform from pipefail-on-a-pipeline to the exit status of a command
+# substitution. Nothing asserted the new mechanism, so dropping the `|| die`
+# passed the whole suite: `check` then exits 0 regardless, printing whatever the
+# broken terraform managed to write first — this stub still emits its version
+# line, a real one emits nothing — and `make doctor` calls the toolchain present
+# on a machine where terraform is broken. The inverse of the defect this change
+# fixes, and as silent.
+scenario checkrc
+INJECT="STUB_VERSION_RC=3"
+run 'check refuses when terraform version fails' nonzero -- check
+said 'saying why' 'terraform version failed'
 
 # --- plan: a readable diff, and a digest that names it --------------------
 scenario plan
