@@ -1182,7 +1182,8 @@ for st in model_steps_all:
 
 # The model pin is `--model`, and ANTHROPIC_MODEL in scope would be a second,
 # unchecked one; the scrub, enabled, forces the CLI back to permission mode
-# `default` (observed on 2.1.260), cancelling acceptEdits. The action enables it
+# `default` (observed on 2.1.260; not re-checked on the pinned 2.1.283),
+# cancelling acceptEdits. The action enables it
 # itself whenever `allowed_non_write_users` is non-empty, "0" included — its
 # step env is `env.SCRUB || (inputs.allowed_non_write_users != '' && '1') || ''`
 # — and only an env value of "0" or empty leaves it off.
