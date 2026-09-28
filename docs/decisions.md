@@ -887,6 +887,91 @@ own, so they are unreviewed by anything but the referee and the suite. Named in
 the PR's `## Limitations` rather than left for a reader to infer from the commit
 order.
 
+## `artifact-port`: the fidelity check that could not exist as specified
+
+The ask was a skill that ports a Claude artifact into a project **at the pixel**,
+with the real data wired in. Both halves were kept; the first draft's way of
+proving it was wrong, and the correction came from outside.
+
+### The premise that was false
+
+The first design compared **computed styles** rather than pixels, on the argument
+that a colour stays `#3B82F6` whatever the text, so the check survives real data.
+Half of that is true. It collapses on geometry: a longer real string wraps, the
+card grows, everything below it shifts — and `getBoundingClientRect` under real
+data is exactly as content-dependent as a screenshot. Without geometry the style
+diff does not prove the render, which had been the original objection to
+style-only comparison in the first place.
+
+`codex-run challenge` found it before any code existed. A four-voice council had
+already endorsed the design — because it had accepted the same false premise
+from the agent that convened it. **A council inherits the framing it is given**,
+which is worth knowing about the instrument.
+
+### What replaced it
+
+Two proofs, separated. The wiring is proved by a tested mapper from the real API
+to the view model; the visual fidelity is proved by rendering **the same
+production component** once under the artifact's own data, where both sides carry
+identical content and any remaining pixel is a defect. The integration keeps its
+real data. Only the measurement uses a fixture.
+
+That also dissolved the machinery the first design needed: `data-ap` anchors, a
+computed-style comparator, a ±1px geometry contract, an exemptions file, and a
+hand-written image diff. Prior-art research had found no tool that diffs computed
+styles across two structurally different DOMs and recommended explicit anchors;
+the challenge then broke anchors on third-party components that do not forward
+props, `asChild`, fragments, portals, and virtualised lists, where "exactly once"
+fails by construction. Nothing was adopted because nothing needed to be: the
+remaining job is `toHaveScreenshot`.
+
+### The trap that took three cycles
+
+`toHaveScreenshot` compares a render against a **stored baseline**. Used to
+compare two live renders — one test writing the reference from the artifact, the
+next asserting the component against it — it puts two writers on one file, and
+Playwright's refresh path then rebases the reference onto the component. Three
+successive shapes, each breaking something the previous one held:
+
+- **Shared name, both tests running.** `--update-snapshots` let the second test
+  overwrite the artifact reference with the component's render.
+- **Gate the first test behind an env flag.** Closed that, opened worse: the
+  default is `updateSnapshots: 'missing'`, not `'none'`, so *whichever* test
+  asserts against an absent snapshot creates it. With the first test skipped, the
+  component became the reference — and nothing re-checked that the committed PNG
+  still matched the artifact it came from.
+- **First test every run, plus an existence guard on the second.** The control is
+  the ordering; the guard covers the runs where ordering does not apply —
+  `--grep`, a line-number run, `--last-failed`, a stray `test.only`.
+
+### The class, and it is not about Playwright
+
+Each correction **moved the control and left every danger paragraph describing
+the previous design**. Twice the prose then claimed a silent green where the
+measured behaviour was a loud red, and one of those sentences carried a
+*"Measured, not assumed"* stamp — true of the shape it was written against, false
+of the shape it ended up on. § Conventions already names this: a statistic true
+of some population and not of the one the sentence is about. The stamp made it
+worse, not better, because a reader who tests the sentence and finds it false
+discounts the whole rule it decorates.
+
+The question that resolves it is not "does the guard protect?" but **"what does
+the first test write, and when"** — the control, not the guardrail. When a fix
+relocates a control, every sentence justifying the old location is stale, and
+nothing type-checks a sentence.
+
+**Rejected, with the reason:** that retries make the first run silently green
+(Playwright sets `shouldNotRetryTest` when it writes a missing snapshot, and the
+dispatcher excludes the serial group — refuted twice, on source); and that the
+degraded no-Playwright path was discovered too late (the prerequisites are read
+before any promise — though the residual it pointed at was real, and missing
+prerequisites became a §1 hard gap).
+
+**The residual, because the cap is spent.** Three cycles ran. The third cycle's
+own fixes — the prose corrections and a switch to named `node:` imports — are
+reviewed by nothing but the referee and `make harness`. Named in the PR's
+`## Limitations` rather than left to be inferred.
+
 ## The SIGPIPE that was rejected, then reproduced
 
 `check`'s `terraform version | head -1` was raised as a SIGPIPE risk, measured,
