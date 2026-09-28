@@ -10,9 +10,13 @@ Shipped: `.github/workflows/agent-implement.yml` — one labelled issue becomes
 one pull request — plus `.github/agent-write-boundary` and its suite,
 `.github/agent-allowed-paths` (which ships **empty**, so the lane can write
 nothing until a project fills it in), and `.github/agent-gate-ready`, which
-refuses an unfilled gate before invoking the model. `make harness` runs the
-structural checks in `.github/workflows/agent-workflows.test.sh` and the
-mutation and handoff tests in `.github/workflows/agent-regressions.test.py`.
+refuses an unfilled gate before invoking the model; `.github/agent-pick-token`,
+which chooses one of up to four subscription tokens per run, and
+`.github/workflows/agent-warmup.yml`, which probes them on a schedule
+(§ Subscription token rotation). `make harness` runs the structural checks in
+`.github/workflows/agent-workflows.test.sh` over both workflows, the mutation and
+handoff tests in `.github/workflows/agent-regressions.test.py`, and the picker's
+own suite, `.github/agent-pick-token.test.sh`.
 
 Not yet built, named here rather than implied by `AGENTS.md`:
 
@@ -24,9 +28,9 @@ Not yet built, named here rather than implied by `AGENTS.md`:
   Those need the project's own path layout and coverage tooling. Until then they
   are the reviewer's job.
 - **A provider selector.** V1 authenticates against Anthropic's own API, with
-  either `ANTHROPIC_API_KEY` or a subscription `CLAUDE_CODE_OAUTH_TOKEN` — the
-  workflow passes both to `claude-code-action` and whichever secret is set is
-  the one that authenticates (§ Bootstrap, per repository). There is no
+  either `ANTHROPIC_API_KEY` or one to four subscription tokens — the workflow
+  passes the key and the picked token slot to `claude-code-action`, and
+  whichever is set is the one that authenticates (§ Bootstrap, per repository). There is no
   `AGENT_PROVIDER` variable, no Bedrock, Vertex or Foundry path, and no
   rejection of other values, because none of that is written yet.
 - The weekly audit lane that files `agent:tech` issues, the Dependabot
@@ -43,19 +47,24 @@ ships the workflow inert, on purpose, and needs:
    - **`ANTHROPIC_API_KEY`** — a Console key. Expiration is chosen at
      creation, from a preset (3h/1d/7d/30d), a custom duration, an
      organization-imposed maximum, or Never — not universally "no expiry".
-   - **`CLAUDE_CODE_OAUTH_TOKEN`** — a Pro/Max/Team/Enterprise subscription
-     token. Run `claude setup-token` locally (a one-year, inference-only
-     token, built for exactly this: CI pipelines and unattended scripts — see
-     `code.claude.com/docs/en/team`), then `gh secret set
-     CLAUDE_CODE_OAUTH_TOKEN` and paste the value when prompted, so it never
-     touches shell history.
+   - **One to four subscription tokens**, in the slots
+     `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN_2`, `_3` and `_4` —
+     one per Pro/Max/Team/Enterprise account, gaps allowed. For each account,
+     run `claude setup-token` locally while logged in as that account (a
+     one-year, inference-only token, built for exactly this: CI pipelines and
+     unattended scripts — see `code.claude.com/docs/en/team`), then `gh secret
+     set CLAUDE_CODE_OAUTH_TOKEN_2` (or the slot's name) and paste the value
+     when prompted, so it never touches shell history. A repository with only
+     `CLAUDE_CODE_OAUTH_TOKEN` is a one-slot rotation and needs nothing new.
+     Write down who owns each slot; § Caps says why.
 
    Without either, the workflow writes a line to the job summary and exits 0.
    It does not fail: a workflow that fails weekly in every new project is the
    permanently-red check `gate.yml` refuses, and people learn to scroll past
    red.
 
-   **The workflow refuses if both are set**, rather than picking one. Claude
+   **The workflow refuses if the key and any token slot are both set**, rather
+   than picking one. Claude
    Code always prefers the API key in non-interactive mode
    (`code.claude.com/docs/en/team`, "Authentication precedence") — so a
    leftover key would silently be the one billed, not the subscription the
@@ -92,8 +101,9 @@ runs third-party install hooks; a job holding all three lets a compromised
 
 | Job | Holds | Runs | Permissions |
 | --- | ----- | ---- | ----------- |
-| `agent` | the model credential — `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, not both (§ Bootstrap, per repository) | the model, and the toolchain for a RED run | `contents: read`, `issues: read` |
+| `agent` | the model credential — `ANTHROPIC_API_KEY` or the token slots, not both (§ Bootstrap, per repository) | the picker, the model, and the toolchain for a RED run | `contents: read`, `issues: read` |
 | | | it also writes the validated issue body to `.agent/issue-body.md` for the model | |
+| `agent-warmup.yml` | the four token slots | the picker in `--probe-only`: one single-token call per slot, and the checked-in script | `contents: read` |
 | `publish` | the write token | seven git invocations, five of them plumbing, plus `gh pr list` and `gh pr create` | `contents: write`, `pull-requests: write` |
 | `report` | nothing else | one `gh issue comment`, and `GH_REPO` because it has no checkout | `issues: write` |
 | `gate.yml` | nothing | the project's `make all` | `contents: read` (unchanged) |
@@ -277,15 +287,65 @@ open agent pull requests is not one.
 
 `--max-turns` bounds turns, not tokens or spend. **There is no spend control on
 an `ANTHROPIC_API_KEY` run**; a Console workspace limit is the only place to
-set one. On a `CLAUDE_CODE_OAUTH_TOKEN` run there is no per-token spend to cap
-at all — the bound is the subscription's own usage limit, and a run that
-reaches it fails like any other model error, indistinguishable in the log from
-an expired token. **This also makes one person's subscription the CI service
-identity** for every `agent:go` issue on the repo: who owns and rotates that
-token, what happens when they leave or change plan, and who with label
-permission may draw on their subscription allowance are single-maintainer,
-accepted-risk questions this lane does not solve — named here rather than
-implied solved.
+set one. On a subscription-token run there is no per-token spend to cap at
+all — the bound is each subscription's own usage limit. The picker refuses a
+slot already exhausted at the start of the run and names it; a slot that runs
+out *during* the run fails like any other model error.
+
+**This makes several people's subscriptions the CI service identity** for every
+`agent:go` issue on the repo. Who owns each slot, who authorises repository
+users to spend it, what happens when an owner leaves, changes plan or has a
+token leak, and whether pooling seats this way is allowed by Anthropic's terms
+— usage limits on a Team plan are per member — are questions this lane does not
+answer. They are the owners' decision before any slot beyond the first is
+filled, named here rather than implied solved.
+
+## Subscription token rotation
+
+Every run is stateless, so rotation means **choosing a slot at the start of each
+run**. `.github/agent-pick-token` is the mechanism and its suite pins each rule
+below; this is the reasoning.
+
+**The probe.** One `max_tokens: 1` request per configured slot, on the model the
+run will use (`AGENT_MODEL`, pinned on the `agent` job and passed to
+`claude-code-action` as `--model`), because a plan can cap one model while
+another still has room. The token reaches `curl` only through its stdin config,
+never argv; logs and the job summary name slots, never values. The response
+carries `anthropic-ratelimit-unified-5h-utilization` and `…-7d-utilization`
+as fractions — a probe with a real `setup-token` on 2026-09-28 returned `0.01`
+and `0.39`. **These headers are Claude Code's internal contract, not a public
+one**; if they disappear, rotation degrades to the spreading below instead of
+breaking.
+
+**The choice.** The score is the larger of the two windows, so an account near
+its weekly cap rests even when its 5-hour window is fresh. The lowest score
+wins; scores within `TIE_MARGIN` of it tie, and so does every usable slot as
+soon as one is unmeasured. A tie is broken by the run id, so concurrent runs
+and the headerless fallback spread across accounts instead of all landing on
+slot 1. Least-used-first gives every account roughly the same share — they all
+climb to 40 % together, then to 80 % — **approximately**: two issues can run at
+once, and a run's own consumption lands after the choice. Exact bands would need
+a reservation store shared between runs, which this does not have.
+
+**No ceiling.** A slot at or above `RESERVE_THRESHOLD` is still used when it is
+the best available; the job summary gives the slot, score and threshold, and
+the issue comment says the run was on a reserve token. The lane refuses only
+when no slot is usable, before any implementation run, and `report` names each
+slot's status: `invalid/expired/refused` (401/403), `exhausted` or `throttled`
+(429, told apart by `anthropic-ratelimit-unified-status`), `probe rejected`
+(any other 4xx — a retired model id or a changed beta fails every slot alike),
+or `unreachable` (5xx, timeout).
+
+**No mid-run failover.** A slot that runs out during a run fails that run;
+re-applying `agent:go` picks again and skips it.
+
+**The warm-up.** A 5-hour window opens on the first request after the previous
+one closed. `agent-warmup.yml` probes every slot at 07:07, 12:07 and 17:07 Paris
+time on weekdays, so windows are already running — and reset sooner — when a
+label lands. Each run spends one single-token call per slot on the pinned model.
+GitHub gives a schedule no start-time guarantee: runs can be late or dropped.
+`workflow_dispatch` runs it by hand, and its job summary is the quickest way to
+see every slot's utilisation.
 
 ## Providers
 

@@ -93,6 +93,7 @@ harness:
 	@bash .github/workflows/agent-workflows.test.sh
 	@python3 .github/workflows/agent-regressions.test.py
 	@bash .github/agent-write-boundary.test.sh
+	@bash .github/agent-pick-token.test.sh
 	@bash .claude/bin/docs-check
 
 ## lint: style and static checks
