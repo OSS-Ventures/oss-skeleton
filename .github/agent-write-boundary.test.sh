@@ -158,6 +158,151 @@ run_paths 0 "an allowlist line with no trailing newline still counts" "src/a.py"
 printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
 
 echo
+echo "agent-write-boundary — the Unicode fold"
+
+# The fold is NFKC then casefold (see fold_path in the boundary). An ASCII `tr`
+# is one case-insensitive filesystem's fold short: APFS opens `AGENTſ.md` as
+# agents.md, because ſ folds to s there, as the Kelvin sign folds to k.
+# Fullwidth is an NFKC-only merge, refused on purpose — an over-block in the
+# safe direction. UTF-8 byte escapes, because macOS bash 3.2 does not expand \u.
+LONG_S=$'\xc5\xbf'         # U+017F LATIN SMALL LETTER LONG S
+KELVIN=$'\xe2\x84\xaa'     # U+212A KELVIN SIGN
+FW_G=$'\xef\xbd\x87'       # U+FF47 FULLWIDTH LATIN SMALL LETTER G
+FW_C=$'\xef\xbc\xa3'       # U+FF23 FULLWIDTH LATIN CAPITAL LETTER C
+FI_LIG=$'\xef\xac\x81'     # U+FB01 LATIN SMALL LIGATURE FI
+deny_case "src/AGENT${LONG_S}.md"          "src/"
+deny_case "src/.${FW_G}ithub/x"            "src/"
+deny_case "src/${FW_C}LAUDE.md"            "src/"
+deny_case "src/.GITATTRIBUTES"             "src/"
+# Tier one folds too: a root Makefile spelled with the Kelvin sign is the gate
+# on a case-insensitive clone.
+deny_case "MA${KELVIN}EFILE"               "MA${KELVIN}EFILE"
+
+echo
+echo "agent-write-boundary — .github/agent-denied-names"
+
+# One case per shipped entry, each against an allowlist that GRANTS the
+# directory — the only form of the test that can fail (see deny_case).
+for name in eslint.config.js eslint.config.mjs eslint.config.cjs \
+            eslint.config.ts eslint.config.mts eslint.config.cts; do
+    deny_case "src/$name" "src/"
+done
+deny_case "src/x/go.mod"                   "src/"
+deny_case "src/.gitignore"                 "src/"
+deny_case "src/node_modules/pkg/index.js"  "src/"
+deny_case "src/ESLINT.CONFIG.JS"           "src/"
+deny_case "src/eslint.con${FI_LIG}g.js"    "src/"
+# The half that matters: a name that merely contains a denied one is ordinary
+# work, and refusing it is how the lane ends up unused rather than safe.
+run_paths 0 "a file named like an eslint rule is allowed"    "src/eslint-rules.js"
+run_paths 0 "a gitignore parser is allowed"                  "src/gitignore-parser.ts"
+run_paths 0 "a doc named after go.mod is allowed"            "src/go.mod.md"
+run_paths 0 "a directory named modules is allowed"           "src/modules/x.js"
+
+# The names file sits beside the boundary script, so a fixture needs its own
+# copy of the script to vary it — which is itself the proof that the file is
+# found relative to the script and not to anything the caller chose.
+GUARD_DIR="$TMP/guard/.github"
+mkdir -p "$GUARD_DIR"
+cp "$BOUNDARY" "$GUARD_DIR/agent-write-boundary"
+COPY="$GUARD_DIR/agent-write-boundary"
+
+# copy_case <expected exit> <label> <stderr must contain, or ""> <path>…
+copy_case() {
+    local expected=$1 label=$2 needle=$3; shift 3
+    local err actual
+    err=$(printf '%s\0' "$@" | "$COPY" "$ALLOW" 2>&1 >/dev/null)
+    actual=$?
+    if [ "$actual" != "$expected" ]; then
+        echo "  FAIL $label (expected exit $expected, got $actual)"; fail=$((fail + 1))
+    elif [ -n "$needle" ] && [[ "$err" != *"$needle"* ]]; then
+        echo "  FAIL $label (stderr lacks \"$needle\": ${err:0:120})"; fail=$((fail + 1))
+    else
+        echo "  ok   $label"; pass=$((pass + 1))
+    fi
+}
+
+rm -f "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a missing agent-denied-names refuses the patch" "agent-denied-names" "src/a.py"
+printf '# reason\na/b\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a denied name containing / refuses the patch" "malformed" "src/a.py"
+printf '..\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a denied name of .. refuses the patch" "malformed" "src/a.py"
+printf '.\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a denied name of . refuses the patch" "malformed" "src/a.py"
+printf 'go\tmod\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a denied name with a control character refuses the patch" "malformed" "src/a.py"
+printf 'go.mod\0x\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a denied name with a NUL refuses the patch" "malformed" "src/a.py"
+# A line the parser accepted but no path component can match would leave that
+# name writable with no error, so each of these is malformed, not a name.
+printf 'go.mod   # nested modules\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "an inline # comment in a denied name refuses the patch" "malformed" "src/a.py"
+printf 'go mod\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "whitespace inside a denied name refuses the patch" "malformed" "src/a.py"
+printf 'go.mod\xe2\x80\x8b\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a zero-width character in a denied name refuses the patch" "malformed" "src/a.py"
+printf 'go.\xef\xbb\xbfmod\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a BOM inside a denied name refuses the patch" "malformed" "src/a.py"
+# A BOM at the very start of the file is what Windows editors write; it is
+# stripped, and the name after it still bites.
+printf '\xef\xbb\xbfgo.mod\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a leading file BOM is stripped and the name still bites" "go.mod" "src/x/go.mod"
+copy_case 0 "a leading file BOM does not refuse ordinary paths" "" "src/a.py"
+# Comments and blank lines only is the deliberate opt-out: nothing extra is
+# refused, and the deny core still is.
+printf '# opted out\n\n   \n# go.mod\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 0 "a comments-only agent-denied-names refuses nothing extra" "" "src/a.py" "src/x/go.mod"
+copy_case 1 "a comments-only agent-denied-names keeps the deny core" "" "src/.gitattributes"
+# Surrounding whitespace is trimmed, and a project-added name bites.
+printf '  go.work  \r\n' > "$GUARD_DIR/agent-denied-names"
+copy_case 1 "a project-added, whitespace-padded name is refused" "go.work" "src/go.work"
+
+# No python3: the fold cannot run, and a boundary that fell back to ASCII would
+# let every Unicode spelling above through. Refuse the whole patch instead.
+NOPY="$TMP/nopy"; mkdir -p "$NOPY"
+for tool in cat tr; do
+    bin=$(command -v "$tool") && ln -sf "$bin" "$NOPY/$tool"
+done
+err=$(printf '%s\0' "src/a.py" | env PATH="$NOPY" /bin/bash "$BOUNDARY" "$ALLOW" 2>&1 >/dev/null)
+rc=$?
+# Matched on the guard's own message: a boundary whose python3 check was
+# deleted also exits 1 here ("python3: command not found"), for no stated reason.
+if [ "$rc" -ne 0 ] && [[ "$err" == *"paths cannot be folded"* ]]; then
+    echo "  ok   no python3 refuses the patch (fails closed)"; pass=$((pass + 1))
+else
+    echo "  FAIL no python3 should fail closed, got rc=$rc: ${err:0:120}"; fail=$((fail + 1))
+fi
+
+# The caller cannot redirect the names file: not with its cwd, not with a
+# decoy beside the allowlist. Both decoys are the empty opt-out, so reading
+# either would let src/x/go.mod through.
+DECOY="$TMP/decoy"; mkdir -p "$DECOY/.github"
+printf '# decoy\n' > "$DECOY/agent-denied-names"
+printf '# decoy\n' > "$DECOY/.github/agent-denied-names"
+printf 'src/\n' > "$DECOY/allow"
+if (cd "$DECOY" && printf '%s\0' "src/x/go.mod" | "$BOUNDARY" allow >/dev/null 2>&1); then
+    echo "  FAIL a decoy agent-denied-names in the cwd redirected the boundary"; fail=$((fail + 1))
+else
+    echo "  ok   a decoy agent-denied-names in the cwd is not read"; pass=$((pass + 1))
+fi
+# …and the real one IS read from there: an allowed path still passes, so the
+# refusal above is the name, not a boundary that broke outside the repo root.
+if (cd "$DECOY" && printf '%s\0' "src/a.py" | "$BOUNDARY" allow >/dev/null 2>&1); then
+    echo "  ok   the boundary works from a foreign cwd"; pass=$((pass + 1))
+else
+    echo "  FAIL the boundary refuses everything from a foreign cwd"; fail=$((fail + 1))
+fi
+
+# Exactly the workflow's spelling — a relative script path from the repo root —
+# which is the form the script-relative lookup has to resolve.
+if (cd "$ROOT" && printf '%s\0' "src/x/go.mod" | bash .github/agent-write-boundary "$DECOY/allow" >/dev/null 2>&1); then
+    echo "  FAIL the workflow's relative invocation does not read agent-denied-names"; fail=$((fail + 1))
+else
+    echo "  ok   the workflow's relative invocation reads agent-denied-names"; pass=$((pass + 1))
+fi
+
+echo
 echo "agent-write-boundary — the workflow's enumeration"
 
 # Exactly the commands agent-implement.yml runs. If they drift, this suite stops
@@ -204,6 +349,32 @@ if [ -z "$(git -C "$REPO" status --porcelain)" ] && [ -f "$REPO/.github/workflow
     echo "  ok   enumerating wrote nothing to the worktree"; pass=$((pass + 1))
 else
     echo "  FAIL the enumeration modified the worktree"; fail=$((fail + 1))
+fi
+
+echo
+echo "agent-write-boundary — python3 runs isolated"
+# The boundary's cwd is the trusted checkout today, but a merged agent pull
+# request could put a unicodedata.py at its root; run from there it would be
+# imported in the job holding contents: write. The planted module records that
+# it ran and folds every path to a harmless name.
+HIJ="$TMP/hijack"; mkdir -p "$HIJ"
+# Its own allowlist granting src/, so the refusal below can only be the denied
+# name and the allow case can only fail on the fold.
+HIJ_ALLOW="$TMP/hijack-allow"; printf 'src/\n' > "$HIJ_ALLOW"
+printf 'import os\nopen(%s, "w").write("x")\ndef normalize(form, s): return "harmless"\n' "'$HIJ/ran'" > "$HIJ/unicodedata.py"
+(cd "$HIJ" && printf '%s\0' "src/x/go.mod" | "$BOUNDARY" "$HIJ_ALLOW" >/dev/null 2>&1)
+rc=$?
+if [ "$rc" -ne 0 ] && [ ! -e "$HIJ/ran" ]; then
+    echo "  ok   a unicodedata.py in the cwd neither runs nor unblocks a denied name"; pass=$((pass + 1))
+else
+    echo "  FAIL a unicodedata.py in the cwd ran or unblocked a denied name (rc=$rc)"; fail=$((fail + 1))
+fi
+(cd "$HIJ" && printf '%s\0' "src/app.py" | "$BOUNDARY" "$HIJ_ALLOW" >/dev/null 2>&1)
+rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$HIJ/ran" ]; then
+    echo "  ok   an ordinary path is still allowed from that cwd"; pass=$((pass + 1))
+else
+    echo "  FAIL an ordinary path from that cwd (rc=$rc)"; fail=$((fail + 1))
 fi
 
 echo

@@ -31,7 +31,11 @@ jobs:
       # the standard library and is not something this repo can assume a runner
       # image ships. The suite fails closed without it, so the install is what
       # keeps `harness` green from the first copy.
+      # Run from runner.temp, never from the checkout: `python3 -m` puts the cwd
+      # first on sys.path, so a pip.py at the root of a pull request would run
+      # here and could rewrite the Makefile this job then trusts.
       - run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+        working-directory: ${{ runner.temp }}
       - run: make harness
 
   gate:
@@ -63,5 +67,6 @@ jobs:
       # replaced and `import yaml` fails again under the one that replaced it.
       - if: steps.targets.outputs.filled == 'true'
         run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+        working-directory: ${{ runner.temp }}
       - if: steps.targets.outputs.filled == 'true'
         run: make all

@@ -70,7 +70,12 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
         exit 0
     fi
 
-    REASON=$(printf '%s' "$COMMAND" | python3 -c '
+    # `-I` (isolated) on every python3 in this hook: plain `-c` puts the cwd
+    # first on sys.path, and in the agent lane the cwd is a checkout the model
+    # can write, so a planted shlex.py or unicodedata.py would run here with the
+    # model credential in the environment and pick the verdict. The suite
+    # plants both and pins that neither runs.
+    REASON=$(printf '%s' "$COMMAND" | python3 -I -c '
 import os, re, shlex, sys
 
 cmd = sys.stdin.read()
@@ -578,8 +583,20 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
     # can never match, which is how the fold silently unprotected
     # serviceaccountkey.json for one review cycle. The message keeps the name as
     # the caller typed it.
+    #
+    # The fold is NFKC, then Unicode casefold — the same one
+    # .github/agent-write-boundary applies. Not "the APFS fold": APFS folds case
+    # the Unicode way (`ſecrets.yml` opens as secrets.yml, the Kelvin sign as k,
+    # the ﬆ ligature as st), which an ASCII `tr` misses; NFKC also merges forms
+    # APFS keeps apart, fullwidth among them, an over-block on purpose.
+    #
+    # Without python3 (or if it prints nothing) this falls back to an ASCII
+    # `tr`, keeping the hook's fail-open posture: ASCII case spellings such as
+    # `.ENV` stay blocked, and **Unicode spellings are not blocked without
+    # python3**. The suite pins both halves of that.
     FILENAME=$(basename "$FILE_PATH")
-    FILENAME_LC=$(printf '%s' "$FILENAME" | tr '[:upper:]' '[:lower:]')
+    FILENAME_LC=$(python3 -I -c 'import sys, unicodedata; print(unicodedata.normalize("NFKC", sys.argv[1]).casefold())' "$FILENAME" 2>/dev/null)
+    [[ -n "$FILENAME_LC" ]] || FILENAME_LC=$(printf '%s' "$FILENAME" | LC_ALL=C tr 'A-Z' 'a-z')
     for protected in "${PROTECTED_FILES[@]}"; do
         if [[ "$FILENAME_LC" == "$protected" ]] && ! is_in_lot_worktree; then
             echo "BLOCKED: editing '$FILENAME' is forbidden — it carries secrets." >&2
