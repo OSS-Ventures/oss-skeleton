@@ -190,9 +190,10 @@ credential has not been verified.** A project that widens that allowlist widens
 this job with it.
 
 **The subprocess scrub is pinned off.** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`,
-enabled, forces permission mode `default` in the CLI the pinned action installs
-(2.1.260) — observed from the binary on the vela port, not from documentation —
-which silently cancels `acceptEdits`. The pinned `action.yml` computes it as
+enabled, was observed forcing permission mode `default` in CLI 2.1.260 — read
+from the binary by the vela port, not from documentation, and not re-checked on
+the 2.1.283 the pinned action now installs — which silently cancels
+`acceptEdits`. The pin keeps it off either way. The pinned `action.yml` computes it as
 `env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB || (inputs.allowed_non_write_users != ''
 && '1') || ''`: an env value of `"0"` or empty leaves it off, any other
 non-empty value turns it on, and so does a non-empty `allowed_non_write_users`.

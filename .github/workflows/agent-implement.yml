@@ -229,15 +229,23 @@ jobs:
       # No CLAUDE_CODE_SUBPROCESS_ENV_SCRUB anywhere in scope, and no
       # `allowed_non_write_users`: the pinned action.yml sets the scrub on its
       # run step to `env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB ||
-      # (inputs.allowed_non_write_users != '' && '1') || ''`, and in the CLI it
-      # installs (2.1.260) an enabled scrub forces permission mode `default`,
-      # which silently cancels the acceptEdits grant below. Only an empty value
+      # (inputs.allowed_non_write_users != '' && '1') || ''`, and an enabled
+      # scrub was observed forcing permission mode `default` in CLI 2.1.260
+      # (read from the binary by the vela port; not re-checked on the 2.1.283
+      # this pin installs), which silently cancels the acceptEdits grant below. Only an empty value
       # or "0" leaves it off; agent-workflows.test.sh checks every env block,
       # the model's inputs and .claude/settings.json for that.
+      # Pinned to v1.0.235, which installs Claude Code 2.1.283. v1.0.215
+      # installed 2.1.260, and the API refuses claude-opus-5-5 from it
+      # ("2.1.280 or newer is required", reported by the vela port's live
+      # run). The Claude Code changelog agrees: 2.1.280 is the release that
+      # "Added Claude Opus 5.5 (`claude-opus-5-5`)". Between the two pins only the CLI and SDK
+      # versions moved: action.yml, the flag parser and the modes this suite
+      # pins are unchanged.
       - if: steps.configured.outputs.ready == 'true'
         id: model
         name: Implement the issue
-        uses: anthropics/claude-code-action@ef8bb1e43bf303cff727a1dd0b8837029fe982a2
+        uses: anthropics/claude-code-action@756cc22e19660d20e8cc9496b4f242475a7f7790
         with:
           # Exactly one of these is set whenever this step runs — the
           # readiness step above refuses a key alongside any token slot,
@@ -591,7 +599,7 @@ jobs:
 
       - id: review_model
         name: Review the patch
-        uses: anthropics/claude-code-action@ef8bb1e43bf303cff727a1dd0b8837029fe982a2
+        uses: anthropics/claude-code-action@756cc22e19660d20e8cc9496b4f242475a7f7790
         with:
           # The agent job's readiness step already refused a key beside a
           # token; the slot is the one it picked, read through its output
@@ -624,8 +632,8 @@ jobs:
           #   in `--tools` … It also confines the built-in file tools to the
           #   working directories, loads only managed settings and `--settings`,
           #   refuses `bypassPermissions`". "Requires Claude Code v2.1.248 or
-          #   later"; the pinned action installs 2.1.260 (its package.json
-          #   depends on @anthropic-ai/claude-agent-sdk ^0.3.260).
+          #   later"; the pinned action (v1.0.235) installs 2.1.283, set in
+          #   its src/entrypoints/run.ts and base-action/action.yml.
           # --strict-mcp-config: "Only use MCP servers from `--mcp-config`,
           #   ignoring all other MCP configurations". For this tool list the
           #   action passes no `--mcp-config` at all (prepareMcpConfig adds a

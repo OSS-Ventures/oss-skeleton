@@ -456,7 +456,7 @@ class WorkflowRegressions(unittest.TestCase):
 
         def add_model(wf):
             job(wf)["steps"].append({"uses": "anthropics/claude-code-action@"
-                                     "ef8bb1e43bf303cff727a1dd0b8837029fe982a2"})
+                                     "756cc22e19660d20e8cc9496b4f242475a7f7790"})
 
         def grant_write(wf):
             job(wf)["permissions"]["contents"] = "write"
