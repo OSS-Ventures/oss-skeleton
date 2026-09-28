@@ -1,0 +1,50 @@
+# Names the autonomous agent lane may not write at ANY depth, on top of the
+# deny core in .github/agent-write-boundary.
+#
+# Why this file exists: a tool that finds its config by walking up from the
+# file it judges lets a nested copy defeat the root one. A patch cannot edit
+# the root eslint config or go.mod through a careless allowlist without
+# showing it, but it can plant a sibling one directory down and switch the
+# check off beneath it. Every entry below names a mechanism of that shape.
+#
+# Project-owned and editable. A project that genuinely needs a nested Go
+# module or a per-package eslint config removes the entry here, in a human
+# commit; a project with other walk-up tools adds theirs. The agent cannot edit
+# this file: `.github/` is in the deny core at every depth, and the boundary
+# reads this copy from beside its own script in the clean checkout, never from
+# the patch.
+#
+# Grammar, checked by the boundary, which refuses the whole patch — fails
+# closed — if this file is missing or any line is malformed:
+#   * one literal basename per line, compared against every path component
+#     after the same fold as the paths (NFKC, then Unicode casefold);
+#   * a line whose first non-blank character is `#` is a comment, and blank
+#     lines are ignored; surrounding whitespace is trimmed;
+#   * a line containing `/`, an inline `#` (there are no trailing comments,
+#     unlike agent-allowed-paths), whitespace inside the name, a line that is
+#     `.` or `..`, and a line carrying a control or invisible character
+#     (NUL, a zero-width space, a BOM past the file's first byte) are
+#     malformed — each would otherwise be a name no path can match.
+# A file holding only comments and blank lines is a deliberate opt-out: it
+# refuses nothing extra.
+
+# ESLint 10's FLAT_CONFIG_FILENAMES: a nested one with `rules: {}` switches
+# every lint rule off beneath it (measured on vela).
+eslint.config.js
+# ESLint flat config, ESM spelling — same walk-up.
+eslint.config.mjs
+# ESLint flat config, CommonJS spelling — same walk-up.
+eslint.config.cjs
+# ESLint flat config, TypeScript spelling — same walk-up.
+eslint.config.ts
+# ESLint flat config, TypeScript ESM spelling — same walk-up.
+eslint.config.mts
+# ESLint flat config, TypeScript CommonJS spelling — same walk-up.
+eslint.config.cts
+# `go test ./...` silently skips a nested module's directory (measured on vela).
+go.mod
+# A nested `!node_modules/` lets `git add -A` stage a vendored package.
+.gitignore
+# A path segment: Node resolution prefers a nested package, which is how a
+# planted one shadows the real dependency.
+node_modules

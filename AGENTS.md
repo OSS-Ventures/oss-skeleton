@@ -651,6 +651,9 @@ and a red one is the correct answer to "is this project's gate ready?".
 `harness` is the one target that needs no filling in — it runs this repo's own
 guard suites — so it is green from the first copy.
 
+**On this skeleton itself, `make harness` green authorises a commit**; `make all`
+is still run at step 7 and reported red on the unfilled placeholders, as designed.
+
 **CI calls `make all` too.** Not a job that happens to run the same tools — the
 same target, so the two cannot drift. A CI config that re-lists the steps will
 disagree with the Makefile eventually, and it will disagree silently, in the
@@ -1450,9 +1453,10 @@ claiming an absent guarantee is the failure § Conventions names first.
 | Enforced by the workflow | Left to the human reviewing the pull request |
 | ------------------------ | -------------------------------------------- |
 | exactly one class label, and a `## Tests to land` section — checked **before** the model is invoked, so a malformed issue costs no model time | that the tests named are the tests landed |
-| `agent:fix` produces a non-empty RED record | that the RED run fails at the pre-fix commit, and that the allow case is present |
+| `agent:fix` is refused before the model unless the lane grants a test command (`AGENT_CAN_RUN_TESTS`), and produces a non-empty RED record | that the RED run fails at the pre-fix commit, and that the allow case is present |
 | a non-empty pull request body | that the body carries both languages and the three sections |
 | the write boundary below | the production-diff and coverage-delta obligations in the table above |
+| no Anthropic credential shape, verbatim, in the pull request body, the RED record or the patch | anything encoded or split; what the model's grant exposes (`docs/agent-loop.md` § What the model may do) |
 | that the project gate is **filled in** — `make gate-ready`, checked before the model, because `gate.yml` skips `make all` and reports success while it is not | that the gate, once it runs, is testing anything |
 | nothing about the gate's **verdict** | **a green gate on a bot pull request is not evidence.** The agent writes the tests, and a test runner's configuration lives in the test root it is allowed to write — a three-line `conftest.py` makes a failing suite exit 0. This is true of any contributor's pull request, human or not; it is why review exists. Read the test and configuration files the diff adds |
 
@@ -1497,7 +1501,7 @@ whole class of PRs is not is worse than a rule with a stated bound:
 | step 1's Codex plan challenge | the issue is the plan, and a human wrote or promoted it |
 | step 3's fast loop | there is no author at a terminal; `gate.yml` on the PR is the only run |
 | step 7's single hand-written commit | the bot lands one machine-written commit, typed from the change class; the message names the issue and the SHA of the body the workflow validated and handed to the model |
-| The standing threshold in § full-review | a routine refactor trips it and there is no second reviewer in CI. **A bot PR over that threshold gets one before it merges**, driven by a human |
+| The standing threshold in § full-review | a routine refactor trips it and there is no second reviewer in CI. **A bot PR over that threshold gets one before it merges**, driven by a human. The automated review the lane posts as a comment does not count: one model, one pass, no cross-challenge, and it gates nothing |
 
 Nothing about § Land is skipped. **Merging is the human's**, and a bot PR is no
 different from any other.
@@ -1529,6 +1533,15 @@ allowlist cannot grant, whatever it says, in **two tiers**:
   on a macOS or Windows clone, where `.GITATTRIBUTES` is the file git opens.
   The leading dot is still required, so an ordinary `src/claude/` package is
   untouched.
+
+"Case-folded" in both tiers means **NFKC then Unicode casefold**, not ASCII
+lowercasing — APFS folds `ſ` to `s` — and without `python3` the boundary refuses
+every patch rather than fall back to ASCII (`docs/guards.md` § The fold).
+**`.github/agent-denied-names` is the project's own list** on top of both tiers:
+names refused at any depth — nested `eslint.config.*`, `go.mod`, `.gitignore`,
+`node_modules` as shipped — edited by a human, fail-closed if missing or
+malformed (`docs/agent-loop.md` § The write boundary, and why the patch is never
+applied to the worktree).
 
 `.gitattributes` is the tier-two entry with a demonstrated escape, and the
 reason the tier exists at all: `* -diff` in `src/.gitattributes` renders every

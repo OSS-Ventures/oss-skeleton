@@ -157,7 +157,8 @@ needs `python3` and fails open without it, `rm -rf /` included, printing a
 `systemMessage` so the failure is visible rather than silent. The two substring
 lists — the SQL patterns and the fork bomb — keep working without `python3`,
 which means what the guard retains in that state is its false positives rather
-than its true positives.
+than its true positives. The secret-file name check falls back to an ASCII fold
+without `python3` (§ The fold).
 
 `ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` widens
 the write boundary. Do not edit the script for that.
@@ -170,7 +171,7 @@ lot its own ports and database, which means writing the copy; the tree is
 gitignored and is removed with the lot. The repo-root file, the one carrying the
 real credentials, stays refused.
 
-**The name is matched case-folded**, for the reason
+**The name is matched folded** (§ The fold), for the reason
 `.github/agent-write-boundary` folds its own deny core: on a case-insensitive
 macOS or Windows clone `SECRETS.YML` and `secrets.yml` are one file, and the
 exact comparison this replaced allowed the first spelling straight onto the real
@@ -243,6 +244,45 @@ Bash — or a link planted between the check and the write — is outside it, an
 always was: `cp`, `mv` and `ln` reach a secret file directly, and no path check
 run before a write can see one appear after it. Bash is the other layers' job,
 and for a secret file it is the human's prompt.
+
+## The fold
+
+The secret-file check and the agent lane's write boundary compare names after
+the same fold: **NFKC, then Unicode casefold**. An ASCII `tr` was one
+filesystem short — APFS folds case the Unicode way, opening a name spelled with
+`ſ` as if it were `s`, the Kelvin sign as `k` and the `ﬆ` ligature as `st`, so
+`.env.ﬆaging` stayed writable under the ASCII fold. NFKC also merges forms APFS
+keeps apart, fullwidth letters among them: an over-block, on purpose, in the
+direction a guard should err. Both suites pin the other half too — a name that
+merely resembles a protected one stays allowed.
+
+The two guards differ on what happens without `python3`, deliberately:
+
+- **The hook falls back to ASCII `tr`**, keeping its fail-open posture: ASCII
+  case spellings stay blocked, **Unicode spellings are not**. A broken guard
+  must not brick a session.
+- **The write boundary fails closed** and refuses the whole patch. It is the
+  lane's write boundary in CI, where a fallback would let every Unicode
+  spelling of the deny core through.
+
+The boundary also reads `.github/agent-denied-names`, a project-owned list of
+names refused at any depth. Its grammar, its fail-closed parsing and why it is
+read from beside the script are in `docs/agent-loop.md` § The write boundary,
+and why the patch is never applied to the worktree.
+
+## `python3` runs isolated
+
+**Every `python3` a guard runs is `python3 -I`.** Plain `-c` puts the working
+directory first on `sys.path`, and in the agent lane that directory is a
+checkout the model can write: a planted `shlex.py` or `unicodedata.py` ran
+inside the hook, with the model credential in its environment, and flipped
+`rm -rf /` to allowed. The hook suite plants both and pins that neither runs;
+the boundary suite plants a `unicodedata.py` and pins the same.
+
+The same class is closed wherever a `python3` would start in a checkout it does
+not trust: `gate.yml` runs `python3 -m pip` from `runner.temp` (a `pip.py` at a
+pull request's root would otherwise run there), the workflow suite runs from
+`/`, and `make doctor` probes PyYAML from `/`.
 
 ## Named gaps, asserted by the suite
 

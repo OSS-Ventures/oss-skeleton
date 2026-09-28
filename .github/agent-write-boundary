@@ -40,6 +40,90 @@ ALLOWLIST=${1:-}
 [ -n "$ALLOWLIST" ] || { echo "usage: agent-write-boundary <allowlist-file>" >&2; exit 2; }
 [ -f "$ALLOWLIST" ] || { echo "boundary: no allowlist at $ALLOWLIST" >&2; exit 2; }
 
+# Every deny comparison below runs on the path after fold_path: NFKC, then
+# Unicode casefold. Not "the APFS fold" — APFS folds case the Unicode way (ſ
+# opens as s, the Kelvin sign as k, the ﬆ ligature as st), and NFKC also
+# merges compatibility forms APFS keeps apart, fullwidth letters among them.
+# That surplus is an over-block, on purpose: the direction a guard should err.
+# An ASCII `tr` was one filesystem's fold short, and `src/AGENTſ.md` was
+# agents.md to a macOS clone and nothing to this script.
+#
+# There is no ASCII fallback, unlike .claude/hooks/dangerous-actions-blocker.sh:
+# that hook fails open so a broken guard cannot brick a session, while this is
+# the lane's write boundary in CI, where a fallback would let every Unicode
+# spelling of the deny core through. So without python3 the whole patch is
+# refused. The ubuntu runner ships python3.
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "boundary: refused — python3 is not on PATH, so paths cannot be folded (NFKC + casefold); failing closed rather than comparing ASCII-only" >&2
+    exit 1
+fi
+
+# surrogateescape so a path that is not UTF-8 folds to its own bytes rather
+# than crashing the fold; a crash would refuse the patch, which is safe but
+# would name the wrong cause.
+FOLD_PY='import sys, unicodedata
+s = unicodedata.normalize("NFKC", sys.argv[1]).casefold()
+sys.stdout.buffer.write(s.encode("utf-8", "surrogateescape"))'
+# The whole path is folded in one call, which matches folding each component:
+# `/` is its own fold. A fullwidth solidus folds to `/` and so can only ADD a
+# component to compare, never hide one — an over-block again.
+# `-I` on every python3 here: plain `-c` puts the cwd first on sys.path, so a
+# unicodedata.py at the checkout root would be imported and could fold every
+# path to a harmless name. The suite plants one and pins that it never runs.
+fold_path() { python3 -I -c "$FOLD_PY" "$1" 2>/dev/null; }
+
+# Project-owned names refused at any depth — the grammar and the reasons are in
+# the file itself. Found beside THIS SCRIPT, never beside the allowlist and
+# never in the cwd: the allowlist is an argument the caller chooses, and the
+# names file must travel with the guard code it configures, from the same
+# clean checkout. The workflow runs `bash .github/agent-write-boundary …` from
+# the repo root, so BASH_SOURCE is repo-relative and resolves to the checked-out
+# .github/. No environment variable or argument can point it elsewhere.
+case "${BASH_SOURCE[0]}" in
+    */*) SELF_DIR=${BASH_SOURCE[0]%/*} ;;
+    *)   SELF_DIR=. ;;
+esac
+DENIED_NAMES_FILE="$SELF_DIR/agent-denied-names"
+
+# Missing or malformed fails closed: a names file that silently read as empty
+# would be the opt-out nobody chose. Names cannot hold a control character, so
+# the parser's newline-separated output is unambiguous.
+PARSE_DENIED_PY='import sys, unicodedata
+path = sys.argv[1]
+try:
+    text = open(path, "rb").read().decode("utf-8")
+    # A BOM at the start of the file is what Windows editors write. Anywhere
+    # else it is an invisible character in a name, refused below.
+    text = text[1:] if text.startswith("\ufeff") else text
+except OSError as e:
+    sys.exit("boundary: refused — cannot read %s (%s)" % (path, e.strerror))
+except UnicodeDecodeError:
+    sys.exit("boundary: refused — %s is malformed: not UTF-8" % path)
+for n, raw in enumerate(text.split("\n"), 1):
+    line = raw.strip(" \t\r\v\f")
+    if not line or line.startswith("#"):
+        continue
+    name = unicodedata.normalize("NFKC", line).casefold()
+    # A line accepted here but matching no real path component would leave
+    # that name writable with no error, so anything that cannot be a literal
+    # basename is malformed: no inline `#` comment (unlike the allowlist,
+    # which strips one), no whitespace, and no control, format (zero-width,
+    # BOM) or separator character.
+    if ("/" in name or "#" in name or name in (".", "..")
+            or any(c.isspace() or unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp")
+                   for c in name)):
+        sys.exit("boundary: refused — %s line %d is malformed: %r (one literal basename per line: no /, no inline #, no whitespace, not . or .., no control or invisible characters)" % (path, n, line))
+    print(name)'
+if [ ! -f "$DENIED_NAMES_FILE" ]; then
+    echo "boundary: refused — no agent-denied-names at $DENIED_NAMES_FILE; it must sit beside this script (an empty one, comments only, is the opt-out)" >&2
+    exit 1
+fi
+denied_out=$(python3 -I -c "$PARSE_DENIED_PY" "$DENIED_NAMES_FILE") || exit 1
+DENIED_NAMES=()
+while IFS= read -r name; do
+    [ -n "$name" ] && DENIED_NAMES+=("$name")
+done <<< "$denied_out"
+
 # Paths the allowlist may never grant, anchored at the repo root. The gate is
 # the root Makefile, so a nested one is an ordinary build file: refusing it at
 # every depth would refuse legitimate work in any project whose build recurses.
@@ -123,23 +207,35 @@ allowed=0
 while IFS= read -r -d '' path; do
     [ -n "$path" ] || continue
 
-    lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
+    # See fold_path. A fold that printed nothing is a broken fold, not a clean
+    # path: refuse the patch rather than compare an empty string.
+    lower=$(fold_path "$path") || lower=""
+    if [ -z "$lower" ]; then
+        echo "boundary: refused — could not fold $path (NFKC + casefold); failing closed" >&2
+        exit 1
+    fi
     denied=""
     for core in "${DENY_CORE[@]}"; do
-        core_lower=$(printf '%s' "$core" | tr '[:upper:]' '[:lower:]')
+        # The entries are ASCII, where the fold is plain lowercasing.
+        core_lower=$(printf '%s' "$core" | LC_ALL=C tr 'A-Z' 'a-z')
         case "$core_lower" in
             */) [ "${lower##"$core_lower"}" != "$lower" ] && denied="$core" ;;
             *)  [ "$lower" = "$core_lower" ] && denied="$core" ;;
         esac
     done
     # Leading slash so the root copy matches the same pattern as a nested one,
-    # and case-folded because the mechanisms these protect are case-insensitive
+    # and folded (see fold_path) because the mechanisms these protect are case-insensitive
     # on a macOS or Windows clone: `open(".gitattributes")` there finds
     # `.GITATTRIBUTES`. The dot is still required, so an ordinary `src/claude/`
     # package is untouched — only `src/.claude/` is refused.
     for core in "${DENY_ANYWHERE[@]}"; do
         case "/$lower" in
             */"$core"|*/"$core"/*) denied="$core, at any depth" ;;
+        esac
+    done
+    for name in ${DENIED_NAMES[@]+"${DENIED_NAMES[@]}"}; do
+        case "/$lower" in
+            */"$name"|*/"$name"/*) denied="$name, at any depth, from agent-denied-names" ;;
         esac
     done
     if [ -n "$denied" ]; then

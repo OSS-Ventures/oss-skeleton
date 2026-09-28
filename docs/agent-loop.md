@@ -7,9 +7,11 @@ deliberately not guarded.
 ## What ships, and what does not
 
 Shipped: `.github/workflows/agent-implement.yml` — one labelled issue becomes
-one pull request — plus `.github/agent-write-boundary` and its suite,
+one pull request, with an automated review posted on it as a comment
+(§ The automated review) — plus `.github/agent-write-boundary` and its suite,
 `.github/agent-allowed-paths` (which ships **empty**, so the lane can write
-nothing until a project fills it in), and `.github/agent-gate-ready`, which
+nothing until a project fills it in), `.github/agent-denied-names` (names
+refused at any depth, § The write boundary), and `.github/agent-gate-ready`, which
 refuses an unfilled gate before invoking the model; `.github/agent-pick-token`,
 which chooses one of up to four subscription tokens per run, and
 `.github/workflows/agent-warmup.yml`, which probes them on a schedule
@@ -81,6 +83,19 @@ ships the workflow inert, on purpose, and needs:
    the most expensive possible place to discover a checkbox.
 5. **The toolchain block** in `agent-implement.yml`, filled in with the versions
    the project pins — the same block `gate.yml` leaves as a comment.
+6. **A test grant, for `agent:fix`.** The model is granted no command by
+   default (§ What the model may do), so it cannot produce the RED run a fix owes.
+   Add the project's test command to the `agent` job's `--allowedTools` as a
+   `Bash(<test cmd>:*)` entry **and** set that job's `AGENT_CAN_RUN_TESTS` to
+   `'true'`. The two travel together: while the flag is `'false'` the contract
+   step refuses an `agent:fix` issue before the model runs, and the structural
+   suite fails if the flag and the grant disagree. `agent:coverage` and
+   `agent:refactor` issues run without either. Read § What the model may do for
+   what a test grant costs before adding one.
+
+The model is pinned as `AGENT_MODEL` on the `agent` job, the `review` job and
+`agent-warmup.yml`, and the structural suite checks the three agree — change
+all three together.
 
 The official Claude GitHub App is installed on a **selected list** of
 repositories, so a project is opt-in. Passing an explicit `github_token` — which
@@ -103,12 +118,13 @@ runs third-party install hooks; a job holding all three lets a compromised
 | --- | ----- | ---- | ----------- |
 | `agent` | the model credential — `ANTHROPIC_API_KEY` or the token slots, not both (§ Bootstrap, per repository) | the picker, the model, and the toolchain for a RED run | `contents: read`, `issues: read` |
 | | | it also writes the validated issue body to `.agent/issue-body.md` for the model | |
+| `review` | the model credential — the slot `agent` picked, or the key | the reviewer model, `--restricted`, over the patch as text; no project code | `contents: read` |
 | `agent-warmup.yml` | the four token slots | the picker in `--probe-only`: one single-token call per slot, and the checked-in script | `contents: read` |
 | `publish` | the write token | seven git invocations, five of them plumbing, plus `gh pr list` and `gh pr create` | `contents: write`, `pull-requests: write` |
 | `report` | nothing else | one `gh issue comment`, and `GH_REPO` because it has no checkout | `issues: write` |
 | `gate.yml` | nothing | the project's `make all` | `contents: read` (unchanged) |
 
-`report` exists because neither of the first two may hold `issues: write`, and a
+`report` exists because none of the other jobs may hold `issues: write`, and a
 failure nobody is told about is a human waiting on a label that will never move.
 
 **The model implements the body a human labelled, not the live one.** The label
@@ -137,6 +153,116 @@ a guess.
 script text before bash parses it, so a quote in an issue title ends the string
 and what follows executes. Titles and bodies arrive through `env:`, and the
 harness fails any `run:` in **any** job that mentions them.
+
+## What the model may do
+
+**In automation mode the action grants the model only what `claude_args`
+names.** With no permission mode the model can write no file at all — a port of
+this workflow measured ten permission denials and no `.agent/pr-body.md`. The
+`agent` job therefore passes `--permission-mode acceptEdits --allowedTools
+"Read,Glob,Grep"`, and the structural suite pins that grant exactly: an
+allowlist of flags, an allowlist of `--allowedTools` entries (those three, plus
+`Bash(<cmd>:*)` entries a project adds), an allowlist of the step's `with:`
+keys, and the exact `settings` value below.
+
+- **`acceptEdits`** auto-approves file edits, and `mkdir`, `touch`, `rm`,
+  `rmdir`, `mv`, `cp` and `sed`, on paths **inside the checkout** only. Writes
+  to Claude Code's protected paths — `.git`, `.claude` and the rest of the list
+  in the permission-modes docs — are never auto-approved in this mode, and in
+  automation mode a prompt is a denial. No write tool is listed, because a
+  listed `Write` is not scoped to the checkout.
+- **`--allowedTools` only auto-approves.** It is not a sandbox.
+- **The read fence.** `settings` sets
+  `permissions.blockReadsOutsideWorkingDirectories: true`, which stops the
+  model's Read, Grep, Glob and LSP tools — and the file commands Claude Code
+  recognises in Bash — reading outside the checkout. Without it `Read` reaches
+  `/proc/self/environ`, the model's own credential. It fences the model's
+  tools, **not** code a granted test command runs.
+
+**The checked-in `.claude/settings.json` loads in CI too** — the action's
+setting sources are user, project and local — so its allowlist and its hooks
+apply to this run. That is an accepted surface, decided by a human rather than
+closed: `gh issue` is auto-approved, so the model can read an issue body edited
+after the label landed (the prompt forbids it; nothing prevents it); `git
+fetch`, `terraform init` and `.claude/bin/codex-run` are auto-approved; the job
+has no egress restriction. **Whether a Bash subprocess inherits the model
+credential has not been verified.** A project that widens that allowlist widens
+this job with it.
+
+**The subprocess scrub is pinned off.** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`,
+enabled, forces permission mode `default` in the CLI the pinned action installs
+(2.1.260) — observed from the binary on the vela port, not from documentation —
+which silently cancels `acceptEdits`. The pinned `action.yml` computes it as
+`env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB || (inputs.allowed_non_write_users != ''
+&& '1') || ''`: an env value of `"0"` or empty leaves it off, any other
+non-empty value turns it on, and so does a non-empty `allowed_non_write_users`.
+The suite refuses every one of those, in every env block of the workflow, the
+model step's inputs and `.claude/settings.json`.
+
+**A sanitiser runs right after the model.** A granted test command runs code
+the model just edited, and that code can write `$GITHUB_ENV` and
+`$GITHUB_PATH` for every later step — a `BASH_ENV`, or a fake `bash` first on
+`PATH`, would run inside Collect. The `sanitize` step mirrors the pinned
+action's own "Re-prepend system bin dirs to PATH" step: it runs under
+`/bin/bash` by absolute path, re-prepends `/usr/bin` and `/bin`, and clears
+`BASH_ENV`, `LD_PRELOAD`, `NODE_OPTIONS` and the other loader variables for
+later steps. It is **partial** — it does not clear every variable a model could
+set, `GIT_*` among them — and not `continue-on-error`: a sanitiser that failed
+stops the steps it protects.
+
+**Collect refuses a credential shape.** Before anything is uploaded, Collect
+scans `.agent/pr-body.md`, `.agent/red-run.txt` and the staged patch (as
+`--text`, so a binary file is read raw) for the Anthropic key shape
+`sk-ant-…`, and refuses the run if any holds one. The message names the file,
+never the match. It catches the verbatim shape only: a value the model encoded
+or split passes.
+
+**What a test grant costs.** Once a `Bash(<test cmd>:*)` entry exists
+(§ Bootstrap, per repository, step 6), test code the model edited runs in the
+job holding the model credential, where the scrub is off, and outside the read
+fence. At that point the credential scan above is the only barrier between the
+credential and the pull request.
+
+**Denials are diagnosable.** The job log prints a denial count and nothing
+else. A step after the model reduces its execution file to
+`{"available": …, "counts": {<tool>: <n>}}` and uploads that alone as the
+`agent-denials` artefact, kept 7 days, with the upload `continue-on-error` so a
+diagnostic cannot fail a paid-for run. The execution file itself is never
+uploaded — it holds every tool input the model sent. The reducer is the step's
+own inline text, not a script from the checkout, which the model has just been
+free to edit. When the file is missing or malformed the artefact says
+`available: false` and the reason goes to the job summary.
+
+## The automated review
+
+A separate `review` job reads the patch with a second model run and `publish`
+posts what it wrote as a comment on the pull request. It is a job of its own on
+a fresh runner, so nothing the implementer left on its runner — a gitignored
+settings file, a planted `.mcp.json`, an edit under `~/.claude` — exists there.
+
+- **It runs no project code and applies nothing.** It checks out the trusted
+  default branch with `contents: read`, downloads the artefact outside the
+  checkout, and copies only `agent.patch` in. The issue body it reviews against
+  is rebuilt from the event, never the artefact's copy, which the implementer
+  could have rewritten.
+- **The reviewer model runs `--restricted --strict-mcp-config`**, with Read,
+  Glob and Grep granted and Bash disallowed. `--restricted` is what removes the
+  tools that run commands or code and loads no user or project settings, so
+  the checked-in allowlist does not apply here — and nor does the `settings`
+  read fence, which lands in user settings; it is pinned identically only so
+  the two model steps cannot drift. `--strict-mcp-config` with no
+  `--mcp-config` loads zero MCP servers.
+- **It authenticates on the slot `agent` picked**, or the key, and uses the same
+  `AGENT_MODEL` — so a run that got a patch costs a second model run on the
+  same account (§ Caps).
+- **It gates nothing.** `publish` posts `review.md` as exactly one `gh pr
+  comment --body-file`, or a fixed "No automated review ran" line when the
+  review failed or was skipped. A failed review never blocks `publish`.
+
+**It is not the second reviewer `AGENTS.md` § full-review asks for** on a bot
+pull request over the threshold: one model, one pass, no cross-challenge. A bot
+pull request over that threshold still gets a human-driven `full-review` before
+it merges.
 
 ## The write boundary, and why the patch is never applied to the worktree
 
@@ -176,8 +302,8 @@ enumeration above, so the suite cannot pass while production regresses.
 
 The workflow checker accepts a deliberately small shell subset, not arbitrary
 Bash. It keeps the command's full spelling, restricts shell execution to the
-exact trusted boundary invocation, and treats `.agent/` paths as data only for
-the patch and pull request body readers. Normalized paths such as
+exact trusted boundary invocation, and treats `.agent/` and `.agent-review/`
+paths as data only for the patch, pull request body and review readers. Normalized paths such as
 `./.agent/agent.patch` remain valid data; interpreter flags such as `bash -n`,
 artifact executables and environment imports are refused. Live process
 substitutions and backticks are unsupported and fail closed; quoted examples
@@ -189,10 +315,12 @@ source, not a general-purpose shell sandbox.
 refused. On top of it sits a deny core the allowlist cannot grant — a floor for
 this skeleton's own guards, not a claim of completeness — in two tiers:
 
-Both tiers compare case-folded — `GNUMakefile`/`MAKEFILE` shadow the real gate
-on a case-insensitive macOS or Windows clone exactly as `.GITATTRIBUTES` shadows
-`.gitattributes`, so the fold applies to the root tier too, not only the
-per-depth one.
+Both tiers compare **folded** — NFKC, then Unicode casefold — because
+`GNUMakefile`/`MAKEFILE` shadow the real gate on a case-insensitive macOS or
+Windows clone exactly as `.GITATTRIBUTES` shadows `.gitattributes`, and APFS
+folds case the Unicode way: `src/AGENTſ.md` opens as `agents.md` there. The
+fold, and why the boundary refuses every patch without `python3`, are in
+`docs/guards.md` § The fold.
 
 | Tier | Paths | Why that tier |
 | ---- | ----- | ------------- |
@@ -205,6 +333,28 @@ subtree: `* -diff` in `src/.gitattributes` renders every file under `src/` as
 `Binary files differ` in the pull request — demonstrated — which hides the diff
 this lane leaves half its contract to a human reading. The instructions files and
 a nested `.claude/` are the same shape, resolved nearest-first.
+
+**`.github/agent-denied-names` is the project's own list** of names refused at
+any depth, for tools outside this skeleton that find their config by walking up
+from the file they judge — where a nested copy one directory down switches the
+check off beneath it. It ships with the six `eslint.config.*` spellings (a
+nested one with `rules: {}` disabled every lint rule beneath it, measured on
+vela), `go.mod` (`go test ./...` silently skipped a nested module's directory,
+measured on vela), `.gitignore` and `node_modules`, each with its reason in the
+file. A project that genuinely needs a nested Go module or a per-package eslint
+config removes the entry, in a human commit; the agent cannot, because
+`.github/` is in the deny core.
+
+- **Grammar**: one literal basename per line, compared after the same fold as
+  the paths; a line whose first non-blank character is `#` is a comment. There
+  are **no inline comments** — unlike `agent-allowed-paths` — and a name
+  carrying `/`, whitespace, a control or invisible character, or that is `.` or
+  `..`, is malformed. A BOM at the very start of the file is stripped.
+- **Missing or malformed fails closed**: the whole patch is refused. A file
+  holding only comments and blank lines is the deliberate opt-out.
+- **It is read from beside the boundary script**, never from the cwd or the
+  allowlist's directory, so neither the caller nor the patch can point it at a
+  decoy.
 
 ## What CI does and does not prove
 
@@ -284,6 +434,10 @@ the push are not atomic, and `concurrency` is keyed on the issue, so two
 request and both proceed. Serialising every publish globally would queue
 unrelated work behind a slow run; the cap exists to stop a runaway, and three
 open agent pull requests is not one.
+
+**A run whose `agent` job succeeds costs a second model run on the same
+account** — the reviewer (§ The automated review), on the same `AGENT_MODEL`,
+bounded by its own `--max-turns`. A refusal before the model costs neither.
 
 `--max-turns` bounds turns, not tokens or spend. **There is no spend control on
 an `ANTHROPIC_API_KEY` run**; a Console workspace limit is the only place to

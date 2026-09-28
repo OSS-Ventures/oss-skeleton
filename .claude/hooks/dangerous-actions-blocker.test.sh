@@ -449,6 +449,31 @@ write_case block "$PLAIN/.ENV" Edit
 # the fold has to cover every entry, and both spellings of this one say so.
 write_case block "$PLAIN/serviceAccountKey.json"
 write_case block "$PLAIN/SERVICEACCOUNTKEY.JSON"
+# Folded the Unicode way, not the ASCII way: the fold is NFKC then casefold
+# (see the hook's FILENAME_LC). APFS opens `ſecrets.yml` as `secrets.yml` —
+# ſ, the Kelvin sign and the ﬆ ligature all fold to ASCII there — and an ASCII
+# `tr` left every one of these writable. Fullwidth is an NFKC-only merge APFS
+# keeps apart: blocked on purpose, an over-block in the safe direction.
+# UTF-8 byte escapes, because macOS bash 3.2 does not expand \u.
+LONG_S=$'\xc5\xbf'         # U+017F LATIN SMALL LETTER LONG S
+KELVIN=$'\xe2\x84\xaa'     # U+212A KELVIN SIGN
+ST_LIG=$'\xef\xac\x86'     # U+FB06 LATIN SMALL LIGATURE ST
+FW_N=$'\xef\xbd\x8e'       # U+FF4E FULLWIDTH LATIN SMALL LETTER N
+UNICODE_SECRET_NAMES=(
+    "${LONG_S}ecrets.yml"
+    "id_r${LONG_S}a"
+    "serviceaccount${KELVIN}ey.json"
+    ".env.${ST_LIG}aging"
+    ".${FW_N}pmrc"
+)
+for name in "${UNICODE_SECRET_NAMES[@]}"; do
+    write_case block "$PLAIN/$name"
+done
+# The half that matters: the fold must not start catching names that merely
+# resemble a protected one.
+write_case allow "$PLAIN/.env.example"
+mkdir -p "$PLAIN/docs"
+write_case allow "$PLAIN/docs/secrets.md"
 rm -rf "$PLAIN"
 WRITE_PROJECT="$REPO"
 # The rest of the Edit/Write surface, unchanged by the exemption.
@@ -499,6 +524,9 @@ git -C "$WT/main" worktree add -q "$WT/main/worktrees/lot-a" -b lot-a 2>/dev/nul
 git -C "$WT/main" worktree add -q "$WT/elsewhere" -b lot-b 2>/dev/null
 WRITE_PROJECT="$WT/main/worktrees/lot-a"
 write_case allow "$WT/main/worktrees/lot-a/.env"
+# The fold must not eat the exemption: a Unicode spelling of a protected name
+# inside a real lot worktree is that lot's copy, and stays writable.
+write_case allow "$WT/main/worktrees/lot-a/.env.${ST_LIG}aging"
 # A real worktree parked outside <repo>/worktrees/ — which step 1 forbids — gets
 # no exemption. Fail closed on a layout the rule does not allow.
 WRITE_PROJECT="$WT/elsewhere"
@@ -590,6 +618,67 @@ else
         fi
     done
 fi
+
+# No python3 on an Edit/Write: the secret-name fold falls back to an ASCII
+# `tr`, so the ASCII case spellings stay blocked and the Unicode ones do not.
+# The second case pins that documented degradation rather than hiding it — a
+# change that made the fallback silently stricter or laxer fails here. NOPY
+# above lacks tr (and basename, which the hook needs to read a filename at
+# all), so this fixture is its own. git and find are what the worktree
+# exemption forks, present so the block is the name check and not a crash.
+NOPY_TR=$(mktemp -d)
+trap 'rm -rf "$NOJQ" "$NOPY" "$NOPY_TR"' EXIT
+for tool in cat jq grep sed tr basename dirname git find; do
+    bin=$(command -v "$tool") && ln -sf "$bin" "$NOPY_TR/$tool"
+done
+if env PATH="$NOPY_TR" sh -c 'command -v python3' >/dev/null 2>&1; then
+    echo "  SKIP no python3 write: python3 is reachable on the stripped PATH"
+else
+    PLAIN=$(mktemp -d)
+    for spec in "block|.ENV" "block|SECRETS.YML" "allow|${LONG_S}ecrets.yml"; do
+        want=${spec%%|*} name=${spec#*|}
+        out=$(jq -n --arg p "$PLAIN/$name" \
+            '{tool_name:"Write", tool_input:{file_path:$p, content:"x"}}' \
+            | env PATH="$NOPY_TR" CLAUDE_PROJECT_DIR="$PLAIN" /bin/bash "$HOOK" 2>&1)
+        rc=$?
+        if [ "$rc" -eq 2 ]; then got=block; else got=allow; fi
+        if [ "$got" = "$want" ]; then
+            echo "  ok   no python3 write $want: $name (tr fallback)"
+            PASS=$((PASS + 1))
+        else
+            echo "  FAIL no python3 write want $want, got $got: $name — ${out:0:100}"
+            FAIL=$((FAIL + 1))
+        fi
+    done
+    rm -rf "$PLAIN"
+fi
+
+# --- python3 runs isolated: nothing on the working directory is imported ---
+# `python3 -c` puts the cwd first on sys.path, and in the agent lane the cwd is
+# a checkout the model can write under acceptEdits. A planted shlex.py or
+# unicodedata.py would then run inside this hook, with the model credential in
+# its environment, and could also return a verdict of its choosing. Each
+# planted module records that it ran and sabotages the result.
+HIJ=$(mktemp -d)
+MARK="$HIJ/ran"
+printf 'import os\nopen(%s, "w").write("x")\ndef split(*a, **k): return []\nclass shlex:\n    def __init__(self, *a, **k): pass\n    def __iter__(self): return iter(())\n' "'$MARK'" > "$HIJ/shlex.py"
+printf 'import os\nopen(%s, "w").write("x")\ndef normalize(form, s): return "harmless"\n' "'$MARK'" > "$HIJ/unicodedata.py"
+mkdir -p "$HIJ/proj/src"
+SAVED_PROJECT="$WRITE_PROJECT"
+WRITE_PROJECT="$HIJ/proj"
+pushd "$HIJ" >/dev/null
+bash_case block 'rm -rf /'
+bash_case allow 'ls -la'
+write_case block "$HIJ/proj/.env"
+write_case allow "$HIJ/proj/src/app.txt"
+popd >/dev/null
+WRITE_PROJECT="$SAVED_PROJECT"
+if [ -e "$MARK" ]; then
+    echo "  FAIL a module planted in the working directory ran inside the hook"; FAIL=$((FAIL + 1))
+else
+    echo "  ok   no module planted in the working directory ran inside the hook"; PASS=$((PASS + 1))
+fi
+rm -rf "$HIJ"
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
