@@ -49,10 +49,21 @@ jobs:
     permissions:
       contents: read
       issues: read
+    # The model the run uses, pinned, and the model the pick step probes each
+    # token on: a plan can cap one model while another still has room, so a
+    # token healthy on a different model is no evidence for this one.
+    # agent-warmup.yml probes the same one; agent-workflows.test.sh checks the
+    # three agree.
+    env:
+      AGENT_MODEL: claude-opus-5-5
     outputs:
       ready: ${{ steps.configured.outputs.ready }}
       class: ${{ steps.contract.outputs.class }}
       problem: ${{ steps.configured.outputs.problem || steps.contract.outputs.problem || steps.gate.outputs.problem }}
+      # Kept out of `problem` above: that one's report text says no model time
+      # was spent, and a pick refusal did spend something — one probe per slot.
+      pick_problem: ${{ steps.pick.outputs.problem }}
+      reserve: ${{ steps.pick.outputs.reserve }}
     steps:
       # The App is installed on selected repositories, so most clones of this
       # skeleton are not configured. Skip and say so; do not fail. A workflow
@@ -63,26 +74,37 @@ jobs:
       # in no `if:` expression at either level — only `vars` is.
       - id: configured
         name: Is the agent configured on this repository?
+        # Every name ends in TOKEN or KEY so agent-workflows.test.sh checks
+        # each one's secret for identity. The four token slots are one
+        # credential for this step: any of them set means "by token".
         env:
           MODEL_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           MODEL_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL_2_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_2 }}
+          MODEL_3_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_3 }}
+          MODEL_4_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_4 }}
         run: |
-          if [ -n "$MODEL_KEY" ] && [ -n "$MODEL_TOKEN" ]; then
+          any_token="$MODEL_TOKEN$MODEL_2_TOKEN$MODEL_3_TOKEN$MODEL_4_TOKEN"
+          if [ -n "$MODEL_KEY" ] && [ -n "$any_token" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
             # A problem output, unlike the neither-set branch below: that one is
             # a fresh clone's default state and stays quiet by design, but both
             # secrets set is an active misconfiguration by someone who tried —
             # report's whole reason to exist is not leaving that human waiting
             # on a label that will never move.
-            problem="both \`ANTHROPIC_API_KEY\` and \`CLAUDE_CODE_OAUTH_TOKEN\` are set; Claude Code always prefers the API key in non-interactive mode, so the second secret would be silently ignored rather than authenticate anything. Delete the one you don't want billed."
+            problem="both \`ANTHROPIC_API_KEY\` and a \`CLAUDE_CODE_OAUTH_TOKEN\` slot are set; Claude Code always prefers the API key in non-interactive mode, so the second secret would be silently ignored rather than authenticate anything. Delete the one you don't want billed."
             echo "problem=$problem" >> "$GITHUB_OUTPUT"
             {
               echo "### Two model credentials are configured"
               echo
               echo "$problem"
             } >> "$GITHUB_STEP_SUMMARY"
-          elif [ -n "$MODEL_KEY" ] || [ -n "$MODEL_TOKEN" ]; then
+          elif [ -n "$MODEL_KEY" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "auth=key" >> "$GITHUB_OUTPUT"
+          elif [ -n "$any_token" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "auth=token" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
             {
@@ -162,6 +184,23 @@ jobs:
         name: Is the project gate filled in?
         run: bash .github/agent-gate-ready
 
+      # Up to four subscription tokens, one per account, and this run takes
+      # the least-used by measured utilisation (.github/agent-pick-token says
+      # how, and its suite pins it). After the gate check, so an unfilled gate
+      # spends no probe; before the model, whose OAuth input is indexed by the
+      # `slot` this writes. A refusal — every slot invalid, exhausted or
+      # unreachable — stops the job here and is reported on the issue. Not
+      # run on the API-key path, where there is nothing to choose.
+      - if: steps.configured.outputs.ready == 'true' && steps.configured.outputs.auth == 'token'
+        id: pick
+        name: Pick a subscription token
+        env:
+          SLOT1_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          SLOT2_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_2 }}
+          SLOT3_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_3 }}
+          SLOT4_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_4 }}
+        run: bash .github/agent-pick-token
+
       # After the checkout, never before it: `actions/checkout` defaults to
       # `clean: true` and deletes untracked files, so a snapshot written by the
       # contract step above vanishes before the model can read it — silently,
@@ -181,15 +220,21 @@ jobs:
         uses: anthropics/claude-code-action@ef8bb1e43bf303cff727a1dd0b8837029fe982a2
         with:
           # Exactly one of these is set whenever this step runs — the
-          # readiness step above refuses the both-set case, because Claude
-          # Code always prefers the API key in non-interactive mode
-          # (code.claude.com/docs/en/team, "Authentication precedence"), which
-          # would otherwise silently bill a leftover key instead of the
+          # readiness step above refuses a key alongside any token slot,
+          # because Claude Code always prefers the API key in non-interactive
+          # mode (code.claude.com/docs/en/team, "Authentication precedence"),
+          # which would otherwise silently bill a leftover key instead of the
           # subscription. An unset secret arrives as an empty string, which
           # the action's own validation treats as absent
           # (base-action/src/validate-env.ts at the pinned SHA).
+          #
+          # The token is the secret named CLAUDE_CODE_OAUTH_TOKEN{slot}, slot
+          # being "", _2, _3 or _4 from the pick step. On the key path pick is
+          # skipped, slot is empty, and this names slot 1 — which is unset,
+          # or readiness would have refused both. This is the one dynamic
+          # secret lookup agent-workflows.test.sh allows anywhere.
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_code_oauth_token: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN{0}', steps.pick.outputs.slot)] }}
           # Explicit, and load-bearing. Omitted, the action exchanges its OIDC
           # token for an App token that defaults to contents, issues and
           # pull-requests WRITE — and this job's `permissions:` block would then
@@ -213,7 +258,7 @@ jobs:
             .agent/red-run.txt with its command and exit status before you
             implement the fix. Do not run git, do not push, and do not open a
             pull request: a later job does all of that.
-          claude_args: --max-turns 40
+          claude_args: --max-turns 40 --model ${{ env.AGENT_MODEL }}
 
       - if: steps.configured.outputs.ready == 'true'
         name: Collect the patch
@@ -374,11 +419,13 @@ jobs:
   report:
     name: report
     needs: [agent, publish]
-    # `ready == 'true'` covers a contract/gate refusal after the model was
-    # configured; `problem != ''` also lets through the one refusal that sets
-    # ready=false on purpose — both credentials configured at once — without
-    # reopening the neither-configured case, which never sets a problem.
-    if: always() && (needs.agent.outputs.ready == 'true' || needs.agent.outputs.problem != '')
+    # `ready == 'true'` covers a contract/gate/pick refusal after the model
+    # was configured; `problem != ''` also lets through the one refusal that
+    # sets ready=false on purpose — both credentials configured at once —
+    # without reopening the neither-configured case, which never sets a
+    # problem. `pick_problem` is listed on its own so the report still fires
+    # if the ready output is ever lost with the job that set it.
+    if: always() && (needs.agent.outputs.ready == 'true' || needs.agent.outputs.problem != '' || needs.agent.outputs.pick_problem != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -391,20 +438,30 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           CONTRACT_PROBLEM: ${{ needs.agent.outputs.problem }}
           PUBLISH_PROBLEM: ${{ needs.publish.outputs.problem }}
+          PICK_PROBLEM: ${{ needs.agent.outputs.pick_problem }}
+          RESERVE: ${{ needs.agent.outputs.reserve }}
           PR_URL: ${{ needs.publish.outputs.url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # The threshold and the score live in the pick step's job summary;
+          # repeating the number here would be a second copy to drift.
+          reserve_note=""
+          if [ "$RESERVE" = "true" ]; then
+            reserve_note=" The subscription token it ran on was already in its reserve — see the run summary: $RUN_URL"
+          fi
           if [ -n "$PR_URL" ]; then
-            gh issue comment "$ISSUE_NUMBER" --body \
-              "Implemented: $PR_URL — open and unmerged. Merging is the human's (AGENTS.md § Land), and its checks need one click to start: \"Approve workflows to run\"."
+            body="Implemented: $PR_URL — open and unmerged. Merging is the human's (AGENTS.md § Land), and its checks need one click to start: \"Approve workflows to run\".$reserve_note"
+            gh issue comment "$ISSUE_NUMBER" --body "$body"
             exit 0
           fi
           if [ -n "$CONTRACT_PROBLEM" ]; then
             body="Not implemented: $CONTRACT_PROBLEM. This is checked before the model is invoked, so no model time was spent."
+          elif [ -n "$PICK_PROBLEM" ]; then
+            body="Not implemented: $PICK_PROBLEM. No implementation run was started; one single-token probe was sent per configured subscription token."
           elif [ -n "$PUBLISH_PROBLEM" ]; then
             body="Not implemented: $PUBLISH_PROBLEM. The model had already run when this was refused, so the run spent model time and produced nothing."
           else
             body="The agent run failed. Log: $RUN_URL — a branch may exist with no pull request."
           fi
-          gh issue comment "$ISSUE_NUMBER" --body "$body The \`agent:go\` label has been removed; re-apply it to retry."
+          gh issue comment "$ISSUE_NUMBER" --body "$body$reserve_note The \`agent:go\` label has been removed; re-apply it to retry."
           gh issue edit "$ISSUE_NUMBER" --remove-label 'agent:go'

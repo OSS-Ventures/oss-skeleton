@@ -1406,8 +1406,9 @@ not by editing the script.
 
 One labelled issue becomes one pull request, opened in CI, never merged. The
 mechanism is `.github/workflows/agent-implement.yml`; the operational detail —
-bootstrap, credentials, caps, what a provider switch costs — is
-`docs/agent-loop.md`. This section is the contract.
+bootstrap, credentials, caps, the rotation across up to four subscription token
+slots, what a provider switch costs — is `docs/agent-loop.md`. This section is
+the contract.
 
 **`agent:go` is the only authorisation to write code.** The workflow requires
 three things together: the label, `issue.user.type == 'User'` so a bot-authored

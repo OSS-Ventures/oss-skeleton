@@ -32,12 +32,32 @@ except ImportError:
 
 ROOT = pathlib.Path(sys.argv[1])
 IMPLEMENT = ROOT / ".github/workflows/agent-implement.yml"
+WARMUP = ROOT / ".github/workflows/agent-warmup.yml"
 BOUNDARY = ROOT / ".github/agent-write-boundary"
 
+# The four subscription slots. The substring match below would already find
+# `_2`…`_4` through `CLAUDE_CODE_OAUTH_TOKEN`; they are listed because this
+# tuple is ALSO the set of secrets a credential-shaped key may be set from.
+OAUTH_SLOTS = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_2",
+               "CLAUDE_CODE_OAUTH_TOKEN_3", "CLAUDE_CODE_OAUTH_TOKEN_4")
 CREDENTIALS = ("anthropic_api_key", "claude_code_oauth_token",
-               "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+               "ANTHROPIC_API_KEY") + OAUTH_SLOTS + (
                "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
                "OPENAI_API_KEY", "OPENROUTER_API_KEY")
+# The ONE dynamic secret reference allowed anywhere: the model's OAuth input,
+# indexed by the slot the picker chose. A dynamic lookup can name any secret
+# the repository holds, so every other form — another key, another prefix,
+# another index — is refused by `dynamic_secrets_are_the_one_allowed_form`.
+DYNAMIC_KEY = "claude_code_oauth_token"
+DYNAMIC_OAUTH = ("${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN{0}', "
+                 "steps.pick.outputs.slot)] }}")
+DYNAMIC_SECRET = re.compile(r"secrets\s*\[|toJSON\(\s*secrets\s*\)|secrets\.\*", re.I)
+# What the picker reads, slot by slot. Compared as a whole mapping so a slot
+# fed another slot's secret is as visible as a slot fed an arbitrary one.
+PICK_ENV = {"SLOT%d_TOKEN" % n: "${{ secrets.%s }}" % s
+            for n, s in enumerate(OAUTH_SLOTS, 1)}
+PICK_RUN = "bash .github/agent-pick-token"
+WARMUP_RUN = "bash .github/agent-pick-token --probe-only"
 # Wrappers and shell indirection are REFUSED in the write job rather than
 # resolved through. Resolving is what .claude/hooks/dangerous-actions-blocker.sh
 # has to do, because it judges commands a human typed; this suite judges a file
@@ -225,18 +245,123 @@ def scope_text(wf, job, step=None):
         parts.append(yaml.safe_dump(steps(job)))
     return "\n".join(parts)
 
+def norm(value):
+    return " ".join(str(value).split())
+
+def credential_jobs(wf):
+    return {n: j for n, j in (wf.get("jobs") or {}).items()
+            if any(c in scope_text(wf, j) for c in CREDENTIALS)}
+
+def strings(node, path=()):
+    """Every string in a parsed workflow, with the key path that reaches it."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from strings(v, path + (k,))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from strings(v, path + (i,))
+    elif isinstance(node, str):
+        yield path, node
+
+def generic_checks(label, wf, raw):
+    """What every agent workflow owes, whichever lane it is. Applied to each
+    file, so a second workflow cannot be the place the first one's rules
+    quietly stop holding."""
+    jobs = wf.get("jobs") or {}
+
+    # --- deny by default ---------------------------------------------------
+    # Deleting this line was invisible to the old suite.
+    check(wf.get("permissions") == {},
+          "%s declares `permissions: {}` at the top" % label)
+
+    # The execution environment itself, for EVERY job. A `container:` or a
+    # `services:` image supplies git, gh and bash, so it is arbitrary code in a
+    # job holding a credential; `defaults: run: shell: python` makes every
+    # shell-text assertion in this file meaningless while changing nothing they
+    # can see. All three scored green.
+    for name, job in jobs.items():
+        check("container" not in job,
+              "job `%s` runs on the runner, not in a supplied container" % name)
+        check("services" not in job,
+              "job `%s` starts no service containers" % name)
+        shell = ((job.get("defaults") or {}).get("run") or {}).get("shell")
+        check(shell in (None, "bash", "sh"),
+              "job `%s` defaults to a shell this suite can read (%s)" % (name, shell))
+        for st in steps(job):
+            sh = st.get("shell")
+            check(sh in (None, "bash", "sh"),
+                  "a step in `%s` uses a shell this suite can read (%s)" % (name, sh))
+        # Every credential-shaped value in scope, not just the action input.
+        env = {}
+        for scope in (wf, job):
+            env.update(scope.get("env") or {})
+        for st in steps(job):
+            merged = dict(env); merged.update(st.get("env") or {})
+            merged.update({k: v for k, v in (st.get("with") or {}).items()})
+            for k, v in merged.items():
+                if not TOKEN_KEY.search(str(k)):
+                    continue
+                v = norm(v)
+                static = v in ("${{ secrets.GITHUB_TOKEN }}",) + tuple(
+                    "${{ secrets.%s }}" % c for c in CREDENTIALS)
+                dynamic = k == DYNAMIC_KEY and v == DYNAMIC_OAUTH
+                check(static or dynamic,
+                      "`%s` sets %s from a known secret, not an arbitrary one (%s)"
+                      % (name, k, v[:40]))
+
+    # A dynamic lookup is refused everywhere but the one place it is needed,
+    # whatever the key is called — the identity check above only reads keys
+    # that look like credentials, and `FOO: ${{ secrets[...] }}` does not.
+    for path, value in strings(wf):
+        if DYNAMIC_SECRET.search(value):
+            where = ".".join(str(p) for p in path)
+            check(len(path) >= 2 and path[-2] == "with" and path[-1] == DYNAMIC_KEY
+                  and norm(value) == DYNAMIC_OAUTH,
+                  "%s: the only dynamic secret reference is the model's OAuth "
+                  "slot lookup (%s)" % (label, where[:60]))
+
+    # A credential-bearing job runs third-party code (the toolchain, the model,
+    # or curl against the model API); checkout's default writes the job token
+    # into .git/config, where anything that job runs can read it.
+    for name, job in credential_jobs(wf).items():
+        for st in steps(job):
+            if "actions/checkout" in str(st.get("uses") or ""):
+                check((st.get("with") or {}).get("persist-credentials") is False,
+                      "the checkout in credential-bearing job `%s` sets "
+                      "persist-credentials: false" % name)
+
+    # --- supply chain ------------------------------------------------------
+    # A reusable-workflow call has no `steps`, so it escapes every check above.
+    check(not any("uses" in j for j in jobs.values()),
+          "%s: no job delegates to a reusable workflow" % label)
+    check("secrets: inherit" not in raw,
+          "%s: no job inherits secrets wholesale" % label)
+
+    uses = [s["uses"] for j in jobs.values() for s in steps(j) if "uses" in s]
+    check(bool(uses), "%s uses at least one action" % label)
+    for ref in uses:
+        sha = ref.rpartition("@")[2]
+        check(len(sha) == 40 and all(c in "0123456789abcdef" for c in sha),
+              "`%s` is pinned to a commit SHA" % ref)
+
+    check(bool(jobs) and all("timeout-minutes" in j for j in jobs.values()),
+          "%s: every job declares a timeout" % label)
+
+def load(path):
+    if not path.exists():
+        check(False, "%s exists" % path.name)
+        print("\n  %d passed, %d failed" % (passed, failed)); sys.exit(1)
+    text = path.read_text()
+    return text, yaml.safe_load(text)
+
 print("agent-implement.yml")
 
-if not IMPLEMENT.exists():
-    check(False, "the workflow exists")
-    print("\n  %d passed, %d failed" % (passed, failed)); sys.exit(1)
-
-raw = IMPLEMENT.read_text()
-wf = yaml.safe_load(raw)
+raw, wf = load(IMPLEMENT)
 # YAML 1.1 resolves a bare `on` to the boolean True, so reading only "on" finds
 # nothing and every trigger assertion passes vacuously.
 triggers = wf.get("on", wf.get(True))
 jobs = wf.get("jobs") or {}
+generic_checks("agent-implement.yml", wf, raw)
 
 # --- trigger ---------------------------------------------------------------
 check(isinstance(triggers, dict) and set(triggers) == {"issues"},
@@ -245,14 +370,8 @@ check(isinstance(triggers, dict)
       and (triggers.get("issues") or {}).get("types") == ["labeled"],
       "the issues trigger is `types: [labeled]`")
 
-# --- deny by default -------------------------------------------------------
-# Deleting this line was invisible to the old suite.
-check(wf.get("permissions") == {},
-      "the workflow declares `permissions: {}` at the top")
-
 # --- who carries a credential, computed across all three scopes ------------
-cred_jobs = {n: j for n, j in jobs.items()
-             if any(c in scope_text(wf, j) for c in CREDENTIALS)}
+cred_jobs = credential_jobs(wf)
 check(len(cred_jobs) == 1, "exactly one job carries a model credential")
 
 for name, job in cred_jobs.items():
@@ -313,39 +432,6 @@ for name, job in jobs.items():
             check("GH_REPO" in env,
                   "`%s` runs gh with no checkout, so it sets GH_REPO" % name)
 
-# The execution environment itself, for EVERY job. A `container:` or a
-# `services:` image supplies git, gh and bash, so it is arbitrary code in a job
-# holding a credential; `defaults: run: shell: python` makes every shell-text
-# assertion in this file meaningless while changing nothing they can see. All
-# three scored green.
-for name, job in jobs.items():
-    check("container" not in job,
-          "job `%s` runs on the runner, not in a supplied container" % name)
-    check("services" not in job,
-          "job `%s` starts no service containers" % name)
-    shell = ((job.get("defaults") or {}).get("run") or {}).get("shell")
-    check(shell in (None, "bash", "sh"),
-          "job `%s` defaults to a shell this suite can read (%s)" % (name, shell))
-    for st in steps(job):
-        sh = st.get("shell")
-        check(sh in (None, "bash", "sh"),
-              "a step in `%s` uses a shell this suite can read (%s)" % (name, sh))
-    # Every credential-shaped value in scope, not just the action input.
-    env = {}
-    for scope in (wf, job):
-        env.update(scope.get("env") or {})
-    for st in steps(job):
-        merged = dict(env); merged.update(st.get("env") or {})
-        merged.update({k: v for k, v in (st.get("with") or {}).items()})
-        for k, v in merged.items():
-            if not TOKEN_KEY.search(str(k)):
-                continue
-            v = " ".join(str(v).split())
-            check(v in ("${{ secrets.GITHUB_TOKEN }}",) + tuple(
-                      "${{ secrets.%s }}" % c for c in CREDENTIALS),
-                  "`%s` sets %s from a known secret, not an arbitrary one (%s)"
-                  % (name, k, v[:40]))
-
 # The model gets the body the contract validated, and gets it AFTER the
 # checkout: `actions/checkout` defaults to `clean: true`, so a snapshot written
 # before it is deleted and the model silently falls back on the live issue —
@@ -398,48 +484,85 @@ for name, job in cred_jobs.items():
                   "the model retains the implicit success() guard after readiness")
 
 # --- the credential the gate checks is the credential the model gets --------
-# Two secrets authenticate this lane and the readiness step decides whether the
-# model runs at all, so a drift between them fails silently in both directions:
-# a repo holding only CLAUDE_CODE_OAUTH_TOKEN reads as "not configured" and
-# every labelled issue no-ops with a line nobody reads, or readiness passes on a
-# secret the model step never receives and the run dies after the checkout and
-# the project toolchain have already been paid for. Compared as SETS, so the
-# two places cannot be edited apart.
+# Five secrets authenticate this lane — an API key, or one of four subscription
+# slots — and the readiness step decides whether the model runs at all, so a
+# drift between them fails silently in both directions: a repo holding only
+# CLAUDE_CODE_OAUTH_TOKEN_2 reads as "not configured" and every labelled issue
+# no-ops with a line nobody reads, or readiness passes on a secret the model
+# step never receives and the run dies after the checkout and the project
+# toolchain have already been paid for. Compared as SETS, so the places cannot
+# be edited apart.
 SECRET_REF = re.compile(r"\$\{\{\s*secrets\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
-MODEL_SECRETS = {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
+MODEL_SECRETS = {"ANTHROPIC_API_KEY"} | set(OAUTH_SLOTS)
+# The model's two inputs, exactly: the key as itself, the token as the slot
+# lookup — which resolves to one of OAUTH_SLOTS because the picker only ever
+# emits "", _2, _3 or _4 (.github/agent-pick-token.test.sh pins that).
+MODEL_INPUTS = {"anthropic_api_key": "${{ secrets.ANTHROPIC_API_KEY }}",
+                "claude_code_oauth_token": DYNAMIC_OAUTH}
+PICK_IF = ("steps.configured.outputs.ready == 'true' && "
+           "steps.configured.outputs.auth == 'token'")
 
 for name, job in cred_jobs.items():
     gate_step = next((s for s in steps(job) if s.get("id") == "configured"), None)
+    pick_steps = [s for s in steps(job) if s.get("id") == "pick"
+                  or "agent-pick-token" in str(s.get("run", ""))]
     model_steps = [s for s in steps(job)
                    if "claude-code-action" in str(s.get("uses") or "")]
     check(gate_step is not None, "job `%s` has a readiness step" % name)
     # The ordering checks above keep only the LAST matching step's index, so a
     # second model step would be ordered against nothing rather than flagged.
     check(len(model_steps) == 1, "job `%s` invokes the model exactly once" % name)
+    check(len(pick_steps) == 1, "job `%s` picks a subscription token exactly once" % name)
     if gate_step is None or len(model_steps) != 1:
         continue
 
     model_with = model_steps[0].get("with") or {}
-    model_secrets = {m for k in ("anthropic_api_key", "claude_code_oauth_token")
-                      for m in SECRET_REF.findall(str(model_with.get(k, "")))}
-    check(model_secrets == MODEL_SECRETS,
-          "the model step in `%s` is passed both model credentials (got %s)"
-          % (name, ", ".join(sorted(model_secrets)) or "none"))
+    model_inputs = {k: norm(model_with.get(k, "")) for k in MODEL_INPUTS}
+    check(model_inputs == MODEL_INPUTS,
+          "the model step in `%s` is passed both model credentials, the token "
+          "through the picked slot (got %s)"
+          % (name, ", ".join("%s=%s" % (k, v[:50]) for k, v in sorted(model_inputs.items()))))
 
     gate_secrets = {m for v in (gate_step.get("env") or {}).values()
                     for m in SECRET_REF.findall(str(v))}
     check(gate_secrets == MODEL_SECRETS,
           "the readiness step in `%s` checks exactly the credentials the model "
           "is passed (gate %s, model %s)"
-          % (name, sorted(gate_secrets), sorted(model_secrets)))
+          % (name, sorted(gate_secrets), sorted(MODEL_SECRETS)))
 
     # The refusal names what to set. "No ANTHROPIC_API_KEY" on a repo that
     # configured the OAuth token alone sends the reader to the wrong secret.
     gate_run = gate_step.get("run", "")
-    for secret_name in sorted(MODEL_SECRETS):
+    for secret_name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
         check(secret_name in gate_run,
               "the readiness step in `%s` names `%s` in its messages"
               % (name, secret_name))
+
+    # The picker. Its `slot` output is what the model's secret lookup indexes,
+    # so a picker that can be skipped, ignored or faked hands the model slot 1
+    # whatever the measurements said — or, faked, any secret at all.
+    if len(pick_steps) != 1:
+        continue
+    pick = pick_steps[0]
+    check(pick.get("id") == "pick", "the picker in `%s` has id `pick`" % name)
+    check(str(pick.get("run", "")).strip() == PICK_RUN,
+          "the picker in `%s` runs exactly `%s`" % (name, PICK_RUN))
+    check(not pick.get("continue-on-error"),
+          "a failed pick in `%s` cannot be ignored" % name)
+    check(norm(pick.get("if", "")) == PICK_IF,
+          "the picker in `%s` runs whenever the lane authenticates by token" % name)
+    check({k: norm(v) for k, v in (pick.get("env") or {}).items()} == PICK_ENV,
+          "the picker in `%s` reads exactly the four slots, each from its own secret"
+          % name)
+    order = steps(job)
+    gate_idx = next((i for i, s in enumerate(order) if s.get("id") == "gate"), None)
+    pick_idx = order.index(pick)
+    model_idx = order.index(model_steps[0])
+    check(gate_idx is not None and gate_idx < pick_idx < model_idx,
+          "the picker in `%s` runs after the gate check and before the model" % name)
+    outputs = {k: norm(v) for k, v in (job.get("outputs") or {}).items()}
+    check(outputs.get("pick_problem") == "${{ steps.pick.outputs.problem }}",
+          "job `%s` exposes the picker's refusal for the report job" % name)
 
 write_jobs = {n: j for n, j in jobs.items()
               if (j.get("permissions") or {}).get("contents") == "write"}
@@ -705,19 +828,6 @@ all_with = [s.get("with") or {} for j in jobs.values() for s in steps(j)]
 for bypass in ("allowed_bots", "allowed_non_write_users"):
     check(not any(bypass in w for w in all_with), "`%s` is not passed" % bypass)
 
-# --- supply chain ----------------------------------------------------------
-# A reusable-workflow call has no `steps`, so it escapes every check above.
-check(not any("uses" in j for j in jobs.values()),
-      "no job delegates to a reusable workflow")
-check("secrets: inherit" not in raw, "no job inherits secrets wholesale")
-
-uses = [s["uses"] for j in jobs.values() for s in steps(j) if "uses" in s]
-check(bool(uses), "the workflow uses at least one action")
-for ref in uses:
-    sha = ref.rpartition("@")[2]
-    check(len(sha) == 40 and all(c in "0123456789abcdef" for c in sha),
-          "`%s` is pinned to a commit SHA" % ref)
-
 # --- cost ------------------------------------------------------------------
 turns = [w for j in jobs.values() for s in steps(j)
          for w in [str((s.get("with") or {}).get("claude_args", ""))]
@@ -726,8 +836,63 @@ check(bool(turns), "`--max-turns` is set")
 for w in turns:
     after = w.split("--max-turns", 1)[1].split()
     check(bool(after) and after[0].isdigit(), "`--max-turns` value is numeric")
-check(all("timeout-minutes" in j for j in jobs.values()),
-      "every job declares a timeout")
+
+# --- the warm-up lane --------------------------------------------------------
+# It holds all four subscription tokens and runs on a clock, with no human in
+# the loop. So it may do exactly one thing — probe — and nothing that would let
+# a schedule become a second, unlabelled way into the model or the repository.
+print("agent-warmup.yml")
+
+implement_checkouts = [s["uses"] for j in jobs.values() for s in steps(j)
+                       if "actions/checkout" in str(s.get("uses") or "")]
+w_raw, w_wf = load(WARMUP)
+generic_checks("agent-warmup.yml", w_wf, w_raw)
+w_triggers = w_wf.get("on", w_wf.get(True))
+w_jobs = w_wf.get("jobs") or {}
+check(isinstance(w_triggers, dict)
+      and set(w_triggers) == {"schedule", "workflow_dispatch"},
+      "the warm-up triggers on `schedule` and `workflow_dispatch` only")
+check(len(w_jobs) == 1, "the warm-up has exactly one job")
+check("claude-code-action" not in w_raw
+      and not any("claude-code-action" in str(s.get("uses") or "")
+                  for j in w_jobs.values() for s in steps(j)),
+      "the warm-up never invokes the model action")
+for name, job in w_jobs.items():
+    perms = job.get("permissions") or {}
+    check(not any(v == "write" for v in perms.values()),
+          "warm-up job `%s` declares no write permission" % name)
+    runs = [s for s in steps(job) if "run" in s]
+    check(len(runs) == 1 and str(runs[0]["run"]).strip() == WARMUP_RUN,
+          "warm-up job `%s` runs exactly `%s` and nothing else" % (name, WARMUP_RUN))
+    for st in runs:
+        check({k: norm(v) for k, v in (st.get("env") or {}).items()} == PICK_ENV,
+              "the warm-up probe reads exactly the four slots, each from its own secret")
+    for st in steps(job):
+        u = str(st.get("uses") or "")
+        if u:
+            check(u.split("@")[0] == "actions/checkout",
+                  "warm-up job `%s` uses only checkout (%s)" % (name, u.split("@")[0]))
+            check(u in implement_checkouts,
+                  "the warm-up checkout is pinned to the SHA agent-implement.yml uses")
+
+# --- one pinned model, probed and run ----------------------------------------
+# A plan can cap one model while another still has room, so the picker's probe
+# is evidence only for the model it asked. The run and both probes must name
+# the same one, from one job-level value each, or a token healthy on the probed
+# model gets picked for a run that 429s on the real one.
+MODEL_ARG = "--model ${{ env.AGENT_MODEL }}"
+agent_model = ((jobs.get("agent") or {}).get("env") or {}).get("AGENT_MODEL")
+check(isinstance(agent_model, str) and re.fullmatch(r"[a-z0-9.-]+", agent_model) is not None,
+      "the agent job pins AGENT_MODEL to a model id (%r)" % (agent_model,))
+model_args = [" ".join(str((s.get("with") or {}).get("claude_args", "")).split())
+              for j in jobs.values() for s in steps(j)
+              if "claude-code-action" in str(s.get("uses") or "")]
+check(bool(model_args) and all(a.count("--model") == 1 and MODEL_ARG in a for a in model_args),
+      "the model runs on `%s`, once, and on nothing else" % MODEL_ARG)
+for name, job in w_jobs.items():
+    check((job.get("env") or {}).get("AGENT_MODEL") == agent_model,
+          "warm-up job `%s` probes the model the agent job runs (%r)"
+          % (name, (job.get("env") or {}).get("AGENT_MODEL")))
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

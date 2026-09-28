@@ -1,0 +1,245 @@
+#!/bin/bash
+# Pick one of up to four Claude subscription OAuth tokens for this run, by
+# measured utilisation. Each configured slot gets one single-token probe; the
+# response headers carry the account's 5-hour and 7-day utilisation.
+#
+# Inputs:  AGENT_MODEL (the model the run will use — probed on that model,
+#          because a plan can cap one model while another still has room),
+#          SLOT1_TOKEN … SLOT4_TOKEN (gaps allowed), GITHUB_RUN_ID,
+#          GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
+# Outputs: slot= one of "" (slot 1), _2, _3, _4 — the suffix of the secret
+#          name CLAUDE_CODE_OAUTH_TOKEN{slot}; reserve=true|false; and on
+#          refusal problem=<text> with exit 1.
+# --probe-only: probe and summarise every slot, choose nothing, exit 0.
+#
+# A token is never echoed and never put in argv: printf is a builtin, so the
+# header reaches curl through its stdin config and no process listing sees it.
+# Logs name the slot number only.
+set -euo pipefail
+
+API_URL="https://api.anthropic.com/v1/messages"
+# The model id is interpolated into the probe's JSON body, so it is held to
+# the characters a model id is made of.
+MODEL_CHARSET='^[a-z0-9.-]+$'
+MAX_TIME_SECONDS=20
+# Scores within this margin of the lowest are treated as equal, so the run id
+# spreads work across accounts that are close rather than always the minimum.
+TIE_MARGIN=0.05
+RESERVE_THRESHOLD=0.8
+HEADER_PREFIX="anthropic-ratelimit-unified"
+# The characters a setup token is made of. Anything else — a quote or a
+# backslash in particular — would break out of the curl config string, so such
+# a value is not sent at all.
+TOKEN_CHARSET='^[A-Za-z0-9._~+/=-]+$'
+
+probe_only=false
+case "${1:-}" in
+    "") ;;
+    --probe-only) probe_only=true ;;
+    *) echo "usage: agent-pick-token [--probe-only]" >&2; exit 2 ;;
+esac
+
+if ! [[ "${AGENT_MODEL:-}" =~ $MODEL_CHARSET ]]; then
+    problem="AGENT_MODEL is unset or not a model id, so no token can be probed on the model the run will use"
+    [ -z "${GITHUB_OUTPUT:-}" ] || echo "problem=$problem" >> "$GITHUB_OUTPUT"
+    echo "refused: $problem" >&2
+    exit 1
+fi
+PROBE_BODY='{"model":"'"$AGENT_MODEL"'","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}'
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+slot_token() {
+    case "$1" in
+        1) printf '%s' "${SLOT1_TOKEN:-}" ;;
+        2) printf '%s' "${SLOT2_TOKEN:-}" ;;
+        3) printf '%s' "${SLOT3_TOKEN:-}" ;;
+        4) printf '%s' "${SLOT4_TOKEN:-}" ;;
+    esac
+}
+
+# probe SLOT — headers of one probe into $WORK/SLOT.headers; prints curl's exit.
+probe() {
+    local slot=$1 rc=0
+    printf 'header = "Authorization: Bearer %s"\n' "$(slot_token "$slot")" \
+        | curl --config - -sS -D - -o /dev/null --max-time "$MAX_TIME_SECONDS" \
+            -X POST \
+            -H "anthropic-version: 2023-06-01" \
+            -H "anthropic-beta: oauth-2025-04-20" \
+            -H "content-type: application/json" \
+            --data "$PROBE_BODY" \
+            "$API_URL" > "$WORK/$slot.headers" 2>/dev/null || rc=$?
+    printf '%s' "$rc"
+}
+
+# Status of the LAST response in a header dump (an interim 100 may precede it).
+http_status() {
+    tr -d '\r' < "$1" | awk '/^HTTP\/[0-9.]+ [0-9][0-9][0-9]/ { s = $2 } END { print s }'
+}
+
+# Every value of one header in the last response, case-insensitively, one per line.
+header_values() {
+    tr -d '\r' < "$1" | awk -v want="$2" '
+        /^HTTP\// { n = 0; delete v; next }
+        {
+            i = index($0, ":"); if (i == 0) next
+            name = tolower(substr($0, 1, i - 1))
+            if (name != want) next
+            val = substr($0, i + 1); gsub(/^[ \t]+|[ \t]+$/, "", val)
+            v[++n] = val
+        }
+        END { for (k = 1; k <= n; k++) print v[k] }'
+}
+
+# A utilisation fraction, or nothing when missing, malformed, or duplicated
+# with disagreeing values. Above 1 — an account past its limit — is kept as
+# is, so it ranks last, rather than read as unmeasured, which would tie every
+# slot and hand the most-used account an equal share.
+utilisation() {
+    local values distinct
+    values=$(header_values "$1" "$HEADER_PREFIX-$2-utilization")
+    [ -n "$values" ] || return 0
+    distinct=$(printf '%s\n' "$values" | sort -u)
+    [ "$(printf '%s\n' "$distinct" | wc -l | tr -d ' ')" = 1 ] || return 0
+    [[ "$distinct" =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$ ]] || return 0
+    printf '%s' "$distinct"
+}
+
+# Per-slot results, filled by classify_all.
+CONFIGURED="" USABLE="" MEASURED_ALL=true DEAD_TEXT=""
+LABEL_1="" LABEL_2="" LABEL_3="" LABEL_4=""
+H5_1="" H5_2="" H5_3="" H5_4="" H7_1="" H7_2="" H7_3="" H7_4=""
+SCORE_1="" SCORE_2="" SCORE_3="" SCORE_4=""
+
+set_slot() { eval "$1_$2=\$3"; }
+get_slot() { eval "printf '%s' \"\${$1_$2}\""; }
+
+classify() {
+    local slot=$1 rc status h5 h7 label
+    if ! [[ "$(slot_token "$slot")" =~ $TOKEN_CHARSET ]]; then
+        label="malformed (not sent)"
+        DEAD_TEXT="$DEAD_TEXT, slot $slot $label"
+        set_slot LABEL "$slot" "$label"
+        return 0
+    fi
+    rc=$(probe "$slot")
+    status=$(http_status "$WORK/$slot.headers")
+    if [ "$rc" != 0 ] || [ -z "$status" ]; then
+        label="unreachable (curl exit $rc)"
+    elif [ "$status" = 200 ]; then
+        h5=$(utilisation "$WORK/$slot.headers" 5h)
+        h7=$(utilisation "$WORK/$slot.headers" 7d)
+        USABLE="$USABLE $slot"
+        set_slot H5 "$slot" "$h5"
+        set_slot H7 "$slot" "$h7"
+        if [ -n "$h5" ] && [ -n "$h7" ]; then
+            set_slot LABEL "$slot" "usable"
+            set_slot SCORE "$slot" "$(awk -v a="$h5" -v b="$h7" 'BEGIN { print (a + 0 > b + 0) ? a : b }')"
+        else
+            MEASURED_ALL=false
+            set_slot LABEL "$slot" "usable, unmeasured"
+        fi
+        echo "slot $slot: usable (5h ${h5:-?}, 7d ${h7:-?})"
+        return 0
+    elif [ "$status" = 401 ] || [ "$status" = 403 ]; then
+        label="invalid/expired/refused ($status)"
+    elif [ "$status" = 429 ]; then
+        if header_values "$WORK/$slot.headers" "$HEADER_PREFIX-status" | grep -qx rejected; then
+            label="exhausted (429)"
+        else
+            label="throttled (429)"
+        fi
+    elif [[ "$status" == 4* ]]; then
+        # The request itself was refused — a retired model id or a changed
+        # beta header fails every slot alike, and says nothing about a token.
+        label="probe rejected ($status)"
+    else
+        label="unreachable ($status)"
+    fi
+    DEAD_TEXT="$DEAD_TEXT, slot $slot $label"
+    set_slot LABEL "$slot" "$label"
+    echo "slot $slot: skipped, $label"
+}
+
+classify_all() {
+    local slot
+    for slot in 1 2 3 4; do
+        [ -n "$(slot_token "$slot")" ] || continue
+        CONFIGURED="$CONFIGURED $slot"
+        classify "$slot"
+    done
+}
+
+write_summary() {
+    [ -n "${GITHUB_STEP_SUMMARY:-}" ] || return 0
+    local slot
+    {
+        echo "### Subscription tokens"
+        echo
+        echo "| Slot | Status | 5h | 7d |"
+        echo "| ---- | ------ | -- | -- |"
+        for slot in $CONFIGURED; do
+            echo "| $slot | $(get_slot LABEL "$slot") | $(get_slot H5 "$slot") | $(get_slot H7 "$slot") |"
+        done
+    } >> "$GITHUB_STEP_SUMMARY"
+}
+
+# Candidates, by slot number: when every usable slot is measured, those within
+# TIE_MARGIN of the lowest score; otherwise every usable slot, because an
+# unmeasured slot cannot be ranked against the others.
+candidates() {
+    local slot min
+    if [ "$MEASURED_ALL" != true ]; then
+        printf '%s' "$USABLE"
+        return 0
+    fi
+    min=$(for slot in $USABLE; do get_slot SCORE "$slot"; echo; done | sort -n | head -1)
+    for slot in $USABLE; do
+        if awk -v s="$(get_slot SCORE "$slot")" -v m="$min" -v t="$TIE_MARGIN" \
+                'BEGIN { exit !(s + 0 <= m + t + 1e-9) }'; then
+            printf ' %s' "$slot"
+        fi
+    done
+}
+
+refuse() {
+    echo "problem=$1" >> "$GITHUB_OUTPUT"
+    echo "refused: $1" >&2
+    exit 1
+}
+
+choose() {
+    local list count run_id index chosen score reserve=false
+    : "${GITHUB_OUTPUT:?GITHUB_OUTPUT must be set outside --probe-only}"
+    [ -n "$CONFIGURED" ] || refuse "no usable subscription token: none is configured"
+    [ -n "$USABLE" ] || refuse "no usable subscription token: ${DEAD_TEXT#, }"
+    list=$(candidates)
+    count=$(echo $list | wc -w | tr -d ' ')
+    run_id=${GITHUB_RUN_ID:-0}
+    [[ "$run_id" =~ ^[0-9]+$ ]] || run_id=0
+    index=$(( 10#$run_id % count + 1 ))
+    chosen=$(echo $list | cut -d' ' -f"$index")
+    score=$(get_slot SCORE "$chosen")
+    if [ -n "$score" ] && awk -v s="$score" -v r="$RESERVE_THRESHOLD" 'BEGIN { exit !(s + 0 >= r) }'; then
+        reserve=true
+        [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+            echo
+            echo "Chose slot $chosen at score $score, at or above the reserve threshold of $(awk -v r="$RESERVE_THRESHOLD" 'BEGIN { print r * 100 }') %."
+        } >> "$GITHUB_STEP_SUMMARY"
+    fi
+    if [ "$chosen" = 1 ]; then echo "slot=" >> "$GITHUB_OUTPUT"
+    else echo "slot=_$chosen" >> "$GITHUB_OUTPUT"
+    fi
+    echo "reserve=$reserve" >> "$GITHUB_OUTPUT"
+    echo "chose slot $chosen of candidates:$list"
+}
+
+classify_all
+if [ "$probe_only" = true ] && [ -z "$CONFIGURED" ]; then
+    echo "no subscription token is configured; nothing to probe"
+    exit 0
+fi
+write_summary
+[ "$probe_only" = true ] && exit 0
+choose
