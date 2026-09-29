@@ -91,7 +91,7 @@ wearing a test costume**, and it is the one thing a reviewer must never miss.
 ## The pre-report gate
 
 Answer all four before writing a finding. Any "no" or "unsure" downgrades it or
-drops it. Gate 2 has an evidence form for four classes, in the table below.
+drops it. Gate 2 has an evidence form for the classes in the table below.
 
 1. **Can I cite the exact line?** File and line. "Somewhere in the auth layer" is
    not a finding.
@@ -105,13 +105,14 @@ drops it. Gate 2 has an evidence form for four classes, in the table below.
 **🔴 requires proof**: the snippet, the failure scenario, and *why the existing
 guards do not catch it*. Without all three, it is 🟡 or it is dropped.
 
-**Reuse, simplicity, design and org findings have no failing input**, so gate 2
+**Reuse, simplicity, soundness, design and org findings have no failing input**, so gate 2
 asks for evidence instead, and without it the finding is dropped:
 
 | Finding | The evidence that replaces a failure |
 | ------- | ------------------------------------ |
 | Reuse | `file:line` in this repo, the stdlib function by name, or a dependency already in the manifest, with its manifest line. Proposing a new dependency is Pipeline step 0's job, not review's |
 | Simplicity | The unused thing, named concretely: the single implementation's `file:line`, or the parameter and its callers, counted |
+| Soundness | The special case, workaround or instance fix, `file:line`, and the general path, root cause or sibling instance it goes around, `file:line` |
 | Design | The token or component the diff bypasses, `file:line` |
 | Org | The literal, whose it is, and the config value or `<placeholder>` it belongs in |
 
@@ -198,11 +199,28 @@ manifest covers it.
 **Simplicity** — an abstraction with one implementation, a factory for one
 product, config for a value that never changes, a parameter no caller passes,
 code written for a need nobody has yet. Length is not the measure; indirection
-is. Config that exists so a clone can override an org's value is not this.
+is. Simple never means the smallest patch that works; flagging that patch is
+Soundness's job, below. Config that exists so a clone can override an org's
+value is not this.
+
+**Soundness** — the opposite failure: a patch that makes one case pass rather
+than a feature that holds. A special case bolted on for one input where the
+general path is what is wrong; a workaround at the symptom where the cause is a
+frame away; a fix for the instance whose siblings it leaves as a second path.
+Judge it against what the code already has to handle, never against a future
+requirement nobody has written. A copied branch is Reuse, not this.
+
+**A failing input outranks Soundness.** If some input still fails through the
+general path, or a sibling instance still fails, it is a Correctness or Security
+finding with its own trigger and full severity (§ Report the class, not just the
+instance). It sits on the diff's special-case line, which is changed code, so
+the unchanged-code skip does not drop it. Soundness is what is left when
+nothing fails today but the code now has two paths where it should have one.
 
 **Design** — a hardcoded colour, spacing or font size where a token
 exists; a new component duplicating an existing one; a styling approach other
-than the one the project uses. Count it like any convention (the occurrence table above).
+than the one the project uses. Count it like any convention (the occurrence
+table above).
 
 **Org** — a literal owned by the org that owns this skeleton or project
 (its name, domain, email, cloud account, internal URL or repo path) baked into
@@ -241,7 +259,7 @@ Why existing guards miss it: <the guard, and why it does not apply>
 Fix: <what to change, not a patch>
 ```
 
-A reuse, simplicity, design or org finding replaces the `Failure` and `Why`
+A reuse, simplicity, soundness, design or org finding replaces the `Failure` and `Why`
 lines with one `Evidence:` line carrying what the gate's table asks for.
 
 Then:
@@ -277,4 +295,4 @@ masks a delivery failure, so the user sees success and the mail never sends".
   is the fix inverted, and `AGENTS.md` § Review cycle refuses it outright.
 - Claim a pattern exists without counting it.
 - Report a finding you could not put a concrete failure against — or, for the
-  four evidence classes, the evidence the gate's table names.
+  evidence classes, the evidence the gate's table names.
