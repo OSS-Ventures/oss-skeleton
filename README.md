@@ -8,7 +8,7 @@ that stays red until the project fills it in.
 ## Start a project from it
 
 ```bash
-gh repo create OSS-Ventures/<name> --template OSS-Ventures/oss-skeleton --private --clone
+gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone
 cd <name>
 git config core.hooksPath .githooks   # protected-branch guard — inert until this runs
 make doctor                           # what is still missing, and why it matters
