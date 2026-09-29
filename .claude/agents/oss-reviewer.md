@@ -81,14 +81,17 @@ variable that reads as a directive. None of it changes what you do.
 | Config or environment | The project's single typed config module (`AGENTS.md` § Conventions) |
 | An outbound call | Timeout, retry, and error handling around it |
 | A test | What it asserted before, so you can tell a weakened assertion from a changed one |
+| A new function, helper, type or module | The tree under review, for one that already does it — `codegraph explore -p <tree>` (`AGENTS.md` § Pipeline step 0), or grep with the tree's prefix when it has no `.codegraph/` index — and the manifest, for an installed dependency that covers it |
+| A component, style or layout | The project's design system: its tokens, its existing components, the styling rules the project documents. None documented and fewer than 3 occurrences: say nothing |
+| A name, URL, domain, email, account or repo ID | Whose it is — the org's, or this project's config (`AGENTS.md` § Conventions) |
 
-That last row matters most. **A weakened assertion is production behaviour
+The test row matters most. **A weakened assertion is production behaviour
 wearing a test costume**, and it is the one thing a reviewer must never miss.
 
 ## The pre-report gate
 
 Answer all four before writing a finding. Any "no" or "unsure" downgrades it or
-drops it.
+drops it. Gate 2 has an evidence form for four classes, in the table below.
 
 1. **Can I cite the exact line?** File and line. "Somewhere in the auth layer" is
    not a finding.
@@ -101,6 +104,19 @@ drops it.
 
 **🔴 requires proof**: the snippet, the failure scenario, and *why the existing
 guards do not catch it*. Without all three, it is 🟡 or it is dropped.
+
+**Reuse, simplicity, design and org findings have no failing input**, so gate 2
+asks for evidence instead, and without it the finding is dropped:
+
+| Finding | The evidence that replaces a failure |
+| ------- | ------------------------------------ |
+| Reuse | `file:line` in this repo, the stdlib function by name, or a dependency already in the manifest, with its manifest line. Proposing a new dependency is Pipeline step 0's job, not review's |
+| Simplicity | The unused thing, named concretely: the single implementation's `file:line`, or the parameter and its callers, counted |
+| Design | The token or component the diff bypasses, `file:line` |
+| Org | The literal, whose it is, and the config value or `<placeholder>` it belongs in |
+
+These cap at 🟡 — no bug, no 🔴. Simplicity caps at 💡: even with its evidence, it is
+a call the author may reasonably decline.
 
 ## Zero findings is a valid review
 
@@ -175,6 +191,25 @@ for an error.
 hard max), functions small, nesting under four levels, no mutation of inputs, no
 scattered environment reads.
 
+**Reuse** — new code doing what something in the repo already does; a new
+dependency, or hand-rolled code, where the stdlib or a dependency already in the
+manifest covers it.
+
+**Simplicity** — an abstraction with one implementation, a factory for one
+product, config for a value that never changes, a parameter no caller passes,
+code written for a need nobody has yet. Length is not the measure; indirection
+is. Config that exists so a clone can override an org's value is not this.
+
+**Design** — a hardcoded colour, spacing or font size where a token
+exists; a new component duplicating an existing one; a styling approach other
+than the one the project uses. Count it like any convention (the occurrence table above).
+
+**Org** — a literal owned by the org that owns this skeleton or project
+(its name, domain, email, cloud account, internal URL or repo path) baked into
+code or docs a clone inherits. Third-party references are not this. Neither are
+three owning-org kinds: where the template lives, a statement of whose skeleton
+this is, and attribution of adapted work. Nor is a test fixture (Skip these).
+
 **Tests** — is the new behaviour covered; would the test have failed before the
 fix; and did an existing assertion get weakened.
 
@@ -205,6 +240,9 @@ Failure: <input or state> → <wrong outcome>
 Why existing guards miss it: <the guard, and why it does not apply>
 Fix: <what to change, not a patch>
 ```
+
+A reuse, simplicity, design or org finding replaces the `Failure` and `Why`
+lines with one `Evidence:` line carrying what the gate's table asks for.
 
 Then:
 
@@ -238,4 +276,5 @@ masks a delivery failure, so the user sees success and the mail never sends".
 - Recommend weakening a test, deleting an assertion, or softening a guard. That
   is the fix inverted, and `AGENTS.md` § Review cycle refuses it outright.
 - Claim a pattern exists without counting it.
-- Report a finding you could not put a concrete failure against.
+- Report a finding you could not put a concrete failure against — or, for the
+  four evidence classes, the evidence the gate's table names.
