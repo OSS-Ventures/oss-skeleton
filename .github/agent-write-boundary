@@ -173,6 +173,17 @@ DENY_CORE=(
 # later Codex run touching that tree — the reviews this lane depends on
 # included, and a plugin is a livelier payload than a scoped instruction file.
 #
+# opencode.json, opencode.jsonc and .opencode are OpenCode's own
+# configuration, for the lane's OpenCode implementer. In the words of the
+# commit that added them upstream (downstream-project 35cc8ee1): "a project opencode.json, or
+# anything under .opencode/ — plugins there are executed at startup — merges
+# over the permission policy the workflow passes it. A patch adding one would
+# arm it for the next OpenCode run on a branch built from this one." Every
+# depth, not only the root, because OpenCode "first looks for a config file in
+# the current directory, then traverses up to the nearest Git directory"
+# (opencode.ai/docs/config): a nested copy is the one read by any run started
+# beneath it.
+#
 # Lowercase, because the comparison below folds case: the mechanisms these
 # protect are case-insensitive on a macOS or Windows clone, where
 # `open(".gitattributes")` finds `.GITATTRIBUTES`.
@@ -187,6 +198,9 @@ DENY_ANYWHERE=(
     ".githooks"
     ".claude"
     ".codex"
+    "opencode.json"
+    "opencode.jsonc"
+    ".opencode"
 )
 
 patterns=()

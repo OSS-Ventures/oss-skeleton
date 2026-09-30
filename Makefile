@@ -94,6 +94,11 @@ harness:
 	@python3 .github/workflows/agent-regressions.test.py
 	@bash .github/agent-write-boundary.test.sh
 	@bash .github/agent-pick-token.test.sh
+	@bash .github/agent-diagnose.test.sh
+	@bash .github/agent-select-runtime.test.sh
+	@bash .github/agent-openrouter-review.test.sh
+	@bash .github/agent-plan-epic.test.sh
+	@bash .github/agent-neutralise.test.sh
 	@bash .claude/bin/docs-check
 
 ## lint: style and static checks

@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Make a body the agent lane posts inert on render: stdin to stdout.
+
+    python3 -I .github/agent-neutralise < body.md > posted.md
+
+publish runs it, from the clean checkout, on every body it posts — the pull
+request body and both reviews — and .github/agent-plan-epic imports it for
+its job summary. Four rules, and nothing else is changed:
+
+- an image GitHub would fetch on render: `![` whose `!` is not itself escaped
+  (an even number of backslashes before it) becomes `!\\[`;
+- raw HTML — `<img>`, `<picture>`, a `<!--` that hides the rest: every `<`
+  becomes `&lt;`;
+- a mention that would ping: U+200B after an `@` that follows no letter or
+  digit and precedes a name character, so `a@b.com` is left alone and
+  `_@octocat_` is not — GitHub matches mentions on rendered text, where the
+  emphasis is gone;
+- a character reference that renders as `@` (`&#64;`, `&#x40;`, `&commat;`,
+  any case, any leading zeros): a literal `@` and U+200B, for the same reason.
+
+Idempotent: no rule's output matches any rule's input, so publish's pass over a
+body already neutralised here — the OpenRouter review, agent-plan-epic's pull
+request body — changes nothing, and the size cap measured before it holds.
+The rules are fence-unaware on purpose: inside a code block a `<` shows as
+`&lt;` and an `@` carries an invisible U+200B, which is the price of not
+parsing markdown to decide what is code.
+"""
+import re
+import sys
+
+IMAGE = re.compile(r"(?<!\\)((?:\\\\)*)!\[")
+MENTION = re.compile(r"(?<![A-Za-z0-9])@(?=[A-Za-z0-9_-])")
+AT_REFERENCE = re.compile(r"&(?:#0*64|#x0*40|commat);", re.IGNORECASE)
+
+
+def neutralise(text):
+    text = IMAGE.sub(lambda m: m.group(1) + "!\\[", text)
+    text = text.replace("<", "&lt;")
+    text = AT_REFERENCE.sub("@​", text)
+    return MENTION.sub("@​", text)
+
+
+def main():
+    raw = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+    sys.stdout.buffer.write(neutralise(raw).encode("utf-8", "surrogateescape"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

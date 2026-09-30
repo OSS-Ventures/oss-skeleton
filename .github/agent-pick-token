@@ -2,14 +2,32 @@
 # Pick one of up to four Claude subscription OAuth tokens for this run, by
 # measured utilisation. Each configured slot gets one single-token probe; the
 # response headers carry the account's 5-hour and 7-day utilisation.
+# docs/agent-loop.md § Subscription token rotation is the reasoning, and
+# .github/agent-pick-token.test.sh pins it. The probe's shape, the retry, the
+# fallback and the refusal diagnostics were ported back from the downstream-project port.
 #
 # Inputs:  AGENT_MODEL (the model the run will use — probed on that model,
 #          because a plan can cap one model while another still has room),
-#          SLOT1_TOKEN … SLOT4_TOKEN (gaps allowed), GITHUB_RUN_ID,
-#          GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
+#          SLOT1_TOKEN … SLOT4_TOKEN (gaps allowed; slot 1 is the secret
+#          CLAUDE_CODE_OAUTH_TOKEN, slot n the secret CLAUDE_CODE_OAUTH_TOKEN_n),
+#          GITHUB_RUN_ID, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY.
 # Outputs: slot= one of "" (slot 1), _2, _3, _4 — the suffix of the secret
-#          name CLAUDE_CODE_OAUTH_TOKEN{slot}; reserve=true|false; and on
-#          refusal problem=<text> with exit 1.
+#          name CLAUDE_CODE_OAUTH_TOKEN{slot}, never a token;
+#          slot_index=1|2|3|4 — the same slot as a plain number, which
+#          agent-diagnose records as AGENT_TOKEN_SLOT; reserve=true|false;
+#          fallback=true|false; and on refusal problem=<text> with exit 1.
+#
+# The probe ranks slots; it does not gate the lane. It refuses only when no
+# slot can be used: every configured slot either positively exhausted (a 429
+# whose unified status says `rejected`) or malformed, and so never sent. Any
+# other way of finding no usable slot — every probe rejected, every 401,
+# every slot unreachable, or a mix — falls back to an unprobed pick by run id,
+# with a warning naming each slot's label: the probe's own shape is what is
+# most likely wrong then, and the model step fails loudly if the token really
+# is. The fallback ranks (fallback_slots): a slot that may still work — throttled,
+# 5xx, unreachable, probe rejected — before a 401/403, which is the one answer
+# that speaks about the token itself; a 401/403 is tried only when nothing else
+# is left, and the warning says so.
 # --probe-only: probe and summarise every slot, choose nothing, exit 0.
 #
 # A token is never echoed and never put in argv: printf is a builtin, so the
@@ -21,7 +39,15 @@ API_URL="https://api.anthropic.com/v1/messages"
 # The model id is interpolated into the probe's JSON body, so it is held to
 # the characters a model id is made of.
 MODEL_CHARSET='^[a-z0-9.-]+$'
-MAX_TIME_SECONDS=20
+MAX_TIME_SECONDS=15
+# A 5xx (529 included) or a curl-level failure is retried before a slot reads
+# as unreachable: one transient error must not cost a one-slot repository its
+# run. Three attempts at 15 s, backing off 2 then 4 s, bound four slots at
+# (3 × 15 + 2 + 4) × 4 = 204 s, well inside the agent job's timeout-minutes.
+# The delay is overridable, whole seconds only, so the suite does not sleep.
+PROBE_ATTEMPTS=3
+RETRY_DELAY_SECONDS=${AGENT_PICK_RETRY_DELAY:-2}
+[[ "$RETRY_DELAY_SECONDS" =~ ^[0-9]+$ ]] || RETRY_DELAY_SECONDS=2
 # Scores within this margin of the lowest are treated as equal, so the run id
 # spreads work across accounts that are close rather than always the minimum.
 TIE_MARGIN=0.05
@@ -45,7 +71,37 @@ if ! [[ "${AGENT_MODEL:-}" =~ $MODEL_CHARSET ]]; then
     echo "refused: $problem" >&2
     exit 1
 fi
-PROBE_BODY='{"model":"'"$AGENT_MODEL"'","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}'
+# The probe is shaped the way Claude Code 2.1.283 shapes its own requests with
+# a subscription token, read out of that release's binary by the downstream-project port. A
+# bare request was answered 429 on three fresh tokens within a second in the
+# downstream-project port's live runs, and the working
+# hypothesis is that the API serves a subscription token only to requests that
+# look like Claude Code's; each piece below is one Claude Code sends, and
+# nothing it sends optionally is copied.
+#
+# The first system block is Claude Code's identity sentence, verbatim: the
+# binary keeps a set of three accepted identity strings and puts one of them
+# first in every system prompt; this is the one an interactive CLI session
+# sends. Its attribution block (`x-anthropic-billing-header: …`) is not
+# copied, because Claude Code itself drops it when CLAUDE_CODE_ATTRIBUTION_HEADER
+# is falsy, so the API cannot require it.
+PROBE_SYSTEM="You are Claude Code, Anthropic's official CLI for Claude."
+PROBE_BODY='{"model":"'"$AGENT_MODEL"'","max_tokens":1,"system":[{"type":"text","text":"'"$PROBE_SYSTEM"'"}],"messages":[{"role":"user","content":"hi"}]}'
+# Claude Code's beta list opens with `claude-code-20250219` (sent for every
+# model but haiku) and then `oauth-2025-04-20` (sent when the credential is a
+# subscription login), joined by commas in that order.
+PROBE_BETAS="claude-code-20250219,oauth-2025-04-20"
+# `x-app: cli` and `claude-cli/<version> (external, <entrypoint>)` are the two
+# identifying headers on every Claude Code model request; `cli` is the
+# entrypoint it reports when CLAUDE_CODE_ENTRYPOINT is unset. The version is
+# the CLI the pinned claude-code-action installs, as its pin comment states it
+# (`# Pinned to <tag>, which installs Claude Code <version>.` above the
+# model step in agent-implement.yml): the API gates a model on the CLI
+# version. agent-workflows.test.sh checks the two are equal; move them together.
+PROBE_CLAUDE_CODE_VERSION="2.1.283"
+PROBE_USER_AGENT="claude-cli/$PROBE_CLAUDE_CODE_VERSION (external, cli)"
+# How much of a refusal's error.message the summary carries.
+ERROR_MESSAGE_MAX=200
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -59,18 +115,82 @@ slot_token() {
     esac
 }
 
-# probe SLOT — headers of one probe into $WORK/SLOT.headers; prints curl's exit.
+# probe SLOT — headers of one probe into $WORK/SLOT.headers and its body into
+# $WORK/SLOT.body; prints curl's exit.
 probe() {
     local slot=$1 rc=0
+    : > "$WORK/$slot.body"
     printf 'header = "Authorization: Bearer %s"\n' "$(slot_token "$slot")" \
-        | curl --config - -sS -D - -o /dev/null --max-time "$MAX_TIME_SECONDS" \
+        | curl --config - -sS -D - -o "$WORK/$slot.body" --max-time "$MAX_TIME_SECONDS" \
             -X POST \
             -H "anthropic-version: 2023-06-01" \
-            -H "anthropic-beta: oauth-2025-04-20" \
+            -H "anthropic-beta: $PROBE_BETAS" \
+            -H "x-app: cli" \
+            -H "User-Agent: $PROBE_USER_AGENT" \
             -H "content-type: application/json" \
             --data "$PROBE_BODY" \
             "$API_URL" > "$WORK/$slot.headers" 2>/dev/null || rc=$?
     printf '%s' "$rc"
+}
+
+# redact SLOT — stdin with the slot's own token, anything key-shaped and any
+# bearer value replaced, on one table-safe line: a `|` escaped, and an image
+# (`![` → `!\[`) or raw HTML (`<` → `&lt;`) made inert, since the job summary
+# renders it as markdown. The API has no reason to echo
+# a credential, which is why the redaction is unconditional. Every control
+# character — CR, LF and tab included — is deleted rather than turned into a
+# space, so a token split by one joins up again before the second exact match,
+# and nothing the API wrote can start a line of the log, where `::` would be a
+# workflow command. A token split by a real space is not caught by any
+# substitution here; GitHub's masking of the secret in logs is the backstop.
+redact() {
+    local text tok
+    text=$(cat)
+    tok=$(slot_token "$1")
+    [ -z "$tok" ] || text=${text//"$tok"/[redacted]}
+    text=$(printf '%s' "$text" | tr -d '\000-\037')
+    [ -z "$tok" ] || text=${text//"$tok"/[redacted]}
+    text=$(printf '%s' "$text" | sed -E \
+        -e 's#sk-ant-[A-Za-z0-9._~+/=-]*#sk-ant-[redacted]#g' \
+        -e 's#sk-or-[A-Za-z0-9._~+/=-]*#sk-or-[redacted]#g' \
+        -e 's#([Bb][Ee][Aa][Rr][Ee][Rr])[^A-Za-z0-9]+[^[:space:]]+#\1 [redacted]#g' \
+        -e 's#!\[#!\\[#g' -e 's#<#\&lt;#g' \
+        -e 's#[[:space:]]+$##')
+    text=${text//|/\\|}
+    printf '%s' "$text"
+}
+
+# error_field SLOT FIELD — error.FIELD of a refusal's JSON body, redacted;
+# nothing when the body is not JSON or carries no such field.
+error_field() {
+    { jq -r --arg f "$2" 'if (.error | type) == "object" then (.error[$f] // empty) | tostring else empty end' \
+        "$WORK/$1.body" 2>/dev/null || true; } | redact "$1"
+}
+
+# One header of the last response, when it has exactly the shape it should.
+diag_header() {
+    local value
+    value=$(header_values "$1" "$2" | head -1)
+    [[ "$value" =~ ^[A-Za-z0-9_.:-]{1,80}$ ]] && printf '%s' "$value"
+    return 0
+}
+
+# diagnose SLOT — why a non-2xx probe was refused, into ERR_TYPE_n,
+# ERR_MSG_n and ERR_HEADERS_n: the body's error.type and a truncated
+# error.message, and the headers that say which limit answered.
+diagnose() {
+    local slot=$1 type msg headers="" name value
+    type=$(error_field "$slot" type)
+    [[ "$type" =~ ^[a-z_]{1,64}$ ]] || type=""
+    msg=$(error_field "$slot" message)
+    [ "${#msg}" -le "$ERROR_MESSAGE_MAX" ] || msg="${msg:0:$ERROR_MESSAGE_MAX}..."
+    for name in "$HEADER_PREFIX-status" retry-after request-id; do
+        value=$(diag_header "$WORK/$slot.headers" "$name")
+        [ -z "$value" ] || headers="$headers${headers:+, }${name#"$HEADER_PREFIX-"}=$value"
+    done
+    set_slot ERR_TYPE "$slot" "$type"
+    set_slot ERR_MSG "$slot" "$msg"
+    set_slot ERR_HEADERS "$slot" "$headers"
 }
 
 # Status of the LAST response in a header dump (an interim 100 may precede it).
@@ -111,6 +231,9 @@ CONFIGURED="" USABLE="" MEASURED_ALL=true DEAD_TEXT=""
 LABEL_1="" LABEL_2="" LABEL_3="" LABEL_4=""
 H5_1="" H5_2="" H5_3="" H5_4="" H7_1="" H7_2="" H7_3="" H7_4=""
 SCORE_1="" SCORE_2="" SCORE_3="" SCORE_4=""
+ERR_TYPE_1="" ERR_TYPE_2="" ERR_TYPE_3="" ERR_TYPE_4=""
+ERR_MSG_1="" ERR_MSG_2="" ERR_MSG_3="" ERR_MSG_4=""
+ERR_HEADERS_1="" ERR_HEADERS_2="" ERR_HEADERS_3="" ERR_HEADERS_4=""
 
 set_slot() { eval "$1_$2=\$3"; }
 get_slot() { eval "printf '%s' \"\${$1_$2}\""; }
@@ -123,8 +246,16 @@ classify() {
         set_slot LABEL "$slot" "$label"
         return 0
     fi
-    rc=$(probe "$slot")
-    status=$(http_status "$WORK/$slot.headers")
+    local attempt=1
+    while :; do
+        rc=$(probe "$slot")
+        status=$(http_status "$WORK/$slot.headers")
+        if [ "$rc" = 0 ] && [ -n "$status" ] && [[ "$status" != 5* ]]; then break; fi
+        [ "$attempt" -lt "$PROBE_ATTEMPTS" ] || break
+        echo "slot $slot: attempt $attempt failed (${status:-curl exit $rc}), retrying"
+        sleep $(( RETRY_DELAY_SECONDS * attempt ))
+        attempt=$(( attempt + 1 ))
+    done
     if [ "$rc" != 0 ] || [ -z "$status" ]; then
         label="unreachable (curl exit $rc)"
     elif [ "$status" = 200 ]; then
@@ -159,7 +290,14 @@ classify() {
     fi
     DEAD_TEXT="$DEAD_TEXT, slot $slot $label"
     set_slot LABEL "$slot" "$label"
-    echo "slot $slot: skipped, $label"
+    local why=""
+    if [ -n "$status" ]; then
+        diagnose "$slot"
+        why=$(get_slot ERR_TYPE "$slot")
+        [ -z "$(get_slot ERR_MSG "$slot")" ] || why="$why${why:+: }$(get_slot ERR_MSG "$slot")"
+        [ -z "$(get_slot ERR_HEADERS "$slot")" ] || why="$why${why:+ }[$(get_slot ERR_HEADERS "$slot")]"
+    fi
+    echo "slot $slot: skipped, $label${why:+ — $why}"
 }
 
 classify_all() {
@@ -177,10 +315,10 @@ write_summary() {
     {
         echo "### Subscription tokens"
         echo
-        echo "| Slot | Status | 5h | 7d |"
-        echo "| ---- | ------ | -- | -- |"
+        echo "| Slot | Status | 5h | 7d | Error type | Error message | Headers |"
+        echo "| ---- | ------ | -- | -- | ---------- | ------------- | ------- |"
         for slot in $CONFIGURED; do
-            echo "| $slot | $(get_slot LABEL "$slot") | $(get_slot H5 "$slot") | $(get_slot H7 "$slot") |"
+            echo "| $slot | $(get_slot LABEL "$slot") | $(get_slot H5 "$slot") | $(get_slot H7 "$slot") | $(get_slot ERR_TYPE "$slot") | $(get_slot ERR_MSG "$slot") | $(get_slot ERR_HEADERS "$slot") |"
         done
     } >> "$GITHUB_STEP_SUMMARY"
 }
@@ -209,17 +347,57 @@ refuse() {
     exit 1
 }
 
-choose() {
-    local list count run_id index chosen score reserve=false
-    : "${GITHUB_OUTPUT:?GITHUB_OUTPUT must be set outside --probe-only}"
-    [ -n "$CONFIGURED" ] || refuse "no usable subscription token: none is configured"
-    [ -n "$USABLE" ] || refuse "no usable subscription token: ${DEAD_TEXT#, }"
-    list=$(candidates)
+# fallback_slots TIER — slots an unprobed pick may fall back on. Tier
+# `likely`: sent, not exhausted, and not refused (401/403). Tier `refused`:
+# the 401/403 slots, used only when `likely` is empty. Malformed and
+# exhausted slots are in neither.
+fallback_slots() {
+    local tier=$1 slot label
+    for slot in $CONFIGURED; do
+        label=$(get_slot LABEL "$slot")
+        case "$label" in
+            "malformed (not sent)"|"exhausted (429)") continue ;;
+            "invalid/expired/refused ("*) [ "$tier" = refused ] || continue ;;
+            *) [ "$tier" = likely ] || continue ;;
+        esac
+        printf ' %s' "$slot"
+    done
+}
+
+by_run_id() {
+    local list=$1 count run_id index
     count=$(echo $list | wc -w | tr -d ' ')
     run_id=${GITHUB_RUN_ID:-0}
     [[ "$run_id" =~ ^[0-9]+$ ]] || run_id=0
     index=$(( 10#$run_id % count + 1 ))
-    chosen=$(echo $list | cut -d' ' -f"$index")
+    echo $list | cut -d' ' -f"$index"
+}
+
+choose() {
+    local list chosen score reserve=false fallback=false refused_only=false
+    : "${GITHUB_OUTPUT:?GITHUB_OUTPUT must be set outside --probe-only}"
+    [ -n "$CONFIGURED" ] || refuse "no usable subscription token: none is configured"
+    if [ -n "$USABLE" ]; then
+        list=$(candidates)
+    else
+        list=$(fallback_slots likely)
+        if [ -z "$list" ]; then
+            list=$(fallback_slots refused)
+            refused_only=true
+        fi
+        [ -n "$list" ] || refuse "no usable subscription token: ${DEAD_TEXT#, }"
+        fallback=true
+    fi
+    chosen=$(by_run_id "$list")
+    if [ "$fallback" = true ]; then
+        local among="the slots that were neither exhausted nor refused"
+        [ "$refused_only" = false ] || among="the 401/403 slots, the only ones left — that token was refused and most likely is bad"
+        echo "::warning::no probe found a usable subscription token (${DEAD_TEXT#, }); running unprobed on slot $chosen, chosen among $among"
+        [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+            echo
+            echo "**Warning:** no probe found a usable slot — ${DEAD_TEXT#, }. The run goes ahead unprobed on slot $chosen, chosen by run id among $among; if that token is really bad, the model step fails and says so."
+        } >> "$GITHUB_STEP_SUMMARY"
+    fi
     score=$(get_slot SCORE "$chosen")
     if [ -n "$score" ] && awk -v s="$score" -v r="$RESERVE_THRESHOLD" 'BEGIN { exit !(s + 0 >= r) }'; then
         reserve=true
@@ -231,7 +409,9 @@ choose() {
     if [ "$chosen" = 1 ]; then echo "slot=" >> "$GITHUB_OUTPUT"
     else echo "slot=_$chosen" >> "$GITHUB_OUTPUT"
     fi
+    echo "slot_index=$chosen" >> "$GITHUB_OUTPUT"
     echo "reserve=$reserve" >> "$GITHUB_OUTPUT"
+    echo "fallback=$fallback" >> "$GITHUB_OUTPUT"
     echo "chose slot $chosen of candidates:$list"
 }
 

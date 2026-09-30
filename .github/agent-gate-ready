@@ -1,13 +1,82 @@
 #!/bin/bash
-# Refuse placeholders before model invocation. Kept separate so the workflow
-# checker can require this exact call and the regression suite can run it.
-set -euo pipefail
+# Refuse, before any model is paid for, a run the lane cannot deliver. The
+# `gate` step in agent-implement.yml's `route` job runs this, once the runtime,
+# the epic plan and the issue contract are known and before a token is probed.
+# Kept a script so the workflow checker can require this exact call and the
+# regression suite can run it.
+#
+# Four refusals, in this order, each a `problem=` line on $GITHUB_OUTPUT, a
+# `refused:` line on stderr and exit 1:
+#   1. `make -s gate-ready` fails: the project gate still holds placeholders,
+#      so gate.yml would skip `make all` on the pull request and report
+#      success without running it;
+#   2. .github/agent-allowed-paths grants no path: the write boundary in
+#      `publish` would refuse every path of the patch after the model ran;
+#   3. the implementer job this run would start is not TOOLCHAIN_READY — its
+#      `AGENT_TOOLCHAIN`, mirrored on `route`, is still the shipped
+#      `placeholder`, or anything else;
+#   4. a RED run is owed — REPRODUCTION=true for one issue, or any RED_LOTS
+#      for an epic — and that job's AGENT_CAN_RUN_TESTS is not `true`, so the
+#      model has no test command to produce it with.
+#
+# Env: RUNTIME (claude | openrouter), EPIC (true | false), REPRODUCTION,
+#      RED_LOTS, AGENT_TOOLCHAIN_{AGENT,OPENCODE,EPIC} and
+#      AGENT_CAN_RUN_TESTS_{AGENT,OPENCODE,EPIC} (route's job env),
+#      GITHUB_OUTPUT.
+set -uo pipefail
 
-if not_ready=$(make -s gate-ready 2>&1); then
-  echo "the gate is filled in; gate.yml will run it on the pull request"
-else
-  problem="the project gate is not filled in ($(printf '%s' "$not_ready" | head -1)), so gate.yml would skip \`make all\` on the pull request and report success without running it"
-  echo "problem=$problem" >> "$GITHUB_OUTPUT"
-  echo "refused: $problem" >&2
+ALLOWED_PATHS=.github/agent-allowed-paths
+TOOLCHAIN_READY=configured
+
+refuse() {
+  echo "problem=$1" >> "${GITHUB_OUTPUT:-/dev/null}"
+  echo "refused: $1" >&2
   exit 1
+}
+
+if ! not_ready=$(make -s gate-ready 2>&1); then
+  refuse "the project gate is not filled in ($(printf '%s' "$not_ready" | head -1)), so gate.yml would skip \`make all\` on the pull request and report success without running it"
 fi
+
+[ -f "$ALLOWED_PATHS" ] || refuse "$ALLOWED_PATHS is missing, so the write boundary would refuse every path of the patch"
+# agent-write-boundary's own reading of the file: a comment stripped, blanks
+# dropped, and whatever is left is a grant.
+granted=0
+while IFS= read -r line || [ -n "$line" ]; do
+  line=${line%%#*}
+  line=$(printf '%s' "$line" | tr -d '[:space:]')
+  [ -z "$line" ] || granted=$((granted + 1))
+done < "$ALLOWED_PATHS"
+[ "$granted" -gt 0 ] || refuse "$ALLOWED_PATHS grants no path, so the write boundary would refuse every path of the patch after the model had run — fill it in before labelling an issue agent:go"
+
+case "${RUNTIME:-}" in
+  openrouter)
+    job=agent-opencode
+    toolchain=${AGENT_TOOLCHAIN_OPENCODE:-}
+    can_run_tests=${AGENT_CAN_RUN_TESTS_OPENCODE:-} ;;
+  claude)
+    if [ "${EPIC:-}" = true ]; then
+      job=agent-epic
+      toolchain=${AGENT_TOOLCHAIN_EPIC:-}
+      can_run_tests=${AGENT_CAN_RUN_TESTS_EPIC:-}
+    else
+      job=agent
+      toolchain=${AGENT_TOOLCHAIN_AGENT:-}
+      can_run_tests=${AGENT_CAN_RUN_TESTS_AGENT:-}
+    fi ;;
+  *) refuse "no implementer runtime was chosen, so no toolchain can be checked" ;;
+esac
+
+[ "$toolchain" = "$TOOLCHAIN_READY" ] || refuse "the \`$job\` job's toolchain is not set up (its AGENT_TOOLCHAIN is not \`$TOOLCHAIN_READY\`, so it is still the shipped placeholder); add the project's toolchain there and set AGENT_TOOLCHAIN on that job and on \`route\`"
+
+owed=false
+if [ "${EPIC:-}" = true ]; then
+  [ -z "${RED_LOTS// /}" ] || owed=true
+elif [ "${REPRODUCTION:-}" = true ]; then
+  owed=true
+fi
+if [ "$owed" = true ] && [ "$can_run_tests" != true ]; then
+  refuse "a RED run is owed (a \`## Reproduction\` section), but the \`$job\` job grants the model no test command to produce it with; add one there and set AGENT_CAN_RUN_TESTS on that job and on \`route\`"
+fi
+
+echo "the lane is ready: the gate is filled in, $granted path(s) granted, and \`$job\` is set up"
