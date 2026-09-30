@@ -1,0 +1,799 @@
+#!/usr/bin/env python3
+"""Epic mode for the agent:go lane: which lots one label builds, and whether
+what came back stayed inside them (docs/agent-loop.md § Epic mode).
+
+    python3 -I .github/agent-plan-epic route <allowlist> <out-dir>
+        In `route`, before any model. Env: GH_TOKEN, GH_REPO, ISSUE_NUMBER, ISSUE_TITLE, ISSUE_BODY,
+        RUNTIME, BASE_SHA, AGENT_MAX_LOTS, AGENT_MAX_OPEN_PRS. Refuses any labelled issue, epic or
+        not, while AGENT_MAX_OPEN_PRS agent pull requests are already open. Then decides whether the
+        issue is an epic; if it is, fetches every lot issue, decides build | skip(reason) for each,
+        orders the build set in waves, and writes <out-dir>/plan.json, <out-dir>/epic.md and
+        <out-dir>/briefs/<n>.md. $GITHUB_OUTPUT gets `epic=true|false` and, for an epic, `lots`,
+        `red_lots` and `lot_shas`. A refusal writes `problem=<sentence>` and exits 1.
+
+    python3 -I .github/agent-plan-epic lots <epic-dir> <agent-dir> <out-dir>
+        In `lots`, on a fresh runner from main, after the implementer. Attributes every path of the
+        assembled patch to the one built lot whose `### Owns` covers it, or to the declared
+        integrator set; any other path exits 1. Writes <out-dir>/pr-body.md: a block composed from
+        route's plan — `Refs #n` with its reason for every built lot and for the epic, never a
+        closing keyword, the skipped lots with their reasons — then the implementer's body, its
+        closing keywords neutralised, cut to the cap.
+
+Nothing here runs a model or project code; `gh`, `git` and the checked-in write boundary are the
+only programs it starts. Issue text reaches it through the environment and the GitHub API, never
+through its argv.
+"""
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unicodedata
+from importlib.machinery import SourceFileLoader
+
+# The one neutraliser for every posted body, loaded by path from this script's own directory, which
+# python3 -I leaves off sys.path.
+sys.dont_write_bytecode = True  # no __pycache__ left under .github/
+_loader = SourceFileLoader("agent_neutralise", str(Path(__file__).resolve().with_name("agent-neutralise")))
+_loader.exec_module(_module := type(sys)(_loader.name))
+neutralise = _module.neutralise
+
+LABEL = "agent:go"
+DEFAULT_MAX_LOTS = 4
+DEFAULT_MAX_OPEN_PRS = 2
+# More children than this is not an epic one run builds; the GraphQL query fetches them in one request.
+MAX_CHILDREN = 50
+BOUNDARY = ".github/agent-write-boundary"
+INTEGRATOR_PATHS = ".github/agent-integrator-paths"
+GLOB_CHARS = set("*?[]")
+PER_PAGE, MAX_PAGES = 100, 20  # the open pull request list, read a page at a time to the last one
+# A task line of the epic's checklist: `- [ ] #12 what merges — agent-ready`.
+TASK_LINE = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*#(\d+)\b(.*)$")
+ISSUE_REF = re.compile(r"(?<![\w/])#(\d+)\b")
+# An owned path, as a lot brief writes it: `- path` or `- \`path\``.
+BULLET = re.compile(r"^\s*[-*]\s+(.*?)\s*$")
+
+
+class Refusal(Exception):
+    pass
+
+
+# --- reading an issue body ---------------------------------------------------
+
+def section(body, heading, level):
+    """The lines under the FIRST anchored `<level> heading`, up to the next heading of that level or above.
+    route's awk adds up every matching section, so the two agree only on one; a second `## Reproduction` is
+    refused by both (duplicate_reproduction). Its bound is route's: fence-unaware, column-0 only, blind to
+    setext and block-quoted headings — an accident-grade guard on a human-written body."""
+    marks = "#" * level
+    start = re.compile(r"^%s %s[ \t]*$" % (marks, re.escape(heading)))
+    stop = re.compile(r"^#{1,%d}[ \t]" % level)
+    lines, inside = [], False
+    for line in (body or "").replace("\r", "").split("\n"):
+        if inside and stop.match(line):
+            break
+        if inside:
+            lines.append(line)
+        elif start.match(line):
+            inside = True
+    return lines
+
+
+NEAR_MISS = "a reproduction heading that is not exactly `## Reproduction`"
+EXACT_REPRODUCTION = re.compile(r"^## Reproduction[ \t]*$")
+FENCE = re.compile(r"^(```|~~~)")
+NEAR_HEADING = re.compile(r"^(reproduction|(repro|reproduce)([^a-z]|$)|(steps to |to )reproduce)")
+
+
+def reproduction_headings(body):
+    """route's contract-step reading, line for line: for each heading-shaped line outside a fence that reads
+    as a reproduction, whether it is exactly `## Reproduction`. A near miss, read as none, would silently
+    drop the RED run it owes."""
+    fence = False
+    for line in (body or "").replace("\r", "").split("\n"):
+        if FENCE.match(line.lstrip()):
+            fence = not fence
+        elif fence:
+            continue
+        elif EXACT_REPRODUCTION.match(line):
+            yield True
+        elif re.match(r"^\s*#", line) and NEAR_HEADING.match(re.sub(r"^\s*#+\s*", "", line.lower())):
+            yield False
+
+
+def near_miss_reproduction(body):
+    return not all(reproduction_headings(body))
+
+
+def has_content(lines):
+    """ASCII blanks only, as awk's NF reads them: an NBSP line is content to both."""
+    return any(line.strip(" \t\n") for line in lines)
+
+
+def duplicate_reproduction(body):
+    """More than one exact `## Reproduction`, refused by route: its awk adds them up, section() reads one."""
+    return sum(bool(EXACT_REPRODUCTION.match(l)) for l in (body or "").replace("\r", "").split("\n")) > 1
+
+
+def empty_reproduction(body):
+    """An exact `## Reproduction` with nothing under it, which route refuses."""
+    return (any(EXACT_REPRODUCTION.match(l) for l in (body or "").replace("\r", "").split("\n"))
+            and not has_content(section(body, "Reproduction", 2)))
+
+
+def owned_paths(body):
+    """Each `### Owns` bullet, one backtick pair around it removed and nothing else: an annotation after the
+    path stays in the entry, where owns_problem refuses it rather than a guess trimming it off."""
+    paths = []
+    for line in section(body, "Owns", 3):
+        match = BULLET.match(line)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        if len(value) > 1 and value.startswith("`") and value.endswith("`"):
+            value = value[1:-1]
+        if value:
+            paths.append(value)
+    return paths
+
+
+def owns_problem(entry, integrator):
+    """Why an `### Owns` entry is not in the grammar, or None. An entry is a literal file path, or a directory
+    ending in `/` — nothing else — so that exclusivity between lots and ownership of a path are both exact. An
+    entry without a trailing `/` is always a file. A directory may cover a registry file — `lots` gives those
+    to the integrator, whatever a lot owns — but an entry that IS one names a lot that could never close."""
+    if not safe_path(entry):
+        return "an owned path is absolute, climbs out with `..`, or is malformed"
+    parts = (entry[:-1] if entry.endswith("/") else entry).split("/")
+    if not entry.rstrip("/") or any(part in ("", ".") for part in parts):
+        return "an owned path has an empty or `.` component (`%s`)" % entry[:80]
+    if any(c.isspace() for c in entry) or "`" in entry:
+        return "an owned path carries whitespace or an annotation (`%s`)" % entry[:80]
+    if GLOB_CHARS & set(entry):
+        return "an owned path is a glob; own a file, or a directory ending in `/` (`%s`)" % entry[:80]
+    if not entry.endswith("/") and os.path.isdir(entry):
+        return "an owned path names a directory without its trailing `/` (`%s`)" % entry[:80]
+    if fold(entry) in {fold(i) for i in integrator}:
+        return "an owned path names a registry file, which is the integrator's (`%s`)" % entry[:80]
+    return None
+
+
+def owns_path(entry, path):
+    """An Owns entry covers a path: a directory by prefix, a file by equality."""
+    return path.startswith(entry) if entry.endswith("/") else path == entry
+
+
+def blocked_by(body):
+    """(issue numbers, open decisions) from `### Blocked by`."""
+    refs, decisions = [], []
+    for line in section(body, "Blocked by", 3):
+        match = BULLET.match(line)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        numbers = [int(n) for n in ISSUE_REF.findall(value)]
+        rest = ISSUE_REF.sub("", value).strip(" ,;.|`-")
+        refs.extend(numbers)
+        if rest and rest.lower() not in ("none", "nothing", "n/a", "aucun", "aucune", "rien"):
+            decisions.append(rest[:120])
+    return refs, decisions
+
+
+def task_hints(epic_body):
+    """{issue: hint} from the epic's `## Tasks` checklist, in order."""
+    hints = {}
+    for match in filter(None, map(TASK_LINE.match, section(epic_body, "Tasks", 2))):
+        hints.setdefault(int(match.group(1)), match.group(2))
+    return hints
+
+
+def hint_skip(hint):
+    """The epic's own line is a hint: it can only take a lot OUT of a build. Only its status — the
+    text after the last dash — is read, so a task that merely mentions a human is not one. `blocked
+    on #12` is no skip: readiness is recomputed from the lot's own `### Blocked by`, where a blocker
+    inside the build becomes a wave. `blocked on <a decision>` is one."""
+    status = re.split(r"\s[—–-]\s", hint)[-1].strip().lower() if re.search(r"\s[—–-]\s", hint) else ""
+    if re.fullmatch(r"human\b.*", status):
+        return "marked `human` on the epic"
+    match = re.fullmatch(r"blocked on\b(.*)", status)
+    if match:
+        rest = re.sub(r"\b(and|et)\b|&", "", ISSUE_REF.sub("", match.group(1))).strip(" ,;.|`")
+        if rest:
+            return "marked `blocked on %s` on the epic" % rest[:80]
+    return None
+
+
+def safe_path(path):
+    return (path and not path.startswith("/") and "\\" not in path
+            and ".." not in path.split("/") and "\n" not in path)
+
+
+def fold(path):
+    """The write boundary's comparison key (docs/guards.md § The fold)."""
+    return unicodedata.normalize("NFKC", path).casefold()
+
+
+def overlap(a, b):
+    """Two owned entries claim a common file: equal, or one a directory prefix of the other, compared by
+    fold() as a case-insensitive clone would. A file and a directory at one path clash: git holds one."""
+    a, b = fold(a).rstrip("/"), fold(b).rstrip("/")
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def pattern_lines(path):
+    """An allowlist-shaped file: one entry a line, `#` comments, blanks ignored."""
+    text = Path(path).read_text(encoding="utf-8")
+    lines = ("".join(line.split("#", 1)[0].split()) for line in text.splitlines())
+    return [line for line in lines if line]
+
+
+# --- GitHub ------------------------------------------------------------------
+
+def gh(args):
+    try:
+        timeout = float(os.environ.get("GH_TIMEOUT_S") or 60)
+        result = subprocess.run(["gh"] + args, capture_output=True, text=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
+        raise RuntimeError("gh %s did not answer (%s)" % (args[0:2], type(exc).__name__))
+    if result.returncode != 0:
+        stderr = (result.stderr or "").strip()
+        failure = RuntimeError("gh %s failed: %s" % (args[0:2], stderr[:300]))
+        # A GraphQL answer with errors still carries its partial data on
+        # stdout; graphql() decides what that failure means.
+        try:
+            failure.answer = json.loads(result.stdout or "null")
+        except ValueError:
+            failure.answer = None
+        raise failure
+    try:
+        return json.loads(result.stdout or "null")
+    except ValueError:
+        raise RuntimeError("gh %s answered something that is not JSON" % args[0:2])
+
+
+def graphql(query, aliases=(), **variables):
+    """The `data` of a GraphQL answer. An alias of `repository` named in `aliases` that GitHub could not
+    resolve — a NOT_FOUND error whose path is exactly ["repository", <that alias>], with that alias null in
+    the data; gh exits non-zero with the partial answer on stdout — is absence. Any other error, a NOT_FOUND
+    on the repository or a nested field included, refuses: it would read incomplete data as missing."""
+    args = ["api", "graphql", "-f", "query=" + query]
+    for name, value in variables.items():
+        args += ["-F" if isinstance(value, int) else "-f", "%s=%s" % (name, value)]
+    try:
+        data = gh(args)
+    except RuntimeError as exc:
+        data = getattr(exc, "answer", None)
+        if data is None:
+            raise
+    errors = (data or {}).get("errors") if isinstance(data, dict) else None
+    repository = ((data.get("data") or {}).get("repository") if isinstance(data, dict)
+                  and isinstance(data.get("data"), dict) else None)
+
+    def is_absence(error):
+        path = error.get("path") if isinstance(error, dict) else None
+        return (error.get("type") == "NOT_FOUND" and isinstance(path, list) and len(path) == 2
+                and path[0] == "repository" and path[1] in aliases
+                and isinstance(repository, dict) and path[1] in repository
+                and repository[path[1]] is None)
+
+    absent = isinstance(errors, list) and all(is_absence(e) for e in errors)
+    if not isinstance(data, dict) or not isinstance(data.get("data"), dict) or (errors and not absent):
+        raise RuntimeError("the GraphQL query was refused: %s"
+                           % json.dumps((data or {}).get("errors") if isinstance(data, dict) else None)[:300])
+    return data["data"]
+
+
+def sub_issues(repo, number):
+    """(numbers here, (owner/name, number) elsewhere) for the epic's sub-issues. Only a list is an answer: any
+    failure — a 404, also what a token that cannot read the issue gets, an error, a timeout — refuses."""
+    try:
+        data = gh(["api", "repos/%s/issues/%d/sub_issues?per_page=100" % (repo, number)])
+    except RuntimeError as exc:
+        raise Refusal("the issue's sub-issues could not be read from GitHub (%s)" % exc)
+    if not isinstance(data, list):
+        raise Refusal("the issue's sub-issues came back in a shape this lane does not read")
+    here, elsewhere = [], []
+    for item in data:
+        if not isinstance(item, dict) or not isinstance(item.get("number"), int):
+            continue
+        # A sub-issue may live in another repository, where its number means
+        # something else: it keeps that repository's name.
+        match = re.search(r"/repos/([\w.-]+/[\w.-]+)$", str(item.get("repository_url") or "").rstrip("/"))
+        if match and match.group(1).lower() == repo.lower():
+            here.append(item["number"])
+        else:
+            elsewhere.append((match.group(1) if match else "?", item["number"]))
+    return here, elsewhere
+
+
+def label_time(repo, number):
+    owner, name = repo.split("/", 1)
+    data = graphql(
+        "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)"
+        "{issue(number:$number){timelineItems(last:100,itemTypes:[LABELED_EVENT]){nodes"
+        "{... on LabeledEvent{createdAt label{name} actor{__typename}}}}}}}",
+        owner=owner, name=name, number=number)
+    nodes = (((data.get("repository") or {}).get("issue") or {}).get("timelineItems") or {}).get("nodes") or []
+    times = [n["createdAt"] for n in nodes if isinstance(n, dict)
+             and (n.get("label") or {}).get("name") == LABEL
+             and (n.get("actor") or {}).get("__typename") == "User"]
+    if not times:
+        raise Refusal("no `%s` label event by a user was found on the epic" % LABEL)
+    return max(parse_time(t) for t in times)
+
+
+def fetch_issues(repo, numbers):
+    """{number: issue} for every number, in one GraphQL request."""
+    if not numbers:
+        return {}
+    owner, name = repo.split("/", 1)
+    # issueOrPullRequest: a blocker may be a pull request, and `issue(number:)`
+    # on one — or on a number that is nothing — fails the whole query.
+    fields = ("__typename ... on Issue{number body state stateReason createdAt lastEditedAt "
+              "author{__typename} closedByPullRequestsReferences(first:20,includeClosedPrs:false)"
+              "{nodes{number state headRefName}}} ... on PullRequest{number state}")
+    body = " ".join("i%d: issueOrPullRequest(number:%d){%s}" % (n, n, fields) for n in numbers)
+    data = graphql("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){%s}}" % body,
+                   aliases={"i%d" % n for n in numbers}, owner=owner, name=name)
+    repo_data = data.get("repository") or {}
+    return {n: repo_data.get("i%d" % n) for n in numbers if repo_data.get("i%d" % n)}
+
+
+def open_agent_heads(repo):
+    """Head refs of this lane's open pull requests, `agent/…`, read to the last page: page two counts too."""
+    heads = []
+    for page in range(1, MAX_PAGES + 1):
+        data = gh(["api", "repos/%s/pulls?state=open&per_page=%d&page=%d" % (repo, PER_PAGE, page)])
+        if not isinstance(data, list):
+            raise RuntimeError("the open pull request list could not be read")
+        heads += [str((pr.get("head") or {}).get("ref") or "") for pr in data if isinstance(pr, dict)]
+        if len(data) < PER_PAGE:
+            return [h for h in heads if h.startswith("agent/")]
+    raise RuntimeError("more than %d pages of open pull requests" % MAX_PAGES)
+
+
+def parse_time(value):
+    return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+# --- deciding the build ------------------------------------------------------
+
+def boundary_refusals(allowlist, paths):
+    """The owned paths the write boundary would refuse, by the boundary itself."""
+    if not paths:
+        return []
+    result = subprocess.run(["bash", BOUNDARY, allowlist], input="\0".join(paths) + "\0",
+                            capture_output=True, text=True, timeout=60)
+    if result.returncode == 0:
+        return []
+    refused = [line.strip().split("  (")[0] for line in result.stderr.splitlines()
+               if line.startswith("  ")]
+    return refused or ["(the boundary refused: %s)" % result.stderr.strip()[:200]]
+
+
+def positive_int(raw, default, name):
+    raw = (raw or "").strip()
+    if raw and (not raw.isdigit() or int(raw) < 1):
+        raise Refusal("the `%s` repository variable is `%s`, not a positive whole number" % (name, raw[:20]))
+    return int(raw) if raw else default
+
+
+def decide(epic_number, epic_body, children, issues, outside, labeled_at, heads, allowlist, max_lots):
+    """(lots, skipped). `issues` holds the children fetched, `outside` the state of non-child blockers."""
+    hints = task_hints(epic_body)
+    # The checklist's order is the plan's: the cap and a clash keep the earlier line.
+    rank = {n: i for i, n in enumerate(hints)}
+    in_order = lambda numbers: sorted(numbers, key=lambda n: (rank.get(n, len(rank)), n))
+    skipped, candidates = [], {}
+    integrator = pattern_lines(INTEGRATOR_PATHS)
+
+    # Number and reason only: the plan reaches the model, and a skipped lot's
+    # title is text nobody's label authorised.
+    def skip(number, reason):
+        skipped.append({"issue": number, "reason": reason})
+
+    for number in children:
+        issue = issues.get(number)
+        if issue is None:
+            skip(number, "does not exist")
+            continue
+        if issue.get("__typename") == "PullRequest":
+            skip(number, "a pull request, not a lot issue")
+            continue
+        body = issue.get("body") or ""
+        edited = issue.get("lastEditedAt") or issue.get("createdAt")
+        reason = hint_skip(hints.get(number, ""))
+        refs, decisions = blocked_by(body)
+        owns = owned_paths(body)
+        prs = [pr for pr in ((issue.get("closedByPullRequestsReferences") or {}).get("nodes") or [])
+               if isinstance(pr, dict) and pr.get("state") == "OPEN"
+               and str(pr.get("headRefName") or "").startswith("agent/")]
+        if reason:
+            pass
+        elif issue.get("state") != "OPEN":
+            reason = "closed"
+        elif (issue.get("author") or {}).get("__typename") != "User":
+            reason = "not written by a user"
+        elif edited and parse_time(edited) > labeled_at:
+            reason = "its body was edited after the epic was labelled, so nobody authorised that text"
+        elif not has_content(section(body, "Tests to land", 2)):
+            reason = "no `## Tests to land` section naming the cases to land"
+        elif near_miss_reproduction(body):
+            reason = "%s; rename it so the RED run it owes is enforced" % NEAR_MISS
+        elif duplicate_reproduction(body):
+            reason = "more than one `## Reproduction` section; merge them into one, so its RED run is read one way"
+        elif empty_reproduction(body):
+            reason = "its `## Reproduction` section has no content; a leading `#` on its first line reads as a heading"
+        elif decisions:
+            reason = "blocked by an open decision: %s" % decisions[0]
+        elif not owns:
+            reason = "its brief declares no `### Owns` paths"
+        elif any(owns_problem(o, integrator) for o in owns):
+            reason = next(owns_problem(o, integrator) for o in owns if owns_problem(o, integrator))
+        elif prs or any(h.startswith("agent/issue-%d-" % number) for h in heads):
+            reason = "an agent pull request for it is already open"
+        else:
+            refused = boundary_refusals(allowlist, owns)
+            if refused:
+                reason = "the write boundary refuses an owned path (%s)" % ", ".join(refused)[:160]
+        if reason:
+            skip(number, reason)
+            continue
+        candidates[number] = {"issue": number, "owns": owns, "blocked_by": refs,
+                              "reproduction": has_content(section(body, "Reproduction", 2)),
+                              "body_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()}
+
+    # Owned paths are exclusive (AGENTS.md pipeline step 1): the later lot of a clash
+    # is the one skipped, so an earlier plan line keeps its meaning.
+    order = in_order(candidates)
+    for index, number in enumerate(order):
+        for other in order[:index]:
+            if other not in candidates or number not in candidates:
+                continue
+            clash = [(a, b) for a in candidates[number]["owns"] for b in candidates[other]["owns"] if overlap(a, b)]
+            if clash:
+                del candidates[number]
+                skip(number, "owns `%s`, which #%d also owns" % (clash[0][0], other))
+                break
+
+    def settle():
+        """Drop a lot whose blocker is neither built here nor closed, to a fixpoint: skipping one lot
+        can strand the lots waiting on it. A blocker closed as completed is satisfied whether or
+        not it is a lot of this epic; one closed any other way is not."""
+        changed = True
+        while changed:
+            changed = False
+            for number in sorted(list(candidates)):
+                for ref in candidates[number]["blocked_by"]:
+                    if ref in candidates or ref == number:
+                        continue
+                    blocker = issues.get(ref) or outside.get(ref)
+                    if blocker is None:
+                        reason = "which does not exist"
+                    elif blocker.get("__typename") == "PullRequest":
+                        if blocker.get("state") == "MERGED":
+                            continue
+                        reason = "a pull request not merged"
+                    elif blocker.get("state") == "CLOSED" and blocker.get("stateReason") == "COMPLETED":
+                        continue
+                    # Closed as not planned, as a duplicate, or for a reason
+                    # this cannot read: the work it stood for was not done.
+                    elif blocker.get("state") == "CLOSED":
+                        reason = "closed without being completed"
+                    else:
+                        reason = "which is open and not built in this run"
+                    del candidates[number]
+                    skip(number, "blocked by #%d, %s" % (ref, reason))
+                    changed = True
+                    break
+
+    settle()
+    waves = waves_of(candidates)
+    ordered = sorted(in_order(candidates), key=lambda n: waves[n])
+    for number in ordered[max_lots:]:
+        if number in candidates:
+            del candidates[number]
+            skip(number, "over the cap of %d lots per run (AGENT_MAX_LOTS); re-label the epic to build it" % max_lots)
+    settle()
+    waves = waves_of(candidates)
+    lots = [dict(candidates[n], slug="lot-%d" % n, wave=waves[n],
+                 blocked_by=sorted(r for r in candidates[n]["blocked_by"] if r in candidates))
+            for n in sorted(in_order(candidates), key=lambda n: waves[n])]
+    return lots, sorted(skipped, key=lambda s: s["issue"])
+
+
+def waves_of(candidates):
+    """Wave 1 has no blocker in the set; wave k waits on wave k-1 at most. A cycle is a plan nobody can
+    build, and refuses the run."""
+    waves, visiting = {}, set()
+
+    def wave(number, trail):
+        if number in waves:
+            return waves[number]
+        if number in visiting:
+            raise Refusal("the lots' `### Blocked by` form a cycle (%s)"
+                          % " → ".join("#%d" % n for n in trail + [number]))
+        visiting.add(number)
+        refs = [r for r in candidates[number]["blocked_by"] if r in candidates and r != number]
+        waves[number] = 1 + max((wave(r, trail + [number]) for r in refs), default=0)
+        visiting.discard(number)
+        return waves[number]
+
+    for number in sorted(candidates):
+        wave(number, [])
+    return waves
+
+
+# --- output ------------------------------------------------------------------
+
+def write_output(pairs):
+    target = os.environ.get("GITHUB_OUTPUT")
+    lines = "".join("%s=%s\n" % (k, str(v).replace("\n", " ")) for k, v in pairs.items())
+    if target:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(lines)
+    else:
+        sys.stdout.write(lines)
+
+
+def write_summary(text):
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if target:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(neutralise(text))
+
+
+def ref(skipped):
+    """A skipped entry as GitHub reads it: `#n` here, `owner/name#n` elsewhere."""
+    return "%s#%d" % (skipped.get("repo", ""), skipped["issue"])
+
+
+def plan_summary(epic, lots, skipped):
+    rows = ["### Epic #%d" % epic, "", "| lot | wave | RED run owed | owns |", "|---|---|---|---|"]
+    rows += ["| #%d | %d | %s | %s |" % (l["issue"], l["wave"], "yes" if l["reproduction"] else "no",
+                                          ", ".join("`%s`" % p for p in l["owns"])[:200]) for l in lots]
+    if skipped:
+        rows += ["", "**Skipped:**", ""] + ["- %s — %s" % (ref(s), s["reason"]) for s in skipped]
+    return "\n".join(rows) + "\n"
+
+
+def open_pr_cap(repo):
+    """The open agent heads, or a refusal when there are AGENT_MAX_OPEN_PRS of them already: every issue,
+    epic or not, is held to it before spend."""
+    max_prs = positive_int(os.environ.get("AGENT_MAX_OPEN_PRS"), DEFAULT_MAX_OPEN_PRS, "AGENT_MAX_OPEN_PRS")
+    try:
+        heads = open_agent_heads(repo)
+    except RuntimeError as exc:
+        raise Refusal("the open agent pull requests could not be read from GitHub (%s)" % exc)
+    if len(heads) >= max_prs:
+        raise Refusal("%d agent pull requests are already open; merge or close one first" % len(heads))
+    return heads
+
+
+def route(argv):
+    if len(argv) != 2:
+        raise SystemExit("usage: agent-plan-epic route <allowlist> <out-dir>")
+    allowlist, out_dir = argv
+    repo = os.environ.get("GH_REPO", "")
+    if not re.match(r"^[\w.-]+/[\w.-]+$", repo):
+        raise Refusal("GH_REPO is not an owner/name")
+    number = int(os.environ.get("ISSUE_NUMBER", "0") or 0)
+    title = os.environ.get("ISSUE_TITLE", "")
+    body = os.environ.get("ISSUE_BODY", "")
+
+    subs, foreign = sub_issues(repo, number)
+    tasks = list(task_hints(body))
+    # What the label authorised is the epic's body as the event carried it, so
+    # a lot is one its `## Tasks` names then: a sub-issue attached afterwards
+    # is not built, and a Tasks line that is not a sub-issue is not either.
+    pre_skipped = [{"issue": n, "repo": r, "reason": "in another repository"} for r, n in foreign]
+    if subs or foreign:
+        children = [n for n in subs if n in tasks]
+        pre_skipped += [{"issue": n, "reason": "not listed in the epic when it was labelled"}
+                        for n in subs if n not in tasks]
+        pre_skipped += [{"issue": n, "reason": "not a sub-issue of the epic"}
+                        for n in tasks if n not in subs]
+    elif title.lower().startswith("epic:") and tasks:
+        children = tasks
+    else:
+        # The cap holds for an ordinary issue too, and here is the last point before its model run.
+        open_pr_cap(repo)
+        write_output({"epic": "false"})
+        print("not an epic: the single-issue path applies")
+        return 0
+
+    # An epic owes no RED run of its own, so an exact heading on it is read by
+    # nothing: refused like a near miss, not dropped in silence.
+    headings = set(reproduction_headings(body))
+    if False in headings:
+        raise Refusal("the epic has %s; rename it so the RED run it owes is enforced" % NEAR_MISS)
+    if True in headings:
+        raise Refusal("the epic has a `## Reproduction` section, which nothing reads: the reproduction "
+                      "belongs in the lot it concerns, since a lot owes its own RED run")
+    if os.environ.get("RUNTIME", "claude") != "claude":
+        raise Refusal("an epic is built by Claude Code sub-agents only; remove `agent:runtime:%s` "
+                      "from the epic, or label its lots one at a time" % os.environ.get("RUNTIME", "")[:40])
+    if len(children) > MAX_CHILDREN:
+        raise Refusal("the epic has %d lots; this lane reads at most %d" % (len(children), MAX_CHILDREN))
+    max_lots = positive_int(os.environ.get("AGENT_MAX_LOTS"), DEFAULT_MAX_LOTS, "AGENT_MAX_LOTS")
+    heads = open_pr_cap(repo)
+
+    try:
+        labeled_at = label_time(repo, number)
+        issues = fetch_issues(repo, children)
+        blockers = sorted({r for n in children for r in blocked_by((issues.get(n) or {}).get("body"))[0]}
+                          - set(children))
+        outside = fetch_issues(repo, blockers)
+    except RuntimeError as exc:
+        raise Refusal("the epic's lots could not be read from GitHub (%s)" % exc)
+
+    lots, skipped = decide(number, body, children, issues, outside, labeled_at, heads, allowlist, max_lots)
+    skipped = sorted(skipped + pre_skipped, key=lambda s: (s["issue"], s.get("repo", "")))
+    if not lots:
+        raise Refusal("no lot of the epic can be built now: %s"
+                      % "; ".join("%s %s" % (ref(s), s["reason"]) for s in skipped)[:900])
+
+    out = Path(out_dir)
+    (out / "briefs").mkdir(parents=True, exist_ok=True)
+    (out / "epic.md").write_text(body, encoding="utf-8")
+    for lot in lots:
+        (out / "briefs" / ("%d.md" % lot["issue"])).write_text(
+            issues[lot["issue"]].get("body") or "", encoding="utf-8")
+    plan = {"epic": number, "base": os.environ.get("BASE_SHA", ""), "max_lots": max_lots,
+            "lots": lots, "skipped": skipped}
+    (out / "plan.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+    write_output({
+        "epic": "true",
+        "lots": " ".join(str(l["issue"]) for l in lots),
+        "red_lots": " ".join(str(l["issue"]) for l in lots if l["reproduction"]),
+        "lot_shas": " ".join("%d:%s" % (l["issue"], l["body_sha256"]) for l in lots),
+    })
+    write_summary(plan_summary(number, lots, skipped))
+    print("epic #%d: building %s" % (number, ", ".join("#%d" % l["issue"] for l in lots)))
+    return 0
+
+
+# --- after the implementer ---------------------------------------------------
+
+# What lots.txt may say about a lot; anything else reads as unknown. No lot is
+# ever closed: nothing on a trusted runner tells a complete lot from a partial
+# one, and a `Closes` on a partial lot shuts a live plan (AGENTS.md § Land).
+LOT_STATUS = re.compile(r"^(\d+) (unverified|not-merged|empty)$")
+BUILT = "built by this run; the lane cannot verify it is complete, so a human closes it"
+# Why a lot the change did not build into is referenced, by its status.
+NOT_CLOSED = {"unverified": "the patch touches none of the paths it owns",
+              "empty": "its branch carries no commit of its own",
+              "not-merged": "its branch was not merged into the change",
+              None: "the run did not say whether its branch was merged"}
+
+
+def git(args, env=None, stdin=None):
+    return subprocess.run(["git"] + args, env=env, input=stdin, capture_output=True, timeout=120)
+
+
+def assembled_paths(patch, index):
+    """Every path of the assembled patch, as publish enumerates them: applied to a throwaway index on the
+    base and listed with --no-renames, so a rename is its delete and its add. None when the patch does not
+    apply."""
+    env = dict(os.environ, GIT_INDEX_FILE=index)
+    if git(["read-tree", "HEAD"], env).returncode != 0:
+        raise RuntimeError("git read-tree HEAD failed")
+    if git(["apply", "--cached", "--whitespace=nowarn", str(patch)], env).returncode != 0:
+        return None
+    out = git(["diff-index", "--cached", "-z", "--no-renames", "--name-only", "HEAD"], env).stdout
+    return [p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p]
+
+
+# GitHub's closing keywords, before an issue reference or URL: in the model's own body they would close
+# issues the lane never decided to close. Emphasis or code markup (`*`, `_`, `~`, a backtick) may wrap the
+# keyword or sit between it and the reference — `**Closes** #3`, `_Fixes #4_` — so the keyword is found by
+# what is not a letter or digit before it, not by `\b`.
+MARKUP = r"[*_~`]*"
+CLOSING = re.compile(
+    r"(?<![A-Za-z0-9])(close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+    r"(?=" + MARKUP + r"(?:\s*:\s*|\s+)" + MARKUP +
+    r"(?:(?:[\w.-]+/[\w.-]+)?#\d|https?://github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/\d))",
+    re.IGNORECASE)
+
+
+def neutralised(body):
+    return CLOSING.sub("refs", body)
+
+
+# GitHub refuses a body over 65536 characters; the lane's block is never cut. Measured after neutralise().
+MAX_PR_BODY = 60000
+CUT_NOTE = "\n\n_(the implementer's body was cut here by the lane, at the body-size cap)_\n"
+
+
+def pr_body(lane, model):
+    """The lane's block FIRST: a trailing unclosed `<!--` or code fence swallows what follows it, so a block
+    after the model's text could be hidden and a fake one shown. Only the model's part is cut, to MAX_PR_BODY."""
+    head = neutralise("\n".join(lane) + "\n\n---\n\n")
+    model = neutralise(model.rstrip("\n"))
+    if len(head) + len(model) + 1 <= MAX_PR_BODY:
+        return head + model + "\n"
+    room = MAX_PR_BODY - len(head) - len(CUT_NOTE)
+    if room < 0:
+        raise Refusal("the lane's own record of the epic is over the body-size cap")
+    return head + model[:room] + CUT_NOTE
+
+
+def lots(argv):
+    """Attribution by declared ownership, never by history: the lots' Owns are exclusive (route refuses an
+    overlap), so every path of the assembled patch names its lot — and a path no built lot owns, outside the
+    declared integrator set, refuses the publish."""
+    if len(argv) != 3:
+        raise SystemExit("usage: agent-plan-epic lots <epic-dir> <agent-dir> <out-dir>")
+    epic_dir, agent_dir, out_dir = (Path(a) for a in argv)
+    plan = json.loads((epic_dir / "plan.json").read_text(encoding="utf-8"))
+    body = neutralised((agent_dir / "pr-body.md").read_text(encoding="utf-8", errors="replace"))
+    integrator = pattern_lines(INTEGRATOR_PATHS)
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = assembled_paths(agent_dir / "agent.patch", os.path.join(tmp, "assembled.idx"))
+    if paths is None:
+        raise Refusal("the assembled patch does not apply to the base")
+    touched, stray = {lot["issue"]: [] for lot in plan["lots"]}, []
+    for path in paths:
+        # A registry file is always the integrator's (AGENTS.md pipeline step 1), even
+        # under a directory a lot owns: a registry-only change never builds one.
+        if any(owns_path(entry, path) for entry in integrator):
+            continue
+        owners = [lot["issue"] for lot in plan["lots"] if any(owns_path(o, path) for o in lot["owns"])]
+        if len(owners) > 1:
+            # Route skips an overlap, so this is a plan it did not write.
+            raise Refusal("a path of the patch is owned by more than one lot, so nothing is published")
+        if owners:
+            touched[owners[0]].append(path)
+        else:
+            stray.append(path)
+    if stray:
+        # The paths go to the log, never into the problem: they are the
+        # implementer's text, and the problem reaches the issue.
+        sys.stderr.write("paths no built lot owns:\n%s\n" % "\n".join("  " + p for p in stray)[:3000])
+        raise Refusal("the patch writes a path that no lot built in this run owns and that is not an "
+                      "integrator path (.github/agent-integrator-paths), so nothing is published")
+    # The status is the lots job's trusted step's, never the model's: it picks a reason, nothing else.
+    report = agent_dir / "lots.txt"
+    lines = report.read_text(encoding="utf-8", errors="replace").splitlines() if report.is_file() else []
+    statuses = {int(m.group(1)): m.group(2) for m in (LOT_STATUS.match(l.strip()) for l in lines) if m}
+    built = [l["issue"] for l in plan["lots"] if statuses.get(l["issue"]) == "unverified" and touched[l["issue"]]]
+    partial = [(l["issue"], NOT_CLOSED.get(statuses.get(l["issue"]), NOT_CLOSED[None]))
+               for l in plan["lots"] if l["issue"] not in built]
+    lane = ["**Epic #%d, as the lane recorded it** (composed by `.github/agent-plan-epic`, "
+            "not by the model):" % plan["epic"], ""]
+    lane += ["Refs #%d — %s" % (n, BUILT) for n in built]
+    lane += ["Refs #%d — %s, so it is not closed by this pull request" % (n, why) for n, why in partial]
+    lane.append("Refs #%d" % plan["epic"])
+    if plan.get("skipped"):
+        # A reason can quote a lot's own text — a decision, an owned path — so
+        # it is neutralised like the model's body: nothing in this block closes.
+        lane += ["", "Not built in this run:", ""]
+        lane += ["- %s — %s" % (ref(s), neutralised(s["reason"])) for s in plan["skipped"]]
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "pr-body.md").write_text(pr_body(lane, body), encoding="utf-8")
+    write_summary("### Epic #%d lots\n\nBuilt, for a human to close: %s. Not built: %s.\n"
+                  % (plan["epic"], ", ".join("#%d" % n for n in built) or "none",
+                     ", ".join("#%d (%s)" % p for p in partial) or "none"))
+    return 0
+
+
+def main(argv):
+    commands = {"route": route, "lots": lots}
+    if len(argv) < 2 or argv[1] not in commands:
+        sys.stderr.write("usage: agent-plan-epic route|lots …\n")
+        return 2
+    try:
+        return commands[argv[1]](argv[2:])
+    except Refusal as refusal:
+        write_output({"problem": neutralise(str(refusal))})  # it can quote a lot body; `report` posts it
+        sys.stderr.write("refused: %s\n" % refusal)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

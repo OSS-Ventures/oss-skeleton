@@ -158,7 +158,7 @@ section of this file is growing into reference material, it belongs in a doc.
 | `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
 | `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
-| `docs/agent-loop.md` | The autonomous agent loop: bootstrap, where each credential lives, caps, what is deliberately not guarded |
+| `docs/agent-loop.md` | The autonomous agent loop: bootstrap, which job holds which credential, the implementers, epic mode, the two reviews, caps, token rotation, what is deliberately not guarded |
 | `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
 | `<docs/data-model.md>` | `<entities, invariants>` |
 | `<docs/infrastructure.md>` | `<what is managed where, deploy contract, rollback>` |
@@ -1409,9 +1409,9 @@ not by editing the script.
 
 One labelled issue becomes one pull request, opened in CI, never merged. The
 mechanism is `.github/workflows/agent-implement.yml`; the operational detail —
-bootstrap, credentials, caps, the rotation across up to four subscription token
-slots, what a provider switch costs — is `docs/agent-loop.md`. This section is
-the contract.
+bootstrap, which job holds which credential, the implementers, epic mode, the
+two automated reviews, caps, the rotation across up to four subscription token
+slots — is `docs/agent-loop.md`. This section is the contract.
 
 **`agent:go` is the only authorisation to write code.** The workflow requires
 three things together: the label, `issue.user.type == 'User'` so a bot-authored
@@ -1420,61 +1420,88 @@ automation with `issues: write` cannot apply the label on a human's issue. That 
 repository content — a fixture, a vendored doc, a merged outside contribution —
 being laundered into an issue body and executed.
 
-### An `agent:go` issue is a lot brief, plus two fields
+**Everything is decided before any model runs.** A first job, `route`, runs no
+model and no project code: it reads the labels, the credentials, the epic plan,
+the issue contract and the lane's readiness, and only then picks the token slot.
+Every refusal there is reported on the issue as costing no model time.
+
+### An `agent:go` issue is a lot brief, plus its tests
 
 The five fields are already step 2's: the goal, the files it owns, the files it
 may read, the seams it must honour, and the tests it must land. Add:
 
-- **a change class**, exactly one, from the table below;
-- **`## Tests to land`, naming actual cases.** No class or no test section and
-  the workflow stops and comments. It does not guess.
+- **`## Tests to land`, naming actual cases.** No section, or one with nothing
+  under it, and the workflow stops and comments. It does not guess.
+- **`## Reproduction`, exactly, when the change fixes a bug.** That heading with
+  content under it owes a RED run: the bug reproduced as a failing test first,
+  the run written to `.agent/red-run.txt` with its command and exit status. A
+  heading that only resembles it (`## Repro`, `### Reproduction`, `## Steps to
+  reproduce`), an empty section, or more than one such section is refused before
+  any spend, since each would drop the RED run or read it two ways.
 
-### The change classes
+**An epic is built by the same label.** An issue with GitHub sub-issues, or
+titled `epic:` with a `## Tasks` checklist of `#n` lines, builds every lot its
+checklist names that is ready, in waves, as one pull request
+(`docs/agent-loop.md` § Epic mode). Each lot is its own issue carrying the brief
+above plus `### Owns`; the epic's body carries no `## Reproduction` — that
+belongs in the lot it concerns. The pull request references every lot with
+`Refs`, never `Closes`: **a human closes each lot issue after reading what
+landed** (§ Land).
 
-A single test contract cannot cover this work. A test written for existing,
-correct, uncovered code **passes immediately** — it cannot be RED first. § TDD
-scopes RED to a *behavioral* change, and the two-input rule in § Review cycle is
-written about a fix to a guard. So the class says what the diff may contain.
+### What replaced the change classes
 
-| Class | Production diff | What the class obliges |
-| ----- | --------------- | ---------------------- |
-| `agent:coverage` | must be **empty** | new tests pass and coverage rises |
-| `agent:refactor` | non-empty, behaviour-preserving | no existing test's *content* changes; coverage does not drop |
-| `agent:fix` | non-empty, behavioural | the named test fails before the fix, **plus** the input that must remain allowed |
+The lane once required exactly one class label — `coverage`, `refactor`, `fix`
+— and each declared what the diff could contain. They are gone; one left on an
+issue is ignored. What a class decided is now split by who can be trusted with
+each part:
 
-The allow case is required **for `agent:fix` only**. Demanding it of every
-feature and refactor was a misreading of § Review cycle, and the friction sends
-the human back to working locally — which makes the lane unused rather than safe.
+- **Whether a RED run is owed is the human's**, read off the body a human wrote
+  and labelled — the `## Reproduction` heading above. Nothing the model writes
+  switches it off.
+- **The commit type is the model's**, written to `.agent/commit-type` as one of
+  this repo's conventional-commit types. It opens the commit subject and grants
+  nothing: no check is skipped and no path widened for any value, which is why a
+  model-chosen word is safe to take.
+- **What a class used to oblige is the reviewer's.** No one declares any more
+  that production code is untouched, that test contents are unchanged, or that
+  coverage rose, and nothing checks it. Nor does anything ask for the input that
+  must remain allowed: a reviewer holding a fix to the two-input rule of
+  § Review cycle asks for it.
 
-**Only part of that is machine-checked, and the split is stated rather than
-blurred**, because this file is copied unread into every project and a sentence
-claiming an absent guarantee is the failure § Conventions names first.
+**Only part of the contract is machine-checked, and the split is stated rather
+than blurred**, because this file is copied unread into every project and a
+sentence claiming an absent guarantee is the failure § Conventions names first.
 
 | Enforced by the workflow | Left to the human reviewing the pull request |
 | ------------------------ | -------------------------------------------- |
-| exactly one class label, and a `## Tests to land` section — checked **before** the model is invoked, so a malformed issue costs no model time | that the tests named are the tests landed |
-| `agent:fix` is refused before the model unless the lane grants a test command (`AGENT_CAN_RUN_TESTS`), and produces a non-empty RED record | that the RED run fails at the pre-fix commit, and that the allow case is present |
+| a `## Tests to land` section with content — on the issue, or on each lot of an epic — checked **before** the model is invoked | that the tests named are the tests landed |
+| a `## Reproduction` owes a RED run: its near misses, an empty one and a duplicate are refused before any spend, and so is one on an epic's body; the run is refused before the model when the implementer grants no test command (`AGENT_CAN_RUN_TESTS`), and after it when the RED record is empty | that the RED run fails at the pre-fix commit, and whether the input that must remain allowed is there |
+| `.agent/commit-type`, when present, is exactly one of the eight types — read before the reviews are paid for, and again in `publish` | that the type is the right one, and what the diff does to production code, test contents and coverage |
 | a non-empty pull request body | that the body carries both languages and the three sections |
-| the write boundary below | the production-diff and coverage-delta obligations in the table above |
-| no Anthropic credential shape, verbatim, in the pull request body, the RED record or the patch | anything encoded or split; what the model's grant exposes (`docs/agent-loop.md` § What the model may do) |
-| that the project gate is **filled in** — `make gate-ready`, checked before the model, because `gate.yml` skips `make all` and reports success while it is not | that the gate, once it runs, is testing anything |
+| the write boundary below; for an epic, every path owned by exactly one built lot or listed in `.github/agent-integrator-paths` | whether each lot is complete — the lane never closes one |
+| no Anthropic or OpenRouter key shape, verbatim, under `.agent/` or in the patch | anything encoded or split; what the model's grant exposes (`docs/agent-loop.md` § What the model may do) |
+| every model-written body posted on the pull request is neutralised — no image fetched, no raw HTML, no mention that pings | what the text says |
+| that the project gate is **filled in** (`make gate-ready`), the allowlist non-empty, and the implementer's toolchain configured — checked before the model, because `gate.yml` skips `make all` and reports success while the gate is not | that the gate, once it runs, is testing anything |
 | nothing about the gate's **verdict** | **a green gate on a bot pull request is not evidence.** The agent writes the tests, and a test runner's configuration lives in the test root it is allowed to write — a three-line `conftest.py` makes a failing suite exit 0. This is true of any contributor's pull request, human or not; it is why review exists. Read the test and configuration files the diff adds |
 
 The unenforced half needs the project's own path layout and coverage tooling,
 neither of which a skeleton has. `docs/agent-loop.md` carries it as work not yet
 built rather than as a guarantee.
 
-**An audit finding that cannot be given a class cannot be filed.**
-
 ### What a bot pull request carries
 
-step 9 in full — English then French, the three mandatory sections — plus the
-class and the assertion that passed for it, the declared tests mapped to the
-tests that now exist, and for `agent:fix` the RED run quoted with its command and
-exit status. The run is kept as a workflow **artefact** with 90-day retention.
-It is an artefact rather than a log reference because a log link is not a
-record: retention policy can be shortened org-wide, and an artefact is
-downloadable rather than something to scroll.
+step 9 in full — English then French, the three mandatory sections — as the
+prompt asks and nothing checks; for an issue owing one, the RED run with its
+command and exit status; and two comments, the automated reviews
+(`docs/agent-loop.md` § The second review). The RED run is kept in the
+`agent-patch` workflow **artefact** with 90-day retention. It is an artefact
+rather than a log reference because a log link is not a record: retention policy
+can be shortened org-wide, and an artefact is downloadable rather than something
+to scroll. An epic's pull request opens with a block the lane composes, not the
+model: every lot referenced, and the lots not built with their reasons.
+
+A pull request from the OpenCode implementer is opened as a **draft**: that path
+has not run live.
 
 **The bot does not run `make all`.** `gate.yml` on the pull request is the run of
 record, and keeping it there is what stops a second copy of that workflow's
@@ -1487,7 +1514,7 @@ request would then reach a reviewer carrying a green required check that ran no
 test and no coverage, with nothing saying so. A human author knows their own
 gate is unfilled; nobody is standing behind a bot pull request to know it. So
 the workflow asks `make gate-ready` **after the checkout and before the model**,
-and refuses with the list of unfilled targets, spending nothing. One consequence,
+and refuses with the first unfilled target, spending nothing. One consequence,
 stated because it surprises: **this skeleton cannot run its own lane** — its gate
 is placeholders by design, and a clone must fill them in first.
 
@@ -1498,13 +1525,15 @@ whole class of PRs is not is worse than a rule with a stated bound:
 
 | Skipped | Why, and what replaces it |
 | ------- | ------------------------- |
-| step 1's Codex plan challenge | the issue is the plan, and a human wrote or promoted it |
+| step 1's Codex plan challenge | the issue is the plan — for an epic, the epic and its lot briefs — and a human wrote or promoted it |
+| step 2's lot machinery, for an epic | the lots are built by sub-agents inside one run, on one runner, one credential and one time budget, each reviewed once by a read-only Claude sub-agent with no cross-challenge. **The assembled diff is built in lots, so the standing `full-review` of it in § Review cycle applies before it merges**, driven by a human |
 | step 3's fast loop | there is no author at a terminal; `gate.yml` on the PR is the only run |
-| step 7's single hand-written commit | the bot lands one machine-written commit, typed from the change class; the message names the issue and the SHA of the body the workflow validated and handed to the model |
-| The standing threshold in § full-review | a routine refactor trips it and there is no second reviewer in CI. **A bot PR over that threshold gets one before it merges**, driven by a human. The automated review the lane posts as a comment does not count: one model, one pass, no cross-challenge, and it gates nothing |
+| step 7's single hand-written commit | the bot lands one machine-written commit, typed from `.agent/commit-type` (`feat` when absent); the message names the issue, the SHA of the body the workflow validated and handed to the model, and for an epic the SHA-256 of each lot's brief |
+| The standing threshold in § full-review | a routine refactor trips it and there is no second reviewer in CI. **A bot PR over that threshold gets one before it merges**, driven by a human. The two automated reviews the lane posts as comments do not count: each is one model, one pass, no cross-challenge, and neither gates anything |
 
 Nothing about § Land is skipped. **Merging is the human's**, and a bot PR is no
-different from any other.
+different from any other — nor is closing an epic's lot issues, which the lane
+only ever references.
 
 ### The write boundary
 
@@ -1520,28 +1549,31 @@ allowlist cannot grant, whatever it says, in **two tiers**:
   case-insensitive macOS or Windows clone either.
 - **Every depth, case-folded** — `.gitattributes`, `AGENTS.md`,
   `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.github/`,
-  `.githooks/`, `.claude/`, `.codex/`, `.agents/`. These are refused everywhere
-  because a nested copy **defeats** the root one rather than duplicating it, or
-  outranks a sibling already on the list: git reads the nearest
-  `.gitattributes` for a subtree, the agents.md convention reads the nearest
-  instructions file, `AGENTS.override.md` and `CLAUDE.local.md` are read ahead
-  of their sibling `AGENTS.md`/`CLAUDE.md` by the agents that load them, and
-  directory-scoped agent, skill and plugin definitions are read out of a
+  `.githooks/`, `.claude/`, `.codex/`, `.agents/`, and OpenCode's
+  `opencode.json`, `opencode.jsonc` and `.opencode/`. These are refused
+  everywhere because a nested copy **defeats** the root one rather than
+  duplicating it, or outranks a sibling already on the list: git reads the
+  nearest `.gitattributes` for a subtree, the agents.md convention reads the
+  nearest instructions file, `AGENTS.override.md` and `CLAUDE.local.md` are
+  read ahead of their sibling `AGENTS.md`/`CLAUDE.md` by the agents that load
+  them, directory-scoped agent, skill and plugin definitions are read out of a
   nested `.claude/`, `.codex/` or `.agents/` (the last is Codex's own
   repo-scoped plugin marketplace path, a livelier payload than a scoped
-  instruction file). Case-folded because those mechanisms are case-insensitive
-  on a macOS or Windows clone, where `.GITATTRIBUTES` is the file git opens.
-  The leading dot is still required, so an ordinary `src/claude/` package is
-  untouched.
+  instruction file), and OpenCode reads the nearest config walking up to the git
+  root, merges it over the policy the lane passes it, and runs `.opencode/`
+  plugins at startup. Case-folded because those mechanisms are
+  case-insensitive on a macOS or Windows clone, where `.GITATTRIBUTES` is the
+  file git opens. The leading dot is still required, so an ordinary
+  `src/claude/` package is untouched.
 
 "Case-folded" in both tiers means **NFKC then Unicode casefold**, not ASCII
 lowercasing — APFS folds `ſ` to `s` — and without `python3` the boundary refuses
 every patch rather than fall back to ASCII (`docs/guards.md` § The fold).
 **`.github/agent-denied-names` is the project's own list** on top of both tiers:
-names refused at any depth — nested `eslint.config.*`, `go.mod`, `.gitignore`,
-`node_modules` as shipped — edited by a human, fail-closed if missing or
-malformed (`docs/agent-loop.md` § The write boundary, and why the patch is never
-applied to the worktree).
+names refused at any depth — nested `eslint.config.*`, `vite.config.*`,
+`vitest.config.*`, `go.mod`, `go.work`, `.gitignore`, `node_modules` as shipped
+— edited by a human, fail-closed if missing or malformed (`docs/agent-loop.md`
+§ The write boundary, and why the patch is never applied to the worktree).
 
 `.gitattributes` is the tier-two entry with a demonstrated escape, and the
 reason the tier exists at all: `* -diff` in `src/.gitattributes` renders every
@@ -1560,7 +1592,8 @@ ever; an allowlist refuses what nobody thought of.
 `.github/agent-write-boundary` is the guard and its own suite tests the
 behaviour — **every deny-core entry against an allowlist that grants it**, which
 is the only form of that test that can fail; run under an allowlist that does
-not grant them, all seven passed on a boundary whose deny core had been deleted.
+not grant them, all seven entries the deny core then held passed on a boundary
+whose deny core had been deleted.
 It also tests the paths that must remain **allowed** — a boundary
 that refuses legitimate work is how the lane ends up unused rather than safe.
 
@@ -1577,8 +1610,9 @@ reported 28/28 on six workflows that each broke an invariant it claimed to hold
 **What the write job may do is an allowlist, not a list of routes somebody
 remembered**. Its `run:` blocks are read as commands, not as text: lexed, split
 on the shell operators, and the **command word** of each segment allowlisted —
-plus two actions, seven `git` subcommands, two `gh` subcommands, no container,
-no service, and no shell this suite cannot read. `contents: write` grants the
+plus the actions it may use, the `git` subcommands `GIT_ALLOWED` names, the
+`gh` ones `GH_ALLOWED` names, no container, no service, and no shell this suite
+cannot read. `contents: write` grants the
 Contents API, the merges API, tags, releases and GraphQL, so enumerating the
 dangerous ones is the completeness problem the write boundary itself refuses to
 take on.
@@ -1600,7 +1634,7 @@ words adjacent. Two readers of one line that disagree are a hole on their own,
 whatever either misses separately.
 
 The `git` subcommand allowlist is what makes the ordering check finite rather
-than hopeful: of the seven allowed, only `apply` and `read-tree` write an index,
+than hopeful: of the subcommands it allows, only `apply` and `read-tree` write an index,
 so "every index write precedes the boundary read" is a claim over a closed set.
 Before it, `git send-pack` with a resolved URL reached the default branch
 (the nickname form does not — it is plumbing) and `git rm --cached -r

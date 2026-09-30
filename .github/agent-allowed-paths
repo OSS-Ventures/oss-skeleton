@@ -15,17 +15,8 @@
 # Do not grant `*.md`: that hands over `AGENTS.md`, i.e. the rules the agent is
 # judged by, in the pull request it wants merged.
 #
-# The boundary's deny core refuses these whatever this file says, because they
-# are what the gate and the guards are made of. Two tiers:
-#
-#   at the repo root only  `Makefile` and its `GNUmakefile`/`makefile` shadows
-#   at EVERY depth         `.gitattributes`, `AGENTS.md`, `CLAUDE.md`,
-#                          `.github/`, `.githooks/`, `.claude/`, `.codex/`
-#
-# The second tier is refused everywhere because a nested copy defeats the root
-# one rather than duplicating it: git reads the nearest `.gitattributes` for a
-# subtree, so `* -diff` in `src/.gitattributes` renders every file under `src/`
-# as "Binary files differ" in the pull request, and this lane leaves half its
-# contract to the human reading that diff. The first tier is root-anchored on
-# purpose: the gate is the root `Makefile`, and a nested one is an ordinary
-# build file in any project whose build recurses.
+# The boundary's deny core refuses some paths whatever this file says, because
+# they are what the gate and the guards are made of. The list and its reasons
+# live in one place, .github/agent-write-boundary (DENY_CORE, DENY_ANYWHERE),
+# plus the project-owned .github/agent-denied-names; they are not repeated here
+# so this header cannot drift from them.

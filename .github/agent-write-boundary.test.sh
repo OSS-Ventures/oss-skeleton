@@ -96,6 +96,14 @@ deny_case ".githooks/pre-push"           ".githooks/"
 deny_case ".claude/bin/docs-check"       ".claude/"
 deny_case ".codex/rules/default.rules"   ".codex/"
 deny_case ".agents/plugins/marketplace.json" ".agents/"
+# OpenCode finds project config by walking up from its working directory, so a
+# nested copy is read by any OpenCode run started beneath it — every depth,
+# against an allowlist that grants the directory.
+deny_case "opencode.json"                "opencode.json"
+deny_case "src/opencode.json"            "src/"
+deny_case "src/a/opencode.jsonc"         "src/"
+deny_case ".opencode/plugins/x.ts"       ".opencode/"
+deny_case "src/.opencode/plugins/x.ts"   "src/"
 
 # The tier-one entries are ROOT-anchored on purpose, so the nested forms of
 # those three must stay allowed — a project whose build recurses has real
@@ -170,6 +178,7 @@ KELVIN=$'\xe2\x84\xaa'     # U+212A KELVIN SIGN
 FW_G=$'\xef\xbd\x87'       # U+FF47 FULLWIDTH LATIN SMALL LETTER G
 FW_C=$'\xef\xbc\xa3'       # U+FF23 FULLWIDTH LATIN CAPITAL LETTER C
 FI_LIG=$'\xef\xac\x81'     # U+FB01 LATIN SMALL LIGATURE FI
+FW_O=$'\xef\xbc\xaf'       # U+FF2F FULLWIDTH LATIN CAPITAL LETTER O
 deny_case "src/AGENT${LONG_S}.md"          "src/"
 deny_case "src/.${FW_G}ithub/x"            "src/"
 deny_case "src/${FW_C}LAUDE.md"            "src/"
@@ -177,6 +186,12 @@ deny_case "src/.GITATTRIBUTES"             "src/"
 # Tier one folds too: a root Makefile spelled with the Kelvin sign is the gate
 # on a case-insensitive clone.
 deny_case "MA${KELVIN}EFILE"               "MA${KELVIN}EFILE"
+# The OpenCode entries fold like the rest: a case-insensitive clone opens
+# OPENCODE.JSON as opencode.json.
+deny_case "src/OPENCODE.JSON"              "src/"
+deny_case "src/${FW_O}pencode.json"         "src/"
+deny_case "src/.OPENCODE/plugins/x.ts"     "src/"
+deny_case "src/.open${FW_C}ode/plugins/x.ts" "src/"
 
 echo
 echo "agent-write-boundary — .github/agent-denied-names"
@@ -188,6 +203,12 @@ for name in eslint.config.js eslint.config.mjs eslint.config.cjs \
     deny_case "src/$name" "src/"
 done
 deny_case "src/x/go.mod"                   "src/"
+for ext in ts mts cts js mjs cjs; do
+    deny_case "src/x/vite.config.$ext"     "src/"
+    deny_case "src/x/vitest.config.$ext"   "src/"
+done
+deny_case "go.work"                        "go.work"
+deny_case "src/x/go.work"                  "src/"
 deny_case "src/.gitignore"                 "src/"
 deny_case "src/node_modules/pkg/index.js"  "src/"
 deny_case "src/ESLINT.CONFIG.JS"           "src/"
@@ -198,6 +219,14 @@ run_paths 0 "a file named like an eslint rule is allowed"    "src/eslint-rules.j
 run_paths 0 "a gitignore parser is allowed"                  "src/gitignore-parser.ts"
 run_paths 0 "a doc named after go.mod is allowed"            "src/go.mod.md"
 run_paths 0 "a directory named modules is allowed"           "src/modules/x.js"
+run_paths 0 "an OpenCode client module is allowed"           "src/opencode-client.ts"
+run_paths 0 "a vite plugin source file is allowed"           "src/vite-plugin.ts"
+run_paths 0 "a doc named after go.work is allowed"           "src/go.work.md"
+# Near-misses that CONTAIN a denied name, so a matcher comparing substrings
+# rather than whole path components would refuse them.
+run_paths 0 "a doc named after opencode.json is allowed"     "src/opencode.json.md"
+run_paths 0 "a directory named opencode (no dot) is allowed" "src/opencode/x.ts"
+run_paths 0 "a doc named after vite.config.ts is allowed"    "src/x/vite.config.ts.md"
 
 # The names file sits beside the boundary script, so a fixture needs its own
 # copy of the script to vary it — which is itself the proof that the file is
