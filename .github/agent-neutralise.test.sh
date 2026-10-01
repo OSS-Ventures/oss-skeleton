@@ -40,6 +40,16 @@ for ref in '&#64;' '&#064;' '&#0000064;' '&#x40;' '&#X40;' '&#x0040;' '&commat;'
     check "the reference $ref becomes an @ that does not ping" same "${ref}octocat" "@${ZW}octocat"
 done
 check "…before anything, not only a name" same 'a &#64; b' "a @${ZW} b"
+# Vela's inputs (its OpenRouter review's own neutraliser): a run of `!`
+# before an image, nested brackets, and a mention behind `@`, a code span, a
+# non-ASCII letter or an underscore. Each was inert here already.
+check "a reference image after two bangs is escaped" same '!![ref][r]' '!!\[ref][r]'
+check "an image with nested brackets after two bangs is escaped" same '!![a [b]](u)' '!!\[a [b]](u)'
+check "an image after three bangs is escaped" same '!!![x](u)' '!!!\[x](u)'
+check "a mention after another @ does not ping" same '@@user' "@@${ZW}user"
+check "a mention in a code span does not ping" same '`@user`' "\`@${ZW}user\`"
+check "a mention after a non-ASCII letter does not ping" same 'é@octocat' "é@${ZW}octocat"
+check "a mention after an intraword underscore does not ping" same 'x_@y_' "x_@${ZW}y_"
 check "an underscore with no @ is left alone" same 'a_b' 'a_b'
 check "another character reference is left alone" same '&amp; &#65; &#x41; &lt;' '&amp; &#65; &#x41; &lt;'
 check "…and so is one that only ends in 64" same '&#164;x &#x140;x' '&#164;x &#x140;x'

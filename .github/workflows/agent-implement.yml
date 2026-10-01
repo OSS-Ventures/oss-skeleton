@@ -45,9 +45,12 @@ jobs:
   #     never shares a runner with a Claude credential;
   #   * `agent-epic` builds an epic's ready lots with Claude Code sub-agents,
   #     holding what `agent` holds; `lots` then checks, on a fresh runner that
-  #     holds nothing, that each lot stayed inside the paths it owns;
+  #     holds only its own read token, that each lot stayed inside the paths
+  #     it owns, and composes the epic's pull request body;
+  #   * `body` composes a single issue's pull request body, holding nothing;
   #   * `review` and `openrouter-review` review, `publish` holds the write
-  #     token, `report` holds issues: write.
+  #     token, `checks` holds `actions: write` to dispatch gate.yml on the
+  #     pushed branch, `report` holds issues: write.
   # Exactly one implementer runs: their `if:`s name different runtimes, and
   # `agent` and `agent-epic` split the Claude runtime on route's `epic`.
   route:
@@ -359,7 +362,10 @@ jobs:
     # outputs are what authorise this job.
     if: needs.route.outputs.ready == 'true' && needs.route.outputs.runtime == 'claude' && needs.route.outputs.epic != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The model step's own 30 minutes, and room around it: the setup before
+    # it, and after it Collect, the upload and the diagnostics, which still
+    # run when the model step stops at its limit.
+    timeout-minutes: 45
     permissions:
       contents: read
       issues: read
@@ -377,6 +383,16 @@ jobs:
       AGENT_CAN_RUN_TESTS: 'false'
     outputs:
       collect_problem: ${{ steps.collect.outputs.problem }}
+      # Whether the model step finished, as the runner evaluated it — its
+      # `outcome`, never its `conclusion`, which continue-on-error makes
+      # `success` whatever happened — and never a file the model could write.
+      # Anything but `success` publishes the change as a draft that says so
+      # (docs/agent-loop.md § Salvaging an unfinished run).
+      model_outcome: ${{ steps.model.outcome }}
+      # The run's own result subtype (`error_max_turns`…), which
+      # agent-diagnose reduces to [a-z_]{1,40}. It is read off a file the
+      # model's code could rewrite, so it words the note and decides nothing.
+      stop_reason: ${{ steps.diagnose.outputs.subtype }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -399,7 +415,19 @@ jobs:
       #  runner's defaults — then set AGENT_TOOLCHAIN to `configured` on this
       #  job and on `route`. The model needs it to produce the RED run a
       #  `## Reproduction` issue owes; it does NOT run `make all`, which is
-      #  gate.yml's job on the resulting pull request.>
+      #  gate.yml's job on the resulting pull request, dispatched by `checks`.>
+      # <test services + migrate>: a project whose tests need a database
+      #  starts it here, never as a job `services:` — agent-workflows.test.sh refuses
+      #  every one, since an image is code on the runner holding the model
+      #  credential; a project narrowing that pin to one digest-pinned image
+      #  changes the suite with it (docs/agent-loop.md). Migrate it from the
+      #  default branch's tree, before the model, so the database the model's
+      #  tests reach is shaped by nothing it wrote.>
+      # <build cmd> / <lint cmd>: install the project's build and lint tools
+      #  here, pinned (a `go install <module>@<version>` is checksum-verified,
+      #  an `npm ci` honours the lockfile), with no secret in scope and before
+      #  the model; then grant both below, beside the test commands — the
+      #  prompt asks the model to run them before it finishes, as CI will.
 
       # After the checkout, never before it: `actions/checkout` defaults to
       # `clean: true` and deletes untracked files, so a snapshot written
@@ -429,6 +457,14 @@ jobs:
       # run), so moving the model pin means checking this CLI supports it.
       - id: model
         name: Implement the issue
+        # Its own limit, below the job's: a job stopped at its limit runs no
+        # later step, so Collect would never see the tree. A step stopped at
+        # its limit is a failed step (actions/runner StepsRunner.cs), and
+        # continue-on-error lets the job carry on to Collect, which salvages
+        # the tree as a draft rather than lose it. No lane refusal may live in
+        # a step carrying it: it would be swallowed (agent-workflows.test.sh).
+        timeout-minutes: 30
+        continue-on-error: true
         uses: anthropics/claude-code-action@756cc22e19660d20e8cc9496b4f242475a7f7790 # v1.0.235 (installs Claude Code 2.1.283)
         with:
           # Exactly one of these is set whenever this step runs — route's
@@ -471,10 +507,13 @@ jobs:
             test cannot run here, say so in the pull request body rather than
             inventing a result. Write the pull request body to
             .agent/pr-body.md, English then French, with the three mandatory
-            sections. When the issue has a `## Reproduction` section, reproduce
+            sections; write no closing keyword in it — the lane adds the line
+            that closes it. When the issue has a `## Reproduction` section, reproduce
             the bug as a failing test first and write that run to
             .agent/red-run.txt with its command and exit status, before you
-            implement the fix. Write the conventional-commit type of the change
+            implement the fix. When this lane grants you a build or a lint
+            command, run it before you finish and fix what it reports. Write
+            the conventional-commit type of the change
             — one of feat, fix, refactor, docs, test, chore, perf, ci — alone
             on one line to .agent/commit-type. Do not run git, do not push, and
             do not open a pull request: a later job does all of that.
@@ -494,12 +533,15 @@ jobs:
           #
           # 80 turns, not 40: the vela port's issue #39 finished its work in 43
           # turns and the action failed it for exceeding 40, throwing a
-          # complete patch away. The job's 30-minute timeout still bounds it.
+          # complete patch away. The step's 30-minute limit still bounds it.
           #
           # <add this project's test commands to the list, as
           #  `Bash(<test cmd>:*)` entries, and set AGENT_CAN_RUN_TESTS to 'true'
           #  on this job and on `route`: a `## Reproduction` issue owes a RED
           #  run, and the model cannot produce one without them.>
+          # <add the <build cmd> and <lint cmd> grants beside them, as
+          #  `Bash(<build cmd>:*)` and `Bash(<lint cmd>:*)`: they are not test
+          #  commands and set no flag, and agent-epic must carry the same.>
           claude_args: >-
             --max-turns 80
             --model ${{ env.AGENT_MODEL }}
@@ -562,16 +604,32 @@ jobs:
         name: Collect the patch
         env:
           REPRODUCTION: ${{ needs.route.outputs.reproduction }}
+          MODEL_OUTCOME: ${{ steps.model.outcome }}
         run: |
           # Every refusal below names itself on `problem` as well as on
           # stderr, always a fixed text and never what a file held, so
           # `report` says why rather than "a branch may exist".
-          test -s .agent/pr-body.md || {
+          #
+          # MODEL_OUTCOME is the runner's verdict on the model step, never a
+          # file. A model step that did not finish is salvaged as a draft
+          # (docs/agent-loop.md § Salvaging an unfinished run), which relaxes
+          # two checks and nothing else: a body is required, and an owed RED
+          # run held, only of a step that finished — `body` stands a fixed
+          # line in for a missing body, and its note says no RED run was
+          # held. Every other refusal below holds whatever the outcome. A
+          # cancelled run never gets here (this step keeps the implicit
+          # success()); any outcome but success or failure is refused first.
+          if [ "$MODEL_OUTCOME" != "success" ] && [ "$MODEL_OUTCOME" != "failure" ]; then
+            echo "problem=the model step neither finished nor failed, so nothing is collected" >> "$GITHUB_OUTPUT"
+            echo "refused: the model step neither finished nor failed, so nothing is collected" >&2
+            exit 1
+          fi
+          if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then
             echo "problem=the agent wrote no non-empty .agent/pr-body.md" >> "$GITHUB_OUTPUT"
             echo "the agent wrote no non-empty .agent/pr-body.md" >&2
             exit 1
-          }
-          if [ "$REPRODUCTION" = "true" ] && [ ! -s .agent/red-run.txt ]; then
+          fi
+          if [ "$MODEL_OUTCOME" = "success" ] && [ "$REPRODUCTION" = "true" ] && [ ! -s .agent/red-run.txt ]; then
             echo "problem=the issue has a ## Reproduction section, so it owes a RED run in .agent/red-run.txt" >> "$GITHUB_OUTPUT"
             echo "the issue has a ## Reproduction section, so it owes a RED run in .agent/red-run.txt" >&2
             exit 1
@@ -683,7 +741,8 @@ jobs:
     needs: route
     if: needs.route.outputs.ready == 'true' && needs.route.outputs.runtime == 'openrouter'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # As in `agent`: the model step's 30 minutes, and room around it.
+    timeout-minutes: 45
     permissions:
       contents: read
     # As on `agent`, and mirrored on `route`. AGENT_CAN_RUN_TESTS is 'true'
@@ -691,11 +750,16 @@ jobs:
     env:
       AGENT_TOOLCHAIN: placeholder
       AGENT_CAN_RUN_TESTS: 'false'
-    # `problem` is refused before the model runs; `collect_problem` after it,
-    # which `report` words differently because model time was spent.
+    # `problem` is refused before the model runs — the tree's configuration,
+    # or the binary re-checked just before it — and `collect_problem` after
+    # it, which `report` words differently because model time was spent.
     outputs:
-      problem: ${{ steps.opencode-tree.outputs.problem }}
+      problem: ${{ steps.opencode-tree.outputs.problem || steps.opencode-binary.outputs.problem }}
       collect_problem: ${{ steps.collect.outputs.problem }}
+      # As in `agent`: the runner's verdict on the model step, and the
+      # diagnostics' reduced reading of why it stopped.
+      model_outcome: ${{ steps.model.outcome }}
+      stop_reason: ${{ steps.diagnose.outputs.subtype }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -735,8 +799,8 @@ jobs:
       # this step's environment, and it runs before any toolchain step, so no
       # project install hook has run when the binary lands. The sha256 is the
       # binary's own, computed by the vela port from bin/opencode in
-      # opencode-linux-x64-1.18.33.tgz; the implement step checks it again,
-      # since a later hook could replace the file in between.
+      # opencode-linux-x64-1.18.33.tgz; `opencode-binary` checks it again,
+      # just before the model, since a later hook could replace the file.
       - id: install-opencode
         name: Install OpenCode, with no secret in its environment
         working-directory: ${{ runner.temp }}
@@ -752,6 +816,9 @@ jobs:
       # <toolchain setup goes here once the stack exists, AFTER the OpenCode
       #  install above — the versions the project pins — then set
       #  AGENT_TOOLCHAIN to `configured` on this job and on `route`.>
+      # <test services + migrate>: as in `agent` — never a job `services:`.
+      # <build cmd> / <lint cmd>: their install, as in `agent`, after the
+      #  OpenCode install; their allow rules go in the policy below.>
 
       # After the checkout, for the reason given in `agent`.
       - id: snapshot
@@ -783,10 +850,13 @@ jobs:
             test cannot run here, say so in the pull request body rather than
             inventing a result. Write the pull request body to
             .agent/pr-body.md, English then French, with the three mandatory
-            sections. When the issue has a `## Reproduction` section, reproduce
+            sections; write no closing keyword in it — the lane adds the line
+            that closes it. When the issue has a `## Reproduction` section, reproduce
             the bug as a failing test first and write that run to
             .agent/red-run.txt with its command and exit status, before you
-            implement the fix. Write the conventional-commit type of the change
+            implement the fix. When this lane grants you a build or a lint
+            command, run it before you finish and fix what it reports. Write
+            the conventional-commit type of the change
             — one of feat, fix, refactor, docs, test, chore, perf, ci — alone
             on one line to .agent/commit-type. Do not run git, do not push, and
             do not open a pull request: a later job does all of that.
@@ -820,14 +890,48 @@ jobs:
       #   * `steps` caps the build agent's model steps, as --max-turns does
       #     for Claude; `formatter` and `lsp` off, so an edit runs no
       #     project binary outside the bash rules.
+      # The binary's sha256 again, and ~/.opencode refused, after every
+      # toolchain hook has run: a hook could have replaced the file, and
+      # OpenCode reads ~/.opencode, which cannot be moved. A step of its own
+      # and without continue-on-error, because the model step carries it: a
+      # refusal there would be swallowed, read as a run that did not finish,
+      # and salvaged as a draft. Nothing runs between this step and the model
+      # step, so the file checked here is the file that runs, up to the hook
+      # residual docs/agent-loop.md names — keep it immediately before
+      # `model` (agent-workflows.test.sh holds it there).
+      - id: opencode-binary
+        name: Check the OpenCode binary again, just before it runs
+        env:
+          OPENCODE_SHA256: 0abbb7c32ab0294c0a7bfa2705f9ff0df5dce5ab721d1f00cccfe393f2a11427
+        run: |
+          bin="$RUNNER_TEMP/opencode/node_modules/opencode-linux-x64/bin/opencode"
+          if ! echo "$OPENCODE_SHA256  $bin" | sha256sum --check --strict -; then
+            problem="the OpenCode binary no longer matches its pinned sha256 once the project's install hooks had run"
+            echo "problem=$problem" >> "$GITHUB_OUTPUT"
+            echo "refused: $problem" >&2
+            exit 1
+          fi
+          if [ -e "$HOME/.opencode" ]; then
+            problem="\`~/.opencode\` exists once the project's install hooks had run, and OpenCode would load it"
+            echo "problem=$problem" >> "$GITHUB_OUTPUT"
+            echo "refused: $problem" >&2
+            exit 1
+          fi
+
       # Never --auto, --yolo or --dangerously-skip-permissions: they approve
       # every `ask`, and agent-workflows.test.sh refuses all three.
       #
       # <add this project's test commands to `bash`, AFTER its `"*": "deny"`,
       #  as `"<test cmd>*": "allow"` entries — `"npm test*"`, say — and set
       #  AGENT_CAN_RUN_TESTS to 'true' on this job and on `route`.>
+      # <add the <build cmd> and <lint cmd> rules the same way, as
+      #  `"<build cmd>*": "allow"` and `"<lint cmd>*": "allow"`.>
       - id: model
         name: Implement the issue (OpenCode through OpenRouter)
+        # As in `agent`: a limit of its own below the job's, and a failure
+        # that leaves Collect to salvage the tree.
+        timeout-minutes: 30
+        continue-on-error: true
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           MODEL: ${{ needs.route.outputs.model }}
@@ -837,7 +941,6 @@ jobs:
           OPENCODE_DISABLE_LSP_DOWNLOAD: "1"
           OPENCODE_AUTO_SHARE: "false"
           OPENCODE_DISABLE_MODELS_FETCH: "1"
-          OPENCODE_SHA256: 0abbb7c32ab0294c0a7bfa2705f9ff0df5dce5ab721d1f00cccfe393f2a11427
           OPENCODE_CONFIG_CONTENT: |
             {
               "share": "disabled",
@@ -883,15 +986,10 @@ jobs:
         # opencode.json and auto-loads plugins from its config directory, and
         # reads a cached catalogue from its cache directory — each a file a
         # hook could have planted under ~/. ~/.opencode is read too and cannot
-        # be moved, so it is refused. The binary is run by path, not through
-        # PATH, and its sha256 checked again first.
+        # be moved, so `opencode-binary` refused it. The binary is run by
+        # path, not through PATH, the one that step checked.
         run: |
           bin="$RUNNER_TEMP/opencode/node_modules/opencode-linux-x64/bin/opencode"
-          echo "$OPENCODE_SHA256  $bin" | sha256sum --check --strict -
-          if [ -e "$HOME/.opencode" ]; then
-            echo "refused: $HOME/.opencode exists, and OpenCode would load it" >&2
-            exit 1
-          fi
           home=$(mktemp -d "$RUNNER_TEMP/opencode-home.XXXXXX")
           XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" \
             XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" \
@@ -931,16 +1029,32 @@ jobs:
         name: Collect the patch
         env:
           REPRODUCTION: ${{ needs.route.outputs.reproduction }}
+          MODEL_OUTCOME: ${{ steps.model.outcome }}
         run: |
           # Every refusal below names itself on `problem` as well as on
           # stderr, always a fixed text and never what a file held, so
           # `report` says why rather than "a branch may exist".
-          test -s .agent/pr-body.md || {
+          #
+          # MODEL_OUTCOME is the runner's verdict on the model step, never a
+          # file. A model step that did not finish is salvaged as a draft
+          # (docs/agent-loop.md § Salvaging an unfinished run), which relaxes
+          # two checks and nothing else: a body is required, and an owed RED
+          # run held, only of a step that finished — `body` stands a fixed
+          # line in for a missing body, and its note says no RED run was
+          # held. Every other refusal below holds whatever the outcome. A
+          # cancelled run never gets here (this step keeps the implicit
+          # success()); any outcome but success or failure is refused first.
+          if [ "$MODEL_OUTCOME" != "success" ] && [ "$MODEL_OUTCOME" != "failure" ]; then
+            echo "problem=the model step neither finished nor failed, so nothing is collected" >> "$GITHUB_OUTPUT"
+            echo "refused: the model step neither finished nor failed, so nothing is collected" >&2
+            exit 1
+          fi
+          if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then
             echo "problem=the agent wrote no non-empty .agent/pr-body.md" >> "$GITHUB_OUTPUT"
             echo "the agent wrote no non-empty .agent/pr-body.md" >&2
             exit 1
-          }
-          if [ "$REPRODUCTION" = "true" ] && [ ! -s .agent/red-run.txt ]; then
+          fi
+          if [ "$MODEL_OUTCOME" = "success" ] && [ "$REPRODUCTION" = "true" ] && [ ! -s .agent/red-run.txt ]; then
             echo "problem=the issue has a ## Reproduction section, so it owes a RED run in .agent/red-run.txt" >> "$GITHUB_OUTPUT"
             echo "the issue has a ## Reproduction section, so it owes a RED run in .agent/red-run.txt" >&2
             exit 1
@@ -1032,19 +1146,33 @@ jobs:
           retention-days: 7
 
   # Epic mode (docs/agent-loop.md § Epic mode): one label on an epic builds
-  # every ready lot, each by a Claude Code sub-agent in a git worktree of its
-  # own, merged by the orchestrating model into one patch. The same artefact
-  # names as `agent`, so review, publish and report read whichever implementer
-  # ran. A job of its own rather than a mode of `agent`, so the single-issue
-  # job — its grant, its prompt, its 30-minute bound — stays what it is.
+  # every ready lot, each by a Claude Code sub-agent, all in the one checkout,
+  # each writing only the paths its brief owns, and nothing committed — Collect
+  # takes the working tree as the change, and `lots` decides which lots it
+  # closes by the paths each one owns. The same artefact names as `agent`, so
+  # review, publish and report read whichever implementer ran. A job of its own
+  # rather than a mode of `agent`, so the single-issue job — its grant, its
+  # prompt, its 30-minute model step — stays what it is.
+  #
+  # One checkout, not a worktree per lot: the lane's one exception to AGENTS.md
+  # step 2's worktree-per-lot rule, measured necessary — on CLI 2.1.283 every
+  # git command issued after a `cd` was refused (vela run 36706394891), so no
+  # builder could commit in a worktree of its own. The price, stated in
+  # docs/agent-loop.md: lots share one tree and its caches, see half-written
+  # neighbours, and can write inside a neighbour's ownership. `lots` does not
+  # catch that: it attributes the path to the lot that owns it, which then
+  # closes. It refuses only a path no built lot owns.
   agent-epic:
     name: agent-epic
     needs: route
     if: needs.route.outputs.ready == 'true' && needs.route.outputs.runtime == 'claude' && needs.route.outputs.epic == 'true'
     runs-on: ubuntu-latest
     # Up to AGENT_MAX_LOTS lots, in waves, each with its own review, then the
-    # assembled tree's suites: 120 minutes where one issue gets 30.
-    timeout-minutes: 120
+    # assembled tree's suites: the model step's 270 minutes where one issue
+    # gets 30 — the one bound on every sub-agent's turns together — and the
+    # job's 300 under the hosted runner's 360, the difference being what lets
+    # Collect salvage a build the limit stopped.
+    timeout-minutes: 300
     permissions:
       contents: read
       issues: read
@@ -1056,6 +1184,10 @@ jobs:
       AGENT_CAN_RUN_TESTS: 'false'
     outputs:
       collect_problem: ${{ steps.collect.outputs.problem }}
+      # As in `agent`: the runner's verdict on the model step, and the
+      # diagnostics' reduced reading of why it stopped.
+      model_outcome: ${{ steps.model.outcome }}
+      stop_reason: ${{ steps.diagnose.outputs.subtype }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -1067,8 +1199,12 @@ jobs:
         name: Set the diagnostics script aside
         run: cp .github/agent-diagnose "$RUNNER_TEMP/agent-diagnose"
 
-      # <toolchain setup goes here once the stack exists, as in `agent`; then
-      #  set AGENT_TOOLCHAIN to `configured` on this job and on `route`.>
+      # <toolchain setup goes here once the stack exists, as in `agent` — the
+      #  checkout's own dependencies, once: every lot builds in it — then set
+      #  AGENT_TOOLCHAIN to `configured` on this job and on `route`.>
+      # <test services + migrate>: as in `agent` — never a job `services:`;
+      #  one database for the whole epic, every lot's tests against it.
+      # <build cmd> / <lint cmd>: their install, as in `agent`.>
 
       # What route read and authorised: the plan, and each lot's brief. Outside
       # the checkout, so actions/checkout's clean cannot reach it.
@@ -1085,44 +1221,24 @@ jobs:
         env:
           ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
-          mkdir -p .agent/review
+          mkdir -p .agent
           printf '%s' "$ISSUE_BODY" > .agent/epic.md
           test -s .agent/epic.md
           cp "$RUNNER_TEMP/epic/plan.json" .agent/plan.json
           cp -R "$RUNNER_TEMP/epic/briefs" .agent/briefs
           test -s .agent/plan.json
 
-      # Before the model, so it needs no grant to create a worktree, install a
-      # package or set an identity. One worktree per lot INSIDE the checkout
-      # (worktrees/ is gitignored), so the read fence below still holds, each
-      # on its own `lot/<n>` branch from the event's commit. The checkout
-      # moves to a branch of its own, `agent-epic`, that the lots merge into.
-      - id: worktrees
-        name: Give every lot its own worktree
-        env:
-          LOTS: ${{ needs.route.outputs.lots }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -n "$(git check-ignore worktrees/lot-probe)"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git switch -q -c agent-epic
-          for n in $LOTS; do
-            case "$n" in
-              ''|*[!0-9]*) echo "refused: route named a lot that is not a number" >&2; exit 1 ;;
-            esac
-            git worktree add -q -b "lot/$n" "worktrees/lot-$n" HEAD
-            # <install this project's dependencies into worktrees/lot-$n here,
-            #  one copy per lot: a shared one shares caches across lots.>
-          done
-
       - id: model
         name: Build the epic's lots
+        # As in `agent`: a limit of its own, 30 minutes below the job's, and
+        # a failure that leaves Collect to salvage the lots already built.
+        timeout-minutes: 270
+        continue-on-error: true
         # The same pinned action as `agent`, for the same reasons: see there.
         uses: anthropics/claude-code-action@756cc22e19660d20e8cc9496b4f242475a7f7790 # v1.0.235 (installs Claude Code 2.1.283)
         with:
           # agent's exact expressions: the slot `route` picked, which an epic
-          # run holds for up to its 120 minutes, with no failover mid-run.
+          # run holds for up to its 270 minutes, with no failover mid-run.
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN{0}', needs.route.outputs.slot)] }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -1138,61 +1254,71 @@ jobs:
             a body edited after the label landed has been reviewed by nobody.
             .agent/plan.json names the base commit, the lots to build — each
             with its wave, the paths it owns and whether it owes a RED run —
-            and the lots skipped, with why. Each lot already has a git worktree
-            at worktrees/lot-<n> on branch lot/<n>, and the checkout is on
-            branch agent-epic. Every Bash command you run starts from the
-            checkout root. Work wave by wave, lowest first. Before a wave after
-            the first, bring each of its worktrees up to date with
-            `cd worktrees/lot-<n> && git merge --no-edit agent-epic`. Then
-            spawn one lot-builder sub-agent per lot of the wave, all of them in
-            a single message, telling each its lot number, its worktree, its
-            brief file, the seams it must honour from the epic, and whether it
-            owes a RED run; never set a model, an isolation or
-            run_in_background on a sub-agent. A lot that owes one reproduces
-            the bug as a failing test first and writes that run to
+            and the lots skipped, with why. Every lot builds in this one
+            checkout: there is no worktree and no lot branch, and nothing is
+            committed — a later job takes the working tree as the change, and
+            decides which lots it closes by the paths each one owns. Every Bash
+            command you run starts from the checkout root. Work wave by wave,
+            lowest first; a later wave builds on the tree as the earlier waves
+            left it. For each wave, spawn one lot-builder sub-agent per lot,
+            all of them in a single message, telling each its lot number, its
+            brief file, the paths it owns, the seams it must honour from the
+            epic, and whether it owes a RED run; never set a model, an
+            isolation or run_in_background on a sub-agent. A lot that owes one
+            reproduces the bug as a failing test first and writes that run to
             .agent/red-run-<n>.txt with its command and exit status, before the
-            fix. When a wave's builders have returned, write each lot's diff
-            with `git diff agent-epic...lot/<n> > .agent/review/lot-<n>.diff`
-            and spawn one lot-reviewer per lot, in a single message; check each
-            finding against the code, fix what survives in that lot's worktree
-            and commit it there. Then merge the wave's branches into agent-epic
-            in issue order, each once its builder and your fixes are
-            committed, with `git merge --no-ff --no-edit lot/<n>`: resolve a
-            conflict only in a file listed in .github/agent-integrator-paths
-            (a path no built lot owns and not listed there refuses the whole
-            run), and abort the merge of a lot whose conflict is in a file a
-            lot owns, reporting it. After the last wave, run the tests the
-            assembled change touches that this lane grants you, each command on
-            its own with no pipe and no `;` or `&&` chain after it; when a test
-            cannot run here, say so in the pull request body rather than
-            inventing a result. Write the pull request body to
-            .agent/pr-body.md, English then French, with the three mandatory
-            sections, one part per lot built, what failed and why; the lane
-            adds a reference to every lot for a human to close, and the lots
-            it skipped. Write the
-            conventional-commit type of the whole change — one of feat, fix,
-            refactor, docs, test, chore, perf, ci — alone on one line to
-            .agent/commit-type. Do not push, do not open a pull request, and do
-            not create or delete a branch or a worktree: a later job does what
-            remains.
-          # agent's grant, entry for entry, plus what building in lots needs:
-          # the two sub-agents defined in --agents, `cd` into a lot's worktree,
-          # and the git subcommands that commit a lot and merge it. No push, no
-          # worktree, no branch, no install.
+            fix. The files listed in .github/agent-integrator-paths are yours,
+            never a builder's: when a wave's builders have returned, make the
+            edits to them they report needing. After the last wave you finish
+            the integration: every registry line a lot reported is written, and
+            the integration lot, when the plan has one, has wired what the
+            other lots built — a lot's file only through that lot, never a path
+            no lot owns. Then spawn one lot-reviewer per lot of the wave, in a
+            single message, naming its brief and the file holding its diff:
+            write that file first with
+            git diff --output=.agent/review-lot-<n>.diff <base> -- <the paths the lot owns>,
+            base being .agent/plan.json's, and name as well any file the lot
+            created, which that diff does not show (git status lists them
+            untracked); check each finding against the code and fix what
+            survives, inside that lot's own paths. A path no built lot owns and
+            not listed in .github/agent-integrator-paths refuses the whole run,
+            so neither you nor a builder writes anywhere else. After the last
+            wave, run the tests the assembled change touches that this lane
+            grants you, each command on its own with no pipe and no `;` or `&&`
+            chain after it; when a test cannot run here, say so in the pull
+            request body rather than inventing a result. When this lane grants
+            you a build or a lint command, run it before you finish and fix
+            what it reports. Write the pull request body to .agent/pr-body.md,
+            English then French, with the three mandatory sections, one part
+            per lot built, what failed and why; write no closing keyword in it —
+            the lane adds which issues it closes and the lots it skipped. Write
+            the conventional-commit type of the whole change — one of feat,
+            fix, refactor, docs, test, chore, perf, ci — alone on one line to
+            .agent/commit-type. Run no git command that writes — no add,
+            commit, stash, checkout, reset, merge, branch or push — and do not
+            open a pull request: a later job does what remains.
+          # agent's grant, entry for entry, plus what building in lots needs
+          # and nothing else: the two sub-agents defined in --agents, and the
+          # git subcommands that write no history, which the orchestrator lists
+          # a lot's changes with. Nothing commits, so no git subcommand that
+          # writes: vela's run 36706394891 had the CLI refuse every git command
+          # after a `cd`, which is what ended per-lot worktrees and branches.
+          # No push, no branch, no install. `Bash(git status *)` also matches a
+          # bare `git status`.
           #
-          # **This grant is code execution, and the lane accepts it as such**
-          # (human decision, 2026-09-30). acceptEdits lets the model write any
-          # file under the checkout, worktrees/ included, and every granted git
-          # subcommand honours executable config from the repository it finds
-          # from its cwd — core.fsmonitor, core.editor, diff.external, filter
-          # and merge drivers — so a planted repository or a rewritten
-          # worktrees/lot-N/.git pointer runs a command of the model's choosing
-          # (reproduced on git 2.50.1). `git log/diff --output=` writes any
-          # path and `git diff --no-index` reads outside the read fence. The
-          # scrub is off, so such a command holds this job's model credential,
-          # and the runner has egress. What bounds it is the same as for a
-          # granted test command: no write token here, and publish's boundary
-          # on the patch. docs/agent-loop.md says so.
+          # **Writing no history is not read-only, and the lane accepts what
+          # is left as code execution** (human decision, 2026-09-30). acceptEdits
+          # lets the model write any file under the checkout, and every granted
+          # git subcommand honours executable config from the repository it
+          # finds from its cwd — `git status` runs core.fsmonitor, `git diff`
+          # runs diff.external and textconv drivers — so a planted repository
+          # config runs a command of the model's choosing (reproduced on git
+          # 2.50.1). `git diff/log --output=` writes any path, and `git diff
+          # --no-index` reads outside the read fence. The scrub is off, so such
+          # a command holds this job's model credential, and the runner has
+          # egress. What bounds it is the same as for a granted test command:
+          # no write token here, and publish's boundary on the patch.
+          # docs/agent-loop.md says so.
           #
           # --agents pins each sub-agent's model and turn budget in its own
           # definition. An `Agent(<name>)` ALLOW rule gates nothing — the Agent
@@ -1204,16 +1330,23 @@ jobs:
           # .claude/agents/ — the suite holds that list to the directory. The
           # reviewer gets the file tools only.
           #
-          # --max-turns 150 is the orchestrator's: whether the CLI also counts
-          # a sub-agent's turns against it is not stated by the docs.
-          # <the project's Bash(<test cmd>:*) entries go here too, the same as
-          #  agent's: the suite requires the two grants to agree.>
+          # --max-turns 400 is the orchestrator's: vela's run 36706394891 ended
+          # at 132 of them across 456 tool calls, which suggests the CLI does
+          # not count a sub-agent's turns against it (one run; the docs do not
+          # say).
+          # <the project's Bash(<test cmd>:*) entries go here too, and its
+          #  <build cmd> and <lint cmd> grants, the same as agent's: the suite
+          #  requires the two grants to agree.>
+          # <formatter grant>: a formatter the builders run on their own paths,
+          #  `Bash(<formatter>:*)`, may be added here alone — the one exception
+          #  to that agreement, listed in agent-workflows.test.sh's
+          #  EPIC_FORMATTER_GRANTS when it is added. It is not a test command.
           claude_args: >-
-            --max-turns 150
+            --max-turns 400
             --model ${{ env.AGENT_MODEL }}
             --permission-mode acceptEdits
-            --agents '{"lot-builder":{"description":"Builds one lot of an epic in its own git worktree and commits it on that lot branch.","prompt":"You build exactly one lot of an epic, inside the git worktree the caller names and nowhere else. Every Bash command starts with cd worktrees/lot-N and runs one command after it, with no pipe and no further chain: your shell does not keep a directory between calls. Read the brief, implement it, land the tests it names and run the ones this lane grants you. When the caller says a RED run is owed, reproduce the bug as a failing test first and put that run, its command and its exit status, in .agent/red-run-N.txt at the checkout root before the fix: that file is the one path outside the worktree you may touch. Commit on the lot branch with git add and git commit from the worktree. Never push, never create or delete a branch or a worktree, never touch another lot.","model":"claude-opus-5-5","maxTurns":80},"lot-reviewer":{"description":"Reviews one lot diff against its brief, read-only.","prompt":"You review one lot of an epic, read-only: its brief, its diff in the file the caller names, and the files it touches in its worktree. Report correctness bugs, tests that would pass without the code they claim to test, changes outside the brief or outside the paths it owns, and breaks of AGENTS.md, each with file, line and severity, most severe first; say plainly when there is nothing.","model":"claude-opus-5-5","maxTurns":30,"tools":["Read","Glob","Grep"]}}'
-            --allowedTools "Read,Glob,Grep,Agent(lot-builder),Agent(lot-reviewer),Bash(cd worktrees/*),Bash(git add *),Bash(git commit *),Bash(git merge *),Bash(git status *),Bash(git diff *),Bash(git log *)"
+            --agents '{"lot-builder":{"description":"Builds one lot of an epic in the shared checkout, writing only the paths it owns.","prompt":"You build exactly one lot of an epic, in the one checkout every lot of the epic shares. Write only the paths the brief lists under Owns; the one other path you may write is .agent/red-run-N.txt, when the caller says a RED run is owed: reproduce the bug as a failing test first and put that run, its command and its exit status, there before the fix. Read the brief, implement it, land the tests it names and run the ones this lane grants you. Every Bash command starts at the checkout root: run one command, with no pipe and no chain. Another lot of your wave is writing its own paths at the same moment, so a failure in a file you do not own is for you to report, not to fix. Never write a file listed in .github/agent-integrator-paths: name the change you need there in your report and the caller makes it. Never run a git command that writes, never push, never touch a path another lot owns.","model":"claude-opus-5-5","maxTurns":80},"lot-reviewer":{"description":"Reviews one lot against its brief, read-only.","prompt":"You review one lot of an epic, read-only: its brief, which lists the paths it owns, the file holding the lot diff against the epic base, which shows what it removed as well as what it added, and any new file the caller names, read whole. Report correctness bugs, tests that would pass without the code they claim to test, work the brief asks for that is missing, changes outside the paths it owns, and breaks of AGENTS.md, each with file, line and severity, most severe first; say plainly when there is nothing.","model":"claude-opus-5-5","maxTurns":30,"tools":["Read","Glob","Grep"]}}'
+            --allowedTools "Read,Glob,Grep,Agent(lot-builder),Agent(lot-reviewer),Bash(git status *),Bash(git diff *),Bash(git log *)"
             --disallowedTools "Agent(model:*),Agent(isolation:*),Agent(run_in_background:true),Agent(general-purpose),Agent(Explore),Agent(Plan),Agent(claude),Agent(statusline-setup),Agent(claude-code-guide),Agent(oss-reviewer)"
           # agent's read fence, plus six environment variables the CLI reads
           # from settings: sub-agents in the foreground (a background one in a
@@ -1221,8 +1354,8 @@ jobs:
           # sub-agent spawning its own, every sub-agent on the pinned model
           # whatever its definition or the call says (SUBAGENT_MODEL with
           # _FORCE), no built-in agent type at all, and the orchestrator's
-          # shell back at the checkout root after each command, so a
-          # `cd worktrees/…` never leaks into the merge that follows it.
+          # shell back at the checkout root after each command, so a `cd`
+          # never leaks into the next call.
           # Pinned exactly by agent-workflows.test.sh.
           settings: '{"permissions":{"blockReadsOutsideWorkingDirectories":true},"env":{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1","CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH":"1","CLAUDE_CODE_SUBAGENT_MODEL":"claude-opus-5-5","CLAUDE_CODE_SUBAGENT_MODEL_FORCE":"1","CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS":"1","CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR":"1"}}'
 
@@ -1253,27 +1386,38 @@ jobs:
             echo "DYLD_FRAMEWORK_PATH="
           } >> "$GITHUB_ENV"
 
-      # agent's Collect, against the event's commit rather than HEAD — the
-      # model committed its merges — and with worktrees/ left out: it holds the
-      # lots' own checkouts, not the change. The RED runs owed come from
-      # route's output, read off the briefs a human wrote. Nothing here says
-      # which lot a path belongs to, or whether a lot landed: `lots` decides
-      # both from route's plan, and never from this runner, whose git history
-      # is the model's to write.
+      # agent's Collect, staging the working tree every lot wrote, and diffing
+      # it against the event's commit, which nothing on this runner commits
+      # past. worktrees/ is gitignored, so `add -A` skips it with no exclude —
+      # an exclude naming it made git refuse the whole add, which failed every
+      # epic Collect with a worktrees/ present. Which lot a path belongs to,
+      # and so which lots the pull request closes, is decided in `lots` by the
+      # paths each brief owns, never here. The RED runs owed come from route's
+      # output, read off the briefs a human wrote, and are held only when the
+      # model step finished: an unfinished build is salvaged as a draft that
+      # says it was not held.
       - id: collect
         name: Collect the patch
         env:
           BASE: ${{ github.sha }}
           RED_LOTS: ${{ needs.route.outputs.red_lots }}
+          MODEL_OUTCOME: ${{ steps.model.outcome }}
         run: |
-          # Every refusal names itself on `problem`, a fixed text, as in `agent`.
-          test -s .agent/pr-body.md || {
+          # Every refusal names itself on `problem`, a fixed text, and the
+          # outcome relaxes the body and the RED runs and nothing else, as in
+          # `agent`.
+          if [ "$MODEL_OUTCOME" != "success" ] && [ "$MODEL_OUTCOME" != "failure" ]; then
+            echo "problem=the model step neither finished nor failed, so nothing is collected" >> "$GITHUB_OUTPUT"
+            echo "refused: the model step neither finished nor failed, so nothing is collected" >&2
+            exit 1
+          fi
+          if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then
             echo "problem=the agent wrote no non-empty .agent/pr-body.md" >> "$GITHUB_OUTPUT"
             echo "the agent wrote no non-empty .agent/pr-body.md" >&2
             exit 1
-          }
+          fi
           for n in $RED_LOTS; do
-            if [ ! -s ".agent/red-run-$n.txt" ]; then
+            if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s ".agent/red-run-$n.txt" ]; then
               echo "problem=a lot with a ## Reproduction section wrote no RED run to .agent/red-run-<n>.txt" >> "$GITHUB_OUTPUT"
               echo "lot #$n has a ## Reproduction section, so it owes a RED run in .agent/red-run-$n.txt" >&2
               exit 1
@@ -1292,8 +1436,8 @@ jobs:
               exit 1
             fi
           fi
-          git add -A -- . ':(exclude).agent' ':(exclude)worktrees'
-          git diff --cached --binary "$BASE" -- . ':(exclude).agent' ':(exclude)worktrees' > .agent/agent.patch
+          git add -A -- . ':(exclude).agent'
+          git diff --cached --binary "$BASE" > .agent/agent.patch
           test -s .agent/agent.patch || {
             echo "problem=the agent produced no change" >> "$GITHUB_OUTPUT"
             echo "the agent produced no change" >&2
@@ -1301,10 +1445,12 @@ jobs:
           }
           # The tripwire and the link refusal are agent's, line for line; the
           # handover files are dropped first for the same reason the issue
-          # body is there — no job reads the artefact's copy.
+          # body is there — no job reads the artefact's copy. The lot review
+          # diffs, .agent/review-lot-<n>.diff, stay: they are the reviewers'
+          # evidence, and ride in the artefact.
           rm -f .agent/issue-body.md
           rm -f .agent/epic.md .agent/plan.json
-          rm -rf .agent/briefs .agent/review
+          rm -rf .agent/briefs
           links=$(find .agent -type l) || { echo "problem=could not list .agent/ for symbolic links" >> "$GITHUB_OUTPUT"; echo "refused: could not list .agent/ for symbolic links" >&2; exit 1; }
           if [ -n "$links" ]; then
             echo "problem=.agent/ holds a symbolic link; nothing from this run is uploaded" >> "$GITHUB_OUTPUT"
@@ -1313,7 +1459,7 @@ jobs:
           fi
           shape='(^|[^A-Za-z0-9_-])sk-(ant|or)-[A-Za-z0-9._~+/=-]{8,}'
           text_patch=$(mktemp)
-          git diff --cached --text "$BASE" -- . ':(exclude).agent' ':(exclude)worktrees' > "$text_patch"
+          git diff --cached --text "$BASE" > "$text_patch"
           for pair in ".agent:a file under .agent/" "$text_patch:the staged patch"; do
             target=${pair%%:*}
             label=${pair#*:}
@@ -1374,7 +1520,8 @@ jobs:
     # `publish`.
     if: ${{ !cancelled() && needs.route.outputs.ready == 'true' && (needs.agent.result == 'success' || needs.agent-opencode.result == 'success' || needs.agent-epic.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Sized for an epic's assembled diff; one issue's review ends well inside it.
+    timeout-minutes: 45
     permissions:
       contents: read
     # The model every Claude step runs; agent-workflows.test.sh checks the
@@ -1478,9 +1625,12 @@ jobs:
           # review.md in the checkout. agent-workflows.test.sh holds these
           # flags to an allowlist: --tools, --settings, --mcp-config and
           # --add-dir each widen what --restricted leaves.
+          #
+          # 150 turns: a vela review of an epic's assembled diff finished in 67
+          # against a cap of 60, and the action threw the finished review away.
           claude_args: >-
             --model ${{ env.AGENT_MODEL }}
-            --max-turns 30
+            --max-turns 150
             --restricted
             --strict-mcp-config
             --permission-mode acceptEdits
@@ -1589,21 +1739,30 @@ jobs:
           retention-days: 90
 
   # Epic mode: whose is each path? On a fresh runner from the default branch,
-  # holding no secret and no write token, and running no model and no project
-  # code — only the tested script and `git` on a throwaway index. Every path
-  # of the assembled patch must be covered by exactly one built lot's
-  # `### Owns` (route's plan) or by .github/agent-integrator-paths; any other
-  # refuses. It also composes the pull request's body, a `Refs` line per lot
-  # (never `Closes`: a human closes each lot). `publish`'s write boundary over the same patch still decides what may
-  # be pushed.
+  # holding no secret but its own read token and no write token, and running
+  # no model and no project code — only the tested script and `git` on a
+  # throwaway index. Every path of the assembled patch must be covered by
+  # exactly one built lot's `### Owns` (route's plan) or by
+  # .github/agent-integrator-paths; any other refuses. Attribution is by
+  # declared ownership, never by the git history the model wrote: every lot
+  # built in the one checkout, so a lot landed exactly when the patch touches
+  # a path it owns, and that alone closes it. It also composes the pull
+  # request's body — the lane's block first, its `Closes`/`Refs` lines, then
+  # the model's text with its closing keywords neutralised. `publish`'s write
+  # boundary over the same patch still decides what may be pushed.
   lots:
     name: lots
     needs: [route, agent-epic]
     if: needs.route.outputs.epic == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # `issues: read` is for the epic's own closing line: whether it closes is
+    # the state of everything it lists as the body is composed, re-read here,
+    # not route's read. A permission is job-wide, never step-local, so the
+    # whole job holds it; only the check step is handed the token.
     permissions:
       contents: read
+      issues: read
     outputs:
       problem: ${{ steps.check.outputs.problem }}
     steps:
@@ -1611,6 +1770,8 @@ jobs:
         with:
           persist-credentials: false
 
+      # The raw artefact, read as data: the patch and the model's body.
+      # Nothing in it is run, and no status file in it is read.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: agent-patch
@@ -1621,42 +1782,72 @@ jobs:
           name: agent-epic
           path: ${{ runner.temp }}/epic
 
-      # The script reads each lot's status from lots.txt in the directory it
-      # is handed, and the status picks the lot's `Refs` line — no status
-      # closes a lot. The implementer's runner is the only place a lot branch
-      # exists, and its git history is the model's to write, so a status read
-      # there is the model attesting its own work. So the directory is built
-      # here: the patch and the body from the artefact, as data, and lots.txt
-      # from route's lot list alone — every built lot `unverified`, because
-      # nothing on this runner can tell a complete lot from a partial one, and
-      # a `Closes` on a partial lot shuts a live plan when it merges (AGENTS.md
-      # § Land). A human closes each lot after reading; a model-written
-      # lots.txt in the artefact is never read.
-      - id: trusted
-        name: Hand the lots check the patch, the body and route's lot list only
-        env:
-          LOTS: ${{ needs.route.outputs.lots }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/lots-in"
-          cp "$RUNNER_TEMP/agent/agent.patch" "$RUNNER_TEMP/lots-in/agent.patch"
-          cp "$RUNNER_TEMP/agent/pr-body.md" "$RUNNER_TEMP/lots-in/pr-body.md"
-          printf '' > "$RUNNER_TEMP/lots-in/lots.txt"
-          for n in $LOTS; do
-            if [ -n "${n//[0-9]/}" ]; then
-              echo "refused: route named a lot that is not a number" >&2
-              exit 1
-            fi
-            printf '%s unverified\n' "$n" >> "$RUNNER_TEMP/lots-in/lots.txt"
-          done
-
+      # MODEL_OUTCOME and STOP_REASON are the implementer's job outputs — the
+      # runner's verdict on its model step, never a file — and anything but
+      # `success` opens the body with the lane's note that the run did not
+      # finish, and closes no lot and not the epic.
       - id: check
         name: Hold every lot to the paths its brief owns
-        run: python3 -I .github/agent-plan-epic lots "$RUNNER_TEMP/epic" "$RUNNER_TEMP/lots-in" "$RUNNER_TEMP/lots"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          MODEL_OUTCOME: ${{ needs.agent-epic.outputs.model_outcome }}
+          STOP_REASON: ${{ needs.agent-epic.outputs.stop_reason }}
+        run: python3 -I .github/agent-plan-epic lots "$RUNNER_TEMP/epic" "$RUNNER_TEMP/agent" "$RUNNER_TEMP/lots"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: agent-lots
           path: ${{ runner.temp }}/lots/pr-body.md
+          if-no-files-found: error
+          retention-days: 90
+
+  # The single-issue body, composed as `lots` composes an epic's and by the same
+  # function: the lane's block first, closing the event's issue — the only
+  # `Closes` the pull request carries — then the model's text with its closing
+  # keywords rewritten. A job and not a step of `publish`, because it is a
+  # program reading model-authored text, and `publish` — which holds the push
+  # token — runs only the allowlisted commands agent-workflows.test.sh pins.
+  # Here it holds nothing: a checkout of the default branch with no
+  # credential, the patch artefact, and the event's issue number, never the
+  # model's.
+  body:
+    name: body
+    needs: [route, agent, agent-opencode]
+    if: ${{ !cancelled() && needs.route.outputs.ready == 'true' && needs.route.outputs.epic != 'true' && (needs.agent.result == 'success' || needs.agent-opencode.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      problem: ${{ steps.compose.outputs.problem }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: agent-patch
+          path: ${{ runner.temp }}/agent
+
+      # MODEL_OUTCOME and STOP_REASON are the implementer's job outputs, as in
+      # `lots`: anything but `success` opens the body with the lane's note and
+      # references the issue rather than closing it. A finished run that left
+      # no body is refused here, its reason on `problem`.
+      - id: compose
+        name: Close the labelled issue, and nothing the model named
+        env:
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          MODEL_OUTCOME: ${{ needs.agent.outputs.model_outcome || needs.agent-opencode.outputs.model_outcome }}
+          STOP_REASON: ${{ needs.agent.outputs.stop_reason || needs.agent-opencode.outputs.stop_reason }}
+          REPRODUCTION: ${{ needs.route.outputs.reproduction }}
+        run: python3 -I .github/agent-plan-epic single "$RUNNER_TEMP/agent" "$RUNNER_TEMP/body"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-body
+          path: ${{ runner.temp }}/body/pr-body.md
           if-no-files-found: error
           retention-days: 90
 
@@ -1666,13 +1857,15 @@ jobs:
   # unavailable on these repositories and .githooks/ is inert in a runner.
   publish:
     name: publish
-    needs: [route, agent, agent-opencode, agent-epic, lots, review, openrouter-review]
+    needs: [route, agent, agent-opencode, agent-epic, lots, body, review, openrouter-review]
     # `!cancelled()` so a review that failed or was skipped still publishes: a
     # reviewer out of turns must not throw away a good patch. Dropping the
-    # implicit success() makes the implementers' results load-bearing — and,
-    # for an epic, the `lots` verdict too: a lot outside its paths publishes
-    # nothing.
-    if: ${{ !cancelled() && needs.route.outputs.ready == 'true' && (needs.agent.result == 'success' || needs.agent-opencode.result == 'success' || (needs.agent-epic.result == 'success' && needs.lots.result == 'success')) }}
+    # implicit success() makes the implementers' results load-bearing — and
+    # the composed body's: `body` for one issue, `lots` for an epic, where a
+    # lot outside its paths publishes nothing. An integrity refusal anywhere
+    # before — Collect's, `body`'s, `lots'` — fails that job, so nothing is
+    # published whatever the model step's outcome was.
+    if: ${{ !cancelled() && needs.route.outputs.ready == 'true' && (((needs.agent.result == 'success' || needs.agent-opencode.result == 'success') && needs.body.result == 'success') || (needs.agent-epic.result == 'success' && needs.lots.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -1690,6 +1883,23 @@ jobs:
         with:
           name: agent-patch
           path: .agent
+
+      # The body the pull request opens with is never the model's file: it is
+      # the one `body` (one issue) or `lots` (an epic) composed — the lane's
+      # block first, its closing lines built from numbers, the model's own
+      # closing keywords neutralised. Either lands in `.agent-pr/`, before the
+      # tripwire, which scans it. A missing artefact fails the download, and
+      # so the job: nothing is published without a composed body.
+      - if: needs.route.outputs.epic != 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: agent-body
+          path: .agent-pr
+      - if: needs.route.outputs.epic == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: agent-lots
+          path: .agent-pr
 
       # route refused this issue before any spend when the cap was already
       # reached; this is the re-check, since other runs may have opened pull
@@ -1742,20 +1952,21 @@ jobs:
 
       # The authoritative copy of the implementers' tripwire, on a fresh
       # runner from the default branch: an Anthropic or OpenRouter key shape
-      # anywhere under .agent/ (the pull request body, the RED record, the
-      # patch as uploaded) or in the verified tree's diff read as text refuses
-      # the push. The two review comments posted later are not scanned. The
-      # message names where, never the match. It catches a key written
-      # verbatim or by accident; one the model encoded or split passes.
+      # anywhere under .agent/ (the model's body, the RED record, the patch as
+      # uploaded), under .agent-pr/ (the body the pull request opens with) or
+      # in the verified tree's diff read as text refuses the push. The two
+      # review comments posted later are not scanned. The message names
+      # where, never the match. It catches a key written verbatim or by
+      # accident; one the model encoded or split passes.
       - name: Refuse a credential shape in .agent/ and the verified diff
         run: |
           export GIT_INDEX_FILE="$RUNNER_TEMP/agent.idx"
           shape='(^|[^A-Za-z0-9_-])sk-(ant|or)-[A-Za-z0-9._~+/=-]{8,}'
           git diff-index --cached -p --text --no-renames HEAD > "$RUNNER_TEMP/agent-text.patch"
           status=0
-          LC_ALL=C grep -raEq -- "$shape" .agent || status=$?
+          LC_ALL=C grep -raEq -- "$shape" .agent .agent-pr || status=$?
           if [ "$status" -ne 1 ]; then
-            echo "refused: a file under .agent/ holds a credential shape, or could not be scanned; nothing is published" >&2
+            echo "refused: a file under .agent/ or .agent-pr/ holds a credential shape, or could not be scanned; nothing is published" >&2
             exit 1
           fi
           status=0
@@ -1823,17 +2034,13 @@ jobs:
         run: |
           git push origin "$COMMIT:refs/heads/agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}"
 
-      # Epic mode: the body `lots` composed — its record first, a `Refs` line
-      # per lot and the lots not built, then the model's own, its closing
-      # keywords neutralised.
-      - if: needs.route.outputs.epic == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: agent-lots
-          path: .agent-lots
-
-      # A draft from OpenCode, whose path has not run live on this skeleton:
-      # agent-workflows.test.sh asserts --draft exactly on that branch. Every
+      # One draft rule, here and nowhere else: a draft from OpenCode, whose
+      # path has not run live on this skeleton, and a draft from any
+      # implementer whose model step did not finish (docs/agent-loop.md
+      # § Salvaging an unfinished run) — MODEL_OUTCOME is that job's output,
+      # the runner's own verdict, and anything but `success`, absent
+      # included, drafts. agent-workflows.test.sh pins its two branches and
+      # its env; agent-regressions.test.py runs both against a fake gh. Every
       # body this job posts — this one and both reviews — is model-authored
       # markdown GitHub renders, so none is posted from its artefact:
       # .github/agent-neutralise, from this clean checkout, writes it inert
@@ -1847,18 +2054,13 @@ jobs:
           BASE: ${{ github.event.repository.default_branch }}
           BRANCH: agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}
           RUNTIME: ${{ needs.route.outputs.runtime }}
-          EPIC: ${{ needs.route.outputs.epic }}
+          MODEL_OUTCOME: ${{ needs.agent.outputs.model_outcome || needs.agent-opencode.outputs.model_outcome || needs.agent-epic.outputs.model_outcome }}
         run: |
-          if [ "$RUNTIME" = "openrouter" ]; then
-            python3 -I .github/agent-neutralise < .agent/pr-body.md > "$RUNNER_TEMP/posted-pr-body.md"
+          python3 -I .github/agent-neutralise < .agent-pr/pr-body.md > "$RUNNER_TEMP/posted-pr-body.md"
+          if [ "$RUNTIME" = "openrouter" ] || [ "$MODEL_OUTCOME" != "success" ]; then
             url=$(gh pr create --draft --base "$BASE" --head "$BRANCH" \
               --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/posted-pr-body.md")
-          elif [ "$EPIC" = "true" ]; then
-            python3 -I .github/agent-neutralise < .agent-lots/pr-body.md > "$RUNNER_TEMP/posted-pr-body.md"
-            url=$(gh pr create --base "$BASE" --head "$BRANCH" \
-              --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/posted-pr-body.md")
           else
-            python3 -I .github/agent-neutralise < .agent/pr-body.md > "$RUNNER_TEMP/posted-pr-body.md"
             url=$(gh pr create --base "$BASE" --head "$BRANCH" \
               --title "$ISSUE_TITLE" --body-file "$RUNNER_TEMP/posted-pr-body.md")
           fi
@@ -1915,15 +2117,52 @@ jobs:
             gh pr comment "$PR_URL" --body "No OpenRouter review: the openrouter-review job did not finish (run: $RUN_URL)."
           fi
 
+  # CI on the pull request just opened. A pull request GITHUB_TOKEN opens
+  # starts its pull_request runs in an approval-required state
+  # (`action_required`), which shows on the pull request as no check at all
+  # until somebody clicks "Approve workflows to run" (vela PR #102). A
+  # workflow_dispatch from GITHUB_TOKEN is the exception GitHub makes: it
+  # always creates a run, on the last commit of the ref it names — the commit
+  # `publish` just pushed — and gate.yml posts that run's verdict on the commit
+  # as a status (docs/agent-loop.md § CI on the lane's pull request). The
+  # dispatched gate tests the branch head, not GitHub's merge ref with the
+  # latest default branch, and runs after `publish`, never before it: model-
+  # written code runs in CI here with no approval click, which is why gate.yml
+  # holds no secret and the write boundary refuses any edit to it.
+  #
+  # A job of its own because `actions: write` is the one thing it holds — not
+  # the push token, nothing else: no checkout, no project code, one `gh` call.
+  # The branch is the literal one `publish` pushed, from the event and the run
+  # id, never a job output. It cannot fail the lane: `report` words its
+  # result. `!cancelled()` because a bare condition keeps the implicit
+  # success(), which reads every job upstream: two implementers are always
+  # skipped, so it was false on every run (vela run 36836058581).
+  checks:
+    name: checks
+    needs: [publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Run the gate on the pushed commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}
+        run: gh workflow run gate.yml --ref "$BRANCH"
+
   # Reporting needs `issues: write`, which none of the jobs above may hold:
   # `route` holds every model credential, the implementers run a model and the
   # project toolchain, the reviewers hold a model credential, `publish` holds
-  # the push token. So it is a job that holds nothing else — no checkout, no
-  # secrets, no project code — and exists only to make a failure visible on the
-  # issue instead of only in a red run nobody is watching.
+  # the push token, `checks` the dispatch. So it is a job that holds nothing
+  # else — no checkout, no secrets, no project code — and exists only to make
+  # a failure visible on the issue instead of only in a red run nobody is
+  # watching.
   report:
     name: report
-    needs: [route, agent, agent-opencode, agent-epic, lots, publish]
+    needs: [route, agent, agent-opencode, agent-epic, lots, body, publish, checks]
     # `ready == 'true'` covers every refusal after the lane was configured;
     # `problem != ''` also lets through the refusals that set ready=false on
     # purpose — a runtime label refused, both Claude credentials configured at
@@ -1944,11 +2183,14 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           CONTRACT_PROBLEM: ${{ needs.route.outputs.problem || needs.agent-opencode.outputs.problem }}
           COLLECT_PROBLEM: ${{ needs.agent.outputs.collect_problem || needs.agent-opencode.outputs.collect_problem || needs.agent-epic.outputs.collect_problem }}
-          PUBLISH_PROBLEM: ${{ needs.lots.outputs.problem || needs.publish.outputs.problem }}
+          PUBLISH_PROBLEM: ${{ needs.lots.outputs.problem || needs.body.outputs.problem || needs.publish.outputs.problem }}
           PICK_PROBLEM: ${{ needs.route.outputs.pick_problem }}
           RESERVE: ${{ needs.route.outputs.reserve }}
           FALLBACK: ${{ needs.route.outputs.fallback }}
           PR_URL: ${{ needs.publish.outputs.url }}
+          MODEL_OUTCOME: ${{ needs.agent.outputs.model_outcome || needs.agent-opencode.outputs.model_outcome || needs.agent-epic.outputs.model_outcome }}
+          STOP_REASON: ${{ needs.agent.outputs.stop_reason || needs.agent-opencode.outputs.stop_reason || needs.agent-epic.outputs.stop_reason }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
           RUNTIME: ${{ needs.route.outputs.runtime }}
           MODEL: ${{ needs.route.outputs.model }}
           EPIC: ${{ needs.route.outputs.epic }}
@@ -1958,7 +2200,7 @@ jobs:
           if [ "$RUNTIME" = "openrouter" ]; then
             ran="Implemented by OpenCode 1.18.33 through OpenRouter, model \`$MODEL\`, and opened as a draft: that path has not been validated live."
           elif [ "$EPIC" = "true" ]; then
-            ran="Built as an epic by Claude Code sub-agents, one per lot ($LOTS), on the model pinned in the workflow; the pull request body references every built lot for a human to close once its work is checked, and lists the ones it did not build."
+            ran="Built as an epic by Claude Code sub-agents, one per lot ($LOTS), on the model pinned in the workflow; the pull request body says which lots it closes, whether it closes the epic, and the lots it did not build."
           else
             ran="Implemented by Claude Code, on the model pinned in the workflow."
           fi
@@ -1970,19 +2212,46 @@ jobs:
           elif [ "$FALLBACK" = "true" ]; then
             token_note=" No probe found a usable subscription token, so it ran on one picked unprobed; the run summary names each slot's status: $RUN_URL"
           fi
+          # The result subtype is read off a file the model's code could
+          # rewrite: agent-diagnose already reduced it, and it is reduced
+          # again here before it reaches the issue — the letters spelled out,
+          # since `[a-z]` is a collation range in an older bash.
+          case "$STOP_REASON" in
+            *[!abcdefghijklmnopqrstuvwxyz_]*) STOP_REASON="" ;;
+          esac
+          if [ -n "$STOP_REASON" ]; then
+            stopped="the model step ended \`${MODEL_OUTCOME:-unknown}\`, result \`$STOP_REASON\`"
+          else
+            stopped="the model step ended \`${MODEL_OUTCOME:-unknown}\` with no result recorded, which is what a step stopped at its time limit leaves"
+          fi
+          if [ "$CHECKS_RESULT" = "success" ]; then
+            checks_note="Its checks were started on the pushed commit (gate.yml, by dispatch), and post their verdict on it as the \`gate (dispatched)\` status."
+          else
+            checks_note="Its checks could not be started by dispatch; the pull request's own run needs one click: \"Approve workflows to run\"."
+          fi
+          if [ -n "$PR_URL" ] && [ "$MODEL_OUTCOME" != "success" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body \
+              "Not finished: $stopped. What it had built is salvaged as a draft, $PR_URL, whose body names the checks it was held to and any it was not; nothing in it should be trusted as complete, and it closes nothing. $ran $checks_note The \`agent:go\` label has been removed. To build again from the start, close the draft first, then re-apply the label: the lane refuses an issue whose agent pull request is still open.$token_note"
+            gh issue edit "$ISSUE_NUMBER" --remove-label 'agent:go'
+            exit 0
+          fi
           if [ -n "$PR_URL" ]; then
             gh issue comment "$ISSUE_NUMBER" --body \
-              "Implemented: $PR_URL — open and unmerged. $ran Merging is the human's (AGENTS.md § Land), after reading the diff, and its checks need one click to start: \"Approve workflows to run\".$token_note"
+              "Implemented: $PR_URL — open and unmerged. $ran Merging is the human's (AGENTS.md § Land), after reading the diff. $checks_note$token_note"
             exit 0
+          fi
+          unfinished_note=""
+          if [ -n "$MODEL_OUTCOME" ] && [ "$MODEL_OUTCOME" != "success" ]; then
+            unfinished_note=" The run did not finish: $stopped."
           fi
           if [ -n "$CONTRACT_PROBLEM" ]; then
             body="Not implemented: $CONTRACT_PROBLEM. This is checked before the model is invoked, so no model time was spent."
           elif [ -n "$PICK_PROBLEM" ]; then
             body="Not implemented: $PICK_PROBLEM. No subscription token could be used — the reason for each slot is above; no model run was started."
           elif [ -n "$COLLECT_PROBLEM" ]; then
-            body="Not implemented: $COLLECT_PROBLEM. The model had already run when this was refused, so the run spent model time and nothing was published."
+            body="Not implemented: $COLLECT_PROBLEM. The model had already run when this was refused, so the run spent model time and nothing was published.$unfinished_note"
           elif [ -n "$PUBLISH_PROBLEM" ]; then
-            body="Not implemented: $PUBLISH_PROBLEM. The model had already run when this was refused, so the run spent model time and produced nothing."
+            body="Not implemented: $PUBLISH_PROBLEM. The model had already run when this was refused, so the run spent model time and produced nothing.$unfinished_note"
           else
             body="The agent run failed. Log: $RUN_URL — a branch may exist with no pull request."
           fi

@@ -11,9 +11,13 @@ differs from that port are named where they matter.
 Shipped, all under `.github/`:
 
 - `workflows/agent-implement.yml` — one labelled issue, or one labelled epic,
-  becomes one pull request with two automated reviews posted on it as comments;
+  becomes one pull request with two automated reviews posted on it as comments
+  and the gate dispatched on it (see *CI on the lane's pull request*);
+- `workflows/gate.yml`, which the lane dispatches on the branch it pushed, and
+  whose dispatched run posts its verdict on the commit as a status;
 - the scripts it calls, each with its own suite: `agent-select-runtime` (which
-  implementer, § Choosing the implementer), `agent-plan-epic` (§ Epic mode),
+  implementer, § Choosing the implementer), `agent-plan-epic` (§ Epic mode, and
+  every pull request body the lane posts, § Closing the issue),
   `agent-gate-ready` (readiness), `agent-pick-token` (§ Subscription token
   rotation), `agent-diagnose` (§ Diagnostics), `agent-openrouter-review`
   (§ The second review), `agent-neutralise` (§ Posted content) and
@@ -53,15 +57,19 @@ lives):
 1. **`route`** decides (below).
 2. **One implementer**: `agent` (Claude Code, one issue), `agent-opencode`
    (OpenCode through OpenRouter, one issue) or `agent-epic` (Claude Code
-   sub-agents, one per lot), then **`lots`** for an epic only.
+   sub-agents, one per lot). Then the job that composes the pull request body:
+   **`body`** for one issue, **`lots`** for an epic (§ Closing the issue).
 3. **`review`** (Claude Code, `--restricted`) and **`openrouter-review`** (one
    request, no tools), side by side.
-4. **`publish`**, the only job with a write token, then **`report`**.
+4. **`publish`**, the only job with a push token; then **`checks`**, which
+   dispatches `gate.yml` on the pushed branch (see *CI on the lane's pull
+   request*); then **`report`**.
 
 Exactly one implementer runs: their `if:`s name different runtimes, and
 `agent` and `agent-epic` split the Claude runtime on route's `epic` output.
 `review` and `openrouter-review` run once whichever implementer succeeded;
-`publish` runs whether or not they did.
+`publish` runs whether or not they did, and only once the composed body
+exists.
 
 **`route` decides everything before any spend.** It runs no model, no project
 code and no install. Its steps, in order, each able to refuse:
@@ -87,8 +95,10 @@ code and no install. Its steps, in order, each able to refuse:
 Every refusal writes a `problem` that `report` posts on the issue, saying no
 model time was spent, and `report` removes `agent:go`. A pick refusal is worded
 apart, since it did spend one single-token probe per slot. A refusal after the
-model — in an implementer's Collect step, in `lots` or in `publish` — is worded
-as "the run spent model time and nothing was published".
+model — in an implementer's Collect step, in `body`, in `lots` or in
+`publish` — is worded as "the run spent model time and nothing was published".
+A model step that did not finish is not a refusal: what it left is published as
+a draft (§ Salvaging an unfinished run).
 
 ## Bootstrap, per repository
 
@@ -132,8 +142,12 @@ fresh clone ships the workflow inert, on purpose, and needs:
    `_EPIC`). A job cannot read another job's env, so route refuses on the
    mirror; the structural suite fails when a mirror and its job disagree. In
    `agent-opencode` the toolchain goes **after** the OpenCode install step. In
-   `agent-epic`, the worktrees step also has a slot for installing the
-   project's dependencies into each lot's worktree.
+   `agent-epic` it installs the checkout's dependencies once, since every lot
+   builds in that one checkout (§ Epic mode). Beside each toolchain block sit
+   two more commented placeholders: `<test services + migrate>`, for a project
+   whose tests need a database (§ No database in the implementers), and
+   `<build cmd>` / `<lint cmd>`, the install of the project's build and lint
+   tools, pinned and before the model.
 6. **A test grant, for any issue with a `## Reproduction` section.** The model
    is granted no command by default (§ What the model may do), so it cannot
    produce the RED run such an issue owes. Add the project's test command:
@@ -146,6 +160,13 @@ fresh clone ships the workflow inert, on purpose, and needs:
    then set that job's `AGENT_CAN_RUN_TESTS` to `'true'` and route's mirror.
    The suite fails when a flag says `'true'` without the grant, or the reverse.
    Read § What the model may do for what a test grant costs before adding one.
+   A build and a lint command are granted the same way, as `Bash(<build
+   cmd>:*)` and `Bash(<lint cmd>:*)` beside the test entries (and in
+   `agent-epic`'s grant too), or as allow rules in OpenCode's policy; they set
+   no flag, and the prompts ask the model to run them before it finishes. A
+   formatter the lot builders run is the one grant `agent-epic` may carry
+   alone: the commented `<formatter grant>`, listed in the structural suite's
+   `EPIC_FORMATTER_GRANTS` when it is added.
 7. **Optionally, for epics**, `.github/agent-integrator-paths`: the shared
    registry files — barrel export, router table, lockfile — that are always the
    integrator's (§ Epic mode). Every entry must be a path the allowlist grants
@@ -193,11 +214,14 @@ has egress and could send that credential out.
 | `agent-epic` | as `agent` | Claude Code orchestrating one sub-agent per lot | `contents: read`, `issues: read` |
 | `review` | as `agent`, the same slot | Claude Code `--restricted` over the patch as text; no project code | `contents: read` |
 | `openrouter-review` | `OPENROUTER_API_KEY` | one `python3 -I` script, one request | `contents: read` |
-| `lots` | nothing | one `python3 -I .github/agent-plan-epic lots`, and git on a throwaway index | `contents: read` |
+| `lots` | its own read token, handed to the one step that runs the script | one `python3 -I .github/agent-plan-epic lots`, and git on a throwaway index | `contents: read`, `issues: read` — job-wide, since a permission is never step-local; only the epic's closing line uses it |
+| `body` | nothing — a checkout with no persisted credential | one `python3 -I .github/agent-plan-epic single` over the patch artefact and the event's issue number | `contents: read` |
 | `publish` | the write token | the git subcommands `GIT_ALLOWED` names in the structural suite, the `gh` ones `GH_ALLOWED` names, and `agent-neutralise` | `contents: write`, `pull-requests: write` |
+| `checks` | its own token, for one call | `gh workflow run gate.yml --ref "$BRANCH"`; no checkout, no action | `actions: write` |
 | `report` | nothing else | `gh issue comment` and `gh issue edit --remove-label`; `GH_REPO` because it has no checkout | `issues: write` |
 | `agent-warmup.yml` | the four token slots | the picker in `--probe-only` | `contents: read` |
-| `gate.yml` | nothing | the project's `make all` | `contents: read` |
+| `gate.yml` `harness`, `gate` | nothing — checkouts persist no credential | `make harness`, the project's `make all` — on a dispatch, model-written code | `contents: read` |
+| `gate.yml` `dispatched-pending`, `dispatched-status` | their own token | one `gh api …/statuses/<sha>` call each, on a dispatch only; no checkout, no action | `statuses: write` |
 
 The structural suite asserts each job's **whole** set of static secret
 references, and allows exactly one dynamic lookup, the token slot, in the three
@@ -296,7 +320,7 @@ implementer).
   tools, **not** code a granted test command runs.
 - **`--max-turns 80`.** It was 40 until a vela run finished its work in 43
   turns and the action failed it for exceeding the cap, throwing a complete
-  patch away. The job's 30-minute timeout still bounds it.
+  patch away. The model step's own 30-minute limit still bounds it.
 
 **The checked-in `.claude/settings.json` loads in CI too** — the action's
 setting sources are user, project and local — so its allowlist and its hooks
@@ -387,12 +411,15 @@ key's own spend limit. `steps: 80` caps the build agent's model steps as
    `--ignore-scripts`, no secret in its environment, before any toolchain step:
    the `opencode-ai` wrapper's binary is a stub until its postinstall copies the
    real one in. The binary is checked against a sha256 pinned in the workflow,
-   computed by the vela port from that package, and checked again in the
-   implement step, which runs it by path, not through `PATH`.
-3. The implement step points OpenCode's config, data, cache and state
-   directories at a fresh `mktemp -d` made after every toolchain hook, and
-   refuses a `~/.opencode`, which cannot be moved: each is a file a hook could
-   have planted under `~`.
+   computed by the vela port from that package.
+3. After every toolchain hook, the `opencode-binary` step checks that sha256
+   again and refuses a `~/.opencode`, which cannot be moved. It is a step of
+   its own, without `continue-on-error`, and the structural suite holds it
+   immediately before the model step: a refusal inside the model step would be
+   carried on past and salvaged as a draft (§ Salvaging an unfinished run).
+   The implement step then runs that binary by path, not through `PATH`, and
+   points OpenCode's config, data, cache and state directories at a fresh
+   `mktemp -d`: each is a file a hook could have planted under `~`.
 4. `opencode run --model openrouter/<id> --format json`, with the Claude step's
    prompt word for word — the suite compares them — plus a note on the shell
    rules. The policy is passed inline as `OPENCODE_CONFIG_CONTENT`: `"*":
@@ -409,9 +436,11 @@ key's own spend limit. `steps: 80` caps the build agent's model steps as
    with the limit § The second review names.
 
 Never `--auto`, `--yolo` or `--dangerously-skip-permissions`; the suite refuses
-all three. **The pull request is opened as a draft**, and the issue comment
-names the runtime and the model: nothing on this path has run live on this
-repo, and the draft is the checkpoint until one has.
+all three. **The pull request is opened as a draft**, finished or not, and the
+issue comment names the runtime and the model: nothing on this path has run
+live on this repo, and the draft is the checkpoint until one has. `publish`
+holds the one draft rule for every implementer — OpenCode, or a model step that
+did not finish (§ Salvaging an unfinished run).
 
 **Weaker than the Claude path**, stated rather than implied equal:
 
@@ -438,7 +467,12 @@ the checkout **before the model runs**, since the model may edit the checkout,
 and runs that copy after the model step, on success or failure alike. It writes
 the job summary and an artefact kept 7 days: `agent-diagnostics` for the
 implementers, `review-diagnostics` for `review`. The artefact upload is
-`continue-on-error`, so a diagnostic cannot fail a paid-for run.
+`continue-on-error`, so a diagnostic cannot fail a paid-for run. It also writes
+the run's result subtype, when it is a lowercase word of at most 40
+characters, as the step output `subtype` — the implementer's `stop_reason`,
+which words an unfinished run's note and decides nothing (§ Salvaging an
+unfinished run). Under OpenCode that subtype is the one the stream reduction
+assigns: `error` when an error event arrived, `no_error_event` otherwise.
 
 What it keeps, as a human accepted it:
 
@@ -481,7 +515,10 @@ settings file, a planted `.mcp.json`, an edit under `~/.claude` — exists there
   from route's `agent-epic` artefact, never from the implementer's upload, and
   the prompt asks for each lot against its brief as well as the whole against
   the epic.
-- **The reviewer runs `--restricted --strict-mcp-config`**, `--max-turns 30`,
+- **The reviewer runs `--restricted --strict-mcp-config`**, `--max-turns 150`
+  and 45 minutes — sized for an epic's assembled diff, after a vela review of a
+  five-lot diff finished in 67 turns against a cap of 60 and the action threw
+  the finished review away (run 36719114168) —
   with Read, Glob and Grep granted and Bash disallowed. `--restricted` removes
   the tools that run commands or code and loads no user or project settings, so
   the checked-in allowlist does not apply here, nor does the `settings` read
@@ -519,9 +556,9 @@ model.
 - **The touched paths are git's**, from `git apply --numstat -z` run forwards
   and reversed, so a rename's pre-image and post-image are both read, and a
   hunk line shaped like a header pulls nothing in. A patch git rejects gets no
-  file content at all, with a note saying so. Only when git is not on `PATH`
-  does a `---`/`+++` header parser stand in, with a note saying git never
-  checked those names.
+  file content at all, with a note saying so, and so does every patch when git
+  is not on `PATH`: the patch's own `---`/`+++` lines are the model's text, and
+  nothing else could check them.
 - **A path is read only as a regular file inside the checkout.** `..`, an
   absolute path, any `.git` component in any case, anything resolving outside,
   and a symbolic link anywhere on the path are refused, noted, and never
@@ -574,6 +611,179 @@ U+200B.
 What they do **not** cover: `report`'s own comment on the issue, which inlines
 the refusal texts — fixed sentences, except `agent-select-runtime`'s, which
 quote a label's value raw (§ Limitations).
+
+## Closing the issue
+
+**A pull request the lane opens closes its issue on merge, and only the lane's
+own lines close anything.** GitHub closes every issue a closing keyword names in
+a merged pull request's body, so the model's body is never published as it
+wrote it. The prompts tell the model to write no closing keyword; nothing relies
+on that.
+
+**One issue is one pull request.** The `body` job runs `agent-plan-epic
+single`, whose block carries `Closes #<n>`, the number taken from the event
+(`ISSUE_NUMBER`), never from anything the model wrote — the only closing
+keyword the published body carries. That is the contract this states: **an
+`agent:go` issue is one pull request's worth of work, and a plan spanning
+several pull requests is an epic**, one issue per lot, which is what
+`/specify` writes. `AGENTS.md` step 9's `Refs` rule is for pull requests a
+human opens. A run that did not finish writes `Refs #<n>` instead (§ Salvaging
+an unfinished run).
+
+**An epic** gets its lines from `lots` (§ Epic mode):
+
+- **A lot is closed by ownership alone**: `Closes #n` for a built lot whose
+  `### Owns` paths the patch touches, `Refs #n` with the reason for one whose
+  paths it does not touch. Every lot builds in the one checkout, so a lot
+  landed exactly when the patch changes a path it owns. That proves **scope,
+  not completion**: a lot whose builder wrote half its brief still closes,
+  which the reviews and the human merging are there to catch. It is a human
+  decision adopted from vela (`docs/decisions.md`). A path in
+  `.github/agent-integrator-paths` is attributed to no lot, so a registry-only
+  change never closes one.
+- **The epic is closed only when nothing it lists is left open.** GitHub
+  closes no parent issue when its sub-issues close, so the lane's line is the
+  only thing that ever closes an epic by a merge. What it lists is a union,
+  each part read fail-closed: its `## Tasks` as the label carried them (route's
+  `epic.md`); every lot route's plan names, built or skipped; and the epic's
+  `## Tasks` and sub-issues as they stand now, which `lots` re-reads with its
+  own `issues: read` token rather than trusting route's read, which predates
+  the model run. An entry is done when this pull request closes it, it is a
+  closed issue, or it is a pull request that merged. `Closes #<epic>` when all
+  are; otherwise `Refs #<epic>` with the reason — the open issues by number, a
+  pull request not merged, a number that is nothing here.
+- **Every doubt writes `Refs`, with its reason, and never refuses the
+  publish**: a sub-issue in another repository, a Tasks line referencing one,
+  a list or checkbox line under `## Tasks` the lane cannot read an issue number
+  off (a URL, `(#14)` after text, a numbered item, a task never filed — named
+  in the reason, neutralised and clipped to 80 characters; a ticked box excuses
+  this one, never a foreign reference), an empty list, more than
+  `MAX_CHILDREN`, a missing `epic.md`, a read GitHub refuses. Every
+  same-repository reference on a Tasks item — `#n`, `owner/name#n`, an issue
+  or pull URL, `GH-n` — joins the set, ticked or not, blockquoted or not. So
+  **a human-owned lot, marked `human` on the epic, keeps the epic open until a
+  human closes it**, and the pull request says so by number.
+
+**The model's keywords are neutralised everywhere.** `neutralised()` in
+`.github/agent-plan-epic` rewrites to `refs` every closing verb — close,
+closes, closed, fix, fixes, fixed, resolve, resolves, resolved, in any case —
+that a reference follows: `#n`, `owner/name#n`, `GH-n`, or a github.com issue
+or pull URL with or without `www.`. Between the two it skips any run of
+whitespace, `:`, a backslash, emphasis or code markup, an HTML tag, or a
+character reference (`&nbsp;`, `&#32;`, `&#x20;`), so `Closes&#32;#3`,
+`<b>Closes</b> #3` and `**Fixes**: #3` all become `refs`. A verb with no
+reference after it is left alone, so "this fixes the layout bug" stays prose.
+It runs on the model's text and on every untrusted field the lane interpolates
+into its own block — a skip reason, an unreadable Tasks line, the reason the
+epic stays open — before it is interpolated. The shared neutraliser
+(§ Posted content) then runs over the whole body; it does not touch closing
+verbs.
+
+**The lane's block comes first**, above the model's text, because a trailing
+unclosed `<!--` or code fence in that text would swallow a block placed after
+it. In order: the note of a run that did not finish (§ Salvaging an unfinished
+run); for an epic, the partial-epic caution below; the attribution line, `Issue
+#n` or `Epic #n, as the lane recorded it`; the `Closes` lines; the `Refs`
+lines; the epic's one line; the lots not built, with their reasons. Then a rule
+and the model's text, cut to `MAX_PR_BODY` measured after neutralising; the
+lane's block is never cut.
+
+**A partial epic says so first.** When a lot the epic's plan names is not
+built in this pull request — skipped for any reason but being already closed,
+or built without touching its paths — the block opens with a `> [!CAUTION]`
+line naming each, with its reason: "Partial epic: … not built here. Check that
+this pull request stands on its own before merging." On vela's epic #65 the
+integration lot, a human's, was skipped and the pull request (#118) shipped
+links to a view only that lot mounts; nothing on it said a lot was missing.
+
+**The decision is made when the body is composed, not at merge.** A listed
+issue reopened between the two still has the epic closed by the keyword; the
+human merging, who reads the block, covers that window, and an issue closed by
+mistake is reopened by hand (`AGENTS.md` § Land).
+
+**`body` is a job, not a step of `publish`**, for the reason `lots` is: it is a
+program reading model-authored text, and `publish` holds the push token and runs
+only the commands the structural suite allowlists. `body` holds nothing — a
+checkout of the default branch with no persisted credential, the patch
+artefact and the event's number — and uploads `agent-body`. `publish` runs only
+once `body` (or, for an epic, `lots`) succeeded, downloads the composed body
+into `.agent-pr/` before its key-shape tripwire, which scans `.agent-pr/` beside
+`.agent/`, and opens every pull request with it. A missing artefact fails the
+download, and with it the job.
+
+## Salvaging an unfinished run
+
+**A build that stops before it finishes is published as a draft rather than
+lost.** Vela's run 36706394891 built an epic's lots for 46 minutes and lost all
+of it: the job ended at its own timeout, and a job stopped at its limit runs no
+later step, so Collect never saw the tree. So every implementer's model step
+carries a `timeout-minutes` of its own, below its job's, and
+`continue-on-error: true`:
+
+| Job | Model step | Job |
+| --- | ---------- | --- |
+| `agent` | 30 minutes | 45 minutes |
+| `agent-opencode` | 30 minutes | 45 minutes |
+| `agent-epic` | 270 minutes | 300 minutes, under the hosted runner's 360 |
+
+A step stopped at its own limit is a failed step, not a cancelled one
+(actions/runner, `StepsRunner.cs`), and `continue-on-error` lets the job carry
+on to the sanitiser, Collect, the upload and the diagnostics, on a tree the
+model may have left half-built. The same holds for a model step that errors or
+runs out of turns.
+
+**What decides "unfinished" is the runner, never a file.** Each implementer
+outputs `model_outcome: ${{ steps.model.outcome }}` — the `outcome`, never the
+`conclusion`, which `continue-on-error` makes `success` whatever happened, and
+the structural suite refuses any expression reading a `conclusion`. Anything
+but exactly `success`, absent included, is a run that did not finish.
+`stop_reason` is the `subtype` `agent-diagnose` read off the execution file
+(§ Diagnostics), reduced to `[a-z_]` and at most 40 characters there and again
+by `agent-plan-epic` and `report`, since that file is one the model's code could
+rewrite. It words the note and decides nothing; a step stopped at its time
+limit leaves no result, and the note says so.
+
+**Two things relax, and nothing else.** Only when the model step did not
+finish: a missing `.agent/pr-body.md` is stood in for by one fixed line, and the
+RED run a `## Reproduction` section owes is not required. Everything that
+refuses still refuses, whatever the outcome, and publishes nothing: a commit
+type off the list, an empty patch, a symbolic link under `.agent/`, a key
+shape, a patch that does not apply, an epic path no built lot owns, the write
+boundary, and OpenCode's binary or configuration. Collect also refuses an
+outcome that is neither `success` nor `failure`. A finished run is held to the
+body and the RED run exactly as before.
+
+**The pull request says so before anything else.** `body` and `lots` read the
+implementer's `model_outcome` and `stop_reason` as job outputs, and an
+unfinished run's block opens with a `> [!WARNING]` note: the run did not
+finish, its outcome and result, the checks it was held to, that nothing in it
+should be trusted as complete and that it closes no issue, and — when a RED run
+was owed — that it was not held to one. Every line then writes `Refs`, never
+`Closes`: the labelled issue, or every lot and the epic, each "this run did not
+finish". `publish` opens it with `--draft`. The reviews run on it as on any
+patch. `report` comments "Not finished" on the issue with the draft's link,
+says it closes nothing, and removes `agent:go`; a re-label builds from the
+start only once the draft is closed, since `route` refuses an issue whose own
+agent pull request is still open.
+
+**A cancelled run publishes nothing.** Collect keeps the implicit `success()`,
+so a cancelled job never reaches it.
+
+**No lane refusal lives in a step that carries `continue-on-error`**, in any
+job: its failure would be carried on past and read as a model run that did not
+finish. That is why OpenCode's re-check is a step of its own,
+`opencode-binary`, which the structural suite holds immediately before the
+model step. The suite also scans every `continue-on-error` step for `refused:`
+and `sha256sum --check`; that scan is a **textual tripwire beside the adjacency
+pin, not a proof** — a refusal spelled another way would pass it. It reads the
+step's own text, so what a project's setup step wrote to `$GITHUB_ENV` (a
+`BASH_ENV`, say) or `$GITHUB_PATH` is in force when `opencode-binary` and the
+model step start, unchecked; the sanitiser runs only after the model.
+
+**What the model can still do**, stated: it cannot make a stopped run look
+finished, since the outcome is the runner's; it can make a finished run look
+unfinished, by failing its own step on purpose, which buys it a draft that says
+so, with no RED run required and nothing closed.
 
 ## The write boundary, and why the patch is never applied to the worktree
 
@@ -675,7 +885,7 @@ run is owed. Parallelism is Claude Code sub-agents inside one run, one per lot
 of a wave, spawned together — not a job matrix. It reuses the lane: what epic
 mode adds is the plan step in `route`, the `agent-epic` implementer, and the
 `lots` job between it and `publish`. `agent`'s grant, prompt and 30-minute
-bound are unchanged, and the suite pins them apart from the epic's.
+model step are unchanged, and the suite pins them apart from the epic's.
 
 ### Detection and the plan
 
@@ -699,8 +909,8 @@ repository", shown as `owner/repo#n`.
 exact or near-miss (§ The issue contract); when it carries
 `agent:runtime:openrouter`, since only Claude Code builds an epic; when it names
 more lots than `MAX_CHILDREN`; when either cap variable is malformed; when the
-open-PR cap is already reached; and when no `agent:go` label event by a user is
-found on it.
+open-PR cap is already reached, or an agent pull request for the epic itself is
+still open; and when no `agent:go` label event by a user is found on it.
 
 **Each lot is authorised as `route` fetched it**, in one GraphQL request with
 route's own read token. A lot is **skipped**, with its reason in the plan, the
@@ -744,94 +954,128 @@ model.
 
 ### The run
 
-`agent-epic` holds what `agent` holds, `contents: read`, 120 minutes, on the
-slot `route` picked. Before the model, a trusted step checks the checkout is
-the event's commit, sets the bot's git identity, moves the checkout to a branch
-`agent-epic`, and makes one worktree per lot **inside** the checkout —
-`worktrees/lot-<n>` on branch `lot/<n>`, `worktrees/` being gitignored — so the
-read fence still covers them and the model needs no grant to create one.
+`agent-epic` holds what `agent` holds, `contents: read`, on the slot `route`
+picked, for 300 minutes, of which the model step has 270 so that a build its
+limit stops is salvaged rather than lost (§ Salvaging an unfinished run). The
+project's toolchain installs the checkout's dependencies once. No step makes a
+worktree, a branch or a git identity: nothing in the job commits.
 
-The orchestrator works wave by wave: brings each worktree of a later wave up to
-date with `agent-epic`; spawns one `lot-builder` per lot in a single message;
-has one read-only `lot-reviewer` review each lot's diff and fixes what survives
-in that lot's worktree; merges the wave into `agent-epic` in issue order,
-resolving a conflict only in an integrator path and aborting a lot whose
-conflict is in a file a lot owns; and after the last wave runs the tests the
-lane grants and writes the body and the commit type. What bounds it, each
-pinned by the structural suite:
+**Every lot builds in the one checkout.** The orchestrator works wave by wave,
+lowest first, a later wave building on the tree as the earlier ones left it.
+For each wave it spawns one `lot-builder` per lot in a single message, each told
+its lot number, its brief, the paths it owns, the seams it must honour and
+whether it owes a RED run. A builder writes only its `### Owns` paths — plus
+`.agent/red-run-<n>.txt`, before the fix, when one is owed — knows another lot
+is writing its own paths at the same moment, so a failure in a file it does not
+own is reported rather than fixed, and runs no git command that writes. The
+paths in `.github/agent-integrator-paths` are the orchestrator's alone: a
+builder names the edit it needs there, and the orchestrator makes it once the
+wave has returned. After the last wave it finishes the integration — every
+registry line a lot reported, and the integration lot, when the plan has one,
+wiring what the others built. Each lot gets one read-only `lot-reviewer`, on its
+brief and `.agent/review-lot-<n>.diff`, which the orchestrator writes with `git
+diff --output=… <base> -- <the paths the lot owns>`; a file the lot created is
+untracked and missing from that diff, so it is named apart and read whole. The
+reviewer reports missing work as well as wrong work, and the orchestrator fixes
+what survives inside that lot's paths. Last, it runs the tests, build and lint
+the lane grants and writes `.agent/pr-body.md` and `.agent/commit-type`.
+
+**Why one checkout, and what it costs.** Vela's run 36706394891 (epic #86, CLI
+2.1.283) gave each lot a worktree on a `lot/<n>` branch, and the CLI refused
+every git command issued after a `cd`, so no builder could commit on its own
+branch; the orchestrator committed every lot in the main checkout and left each
+lot branch empty. This is the lane's one exception to `AGENTS.md` step 2's
+worktree-per-lot rule, and its price is the one that rule exists to avoid: lots
+share one tree and its caches, see half-written neighbours mid-wave, and can
+write inside a neighbour's paths — which `lots` reads as the neighbour's work,
+since it refuses only a path **no** built lot owns.
+
+That run also measured what the budgets rest on: 46 minutes for four lots, and
+132 orchestrator turns against 456 tool calls between it and its sub-agents,
+which suggests `--max-turns` does not count a sub-agent's turns — one run, and
+the docs do not say. What bounds the build, each pinned by the structural suite:
 
 - **`--allowedTools` is `agent`'s grant plus** `Agent(lot-builder)`,
-  `Agent(lot-reviewer)`, `Bash(cd worktrees/*)` and `Bash(git <sub> *)` for
-  `add`, `commit`, `merge`, `status`, `diff` and `log`. No push, worktree,
-  branch or install. An `Agent(<name>)` allow rule gates nothing — the Agent
-  tool needs no permission.
-- **`--agents`** defines the two sub-agents, each on the pinned model with its
-  own `maxTurns`; the reviewer gets Read, Glob and Grep only.
+  `Agent(lot-reviewer)`, `Bash(git status *)`, `Bash(git diff *)` and
+  `Bash(git log *)` — the space-wildcard form, which also matches a bare `git
+  status` — and, when a project adds one, the `<formatter grant>` (§ Bootstrap,
+  per repository). No `add`, `commit` or `merge`, no push, worktree, branch or
+  install. An `Agent(<name>)` allow rule gates nothing — the Agent tool needs no
+  permission.
+- **`--agents`** defines the two sub-agents, each on the pinned model, the
+  builder with 80 turns and the reviewer with 30 and only Read, Glob and Grep.
 - **`--disallowedTools`** refuses an Agent call setting a model, an isolation
   (a worktree branched from the default branch, outside the fence) or the
   background; every built-in type; and every project agent under
   `.claude/agents/` — the suite holds that list to the directory.
 - **`settings`** is the read fence plus six variables: sub-agents in the
   foreground, no sub-agent spawning its own, every sub-agent forced onto the
-  pinned model, no built-in agent type, and the orchestrator's shell returned
-  to the checkout root after each command.
-- **`--max-turns 150`** for the orchestrator; the 120 minutes bound everything.
+  pinned model, no built-in agent type, and the shell returned to the checkout
+  root after each command, so a `cd` never leaks into the next call.
+- **`--max-turns 400`** for the orchestrator, and `AGENT_MAX_LOTS` lots,
+  `DEFAULT_MAX_LOTS` when unset; the model step's 270 minutes bound everything
+  together.
 
-**The git grant is code execution, with the model credential in the
-environment, and a human accepted it as such.** `acceptEdits` lets the model
-write any file under the checkout, `worktrees/` included, and every granted git
-subcommand honours executable config from the repository it finds from its
-working directory — `core.fsmonitor`, `core.editor`, `diff.external`, filter and
-merge drivers. So a planted repository, or a rewritten
-`worktrees/lot-<n>/.git` pointer, runs a command of the model's choosing
-(reproduced on git 2.50.1). `git log` or `git diff --output=` writes any path,
-and `git diff --no-index` reads outside the read fence. The scrub is off and
-the runner has egress. What bounds it is what bounds a granted test command: no
-write token in this job, and `publish`'s boundary over the patch.
+**The git grant writes no history, but it is not read-only, and what is left is
+code execution a human accepted as such.** `acceptEdits` lets the model write
+any file under the checkout, and every granted git subcommand honours
+executable config from the repository it finds from its working directory —
+`git status` runs `core.fsmonitor`, `git diff` runs `diff.external` and
+textconv drivers — so a planted repository runs a command of the model's
+choosing (reproduced on git 2.50.1). `git diff` or `git log` with `--output=`
+writes any path — which is how the reviewers get their diff — and `git diff
+--no-index` reads outside the read fence. The scrub is off and the runner has
+egress. What bounds it is what bounds a granted test command: no write token in
+this job, and `publish`'s boundary over the patch.
 
-**Collect** is `agent`'s, taken against the event's commit — the model
-committed its merges — with `worktrees/` left out as well as `.agent/`. The RED
-runs owed are route's `red_lots`, read off the briefs a human wrote, and each
-must be a non-empty `.agent/red-run-<n>.txt`. Nothing on this runner says which
-lot a path belongs to or whether a lot landed.
+**Collect** is `agent`'s, staging the working tree every lot wrote and diffing
+it against the event's commit, a value nothing on the runner can move:
+
+```
+git add -A -- . ':(exclude).agent'
+git diff --cached --binary "$BASE" > .agent/agent.patch
+```
+
+`worktrees/` is gitignored, so `add -A` skips it with no exclude; an exclude
+naming it made git refuse the whole add, which failed every epic Collect run
+from a checkout where `worktrees/` existed. The RED runs owed are route's
+`red_lots`, read off the briefs a human wrote, and each must be a non-empty
+`.agent/red-run-<n>.txt` when the model step finished. The lot review diffs stay
+under `.agent/` and ride in the `agent-patch` artefact: they are the reviewers'
+evidence. Nothing on this runner says which lot a path belongs to.
 
 ### After the run
 
-**`lots`**, on a fresh runner from the default branch holding no secret, runs
-`agent-plan-epic lots`. **Attribution is by declared ownership, never by
-history** — the lot branches and merges are the model's to write. It applies
-the assembled patch to a throwaway index on the base and lists its paths with
-`--no-renames`, as `publish` does. A path in `.github/agent-integrator-paths` is
-always the integrator's, even under a directory a lot owns. Every other path
-goes to the one built lot whose `### Owns` covers it; a path two lots cover, or
-one no built lot covers, refuses the publish with a fixed `problem` naming no
-path — the paths go to the log.
-
-**It never closes a lot.** Its input directory is built by a trusted step: the
-patch and the body from the artefact, as data, and `lots.txt` from route's lot
-list **alone**, every lot `unverified`, because nothing on that runner can tell
-a complete lot from a partial one. A `lots.txt` in the artefact is never read.
-The body it composes puts **the lane's block first** — a trailing unclosed
-`<!--` or code fence in the model's text would otherwise swallow a block placed
-after it: `Refs #n` for every built lot, saying a human closes it; `Refs #n`
-with the reason for a lot whose paths the patch did not touch; `Refs #<epic>`;
-and the lots not built, with their reasons. The model's body follows, with
-GitHub's closing keywords — in any case, wrapped in emphasis or code markup,
-before `#n`, `owner/repo#n` or an issue URL — rewritten to `refs`, neutralised
-(§ Posted content), and cut to `MAX_PR_BODY` measured after neutralising; the
-lane's block is never cut. **A human closes each lot issue after reading what
-landed** (`AGENTS.md` § Land).
+**`lots`**, on a fresh runner from the default branch holding no secret but its
+own token, with `issues: read` that only the epic's closing line uses, runs
+`agent-plan-epic lots` over route's `agent-epic` artefact and the raw
+`agent-patch` artefact, read as data. **Attribution is by declared ownership,
+never by history.** It applies the assembled patch to a throwaway index on the
+base and lists its paths with `--no-renames`, as `publish` does. A path in
+`.github/agent-integrator-paths` is always the integrator's, even under a
+directory a lot owns. Every other path goes to the one built lot whose `###
+Owns` covers it; a path two lots cover, or one no built lot covers, refuses the
+publish with a fixed `problem` naming no path — the paths go to the log. It
+then composes the pull request body (§ Closing the issue), and its job summary
+names the lots closed, the lots not closed and why, and whether the epic is
+closed or left open.
 
 `publish` runs only once `lots` succeeded, checks the assembled patch exactly as
 for one issue, lists each built lot's brief SHA-256 from route's output in the
-commit message, and opens the pull request — titled after the epic, not a draft
-— with the body `lots` composed. `report` comments on the epic.
+commit message, and opens the pull request — titled after the epic, a draft only
+when the model step did not finish — with the body `lots` composed. `checks`
+then dispatches its gate (see *CI on the lane's pull request*), and `report`
+comments on the epic.
 
 **Weaker than one issue, stated rather than implied equal**: every lot shares
-one runner, one model credential and one 120-minute budget; ownership says
-whose a path is, not which builder wrote it — a `lot-builder` can commit onto
-`agent-epic` directly, and a change inside another lot's paths reads as that
-lot's; and the review keeps its 30 turns, so a large epic can exhaust it.
+one runner, one model credential, one 270-minute budget and one working tree;
+ownership says whose a path is, not which builder wrote it; and each lot's
+review is one model in one pass. **A composition defect needs the assembled
+diff read by a human-driven review**: on vela's epic #65 two lots were each
+fine alone and broke together, and only an Opus review of the assembled diff
+saw it. The lane's `review` job reads the assembled patch, but as one model in
+one pass, which is why `AGENTS.md` § Autonomous agent still owes a lot-built
+bot pull request a human-driven `full-review` before it merges.
 
 ## What CI does and does not prove
 
@@ -852,14 +1096,108 @@ write: a three-line `conftest.py` or a `pytest.ini` makes a failing suite exit
 reason code review exists. The reviewer reads the test and configuration files
 the diff adds.
 
-A pull request opened with `GITHUB_TOKEN` creates `gate.yml`'s runs in an
-**approval-required** state: they exist but do not start until someone with
-write access selects "Approve workflows to run". GitHub, [Trigger a
-workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow):
-"the resulting `pull_request` event creates workflow runs in an
-**approval-required** state", contrasted in the same page with a `push`, where
-"a new workflow will not run". Deliberate, and the success comment on the issue
-says so, because it is not guessable.
+## CI on the lane's pull request
+
+**The lane starts its own pull request's gate.** A pull request opened with
+`GITHUB_TOKEN` creates `gate.yml`'s `pull_request` runs in an
+**approval-required** state — they exist but do not start until someone with
+write access selects "Approve workflows to run" — and until then the pull
+request lists no check at all: vela's PR #102 had none, its run sitting at
+`action_required`. GitHub's [Trigger a
+workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+page names the exception this uses: a `workflow_dispatch` from `GITHUB_TOKEN`
+always creates a run. So `gate.yml` also runs on `workflow_dispatch`, and the
+`checks` job, after `publish`, runs one literal command:
+
+```
+gh workflow run gate.yml --ref "$BRANCH"
+```
+
+`BRANCH` is `agent/issue-<n>-<run>`, built from the event's issue number and
+the run id — numeric contexts only, never a job output — which is the branch
+`publish` pushed. A dispatched run's `GITHUB_SHA` is the last commit on that
+ref, the one `publish` just pushed. `checks` holds `actions: write` and nothing
+else, with no checkout, no action, no container and no service, and is a job
+of its own so that `publish`, which holds the push token, gains no permission.
+
+**`!cancelled()` is load-bearing.** Its condition is `${{ !cancelled() &&
+needs.publish.result == 'success' }}`. A bare condition keeps the implicit
+`success()`, which reads every job upstream, and two of the three implementers
+are skipped on every run, so on vela it was false every time (run
+36836058581). The structural suite pins the condition and catches the
+implicit-success mutant.
+
+**A dispatched run does not show on the pull request, measured.** On vela's PR
+#104 the dispatched suite ran on the head commit and was linked to the pull
+request, and the pull request's status-check rollup still listed only the held
+`pull_request` suite. **A commit status should** — GitHub documents that a
+status posted on a pull request's head commit shows on it — but that is **not
+yet observed live** on this skeleton. So `gate.yml` ends with two jobs that run
+on a dispatch only and each post one commit status, context `gate
+(dispatched)`, on `github.sha`, linking the run: `dispatched-pending` posts
+`pending` as the run starts, and `dispatched-status`, under `always()` and
+needing every other job, posts `success`, `failure` naming the jobs that failed,
+or `error` naming the ones cancelled or skipped. They hold `statuses: write`
+and nothing else, check nothing out and run one `gh api` call each.
+
+**The held `pull_request` run stays pending beside it**, and may be ignored or
+approved; the dispatched run, attached to the branch head, is the one that
+counts. A branch protection requiring the `make harness` and `make all` checks
+by name (§ Branch protection) is not known to be satisfied by the dispatched
+run — the measurement above says its suite stays out of the rollup — so on a
+repository requiring them, approving the held run is what satisfies them.
+
+**What the dispatched gate tests, and what it does not.**
+
+- **The branch head, not the merge ref.** A `pull_request` run checks out the
+  pull request merged with the latest default branch; a dispatched run checks
+  out the branch, so a conflict with a default branch that moved on shows on
+  the pull request, not in this gate.
+- **After `publish`, never before it.** The lane runs no `make all` before it
+  opens the pull request, so a red gate is **visible, not prevented**: vela's
+  lane PR #118 opened with its lint job failing. Before the dispatch it opened
+  with no check at all.
+- **No `concurrency:` group.** A group keeps at most one pending run and cancels
+  any other pending one whatever `cancel-in-progress` says, so pushes landing
+  on the default branch while a gate runs would lose their verdict. Every
+  commit gets its own gate; the structural suite refuses a group at either
+  level.
+
+**Model-written code now runs in CI with nobody having clicked anything.**
+What runs under `gate.yml` on the lane's branch is the model's tests and
+whatever the project's `make` targets execute, with a `contents: read` token and
+no repository secret: no `gate.yml` job references one. A dispatch runs the
+branch's own copy of the workflow, and that copy and the root `Makefile` are the
+default branch's as of the event's commit, since `.github/` and the root
+`Makefile` are in the write boundary's deny core. Both checkouts persist no
+credential, so a test cannot read the run's token out of `.git/config`, and
+every action is pinned to a commit SHA, since a moving tag is code chosen by
+whoever moves it. The only write in the workflow, `statuses: write`, sits on the
+two jobs that execute nothing from the tree. The approval click this removes
+stopped CI starting on an agent's pull request with nobody having looked; a
+human decided that a pull request with no check on it was the worse outcome
+(`docs/decisions.md`).
+
+**When the dispatch fails**, nothing else fails: `report` says the checks could
+not be started and names the approval click instead.
+
+## No database in the implementers
+
+**Not ported from vela, deliberately.** Vela's three implementers each run a
+throwaway Postgres as a job `services:` container, migrated from the default
+branch's tree before the model, so its integration tests run rather than skip.
+A skeleton has no database, and the structural suite refuses every `services:`
+in every job: an image is code on a runner, and here the runner holds a model
+credential.
+
+A project whose tests need one starts it where each implementer's commented
+`<test services + migrate>` placeholder sits, beside the toolchain block, and
+migrates it there from the default branch's tree, before the model, so the
+database the model's tests reach is shaped by nothing it wrote. To use a
+`services:` container instead, narrow the suite's refusal to that one image,
+pinned by digest rather than by tag — a digest names one image, a tag whatever
+the registry serves next — on the implementer jobs only, in the same human
+commit that adds it. An epic gets one database for all its lots.
 
 ## Branch protection
 
@@ -868,7 +1206,9 @@ Required, and it must be configured rather than merely switched on:
 - require a pull request before merging, **at least one approval**;
 - **dismiss stale approvals** when new commits are pushed, and require approval
   of the most recent push;
-- require the `make harness` and `make all` checks;
+- require the `make harness` and `make all` checks — on a lane pull request,
+  the held `pull_request` run is what reports them (see *CI on the lane's pull
+  request*);
 - **no bypass for apps or administrators** — the box most often left ticked;
 - block force pushes.
 
@@ -884,17 +1224,30 @@ unset. `route` refuses the next labelled issue before any spend, reading the
 open pull requests a page at a time to the last one; `publish` re-checks with
 `gh pr list --limit 100`. Counted by head-branch prefix rather than by a label,
 because a label the model forgets to apply counts zero for ever. An epic is also
-held to `AGENT_MAX_LOTS` lots per run (§ Epic mode).
+held to `AGENT_MAX_LOTS` lots per run (§ Epic mode). An issue whose own agent
+pull request is still open — a salvaged draft included — is refused whatever
+the count, found by its head branch, `agent/issue-<n>-`.
 
 **The cap can be exceeded, and is a budget rather than a lock.** Neither count
 is atomic with the push, and `concurrency` is keyed on the issue, so two
 *different* issues labelled at the same moment can both observe one open pull
 request and both proceed.
 
-**Turns and time**: `agent` 80 turns and 30 minutes, OpenCode 80 steps and 30
-minutes, `agent-epic`'s orchestrator 150 turns and 120 minutes, `review` 30
-turns and 20 minutes. `--max-turns` bounds turns, not tokens or spend, and
-whether it counts a sub-agent's turns is not stated by the docs.
+**Turns and time**, the model step's limit then the job's:
+
+| Job | Turns | Time |
+| --- | ----- | ---- |
+| `agent` | 80 | 30 of 45 minutes |
+| `agent-opencode` | 80 steps | 30 of 45 minutes |
+| `agent-epic` | 400 for the orchestrator; 80 per builder, 30 per reviewer | 270 of 300 minutes |
+| `review` | 150 | 45 minutes |
+
+Two of the turn caps rest on vela runs that met them: the single-issue cap was
+raised after a complete patch was discarded at 43 turns of 40 (§ What the
+model may do), and the review's to 150 after a finished five-lot review was
+discarded at 67 turns of vela's 60 (§ The first review). `--max-turns` bounds turns, not tokens or spend. Whether it
+counts a sub-agent's turns the docs do not say; one vela run suggests it does
+not (§ Epic mode).
 
 **A run that gets a patch costs two reviews**: a second Claude run on the same
 account, and, when `OPENROUTER_API_KEY` is set, one OpenRouter request. A
@@ -1000,7 +1353,7 @@ exhausted or malformed**, before any model, and `report` names the reason.
 
 **No mid-run failover.** A slot that runs out during a run fails that run;
 re-applying `agent:go` picks again. An epic is the likeliest to meet this: it
-holds one slot for up to its 120 minutes, the orchestrator and every sub-agent
+holds one slot for up to its 270 minutes, the orchestrator and every sub-agent
 billing that one account.
 
 **The warm-up.** A 5-hour window opens on the first request after the previous
@@ -1032,12 +1385,14 @@ a configuration change:
 
 ## Limitations
 
-- **Nothing added by the vela port has run live, on vela or here** — epic mode,
-  the OpenCode runtime, the second review, the neutraliser, the diagnostics'
-  new fields, the dynamic token lookup. Each claim about them is read from the
-  code, the pinned tools' source or their docs.
-- **Not stated by the docs, and unobserved**: whether `--max-turns` counts a
-  sub-agent's turns; whether several foreground Agent calls in one message run
+- **Nothing in this lane has run live on this repository.** Where a section
+  cites a vela run or pull request, that is the live evidence for the
+  behaviour, from vela's own copy of the code, and it is one run. Every other
+  claim — the OpenCode runtime, the second review, the neutraliser, the
+  dynamic token lookup among them — is read from the code, the pinned tools'
+  source or their docs.
+- **Not stated by the docs, and unobserved here**: whether `--max-turns`
+  counts a sub-agent's turns (one vela run suggests not, § Epic mode); whether several foreground Agent calls in one message run
   at once; whether a sub-agent inherits `--allowedTools` and the deny rules;
   whether the six settings variables take effect in CLI 2.1.283; whether a
   sub-agent's tool calls reach the execution file. Each is written so a failure
@@ -1059,3 +1414,31 @@ a configuration change:
   caps measured after neutralising rather than before, the mentions hidden
   after `_` and in character references, and the refusal of more than one `##
   Reproduction`.
+- **That the `gate (dispatched)` status shows on the pull request is GitHub's
+  documented behaviour, not yet observed** (see *CI on the lane's pull request*).
+  The dispatched gate tests the branch head, not the merge with the latest
+  default branch, and it runs after `publish`, so a red gate is visible, not
+  prevented.
+- **The closing decision is made when the body is composed**, and the window
+  until the merge is the human's (§ Closing the issue). A lot closes on scope,
+  not completion.
+- **Closing-keyword spellings with an entity or a link *inside* the verb or the
+  reference** — `Fi&#120;es #3`, `[Fixes](u) #3` — are not rewritten, and
+  whether GitHub closes on them is unverified either way: its documented
+  grammar is on the source, `KEYWORD #N`.
+- **`lots` may be unable to read a pull request's state.** It holds `issues:
+  read` and no `pull-requests: read`, so a pull request listed on an epic may
+  read as unreadable. That fails safe: the epic is left open, with the reason.
+- **Labelling a lot on its own while its epic's pull request is open builds it a
+  second time.** `route` finds an issue's own open pull request only by its
+  own head branch, `agent/issue-<n>-`, and the epic's carries the epic's
+  number. Close or merge the epic's pull request first. A re-label while the
+  issue's own agent pull request is open is refused (§ Caps).
+- **OpenCode's stop reason is coarse.** A step stopped at its time limit reads
+  `no_error_event` when the stream carried no error, which the note reports as
+  the result (§ Diagnostics).
+- **The refusal net is textual** (§ Salvaging an unfinished run), and a
+  project setup step's `BASH_ENV` or `$GITHUB_PATH` is in force, unchecked,
+  when the model step starts.
+- **The epic grant writes no history but is not read-only, and lots share one
+  tree** (§ Epic mode).

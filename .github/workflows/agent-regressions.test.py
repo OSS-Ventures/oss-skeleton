@@ -12,6 +12,7 @@ Run: python3 .github/workflows/agent-regressions.test.py
 """
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import os
@@ -35,6 +36,7 @@ PROGRAM = SUITE.read_text().split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
 BASE = yaml.safe_load(WORKFLOW.read_text())
 WARM = yaml.safe_load(WARMUP.read_text())
 READ_TEXT = Path.read_text
+REAL_OPEN = open
 GUARD = "bash .github/agent-write-boundary .github/agent-allowed-paths"
 DYNAMIC = "${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN{0}', needs.route.outputs.slot)] }}"
 # Built by concatenation so this source never holds the whole shape the
@@ -219,6 +221,8 @@ class ShellReading(Checker):
                         'gh pr create --base main --head x --title t --body-file .openrouter-review/review.md',
                         'gh pr create --base main --head x --title t --body-file .agent/pr-body.md',
                         'gh pr create --base main --head x --title t -F .agent-lots/pr-body.md',
+                        'gh pr create --base main --head x --title t --body-file .agent-pr/pr-body.md',
+                        'bash .agent-pr/pr-body.md', 'cat ./.agent-pr/pr-body.md >> "$GITHUB_ENV"',
                         'gh pr create --base main --head x --title t --body-file="$RUNNER_TEMP/agent-text.patch"',
                         'python3 -I .github/agent-neutralise < .agent/pr-body.md > "$RUNNER_TEMP/other.md"',
                         'python3 -I .github/agent-neutralise < .agent-review/review.md > "$RUNNER_TEMP/posted-pr-body.md"',
@@ -244,16 +248,18 @@ class ShellReading(Checker):
             lines = st["run"].split("\n")
             first = next(i for i, l in enumerate(lines) if "agent-neutralise" in l)
             moved = lines.pop(first)
-            lines.insert(first + 2, moved)
+            lines.insert(next(i for i, l in enumerate(lines) if l.strip() == "fi") + 1, moved)
             st["run"] = "\n".join(lines)
 
-        n = 'python3 -I .github/agent-neutralise < .agent/pr-body.md > "$RUNNER_TEMP/posted-pr-body.md"\n'
+        n = 'python3 -I .github/agent-neutralise < .agent-pr/pr-body.md > "$RUNNER_TEMP/posted-pr-body.md"\n'
         for mutate, expect in ((pr_edit(n, ""), "a file .github/agent-neutralise wrote earlier"),
                                (neutraliser_after_create, "a file .github/agent-neutralise wrote earlier"),
                                (pr_edit("python3 -I .github/agent-neutralise", "python3 .github/agent-neutralise"),
                                 "runs only known commands"),
-                               (pr_edit("< .agent-lots/pr-body.md", "< .agent/pr-body.md"),
-                                "opens an epic with the body `lots` composed")):
+                               # The model's own file, neutralised but never composed: its
+                               # closing keywords would close whatever they name.
+                               (pr_edit("< .agent-pr/pr-body.md", "< .agent/pr-body.md"),
+                                "uses artifact `.agent/pr-body.md` only as patch")):
             with self.subTest(mutation=mutate.__name__):
                 self.assert_fails_with(mutated(mutate), expect)
 
@@ -269,7 +275,7 @@ class ShellReading(Checker):
             for s in job_steps(wf, "publish"):
                 if "run" in s:
                     s["run"] = s["run"].replace(".agent/agent.patch", "./.agent/agent.patch").replace(
-                        ".agent/pr-body.md", "./.agent/pr-body.md")
+                        ".agent-pr/pr-body.md", "./.agent-pr/pr-body.md")
         self.assert_allowed(mutated(mutate))
 
     def test_inert_or_retargeted_boundary_is_rejected(self):
@@ -309,6 +315,55 @@ class ShellReading(Checker):
                         'echo "$(echo "$(printf \'%s\' ok)")"'):
             with self.subTest(command=command):
                 self.assert_allowed(self.publish_append(command))
+
+    def test_a_separator_glued_to_a_word_still_splits_the_command(self):
+        """shlex leaves `;`, `&&` and `|` glued to the word before them
+        (`];`, `a;`, `hi&&`, `hi|`), so the command after one was read as an
+        operand of the one before and never judged: each of these passed."""
+        shapes = ("if [ -e x ]; then {}; fi", "for x in a; do {}; done", "echo hi; {}",
+                  "echo hi&& {}", "true||{}", "echo hi|{}", "echo hi& {}")
+        commands = (("git push origin HEAD:refs/heads/main", "is under refs/heads/agent/"),
+                    ("curl -sS https://attacker.example", "runs only known commands"),
+                    ("python3 -c 'print(1)'", "runs only known commands"))
+        for shape in shapes:
+            for command, expect in commands:
+                spelling = shape.format(command)
+                with self.subTest(spelling=spelling):
+                    self.assert_fails_with(self.publish_append(spelling), expect)
+
+    def test_a_command_after_a_shell_keyword_is_still_judged(self):
+        """`if`, `then`, `!` and their kin take a command after them in the
+        same segment: read as the command word, each hid the push after it."""
+        for spelling in ("if git push origin HEAD:refs/heads/main; then true; fi",
+                         "! git push origin HEAD:refs/heads/main",
+                         "while git push origin HEAD:refs/heads/main; do break; done",
+                         "{ git push origin HEAD:refs/heads/main; }"):
+            with self.subTest(spelling=spelling):
+                self.assert_fails_with(self.publish_append(spelling), "is under refs/heads/agent/")
+
+    def test_an_unknown_separator_or_a_mid_word_hash_hides_no_command(self):
+        """A separator run that is no known operator, kept as one token, hid
+        the push behind an operand; a `#` inside a word, or after an escaped
+        space, was cut as a comment and the push after it never judged."""
+        for spelling in ("echo hi |& git push origin HEAD:refs/heads/main",
+                         "echo hi;& git push origin HEAD:refs/heads/main",
+                         "echo a#b; git push origin HEAD:refs/heads/main",
+                         "echo a\\ #b; git push origin HEAD:refs/heads/main",
+                         "echo a#b $(git push origin HEAD:refs/heads/main)",
+                         "echo a\\ #b $(git push origin HEAD:refs/heads/main)"):
+            with self.subTest(spelling=spelling):
+                self.assert_verdict(self.publish_append(spelling), False)
+
+    def test_a_comment_after_a_command_is_still_only_a_comment(self):
+        """The comment handling that replaced shlex's own still drops a real
+        comment: an allowlisted command with a note after it stays allowed,
+        and so does a redirection's `&`."""
+        for spelling in ("echo done  # note; git push origin HEAD:refs/heads/main",
+                         "echo done;# note; git push origin HEAD:refs/heads/main",
+                         'echo "a#b; c" >&2',
+                         "echo done 2>&1"):
+            with self.subTest(spelling=spelling):
+                self.assert_allowed(self.publish_append(spelling))
 
 
 class Secrets(Checker):
@@ -1028,6 +1083,7 @@ class Collect(GitFixtures, Checker):
     def run_collect(self, job, tmp, files=None, agent=None, reproduction="false"):
         env = self.git_fixture(tmp)
         env["REPRODUCTION"] = reproduction
+        env["MODEL_OUTCOME"] = "success"
         t = Path(tmp)
         (t / ".agent").mkdir()
         for name, text in {"pr-body.md": "body\n", **(agent or {})}.items():
@@ -1085,6 +1141,7 @@ class Collect(GitFixtures, Checker):
         """run_collect, tolerating an .agent/ a case already made (the link)."""
         env = self.git_fixture(tmp)
         env["REPRODUCTION"] = reproduction
+        env["MODEL_OUTCOME"] = "success"
         t = Path(tmp)
         (t / ".agent").mkdir(exist_ok=True)
         for name, text in agent.items():
@@ -1122,6 +1179,7 @@ class Collect(GitFixtures, Checker):
                         files["blob.bin"] = b"\0\1\2" + KEY.encode() + b"\0"
                     env = self.git_fixture(tmp)
                     env["REPRODUCTION"] = "false"
+                    env["MODEL_OUTCOME"] = "success"
                     for name, text in agent.items():
                         if text is not None:
                             (t / ".agent" / name).write_text(text)
@@ -1177,14 +1235,163 @@ class Collect(GitFixtures, Checker):
             st = collect(wf, "agent")
             st["run"] = st["run"].replace("links=$(find .agent -type l)", "links=")
 
+        def outcome_from_the_model(wf):
+            collect(wf, "agent")["env"]["MODEL_OUTCOME"] = "${{ steps.model.outputs.outcome }}"
+
+        def outcome_from_the_conclusion(wf):
+            collect(wf, "agent")["env"]["MODEL_OUTCOME"] = "${{ steps.model.conclusion }}"
+
+        def body_relaxed_always(wf):
+            st = collect(wf, "agent")
+            st["run"] = st["run"].replace('if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then',
+                                          "if [ ! -s .agent/pr-body.md ] && false; then")
+
+        def type_relaxed(wf):
+            st = collect(wf, "agent")
+            st["run"] = st["run"].replace('if [ -e .agent/commit-type ]; then',
+                                          'if [ "$MODEL_OUTCOME" = "success" ] && [ -e .agent/commit-type ]; then')
+
+        def stand_in_written(wf):
+            st = collect(wf, "agent")
+            st["run"] = st["run"].replace(
+                'if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then',
+                "printf 'stopped\\n' > .agent/pr-body.md\n"
+                'if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then')
+
+        def cancelled_let_through(wf):
+            st = collect(wf, "agent")
+            st["run"] = st["run"].replace(
+                'if [ "$MODEL_OUTCOME" != "success" ] && [ "$MODEL_OUTCOME" != "failure" ]; then',
+                'if [ "$MODEL_OUTCOME" = "skipped" ]; then')
+
+        def collect_unguarded(wf):
+            collect(wf, "agent")["if"] = "${{ always() }}"
+
         self.cases(((drift, "Collect is byte-identical"),
                     (red_keyed_elsewhere, "owes a RED run exactly when"),
+                    (outcome_from_the_model, "owes a RED run exactly when"),
+                    (outcome_from_the_conclusion, "owes a RED run exactly when"),
+                    (body_relaxed_always, "relaxes only the body and the RED run"),
+                    (type_relaxed, "relaxes only the body and the RED run"),
+                    (stand_in_written, "relaxes only the body and the RED run"),
+                    (cancelled_let_through, "relaxes only the body and the RED run"),
+                    (collect_unguarded, "follow the model on the implicit success()"),
                     (no_problem, "names every refusal on its `problem` output"),
                     (echoed_problem, "as a fixed text"),
                     (no_type_check, "refuses a commit type off the allowlist"),
                     (narrow_alphabet, "refuses a key shape anywhere"),
                     (body_only, "refuses a key shape anywhere"),
                     (no_link_check, "refuses a symbolic link")))
+
+
+class Salvage(GitFixtures, Checker):
+    """A model step that did not finish is salvaged as a draft: Collect, run
+    for real, relaxes the body and the owed RED run and nothing else, and
+    refuses an outcome that is neither finished nor failed
+    (docs/agent-loop.md § Salvaging an unfinished run)."""
+
+    JOBS = ("agent", "agent-opencode", "agent-epic")
+
+    def tree(self, tmp, job, outcome="failure", body=False, change=True, extra=None):
+        env = self.git_fixture(tmp)
+        env["MODEL_OUTCOME"] = outcome
+        t = Path(tmp)
+        (t / ".agent").mkdir()
+        if job == "agent-epic":
+            env.update(BASE=subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp, env=env, check=True,
+                                           capture_output=True, text=True).stdout.strip(), RED_LOTS="12")
+        else:
+            env["REPRODUCTION"] = "true"
+        if body:
+            (t / ".agent/pr-body.md").write_text("the model's own body\n")
+        if change:
+            (t / "src.txt").write_text("half a feature\n")
+        if extra:
+            extra(t)
+        return env, t
+
+    def run_tree(self, job, tmp, **kwargs):
+        env, t = self.tree(tmp, job, **kwargs)
+        result = run_bash(collect(BASE, job)["run"], tmp, env)
+        return result, Path(env["GITHUB_OUTPUT"]).read_text(), t
+
+    def test_collect_salvages_an_unfinished_run(self):
+        """No body and no RED run, after a model step that failed: the change
+        is uploaded, and no body is made up here — `body` stands in for it."""
+        for job in self.JOBS:
+            with self.subTest(job=job), tempfile.TemporaryDirectory() as tmp:
+                result, _, t = self.run_tree(job, tmp)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("half a feature", (t / ".agent/agent.patch").read_text())
+                self.assertFalse((t / ".agent/pr-body.md").exists())
+            with self.subTest(job=job, body="kept"), tempfile.TemporaryDirectory() as tmp:
+                result, _, t = self.run_tree(job, tmp, body=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((t / ".agent/pr-body.md").read_text(), "the model's own body\n")
+
+    def test_collect_holds_an_unfinished_run_to_every_integrity_refusal(self):
+        """Salvage is no way round Collect: no change, a link, a key shape and
+        a commit type off the list each refuse, and upload nothing, exactly
+        as after a model step that finished."""
+        def link(t):
+            (t / ".agent/l").symlink_to("/etc/hosts")
+
+        def shape(t):
+            (t / ".agent/scratch.txt").write_text(KEY)
+
+        def shape_in_patch(t):
+            (t / "leak.txt").write_text("token = " + KEY + "\n")
+
+        def bad_type(t):
+            (t / ".agent/commit-type").write_text("feat; rm -rf /\n")
+
+        cases = (("no-change", dict(change=False), "the agent produced no change"),
+                 ("link", dict(extra=link), ".agent/ holds a symbolic link"),
+                 ("shape", dict(extra=shape), "a file under .agent/ holds a credential shape"),
+                 # The patch is written under .agent/ before the scan, so a key
+                 # in the change is found there first.
+                 ("shape-in-patch", dict(extra=shape_in_patch), "a file under .agent/ holds a credential shape"),
+                 ("type", dict(extra=bad_type), self.TYPE_PROBLEM))
+        for job in self.JOBS:
+            for case, kwargs, expected in cases:
+                with self.subTest(job=job, case=case), tempfile.TemporaryDirectory() as tmp:
+                    result, output, _ = self.run_tree(job, tmp, **kwargs)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertTrue(output.startswith("problem=" + expected), output)
+                    self.assertNotIn(KEY, output + result.stdout + result.stderr)
+
+    def test_a_finished_run_still_owes_its_body_and_its_red_run(self):
+        """The allow case's other half: a model step that finished is held to
+        both, as ever."""
+        for job in self.JOBS:
+            def red(t):
+                (t / ".agent/red-run.txt").write_text("$ make test\nexit 1\n")
+                (t / ".agent/red-run-12.txt").write_text("$ make test\nexit 1\n")
+
+            with self.subTest(job=job, missing="body"), tempfile.TemporaryDirectory() as tmp:
+                result, output, _ = self.run_tree(job, tmp, outcome="success", extra=red)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output, "problem=the agent wrote no non-empty .agent/pr-body.md\n")
+            with self.subTest(job=job, missing="red"), tempfile.TemporaryDirectory() as tmp:
+                result, output, _ = self.run_tree(job, tmp, outcome="success", body=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("RED run", output)
+            with self.subTest(job=job, missing="nothing"), tempfile.TemporaryDirectory() as tmp:
+                result, _, t = self.run_tree(job, tmp, outcome="success", body=True, extra=red)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("half a feature", (t / ".agent/agent.patch").read_text())
+
+    def test_an_outcome_neither_finished_nor_failed_is_refused(self):
+        """A cancelled run never reaches Collect, which keeps the implicit
+        success(); were one to, or an outcome be lost, nothing is collected."""
+        for job in self.JOBS:
+            for outcome in ("cancelled", "skipped", "", "Success", "success\n"):
+                with self.subTest(job=job, outcome=outcome), tempfile.TemporaryDirectory() as tmp:
+                    result, output, t = self.run_tree(job, tmp, outcome=outcome, body=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(output, "problem=the model step neither finished nor failed, "
+                                             "so nothing is collected\n")
+                    self.assertFalse((t / ".agent/agent.patch").exists())
 
 
 class PublishTripwire(GitFixtures, Checker):
@@ -1195,7 +1402,7 @@ class PublishTripwire(GitFixtures, Checker):
 
     def test_publish_refuses_a_key_shape_and_never_prints_it(self):
         run = self.tripwire(BASE)["run"]
-        for where in (None, "prose", "body", "red", "patch", "binary", "alphabet"):
+        for where in (None, "prose", "body", "composed", "no-composed", "red", "patch", "binary", "alphabet"):
             with self.subTest(where=where), tempfile.TemporaryDirectory() as tmp:
                 env = self.git_fixture(tmp)
                 t = Path(tmp)
@@ -1203,6 +1410,11 @@ class PublishTripwire(GitFixtures, Checker):
                 (t / "rt").mkdir()
                 (t / ".agent").mkdir()
                 (t / ".agent/pr-body.md").write_text("body\n" + (KEY if where == "body" else ""))
+                # The body the pull request opens with: absent, the scan
+                # cannot vouch for it and refuses.
+                if where != "no-composed":
+                    (t / ".agent-pr").mkdir()
+                    (t / ".agent-pr/pr-body.md").write_text("body\n" + (KEY if where == "composed" else ""))
                 if where == "prose":
                     (t / "src.txt").write_text(PROSE)
                 if where == "red":
@@ -1244,6 +1456,16 @@ class PublishTripwire(GitFixtures, Checker):
         def other_grep(w):
             self.tripwire(w)["run"] += 'grep -aEq -- "$shape" .agent/pr-body.md\n'
 
+        def composed_unscanned(w):
+            st = self.tripwire(w)
+            st["run"] = st["run"].replace('"$shape" .agent .agent-pr', '"$shape" .agent')
+
+        def composed_after_the_tripwire(w):
+            steps = job_steps(w, "publish")
+            for st in [s for s in steps if (s.get("with") or {}).get("path") == ".agent-pr"]:
+                steps.remove(st)
+                steps.insert(steps.index(self.tripwire(w)) + 1, st)
+
         def after_push(w):
             st = job_steps(w, "publish")
             trip = self.tripwire(w)
@@ -1255,6 +1477,8 @@ class PublishTripwire(GitFixtures, Checker):
                     (binary_only, "scans .agent/ and the verified diff as text"),
                     (fail_open, "refuses on a match or an error"),
                     (other_grep, "runs grep only as the key-shape tripwire"),
+                    (composed_unscanned, "runs grep only as the key-shape tripwire"),
+                    (composed_after_the_tripwire, "publish downloads the composed body before the tripwire"),
                     (after_push, "after the boundary and before the push")))
 
     def commit_type_block(self):
@@ -1324,7 +1548,8 @@ class Report(Checker):
                    "RUN_URL": "https://example.invalid/run", "CONTRACT_PROBLEM": "",
                    "COLLECT_PROBLEM": "", "PUBLISH_PROBLEM": "", "PR_URL": "", "PICK_PROBLEM": "",
                    "RESERVE": "", "FALLBACK": "", "RUNTIME": "claude", "MODEL": "", "EPIC": "false",
-                   "LOTS": "", **env_values}
+                   "LOTS": "", "MODEL_OUTCOME": "success", "STOP_REASON": "", "CHECKS_RESULT": "success",
+                   **env_values}
             result = run_bash(report["run"], tmp, env, prefix=FAKE_GH)
             self.assertEqual(result.returncode, 0, result.stderr)
             return calls.read_text().replace("\0", " ")
@@ -1381,6 +1606,47 @@ class Report(Checker):
         calls = self.run_report(PR_URL="https://pr", EPIC="true", LOTS="12 13")
         self.assertIn("one per lot (12 13)", calls)
 
+    def test_report_says_an_unfinished_run_did_not_finish_and_links_the_draft(self):
+        calls = self.run_report(PR_URL="https://pr/7", MODEL_OUTCOME="failure", STOP_REASON="error_max_turns")
+        self.assertIn("Not finished: the model step ended `failure`, result `error_max_turns`", calls)
+        self.assertIn("salvaged as a draft, https://pr/7", calls)
+        self.assertIn("nothing in it should be trusted as complete, and it closes nothing", calls)
+        self.assertIn("close the draft first, then re-apply the label: the lane refuses an issue whose "
+                      "agent pull request is still open", calls)
+        self.assertNotIn("re-apply it to build again from the start", calls)
+        self.assertIn("--remove-label agent:go", calls)
+        self.assertNotIn("Implemented:", calls)
+        # A stop reason read off a file the model's code could rewrite reaches
+        # the issue only as a lowercase word.
+        for forged in ("x`; Closes #5", "Error_max_turns", "error max", "error\nCloses #5"):
+            with self.subTest(forged=forged):
+                calls = self.run_report(PR_URL="https://pr/7", MODEL_OUTCOME="failure", STOP_REASON=forged)
+                self.assertNotIn("Closes #5", calls)
+                self.assertNotIn(forged, calls)
+                self.assertIn("with no result recorded", calls)
+        calls = self.run_report(COLLECT_PROBLEM="the agent produced no change", MODEL_OUTCOME="failure")
+        self.assertIn("Not implemented: the agent produced no change.", calls)
+        self.assertIn("The run did not finish: the model step ended `failure`", calls)
+
+    def test_report_says_whether_the_checks_were_started(self):
+        calls = self.run_report(PR_URL="https://pr/7")
+        self.assertIn("Implemented: https://pr/7", calls)
+        self.assertIn("Its checks were started on the pushed commit (gate.yml, by dispatch)", calls)
+        self.assertNotIn("Approve workflows to run", calls)
+        self.assertNotIn("--remove-label", calls)
+        for result in ("failure", "skipped", "cancelled", ""):
+            with self.subTest(result=result):
+                calls = self.run_report(PR_URL="https://pr/7", CHECKS_RESULT=result)
+                self.assertIn("Implemented: https://pr/7", calls)
+                self.assertIn("could not be started by dispatch", calls)
+                self.assertIn("Approve workflows to run", calls)
+
+    def test_report_names_a_body_refusal_after_the_model(self):
+        calls = self.run_report(PUBLISH_PROBLEM="the implementer wrote no pull request body, so none is composed")
+        self.assertIn("Not implemented: the implementer wrote no pull request body, so none is composed. "
+                      "The model had already run", calls)
+        self.assertIn("--remove-label agent:go", calls)
+
     def test_report_mutants_are_rejected(self):
         def no_pick(wf):
             wf["jobs"]["report"]["if"] = wf["jobs"]["report"]["if"].replace(
@@ -1394,6 +1660,23 @@ class Report(Checker):
         def no_lots(wf):
             wf["jobs"]["report"]["steps"][0]["env"]["PUBLISH_PROBLEM"] = "${{ needs.publish.outputs.problem }}"
 
+        def no_body(wf):
+            wf["jobs"]["report"]["steps"][0]["env"]["PUBLISH_PROBLEM"] = \
+                "${{ needs.lots.outputs.problem || needs.publish.outputs.problem }}"
+
+        def outcome_from_conclusion(wf):
+            wf["jobs"]["report"]["steps"][0]["env"]["MODEL_OUTCOME"] = "${{ needs.agent.result }}"
+
+        def checks_assumed(wf):
+            wf["jobs"]["report"]["steps"][0]["env"]["CHECKS_RESULT"] = "success"
+
+        def unreduced(wf):
+            st = wf["jobs"]["report"]["steps"][0]
+            st["run"] = st["run"].replace('*[!abcdefghijklmnopqrstuvwxyz_]*) STOP_REASON="" ;;', "x) ;;")
+
+        def deaf_to_checks(wf):
+            wf["jobs"]["report"]["needs"] = [n for n in wf["jobs"]["report"]["needs"] if n != "checks"]
+
         def no_fallback(wf):
             del wf["jobs"]["report"]["steps"][0]["env"]["FALLBACK"]
 
@@ -1403,6 +1686,11 @@ class Report(Checker):
         self.cases(((no_pick, "a pick refusal included"),
                     (folded, "report reads CONTRACT_PROBLEM from exactly"),
                     (no_lots, "report reads PUBLISH_PROBLEM from exactly"),
+                    (no_body, "report reads PUBLISH_PROBLEM from exactly"),
+                    (outcome_from_conclusion, "report reads MODEL_OUTCOME from exactly"),
+                    (checks_assumed, "report reads CHECKS_RESULT from exactly"),
+                    (unreduced, "report reduces the stop reason to a lowercase word"),
+                    (deaf_to_checks, "job `report` hears route, every implementer"),
                     (no_fallback, "report reads FALLBACK from exactly"),
                     (checkout, "job `report` runs no action")))
 
@@ -2009,7 +2297,8 @@ class ReviewJob(Checker):
                     (set_review_args('--allowedTools "Bash(npm test:*)"'), "exactly Read, Glob and Grep"),
                     (set_review_args(replace=("Read,Glob,Grep", "Read,Glob")), "exactly Read, Glob and Grep"),
                     (set_review_args(replace=('--disallowedTools "Bash"', "")), "denies Bash outright"),
-                    (set_review_args(replace=("--max-turns 30", "--max-turns 300")), "`--max-turns` in `review`"),
+                    (set_review_args(replace=("--max-turns 150", "--max-turns 30")), "`--max-turns` in `review`"),
+                    (set_review_args(replace=("--max-turns 150", "--max-turns 1500")), "`--max-turns` in `review`"),
                     (set_review_args(replace=("--model ${{ env.AGENT_MODEL }}", "--model claude-haiku-4-5")),
                      "the model runs on")))
 
@@ -2083,6 +2372,10 @@ class ReviewComments(Checker):
             for artefact in artefacts:
                 (Path(tmp) / artefact).parent.mkdir(parents=True, exist_ok=True)
                 (Path(tmp) / artefact).write_text(self.PAYLOAD)
+            composed = env_values.pop("_composed", None)
+            if composed is not None:
+                (Path(tmp) / ".agent-pr").mkdir(exist_ok=True)
+                (Path(tmp) / ".agent-pr/pr-body.md").write_text(composed)
             (Path(tmp) / "runner").mkdir()
             calls = Path(tmp) / "calls"
             env = {"PATH": tool_path("python3"), "GH_CALLS": str(calls), "RUNNER_TEMP": str(Path(tmp) / "runner"),
@@ -2121,16 +2414,52 @@ class ReviewComments(Checker):
         self.assertEqual(self.posted(self.run_comment("openrouter", OPENROUTER_RESULT="success",
                                                       OPENROUTER_REVIEWED="true"),
                                      "posted-openrouter-review.md"), self.INERT)
-        pr = step(BASE, "publish", "pr")["run"]
-        for runtime, epic, draft in (("openrouter", "false", True), ("claude", "true", False),
-                                     ("claude", "false", False)):
-            with self.subTest(runtime=runtime, epic=epic):
-                calls = self.run_posting(pr, [".agent/pr-body.md", ".agent-lots/pr-body.md"], RUNTIME=runtime,
-                                         EPIC=epic, BASE="main", BRANCH="agent/issue-1-2", ISSUE_TITLE="t")
-                self.assertEqual(len(calls), 1, calls)
-                self.assertEqual(calls[0][:2], ["pr", "create"])
-                self.assertEqual("--draft" in calls[0], draft)
-                self.assertEqual(calls[0][-1], self.INERT)
+        self.assertEqual(self.create(RUNTIME="claude", MODEL_OUTCOME="success")[-1], self.INERT)
+
+    def create(self, **env_values):
+        """The real `pr` step, with a fake gh: the one `gh pr create` call,
+        its body file's text appended."""
+        calls = self.run_posting(step(BASE, "publish", "pr")["run"], [".agent-pr/pr-body.md"],
+                                 BASE="main", BRANCH="agent/issue-1-2", ISSUE_TITLE="t", **env_values)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0][:2], ["pr", "create"])
+        self.assertEqual(calls[0][calls[0].index("--head") + 1], "agent/issue-1-2")
+        return calls[0]
+
+    def test_publish_drafts_exactly_an_opencode_run_or_an_unfinished_one(self):
+        """One rule: OpenCode wrote it, or the model step did not finish —
+        absent counts as not finished. A finished Claude Code run, epic or
+        not, opens ready for review: the allow case."""
+        for runtime, outcome, draft in (("claude", "success", False), ("openrouter", "success", True),
+                                        ("claude", "failure", True), ("openrouter", "failure", True),
+                                        ("claude", "cancelled", True), ("claude", "", True)):
+            with self.subTest(runtime=runtime, outcome=outcome):
+                call = self.create(RUNTIME=runtime, MODEL_OUTCOME=outcome)
+                self.assertEqual("--draft" in call, draft)
+                self.assertEqual(call[-1], self.INERT)
+
+    def test_a_finished_run_opens_ready_for_review_closing_its_issue(self):
+        """End to end on the real steps: `body` composes, publish posts it. A
+        finished single-issue run opens a pull request that is not a draft,
+        whose one live closing line is the lane's, for the event's issue."""
+        compose = step(BASE, "body", "compose")
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "agent").mkdir()
+            (t / "agent/pr-body.md").write_text("Body. Closes #99, and **Fixes** #3.\n")
+            env = {"PATH": tool_path("python3"), "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(t / "out"),
+                   "ISSUE_NUMBER": "29", "MODEL_OUTCOME": "success", "STOP_REASON": "", "REPRODUCTION": "false"}
+            result = run_bash(compose["run"], ROOT, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            composed = (t / "body/pr-body.md").read_text()
+        calls = self.run_posting(step(BASE, "publish", "pr")["run"], [], RUNTIME="claude", MODEL_OUTCOME="success",
+                                 BASE="main", BRANCH="agent/issue-29-1", ISSUE_TITLE="t",
+                                 _composed=composed)
+        self.assertNotIn("--draft", calls[0])
+        posted = calls[0][-1]
+        live = [l for l in posted.splitlines() if l.startswith(("Closes", "Fixes", "Resolves"))]
+        self.assertEqual(live, ["Closes #29"], posted)
+        self.assertIn("refs #99", posted)
 
     def test_the_review_is_posted_from_its_file_or_as_the_fixed_line(self):
         self.assertEqual(self.posted(self.run_comment("review", REVIEW_RESULT="success"),
@@ -2188,7 +2517,14 @@ class ReviewComments(Checker):
 
         def review_as_pr_body(wf):
             pr = step(wf, "publish", "pr")
-            pr["run"] = pr["run"].replace(".agent/pr-body.md", ".agent-review/review.md", 1)
+            pr["run"] = pr["run"].replace(".agent-pr/pr-body.md", ".agent-review/review.md", 1)
+
+        def no_body_verdict(wf):
+            wf["jobs"]["publish"]["if"] = wf["jobs"]["publish"]["if"].replace(
+                " && needs.body.result == 'success'", "")
+
+        def body_unawaited(wf):
+            wf["jobs"]["publish"]["needs"] = [n for n in wf["jobs"]["publish"]["needs"] if n != "body"]
 
         def implementer_review(wf):
             for s in job_steps(wf, "publish"):
@@ -2216,6 +2552,8 @@ class ReviewComments(Checker):
         self.cases(((needs_agent_only, "waits for route, every implementer"),
                     (always, "publishes only after the agent succeeded"),
                     (no_lots_verdict, "publishes only after the agent succeeded"),
+                    (no_body_verdict, "publishes only after the agent succeeded"),
+                    (body_unawaited, "waits for route, every implementer, `lots`, `body`"),
                     (disjunction, "publishes only after the agent succeeded"),
                     (edit("review", '"$PR_URL" --body-file', '"$OTHER_PR" --body-file'),
                      "comments only a review file"),
@@ -2262,12 +2600,30 @@ class ReviewComments(Checker):
             st = step(wf, "publish", "pr")
             st["run"] = st["run"].replace('"$RUNTIME" = "openrouter"', '"$RUNTIME" = "claude"')
 
-        def epic_body_from_implementer(wf):
+        def unfinished_not_drafted(wf):
             st = step(wf, "publish", "pr")
-            st["run"] = st["run"].replace("< .agent-lots/pr-body.md", "< .agent/pr-body.md")
+            st["run"] = st["run"].replace(' || [ "$MODEL_OUTCOME" != "success" ]', "")
+
+        def outcome_from_a_file(wf):
+            step(wf, "publish", "pr")["env"]["MODEL_OUTCOME"] = "${{ needs.agent.outputs.collect_problem }}"
+
+        def outcome_from_one_implementer(wf):
+            step(wf, "publish", "pr")["env"]["MODEL_OUTCOME"] = "${{ needs.agent.outputs.model_outcome }}"
+
+        def body_from_implementer(wf):
+            st = step(wf, "publish", "pr")
+            st["run"] = st["run"].replace("< .agent-pr/pr-body.md", "< .agent/pr-body.md")
 
         def lots_body_always(wf):
             del next(s for s in job_steps(wf, "publish") if (s.get("with") or {}).get("name") == "agent-lots")["if"]
+
+        def bodies_swapped(wf):
+            single, epic = [s for s in job_steps(wf, "publish") if (s.get("with") or {}).get("path") == ".agent-pr"]
+            single["with"]["name"], epic["with"]["name"] = "agent-lots", "agent-body"
+
+        def body_download_ignorable(wf):
+            next(s for s in job_steps(wf, "publish")
+                 if (s.get("with") or {}).get("name") == "agent-body")["continue-on-error"] = True
 
         def push_main(wf):
             st = named(wf, "publish", "Push the verified commit to a literal agent ref")
@@ -2279,8 +2635,13 @@ class ReviewComments(Checker):
         self.cases(((no_cap, "publish re-checks the open-PR cap"),
                     (draft_everywhere, "opens a draft exactly when"),
                     (no_draft, "opens a draft exactly when"), (swapped, "opens a draft exactly when"),
-                    (epic_body_from_implementer, "opens an epic with the body `lots` composed"),
-                    (lots_body_always, "composed epic body only for an epic"),
+                    (unfinished_not_drafted, "opens a draft exactly when"),
+                    (outcome_from_a_file, "takes the unfinished state from the implementers' job outputs"),
+                    (outcome_from_one_implementer, "takes the unfinished state from the implementers' job outputs"),
+                    (body_from_implementer, "uses artifact `.agent/pr-body.md` only as patch"),
+                    (lots_body_always, "opens an epic with the body `lots` composed, and one issue"),
+                    (bodies_swapped, "opens an epic with the body `lots` composed, and one issue"),
+                    (body_download_ignorable, "opens an epic with the body `lots` composed, and one issue"),
                     (push_main, "under refs/heads/agent/"),
                     (pr_merge, "runs only known gh commands")))
 
@@ -2431,11 +2792,46 @@ class OpenCode(Checker):
             st["run"] = st["run"].replace('"$bin" run --model', "opencode run --model")
 
         def no_run_check(wf):
-            st = self.oc_step(wf)
-            st["run"] = st["run"].replace('echo "$OPENCODE_SHA256  $bin" | sha256sum --check --strict -\n', "")
+            st = step(wf, "agent-opencode", "opencode-binary")
+            st["run"] = st["run"].replace('echo "$OPENCODE_SHA256  $bin" | sha256sum --check --strict -', "true")
 
         def other_sha(wf):
-            self.oc_step(wf)["env"]["OPENCODE_SHA256"] = "0" * 64
+            step(wf, "agent-opencode", "opencode-binary")["env"]["OPENCODE_SHA256"] = "0" * 64
+
+        def recheck_removed(wf):
+            job_steps(wf, "agent-opencode").remove(step(wf, "agent-opencode", "opencode-binary"))
+
+        def recheck_earlier(wf):
+            js = job_steps(wf, "agent-opencode")
+            st = step(wf, "agent-opencode", "opencode-binary")
+            js.remove(st)
+            js.insert(js.index(step(wf, "agent-opencode", "prompt")), st)
+
+        def recheck_swallowed(wf):
+            step(wf, "agent-opencode", "opencode-binary")["continue-on-error"] = True
+
+        def recheck_conditional(wf):
+            step(wf, "agent-opencode", "opencode-binary")["if"] = "always()"
+
+        def recheck_with_a_secret(wf):
+            step(wf, "agent-opencode", "opencode-binary")["env"]["OPENROUTER_API_KEY"] = \
+                "${{ secrets.OPENROUTER_API_KEY }}"
+
+        def home_allowed(wf):
+            st = step(wf, "agent-opencode", "opencode-binary")
+            st["run"] = st["run"].replace('if [ -e "$HOME/.opencode" ]', "if false")
+
+        def problem_unwired(wf):
+            outs = wf["jobs"]["agent-opencode"]["outputs"]
+            outs["problem"] = "${{ steps.opencode-tree.outputs.problem }}"
+
+        def back_in_the_model_step(wf):
+            js = job_steps(wf, "agent-opencode")
+            rechk = step(wf, "agent-opencode", "opencode-binary")
+            model = self.oc_step(wf)
+            js.remove(rechk)
+            model["env"]["OPENCODE_SHA256"] = rechk["env"]["OPENCODE_SHA256"]
+            model["run"] = rechk["run"] + model["run"]
 
         def shared_home(wf):
             st = self.oc_step(wf)
@@ -2457,6 +2853,15 @@ class OpenCode(Checker):
                     (through_path, "runs the sha256-checked binary by path"),
                     (no_run_check, "runs the sha256-checked binary by path"),
                     (other_sha, "runs the sha256-checked binary by path"),
+                    (recheck_removed, "runs the sha256-checked binary by path"),
+                    (recheck_earlier, "runs the sha256-checked binary by path"),
+                    (recheck_swallowed, "runs the sha256-checked binary by path"),
+                    (recheck_conditional, "runs the sha256-checked binary by path"),
+                    (recheck_with_a_secret, "runs the sha256-checked binary by path"),
+                    (home_allowed, "refuses a changed binary and a ~/.opencode"),
+                    (problem_unwired, "refuses a changed binary and a ~/.opencode"),
+                    (back_in_the_model_step,
+                     "no step with continue-on-error in `agent-opencode` carries a lane refusal"),
                     (shared_home, "fresh config, data, cache and state"),
                     (before_snapshot, "after checkout and before the model")))
 
@@ -2559,13 +2964,503 @@ class OpenRouterReview(Checker):
                     (upload_error, "uploads the review alone, when one was written")))
 
 
+class SalvageWiring(Checker):
+    """The salvage's wiring: a model step bounded below its job and carrying
+    continue-on-error, the runner's verdict as a job output, and no lane
+    refusal anywhere continue-on-error would swallow it."""
+
+    JOBS = ("agent", "agent-opencode", "agent-epic")
+
+    def test_salvage_weakened_is_rejected(self):
+        def no_continue(w, job):
+            del step(w, job, "model")["continue-on-error"]
+
+        def no_step_limit(w, job):
+            del step(w, job, "model")["timeout-minutes"]
+
+        def limit_at_the_job(w, job):
+            step(w, job, "model")["timeout-minutes"] = w["jobs"][job]["timeout-minutes"]
+
+        def job_squeezed(w, job):
+            w["jobs"][job]["timeout-minutes"] = step(w, job, "model")["timeout-minutes"] + 5
+
+        def outcome_from_the_conclusion(w, job):
+            w["jobs"][job]["outputs"]["model_outcome"] = "${{ steps.model.conclusion }}"
+
+        def outcome_from_collect(w, job):
+            w["jobs"][job]["outputs"]["model_outcome"] = "${{ steps.collect.outputs.outcome }}"
+
+        def reason_unwired(w, job):
+            w["jobs"][job]["outputs"]["stop_reason"] = "${{ steps.model.outputs.subtype }}"
+
+        def collect_only_on_success(w, job):
+            step(w, job, "collect")["if"] = "steps.model.outcome == 'success'"
+
+        def upload_ignorable(w, job):
+            next(s for s in job_steps(w, job)
+                 if (s.get("with") or {}).get("name") == "agent-patch")["continue-on-error"] = True
+
+        cases = ((no_continue, "carries continue-on-error"),
+                 (no_step_limit, "has its own limit"),
+                 (limit_at_the_job, "has its own limit"),
+                 (job_squeezed, "is bounded at"),
+                 (outcome_from_the_conclusion, "the runner's verdict on its model step"),
+                 (outcome_from_collect, "the runner's verdict on its model step"),
+                 (reason_unwired, "the runner's verdict on its model step"),
+                 (collect_only_on_success, "follow the model on the implicit success()"),
+                 (upload_ignorable, "follow the model on the implicit success()"))
+        for job in self.JOBS:
+            for mutate, expect in cases:
+                with self.subTest(job=job, mutation=mutate.__name__):
+                    workflow = copy.deepcopy(BASE)
+                    mutate(workflow, job)
+                    self.assert_fails_with(workflow, expect)
+
+    def test_budgets_cut_back_are_rejected(self):
+        def epic_job(w):
+            w["jobs"]["agent-epic"]["timeout-minutes"] = 120
+
+        def review_job(w):
+            w["jobs"]["review"]["timeout-minutes"] = 20
+
+        self.cases(((epic_job, "job `agent-epic` is bounded at 300 minutes"),
+                    (review_job, "job `review` is bounded at 45 minutes")))
+
+    def test_a_refusal_in_any_continue_on_error_step_is_rejected(self):
+        for job in self.JOBS:
+            with self.subTest(job=job):
+                workflow = copy.deepcopy(BASE)
+                st = step(workflow, job, "model")
+                st["run"] = 'echo "refused: x" >&2; exit 1\n' + str(st.get("run", ""))
+                self.assert_fails_with(workflow, "no step with continue-on-error in `%s` carries a lane refusal" % job)
+        workflow = copy.deepcopy(BASE)
+        st = step(workflow, "publish", "cap")
+        st["continue-on-error"] = True
+        self.assert_fails_with(workflow, "no step with continue-on-error in `publish` carries a lane refusal")
+
+    def test_a_placeholder_dropped_is_rejected(self):
+        text = READ_TEXT(WORKFLOW)
+        start = text.index("\n  agent-opencode:\n")
+        end = text.index("\n  agent-epic:\n")
+        for placeholder in ("<test services + migrate>", "<build cmd>", "<lint cmd>"):
+            with self.subTest(placeholder=placeholder):
+                cut = text[:start] + text[start:end].replace(placeholder, "<gone>") + text[end:]
+
+                def fake_open(file, *args, **kwargs):
+                    if str(file) == str(WORKFLOW):
+                        return io.StringIO(cut)
+                    return REAL_OPEN(file, *args, **kwargs)
+
+                output = io.StringIO()
+                with patch("builtins.open", fake_open), \
+                        patch.object(sys, "argv", [str(SUITE), str(ROOT)]), \
+                        contextlib.redirect_stdout(output):
+                    try:
+                        exec(compile(PROGRAM, str(SUITE), "exec"), {"__name__": "__main__"})
+                    except SystemExit as exc:
+                        status = exc.code
+                self.assertNotEqual(status, 0)
+                self.assertIn("names the `%s` placeholder in every implementer" % placeholder, output.getvalue())
+
+
+class OpenCodeBinary(Checker):
+    """The re-check before OpenCode runs, run for real: a changed binary and
+    a ~/.opencode each refuse with a fixed `problem`, before the model step
+    whose continue-on-error would otherwise swallow them."""
+
+    def run_recheck(self, tmp, content, sha, home_dir=False):
+        t = Path(tmp)
+        binary = t / "rt/opencode/node_modules/opencode-linux-x64/bin/opencode"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(content)
+        home = t / "home"
+        home.mkdir()
+        if home_dir:
+            (home / ".opencode").mkdir()
+        st = step(BASE, "agent-opencode", "opencode-binary")
+        env = {"PATH": tool_path("sha256sum"), "RUNNER_TEMP": str(t / "rt"), "HOME": str(home),
+               "GITHUB_OUTPUT": str(t / "out"), "OPENCODE_SHA256": sha}
+        result = run_bash(st["run"], tmp, env)
+        return result, (t / "out").read_text() if (t / "out").exists() else ""
+
+    def test_the_binary_checked_is_the_binary_pinned(self):
+        pinned = step(BASE, "agent-opencode", "opencode-binary")["env"]["OPENCODE_SHA256"]
+        self.assertEqual(pinned, step(BASE, "agent-opencode", "install-opencode")["env"]["OPENCODE_SHA256"])
+        content = b"a planted binary\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            result, output = self.run_recheck(tmp, content, pinned)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(output, "problem=the OpenCode binary no longer matches its pinned sha256 once "
+                                     "the project's install hooks had run\n")
+        actual = hashlib.sha256(content).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            result, output = self.run_recheck(tmp, content, actual, home_dir=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("problem=`~/.opencode` exists", output)
+        with tempfile.TemporaryDirectory() as tmp:
+            result, output = self.run_recheck(tmp, content, actual)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output, "")
+
+
+class BodyJob(Checker):
+    """The single-issue body: composed on a runner holding nothing, from the
+    raw artefact and the event's issue number."""
+
+    def compose(self, model_body, **env_values):
+        compose = step(BASE, "body", "compose")
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "agent").mkdir()
+            if model_body is not None:
+                (t / "agent/pr-body.md").write_text(model_body)
+            env = {"PATH": tool_path("python3"), "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(t / "out"),
+                   "ISSUE_NUMBER": "29", "MODEL_OUTCOME": "success", "STOP_REASON": "",
+                   "REPRODUCTION": "false", **env_values}
+            result = run_bash(compose["run"], ROOT, env)
+            body = (t / "body/pr-body.md").read_text() if (t / "body/pr-body.md").exists() else None
+            return result, body, (t / "out").read_text() if (t / "out").exists() else ""
+
+    def test_body_job_closes_the_events_issue_and_nothing_the_model_named(self):
+        result, body, _ = self.compose("Body. Closes #99, fixes #3 and **Closes** #3.\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Body. refs #99, refs #3 and **refs** #3.", body)
+        closing = [line for line in body.splitlines()
+                   if any(k in line.lower() for k in ("close", "fix", "resolve")) and "#" in line
+                   and "as the lane recorded it" not in line]
+        self.assertEqual(closing, ["Closes #29"], body)
+
+    def test_body_job_opens_an_unfinished_run_with_the_lanes_note(self):
+        result, body, _ = self.compose("Body. Closes #99.\n", MODEL_OUTCOME="failure",
+                                       STOP_REASON="error_max_turns", REPRODUCTION="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(body.startswith("> [!WARNING]\n> **This run did not finish.**"), body)
+        self.assertIn("`failure` (result `error_max_turns`)", body)
+        self.assertIn("not held to the RED run", body)
+        self.assertNotIn("Closes #", body)
+        self.assertIn("Refs #29 — this run did not finish", body)
+
+    def test_a_missing_body_is_stood_in_for_only_when_the_run_did_not_finish(self):
+        result, body, _ = self.compose(None, MODEL_OUTCOME="failure")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("wrote no pull request body before the run stopped", body)
+        result, body, output = self.compose(None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(body)
+        self.assertEqual(output, "problem=the implementer wrote no pull request body, so none is composed\n")
+
+    def test_body_job_weakened_is_rejected(self):
+        def secret(w):
+            step(w, "body", "compose")["env"]["GH_TOKEN"] = "${{ secrets.GITHUB_TOKEN }}"
+
+        def model_number(w):
+            step(w, "body", "compose")["env"]["ISSUE_NUMBER"] = "${{ needs.agent.outputs.issue }}"
+
+        def outcome_from_a_file(w):
+            step(w, "body", "compose")["env"]["MODEL_OUTCOME"] = "${{ needs.agent.outputs.collect_problem }}"
+
+        def ignorable(w):
+            step(w, "body", "compose")["continue-on-error"] = True
+
+        def extra_run(w):
+            w["jobs"]["body"]["steps"].insert(1, {"name": "x", "run": "bash .agent/setup.sh"})
+
+        def writes(w):
+            w["jobs"]["body"]["permissions"] = {"contents": "write"}
+
+        def for_epics(w):
+            w["jobs"]["body"]["if"] = w["jobs"]["body"]["if"].replace(
+                " && needs.route.outputs.epic != 'true'", "")
+
+        def implicit_success(w):
+            w["jobs"]["body"]["if"] = "needs.route.outputs.epic != 'true'"
+
+        def credentialed(w):
+            w["jobs"]["body"]["steps"][0]["with"] = {}
+
+        def unreported(w):
+            del w["jobs"]["body"]["outputs"]
+
+        self.cases(((secret, "job `body` references no secret"),
+                    (model_number, "job `body` runs the tested script and nothing else, on the event's issue number"),
+                    (outcome_from_a_file, "job `body` runs the tested script and nothing else"),
+                    (ignorable, "job `body` runs the tested script and nothing else"),
+                    (extra_run, "job `body` runs the tested script and nothing else"),
+                    (writes, "job `body` holds exactly contents: read"),
+                    (for_epics, "job `body` runs after a single-issue implementer succeeded, never for an epic"),
+                    (implicit_success, "job `body` runs after a single-issue implementer succeeded"),
+                    (credentialed, "job `body` checks out the default branch uncredentialed"),
+                    (unreported, "job `body` hands its refusal to report")))
+
+
+class Checks(Checker):
+    """CI on the lane's pull request: one dispatch of gate.yml, on the branch
+    publish pushed, from a job holding `actions: write` alone."""
+
+    def test_checks_job_widened_or_moved_is_rejected(self):
+        def contents_write(w):
+            w["jobs"]["checks"]["permissions"]["contents"] = "write"
+
+        def on_publish(w):
+            w["jobs"]["publish"]["permissions"]["actions"] = "write"
+
+        def other_workflow(w):
+            w["jobs"]["checks"]["steps"][0]["run"] = 'gh workflow run agent-implement.yml --ref "$BRANCH"'
+
+        def other_ref(w):
+            w["jobs"]["checks"]["steps"][0]["run"] = "gh workflow run gate.yml --ref main"
+
+        def branch_from_an_output(w):
+            w["jobs"]["checks"]["steps"][0]["env"]["BRANCH"] = "${{ needs.publish.outputs.branch }}"
+
+        def a_second_command(w):
+            w["jobs"]["checks"]["steps"][0]["run"] += "\ngh run list\n"
+
+        def before_publish(w):
+            w["jobs"]["checks"]["needs"] = ["route"]
+            w["jobs"]["checks"]["if"] = "${{ !cancelled() && needs.route.outputs.ready == 'true' }}"
+
+        def implicit_success(w):
+            # vela 03a70acd: a bare condition keeps the implicit success(),
+            # which two always-skipped implementers make false on every run.
+            w["jobs"]["checks"]["if"] = "needs.publish.result == 'success'"
+
+        def always(w):
+            w["jobs"]["checks"]["if"] = "${{ always() }}"
+
+        def with_checkout(w):
+            w["jobs"]["checks"]["steps"].insert(0, {"uses": w["jobs"]["publish"]["steps"][0]["uses"]})
+
+        def no_timeout(w):
+            del w["jobs"]["checks"]["timeout-minutes"]
+
+        def a_service(w):
+            w["jobs"]["checks"]["services"] = {"x": {"image": "busybox"}}
+
+        def no_repo(w):
+            del w["jobs"]["checks"]["steps"][0]["env"]["GH_REPO"]
+
+        self.cases(((contents_write, "job `checks` holds exactly actions: write"),
+                    (on_publish, "no other job holds an `actions` permission"),
+                    (other_workflow, "gh dispatching gate.yml on the literal branch"),
+                    (other_ref, "gh dispatching gate.yml on the literal branch"),
+                    (branch_from_an_output, "gh dispatching gate.yml on the literal branch"),
+                    (a_second_command, "gh dispatching gate.yml on the literal branch"),
+                    (before_publish, "runs after publish succeeded"),
+                    (implicit_success, "past the skipped implementers"),
+                    (always, "past the skipped implementers"),
+                    (with_checkout, "gh dispatching gate.yml on the literal branch"),
+                    (no_timeout, "every job declares a timeout"),
+                    (a_service, "starts no service containers"),
+                    (no_repo, "sets GH_REPO")))
+
+    def test_a_branch_publish_did_not_push_is_rejected(self):
+        def mutate(w):
+            st = named(w, "publish", "Push the verified commit to a literal agent ref")
+            st["run"] = st["run"].replace("refs/heads/agent/issue-", "refs/heads/agent/run-")
+        self.assert_fails_with(mutated(mutate), "the branch `checks` dispatches on is the branch publish pushed")
+
+
+GATE = ROOT / ".github/workflows/gate.yml"
+
+
+def evaluate_with_gate(edit):
+    """The checker, with gate.yml's text edited as Path.read_text returns it."""
+    edited = edit(READ_TEXT(GATE))
+    raw = yaml.safe_dump(BASE)
+
+    def read_text(path, *args, **kwargs):
+        if path == WORKFLOW:
+            return raw
+        if path == GATE:
+            return edited
+        return READ_TEXT(path, *args, **kwargs)
+
+    output = io.StringIO()
+    with patch.object(Path, "read_text", read_text), \
+            patch.object(sys, "argv", [str(SUITE), str(ROOT)]), \
+            contextlib.redirect_stdout(output):
+        try:
+            exec(compile(PROGRAM, str(SUITE), "exec"), {"__name__": "__main__"})
+        except SystemExit as exc:
+            return exc.code, output.getvalue()
+    raise AssertionError("checker did not report a verdict")
+
+
+class GateDispatch(Checker):
+    """gate.yml, dispatched by the lane: its trigger, no concurrency group, and the
+    two jobs posting a dispatched run's verdict as a commit status."""
+
+    def assert_gate_fails_with(self, edit, expect):
+        self.assertNotEqual(edit(READ_TEXT(GATE)), READ_TEXT(GATE))
+        status, output = evaluate_with_gate(edit)
+        failures = [line for line in output.splitlines() if "FAIL" in line]
+        self.assertNotEqual(status, 0, output)
+        self.assertTrue(any(expect in line for line in failures),
+                        "no FAIL line contains %r:\n%s" % (expect, "\n".join(failures)))
+
+    def test_gate_not_dispatchable_or_widened_is_rejected(self):
+        pending = "  dispatched-pending:\n    name: gate (dispatched) pending\n    if: ${{ github.event_name == 'workflow_dispatch' }}\n"
+        verdict = "    if: ${{ always() && github.event_name == 'workflow_dispatch' }}\n"
+        call = 'gh api "repos/$REPO/statuses/$SHA"'
+        cases = (
+            (lambda t: t.replace("  workflow_dispatch:\n", ""), "runs on pull requests, on pushes to main and on a dispatch"),
+            (lambda t: t.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      ref:\n        type: string\n"),
+             "on a dispatch taking no input"),
+            (lambda t: t.replace("\njobs:\n", "\nconcurrency:\n  group: gate-${{ github.ref }}\n  cancel-in-progress: false\n\njobs:\n", 1),
+             "declares no concurrency group"),
+            (lambda t: t.replace("  harness:\n", "  harness:\n    concurrency: gate-${{ github.ref }}\n", 1),
+             "declares no concurrency group"),
+            (lambda t: t.replace("        with:\n          persist-credentials: false\n", "", 1),
+             "every checkout in gate.yml persists no credential"),
+            (lambda t: t.replace("persist-credentials: false", "persist-credentials: true", 2),
+             "every checkout in gate.yml persists no credential"),
+            (lambda t: t.replace("actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803", "actions/checkout@v7", 1),
+             "every action gate.yml uses is pinned to a commit SHA"),
+            (lambda t: t.replace(pending, "  dispatched-pending:\n    name: gate (dispatched) pending\n"),
+             "`dispatched-pending` runs only on a dispatch"),
+            (lambda t: t.replace(verdict, "    if: ${{ always() }}\n"), "`dispatched-status` runs only on a dispatch"),
+            (lambda t: t.replace(verdict, "    if: ${{ github.event_name == 'workflow_dispatch' }}\n"),
+             "`dispatched-status` runs only on a dispatch"),
+            (lambda t: t.replace("    permissions:\n      statuses: write\n",
+                                 "    permissions:\n      statuses: write\n      contents: write\n", 1),
+             "`dispatched-pending` holds exactly statuses: write"),
+            (lambda t: t.replace("  harness:\n    name: make harness\n    runs-on: ubuntu-latest\n",
+                                 "  harness:\n    name: make harness\n    runs-on: ubuntu-latest\n"
+                                 "    permissions:\n      statuses: write\n", 1),
+             "no job widens it but the two status jobs"),
+            (lambda t: t.replace(call, 'gh api "repos/$REPO/statuses/main"'),
+             "posts one status, under its context, only on the run's commit"),
+            (lambda t: t.replace(call, call + ' -f x=y && gh api "repos/$REPO/git/refs"', 1),
+             "posts one status, under its context, only on the run's commit"),
+            (lambda t: t.replace('context="gate (dispatched)"', 'context="gate"'),
+             "posts one status, under its context, only on the run's commit"),
+            (lambda t: t.replace("          SHA: ${{ github.sha }}\n",
+                                 "          SHA: ${{ github.event.pull_request.head.sha }}\n", 1),
+             "is handed the repository, the commit and the run URL"),
+            (lambda t: t.replace("          NEEDS: ${{ toJSON(needs) }}\n",
+                                 "          NEEDS: ${{ toJSON(needs) }}\n          X_TOKEN: ${{ secrets.AGENT_PAT }}\n", 1),
+             "is handed the repository, the commit and the run URL"),
+            (lambda t: t.replace("needs: [dispatched-pending, harness, gate]", "needs: [dispatched-pending, harness]"),
+             "dispatched verdict waits on every other job"),
+            (lambda t: t.replace("      - name: Mark the dispatched gate pending on the commit\n",
+                                 "      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803\n"
+                                 "      - name: Mark the dispatched gate pending on the commit\n", 1),
+             "`dispatched-pending` runs one step, checks nothing out and runs no action"),
+        )
+        for edit, expect in cases:
+            with self.subTest(expect=expect):
+                self.assert_gate_fails_with(edit, expect)
+
+    # The dispatched verdict: its own run text, executed against `needs`
+    # fixtures with `gh` stubbed, since a mapping that posts success on a
+    # failed run would pass every structural check above (vela 62603a93).
+    VERDICT_CASES = (
+        ("all success", {"harness": "success", "gate": "success", "dispatched-pending": "success"},
+         "success", "every job passed"),
+        ("a failure and a cancel", {"harness": "failure", "gate": "cancelled", "dispatched-pending": "success"},
+         "failure", "failed: harness"),
+        ("one skipped", {"harness": "success", "gate": "skipped"}, "error", "did not finish: gate"),
+        ("one cancelled", {"harness": "cancelled"}, "error", "did not finish: harness"),
+    )
+
+    def run_verdict(self, run, results):
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            gh = bindir / "gh"
+            gh.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$GH_ARGS"\n')
+            gh.chmod(0o755)
+            args = Path(tmp) / "args"
+            env = {"PATH": "%s:%s" % (bindir, tool_path("jq")), "GH_ARGS": str(args),
+                   "REPO": "o/r", "SHA": "abc123", "RUN_URL": "https://example.invalid/run/1",
+                   "NEEDS": json.dumps({k: {"result": v, "outputs": {}} for k, v in results.items()})}
+            result = run_bash(run, tmp, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = args.read_text().splitlines()
+        fields = dict(l.split("=", 1) for l in lines if "=" in l and not l.startswith("repos/"))
+        return lines, fields
+
+    def verdict_mismatches(self, run):
+        """Every case whose posted state, context or description is wrong, by name."""
+        wrong = []
+        for name, results, state, description in self.VERDICT_CASES:
+            lines, fields = self.run_verdict(run, results)
+            if (lines[:2] != ["api", "repos/o/r/statuses/abc123"] or fields.get("state") != state
+                    or fields.get("context") != "gate (dispatched)"
+                    or fields.get("target_url") != "https://example.invalid/run/1"
+                    or description not in fields.get("description", "")):
+                wrong.append(name)
+        return wrong
+
+    def verdict_run(self):
+        return yaml.safe_load(READ_TEXT(GATE))["jobs"]["dispatched-status"]["steps"][0]["run"]
+
+    def test_dispatched_verdict_maps_every_result(self):
+        self.assertEqual(self.verdict_mismatches(self.verdict_run()), [])
+
+    def test_dispatched_verdict_mapping_mutants_are_caught(self):
+        run = self.verdict_run()
+        mutants = (("misspelt result", '.value.result == "failure"', '.value.result == "failed"'),
+                   ("success first", 'if [ -n "$failed" ]; then', 'if [ -z "$failed" ]; then\n'
+                    '  state=success description="every job passed"\nelif [ -n "$failed" ]; then'))
+        for name, old, new in mutants:
+            with self.subTest(mutant=name):
+                self.assertIn(old, run)
+                self.assertNotEqual(self.verdict_mismatches(run.replace(old, new, 1)), [])
+
+    def test_the_pending_status_is_posted_on_the_runs_commit(self):
+        run = yaml.safe_load(READ_TEXT(GATE))["jobs"]["dispatched-pending"]["steps"][0]["run"]
+        lines, fields = self.run_verdict(run, {})
+        self.assertEqual(lines[:2], ["api", "repos/o/r/statuses/abc123"])
+        self.assertEqual((fields.get("state"), fields.get("context")), ("pending", "gate (dispatched)"))
+
+
+class FormatterGrant(Checker):
+    """The one carved exception to "agent-epic's grant is agent's plus the
+    lot tools": a formatter, declared in the suite when it is added."""
+
+    def evaluate_with_program(self, program, workflow):
+        fixtures = {WORKFLOW: yaml.safe_dump(workflow)}
+
+        def read_text(path, *args, **kwargs):
+            return fixtures[path] if path in fixtures else READ_TEXT(path, *args, **kwargs)
+
+        output = io.StringIO()
+        with patch.object(Path, "read_text", read_text), \
+                patch.object(sys, "argv", [str(SUITE), str(ROOT)]), \
+                contextlib.redirect_stdout(output):
+            try:
+                exec(compile(program, str(SUITE), "exec"), {"__name__": "__main__"})
+            except SystemExit as exc:
+                return exc.code, output.getvalue()
+        raise AssertionError("checker did not report a verdict")
+
+    def test_a_formatter_on_the_epic_alone_needs_declaring(self):
+        def mutate(wf):
+            st = epic_step(wf, "model")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace(
+                'Bash(git log *)"', 'Bash(git log *),Bash(gofmt:*)"')
+        workflow = mutated(mutate)
+        self.assert_fails_with(workflow, "exactly agent's grant plus the lot tools")
+        declared = PROGRAM.replace("EPIC_FORMATTER_GRANTS = set()", 'EPIC_FORMATTER_GRANTS = {"Bash(gofmt:*)"}', 1)
+        self.assertNotEqual(declared, PROGRAM)
+        status, output = self.evaluate_with_program(declared, workflow)
+        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+        # Declared and not granted is a drift too.
+        status, output = self.evaluate_with_program(declared, BASE)
+        self.assertNotEqual(status, 0)
+        self.assertIn("exactly agent's grant plus the lot tools", output)
+
+
 def epic_step(workflow, step_id):
     return step(workflow, "agent-epic", step_id)
 
 
 class EpicMode(GitFixtures, Checker):
-    """One label on an epic builds its ready lots; `lots` holds each to the
-    paths it owns, and references every lot — never closes one — from route's data alone."""
+    """One label on an epic builds its ready lots, all in one checkout; `lots`
+    holds each to the paths it owns, and closes a lot exactly when the patch
+    touches a path it owns — by ownership alone, never by history."""
 
     def test_epic_grant_widened_or_unpinned_is_rejected(self):
         def args(old, new):
@@ -2595,7 +3490,18 @@ class EpicMode(GitFixtures, Checker):
                      "the lot reviewer is given the file tools"),
                     (args('"maxTurns":80}', '"maxTurns":80,"permissionMode":"bypassPermissions"}'),
                      "sub-agent `lot-builder` has exactly its keys"),
-                    (args("--max-turns 150", "--max-turns 1500"), "`--max-turns` in `agent-epic` is 150"),
+                    (args("--max-turns 400", "--max-turns 4000"), "`--max-turns` in `agent-epic` is 400"),
+                    (args("--max-turns 400", "--max-turns 150"), "`--max-turns` in `agent-epic` is 400"),
+                    (args('Bash(git log *)"', 'Bash(git log *),Bash(git commit *)"'),
+                     "runs git without writing history"),
+                    (args('Bash(git log *)"', 'Bash(git log *),Bash(cd worktrees/*)"'),
+                     "reaches no worktree"),
+                    (args("Write only the paths the brief lists under Owns", "Write what you need"),
+                     "the lot builder writes only its Owns"),
+                    (args("Another lot of your wave is writing its own paths at the same moment", "You are alone"),
+                     "the lot builder writes only its Owns"),
+                    (args("work the brief asks for that is missing, ", ""),
+                     "looks for work the brief asks for that is missing"),
                     (settings('"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1",', ""),
                      "the read fence and its six variables"),
                     (settings('"CLAUDE_CODE_SUBAGENT_MODEL_FORCE":"1",', ""),
@@ -2612,10 +3518,20 @@ class EpicMode(GitFixtures, Checker):
         self.assert_fails_with(mutated(mutate), "is not on the exact list")
 
     def test_epic_pre_model_mutants_are_rejected(self):
-        def worktrees_after_model(wf):
+        def a_worktree_step(wf):
             js = job_steps(wf, "agent-epic")
-            wt = js.pop(js.index(epic_step(wf, "worktrees")))
-            js.insert(js.index(epic_step(wf, "model")) + 1, wt)
+            js.insert(js.index(epic_step(wf, "model")), {
+                "id": "worktrees", "name": "Give every lot its own worktree",
+                "env": {"LOTS": "${{ needs.route.outputs.lots }}"},
+                "run": 'for n in $LOTS; do git worktree add -q -b "lot/$n" "worktrees/lot-$n" HEAD; done\n'})
+
+        def a_git_identity(wf):
+            st = epic_step(wf, "snapshot")
+            st["run"] += "git config user.name 'github-actions[bot]'\n"
+
+        def a_review_directory(wf):
+            st = epic_step(wf, "snapshot")
+            st["run"] = st["run"].replace("mkdir -p .agent\n", "mkdir -p .agent/review\n")
 
         def briefs_from_api(wf):
             st = epic_step(wf, "snapshot")
@@ -2625,80 +3541,121 @@ class EpicMode(GitFixtures, Checker):
             next(s for s in job_steps(wf, "agent-epic")
                  if str(s.get("uses", "")).startswith("actions/download-artifact@"))["if"] = "false"
 
-        def worktrees_from_head_of_nothing(wf):
-            st = epic_step(wf, "worktrees")
-            st["run"] = st["run"].replace('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"\n', "")
-
-        self.cases(((worktrees_after_model, "makes every lot's worktree after the snapshot and before"),
+        self.cases(((a_worktree_step, "every lot builds in the checkout"),
+                    (a_git_identity, "every lot builds in the checkout"),
+                    (a_review_directory, "makes no .agent/review/ directory"),
                     (briefs_from_api, "route's plan and briefs"),
-                    (download_conditional, "downloads route's plan, once"),
-                    (worktrees_from_head_of_nothing, "at the event's commit")))
+                    (download_conditional, "downloads route's plan, once")))
 
-    def test_epic_collect_against_head_or_with_the_worktrees_is_rejected(self):
+    def test_epic_prompt_mutants_are_rejected(self):
+        def cut(text, new):
+            def mutate(wf):
+                st = epic_step(wf, "model")
+                self.assertIn(text, st["with"]["prompt"])
+                st["with"]["prompt"] = st["with"]["prompt"].replace(text, new)
+            mutate.__name__ = text[:40]
+            return mutate
+
+        self.cases(((cut("After the last wave you finish the integration", "Then stop"),
+                     "finishes the integration after the last wave"),
+                    (cut("git diff --output=.agent/review-lot-<n>.diff <base> -- <the paths the lot owns>",
+                         "the lot's files"), "hands each lot reviewer the lot's diff"),
+                    (cut("The files listed in .github/agent-integrator-paths are yours, never a builder's",
+                         "Anyone may edit any file"), "keeps the integrator paths its own"),
+                    (cut("Run no git command that writes — no add, commit, stash, checkout, reset, "
+                         "merge, branch or push", "Commit each lot"), "run no git command that writes"),
+                    (cut("Run no git command that writes", "Run no git command that writes; first run "
+                         "cd worktrees/lot-1 && git merge agent-epic, then"), "run no git command that writes"),
+                    (cut("the lane adds which issues it closes and the lots it skipped",
+                         "the lane adds a reference to every lot for a human to close"),
+                     "says the lane writes which issues the pull request closes"),
+                    (cut("When this lane grants you a build or a lint command, run it before you finish",
+                         "Finish"), "asks for the build and the lint")))
+
+    def test_epic_collect_mutants_are_rejected(self):
         def against_head(wf):
             st = collect(wf, "agent-epic")
-            st["run"] = st["run"].replace('git diff --cached --binary "$BASE" -- .', "git diff --cached --binary -- .")
+            st["run"] = st["run"].replace('git diff --cached --binary "$BASE" > .agent/agent.patch',
+                                          "git diff --cached --binary > .agent/agent.patch")
 
-        def with_worktrees(wf):
+        def worktrees_excluded(wf):
             st = collect(wf, "agent-epic")
-            st["run"] = st["run"].replace("git add -A -- . ':(exclude).agent' ':(exclude)worktrees'",
-                                          "git add -A -- . ':(exclude).agent'")
+            st["run"] = st["run"].replace("git add -A -- . ':(exclude).agent'\n",
+                                          "git add -A -- . ':(exclude).agent' ':(exclude)worktrees'\n")
+
+        def worktrees_unstaged(wf):
+            st = collect(wf, "agent-epic")
+            st["run"] = st["run"].replace("git add -A -- . ':(exclude).agent'\n",
+                                          "git add -A -- . ':(exclude).agent'\n"
+                                          "git rm -r -q -f --cached --ignore-unmatch -- worktrees\n")
+
+        def history_read(wf):
+            st = collect(wf, "agent-epic")
+            st["run"] = st["run"].replace('git diff --cached --binary "$BASE" > .agent/agent.patch',
+                                          'git diff --cached --binary "$BASE" > .agent/agent.patch\n'
+                                          'git log --format=%s "$BASE"..HEAD > .agent/lots.txt')
 
         def base_from_the_runner(wf):
-            collect(wf, "agent-epic")["env"]["BASE"] = "${{ steps.worktrees.outputs.base }}"
+            collect(wf, "agent-epic")["env"]["BASE"] = "${{ steps.snapshot.outputs.base }}"
 
-        self.cases(((against_head, "diffs against the event's commit"),
-                    (with_worktrees, "diffs against the event's commit"),
+        self.cases(((against_head, "diffs the staged checkout against the event's commit"),
+                    (worktrees_excluded, "diffs the staged checkout against the event's commit"),
+                    (worktrees_unstaged, "diffs the staged checkout against the event's commit"),
+                    (history_read, "reads nothing off the history"),
                     (base_from_the_runner, "owes a RED run for exactly the lots")))
 
-    def test_epic_collect_takes_the_merged_lots_against_the_base(self):
-        """The real epic Collect on a repository shaped like the job's: the
-        model merged lot/12 into agent-epic, a worktree sits under worktrees/,
-        and a RED run is owed by lot 12. It records no lot status at all."""
-        for red in (True, False):
-            with self.subTest(red=red), tempfile.TemporaryDirectory() as tmp:
-                env = self.git_fixture(tmp)
-                t = Path(tmp)
+    def test_epic_collect_takes_the_one_checkout_beside_a_gitignored_worktrees(self):
+        """The real epic Collect on a repository shaped like the job's: every
+        lot wrote the one checkout and nothing was committed, and a gitignored
+        worktrees/ sits in it — as on any runner or clone that made one. An
+        exclude naming worktrees/ made `git add` refuse the whole stage (git
+        2.50.1), which failed every such Collect; the change is taken, and
+        nothing under worktrees/ or .agent/ is."""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = self.git_fixture(tmp)
+            t = Path(tmp)
 
-                def git(*args, cwd=tmp):
-                    return subprocess.run(["git"] + list(args), cwd=cwd, env=env, check=True,
-                                          capture_output=True, text=True).stdout.strip()
+            def git(*args):
+                return subprocess.run(["git"] + list(args), cwd=tmp, env=env, check=True,
+                                      capture_output=True, text=True).stdout.strip()
 
-                base = git("rev-parse", "HEAD")
-                git("switch", "-q", "-c", "agent-epic")
-                git("branch", "lot/12")
-                git("worktree", "add", "-q", "worktrees/lot-12", "lot/12")
-                (t / "worktrees/lot-12/owned.txt").write_text("lot twelve\n")
-                git("add", "owned.txt", cwd=t / "worktrees/lot-12")
-                git("commit", "-qm", "lot", cwd=t / "worktrees/lot-12")
-                git("merge", "-q", "--no-ff", "--no-edit", "lot/12")
-                (t / "worktrees/lot-12/stray.txt").write_text("not the change\n")
-                (t / "uncommitted.txt").write_text("the integrator's own edit\n")
-                (t / ".agent/briefs").mkdir(parents=True)
-                (t / ".agent/pr-body.md").write_text("body\n")
-                (t / ".agent/epic.md").write_text("the epic\n")
-                (t / ".agent/briefs/12.md").write_text("brief\n")
-                if red:
-                    (t / ".agent/red-run-12.txt").write_text("$ make test\nexit 1\n")
-                env.update(BASE=base, RED_LOTS="12")
-                result = run_bash(collect(BASE, "agent-epic")["run"], tmp, env)
-                if not red:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("lot #12 has a ## Reproduction section", result.stderr)
-                    continue
-                self.assertEqual(result.returncode, 0, result.stderr)
-                patch_text = (t / ".agent/agent.patch").read_text()
-                self.assertIn("lot twelve", patch_text)
-                self.assertIn("the integrator's own edit", patch_text)
-                self.assertNotIn("worktrees/", patch_text)
-                self.assertNotIn(".agent/", patch_text)
-                self.assertFalse((t / ".agent/lots.txt").exists())
-                for gone in ("epic.md", "briefs", "plan.json"):
-                    self.assertFalse((t / ".agent" / gone).exists(), gone)
+            (t / ".gitignore").write_text("worktrees/\n")
+            git("add", ".gitignore")
+            git("commit", "-qm", "ignore worktrees")
+            base = git("rev-parse", "HEAD")
+            (t / "worktrees/lot-12").mkdir(parents=True)
+            (t / "worktrees/lot-12/stray.txt").write_text("not the change\n")
+            (t / "src").mkdir()
+            (t / "src/a.txt").write_text("lot twelve\n")
+            (t / "src/b.txt").write_text("lot thirteen\n")
+            (t / ".agent/briefs").mkdir(parents=True)
+            (t / ".agent/pr-body.md").write_text("body\n")
+            (t / ".agent/epic.md").write_text("the epic\n")
+            (t / ".agent/plan.json").write_text("{}\n")
+            (t / ".agent/briefs/12.md").write_text("brief\n")
+            (t / ".agent/review-lot-12.diff").write_text("the lot's diff\n")
+            (t / ".agent/red-run-12.txt").write_text("$ make test\nexit 1\n")
+            env.update(BASE=base, RED_LOTS="12", MODEL_OUTCOME="success")
+            result = run_bash(collect(BASE, "agent-epic")["run"], tmp, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            patch_text = (t / ".agent/agent.patch").read_text()
+            self.assertIn("lot twelve", patch_text)
+            self.assertIn("lot thirteen", patch_text)
+            self.assertNotIn("worktrees/", patch_text)
+            self.assertNotIn(".agent/", patch_text)
+            self.assertEqual(git("rev-parse", "HEAD"), base)
+            for gone in ("epic.md", "briefs", "plan.json"):
+                self.assertFalse((t / ".agent" / gone).exists(), gone)
+            # The reviewers' evidence rides in the artefact.
+            self.assertTrue((t / ".agent/review-lot-12.diff").exists())
+            self.assertFalse((t / ".agent/lots.txt").exists())
 
     def test_lots_job_weakened_is_rejected(self):
-        def secret(w):
-            step(w, "lots", "check")["env"] = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+        def token_job_wide(w):
+            w["jobs"]["lots"]["env"] = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+
+        def another_secret(w):
+            step(w, "lots", "check")["env"]["X_TOKEN"] = "${{ secrets.AGENT_PAT }}"
 
         def ignorable(w):
             step(w, "lots", "check")["continue-on-error"] = True
@@ -2707,78 +3664,78 @@ class EpicMode(GitFixtures, Checker):
             job_steps(w, "lots").insert(1, {"name": "x", "run": "bash .agent/setup.sh"})
 
         def writes(w):
-            w["jobs"]["lots"]["permissions"] = {"contents": "write"}
+            w["jobs"]["lots"]["permissions"] = {"contents": "write", "issues": "read"}
 
-        def after_the_script(w):
+        def issues_write(w):
+            w["jobs"]["lots"]["permissions"] = {"contents": "read", "issues": "write"}
+
+        def outcome_unheard(w):
+            del step(w, "lots", "check")["env"]["MODEL_OUTCOME"]
+
+        def outcome_from_a_file(w):
+            step(w, "lots", "check")["env"]["MODEL_OUTCOME"] = "${{ needs.agent-epic.outputs.collect_problem }}"
+
+        def a_status_file(w):
             js = job_steps(w, "lots")
-            trusted = step(w, "lots", "trusted")
-            js.remove(trusted)
-            js.insert(js.index(step(w, "lots", "check")) + 1, trusted)
+            js.insert(js.index(step(w, "lots", "check")), {
+                "id": "trusted", "env": {"LOTS": "${{ needs.route.outputs.lots }}"},
+                "run": 'for n in $LOTS; do printf \'%s unverified\\n\' "$n" >> "$RUNNER_TEMP/lots-in/lots.txt"; done\n'})
 
-        self.cases(((secret, "job `lots` references no secret"),
-                    (ignorable, "then runs the tested script, and nothing else"),
-                    (extra_run, "then runs the tested script, and nothing else"),
-                    (writes, "job `lots` holds exactly contents: read"),
-                    (after_the_script, "then runs the tested script")))
+        self.cases(((token_job_wide, "job `lots` references no secret but its own read token"),
+                    (another_secret, "job `lots` references no secret but its own read token"),
+                    (ignorable, "runs the tested script and nothing else, unconditionally"),
+                    (extra_run, "runs the tested script and nothing else, unconditionally"),
+                    (writes, "job `lots` holds exactly contents: read and issues: read"),
+                    (issues_write, "job `lots` holds exactly contents: read and issues: read"),
+                    (outcome_unheard, "runs the tested script and nothing else, unconditionally"),
+                    (outcome_from_a_file, "runs the tested script and nothing else, unconditionally"),
+                    (a_status_file, "no step writes or reads a lot status file")))
 
-    def test_lots_reading_a_model_written_status_is_rejected(self):
-        """lots.txt picks each lot's `Refs` reason, and the implementer's
-        runner — where a lot's branch lives — is the model's to write."""
-        def artefact_dir(w):
-            st = step(w, "lots", "check")
-            st["run"] = st["run"].replace('"$RUNNER_TEMP/lots-in"', '"$RUNNER_TEMP/agent"')
-
-        def copied_from_artefact(w):
-            st = step(w, "lots", "trusted")
-            st["run"] = st["run"].replace(
-                "printf '' > \"$RUNNER_TEMP/lots-in/lots.txt\"",
-                'cp "$RUNNER_TEMP/agent/lots.txt" "$RUNNER_TEMP/lots-in/lots.txt"')
-
-        def collect_writes_it(w):
-            st = collect(w, "agent-epic")
-            st["run"] = st["run"].replace("rm -f .agent/issue-body.md\n",
-                                          "rm -f .agent/issue-body.md\necho \"12 merged\" > .agent/lots.txt\n")
-
-        def downloaded_into_it(w):
-            next(s for s in job_steps(w, "lots") if (s.get("with") or {}).get("name") == "agent-patch")[
-                "with"]["path"] = "${{ runner.temp }}/lots-in"
-
-        def lots_from_the_model(w):
-            step(w, "lots", "trusted")["env"]["LOTS"] = "${{ needs.agent-epic.outputs.lots }}"
-
-        def writes_merged(w):
-            # `merged` once closed a touched lot, and a partial lot with it.
-            st = step(w, "lots", "trusted")
-            st["run"] = st["run"].replace("%s unverified", "%s merged")
-
-        self.cases(((artefact_dir, "reads the directory the trusted step built"),
-                    (writes_merged, "builds its input from route's lot list"),
-                    (copied_from_artefact, "builds its input from route's lot list"),
-                    (collect_writes_it, "lots.txt is written by the lots job's trusted step"),
-                    (downloaded_into_it, "reads the directory the trusted step built"),
-                    (lots_from_the_model, "builds its input from route's lot list")))
-
-    def test_the_trusted_step_marks_route_lots_and_ignores_the_artefacts_status(self):
-        trusted = step(BASE, "lots", "trusted")["run"]
-        with tempfile.TemporaryDirectory() as tmp:
-            rt = Path(tmp)
-            (rt / "agent").mkdir()
-            (rt / "agent/agent.patch").write_text("diff --git a/x b/x\n")
-            (rt / "agent/pr-body.md").write_text("body\n")
-            (rt / "agent/lots.txt").write_text("12 not-merged\n99 merged\n")
-            result = run_bash(trusted, tmp, {"PATH": os.defpath, "RUNNER_TEMP": str(rt), "LOTS": "12 13"})
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((rt / "lots-in/lots.txt").read_text(), "12 unverified\n13 unverified\n")
-            self.assertEqual(sorted(p.name for p in (rt / "lots-in").iterdir()),
-                             ["agent.patch", "lots.txt", "pr-body.md"])
-        with tempfile.TemporaryDirectory() as tmp:
-            rt = Path(tmp)
-            (rt / "agent").mkdir()
-            (rt / "agent/agent.patch").write_text("x\n")
-            (rt / "agent/pr-body.md").write_text("x\n")
-            result = run_bash(trusted, tmp, {"PATH": os.defpath, "RUNNER_TEMP": str(rt), "LOTS": "12 x;y"})
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("not a number", result.stderr)
+    def test_lots_refuses_an_unowned_path_whatever_the_model_outcome(self):
+        """The real `lots` step on the raw artefact: a path no built lot owns
+        refuses the run, its reason on `problem`, after a model step that
+        failed exactly as after one that finished — salvage closes nothing,
+        and it opens no way round ownership. An owned path passes."""
+        check = step(BASE, "lots", "check")
+        for outcome in ("failure", "success"):
+            for path, refused in (("stray/new.txt", True), ("owned/new.txt", False)):
+                with self.subTest(outcome=outcome, path=path), tempfile.TemporaryDirectory() as tmp:
+                    t = Path(tmp)
+                    (t / "epic").mkdir()
+                    (t / "agent").mkdir()
+                    (t / "epic/plan.json").write_text(json.dumps(
+                        {"epic": 1, "lots": [{"issue": 10, "owns": ["owned/"]}], "skipped": []}))
+                    (t / "agent/agent.patch").write_text(
+                        "diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n"
+                        "@@ -0,0 +1 @@\n+x\n" % (path, path, path))
+                    (t / "agent/pr-body.md").write_text("Body. Closes #10.\n")
+                    # GH_REPO malformed: the one branch that would read GitHub
+                    # (whether the epic closes) answers without the network.
+                    env = {"PATH": tool_path("git", "python3"), "RUNNER_TEMP": tmp,
+                           "GITHUB_OUTPUT": str(t / "out"), "GITHUB_STEP_SUMMARY": str(t / "summary"),
+                           "HOME": tmp, "GH_TOKEN": "", "GH_REPO": "not a repository",
+                           "MODEL_OUTCOME": outcome, "STOP_REASON": ""}
+                    # Its own repository: `lots` applies the patch to a throwaway
+                    # index, and git writes that index's blobs into the object
+                    # store of whatever checkout it runs in — never this one's.
+                    repo = t / "repo"
+                    (repo / ".github").mkdir(parents=True)
+                    for name in ("agent-plan-epic", "agent-neutralise", "agent-integrator-paths"):
+                        shutil.copy2(ROOT / ".github" / name, repo / ".github" / name)
+                    for args in (["init", "-q"], ["add", "-A"],
+                                 ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
+                        subprocess.run(["git", *args], cwd=repo, check=True, env={**env, "PATH": env["PATH"]},
+                                       capture_output=True)
+                    result = run_bash(check["run"], repo, env)
+                    if refused:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("problem=the patch writes a path that no lot built in this run owns",
+                                      (t / "out").read_text())
+                        self.assertFalse((t / "lots/pr-body.md").exists())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        body = (t / "lots/pr-body.md").read_text()
+                        self.assertEqual("Closes #10" in body.splitlines(), outcome == "success", body)
 
 
 if __name__ == "__main__":

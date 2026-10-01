@@ -7,6 +7,10 @@
 # placeholder remains, and starts enforcing it the moment they are gone. No
 # switch to flip: a permanent red X trains people to ignore red, which is the
 # same failure as an unrun gate reported as green (AGENTS.md § Gate).
+#
+# Two more jobs run on a dispatch only, when the agent lane's `checks` job
+# starts this workflow on a branch it pushed: they post the run's verdict on
+# the commit as a status (the end of this file says why).
 name: gate
 
 # Least privilege, declared here rather than inherited: this file is copied into
@@ -20,13 +24,33 @@ on:
   pull_request:
   push:
     branches: [main]
+  # How the autonomous lane gets this gate onto the pull request it opens
+  # (docs/agent-loop.md § CI on the lane's pull request). A pull request
+  # GITHUB_TOKEN opens has its pull_request runs held for approval, so
+  # agent-implement.yml's `checks` job dispatches this workflow on the branch
+  # it pushed: a dispatch from GITHUB_TOKEN always creates a run, on the last
+  # commit of that branch. Every job below runs alike under either event —
+  # none reads the pull_request payload. A dispatched run checks out the
+  # branch head, where a pull_request run checks out the merge with main.
+  workflow_dispatch:
 
+# No `concurrency:`. A group keeps at most one pending run and cancels any
+# other pending one whatever `cancel-in-progress` says, so pushes landing on
+# main while a gate runs would lose their verdict. Every commit gets its gate.
+
+# Both checkouts persist no credential: the lane dispatches this workflow on a
+# branch the model wrote, with no approval click, and a test it wrote could
+# otherwise read this run's token out of .git/config while the job runs. And
+# both pin the commit the lane's own checkouts pin: a moving tag is code this
+# run would execute holding the token, chosen by whoever moves the tag.
 jobs:
   harness:
     name: make harness
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       # `make harness` parses the agent workflows with PyYAML, which is not in
       # the standard library and is not something this repo can assume a runner
       # image ships. The suite fails closed without it, so the install is what
@@ -42,7 +66,9 @@ jobs:
     name: make all
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
       - id: targets
         name: Is the gate filled in?
         run: |
@@ -70,3 +96,64 @@ jobs:
         working-directory: ${{ runner.temp }}
       - if: steps.targets.outputs.filled == 'true'
         run: make all
+
+  # A dispatched run's verdict, as one commit status. A dispatched suite never
+  # enters a pull request's status-check rollup — measured on vela's PR #104:
+  # its dispatched suite ran on the head commit and was linked to the pull
+  # request, yet the rollup listed only the held pull_request suite. That a
+  # commit status on the head commit does show there is GitHub's documented
+  # behaviour, not yet observed on this skeleton. So these two jobs run on a
+  # dispatch only, hold `statuses: write` and nothing else, check nothing out
+  # and run no project code: each posts one status, under one context, on the
+  # commit this run checked — `pending` while it runs, then the verdict over
+  # every other job. `always()`, so a failed or cancelled job still gets
+  # reported rather than leaving the pending status standing; a cancelled or
+  # skipped one reads as `error`.
+  dispatched-pending:
+    name: gate (dispatched) pending
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Mark the dispatched gate pending on the commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          gh api "repos/$REPO/statuses/$SHA"
+          -f state=pending -f context="gate (dispatched)"
+          -f description="running" -f target_url="$RUN_URL"
+
+  dispatched-status:
+    name: gate (dispatched) verdict
+    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+    needs: [dispatched-pending, harness, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Post the dispatched gate's verdict on the commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<<"$NEEDS")
+          unfinished=$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "failure") | .key] | join(", ")' <<<"$NEEDS")
+          if [ -n "$failed" ]; then
+            state=failure description="failed: $failed"
+          elif [ -n "$unfinished" ]; then
+            state=error description="did not finish: $unfinished"
+          else
+            state=success description="every job passed"
+          fi
+          gh api "repos/$REPO/statuses/$SHA" \
+            -f state="$state" -f context="gate (dispatched)" \
+            -f description="${description:0:140}" -f target_url="$RUN_URL"

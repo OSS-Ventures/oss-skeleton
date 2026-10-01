@@ -71,6 +71,8 @@ elif target == "graphql":
     else:
         issues = load("issues.json", {})
         repo, errors = {}, []
+        with open(os.path.join(fix, "asked.log"), "a") as asked:
+            asked.write(" ".join(re.findall(r"\bi\d+(?=: issueOrPullRequest\()", query)) + "\n")
         for n in re.findall(r"\bi(\d+): issueOrPullRequest\(", query):
             if n in issues:
                 repo["i" + n] = dict({"__typename": "Issue"}, **issues[n])
@@ -80,6 +82,9 @@ elif target == "graphql":
                                "message": "Could not resolve to an issue or pull request with the number of %s." % n})
         answer = {"data": {"repository": repo}}
         shape = load("graphql_error.json")
+        # `state`: only a query that does not ask for the epic (i1) fails.
+        if shape == "state":
+            shape = None if "1" in re.findall(r"\bi(\d+): issueOrPullRequest\(", query) else "repository"
         if shape == "repository":
             answer = {"data": {"repository": None}}
             errors = [{"type": "NOT_FOUND", "path": ["repository"], "message": "Could not resolve to a Repository."}]
@@ -206,6 +211,18 @@ check "an ordinary issue under the open-PR cap is not an epic" out ordfree "epic
 check "…exits 0" grep -qx 0 "$TMP/ordfree.rc"
 check "…and carries no problem" bash -c "! grep -q '^problem=' '$TMP/ordfree.out'"
 
+# A pull request already open for this very issue refuses it, read off the head
+# ref: a salvaged draft says only `Refs`, so no closing reference finds it.
+fixture ordown
+echo '[{"head":{"ref":"agent/issue-1-77"}}]' > "$TMP/ordown/pulls.json"
+run ordown "fix: a bug" $'Fix it.\n\n## Tests to land\n- a case\n'
+check "an ordinary issue with its own agent pull request open is refused" refused ordown
+check "…naming the head" grep -q 'already open (`agent/issue-1-77`)' "$TMP/ordown.out"
+fixture ordprefix
+echo '[{"head":{"ref":"agent/issue-12-77"}},{"head":{"ref":"agent/issue-10-1"}}]' > "$TMP/ordprefix/pulls.json"
+run ordprefix "fix: a bug" $'Fix it.\n\n## Tests to land\n- a case\n' AGENT_MAX_OPEN_PRS=3
+check "…but another issue's head that merely starts with its number is not its own" out ordprefix "epic=false"
+
 fixture ordbadcap
 run ordbadcap "fix: a bug" "body" AGENT_MAX_OPEN_PRS=0
 check "a malformed AGENT_MAX_OPEN_PRS is refused on an ordinary issue" refused ordbadcap
@@ -329,6 +346,25 @@ cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/epic/pulls.json" "$
 run capped "epic: the feature" "$EPIC_BODY" AGENT_MAX_LOTS=2
 check "AGENT_MAX_LOTS keeps the first lots in wave order" out capped "lots=10 12"
 check "…and names the rest as over the cap" skipped capped 11 "over the cap of 2"
+
+# A salvaged epic draft writes `Refs` for every lot, so only its head ref says
+# the epic already has a pull request open: re-labelling it is refused.
+fixture epicown
+cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/epicown/"
+echo '[{"head":{"ref":"agent/issue-1-555"}}]' > "$TMP/epicown/pulls.json"
+run epicown "epic: the feature" "$EPIC_BODY"
+check "an epic with its own agent pull request open is refused, not rebuilt" refused epicown
+check "…naming the head" grep -q 'already open (`agent/issue-1-555`)' "$TMP/epicown.out"
+
+# With no AGENT_MAX_LOTS, the cap is DEFAULT_MAX_LOTS: six lots build, the seventh is over it.
+fixture defcap
+echo '[{"number":201},{"number":202},{"number":203},{"number":204},{"number":205},{"number":206},{"number":207}]' > "$TMP/defcap/sub_issues.json"
+DEFCAP=()
+for n in 201 202 203 204 205 206 207; do DEFCAP+=("$n:$(issue_json "$n" x "docs/c$n.md" none "$TESTS")"); done
+issues defcap "${DEFCAP[@]}"
+run defcap "epic: default cap" $'## Tasks\n- [ ] #201\n- [ ] #202\n- [ ] #203\n- [ ] #204\n- [ ] #205\n- [ ] #206\n- [ ] #207\n'
+check "with no AGENT_MAX_LOTS, six lots build" out defcap "lots=201 202 203 204 205 206"
+check "…and the seventh is over the default cap of 6" skipped defcap 207 "over the cap of 6"
 
 fixture badcap
 cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/badcap/"
@@ -675,11 +711,16 @@ patch() {
     git -C "$REPO" checkout -q -- "$@"
 }
 
-# lotcase <name> <assembled> <lots.txt content> — lot 10 owns a.ts, lot 11 the
-# directory src/b/ and b.ts, lot 13 was skipped.
+# lotcase <name> <assembled> [model body] — lot 10 owns a.ts, lot 11 the
+# directory src/b/ and b.ts; #13 to #16 and other/repo#10 were skipped. Every
+# case name is used once, so its directory starts empty. Env: EPIC_MD, route's
+# epic.md (unset: none, so the epic is never closed); MODEL_OUTCOME (default
+# success), STOP_REASON; NO_BODY=1 writes no pr-body.md. The fake gh answers
+# from $TMP/<name>.
 lotcase() {
     local name=$1
     mkdir -p "$TMP/$name/epic" "$TMP/$name/agent"
+    if [ -n "${EPIC_MD+x}" ]; then printf '%s' "$EPIC_MD" > "$TMP/$name/epic/epic.md"; fi
     cat > "$TMP/$name/epic/plan.json" <<'JSON'
 {"epic": 1, "lots": [
   {"issue": 10, "owns": ["src/a.ts"]},
@@ -687,22 +728,37 @@ lotcase() {
  "skipped": [{"issue": 13, "reason": "blocked by #98, which is open and not built in this run"},
   {"issue": 14, "reason": "blocked by an open decision: resolve o/r#12 first"},
   {"issue": 15, "reason": "blocked by an open decision: closes https://github.com/o/r/issues/5"},
+  {"issue": 16, "reason": "blocked by an open decision: Closes #5 then <b>Fixes</b> #6"},
   {"issue": 10, "repo": "other/repo", "reason": "in another repository"}]}
 JSON
     printf '%s\n' "$2" > "$TMP/$name/agent/agent.patch"
-    printf '%s' "$3" > "$TMP/$name/agent/lots.txt"
-    printf '%s' "${4:-$MODEL_BODY}" > "$TMP/$name/agent/pr-body.md"
-    : > "$TMP/$name.out"
-    (cd "$REPO" && env -i PATH="$PATH" GITHUB_OUTPUT="$TMP/$name.out" \
-        python3 -I "$SCRIPT" lots "$TMP/$name/epic" "$TMP/$name/agent" "$TMP/$name/lots" \
-        >/dev/null 2>"$TMP/$name.err")
-    echo $? > "$TMP/$name.rc"
+    [ -n "${NO_BODY:-}" ] || printf '%s' "${3:-$MODEL_BODY}" > "$TMP/$name/agent/pr-body.md"
+    lotrun "$name" "$SCRIPT"
+}
+# lotrun <name> <script>: run `lots` on the case's files, logs fresh.
+lotrun() {
+    : > "$TMP/$1/calls.log"; : > "$TMP/$1/asked.log"; : > "$TMP/$1.out"
+    (cd "$REPO" && env -i PATH="$TMP/bin:$PATH" FIX="$TMP/$1" GH_REPO=o/r GITHUB_OUTPUT="$TMP/$1.out" \
+        GITHUB_STEP_SUMMARY="$TMP/$1.summary" MODEL_OUTCOME="${MODEL_OUTCOME-success}" STOP_REASON="${STOP_REASON-}" \
+        python3 -I "$2" lots "$TMP/$1/epic" "$TMP/$1/agent" "$TMP/$1/lots" >/dev/null 2>"$TMP/$1.err")
+    echo $? > "$TMP/$1.rc"
 }
 body() { grep -qxF -- "$2" "$TMP/$1/lots/pr-body.md"; }
-# no_closing <name>: not one live closing keyword anywhere in the body — the
-# lane references every lot, and a human closes each after reading.
-no_closing() { ! grep -qiE '(close[sd]?|fix(e[sd])?|resolve[sd]?)[*_~`]*(:? +|: *)[*_~`]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]|(close[sd]?|fix(e[sd])?|resolve[sd]?)[*_~`]*(:? +|: *)[*_~`]*https?://github\.com/' "$TMP/$1/lots/pr-body.md"; }
-MODEL_BODY=$'Body. Fixes #3, closes: o/r#4, RESOLVED https://github.com/o/r/issues/5 and fixed #6.\nA fix for #7 stays prose. _Closes #8_, **Closes** #9, `Fixes` #10, ~~Resolves~~: #11.\n'
+# closers <file>: the live closing phrases in a body, counted by a reader of
+# its own — a verb, then any run of whitespace, `:`, markup, tags (raw or
+# escaped) or HTML entities, then a reference — not by the script's regex.
+closers() {
+    python3 -I - "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+sep = r"(?:\s|:|\\|[*_~`]|<[^<>\n]*>|&lt;[^<>&\n]*>|&#?[A-Za-z0-9]+;)*"
+ref = r"(?:[\w.-]+/[\w.-]+)?#\d|GH-\d|https?://(?:www\.)?github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/\d"
+print(len(re.findall(r"(?i)(?<![A-Za-z0-9])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?=" + sep + "(?:" + ref + "))", text)))
+PY
+}
+# live <name> <n> [dir]: exactly n live closing phrases in the body.
+live() { [ "$(closers "$TMP/$1/${3:-lots}/pr-body.md")" = "$2" ]; }
+MODEL_BODY=$'Body. Fixes #3, closes: o/r#4, RESOLVED https://github.com/o/r/issues/5 and fixed #6.\nA fix for #7 stays prose. _Closes #8_, **Closes** #9, `Fixes` #10, ~~Resolves~~: #11.\nEntities: Closes&#32;#12, Closes&nbsp;#13, Fixes&#x20;#14, Resolves&#160;#15. Markup: <b>Closes</b> #16, **Fixes**: #17.\nForms: Fixes GH-18, Closes https://www.github.com/o/r/issues/19, Fixes \\#20, Fixes\\: #21. See GH-22 for context.\nAnd this fixes the layout bug.\n'
 # lane_first <name>: the body opens with the lane's whole block, then `---`,
 # then the model's text — so nothing the model writes can swallow it.
 lane_first() {
@@ -710,40 +766,53 @@ lane_first() {
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
 lane, sep, model = text.partition("\n---\n")
-want = ["Refs #10 — built by this run; the lane cannot verify it is complete, so a human closes it", "Refs #11 — built by this run; the lane cannot verify it is complete, so a human closes it", "Refs #1", "- #13 — blocked by #98, which is open and not built in this run",
+want = ["**Epic #1, as the lane recorded it** (composed by `.github/agent-plan-epic`, not by the model):",
+        "Closes #10", "Closes #11", "- #13 — blocked by #98, which is open and not built in this run",
         "- #15 — blocked by an open decision: refs https://github.com/o/r/issues/5"]
-sys.exit(0 if text.startswith("**Epic #1, as the lane recorded it**") and sep and model.strip()
-         and all(w in lane.split("\n") for w in want) and "Body" not in lane else 1)
+sys.exit(0 if sep and model.strip() and all(w in lane.split("\n") for w in want) and "Body" not in lane else 1)
 PY
 }
-BUILT=$'10 unverified\n11 unverified\n'
 
-lotcase clean "$(patch src/a.ts src/b.ts)" "$BUILT"
+lotcase clean "$(patch src/a.ts src/b.ts)"
 check "every path owned by a built lot passes" grep -qx 0 "$TMP/clean.rc"
 check "the model's own text is carried" grep -q "^Body\\." "$TMP/clean/lots/pr-body.md"
 check "the body opens with the lane's whole block, before the model's text" lane_first clean
-check "a built lot the patch touches is referenced, for a human to close" body clean "Refs #10 — built by this run; the lane cannot verify it is complete, so a human closes it"
-check "…both of them" body clean "Refs #11 — built by this run; the lane cannot verify it is complete, so a human closes it"
-check "the epic is referenced, never closed" body clean "Refs #1"
-check "not one live closing keyword anywhere in the body" no_closing clean
+check "a lot the patch touches in its own paths is closed by the PR" body clean "Closes #10"
+check "…both of them" body clean "Closes #11"
+check "with no labelled epic body to read, the epic is referenced, not closed" body clean "Refs #1 — the epic's body as it was labelled did not reach this job, so the epic is not closed by this pull request"
+check "the only live closers are the lane's two lot lines" live clean 2
 check "the skipped lots are listed with their reasons" body clean "- #13 — blocked by #98, which is open and not built in this run"
 check "a skip reason's cross-repository closing phrase is neutralised" body clean "- #14 — blocked by an open decision: refs o/r#12 first"
 check "…and its closing URL" body clean "- #15 — blocked by an open decision: refs https://github.com/o/r/issues/5"
+check "…and a plain \`Closes #5\` or a tagged verb in it" body clean "- #16 — blocked by an open decision: refs #5 then &lt;b>refs&lt;/b> #6"
 check "a foreign skipped sub-issue is shown under its own repository" body clean "- other/repo#10 — in another repository"
-check "…never as a local number beside the local lot it shares" bash -c "! grep -q '^- #10 ' '$TMP/clean/lots/pr-body.md' && [ \$(grep -c '^Refs #10 — ' '$TMP/clean/lots/pr-body.md') = 1 ]"
-check "the model's closing keywords are neutralised" bash -c "! sed -n '/^---\$/,\$p' '$TMP/clean/lots/pr-body.md' | grep -qiE '(fix(e[sd])?|close[sd]?|resolve[sd]?)[*_~\\\`]*:? +[*_~\\\`]*(o/r)?#[0-9]|resolved https'"
-check "…as references" grep -q "Body. refs #3, refs: o/r#4, refs https://github.com/o/r/issues/5 and refs #6." "$TMP/clean/lots/pr-body.md"
+check "…never as a local number beside the local lot it shares" bash -c "! grep -q '^- #10 ' '$TMP/clean/lots/pr-body.md' && [ \$(grep -c '^Closes #10\$' '$TMP/clean/lots/pr-body.md') = 1 ]"
+check "the model's closing keywords are neutralised, as references" grep -q "Body. refs #3, refs: o/r#4, refs https://github.com/o/r/issues/5 and refs #6." "$TMP/clean/lots/pr-body.md"
 check "…wrapped in emphasis or code as well" grep -qF '_refs #8_, **refs** #9, `refs` #10, ~~refs~~: #11.' "$TMP/clean/lots/pr-body.md"
+check "…with an HTML entity for the space" grep -qF 'Entities: refs&#32;#12, refs&nbsp;#13, refs&#x20;#14, refs&#160;#15.' "$TMP/clean/lots/pr-body.md"
+check "…inside a tag, or bold before a colon" grep -qF 'Markup: &lt;b>refs&lt;/b> #16, **refs**: #17.' "$TMP/clean/lots/pr-body.md"
 check "…and prose that is not a closing phrase is left alone" grep -q "A fix for #7 stays prose." "$TMP/clean/lots/pr-body.md"
+check "…nor a verb with no reference after it" grep -qx "And this fixes the layout bug." "$TMP/clean/lots/pr-body.md"
+check "…nor a GH-n reference with no verb before it" grep -qF "See GH-22 for context." "$TMP/clean/lots/pr-body.md"
+check "the job summary names what closes and what the epic does" \
+    grep -qF "Closed by the PR: #10, #11. Not closed: none. The epic: left open (the epic's body as it was labelled did not reach this job)." "$TMP/clean.summary"
+
+# A partial epic says so first: a lot the epic lists that this PR does not
+# build — skipped for any reason, or never touched — is named at the top.
+check "a partial epic opens with the lane's caution" bash -c "[ \"\$(head -1 '$TMP/clean/lots/pr-body.md')\" = '> [!CAUTION]' ]"
+check "…naming each lot not built here with its reason, neutralised" \
+    grep -qF '> **Partial epic:** #13 (blocked by #98, which is open and not built in this run), #14 (blocked by an open decision: refs o/r#12 first)' "$TMP/clean/lots/pr-body.md"
+check "…and saying to check the PR stands on its own" grep -qF 'Check that this pull request stands on its own before merging.' "$TMP/clean/lots/pr-body.md"
+check "…before the closing lines" python3 -I -c 'import sys; t=open(sys.argv[1]).read(); sys.exit(0 if t.index("[!CAUTION]") < t.index("Closes #10") else 1)' "$TMP/clean/lots/pr-body.md"
 
 # Under CommonMark a trailing unclosed `<!--` or code fence swallows what
 # follows it, so the model's text goes after the lane's block, never before.
-lotcase comment "$(patch src/a.ts src/b.ts)" "$BUILT" $'Body.\n\n**Epic #1** Closes #99\n\n<!--\n'
+lotcase comment "$(patch src/a.ts src/b.ts)" $'Body.\n\n**Epic #1** Closes #99\n\n<!--\n'
 check "a trailing unclosed HTML comment in the model's body leaves the lane's block first and whole" lane_first comment
-lotcase fence "$(patch src/a.ts src/b.ts)" "$BUILT" $'Body.\n\n```\n'
+lotcase fence "$(patch src/a.ts src/b.ts)" $'Body.\n\n```\n'
 check "…and so does a trailing unclosed code fence" lane_first fence
 BIG=$(python3 -I -c 'print("Body. " + "x" * 100000)')
-lotcase big "$(patch src/a.ts src/b.ts)" "$BUILT" "$BIG"
+lotcase big "$(patch src/a.ts src/b.ts)" "$BIG"
 check "an oversize model body is cut so the whole body stays under the cap" \
     python3 -I -c 'import sys; sys.exit(0 if len(open(sys.argv[1], encoding="utf-8").read()) <= 60000 else 1)' "$TMP/big/lots/pr-body.md"
 check "…with the lane's block whole" lane_first big
@@ -753,7 +822,7 @@ check "a body under the cap is not cut" bash -c "! grep -q 'cut here by the lane
 # grows by three and every mention by one: the cap is measured on the
 # neutralised text, or a body under it here is over GitHub's 65536 there.
 GROWS=$(python3 -I -c 'print("Body. " + "<@x " * 15000)')
-lotcase grows "$(patch src/a.ts src/b.ts)" "$BUILT" "$GROWS"
+lotcase grows "$(patch src/a.ts src/b.ts)" "$GROWS"
 mkdir -p "$TMP/grown/lots"
 python3 -I "$HERE/agent-neutralise" < "$TMP/grows/lots/pr-body.md" > "$TMP/grown/lots/pr-body.md"
 check "a near-cap body of < and mentions stays inside GitHub's limit after publish neutralises it" \
@@ -761,36 +830,45 @@ check "a near-cap body of < and mentions stays inside GitHub's limit after publi
 check "…because the body is already neutralised, so publish's pass changes nothing" cmp -s "$TMP/grows/lots/pr-body.md" "$TMP/grown/lots/pr-body.md"
 check "…with the lane's block whole" lane_first grown
 check "…and the cut said, in full" bash -c "tail -n 1 '$TMP/grown/lots/pr-body.md' | grep -qx '_(the implementer.s body was cut here by the lane, at the body-size cap)_'"
-lotcase short "$(patch src/a.ts src/b.ts)" "$BUILT" $'A short body, with nothing to escape.\n'
+lotcase short "$(patch src/a.ts src/b.ts)" $'A short body, with nothing to escape.\n'
 check "a short body is carried unchanged" bash -c "sed -n '/^---\$/,\$p' '$TMP/short/lots/pr-body.md' | tail -n +3 | cmp -s - <(printf 'A short body, with nothing to escape.\n')"
+NO_BODY=1 lotcase nobody "$(patch src/a.ts src/b.ts)"
+check "a finished run with no model body refuses, it does not post an empty one" refused nobody
 
-lotcase stray "$(patch src/a.ts src/c.ts)" "$BUILT"
+lotcase stray "$(patch src/a.ts src/c.ts)"
 check "a path no lot owns refuses the publish" refused stray
 check "…with a fixed problem that names no path" bash -c "grep -q 'no lot built in this run owns' '$TMP/stray.out' && ! grep -q 'c.ts' '$TMP/stray.out'"
 check "…while the log names it" grep -q "src/c.ts" "$TMP/stray.err"
 check "…and no body is written" test ! -e "$TMP/stray/lots/pr-body.md"
+MODEL_OUTCOME=failure lotcase straystopped "$(patch src/a.ts src/c.ts)"
+check "an unfinished epic writing a path no lot owns is refused as a finished one is" refused straystopped
 
-lotcase integrator "$(patch src/a.ts src/index.ts)" "$BUILT"
+lotcase integrator "$(patch src/a.ts src/index.ts)"
 check "an integrator path owned by no lot is accepted" grep -qx 0 "$TMP/integrator.rc"
-check "…and a lot the patch never touches is not closed" body integrator "Refs #11 — the patch touches none of the paths it owns, so it is not closed by this pull request"
+check "…and a lot the patch never touches is referenced, not closed" body integrator "Refs #11 — the patch touches none of the paths it owns, so it is not closed by this pull request"
+check "…and never closed as well" bash -c "! grep -qx 'Closes #11' '$TMP/integrator/lots/pr-body.md'"
+check "…and named as not built in the caution" grep -qF '#11 (the patch touches none of the paths it owns)' "$TMP/integrator/lots/pr-body.md"
 
-lotcase dir "$(mkdir -p "$REPO/src/b"; printf 'x\n' > "$REPO/src/b/new.ts"; git -C "$REPO" add -N src/b/new.ts; git -C "$REPO" diff --binary; git -C "$REPO" rm -q --cached src/b/new.ts; rm -rf "$REPO/src/b")" "$BUILT"
-check "a new file under a lot's owned directory is that lot's" body dir "Refs #11 — built by this run; the lane cannot verify it is complete, so a human closes it"
+lotcase dir "$(mkdir -p "$REPO/src/b"; printf 'x\n' > "$REPO/src/b/new.ts"; git -C "$REPO" add -N src/b/new.ts; git -C "$REPO" diff --binary; git -C "$REPO" rm -q --cached src/b/new.ts; rm -rf "$REPO/src/b")"
+check "a new file under a lot's owned directory is that lot's" body dir "Closes #11"
 
-# A lot's status comes from the lots job's trusted step, and no status closes
-# a lot: nothing there can tell a complete lot from a partial one. Anything
-# but the three words it may say reads as unknown — `merged` included.
-lotcase statuses "$(patch src/a.ts src/b.ts)" $'10 empty\n11 garbage\n'
-check "a lot whose branch carries no commit is referenced, not closed" body statuses "Refs #10 — its branch carries no commit of its own, so it is not closed by this pull request"
-check "a status Collect may not write reads as unknown" body statuses "Refs #11 — the run did not say whether its branch was merged, so it is not closed by this pull request"
-lotcase unmerged "$(patch src/a.ts)" $'10 not-merged\n'
-check "a lot whose branch was not merged is referenced" body unmerged "Refs #10 — its branch was not merged into the change, so it is not closed by this pull request"
-check "…and one with no status at all too" body unmerged "Refs #11 — the run did not say whether its branch was merged, so it is not closed by this pull request"
-lotcase oldmerged "$(patch src/a.ts src/b.ts)" $'10 merged\n11 unverified\n'
-check "\`merged\` is no longer a status: it reads as unknown, never as a close" body oldmerged "Refs #10 — the run did not say whether its branch was merged, so it is not closed by this pull request"
-for c in clean integrator dir statuses unmerged oldmerged; do
-    check "no status closes a lot ($c)" no_closing "$c"
-done
+# The artefact is read as data: a lots.txt the model wrote changes nothing.
+mkdir -p "$TMP/oldstatus/agent"; printf '10 merged\n11 merged\n' > "$TMP/oldstatus/agent/lots.txt"
+lotcase oldstatus "$(patch src/a.ts)"
+check "a lots.txt in the artefact is not read: ownership alone decides" body oldstatus "Refs #11 — the patch touches none of the paths it owns, so it is not closed by this pull request"
+
+# An unfinished run: the same ownership check, nothing closed, and the note.
+MODEL_OUTCOME=failure STOP_REASON=error_max_turns lotcase lotstopped "$(patch src/a.ts src/b.ts)"
+check "an unfinished epic still composes its body" grep -qx 0 "$TMP/lotstopped.rc"
+check "…opening with the lane's warning, before anything else" bash -c "[ \"\$(head -1 '$TMP/lotstopped/lots/pr-body.md')\" = '> [!WARNING]' ]"
+check "…naming each lot's paths among the checks it was held to" grep -qF "the write boundary and each lot's paths" "$TMP/lotstopped/lots/pr-body.md"
+check "…inside the lane's block, before the separator" python3 -I -c 'import sys; t=open(sys.argv[1]).read(); sys.exit(0 if t.index("[!WARNING]") < t.index("\n---\n") else 1)' "$TMP/lotstopped/lots/pr-body.md"
+check "…closing no lot it touched" body lotstopped "Refs #10 — this run did not finish, so it is not closed by this pull request"
+check "…and not the epic" body lotstopped "Refs #1 — this run did not finish, so the epic is not closed by this pull request"
+check "…with no live closer anywhere in it" live lotstopped 0
+check "…having read nothing from GitHub" bash -c "! grep -q . '$TMP/lotstopped/calls.log'"
+MODEL_OUTCOME=cancelled NO_BODY=1 lotcase lotnobody "$(patch src/a.ts)"
+check "an unfinished epic with no model body gets the lane's stand-in" grep -qF "_(the implementer wrote no pull request body before the run stopped)_" "$TMP/lotnobody/lots/pr-body.md"
 
 # A rename is its delete and its add, so a lot cannot move a file it does not
 # own into a path it does.
@@ -798,18 +876,16 @@ mkdir -p "$REPO/src/b"
 git -C "$REPO" mv src/c.ts src/b/c.ts
 RENAME=$(git -C "$REPO" diff --cached -M --binary)
 git -C "$REPO" reset -q --hard
-lotcase renamed "$RENAME" "$BUILT"
+lotcase renamed "$RENAME"
 check "a rename out of a path no lot owns refuses, whatever its destination" refused renamed
 
-lotcase twoowners "$(patch src/a.ts)" "$BUILT"
+lotcase twoowners "$(patch src/a.ts)"
 python3 -I - "$TMP/twoowners/epic/plan.json" <<'PY'
 import json, sys
 plan = json.load(open(sys.argv[1])); plan["lots"][1]["owns"].append("src/")
 json.dump(plan, open(sys.argv[1], "w"))
 PY
-(cd "$REPO" && env -i PATH="$PATH" GITHUB_OUTPUT="$TMP/twoowners.out" \
-    python3 -I "$SCRIPT" lots "$TMP/twoowners/epic" "$TMP/twoowners/agent" "$TMP/twoowners/lots" >/dev/null 2>&1)
-echo $? > "$TMP/twoowners.rc"
+lotrun twoowners "$SCRIPT"
 check "a path two lots own refuses, rather than going to the first" refused twoowners
 check "…with a fixed problem" grep -q "owned by more than one lot" "$TMP/twoowners.out"
 
@@ -820,24 +896,279 @@ printf 'routes\n' > "$REPO/pkg/api/routes.go"
 printf 'h\n' > "$REPO/pkg/api/handler.go"
 git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t commit -qm api
 apicase() {  # <name> <assembled>
-    lotcase "$1" "$2" $'10 unverified\n11 unverified\n12 unverified\n'
+    lotcase "$1" "$2"
     python3 -I - "$TMP/$1/epic/plan.json" <<'PY'
 import json, sys
 plan = json.load(open(sys.argv[1])); plan["lots"].append({"issue": 12, "owns": ["pkg/api/"]})
 json.dump(plan, open(sys.argv[1], "w"))
 PY
-    (cd "$REPO" && env -i PATH="$PATH" GITHUB_OUTPUT="$TMP/$1.out" \
-        python3 -I "$SCRIPT" lots "$TMP/$1/epic" "$TMP/$1/agent" "$TMP/$1/lots" >/dev/null 2>"$TMP/$1.err")
-    echo $? > "$TMP/$1.rc"
+    lotrun "$1" "$SCRIPT"
 }
 apicase apionly "$(patch pkg/api/routes.go)"
 check "a registry file under an owned directory is accepted" grep -qx 0 "$TMP/apionly.rc"
 check "…and a change to it alone does not close the lot" body apionly "Refs #12 — the patch touches none of the paths it owns, so it is not closed by this pull request"
 apicase apiboth "$(patch pkg/api/routes.go pkg/api/handler.go)"
-check "a registry file beside a lot file: the lot is built by its own file" body apiboth "Refs #12 — built by this run; the lane cannot verify it is complete, so a human closes it"
+check "a registry file beside a lot file: the lot is closed by its own file" body apiboth "Closes #12"
 
-lotcase noapply "garbage that is not a patch" "$BUILT"
+lotcase noapply "garbage that is not a patch"
 check "an assembled patch that does not apply refuses" refused noapply
+
+# --- lots: whether the epic closes with this pull request ----------------------
+# The epic closes only when nothing it lists is open when the body is
+# composed: its Tasks as labelled and as they stand now, its sub-issues, and
+# every issue route's plan names — bar the ones this PR closes. A pull
+# request not merged, a missing number, another repository, a task line the
+# lane cannot read or a failed read is doubt, and doubt is `Refs`.
+EPIC_TASKS=$'## Tasks\n- [ ] #10 A — agent-ready\n- [ ] #11 B — agent-ready\n- [ ] #13 C — agent-ready\n- [ ] #14 D — human\n'
+# epiccase <name> <labelled epic body> <number:state>... — the issues' state
+# at `lots` time; PR is a merged pull request, PROPEN an open one. Env:
+# PATCHED (default: a.ts and b.ts, so lots 10 and 11 land); LIVE, the epic's
+# current body (default: the labelled one); SUBS, the sub-issue answer;
+# ALLBUILT=1 empties route's skipped list; UNDER, the script to run.
+epiccase() {
+    local name=$1 epicbody=$2; shift 2
+    mkdir -p "$TMP/$name"
+    python3 -I -c 'import json,sys
+d = {"1": {"number": 1, "state": "OPEN", "body": sys.argv[2]}}
+for a in sys.argv[3:]:
+    n, st = a.split(":")
+    pr = {"PR": "MERGED", "PROPEN": "OPEN"}.get(st)
+    d[n] = {"__typename": "PullRequest", "number": int(n), "state": pr} if pr else {"number": int(n), "state": st}
+json.dump(d, open(sys.argv[1], "w"))' "$TMP/$name/issues.json" "${LIVE-$epicbody}" "$@"
+    if [ -n "${SUBS:-}" ]; then printf '%s' "$SUBS" > "$TMP/$name/sub_issues.json"; fi
+    # shellcheck disable=SC2086
+    EPIC_MD="$epicbody" lotcase "$name" "$(patch ${PATCHED:-src/a.ts src/b.ts})"
+    python3 -I - "$TMP/$name/epic/plan.json" "${ALLBUILT:-}" <<'PY'
+import json, sys
+plan = json.load(open(sys.argv[1]))
+plan["skipped"] = [] if sys.argv[2] else [{"issue": 13, "reason": "blocked by #98, which is open and not built in this run"},
+                                          {"issue": 14, "reason": "marked `human` on the epic"}]
+json.dump(plan, open(sys.argv[1], "w"))
+PY
+    lotrun "$name" "${UNDER:-$SCRIPT}"
+}
+# Exactly one lane line names the epic, and it carries this text.
+epic_line() {  # <name> <text>
+    local f="$TMP/$1/lots/pr-body.md"
+    grep -qx 0 "$TMP/$1.rc" && [ "$(grep -cE '^(Closes|Refs|Fixes|Resolves) #1( |$)' "$f")" = 1 ] \
+        && grep -E '^(Closes|Refs) #1( |$)' "$f" | grep -qF -- "$2"
+}
+CLOSES1="Closes #1 — every issue it lists is closed, or closed by this pull request"
+open_line() {  # <name> <numbers>
+    epic_line "$1" "Refs #1 — still open when this pull request was composed: $2, so the epic is not closed by this pull request"
+}
+unreadable_line() {  # <name> <labelled|current>
+    epic_line "$1" "Refs #1 — its $2 \`## Tasks\` carries a task line the lane cannot read"
+}
+
+epiccase epicdone "$EPIC_TASKS" 13:CLOSED 14:CLOSED
+check "every listed issue closed, or closed by this PR: the PR closes the epic" epic_line epicdone "$CLOSES1"
+check "…the lane's three live closers and no other" live epicdone 3
+check "…having re-read the epic itself" grep -qx "i1" "$TMP/epicdone/asked.log"
+check "…and asked about the listed issues this PR does not close, and only those" grep -qx "i13 i14" "$TMP/epicdone/asked.log"
+check "…and its current sub-issues" asked epicdone "sub_issues"
+check "…and the job summary says the epic closes" grep -qF "The epic: closed." "$TMP/epicdone.summary"
+
+epiccase epichuman "$EPIC_TASKS" 13:CLOSED 14:OPEN
+check "one listed issue still open (a human's lot): the epic is referenced, naming it, on one line" open_line epichuman "#14"
+check "…and the job summary says why the epic is left open" grep -qF "The epic: left open (still open when this pull request was composed: #14)." "$TMP/epichuman.summary"
+
+PATCHED=src/b.ts epiccase epicpartial "$EPIC_TASKS" 10:OPEN 13:CLOSED 14:CLOSED
+check "a lot this PR does not close keeps the epic open" open_line epicpartial "#10"
+
+epiccase epicpr "$EPIC_TASKS"$'- [ ] #90 a pull request\n' 13:CLOSED 14:CLOSED 90:PROPEN
+check "a Tasks reference to a pull request not merged keeps the epic open, named as one" \
+    epic_line epicpr "Refs #1 — a pull request not merged: #90, so the epic"
+epiccase epicprmerged "$EPIC_TASKS"$'- [x] Update the runbook (#88)\n' 13:CLOSED 14:CLOSED 88:PR
+check "a ticked task citing the merged pull request that did it counts as done" epic_line epicprmerged "$CLOSES1"
+epiccase epicmissing "$EPIC_TASKS"$'- [ ] #999 nothing\n' 13:CLOSED 14:CLOSED
+check "a Tasks reference to a number that is nothing keeps the epic open, and does not refuse" \
+    epic_line epicmissing "Refs #1 — not an issue or pull request here: #999, so the epic"
+
+SUBS='[{"number":10},{"number":11},{"number":13},{"number":14},{"number":20}]' \
+    epiccase epicsub "$EPIC_TASKS" 13:CLOSED 14:CLOSED 20:OPEN
+check "an open sub-issue the labelled Tasks never listed keeps the epic open" open_line epicsub "#20"
+LIVE="$EPIC_TASKS"$'- [ ] #21 added after the label\n' epiccase epiclive "$EPIC_TASKS" 13:CLOSED 14:CLOSED 21:OPEN
+check "a task added to the live epic after the label, still open, keeps the epic open" open_line epiclive "#21"
+
+SUBS='[{"number":41,"repository_url":"https://api.github.com/repos/other/repo"}]' \
+    epiccase epicforeignsub "$EPIC_TASKS" 13:CLOSED 14:CLOSED
+check "a current sub-issue in another repository keeps the epic open" epic_line epicforeignsub "Refs #1 — a sub-issue of it lives in another repository"
+
+epiccase epicforeignref "$EPIC_TASKS"$'- [x] other/repo#5\n' 13:CLOSED 14:CLOSED
+check "a Tasks reference to another repository keeps the epic open, ticked or not" unreadable_line epicforeignref labelled
+epiccase epicunreadable "$EPIC_TASKS"$'- [ ] write the AGENTS.md line\n' 13:CLOSED 14:CLOSED
+check "an unticked task line the lane cannot read keeps the epic open" unreadable_line epicunreadable labelled
+LIVE="$EPIC_TASKS"$'- [ ] write the AGENTS.md line\n' epiccase epicliveunreadable "$EPIC_TASKS" 13:CLOSED 14:CLOSED
+check "…and on the live body" unreadable_line epicliveunreadable current
+epiccase epicticked "$EPIC_TASKS"$'- [x] write the AGENTS.md line\n' 13:CLOSED 14:CLOSED
+check "a ticked task line with no reference is the human's own mark of done" epic_line epicticked "$CLOSES1"
+epiccase epicnamed "$EPIC_TASKS"$'- [ ] Closes #5 in `docs/x.md` and then a very long tail that runs on past the eighty characters\n' 13:CLOSED 14:CLOSED
+check "the unreadable line is named, neutralised, its backticks inert, cut at 80" \
+    epic_line epicnamed "cannot read (\`- [ ] refs #5 in 'docs/x.md' and then a very long tail that runs on past the ei…\`), so the epic"
+check "…and no closing keyword of it survives" bash -c "! grep -q 'Closes #5' '$TMP/epicnamed/lots/pr-body.md'"
+
+OVER=$'## Tasks\n'; for n in $(seq 100 150); do OVER+="- [ ] #$n x"$'\n'; done
+epiccase epicover "$OVER"
+check "an epic listing more than MAX_CHILDREN issues is referenced, not refused" epic_line epicover "Refs #1 — it lists more than 50 issues"
+
+epiccase epicreadfail "$EPIC_TASKS" 13:CLOSED 14:CLOSED
+echo '"repository"' > "$TMP/epicreadfail/graphql_error.json"
+lotrun epicreadfail "$SCRIPT"
+check "a read GitHub refuses keeps the epic open, and still composes the body" \
+    epic_line epicreadfail "Refs #1 — the epic's current body or sub-issues could not be read from GitHub"
+epiccase epicstatefail "$EPIC_TASKS" 13:CLOSED 14:CLOSED
+echo '"state"' > "$TMP/epicstatefail/graphql_error.json"
+lotrun epicstatefail "$SCRIPT"
+check "the epic re-read answers but the state read fails: the epic stays open" \
+    epic_line epicstatefail "Refs #1 — the state of the issues it lists could not be read from GitHub"
+SUBS='"error"' epiccase epicsubfail "$EPIC_TASKS" 13:CLOSED 14:CLOSED
+check "a sub-issue read that errors keeps the epic open" \
+    epic_line epicsubfail "Refs #1 — the epic's current body or sub-issues could not be read from GitHub"
+
+# The caution is about this PR, not the epic's state: present while a lot is
+# skipped, absent once every lot the epic lists is built here.
+check "a skipped human lot puts the caution first" grep -qF '> **Partial epic:** #13 (blocked by #98, which is open and not built in this run), #14 (marked `human` on the epic) are not built here.' "$TMP/epichuman/lots/pr-body.md"
+ALLBUILT=1 epiccase epicallbuilt $'## Tasks\n- [ ] #10 A\n- [ ] #11 B\n'
+check "every lot built here: no caution" bash -c "grep -qx 0 '$TMP/epicallbuilt.rc' && ! grep -q 'CAUTION\|Partial epic' '$TMP/epicallbuilt/lots/pr-body.md'"
+check "…and the epic closes" epic_line epicallbuilt "$CLOSES1"
+
+# Mutants: each drops one half of the rule, and a case above must lose it.
+# A mutant sits beside a copy of agent-neutralise, which the script loads from its own directory.
+MUT="$TMP/mutants"
+mkdir -p "$MUT"
+cp "$HERE/agent-neutralise" "$MUT/"
+mutant() {  # <name> <old> <new>: $MUT/<name>, the script with <old>, found exactly once, replaced
+    python3 -I - "$SCRIPT" "$MUT/$1" "$2" "$3" <<'PY'
+import sys
+src = open(sys.argv[1]).read()
+assert src.count(sys.argv[3]) == 1, "the mutation does not match exactly once"
+open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
+PY
+}
+mutant alwayscloses '    return still_open_reason(unknown, states)' '    return None'
+UNDER="$MUT/alwayscloses" epiccase alwayscloses "$EPIC_TASKS" 13:CLOSED 14:OPEN
+check "the always-closes mutant runs" grep -qx 0 "$TMP/alwayscloses.rc"
+if open_line alwayscloses "#14"; then echo "  FAIL a mutant that always closes the epic still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that always closes the epic fails the verdict"; PASS=$((PASS + 1)); fi
+mutant closesevery '    closes = [lot["issue"] for lot in plan["lots"] if touched[lot["issue"]]]' \
+    '    closes = [lot["issue"] for lot in plan["lots"]]'
+mkdir -p "$TMP/closesevery"
+cp -R "$TMP/integrator/." "$TMP/closesevery/"
+lotrun closesevery "$MUT/closesevery"
+check "the closes-every-lot mutant runs" grep -qx 0 "$TMP/closesevery.rc"
+if ! grep -qx 'Closes #11' "$TMP/closesevery/lots/pr-body.md"; then
+    echo "  FAIL a mutant that closes a lot the patch never touched passes the never-closed case"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that closes a lot the patch never touched fails the never-closed case"; PASS=$((PASS + 1)); fi
+
+# --- single: one issue's pull request body -------------------------------------
+echo "agent-plan-epic single:"
+# The model's body names issues it has no business closing; only the lane's
+# line, from the event's number, may close one — and exactly one.
+SINGLE_BODY=$'Body. Closes #99, fixes #3 and **Closes** #3.\nClosing forms: Closes&#32;#3, Closes&nbsp;#3, <b>Closes</b> #3, **Fixes**: #3.\nA fix for #7 stays prose, and this fixes the layout bug.\n'
+# singlecase <name> [script] — env ISSUE (default 29), MODEL_OUTCOME (default
+# success), STOP_REASON, REPRODUCTION, NO_BODY=1, SBODY (the model's body).
+# No gh and no git on PATH: `single` needs neither.
+SINGLE_BIN="$TMP/singlebin"
+mkdir -p "$SINGLE_BIN"
+ln -s "$(command -v python3)" "$SINGLE_BIN/python3"
+singlecase() {
+    local name=$1 script=${2:-$SCRIPT}
+    mkdir -p "$TMP/$name/agent"
+    [ -n "${NO_BODY:-}" ] || printf '%s' "${SBODY-$SINGLE_BODY}" > "$TMP/$name/agent/pr-body.md"
+    : > "$TMP/$name.out"
+    (cd "$TMP" && env -i PATH="$SINGLE_BIN" GITHUB_OUTPUT="$TMP/$name.out" \
+        ISSUE_NUMBER="${ISSUE-29}" MODEL_OUTCOME="${MODEL_OUTCOME-success}" STOP_REASON="${STOP_REASON-}" \
+        REPRODUCTION="${REPRODUCTION-false}" python3 -I "$script" single "$TMP/$name/agent" "$TMP/$name/body" \
+        >/dev/null 2>"$TMP/$name.err")
+    echo $? > "$TMP/$name.rc"
+}
+sbody() { grep -qxF -- "$2" "$TMP/$1/body/pr-body.md"; }
+single_ok() {
+    local f="$TMP/$1/body/pr-body.md"
+    grep -qx 0 "$TMP/$1.rc" && grep -q "^Body\\." "$f" && live "$1" 1 body \
+        && [ "$(grep -cxF 'Closes #29' "$f")" = 1 ] \
+        && grep -qF 'Body. refs #99, refs #3 and **refs** #3.' "$f" \
+        && grep -qF 'Closing forms: refs&#32;#3, refs&nbsp;#3, &lt;b>refs&lt;/b> #3, **refs**: #3.' "$f" \
+        && grep -qF 'A fix for #7 stays prose, and this fixes the layout bug.' "$f"
+}
+single_lane_first() {  # <name>: the lane's block, whole, before the model's text
+    python3 -I - "$TMP/$1/body/pr-body.md" <<'PY'
+import sys
+lane, sep, model = open(sys.argv[1], encoding="utf-8").read().partition("\n---\n")
+lines = lane.split("\n")
+sys.exit(0 if sep and model.strip() and "Body" not in lane
+         and "**Issue #29, as the lane recorded it** (composed by `.github/agent-plan-epic`, not by the model):" in lines
+         and "Closes #29" in lines else 1)
+PY
+}
+
+singlecase single
+check "one issue: exactly one live closer, the event's issue, from the lane" single_ok single
+check "…the lane's block first, then the model's text" single_lane_first single
+check "…with no warning on a finished run" bash -c "! grep -q 'WARNING' '$TMP/single/body/pr-body.md'"
+check "…and no draft flag written beside it" bash -c "[ \"\$(ls '$TMP/single/body')\" = pr-body.md ]"
+SBODY=$'Body.\n\n**Issue #29** Closes #99\n\n<!--\n' singlecase singlecomment
+check "a trailing unclosed HTML comment leaves the lane's block first and whole" single_lane_first singlecomment
+SBODY=$'Body.\n\n```\n' singlecase singlefence
+check "…and so does a trailing unclosed code fence" single_lane_first singlefence
+ISSUE="" singlecase singlenonum
+check "no issue number from the event refuses, and writes no body" \
+    bash -c "grep -qx 1 '$TMP/singlenonum.rc' && test ! -e '$TMP/singlenonum/body/pr-body.md'"
+ISSUE="29 #3" singlecase singlebadnum
+check "an issue number that is not a whole number refuses" grep -qx 1 "$TMP/singlebadnum.rc"
+NO_BODY=1 singlecase singlenobody
+check "a finished run with no model body refuses" grep -qx 1 "$TMP/singlenobody.rc"
+check "…saying why on stderr" grep -q "pull request body" "$TMP/singlenobody.err"
+
+# An unfinished run: salvaged as a draft that says so, and closes nothing.
+unfinished_ok() {  # <name>
+    local f="$TMP/$1/body/pr-body.md"
+    grep -qx 0 "$TMP/$1.rc" && [ "$(head -1 "$f")" = "> [!WARNING]" ] \
+        && grep -qF '> **This run did not finish.**' "$f" && grep -qF 'it closes no issue' "$f" \
+        && live "$1" 0 body && sbody "$1" 'Refs #29 — this run did not finish, so it is not closed by this pull request' \
+        && python3 -I -c 'import sys; t=open(sys.argv[1]).read(); sys.exit(0 if t.index("[!WARNING]") < t.index("**Issue #29") < t.index("\n---\n") else 1)' "$f"
+}
+MODEL_OUTCOME=failure STOP_REASON=error_max_turns singlecase singlestopped
+check "a model step that failed: the warning inside the lane block, the issue referenced, never closed" unfinished_ok singlestopped
+check "…the note names the outcome and the result subtype" grep -qF '`failure` (result `error_max_turns`)' "$TMP/singlestopped/body/pr-body.md"
+check "…owing no RED run, the note does not mention one" bash -c "! grep -q 'RED run' '$TMP/singlestopped/body/pr-body.md'"
+MODEL_OUTCOME=cancelled REPRODUCTION=true singlecase singlecancelled
+check "a cancelled model step is unfinished too" unfinished_ok singlecancelled
+check "…and one that owed a RED run says it was not held to it" \
+    grep -qF 'It was not held to the RED run a `## Reproduction` section owes' "$TMP/singlecancelled/body/pr-body.md"
+check "…and with no subtype, it says no result was recorded" grep -qF 'no result recorded' "$TMP/singlecancelled/body/pr-body.md"
+MODEL_OUTCOME=failure NO_BODY=1 singlecase singlestandin
+check "an unfinished run with no model body gets the lane's stand-in" \
+    bash -c "grep -qx 0 '$TMP/singlestandin.rc' && grep -qF '_(the implementer wrote no pull request body before the run stopped)_' '$TMP/singlestandin/body/pr-body.md'"
+check "…and still opens with the warning" bash -c "head -1 '$TMP/singlestandin/body/pr-body.md' | grep -qxF '> [!WARNING]'"
+MODEL_OUTCOME= singlecase singlenooutcome
+check "no outcome at all reads as unfinished, never as finished" unfinished_ok singlenooutcome
+MODEL_OUTCOME='success ' singlecase singlespaced
+check "only the exact word success is a finished run" unfinished_ok singlespaced
+MODEL_OUTCOME=failure STOP_REASON=$'abc\n' singlecase singlenewline
+check "a subtype with a trailing newline is not a word, and is dropped" \
+    bash -c "! grep -qF 'result \`abc' '$TMP/singlenewline/body/pr-body.md' && grep -qF 'no result recorded' '$TMP/singlenewline/body/pr-body.md'"
+MODEL_OUTCOME=failure STOP_REASON="$(printf 'a%.0s' $(seq 41))" singlecase singlelong
+check "a subtype of 41 characters is dropped" \
+    bash -c "! grep -q 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' '$TMP/singlelong/body/pr-body.md' && grep -qF 'no result recorded' '$TMP/singlelong/body/pr-body.md'"
+MODEL_OUTCOME=failure STOP_REASON=$(printf 'a%.0s' $(seq 40)) singlecase singleforty
+check "…while one of 40 is printed (the allow case)" grep -qF "result \`$(printf 'a%.0s' $(seq 40))\`" "$TMP/singleforty/body/pr-body.md"
+MODEL_OUTCOME=failure STOP_REASON='x`; Closes #5' singlecase singleforged
+check "a forged subtype is never echoed" bash -c "! grep -qF 'Closes #5' '$TMP/singleforged/body/pr-body.md'"
+MODEL_OUTCOME=$'failure\n' singlecase singlenewlineoutcome
+check "an outcome with a trailing newline is printed as unknown" grep -qF '`unknown` (' "$TMP/singlenewlineoutcome/body/pr-body.md"
+
+mutant noneutral '    model = neutralise(neutralised(model).rstrip("\n"))' '    model = neutralise(model.rstrip("\n"))'
+singlecase noneutral "$MUT/noneutral"
+check "the no-neutralise mutant runs" grep -qx 0 "$TMP/noneutral.rc"
+if single_ok noneutral; then echo "  FAIL a mutant that skips neutralisation still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that skips neutralisation fails the verdict"; PASS=$((PASS + 1)); fi
+mutant alwaysdone '    if outcome == "success":' '    if True:'
+MODEL_OUTCOME=failure singlecase alwaysdone "$MUT/alwaysdone"
+check "the always-finished mutant runs" grep -qx 0 "$TMP/alwaysdone.rc"
+if unfinished_ok alwaysdone; then echo "  FAIL a mutant that reads every run as finished still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that reads every run as finished fails the verdict"; PASS=$((PASS + 1)); fi
 
 # --- the checked-in integrator list ------------------------------------------
 echo "agent-integrator-paths:"
