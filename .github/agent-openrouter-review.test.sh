@@ -418,16 +418,20 @@ check "a pure rename brings the pre-image's current content" bash -c "$(declare 
 check "a mode-only change brings the file's current content" bash -c "$(declare -f content); content '$TMP/gitnames.req' | grep -q '^MODE_ONLY_MARKER\$'"
 check "a C-quoted non-ASCII name brings the file's current content" bash -c "$(declare -f content); content '$TMP/gitnames.req' | grep -q '^UNICODE_NAME_MARKER\$'"
 check "a deleted file brings its current content" bash -c "$(declare -f content); content '$TMP/gitnames.req' | grep -q '^DELETED_FILE_MARKER\$'"
-# Without git, the "\n"-only header parser is the fallback, and still reviews.
+# Without git, nothing names the touched paths that git checked, so no file is
+# read: the patch's own ---/+++ headers are text the model wrote. The review
+# still runs on the diff alone, and says why it carries no file.
 mkdir -p "$TMP/nogit"
 ln -s "$(command -v python3)" "$TMP/nogit/python3"
 run nogit ok "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY" PATH="$TMP/nogit"
-check "without git the header parser still brings a touched file" bash -c "$(declare -f content has_file_body); grep -qx 0 '$TMP/nogit.rc' && content '$TMP/nogit.req' | has_file_body"
-check "…and says on stderr that it fell back" grep -q 'fallback' "$TMP/nogit.err"
-check "…and tells the reviewer the paths are the patch's own, unchecked" bash -c "$(declare -f content); content '$TMP/nogit.req' | grep -qF 'git is not on PATH, so the touched files were found by reading the patch'"
+check "without git no touched file is read" bash -c "$(declare -f content has_file_body); grep -qx 0 '$TMP/nogit.rc' && ! content '$TMP/nogit.req' | grep -q '^## Current content of'"
+check "…and stderr says no file is read" grep -q 'no touched file is read' "$TMP/nogit.err"
+check "…and tells the reviewer no file content is included" bash -c "$(declare -f content); content '$TMP/nogit.req' | grep -qF 'git is not on PATH, so no file content is included.'"
+check "…while the review itself is still written" test -s "$TMP/nogit/review.md"
 check "a normal patch with git carries no parser note" bash -c "$(declare -f content); ! content '$TMP/ok.req' | grep -q -e 'git could not parse' -e 'git is not on PATH'"
+check "…and does read the touched file (the allow case)" bash -c "$(declare -f content has_file_body); content '$TMP/ok.req' | has_file_body"
 run nogitnul ok "$TMP/nul.patch" OPENROUTER_API_KEY="$KEY" PATH="$TMP/nogit"
-check "without git a NUL in a header name is skipped, not a traceback" bash -c "$(declare -f content has_file_body); grep -qx 0 '$TMP/nogitnul.rc' && ! grep -q Traceback '$TMP/nogitnul.err' && content '$TMP/nogitnul.req' | grep -q 'could not be looked up' && content '$TMP/nogitnul.req' | has_file_body"
+check "without git a NUL in a header name reads no file, and is not a traceback" bash -c "$(declare -f content); grep -qx 0 '$TMP/nogitnul.rc' && ! grep -q Traceback '$TMP/nogitnul.err' && ! content '$TMP/nogitnul.req' | grep -q '^## Current content of'"
 rm -rf "$CO/ren" "$CO/mode.sh" "$CO/ünïcode.txt" "$CO/gone.txt"
 # git strips a /dev/null it did not read as a creation to `dev/null`, as for
 # new.ts in agent.patch reversed: that name is never read.

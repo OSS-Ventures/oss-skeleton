@@ -1333,3 +1333,76 @@ symlink case pass on the link check whatever the path check did: a `pwd -P` to
 `pwd -L` regression scored green until the hard-link case was given a source file
 of its own. Same lesson as the deny core above, in a new place — an assertion is
 only worth its line if some reachable state makes it fail.
+
+## The lane closes lots after all: ownership proves scope, and a human chose to accept that
+
+The epic lane used to write `Refs`, never `Closes`, for every lot, and leave a
+human to close each one after reading what landed. The reason was sound: no job
+the lane runs can tell a complete lot from a partial one, and a `Closes` on a
+partial lot shuts a live plan the moment the pull request merges (§ Land). A
+single issue's pull request closed nothing either, unless the model's own body
+happened to say so — and a model's `Closes #99` was posted live, closing an
+issue nobody had decided to close.
+
+Reversed by human decision on 2026-10-01, adopting downstream-project's rule. The lane now
+writes every closing line itself, from numbers (`docs/agent-loop.md` § Closing
+the issue): `Closes #<n>` on a single issue's pull request; `Closes #n` for a
+lot whose owned paths the patch touches; `Closes #<epic>` only when nothing the
+epic lists is left open as the body is composed. The model's closing keywords
+are rewritten to `refs`, entity and markup separators included.
+
+**What it costs, stated:** ownership proves scope, not completion. A builder
+that edited one path of a five-path brief closes its lot. Nothing in the lane
+can tell, and the issue closes on merge without a human having closed it.
+
+**What bounds it:** the merge is the human's, and every `Closes` acts only
+through it, so reading the lane's block is part of deciding the merge; the rule
+in § Land to reopen an issue closed wrongly still holds. A run whose model step did
+not finish closes nothing and opens as a draft. Every doubt about the epic —
+an unreadable task line, a foreign reference, a read GitHub refused — writes
+`Refs` with its reason. And the lane's single-issue `Closes` rests on a
+contract stated in `AGENTS.md` § Autonomous agent: an `agent:go` issue is one
+pull request, and a plan spanning several is an epic.
+
+Rejected: rewriting every closing verb unconditionally, which Codex offered as
+the simpler option. It would mangle prose such as "this fixes the layout";
+requiring a reference after the verb, across any separator GitHub renders as a
+space, closes the demonstrated forms and keeps the prose.
+
+## The lane dispatches its own gate instead of waiting for the approval click
+
+A pull request opened with `GITHUB_TOKEN` gets its `pull_request` runs in an
+approval-required state. Measured on downstream-project's PR #102: the run sat at
+`action_required`, and the pull request showed no check at all until somebody
+clicked "Approve workflows to run". Here, `gate.yml` had never run on a bot
+pull request without that click — so the sentence `AGENTS.md` carried, that
+`gate.yml` on the pull request is the run of record, described a run that did
+not start on its own.
+
+Decided by a human on 2026-10-01, adopting downstream-project's design: a `checks` job holding
+only `actions: write` dispatches `gate.yml` on the branch `publish` pushed — a
+`workflow_dispatch` from `GITHUB_TOKEN` always creates a run. Three
+measurements on downstream-project shaped it (`docs/agent-loop.md` has the detail):
+
+- **A bare `if:` never ran it.** The implicit `success()` reads every upstream
+  job, and two implementers are skipped on every run (downstream-project run 36836058581).
+  The condition carries `!cancelled()`.
+- **A dispatched suite never enters the pull request's status-check rollup**
+  (downstream-project PR #104). So the dispatched run posts its verdict as a commit status,
+  `gate (dispatched)`, from two jobs holding only `statuses: write`. That a
+  status shows there is GitHub's documented behaviour, not yet observed.
+- **The gate runs after `publish`**, so a failure is visible, not prevented:
+  downstream-project's lane PR #118 opened with its lint job red.
+
+**What it costs, stated:** model-written code now runs in CI with no human
+having looked at it. What bounds it: no `gate.yml` job references a secret,
+every checkout persists no credential so a test cannot read the run's read
+token out of `.git/config`, every action is pinned to a commit SHA, the
+workflow file and the root `Makefile` cannot be changed by the lane's patch,
+and the only write permission sits on jobs that check nothing out. The
+dispatched run tests the branch head, not the merge with the latest default
+branch.
+
+Rejected: a `concurrency:` group on `gate.yml`. A group keeps at most one
+pending run and cancels the rest whatever `cancel-in-progress` says, so pushes
+to the default branch landing during a run would lose their gate.

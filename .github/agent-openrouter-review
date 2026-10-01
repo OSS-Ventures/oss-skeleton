@@ -141,42 +141,6 @@ def clip(text, cap):
     return (text, False) if len(text) <= cap else (text[:cap], True)
 
 
-def header_paths(patch):
-    """The FALLBACK, used only when git is not on PATH (patch_paths); a patch
-    git is present to refuse reads no file at all. It misses what carries no ---/+++ line (a pure
-    rename, a mode-only change) and skips a C-quoted name.
-
-    Paths named on the patch's `--- a/` and `+++ b/` FILE HEADERS, in
-    order, once. Headers only sit between a `diff --git` line and the first
-    `@@`: inside a hunk, a removed `-- a/x` or an added `++ b/x` line reads
-    exactly like one, and would let the patch pull any file into the context.
-    Lines end at "\n" only, as git ends them: str.splitlines() also ends one
-    at \r, \f, \x1c-\x1e, \x85, U+2028 and U+2029, which lets an added line
-    carrying one of them fake a header."""
-    seen = []
-    in_header = True
-    for line in patch.split("\n"):
-        if line.startswith("diff --git "):
-            in_header = True
-            continue
-        if line.startswith("@@"):
-            in_header = False
-            continue
-        if not in_header or not (line.startswith("+++ ") or line.startswith("--- ")):
-            continue
-        name = line[4:].rstrip("\t")
-        if name == "/dev/null" or name.startswith('"'):
-            # A C-quoted name is a path git had to escape; not worth decoding
-            # for context, and never worth guessing at.
-            continue
-        if name[:2] not in ("a/", "b/"):
-            continue
-        name = name[2:]
-        if name and name not in seen:
-            seen.append(name)
-    return seen
-
-
 def parse_numstat(out):
     """Paths in `git apply --numstat -z` output: `added TAB deleted TAB path
     NUL` per file. An empty path field is a rename pair, the pre-image then the
@@ -218,8 +182,7 @@ def git_numstat(patch_file, root, reverse):
 
 # The note the reviewer reads when the touched paths are not git's.
 GIT_REFUSED_NOTE = "git could not parse this patch, so no file content is included."
-GIT_MISSING_NOTE = ("git is not on PATH, so the touched files were found by reading the patch's "
-                    "own ---/+++ headers, which git never checked.")
+GIT_MISSING_NOTE = "git is not on PATH, so no file content is included."
 
 
 def patch_paths(patch_file, patch, root):
@@ -227,14 +190,16 @@ def patch_paths(patch_file, patch, root):
     in order, once, from git's parser (git_numstat, both directions), which
     reads only real headers and handles renames, mode-only changes, binaries
     and quoted names. A patch git refuses names nothing: its headers are text
-    git would never apply, and publish's boundary refuses it anyway. Only when
-    git is not on PATH at all does header_paths stand in; the note says which."""
+    git would never apply, and publish's boundary refuses it anyway. Without
+    git it names nothing either, failing closed: the patch's own ---/+++ lines
+    are the model's text, and nothing else could check them. The note says
+    which."""
     try:
         forward = git_numstat(patch_file, root, reverse=False)
         backward = git_numstat(patch_file, root, reverse=True) if forward is not None else None
     except GitMissing:
-        print("git is not on PATH: touched paths read with the fallback header parser", file=sys.stderr)
-        return header_paths(patch), GIT_MISSING_NOTE
+        print("git is not on PATH: no touched file is read", file=sys.stderr)
+        return [], GIT_MISSING_NOTE
     if backward is None:
         print("git could not parse the patch: no touched file is read", file=sys.stderr)
         return [], GIT_REFUSED_NOTE

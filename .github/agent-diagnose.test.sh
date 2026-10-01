@@ -16,9 +16,10 @@ check() {  # <label> <command...>
     else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
 }
 
-run() {  # <name> <execution-file-content> → $TMP/<name>/{diagnostics.json,summary.md}
+run() {  # <name> <execution-file-content> → $TMP/<name>/{diagnostics.json,summary.md}, $TMP/<name>.out
     printf '%s' "$2" > "$TMP/$1.json"
-    GITHUB_STEP_SUMMARY="$TMP/$1.md" bash "$SCRIPT" "$TMP/$1.json" "$TMP/$1" 2>"$TMP/$1.stderr"
+    : > "$TMP/$1.out"
+    GITHUB_STEP_SUMMARY="$TMP/$1.md" GITHUB_OUTPUT="$TMP/$1.out" bash "$SCRIPT" "$TMP/$1.json" "$TMP/$1" 2>"$TMP/$1.stderr"
     echo $? > "$TMP/$1.rc"
 }
 
@@ -72,6 +73,26 @@ check "a call made inside a sub-agent is marked" jq -e '[.tools[].subagent] == [
 check "a sub-agent's prompt never leaves the transcript" bash -c "! grep -rq 'SECRET BRIEF' '$TMP/epic' '$TMP/epic.md'"
 run maxturns '[{"type":"result","subtype":"error_max_turns","is_error":false,"errors":["reached max turns (40)"]}]'
 check "an error_* subtype is read even with is_error false" jq -e '.result.error | test("max turns")' "$TMP/maxturns/diagnostics.json"
+# The subtype, as the job's `stop_reason` output: a lowercase word or nothing.
+# The execution file is one the model's code could rewrite, so the value only
+# words the draft's note and decides nothing.
+check "the result subtype reaches \$GITHUB_OUTPUT, for the draft's note" grep -qx 'subtype=error_max_turns' "$TMP/maxturns.out"
+check "…as the one line written there" bash -c "[ \"\$(wc -l < '$TMP/maxturns.out')\" -eq 1 ]"
+run forgedsub '[{"type":"result","subtype":"error`; Closes #5","is_error":true}]'
+check "a subtype that is not a lowercase word is not written" bash -c "! grep -q subtype '$TMP/forgedsub.out'"
+run longsub '[{"type":"result","subtype":"'"$(printf 'a%.0s' $(seq 1 41))"'","is_error":true}]'
+check "…nor one longer than 40 characters" bash -c "! grep -q subtype '$TMP/longsub.out'"
+run fortysub '[{"type":"result","subtype":"'"$(printf 'a%.0s' $(seq 1 40))"'","is_error":true}]'
+check "…while one of exactly 40 is" grep -qx "subtype=$(printf 'a%.0s' $(seq 1 40))" "$TMP/fortysub.out"
+run uppersub '[{"type":"result","subtype":"Error_max_turns","is_error":true}]'
+check "…nor one with an uppercase letter" bash -c "! grep -q subtype '$TMP/uppersub.out'"
+run numsub '[{"type":"result","subtype":7,"is_error":true}]'
+check "…nor one that is not a string" bash -c "! grep -q subtype '$TMP/numsub.out'"
+run nlsub '[{"type":"result","subtype":"error\nsubtype=success","is_error":true}]'
+check "…nor one carrying a newline that would forge a second output line" bash -c "! grep -q subtype '$TMP/nlsub.out'"
+printf '' > "$TMP/nofile.json"; : > "$TMP/nofile.out"
+GITHUB_STEP_SUMMARY="$TMP/nofile.md" GITHUB_OUTPUT="$TMP/nofile.out" bash "$SCRIPT" "$TMP/nofile.json" "$TMP/nofile" 2>/dev/null
+check "no execution file, as a step stopped at its time limit leaves, writes no subtype" bash -c "! grep -q subtype '$TMP/nofile.out'"
 
 # The error_* subtypes carry errors[] and no result field.
 run errsub '[{"type":"assistant","error":"model_not_found","message":{"content":"plain string content"}},

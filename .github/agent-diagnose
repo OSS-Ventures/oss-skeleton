@@ -43,6 +43,10 @@
 # for; "turns" there is the number of `step_start` events. OpenCode's stderr,
 # when passed, is read for permission lines only (below) and never copied.
 #
+# When it can read a result subtype that is a lowercase word of at most 40
+# characters, it also writes `subtype=<word>` to $GITHUB_OUTPUT — the job's
+# `stop_reason` — and nothing there otherwise.
+#
 # Missing or unreadable input is not an error: the step that calls this runs
 # whatever the model step did, and a diagnostic that fails the job would hide
 # the failure it exists to explain.
@@ -233,6 +237,21 @@ if ! run_filter > "$out/diagnostics.json" 2>"${jq_err:-/dev/null}"; then
     printf '### Model run diagnostics\n\nThe execution file could not be read: %s\n' "$why" >> "$summary"
     exit 0
 fi
+
+# The result subtype (`error_max_turns`…) for the job's `stop_reason` output,
+# which words the draft of an unfinished run and the issue comment
+# (docs/agent-loop.md § Salvaging an unfinished run). Reduced to [a-z_]{1,40},
+# anything else dropped: the execution file is one the model's code could
+# rewrite, so the value decides nothing.
+subtype=$(jq -r '.result.subtype // "" | strings' "$out/diagnostics.json" 2>/dev/null) || subtype=""
+# The letters spelled out: `[a-z]` is a collation range, and bash before 4.3
+# (macOS's 3.2 among them) lets it match uppercase letters in most locales.
+case "$subtype" in
+    ""|*[!abcdefghijklmnopqrstuvwxyz_]*) ;;
+    *) if [ "${#subtype}" -le 40 ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
+           printf 'subtype=%s\n' "$subtype" >> "$GITHUB_OUTPUT"
+       fi ;;
+esac
 
 jq -r "$jq_lib"'
   def row($k; $v): "| \($k) | \($v | tostring | cell) |";

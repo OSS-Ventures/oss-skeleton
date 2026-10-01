@@ -575,7 +575,10 @@ arriving by itself: GitHub acts on the keyword, not on the work. A `Closes` that
 should have been a `Refs` shuts a live plan the moment the PR merges, nothing
 warns you, and the checklist it was holding stops being anywhere a reader looks.
 So the keyword is chosen at step 9 against what the PR actually finishes — and if
-it was chosen wrong, reopening the issue is part of this step.
+it was chosen wrong, reopening the issue is part of this step. **On a lane pull
+request the keyword is the lane's**, chosen by the rules in `docs/agent-loop.md`
+§ Closing the issue rather than by step 9; reopening one it got wrong is still
+part of this step.
 
 **Then clean up, in the same sitting.** A merged PR leaves the feature branch and
 every `lot/*` branch and worktree it spawned, and nothing collects them:
@@ -1453,9 +1456,19 @@ titled `epic:` with a `## Tasks` checklist of `#n` lines, builds every lot its
 checklist names that is ready, in waves, as one pull request
 (`docs/agent-loop.md` § Epic mode). Each lot is its own issue carrying the brief
 above plus `### Owns`; the epic's body carries no `## Reproduction` — that
-belongs in the lot it concerns. The pull request references every lot with
-`Refs`, never `Closes`: **a human closes each lot issue after reading what
-landed** (§ Land).
+belongs in the lot it concerns. **An `agent:go` issue is one pull request; a
+plan spanning several pull requests is an epic.** Every lot builds in one
+shared checkout — the lane's one exception to step 2's worktree per lot,
+because the CLI refused every git command issued after a `cd`
+(`docs/agent-loop.md` § Epic mode says what it costs).
+
+**Only the lane's own lines close an issue**, and the rules are in
+`docs/agent-loop.md` § Closing the issue: one issue's pull request carries
+`Closes #<n>`; an epic's closes each lot whose owned paths the patch touches —
+which proves scope, not completion — and closes the epic only when nothing it
+lists is left open; every doubt writes `Refs` with its reason. A run that did
+not finish closes nothing and opens as a draft (`docs/agent-loop.md`
+§ Salvaging an unfinished run).
 
 ### What replaced the change classes
 
@@ -1484,10 +1497,11 @@ sentence claiming an absent guarantee is the failure § Conventions names first.
 | Enforced by the workflow | Left to the human reviewing the pull request |
 | ------------------------ | -------------------------------------------- |
 | a `## Tests to land` section with content — on the issue, or on each lot of an epic — checked **before** the model is invoked | that the tests named are the tests landed |
-| a `## Reproduction` owes a RED run: its near misses, an empty one and a duplicate are refused before any spend, and so is one on an epic's body; the run is refused before the model when the implementer grants no test command (`AGENT_CAN_RUN_TESTS`), and after it when the RED record is empty | that the RED run fails at the pre-fix commit, and whether the input that must remain allowed is there |
+| a `## Reproduction` owes a RED run: its near misses, an empty one and a duplicate are refused before any spend, and so is one on an epic's body; the run is refused before the model when the implementer grants no test command (`AGENT_CAN_RUN_TESTS`), and after it when a model step that finished left the RED record empty — an unfinished one is published as a draft that says no RED run was held | that the RED run fails at the pre-fix commit, and whether the input that must remain allowed is there |
 | `.agent/commit-type`, when present, is exactly one of the eight types — read before the reviews are paid for, and again in `publish` | that the type is the right one, and what the diff does to production code, test contents and coverage |
-| a non-empty pull request body | that the body carries both languages and the three sections |
-| the write boundary below; for an epic, every path owned by exactly one built lot or listed in `.github/agent-integrator-paths` | whether each lot is complete — the lane never closes one |
+| a non-empty pull request body from a model step that finished; an unfinished one gets a fixed stand-in line | that the body carries both languages and the three sections |
+| the write boundary below; for an epic, every path owned by exactly one built lot or listed in `.github/agent-integrator-paths` | whether each lot is complete — the lane closes one whose owned paths the patch touches, however much of its brief that is |
+| only the lane's own lines close an issue: the model's closing keywords are neutralised in its text and in every field the lane quotes; the epic closes only when nothing it lists is open as the body is composed | whether anything it lists was reopened before the merge, and every closing form GitHub accepts that the rewrite does not know |
 | no Anthropic or OpenRouter key shape, verbatim, under `.agent/` or in the patch | anything encoded or split; what the model's grant exposes (`docs/agent-loop.md` § What the model may do) |
 | every model-written body posted on the pull request is neutralised — no image fetched, no raw HTML, no mention that pings | what the text says |
 | that the project gate is **filled in** (`make gate-ready`), the allowlist non-empty, and the implementer's toolchain configured — checked before the model, because `gate.yml` skips `make all` and reports success while the gate is not | that the gate, once it runs, is testing anything |
@@ -1506,15 +1520,20 @@ command and exit status; and two comments, the automated reviews
 `agent-patch` workflow **artefact** with 90-day retention. It is an artefact
 rather than a log reference because a log link is not a record: retention policy
 can be shortened org-wide, and an artefact is downloadable rather than something
-to scroll. An epic's pull request opens with a block the lane composes, not the
-model: every lot referenced, and the lots not built with their reasons.
+to scroll. Every lane pull request opens with a block the lane composes, not the
+model: its closing lines, and for an epic the lots not built with their reasons,
+under a caution when the epic is only partly built.
 
-A pull request from the OpenCode implementer is opened as a **draft**: that path
-has not run live.
+A pull request is opened as a **draft** when the OpenCode implementer built it,
+since that path has not run live, and when the model step did not finish.
 
-**The bot does not run `make all`.** `gate.yml` on the pull request is the run of
-record, and keeping it there is what stops a second copy of that workflow's
-toolchain setup drifting from the first.
+**The bot does not run `make all`.** After `publish`, the lane dispatches
+`gate.yml` on the pushed branch, and that run is the run of record; its verdict
+lands on the commit as the `gate (dispatched)` status. Keeping it there is what
+stops a second copy of that workflow's toolchain setup drifting from the first.
+It runs model-written code with no approval click, a read token it does not
+persist and no secret, and it runs after the pull request opens: a red gate is
+visible, not prevented.
 
 That sentence is only true where the gate exists, so **the lane refuses to start
 until it does**. `gate.yml` skips `make all` and reports SUCCESS while the
@@ -1535,14 +1554,14 @@ whole class of PRs is not is worse than a rule with a stated bound:
 | Skipped | Why, and what replaces it |
 | ------- | ------------------------- |
 | step 1's Codex plan challenge | the issue is the plan — for an epic, the epic and its lot briefs — and a human wrote or promoted it |
-| step 2's lot machinery, for an epic | the lots are built by sub-agents inside one run, on one runner, one credential and one time budget, each reviewed once by a read-only Claude sub-agent with no cross-challenge. **The assembled diff is built in lots, so the standing `full-review` of it in § Review cycle applies before it merges**, driven by a human |
-| step 3's fast loop | there is no author at a terminal; `gate.yml` on the PR is the only run |
+| step 2's lot machinery, for an epic | the lots are built by sub-agents inside one run, on one runner, one credential, one time budget and one shared working tree, each reviewed once by a read-only Claude sub-agent with no cross-challenge. **The assembled diff is built in lots, so the standing `full-review` of it in § Review cycle applies before it merges**, driven by a human |
+| step 3's fast loop | there is no author at a terminal; the dispatched `gate.yml` run is the only run, after the PR opens |
 | step 7's single hand-written commit | the bot lands one machine-written commit, typed from `.agent/commit-type` (`feat` when absent); the message names the issue, the SHA of the body the workflow validated and handed to the model, and for an epic the SHA-256 of each lot's brief |
 | The standing threshold in § full-review | a routine refactor trips it and there is no second reviewer in CI. **A bot PR over that threshold gets one before it merges**, driven by a human. The two automated reviews the lane posts as comments do not count: each is one model, one pass, no cross-challenge, and neither gates anything |
 
 Nothing about § Land is skipped. **Merging is the human's**, and a bot PR is no
-different from any other — nor is closing an epic's lot issues, which the lane
-only ever references.
+different from any other. The lane's `Closes` lines take effect only through
+that merge, so reading them is part of deciding it.
 
 ### The write boundary
 
