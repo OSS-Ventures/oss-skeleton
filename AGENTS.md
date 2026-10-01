@@ -214,6 +214,15 @@ Brainstorm, then plan mode. The plan is challenged by Codex before it reaches yo
 (§ Plan challenge) — that is automatic, not optional. Get sign-off before writing
 non-trivial code.
 
+**A feature that will be built in lots goes through the `specify` skill**
+(`/specify`, `.claude/skills/specify/`): brainstorm, the plan in lots, the Codex
+challenge, then a fresh sub-agent auditing that nothing the human asked for was
+dropped, then sign-off, and only then the epic and one issue per lot in the
+brief the agent lane accepts. The audit is a separate step from the challenge
+because the two ask different questions: the challenge attacks the design, the
+audit checks the plan covers every ask, file, seam and unhappy path — and the
+agent that wrote the plan reads what it meant, not what it wrote.
+
 **A medium or large feature gets a GitHub issue once signed off — that is where
 its plan lives.** A fix or a small feature does not: its PR body is the whole
 record, and an issue that only restates one PR is a second place to keep in sync.
