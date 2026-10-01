@@ -99,7 +99,7 @@ Show the human the final plan, **the waves drawn out with the lots in each**, th
 
 Every body goes through a file and `--body-file`, never an inline `--body`, with an English block then a French block (§ PR, pipeline step 9). Write the files in the session scratchpad — never in the repo: plans are not committed (§ Spec).
 
-1. **The epic first**: title `epic: <feature>`, body = the plan from step 3 with an empty `## Tasks` checklist. Note its number.
+1. **The epic first**: title `epic: <feature>`, body = the plan from step 3 with an empty `## Tasks` checklist. Note its number. **`## Tasks` is its own level-2 section, between the English block and the French one — never nested inside a language block**, where it would sit under that block's heading and the lane, which reads `## Tasks` at level 2 only, would find no task line and refuse every lot (downstream-project epic #65, run 36843095174). There is one `## Tasks`, not one per language.
 2. **One issue per lot**, in wave order, title `<type>(<area>): <lot goal>`, body:
 
    ```markdown
@@ -108,7 +108,8 @@ Every body goes through a file and `--body-file`, never an inline `--body`, with
    Part of #<epic>. <goal, two or three lines>
 
    ### Owns
-   - <path>
+   - <path/to/file.ext>
+   - <path/to/dir/>
 
    ### Reads
    - <path>
@@ -130,8 +131,28 @@ Every body goes through a file and `--body-file`, never an inline `--body`, with
    <the same brief, in French>
    ```
 
+   **`### Owns` has a grammar, and the lane refuses a lot that breaks it:** each entry is one literal file path, or a directory ending in `/`, and nothing else on the line — no annotation, no whitespace, no glob, no registry file. `- src/x/view.tsx (one insertion)` or `- src/api/handlers/ (handler + tests)` refuses the lot; the note belongs in the goal.
+
    `## Tests to land` must be a level-2 heading with at least one line under it, before the next level-2 heading: that is the section the agent:go lane refuses an issue without. `### ` sub-headings above it are fine. `## Reproduction` is spelled exactly so, once — a near miss or a duplicate is refused before any spend.
 3. **Fill the epic's checklist** with `gh issue edit <epic> --body-file`: one `- [ ] #<n> <what merges> — agent-ready | human | blocked on <x>` line per lot issue, in wave order. It is the § Spec task checklist — each line is a PR that merges on its own, ticked when it merges — not a list of lots: here a lot and a task coincide only because each lot issue ships as its own PR.
-4. **Link them as sub-issues** where the repository supports it: `gh api repos/{owner}/{repo}/issues/<epic>/sub_issues -F sub_issue_id=<lot issue's numeric id>` (the `id` from `gh api repos/{owner}/{repo}/issues/<n>`, not its number). If the call is refused, say so and rely on the checklist.
+   **A task line names only this epic's own lot issues.** The lane reads every reference on a `## Tasks` line, so a blocker in another epic (`#77`) goes in that lot's `### Blocked by`, never on its task line.
+4. **Check every body with the lane's own parser before anything is labelled** — a format slip caught here costs a re-edit; caught by the lane it costs a refused run. Load `.github/agent-plan-epic` as a module and run it on the body files you wrote:
+
+   ```python
+   import importlib.machinery, importlib.util
+   loader = importlib.machinery.SourceFileLoader("plan_epic", ".github/agent-plan-epic")
+   spec = importlib.util.spec_from_loader("plan_epic", loader)
+   pe = importlib.util.module_from_spec(spec); loader.exec_module(pe)
+
+   for lot in lot_bodies:                      # each lot issue's body file
+       assert all(pe.owns_problem(e, set()) is None for e in pe.owned_paths(lot)), lot
+   assert set(pe.task_hints(epic_body)) == set(lot_numbers)   # every lot, from the epic's ## Tasks
+   if hasattr(pe, "listed_refs"):              # the epic-closing reader, where this repo has it
+       refs, unreadable = pe.listed_refs(epic_body, "<owner>/<repo>")
+       assert unreadable is None, unreadable
+   ```
+
+   Run it on each lot body **before** that issue is created, and on the epic's body after its checklist is filled. Any failure goes back to step 7's body, never to the parser.
+5. **Link them as sub-issues** where the repository supports it: `gh api repos/{owner}/{repo}/issues/<epic>/sub_issues -F sub_issue_id=<lot issue's numeric id>` (the `id` from `gh api repos/{owner}/{repo}/issues/<n>`, not its number). If the call is refused, say so and rely on the checklist.
 
 **Apply no label.** `agent:go` is the human's authorisation of a body as it stands — the lane snapshots it at label time — so it is never set by the skill that wrote the body. End by listing what `agent:go` would build: on the epic, every agent-ready lot not blocked from outside it, in wave order, as one run; on a single lot issue, that lot alone. Name the lots waiting and on what, and the human lots.
