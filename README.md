@@ -18,8 +18,10 @@ make doctor                           # what is still missing, and why it matter
 open, so a missing `jq` or an unset `core.hooksPath` leaves the rules true on
 paper and unenforced in fact.
 
-Then fill in `AGENTS.md` § Project and the `Makefile`'s targets — the only two
-places a project value goes.
+Then fill in `AGENTS.md` § Project and the `Makefile`'s targets, and — when the
+agent lane is wanted — the seeded files that carry project values: the lane's
+allowlists under `.github/` and the workflows' toolchain blocks
+(`docs/agent-loop.md`).
 `codegraph install` is once per machine; `codegraph init` once per clone, worth
 running when the clone has real code in it. `AGENTS.md` § Setup is the source of
 truth for all of this — this list is a pointer, not a second copy.

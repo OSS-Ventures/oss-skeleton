@@ -208,12 +208,16 @@ Nothing is merged by hand, because every file has one owner, and
 | **seeded** — `Makefile`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json`, `.codex/`, the lane's allowlists, the workflows | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
-The skeleton checkout must be clean too, so the commit the sync records is the
-one whose bytes it copied. **Every write stays inside the target, or nothing is
+Everything is read from the skeleton's commit, never its working tree, so the
+commit the lock records is the one whose bytes and modes were copied; the
+checkout must still be clean, since only the commit travels. **Every write stays inside the target, or nothing is
 written**: before the first copy, the sync refuses a target that is not a
 repository root, a symlink anywhere on the path of a file it would write, a path
 it would write that the target's git ignores (it would never be committed), and
-a machine with neither `shasum` nor `sha256sum`. A seeded file the project keeps
+a machine with neither `shasum` nor `sha256sum`, anything other than a file
+where a file is written or other than a directory above it, and a file the
+skeleton renamed by case only — on a case-insensitive filesystem git cannot
+see that rename, so the sync prints the one `git mv -f` to run first. A seeded file the project keeps
 as a symlink is left alone and listed. A skeleton-deleted file is removed only
 when it is tracked here and still holds the skeleton's bytes. It writes `.skeleton/lock`: that commit, and per owned
 file its hash and executable bit, plus a hash of the block. `make harness` runs
