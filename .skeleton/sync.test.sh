@@ -183,9 +183,12 @@ check "an owned path the target ignores is refused" '[ $rc -ne 0 ] && grep -q "t
 check "and nothing was written" '[ ! -e "$TMP/proj/tools" ]'
 
 # A failure part-way prints how to revert, even inside a function.
+# (A cp that fails on one file: past the preflight, whatever the uid — a
+# read-only directory does not stop root.)
 make_project
-printf 'blocker\n' > "$TMP/proj/docs" && commit_all "$TMP/proj"
-SYNC "$TMP/proj"; rc=$?
+FAILCP=$TMP/failcp; mkdir -p "$FAILCP"
+printf '#!/bin/sh\ncase "$*" in *hook.sh*) exit 1 ;; esac\nexec /bin/cp "$@"\n' > "$FAILCP/cp" && chmod +x "$FAILCP/cp"
+PATH=$FAILCP:$PATH "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "a failure inside a copy prints the revert command" '[ $rc -ne 0 ] && grep -q "failed part-way" "$TMP/out"'
 
 # The previous lock is the project's file: a path in it leaving the target is
@@ -270,6 +273,110 @@ if s256=$(command -v sha256sum); then
     PATH=$NOSHA "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
     check "sha256sum alone is enough" '[ $rc -eq 0 ] && (cd "$TMP/proj" && PATH=$NOSHA .skeleton/sync --check)'
 fi
+
+# The bytes and modes copied are the recorded commit's, not the working tree's:
+# git status cannot see a chmod under core.filemode=false, nor an edit under
+# assume-unchanged, and the lock would name a commit that never produced them.
+make_skeleton; make_project
+git -C "$TMP/skel" config core.filemode false && chmod -x "$TMP/skel/tools/hook.sh"
+git -C "$TMP/skel" update-index --assume-unchanged tools/hook.sh
+printf 'echo tampered\n' > "$TMP/skel/tools/hook.sh"
+SYNC "$TMP/proj"; rc=$?
+check "the copy is the commit's bytes, not a hidden working-tree edit" '[ $rc -eq 0 ] && grep -q "hook v1" "$TMP/proj/tools/hook.sh"'
+check "the copy is the commit's mode, not a hidden chmod" '[ -x "$TMP/proj/tools/hook.sh" ]'
+make_skeleton
+
+# export-ignore drops a file from `git archive` though ls-files lists it: the
+# snapshot must be the commit's files, all of them.
+make_skeleton; make_project
+printf 'tools/hook.sh export-ignore\n' > "$TMP/skel/.gitattributes"
+printf 'owned .gitattributes\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "an export-ignore file in the skeleton is still synced" '[ $rc -eq 0 ] && grep -q "hook v1" "$TMP/proj/tools/hook.sh"'
+make_skeleton
+
+# The hand-diff hint shows the commit's bytes, not a hidden working-tree edit.
+make_project
+printf 'all:\n' > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
+git -C "$TMP/skel" update-index --assume-unchanged Makefile && printf 'hidden\n' >> "$TMP/skel/Makefile"
+SYNC "$TMP/proj"; rc=$?
+check "the hand-diff hint reads the commit, not the working tree" '[ $rc -eq 0 ] && grep -qE "show [0-9a-f]{40}:" "$TMP/out"'
+make_skeleton
+
+# A destination that exists but is not a regular file: cp would write inside a
+# directory, under a name nothing checked. Refused before any write.
+make_project
+mkdir -p "$TMP/proj/tools/hook.sh" "$TMP/outside2" && printf 'ORIGINAL\n' > "$TMP/outside2/victim"
+ln -s ../../../outside2/victim "$TMP/proj/tools/hook.sh/hook.sh" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an owned path that is a directory here is refused" '[ $rc -ne 0 ] && grep -q "tools/hook.sh" "$TMP/out"'
+check "and nothing outside was written" 'grep -q ORIGINAL "$TMP/outside2/victim"'
+check "and nothing in the target was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+# A file where the path needs a directory: refused too, not a half-written tree.
+make_project
+printf 'x\n' > "$TMP/proj/tools" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a file in the way of an owned path's directory is refused before writing" \
+    '[ $rc -ne 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+
+# Case-only rename upstream: on a case-insensitive filesystem the old and new
+# names are one file, and git cannot see the change without a `git mv`. The
+# sync refuses before writing and prints that one command; after it, the sync
+# goes through. The same on either kind of filesystem.
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+git -C "$TMP/skel" mv tools/hook.sh tools/tmp-name && git -C "$TMP/skel" mv tools/tmp-name tools/Hook.sh
+commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a case-only rename upstream is refused with the git mv to run" \
+    '[ $rc -ne 0 ] && grep -q " mv -f -- " "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+git -C "$TMP/proj" mv -f tools/hook.sh tools/Hook.sh && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "after that git mv, the sync goes through" '[ $rc -eq 0 ]'
+check "and git tracks the new spelling only" \
+    'git -C "$TMP/proj" ls-files tools | grep -qx tools/Hook.sh && ! git -C "$TMP/proj" ls-files tools | grep -qx tools/hook.sh'
+(cd "$TMP/proj" && .skeleton/sync --check >/dev/null 2>&1); rc=$?
+check "and --check is green" '[ $rc -eq 0 ]'
+
+# A non-ASCII path renamed by case only: git quotes it unless told not to,
+# and the refusal must still fire. (ASCII-only fold: an accented capital
+# changed alone is outside the bound the script states.)
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+git -C "$TMP/skel" mv "tools/my dir/é.txt" "tools/my dir/t" && git -C "$TMP/skel" mv "tools/my dir/t" "tools/my dir/é.TXT"
+commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a case-only rename of a non-ASCII path is refused too" '[ $rc -ne 0 ] && grep -q " mv -f -- " "$TMP/out"'
+
+# Two files the skeleton ships whose names differ only by case are not a rename.
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+if [ ! -e "$TMP/skel/tools/HOOK.SH" ]; then   # a case-sensitive filesystem can hold both
+    printf 'other\n' > "$TMP/skel/tools/HOOK.SH" && commit_all "$TMP/skel"
+    SYNC "$TMP/proj"; commit_all "$TMP/proj"
+    printf 'v3\n' >> "$TMP/skel/tools/hook.sh" && commit_all "$TMP/skel"
+    SYNC "$TMP/proj"; rc=$?
+    check "two owned files differing only by case are not taken for a rename" '[ $rc -eq 0 ]'
+fi
+
+# A symlink to an owned file, retired upstream, is never mistaken for that file.
+make_skeleton; make_project
+printf 'other\n' > "$TMP/skel/tools/other.sh" && commit_all "$TMP/skel"
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+rm "$TMP/proj/tools/other.sh" && ln -s hook.sh "$TMP/proj/tools/other.sh" && commit_all "$TMP/proj"
+git -C "$TMP/skel" rm -q tools/other.sh && commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a retired path that is a symlink to an owned file leaves that file alone" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/hook.sh" ] && [ ! -L "$TMP/proj/tools/hook.sh" ]'
+
+# An owned file that becomes seeded is not retired: it is the project's now.
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf 'local\n' >> "$TMP/proj/tools/hook.sh"; commit_all "$TMP/proj"
+printf 'seeded tools/hook.sh\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "an owned file turned seeded is not reported as retired" '[ $rc -eq 0 ] && ! grep -q "no longer ships" "$TMP/out"'
+check "and keeps the project's edit" 'grep -q local "$TMP/proj/tools/hook.sh"'
 
 # A retired owned file the project edited is kept and reported, never deleted:
 # the edit may be the only copy of something.

@@ -64,6 +64,7 @@ sha256() {  # stdin → 64 hex digits, or fail
 # than leaving an empty stamp in an echo.
 stamp() {
     local h
+    [ -f "$1" ] || die "$1 is not a regular file"
     h=$(sha256 < "$1") || die "could not hash $1"
     printf '%s:%s' "$h" "$([ -x "$1" ] && echo x || echo -)"
 }
@@ -141,8 +142,22 @@ top=$(git -C "$DST" rev-parse --show-toplevel 2>/dev/null) || die "$DST is not a
 [ -z "$(git -C "$DST" status --porcelain)" ] \
     || die "$DST has uncommitted changes — commit or stash them first, so what changes after a sync is only the sync"
 [ -z "$(git -C "$SRC" status --porcelain)" ] \
-    || die "the skeleton checkout $SRC has uncommitted changes — commit them first, or the lock would name a commit that did not produce these files"
-check_markers "$SRC/AGENTS.md"
+    || die "the skeleton checkout $SRC has uncommitted changes — commit them first; only the commit travels"
+
+# Everything is read from the commit the lock will name, extracted here, never
+# from the working tree: git status cannot see a chmod under
+# core.filemode=false or an edit under assume-unchanged, and either would ship
+# bytes or modes that commit never had.
+SOURCE_SHA=$(git -C "$SRC" rev-parse HEAD)
+TREE=$(mktemp -d)
+LOCK_TMP=$(mktemp)
+trap 'rm -rf "$TREE" "$TREE.index" "$LOCK_TMP"' EXIT
+# Through a scratch index rather than `git archive`, which applies export-ignore
+# and export-subst: a file the manifest lists would be missing, or rewritten.
+GIT_INDEX_FILE="$TREE.index" git -C "$SRC" read-tree "$SOURCE_SHA"
+GIT_INDEX_FILE="$TREE.index" git -C "$SRC" checkout-index -a --prefix="$TREE/"
+rm -f "$TREE.index"
+check_markers "$TREE/AGENTS.md"
 if [ -f "$DST/AGENTS.md" ] && has_markers "$DST/AGENTS.md"; then
     check_markers "$DST/AGENTS.md"
 fi
@@ -158,12 +173,12 @@ while read -r kind path; do
     while IFS= read -r f; do
         if [ "$kind" = owned ]; then OWNED+=("$f"); else SEEDED+=("$f"); fi
     done <<< "$files"
-done < "$SRC/.skeleton/manifest"
+done < "$TREE/.skeleton/manifest"
 
 in_list() { local x n=$1; shift; for x in "$@"; do [ "$x" = "$n" ] && return 0; done; return 1; }
 is_seeded() { in_list "$1" ${SEEDED[@]+"${SEEDED[@]}"}; }
 
-copy() { mkdir -p "$DST/$(dirname "$1")"; cp -p "$SRC/$1" "$DST/$1"; }
+copy() { mkdir -p "$DST/$(dirname "$1")"; cp -p "$TREE/$1" "$DST/$1"; }
 
 
 # --- preflight: refuse before writing anything ------------------------------
@@ -182,9 +197,51 @@ done
 for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
     present "$f" || WRITES+=("$f")
 done
+# Every write lands on exactly its path: the leaf is absent or a regular file,
+# and every directory above it is absent or a directory. A directory at the
+# leaf would make cp write inside it, under a name nothing above checked; a
+# file above it would fail half-way. A path that changed type upstream is
+# refused here too, for a human to move once.
+type_conflict() {
+    local p="" part rest=$1
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        [ "$part" = "$rest" ] && rest="" || rest=${rest#*/}
+        p=${p:+$p/}$part
+        [ -e "$DST/$p" ] || return 1
+        if [ -n "$rest" ]; then [ -d "$DST/$p" ] || return 0
+        else [ -f "$DST/$p" ] || return 0
+        fi
+    done
+    return 1
+}
 for f in "${WRITES[@]}"; do
     through_symlink "$f" && die "$f: a symlink sits on its path in the target — the sync would write outside the repository; replace the link first"
+    type_conflict "$f" && die "$f: something other than a file sits at this path, or other than a directory above it — move it, then sync again"
 done
+# A case-only rename upstream is one file under two names on a case-insensitive
+# filesystem: copying writes the old entry, retiring deletes it, and git never
+# sees the new spelling. Refused, with the one command that makes it ordinary.
+#
+# The fold is ASCII only (LC_ALL=C tr): an accented capital changed alone is
+# outside it, which is why a skeleton path never differs from another by the
+# case of a non-ASCII letter alone. Each list is folded once, not per pair.
+tracked() { [ "$(git -C "$DST" -c core.quotePath=false --literal-pathspecs ls-files -- "$1")" = "$1" ]; }
+WRITES_LOWER=$(printf '%s\n' "${WRITES[@]}" | LC_ALL=C tr 'A-Z' 'a-z')
+while read -r was path; do
+    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
+    in_list "$path" "${WRITES[@]}" && continue
+    low=$(printf '%s' "$path" | LC_ALL=C tr 'A-Z' 'a-z')
+    printf '%s\n' "$WRITES_LOWER" | grep -qxF -- "$low" || continue
+    # Only while git still tracks the old spelling exactly (after the git mv
+    # the old lock still names it, and the sync must go through), and only when
+    # the new spelling is not a file of its own (two files differing by case).
+    tracked "$path" || continue
+    n=$(paste <(printf '%s\n' "${WRITES[@]}") <(printf '%s\n' "$WRITES_LOWER") | awk -F'\t' -v l="$low" '$2 == l { print $1; exit }')
+    tracked "$n" && continue
+    die "the skeleton renamed $path to $n by case only — run once: git -C '$DST' mv -f -- '$path' '$n' && git -C '$DST' commit -m 'chore: follow the skeleton rename', then sync again"
+done <<< "$(lock_entries "$DST/$LOCK")"
+
 # check-ignore reports only untracked paths, so a tracked file is never caught.
 ignored=$(printf '%s\n' "${WRITES[@]}" | git -C "$DST" -c core.quotePath=false check-ignore --stdin || true)
 [ -z "$ignored" ] || die "the target's git ignores paths the sync would write, so they would never be committed — un-ignore them first:
@@ -196,10 +253,8 @@ $ignored"
 trap 'echo "sync: failed part-way — $DST was clean before, so revert with: git -C '"'"'$DST'"'"' checkout -- . && git -C '"'"'$DST'"'"' clean -fd" >&2' ERR
 
 OLD_LOCK=$(lock_entries "$DST/$LOCK")
-LOCK_TMP=$(mktemp)
-trap 'rm -f "$LOCK_TMP"' EXIT
 echo "# Written by .skeleton/sync — do not edit. \`.skeleton/sync --check\` compares against it." > "$LOCK_TMP"
-echo "source $(git -C "$SRC" rev-parse HEAD)" >> "$LOCK_TMP"
+echo "source $SOURCE_SHA" >> "$LOCK_TMP"
 
 NEW_OWNED=()
 for f in ${OWNED[@]+"${OWNED[@]}"}; do
@@ -216,6 +271,8 @@ kept=()
 while read -r was path; do
     [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
     in_list "$path" ${NEW_OWNED[@]+"${NEW_OWNED[@]}"} && continue
+    # Seeded now: the project's, not retired.
+    is_seeded "$path" && continue
     # Only a tracked file is git's to restore, so only one is ever deleted:
     # that alone excludes .git/, untracked files, and paths leaving the tree.
     if ! safe_rel "$path" || through_symlink "$path" \
@@ -236,13 +293,13 @@ review=()
 for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
     if ! present "$f"; then
         copy "$f"
-    elif [ -L "$DST/$f" ] || ! cmp -s "$SRC/$f" "$DST/$f"; then
+    elif [ -L "$DST/$f" ] || ! cmp -s "$TREE/$f" "$DST/$f"; then
         review+=("$f")
     fi
 done
 
 if [ ! -f "$DST/AGENTS.md" ]; then
-    cp "$SRC/AGENTS.md" "$DST/AGENTS.md"
+    cp "$TREE/AGENTS.md" "$DST/AGENTS.md"
 elif has_markers "$DST/AGENTS.md"; then
     # Spliced by line number with head and tail, which copy bytes as they are —
     # a missing final newline after the block included. Written into the
@@ -251,13 +308,13 @@ elif has_markers "$DST/AGENTS.md"; then
     e=$(grep -n -m1 "^$END" "$DST/AGENTS.md" | cut -d: -f1)
     new=$(mktemp)
     # BSD head refuses -n 0, so a file opening on the marker skips it.
-    { [ "$b" -eq 1 ] || head -n $((b - 1)) "$DST/AGENTS.md"; block "$SRC/AGENTS.md"; tail -n +$((e + 1)) "$DST/AGENTS.md"; } > "$new"
+    { [ "$b" -eq 1 ] || head -n $((b - 1)) "$DST/AGENTS.md"; block "$TREE/AGENTS.md"; tail -n +$((e + 1)) "$DST/AGENTS.md"; } > "$new"
     cat "$new" > "$DST/AGENTS.md"
     rm -f "$new"
 else
     # The block points at § Project, so the source's template for it — every
     # line after the title, up to the end marker — travels with the block.
-    { echo; awk -v e="$END" 'NR > 1 { print } index($0, e) == 1 { exit }' "$SRC/AGENTS.md"; } >> "$DST/AGENTS.md"
+    { echo; awk -v e="$END" 'NR > 1 { print } index($0, e) == 1 { exit }' "$TREE/AGENTS.md"; } >> "$DST/AGENTS.md"
     echo "sync: AGENTS.md had no skeleton markers — § Project and the block were appended at the end." >&2
     echo "      Move this project's values into § Project, and delete any hand-merged copy of the skeleton rules once." >&2
 fi
@@ -276,7 +333,7 @@ if ! grep -q '^include skeleton.mk' "$DST/Makefile" 2>/dev/null; then
 fi
 if [ ${#review[@]} -gt 0 ]; then
     echo "sync: these seeded files differ from the skeleton and were left alone — diff them by hand:"
-    for f in "${review[@]}"; do echo "      diff '$SRC/$f' '$DST/$f'"; done
+    for f in "${review[@]}"; do echo "      git -C '$SRC' show $SOURCE_SHA:'$f' | diff - '$DST/$f'"; done
 fi
 if [ ${#kept[@]} -gt 0 ]; then
     echo "sync: the skeleton no longer ships these, but they were edited here, so they were kept — delete or adopt them:"
