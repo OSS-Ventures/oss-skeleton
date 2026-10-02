@@ -1406,3 +1406,91 @@ branch.
 Rejected: a `concurrency:` group on `gate.yml`. A group keeps at most one
 pending run and cancels the rest whatever `cancel-in-progress` says, so pushes
 to the default branch landing during a run would lose their gate.
+
+## Porting the skeleton: one marked block, not a second file
+
+Adopting or updating the skeleton in a project meant hand-merging `AGENTS.md`:
+skeleton rules and project values were one free text, with placeholders
+interleaved through the pipeline, the gate, TDD and the review thresholds. The
+`Makefile` had the same shape — the gate machinery beside the project's
+commands.
+
+The ask was to keep the skeleton's rules out of the project's `AGENTS.md`, in a
+file still read at session start. Three ways were weighed against what each
+agent actually loads, read from the vendors' docs on 2026-10-02:
+
+- **An `@import` of a skeleton file** — Claude Code expands `@path` in
+  `CLAUDE.md` and in `AGENTS.md`. Codex documents no import or include: it
+  concatenates the `AGENTS.md` files from the git root down to the working
+  directory, one per directory. Every other agents.md reader would see a line
+  starting with `@` and nothing else. Rejected: the rules would reach one tool.
+- **A per-machine install** — `~/.claude/rules/` and `~/.codex/AGENTS.md`,
+  the way ECC installs. Rejected: it does not travel with the repository, so
+  CI, the agent lane and every teammate who has not installed it lose the rules.
+- **One `AGENTS.md`, two owners** — the skeleton's text between
+  `<!-- skeleton:begin` and `<!-- skeleton:end` lines, every project value in
+  § Project above them, and `.skeleton/sync` replacing only the block. Chosen:
+  it is still the one file every reader loads natively.
+
+The same split was applied to the `Makefile` — `skeleton.mk` holds `all`,
+`gate-ready`, `doctor` and `harness`, the project's `Makefile` includes it — and
+to the rest of the tree through `.skeleton/manifest`: **owned** files are
+overwritten, **seeded** ones copied once. The workflows are seeded rather than
+owned because each carries the project's toolchain block, which is the
+remaining hand merge, stated in `AGENTS.md` § Port the skeleton into a project.
+
+Codex challenged the plan (thread `01a0fc15-20a7-7bf1-bf0e-723e1860243b`). What
+it changed: the sync refuses a dirty skeleton checkout, since the lock would
+otherwise name a commit that did not produce the copied bytes; refuses a
+target that is not a repository root; records each owned file's executable bit
+beside its hash, since a hook without it does not run; deletes an owned file
+the skeleton deleted, unless it was edited here; lists new files rather than
+pointing at `git diff`, which does not show them; flags a `Makefile` lacking the
+include; and `docs/decisions.md` became skeleton-owned, since the rules in the
+block cite it and a seeded copy never receives the entries they cite.
+
+What it raised and was not taken, with why:
+
+- **Separate `init`, `migrate` and `update` commands.** One command covers all
+  three; the one-time steps of a first sync — the old `Makefile`, a hand-merged
+  copy of the rules — are printed by it and stated in `AGENTS.md`.
+- **Staging in a temporary tree with rollback.** The target must start clean,
+  so git is the rollback; a failure prints the command.
+- **Workflows owned, with the toolchain moved to a project-owned composite
+  action.** Right direction, and the remaining hand merge is exactly there; it
+  rewrites the workflows the lane's structural suite asserts on, which is its
+  own change.
+- **Flagging extra files inside an owned directory.** A project adding its own
+  skill or hook beside the skeleton's is legitimate.
+- **A missing lock treated as drift.** A template copy has none until its first
+  sync, and `make harness` is green from the first copy; deleting the lock is a
+  visible diff, and the lane's write boundary refuses `.skeleton/`.
+
+`skeleton.mk` and `.skeleton/` joined the write boundary's root-only tier in the
+same change: splitting the `all` recipe out of `Makefile` would otherwise have
+moved it out of the deny core.
+
+**What this does not fix:** the block is still one file, read whole. Codex stops
+loading instructions at `project_doc_max_bytes`, 32 KiB by default per its docs,
+and this `AGENTS.md` is far past that (`wc -c AGENTS.md`), so Codex reads § Project
+and the start of the block, not the rest. § Project sits above the block for
+that reason. Bringing the block under the limit is separate work.
+
+The diff then went through `full-review` — door two, a new public interface —
+for the full three cycles, the Claude side on Opus. Every finding was confirmed
+and fixed with a test that failed first; none was refuted outright (the second cycle's were checked by those failing tests rather than cross-challenged). They share one
+class: **the sync's writes and deletions were bounded by the shape of a path,
+not by where it resolves.** In turn: a symlinked owned directory wrote into the
+user's `~/.claude`; an ignored destination was copied and never committed; a
+lock entry `../x` or `.git/HEAD` was deleted outside git's reach; a missing
+`shasum` wrote empty stamps that matched each other, disabling `--check`; and,
+introduced by a fix in the second cycle, a dangling symlink at an absent seeded
+path was written through, because the preflight and the copy decided "absent"
+with two different tests. What closed the class rather than the instance: one
+predicate for "already there", asked by both; deletion only of a file git
+tracks; and a refusal before the first write instead of a check beside each one.
+
+The third cycle's two findings — that dangling link, and the preflight checking
+seeded files that an owned pattern also matched — were raised by both
+reviewers independently and fixed after the cap, so **no reviewer has read
+those last fixes**; the pull request carries that as a limitation.

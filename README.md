@@ -18,10 +18,23 @@ make doctor                           # what is still missing, and why it matter
 open, so a missing `jq` or an unset `core.hooksPath` leaves the rules true on
 paper and unenforced in fact.
 
-Then replace every `<…>` placeholder in `AGENTS.md` and the `Makefile`.
+Then fill in `AGENTS.md` § Project and the `Makefile`'s targets — the only two
+places a project value goes.
 `codegraph install` is once per machine; `codegraph init` once per clone, worth
 running when the clone has real code in it. `AGENTS.md` § Setup is the source of
 truth for all of this — this list is a pointer, not a second copy.
+
+## Port it into an existing project, or update one
+
+```bash
+../oss-skeleton/.skeleton/sync .   # from a skeleton checkout, on a clean tree
+git diff                           # review, commit on a branch
+```
+
+Nothing is merged by hand: `AGENTS.md` keeps the skeleton's rules between two
+markers and the project's values above them, and `.skeleton/manifest` says
+which other files the skeleton overwrites and which it only seeds.
+`AGENTS.md` § Port the skeleton into a project has the detail and the bounds.
 
 `make all` is **red on a fresh clone, on purpose** (`AGENTS.md` § Gate): a gate
 that passes because nobody wrote it yet is the failure this repo cares most
@@ -48,7 +61,9 @@ that only apply to one tool.
 | ---- | ----- |
 | `AGENTS.md` | The rules — single source of truth. Codex reads it natively; `CLAUDE.md` is a one-line pointer to it |
 | `docs/` | Reference behind the rules: `codex.md` for the CLI and the plan gate, `decisions.md` for what was tried and replaced |
-| `Makefile` | `make all` is the gate; `make harness` runs the guard suites; `make doctor` checks the clone is set up |
+| `Makefile` | The project's gate commands; it includes `skeleton.mk` |
+| `skeleton.mk` | `make all` is the gate; `make harness` runs the guard suites; `make doctor` checks the clone is set up |
+| `.skeleton/` | `sync` ports the skeleton into a project; `manifest` says what it owns and what it only seeds |
 | `.github/workflows/gate.yml` | CI — calls those two targets and nothing else, so CI and local cannot drift |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, and the plan challenge |
