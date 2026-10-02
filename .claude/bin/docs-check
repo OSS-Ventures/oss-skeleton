@@ -33,7 +33,7 @@ FAIL=0
 # `Makefile` said `§ Gate`.
 FILES=(AGENTS.md README.md)
 for f in docs/*.md .claude/agents/*.md .claude/skills/*/*.md \
-         Makefile .claude/hooks/*.sh .claude/bin/codex-run .githooks/*; do
+         Makefile skeleton.mk .skeleton/sync .claude/hooks/*.sh .claude/bin/codex-run .githooks/*; do
     case "$f" in *.test.sh) continue ;; esac
     [ -f "$f" ] && FILES+=("$f")
 done

@@ -1,0 +1,39 @@
+# What .skeleton/sync moves into a project, and who owns it afterwards.
+# `owned <path>`: overwritten on every sync, never edited in the project.
+# `seeded <path>`: copied once when absent, the project's from then on.
+# A trailing slash or a glob expands to every tracked file it matches; seeded
+# wins over an owned pattern that also matches. AGENTS.md is handled apart:
+# only its marked block is the skeleton's.
+
+owned .skeleton/
+owned skeleton.mk
+owned .claude/agents/oss-reviewer.md
+owned .claude/bin/
+owned .claude/hooks/
+owned .claude/skills/full-review/
+owned .claude/skills/specify/
+owned .githooks/
+owned .github/agent-*
+owned .github/workflows/agent-workflows.test.sh
+owned .github/workflows/agent-regressions.test.py
+owned docs/agent-loop.md
+owned docs/codex.md
+owned docs/guards.md
+owned docs/decisions.md
+
+# Project files the skeleton only starts: their placeholders, allowlists and
+# toolchain blocks are filled in per project. When the skeleton's copy moves
+# on, sync lists them for a hand diff instead of overwriting the project's.
+seeded Makefile
+seeded CLAUDE.md
+seeded .gitignore
+seeded .claude/settings.json
+seeded .codex/config.toml
+seeded .codex/rules/default.rules
+seeded .github/agent-allowed-paths
+seeded .github/agent-denied-names
+seeded .github/agent-integrator-paths
+seeded .github/agent-openrouter-models
+seeded .github/workflows/gate.yml
+seeded .github/workflows/agent-implement.yml
+seeded .github/workflows/agent-warmup.yml

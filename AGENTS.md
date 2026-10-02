@@ -1,14 +1,60 @@
 # AGENTS.md
 
+**This file has two owners.** § Project, right below, is this project's: fill it
+in and keep it current. Everything between the `skeleton:begin` and
+`skeleton:end` markers is oss-skeleton's: `.skeleton/sync` replaces it on every
+update, and `make harness` fails when it was edited here (§ Port the skeleton
+into a project). A rule only this project needs goes in § Project or after the
+end marker, never inside the block; a fix to a skeleton rule goes upstream.
+
+## Project
+
+Every value the skeleton's rules leave to the project lives here, and only here
+— the block below points at this section instead of carrying placeholders.
+
+- **Stack**: `<language / framework>`
+- **Package manager**: `<pnpm | uv | cargo | go | …>`
+- **Entry points**: `<where the app starts>`
+- **Setup**: `<install deps>`, `<start services>`, `<seed data>`
+- **Package registry** (pipeline step 0): `<npm | PyPI | crates.io | pkg.go.dev | …>`
+- **Per-lot overrides** (pipeline step 1): `<PORT, DATABASE_URL / schema, cache prefix, fixture dir, …>`
+- **Build conventions** (pipeline step 2): `<domain layering, seeding rules, i18n locales, config module, …>`
+- **What CI gates** (pipeline step 3): `<which workflow, which trigger, what it skips>`
+- **Coverage threshold** (§ TDD): `<vitest coverage.thresholds | pytest --cov-fail-under=80 | go test -coverprofile + threshold check | …>`
+- **Cannot get wrong** (§ full-review threshold): `<auth, payments, migrations — whatever this project cannot get wrong>`
+- **Decisions doc**: `<docs/project-decisions.md>` — this project's history, under the rule in § Docs map
+- **Infrastructure doc**: `<docs/infrastructure.md>` — what is managed where, the deploy contract, rollback, and every resource deliberately left out of Terraform
+
+### Project docs
+
+| Doc | Covers |
+| --- | ------ |
+| `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
+| `<docs/data-model.md>` | `<entities, invariants>` |
+| `<docs/infrastructure.md>` | `<what is managed where, deploy contract, rollback>` |
+
+### Project libraries
+
+Read under § LLM Docs' rule: fetch before working with the library.
+
+| Library | URL | Notes |
+| ------- | --- | ----- |
+| `<Library>` | `<https://…/llms.txt>` | Index only |
+| `<Library>` | `<https://…/llms-full.txt>` | Full docs — deep reference |
+
+<!-- skeleton:begin — oss-skeleton's; .skeleton/sync replaces this block, edit it upstream -->
+
+## About this file
+
 Single source of truth for the rules on this repo. `AGENTS.md` is a cross-tool
 convention — [agents.md](https://agents.md) lists Codex, Cursor, Gemini CLI,
 Copilot's coding agent, Devin, Zed, Aider, Amp, Jules, Windsurf, opencode, goose,
 Junie and others as reading it natively. **An agent that does not read it gets
 none of these rules**, and the table below says what it does get.
 
-**Never write project instructions anywhere but here.** Not in `CLAUDE.md`, not
-in `.codex/AGENTS.md`, not in `GEMINI.md` — those are one-line pointers or
-nothing at all. One file, no drift.
+**Never write project instructions anywhere but here** — in § Project, never
+inside the skeleton block. Not in `CLAUDE.md`, not in `.codex/AGENTS.md`, not in
+`GEMINI.md` — those are one-line pointers or nothing at all. One file, no drift.
 
 ## Which agents this supports
 
@@ -31,13 +77,7 @@ TDD, the infrastructure rules.
 nothing will stop you running a destructive command or handing over an
 unchallenged plan. The human should know which of the two they have.
 
-Replace the `<…>` placeholders when this skeleton is cloned into a real project.
-
-## Project
-
-- **Stack**: `<language / framework>`
-- **Package manager**: `<pnpm | uv | cargo | go | …>`
-- **Entry points**: `<where the app starts>`
+Fill in § Project when this skeleton is copied into a real project.
 
 ## Setup
 
@@ -146,7 +186,56 @@ seconds.
 
 ### The project itself
 
-`<install deps>`, `<start services>`, `<seed data>`.
+§ Project names the commands.
+
+### Port the skeleton into a project
+
+A project that did not start from the template, or one on it that wants the
+skeleton's latest, runs the sync **from a skeleton checkout**, on a clean tree:
+
+```bash
+git -C ../oss-skeleton pull               # or clone OSS-Ventures/oss-skeleton there
+../oss-skeleton/.skeleton/sync .          # refuses a dirty tree, so the diff is only the sync
+git diff                                  # review it, then commit it on a branch
+```
+
+Nothing is merged by hand, because every file has one owner, and
+`.skeleton/manifest` says which:
+
+| Kind | On a sync | In the project |
+| ---- | --------- | -------------- |
+| **owned** — hooks, launchers, agents, skills, the lane's scripts and suites, `skeleton.mk`, the skeleton's docs, `docs/decisions.md` included | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json`, `.codex/`, the lane's allowlists, the workflows | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
+| **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
+
+The skeleton checkout must be clean too, so the commit the sync records is the
+one whose bytes it copied. **Every write stays inside the target, or nothing is
+written**: before the first copy, the sync refuses a target that is not a
+repository root, a symlink anywhere on the path of a file it would write, a path
+it would write that the target's git ignores (it would never be committed), and
+a machine with neither `shasum` nor `sha256sum`. A seeded file the project keeps
+as a symlink is left alone and listed. A skeleton-deleted file is removed only
+when it is tracked here and still holds the skeleton's bytes. It writes `.skeleton/lock`: that commit, and per owned
+file its hash and executable bit, plus a hash of the block. `make harness` runs
+`.skeleton/sync --check`, which fails on any of them changed here — the edit the
+next sync would silently revert. A template copy carries no lock, so its first
+sync is what turns that check on.
+
+The bounds, stated rather than discovered:
+
+- **The first sync of an older project is not hands-free.** Its `Makefile`
+  predates `skeleton.mk` and carries the gate machinery itself: the sync says
+  so, and the fix is once — delete those targets, add `include skeleton.mk`.
+  Its own entries in `docs/decisions.md`, now skeleton-owned, move to the
+  decisions doc § Project names.
+- **The workflows are seeded**, because each carries the project's toolchain
+  block. A skeleton change to one arrives as a hand diff, and the owned
+  workflow suite in `make harness` can go red until it lands — which is the
+  signal to do that diff.
+- **An `AGENTS.md` without markers gets § Project and the block appended**,
+  since the block points at § Project. A project that hand-merged the skeleton
+  before moves its own values into § Project and deletes its old copy once,
+  after the first sync.
 
 ## Docs map
 
@@ -159,12 +248,13 @@ section of this file is growing into reference material, it belongs in a doc.
 | `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `docs/agent-loop.md` | The autonomous agent loop: bootstrap, which job holds which credential, the implementers, epic mode, the two reviews, caps, token rotation, what is deliberately not guarded |
-| `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
-| `<docs/data-model.md>` | `<entities, invariants>` |
-| `<docs/infrastructure.md>` | `<what is managed where, deploy contract, rollback>` |
 
-**A decision that cost something to learn goes in `docs/decisions.md`**, not into
-a paragraph here explaining what an earlier version got wrong. This file tells an
+The project's own docs are listed in § Project docs.
+
+**A decision that cost something to learn goes in a decisions doc**, not into
+a paragraph here explaining what an earlier version got wrong — a skeleton rule's
+in `docs/decisions.md`, upstream, a project's in the decisions doc § Project
+names. This file tells an
 agent what to do; a reader who wants to know why a rule has its shape goes there.
 That split is what keeps this file readable as it accumulates rules.
 
@@ -172,13 +262,11 @@ That split is what keeps this file readable as it accumulates rules.
 
 **Fetch and read the relevant URL before working with that library.** Your memory
 of a library's API is unreliable and silently out of date; the `llms.txt` costs
-one fetch and settles it. Fill this in per project — an empty table means every
-library task starts with a guess.
+one fetch and settles it. The project's libraries are in § Project libraries —
+an empty table there means every library task starts with a guess.
 
 | Library | URL | Notes |
 | ------- | --- | ----- |
-| `<Library>` | `<https://…/llms.txt>` | Index only |
-| `<Library>` | `<https://…/llms-full.txt>` | Full docs — deep reference |
 | Claude Code | https://code.claude.com/docs/llms.txt | CLI, agents, hooks, MCP |
 
 For a framework whose docs are large and version-sensitive, embed or link its
@@ -203,7 +291,7 @@ Before writing anything new:
   pins, not from memory. Confirm behavior via Context7 or the vendor's primary
   docs.
 - **Scan for an existing implementation** — `gh search repos`, `gh search code`,
-  and the package registry (`<npm | PyPI | crates.io | pkg.go.dev | …>`).
+  and the package registry § Project names.
 
 Prefer adopting or porting a proven approach over net-new code. Say what you
 found and why you did or did not use it.
@@ -329,8 +417,8 @@ without them silently binds default ports, and you debug the wrong process.
 every lot the same values, and the second lot to run its tests binds a port the
 first already holds, or truncates a table the first is asserting against. That
 failure is intermittent, it blames whichever lot ran second, and § Gate says an
-intermittent gate is worse than a slow one. Fill in the per-lot overrides for
-this project: `<PORT, DATABASE_URL / schema, cache prefix, fixture dir, …>`. If
+intermittent gate is worse than a slow one. The per-lot overrides are listed in
+§ Project. If
 they cannot be made disjoint, **the lots do not run their tests at once** — build
 in parallel, test in sequence, and say so in the brief. Run every
 command from inside it, and **hand the developer the absolute path**:
@@ -339,8 +427,7 @@ command from inside it, and **hand the developer the absolute path**:
 ### 2. Build
 
 Implement the whole slice in one batch, not drip-fed micro-diffs. Follow § TDD
-and § Conventions, plus this project's own:
-`<domain layering, seeding rules, i18n locales, config module, …>`.
+and § Conventions, plus this project's own build conventions in § Project.
 
 **One builder per lot, and a wave's lots all run at the same time.** The builder
 is the most capable model available — `[Claude Code]`'s picks are in
@@ -388,8 +475,8 @@ gate people run three times per commit is a gate people start skipping.
 
 **Assume CI gates nothing until you have read the workflow files and confirmed
 otherwise** — jobs gated on a label, on a branch, or on a path filter do not run
-on your PR, and a suite that exists is not a suite that ran. State what actually
-gates this change: `<which workflow, which trigger, what it skips>`.
+on your PR, and a suite that exists is not a suite that ran. § Project records
+what CI gates here; state what actually gates this change.
 
 ### 4. Review and fix the source
 
@@ -603,13 +690,19 @@ is the check that this step actually happened.
 replays. Fill it in first — an unrun gate reported as green is the failure this
 repo cares most about preventing.
 
+**Two files, two owners.** The `Makefile` is the project's: `PARALLEL` and the
+step targets below, each a placeholder until filled in. It includes
+`skeleton.mk`, which is the skeleton's and holds the machinery — `all`,
+`gate-ready`, `doctor`, `harness` — so a sync updates it without touching a
+project command.
+
 | Step     | Command                        |
 | -------- | ------------------------------ |
-| Lint     | `<lint cmd>`                   |
-| Types    | `<typecheck cmd>`              |
-| Tests    | `<test cmd>`                   |
-| Coverage | `<coverage cmd>`               |
-| IaC      | `<fmt -check + validate>`      |
+| Lint     | `make lint`                    |
+| Types    | `make types`                   |
+| Tests    | `make test`                    |
+| Coverage | `make coverage`                |
+| IaC      | `make iac` — `fmt -check` + `validate` |
 | Harness  | `make harness` — the guard suites, filled in already |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
 | **All**  | **`make all`** — the rows above except `Tests`, in parallel |
@@ -652,7 +745,7 @@ intermittently, and an intermittent gate is worse than a slow one.
 
 A parallel failure prints **every** broken target rather than stopping at the
 first, which is what you want from a gate. The cost is interleaved output:
-`--output-sync` arrived in GNU make 4.0 and macOS ships 3.81, so the `Makefile`
+`--output-sync` arrived in GNU make 4.0 and macOS ships 3.81, so `skeleton.mk`
 detects it and uses it when present. `brew install make && gmake all` is how to
 get readable parallel output on a Mac.
 
@@ -713,8 +806,7 @@ Rules:
 - Any behavioral change ships with a test that fails before the fix and passes
   after. A fix with no failing test first is a guess.
 - Coverage floor is **80%** (lines and branches), configured in the test runner
-  so CI enforces it: `<vitest coverage.thresholds | pytest --cov-fail-under=80 |
-  go test -coverprofile + threshold check | …>`.
+  so CI enforces it — § Project names where.
 - Never weaken a test, delete an assertion, or soften a guard to make the gate
   pass. That is the fix inverted.
 - Tests are hermetic: no real network, no real model calls, no shared mutable
@@ -908,7 +1000,7 @@ in the invoking user's own temp directory, and anyone who is that user can run
 `terraform apply` directly. It does not establish that the human read the diff;
 nothing local can. And it says nothing about approver identity, policy checks,
 prod-versus-preview or CI: a project adding those is adding a deployment system,
-and names it in `<docs/infrastructure.md>`.
+and names it in the infrastructure doc § Project points to.
 
 **It deliberately does not pin the workspace, a cloud identity, or the Terraform
 environment.** An earlier version did all three and each layer produced defects
@@ -958,7 +1050,8 @@ quietly apply it away — the reason it drifted usually matters more than the
 drift.
 
 Anything deliberately left unmanaged (per-PR preview environments are the common
-case) is named in `<docs/infrastructure.md>` with the reason it is an exception. An
+case) is named in the infrastructure doc § Project points to, with the reason it
+is an exception. An
 unmanaged resource nobody wrote down is indistinguishable from one somebody
 forgot.
 
@@ -1347,7 +1440,7 @@ Any one trigger is enough; tune per project:
 | Lines changed in production source | ≥ 200 |
 | A new module, subsystem, or public interface | any |
 | A change under `terraform/`, `.githooks/`, or `.claude/hooks/` | any |
-| `<auth, payments, migrations — whatever this project cannot get wrong>` | any |
+| The paths § Project lists under "Cannot get wrong" | any |
 
 Tests, fixtures and docs do not count toward the counts: a large test file is not
 a large risk, and counting it would make the threshold trip on exactly the diffs
@@ -1571,8 +1664,11 @@ fills in its own source and test roots. On top of it sits a deny core the
 allowlist cannot grant, whatever it says, in **two tiers**:
 
 - **Root only, case-folded** — `Makefile` and its `GNUmakefile` and `makefile`
-  shadows. The gate is the root one; a nested `Makefile` is an ordinary build
-  file, and refusing it at every depth would refuse legitimate work.
+  shadows, plus `skeleton.mk` and `.skeleton/`, the other half of the same
+  gate: the Makefile includes `skeleton.mk`, which holds `all` and the harness
+  list, and the harness runs `.skeleton/`'s drift check. The gate is the root
+  one; a nested `Makefile` is an ordinary build file, and refusing it at every
+  depth would refuse legitimate work.
   Case-folded so `GNUMakefile`/`MAKEFILE` cannot shadow the real gate on a
   case-insensitive macOS or Windows clone either.
 - **Every depth, case-folded** — `.gitattributes`, `AGENTS.md`,
@@ -1674,4 +1770,10 @@ Update `AGENTS.md` whenever a change affects how agents work with the project �
 new env vars, new commands, new structure, changed conventions. Rewrite the
 affected section as a clean whole; docs land in the same commit as the code.
 Reference detail belongs in `docs/*`; conventions belong here.
+
+**In a project, that means § Project.** This block is the skeleton's, and a
+change to it is made in oss-skeleton and arrives through `.skeleton/sync` — an
+edit here is reverted by the next sync and fails `make harness` until then.
+
+<!-- skeleton:end -->
 

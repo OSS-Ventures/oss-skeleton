@@ -841,7 +841,7 @@ without `python3`, are in `docs/guards.md` § The fold.
 
 | Tier | Paths | Why that tier |
 | ---- | ----- | ------------- |
-| Root only | `Makefile`, `GNUmakefile`, `makefile` | the gate is the root one; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
+| Root only | `Makefile`, `GNUmakefile`, `makefile`, `skeleton.mk`, `.skeleton/` | the gate is the root one, and `skeleton.mk` and `.skeleton/` are its other half — the `all` recipe, the harness list, the drift check it runs; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
 | Every depth | `.gitattributes`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/`, `opencode.json`, `opencode.jsonc`, `.opencode/` | a nested copy **defeats** the root one rather than duplicating it, or a sibling **outranks** one already on the list — `AGENTS.override.md` and `CLAUDE.local.md` are read ahead of `AGENTS.md`/`CLAUDE.md`, `.agents/` is Codex's repo-scoped plugin marketplace path, and OpenCode reads the nearest config walking up to the git root, merging it over the policy this lane passes and running `.opencode/` plugins at startup |
 
 The second tier is the one that cost something to learn. An exact-name deny core

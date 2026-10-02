@@ -1,0 +1,284 @@
+#!/bin/bash
+# Port oss-skeleton into a project, or update a project already on it, without
+# hand-merging anything (AGENTS.md § Port the skeleton into a project).
+#
+#   <skeleton>/.skeleton/sync <project-root>   copy the skeleton in
+#   .skeleton/sync --check                     in a project: did anyone edit
+#                                              what the skeleton owns?
+#
+# What moves is decided by .skeleton/manifest, one `owned <path>` or
+# `seeded <path>` a line (a trailing slash or a glob is every tracked file it
+# matches):
+#
+#   owned   overwritten on every sync, and never edited in the project — a fix
+#           goes upstream, or the next sync silently reverts it. That is what
+#           `--check` exists to catch, and `make harness` runs it. An owned file
+#           the skeleton has since deleted is deleted here too, unless it was
+#           edited here, in which case it is kept and reported.
+#   seeded  copied when absent, never overwritten. A seeded file that differs
+#           from the skeleton is listed so the human can diff it by hand.
+#           Seeded wins over an owned pattern that also matches.
+#
+# AGENTS.md is the one file with two owners. Everything between the
+# `<!-- skeleton:begin` and `<!-- skeleton:end` lines is the skeleton's and is
+# replaced; every byte outside them is the project's and is never touched.
+#
+# Both trees must be clean: the target so that what changed afterwards is
+# exactly the sync, and reverting it is a checkout; the skeleton so that the
+# commit the lock records is the one whose bytes were copied.
+#
+# .skeleton/lock records the skeleton commit and, per owned file, its sha256
+# and whether it is executable — a hook that lost its x bit is a hook that no
+# longer runs.
+#
+# Every write stays inside the target: a symlink on the way to a path the sync
+# writes, an owned path the target's git ignores, or a lock entry leaving the
+# tree is refused before anything is written.
+#
+# -E so the ERR trap below fires inside functions too, where most writes are.
+set -Eeuo pipefail
+
+BEGIN='<!-- skeleton:begin'
+END='<!-- skeleton:end'
+LOCK=.skeleton/lock
+
+die() { echo "sync: $*" >&2; exit 1; }
+
+# Whichever sha256 tool exists, as .claude/bin/tf-apply picks it. None is a
+# refusal: an empty stamp would match an empty stamp, and pass every check.
+if command -v shasum >/dev/null 2>&1; then SHA256=(shasum -a 256)
+elif command -v sha256sum >/dev/null 2>&1; then SHA256=(sha256sum)
+else die "no sha256 tool (shasum or sha256sum) — the lock cannot be written or checked"
+fi
+
+sha256() {  # stdin → 64 hex digits, or fail
+    local h
+    h=$("${SHA256[@]}" | cut -d' ' -f1)
+    case "$h" in *[!0-9a-f]*|'') return 1 ;; esac
+    [ ${#h} -eq 64 ] || return 1
+    printf '%s' "$h"
+}
+
+# `<sha256>:<x|->` — content and executability, the two things a guard needs.
+# Always called as `var=$(stamp …)`, so a failure here stops the script rather
+# than leaving an empty stamp in an echo.
+stamp() {
+    local h
+    h=$(sha256 < "$1") || die "could not hash $1"
+    printf '%s:%s' "$h" "$([ -x "$1" ] && echo x || echo -)"
+}
+
+# Exactly one begin line, then exactly one end line.
+check_markers() {  # <file>
+    awk -v b="$BEGIN" -v e="$END" '
+        index($0, b) == 1 { nb++; if (ne) bad = 1 }
+        index($0, e) == 1 { ne++; if (!nb) bad = 1 }
+        END { exit (nb == 1 && ne == 1 && !bad) ? 0 : 1 }' "$1" \
+        || die "$1: needs exactly one '$BEGIN' line followed by one '$END' line (marker pair malformed)"
+}
+
+has_markers() { grep -q -e "^$BEGIN" -e "^$END" "$1"; }
+
+block() {  # <file> — the marker lines and everything between them
+    awk -v b="$BEGIN" -v e="$END" 'index($0, b) == 1 { on = 1 } on { print } index($0, e) == 1 { on = 0 }' "$1"
+}
+
+block_stamp() { block "$1" | sha256 || die "could not hash the block of $1"; }
+
+# `<stamp> <path>` lines of a lock, skipping the header and the source line.
+lock_entries() { [ -f "$1" ] && grep -v -e '^#' -e '^source ' "$1" || true; }
+
+# A lock path is the project's committed text: act only on a plain relative one.
+safe_rel() {
+    case "/$1/" in */../*|*/./*|//*) return 1 ;; esac
+    [ -n "$1" ]
+}
+
+# A symlink anywhere on the way to <rel> inside the target, the leaf included.
+through_symlink() {
+    local p="" part rest=$1
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        [ "$part" = "$rest" ] && rest="" || rest=${rest#*/}
+        p=${p:+$p/}$part
+        [ -L "$DST/$p" ] && return 0
+    done
+    return 1
+}
+
+# --- check mode: run inside a project ---------------------------------------
+if [ "${1:-}" = "--check" ]; then
+    [ -f "$LOCK" ] || exit 0   # the skeleton itself, or a template copy never synced: nothing to drift from
+    DST=.
+    drift=0
+    while read -r want path; do
+        if [ "$path" = "AGENTS.md#skeleton" ]; then
+            if [ -L AGENTS.md ]; then have=symlink; else have=$(block_stamp AGENTS.md); fi
+        elif ! safe_rel "$path"; then
+            have=unsafe
+        elif through_symlink "$path"; then
+            have=symlink
+        elif [ -f "$path" ]; then
+            have=$(stamp "$path")
+        else
+            have=missing
+        fi
+        if [ "$have" != "$want" ]; then
+            echo "sync --check: $path was changed here (content, executable bit, or deleted), but the skeleton owns it — move the change upstream" >&2
+            drift=1
+        fi
+    done < <(lock_entries "$LOCK")
+    exit "$drift"
+fi
+
+# --- sync mode: run from a skeleton checkout --------------------------------
+[ $# -eq 1 ] || die "usage: <skeleton>/.skeleton/sync <project-root>   |   .skeleton/sync --check"
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+DST=$(cd "$1" 2>/dev/null && pwd -P) || die "$1: no such directory"
+[ "$SRC" != "$DST" ] || die "the target is the skeleton itself"
+top=$(git -C "$DST" rev-parse --show-toplevel 2>/dev/null) || die "$DST is not a git repository"
+[ "$(cd "$top" && pwd -P)" = "$DST" ] || die "$DST is inside a repository but is not its root ($top) — the skeleton's files belong at the root"
+[ -z "$(git -C "$DST" status --porcelain)" ] \
+    || die "$DST has uncommitted changes — commit or stash them first, so what changes after a sync is only the sync"
+[ -z "$(git -C "$SRC" status --porcelain)" ] \
+    || die "the skeleton checkout $SRC has uncommitted changes — commit them first, or the lock would name a commit that did not produce these files"
+check_markers "$SRC/AGENTS.md"
+if [ -f "$DST/AGENTS.md" ] && has_markers "$DST/AGENTS.md"; then
+    check_markers "$DST/AGENTS.md"
+fi
+
+# Expand the manifest into two file lists, git-tracked files only, so a
+# skeleton's own scratch (receipts, .DS_Store) never travels.
+OWNED=() SEEDED=()
+while read -r kind path; do
+    case "$kind" in '#'*|'') continue ;; owned|seeded) ;; *) die "manifest: unknown kind '$kind'" ;; esac
+    # quotePath off, or a non-ASCII path comes back as a quoted escape.
+    files=$(git -C "$SRC" -c core.quotePath=false ls-files -- "$path")
+    [ -n "$files" ] || die "manifest: $path matches no tracked file in the skeleton"
+    while IFS= read -r f; do
+        if [ "$kind" = owned ]; then OWNED+=("$f"); else SEEDED+=("$f"); fi
+    done <<< "$files"
+done < "$SRC/.skeleton/manifest"
+
+in_list() { local x n=$1; shift; for x in "$@"; do [ "$x" = "$n" ] && return 0; done; return 1; }
+is_seeded() { in_list "$1" ${SEEDED[@]+"${SEEDED[@]}"}; }
+
+copy() { mkdir -p "$DST/$(dirname "$1")"; cp -p "$SRC/$1" "$DST/$1"; }
+
+
+# --- preflight: refuse before writing anything ------------------------------
+# What this run will actually write: every owned path, the seeded ones that are
+# absent (a present one is only compared, so a project's symlink there is its
+# own business), AGENTS.md and the lock.
+#
+# `present` is the one test of "already there" — the preflight and the copy
+# both ask it, so no path is judged absent by one and present by the other. A
+# symlink, dangling or not, is present: cp would follow it to wherever it points.
+present() { [ -e "$DST/$1" ] || [ -L "$DST/$1" ]; }
+WRITES=(AGENTS.md "$LOCK")
+for f in ${OWNED[@]+"${OWNED[@]}"}; do
+    is_seeded "$f" || WRITES+=("$f")
+done
+for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
+    present "$f" || WRITES+=("$f")
+done
+for f in "${WRITES[@]}"; do
+    through_symlink "$f" && die "$f: a symlink sits on its path in the target — the sync would write outside the repository; replace the link first"
+done
+# check-ignore reports only untracked paths, so a tracked file is never caught.
+ignored=$(printf '%s\n' "${WRITES[@]}" | git -C "$DST" -c core.quotePath=false check-ignore --stdin || true)
+[ -z "$ignored" ] || die "the target's git ignores paths the sync would write, so they would never be committed — un-ignore them first:
+$ignored"
+
+# A failure past this point leaves a half-written tree. It started clean, so
+# git can put it back; say how rather than leave the next run refusing a dirty
+# tree with no explanation.
+trap 'echo "sync: failed part-way — $DST was clean before, so revert with: git -C '"'"'$DST'"'"' checkout -- . && git -C '"'"'$DST'"'"' clean -fd" >&2' ERR
+
+OLD_LOCK=$(lock_entries "$DST/$LOCK")
+LOCK_TMP=$(mktemp)
+trap 'rm -f "$LOCK_TMP"' EXIT
+echo "# Written by .skeleton/sync — do not edit. \`.skeleton/sync --check\` compares against it." > "$LOCK_TMP"
+echo "source $(git -C "$SRC" rev-parse HEAD)" >> "$LOCK_TMP"
+
+NEW_OWNED=()
+for f in ${OWNED[@]+"${OWNED[@]}"}; do
+    is_seeded "$f" && continue
+    copy "$f"
+    NEW_OWNED+=("$f")
+    st=$(stamp "$DST/$f")
+    echo "$st $f" >> "$LOCK_TMP"
+done
+
+# Owned last time, owned no more: the skeleton deleted it. Delete it here only
+# if it is still the bytes the skeleton put there; an edit may be the only copy.
+kept=()
+while read -r was path; do
+    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
+    in_list "$path" ${NEW_OWNED[@]+"${NEW_OWNED[@]}"} && continue
+    # Only a tracked file is git's to restore, so only one is ever deleted:
+    # that alone excludes .git/, untracked files, and paths leaving the tree.
+    if ! safe_rel "$path" || through_symlink "$path" \
+        || ! git -C "$DST" --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+        [ -e "$DST/$path" ] && kept+=("$path (not a tracked plain path in the repository — left alone)")
+        continue
+    fi
+    [ -f "$DST/$path" ] || continue
+    now=$(stamp "$DST/$path")
+    if [ "$now" = "$was" ]; then
+        rm "$DST/$path"
+    else
+        kept+=("$path")
+    fi
+done <<< "$OLD_LOCK"
+
+review=()
+for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
+    if ! present "$f"; then
+        copy "$f"
+    elif [ -L "$DST/$f" ] || ! cmp -s "$SRC/$f" "$DST/$f"; then
+        review+=("$f")
+    fi
+done
+
+if [ ! -f "$DST/AGENTS.md" ]; then
+    cp "$SRC/AGENTS.md" "$DST/AGENTS.md"
+elif has_markers "$DST/AGENTS.md"; then
+    # Spliced by line number with head and tail, which copy bytes as they are —
+    # a missing final newline after the block included. Written into the
+    # existing file, not moved over it, so its mode stays the project's.
+    b=$(grep -n -m1 "^$BEGIN" "$DST/AGENTS.md" | cut -d: -f1)
+    e=$(grep -n -m1 "^$END" "$DST/AGENTS.md" | cut -d: -f1)
+    new=$(mktemp)
+    # BSD head refuses -n 0, so a file opening on the marker skips it.
+    { [ "$b" -eq 1 ] || head -n $((b - 1)) "$DST/AGENTS.md"; block "$SRC/AGENTS.md"; tail -n +$((e + 1)) "$DST/AGENTS.md"; } > "$new"
+    cat "$new" > "$DST/AGENTS.md"
+    rm -f "$new"
+else
+    # The block points at § Project, so the source's template for it — every
+    # line after the title, up to the end marker — travels with the block.
+    { echo; awk -v e="$END" 'NR > 1 { print } index($0, e) == 1 { exit }' "$SRC/AGENTS.md"; } >> "$DST/AGENTS.md"
+    echo "sync: AGENTS.md had no skeleton markers — § Project and the block were appended at the end." >&2
+    echo "      Move this project's values into § Project, and delete any hand-merged copy of the skeleton rules once." >&2
+fi
+bs=$(block_stamp "$DST/AGENTS.md")
+echo "$bs AGENTS.md#skeleton" >> "$LOCK_TMP"
+
+mkdir -p "$DST/.skeleton"
+cp "$LOCK_TMP" "$DST/$LOCK"
+trap - ERR
+
+echo "sync: $DST is on skeleton $(git -C "$SRC" rev-parse --short HEAD). Every path it changed, new files included:"
+git -C "$DST" status --short | sed 's/^/      /'
+if ! grep -q '^include skeleton.mk' "$DST/Makefile" 2>/dev/null; then
+    echo "sync: the Makefile does not 'include skeleton.mk', so make harness, make all and the drift check are not the skeleton's."
+    echo "      Once: delete its all/gate-ready/doctor/harness targets and put 'include skeleton.mk' on its first line."
+fi
+if [ ${#review[@]} -gt 0 ]; then
+    echo "sync: these seeded files differ from the skeleton and were left alone — diff them by hand:"
+    for f in "${review[@]}"; do echo "      diff '$SRC/$f' '$DST/$f'"; done
+fi
+if [ ${#kept[@]} -gt 0 ]; then
+    echo "sync: the skeleton no longer ships these, but they were edited here, so they were kept — delete or adopt them:"
+    for f in "${kept[@]}"; do echo "      $f"; done
+fi
