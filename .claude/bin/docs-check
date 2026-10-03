@@ -33,7 +33,7 @@ FAIL=0
 # `Makefile` said `§ Gate`.
 FILES=(AGENTS.md README.md)
 for f in docs/*.md .claude/agents/*.md .claude/skills/*/*.md \
-         Makefile .claude/hooks/*.sh .claude/bin/codex-run .githooks/*; do
+         Makefile skeleton.mk .skeleton/sync .claude/hooks/*.sh .claude/bin/codex-run .githooks/*; do
     case "$f" in *.test.sh) continue ;; esac
     [ -f "$f" ] && FILES+=("$f")
 done
@@ -64,10 +64,14 @@ done 2>/dev/null | sed 's/^§ //' \
 
 while IFS= read -r rest; do
     [ -n "$rest" ] || continue
-    # Emphasis, quotes and shell punctuation ride along with a pointer when it
-    # ends a bold run or sits inside a Makefile recipe. Strip them, or the
-    # candidate is `full-review**` and no heading can ever match it.
-    lower=$(printf '%s' "$rest" | tr '[:upper:]' '[:lower:]' | tr -d '`*"'"'")
+    # Emphasis and double quotes ride along with a pointer when it ends a bold
+    # run or sits inside a Makefile recipe. Strip them, or the candidate is
+    # `full-review**` and no heading can ever match it. NOT the apostrophe: a
+    # heading keeps its own (`## CI on the lane's pull request`), so stripping
+    # it from the pointer alone made that heading unreachable, and a single
+    # quote closing the pointer (`'§ Gate'`) or a possessive (`§ Gate's`) is
+    # already read by the `"$h'"*` arm below.
+    lower=$(printf '%s' "$rest" | tr '[:upper:]' '[:lower:]' | tr -d '`*"')
     matched=""
     while IFS= read -r h; do
         case "$lower" in

@@ -8,7 +8,7 @@ that stays red until the project fills it in.
 ## Start a project from it
 
 ```bash
-gh repo create OSS-Ventures/<name> --template OSS-Ventures/oss-skeleton --private --clone
+gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone
 cd <name>
 git config core.hooksPath .githooks   # protected-branch guard — inert until this runs
 make doctor                           # what is still missing, and why it matters
@@ -18,10 +18,31 @@ make doctor                           # what is still missing, and why it matter
 open, so a missing `jq` or an unset `core.hooksPath` leaves the rules true on
 paper and unenforced in fact.
 
-Then replace every `<…>` placeholder in `AGENTS.md` and the `Makefile`.
+Then fill in `AGENTS.md` § Project and the `Makefile`'s targets, and — when the
+agent lane is wanted — the seeded files that carry project values: the lane's
+allowlists under `.github/` and the workflows' toolchain blocks. The lane also
+needs a GitHub App of the project's own and an `agent-lane` environment holding
+its key (`docs/agent-loop.md` § The GitHub App); it refuses to run until both
+exist. An issue written English then French, as `AGENTS.md` step 9 asks, can
+carry its bug reproduction in both languages.
 `codegraph install` is once per machine; `codegraph init` once per clone, worth
 running when the clone has real code in it. `AGENTS.md` § Setup is the source of
 truth for all of this — this list is a pointer, not a second copy.
+
+## Port it into an existing project, or update one
+
+```bash
+../oss-skeleton/.skeleton/sync .   # from a skeleton checkout, on a clean tree
+git diff                           # review, commit on a branch
+```
+
+Nothing is merged by hand: `AGENTS.md` keeps the skeleton's rules between two
+markers and the project's values above them, and `.skeleton/manifest` says
+which other files the skeleton overwrites and which it only seeds.
+A seeded file the skeleton changed arrives as a hand diff: `.claude/settings.json`
+among them, which registers the secret-dump guard (`make doctor` fails until it
+does), and the lane's workflows. `AGENTS.md` § Port the skeleton into a project
+has the detail and the bounds.
 
 `make all` is **red on a fresh clone, on purpose** (`AGENTS.md` § Gate): a gate
 that passes because nobody wrote it yet is the failure this repo cares most
@@ -47,14 +68,20 @@ that only apply to one tool.
 | Path | Holds |
 | ---- | ----- |
 | `AGENTS.md` | The rules — single source of truth. Codex reads it natively; `CLAUDE.md` is a one-line pointer to it |
-| `docs/` | Reference behind the rules: `codex.md` for the CLI and the plan gate, `decisions.md` for what was tried and replaced |
-| `Makefile` | `make all` is the gate; `make harness` runs the guard suites; `make doctor` checks the clone is set up |
-| `.github/workflows/gate.yml` | CI — calls those two targets and nothing else, so CI and local cannot drift |
+| `docs/` | Reference behind the rules: `agent-loop.md` for the agent lane, `codex.md` for the CLI and the plan gate, `decisions.md` for what was tried and replaced |
+| `Makefile` | The project's gate commands; it includes `skeleton.mk` |
+| `skeleton.mk` | `make all` is the gate; `make harness` runs the guard suites; `make doctor` checks the clone is set up |
+| `.skeleton/` | `sync` ports the skeleton into a project; `manifest` says what it owns and what it only seeds |
+| `.github/workflows/gate.yml` | CI — calls those two targets, plus an `action pins` job that resolves every action's tag comment |
+| `.github/scripts/` | The repository checks: relative markdown links (`make check-docs`) and action pins (`make check-actions`) |
+| `.github/workflows/agent-*.yml` | The agent lane: one labelled issue becomes one pull request, opened with the lane's GitHub App so its CI runs, `verify-ci` checking it started; resync keeps open lane pull requests merged with the default branch |
+| `.github/agent-*` | The lane's scripts and data — the write boundary, and the migration check that holds listed directories to added files only |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
-| `.claude/hooks/` | Agent guards: destructive commands, and the plan challenge |
-| `docs/guards.md` | How those guards work, and what they deliberately do not cover |
+| `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge; `.claude/settings.json` also denies `Read` on credential paths |
+| `docs/guards.md`, `docs/secret-dump-guard.md` | How those guards work, and what they deliberately do not cover |
+| `.claude/bin/lot` | `make lot`, `make lot-list`, `make lot-remove`: a worktree per lot, with its own env files and port offset |
 | `.claude/bin/codex-run` | The only way this repo calls Codex |
-| `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` agent and the `full-review` skill |
+| `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` agent, and the `full-review` and `specify` skills |
 | `.codex/` | Codex model, sandbox and permission defaults |
 
 ## Recommended, once per machine
@@ -62,3 +89,9 @@ that only apply to one tool.
 [ECC](https://github.com/affaan-m/ECC) — `npx ecc-universal setup`, from the
 official package only. `AGENTS.md` § Install ECC says what it adds and what it
 costs.
+
+[Figma MCP](https://developers.figma.com/docs/figma-mcp-server/) — for a project
+with UI:
+`claude mcp add --transport http figma https://mcp.figma.com/mcp --scope user`.
+`oss-reviewer` § The design source says what it adds, and why a clone names its
+tools itself.

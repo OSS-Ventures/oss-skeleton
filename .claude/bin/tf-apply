@@ -72,7 +72,16 @@ MODE="${1:-}"; shift 2>/dev/null || true
 case "$MODE" in plan|run|check) ;; *) usage ;; esac
 
 if [ "$MODE" = "check" ]; then
-    terraform version | head -1 || die "terraform version failed"
+    # Captured whole, then sliced in the shell. `terraform version | head -1`
+    # looks equivalent and is not: terraform prints the version, does a network
+    # checkpoint, and only then writes its "out of date" notice -- by which time
+    # head has exited and closed the pipe, so that late write kills terraform
+    # with SIGPIPE (141) and `set -o pipefail` above turns a working toolchain
+    # into "terraform version failed". `make doctor` then reported terraform
+    # missing on a machine where it runs. Intermittent, because it fires only
+    # when the checkpoint actually emits the notice.
+    ver=$(terraform version) || die "terraform version failed"
+    printf '%s\n' "${ver%%$'\n'*}"
     printf 'hasher: %s\n' "${HASHER[*]}"
     exit 0
 fi
