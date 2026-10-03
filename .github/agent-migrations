@@ -1,0 +1,61 @@
+# Migration directories the autonomous agent lane may only ADD to, read by
+# .github/agent-migration-check after the write boundary.
+#
+# Why this file exists: .github/agent-allowed-paths grants a directory, and a
+# directory grant cannot say "new files only". A migration that has run is
+# never edited, and a run built on a stale main picks a number main already
+# took. A directory named here gets that half: within it, the patch may add
+# migrations numbered exactly next, append their checksum lines, and append
+# to one list file — nothing else. A directory not named here is judged by the
+# write boundary alone.
+#
+# The number is checked against main as fetched when the run publishes, and
+# that is the whole bound: two runs started on one main that both publish
+# before either pull request merges both pass, carrying the same number. With
+# a checksum file configured, the second to merge conflicts on it, since both
+# append at its end; without one, nothing catches it but the human merging.
+#
+# Project-owned and editable by a human commit. The agent cannot edit this
+# file: `.github/` is in the write boundary's deny core at every depth, and
+# the check reads this copy from beside its own script — publish places
+# PARENT's copies of both side by side in $RUNNER_TEMP/guards, so they come
+# from the commit the patch is built on, never from the patch. A file holding only comments and blank lines — as
+# shipped — configures nothing, and the check then passes every patch.
+#
+# Grammar, checked by the check, which refuses the whole patch — fails closed
+# — if this file is missing or any line is malformed:
+#   * one directory per line, then its settings as `key=value`, all separated
+#     by whitespace; a line whose first non-blank character is `#` is a
+#     comment, blank lines are ignored, and there are no inline comments;
+#   * the directory is relative to the repo root and ends in `/`, from the
+#     characters A-Z a-z 0-9 . _ - / only, with no empty, `.` or `..`
+#     segment; no directory may be named twice or sit inside another;
+#   * width=<1..12>       required: the digits of the number every migration
+#                         name starts with;
+#   * suffix=<.ext…>      required: what follows the slug, one or more
+#                         `.lowercase` extensions, such as .up.sql or .sql;
+#   * checksums=<name>    optional: a file directly in the directory, present
+#                         on the base, that gains exactly one
+#                         `<sha256>  <migration>` line per added migration,
+#                         appended in number order, each that file's own hash;
+#   * append=<name>       optional: a file directly in the directory, present
+#                         on the base, that may change only beside an added
+#                         migration and only by appended lines, each a new
+#                         lowercase identifier ([a-z_][a-z0-9_]{0,62});
+#   * each key at most once, no other key; the two names must differ.
+#
+# What the check then holds a configured directory to — every changed path in
+# it is ADDED, except the two files above; an added file is a regular file
+# directly in it, named `<width digits>_<slug><suffix>` with a slug of
+# lowercase words joined by `_`; the first added number is exactly one above
+# the highest number any file there carries, on the base and on main as
+# fetched at publish, and each next one exactly one above the one before.
+# There is no list of refused extensions: anything added that is not a
+# migration is already refused, a test or a source file included — and that
+# matters where a test binary built from the directory judges the migrations,
+# since a new file compiled into it can change what it proves.
+#
+# Example — vela's Go back end, golang-migrate files, a checksum file a Go
+# test holds them to, and the table list its fresh-database test reads:
+#
+#   back-end/migrations/  width=6  suffix=.up.sql  checksums=checksums.txt  append=expected_tables.txt

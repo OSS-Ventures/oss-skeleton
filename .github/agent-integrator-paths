@@ -2,8 +2,10 @@
 # paths that are always the integrator's, never a lot's — even under a
 # directory a lot owns — so a change to one alone never closes a lot.
 #
-# Grammar: one literal file path a line, from the repository root. No glob, no
-# directory, no trailing slash. `#` starts a comment; blank lines are ignored.
+# Grammar: one entry a line, from the repository root: a literal file path, or
+# a directory ending in `/` that is the integrator's whole — every path under
+# it, a lot owning one of them skipped by route and a claim on one refused by
+# `lots`. No glob. `#` starts a comment; blank lines are ignored.
 #
 # THIS FILE SHIPS EMPTY, like .github/agent-allowed-paths. List the project's
 # shared registry files — AGENTS.md pipeline step 1 names them by role: the
@@ -12,7 +14,12 @@
 #
 #   src/index.ts
 #   src/routes.ts
+#   db/migrations/
 #
-# Only list files .github/agent-allowed-paths grants and the write boundary's
+# Only list paths .github/agent-allowed-paths grants and the write boundary's
 # deny core does not refuse: `publish` refuses a patch touching any other path
 # whatever this file says, and agent-plan-epic.test.sh fails on such an entry.
+#
+# A file no lot owns and no entry here names can still be written, by one lot,
+# through a claim the orchestrator records in .agent/claims.txt; a path listed
+# here never can be claimed (docs/agent-loop.md § Epic mode).

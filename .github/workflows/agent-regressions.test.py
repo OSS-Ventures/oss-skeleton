@@ -17,6 +17,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -32,12 +33,15 @@ WARMUP = ROOT / ".github/workflows/agent-warmup.yml"
 SUITE = ROOT / ".github/workflows/agent-workflows.test.sh"
 SETTINGS = ROOT / ".claude/settings.json"
 GATE_READY = ROOT / ".github/agent-gate-ready"
+RESYNC = ROOT / ".github/workflows/agent-resync.yml"
 PROGRAM = SUITE.read_text().split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
 BASE = yaml.safe_load(WORKFLOW.read_text())
 WARM = yaml.safe_load(WARMUP.read_text())
 READ_TEXT = Path.read_text
 REAL_OPEN = open
-GUARD = "bash .github/agent-write-boundary .github/agent-allowed-paths"
+GUARD = 'bash "$RUNNER_TEMP/guards/agent-write-boundary" "$RUNNER_TEMP/guards/agent-allowed-paths"'
+# The same guard as the event checkout holds it, which publish must not run.
+STALE_GUARD = "bash .github/agent-write-boundary .github/agent-allowed-paths"
 DYNAMIC = "${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN{0}', needs.route.outputs.slot)] }}"
 # Built by concatenation so this source never holds the whole shape the
 # tripwires look for; the fixtures below write it out on purpose.
@@ -48,6 +52,22 @@ ALPHABET_KEY = "sk-" + "ant-" + "a+b/c=d.e~f+g/h"
 # Prose holding "sk-or-" inside a word, which a shape with no left boundary
 # refused.
 PROSE = "the risk-or-reward-ratio of this change is low\n"
+# The bilingual shape AGENTS.md step 9 asks for: the English `## Reproduction`
+# mirrored as `### Reproduction` under `## 🇫🇷 Français` (vela run 36878244287
+# was refused on exactly that, under `## Français`).
+BILINGUAL_REPRO = ("## 🇬🇧 English\n\nFix it.\n\n## Reproduction\nRun x, see y.\n\n## Tests to land\n"
+                   "- Named regression\n\n## 🇫🇷 Français\n\nCorriger.\n\n### Reproduction\nLancer x, voir y.\n\n"
+                   "### Tests à livrer\n- Régression nommée\n")
+# An English `## Reproduction` with nothing under it, the steps only in the
+# French block: the RED run reads the English section's content, so the French
+# heading is not excused.
+EMPTY_ENGLISH_REPRO = ("## English\n\nFix it.\n\n## Reproduction\n\n## Tests to land\n- Named regression\n"
+                       "\n## Français\n\nCorriger.\n\n### Reproduction\nLancer x, voir y.\n")
+# The same French block with no English `## Reproduction` at all.
+FRENCH_ONLY_REPRO = ("## English\n\nFix it.\n\n## Tests to land\n- Named regression\n"
+                     "\n## Français\n\nCorriger.\n\n### Reproduction\nLancer x, voir y.\n")
+# A repository whose default branch is not `main`, as `gh repo view` answers.
+TRUNK = '{"defaultBranchRef": {"name": "trunk"}}'
 FAKE_GH = """gh() { printf '%s\\0' "$@" >> "$GH_CALLS"; printf '\\n' >> "$GH_CALLS"; }
 export -f gh
 """
@@ -86,6 +106,12 @@ def job_steps(workflow, job):
 
 def named(workflow, job, name):
     return next(s for s in job_steps(workflow, job) if s.get("name") == name)
+
+
+def opening_runs(workflow):
+    """What publish runs to open the pull request, in order: the body made
+    inert, before the App token is minted, then `gh pr create`."""
+    return step(workflow, "publish", "neutralise")["run"] + step(workflow, "publish", "pr")["run"]
 
 
 def claude_step(workflow, job):
@@ -171,30 +197,56 @@ class ProbeVersion(Checker):
     def test_probe_cli_version_bumped_alone_is_rejected(self):
         self.assert_raw_mutant_fails(
             ROOT / ".github/agent-pick-token",
-            lambda t: t.replace('PROBE_CLAUDE_CODE_VERSION="2.1.283"', 'PROBE_CLAUDE_CODE_VERSION="2.1.284"'),
+            lambda t: t.replace('PROBE_CLAUDE_CODE_VERSION="2.1.284"', 'PROBE_CLAUDE_CODE_VERSION="2.1.285"'),
             "installs the Claude Code version the probe claims")
 
     def test_action_cli_version_bumped_alone_is_rejected(self):
         self.assert_raw_mutant_fails(
-            WORKFLOW, lambda t: t.replace("(installs Claude Code 2.1.283)", "(installs Claude Code 2.1.290)", 1),
+            WORKFLOW, lambda t: t.replace("(installs Claude Code 2.1.284)", "(installs Claude Code 2.1.290)", 1),
             "installs the Claude Code version the probe claims")
 
     def test_quoted_subpath_pin_with_another_cli_is_rejected(self):
         self.assert_raw_mutant_fails(
             WORKFLOW, lambda t: t.replace(
                 "uses: anthropics/claude-code-action@", "uses: 'anthropics/claude-code-action/base-action@", 1
-            ).replace("(installs Claude Code 2.1.283)", "(installs Claude Code 2.1.290)", 1),
+            ).replace("(installs Claude Code 2.1.284)", "(installs Claude Code 2.1.290)", 1),
             "installs the Claude Code version the probe claims")
 
     def test_action_pin_without_its_cli_version_is_rejected(self):
         self.assert_raw_mutant_fails(
-            WORKFLOW, lambda t: t.replace(" (installs Claude Code 2.1.283)", "", 1),
+            WORKFLOW, lambda t: t.replace(" (installs Claude Code 2.1.284)", "", 1),
             "states the CLI it installs")
 
     def test_the_pin_comment_matches_the_probe_today(self):
         picker = READ_TEXT(ROOT / ".github/agent-pick-token")
-        self.assertIn('PROBE_CLAUDE_CODE_VERSION="2.1.283"', picker)
-        self.assertEqual(READ_TEXT(WORKFLOW).count("# v1.0.235 (installs Claude Code 2.1.283)"), 3)
+        self.assertIn('PROBE_CLAUDE_CODE_VERSION="2.1.284"', picker)
+        self.assertEqual(READ_TEXT(WORKFLOW).count("# v1.0.236 (installs Claude Code 2.1.284)"), 3)
+
+    def test_every_pin_and_the_probe_moved_back_below_the_dev_model_are_rejected(self):
+        """Pins and probe agreeing is not enough: below 2.1.284 the CLI does
+        not know claude-sonnet-5-5, the model `agent` and lot-builder run."""
+        picker = ROOT / ".github/agent-pick-token"
+        edits = {WORKFLOW: lambda t: t.replace("(installs Claude Code 2.1.284)",
+                                               "(installs Claude Code 2.1.283)"),
+                 picker: lambda t: t.replace('PROBE_CLAUDE_CODE_VERSION="2.1.284"',
+                                             'PROBE_CLAUDE_CODE_VERSION="2.1.283"')}
+        edited = {path: edit(READ_TEXT(path)) for path, edit in edits.items()}
+        for path, text in edited.items():
+            self.assertNotEqual(text, READ_TEXT(path))
+
+        def fake_open(file, *args, **kwargs):
+            if Path(file) in edited:
+                return io.StringIO(edited[Path(file)])
+            return REAL_OPEN(file, *args, **kwargs)
+
+        with patch("builtins.open", fake_open):
+            status, output = evaluate(BASE)
+        failures = [line for line in output.splitlines() if "FAIL" in line]
+        self.assertNotEqual(status, 0, output)
+        self.assertTrue(any("the first that knows the dev model" in line for line in failures),
+                        "\n".join(failures))
+        self.assertFalse(any("installs the Claude Code version the probe claims" in line
+                             for line in failures), "\n".join(failures))
 
 
 class ShellReading(Checker):
@@ -237,22 +289,20 @@ class ShellReading(Checker):
         wrote, earlier in the same step, from the artefact it stands for."""
         def pr_edit(old, new):
             def mutate(wf):
-                st = step(wf, "publish", "pr")
+                st = step(wf, "publish", "neutralise")
                 self.assertIn(old, st["run"])
                 st["run"] = st["run"].replace(old, new)
             mutate.__name__ = new[:40] or old[:40]
             return mutate
 
         def neutraliser_after_create(wf):
-            st = step(wf, "publish", "pr")
-            lines = st["run"].split("\n")
-            first = next(i for i, l in enumerate(lines) if "agent-neutralise" in l)
-            moved = lines.pop(first)
-            lines.insert(next(i for i, l in enumerate(lines) if l.strip() == "fi") + 1, moved)
-            st["run"] = "\n".join(lines)
+            order = job_steps(wf, "publish")
+            st = step(wf, "publish", "neutralise")
+            order.remove(st)
+            order.insert(order.index(step(wf, "publish", "pr")) + 1, st)
 
         n = 'python3 -I .github/agent-neutralise < .agent-pr/pr-body.md > "$RUNNER_TEMP/posted-pr-body.md"\n'
-        for mutate, expect in ((pr_edit(n, ""), "a file .github/agent-neutralise wrote earlier"),
+        for mutate, expect in ((pr_edit(n, "true\n"), "a file .github/agent-neutralise wrote earlier"),
                                (neutraliser_after_create, "a file .github/agent-neutralise wrote earlier"),
                                (pr_edit("python3 -I .github/agent-neutralise", "python3 .github/agent-neutralise"),
                                 "runs only known commands"),
@@ -273,16 +323,16 @@ class ShellReading(Checker):
     def test_normalized_artifact_data_paths_remain_allowed(self):
         def mutate(wf):
             for s in job_steps(wf, "publish"):
-                if "run" in s:
+                # `base` is pinned to its exact text, so it keeps its spelling.
+                if "run" in s and s.get("id") != "base":
                     s["run"] = s["run"].replace(".agent/agent.patch", "./.agent/agent.patch").replace(
                         ".agent-pr/pr-body.md", "./.agent-pr/pr-body.md")
         self.assert_allowed(mutated(mutate))
 
     def test_inert_or_retargeted_boundary_is_rejected(self):
-        for guard in ("bash -n .github/agent-write-boundary .github/agent-allowed-paths",
-                      "bash -nv .github/agent-write-boundary .github/agent-allowed-paths",
-                      "echo .github/agent-write-boundary .github/agent-allowed-paths",
-                      GUARD + " .agent/extra", "bash .agent/guard .github/agent-allowed-paths"):
+        for guard in (GUARD.replace("bash ", "bash -n ", 1), GUARD.replace("bash ", "bash -nv ", 1),
+                      GUARD.replace("bash ", "echo ", 1), STALE_GUARD,
+                      GUARD + " .agent/extra", 'bash .agent/guard "$RUNNER_TEMP/guards/agent-allowed-paths"'):
             with self.subTest(guard=guard):
                 def mutate(wf):
                     for s in job_steps(wf, "publish"):
@@ -513,6 +563,26 @@ class Readiness(Checker):
 class Route(Checker):
     """route decides, and runs nothing: its steps, their order and their inputs."""
 
+    def test_label_concurrency_that_drops_a_pending_run_is_rejected(self):
+        """A group keeps one pending run and cancels any other: another label's
+        run sharing the issue's group cancelled a pending `agent:go` one."""
+        def issue_only(w):
+            w["concurrency"]["group"] = "agent-implement-${{ github.event.issue.number }}"
+
+        def cancelling(w):
+            w["concurrency"]["cancel-in-progress"] = True
+
+        def every_label_its_own(w):
+            w["concurrency"]["group"] = "agent-implement-${{ github.event.issue.number }}-${{ github.run_id }}"
+
+        def no_group(w):
+            del w["concurrency"]
+
+        self.cases(((issue_only, "no other label's run shares its group"),
+                    (cancelling, "no other label's run shares its group"),
+                    (every_label_its_own, "no other label's run shares its group"),
+                    (no_group, "no other label's run shares its group")))
+
     def test_route_guard_weakened_is_rejected(self):
         def label(wf):
             wf["jobs"]["route"]["if"] = wf["jobs"]["route"]["if"].replace(
@@ -588,7 +658,8 @@ class Route(Checker):
             del wf["jobs"]["route"]["outputs"]["slot_index"]
 
         def timeout(wf):
-            wf["jobs"]["route"]["timeout-minutes"] = 5
+            # Back to the one-model bound: a two-model pick can outrun it.
+            wf["jobs"]["route"]["timeout-minutes"] = 10
 
         self.cases(((select_skippable, "cannot be skipped"),
                     (plan_skippable, "the epic plan and the open-PR cap"),
@@ -600,7 +671,7 @@ class Route(Checker):
                     (problem_folds_pick, "a pick refusal is not folded into it"),
                     (problem_drops_gate, "carries every refusal made before a model"),
                     (no_slot_index, "route outputs the pick's `slot_index`"),
-                    (timeout, "10 minutes")))
+                    (timeout, "15 minutes")))
 
     def test_select_step_runs_the_checked_in_script(self):
         select = step(BASE, "route", "select")
@@ -697,6 +768,65 @@ class Contract(Checker):
                               "`## Reproduction`", output)
                 self.assertNotIn("reproduction=", output)
 
+    def run_contract_text(self, run, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            result = run_bash(run, tmp, {"PATH": os.defpath, "GITHUB_OUTPUT": str(output), "ISSUE_BODY": body})
+            return result.returncode, output.read_text() if output.exists() else ""
+
+    def test_a_french_block_mirroring_the_reproduction_is_not_a_near_miss(self):
+        """The French block — `## 🇫🇷 Français`, `## Français` or `## French`
+        to the next `#`/`##` heading — is not read for a near miss, but only
+        beside an English `## Reproduction` with content: alone, or beside an
+        empty one, a French reproduction heading would owe no RED run, so it
+        refuses like any other near miss."""
+        status, output = self.run_contract(BILINGUAL_REPRO)
+        self.assertEqual((status, output.strip()), (0, "reproduction=true"), output)
+        t = self.TESTS
+        for heading in ("## Français", "## French", "## 🇫🇷 French"):
+            with self.subTest(heading=heading):
+                status, output = self.run_contract("Fix it.\n\n## Reproduction\nRun x.\n\n" + t + "\n" + heading
+                                                   + "\n\n### Reproduction\nx\n")
+                self.assertEqual((status, output.strip()), (0, "reproduction=true"), output)
+        french = "\n## Français\n\n### Reproduction\nLancer x.\n"
+        for label, body in (("malformed English", "## English\n\nFix it.\n\n## Reproduction steps\nRun x.\n\n"
+                             + t + french),
+                            ("past the French block", "Fix it.\n\n## Reproduction\nRun x.\n\n" + t + french
+                             + "\n## Notes\n\n### Repro\nx\n"),
+                            ("a French heading not exact", "Fix it.\n\n## Reproduction\nRun x.\n\n" + t
+                             + "\n## Français (traduction)\n\n### Reproduction\nx\n"),
+                            ("a French heading not at level 2", "Fix it.\n\n## Reproduction\nRun x.\n\n" + t
+                             + "\n### Français\n\n### Reproduction\nx\n"),
+                            ("French only", FRENCH_ONLY_REPRO),
+                            ("empty English beside French", EMPTY_ENGLISH_REPRO)):
+            with self.subTest(case=label):
+                status, output = self.run_contract(body)
+                self.assertNotEqual(status, 0, output)
+                self.assertIn("not exactly `## Reproduction`", output)
+        contract = step(BASE, "route", "contract")["run"]
+        # The mutant this test exists for: the French block read like the rest.
+        mutant = contract.replace("} fr || /^## Reproduction", "} /^## Reproduction", 1)
+        self.assertNotEqual(mutant, contract)
+        status, _ = self.run_contract_text(mutant, BILINGUAL_REPRO)
+        self.assertNotEqual(status, 0, "the mutant accepted the bilingual body")
+        # The excuse granted without the English section: a French-only
+        # reproduction would then owe nothing and refuse nothing.
+        mutant = contract.replace("fr = en > 0 && (", "fr = (", 1)
+        self.assertNotEqual(mutant, contract)
+        self.assertEqual(self.run_contract_text(mutant, FRENCH_ONLY_REPRO), (0, "reproduction=false\n"))
+        # The excuse read off the heading alone: an empty English section then
+        # excuses a French one — refused here only by the empty-section rule,
+        # for another reason than the near miss.
+        mutant = contract.replace("{f=!d;d=1;next}", "{f=!d;d=1;n++;next}", 1)
+        self.assertNotEqual(mutant, contract)
+        status, output = self.run_contract_text(mutant, EMPTY_ENGLISH_REPRO)
+        self.assertNotIn("not exactly `## Reproduction`", output)
+        # The French heading's flag form dropped from the reader.
+        mutant = contract.replace("(🇫🇷 )?", "", 1)
+        self.assertNotEqual(mutant, contract)
+        status, _ = self.run_contract_text(mutant, BILINGUAL_REPRO)
+        self.assertNotEqual(status, 0, "the mutant read the flagged French block")
+
     def test_the_epic_planner_reads_a_near_miss_as_the_contract_step_does(self):
         """An epic's lots are held to route's contract by agent-plan-epic, not
         by the contract step: the two readings must agree on every body."""
@@ -712,6 +842,16 @@ class Contract(Checker):
                   "Build it.\n\n## Reprocessing the pack\nx\n\n" + t,
                   "Build it.\n\n## Reproducibility notes\nx\n\n" + t]
         bodies += ["Fix it.\n\n" + h + "\nRun x.\n\n" + t for h in self.NEAR_MISSES]
+        bodies += [BILINGUAL_REPRO, FRENCH_ONLY_REPRO, EMPTY_ENGLISH_REPRO,
+                   "Fix it.\n\n## Reproduction\nx\n\n" + t
+                   + "\n## Français\n\n### Reproduction\nx\n\n## Notes\n\n### Repro\nx\n",
+                   "Fix it.\n\n## Reproduction steps\nx\n\n" + t + "\n## French\n\n### Reproduction\nx\n",
+                   "Fix it.\n\n## Reproduction\nx\n\n" + t + "\n## Français (traduction)\n\n### Reproduction\nx\n",
+                   "Fix it.\n\n## Reproduction\nx\n\n" + t + "\n## 🇫🇷 Français\n\n### Reproduction\nx\n",
+                   "Fix it.\n\n## Reproduction\n# on staging\n\n" + t + "\n## Français\n\n### Reproduction\nx\n",
+                   "Fix it.\n\n## Reproduction\n\n## Reproduction\nx\n\n" + t
+                   + "\n## Français\n\n### Reproduction\nx\n",
+                   "Fix it.\n\n## Reproduction\nx\n\n" + t + "\n```\n## Français\n```\n### Reproduction\nx\n"]
         for body in bodies:
             with self.subTest(body=body[:50]):
                 status, output = self.run_contract(body)
@@ -794,7 +934,46 @@ class GateReady(Checker):
     }
     export -f make
     '''
-    READY = {"RUNTIME": "claude", "EPIC": "false", "REPRODUCTION": "false", "RED_LOTS": "",
+    # The environments read, answered as GitHub answers it: the JSON through
+    # the step's own --jq (by the real jq), or gh's error on stderr and a
+    # non-zero exit. The branch-policy list answers from its own variable, and
+    # fails on its own when FAKE_POLICIES_ERROR is set.
+    FAKE_GH = '''gh() {
+      printf '%s\\n' "$*" >> "$GH_CALLS"
+      if [ -n "${FAKE_GH_ERROR:-}" ]; then
+        echo "$FAKE_GH_ERROR" >&2
+        return 1
+      fi
+      local q="" prev="" body=$FAKE_ENVIRONMENT
+      for a in "$@"; do
+        [ "$prev" = "--jq" ] && q=$a
+        case "$a" in
+          *deployment-branch-policies*)
+            if [ -n "${FAKE_POLICIES_ERROR:-}" ]; then
+              echo "$FAKE_POLICIES_ERROR" >&2
+              return 1
+            fi
+            body=$FAKE_POLICIES ;;
+        esac
+        prev=$a
+      done
+      printf '%s' "$body" | jq -r "$q"
+    }
+    export -f gh
+    '''
+    CUSTOM_ONLY = '{"name": "agent-lane", "deployment_branch_policy": ' \
+                  '{"protected_branches": false, "custom_branch_policies": true}}'
+    @staticmethod
+    def policies(*pairs):
+        return json.dumps({"total_count": len(pairs),
+                           "branch_policies": [{"id": n, "type": t, "name": name}
+                                               for n, (t, name) in enumerate(pairs)]})
+
+    READY = {"AGENT_APP_CLIENT_ID": "Iv23liExample", "GH_REPO": "o/r", "FAKE_ENVIRONMENT": CUSTOM_ONLY,
+             "DEFAULT_BRANCH": "main",
+             "FAKE_POLICIES": json.dumps({"total_count": 1,
+                                          "branch_policies": [{"id": 1, "type": "branch", "name": "main"}]}),
+             "RUNTIME": "claude", "EPIC": "false", "REPRODUCTION": "false", "RED_LOTS": "",
              "AGENT_TOOLCHAIN_AGENT": "configured", "AGENT_TOOLCHAIN_OPENCODE": "configured",
              "AGENT_TOOLCHAIN_EPIC": "configured", "AGENT_CAN_RUN_TESTS_AGENT": "true",
              "AGENT_CAN_RUN_TESTS_OPENCODE": "true", "AGENT_CAN_RUN_TESTS_EPIC": "true"}
@@ -805,12 +984,13 @@ class GateReady(Checker):
             (t / ".github").mkdir()
             if allowed is not None:
                 (t / ".github/agent-allowed-paths").write_text(allowed)
-            output, calls = t / "output", t / "calls"
-            env = {"PATH": os.defpath, "GITHUB_OUTPUT": str(output), "MAKE_STATUS": str(make_status),
-                   "MAKE_CALLS": str(calls), **self.READY, **overrides}
+            output, calls, gh_calls = t / "output", t / "calls", t / "gh-calls"
+            env = {"PATH": tool_path("jq"), "GITHUB_OUTPUT": str(output), "MAKE_STATUS": str(make_status),
+                   "MAKE_CALLS": str(calls), "GH_CALLS": str(gh_calls), **self.READY, **overrides}
             gate_run = step(BASE, "route", "gate")["run"].strip()
             self.assertEqual(gate_run, "bash .github/agent-gate-ready")
-            result = run_bash("bash %s" % GATE_READY, tmp, env, prefix=self.FAKE_MAKE)
+            result = run_bash("bash %s" % GATE_READY, tmp, env, prefix=self.FAKE_MAKE + self.FAKE_GH)
+            self.gh_calls = gh_calls.read_text() if gh_calls.exists() else ""
             return (result, output.read_text() if output.exists() else "",
                     calls.read_text().strip() if calls.exists() else "")
 
@@ -883,6 +1063,71 @@ class GateReady(Checker):
             with self.subTest(**overrides):
                 self.assert_refused(self.gate(**{**shipped, **overrides}), "toolchain is not set up")
 
+    def test_an_unset_app_client_id_is_refused_before_any_spend(self):
+        """publish mints the App token from the AGENT_APP_CLIENT_ID variable;
+        unset, it fails after the model has run. Refused here instead."""
+        for value in ("", "   "):
+            with self.subTest(value=value):
+                got = self.gate(AGENT_APP_CLIENT_ID=value)
+                self.assert_refused(got, "AGENT_APP_CLIENT_ID")
+                self.assertIn("repository variable", got[1])
+                self.assertEqual(self.gh_calls, "")
+
+    def test_a_configured_app_with_a_default_branch_only_environment_passes(self):
+        """The allow case: the variable set, the environment readable and
+        admitting custom branches only — nothing said, nothing warned."""
+        result, output, _ = self.gate()
+        self.assertEqual((result.returncode, output), (0, ""), result.stderr)
+        self.assertIn("api repos/o/r/environments/agent-lane", self.gh_calls)
+        self.assertIn("repos/o/r/environments/agent-lane/deployment-branch-policies", self.gh_calls)
+
+    def test_a_policy_admitting_anything_but_the_default_branch_alone_is_refused(self):
+        """Custom branches only is a mode, not a list: `agent/*` in it admits
+        every branch the model's pull request could push to."""
+        for pairs in ((("branch", "agent/*"),), (("branch", "main"), ("branch", "agent/*")),
+                      (("tag", "main"),), (("branch", "*"),), (("branch", "Main"),), ()):
+            with self.subTest(policies=pairs):
+                self.assert_refused(self.gate(FAKE_POLICIES=self.policies(*pairs)),
+                                    "not exactly one, naming the default branch")
+
+    def test_the_default_branch_alone_passes_whatever_it_is_called(self):
+        result, output, _ = self.gate(DEFAULT_BRANCH="trunk",
+                                      FAKE_POLICIES=self.policies(("branch", "trunk")))
+        self.assertEqual((result.returncode, output), (0, ""), result.stderr)
+
+    def test_unreadable_branch_policies_are_a_warning_not_a_refusal(self):
+        for overrides in ({"FAKE_POLICIES_ERROR": "gh: Resource not accessible by integration (HTTP 403)"},
+                          {"FAKE_POLICIES_ERROR": "gh: Not Found (HTTP 404)"},
+                          {"DEFAULT_BRANCH": ""}):
+            with self.subTest(**overrides):
+                result, output, _ = self.gate(**overrides)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(output.startswith("app_warning="), output)
+                self.assertNotIn("HTTP", output)
+
+    def test_a_missing_environment_or_an_open_branch_policy_is_refused(self):
+        open_policies = ('{"deployment_branch_policy": null}',
+                         '{"deployment_branch_policy": {"protected_branches": true, '
+                         '"custom_branch_policies": false}}',
+                         '{"deployment_branch_policy": {"protected_branches": true, '
+                         '"custom_branch_policies": true}}', '{}')
+        for env in open_policies:
+            with self.subTest(environment=env):
+                self.assert_refused(self.gate(FAKE_ENVIRONMENT=env), "deployment branch policy")
+        self.assert_refused(self.gate(FAKE_GH_ERROR="gh: Not Found (HTTP 404)"),
+                            "the `agent-lane` environment does not exist")
+
+    def test_an_unreadable_environment_is_a_warning_not_a_refusal(self):
+        """Route's read token may not be allowed to read environments: that
+        is not evidence the environment is wrong, so the run goes on and the
+        report says what was not checked."""
+        result, output, _ = self.gate(FAKE_GH_ERROR="gh: Resource not accessible by integration (HTTP 403)")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("problem=", output)
+        self.assertTrue(output.startswith("app_warning="), output)
+        self.assertIn("could not be read", output)
+        self.assertNotIn("HTTP 403", output)
+
     def test_decorative_or_skippable_readiness_is_rejected(self):
         def run(text):
             def mutate(wf):
@@ -902,10 +1147,22 @@ class GateReady(Checker):
         def no_epic(wf):
             del step(wf, "route", "gate")["env"]["EPIC"]
 
+        def no_client_id(wf):
+            del step(wf, "route", "gate")["env"]["AGENT_APP_CLIENT_ID"]
+
+        def client_id_from_a_secret(wf):
+            step(wf, "route", "gate")["env"]["AGENT_APP_CLIENT_ID"] = "${{ secrets.AGENT_APP_CLIENT_ID }}"
+
+        def warning_unreported(wf):
+            del wf["jobs"]["route"]["outputs"]["app_warning"]
+
         self.cases(((run("echo make -s gate-ready\n"), "calls the tested script"),
                     (run("bash -n .github/agent-gate-ready\n"), "calls the tested script"),
                     (skippable, "cannot be ignored"), (conditional, "whenever the lane is configured"),
-                    (misfed, "handed the runtime, the epic flag"), (no_epic, "handed the runtime, the epic flag")))
+                    (misfed, "handed the runtime, the epic flag"), (no_epic, "handed the runtime, the epic flag"),
+                    (no_client_id, "handed the runtime, the epic flag"),
+                    (client_id_from_a_secret, "handed the runtime, the epic flag"),
+                    (warning_unreported, "route outputs the readiness check's App warning")))
 
 
 class Mirrors(Checker):
@@ -957,7 +1214,7 @@ class Mirrors(Checker):
                     (in_a_step, "set on the implementer jobs and route's mirrors only"),
                     (in_the_review, "set on the implementer jobs and route's mirrors only"),
                     (in_the_workflow, "set on the implementer jobs and route's mirrors only"),
-                    (extra_route_env, "route's env is its model and the six mirrors")))
+                    (extra_route_env, "route's env is its two models and the six mirrors")))
 
 
 class Implementers(Checker):
@@ -1084,6 +1341,7 @@ class Collect(GitFixtures, Checker):
         env = self.git_fixture(tmp)
         env["REPRODUCTION"] = reproduction
         env["MODEL_OUTCOME"] = "success"
+        env["FINISHED"] = "true"
         t = Path(tmp)
         (t / ".agent").mkdir()
         for name, text in {"pr-body.md": "body\n", **(agent or {})}.items():
@@ -1142,6 +1400,7 @@ class Collect(GitFixtures, Checker):
         env = self.git_fixture(tmp)
         env["REPRODUCTION"] = reproduction
         env["MODEL_OUTCOME"] = "success"
+        env["FINISHED"] = "true"
         t = Path(tmp)
         (t / ".agent").mkdir(exist_ok=True)
         for name, text in agent.items():
@@ -1180,6 +1439,7 @@ class Collect(GitFixtures, Checker):
                     env = self.git_fixture(tmp)
                     env["REPRODUCTION"] = "false"
                     env["MODEL_OUTCOME"] = "success"
+                    env["FINISHED"] = "true"
                     for name, text in agent.items():
                         if text is not None:
                             (t / ".agent" / name).write_text(text)
@@ -1243,8 +1503,16 @@ class Collect(GitFixtures, Checker):
 
         def body_relaxed_always(wf):
             st = collect(wf, "agent")
-            st["run"] = st["run"].replace('if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then',
+            st["run"] = st["run"].replace('if [ "$FINISHED" = "true" ] && [ ! -s .agent/pr-body.md ]; then',
                                           "if [ ! -s .agent/pr-body.md ] && false; then")
+
+        def relaxed_on_the_outcome(wf):
+            st = collect(wf, "agent")
+            st["run"] = st["run"].replace('if [ "$FINISHED" = "true" ] && [ ! -s .agent/pr-body.md ]; then',
+                                          'if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then')
+
+        def finished_from_the_model(wf):
+            collect(wf, "agent")["env"]["FINISHED"] = "${{ steps.model.outcome }}"
 
         def type_relaxed(wf):
             st = collect(wf, "agent")
@@ -1254,9 +1522,9 @@ class Collect(GitFixtures, Checker):
         def stand_in_written(wf):
             st = collect(wf, "agent")
             st["run"] = st["run"].replace(
-                'if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then',
+                'if [ "$FINISHED" = "true" ] && [ ! -s .agent/pr-body.md ]; then',
                 "printf 'stopped\\n' > .agent/pr-body.md\n"
-                'if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then')
+                'if [ "$FINISHED" = "true" ] && [ ! -s .agent/pr-body.md ]; then')
 
         def cancelled_let_through(wf):
             st = collect(wf, "agent")
@@ -1272,6 +1540,8 @@ class Collect(GitFixtures, Checker):
                     (outcome_from_the_model, "owes a RED run exactly when"),
                     (outcome_from_the_conclusion, "owes a RED run exactly when"),
                     (body_relaxed_always, "relaxes only the body and the RED run"),
+                    (relaxed_on_the_outcome, "relaxes only the body and the RED run"),
+                    (finished_from_the_model, "owes a RED run exactly when"),
                     (type_relaxed, "relaxes only the body and the RED run"),
                     (stand_in_written, "relaxes only the body and the RED run"),
                     (cancelled_let_through, "relaxes only the body and the RED run"),
@@ -1292,9 +1562,11 @@ class Salvage(GitFixtures, Checker):
 
     JOBS = ("agent", "agent-opencode", "agent-epic")
 
-    def tree(self, tmp, job, outcome="failure", body=False, change=True, extra=None):
+    def tree(self, tmp, job, outcome="failure", body=False, change=True, extra=None, finished=None):
         env = self.git_fixture(tmp)
         env["MODEL_OUTCOME"] = outcome
+        # The `finished` step's verdict: the outcome's, unless a case says.
+        env["FINISHED"] = finished or ("true" if outcome == "success" else "false")
         t = Path(tmp)
         (t / ".agent").mkdir()
         if job == "agent-epic":
@@ -1381,6 +1653,120 @@ class Salvage(GitFixtures, Checker):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("half a feature", (t / ".agent/agent.patch").read_text())
 
+    def test_collect_holds_a_run_finished_past_its_turn_cap_to_everything(self):
+        """The model step `failure`, its own result `success`: finished (vela
+        run 36878403536 ended normally past --max-turns and was salvaged as a
+        draft). It owes what a finished run owes — the RED run its issue asks
+        and a body of its own — and with both, it is collected."""
+        def red(t):
+            (t / ".agent/red-run.txt").write_text("$ make test\nexit 1\n")
+            (t / ".agent/red-run-12.txt").write_text("$ make test\nexit 1\n")
+
+        for job in self.JOBS:
+            with self.subTest(job=job, owes="red run"), tempfile.TemporaryDirectory() as tmp:
+                result, output, _ = self.run_tree(job, tmp, body=True, finished="true")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("RED run", output)
+            with self.subTest(job=job, owes="body"), tempfile.TemporaryDirectory() as tmp:
+                result, output, _ = self.run_tree(job, tmp, extra=red, finished="true")
+                self.assertEqual(output, "problem=the agent wrote no non-empty .agent/pr-body.md\n")
+            with self.subTest(job=job, owes="nothing missing"), tempfile.TemporaryDirectory() as tmp:
+                result, _, t = self.run_tree(job, tmp, body=True, extra=red, finished="true")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((t / ".agent/pr-body.md").read_text(), "the model's own body\n")
+
+    def run_finished(self, job, outcome, subtype):
+        st = step(BASE, job, "finished")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            env = {"PATH": os.defpath, "GITHUB_OUTPUT": str(out), "MODEL_OUTCOME": outcome, "STOP_REASON": subtype}
+            result = run_bash(st["run"], tmp, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return out.read_text()
+
+    def test_finished_is_decided_by_the_outcome_and_a_success_past_the_cap(self):
+        """The one decision every consumer reads: the runner's `success`, or a
+        `failure` whose own result is exactly `success`. Cancelled, every other
+        subtype and none at all stay unfinished. OpenCode's stream has no
+        result, so its verdict is the outcome alone."""
+        cases = (("success", "", True), ("success", "error_max_turns", True),
+                 ("failure", "success", True), ("failure", "error_max_turns", False),
+                 ("failure", "error_during_execution", False), ("failure", "", False),
+                 ("cancelled", "success", False), ("cancelled", "", False),
+                 ("failure", "success ", False), ("failure", "Success", False), ("", "success", False))
+        for job in self.JOBS:
+            for outcome, subtype, finished in cases:
+                if job == "agent-opencode" and outcome == "failure" and subtype == "success":
+                    finished = False
+                with self.subTest(job=job, outcome=outcome, subtype=subtype):
+                    self.assertEqual(self.run_finished(job, outcome, subtype),
+                                     "finished=%s\n" % ("true" if finished else "false"))
+
+    def test_finished_widened_or_narrowed_is_rejected(self):
+        def any_subtype(w, job):
+            st = step(w, job, "finished")
+            st["run"] = st["run"].replace('[ "$STOP_REASON" = "success" ]', '[ -n "$STOP_REASON" ]', 1)
+
+        def cancelled_too(w, job):
+            st = step(w, job, "finished")
+            st["run"] = st["run"].replace('[ "$MODEL_OUTCOME" = "failure" ] && ', "", 1)
+
+        def outcome_only(w, job):
+            st = step(w, job, "finished")
+            head, tail = st["run"].split("elif ", 1)
+            st["run"] = head + tail.split("\n", 2)[2]
+
+        def from_a_file(w, job):
+            step(w, job, "finished")["env"]["STOP_REASON"] = "${{ steps.collect.outputs.problem }}"
+
+        def output_from_collect(w, job):
+            w["jobs"][job]["outputs"]["finished"] = "${{ steps.collect.outputs.problem }}"
+
+        def diagnose_can_stop_collect(w, job):
+            del step(w, job, "diagnose")["continue-on-error"]
+
+        def after_collect(w, job):
+            js = w["jobs"][job]["steps"]
+            fin = step(w, job, "finished")
+            js.remove(fin)
+            js.insert(js.index(step(w, job, "collect")) + 1, fin)
+
+        def diagnose_after_collect(w, job):
+            js = w["jobs"][job]["steps"]
+            d = step(w, job, "diagnose")
+            js.remove(d)
+            js.insert(js.index(step(w, job, "collect")) + 1, d)
+
+        cases = ((any_subtype, "decides whether the run finished in one exact step"),
+                 (cancelled_too, "decides whether the run finished in one exact step"),
+                 (outcome_only, "decides whether the run finished in one exact step"),
+                 (from_a_file, "decides whether the run finished in one exact step"),
+                 (output_from_collect, "exposes Collect's refusal as `collect_problem`"),
+                 (diagnose_can_stop_collect, "before Collect, and cannot stop it"),
+                 (after_collect, "collects the patch after the sanitiser and"),
+                 (diagnose_after_collect, "collects the patch after the sanitiser and"))
+        for job in ("agent", "agent-epic"):
+            for mutate, expect in cases:
+                with self.subTest(job=job, mutation=mutate.__name__):
+                    workflow = copy.deepcopy(BASE)
+                    mutate(workflow, job)
+                    self.assertNotEqual(workflow, BASE, "the mutant changed nothing")
+                    self.assert_fails_with(workflow, expect)
+        # A mutant reading every success past the cap as unfinished loses the
+        # run's verdict, not only the pin.
+        mutant = step(BASE, "agent", "finished")["run"].replace(
+            '[ "$STOP_REASON" = "success" ]', '[ "$STOP_REASON" = "never" ]', 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            run_bash(mutant, tmp, {"PATH": os.defpath, "GITHUB_OUTPUT": str(out),
+                                   "MODEL_OUTCOME": "failure", "STOP_REASON": "success"})
+            self.assertEqual(out.read_text(), "finished=false\n")
+        # OpenCode's step widened to read a subtype it never has.
+        workflow = copy.deepcopy(BASE)
+        js = workflow["jobs"]["agent-opencode"]["steps"]
+        js[js.index(step(workflow, "agent-opencode", "finished"))] = copy.deepcopy(step(BASE, "agent", "finished"))
+        self.assert_fails_with(workflow, "job `agent-opencode` decides whether the run finished in one exact step")
+
     def test_an_outcome_neither_finished_nor_failed_is_refused(self):
         """A cancelled run never reaches Collect, which keeps the implicit
         success(); were one to, or an outcome be lost, nothing is collected."""
@@ -1425,6 +1811,7 @@ class PublishTripwire(GitFixtures, Checker):
                     (t / "src.txt").write_text("token = " + ALPHABET_KEY + "\n")
                 if where == "binary":
                     (t / "blob.bin").write_bytes(b"\0\1" + KEY.encode())
+                env["PARENT"] = "HEAD"
                 idx = dict(env, GIT_INDEX_FILE=str(t / "rt/agent.idx"))
                 subprocess.run(["git", "read-tree", "HEAD"], cwd=tmp, env=idx, check=True)
                 for f in ("src.txt", "blob.bin"):
@@ -1526,7 +1913,8 @@ class PublishTripwire(GitFixtures, Checker):
             wf["jobs"]["publish"]["outputs"]["problem"] = "${{ steps.cap.outputs.problem }}"
 
         self.cases(((any_type, "exact allowlisted block"), (echoed, "exact allowlisted block"),
-                    (no_problem, "carries the cap's refusal and the commit type's")))
+                    (no_problem, "carries the cap's refusal, the default branch's fetch, the guards' "
+                                 "reading, the migration check's, the commit type's")))
 
     def test_a_retired_change_class_anywhere_in_github_is_rejected(self):
         leftover = ROOT / ".github" / "retired-class-probe.txt"
@@ -1537,22 +1925,447 @@ class PublishTripwire(GitFixtures, Checker):
             leftover.unlink()
 
 
+class PublishBase(GitFixtures, Checker):
+    """publish builds on the default branch as it stands now when the patch
+    applies there, and every guard reads the index that is pushed."""
+
+    VERIFY = "Verify the patch in a throwaway index"
+
+    def tripwire(self, workflow):
+        return named(workflow, "publish", "Refuse a credential shape in .agent/ and the verified diff")
+
+    def scratch(self, tmp, main_edit, patch_edit, event_edit=None):
+        """origin's main at an event commit — holding what `event_edit` adds —
+        the patch made against it, then main moved on by `main_edit` — a
+        workflow file, say, which the job token may not push past — and a
+        checkout of the event commit, as publish has. Returns (work, env,
+        event sha, main sha)."""
+        origin, work, author = Path(tmp) / "origin.git", Path(tmp) / "work", Path(tmp) / "author"
+        env = self.git_fixture(tmp)
+
+        def git(cwd, *a):
+            return subprocess.run(["git", "-C", str(cwd)] + list(a), env=env, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], env=env, check=True)
+        subprocess.run(["git", "clone", "-q", str(origin), str(author)], env=env, check=True, capture_output=True)
+        git(author, "checkout", "-q", "-b", "main")
+        (author / "a.txt").write_text("a\n")
+        (author / "b.txt").write_text("b\n")
+        if event_edit:
+            event_edit(author)
+        git(author, "add", "-A")
+        git(author, "commit", "-qm", "event")
+        git(author, "push", "-q", "origin", "main")
+        event = git(author, "rev-parse", "HEAD")
+        patch_edit(author)
+        patch_text = subprocess.run(["git", "-C", str(author), "diff", "--binary"], env=env, check=True,
+                                    capture_output=True, text=True).stdout
+        git(author, "checkout", "-q", "--", ".")
+        main_edit(author)
+        git(author, "add", "-A")
+        git(author, "commit", "-qm", "main moves on")
+        git(author, "push", "-q", "origin", "main")
+        main = git(author, "rev-parse", "HEAD")
+        subprocess.run(["git", "clone", "-q", str(origin), str(work)], env=env, check=True, capture_output=True)
+        git(work, "checkout", "-q", "--detach", event)
+        (work / ".agent").mkdir()
+        (work / ".agent/agent.patch").write_text(patch_text)
+        (work / ".agent-pr").mkdir()
+        (work / ".agent-pr/pr-body.md").write_text("Body.\n\nCloses #29\n")
+        (Path(tmp) / "rt").mkdir()
+        env.update(RUNNER_TEMP=str(Path(tmp) / "rt"), BASE="main", EVENT_SHA=event)
+        return work, env, event, main
+
+    def run_base(self, work, env, run=None):
+        """`base`, then the PARENT expression as the runner resolves it."""
+        result = run_bash(run or step(BASE, "publish", "base")["run"], str(work), env)
+        outputs = dict(l.split("=", 1) for l in Path(env["GITHUB_OUTPUT"]).read_text().splitlines() if "=" in l)
+        parent = "refs/remotes/origin/main" if outputs.get("rebased") == "true" else "HEAD"
+        return result, outputs, dict(env, PARENT=parent)
+
+    def build(self, work, env):
+        build = run_bash(step(BASE, "publish", "build")["run"], str(work),
+                         dict(env, ISSUE_TITLE="t", ISSUE_BODY="b", ISSUE_NUMBER="29", LOT_SHAS=""))
+        self.assertEqual(build.returncode, 0, build.stderr)
+        commit = Path(env["GITHUB_OUTPUT"]).read_text().split("commit=")[1].split()[0]
+        return lambda *a: subprocess.run(["git", "-C", str(work)] + list(a), env=env, check=True,
+                                         capture_output=True, text=True).stdout.strip(), commit
+
+    def test_publish_builds_on_the_current_default_branch_when_the_patch_applies(self):
+        """vela run 36889292409's shape: the default branch changed a workflow
+        file after the run started. The patch applies there, so the commit is
+        built on it and carries its workflow file unchanged, and every guard's
+        diff is the patch alone."""
+        def main_edit(t):
+            (t / ".github/workflows").mkdir(parents=True)
+            (t / ".github/workflows/x.yml").write_text("name: x\n")
+
+        def patch_edit(t):
+            (t / "b.txt").write_text("b, patched\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, event, main = self.scratch(tmp, main_edit, patch_edit)
+            result, outputs, env = self.run_base(work, env)
+            self.assertEqual((result.returncode, outputs.get("rebased")), (0, "true"), result.stderr)
+            self.assertEqual((work / ".agent-pr/pr-body.md").read_text(), "Body.\n\nCloses #29\n")
+            self.assertFalse((Path(env["RUNNER_TEMP"]) / "agent.idx").exists(), "the scratch index is removed")
+            # The boundary step, run as it is, with a stub boundary recording
+            # what it is handed: the patch's paths, never the default branch's.
+            verify = named(BASE, "publish", self.VERIFY)["run"]
+            fake = Path(tmp) / "boundary-in"
+            stubbed = verify.replace(GUARD, "tr '\\0' '\\n' > %s" % fake)
+            self.assertNotEqual(stubbed, verify)
+            r = run_bash(stubbed, str(work), env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(fake.read_text().split(), ["b.txt"])
+            trip = run_bash(self.tripwire(BASE)["run"], str(work), env)
+            self.assertEqual(trip.returncode, 0, trip.stderr)
+            text = (Path(env["RUNNER_TEMP"]) / "agent-text.patch").read_text()
+            self.assertIn("b, patched", text)
+            self.assertNotIn("x.yml", text)
+            git, commit = self.build(work, env)
+            self.assertEqual(git("log", "-1", "--format=%P", commit), main)
+            self.assertEqual(git("show", "%s:.github/workflows/x.yml" % commit), "name: x")
+            self.assertEqual(git("show", "%s:b.txt" % commit), "b, patched")
+
+    def test_publish_holds_the_patch_to_the_guards_of_the_commit_it_is_built_on(self):
+        """The default branch narrowed its allowlist while the model ran: the
+        commit is built on it, so its allowlist is the one that judges the
+        patch, and a path only the event commit's still grants is refused.
+        The must-remain-allowed half: a default branch that still grants the
+        path passes the same patch."""
+        def event_edit(t):
+            g = t / ".github"
+            g.mkdir()
+            for f in ("agent-write-boundary", "agent-denied-names"):
+                shutil.copy(ROOT / ".github" / f, g / f)
+            (g / "agent-allowed-paths").write_text("a.txt\nb.txt\n")
+            (g / "agent-migration-check").write_text("# the event's check\n")
+            (g / "agent-migrations").write_text("# the event's list\n")
+
+        def patch_edit(t):
+            (t / "b.txt").write_text("b, patched\n")
+
+        guards = step(BASE, "publish", "guards")
+        for narrowed in (True, False):
+            def main_edit(t, narrowed=narrowed):
+                (t / ".github/agent-allowed-paths").write_text("a.txt\n" if narrowed else "a.txt\nb.txt\nc.txt\n")
+                (t / ".github/agent-migrations").write_text("# main's list\n")
+
+            with self.subTest(narrowed=narrowed), tempfile.TemporaryDirectory() as tmp:
+                work, env, _, _ = self.scratch(tmp, main_edit, patch_edit, event_edit)
+                env["PATH"] = tool_path("git", "jq", "python3")
+                result, outputs, env = self.run_base(work, env)
+                self.assertEqual((result.returncode, outputs.get("rebased")), (0, "true"), result.stderr)
+                # The event checkout still grants b.txt: a guard read from it would pass.
+                self.assertIn("b.txt", (work / ".github/agent-allowed-paths").read_text())
+                taken = run_bash(guards["run"], str(work), dict(env, GUARDS=guards["env"]["GUARDS"]))
+                self.assertEqual(taken.returncode, 0, taken.stderr)
+                rt = Path(env["RUNNER_TEMP"]) / "guards"
+                self.assertEqual((rt / "agent-migrations").read_text(), "# main's list\n")
+                verify = run_bash(named(BASE, "publish", self.VERIFY)["run"], str(work), env)
+                if narrowed:
+                    self.assertNotEqual(verify.returncode, 0, verify.stdout)
+                    self.assertIn("b.txt", verify.stderr)
+                else:
+                    self.assertEqual(verify.returncode, 0, verify.stderr)
+
+    def test_publish_refuses_when_a_guard_is_missing_from_the_commit_it_is_built_on(self):
+        """No guard on PARENT is no guard at all: nothing is published, and
+        the reason reaches `report`."""
+        guards = step(BASE, "publish", "guards")
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, _, _ = self.scratch(tmp, lambda t: (t / "c.txt").write_text("c\n"),
+                                           lambda t: (t / "b.txt").write_text("b2\n"))
+            result, outputs, env = self.run_base(work, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            taken = run_bash(guards["run"], str(work), dict(env, GUARDS=guards["env"]["GUARDS"]))
+            self.assertNotEqual(taken.returncode, 0)
+            self.assertIn("problem=.github/agent-write-boundary could not be read from the commit the patch is "
+                          "built on", Path(env["GITHUB_OUTPUT"]).read_text())
+
+    def test_publish_falls_back_to_the_event_commit_and_says_so(self):
+        """A patch the default branch has moved under: built on the event's
+        commit, as before, and the composed body opens by saying so."""
+        def main_edit(t):
+            (t / "b.txt").write_text("b, main\n")
+
+        def patch_edit(t):
+            (t / "b.txt").write_text("b, patched\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, event, main = self.scratch(tmp, main_edit, patch_edit)
+            result, outputs, env = self.run_base(work, env)
+            self.assertEqual((result.returncode, outputs.get("rebased")), (0, "false"), result.stderr)
+            body = (work / ".agent-pr/pr-body.md").read_text()
+            self.assertTrue(body.startswith("> [!NOTE]\n> Built on `%s`, the commit this run started from: "
+                                            "the default branch moved and the patch does not apply on it" % event),
+                            body)
+            self.assertTrue(body.endswith("Body.\n\nCloses #29\n"), body)
+            self.assertEqual(env["PARENT"], "HEAD")
+            idx = dict(env, GIT_INDEX_FILE=str(Path(env["RUNNER_TEMP"]) / "agent.idx"))
+            for argv in (["git", "read-tree", "HEAD"],
+                         ["git", "apply", "--cached", "--whitespace=nowarn", ".agent/agent.patch"]):
+                subprocess.run(argv, cwd=work, env=idx, check=True, capture_output=True)
+            git, commit = self.build(work, env)
+            self.assertEqual(git("log", "-1", "--format=%P", commit), event)
+
+    def test_publish_refuses_when_the_default_branch_cannot_be_fetched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, _, _ = self.scratch(tmp, lambda t: (t / "c.txt").write_text("c\n"),
+                                           lambda t: (t / "b.txt").write_text("b2\n"))
+            result = run_bash(step(BASE, "publish", "base")["run"], str(work), dict(env, BASE="no-such-branch"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("problem=the default branch could not be fetched", Path(env["GITHUB_OUTPUT"]).read_text())
+
+    def test_publish_base_weakened_is_rejected(self):
+        """Each way the pushed index and the index the guards read can part:
+        a guard diffing against the event commit while the commit is built on
+        the default branch, the commit built on HEAD regardless, the base
+        never fetched, the check applying the patch to the real index, the
+        expression narrowed."""
+        def verify(w):
+            return named(w, "publish", self.VERIFY)
+
+        def boundary_on_head(w):
+            st = verify(w)
+            st["run"] = st["run"].replace('--name-only "$PARENT"', "--name-only HEAD", 1)
+
+        def tripwire_on_head(w):
+            st = self.tripwire(w)
+            st["run"] = st["run"].replace('--no-renames "$PARENT" >', "--no-renames HEAD >", 1)
+
+        def migrations_on_head(w):
+            st = step(w, "publish", "migrations")
+            st["run"] = st["run"].replace('agent-migration-check" "$PARENT"', 'agent-migration-check" HEAD', 1)
+
+        def commit_on_head(w):
+            st = step(w, "publish", "build")
+            st["run"] = st["run"].replace('-p "$PARENT"', "-p HEAD", 1)
+
+        def verified_on_head(w):
+            st = verify(w)
+            st["run"] = st["run"].replace('git read-tree "$PARENT"', "git read-tree HEAD", 1)
+
+        def one_step_on_main(w):
+            step(w, "publish", "build")["env"]["PARENT"] = "refs/remotes/origin/main"
+
+        def parent_elsewhere(w):
+            step(w, "publish", "cap")["env"]["PARENT"] = step(w, "publish", "build")["env"]["PARENT"]
+
+        def check_applies(w):
+            st = step(w, "publish", "base")
+            st["run"] = st["run"].replace("git apply --cached --check", "git apply --cached", 1)
+
+        def base_after_verify(w):
+            js = w["jobs"]["publish"]["steps"]
+            b = step(w, "publish", "base")
+            js.remove(b)
+            js.insert(js.index(step(w, "publish", "migrations")), b)
+
+        def no_note(w):
+            st = step(w, "publish", "base")
+            st["run"] = st["run"].replace("> .agent-pr/pr-body.md\n", "> /dev/null\n", 1)
+
+        def note_from_the_model(w):
+            st = step(w, "publish", "base")
+            st["run"] = st["run"].replace("body=$(< .agent-pr/pr-body.md)", "body=$(< .agent/pr-body.md)", 1)
+
+        def fetch_runs_a_program(w):
+            st = step(w, "publish", "base")
+            st["run"] = st["run"].replace("git fetch --no-tags", "git fetch --upload-pack=.agent/x --no-tags", 1)
+
+        def problem_unreported(w):
+            w["jobs"]["publish"]["outputs"]["problem"] = w["jobs"]["publish"]["outputs"]["problem"].replace(
+                "steps.base.outputs.problem || ", "", 1)
+
+        def guards_on_head(w):
+            st = step(w, "publish", "guards")
+            st["run"] = st["run"].replace('"$PARENT:.github/$name"', '"HEAD:.github/$name"', 1)
+
+        def guards_gone(w):
+            w["jobs"]["publish"]["steps"].remove(step(w, "publish", "guards"))
+
+        def guards_after_verify(w):
+            js = w["jobs"]["publish"]["steps"]
+            g = step(w, "publish", "guards")
+            js.remove(g)
+            js.insert(js.index(verify(w)) + 1, g)
+
+        def names_from_the_checkout(w):
+            step(w, "publish", "guards")["env"]["GUARDS"] = step(w, "publish", "guards")["env"]["GUARDS"].replace(
+                " agent-denied-names", "", 1)
+
+        def stale_boundary(w):
+            st = verify(w)
+            st["run"] = st["run"].replace(GUARD, STALE_GUARD, 1)
+
+        cases = ((guards_on_head, "takes every guard and its data from PARENT's tree"),
+                 (guards_gone, "takes every guard and its data from PARENT's tree"),
+                 (guards_after_verify, "takes every guard and its data from PARENT's tree"),
+                 (names_from_the_checkout, "takes every guard and its data from PARENT's tree"),
+                 (stale_boundary, "reads a guard or its data from the event checkout"),
+                 (boundary_on_head, "nothing follows $PARENT"),
+                 (tripwire_on_head, "scans .agent/ and the verified diff as text"),
+                 (migrations_on_head, "runs only known commands"),
+                 (commit_on_head, "commits the verified tree on PARENT"),
+                 (verified_on_head, "the verified index is built on PARENT"),
+                 (one_step_on_main, "all read the base as PARENT"),
+                 (parent_elsewhere, "all read the base as PARENT"),
+                 (check_applies, "chooses its base by the exact step"),
+                 (base_after_verify, "chooses its base by the exact step"),
+                 (no_note, "chooses its base by the exact step"),
+                 (note_from_the_model, "uses artifact `.agent/pr-body.md` only as patch"),
+                 (fetch_runs_a_program, "runs only known git subcommands"),
+                 (problem_unreported, "publish's problem output carries"))
+        for mutate, expect in cases:
+            with self.subTest(mutation=mutate.__name__):
+                workflow = copy.deepcopy(BASE)
+                mutate(workflow)
+                self.assertNotEqual(workflow, BASE, "the mutant changed nothing")
+                self.assert_fails_with(workflow, expect)
+        # The mutant the functional case exists for: the base never chosen as
+        # the default branch, and the run 36889292409 shape builds on the event.
+        mutant = step(BASE, "publish", "base")["run"].replace('echo "rebased=true"', 'echo "rebased=false"', 1)
+        self.assertNotEqual(mutant, step(BASE, "publish", "base")["run"])
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, _, _ = self.scratch(
+                tmp, lambda t: ((t / ".github/workflows").mkdir(parents=True),
+                                (t / ".github/workflows/x.yml").write_text("name: x\n")),
+                lambda t: (t / "b.txt").write_text("b2\n"))
+            result, outputs, _ = self.run_base(work, env, mutant)
+            self.assertEqual((result.returncode, outputs.get("rebased")), (0, "false"))
+
+    def test_the_migration_check_weakened_is_rejected(self):
+        """The append-only check — lot M's script, called here — on the index
+        the boundary read, against the default branch `base` fetched, after
+        the boundary and before the push, which nothing can skip or ignore."""
+        def gone(w):
+            w["jobs"]["publish"]["steps"].remove(step(w, "publish", "migrations"))
+
+        def conditional(w):
+            step(w, "publish", "migrations")["if"] = "needs.route.outputs.epic == 'true'"
+
+        def swallowed(w):
+            step(w, "publish", "migrations")["continue-on-error"] = True
+
+        def after_push(w):
+            js = w["jobs"]["publish"]["steps"]
+            m = step(w, "publish", "migrations")
+            js.remove(m)
+            js.insert(js.index(named(w, "publish", "Push the verified commit to a literal agent ref")) + 1, m)
+
+        def before_boundary(w):
+            js = w["jobs"]["publish"]["steps"]
+            m = step(w, "publish", "migrations")
+            js.remove(m)
+            js.insert(js.index(named(w, "publish", self.VERIFY)), m)
+
+        def clean_index(w):
+            st = step(w, "publish", "migrations")
+            st["run"] = st["run"].replace('export GIT_INDEX_FILE="$RUNNER_TEMP/agent.idx"\n', "")
+
+        def no_fetch(w):
+            st = step(w, "publish", "base")
+            st["run"] = st["run"].replace(
+                'git fetch --no-tags --quiet origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" || status=$?\n', "")
+
+        def stale_main(w):
+            st = step(w, "publish", "migrations")
+            st["run"] = st["run"].replace('"$PARENT" "refs/remotes/origin/$BASE"', '"$PARENT" HEAD')
+
+        def other_program(w):
+            st = step(w, "publish", "migrations")
+            st["run"] = st["run"].replace('python3 -I "$RUNNER_TEMP/guards/agent-migration-check"',
+                                          "python3 -I .agent/agent-migration-check")
+
+        def checkout_copy(w):
+            st = step(w, "publish", "migrations")
+            st["run"] = st["run"].replace('python3 -I "$RUNNER_TEMP/guards/agent-migration-check"',
+                                          "python3 -I .github/agent-migration-check")
+
+        def a_second_command(w):
+            st = step(w, "publish", "migrations")
+            st["run"] += "git read-tree HEAD\n"
+
+        cases = ((gone, "runs .github/agent-migration-check once"),
+                 (conditional, "is unconditional and cannot be ignored"),
+                 (swallowed, "is unconditional and cannot be ignored"),
+                 (after_push, "runs after the boundary, before the tripwire and the push"),
+                 (before_boundary, "runs after the boundary, before the tripwire and the push"),
+                 (clean_index, "reads the throwaway index the boundary read"),
+                 (no_fetch, "compares against the default branch as `base` fetched it"),
+                 (stale_main, "runs only known commands"),
+                 (other_program, "runs only known commands"),
+                 (checkout_copy, "reads a guard or its data from the event checkout"),
+                 (a_second_command, "reads the throwaway index the boundary read, and does nothing else"))
+        for mutate, expect in cases:
+            with self.subTest(mutation=mutate.__name__):
+                workflow = copy.deepcopy(BASE)
+                mutate(workflow)
+                self.assertNotEqual(workflow, BASE, "the mutant changed nothing")
+                self.assert_fails_with(workflow, expect)
+
+    def test_the_migration_check_is_handed_the_verified_index_and_both_commits(self):
+        """The step run as it is, with a stub of lot M's script in a scratch
+        tree: it sees the index the boundary built, PARENT and the fetched
+        default branch, and its refusal — exit 1, `problem=` on the output —
+        stops the step. The script itself is lot M's, with its own suite."""
+        run = step(BASE, "publish", "migrations")["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "rt/guards").mkdir(parents=True)
+            stub = ("import os, sys\n"
+                    "open(os.environ['STUB_LOG'], 'w').write(' '.join([os.environ.get('GIT_INDEX_FILE', '')]"
+                    " + sys.argv[1:]))\n"
+                    "if os.environ.get('STUB_REFUSE'):\n"
+                    "    open(os.environ['GITHUB_OUTPUT'], 'a').write('problem=refused by the stub\\n')\n"
+                    "    sys.exit(1)\n")
+            (t / "rt/guards/agent-migration-check").write_text(stub)
+            env = {"PATH": tool_path("python3"), "RUNNER_TEMP": str(t / "rt"), "PARENT": "refs/remotes/origin/main",
+                   "BASE": "main", "STUB_LOG": str(t / "log"), "GITHUB_OUTPUT": str(t / "out")}
+            result = run_bash(run, tmp, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((t / "log").read_text(),
+                             "%s/agent.idx refs/remotes/origin/main refs/remotes/origin/main" % (t / "rt"))
+            result = run_bash(run, tmp, dict(env, STUB_REFUSE="1"))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((t / "out").read_text(), "problem=refused by the stub\n")
+
+
 class Report(Checker):
     """The real report step, with a fake gh."""
 
     def run_report(self, **env_values):
         report = BASE["jobs"]["report"]["steps"][0]
+        # The step's literal values (the models by role); every expression is
+        # the test's to set.
+        literal = {k: str(v) for k, v in (report.get("env") or {}).items() if "${{" not in str(v)}
         with tempfile.TemporaryDirectory() as tmp:
             calls = Path(tmp) / "calls"
-            env = {"PATH": os.defpath, "GH_CALLS": str(calls), "ISSUE_NUMBER": "7",
+            env = {**literal, "PATH": os.defpath, "GH_CALLS": str(calls), "ISSUE_NUMBER": "7",
                    "RUN_URL": "https://example.invalid/run", "CONTRACT_PROBLEM": "",
                    "COLLECT_PROBLEM": "", "PUBLISH_PROBLEM": "", "PR_URL": "", "PICK_PROBLEM": "",
                    "RESERVE": "", "FALLBACK": "", "RUNTIME": "claude", "MODEL": "", "EPIC": "false",
-                   "LOTS": "", "MODEL_OUTCOME": "success", "STOP_REASON": "", "CHECKS_RESULT": "success",
+                   "LOTS": "", "FINISHED": "true", "MODEL_OUTCOME": "success", "STOP_REASON": "",
+                   "CI": "observed", "APP_WARNING": "",
                    **env_values}
             result = run_bash(report["run"], tmp, env, prefix=FAKE_GH)
             self.assertEqual(result.returncode, 0, result.stderr)
             return calls.read_text().replace("\0", " ")
+
+    def test_report_names_each_role_and_its_model(self):
+        for epic, runtime in (("false", "claude"), ("true", "claude"), ("false", "openrouter")):
+            with self.subTest(epic=epic, runtime=runtime):
+                calls = self.run_report(PR_URL="https://example.invalid/pr/1", EPIC=epic, RUNTIME=runtime,
+                                        MODEL="openai/gpt-5.3-codex", LOTS="1 2")
+                self.assertNotIn("pinned in the workflow", calls)
+                self.assertIn("review runs on `claude-opus-5-5`", calls)
+                if runtime == "claude":
+                    self.assertIn("built on `claude-sonnet-5-5`", calls)
+                if epic == "true":
+                    self.assertIn("integrated and lot-reviewed on `claude-opus-5-5`", calls)
 
     def test_report_names_a_contract_refusal_and_spends_nothing(self):
         calls = self.run_report(CONTRACT_PROBLEM="the issue has no `## Tests to land` section")
@@ -1592,6 +2405,14 @@ class Report(Checker):
         self.assertIn("picked unprobed", calls)
         self.assertIn("--remove-label agent:go", calls)
 
+    def test_report_repeats_what_the_readiness_check_could_not_read(self):
+        warning = "the `agent-lane` environment could not be read with route's token"
+        for extra in ({"PR_URL": "https://example.invalid/pr/1"}, {"PUBLISH_PROBLEM": "x"}, {}):
+            with self.subTest(**extra):
+                self.assertIn("Not checked before the run: " + warning + ".",
+                              self.run_report(APP_WARNING=warning, **extra))
+                self.assertNotIn("Not checked before the run", self.run_report(APP_WARNING="", **extra))
+
     def test_report_on_an_ordinary_token_says_nothing_of_a_reserve(self):
         for extra in ({"PR_URL": "https://example.invalid/pr/1"}, {}):
             with self.subTest(**extra):
@@ -1607,7 +2428,8 @@ class Report(Checker):
         self.assertIn("one per lot (12 13)", calls)
 
     def test_report_says_an_unfinished_run_did_not_finish_and_links_the_draft(self):
-        calls = self.run_report(PR_URL="https://pr/7", MODEL_OUTCOME="failure", STOP_REASON="error_max_turns")
+        calls = self.run_report(PR_URL="https://pr/7", FINISHED="false", MODEL_OUTCOME="failure",
+                                STOP_REASON="error_max_turns")
         self.assertIn("Not finished: the model step ended `failure`, result `error_max_turns`", calls)
         self.assertIn("salvaged as a draft, https://pr/7", calls)
         self.assertIn("nothing in it should be trusted as complete, and it closes nothing", calls)
@@ -1620,26 +2442,52 @@ class Report(Checker):
         # the issue only as a lowercase word.
         for forged in ("x`; Closes #5", "Error_max_turns", "error max", "error\nCloses #5"):
             with self.subTest(forged=forged):
-                calls = self.run_report(PR_URL="https://pr/7", MODEL_OUTCOME="failure", STOP_REASON=forged)
+                calls = self.run_report(PR_URL="https://pr/7", FINISHED="false", MODEL_OUTCOME="failure",
+                                        STOP_REASON=forged)
                 self.assertNotIn("Closes #5", calls)
                 self.assertNotIn(forged, calls)
                 self.assertIn("with no result recorded", calls)
-        calls = self.run_report(COLLECT_PROBLEM="the agent produced no change", MODEL_OUTCOME="failure")
+        calls = self.run_report(COLLECT_PROBLEM="the agent produced no change", FINISHED="false",
+                                MODEL_OUTCOME="failure")
         self.assertIn("Not implemented: the agent produced no change.", calls)
         self.assertIn("The run did not finish: the model step ended `failure`", calls)
 
-    def test_report_says_whether_the_checks_were_started(self):
+    def test_report_says_a_run_finished_past_its_cap_is_implemented(self):
+        """`finished` true although the model step failed: implemented, and
+        the comment says why the run shows red. The allow case beside it: a
+        plain finished run says nothing of it."""
+        calls = self.run_report(PR_URL="https://pr/7", FINISHED="true", MODEL_OUTCOME="failure",
+                                STOP_REASON="success")
+        self.assertIn("Implemented: https://pr/7", calls)
+        self.assertIn("Its model step ended `failure` although the run's own result read `success`", calls)
+        self.assertNotIn("Not finished", calls)
+        self.assertNotIn("--remove-label", calls)
         calls = self.run_report(PR_URL="https://pr/7")
         self.assertIn("Implemented: https://pr/7", calls)
-        self.assertIn("Its checks were started on the pushed commit (gate.yml, by dispatch)", calls)
-        self.assertNotIn("Approve workflows to run", calls)
+        self.assertNotIn("although the run's own result", calls)
+        # The draft is `finished`'s word, never the outcome read again.
+        calls = self.run_report(PR_URL="https://pr/7", FINISHED="false", MODEL_OUTCOME="success")
+        self.assertIn("Not finished", calls)
+
+    def test_report_says_whether_the_checks_were_observed(self):
+        calls = self.run_report(PR_URL="https://pr/7")
+        self.assertIn("Implemented: https://pr/7", calls)
+        self.assertIn("Its checks started on the pull request", calls)
         self.assertNotIn("--remove-label", calls)
-        for result in ("failure", "skipped", "cancelled", ""):
-            with self.subTest(result=result):
-                calls = self.run_report(PR_URL="https://pr/7", CHECKS_RESULT=result)
+        # verify-ci's three answers, and none at all when it did not run.
+        for ci, said in (("held", "Its checks are held for approval"),
+                         ("unobserved", "no `pull_request` run of gate.yml was observed"),
+                         # verify-ci did not run: no observation was made, so
+                         # the comment must not read as a verdict on CI.
+                         ("", "Whether its checks started was not checked")):
+            with self.subTest(ci=ci):
+                calls = self.run_report(PR_URL="https://pr/7", CI=ci)
                 self.assertIn("Implemented: https://pr/7", calls)
-                self.assertIn("could not be started by dispatch", calls)
-                self.assertIn("Approve workflows to run", calls)
+                self.assertIn(said, calls)
+                self.assertNotIn("Approve workflows to run", calls)
+                self.assertNotIn("by dispatch", calls)
+                if ci == "":
+                    self.assertNotIn("was observed", calls)
 
     def test_report_names_a_body_refusal_after_the_model(self):
         calls = self.run_report(PUBLISH_PROBLEM="the implementer wrote no pull request body, so none is composed")
@@ -1667,15 +2515,32 @@ class Report(Checker):
         def outcome_from_conclusion(wf):
             wf["jobs"]["report"]["steps"][0]["env"]["MODEL_OUTCOME"] = "${{ needs.agent.result }}"
 
+        def finished_from_one(wf):
+            wf["jobs"]["report"]["steps"][0]["env"]["FINISHED"] = "${{ needs.agent.outputs.finished }}"
+
+        def unfinished_off_the_outcome(wf):
+            st = wf["jobs"]["report"]["steps"][0]
+            st["run"] = st["run"].replace('if [ -n "$PR_URL" ] && [ "$FINISHED" != "true" ]; then',
+                                          'if [ -n "$PR_URL" ] && [ "$MODEL_OUTCOME" != "success" ]; then', 1)
+
+        def past_cap_unsaid(wf):
+            st = wf["jobs"]["report"]["steps"][0]
+            st["run"] = "\n".join(l for l in st["run"].split("\n")
+                                  if not l.strip().startswith('past_cap_note=" Its model step'))
+
         def checks_assumed(wf):
-            wf["jobs"]["report"]["steps"][0]["env"]["CHECKS_RESULT"] = "success"
+            wf["jobs"]["report"]["steps"][0]["env"]["CI"] = "observed"
+
+        def dispatch_heard(wf):
+            env = wf["jobs"]["report"]["steps"][0]["env"]
+            env["CHECKS_RESULT"] = "${{ needs.verify-ci.result }}"
 
         def unreduced(wf):
             st = wf["jobs"]["report"]["steps"][0]
             st["run"] = st["run"].replace('*[!abcdefghijklmnopqrstuvwxyz_]*) STOP_REASON="" ;;', "x) ;;")
 
         def deaf_to_checks(wf):
-            wf["jobs"]["report"]["needs"] = [n for n in wf["jobs"]["report"]["needs"] if n != "checks"]
+            wf["jobs"]["report"]["needs"] = [n for n in wf["jobs"]["report"]["needs"] if n != "verify-ci"]
 
         def no_fallback(wf):
             del wf["jobs"]["report"]["steps"][0]["env"]["FALLBACK"]
@@ -1688,7 +2553,11 @@ class Report(Checker):
                     (no_lots, "report reads PUBLISH_PROBLEM from exactly"),
                     (no_body, "report reads PUBLISH_PROBLEM from exactly"),
                     (outcome_from_conclusion, "report reads MODEL_OUTCOME from exactly"),
-                    (checks_assumed, "report reads CHECKS_RESULT from exactly"),
+                    (finished_from_one, "report reads FINISHED from exactly"),
+                    (unfinished_off_the_outcome, "report words a run unfinished exactly when"),
+                    (past_cap_unsaid, "says when a finished run's step failed"),
+                    (checks_assumed, "report reads CI from exactly"),
+                    (dispatch_heard, "report hears verify-ci's answer, not a dispatch's result"),
                     (unreduced, "report reduces the stop reason to a lowercase word"),
                     (deaf_to_checks, "job `report` hears route, every implementer"),
                     (no_fallback, "report reads FALLBACK from exactly"),
@@ -1717,11 +2586,27 @@ class Pick(Checker):
         def key_path(wf):
             step(wf, "route", "pick")["if"] = "steps.configured.outputs.ready == 'true'"
 
+        # The runtime decides which models a run requires: missing, or fixed
+        # to `claude`, the OpenRouter runtime would be probed on a dev model
+        # it never runs, and a slot exhausted only there refused for nothing.
+        def no_runtime(wf):
+            del step(wf, "route", "pick")["env"]["AGENT_RUNTIME"]
+
+        def fixed_runtime(wf):
+            step(wf, "route", "pick")["env"]["AGENT_RUNTIME"] = "claude"
+
         self.cases(((ignorable, "a refusal stops route"), (missing, "in that order"),
                     (inline, "picked by the tested script"), (wrong_slot, "each from its own secret"),
-                    (extra_secret, "token slots in its pick step"), (key_path, "never on the key path")))
+                    (extra_secret, "token slots in its pick step"), (key_path, "never on the key path"),
+                    (no_runtime, "and the runtime route selected"),
+                    (fixed_runtime, "and the runtime route selected")))
 
     def test_model_pin_drift_is_rejected(self):
+        def args_of(wf, job, old, new):
+            st = claude_step(wf, job)
+            self.assertIn(old, st["with"]["claude_args"])
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace(old, new)
+
         def drop_model_arg(wf):
             claude_step(wf, "agent")["with"]["claude_args"] = "--max-turns 80"
 
@@ -1729,25 +2614,68 @@ class Pick(Checker):
             claude_step(wf, "review")["with"]["claude_args"] += " --model claude-haiku-4-5"
 
         def literal_model(wf):
-            st = claude_step(wf, "agent-epic")
-            st["with"]["claude_args"] = st["with"]["claude_args"].replace(
-                "--model ${{ env.AGENT_MODEL }}", "--model claude-opus-5-5")
+            args_of(wf, "agent-epic", "--model ${{ env.AGENT_REVIEW_MODEL }}", "--model claude-opus-5-5")
 
-        def drop_route_model(wf):
-            del wf["jobs"]["route"]["env"]["AGENT_MODEL"]
+        def drop_route_dev(wf):
+            del wf["jobs"]["route"]["env"]["AGENT_DEV_MODEL"]
+
+        def drop_route_review(wf):
+            del wf["jobs"]["route"]["env"]["AGENT_REVIEW_MODEL"]
 
         def review_other_model(wf):
-            wf["jobs"]["review"]["env"]["AGENT_MODEL"] = "claude-haiku-4-5"
+            wf["jobs"]["review"]["env"]["AGENT_REVIEW_MODEL"] = "claude-haiku-4-5"
 
-        def epic_subagent_model(wf):
-            st = claude_step(wf, "agent-epic")
-            st["with"]["claude_args"] = st["with"]["claude_args"].replace(
-                '"model":"claude-opus-5-5","maxTurns":80', '"model":"claude-sonnet-5","maxTurns":80')
+        def agent_other_model(wf):
+            wf["jobs"]["agent"]["env"]["AGENT_DEV_MODEL"] = "claude-sonnet-4-5"
 
-        self.cases(((drop_model_arg, "the model runs on"), (second_model_arg, "the model runs on"),
-                    (literal_model, "the model runs on"), (drop_route_model, "route pins AGENT_MODEL"),
-                    (review_other_model, "runs the model route probes"),
-                    (epic_subagent_model, "sub-agent `lot-builder` has exactly its keys")))
+        def epic_dev_drift(wf):
+            wf["jobs"]["agent-epic"]["env"]["AGENT_DEV_MODEL"] = "claude-sonnet-4-5"
+
+        def leftover_one_model(wf):
+            wf["jobs"]["review"]["env"]["AGENT_MODEL"] = "claude-opus-5-5"
+
+        # Sonnet builds; Opus reviews and integrates. Each Claude step moved to
+        # the other role's model is a regression, though both are probed.
+        def agent_on_review(wf):
+            args_of(wf, "agent", "--model ${{ env.AGENT_DEV_MODEL }}", "--model ${{ env.AGENT_REVIEW_MODEL }}")
+
+        def orchestrator_on_dev(wf):
+            args_of(wf, "agent-epic", "--model ${{ env.AGENT_REVIEW_MODEL }}",
+                    "--model ${{ env.AGENT_DEV_MODEL }}")
+
+        def review_on_dev(wf):
+            args_of(wf, "review", "--model ${{ env.AGENT_REVIEW_MODEL }}", "--model ${{ env.AGENT_DEV_MODEL }}")
+
+        # Every role literal exchanged at once, so each copy still agrees with
+        # route: what refuses it is which family each role is.
+        def swapped(wf):
+            raw = yaml.safe_dump(wf).replace("claude-sonnet-5-5", "@@").replace(
+                "claude-opus-5-5", "claude-sonnet-5-5").replace("@@", "claude-opus-5-5")
+            wf.clear()
+            wf.update(yaml.safe_load(raw))
+
+        def report_drift(wf):
+            wf["jobs"]["report"]["steps"][0]["env"]["REVIEW_MODEL"] = "claude-sonnet-5-5"
+
+        def report_unnamed(wf):
+            del wf["jobs"]["report"]["steps"][0]["env"]["DEV_MODEL"]
+
+        self.cases(((drop_model_arg, "the Claude step in `agent` runs its role's model"),
+                    (second_model_arg, "the Claude step in `review` runs its role's model"),
+                    (literal_model, "the Claude step in `agent-epic` runs its role's model"),
+                    (drop_route_dev, "route pins AGENT_DEV_MODEL"),
+                    (drop_route_review, "route pins AGENT_REVIEW_MODEL"),
+                    (review_other_model, "job `review` carries its role's models"),
+                    (agent_other_model, "job `agent` carries its role's models"),
+                    (epic_dev_drift, "job `agent-epic` carries its role's models"),
+                    (leftover_one_model, "job `review` carries its role's models"),
+                    (agent_on_review, "the Claude step in `agent` runs its role's model"),
+                    (orchestrator_on_dev, "the Claude step in `agent-epic` runs its role's model"),
+                    (review_on_dev, "the Claude step in `review` runs its role's model"),
+                    (swapped, "the pick's dev model is a Sonnet model"),
+                    (swapped, "the pick's review model is an Opus model"),
+                    (report_drift, "report names the models the pick names"),
+                    (report_unnamed, "report names the models the pick names")))
 
     def test_warmup_mutants_are_rejected(self):
         def job(wf):
@@ -1764,7 +2692,7 @@ class Pick(Checker):
 
         def add_model(wf):
             job(wf)["steps"].append({"uses": "anthropics/claude-code-action@"
-                                     "756cc22e19660d20e8cc9496b4f242475a7f7790"})
+                                     "8ce9314fa9a404564fa7e954cd84f25bcba2b829"})
 
         def grant_write(wf):
             job(wf)["permissions"]["contents"] = "write"
@@ -1797,7 +2725,16 @@ class Pick(Checker):
             wf["permissions"] = {"contents": "read"}
 
         def other_model(wf):
-            job(wf)["env"]["AGENT_MODEL"] = "claude-haiku-4-5"
+            job(wf)["env"]["AGENT_DEV_MODEL"] = "claude-opus-5-5"
+
+        def one_model(wf):
+            del job(wf)["env"]["AGENT_DEV_MODEL"]
+
+        def openrouter_runtime(wf):
+            job(wf)["env"]["AGENT_RUNTIME"] = "openrouter"
+
+        def old_time(wf):
+            job(wf)["timeout-minutes"] = 5
 
         cases = ((add_trigger, "`schedule` and `workflow_dispatch` only"),
                  (add_model, "never invokes the model action"),
@@ -1811,7 +2748,10 @@ class Pick(Checker):
                  (swapped_slot, "each from its own secret"),
                  (no_timeout, "every job declares a timeout"),
                  (top_permissions, "agent-warmup.yml declares `permissions: {}`"),
-                 (other_model, "probes the model the lane runs"))
+                 (other_model, "probes the two models the lane runs"),
+                 (one_model, "handed the two models and the runtime"),
+                 (openrouter_runtime, "probes as the claude runtime"),
+                 (old_time, "has 10 minutes for four slots on two models"))
         for mutate, expect in cases:
             with self.subTest(mutation=mutate.__name__):
                 warm = copy.deepcopy(WARM)
@@ -2245,7 +3185,7 @@ class ReviewJob(Checker):
                     (conditional_model, "is conditional but the epic briefs and the diagnostics"),
                     (no_written_check, "fails when the model wrote no review"),
                     (upload_directory, "uploads only .agent-review/review.md"),
-                    (extra_env, "the review's env is the pinned model alone")))
+                    (extra_env, "the review's env is the review model alone")))
 
     def test_review_copy_step_mutants_are_rejected(self):
         def append(line):
@@ -2299,8 +3239,8 @@ class ReviewJob(Checker):
                     (set_review_args(replace=('--disallowedTools "Bash"', "")), "denies Bash outright"),
                     (set_review_args(replace=("--max-turns 150", "--max-turns 30")), "`--max-turns` in `review`"),
                     (set_review_args(replace=("--max-turns 150", "--max-turns 1500")), "`--max-turns` in `review`"),
-                    (set_review_args(replace=("--model ${{ env.AGENT_MODEL }}", "--model claude-haiku-4-5")),
-                     "the model runs on")))
+                    (set_review_args(replace=("--model ${{ env.AGENT_REVIEW_MODEL }}", "--model claude-haiku-4-5")),
+                     "the Claude step in `review` runs its role's model")))
 
     def test_review_input_mutants_are_rejected(self):
         def extra_input(wf):
@@ -2414,12 +3354,12 @@ class ReviewComments(Checker):
         self.assertEqual(self.posted(self.run_comment("openrouter", OPENROUTER_RESULT="success",
                                                       OPENROUTER_REVIEWED="true"),
                                      "posted-openrouter-review.md"), self.INERT)
-        self.assertEqual(self.create(RUNTIME="claude", MODEL_OUTCOME="success")[-1], self.INERT)
+        self.assertEqual(self.create(RUNTIME="claude", FINISHED="true")[-1], self.INERT)
 
     def create(self, **env_values):
         """The real `pr` step, with a fake gh: the one `gh pr create` call,
         its body file's text appended."""
-        calls = self.run_posting(step(BASE, "publish", "pr")["run"], [".agent-pr/pr-body.md"],
+        calls = self.run_posting(opening_runs(BASE), [".agent-pr/pr-body.md"],
                                  BASE="main", BRANCH="agent/issue-1-2", ISSUE_TITLE="t", **env_values)
         self.assertEqual(len(calls), 1, calls)
         self.assertEqual(calls[0][:2], ["pr", "create"])
@@ -2430,11 +3370,11 @@ class ReviewComments(Checker):
         """One rule: OpenCode wrote it, or the model step did not finish —
         absent counts as not finished. A finished Claude Code run, epic or
         not, opens ready for review: the allow case."""
-        for runtime, outcome, draft in (("claude", "success", False), ("openrouter", "success", True),
-                                        ("claude", "failure", True), ("openrouter", "failure", True),
-                                        ("claude", "cancelled", True), ("claude", "", True)):
-            with self.subTest(runtime=runtime, outcome=outcome):
-                call = self.create(RUNTIME=runtime, MODEL_OUTCOME=outcome)
+        for runtime, finished, draft in (("claude", "true", False), ("openrouter", "true", True),
+                                         ("claude", "false", True), ("openrouter", "false", True),
+                                         ("claude", "True", True), ("claude", "", True)):
+            with self.subTest(runtime=runtime, finished=finished):
+                call = self.create(RUNTIME=runtime, FINISHED=finished)
                 self.assertEqual("--draft" in call, draft)
                 self.assertEqual(call[-1], self.INERT)
 
@@ -2448,11 +3388,12 @@ class ReviewComments(Checker):
             (t / "agent").mkdir()
             (t / "agent/pr-body.md").write_text("Body. Closes #99, and **Fixes** #3.\n")
             env = {"PATH": tool_path("python3"), "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(t / "out"),
-                   "ISSUE_NUMBER": "29", "MODEL_OUTCOME": "success", "STOP_REASON": "", "REPRODUCTION": "false"}
+                   "ISSUE_NUMBER": "29", "FINISHED": "true", "MODEL_OUTCOME": "success", "STOP_REASON": "",
+                   "REPRODUCTION": "false"}
             result = run_bash(compose["run"], ROOT, env)
             self.assertEqual(result.returncode, 0, result.stderr)
             composed = (t / "body/pr-body.md").read_text()
-        calls = self.run_posting(step(BASE, "publish", "pr")["run"], [], RUNTIME="claude", MODEL_OUTCOME="success",
+        calls = self.run_posting(opening_runs(BASE), [], RUNTIME="claude", FINISHED="true",
                                  BASE="main", BRANCH="agent/issue-29-1", ISSUE_TITLE="t",
                                  _composed=composed)
         self.assertNotIn("--draft", calls[0])
@@ -2516,7 +3457,7 @@ class ReviewComments(Checker):
             order.insert(order.index(step(wf, "publish", "pr")), post)
 
         def review_as_pr_body(wf):
-            pr = step(wf, "publish", "pr")
+            pr = step(wf, "publish", "neutralise")
             pr["run"] = pr["run"].replace(".agent-pr/pr-body.md", ".agent-review/review.md", 1)
 
         def no_body_verdict(wf):
@@ -2602,16 +3543,22 @@ class ReviewComments(Checker):
 
         def unfinished_not_drafted(wf):
             st = step(wf, "publish", "pr")
-            st["run"] = st["run"].replace(' || [ "$MODEL_OUTCOME" != "success" ]', "")
+            st["run"] = st["run"].replace(' || [ "$FINISHED" != "true" ]', "")
 
         def outcome_from_a_file(wf):
-            step(wf, "publish", "pr")["env"]["MODEL_OUTCOME"] = "${{ needs.agent.outputs.collect_problem }}"
+            step(wf, "publish", "pr")["env"]["FINISHED"] = "${{ needs.agent.outputs.collect_problem }}"
 
         def outcome_from_one_implementer(wf):
-            step(wf, "publish", "pr")["env"]["MODEL_OUTCOME"] = "${{ needs.agent.outputs.model_outcome }}"
+            step(wf, "publish", "pr")["env"]["FINISHED"] = "${{ needs.agent.outputs.finished }}"
+
+        def the_outcome_again(wf):
+            st = step(wf, "publish", "pr")
+            st["env"]["MODEL_OUTCOME"] = ("${{ needs.agent.outputs.model_outcome || needs.agent-opencode.outputs"
+                                          ".model_outcome || needs.agent-epic.outputs.model_outcome }}")
+            st["run"] = st["run"].replace('[ "$FINISHED" != "true" ]', '[ "$MODEL_OUTCOME" != "success" ]', 1)
 
         def body_from_implementer(wf):
-            st = step(wf, "publish", "pr")
+            st = step(wf, "publish", "neutralise")
             st["run"] = st["run"].replace("< .agent-pr/pr-body.md", "< .agent/pr-body.md")
 
         def lots_body_always(wf):
@@ -3115,7 +4062,7 @@ class BodyJob(Checker):
             if model_body is not None:
                 (t / "agent/pr-body.md").write_text(model_body)
             env = {"PATH": tool_path("python3"), "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(t / "out"),
-                   "ISSUE_NUMBER": "29", "MODEL_OUTCOME": "success", "STOP_REASON": "",
+                   "ISSUE_NUMBER": "29", "FINISHED": "true", "MODEL_OUTCOME": "success", "STOP_REASON": "",
                    "REPRODUCTION": "false", **env_values}
             result = run_bash(compose["run"], ROOT, env)
             body = (t / "body/pr-body.md").read_text() if (t / "body/pr-body.md").exists() else None
@@ -3131,7 +4078,7 @@ class BodyJob(Checker):
         self.assertEqual(closing, ["Closes #29"], body)
 
     def test_body_job_opens_an_unfinished_run_with_the_lanes_note(self):
-        result, body, _ = self.compose("Body. Closes #99.\n", MODEL_OUTCOME="failure",
+        result, body, _ = self.compose("Body. Closes #99.\n", FINISHED="false", MODEL_OUTCOME="failure",
                                        STOP_REASON="error_max_turns", REPRODUCTION="true")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(body.startswith("> [!WARNING]\n> **This run did not finish.**"), body)
@@ -3141,13 +4088,24 @@ class BodyJob(Checker):
         self.assertIn("Refs #29 — this run did not finish", body)
 
     def test_a_missing_body_is_stood_in_for_only_when_the_run_did_not_finish(self):
-        result, body, _ = self.compose(None, MODEL_OUTCOME="failure")
+        result, body, _ = self.compose(None, FINISHED="false", MODEL_OUTCOME="failure")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("wrote no pull request body before the run stopped", body)
         result, body, output = self.compose(None)
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(body)
         self.assertEqual(output, "problem=the implementer wrote no pull request body, so none is composed\n")
+
+    def test_body_job_closes_the_issue_of_a_run_finished_past_its_cap(self):
+        """The real `body` step, handed a run finished past its turn cap: the
+        model step `failure`, its own result `success`, the implementer's
+        verdict `true`. The issue is closed and no note says it did not
+        finish — the verdict, not the outcome, decides."""
+        result, body, _ = self.compose("Body.\n", FINISHED="true", MODEL_OUTCOME="failure",
+                                       STOP_REASON="success", REPRODUCTION="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("did not finish", body)
+        self.assertIn("Closes #29", body.splitlines())
 
     def test_body_job_weakened_is_rejected(self):
         def secret(w):
@@ -3157,7 +4115,7 @@ class BodyJob(Checker):
             step(w, "body", "compose")["env"]["ISSUE_NUMBER"] = "${{ needs.agent.outputs.issue }}"
 
         def outcome_from_a_file(w):
-            step(w, "body", "compose")["env"]["MODEL_OUTCOME"] = "${{ needs.agent.outputs.collect_problem }}"
+            step(w, "body", "compose")["env"]["FINISHED"] = "${{ needs.agent.outputs.collect_problem }}"
 
         def ignorable(w):
             step(w, "body", "compose")["continue-on-error"] = True
@@ -3193,72 +4151,373 @@ class BodyJob(Checker):
                     (unreported, "job `body` hands its refusal to report")))
 
 
-class Checks(Checker):
-    """CI on the lane's pull request: one dispatch of gate.yml, on the branch
-    publish pushed, from a job holding `actions: write` alone."""
+class PublishAppToken(Checker):
+    """The App token is the credential of the push and of `gh pr create`, and
+    of nothing else; each mutant swaps a piece back or widens it."""
 
-    def test_checks_job_widened_or_moved_is_rejected(self):
-        def contents_write(w):
-            w["jobs"]["checks"]["permissions"]["contents"] = "write"
+    def test_publish_app_token_weakened_is_rejected(self):
+        def pub(w):
+            return w["jobs"]["publish"]["steps"]
+
+        def by_id(w, sid):
+            return next(s for s in pub(w) if s.get("id") == sid)
+
+        def push_step(w):
+            return named(w, "publish", "Push the verified commit to a literal agent ref")
+
+        def push_on_job_token(w):
+            env = push_step(w)["env"]
+            env["GIT_CONFIG_KEY_0"] = env["GIT_CONFIG_KEY_0"].replace(
+                "steps.app-token.outputs.token", "secrets.GITHUB_TOKEN")
+
+        def push_without_auth(w):
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                del push_step(w)["env"][k]
+
+        def pr_on_job_token(w):
+            by_id(w, "pr")["env"]["GH_TOKEN"] = "${{ secrets.GITHUB_TOKEN }}"
+
+        def persisted(w):
+            pub(w)[0]["with"]["persist-credentials"] = True
+
+        def persistence_dropped(w):
+            del pub(w)[0]["with"]["persist-credentials"]
+
+        def owner(w):
+            by_id(w, "app-token")["with"]["owner"] = "some-org"
+
+        def repositories(w):
+            by_id(w, "app-token")["with"]["repositories"] = "this,other"
+
+        def kept_after_the_job(w):
+            by_id(w, "app-token")["with"]["skip-token-revoke"] = "true"
+
+        def workflows_too(w):
+            by_id(w, "app-token")["with"]["permission-workflows"] = "write"
+
+        def issues_too(w):
+            by_id(w, "app-token")["with"]["permission-issues"] = "write"
+
+        def no_pull_requests(w):
+            del by_id(w, "app-token")["with"]["permission-pull-requests"]
+
+        def falls_back(w):
+            by_id(w, "app-token")["continue-on-error"] = True
+
+        def other_action(w):
+            by_id(w, "app-token")["uses"] = "tibdex/github-app-token@" + "0" * 40
+
+        def minted_before_the_guards(w):
+            st = by_id(w, "app-token")
+            pub(w).remove(st)
+            pub(w).insert(1, st)
+
+        def comment_on_app_token(w):
+            named(w, "publish", "Post the review on the pull request")["env"]["GH_TOKEN"] = \
+                "${{ steps.app-token.outputs.token }}"
+
+        def job_token_writes(w):
+            w["jobs"]["publish"]["permissions"]["contents"] = "write"
+
+        def secret_in_cap(w):
+            by_id(w, "cap")["env"]["X"] = "${{ secrets.AGENT_APP_PRIVATE_KEY }}"
+
+        def deprecated_app_id(w):
+            inputs = by_id(w, "app-token")["with"]
+            del inputs["client-id"]
+            inputs["app-id"] = "${{ secrets.AGENT_APP_ID }}"
+
+        def client_id_from_a_secret(w):
+            by_id(w, "app-token")["with"]["client-id"] = "${{ secrets.AGENT_APP_CLIENT_ID }}"
+
+        def no_mint_failure_path(w):
+            pub(w).remove(by_id(w, "app-token-failed"))
+
+        def mint_failure_on_any_failure(w):
+            by_id(w, "app-token-failed")["if"] = "failure()"
+
+        def mint_failure_says_the_error(w):
+            st = by_id(w, "app-token-failed")
+            st["run"] = st["run"].replace("could not be minted", "could not be minted: $ERR", 1)
+
+        def mint_failure_unreported(w):
+            w["jobs"]["publish"]["outputs"]["problem"] = w["jobs"]["publish"]["outputs"]["problem"].replace(
+                " || steps.app-token-failed.outputs.problem", "")
+
+        def neutralised_beside_the_token(w):
+            n = by_id(w, "neutralise")
+            by_id(w, "pr")["run"] = n["run"] + by_id(w, "pr")["run"]
+            pub(w).remove(n)
+
+        def neutraliser_given_the_token(w):
+            by_id(w, "neutralise")["env"] = {"GH_TOKEN": "${{ steps.app-token.outputs.token }}"}
+
+        def neutralised_after_the_mint(w):
+            n = by_id(w, "neutralise")
+            pub(w).remove(n)
+            pub(w).insert(pub(w).index(by_id(w, "pr")), n)
+
+        def token_as_output(w):
+            w["jobs"]["publish"]["outputs"]["token"] = "${{ steps.app-token.outputs.token }}"
+
+        def second_minter(w):
+            w["jobs"]["report"]["steps"].insert(0, copy.deepcopy(by_id(w, "app-token")))
+
+        def no_environment(w):
+            del w["jobs"]["publish"]["environment"]
+
+        def other_environment(w):
+            w["jobs"]["publish"]["environment"] = "production"
+
+        def base_fetch_without_auth(w):
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                del by_id(w, "base")["env"][k]
+
+        self.cases(((push_on_job_token, "the push in `publish` authenticates with the App token"),
+                    (push_without_auth, "the push in `publish` authenticates with the App token"),
+                    (pr_on_job_token, "`gh pr create` in `publish` runs on the App token"),
+                    (persisted, "checks out the default branch with history and persists no credential"),
+                    (persistence_dropped, "checks out the default branch with history and persists no credential"),
+                    (owner, "mints the App token once, for this repository"),
+                    (repositories, "mints the App token once, for this repository"),
+                    (kept_after_the_job, "mints the App token once, for this repository"),
+                    (workflows_too, "mints the App token once, for this repository"),
+                    (issues_too, "mints the App token once, for this repository"),
+                    (no_pull_requests, "mints the App token once, for this repository"),
+                    (falls_back, "mints the App token once, for this repository"),
+                    (other_action, "write job `publish` uses only known actions"),
+                    (minted_before_the_guards, "mints the App token after the last guard and before the push"),
+                    (comment_on_app_token,
+                     "hands the App token to the push and `gh pr create` and to nothing else"),
+                    (job_token_writes, "no job's own token writes contents"),
+                    (secret_in_cap, "names the App secrets in its token step alone"),
+                    (token_as_output, "hands the App token to no other job"),
+                    (second_minter, "the App secrets are named in publish's and resync's token steps"),
+                    (no_environment, "runs in the default-branch-only `agent-lane` environment"),
+                    (other_environment, "runs in the default-branch-only `agent-lane` environment"),
+                    (base_fetch_without_auth, "publish chooses its base by the exact step"),
+                    (deprecated_app_id, "mints the App token once, for this repository"),
+                    (client_id_from_a_secret, "mints the App token once, for this repository"),
+                    (no_mint_failure_path, "says why the App token could not be minted"),
+                    (mint_failure_on_any_failure, "says why the App token could not be minted"),
+                    (mint_failure_says_the_error, "says why the App token could not be minted"),
+                    (mint_failure_unreported, "publish's problem output carries"),
+                    (neutralised_beside_the_token, "makes the pull request body inert before the App token"),
+                    (neutraliser_given_the_token,
+                     "hands the App token to the push and `gh pr create` and to nothing else"),
+                    (neutralised_after_the_mint, "makes the pull request body inert before the App token")))
+
+    def test_a_mint_failure_reaches_the_issue_as_its_own_problem(self):
+        """The mint fails (no client ID, a wrong key, the App not installed):
+        its own fixed line is publish's problem, and report says the model ran
+        and nothing was published — not the catch-all about a branch."""
+        st = step(BASE, "publish", "app-token-failed")
+        self.assertEqual(st["if"], "failure() && steps.app-token.outcome == 'failure'")
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            result = run_bash(st["run"], tmp, {"PATH": os.defpath, "GITHUB_OUTPUT": str(output)})
+            self.assertEqual(result.returncode, 1)
+            lines = output.read_text().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("problem=the lane's GitHub App token could not be minted"), lines)
+        problem = lines[0].split("=", 1)[1]
+        self.assertNotIn("/", problem.replace("docs/agent-loop.md", ""))
+        calls = Report.run_report(self, PUBLISH_PROBLEM=problem)
+        self.assertIn("Not implemented: " + problem + ". The model had already run", calls)
+        self.assertNotIn("a branch may exist", calls)
+        # The allow case: no problem from publish is still the catch-all.
+        self.assertIn("a branch may exist", Report.run_report(self))
+
+    def test_a_job_running_model_or_branch_code_naming_an_app_secret_is_rejected(self):
+        for job in ("route", "agent", "agent-opencode", "agent-epic", "review", "openrouter-review",
+                    "lots", "body", "verify-ci", "report"):
+            with self.subTest(job=job):
+                def mutate(w, job=job):
+                    w["jobs"][job]["steps"][-1].setdefault("env", {})["X"] = \
+                        "${{ secrets.AGENT_APP_PRIVATE_KEY }}"
+                self.assert_fails_with(mutated(mutate), "job `%s` references exactly the secrets it may hold" % job)
+
+    def test_another_job_naming_the_environment_is_rejected(self):
+        def mutate(w):
+            w["jobs"]["report"]["environment"] = "agent-lane"
+        self.assert_fails_with(mutated(mutate), "job `report` names no environment")
+
+
+class VerifyCi(Checker):
+    """CI on the lane's pull request: verify-ci watches for gate.yml's
+    pull_request run on publish's commit, from a job holding `actions: read`
+    alone, and starts nothing."""
+
+    def test_verify_ci_widened_or_weakened_is_rejected(self):
+        def observe(w):
+            return w["jobs"]["verify-ci"]["steps"][0]
+
+        def actions_write(w):
+            w["jobs"]["verify-ci"]["permissions"]["actions"] = "write"
+
+        def contents_read(w):
+            w["jobs"]["verify-ci"]["permissions"]["contents"] = "read"
 
         def on_publish(w):
-            w["jobs"]["publish"]["permissions"]["actions"] = "write"
+            w["jobs"]["publish"]["permissions"]["actions"] = "read"
 
-        def other_workflow(w):
-            w["jobs"]["checks"]["steps"][0]["run"] = 'gh workflow run agent-implement.yml --ref "$BRANCH"'
+        def with_checkout(w):
+            w["jobs"]["verify-ci"]["steps"].insert(0, {"uses": w["jobs"]["publish"]["steps"][0]["uses"]})
 
-        def other_ref(w):
-            w["jobs"]["checks"]["steps"][0]["run"] = "gh workflow run gate.yml --ref main"
-
-        def branch_from_an_output(w):
-            w["jobs"]["checks"]["steps"][0]["env"]["BRANCH"] = "${{ needs.publish.outputs.branch }}"
-
-        def a_second_command(w):
-            w["jobs"]["checks"]["steps"][0]["run"] += "\ngh run list\n"
+        def with_secret(w):
+            observe(w)["env"]["X"] = "${{ secrets.AGENT_PAT }}"
 
         def before_publish(w):
-            w["jobs"]["checks"]["needs"] = ["route"]
-            w["jobs"]["checks"]["if"] = "${{ !cancelled() && needs.route.outputs.ready == 'true' }}"
+            w["jobs"]["verify-ci"]["needs"] = ["route"]
+            w["jobs"]["verify-ci"]["if"] = "${{ !cancelled() && needs.route.outputs.ready == 'true' }}"
 
         def implicit_success(w):
             # vela 03a70acd: a bare condition keeps the implicit success(),
             # which two always-skipped implementers make false on every run.
-            w["jobs"]["checks"]["if"] = "needs.publish.result == 'success'"
+            w["jobs"]["verify-ci"]["if"] = "needs.publish.result == 'success'"
 
         def always(w):
-            w["jobs"]["checks"]["if"] = "${{ always() }}"
+            w["jobs"]["verify-ci"]["if"] = "${{ always() }}"
 
-        def with_checkout(w):
-            w["jobs"]["checks"]["steps"].insert(0, {"uses": w["jobs"]["publish"]["steps"][0]["uses"]})
+        def held_accepted(w):
+            observe(w)["run"] = observe(w)["run"].replace('if [ "$held" != "0" ]; then', "if false; then", 1)
+
+        def any_event(w):
+            observe(w)["run"] = observe(w)["run"].replace(" --event pull_request", "", 1)
+
+        def any_commit(w):
+            observe(w)["run"] = observe(w)["run"].replace('select(.headSha == \\"$HEAD_SHA\\" and ', "select(", 1)
+
+        def other_workflow(w):
+            observe(w)["run"] = observe(w)["run"].replace("--workflow gate.yml", "--workflow agent-resync.yml", 1)
+
+        def unbounded(w):
+            observe(w)["env"]["POLL_ATTEMPTS"] = "1000"
+
+        def branch_from_an_output(w):
+            observe(w)["env"]["BRANCH"] = "${{ needs.publish.outputs.branch }}"
+
+        def dispatches(w):
+            observe(w)["run"] += 'gh workflow run gate.yml --ref "$BRANCH"\n'
 
         def no_timeout(w):
-            del w["jobs"]["checks"]["timeout-minutes"]
+            del w["jobs"]["verify-ci"]["timeout-minutes"]
 
         def a_service(w):
-            w["jobs"]["checks"]["services"] = {"x": {"image": "busybox"}}
+            w["jobs"]["verify-ci"]["services"] = {"x": {"image": "busybox"}}
 
-        def no_repo(w):
-            del w["jobs"]["checks"]["steps"][0]["env"]["GH_REPO"]
+        def unheard(w):
+            del w["jobs"]["report"]["steps"][0]["env"]["CI"]
 
-        self.cases(((contents_write, "job `checks` holds exactly actions: write"),
+        def no_commit_handed_over(w):
+            del w["jobs"]["publish"]["outputs"]["commit"]
+
+        self.cases(((actions_write, "job `verify-ci` holds exactly actions: read"),
+                    (contents_read, "job `verify-ci` holds exactly actions: read"),
                     (on_publish, "no other job holds an `actions` permission"),
-                    (other_workflow, "gh dispatching gate.yml on the literal branch"),
-                    (other_ref, "gh dispatching gate.yml on the literal branch"),
-                    (branch_from_an_output, "gh dispatching gate.yml on the literal branch"),
-                    (a_second_command, "gh dispatching gate.yml on the literal branch"),
-                    (before_publish, "runs after publish succeeded"),
+                    (with_checkout, "job `verify-ci` runs one step, no checkout and no action"),
+                    (with_secret, "job `verify-ci` holds no secret but its own token"),
+                    (before_publish, "job `verify-ci` runs after publish succeeded"),
                     (implicit_success, "past the skipped implementers"),
                     (always, "past the skipped implementers"),
-                    (with_checkout, "gh dispatching gate.yml on the literal branch"),
+                    (held_accepted, "refuses a held run before it counts any as observed"),
+                    (any_event, "reads only the pull_request runs of gate.yml on that commit"),
+                    (any_commit, "reads only the pull_request runs of gate.yml on that commit"),
+                    (other_workflow, "reads only the pull_request runs of gate.yml on that commit"),
+                    (unbounded, "job `verify-ci` runs one step, no checkout and no action"),
+                    (branch_from_an_output, "job `verify-ci` runs one step, no checkout and no action"),
+                    (dispatches, "reads only the pull_request runs of gate.yml on that commit"),
                     (no_timeout, "every job declares a timeout"),
                     (a_service, "starts no service containers"),
-                    (no_repo, "sets GH_REPO")))
+                    (unheard, "report reads CI from exactly"),
+                    (no_commit_handed_over, "publish hands verify-ci the commit it built and pushed")))
 
     def test_a_branch_publish_did_not_push_is_rejected(self):
         def mutate(w):
             st = named(w, "publish", "Push the verified commit to a literal agent ref")
             st["run"] = st["run"].replace("refs/heads/agent/issue-", "refs/heads/agent/run-")
-        self.assert_fails_with(mutated(mutate), "the branch `checks` dispatches on is the branch publish pushed")
+        self.assert_fails_with(mutated(mutate), "the branch `verify-ci` watches is the branch publish pushed")
+
+    def test_a_step_conclusion_read_in_an_expression_is_still_rejected(self):
+        """verify-ci's jq reads a workflow run's `.conclusion` from shell
+        text, which the pin now allows; a step's, read in an expression or a
+        bare `if:`, still fails it."""
+        def in_env(w):
+            collect(w, "agent")["env"]["X"] = "${{ steps.model.conclusion }}"
+
+        def in_if(w):
+            collect(w, "agent")["if"] = "steps.model.conclusion == 'success'"
+
+        self.cases(((in_env, "no expression in the lane reads a step's `conclusion`"),
+                    (in_if, "no expression in the lane reads a step's `conclusion`")))
+
+    # The observation itself: the step's own run, with `gh` stubbed to run the
+    # step's --jq over a fixture, so a filter that counts the wrong runs, or a
+    # held run read as started, fails here and not only in YAML.
+    VERIFY_FAKE_GH = """#!/usr/bin/env python3
+import os, subprocess, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_GH_LOG"], "a") as fh:
+    fh.write(" ".join(args) + "\\n")
+if os.environ.get("FAKE_RUNS_FAIL"):
+    sys.exit("fake gh: HTTP 502")
+sys.stdout.write(subprocess.run(["jq", "-r", args[args.index("--jq") + 1]], input=os.environ["FAKE_RUNS_JSON"],
+                                capture_output=True, text=True, check=True).stdout)
+"""
+
+    def run_verify(self, runs, run=None, fail=False):
+        st = BASE["jobs"]["verify-ci"]["steps"][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            (bindir / "gh").write_text(self.VERIFY_FAKE_GH)
+            (bindir / "gh").chmod(0o755)
+            out = Path(tmp) / "out"
+            out.write_text("")
+            env = {"PATH": "%s:%s" % (bindir, tool_path("jq", "python3")), "GITHUB_OUTPUT": str(out),
+                   "FAKE_GH_LOG": str(Path(tmp) / "gh.log"), "FAKE_RUNS_JSON": json.dumps(runs),
+                   "BRANCH": "agent/issue-7-70", "HEAD_SHA": "a" * 40, "POLL_ATTEMPTS": "2", "POLL_SECONDS": "0"}
+            if fail:
+                env["FAKE_RUNS_FAIL"] = "1"
+            result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run or st["run"]],
+                                    cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
+            outputs = dict(l.split("=", 1) for l in out.read_text().splitlines() if "=" in l)
+            log = Path(tmp) / "gh.log"
+            calls = log.read_text() if log.exists() else ""
+        return result, outputs.get("ci"), calls
+
+    def test_verify_ci_observes_refuses_held_and_bounds_its_poll(self):
+        sha = "a" * 40
+        started = [{"headSha": sha, "event": "pull_request", "status": "in_progress", "conclusion": ""}]
+        held = [{"headSha": sha, "event": "pull_request", "status": "completed", "conclusion": "action_required"},
+                {"headSha": sha, "event": "pull_request", "status": "in_progress", "conclusion": ""}]
+        elsewhere = [{"headSha": "b" * 40, "event": "pull_request", "status": "in_progress", "conclusion": ""},
+                     {"headSha": sha, "event": "workflow_dispatch", "status": "in_progress", "conclusion": ""}]
+        result, ci, calls = self.run_verify(started)
+        self.assertEqual((result.returncode, ci), (0, "observed"), result.stderr)
+        self.assertIn("run list --workflow gate.yml --branch agent/issue-7-70 --event pull_request", calls)
+        result, ci, _ = self.run_verify(held)
+        self.assertEqual((result.returncode, ci), (1, "held"), result.stderr)
+        self.assertIn("held for approval", result.stderr)
+        # Another commit's run, or a dispatched one, is not this pull request's.
+        result, ci, calls = self.run_verify(elsewhere)
+        self.assertEqual((result.returncode, ci), (1, "unobserved"), result.stderr)
+        self.assertEqual(calls.count("run list"), 2)
+        # An unreadable answer is no answer: the poll goes on, then gives up.
+        result, ci, calls = self.run_verify(started, fail=True)
+        self.assertEqual((result.returncode, ci), (1, "unobserved"), result.stderr)
+        self.assertEqual(calls.count("run list"), 2)
+        # A commit that is not hex never reaches the filter.
+        result, ci, calls = self.run_verify(started, run=BASE["jobs"]["verify-ci"]["steps"][0]["run"].replace(
+            "HEAD_SHA", "HEAD_SHA_UNSET"))
+        self.assertEqual((result.returncode, ci, calls), (1, "unobserved", ""), result.stderr)
+        # The mutant this test exists for: without the refusal, a held run
+        # reads as started.
+        run = BASE["jobs"]["verify-ci"]["steps"][0]["run"]
+        mutant = run.replace('if [ "$held" != "0" ]; then', "if false; then", 1)
+        self.assertNotEqual(mutant, run)
+        result, ci, _ = self.run_verify(held, run=mutant)
+        self.assertEqual((result.returncode, ci), (0, "observed"), result.stderr)
 
 
 GATE = ROOT / ".github/workflows/gate.yml"
@@ -3287,9 +4546,10 @@ def evaluate_with_gate(edit):
     raise AssertionError("checker did not report a verdict")
 
 
-class GateDispatch(Checker):
-    """gate.yml, dispatched by the lane: its trigger, no concurrency group, and the
-    two jobs posting a dispatched run's verdict as a commit status."""
+class Gate(Checker):
+    """gate.yml: pull requests and pushes to main, no dispatch, no concurrency
+    group, no job widening contents: read, its three jobs alone, and its
+    token on the action-pin verifier's step alone."""
 
     def assert_gate_fails_with(self, edit, expect):
         self.assertNotEqual(edit(READ_TEXT(GATE)), READ_TEXT(GATE))
@@ -3299,14 +4559,20 @@ class GateDispatch(Checker):
         self.assertTrue(any(expect in line for line in failures),
                         "no FAIL line contains %r:\n%s" % (expect, "\n".join(failures)))
 
-    def test_gate_not_dispatchable_or_widened_is_rejected(self):
-        pending = "  dispatched-pending:\n    name: gate (dispatched) pending\n    if: ${{ github.event_name == 'workflow_dispatch' }}\n"
-        verdict = "    if: ${{ always() && github.event_name == 'workflow_dispatch' }}\n"
-        call = 'gh api "repos/$REPO/statuses/$SHA"'
+    def test_the_gate_as_checked_in_passes(self):
+        status, output = evaluate_with_gate(lambda t: t)
+        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+
+    def test_gate_dispatchable_or_widened_is_rejected(self):
+        status_job = ("  dispatched-status:\n    name: gate (dispatched) verdict\n    runs-on: ubuntu-latest\n"
+                      "    timeout-minutes: 5\n    permissions:\n      statuses: write\n    steps:\n"
+                      "      - run: echo verdict\n")
         cases = (
-            (lambda t: t.replace("  workflow_dispatch:\n", ""), "runs on pull requests, on pushes to main and on a dispatch"),
-            (lambda t: t.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      ref:\n        type: string\n"),
-             "on a dispatch taking no input"),
+            (lambda t: t.replace("  push:\n    branches: [main]\n",
+                                 "  push:\n    branches: [main]\n  workflow_dispatch:\n", 1),
+             "gate.yml runs on pull requests and on pushes to main, and on nothing else: no dispatch"),
+            (lambda t: t.replace("  push:\n    branches: [main]\n", "  push:\n    branches: ['**']\n", 1),
+             "gate.yml runs on pull requests and on pushes to main, and on nothing else: no dispatch"),
             (lambda t: t.replace("\njobs:\n", "\nconcurrency:\n  group: gate-${{ github.ref }}\n  cancel-in-progress: false\n\njobs:\n", 1),
              "declares no concurrency group"),
             (lambda t: t.replace("  harness:\n", "  harness:\n    concurrency: gate-${{ github.ref }}\n", 1),
@@ -3317,103 +4583,34 @@ class GateDispatch(Checker):
              "every checkout in gate.yml persists no credential"),
             (lambda t: t.replace("actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803", "actions/checkout@v7", 1),
              "every action gate.yml uses is pinned to a commit SHA"),
-            (lambda t: t.replace(pending, "  dispatched-pending:\n    name: gate (dispatched) pending\n"),
-             "`dispatched-pending` runs only on a dispatch"),
-            (lambda t: t.replace(verdict, "    if: ${{ always() }}\n"), "`dispatched-status` runs only on a dispatch"),
-            (lambda t: t.replace(verdict, "    if: ${{ github.event_name == 'workflow_dispatch' }}\n"),
-             "`dispatched-status` runs only on a dispatch"),
-            (lambda t: t.replace("    permissions:\n      statuses: write\n",
-                                 "    permissions:\n      statuses: write\n      contents: write\n", 1),
-             "`dispatched-pending` holds exactly statuses: write"),
+            (lambda t: t.replace("permissions:\n  contents: read\n", "permissions:\n  contents: write\n", 1),
+             "gate.yml holds contents: read, and no job widens it"),
             (lambda t: t.replace("  harness:\n    name: make harness\n    runs-on: ubuntu-latest\n",
                                  "  harness:\n    name: make harness\n    runs-on: ubuntu-latest\n"
                                  "    permissions:\n      statuses: write\n", 1),
-             "no job widens it but the two status jobs"),
-            (lambda t: t.replace(call, 'gh api "repos/$REPO/statuses/main"'),
-             "posts one status, under its context, only on the run's commit"),
-            (lambda t: t.replace(call, call + ' -f x=y && gh api "repos/$REPO/git/refs"', 1),
-             "posts one status, under its context, only on the run's commit"),
-            (lambda t: t.replace('context="gate (dispatched)"', 'context="gate"'),
-             "posts one status, under its context, only on the run's commit"),
-            (lambda t: t.replace("          SHA: ${{ github.sha }}\n",
-                                 "          SHA: ${{ github.event.pull_request.head.sha }}\n", 1),
-             "is handed the repository, the commit and the run URL"),
-            (lambda t: t.replace("          NEEDS: ${{ toJSON(needs) }}\n",
-                                 "          NEEDS: ${{ toJSON(needs) }}\n          X_TOKEN: ${{ secrets.AGENT_PAT }}\n", 1),
-             "is handed the repository, the commit and the run URL"),
-            (lambda t: t.replace("needs: [dispatched-pending, harness, gate]", "needs: [dispatched-pending, harness]"),
-             "dispatched verdict waits on every other job"),
-            (lambda t: t.replace("      - name: Mark the dispatched gate pending on the commit\n",
-                                 "      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803\n"
-                                 "      - name: Mark the dispatched gate pending on the commit\n", 1),
-             "`dispatched-pending` runs one step, checks nothing out and runs no action"),
+             "gate.yml holds contents: read, and no job widens it"),
+            (lambda t: t.rstrip("\n") + "\n\n" + status_job, "gate.yml holds contents: read, and no job widens it"),
+            (lambda t: t.rstrip("\n") + "\n\n" + status_job, "gate.yml is exactly its three jobs"),
+            # The token reaches the verifier alone: not the suite step before
+            # it, not the job, not a verifier run that tolerates no resolver.
+            (lambda t: t.replace("      - run: bash .github/scripts/verify-action-pins.test.sh\n",
+                                 "      - run: bash .github/scripts/verify-action-pins.test.sh\n"
+                                 "        env:\n          GH_TOKEN: ${{ github.token }}\n", 1),
+             "gate.yml hands its token to one step"),
+            (lambda t: t.replace("verify-action-pins.sh --require-resolution", "verify-action-pins.sh", 1),
+             "gate.yml hands its token to one step"),
+            (lambda t: t.replace("    name: action pins\n",
+                                 "    name: action pins\n    env:\n      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n", 1),
+             "gate.yml sets no token at workflow or job scope"),
+            (lambda t: t.replace("      - run: make harness\n",
+                                 "      - run: make harness\n        env:\n          K: ${{ secrets.AGENT_PAT }}\n", 1),
+             "gate.yml holds no secret but its own token"),
+            (lambda t: t.replace("name: gate\n", "name: Gate\n", 1),
+             "the workflow the resync's workflow_run names is gate.yml's own name"),
         )
         for edit, expect in cases:
             with self.subTest(expect=expect):
                 self.assert_gate_fails_with(edit, expect)
-
-    # The dispatched verdict: its own run text, executed against `needs`
-    # fixtures with `gh` stubbed, since a mapping that posts success on a
-    # failed run would pass every structural check above (vela 62603a93).
-    VERDICT_CASES = (
-        ("all success", {"harness": "success", "gate": "success", "dispatched-pending": "success"},
-         "success", "every job passed"),
-        ("a failure and a cancel", {"harness": "failure", "gate": "cancelled", "dispatched-pending": "success"},
-         "failure", "failed: harness"),
-        ("one skipped", {"harness": "success", "gate": "skipped"}, "error", "did not finish: gate"),
-        ("one cancelled", {"harness": "cancelled"}, "error", "did not finish: harness"),
-    )
-
-    def run_verdict(self, run, results):
-        with tempfile.TemporaryDirectory() as tmp:
-            bindir = Path(tmp) / "bin"
-            bindir.mkdir()
-            gh = bindir / "gh"
-            gh.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$GH_ARGS"\n')
-            gh.chmod(0o755)
-            args = Path(tmp) / "args"
-            env = {"PATH": "%s:%s" % (bindir, tool_path("jq")), "GH_ARGS": str(args),
-                   "REPO": "o/r", "SHA": "abc123", "RUN_URL": "https://example.invalid/run/1",
-                   "NEEDS": json.dumps({k: {"result": v, "outputs": {}} for k, v in results.items()})}
-            result = run_bash(run, tmp, env)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            lines = args.read_text().splitlines()
-        fields = dict(l.split("=", 1) for l in lines if "=" in l and not l.startswith("repos/"))
-        return lines, fields
-
-    def verdict_mismatches(self, run):
-        """Every case whose posted state, context or description is wrong, by name."""
-        wrong = []
-        for name, results, state, description in self.VERDICT_CASES:
-            lines, fields = self.run_verdict(run, results)
-            if (lines[:2] != ["api", "repos/o/r/statuses/abc123"] or fields.get("state") != state
-                    or fields.get("context") != "gate (dispatched)"
-                    or fields.get("target_url") != "https://example.invalid/run/1"
-                    or description not in fields.get("description", "")):
-                wrong.append(name)
-        return wrong
-
-    def verdict_run(self):
-        return yaml.safe_load(READ_TEXT(GATE))["jobs"]["dispatched-status"]["steps"][0]["run"]
-
-    def test_dispatched_verdict_maps_every_result(self):
-        self.assertEqual(self.verdict_mismatches(self.verdict_run()), [])
-
-    def test_dispatched_verdict_mapping_mutants_are_caught(self):
-        run = self.verdict_run()
-        mutants = (("misspelt result", '.value.result == "failure"', '.value.result == "failed"'),
-                   ("success first", 'if [ -n "$failed" ]; then', 'if [ -z "$failed" ]; then\n'
-                    '  state=success description="every job passed"\nelif [ -n "$failed" ]; then'))
-        for name, old, new in mutants:
-            with self.subTest(mutant=name):
-                self.assertIn(old, run)
-                self.assertNotEqual(self.verdict_mismatches(run.replace(old, new, 1)), [])
-
-    def test_the_pending_status_is_posted_on_the_runs_commit(self):
-        run = yaml.safe_load(READ_TEXT(GATE))["jobs"]["dispatched-pending"]["steps"][0]["run"]
-        lines, fields = self.run_verdict(run, {})
-        self.assertEqual(lines[:2], ["api", "repos/o/r/statuses/abc123"])
-        self.assertEqual((fields.get("state"), fields.get("context")), ("pending", "gate (dispatched)"))
 
 
 class FormatterGrant(Checker):
@@ -3503,12 +4700,30 @@ class EpicMode(GitFixtures, Checker):
                     (args("work the brief asks for that is missing, ", ""),
                      "looks for work the brief asks for that is missing"),
                     (settings('"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1",', ""),
-                     "the read fence and its six variables"),
-                    (settings('"CLAUDE_CODE_SUBAGENT_MODEL_FORCE":"1",', ""),
-                     "the read fence and its six variables"),
-                    (settings('"CLAUDE_CODE_SUBAGENT_MODEL":"claude-opus-5-5"',
-                              '"CLAUDE_CODE_SUBAGENT_MODEL":"claude-sonnet-5"'),
-                     "the read fence and its six variables")))
+                     "the read fence and its four variables"),
+                    # FORCE puts every sub-agent on one model over its
+                    # definition, so it coming back is the regression now,
+                    # with or without its model.
+                    (settings('"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH":"1",',
+                              '"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH":"1","CLAUDE_CODE_SUBAGENT_MODEL":'
+                              '"claude-opus-5-5","CLAUDE_CODE_SUBAGENT_MODEL_FORCE":"1",'),
+                     "no CLAUDE_CODE_SUBAGENT_MODEL variable"),
+                    (settings('"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH":"1",',
+                              '"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH":"1","CLAUDE_CODE_SUBAGENT_MODEL_FORCE":"1",'),
+                     "no CLAUDE_CODE_SUBAGENT_MODEL variable"),
+                    # Each sub-agent on the other role's model, or on a
+                    # literal or alias the pick never probed.
+                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":80',
+                          '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80'),
+                     "sub-agent `lot-builder` runs its role's model"),
+                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":80', '"model":"sonnet","maxTurns":80'),
+                     "sub-agent `lot-builder` runs its role's model"),
+                    (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
+                          '"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":30'),
+                     "sub-agent `lot-reviewer` runs its role's model"),
+                    (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
+                          '"model":"claude-opus-5-5","maxTurns":30'),
+                     "sub-agent `lot-reviewer` runs its role's model")))
 
     def test_single_issue_grant_is_not_widened_by_epic_mode(self):
         def mutate(wf):
@@ -3635,7 +4850,7 @@ class EpicMode(GitFixtures, Checker):
             (t / ".agent/briefs/12.md").write_text("brief\n")
             (t / ".agent/review-lot-12.diff").write_text("the lot's diff\n")
             (t / ".agent/red-run-12.txt").write_text("$ make test\nexit 1\n")
-            env.update(BASE=base, RED_LOTS="12", MODEL_OUTCOME="success")
+            env.update(BASE=base, RED_LOTS="12", MODEL_OUTCOME="success", FINISHED="true")
             result = run_bash(collect(BASE, "agent-epic")["run"], tmp, env)
             self.assertEqual(result.returncode, 0, result.stderr)
             patch_text = (t / ".agent/agent.patch").read_text()
@@ -3649,6 +4864,54 @@ class EpicMode(GitFixtures, Checker):
             # The reviewers' evidence rides in the artefact.
             self.assertTrue((t / ".agent/review-lot-12.diff").exists())
             self.assertFalse((t / ".agent/lots.txt").exists())
+
+    def test_epic_prompts_without_the_claim_rule_are_rejected(self):
+        """The orchestrator makes a builder's out-of-lot edit and claims it; the
+        builder only reports the need. Either losing the rule, or its limit,
+        fails the suite."""
+        def model(w):
+            return next(s for s in w["jobs"]["agent-epic"]["steps"]
+                        if "claude-code-action" in s.get("uses", ""))["with"]
+
+        for cut in ("you make that edit once its wave has returned",
+                    "append one line per such file to .agent/claims.txt",
+                    "Never claim a file another lot owns, built or skipped, or a registry file",
+                    "never counts it as the lot having landed"):
+            with self.subTest(cut=cut):
+                workflow = copy.deepcopy(BASE)
+                w = model(workflow)
+                flat = " ".join(w["prompt"].split())
+                self.assertIn(cut, flat)
+                w["prompt"] = flat.replace(cut, "do as you see fit", 1)
+                self.assert_fails_with(workflow, "the orchestrator makes a builder's out-of-lot edit itself")
+        for cut in ("do not write it", "and the caller makes it and claims it for your lot",
+                    "Never ask this for a file another lot owns or a registry file"):
+            with self.subTest(cut=cut):
+                workflow = copy.deepcopy(BASE)
+                w = model(workflow)
+                self.assertIn(cut, w["claude_args"])
+                w["claude_args"] = w["claude_args"].replace(cut, "do as you see fit", 1)
+                self.assert_fails_with(workflow, "the lot builder never writes a file outside its Owns")
+
+    def test_the_claim_deny_list_handed_to_the_model_is_rejected(self):
+        for added in ('cp "$RUNNER_TEMP/epic/claims-deny.json" .agent/claims-deny.json',
+                      'cp -R "$RUNNER_TEMP/epic/." .agent/route'):
+            with self.subTest(added=added):
+                workflow = copy.deepcopy(BASE)
+                st = step(workflow, "agent-epic", "snapshot")
+                st["run"] = st["run"] + added + "\n"
+                self.assert_fails_with(workflow, "the claim deny-list never reaches the model")
+        workflow = copy.deepcopy(BASE)
+        model = step(workflow, "agent-epic", "model")
+        model["with"]["prompt"] += " Read $RUNNER_TEMP/epic/claims-deny.json too."
+        self.assert_fails_with(workflow, "the claim deny-list never reaches the model")
+
+    def test_the_claim_deny_list_left_on_the_implementer_runner_is_rejected(self):
+        workflow = copy.deepcopy(BASE)
+        st = step(workflow, "agent-epic", "snapshot")
+        st["run"] = st["run"].replace('rm -f "$RUNNER_TEMP/epic/claims-deny.json"\n', "", 1)
+        self.assertNotEqual(workflow, BASE)
+        self.assert_fails_with(workflow, "deletes the claim deny-list from its runner before the model")
 
     def test_lots_job_weakened_is_rejected(self):
         def token_job_wide(w):
@@ -3664,16 +4927,27 @@ class EpicMode(GitFixtures, Checker):
             job_steps(w, "lots").insert(1, {"name": "x", "run": "bash .agent/setup.sh"})
 
         def writes(w):
-            w["jobs"]["lots"]["permissions"] = {"contents": "write", "issues": "read"}
+            w["jobs"]["lots"]["permissions"]["contents"] = "write"
 
         def issues_write(w):
-            w["jobs"]["lots"]["permissions"] = {"contents": "read", "issues": "write"}
+            w["jobs"]["lots"]["permissions"]["issues"] = "write"
+
+        def prs_write(w):
+            w["jobs"]["lots"]["permissions"]["pull-requests"] = "write"
+
+        # A merged pull request listed in the epic's Tasks reads as unreadable
+        # without it, and the epic never closes by a merge.
+        def no_prs(w):
+            del w["jobs"]["lots"]["permissions"]["pull-requests"]
 
         def outcome_unheard(w):
             del step(w, "lots", "check")["env"]["MODEL_OUTCOME"]
 
+        def finished_unheard(w):
+            del step(w, "lots", "check")["env"]["FINISHED"]
+
         def outcome_from_a_file(w):
-            step(w, "lots", "check")["env"]["MODEL_OUTCOME"] = "${{ needs.agent-epic.outputs.collect_problem }}"
+            step(w, "lots", "check")["env"]["FINISHED"] = "${{ needs.agent-epic.outputs.collect_problem }}"
 
         def a_status_file(w):
             js = job_steps(w, "lots")
@@ -3685,9 +4959,12 @@ class EpicMode(GitFixtures, Checker):
                     (another_secret, "job `lots` references no secret but its own read token"),
                     (ignorable, "runs the tested script and nothing else, unconditionally"),
                     (extra_run, "runs the tested script and nothing else, unconditionally"),
-                    (writes, "job `lots` holds exactly contents: read and issues: read"),
-                    (issues_write, "job `lots` holds exactly contents: read and issues: read"),
+                    (writes, "job `lots` holds exactly contents: read, issues: read and pull-requests: read"),
+                    (issues_write, "job `lots` holds exactly contents: read, issues: read and pull-requests: read"),
+                    (prs_write, "job `lots` holds exactly contents: read, issues: read and pull-requests: read"),
+                    (no_prs, "job `lots` holds exactly contents: read, issues: read and pull-requests: read"),
                     (outcome_unheard, "runs the tested script and nothing else, unconditionally"),
+                    (finished_unheard, "runs the tested script and nothing else, unconditionally"),
                     (outcome_from_a_file, "runs the tested script and nothing else, unconditionally"),
                     (a_status_file, "no step writes or reads a lot status file")))
 
@@ -3714,6 +4991,7 @@ class EpicMode(GitFixtures, Checker):
                     env = {"PATH": tool_path("git", "python3"), "RUNNER_TEMP": tmp,
                            "GITHUB_OUTPUT": str(t / "out"), "GITHUB_STEP_SUMMARY": str(t / "summary"),
                            "HOME": tmp, "GH_TOKEN": "", "GH_REPO": "not a repository",
+                           "FINISHED": "true" if outcome == "success" else "false",
                            "MODEL_OUTCOME": outcome, "STOP_REASON": ""}
                     # Its own repository: `lots` applies the patch to a throwaway
                     # index, and git writes that index's blobs into the object
@@ -3736,6 +5014,864 @@ class EpicMode(GitFixtures, Checker):
                         self.assertEqual(result.returncode, 0, result.stderr)
                         body = (t / "lots/pr-body.md").read_text()
                         self.assertEqual("Closes #10" in body.splitlines(), outcome == "success", body)
+
+
+def evaluate_files(overrides):
+    """The real checker, with whole files replaced by in-memory text."""
+    def read_text(path, *args, **kwargs):
+        return overrides[Path(path)] if Path(path) in overrides else READ_TEXT(path, *args, **kwargs)
+
+    output = io.StringIO()
+    with patch.object(Path, "read_text", read_text), \
+            patch.object(sys, "argv", [str(SUITE), str(ROOT)]), \
+            contextlib.redirect_stdout(output):
+        try:
+            exec(compile(PROGRAM, str(SUITE), "exec"), {"__name__": "__main__"})
+        except SystemExit as exc:
+            return exc.code, output.getvalue()
+    raise AssertionError("checker did not report a verdict")
+
+
+class Resync(unittest.TestCase):
+    """agent-resync.yml: each pin with a mutant that must lose it, and the
+    checked-in merge and conflict steps run against a scratch repository and a
+    fake gh — git and gh being all they run."""
+
+    BASE_DOC = yaml.safe_load(RESYNC.read_text())
+
+    def assert_resync_fails_with(self, mutate, substring, path=RESYNC, base=None):
+        base = self.BASE_DOC if base is None else base
+        doc = copy.deepcopy(base)
+        mutate(doc)
+        self.assertNotEqual(doc, base, "the mutant changed nothing")
+        status, output = evaluate_files({path: yaml.safe_dump(doc)})
+        failures = [line for line in output.splitlines() if "FAIL" in line]
+        self.assertNotEqual(status, 0, output)
+        self.assertTrue(any(substring in line for line in failures),
+                        "no FAIL line contains %r:\n%s" % (substring, "\n".join(failures)))
+
+    def test_current_resync_remains_allowed(self):
+        status, output = evaluate_files({RESYNC: RESYNC.read_text()})
+        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+
+    def test_resync_weakened_is_rejected(self):
+        def run_of(doc, job="resync"):
+            return doc["jobs"][job]["steps"][-1]
+
+        def token(doc):
+            return doc["jobs"]["resync"]["steps"][1]
+
+        def on(doc):
+            return doc.pop(True, None) or doc.pop("on")
+
+        def npm(doc):
+            run_of(doc)["run"] = "npm ci\n" + run_of(doc)["run"]
+
+        def bash(doc):
+            run_of(doc)["run"] += "bash ./scripts/after-merge.sh\n"
+
+        def forced(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace("git push origin", "git push --force origin", 1)
+
+        def worktree_merge(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace(
+                'git merge-tree --write-tree "$head" "$MAIN"', 'git merge --no-edit "$MAIN"', 1)
+
+        def checkout(doc):
+            run_of(doc)["run"] = 'git checkout "$branch"\n' + run_of(doc)["run"]
+
+        def job_token_writes(doc):
+            doc["jobs"]["resync"]["permissions"]["contents"] = "write"
+
+        def model_key(doc):
+            run_of(doc)["env"]["ANTHROPIC_API_KEY"] = "${{ secrets.ANTHROPIC_API_KEY }}"
+
+        def forks(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace("select(.isCrossRepository == false) | ", "", 1)
+
+        def unbounded(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace('[ "$i" -ge 10 ]', '[ "$i" -ge 1000 ]', 1)
+
+        def any_base(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace('--base "$BASE" ', "", 1)
+
+        def main_hardcoded(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace("env.BASE", '"main"', 1)
+
+        def base_from_elsewhere(doc):
+            run_of(doc)["env"]["BASE"] = "main"
+
+        def base_from_the_event(doc):
+            run_of(doc)["env"]["BASE"] = "${{ github.event.repository.default_branch }}"
+
+        def conflicts_base_from_the_event(doc):
+            run_of(doc, "conflicts")["env"]["BASE"] = "${{ github.event.repository.default_branch }}"
+
+        def empty_base_accepted(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace(' || [ -z "$BASE" ]', "", 1)
+
+        def unread_base_runs_on(doc):
+            run_of(doc, "conflicts")["run"] = run_of(doc, "conflicts")["run"].replace("  exit 1\n", "  true\n", 1)
+
+        def push_to_any_branch(doc):
+            doc["jobs"]["resync"]["if"] = doc["jobs"]["resync"]["if"].replace(
+                "github.event_name == 'push' && github.ref == format('refs/heads/{0}', "
+                "github.event.repository.default_branch)", "github.event_name == 'push'", 1)
+
+        def fork_gate_runs(doc):
+            doc["jobs"]["resync"]["if"] = doc["jobs"]["resync"]["if"].replace(
+                "&& github.event.workflow_run.head_repository.full_name == github.repository ", "", 1)
+
+        def any_branch_gate_runs(doc):
+            doc["jobs"]["resync"]["if"] = doc["jobs"]["resync"]["if"].replace(
+                "&& startsWith(github.event.workflow_run.head_branch, 'agent/issue-')", "", 1)
+
+        def any_event(doc):
+            doc["jobs"]["resync"]["if"] = doc["jobs"]["resync"]["if"].replace(
+                " || github.event_name == 'schedule'", " || github.event_name != ''", 1)
+
+        def no_retry(doc):
+            o = on(doc)
+            del o["workflow_run"]
+            doc["on"] = o
+
+        def no_schedule(doc):
+            o = on(doc)
+            del o["schedule"]
+            doc["on"] = o
+
+        def any_branch_finishing(doc):
+            o = on(doc)
+            del o["workflow_run"]["branches"]
+            doc["on"] = o
+
+        def other_workflow_run(doc):
+            o = on(doc)
+            o["workflow_run"]["workflows"] = ["CI"]
+            doc["on"] = o
+
+        def dispatch(doc):
+            doc["on"] = dict(on(doc), workflow_dispatch={})
+
+        def prt(doc):
+            doc["on"] = dict(on(doc), pull_request_target={})
+
+        def skipped_runs_share_the_group(doc):
+            doc["concurrency"]["group"] = "agent-resync"
+
+        def guard_removed(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace(
+                'if ! git diff --quiet "$MAIN" "$tree" -- .github/; then', "if false; then", 1)
+
+        def guard_on_workflows_only(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace(
+                '"$tree" -- .github/; then', '"$tree" -- .github/workflows; then', 1)
+
+        def guard_against_the_head(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace(
+                'git diff --quiet "$MAIN" "$tree"', 'git diff --quiet "$head" "$tree"', 1)
+
+        def guard_after_the_commit(doc):
+            r = run_of(doc)["run"]
+            guard = ('  if ! git diff --quiet "$MAIN" "$tree" -- .github/; then\n'
+                     '    echo "#$pr: the merge\'s .github/ would differ from $BASE\'s; nothing is pushed"\n'
+                     '    github="$github $pr:$head"\n    continue\n  fi\n')
+            self.assertIn(guard, r)
+            r = r.replace(guard, "", 1)
+            at = r.index("  # Never forced:")
+            run_of(doc)["run"] = r[:at] + guard + r[at:]
+
+        def unchecked_name(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace(
+                ' || ! [[ "$branch" =~ ^agent/issue-[0-9]+-[0-9]+$ ]]', "", 1)
+
+        def every_push(doc):
+            run_of(doc, "conflicts")["run"] = run_of(doc, "conflicts")["run"].replace(
+                'if [ -n "$seen" ]; then', "if false; then", 1)
+
+        def interpolated(doc):
+            run_of(doc)["run"] = 'echo "${{ github.event.head_commit.message }}"\n' + run_of(doc)["run"]
+
+        def open_top(doc):
+            del doc["permissions"]
+
+        def cancels(doc):
+            doc["concurrency"]["cancel-in-progress"] = True
+
+        def other_identity(doc):
+            run_of(doc)["env"]["GIT_AUTHOR_NAME"] = "someone"
+
+        def matrix(doc):
+            doc["jobs"]["resync"]["strategy"] = {"matrix": {"b": ["x"]}}
+
+        def restarts_running_gate(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace('if [ "$running" != "0" ]; then', "if false; then", 1)
+
+        def any_head_running(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace('select(.headSha == \\"$head\\" and ', "select(", 1)
+
+        def dispatched_only(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace(
+                "--workflow gate.yml --branch", "--workflow gate.yml --event workflow_dispatch --branch", 1)
+
+        def another_workflow(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace("--workflow gate.yml", "--workflow pr-checks.yml", 1)
+
+        def unread_is_none(doc):
+            run_of(doc)["run"] = run_of(doc)["run"].replace(
+                'could not be read; nothing is pushed" >&2\n    failed=1\n    continue\n',
+                'could not be read; nothing is pushed" >&2\n    running=0\n', 1)
+
+        def dispatches(doc):
+            run_of(doc)["run"] += 'gh workflow run gate.yml --ref "$branch"\n'
+
+        def no_actions_read(doc):
+            del doc["jobs"]["resync"]["permissions"]["actions"]
+
+        def statuses_read(doc):
+            doc["jobs"]["resync"]["permissions"]["statuses"] = "read"
+
+        def actions_write(doc):
+            doc["jobs"]["resync"]["permissions"]["actions"] = "write"
+
+        def persisted(doc):
+            doc["jobs"]["resync"]["steps"][0]["with"]["persist-credentials"] = True
+
+        def push_on_job_token(doc):
+            env = run_of(doc)["env"]
+            env["GIT_CONFIG_KEY_0"] = env["GIT_CONFIG_KEY_0"].replace(
+                "steps.app-token.outputs.token", "secrets.GITHUB_TOKEN")
+
+        def push_without_auth(doc):
+            for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                del run_of(doc)["env"][k]
+
+        def lists_on_app_token(doc):
+            run_of(doc)["env"]["GH_TOKEN"] = "${{ steps.app-token.outputs.token }}"
+
+        def owner(doc):
+            token(doc)["with"]["owner"] = "some-org"
+
+        def repositories(doc):
+            token(doc)["with"]["repositories"] = "this,other"
+
+        def kept_after_the_job(doc):
+            token(doc)["with"]["skip-token-revoke"] = "true"
+
+        def pull_requests_too(doc):
+            token(doc)["with"]["permission-pull-requests"] = "write"
+
+        def no_workflows(doc):
+            del token(doc)["with"]["permission-workflows"]
+
+        def other_action(doc):
+            token(doc)["uses"] = "tibdex/github-app-token@" + "0" * 40
+
+        def falls_back(doc):
+            token(doc)["continue-on-error"] = True
+
+        def secret_in_merge(doc):
+            run_of(doc)["env"]["X"] = "${{ secrets.AGENT_APP_PRIVATE_KEY }}"
+
+        def secret_in_conflicts(doc):
+            run_of(doc, "conflicts")["env"]["X"] = "${{ secrets.AGENT_APP_PRIVATE_KEY }}"
+
+        def token_in_conflicts(doc):
+            run_of(doc, "conflicts")["env"]["GH_TOKEN"] = "${{ needs.resync.outputs.token }}"
+            doc["jobs"]["resync"]["outputs"]["token"] = "${{ steps.app-token.outputs.token }}"
+
+        def no_environment(doc):
+            del doc["jobs"]["resync"]["environment"]
+
+        def environment_on_conflicts(doc):
+            doc["jobs"]["conflicts"]["environment"] = "agent-lane"
+
+        cases = ((npm, "runs only git, gh and the shell's own words"),
+                 (bash, "runs only git, gh and the shell's own words"),
+                 (forced, "pushes once, by name, never forced"),
+                 (worktree_merge, "runs git only to merge from objects and push"),
+                 (checkout, "runs git only to merge from objects and push"),
+                 (job_token_writes, "resync job `resync` holds exactly"),
+                 (job_token_writes, "no job's own token writes contents in any workflow"),
+                 (model_key, "references no secret but the job token and the App's"),
+                 (forks, "from this repository, on a lane branch it re-reads"),
+                 (unbounded, "takes at most ten open pull requests"),
+                 (any_base, "open pull requests into the default branch"),
+                 (main_hardcoded, "names no branch `main`"),
+                 (base_from_elsewhere, "reads the default branch from the repository before anything names it"),
+                 (base_from_the_event, "reads the default branch from the repository before anything names it"),
+                 (conflicts_base_from_the_event, "job `conflicts` reads the default branch from the repository"),
+                 (empty_base_accepted, "refuses an empty or unreadable answer"),
+                 (unread_base_runs_on, "job `conflicts` reads the default branch from the repository"),
+                 (push_to_any_branch, "runs on a push to the default branch, on a finished gate run"),
+                 (fork_gate_runs, "never a fork's"),
+                 (any_branch_gate_runs, "never a fork's"),
+                 (any_event, "or on its schedule"),
+                 (no_retry, "and on nothing else: no dispatch"),
+                 (no_schedule, "and on nothing else: no dispatch"),
+                 (any_branch_finishing, "and on nothing else: no dispatch"),
+                 (other_workflow_run, "and on nothing else: no dispatch"),
+                 (dispatch, "and on nothing else: no dispatch"),
+                 (prt, "and on nothing else: no dispatch"),
+                 (skipped_runs_share_the_group, "a queued run replaced and never a running one cancelled"),
+                 (guard_removed, "pushes no merge whose .github/ differs from the default branch's"),
+                 (guard_on_workflows_only, "pushes no merge whose .github/ differs from the default branch's"),
+                 (guard_against_the_head, "pushes no merge whose .github/ differs from the default branch's"),
+                 (guard_after_the_commit, "pushes no merge whose .github/ differs from the default branch's"),
+                 (unchecked_name, "on a lane branch it re-reads"),
+                 (every_push, "comments once per head and kind"),
+                 (interpolated, "interpolates nothing into a `run:` block"),
+                 (open_top, "declares `permissions: {}` at the top"),
+                 (cancels, "a queued run replaced and never a running one cancelled"),
+                 (other_identity, "commits as publish's bot identity"),
+                 (matrix, "no matrix"),
+                 (restarts_running_gate, "merges no branch whose gate is still running"),
+                 (any_head_running, "merges no branch whose gate is still running"),
+                 (dispatched_only, "merges no branch whose gate is still running"),
+                 (another_workflow, "merges no branch whose gate is still running"),
+                 (unread_is_none, "pushes nothing when it cannot tell"),
+                 (dispatches, "resync job `resync` calls gh for exactly"),
+                 (no_actions_read, "resync job `resync` holds exactly"),
+                 (statuses_read, "resync job `resync` holds exactly"),
+                 (actions_write, "the actions scope is read by verify-ci and the resync"),
+                 (persisted, "and persists no credential"),
+                 (push_on_job_token, "fetches and pushes with the App token"),
+                 (push_without_auth, "fetches and pushes with the App token"),
+                 (lists_on_app_token, "fetches and pushes with the App token"),
+                 (owner, "mints the App token by publish's pinned action, for this repository"),
+                 (repositories, "mints the App token by publish's pinned action, for this repository"),
+                 (kept_after_the_job, "mints the App token by publish's pinned action, for this repository"),
+                 (pull_requests_too, "mints the App token by publish's pinned action, for this repository"),
+                 (no_workflows, "mints the App token by publish's pinned action, for this repository"),
+                 (other_action, "mints the App token by publish's pinned action, for this repository"),
+                 (falls_back, "mints the App token by publish's pinned action, for this repository"),
+                 (secret_in_merge, "job `resync` names the App secrets in its token step alone"),
+                 (secret_in_conflicts, "resync job `conflicts` holds no App secret and no App token"),
+                 (token_in_conflicts, "job `resync` hands the App token to no other job"),
+                 (no_environment, "resync's job `resync` runs in the default-branch-only `agent-lane` environment"),
+                 (environment_on_conflicts, "resync's job `conflicts` names no environment"))
+        for mutate, expect in cases:
+            with self.subTest(mutation=mutate.__name__, expect=expect):
+                self.assert_resync_fails_with(mutate, expect)
+
+    def test_an_unconfigured_or_idle_resync_requests_no_environment_weakened_is_rejected(self):
+        def lanes_unconditional(doc):
+            doc["jobs"]["lanes"]["if"] = doc["jobs"]["lanes"]["if"].replace(
+                " && vars.AGENT_APP_CLIENT_ID != ''", "", 1)
+
+        def resync_unconditional(doc):
+            doc["jobs"]["resync"]["if"] = doc["jobs"]["resync"]["if"].replace(
+                " && vars.AGENT_APP_CLIENT_ID != ''", "", 1)
+
+        def mints_idle(doc):
+            doc["jobs"]["resync"]["if"] = doc["jobs"]["resync"]["if"].replace(
+                " && needs.lanes.outputs.found != '0'", "", 1)
+
+        def needs_nothing(doc):
+            del doc["jobs"]["resync"]["needs"]
+
+        def lanes_in_environment(doc):
+            doc["jobs"]["lanes"]["environment"] = "agent-lane"
+
+        def lanes_counts_forks(doc):
+            st = doc["jobs"]["lanes"]["steps"][-1]
+            st["run"] = st["run"].replace("select(.isCrossRepository == false) | ", "", 1)
+
+        def lanes_hands_over_a_list(doc):
+            doc["jobs"]["lanes"]["outputs"]["prs"] = "${{ steps.list.outputs.prs }}"
+
+        def lanes_checks_out(doc):
+            doc["jobs"]["lanes"]["steps"].insert(0, copy.deepcopy(doc["jobs"]["resync"]["steps"][0]))
+
+        def client_id_on_conflicts(doc):
+            doc["jobs"]["conflicts"]["if"] = doc["jobs"]["conflicts"]["if"].replace(
+                "!cancelled() && ", "!cancelled() && vars.AGENT_APP_CLIENT_ID != '' && ", 1)
+
+        cases = ((lanes_unconditional, "job `lanes` is skipped in a clone whose App is not configured"),
+                 (resync_unconditional, "job `resync` is skipped in a clone whose App is not configured"),
+                 (mints_idle, "job `resync` mints no token when `lanes` counted no lane pull request"),
+                 (needs_nothing, "resync job `resync` needs ['lanes']"),
+                 (lanes_in_environment, "resync's job `lanes` names no environment"),
+                 (lanes_counts_forks, "job `lanes` counts the open lane pull requests by resync's own filter"),
+                 (lanes_hands_over_a_list, "hands over only a number"),
+                 (lanes_checks_out, "resync job `lanes` checks nothing out and runs no action"),
+                 (client_id_on_conflicts, "the App's client ID variable is read by"))
+        for mutate, expect in cases:
+            with self.subTest(mutation=mutate.__name__, expect=expect):
+                self.assert_resync_fails_with(mutate, expect)
+
+    @staticmethod
+    def job_runs(condition, ctx):
+        """A job `if` evaluated over `ctx` (dotted names to values) — only the
+        operators the resync's two `if`s use, which is all this is for."""
+        expr = condition.strip()
+        expr = expr[3:-2] if expr.startswith("${{") else expr
+        expr = re.sub(r"\b(github|vars|needs)(\.[A-Za-z_][A-Za-z0-9_-]*)+",
+                      lambda m: repr(ctx.get(m.group(0), "")), expr)
+        expr = expr.replace("&&", " and ").replace("||", " or ")
+        funcs = {"format": lambda f, *a: f.replace("{0}", a[0]) if a else f,
+                 "startsWith": lambda a, b: a.lower().startswith(b.lower())}
+        return bool(eval(expr, {"__builtins__": {}}, funcs))
+
+    def resync_jobs_run(self, ctx):
+        """(lanes, resync) as GitHub would decide them: a job whose need was
+        skipped is skipped, whatever its own `if` says."""
+        jobs = self.BASE_DOC["jobs"]
+        lanes = self.job_runs(jobs["lanes"]["if"], ctx)
+        return lanes, lanes and self.job_runs(jobs["resync"]["if"], ctx)
+
+    SCHEDULE = {"github.event_name": "schedule", "github.repository": "o/r"}
+    PUSH_MAIN = {"github.event_name": "push", "github.ref": "refs/heads/main",
+                 "github.event.repository.default_branch": "main", "github.repository": "o/r"}
+
+    def test_an_unconfigured_clone_runs_neither_job_that_reaches_the_environment(self):
+        for event in (self.SCHEDULE, self.PUSH_MAIN):
+            for client in ("", None):
+                ctx = dict(event, **({"vars.AGENT_APP_CLIENT_ID": client} if client is not None else {}))
+                with self.subTest(event=event["github.event_name"], client=client):
+                    self.assertEqual(self.resync_jobs_run(ctx), (False, False))
+                    # Not even if `lanes` were somehow to run and hand over work.
+                    self.assertFalse(self.job_runs(self.BASE_DOC["jobs"]["resync"]["if"],
+                                                   dict(ctx, **{"needs.lanes.outputs.found": "3"})))
+
+    def test_a_configured_clone_with_no_lane_pull_request_mints_no_token(self):
+        ctx = dict(self.SCHEDULE, **{"vars.AGENT_APP_CLIENT_ID": "Iv23liExample",
+                                     "needs.lanes.outputs.found": "0"})
+        self.assertEqual(self.resync_jobs_run(ctx), (True, False))
+        self.assertEqual(self.BASE_DOC["jobs"]["resync"]["steps"][1].get("id"), "app-token")
+
+    def test_a_configured_clone_with_a_lane_pull_request_resyncs(self):
+        """The allow case: configured, one lane pull request, a push to the
+        default branch — both jobs run; a push to another branch runs neither."""
+        ctx = dict(self.PUSH_MAIN, **{"vars.AGENT_APP_CLIENT_ID": "Iv23liExample",
+                                      "needs.lanes.outputs.found": "1"})
+        self.assertEqual(self.resync_jobs_run(ctx), (True, True))
+        self.assertEqual(self.resync_jobs_run(dict(ctx, **{"github.ref": "refs/heads/feature"})), (False, False))
+
+    def test_the_lanes_step_counts_by_resyncs_filter(self):
+        prs = self.pr_json((1, "agent/issue-1-10"), (2, "agent/issue-2-20", "main", True),
+                           (3, "feature/x"), (4, "agent/issue-4-40", "release"))
+        for answer, want in ((prs, "1"), (self.pr_json((2, "agent/issue-2-20", "main", True)), "0"), ("[]", "0")):
+            with self.subTest(want=want), tempfile.TemporaryDirectory() as tmp:
+                result, out = self.run_step(tmp, "lanes", {"FAKE_PRS_JSON": answer})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out.get("found"), want)
+                if want == "0":
+                    self.assertIn("no token is minted", result.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            result, out = self.run_step(tmp, "lanes", {"FAKE_PRS_JSON": prs, "FAKE_REPO_FAIL": "1"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("found", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            result, out = self.run_step(tmp, "lanes", {"FAKE_PRS": "not a number"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("found", out)
+
+    def test_a_third_workflow_granting_contents_write_or_actions_is_rejected(self):
+        doc = yaml.safe_load(GATE.read_text())
+
+        def grants(d):
+            d["jobs"]["harness"]["permissions"] = {"contents": "write"}
+
+        def reads_actions(d):
+            d["jobs"]["harness"]["permissions"] = {"contents": "read", "actions": "read"}
+
+        self.assert_resync_fails_with(grants, "no job's own token writes contents in any workflow", path=GATE, base=doc)
+        self.assert_resync_fails_with(reads_actions, "the actions scope is read by verify-ci and the resync",
+                                      path=GATE, base=doc)
+
+    def test_a_third_workflow_naming_the_app_key_is_rejected(self):
+        doc = yaml.safe_load(GATE.read_text())
+
+        def names(d):
+            d["jobs"]["harness"]["steps"][-1].setdefault("env", {})["K"] = "${{ secrets.AGENT_APP_PRIVATE_KEY }}"
+
+        def job_env(d):
+            d["jobs"]["harness"]["env"] = {"K": "${{ secrets.AGENT_APP_PRIVATE_KEY }}"}
+
+        def workflow_env(d):
+            d["env"] = {"K": "${{ secrets.AGENT_APP_PRIVATE_KEY }}"}
+
+        for mutate in (names, job_env, workflow_env):
+            with self.subTest(mutation=mutate.__name__):
+                self.assert_resync_fails_with(mutate, "the App secrets are named in publish's and resync's token steps",
+                                              path=GATE, base=doc)
+
+    # --- the checked-in steps, run ------------------------------------------
+    FAKE_GH = """#!/usr/bin/env python3
+import os, subprocess, sys
+log = os.environ["FAKE_GH_LOG"]
+with open(log, "a") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+args = sys.argv[1:]
+def jq(answer):
+    # The step's own --jq, run by jq on the raw answer, as gh runs it.
+    sys.stdout.write(subprocess.run(["jq", "-r", args[args.index("--jq") + 1]], input=answer,
+                                    capture_output=True, text=True, check=True).stdout)
+if args[:2] == ["pr", "list"] and "FAKE_PRS" in os.environ:
+    sys.stdout.write(os.environ["FAKE_PRS"])
+elif args[:2] == ["pr", "list"]:
+    jq(os.environ["FAKE_PRS_JSON"])
+elif args[:2] == ["run", "list"]:
+    if os.environ.get("FAKE_RUNS_FAIL"):
+        sys.exit("fake gh: HTTP 403")
+    jq(os.environ.get("FAKE_RUNS_JSON", "[]"))
+elif args[:2] == ["repo", "view"]:
+    # The repository's own answer, which every trigger can read; a schedule
+    # carries no event repository to read it from.
+    if os.environ.get("FAKE_REPO_FAIL"):
+        sys.exit("fake gh: HTTP 502")
+    jq(os.environ.get("FAKE_REPO_JSON", '{"defaultBranchRef": {"name": "main"}}'))
+elif args[:1] == ["api"]:
+    sys.stdout.write(os.environ.get("FAKE_SEEN", ""))
+elif args[:2] == ["pr", "comment"]:
+    body = open(args[args.index("--body-file") + 1]).read()
+    with open(log + ".body", "a") as fh:
+        fh.write(body)
+else:
+    sys.exit("fake gh: unexpected %s" % args)
+"""
+
+    def git(self, cwd, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        return subprocess.run(["git", "-C", str(cwd)] + list(args), env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    @staticmethod
+    def pr_json(*prs):
+        """The `gh pr list --json` answer: (number, head[, base[, fork]])."""
+        return json.dumps([{"number": p[0], "headRefName": p[1],
+                            "baseRefName": p[2] if len(p) > 2 else "main",
+                            "isCrossRepository": p[3] if len(p) > 3 else False} for p in prs])
+
+    # What the step's URL rewrite points at, outside a runner: the App token's
+    # authenticated base becomes a local directory, so the clone's
+    # https://github.com/o/r.git remote is reachable only through the step's
+    # own GIT_CONFIG_* environment (GIT_ALLOW_PROTOCOL refuses https).
+    APP_BASE = "https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/"
+
+    def scratch(self, tmp, workflow=False, lane_github=False):
+        """origin with main and three lane branches, then main moved on —
+        changing a workflow file as well when asked, or with the first lane
+        branch changing a file under .github/ itself."""
+        origin, work = Path(tmp) / "gh/o/r.git", Path(tmp) / "work"
+        origin.parent.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+        subprocess.run(["git", "clone", "-q", str(origin), str(work)], check=True, capture_output=True)
+        self.git(work, "checkout", "-q", "-b", "main")
+        (work / "a.txt").write_text("a\n")
+        (work / "b.txt").write_text("b\n")
+        self.git(work, "add", "-A")
+        self.git(work, "commit", "-qm", "base")
+        self.git(work, "push", "-q", "origin", "main")
+        for branch, name, text in (("agent/issue-1-10", "b.txt", "b, lot\n"),
+                                   ("agent/issue-2-20", "a.txt", "a, lot\n")):
+            self.git(work, "checkout", "-q", "-b", branch, "main")
+            (work / name).write_text(text)
+            if lane_github and branch == "agent/issue-1-10":
+                (work / ".github").mkdir()
+                (work / ".github/lane.txt").write_text("lane\n")
+                self.git(work, "add", "-A")
+            self.git(work, "commit", "-qam", branch)
+            self.git(work, "push", "-q", "origin", branch)
+        self.git(work, "checkout", "-q", "main")
+        (work / "a.txt").write_text("a, main\n")
+        if workflow:
+            (work / ".github/workflows").mkdir(parents=True)
+            (work / ".github/workflows/x.yml").write_text("name: x\n")
+            self.git(work, "add", "-A")
+        self.git(work, "commit", "-qam", "main moves on")
+        self.git(work, "push", "-q", "origin", "main")
+        self.git(work, "checkout", "-q", "-b", "agent/issue-3-30")
+        self.git(work, "push", "-q", "origin", "agent/issue-3-30")
+        self.git(work, "checkout", "-q", "main")
+        self.git(work, "remote", "set-url", "origin", "https://github.com/o/r.git")
+        return origin, work
+
+    def run_step(self, tmp, job, env, run=None, step_env=None):
+        bindir = Path(tmp) / "bin"
+        bindir.mkdir(exist_ok=True)
+        (bindir / "gh").write_text(self.FAKE_GH)
+        (bindir / "gh").chmod(0o755)
+        output = Path(tmp) / ("%s.out" % job)
+        output.write_text("")
+        st = self.BASE_DOC["jobs"][job]["steps"][-1]
+        full = {"PATH": "%s:%s" % (bindir, os.environ["PATH"]), "GITHUB_OUTPUT": str(output),
+                "RUNNER_TEMP": tmp, "FAKE_GH_LOG": str(Path(tmp) / "gh.log"),
+                "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary.md"),
+                "HOME": tmp, "GH_REPO": "o/r", "GIT_ALLOW_PROTOCOL": "file",
+                "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+        for k, v in ((st.get("env") or {}) if step_env is None else step_env).items():
+            v = str(v).replace(self.APP_BASE, (Path(tmp) / "gh").resolve().as_uri() + "/")
+            if "${{" not in v:
+                full[k] = v
+        full.update(env)
+        result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run or st["run"]],
+                                cwd=env.get("CWD", tmp), env=full, capture_output=True, text=True, timeout=60)
+        outputs = dict(l.split("=", 1) for l in output.read_text().splitlines() if "=" in l)
+        return result, outputs
+
+    def test_the_merge_step_follows_the_default_branch_by_name(self):
+        """A repository whose default branch is `trunk`: its lane pull
+        requests are merged and named after it, and one into a branch called
+        `main` is not the default branch's and is left alone."""
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = self.scratch(tmp)
+            main = self.git(work, "rev-parse", "main")
+            before = self.git(origin, "rev-parse", "agent/issue-1-10")
+            prs = self.pr_json((1, "agent/issue-1-10", "trunk"), (3, "agent/issue-3-30", "main"))
+            result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main, "FAKE_PRS_JSON": prs,
+                                                        "FAKE_REPO_JSON": TRUNK})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("pr list --state open --base trunk", (Path(tmp) / "gh.log").read_text())
+            self.assertNotIn("#3:", result.stdout)
+            self.assertEqual(out.get("pushed"), "agent/issue-1-10")
+            merged = self.git(origin, "rev-parse", "agent/issue-1-10")
+            self.assertEqual(self.git(origin, "log", "-1", "--format=%P", merged).split(), [before, main])
+            self.assertEqual(self.git(origin, "log", "-1", "--format=%s", merged),
+                             "Merge trunk into agent/issue-1-10")
+
+    def test_the_merge_step_merges_clean_branches_and_pushes_nothing_on_a_conflict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = self.scratch(tmp)
+            main = self.git(work, "rev-parse", "main")
+            before = {b: self.git(origin, "rev-parse", b) for b in
+                      ("agent/issue-1-10", "agent/issue-2-20", "agent/issue-3-30")}
+            prs = self.pr_json((1, "agent/issue-1-10"), (2, "agent/issue-2-20"), (3, "agent/issue-3-30"),
+                               (5, "agent/issue-5-50", "main", True), (6, "feat/x"),
+                               (7, "agent/issue-7-70", "dev"), (8, "agent/issue-8-80x"))
+            result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main, "FAKE_PRS_JSON": prs})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("pr list --state open --base main", (Path(tmp) / "gh.log").read_text())
+            for skipped in ("#5:", "#6:", "#7:", "#8:"):
+                self.assertNotIn(skipped, result.stdout)
+            self.assertEqual(out.get("pushed"), "agent/issue-1-10")
+            self.assertEqual(out.get("conflicted"), "2:%s" % before["agent/issue-2-20"])
+            merged = self.git(origin, "rev-parse", "agent/issue-1-10")
+            self.assertEqual(self.git(origin, "log", "-1", "--format=%P", merged).split(),
+                             [before["agent/issue-1-10"], main])
+            self.assertEqual(self.git(origin, "show", "%s:a.txt" % merged), "a, main")
+            self.assertEqual(self.git(origin, "show", "%s:b.txt" % merged), "b, lot")
+            self.assertEqual(self.git(origin, "log", "-1", "--format=%an", merged), "github-actions[bot]")
+            self.assertEqual(self.git(origin, "rev-parse", "agent/issue-2-20"), before["agent/issue-2-20"])
+            self.assertEqual(self.git(origin, "rev-parse", "agent/issue-3-30"), before["agent/issue-3-30"])
+            # A second push to main finds the merged branch up to date.
+            result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main,
+                                                        "FAKE_PRS_JSON": self.pr_json((1, "agent/issue-1-10"))})
+            self.assertEqual((result.returncode, out.get("pushed")), (0, ""), result.stderr)
+
+    def test_the_merge_step_leaves_a_branch_whose_gate_is_running_on_its_head(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = self.scratch(tmp)
+            main = self.git(work, "rev-parse", "main")
+            head = self.git(origin, "rev-parse", "agent/issue-1-10")
+            prs = self.pr_json((1, "agent/issue-1-10"))
+            running = json.dumps([{"headSha": head, "status": "in_progress"},
+                                  {"headSha": "f" * 40, "status": "completed"}])
+            env = {"CWD": str(work), "MAIN": main, "FAKE_PRS_JSON": prs, "FAKE_RUNS_JSON": running}
+            result, out = self.run_step(tmp, "resync", env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(out.get("pushed"), "")
+            self.assertIn("#1: the gate is still running on agent/issue-1-10 (%s)" % head, result.stdout)
+            self.assertEqual(self.git(origin, "rev-parse", "agent/issue-1-10"), head)
+            # Every event's run on the branch: the pull request's own, which
+            # the App's push starts, not only a dispatched one.
+            self.assertIn("run list --workflow gate.yml --branch agent/issue-1-10 --limit 20",
+                          (Path(tmp) / "gh.log").read_text())
+            # Queued is running too: only `completed` lets the merge through.
+            result, out = self.run_step(tmp, "resync", dict(env, FAKE_RUNS_JSON=json.dumps(
+                [{"headSha": head, "status": "queued"}])))
+            self.assertEqual((result.returncode, out.get("pushed")), (0, ""), result.stderr)
+            # The mutant this test exists for: without the skip the branch is merged.
+            run = self.BASE_DOC["jobs"]["resync"]["steps"][-1]["run"]
+            mutant = run.replace('if [ "$running" != "0" ]; then', "if false; then", 1)
+            self.assertNotEqual(mutant, run)
+            result, out = self.run_step(tmp, "resync", env, run=mutant)
+            self.assertEqual((result.returncode, out.get("pushed")), (0, "agent/issue-1-10"), result.stderr)
+
+    def test_the_merge_step_merges_a_branch_whose_gate_finished_on_its_head(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = self.scratch(tmp)
+            main = self.git(work, "rev-parse", "main")
+            head = self.git(origin, "rev-parse", "agent/issue-1-10")
+            # Finished on this head; still running on an older one, which a
+            # merge does not touch.
+            runs = json.dumps([{"headSha": head, "status": "completed"},
+                               {"headSha": "e" * 40, "status": "in_progress"}])
+            result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main, "FAKE_RUNS_JSON": runs,
+                                                        "FAKE_PRS_JSON": self.pr_json((1, "agent/issue-1-10"))})
+            self.assertEqual((result.returncode, out.get("pushed")), (0, "agent/issue-1-10"), result.stderr)
+            self.assertNotEqual(self.git(origin, "rev-parse", "agent/issue-1-10"), head)
+
+    def test_the_merge_step_pushes_nothing_when_the_gate_cannot_be_read(self):
+        for broken, said in (("FAKE_RUNS_FAIL", "the gate runs on agent/issue-1-10 could not be read"),):
+            with self.subTest(broken=broken), tempfile.TemporaryDirectory() as tmp:
+                origin, work = self.scratch(tmp)
+                main = self.git(work, "rev-parse", "main")
+                head = self.git(origin, "rev-parse", "agent/issue-1-10")
+                result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main, broken: "1",
+                                                            "FAKE_PRS_JSON": self.pr_json((1, "agent/issue-1-10"))})
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("#1: " + said, result.stderr)
+                self.assertEqual(out.get("pushed"), "")
+                self.assertEqual(self.git(origin, "rev-parse", "agent/issue-1-10"), head)
+
+    def test_the_merge_step_takes_ten_and_names_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, work = self.scratch(tmp)
+            main = self.git(work, "rev-parse", "main")
+            prs = self.pr_json(*[(n, "agent/issue-3-30") for n in range(100, 111)])
+            result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main, "FAKE_PRS_JSON": prs})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.count("already contains main"), 10)
+            self.assertIn("#110: skipped, over the cap of 10", result.stdout)
+
+    def test_the_merge_step_pushes_a_merge_that_brings_the_default_branchs_workflow_change(self):
+        """vela #153 and #155's failure: the default branch changed a workflow
+        file, and the merge that carries it to a lane branch is now pushed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = self.scratch(tmp, workflow=True)
+            main = self.git(work, "rev-parse", "main")
+            prs = self.pr_json((1, "agent/issue-1-10"))
+            result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main, "FAKE_PRS_JSON": prs})
+            self.assertEqual((result.returncode, out.get("pushed"), out.get("github")),
+                             (0, "agent/issue-1-10", ""), result.stderr)
+            merged = self.git(origin, "rev-parse", "agent/issue-1-10")
+            self.assertEqual(self.git(origin, "show", "%s:.github/workflows/x.yml" % merged), "name: x")
+
+    def test_the_merge_step_pushes_no_merge_whose_github_tree_differs_from_the_default_branchs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = self.scratch(tmp, workflow=True, lane_github=True)
+            main = self.git(work, "rev-parse", "main")
+            before = self.git(origin, "rev-parse", "agent/issue-1-10")
+            prs = self.pr_json((1, "agent/issue-1-10"), (2, "agent/issue-2-20"))
+            env = {"CWD": str(work), "MAIN": main, "FAKE_PRS_JSON": prs}
+            result, out = self.run_step(tmp, "resync", env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(out.get("pushed"), "")
+            self.assertEqual(out.get("github"), "1:%s" % before)
+            self.assertTrue(out.get("conflicted", "").startswith("2:"))
+            self.assertEqual(self.git(origin, "rev-parse", "agent/issue-1-10"), before)
+            self.assertIn("Not re-synced because the merge's .github/ would differ from main's "
+                          "(pull request:head): 1:%s" % before, (Path(tmp) / "summary.md").read_text())
+            # The mutant this test exists for: a guard narrowed to
+            # .github/workflows lets the branch's own .github/ change through.
+            run = self.BASE_DOC["jobs"]["resync"]["steps"][-1]["run"]
+            mutant = run.replace('"$tree" -- .github/; then', '"$tree" -- .github/workflows; then', 1)
+            self.assertNotEqual(mutant, run)
+            result, out = self.run_step(tmp, "resync", dict(env, FAKE_PRS_JSON=self.pr_json((1, "agent/issue-1-10"))),
+                                        run=mutant)
+            self.assertEqual((result.returncode, out.get("pushed")), (0, "agent/issue-1-10"), result.stderr)
+
+    def test_the_merge_step_reaches_the_remote_only_through_its_own_credential(self):
+        """Without the step's URL rewrite nothing answers for github.com: the
+        fetch fails, nothing is pushed, and the run fails loudly."""
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = self.scratch(tmp)
+            main = self.git(work, "rev-parse", "main")
+            before = self.git(origin, "rev-parse", "agent/issue-1-10")
+            bare = {k: v for k, v in self.BASE_DOC["jobs"]["resync"]["steps"][-1]["env"].items()
+                    if not k.startswith("GIT_CONFIG_")}
+            result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main,
+                                                        "FAKE_PRS_JSON": self.pr_json((1, "agent/issue-1-10"))},
+                                        step_env=bare)
+            self.assertEqual((result.returncode, out.get("pushed")), (1, ""), result.stderr)
+            self.assertIn("#1: agent/issue-1-10 could not be fetched", result.stderr)
+            self.assertEqual(self.git(origin, "rev-parse", "agent/issue-1-10"), before)
+
+    def test_the_merge_step_refuses_a_name_that_is_not_a_lane_branch_and_runs_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = self.scratch(tmp)
+            main = self.git(work, "rev-parse", "main")
+            # Past the filter, as gh would print it: the shell's own re-read is
+            # what must refuse the name.
+            prs = "0 9 main\n1 1 agent/issue-1-10\n"
+            result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main, "FAKE_PRS": prs})
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("not a lane branch", result.stderr)
+            self.assertEqual(out.get("pushed"), "agent/issue-1-10")
+            self.assertEqual(self.git(origin, "rev-parse", "main"), main)
+
+    def test_the_merge_step_reads_the_default_branch_on_a_schedule(self):
+        """A schedule's event carries no repository, so a default branch read
+        from it is empty — and `--base ""` lists nothing, merging nothing
+        while the run reports success. Read from the repository instead, the
+        sweep still merges. The step's environment is passed whole, every
+        expression dropped, as a schedule-shaped context leaves it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, work = self.scratch(tmp)
+            main = self.git(work, "rev-parse", "main")
+            before = self.git(origin, "rev-parse", "agent/issue-1-10")
+            result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main,
+                                                        "FAKE_PRS_JSON": self.pr_json((1, "agent/issue-1-10"))})
+            self.assertEqual((result.returncode, out.get("pushed")), (0, "agent/issue-1-10"), result.stderr)
+            log = (Path(tmp) / "gh.log").read_text()
+            self.assertIn("repo view o/r --json defaultBranchRef", log)
+            self.assertIn("pr list --state open --base main", log)
+            merged = self.git(origin, "rev-parse", "agent/issue-1-10")
+            self.assertEqual(self.git(origin, "log", "-1", "--format=%P", merged).split(), [before, main])
+
+    def test_the_merge_step_refuses_a_default_branch_it_cannot_read(self):
+        """No answer, a failed read or a null branch is never read as a
+        branch: the run fails before listing a pull request, and nothing is
+        pushed."""
+        for broken in ({"FAKE_REPO_FAIL": "1"}, {"FAKE_REPO_JSON": '{"defaultBranchRef": null}'},
+                       {"FAKE_REPO_JSON": '{"defaultBranchRef": {"name": ""}}'}):
+            with self.subTest(**broken), tempfile.TemporaryDirectory() as tmp:
+                origin, work = self.scratch(tmp)
+                main = self.git(work, "rev-parse", "main")
+                before = self.git(origin, "rev-parse", "agent/issue-1-10")
+                result, out = self.run_step(tmp, "resync", {"CWD": str(work), "MAIN": main, **broken,
+                                                            "FAKE_PRS_JSON": self.pr_json((1, "agent/issue-1-10"))})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("refused: the default branch could not be read", result.stderr)
+                self.assertNotIn("pr list", (Path(tmp) / "gh.log").read_text())
+                self.assertEqual(out.get("pushed"), None)
+                self.assertEqual(self.git(origin, "rev-parse", "agent/issue-1-10"), before)
+
+    def test_the_conflict_step_names_the_default_branch_on_a_schedule(self):
+        head = "d" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = self.run_step(tmp, "conflicts", {"CONFLICTED": "7:%s" % head, "MAIN": "b" * 40,
+                                                         "FAKE_REPO_JSON": TRUNK})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            body = (Path(tmp) / "gh.log.body").read_text()
+            self.assertIn("`trunk` (`%s`) no longer merges cleanly" % ("b" * 40), body)
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = self.run_step(tmp, "conflicts", {"CONFLICTED": "7:%s" % head, "MAIN": "b" * 40,
+                                                         "FAKE_REPO_FAIL": "1"})
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn("pr comment", (Path(tmp) / "gh.log").read_text())
+
+    def test_the_conflict_step_says_a_github_difference_under_its_own_marker(self):
+        head = "c" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = self.run_step(tmp, "conflicts", {"DIVERGED": "8:%s" % head, "MAIN": "b" * 40})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            body = (Path(tmp) / "gh.log.body").read_text()
+            self.assertTrue(body.startswith("<!-- agent-resync:github:%s -->" % head))
+            self.assertIn("would leave its `.github/` different from `main`'s", body)
+            self.assertIn("a human merges `main` into it", body)
+
+    def test_the_conflict_step_comments_once_per_head(self):
+        head = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"CONFLICTED": "7:%s" % head, "MAIN": "b" * 40}
+            result, _ = self.run_step(tmp, "conflicts", env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            body = (Path(tmp) / "gh.log.body").read_text()
+            self.assertTrue(body.startswith("<!-- agent-resync:conflict:%s -->" % head))
+            self.assertIn("re-applies `agent:go`", body)
+            self.assertIn("pr comment 7 --body-file", (Path(tmp) / "gh.log").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = self.run_step(tmp, "conflicts", dict(env, FAKE_SEEN="123\n"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("pr comment", (Path(tmp) / "gh.log").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _ = self.run_step(tmp, "conflicts", {"CONFLICTED": "7:main"})
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse((Path(tmp) / "gh.log").exists() and "pr comment" in (Path(tmp) / "gh.log").read_text())
 
 
 if __name__ == "__main__":

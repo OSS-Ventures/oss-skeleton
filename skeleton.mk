@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all doctor gate-ready harness
+.PHONY: all doctor gate-ready harness lot lot-list lot-remove check-docs check-actions
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -41,6 +41,7 @@ doctor:
 	@fail=0; \
 	[ "$$(git config core.hooksPath)" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)"; fail=1; }; \
 	command -v jq >/dev/null 2>&1      || { echo "✗ jq missing: every .claude/hooks guard fails open"; fail=1; }; \
+	grep -q "block-secret-dump.py" .claude/settings.json 2>/dev/null || { echo "✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py — the secret-dump guard is installed and inert (docs/secret-dump-guard.md)"; fail=1; }; \
 	command -v python3 >/dev/null 2>&1 || { echo "✗ python3 missing: dangerous-actions-blocker keeps only its false positives"; fail=1; }; \
 	(cd / && python3 -c 'import yaml') >/dev/null 2>&1 || { echo "✗ PyYAML missing (pip install pyyaml): make harness cannot check the agent workflows"; fail=1; }; \
 	.claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; }; \
@@ -60,8 +61,12 @@ harness:
 	@bash .githooks/protected-branches.test.sh
 	@bash .claude/hooks/dangerous-actions-blocker.test.sh
 	@bash .claude/hooks/plan-challenge-gate.test.sh
+	@bash .claude/hooks/block-secret-dump.test.sh
 	@bash .claude/bin/codex-run.test.sh
 	@bash .claude/bin/tf-apply.test.sh
+	@bash .claude/bin/allowlist-reach.test.sh
+	@bash .claude/bin/docs-check.test.sh
+	@bash .claude/bin/lot.test.sh
 	@bash .github/workflows/agent-workflows.test.sh
 	@python3 .github/workflows/agent-regressions.test.py
 	@bash .github/agent-write-boundary.test.sh
@@ -71,7 +76,33 @@ harness:
 	@bash .github/agent-openrouter-review.test.sh
 	@bash .github/agent-plan-epic.test.sh
 	@bash .github/agent-neutralise.test.sh
+	@bash .github/agent-migration-check.test.sh
 	@bash .skeleton/sync.test.sh
 	@.skeleton/sync --check
+	@bash .github/scripts/check-doc-links.test.sh
+	@bash .github/scripts/verify-action-pins.test.sh
+	@python3 -I .github/scripts/check-doc-links.py
 	@bash .claude/bin/docs-check
 
+## lot: an isolated worktree for one lot — name=<slug> n=<1..9> [base=HEAD]
+## (AGENTS.md pipeline step 1; .claude/bin/lot does the work)
+lot:
+	@.claude/bin/lot create "$(name)" "$(n)" $(base)
+
+## lot-list: the lots still checked out, with their n and port offset
+lot-list:
+	@.claude/bin/lot list
+
+## lot-remove: a merged lot's worktree and branch — name=<slug>
+lot-remove:
+	@.claude/bin/lot remove "$(name)"
+
+## check-docs: fail on a relative markdown link to a file that does not exist
+check-docs:
+	@python3 -I .github/scripts/check-doc-links.py
+
+## check-actions: fail on an action not pinned to a SHA with a `# <tag>` comment;
+## resolves each tag when gh is logged in, and says so when it is not (CI's
+## gate.yml job passes --require-resolution)
+check-actions:
+	@bash .github/scripts/verify-action-pins.sh

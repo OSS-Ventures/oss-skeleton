@@ -43,10 +43,11 @@ BOUNDARY = ROOT / ".github/agent-write-boundary"
 PICKER = ROOT / ".github/agent-pick-token"
 SETTINGS = ROOT / ".claude/settings.json"
 GATE = ROOT / ".github/workflows/gate.yml"
+RESYNC = ROOT / ".github/workflows/agent-resync.yml"
 
 # --- the lane's jobs, and what each may hold ----------------------------------
 JOB_NAMES = ("route", "agent", "agent-opencode", "agent-epic", "review",
-             "openrouter-review", "lots", "body", "publish", "checks", "report")
+             "openrouter-review", "lots", "body", "publish", "verify-ci", "report")
 IMPLEMENTERS = ("agent", "agent-opencode", "agent-epic")
 # The jobs that run claude-code-action.
 CLAUDE_JOBS = ("agent", "agent-epic", "review")
@@ -82,6 +83,37 @@ DYNAMIC_SECRET = re.compile(r"secrets\s*\[|toJSON\(\s*secrets\s*\)|secrets\.\*|\
 # Every `secrets.NAME` inside an expression, not only a whole-value
 # `${{ secrets.NAME }}`.
 SECRET_REF = re.compile(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)")
+# The lane's GitHub App (docs/agent-loop.md § CI on the lane's pull request):
+# its one secret, the private key, an environment secret of `agent-lane`; its
+# client ID, a repository variable — it names the App and grants nothing
+# without the key, and the action's `app-id` input it replaces is deprecated;
+# the one action that mints its installation token, and the exact inputs each
+# of the two jobs that mint one passes. Exact dicts, so an `app-id`, an
+# `owner`, a `repositories`, a `skip-token-revoke` or a wider permission is a
+# difference rather than something to enumerate.
+APP_SECRETS = {"AGENT_APP_PRIVATE_KEY"}
+APP_CLIENT_ID = "${{ vars.AGENT_APP_CLIENT_ID }}"
+APP_TOKEN_ACTION = re.compile(r"actions/create-github-app-token@[0-9a-f]{40}")
+APP_TOKEN_REF = "${{ steps.app-token.outputs.token }}"
+# What reads the token itself; `steps.app-token.outcome` reads only whether
+# the mint failed.
+APP_TOKEN_USE = "steps.app-token.outputs"
+APP_KEY_INPUTS = {"client-id": APP_CLIENT_ID, "private-key": "${{ secrets.AGENT_APP_PRIVATE_KEY }}"}
+APP_TOKEN_WITH = {
+    "publish": dict(APP_KEY_INPUTS, **{"permission-contents": "write", "permission-pull-requests": "write"}),
+    "resync": dict(APP_KEY_INPUTS, **{"permission-contents": "write", "permission-workflows": "write"}),
+}
+# The environment holding the App's secrets, whose deployment branch policy
+# admits the default branch alone; publish and resync name it, nothing else.
+APP_ENVIRONMENT = "agent-lane"
+
+def git_auth_env(token):
+    """How a step's git authenticates once no checkout persisted a credential:
+    a URL rewrite in the step's own environment, written to no file."""
+    return {"GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "url.https://x-access-token:%s@github.com/.insteadOf" % token,
+            "GIT_CONFIG_VALUE_0": "https://github.com/"}
+
 # Secrets reach a runner per JOB, not per step: a job that names a secret in any
 # step has it in the runner's memory for all of them. So what each job may
 # reference statically is asserted on the whole job, never on one step — an
@@ -96,8 +128,8 @@ JOB_SECRETS = {
     "openrouter-review": {ROUTER},
     "lots": set(),
     "body": set(),
-    "publish": set(),
-    "checks": set(),
+    "publish": APP_SECRETS,
+    "verify-ci": set(),
     "report": set(),
 }
 # What the picker reads, slot by slot. Compared as a whole mapping so a slot
@@ -154,6 +186,15 @@ def is_neutraliser(segment):
     src = posixpath.normpath(segment[4]) if len(segment) == 7 else None
     return (segment[:4] == NEUTRALISER + ["<"] and src in POSTED
             and segment[5:] == [">", POSTED[src]])
+
+# A failed mint's own refusal, fixed text: never the action's error, which
+# may carry a path or a fragment of what it was handed.
+MINT_FAILED_RUN = [
+    'echo "problem=the lane\'s GitHub App token could not be minted, so nothing was pushed and no pull '
+    'request opened; check the AGENT_APP_CLIENT_ID repository variable, the AGENT_APP_PRIVATE_KEY secret '
+    'of the agent-lane environment, and that the App is installed on this repository" >> "$GITHUB_OUTPUT"',
+    'echo "refused: the lane\'s GitHub App token could not be minted" >&2',
+    "exit 1"]
 
 def neutralise_line(src):
     return '%s < %s > "%s"' % (" ".join(NEUTRALISER), src, POSTED[src])
@@ -291,7 +332,88 @@ CMD_ALLOWED = {
     "if", "then", "elif", "else", "fi", "for", "while", "do", "done",
     "case", "esac", "{", "}", "[", "[[",
 }
-GUARD_COMMAND = ["bash", ".github/agent-write-boundary", ".github/agent-allowed-paths"]
+# Every guard publish runs, and every file a guard reads, is PARENT's — the
+# commit the patch is built on — never the event checkout's: when PARENT is the
+# default branch fetched after the model ran, a policy tightened there since
+# the event must hold, and a commit built on PARENT checked by the older one
+# would land past it. The `guards` step takes each from PARENT's tree into
+# $RUNNER_TEMP/guards/, the boundary's names file beside its script and the
+# migration check's directory list beside its own, which is where each script
+# reads it from.
+GUARDS_DIR = "$RUNNER_TEMP/guards"
+GUARD_FILES = ("agent-write-boundary agent-allowed-paths agent-denied-names agent-migration-check "
+               "agent-migrations")
+GUARD_COMMAND = ["bash", GUARDS_DIR + "/agent-write-boundary", GUARDS_DIR + "/agent-allowed-paths"]
+GUARD_EXTRACT = ["git", "cat-file", "blob", "$PARENT:.github/$name", ">", GUARDS_DIR + "/$name"]
+# The migration check and the fetch of the default branch it compares against,
+# as exact argv: the only python3 but the neutraliser, and the only `git
+# fetch`, the write job may run. A free `git fetch` is not harmless here —
+# `--upload-pack=<cmd>` runs a program — and a free python3 is any program at
+# all, beside the push credential. The script and its config are lot M's
+# (.github/agent-migration-check, .github/agent-migrations): this pins the
+# call, never what it holds.
+MIGRATION_CHECK = ["python3", "-I", GUARDS_DIR + "/agent-migration-check", "$PARENT", "refs/remotes/origin/$BASE"]
+MAIN_FETCH = ["git", "fetch", "--no-tags", "--quiet", "origin", "+refs/heads/$BASE:refs/remotes/origin/$BASE"]
+# publish builds on the default branch as it stands now when the patch applies
+# there, and on the event's commit only when it does not: vela run 36889292409
+# lost a whole epic to the token refusing a branch whose workflow files
+# differed from the default branch's. `base` tries the patch on a scratch index
+# and says which; PARENT, the one expression every guard and the commit read,
+# turns that into the commit they diff against and build on — so the guards
+# read the index that is pushed.
+PARENT_EXPR = ("${{ steps.base.outputs.rebased == 'true' && format('refs/remotes/origin/{0}', "
+               "github.event.repository.default_branch) || 'HEAD' }}")
+MIGRATION_STEP_NAME = ("Hold the append-only directories to added files, numbered above the default "
+                       "branch")
+GUARDS_STEP_NAME = "Take every guard from the commit the patch is built on"
+PARENT_STEPS = ("Verify the patch in a throwaway index", GUARDS_STEP_NAME, MIGRATION_STEP_NAME,
+                "Refuse a credential shape in .agent/ and the verified diff",
+                "Build the commit from the verified tree")
+BASE_CHECK = ["git", "apply", "--cached", "--check", "--whitespace=nowarn", ".agent/agent.patch"]
+BASE_NOTE_READ = ["<", ".agent-pr/pr-body.md"]
+BASE_NOTE = ("> Built on \\`$EVENT_SHA\\`, the commit this run started from: the default branch moved and "
+             "the patch does not apply on it, so this branch lacks its later changes, and merging the "
+             "default branch into it is a human's.")
+BASE_STEP = {
+    "id": "base", "name": "Choose the commit the patch is built on",
+    "env": dict({"BASE": "${{ github.event.repository.default_branch }}", "EVENT_SHA": "${{ github.sha }}"},
+                **git_auth_env("${{ secrets.GITHUB_TOKEN }}")),
+    "run": "\n".join([
+        'export GIT_INDEX_FILE="$RUNNER_TEMP/agent.idx"',
+        "status=0",
+        'git fetch --no-tags --quiet origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" || status=$?',
+        'if [ "$status" -ne 0 ]; then',
+        '  echo "problem=the default branch could not be fetched, so the patch was neither built on it nor '
+        'checked against it; nothing is published" >> "$GITHUB_OUTPUT"',
+        '  echo "refused: the default branch could not be fetched" >&2',
+        "  exit 1",
+        "fi",
+        'rm -f "$GIT_INDEX_FILE"',
+        'git read-tree "refs/remotes/origin/$BASE"',
+        "status=0",
+        "git apply --cached --check --whitespace=nowarn .agent/agent.patch || status=$?",
+        'rm -f "$GIT_INDEX_FILE"',
+        'if [ "$status" -eq 0 ]; then',
+        '  echo "rebased=true" >> "$GITHUB_OUTPUT"',
+        "else",
+        '  echo "rebased=false" >> "$GITHUB_OUTPUT"',
+        "  body=$(< .agent-pr/pr-body.md)",
+        "  printf '%s\\n%s\\n\\n%s\\n' \"> [!NOTE]\" \"" + BASE_NOTE + "\" \"$body\" > .agent-pr/pr-body.md",
+        "fi"])}
+GUARDS_STEP = {
+    "id": "guards", "name": GUARDS_STEP_NAME,
+    "env": {"PARENT": PARENT_EXPR, "GUARDS": GUARD_FILES},
+    "run": "\n".join([
+        'rm -rf "%s"' % GUARDS_DIR,
+        'mkdir "%s"' % GUARDS_DIR,
+        'for name in $GUARDS; do',
+        '  if ! git cat-file blob "$PARENT:.github/$name" > "%s/$name"; then' % GUARDS_DIR,
+        '    echo "problem=.github/$name could not be read from the commit the patch is built on, so no '
+        'guard ran; nothing is published" >> "$GITHUB_OUTPUT"',
+        '    echo "refused: .github/$name could not be read from $PARENT" >&2',
+        "    exit 1",
+        "  fi",
+        "done"])}
 
 # All are model-authored: `.agent/` by the implementer, `.agent-review/` by
 # the reviewer, `.openrouter-review/` by the OpenRouter model's reply, and
@@ -499,6 +621,14 @@ def generic_checks(label, wf, raw):
         shell = ((job.get("defaults") or {}).get("run") or {}).get("shell")
         check(shell in (None, "bash", "sh"),
               "job `%s` defaults to a shell this suite can read (%s)" % (name, shell))
+        # The App's secrets are environment secrets of `agent-lane` (the
+        # default branch only): publish is the one job here entitled to it,
+        # and no other job may name an environment, which would also be a
+        # door to its secrets.
+        is_publish = (label, name) == ("agent-implement.yml", "publish")
+        check(job.get("environment") == (APP_ENVIRONMENT if is_publish else None),
+              "job `%s` %s" % (name, "runs in the default-branch-only `%s` environment" % APP_ENVIRONMENT
+                               if is_publish else "names no environment"))
         for st in steps(job):
             sh = st.get("shell")
             # The one exception is the sanitiser, by absolute path so a
@@ -521,7 +651,11 @@ def generic_checks(label, wf, raw):
                 static = v in ("${{ secrets.GITHUB_TOKEN }}",) + tuple(
                     "${{ secrets.%s }}" % c for c in CREDENTIALS)
                 dynamic = k == DYNAMIC_KEY and v == DYNAMIC_OAUTH and name in CLAUDE_JOBS
-                check(static or dynamic,
+                # The App token's inputs, and its one GH_TOKEN consumer, in
+                # publish alone; every other place either appears is refused.
+                app = is_publish and ((st.get("id") == "app-token" and APP_KEY_INPUTS.get(k) == v)
+                                      or (st.get("id") == "pr" and k == "GH_TOKEN" and v == APP_TOKEN_REF))
+                check(static or dynamic or app,
                       "`%s` sets %s from a known secret, not an arbitrary one (%s)"
                       % (name, k, v[:40]))
 
@@ -589,6 +723,16 @@ def by_id(name):
 def step_of(name, step_id):
     at = by_id(name)
     return steps(job(name))[at[step_id]] if step_id in at else {}
+
+# --- one pending agent:go run per issue -------------------------------------
+# A group keeps one pending run and cancels any other, so a label route skips
+# must never share the issue's group with a pending `agent:go` run: another
+# label's run gets a group of its own, its run id.
+check(wf.get("concurrency") == {
+          "group": "agent-implement-${{ github.event.issue.number }}-${{ github.event.label.name == "
+                   "'agent:go' && 'go' || github.run_id }}",
+          "cancel-in-progress": False},
+      "an agent:go run queues behind the issue's own, and no other label's run shares its group")
 
 # --- trigger ---------------------------------------------------------------
 check(isinstance(triggers, dict) and set(triggers) == {"issues"},
@@ -669,7 +813,14 @@ GATE_RUN = "bash .github/agent-gate-ready"
 GATE_ENV = {"RUNTIME": "${{ steps.select.outputs.runtime }}",
             "EPIC": "${{ steps.plan.outputs.epic }}",
             "REPRODUCTION": "${{ steps.contract.outputs.reproduction }}",
-            "RED_LOTS": "${{ steps.plan.outputs.red_lots }}"}
+            "RED_LOTS": "${{ steps.plan.outputs.red_lots }}",
+            # The App's client ID, from the repository variable publish mints
+            # with, the default branch the environment must admit alone, and
+            # the job's read token for the `agent-lane` environment.
+            "AGENT_APP_CLIENT_ID": APP_CLIENT_ID,
+            "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+            "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+            "GH_REPO": "${{ github.repository }}"}
 ROUTE_PROBLEM = ("${{ steps.select.outputs.problem || steps.configured.outputs.problem || "
                  "steps.plan.outputs.problem || steps.contract.outputs.problem || "
                  "steps.gate.outputs.problem }}")
@@ -693,8 +844,10 @@ check("github.event.sender.type == 'User'" in cond,
 # `x == 'agent:go' || true` contains the equality and means nothing.
 check("||" not in cond, "job `route` has no disjunction in its authorisation guard")
 check("needs" not in route, "job `route` runs first, needing nothing")
-check(route.get("timeout-minutes") == 10,
-      "route's timeout covers the epic plan and the token pick together (10 minutes)")
+# The token pick probes each slot on two models (agent-pick-token's header
+# states the arithmetic), so 15 minutes where one model needed 10.
+check(route.get("timeout-minutes") == 15,
+      "route's timeout covers the epic plan and the two-model token pick together (15 minutes)")
 
 for st in rsteps:
     u = str(st.get("uses") or "")
@@ -713,8 +866,8 @@ for st in rsteps:
           or (st.get("id") == "pick" and secrets_here == set(OAUTH_SLOTS)),
           "`route` references a model secret only in its readiness step, and the "
           "token slots in its pick step")
-    check("secrets.GITHUB_TOKEN" not in dump(st) or st.get("id") == "plan",
-          "`route` hands its read token only to the epic planner")
+    check("secrets.GITHUB_TOKEN" not in dump(st) or st.get("id") in ("plan", "gate"),
+          "`route` hands its read token only to the epic planner and the readiness check")
     for line, words in lexed("route", st):
         for word, segment in words:
             check(word in ROUTE_CMD_ALLOWED,
@@ -766,14 +919,30 @@ check(str(_pick.get("run", "")).strip() == PICK_RUN,
       "the slot is picked by the tested script, not inline logic")
 check(norm(_pick.get("if", "")) == PICK_IF and not _pick.get("continue-on-error"),
       "the pick runs on every token-path run, never on the key path, and a refusal stops route")
-check({k: norm(v) for k, v in (_pick.get("env") or {}).items()} == PICK_ENV,
-      "the picker reads exactly the four slots, each from its own secret")
-# AGENT_MODEL reaches the picker from route's job env: the probe must ask the
-# model the run will use.
+# The four slots, and the runtime that decides which of the two models a run
+# requires (agent-pick-token's header): both under claude, the review model
+# alone under openrouter.
+PICK_RUNTIME_ENV = "${{ steps.select.outputs.runtime }}"
+check({k: norm(v) for k, v in (_pick.get("env") or {}).items()}
+      == {**PICK_ENV, "AGENT_RUNTIME": PICK_RUNTIME_ENV},
+      "the picker reads exactly the four slots, each from its own secret, and the runtime "
+      "route selected")
+# Two models, by role, reach the picker from route's job env: on the Claude
+# runtime Sonnet builds, and Opus reviews and integrates (docs/agent-loop.md
+# § Which model runs where). Each slot is probed on the models its run
+# requires, so every Claude step must run one of these two — its role's.
+MODEL_VARS = ("AGENT_DEV_MODEL", "AGENT_REVIEW_MODEL")
 _route_env = route.get("env") or {}
-agent_model = _route_env.get("AGENT_MODEL")
-check(isinstance(agent_model, str) and re.fullmatch(r"[a-z0-9.-]+", agent_model) is not None,
-      "route pins AGENT_MODEL, which the pick probes, to a model id (%r)" % (agent_model,))
+dev_model = _route_env.get("AGENT_DEV_MODEL")
+review_model = _route_env.get("AGENT_REVIEW_MODEL")
+ROLE_VALUE = {"AGENT_DEV_MODEL": dev_model, "AGENT_REVIEW_MODEL": review_model}
+for var, val in ROLE_VALUE.items():
+    check(isinstance(val, str) and re.fullmatch(r"[a-z0-9.-]+", val) is not None,
+          "route pins %s, which the pick probes, to a model id (%r)" % (var, val))
+check(str(dev_model).startswith("claude-sonnet-"),
+      "the pick's dev model is a Sonnet model (%s)" % dev_model)
+check(str(review_model).startswith("claude-opus-"),
+      "the pick's review model is an Opus model (%s)" % review_model)
 
 _route_out = route.get("outputs") or {}
 for key in ("ready", "reproduction", "runtime", "model", "epic", "lots", "red_lots", "lot_shas"):
@@ -782,6 +951,8 @@ for key in ("slot", "slot_index", "reserve", "fallback", "pick_problem"):
     check(norm(_route_out.get(key, ""))
           == "${{ steps.pick.outputs.%s }}" % ("problem" if key == "pick_problem" else key),
           "route outputs the pick's `%s`" % key)
+check(norm(_route_out.get("app_warning", "")) == "${{ steps.gate.outputs.app_warning }}",
+      "route outputs the readiness check's App warning, for report to repeat")
 check(norm(_route_out.get("problem", "")) == ROUTE_PROBLEM,
       "route's problem output carries every refusal made before a model, and a pick "
       "refusal is not folded into it")
@@ -829,12 +1000,14 @@ IMPLEMENTER_IF = {
     "agent-epic": "needs.route.outputs.ready == 'true' && needs.route.outputs.runtime == 'claude' "
                   "&& needs.route.outputs.epic == 'true'",
 }
-# Whether the model step finished is the runner's verdict on it — its
+# Whether the run finished is decided once, by the `finished` step, and every
+# consumer reads it from here. The runner's verdict on the model step — its
 # `outcome`, never its `conclusion`, which continue-on-error turns into
-# `success` whatever happened — and why it stopped is the diagnostics' reduced
-# reading of the run's own result subtype. Neither is a file the model wrote
-# (docs/agent-loop.md § Salvaging an unfinished run).
-SALVAGE_OUTPUTS = {"model_outcome": "${{ steps.model.outcome }}",
+# `success` whatever happened — words the note with the diagnostics' reduced
+# reading of the run's own result subtype (docs/agent-loop.md § Salvaging an
+# unfinished run).
+SALVAGE_OUTPUTS = {"finished": "${{ steps.finished.outputs.finished }}",
+                   "model_outcome": "${{ steps.model.outcome }}",
                    "stop_reason": "${{ steps.diagnose.outputs.subtype }}"}
 IMPLEMENTER_OUTPUTS = {
     "agent": {"collect_problem": "${{ steps.collect.outputs.problem }}", **SALVAGE_OUTPUTS},
@@ -865,9 +1038,9 @@ for name in IMPLEMENTERS:
         check(_route_env.get(mirror) == env.get(key),
               "route's %s mirrors job `%s`'s %s (%r, %r)"
               % (mirror, name, key, _route_env.get(mirror), env.get(key)))
-check(set(_route_env) == {"AGENT_MODEL"} | {"%s_%s" % (k, MIRROR[n]) for n in IMPLEMENTERS
-                                            for k in (TOOLCHAIN, CAN_RUN_TESTS)},
-      "route's env is its model and the six mirrors, nothing else")
+check(set(_route_env) == set(MODEL_VARS) | {"%s_%s" % (k, MIRROR[n]) for n in IMPLEMENTERS
+                                             for k in (TOOLCHAIN, CAN_RUN_TESTS)},
+      "route's env is its two models and the six mirrors, nothing else")
 # Set on the implementers and mirrored on route, and nowhere else: a step or
 # another job setting one would be a second, unchecked copy.
 _elsewhere = [k for k in (TOOLCHAIN, CAN_RUN_TESTS) if k in (wf.get("env") or {})]
@@ -913,16 +1086,41 @@ PROMPT_COMMIT_TYPE = ("Write the conventional-commit type of the change — one 
 # step that finished. Anything but `success` or `failure` — a cancelled step —
 # is refused outright: a cancelled run never gets this far (Collect keeps the
 # implicit success()), and if one did, nothing would be collected.
-MODEL_OUTCOME_ENV = {"MODEL_OUTCOME": "${{ steps.model.outcome }}"}
+MODEL_OUTCOME_ENV = {"MODEL_OUTCOME": "${{ steps.model.outcome }}",
+                     "FINISHED": "${{ steps.finished.outputs.finished }}"}
 COLLECT_REPRODUCTION_ENV = {"REPRODUCTION": "${{ needs.route.outputs.reproduction }}", **MODEL_OUTCOME_ENV}
+# The `finished` step, whole. In the Claude jobs a failed model step whose
+# run's own result is exactly `success` is finished: the action fails a run
+# that ended normally past --max-turns (vela run 36878403536 finished its work
+# in 105 turns of 80 and was published as a draft closing nothing). OpenCode's
+# stream has no result event, so its verdict is the outcome alone.
+FINISHED_HEAD = ["finished=false", 'if [ "$MODEL_OUTCOME" = "success" ]; then', "finished=true"]
+FINISHED_PAST_CAP = ['elif [ "$MODEL_OUTCOME" = "failure" ] && [ "$STOP_REASON" = "success" ]; then',
+                     "finished=true"]
+FINISHED_TAIL = ["fi", 'echo "finished=$finished" >> "$GITHUB_OUTPUT"']
+FINISHED_STEP = {
+    "agent": {"id": "finished", "name": "Decide whether the model finished",
+              "env": {"MODEL_OUTCOME": "${{ steps.model.outcome }}",
+                      "STOP_REASON": "${{ steps.diagnose.outputs.subtype }}"},
+              "run": FINISHED_HEAD + FINISHED_PAST_CAP + FINISHED_TAIL},
+    "agent-opencode": {"id": "finished", "name": "Decide whether the model finished",
+                       "env": {"MODEL_OUTCOME": "${{ steps.model.outcome }}"},
+                       "run": FINISHED_HEAD + FINISHED_TAIL},
+}
+FINISHED_STEP["agent-epic"] = FINISHED_STEP["agent"]
+# What runs between the sanitiser and Collect: in the Claude jobs the
+# diagnostics, whose subtype `finished` reads, then `finished`; in OpenCode's,
+# `finished` alone, its diagnostics reading nothing it decides.
+BEFORE_COLLECT = {"agent": ["diagnose", "finished"], "agent-opencode": ["finished"],
+                  "agent-epic": ["diagnose", "finished"]}
 COLLECT_OUTCOME_LINES = ['if [ "$MODEL_OUTCOME" != "success" ] && [ "$MODEL_OUTCOME" != "failure" ]; then',
                          'echo "problem=the model step neither finished nor failed, so nothing is collected" '
                          '>> "$GITHUB_OUTPUT"',
                          'echo "refused: the model step neither finished nor failed, so nothing is collected" >&2',
                          "exit 1",
                          "fi"]
-COLLECT_BODY_LINE = 'if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s .agent/pr-body.md ]; then'
-COLLECT_RED_LINE = ('if [ "$MODEL_OUTCOME" = "success" ] && [ "$REPRODUCTION" = "true" ] '
+COLLECT_BODY_LINE = 'if [ "$FINISHED" = "true" ] && [ ! -s .agent/pr-body.md ]; then'
+COLLECT_RED_LINE = ('if [ "$FINISHED" = "true" ] && [ "$REPRODUCTION" = "true" ] '
                     '&& [ ! -s .agent/red-run.txt ]; then')
 # The epic implementer's counterparts. Its RED runs are owed per lot, read off
 # the briefs by route; its diff is taken against the event's commit, which
@@ -948,6 +1146,19 @@ EPIC_PROMPT_NO_GIT_WRITE = ("Run no git command that writes — no add, commit, 
 # Not `### Owns`: a `#` in claude_args is read one way by the pinned parser
 # and another by shlex (see the grant checks).
 EPIC_BUILDER_OWNS = "Write only the paths the brief lists under Owns"
+# A file no lot owns is claimed through the orchestrator, never another lot's
+# or a registry file: `lots` reads .agent/claims.txt and refuses anything else
+# (docs/agent-loop.md § Epic mode).
+EPIC_PROMPT_CLAIMS = ("A builder never writes outside its lot's paths: when one reports needing a change "
+                      "in a file no lot owns and that is not listed in .github/agent-integrator-paths, you "
+                      "make that edit once its wave has returned, as for a registry file, and claim it for "
+                      "that lot: append one line per such file to .agent/claims.txt, `<lot number> <path>` "
+                      "with one space, the path a literal file and never a directory or a glob.")
+EPIC_PROMPT_CLAIMS_LIMIT = "Never claim a file another lot owns, built or skipped, or a registry file"
+EPIC_PROMPT_CLAIMS_NOT_LANDED = "never counts it as the lot having landed"
+LOT_BUILDER_CLAIMS = ("do not write it: name the file and the change in your report, and the caller makes "
+                      "it and claims it for your lot. Never ask this for a file another lot owns or a "
+                      "registry file.")
 EPIC_BUILDER_CONCURRENT = "Another lot of your wave is writing its own paths at the same moment"
 EPIC_REVIEWER_MISSING = "work the brief asks for that is missing"
 EPIC_REVIEWER_NEW_FILES = "any new file the caller names, read whole"
@@ -959,7 +1170,7 @@ PROMPT_BUILD_LINT = ("When this lane grants you a build or a lint command, run i
 EPIC_COLLECT_ENV = {"BASE": "${{ github.sha }}", "RED_LOTS": "${{ needs.route.outputs.red_lots }}",
                     **MODEL_OUTCOME_ENV}
 EPIC_COLLECT_RED_LINES = ["for n in $RED_LOTS; do",
-                          'if [ "$MODEL_OUTCOME" = "success" ] && [ ! -s ".agent/red-run-$n.txt" ]; then']
+                          'if [ "$FINISHED" = "true" ] && [ ! -s ".agent/red-run-$n.txt" ]; then']
 # agent's staging, line for line, then the diff against the event's commit.
 # worktrees/ is gitignored, so `add -A` skips it — and an exclude naming it
 # made git refuse the whole add (git 2.50.1), which is how every epic Collect
@@ -1046,8 +1257,19 @@ for name in IMPLEMENTERS:
               "be ignored" % name)
     collect = [i for i, st in enumerate(js) if st.get("name") == "Collect the patch"]
     check(len(collect) == 1 and js[collect[0]].get("id") == "collect" and len(san) == 1
-          and collect[0] == san[0] + 1,
-          "job `%s` collects the patch straight after the sanitiser" % name)
+          and [st.get("id") for st in js[san[0] + 1:collect[0]]] == BEFORE_COLLECT[name],
+          "job `%s` collects the patch after the sanitiser and %s, and nothing else between"
+          % (name, " and ".join("`%s`" % x for x in BEFORE_COLLECT[name])))
+    # Decided once, here, and read by every consumer through the job output.
+    _fin = [st for st in js if st.get("id") == "finished"]
+    check(len(_fin) == 1 and _fin[0].get("name") == FINISHED_STEP[name]["name"]
+          and _fin[0].get("env") == FINISHED_STEP[name]["env"]
+          and [l.strip() for l in str(_fin[0].get("run", "")).splitlines() if l.strip()]
+          == FINISHED_STEP[name]["run"]
+          and set(_fin[0]) == {"id", "name", "env", "run"},
+          "job `%s` decides whether the run finished in one exact step%s"
+          % (name, ", a failure whose result is exactly `success` included" if name != "agent-opencode"
+             else ", from the runner's outcome alone"))
     ups = [i for i, st in enumerate(js) if (st.get("with") or {}).get("name") == "agent-patch"]
     check(len(ups) == 1 and collect and ups[0] == collect[0] + 1
           and (js[ups[0]].get("with") or {}) == AGENT_PATCH_UPLOAD and "if" not in js[ups[0]],
@@ -1084,11 +1306,13 @@ for name in IMPLEMENTERS:
           and not any(l.startswith(("git ", "test ", "type=")) for l in c_lines[:_oi])
           and COLLECT_BODY_LINE in c_lines and _red in c_lines
           and [l for l in c_lines if "MODEL_OUTCOME" in l and not l.startswith("#")]
-          == [COLLECT_OUTCOME_LINES[0], COLLECT_BODY_LINE, _red]
+          == [COLLECT_OUTCOME_LINES[0]]
+          and [l for l in c_lines if "FINISHED" in l and not l.startswith("#")]
+          == [COLLECT_BODY_LINE, _red]
           # The stand-in for a missing body is the lane's, composed later by
           # .github/agent-plan-epic; Collect never writes one.
           and not any(re.search(r">\s*\.agent/pr-body\.md", l) for l in c_lines),
-          "Collect in `%s` relaxes only the body and the RED run, only when the model step did not "
+          "Collect in `%s` relaxes only the body and the RED run, only when the run did not "
           "finish, and refuses any outcome but success or failure first" % name)
     add_line = "git add -A -- . ':(exclude).agent'"
     cat = c_lines.index(COMMIT_TYPE_BLOCK[0]) if COMMIT_TYPE_BLOCK[0] in c_lines else -1
@@ -1152,6 +1376,10 @@ for name in ("agent", "agent-epic"):
                   "and keeps the integrator paths its own")
             check(EPIC_PROMPT_INTEGRATION in flat,
                   "the orchestrator finishes the integration after the last wave")
+            check(EPIC_PROMPT_CLAIMS in flat and EPIC_PROMPT_CLAIMS_LIMIT in flat
+                  and EPIC_PROMPT_CLAIMS_NOT_LANDED in flat and "never a path no lot owns" not in flat,
+                  "the orchestrator makes a builder's out-of-lot edit itself and claims it in "
+                  ".agent/claims.txt, never another lot's or a registry file")
             # The worktree era's instructions are gone with its grant.
             check(EPIC_PROMPT_NO_GIT_WRITE in flat and "cd worktrees" not in flat
                   and "git merge" not in flat and "git commit" not in flat,
@@ -1187,6 +1415,23 @@ check(not re.search(r"\bgit\s+(worktree|switch|checkout|branch|config|commit|mer
 # --output), so no step makes or removes a review directory.
 check(not re.search(r"\.agent/review(/|\s|$)", _epic_runs),
       "agent-epic makes no .agent/review/ directory: each lot's diff is a file in .agent/")
+# Route's artefact also holds the claim deny-list, which is `lots`' and never
+# the model's: the only things taken out of it in agent-epic are the plan and
+# the briefs, line for line, and the deny-list is named nowhere in the job but
+# in the line that deletes it, before the model.
+EPIC_FROM_ROUTE = {'cp "$RUNNER_TEMP/epic/plan.json" .agent/plan.json',
+                   'cp -R "$RUNNER_TEMP/epic/briefs" .agent/briefs'}
+EPIC_DROP_DENY = 'rm -f "$RUNNER_TEMP/epic/claims-deny.json"'
+_from_route = {l.strip() for st in _ej for l in logical_lines(str(st.get("run", "")))
+               if ("RUNNER_TEMP/epic" in l or "runner.temp }}/epic" in l) and l.strip() != EPIC_DROP_DENY}
+_ej_wo_drop = [dict(st, run="\n".join(x for x in str(st.get("run", "")).splitlines()
+                                       if x.strip() != EPIC_DROP_DENY)) for st in _ej]
+check(_from_route == EPIC_FROM_ROUTE and "claims-deny" not in dump(_ej_wo_drop),
+      "agent-epic takes only the plan and the briefs out of route's artefact: the claim deny-list "
+      "never reaches the model")
+_snap_lines = [l.strip() for l in str(_snap.get("run", "")).splitlines()]
+check(EPIC_DROP_DENY in _snap_lines and "snapshot" in _at and bool(_emodel) and _at["snapshot"] < _emodel[0],
+      "agent-epic deletes the claim deny-list from its runner before the model")
 
 # --- the subscription token slot ----------------------------------------------
 # One pick per run, in `route`, and every Claude job authenticates on the slot
@@ -1206,19 +1451,27 @@ for n, st in _claude_steps:
     check("route" in listed(job(n).get("needs")),
           "job `%s` needs `route`, whose slot it reads" % n)
 
-# --- one pinned model, probed and run ----------------------------------------
+# --- two pinned models, probed and run, by role -----------------------------
 # A plan can cap one model while another still has room, so the picker's probe
-# is evidence only for the model it asked. Every Claude step, the epic's
-# sub-agents and the warm-up must name the one route probes, or a token healthy
-# on the probed model gets picked for a run that 429s on the real one.
-MODEL_EXPR = "${{ env.AGENT_MODEL }}"
-MODEL_ARG = "--model " + MODEL_EXPR
+# is evidence only for the models it asked. Every Claude step, the epic's
+# sub-agents and the warm-up must name the ones route probes, each by its
+# role, or a token healthy on the probed model gets picked for a run that 429s
+# on the real one. `agent` builds; the epic orchestrator integrates and
+# `review` reviews. agent-epic also carries the dev model, for lot-builder.
+MODEL_EXPR = {v: "${{ env.%s }}" % v for v in MODEL_VARS}
+ROLE_VAR = {"agent": "AGENT_DEV_MODEL", "agent-epic": "AGENT_REVIEW_MODEL", "review": "AGENT_REVIEW_MODEL"}
+JOB_MODEL_ENV = {"agent": {"AGENT_DEV_MODEL"}, "agent-epic": set(MODEL_VARS), "review": {"AGENT_REVIEW_MODEL"}}
+check({n for n, _ in _claude_steps} == set(ROLE_VAR),
+      "the Claude steps are exactly the implementer, the epic orchestrator and the review")
 for n, st in _claude_steps:
     a = norm((st.get("with") or {}).get("claude_args", ""))
-    check(a.count("--model") == 1 and MODEL_ARG in a,
-          "the model runs on `%s`, once, and on nothing else (in `%s`)" % (MODEL_ARG, n))
-    check((job(n).get("env") or {}).get("AGENT_MODEL") == agent_model,
-          "job `%s` runs the model route probes (%r)" % (n, (job(n).get("env") or {}).get("AGENT_MODEL")))
+    want = "--model " + MODEL_EXPR.get(ROLE_VAR.get(n), "?")
+    check(a.count("--model") == 1 and want in a,
+          "the Claude step in `%s` runs its role's model, `%s`, once, and nothing else" % (n, want))
+    _jenv = job(n).get("env") or {}
+    _jmodels = {k: v for k, v in _jenv.items() if k in MODEL_VARS or k == "AGENT_MODEL"}
+    check(_jmodels == {k: ROLE_VALUE[k] for k in JOB_MODEL_ENV.get(n, ())},
+          "job `%s` carries its role's models, each the one route probes (%r)" % (n, _jmodels))
 
 # --- the CLI version the probe claims to be ----------------------------------
 # The probe's User-Agent names a Claude Code version, and the API gates a model
@@ -1231,6 +1484,10 @@ for n, st in _claude_steps:
 ACTION_PIN = re.compile(
     r"""(?:^|[\s{,\-])["']?uses["']?\s*:\s*["']?anthropics/claude-code-action(?:/[^@\s"']*)?@[^\s"']+["']?(.*)$""")
 PIN_CLI = re.compile(r"^\s*#\s*\S+\s+\(installs Claude Code ([0-9]+\.[0-9]+\.[0-9]+)\)\s*$")
+# The dev model, claude-sonnet-5-5, is unknown to every CLI before 2.1.284
+# (absent from the 2.1.283 binary, per the vela port), so pins and probe
+# agreeing on an older CLI is not enough.
+MIN_CLAUDE_CODE = (2, 1, 284)
 
 def raw_text(path):
     with open(path, encoding="utf-8") as fh:
@@ -1254,6 +1511,9 @@ for _where, _cli in _pins:
     check(_cli is not None and _probe_cli == [_cli],
           "%s installs the Claude Code version the probe claims (%s, probe %s)"
           % (_where, _cli, ",".join(_probe_cli) or "none"))
+    check(_cli is not None and tuple(int(x) for x in _cli.split(".")) >= MIN_CLAUDE_CODE,
+          "%s installs Claude Code %s or later, the first that knows the dev model (%s)"
+          % (_where, ".".join(map(str, MIN_CLAUDE_CODE)), _cli))
 
 # --- the OpenCode implementer -------------------------------------------------
 # A second implementer, chosen per issue by label. What makes it safe to add is
@@ -1481,8 +1741,15 @@ for jname in DIAG_OUT:
           and model_i is not None and diag[0] > model_i,
           "the diagnostics in `%s` run the set-aside copy on this run's own record, after the model"
           % jname)
-    check(norm(d.get("if", "")) == DIAG_IF and not d.get("continue-on-error"),
-          "the diagnostics in `%s` run whatever the model step did, once the copy exists" % jname)
+    # In the Claude implementers the diagnostics decide `finished`, so they run
+    # before Collect, and carry continue-on-error: a diagnostic must never be
+    # what stops Collect salvaging the tree. Elsewhere nothing reads them.
+    _carried = jname in ("agent", "agent-epic")
+    _coll = [i for i, st in enumerate(js) if st.get("id") == "collect"]
+    check(norm(d.get("if", "")) == DIAG_IF and bool(d.get("continue-on-error")) == _carried
+          and (not _carried or (bool(_coll) and diag[0] < _coll[0])),
+          "the diagnostics in `%s` run whatever the model step did, once the copy exists%s"
+          % (jname, ", before Collect, and cannot stop it" if _carried else ""))
     # BASH_ENV, ENV and friends decide what `bash` runs first, and they apply
     # from any scope — so the diagnose line's env is pinned whole.
     check(d.get("env") == DIAG_ENV[jname],
@@ -1563,8 +1830,8 @@ check(listed(_review.get("needs")) == DOWNSTREAM_NEEDS,
       "job `review` runs after `route` and every implementer")
 check(norm(_review.get("if", "")) == DOWNSTREAM_IF,
       "job `review` runs only after one implementer succeeded (%s)" % norm(_review.get("if", ""))[:60])
-check(not (wf.get("env") or {}) and (_review.get("env") or {}) == {"AGENT_MODEL": agent_model},
-      "the review's env is the pinned model alone, and the workflow sets none")
+check(not (wf.get("env") or {}) and (_review.get("env") or {}) == {"AGENT_REVIEW_MODEL": review_model},
+      "the review's env is the review model alone, and the workflow sets none")
 _rsteps = steps(_review)
 _copy, _models = [], []
 for i, st in enumerate(_rsteps):
@@ -1720,17 +1987,17 @@ EPIC_PROJECT_AGENTS = {m.group(1) for f in sorted((ROOT / ".claude/agents").glob
                        for m in [re.search(r"^name:\s*(\S+)", f.read_text(), re.M)] if m}
 EPIC_DISALLOWED = {"Agent(model:*)", "Agent(isolation:*)", "Agent(run_in_background:true)"} \
     | {"Agent(%s)" % n for n in EPIC_BUILTIN_AGENTS | EPIC_PROJECT_AGENTS}
-# Each sub-agent: exactly these keys, the pinned model, a bounded turn budget.
+# Each sub-agent: exactly these keys, its role's model, a bounded turn budget.
 # The builder inherits the session's tools and permissions; the reviewer gets
-# the file tools and nothing else.
+# the file tools and nothing else. The model is the job's env by role, so the
+# definition names the expression, read here as the variable's name.
+EPIC_AGENT_ROLE = {"lot-builder": "AGENT_DEV_MODEL", "lot-reviewer": "AGENT_REVIEW_MODEL"}
 EPIC_AGENT_KEYS = {"lot-builder": {"description", "prompt", "model", "maxTurns"},
                    "lot-reviewer": {"description", "prompt", "model", "maxTurns", "tools"}}
 EPIC_AGENT_MAX_TURNS = {"lot-builder": 80, "lot-reviewer": 30}
 EPIC_SETTINGS = {"permissions": {"blockReadsOutsideWorkingDirectories": True},
                  "env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
                          "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1",
-                         "CLAUDE_CODE_SUBAGENT_MODEL": agent_model,
-                         "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1",
                          "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS": "1",
                          "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}}
 SETTINGS_BY_JOB = {"agent": READ_FENCE, "agent-epic": EPIC_SETTINGS, "review": READ_FENCE}
@@ -1795,17 +2062,26 @@ for jname, st in _claude_steps:
         parsed = None
     check(parsed == SETTINGS_BY_JOB[jname],
           "the model step's inline settings in `%s` are exactly %s (%r)"
-          % (jname, "the read fence and its six variables" if jname == "agent-epic"
+          % (jname, "the read fence and its four variables" if jname == "agent-epic"
              else json.dumps(READ_FENCE), str(settings)[:60]))
+    # FORCE would put both sub-agents on one model whatever their definitions
+    # say; SUBAGENT_MODEL alone would be a third answer beside them.
+    check(not any(k.startswith("CLAUDE_CODE_SUBAGENT_MODEL")
+                  for k in (((parsed or {}).get("env") or {}) if isinstance(parsed, dict) else {})),
+          "no CLAUDE_CODE_SUBAGENT_MODEL variable decides a sub-agent's model over its definition "
+          "(in `%s`)" % jname)
     raw_args = str(w.get("claude_args", ""))
     # `#` is where the two tokenisers part: the pinned one drops only whole
     # comment lines, shlex drops from a mid-line `#` on, hiding what follows.
     check("#" not in raw_args,
           "claude_args in `%s` carries no `#`, which the pinned parser and this suite read "
           "differently" % jname)
-    args = raw_args.replace(MODEL_EXPR, "AGENT_MODEL")
+    args = raw_args
+    for _var, _expr in MODEL_EXPR.items():
+        args = args.replace(_expr, _var)
     check("${{" not in args,
-          "claude_args in `%s` interpolates no expression but %s" % (jname, MODEL_EXPR))
+          "claude_args in `%s` interpolates no expression but %s"
+          % (jname, " and ".join(MODEL_EXPR.values())))
     flags = claude_arg_flags(args)
     check(flags is not None, "claude_args in `%s` can be tokenised" % jname)
     flags = flags or []
@@ -1888,10 +2164,13 @@ if "agent-epic" in grants:
         spec = (agents or {}).get(aname) if isinstance(agents, dict) else None
         spec = spec if isinstance(spec, dict) else {}
         n_turns = spec.get("maxTurns")
-        check(set(spec) == want_keys and spec.get("model") == agent_model
+        check(set(spec) == want_keys
               and isinstance(n_turns, int) and 0 < n_turns <= EPIC_AGENT_MAX_TURNS[aname],
-              "sub-agent `%s` has exactly its keys, the pinned model and at most %d turns"
+              "sub-agent `%s` has exactly its keys and at most %d turns"
               % (aname, EPIC_AGENT_MAX_TURNS[aname]))
+        check(spec.get("model") == EPIC_AGENT_ROLE[aname],
+              "sub-agent `%s` runs its role's model, %s (%r)"
+              % (aname, MODEL_EXPR[EPIC_AGENT_ROLE[aname]], spec.get("model")))
     check(((agents or {}).get("lot-reviewer") or {}).get("tools") == ["Read", "Glob", "Grep"],
           "the lot reviewer is given the file tools and nothing else")
     _builder = " ".join(str(((agents or {}).get("lot-builder") or {}).get("prompt", "")).split())
@@ -1900,6 +2179,9 @@ if "agent-epic" in grants:
           and "worktree" not in _builder and "git commit" not in _builder,
           "the lot builder writes only its Owns, knowing another lot writes at the same moment, "
           "and commits nothing")
+    check(LOT_BUILDER_CLAIMS in _builder and "claims.txt" not in _builder,
+          "the lot builder never writes a file outside its Owns: it names it, and the orchestrator "
+          "claims it")
     check(EPIC_REVIEWER_MISSING in _reviewer and EPIC_REVIEWER_NEW_FILES in _reviewer,
           "the lot reviewer reads the lot's diff and its new files, and looks for work the brief "
           "asks for that is missing")
@@ -2052,6 +2334,7 @@ LOTS_RUN = ('python3 -I .github/agent-plan-epic lots "$RUNNER_TEMP/epic" "$RUNNE
 # (whether the epic closes is their state as the body is composed), and the
 # implementer's own job outputs decide the unfinished note.
 LOTS_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "GH_REPO": "${{ github.repository }}",
+            "FINISHED": "${{ needs.agent-epic.outputs.finished }}",
             "MODEL_OUTCOME": "${{ needs.agent-epic.outputs.model_outcome }}",
             "STOP_REASON": "${{ needs.agent-epic.outputs.stop_reason }}"}
 LOTS_DOWNLOADS = [{"name": "agent-patch", "path": DOWNLOAD_PATH},
@@ -2059,10 +2342,14 @@ LOTS_DOWNLOADS = [{"name": "agent-patch", "path": DOWNLOAD_PATH},
 LOTS_UPLOAD = {"name": "agent-lots", "path": "${{ runner.temp }}/lots/pr-body.md",
                "if-no-files-found": "error", "retention-days": 90}
 _lots = job("lots")
-# `issues: read` is job-wide — a permission is never step-local — so it is the
-# job, not the step, that holds it; only the check step is handed the token.
-check(_lots.get("permissions") == {"contents": "read", "issues": "read"},
-      "job `lots` holds exactly contents: read and issues: read")
+# Both reads are job-wide — a permission is never step-local — so it is the
+# job, not the step, that holds them; only the check step is handed the token.
+# `pull-requests: read` because the epic's closing line re-reads every number
+# it lists through GraphQL `issueOrPullRequest`, and a Tasks line naming a
+# pull request resolves to a PullRequest object GitHub serves only to a token
+# holding it: without it, a merged pull request kept the epic open.
+check(_lots.get("permissions") == {"contents": "read", "issues": "read", "pull-requests": "read"},
+      "job `lots` holds exactly contents: read, issues: read and pull-requests: read")
 check(SECRET_REF.findall(dump(_lots)) == ["GITHUB_TOKEN"] and not (_lots.get("env") or {}),
       "job `lots` references no secret but its own read token, once")
 check(sorted(listed(_lots.get("needs"))) == ["agent-epic", "route"] and _lots.get("if") == EPIC_IF,
@@ -2115,6 +2402,7 @@ BODY_IF = ("${{ !cancelled() && needs.route.outputs.ready == 'true' && needs.rou
 # The event's number, the implementers' job outputs and route's: nothing the
 # model wrote decides whether the body closes the issue.
 BODY_ENV = {"ISSUE_NUMBER": "${{ github.event.issue.number }}",
+            "FINISHED": "${{ needs.agent.outputs.finished || needs.agent-opencode.outputs.finished }}",
             "MODEL_OUTCOME": "${{ needs.agent.outputs.model_outcome || needs.agent-opencode.outputs.model_outcome }}",
             "STOP_REASON": "${{ needs.agent.outputs.stop_reason || needs.agent-opencode.outputs.stop_reason }}",
             "REPRODUCTION": "${{ needs.route.outputs.reproduction }}"}
@@ -2266,13 +2554,21 @@ def publish_comment_checks(name, j, comments):
     in_steps = [i for i, s in enumerate(order) if gh_segments(s, "comment")]
     check(len(in_steps) == 2, "write job `%s` comments from exactly two steps" % name)
 
+# The job that pushes: publish, by name, and any job that could push — one
+# whose own token writes contents, or that names an App secret — so a second
+# writer falls under every check below as well as failing the next two.
 write_jobs = {n: j for n, j in jobs.items()
-              if (j.get("permissions") or {}).get("contents") == "write"}
-check(set(write_jobs) == {"publish"}, "`publish` is the one job that may write contents")
+              if n == "publish" or (j.get("permissions") or {}).get("contents") == "write"
+              or set(SECRET_REF.findall(dump(j))) & APP_SECRETS}
+check(set(write_jobs) == {"publish"},
+      "`publish` is the one job that can push (got %s)" % ", ".join(sorted(write_jobs)))
+check(not any((j.get("permissions") or {}).get("contents") == "write" for j in jobs.values()),
+      "no job's own token writes contents: the push is the App token's")
 
 for name, j in write_jobs.items():
-    check(j.get("permissions") == {"contents": "write", "pull-requests": "write"},
-          "write job `%s` holds contents and pull-requests write, and nothing else" % name)
+    check(j.get("permissions") == {"contents": "read", "pull-requests": "write"},
+          "write job `%s`'s own token reads contents and writes pull requests (its review comments), "
+          "nothing else" % name)
     check(not any(c in scope_text(wf, j) for c in CREDENTIALS),
           "write job `%s` carries no model credential, in any scope" % name)
     check(set(listed(j.get("needs"))) == PUBLISH_NEEDS,
@@ -2316,8 +2612,8 @@ for name, j in write_jobs.items():
                 # `echo Built ... in record time` for containing `time` — the
                 # guard-fires-on-prose failure AGENTS.md § Hooks names.
                 check(word in CMD_ALLOWED or (word == "grep" and segment in TRIPWIRE_GREPS)
-                      or (word == "<" and segment == COMMIT_TYPE_READERS[1])
-                      or (word == "python3" and is_neutraliser(segment)),
+                      or (word == "<" and segment in (COMMIT_TYPE_READERS[1], BASE_NOTE_READ))
+                      or (word == "python3" and (is_neutraliser(segment) or segment == MIGRATION_CHECK)),
                       "write job `%s` runs only known commands (`%s` in %s)"
                       % (name, word[:24], line.strip()[:34]))
                 if word == "grep":
@@ -2350,17 +2646,23 @@ for name, j in write_jobs.items():
                     path = artifact_path(token)
                     if path is None:
                         continue
-                    patch_reader = segment[:4] == ["git", "apply", "--cached", "--whitespace=nowarn"] \
-                        and len(segment) == 5 and arg_index == 4 and path == ".agent/agent.patch"
+                    patch_reader = (segment[:4] == ["git", "apply", "--cached", "--whitespace=nowarn"]
+                                    and len(segment) == 5 and arg_index == 4 and path == ".agent/agent.patch") \
+                        or (segment == BASE_CHECK and arg_index == 5)
                     neutral_reader = is_neutraliser(segment) and arg_index == 4
                     tripwire_reader = segment == TRIPWIRE_GREPS[0] and arg_index in (4, 5)
                     type_reader = segment in COMMIT_TYPE_READERS
-                    check(patch_reader or neutral_reader or tripwire_reader or type_reader,
+                    # The fallback note `base` puts above the composed body:
+                    # read whole, and written back with the note first.
+                    note_reader = (segment == BASE_NOTE_READ and arg_index == 1) \
+                        or (segment[:1] == ["printf"] and segment[-2:] == [">", ".agent-pr/pr-body.md"]
+                            and arg_index == len(segment) - 1 and segment[-3] == "$body")
+                    check(patch_reader or neutral_reader or tripwire_reader or type_reader or note_reader,
                           "write job `%s` uses artifact `%s` only as patch, PR body "
                           "or review data" % (name, token[:48]))
                 if word == "git":
                     sub = git_subcommand(segment)
-                    check(sub in GIT_ALLOWED,
+                    check(sub in GIT_ALLOWED or segment in (MAIN_FETCH, GUARD_EXTRACT),
                           "write job `%s` runs only known git subcommands "
                           "(`git %s` in %s)" % (name, sub[:20], line.strip()[:30]))
                     if sub == "push":
@@ -2398,9 +2700,9 @@ for name, j in write_jobs.items():
     for step_index, line_index, files in body_reads:
         for f in files:
             check(f in POSTED.values() and any(
-                      s == step_index and l < line_index and dst == f for s, l, dst in neutralised),
-                  "every body `%s` posts is a file .github/agent-neutralise wrote earlier in the "
-                  "same step (%s)" % (name, f[:48]))
+                      (s, l) < (step_index, line_index) and dst == f for s, l, dst in neutralised),
+                  "every body `%s` posts is a file .github/agent-neutralise wrote earlier "
+                  "(%s)" % (name, f[:48]))
     for segment, token in posted_tokens:
         check(is_neutraliser(segment)
               or (segment[0] == "gh" and token in body_files(segment) and token in POSTED.values()),
@@ -2413,8 +2715,71 @@ for name, j in write_jobs.items():
     for st in steps(j):
         u = str(st.get("uses") or "")
         if u:
-            check(u.split("@")[0] in ("actions/checkout", "actions/download-artifact"),
+            check(u.split("@")[0] in ("actions/checkout", "actions/download-artifact")
+                  or APP_TOKEN_ACTION.fullmatch(u) is not None,
                   "write job `%s` uses only known actions (%s)" % (name, u.split("@")[0]))
+
+    # The push token is the App's, and only the push and `gh pr create` hold
+    # it: the checkout persists no credential, so the GITHUB_TOKEN header
+    # checkout would leave in .git/config cannot be what git sends; the token
+    # is minted once, after the last guard and before the push, with exactly
+    # publish's inputs.
+    _wj = steps(j)
+    _co = [st for st in _wj if str(st.get("uses", "")).startswith("actions/checkout@")]
+    check(len(_co) == 1 and _co[0].get("with") == {"fetch-depth": 0, "persist-credentials": False},
+          "write job `%s` checks out the default branch with history and persists no credential" % name)
+    _tok = [i for i, st in enumerate(_wj) if APP_TOKEN_ACTION.fullmatch(str(st.get("uses", "")))]
+    _tst = _wj[_tok[0]] if len(_tok) == 1 else {}
+    check(len(_tok) == 1 and _tst.get("id") == "app-token" and _tst.get("with") == APP_TOKEN_WITH["publish"]
+          and not {"if", "continue-on-error", "env"} & set(_tst),
+          "write job `%s` mints the App token once, for this repository, with exactly contents and "
+          "pull-requests write, revoked when the job ends" % name)
+    _push_at = [i for i, st in enumerate(_wj)
+                if any(w == "git" and git_subcommand(seg) == "push" for ln in logical_lines(st.get("run", ""))
+                       for w, seg in (command_words(ln) or []))]
+    _trip_i = [i for i, st in enumerate(_wj) if TRIPWIRE_TEXT_PATCH in str(st.get("run", ""))]
+    check(len(_tok) == 1 and len(_push_at) == 1 and bool(_trip_i) and max(_trip_i) < _tok[0] < _push_at[0],
+          "write job `%s` mints the App token after the last guard and before the push" % name)
+    _pr_i = [i for i, st in enumerate(_wj) if st.get("id") == "pr"]
+    check(len(_push_at) == 1 and {k: norm(v) for k, v in (_wj[_push_at[0]].get("env") or {}).items()}
+          == dict({"COMMIT": "${{ steps.build.outputs.commit }}"}, **git_auth_env(APP_TOKEN_REF)),
+          "the push in `%s` authenticates with the App token, from its own step's environment" % name)
+    check(len(_pr_i) == 1 and norm((_wj[_pr_i[0]].get("env") or {}).get("GH_TOKEN", "")) == APP_TOKEN_REF,
+          "`gh pr create` in `%s` runs on the App token" % name)
+    _holders = [i for i, st in enumerate(_wj) if APP_TOKEN_USE in dump(st)]
+    check(_holders == sorted(_push_at + _pr_i),
+          "write job `%s` hands the App token to the push and `gh pr create` and to nothing else" % name)
+    # Those two run git push and gh pr create and nothing else: the body is
+    # made inert in its own step, before the mint, so no program reading
+    # model-written text ever runs where the token is in the environment.
+    _held_lexed = [command_words(ln) for i in _holders for ln in logical_lines(_wj[i].get("run", ""))]
+    _held_words = sorted({w for ws in _held_lexed if ws is not None for w, _ in ws}
+                         | ({"(unreadable)"} if None in _held_lexed else set()))
+    check(bool(_holders) and set(_held_words) <= {"[", "echo", "fi", "gh", "git"},
+          "the steps holding the App token in `%s` run only the push and `gh pr create` (got %s)"
+          % (name, _held_words))
+    _neu = [i for i, st in enumerate(_wj) if st.get("id") == "neutralise"]
+    _neu_st = _wj[_neu[0]] if len(_neu) == 1 else {}
+    check(len(_neu) == 1 and len(_tok) == 1 and max(_trip_i or [len(_wj)]) < _neu[0] < _tok[0]
+          and [[(w, is_neutraliser(seg) and posixpath.normpath(seg[4])) for w, seg in (command_words(l) or [])]
+               for l in logical_lines(_neu_st.get("run", "")) if l.strip()]
+          == [[("python3", ".agent-pr/pr-body.md")]]
+          and not {"if", "env", "continue-on-error", "uses"} & set(_neu_st),
+          "write job `%s` makes the pull request body inert before the App token is minted, in a step "
+          "of its own, after the tripwire scanned it" % name)
+    # A failed mint is said as itself, in a fixed line, and reaches report.
+    _fail = [i for i, st in enumerate(_wj) if st.get("id") == "app-token-failed"]
+    _fail_st = _wj[_fail[0]] if len(_fail) == 1 else {}
+    check(len(_fail) == 1 and len(_tok) == 1 and _fail[0] == _tok[0] + 1
+          and norm(_fail_st.get("if", "")) == "failure() && steps.app-token.outcome == 'failure'"
+          and [l.strip() for l in str(_fail_st.get("run", "")).splitlines() if l.strip()] == MINT_FAILED_RUN
+          and not {"env", "continue-on-error", "uses"} & set(_fail_st),
+          "write job `%s` says why the App token could not be minted, in a fixed line, right after the "
+          "mint and only when the mint failed" % name)
+    check(APP_TOKEN_USE not in dump({k: v for k, v in j.items() if k != "steps"}),
+          "write job `%s` hands the App token to no other job: no output or job env carries it" % name)
+    check([i for i, st in enumerate(_wj) if set(SECRET_REF.findall(dump(st))) & APP_SECRETS] == _tok,
+          "write job `%s` names the App secrets in its token step alone" % name)
 
     # The patch is applied to a throwaway index and never to the worktree: that
     # is what stops the agent's own patch replacing the boundary script before
@@ -2452,8 +2817,8 @@ for name, j in write_jobs.items():
                   "the enumeration in `%s` is `git diff-index`" % name)
             for flag in ("--cached", "-z", "--no-renames", "--name-only"):
                 check(flag in enum, "the enumeration in `%s` passes %s" % (name, flag))
-            check(enum[-1] == "HEAD",
-                  "nothing follows HEAD in `%s` — a pathspec would hide paths "
+            check(enum[-1] == "$PARENT",
+                  "nothing follows $PARENT in `%s` — a pathspec would hide paths "
                   "from the guard" % name)
             # The INTERPRETER, not just the arguments. Swapping `bash` for
             # `echo` leaves both path strings in the stage, satisfies every
@@ -2464,10 +2829,9 @@ for name, j in write_jobs.items():
                   % (name, (guard[:1] or ["nothing"])[0]))
             check(guard == GUARD_COMMAND,
                   "the guard invocation has no inert flags, extra arguments or redirects")
-            check(".github/agent-write-boundary" in guard,
-                  "the guard run in `%s` is the repo copy, not one from the patch" % name)
-            check(".github/agent-allowed-paths" in guard,
-                  "the allowlist in `%s` is the repo copy" % name)
+            check(guard[1:] == GUARD_COMMAND[1:],
+                  "the guard run in `%s` and its allowlist are PARENT's copies, taken by the guards step, "
+                  "never the event checkout's nor one from the patch" % name)
             check(not any(t.startswith(".agent") for t in guard),
                   "nothing in the guard invocation in `%s` comes from .agent/" % name)
     check("checkout-index" not in joined,
@@ -2498,8 +2862,74 @@ for name, j in write_jobs.items():
     check(sum(".agent/commit-type" in r for _, r in runs) == 1,
           "publish reads .agent/commit-type in one step only")
     check(norm((j.get("outputs") or {}).get("problem", ""))
-          == "${{ steps.cap.outputs.problem || steps.build.outputs.problem }}",
-          "publish's problem output carries the cap's refusal and the commit type's")
+          == "${{ steps.cap.outputs.problem || steps.base.outputs.problem || steps.guards.outputs.problem "
+             "|| steps.migrations.outputs.problem || steps.build.outputs.problem "
+             "|| steps.app-token-failed.outputs.problem }}",
+          "publish's problem output carries the cap's refusal, the default branch's fetch, the guards' "
+          "reading, the migration check's, the commit type's and the App token's mint")
+    # The base is chosen once, before anything reads the index, and every
+    # guard and the commit read it through the one expression.
+    _js = steps(j)
+    _base = [i for i, st in enumerate(_js) if st.get("id") == "base"]
+    _got = ({k: (v.strip() if isinstance(v, str) else v) for k, v in _js[_base[0]].items()}
+            if len(_base) == 1 else {})
+    _verify = next((i for i, st in enumerate(_js) if st.get("name") == PARENT_STEPS[0]), -1)
+    check(len(_base) == 1 and _got == BASE_STEP and 0 <= _base[0] < _verify,
+          "publish chooses its base by the exact step, fetching the default branch, before the patch is "
+          "verified")
+    # Every guard from PARENT's tree: taken once, by the exact step, after the
+    # base is chosen and before anything runs one; no other step reads a
+    # guard or its data from the checkout.
+    _guards = [i for i, st in enumerate(_js) if st.get("id") == "guards"]
+    _gotg = ({k: (v.strip() if isinstance(v, str) else v) for k, v in _js[_guards[0]].items()}
+             if len(_guards) == 1 else {})
+    check(len(_guards) == 1 and _gotg == GUARDS_STEP
+          and len(_base) == 1 and _base[0] < _guards[0] < _verify,
+          "publish takes every guard and its data from PARENT's tree, by the exact step, after the base is "
+          "chosen and before the patch is verified")
+    _stale = [t for _, r in runs for ln in logical_lines(r) for _, seg in (command_words(ln) or [])
+              for t in seg if re.search(r"(^|/)\.github/agent-[^/]*$", posixpath.normpath(t.split("=", 1)[-1]))
+              and posixpath.basename(t) in GUARD_FILES.split()]
+    check(not _stale, "no step of `%s` reads a guard or its data from the event checkout (%s)"
+          % (name, ", ".join(_stale)[:60]))
+    _pstep = [st for st in _js if st.get("name") in PARENT_STEPS]
+    check(len(_pstep) == len(PARENT_STEPS)
+          and all(norm((st.get("env") or {}).get("PARENT", "")) == PARENT_EXPR for st in _pstep)
+          and not any("PARENT" in (st.get("env") or {}) for st in _js if st.get("name") not in PARENT_STEPS),
+          "the boundary, the migration check, the tripwire and the commit all read the base as PARENT, "
+          "and nothing else does")
+    _vrun = [l.strip() for l in str(_js[_verify].get("run", "") if _verify >= 0 else "").splitlines()]
+    check('git read-tree "$PARENT"' in _vrun and "git read-tree HEAD" not in "\n".join(r for _, r in runs),
+          "the verified index is built on PARENT, the commit it is pushed on")
+    check('commit=$(git commit-tree "$tree" -p "$PARENT" -F "$RUNNER_TEMP/commit-msg.txt")' in blines,
+          "publish commits the verified tree on PARENT, the commit every guard diffed against")
+    # The migration check: one step, on the verified index, after the
+    # boundary and before the push, which nothing can skip or ignore.
+    mig = [i for i, r in runs if any(seg == MIGRATION_CHECK for ln in logical_lines(r)
+                                     for _, seg in (command_words(ln) or []))]
+    check(len(mig) == 1, "write job `%s` runs .github/agent-migration-check once" % name)
+    for i in mig:
+        st, r = steps(j)[i], dict(runs)[i]
+        lines = [l.strip() for l in r.splitlines() if l.strip()]
+        check(st.get("id") == "migrations" and st.get("name") == MIGRATION_STEP_NAME
+              and lines == ['export GIT_INDEX_FILE="$RUNNER_TEMP/agent.idx"',
+                            'python3 -I "%s/agent-migration-check" "$PARENT" "refs/remotes/origin/$BASE"'
+                            % GUARDS_DIR],
+              "the migration check in `%s` reads the throwaway index the boundary read, and does nothing else"
+              % name)
+        _fetches = [jj for jj, rr in runs if any(seg == MAIN_FETCH for ln in logical_lines(rr)
+                                                 for _, seg in (command_words(ln) or []))]
+        check((st.get("env") or {}).get("BASE") == "${{ github.event.repository.default_branch }}"
+              and set(st.get("env") or {}) == {"BASE", "PARENT"}
+              and _fetches == [i2 for i2, st2 in enumerate(steps(j)) if st2.get("id") == "base"]
+              and bool(_fetches) and _fetches[0] < i,
+              "the migration check in `%s` compares against the default branch as `base` fetched it, once, "
+              "before it, and a failed fetch refuses there" % name)
+        check("if" not in st and not st.get("continue-on-error") and "|| true" not in r,
+              "the migration check in `%s` is unconditional and cannot be ignored" % name)
+        check(bool(boundary_idx) and bool(push_idx) and min(boundary_idx) < i < min(push_idx)
+              and any(TRIPWIRE_TEXT_PATCH in rr and ii > i for ii, rr in runs),
+              "the migration check in `%s` runs after the boundary, before the tripwire and the push" % name)
     # route refused this issue before any spend when the cap was reached;
     # this is the re-check, since other runs may have opened pull requests
     # while this one was building.
@@ -2518,7 +2948,7 @@ for name, j in write_jobs.items():
         segs = [seg for ln in logical_lines(r) for _, seg in (command_words(ln) or [])]
         check(KEY_SHAPE_LINE in [l.strip() for l in r.splitlines()]
               and all(g in segs for g in TRIPWIRE_GREPS)
-              and 'git diff-index --cached -p --text --no-renames HEAD > ' + TRIPWIRE_TEXT_PATCH in r
+              and 'git diff-index --cached -p --text --no-renames "$PARENT" > ' + TRIPWIRE_TEXT_PATCH in r
               and r.count('if [ "$status" -ne 1 ]; then') == 2,
               "the tripwire in `%s` scans .agent/ and the verified diff as text, and "
               "refuses on a match or an error" % name)
@@ -2553,19 +2983,21 @@ for name, j in write_jobs.items():
 # publish opens every pull request with the body `body` or `lots` composed,
 # neutralised, and a draft on exactly one rule: OpenCode wrote the patch (that
 # path has not run live), or the implementer's model step did not finish —
-# MODEL_OUTCOME is that job's output, the runner's own verdict, never a file
+# FINISHED is that job's output, decided there from the runner's verdict
 # (docs/agent-loop.md § Salvaging an unfinished run). Pinned whole, so a third
 # branch, a lost `--draft` or a body read from elsewhere each fail.
 PUBLISH_MODEL_OUTCOME = ("${{ needs.agent.outputs.model_outcome || needs.agent-opencode.outputs.model_outcome "
                          "|| needs.agent-epic.outputs.model_outcome }}")
-PR_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "ISSUE_TITLE": "${{ github.event.issue.title }}",
+PUBLISH_FINISHED = ("${{ needs.agent.outputs.finished || needs.agent-opencode.outputs.finished "
+                    "|| needs.agent-epic.outputs.finished }}")
+PR_ENV = {"GH_TOKEN": APP_TOKEN_REF, "ISSUE_TITLE": "${{ github.event.issue.title }}",
           "BASE": "${{ github.event.repository.default_branch }}",
           "BRANCH": "agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}",
-          "RUNTIME": "${{ needs.route.outputs.runtime }}", "MODEL_OUTCOME": PUBLISH_MODEL_OUTCOME}
-# Read as commands, the write job's one parse: a neutraliser line first, then
-# the draft branch and the plain one, each a `gh pr create` reading the
-# neutralised file, and nothing else.
-DRAFT_IF = 'if [ "$RUNTIME" = "openrouter" ] || [ "$MODEL_OUTCOME" != "success" ]; then'
+          "RUNTIME": "${{ needs.route.outputs.runtime }}", "FINISHED": PUBLISH_FINISHED}
+# Read as commands, the write job's one parse: the draft branch and the plain
+# one, each a `gh pr create` reading the file `neutralise` wrote, and nothing
+# else — no neutraliser here, where the App token is in the environment.
+DRAFT_IF = 'if [ "$RUNTIME" = "openrouter" ] || [ "$FINISHED" != "true" ]; then'
 _pub_pr = step_of("publish", "pr")
 _branch, _creates, _sources, _other = None, [], [], []
 for _ln in logical_lines(str(_pub_pr.get("run", ""))):
@@ -2585,13 +3017,13 @@ for _ln in logical_lines(str(_pub_pr.get("run", ""))):
             _other.append(_t[:40])
 check(_creates == [("draft", True, [POSTED[".agent-pr/pr-body.md"]]),
                    ("else", False, [POSTED[".agent-pr/pr-body.md"]])]
-      and _sources == [(None, ".agent-pr/pr-body.md")] and not _other
+      and _sources == [] and not _other
       and [l.strip() for l in logical_lines(str(_pub_pr.get("run", "")))
            if l.strip() in (DRAFT_IF, "else", "fi")] == [DRAFT_IF, "else", "fi"],
       "publish opens a draft exactly when the runtime is openrouter or the run did not finish, "
       "always from the composed body (%s; %s)" % (_creates, _other))
 check({k: norm(v) for k, v in (_pub_pr.get("env") or {}).items()} == PR_ENV
-      and not any("model_outcome" in str(v) for st in steps(job("publish"))
+      and not any(("model_outcome" in str(v) or "outputs.finished" in str(v)) for st in steps(job("publish"))
                   for k, v in (st.get("env") or {}).items() if st is not _pub_pr),
       "publish takes the unfinished state from the implementers' job outputs, in the step that "
       "opens the pull request and nowhere else")
@@ -2614,45 +3046,69 @@ check(not any((st.get("with") or {}).get("name") in ("agent-body", "agent-lots")
               for n, j in jobs.items() if n == "publish" for st in steps(j)),
       "publish downloads a composed body into .agent-pr/ only")
 
-# --- checks: CI on the lane's pull request -------------------------------------
-# A pull request GITHUB_TOKEN opens gets its pull_request runs held for
-# approval (`action_required`), and shows no check until someone approves
-# them (vela PR #102). A workflow_dispatch from GITHUB_TOKEN always creates a
-# run, on the head of the ref it names; so `checks` dispatches gate.yml on the
-# branch publish pushed, holding `actions: write` and nothing else. The branch
-# is the literal one, from the event and the run id, never a job output. A
-# bare `if:` keeps the implicit success(), which reads every job upstream, and
-# two implementers are always skipped — so it never ran (vela 03a70acd).
-CHECKS_IF = "${{ !cancelled() && needs.publish.result == 'success' }}"
-CHECKS_STEP = {"name": "Run the gate on the pushed commit",
-               "env": {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "GH_REPO": "${{ github.repository }}",
-                       "BRANCH": "agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}"},
-               "run": 'gh workflow run gate.yml --ref "$BRANCH"'}
-_checks = job("checks")
-check(_checks.get("permissions") == {"actions": "write"}, "job `checks` holds exactly actions: write")
-check([n for n, j in jobs.items() if "actions" in (j.get("permissions") or {})] == ["checks"],
+# --- verify-ci: CI on the lane's pull request ---------------------------------
+# publish opens the pull request with the App token, so its pull_request run
+# of gate.yml starts by itself; a pull request GITHUB_TOKEN opened had it held
+# for approval (`action_required`, vela PR #102). `verify-ci` only watches:
+# `actions: read` and nothing else, no checkout, no secret but its own token,
+# after publish succeeded, on publish's commit and the literal branch it
+# pushed, refusing a held run — and report hears its answer. A bare `if:`
+# keeps the implicit success(), which reads every job upstream, and two
+# implementers are always skipped — so it never ran (vela 03a70acd).
+VERIFY_IF = "${{ !cancelled() && needs.publish.result == 'success' }}"
+VERIFY_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "GH_REPO": "${{ github.repository }}",
+              "BRANCH": "agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}",
+              "HEAD_SHA": "${{ needs.publish.outputs.commit }}", "POLL_ATTEMPTS": "12", "POLL_SECONDS": "15"}
+VERIFY_READ = ('if ! counts=$(gh run list --workflow gate.yml --branch "$BRANCH" --event pull_request '
+               '--limit 20 --json headSha,event,status,conclusion --jq "$filter"); then')
+VERIFY_FILTER = ('filter="[.[] | select(.headSha == \\"$HEAD_SHA\\" and .event == \\"pull_request\\")] | '
+                 '\\"\\\\(length) \\\\([.[] | select(.status == \\"action_required\\" or .conclusion == '
+                 '\\"action_required\\")] | length)\\""')
+_verify = job("verify-ci")
+_vsteps = steps(_verify)
+check(_verify.get("permissions") == {"actions": "read"}, "job `verify-ci` holds exactly actions: read")
+check([n for n, j in jobs.items() if "actions" in (j.get("permissions") or {})] == ["verify-ci"],
       "no other job holds an `actions` permission")
-check(listed(_checks.get("needs")) == ["publish"] and norm(_checks.get("if", "")) == CHECKS_IF,
-      "job `checks` runs after publish succeeded, and only then, past the skipped implementers")
-check(isinstance(_checks.get("timeout-minutes"), int) and not (_checks.get("env") or {})
-      and not {"container", "services", "outputs"} & set(_checks),
-      "job `checks` has a timeout, no env, no container and no service")
-_csteps = steps(_checks)
-check(len(_csteps) == 1 and {k: (v.strip() if isinstance(v, str) else v) for k, v in _csteps[0].items()}
-      == CHECKS_STEP,
-      "job `checks` runs one step: gh dispatching gate.yml on the literal branch publish pushed")
+check(listed(_verify.get("needs")) == ["publish"] and norm(_verify.get("if", "")) == VERIFY_IF,
+      "job `verify-ci` runs after publish succeeded, and only then, past the skipped implementers")
+check(isinstance(_verify.get("timeout-minutes"), int) and not (_verify.get("env") or {})
+      and not {"container", "services"} & set(_verify),
+      "job `verify-ci` has a timeout, no env, no container and no service")
+check(len(_vsteps) == 1 and not any("uses" in s for s in _vsteps) and _vsteps[0].get("id") == "observe"
+      and {k: norm(v) for k, v in (_vsteps[0].get("env") or {}).items()} == VERIFY_ENV
+      and "if" not in _vsteps[0] and not _vsteps[0].get("continue-on-error"),
+      "job `verify-ci` runs one step, no checkout and no action, on publish's commit and the literal branch "
+      "it pushed")
+check(set(SECRET_REF.findall(dump(_verify))) == {"GITHUB_TOKEN"},
+      "job `verify-ci` holds no secret but its own token")
+_vrun_text = str(_vsteps[0].get("run", "")) if _vsteps else ""
+_vlines = [l.strip() for l in _vrun_text.splitlines()]
+_vgh = [seg for ln in logical_lines(_vrun_text) for w, seg in (command_words(ln) or []) if w == "gh"]
+check(VERIFY_READ in _vlines and VERIFY_FILTER in _vlines and len(_vgh) == 1 and _vgh[0][1:3] == ["run", "list"],
+      "job `verify-ci` reads only the pull_request runs of gate.yml on that commit, counting the held ones")
+_vheld = _vlines.index('if [ "$held" != "0" ]; then') if 'if [ "$held" != "0" ]; then' in _vlines else -1
+_vseen = _vlines.index('if [ "$runs" != "0" ]; then') if 'if [ "$runs" != "0" ]; then' in _vlines else -1
+check(0 <= _vheld < _vseen and _vlines[_vheld + 1] == 'echo "ci=held" >> "$GITHUB_OUTPUT"'
+      and _vlines[_vheld + 3] == "exit 1" and _vlines[_vseen + 1] == 'echo "ci=observed" >> "$GITHUB_OUTPUT"'
+      and 'while [ "$attempt" -lt "$POLL_ATTEMPTS" ]; do' in _vlines
+      and 'if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then' in _vlines,
+      "job `verify-ci` polls a bounded number of times, refuses a held run before it counts any as observed")
+check((_verify.get("outputs") or {}) == {"ci": "${{ steps.observe.outputs.ci }}"},
+      "job `verify-ci` hands report its answer")
+check((job("publish").get("outputs") or {}).get("commit") == "${{ steps.build.outputs.commit }}",
+      "publish hands verify-ci the commit it built and pushed")
 _pub_branch = (_pub_pr.get("env") or {}).get("BRANCH")
 # Every refspec publish pushes, read as commands (the one parse the write-job
 # checks use), not as text: its destination is that same branch.
 _pushed = [seg[-1].rpartition(":")[2] for st in steps(job("publish"))
            for l in logical_lines(st.get("run", "")) for w, seg in (command_words(l) or [])
            if w == "git" and git_subcommand(seg) == "push"]
-check(_pub_branch == CHECKS_STEP["env"]["BRANCH"]
-      and _pushed == ["refs/heads/%s" % CHECKS_STEP["env"]["BRANCH"]],
-      "the branch `checks` dispatches on is the branch publish pushed and opened (%s)" % _pushed)
-# The gate the dispatch starts runs code from that branch, so it must not be
-# a file the lane can write: the write boundary refuses it whatever the
-# allowlist grants (its deny core, `.github/` at every depth).
+check(_pub_branch == VERIFY_ENV["BRANCH"]
+      and _pushed == ["refs/heads/%s" % VERIFY_ENV["BRANCH"]],
+      "the branch `verify-ci` watches is the branch publish pushed and opened (%s)" % _pushed)
+# The gate the pull request starts runs that branch's own copy of gate.yml,
+# so it must not be a file the lane can write: the write boundary refuses it
+# whatever the allowlist grants (its deny core, `.github/` at every depth).
 import os as _os, subprocess as _sp, tempfile as _tf
 with _tf.NamedTemporaryFile("w", suffix=".allow", delete=False) as _al:
     _al.write(".github/\n.github/workflows/gate.yml\n*\n")
@@ -2694,17 +3150,22 @@ REPORT_ENV_PINS = {
                        "|| needs.agent-epic.outputs.collect_problem }}",
     "PUBLISH_PROBLEM": "${{ needs.lots.outputs.problem || needs.body.outputs.problem "
                        "|| needs.publish.outputs.problem }}",
-    # Whether the run finished, why it stopped, and whether the checks
-    # started: each from a job output or a job result, never a file.
+    # Whether the run finished, why it stopped, and whether CI was
+    # observed: each from a job output or a job result, never a file.
+    "FINISHED": PUBLISH_FINISHED,
     "MODEL_OUTCOME": PUBLISH_MODEL_OUTCOME,
     "STOP_REASON": "${{ needs.agent.outputs.stop_reason || needs.agent-opencode.outputs.stop_reason "
                    "|| needs.agent-epic.outputs.stop_reason }}",
-    "CHECKS_RESULT": "${{ needs.checks.result }}",
+    "CI": "${{ needs.verify-ci.outputs.ci }}",
     "PICK_PROBLEM": "${{ needs.route.outputs.pick_problem }}",
+    "APP_WARNING": "${{ needs.route.outputs.app_warning }}",
     "RESERVE": "${{ needs.route.outputs.reserve }}",
     "FALLBACK": "${{ needs.route.outputs.fallback }}",
     "PR_URL": "${{ needs.publish.outputs.url }}",
 }
+# report names each role's model, as literals equal to route's: a job cannot
+# read another job's env.
+REPORT_MODEL_ENV = {"DEV_MODEL": "AGENT_DEV_MODEL", "REVIEW_MODEL": "AGENT_REVIEW_MODEL"}
 report_jobs = {n: j for n, j in jobs.items() if (j.get("permissions") or {}).get("issues") == "write"}
 check(set(report_jobs) == {"report"}, "exactly one job, `report`, may write issues")
 _report = job("report")
@@ -2712,8 +3173,8 @@ check(_report.get("permissions") == {"issues": "write"}, "job `report` holds iss
 check(not any("uses" in s for s in steps(_report)), "job `report` runs no action")
 check(not any(c in scope_text(wf, _report) for c in CREDENTIALS), "job `report` carries no model credential")
 check(listed(_report.get("needs")) == ["route", "agent", "agent-opencode", "agent-epic", "lots", "body",
-                                       "publish", "checks"],
-      "job `report` hears route, every implementer, `lots`, `body`, `publish` and `checks`")
+                                       "publish", "verify-ci"],
+      "job `report` hears route, every implementer, `lots`, `body`, `publish` and `verify-ci`")
 # The stop reason is read off a file the model's code could rewrite: reduced
 # by agent-diagnose, and again here before it reaches the issue — the letters
 # spelled out, since `[a-z]` is a collation range in an older bash.
@@ -2726,8 +3187,22 @@ check(norm(_report.get("if", "")) == REPORT_IF,
 _rep_env = {k: norm(v) for st in steps(_report) for k, v in (st.get("env") or {}).items()}
 for k, v in REPORT_ENV_PINS.items():
     check(_rep_env.get(k) == v, "report reads %s from exactly %s" % (k, v))
+check("CHECKS_RESULT" not in _rep_env, "report hears verify-ci's answer, not a dispatch's result")
+_rep_models = {k: _rep_env.get(k) for k in REPORT_MODEL_ENV}
+check(_rep_models == {k: ROLE_VALUE[v] for k, v in REPORT_MODEL_ENV.items()},
+      "report names the models the pick names, by role (%s)" % _rep_models)
 check(not any("collect_problem" in v for k, v in _rep_env.items() if k != "COLLECT_PROBLEM"),
       "report hears Collect's refusal apart from the contract's")
+# What report says is unfinished is `finished`, never the outcome read again;
+# the outcome is read once more, alone, to say a finished run failed its step.
+_report_run = [l.strip() for st in steps(_report) for l in str(st.get("run", "")).splitlines()]
+check('if [ -n "$PR_URL" ] && [ "$FINISHED" != "true" ]; then' in _report_run
+      and 'if [ -n "$MODEL_OUTCOME" ] && [ "$FINISHED" != "true" ]; then' in _report_run
+      and [l for l in _report_run if '"$MODEL_OUTCOME" != "success"' in l]
+      == ['if [ "$MODEL_OUTCOME" != "success" ]; then']
+      and any(l.startswith('past_cap_note=" Its model step ended') for l in _report_run),
+      "report words a run unfinished exactly when `finished` is not true, and says when a finished run's "
+      "step failed")
 
 # --- salvaging an unfinished run --------------------------------------------------
 # A job stopped at its own timeout runs no later step, so Collect never sees
@@ -2769,8 +3244,12 @@ for name in IMPLEMENTERS:
     check(len(diag) == 1 and diag[0].get("id") == "diagnose",
           "the stop reason in `%s` comes from its one diagnostics step" % name)
 # `.conclusion` is `success` whenever continue-on-error carried a failure on,
-# so it says nothing about whether the model finished.
-check(".conclusion" not in dump(wf),
+# so it says nothing about whether the model finished. Read in expressions —
+# every `${{ }}` and every bare `if:` — not in shell text: verify-ci's jq
+# filter reads a workflow RUN's `.conclusion` from `gh run list`, which is
+# GitHub's verdict on another run, not a step of this one.
+_exprs = [e for path, s in strings(wf) for e in (interpolations(s) + ([s] if path[-1:] == ("if",) else []))]
+check(_exprs and not any(".conclusion" in e for e in _exprs),
       "no expression in the lane reads a step's `conclusion`, which continue-on-error makes `success`")
 
 # --- no refusal where continue-on-error would swallow it ---------------------
@@ -2851,9 +3330,20 @@ for name, j in w_jobs.items():
                   "the warm-up checkout is pinned to the SHA agent-implement.yml uses")
             check((st.get("with") or {}) == {"persist-credentials": False},
                   "the warm-up checks out the default branch with no persisted credential")
-    check((j.get("env") or {}).get("AGENT_MODEL") == agent_model,
-          "warm-up job `%s` probes the model the lane runs (%r)"
-          % (name, (j.get("env") or {}).get("AGENT_MODEL")))
+    # Both models, as the claude runtime requires them: the warm-up opens a
+    # window on each, the way a run would probe them.
+    _wenv = j.get("env") or {}
+    check(set(_wenv) == set(MODEL_VARS) | {"AGENT_RUNTIME"},
+          "warm-up job `%s` is handed the two models and the runtime, and nothing else (%s)"
+          % (name, sorted(_wenv)))
+    check(all(_wenv.get(v) == ROLE_VALUE[v] for v in MODEL_VARS),
+          "warm-up job `%s` probes the two models the lane runs (%r, %r)"
+          % (name, _wenv.get("AGENT_DEV_MODEL"), _wenv.get("AGENT_REVIEW_MODEL")))
+    check(_wenv.get("AGENT_RUNTIME") == "claude",
+          "warm-up job `%s` probes as the claude runtime, the one requiring both models" % name)
+    # Four slots on two models, three 15 s attempts each (agent-pick-token).
+    check(j.get("timeout-minutes") == 10,
+          "warm-up job `%s` has 10 minutes for four slots on two models" % name)
 
 # --- gate.yml: no interpreter starts in the pull request's checkout ----------
 # `python3 -m pip` puts the cwd first on sys.path, so a pip.py at the root of a
@@ -2870,71 +3360,50 @@ if GATE.exists():
         check(norm(s.get("working-directory", "")) == "${{ runner.temp }}",
               "gate.yml runs `python3 -m pip` from runner.temp, not the checkout")
 
-    # --- gate.yml: dispatched by the lane, its verdict a commit status ------
-    # The lane's `checks` job dispatches this workflow on the branch publish
-    # pushed, since a pull request GITHUB_TOKEN opens has its pull_request runs
-    # held for approval. A dispatch takes no input. No concurrency group: one
-    # keeps a single pending run and cancels the rest, push or not.
+    # --- gate.yml: pull requests and pushes to main, nothing dispatched ------
+    # The lane opens and re-syncs its pull requests with the App token, so
+    # their pull_request runs start like a human's: nothing dispatches this
+    # workflow, and no job of it writes. No concurrency group: one keeps a
+    # single pending run and cancels the rest, push or not.
     gate_on = gate_wf.get("on", gate_wf.get(True)) or {}
-    check(isinstance(gate_on, dict) and set(gate_on) == {"pull_request", "push", "workflow_dispatch"}
-          and not (gate_on.get("workflow_dispatch") or {})
+    check(isinstance(gate_on, dict) and set(gate_on) == {"pull_request", "push"}
           and gate_on.get("push") == {"branches": ["main"]},
-          "gate.yml runs on pull requests, on pushes to main and on a dispatch taking no input")
+          "gate.yml runs on pull requests and on pushes to main, and on nothing else: no dispatch")
     check("concurrency" not in gate_wf
           and all("concurrency" not in (j or {}) for j in (gate_wf.get("jobs") or {}).values()),
           "gate.yml declares no concurrency group, so no commit on main loses its gate to a newer one")
     gate_checkouts = [s for j in (gate_wf.get("jobs") or {}).values() for s in steps(j)
                       if str(s.get("uses", "")).startswith("actions/checkout@")]
     check(gate_checkouts and all((s.get("with") or {}).get("persist-credentials") is False for s in gate_checkouts),
-          "every checkout in gate.yml persists no credential, since the lane dispatches it on model-written code")
+          "every checkout in gate.yml persists no credential, since a lane pull request runs model-written code")
     gate_uses = [str(s["uses"]) for j in (gate_wf.get("jobs") or {}).values() for s in steps(j) if "uses" in s]
     check(all(re.fullmatch(r"[^@]+@[0-9a-f]{40}", u) for u in gate_uses),
-          "every action gate.yml uses is pinned to a commit SHA, since it now runs unattended")
-    # A dispatched suite never enters the pull request's status-check rollup
-    # (vela PR #104, measured); a commit status does, by GitHub's documented
-    # behaviour — not yet observed live. So two jobs, on a dispatch only,
-    # holding `statuses: write` and nothing else, checking nothing out and
-    # running no action, each post one status under one context on the commit
-    # this run checked: `pending`, then the verdict over every other job.
-    GATE_STATUS_JOBS = {"dispatched-pending": "${{ github.event_name == 'workflow_dispatch' }}",
-                        "dispatched-status": "${{ always() && github.event_name == 'workflow_dispatch' }}"}
-    GATE_STATUS_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "REPO": "${{ github.repository }}",
-                       "SHA": "${{ github.sha }}", "RUN_URL": RUN_URL_EXPR}
-    GATE_STATUS_CALL = 'gh api "repos/$REPO/statuses/$SHA"'
-    GATE_STATUS_CONTEXT = 'context="gate (dispatched)"'
+          "every action gate.yml uses is pinned to a commit SHA, since it runs unattended")
     gate_jobs = gate_wf.get("jobs") or {}
     check(gate_wf.get("permissions") == {"contents": "read"}
-          and not any("permissions" in j for n, j in gate_jobs.items() if n not in GATE_STATUS_JOBS),
-          "gate.yml holds contents: read, and no job widens it but the two status jobs")
-    for _sn, _sif in GATE_STATUS_JOBS.items():
-        _sj = gate_jobs.get(_sn) or {}
-        _ss = steps(_sj)
-        check(_sj.get("permissions") == {"statuses": "write"},
-              "gate.yml job `%s` holds exactly statuses: write" % _sn)
-        check(norm(_sj.get("if", "")) == _sif, "gate.yml job `%s` runs only on a dispatch" % _sn)
-        check(len(_ss) == 1 and not any("uses" in s for s in _ss) and isinstance(_sj.get("timeout-minutes"), int)
-              and not {"container", "services", "env"} & set(_sj),
-              "gate.yml job `%s` runs one step, checks nothing out and runs no action" % _sn)
-        _want_env = dict(GATE_STATUS_ENV, **({"NEEDS": "${{ toJSON(needs) }}"} if _sn == "dispatched-status" else {}))
-        check(bool(_ss) and {k: norm(v) for k, v in (_ss[0].get("env") or {}).items()} == _want_env
-              and "if" not in _ss[0] and not _ss[0].get("continue-on-error"),
-              "gate.yml job `%s` is handed the repository, the commit and the run URL, and nothing else" % _sn)
-        _srun = str(_ss[0].get("run", "")) if _ss else ""
-        _flat = " ".join(_srun.replace("\\\n", " ").split())
-        _gh = [m.start() for m in re.finditer(r"(?<![\w$.-])gh(?=\s)", _flat)]
-        check(len(_gh) == 1 and _flat[_gh[0]:].startswith(GATE_STATUS_CALL + " ")
-              and GATE_STATUS_CONTEXT in _flat and 'target_url="$RUN_URL"' in _flat
-              and "${{" not in _srun,
-              "gate.yml job `%s` posts one status, under its context, only on the run's commit" % _sn)
-    check(sorted(listed((gate_jobs.get("dispatched-status") or {}).get("needs")))
-          == sorted(n for n in gate_jobs if n != "dispatched-status"),
-          "gate.yml's dispatched verdict waits on every other job")
-    check("github.event.pull_request" not in dump(gate_jobs),
-          "no gate.yml job reads the pull_request payload a dispatch does not carry")
+          and not any("permissions" in j for j in gate_jobs.values()),
+          "gate.yml holds contents: read, and no job widens it")
+    check(set(gate_jobs) == {"harness", "gate", "action-pins"},
+          "gate.yml is exactly its three jobs, `make harness`, `make all` and the action pins")
     check(set(SECRET_REF.findall(dump(gate_wf))) <= {"GITHUB_TOKEN"},
           "gate.yml holds no secret but its own token")
-    check(_os.path.basename(str(GATE)) in CHECKS_STEP["run"],
-          "the workflow `checks` dispatches is gate.yml itself")
+    # The token resolves `# <tag>` comments through `gh`; every other step runs
+    # the branch's code, so the one step holding it is the verifier, which a
+    # lane branch cannot rewrite (.github/ is in the write boundary's deny core).
+    _tok_steps = [(n, s) for n, j in gate_jobs.items() for s in steps(j)
+                  if SECRET_REF.search(dump(s)) or "github.token" in dump(s)]
+    check(len(_tok_steps) == 1 and _tok_steps[0][0] == "action-pins"
+          and norm(_tok_steps[0][1].get("run", "")) == "bash .github/scripts/verify-action-pins.sh --require-resolution"
+          and set(_tok_steps[0][1]) == {"run", "env"}
+          and _tok_steps[0][1].get("env") == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"},
+          "gate.yml hands its token to one step: the action-pin verifier, with --require-resolution")
+    check(not any(SECRET_REF.search(dump({k: v for k, v in j.items() if k != "steps"}))
+                  or "github.token" in dump({k: v for k, v in j.items() if k != "steps"})
+                  for j in gate_jobs.values())
+          and not SECRET_REF.search(dump({k: v for k, v in gate_wf.items() if k != "jobs"})),
+          "gate.yml sets no token at workflow or job scope")
+    check("--workflow %s " % _os.path.basename(str(GATE)) in VERIFY_READ,
+          "the workflow `verify-ci` watches is gate.yml itself")
 
 # --- epic lots: pinned brief SHAs, and no word of the old closing contract ----
 # The commit records each lot's authorised brief SHA from route's own output,
@@ -2965,6 +3434,291 @@ for _jn, _phrase in PROMPT_LANE_CLOSES.items():
                            if is_claude(st)).split())
     check(_phrase in _p,
           "the prompt in `%s` says the lane writes which issues the pull request closes" % _jn)
+
+# --- agent-resync.yml: open lane pull requests kept merged with the default branch
+# A merge, never a rebase, from objects alone, pushed without force by the
+# App token, whose push starts the pull request's gate by itself; a conflict,
+# or a merge whose `.github/` would differ from the default branch's, said
+# once. Held to publish's standard: deny by default, each job the permissions
+# it needs, the App secrets in its token step alone.
+LANE_BRANCH_RE = "^agent/issue-[0-9]+-[0-9]+$"
+# Three triggers, as vela's: a push to the default branch, a finished gate run
+# on a lane branch of this repository — the retry for a branch the first left
+# alone while its gate was still running — and a half-hourly sweep. No
+# workflow_dispatch: run from a branch, it would run that branch's copy of
+# this file with the App key in reach. A push trigger cannot name the default
+# branch, so every branch push starts a run and the job's gate skips all but
+# the default branch's; a skipped run takes a concurrency group of its own,
+# so it never replaces a queued run that would merge.
+RESYNC_ON = {"push": {"branches": ["**"]},
+             "workflow_run": {"workflows": ["gate"], "types": ["completed"], "branches": ["agent/issue-*"]},
+             "schedule": [{"cron": "17,47 * * * *"}]}
+RESYNC_GATE = ("(github.event_name == 'push' && github.ref == format('refs/heads/{0}', "
+               "github.event.repository.default_branch)) || (github.event_name == 'workflow_run' "
+               "&& github.event.workflow_run.head_repository.full_name == github.repository "
+               "&& startsWith(github.event.workflow_run.head_branch, 'agent/issue-')) "
+               "|| github.event_name == 'schedule'")
+RESYNC_GROUP = ("${{ (%s) && 'agent-resync' || format('agent-resync-skipped-{0}', github.run_id) }}"
+                % RESYNC_GATE)
+# The default branch, read from the repository by each step before anything
+# names it — never from the event: a schedule's event carries no repository,
+# and the empty name it gave listed no pull request while the run reported
+# success. An unreadable or empty answer refuses.
+RESYNC_BASE_READ = [
+    "if ! BASE=$(gh repo view \"$GH_REPO\" --json defaultBranchRef --jq '.defaultBranchRef.name // empty') "
+    "|| [ -z \"$BASE\" ]; then",
+    'echo "refused: the default branch could not be read from the repository, so nothing is %s" >&2',
+    "exit 1", "fi", "export BASE"]
+RESYNC_BASE_WORD = {"lanes": "listed", "resync": "merged", "conflicts": "said"}
+# The job token only reads: the checkout, the pull requests, and whether the
+# gate is still running on a branch's head, which a merge pushed now would
+# leave behind. Every fetch and push of a lane branch is the App token's.
+# `lanes` reads the pull requests alone.
+RESYNC_PERMISSIONS = {"lanes": {"pull-requests": "read"},
+                      "resync": {"actions": "read", "contents": "read", "pull-requests": "read"},
+                      "conflicts": {"pull-requests": "write"}}
+# A clone without the App (AGENT_APP_CLIENT_ID unset) runs neither job that
+# could reach the environment, and a configured one requests it only when
+# `lanes` counted a lane pull request: the token is never minted idle.
+RESYNC_CONFIGURED = "vars.AGENT_APP_CLIENT_ID != ''"
+RESYNC_IF = {"lanes": "${{ (%s) && %s }}" % (RESYNC_GATE, RESYNC_CONFIGURED),
+             "resync": "${{ (%s) && %s && needs.lanes.outputs.found != '0' }}" % (RESYNC_GATE, RESYNC_CONFIGURED),
+             "conflicts": "${{ !cancelled() && (needs.resync.outputs.conflicted != '' "
+                          "|| needs.resync.outputs.github != '') }}"}
+RESYNC_NEEDS = {"lanes": None, "resync": ["lanes"], "conflicts": ["resync"]}
+# `lanes` counts by the very filter `resync` takes its pull requests with.
+RESYNC_LANES_FILTER = ("select(.isCrossRepository == false) | select(.baseRefName == env.BASE) | "
+                       'select(.headRefName | test("%s"))' % LANE_BRANCH_RE)
+# The App token may push workflow files, so what bounds it is this: the tree
+# pushed carries the default branch's whole `.github/`, compared before any
+# commit.
+RESYNC_GITHUB_GUARD = 'if ! git diff --quiet "$MAIN" "$tree" -- .github/; then'
+# What a resync job may run. No interpreter, no build tool, no package
+# manager, no `bash`: a branch's code would have to be run by one of them.
+RESYNC_CMDS = {"git", "gh", "echo", "printf", "read", "export", "[", "[[", "exit", "continue",
+               "if", "then", "elif", "else", "fi", "for", "while", "do", "done"}
+# The git a merge from objects needs, and nothing that writes a worktree:
+# no checkout, merge, rebase, reset or switch.
+RESYNC_GIT = {"fetch", "rev-parse", "merge-base", "merge-tree", "diff", "commit-tree", "push"}
+RESYNC_PUSH = ["git", "push", "origin", "$commit:refs/heads/$branch"]
+RESYNC_FETCH = ["git", "fetch", "--no-tags", "--quiet", "origin",
+                "+refs/heads/$branch:refs/remotes/origin/$branch"]
+RESYNC_GH = {"lanes": {("repo", "view"), ("pr", "list")},
+             "resync": {("repo", "view"), ("pr", "list"), ("run", "list")},
+             "conflicts": {("repo", "view"), ("api", "repos/$GH_REPO/issues/$pr/comments"), ("pr", "comment")}}
+# A gate still running on a branch's head is left to finish: the read names
+# gate.yml's runs on that branch, keeps that head's not yet completed, comes
+# before any merge, and an unreadable answer pushes nothing. gate.yml has no
+# concurrency group, so a push would not cancel that run — it would leave its
+# verdict on a commit the pull request no longer shows.
+RESYNC_RUNNING_READ = ('if ! running=$(gh run list --workflow gate.yml --branch '
+                       '"$branch" --limit 20 --json headSha,status --jq "[.[] | select(.headSha == \\"$head\\" '
+                       'and .status != \\"completed\\")] | length"); then')
+RESYNC_RUNNING_SKIP = 'if [ "$running" != "0" ]; then'
+check(RESYNC.exists(), "the resync workflow exists")
+_rs = yaml.safe_load(RESYNC.read_text()) if RESYNC.exists() else {}
+_rson = _rs.get("on", _rs.get(True)) or {}
+check(_rson == RESYNC_ON,
+      "the resync runs on a push, a finished gate run on a lane branch and a half-hourly schedule, "
+      "and on nothing else: no dispatch")
+_gate_wf = yaml.safe_load((ROOT / ".github/workflows/gate.yml").read_text()) or {}
+check(_gate_wf.get("name") == RESYNC_ON["workflow_run"]["workflows"][0],
+      "the workflow the resync's workflow_run names is gate.yml's own name")
+check(_rs.get("permissions") == {}, "the resync declares `permissions: {}` at the top")
+check(not _rs.get("env"), "the resync has no workflow-level env")
+check({k: norm(v) if isinstance(v, str) else v for k, v in (_rs.get("concurrency") or {}).items()}
+      == {"group": RESYNC_GROUP, "cancel-in-progress": False},
+      "the resync runs one at a time, a queued run replaced and never a running one cancelled")
+_rsjobs = _rs.get("jobs") or {}
+check(set(_rsjobs) == set(RESYNC_PERMISSIONS), "the resync is exactly the jobs lanes, resync and conflicts")
+check(set(SECRET_REF.findall(dump(_rs))) <= {"GITHUB_TOKEN"} | APP_SECRETS
+      and not re.search(r"\bsecrets\s*\[", dump(_rs)),
+      "the resync references no secret but the job token and the App's")
+_impl_co = {str(st.get("uses")) for j2 in jobs.values() for st in steps(j2)
+            if str(st.get("uses", "")).startswith("actions/checkout@")}
+_pub_steps_all = steps(jobs.get("publish") or {})
+_pub_build = next((st for st in _pub_steps_all if st.get("id") == "build"), {})
+_pub_tok = next((st for st in _pub_steps_all if st.get("id") == "app-token"), {})
+_bot = {k: v for k, v in (_pub_build.get("env") or {}).items() if k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
+for n, j in _rsjobs.items():
+    check(j.get("environment") == (APP_ENVIRONMENT if n == "resync" else None),
+          "resync's job `%s` %s" % (n, "runs in the default-branch-only `%s` environment" % APP_ENVIRONMENT
+                                    if n == "resync" else "names no environment"))
+    check(j.get("permissions") == RESYNC_PERMISSIONS.get(n),
+          "resync job `%s` holds exactly %s" % (n, RESYNC_PERMISSIONS.get(n)))
+    check("timeout-minutes" in j and not {"container", "services", "defaults", "env", "uses", "strategy"} & set(j),
+          "resync job `%s` declares a timeout and runs on the plain runner, no matrix, no reusable workflow" % n)
+    check(j.get("needs") == RESYNC_NEEDS.get(n) and norm(j.get("if", "")) == RESYNC_IF.get(n),
+          "resync job `%s` needs %s and runs on exactly %s" % (n, RESYNC_NEEDS.get(n), RESYNC_IF.get(n)))
+    if n in ("lanes", "resync"):
+        check(norm(j.get("if", "")).startswith("${{ (%s) && " % RESYNC_GATE),
+              "job `%s` runs on a push to the default branch, on a finished gate run on a lane branch "
+              "of this repository, never a fork's, or on its schedule" % n)
+        check(RESYNC_CONFIGURED in norm(j.get("if", "")),
+              "job `%s` is skipped in a clone whose App is not configured, so the environment is never "
+              "requested there" % n)
+    js = steps(j)
+    _uses = [str(st.get("uses")) for st in js if st.get("uses")]
+    _app_steps = [i for i, st in enumerate(js) if set(SECRET_REF.findall(dump(st))) & APP_SECRETS]
+    if n == "resync":
+        check("needs.lanes.outputs.found != '0'" in norm(j.get("if", "")),
+              "job `resync` mints no token when `lanes` counted no lane pull request")
+        check(len(js) == 3 and len(_uses) == 2 and _uses[0] in _impl_co
+              and (js[0].get("with") or {}) == {"fetch-depth": 0, "persist-credentials": False},
+              "job `resync` checks out the default branch by agent-implement.yml's pinned checkout, full "
+              "history, and persists no credential")
+        _rtok = js[1] if len(js) == 3 else {}
+        check(APP_TOKEN_ACTION.fullmatch(str(_rtok.get("uses", ""))) is not None
+              and _rtok.get("uses") == _pub_tok.get("uses") and _rtok.get("id") == "app-token"
+              and _rtok.get("with") == APP_TOKEN_WITH["resync"] and not {"if", "continue-on-error", "env"} & set(_rtok),
+              "job `resync` mints the App token by publish's pinned action, for this repository, with exactly "
+              "contents and workflows write, revoked when the job ends")
+        check(_app_steps == [1], "job `resync` names the App secrets in its token step alone")
+        _menv = {k: norm(v) for k, v in (js[-1].get("env") or {}).items()}
+        check({k: v for k, v in _menv.items() if k.startswith("GIT_CONFIG_")} == git_auth_env(APP_TOKEN_REF)
+              and _menv.get("GH_TOKEN") == "${{ secrets.GITHUB_TOKEN }}"
+              and [i for i, st in enumerate(js) if "steps.app-token" in dump(st)] == [2],
+              "job `resync` fetches and pushes with the App token, from its merge step's environment, "
+              "and lists with its own")
+        check("steps.app-token" not in dump({k: v for k, v in j.items() if k != "steps"}),
+              "job `resync` hands the App token to no other job: no output or job env carries it")
+        check({k: v for k, v in (js[-1].get("env") or {}).items() if k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))}
+              == _bot and bool(_bot),
+              "job `resync` commits as publish's bot identity")
+    else:
+        check(not _uses, "resync job `%s` checks nothing out and runs no action" % n)
+        check(not _app_steps and "steps.app-token" not in dump(j),
+              "resync job `%s` holds no App secret and no App token" % n)
+    _last = js[-1] if js else {}
+    _expect = [l % RESYNC_BASE_WORD[n] if "%s" in l else l for l in RESYNC_BASE_READ]
+    check([l.strip() for l in str(_last.get("run", "")).splitlines()][:len(_expect)] == _expect
+          and "BASE" not in (_last.get("env") or {})
+          and not any("github.event.repository" in dump(st) for st in js),
+          "resync job `%s` reads the default branch from the repository before anything names it, "
+          "refuses an empty or unreadable answer, and never takes it from the event" % n)
+    gh_seen, pushes, fetches = set(), [], []
+    for st in js:
+        r = str(st.get("run", ""))
+        check("${{" not in r, "resync job `%s` interpolates nothing into a `run:` block" % n)
+        check(not re.search(r"\bmain\b", r),
+              "resync job `%s` names no branch `main`: the default branch is $BASE" % n)
+        for line in logical_lines(r):
+            words = command_words(line)
+            if words is None:
+                check(False, "a `run:` line in resync job `%s` could not be lexed (%s)" % (n, line.strip()[:40]))
+                continue
+            for word, segment in words:
+                check(word in RESYNC_CMDS,
+                      "resync job `%s` runs only git, gh and the shell's own words (`%s`)" % (n, word[:24]))
+                if word == "git":
+                    sub = git_subcommand(segment)
+                    check(sub in RESYNC_GIT and segment[1] == sub,
+                          "resync job `%s` runs git only to merge from objects and push (`git %s`)" % (n, sub))
+                    if sub == "push":
+                        pushes.append(segment)
+                    if sub == "fetch":
+                        fetches.append(segment)
+                if word == "gh":
+                    args = [a for a in segment[1:] if not a.startswith("-")]
+                    gh_seen.add(tuple(args[:2]))
+    check(gh_seen == RESYNC_GH[n],
+          "resync job `%s` calls gh for exactly %s (got %s)" % (n, sorted(RESYNC_GH[n]), sorted(gh_seen)))
+    if n == "resync":
+        check(pushes == [RESYNC_PUSH], "job `resync` pushes once, by name, never forced: %s" % " ".join(RESYNC_PUSH))
+        check(fetches == [RESYNC_FETCH], "job `resync` fetches only the lane branch it merges")
+        _run = str(js[-1].get("run", ""))
+        check(_run.count('test("%s")' % LANE_BRANCH_RE) == 1 and "select(.isCrossRepository == false)" in _run
+              and 'gh pr list --state open --base "$BASE" ' in _run and "select(.baseRefName == env.BASE)" in _run
+              and _run.count('[[ "$branch" =~ %s ]]' % LANE_BRANCH_RE) == 1 and '[ "$i" -ge 10 ]' in _run,
+              "job `resync` takes at most ten open pull requests into the default branch, from this "
+              "repository, on a lane branch it re-reads")
+        _lines = [l.strip() for l in _run.splitlines()]
+        _guard = _lines.index(RESYNC_GITHUB_GUARD) if RESYNC_GITHUB_GUARD in _lines else -1
+        _commit = next((i for i, l in enumerate(_lines) if "git commit-tree" in l), -1)
+        _mtree = next((i for i, l in enumerate(_lines) if "git merge-tree" in l), -1)
+        check(0 <= _mtree < _guard < _commit and _lines[_guard + 2] == 'github="$github $pr:$head"'
+              and _lines[_guard + 3] == "continue"
+              and sum(".github" in l for l in _lines if "git diff" in l) == 1,
+              "job `resync` pushes no merge whose .github/ differs from the default branch's, and reports it "
+              "instead")
+        _read = _lines.index(RESYNC_RUNNING_READ) if RESYNC_RUNNING_READ in _lines else -1
+        _skip = _lines.index(RESYNC_RUNNING_SKIP) if RESYNC_RUNNING_SKIP in _lines else -1
+        check(0 <= _read < _skip < _mtree and _lines[_read + 2:_read + 4] == ["failed=1", "continue"]
+              and _lines[_skip + 2] == "continue",
+              "job `resync` merges no branch whose gate is still running on its head, and pushes "
+              "nothing when it cannot tell")
+    if n == "lanes":
+        _run = str(js[-1].get("run", "")) if js else ""
+        check(len(js) == 1 and js[0].get("id") == "list"
+              and j.get("outputs") == {"found": "${{ steps.list.outputs.found }}"}
+              and _run.count(RESYNC_LANES_FILTER + "] | length'") == 1
+              and 'gh pr list --state open --base "$BASE" --limit 100 ' in _run
+              and 'if ! [[ "$found" =~ ^[0-9]+$ ]]; then' in _run
+              and 'echo "found=$found" >> "$GITHUB_OUTPUT"' in _run,
+              "job `lanes` counts the open lane pull requests by resync's own filter, and hands over "
+              "only a number")
+        _merge_run = str((steps(_rsjobs.get("resync") or {}) or [{}])[-1].get("run", ""))
+        check(RESYNC_LANES_FILTER in _merge_run,
+              "job `resync` takes its pull requests by the filter `lanes` counted with")
+    if n == "conflicts":
+        _run = str(js[0].get("run", "")) if js else ""
+        check("<!-- agent-resync:$kind:$head -->" in _run and 'if [ -n "$seen" ]; then' in _run
+              and "for kind in conflict github; do" in _run,
+              "job `conflicts` comments once per head and kind, behind a marker it looks for first")
+
+# No job's own token writes contents anywhere in the repository: the lane's
+# two pushes are the App token's. The App key is two token steps' in the
+# whole repository, by name: every job that runs a model, the branch's code or
+# the project toolchain names neither secret. The `actions` scope is read by
+# verify-ci and the resync, and written by nothing — nothing dispatches a
+# workflow. Only an explicit grant is read; a workflow inheriting the
+# repository's default token is invisible here.
+_writers, _actions, _app_named = set(), {}, []
+for _wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+    _w = yaml.safe_load(_wf.read_text()) or {}
+    _top = _w.get("permissions")
+    for _n, _j in (_w.get("jobs") or {}).items():
+        _p = _j.get("permissions", _top)
+        if _p == "write-all" or (isinstance(_p, dict) and _p.get("contents") == "write"):
+            _writers.add("%s:%s" % (_wf.name, _n))
+        if _p in ("write-all", "read-all"):
+            _actions["%s:%s" % (_wf.name, _n)] = _p
+        elif isinstance(_p, dict) and "actions" in _p:
+            _actions["%s:%s" % (_wf.name, _n)] = _p["actions"]
+        for _st in steps(_j):
+            if set(SECRET_REF.findall(dump(_st))) & APP_SECRETS:
+                _app_named.append("%s:%s:%s" % (_wf.name, _n, _st.get("id")))
+        if set(SECRET_REF.findall(dump({k: v for k, v in _j.items() if k != "steps"}))) & APP_SECRETS:
+            _app_named.append("%s:%s:(job)" % (_wf.name, _n))
+    if set(SECRET_REF.findall(dump({k: v for k, v in _w.items() if k != "jobs"}))) & APP_SECRETS:
+        _app_named.append("%s:(workflow)" % _wf.name)
+check(not _writers, "no job's own token writes contents in any workflow (got %s)" % ", ".join(sorted(_writers)))
+check(sorted(_app_named) == ["agent-implement.yml:publish:app-token", "agent-resync.yml:resync:app-token"],
+      "the App secrets are named in publish's and resync's token steps and nowhere else (got %s)"
+      % ", ".join(sorted(_app_named)))
+# The App's client ID is a variable, read by the two mints, by route's
+# readiness check, and by the two resync jobs' `if`, which skip a clone
+# without the App — and by nothing else.
+_client_named = []
+for _wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+    _w = yaml.safe_load(_wf.read_text()) or {}
+    if "vars.AGENT_APP_CLIENT_ID" in dump({k: v for k, v in _w.items() if k != "jobs"}):
+        _client_named.append("%s:(workflow)" % _wf.name)
+    for _n, _j in (_w.get("jobs") or {}).items():
+        if "vars.AGENT_APP_CLIENT_ID" in dump({k: v for k, v in _j.items() if k != "steps"}):
+            _client_named.append("%s:%s:(job)" % (_wf.name, _n))
+        _client_named += ["%s:%s:%s" % (_wf.name, _n, _st.get("id"))
+                          for _st in steps(_j) if "vars.AGENT_APP_CLIENT_ID" in dump(_st)]
+_client_named.sort()
+check(_client_named == ["agent-implement.yml:publish:app-token", "agent-implement.yml:route:gate",
+                        "agent-resync.yml:lanes:(job)", "agent-resync.yml:resync:(job)",
+                        "agent-resync.yml:resync:app-token"],
+      "the App's client ID variable is read by the two mints, route's readiness check and the resync "
+      "jobs' `if` alone (got %s)" % ", ".join(_client_named))
+ACTIONS_GRANTS = {"agent-implement.yml:verify-ci": "read", "agent-resync.yml:resync": "read"}
+check(_actions == ACTIONS_GRANTS,
+      "the actions scope is read by verify-ci and the resync and held by nothing else (got %s)"
+      % ", ".join("%s=%s" % kv for kv in sorted(_actions.items())))
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
