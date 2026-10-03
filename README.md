@@ -8,7 +8,7 @@ that stays red until the project fills it in.
 ## Start a project from it
 
 ```bash
-gh repo create OSS-Ventures/<name> --template OSS-Ventures/oss-skeleton --private --clone
+gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone
 cd <name>
 git config core.hooksPath .githooks   # protected-branch guard — inert until this runs
 make doctor                           # what is still missing, and why it matters
@@ -89,3 +89,9 @@ that only apply to one tool.
 [ECC](https://github.com/affaan-m/ECC) — `npx ecc-universal setup`, from the
 official package only. `AGENTS.md` § Install ECC says what it adds and what it
 costs.
+
+[Figma MCP](https://developers.figma.com/docs/figma-mcp-server/) — for a project
+with UI:
+`claude mcp add --transport http figma https://mcp.figma.com/mcp --scope user`.
+`oss-reviewer` § The design source says what it adds, and why a clone names its
+tools itself.
