@@ -11,27 +11,31 @@ differs from that port are named where they matter.
 Shipped, all under `.github/`:
 
 - `workflows/agent-implement.yml` — one labelled issue, or one labelled epic,
-  becomes one pull request with two automated reviews posted on it as comments
-  and the gate dispatched on it (see *CI on the lane's pull request*);
-- `workflows/gate.yml`, which the lane dispatches on the branch it pushed, and
-  whose dispatched run posts its verdict on the commit as a status;
+  becomes one pull request, opened with the lane's GitHub App token, with two
+  automated reviews posted on it as comments (§ The GitHub App, § CI on the
+  lane's pull request);
+- `workflows/agent-resync.yml`, which keeps every open lane pull request merged
+  with the default branch (§ Keeping lane pull requests current);
+- `workflows/gate.yml`, whose ordinary `pull_request` run is the lane pull
+  request's gate, as it is a human's;
 - the scripts it calls, each with its own suite: `agent-select-runtime` (which
   implementer, § Choosing the implementer), `agent-plan-epic` (§ Epic mode, and
   every pull request body the lane posts, § Closing the issue),
   `agent-gate-ready` (readiness), `agent-pick-token` (§ Subscription token
   rotation), `agent-diagnose` (§ Diagnostics), `agent-openrouter-review`
-  (§ The second review), `agent-neutralise` (§ Posted content) and
+  (§ The second review), `agent-neutralise` (§ Posted content),
   `agent-write-boundary` (§ The write boundary, and why the patch is never
-  applied to the worktree);
+  applied to the worktree) and `agent-migration-check` (§ Append-only
+  migration directories);
 - the data files a project fills in: `agent-allowed-paths` and
   `agent-integrator-paths`, both shipped **empty**; `agent-denied-names`;
-  `agent-openrouter-models`;
+  `agent-openrouter-models`; `agent-migrations`, shipped configuring nothing;
 - `workflows/agent-warmup.yml`, which probes the token slots on a schedule.
 
 `make harness` runs every suite: the structural checks in
 `.github/workflows/agent-workflows.test.sh`, the mutation and handoff tests in
 `.github/workflows/agent-regressions.test.py`, and each script's own
-`.github/agent-*.test.sh`. The Makefile's `harness` recipe is the list.
+`.github/agent-*.test.sh`. `skeleton.mk`'s `harness` recipe is the list.
 
 Not yet built, named here rather than implied by `AGENTS.md`:
 
@@ -61,9 +65,10 @@ lives):
    **`body`** for one issue, **`lots`** for an epic (§ Closing the issue).
 3. **`review`** (Claude Code, `--restricted`) and **`openrouter-review`** (one
    request, no tools), side by side.
-4. **`publish`**, the only job with a push token; then **`checks`**, which
-   dispatches `gate.yml` on the pushed branch (see *CI on the lane's pull
-   request*); then **`report`**.
+4. **`publish`**, the only job that pushes or opens a pull request, with the
+   App token it mints last (§ The GitHub App); then **`verify-ci`**, which
+   watches for the pull request's own gate run to start (§ CI on the lane's
+   pull request); then **`report`**.
 
 Exactly one implementer runs: their `if:`s name different runtimes, and
 `agent` and `agent-epic` split the Claude runtime on route's `epic` output.
@@ -80,21 +85,22 @@ code and no install. Its steps, in order, each able to refuse:
    job summary and a quiet exit, no issue comment. Both the key and a slot is a
    refusal (§ Bootstrap, per repository). The openrouter runtime missing either
    of its two credentials is a refusal too, because a human chose it by label.
-3. **plan** — the open-PR cap, for every issue, and for an epic the whole plan
-   (§ Epic mode). An ordinary issue leaves with `epic=false`.
+3. **plan** — the open-PR cap and the re-label rules, for every issue (§ Caps),
+   and for an epic the whole plan (§ Epic mode). An ordinary issue leaves with
+   `epic=false`.
 4. **contract** — for an issue that is not an epic, the issue contract
    (§ The issue contract).
-5. **gate** — `.github/agent-gate-ready`, four refusals in order: `make -s
-   gate-ready` fails; `.github/agent-allowed-paths` grants no path; the
-   implementer this run would start has an `AGENT_TOOLCHAIN` other than
-   `configured`; a RED run is owed and that implementer's `AGENT_CAN_RUN_TESTS`
-   is not `true`.
+5. **gate** — `.github/agent-gate-ready`, whose header lists its refusals in
+   order: the project gate unfilled, an empty write allowlist, the implementer's
+   toolchain still a placeholder, a RED run owed by an implementer granted no
+   test command, and the lane's GitHub App unconfigured (§ The GitHub App).
 6. **pick** — on the token path only, which slot serves the run
    (§ Subscription token rotation).
 
 Every refusal writes a `problem` that `report` posts on the issue, saying no
 model time was spent, and `report` removes `agent:go`. A pick refusal is worded
-apart, since it did spend one single-token probe per slot. A refusal after the
+apart, since it did spend one single-token probe per slot and required model.
+A refusal after the
 model — in an implementer's Collect step, in `body`, in `lots` or in
 `publish` — is worded as "the run spent model time and nothing was published".
 A model step that did not finish is not a refusal: what it left is published as
@@ -131,10 +137,14 @@ fresh clone ships the workflow inert, on purpose, and needs:
    test roots. Empty is refused by readiness, before the model.
 3. **The label `agent:go`.** It is the only label the lane requires. The
    runtime and model labels of § Choosing the implementer are optional.
-4. **Settings → Actions → "Allow GitHub Actions to create and approve pull
-   requests".** Off by default on new personal-account repositories, and it
-   can be locked at organization level. Without it `gh pr create` fails after
-   the model has run and the branch has been pushed.
+4. **The lane's GitHub App and the `agent-lane` environment** — the
+   `AGENT_APP_CLIENT_ID` repository variable, the App installed on the
+   repository, and its private key as the environment's secret, set up as
+   § The GitHub App says. `route` refuses before any model while the variable
+   is empty or the environment is missing or admits more than the default
+   branch. The Actions setting "Allow GitHub Actions to create and approve
+   pull requests" is not needed: it governs `GITHUB_TOKEN`, and the lane no
+   longer opens a pull request with it.
 5. **The toolchain, per implementer you use.** Each implementer job carries a
    `<toolchain setup goes here …>` comment block: fill it in with the versions
    the project pins, then set that job's `AGENT_TOOLCHAIN` to `configured`
@@ -186,15 +196,124 @@ A variable holding anything but a whole number above zero refuses the run
 rather than lifting its cap. Both model variables must name an entry of the
 allowlist file, or the run — or the review — is refused.
 
-The Claude model is pinned as `AGENT_MODEL` on `route`, each Claude job and
-`agent-warmup.yml`, and the structural suite checks every copy agrees.
+The Claude models are pinned by role — `AGENT_DEV_MODEL` and
+`AGENT_REVIEW_MODEL` on `route`, with copies on the jobs that run them and on
+`agent-warmup.yml` — and the structural suite checks every copy agrees
+(§ Which model runs where).
 
-The official Claude GitHub App is installed on a **selected list** of
+The official Claude GitHub App, which is not the lane's App, is installed on a **selected list** of
 repositories, so a project is opt-in. Passing an explicit `github_token` —
 which every Claude step does, and which the harness asserts — substitutes for
 the App's own token, so the App matters for Anthropic's other features rather
 than for this lane. `make doctor` cannot see the App installation: those
 endpoints need App-JWT auth and return 401 to a user token.
+
+## The GitHub App
+
+**The lane pushes and opens its pull requests as a GitHub App of the project's
+own, not as `GITHUB_TOKEN`.** GitHub holds the `pull_request` runs of a pull
+request `GITHUB_TOKEN` opened for approval — vela's PR #102 showed no check at
+all, its run sitting at `action_required` — and a push by `GITHUB_TOKEN` starts
+no workflow. An App installation token does neither, so a lane pull request
+gets `gate.yml`'s ordinary `pull_request` run, like a human's (§ CI on the
+lane's pull request), and a resync push fires its `synchronize`.
+
+**What `publish` does with it.** It mints the token with
+`actions/create-github-app-token`, pinned by SHA, **after every guard has
+passed** — the boundary, the migration check and the key-shape tripwire — for
+this repository alone and with exactly two permissions, contents and pull
+requests, both write. Two steps receive it: the push, through a per-step
+`GIT_CONFIG_*` `insteadOf` rewrite written nowhere on disk, and `gh pr
+create`. The neutraliser runs in a step before the token exists, so the one
+program reading model-written text never shares a step with it. Every checkout
+persists no credential, so nothing in `.git/config` answers for github.com
+ahead of it. The job's own token keeps the rest — `contents: read` for the
+checkout and the fetch, `pull-requests: write` for the review comments — and
+pushes nothing. The action revokes the App token when the job ends. A mint that
+fails has its own `problem`, naming the variable, the environment's secret and
+the installation, and nothing falls back to `GITHUB_TOKEN`.
+
+`agent-resync.yml` mints its own, with contents and workflows write
+(§ Keeping lane pull requests current). Those are the only two mints.
+
+**Setup, per repository** — `route` refuses before any model while the
+variable is empty or the environment is missing or misshapen, and a missing
+installation or key fails the mint, after the model:
+
+1. **Create the App** and install it on the repository with **Contents**,
+   **Pull requests** and **Workflows**, each read and write; metadata read comes
+   with any installation. Each mint asks for a subset: `publish` contents and
+   pull requests, resync contents and workflows.
+2. **The repository variable `AGENT_APP_CLIENT_ID`**: the App's client ID. A
+   variable, not a secret — it identifies the App and grants nothing without
+   the key.
+3. **The environment `agent-lane`**, with deployment branches set to
+   *selected branches* and exactly one branch policy, the default branch.
+   `.github/agent-gate-ready` reads it with `route`'s token and refuses any
+   other shape — a missing environment, protected branches, a second policy, a
+   pattern such as `agent/*` that would admit the lane's own branches. When that
+   token cannot read the environment it does not refuse: `report` repeats on
+   the issue what was not checked.
+4. **The secret `AGENT_APP_PRIVATE_KEY`, in that environment**, never as a
+   repository secret: `gh secret set AGENT_APP_PRIVATE_KEY --env agent-lane <
+   key.pem`. As a repository secret any same-repository branch's workflow could
+   read it, and the key mints tokens on every repository the App is installed
+   on. Only `publish` and `agent-resync.yml`'s `resync` name the environment.
+
+**Rotation.** Generate a new key on the App, set it with the same command,
+then delete the old key on the App. On a suspected leak, delete the key first
+and suspend the installation, then rotate.
+
+**The environment is infrastructure** (`AGENTS.md` § Infrastructure): declare
+it in the project's `terraform/` — vela declares `github_repository_environment`
+and its deployment branch policy — or name it as an exception in the project's
+infrastructure doc.
+
+What is not verified: whether `route`'s token, which holds `contents`,
+`issues` and `pull-requests` read, can read the environment API on a private
+repository. If it cannot, every run carries the warning rather than the check
+(§ Limitations).
+
+## Which model runs where
+
+**Two Claude models, named by role.** `AGENT_DEV_MODEL` builds and
+`AGENT_REVIEW_MODEL` reviews and integrates — Sonnet and Opus as shipped:
+
+| Who | Model |
+| --- | ----- |
+| `agent`, the single-issue implementer | `AGENT_DEV_MODEL` |
+| `agent-epic`'s orchestrator, which integrates | `AGENT_REVIEW_MODEL` |
+| each `lot-builder` | `AGENT_DEV_MODEL` |
+| each `lot-reviewer` | `AGENT_REVIEW_MODEL` |
+| `review`, on every runtime | `AGENT_REVIEW_MODEL` |
+| `agent-opencode` and `openrouter-review` | an OpenRouter model (§ Choosing the implementer) |
+
+Both are set in `route`'s env. A job cannot read another job's env, so each job
+carries a copy of the one its role runs — `agent-epic` both, and `report` both
+as text for its comment — and the structural suite fails when any copy differs
+from `route`'s.
+
+**A sub-agent's model is its definition's.** `--agents` gives `lot-builder`
+the dev model and `lot-reviewer` the review model, and the orchestrator runs
+`--model` the review model. No `CLAUDE_CODE_SUBAGENT_MODEL` or
+`CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set: the second would put both
+sub-agents on one model, and without it the CLI ranks a call's own model, then
+the definition's, then that variable — read from the 2.1.284 binary by the vela
+port, not from documentation — while `Agent(model:*)` in `--disallowedTools`
+refuses a call naming one. The suite refuses either variable.
+
+**The CLI must know the model.** The pinned `claude-code-action` installs the
+Claude Code version its pin comment states, `# <tag> (installs Claude Code
+<version>)`, and the API gates a model on that version: a pin that installed
+2.1.260 was refused the review model, and the dev model is unknown to the CLIs
+before the floor the suite holds as `MIN_CLAUDE_CODE`. The suite fails when a
+pin comment is below that floor or differs from the picker's
+`PROBE_CLAUDE_CODE_VERSION`, so the probe and the run claim one CLI. Moving a
+model pin means checking the pinned CLI knows it.
+
+**The pick probes the models a run requires** (§ Subscription token
+rotation): both under the Claude runtime, the review model alone under
+OpenRouter, whose implementer is not Claude but whose `review` is.
 
 ## Where each credential lives
 
@@ -208,20 +327,23 @@ has egress and could send that credential out.
 
 | Job | Holds | Runs | Permissions |
 | --- | ----- | ---- | ----------- |
-| `route` | every model credential, referenced in its readiness step to test which are set; the four token slots in its pick step; its own read token for the plan | the selector, readiness, the epic planner, the contract, `agent-gate-ready`, the picker — no model, no project code, no install | `contents: read`, `issues: read`, `pull-requests: read` |
+| `route` | every model credential, referenced in its readiness step to test which are set; the four token slots in its pick step; its own read token for the plan and for reading the `agent-lane` environment | the selector, readiness, the epic planner, the contract, `agent-gate-ready`, the picker — no model, no project code, no install | `contents: read`, `issues: read`, `pull-requests: read` |
 | `agent` | `ANTHROPIC_API_KEY` and the token slot `route` picked | Claude Code and the project toolchain | `contents: read`, `issues: read` |
 | `agent-opencode` | `OPENROUTER_API_KEY`, and no Claude credential | OpenCode and the project toolchain | `contents: read` |
 | `agent-epic` | as `agent` | Claude Code orchestrating one sub-agent per lot | `contents: read`, `issues: read` |
 | `review` | as `agent`, the same slot | Claude Code `--restricted` over the patch as text; no project code | `contents: read` |
 | `openrouter-review` | `OPENROUTER_API_KEY` | one `python3 -I` script, one request | `contents: read` |
-| `lots` | its own read token, handed to the one step that runs the script | one `python3 -I .github/agent-plan-epic lots`, and git on a throwaway index | `contents: read`, `issues: read` — job-wide, since a permission is never step-local; only the epic's closing line uses it |
+| `lots` | its own read token, handed to the one step that runs the script | one `python3 -I .github/agent-plan-epic lots`, and git on a throwaway index | `contents: read`, `issues: read`, `pull-requests: read` — job-wide, since a permission is never step-local; only the epic's closing line uses the last two |
 | `body` | nothing — a checkout with no persisted credential | one `python3 -I .github/agent-plan-epic single` over the patch artefact and the event's issue number | `contents: read` |
-| `publish` | the write token | the git subcommands `GIT_ALLOWED` names in the structural suite, the `gh` ones `GH_ALLOWED` names, and `agent-neutralise` | `contents: write`, `pull-requests: write` |
-| `checks` | its own token, for one call | `gh workflow run gate.yml --ref "$BRANCH"`; no checkout, no action | `actions: write` |
+| `publish` | `AGENT_APP_PRIVATE_KEY`, through the `agent-lane` environment; the App token it mints, handed to the push and `gh pr create` only; its own token for the rest | the git subcommands `GIT_ALLOWED` names in the structural suite plus the exact fetch and guard extraction it pins (`MAIN_FETCH`, `GUARD_EXTRACT`), the `gh` ones `GH_ALLOWED` names, `agent-neutralise`, the guards copied from `PARENT`, and the token action | `contents: read`, `pull-requests: write`; the App token: contents and pull requests write |
+| `verify-ci` | its own token | `gh run list` on `gate.yml`, polled; no checkout, no action | `actions: read` |
 | `report` | nothing else | `gh issue comment` and `gh issue edit --remove-label`; `GH_REPO` because it has no checkout | `issues: write` |
 | `agent-warmup.yml` | the four token slots | the picker in `--probe-only` | `contents: read` |
-| `gate.yml` `harness`, `gate` | nothing — checkouts persist no credential | `make harness`, the project's `make all` — on a dispatch, model-written code | `contents: read` |
-| `gate.yml` `dispatched-pending`, `dispatched-status` | their own token | one `gh api …/statuses/<sha>` call each, on a dispatch only; no checkout, no action | `statuses: write` |
+| `agent-resync.yml` `lanes` | its own token | `gh repo view` and `gh pr list`; no checkout, no action | `pull-requests: read` |
+| `agent-resync.yml` `resync` | `AGENT_APP_PRIVATE_KEY`, through `agent-lane`; the App token it mints, for its fetches and pushes; its own token for the reads | git and `gh` only — never a program from the tree | `actions: read`, `contents: read`, `pull-requests: read`; the App token: contents and workflows write |
+| `agent-resync.yml` `conflicts` | its own token | `gh api` and `gh pr comment`; no checkout | `pull-requests: write` |
+| `gate.yml` `harness`, `gate` | nothing — checkouts persist no credential | `make harness`, the project's `make all` — on a lane pull request, model-written code | `contents: read` |
+| `gate.yml` `action-pins` | its own token, on the one step that resolves tags | `.github/scripts/verify-action-pins.sh` and its suite (`AGENTS.md` § Gate) | `contents: read` |
 
 The structural suite asserts each job's **whole** set of static secret
 references, and allows exactly one dynamic lookup, the token slot, in the three
@@ -266,7 +388,15 @@ because each would otherwise drop a RED run silently or read it two ways:
 - **a near miss** — a heading line at any level or indent, in any case, whose
   text starts with `reproduction`, with `repro` or `reproduce` as a whole word,
   or with `steps to reproduce` / `to reproduce`, and that is not exactly `##
-  Reproduction`. Lines inside a ```` ``` ```` or `~~~` fence are skipped;
+  Reproduction`. Lines inside a ```` ``` ```` or `~~~` fence are skipped, and
+  so is the French block of a bilingual body — from an exact `## 🇫🇷
+  Français`, `## Français` or `## French` heading to the next `#` or `##`
+  heading — whose `### Reproduction` mirrors the English one, but only when
+  the first exact `## Reproduction` has content. Beside none, or an empty one,
+  the French heading is a near miss like any other, since read as nothing it
+  would owe no RED run. Route's reader and the epic planner's
+  (`FRENCH_BLOCK`) read it alike, and `agent-regressions.test.py` holds them
+  together;
 - **an empty section** — most often a first line such as `# on staging`, an H1
   that ends the section;
 - **more than one exact heading** — route's reader adds every such section up
@@ -320,7 +450,10 @@ implementer).
   tools, **not** code a granted test command runs.
 - **`--max-turns 80`.** It was 40 until a vela run finished its work in 43
   turns and the action failed it for exceeding the cap, throwing a complete
-  patch away. The model step's own 30-minute limit still bounds it.
+  patch away. The model step's own 30-minute limit still bounds it. The action
+  still fails a run that ends normally past the cap, so such a run — a failed
+  step whose own result is `success` — counts as finished (§ Salvaging an
+  unfinished run).
 
 **The checked-in `.claude/settings.json` loads in CI too** — the action's
 setting sources are user, project and local — so its allowlist and its hooks
@@ -335,7 +468,7 @@ that allowlist widens these jobs with it.
 **The subprocess scrub is pinned off.** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`,
 enabled, was observed forcing permission mode `default` in CLI 2.1.260 — read
 from the binary by the vela port, not from documentation, and not re-checked on
-the 2.1.283 the pinned action now installs — which silently cancels
+the CLI the pinned action now installs — which silently cancels
 `acceptEdits`. The pinned `action.yml` computes it as
 `env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB || (inputs.allowed_non_write_users != ''
 && '1') || ''`: an env value of `"0"` or empty leaves it off, any other
@@ -383,7 +516,7 @@ before anything is paid for:
   runtime label, selects Claude Code. Two runtime labels, or any other value,
   are refused.
 - `agent:model:<id>` names the OpenRouter model. At most one, and refused under
-  the Claude runtime, whose model is pinned.
+  the Claude runtime, whose models are pinned (§ Which model runs where).
 - **Every model must be an entry of `.github/agent-openrouter-models`.**
   Without a model label, `OPENROUTER_DEV_MODEL` is used, and it must be an
   entry too; else the file's first entry. A label anyone with triage access can
@@ -396,7 +529,8 @@ somebody's mistake about this lane, not a fresh clone's default state. An epic
 carrying `agent:runtime:openrouter` is refused (§ Epic mode).
 
 **What it needs:** `OPENROUTER_API_KEY` **and** the Claude credential, since
-the first review is Claude Code either way; readiness refuses the runtime with a
+the first review is Claude Code on the review model either way; readiness
+refuses the runtime with a
 problem on the issue unless both are set. Cost control belongs on the OpenRouter
 key's own spend limit. `steps: 80` caps the build agent's model steps as
 `--max-turns 80` does Claude's; neither bounds tokens.
@@ -470,9 +604,17 @@ implementers, `review-diagnostics` for `review`. The artefact upload is
 `continue-on-error`, so a diagnostic cannot fail a paid-for run. It also writes
 the run's result subtype, when it is a lowercase word of at most 40
 characters, as the step output `subtype` — the implementer's `stop_reason`,
-which words an unfinished run's note and decides nothing (§ Salvaging an
-unfinished run). Under OpenCode that subtype is the one the stream reduction
-assigns: `error` when an error event arrived, `no_error_event` otherwise.
+which words an unfinished run's note. In `agent` and `agent-epic` it also
+feeds the `finished` step (§ Salvaging an unfinished run), so there it runs
+**before** Collect, and is itself `continue-on-error`: a diagnostic that fails
+must not stop Collect salvaging the tree, and with no subtype `finished` reads
+the runner's outcome alone. In `agent-opencode` it stays after Collect, since
+nothing there reads it. Under OpenCode the stream reduction assigns `error`
+when an error event arrived and `no_error_event` otherwise, and only `error` is
+written out: `no_error_event` is the absence of a result, which is also exactly
+what a run killed at its time limit leaves, so the note says no result was
+recorded, as it does for a Claude run stopped the same way.
+`diagnostics.json` keeps it.
 
 What it keeps, as a human accepted it:
 
@@ -525,9 +667,10 @@ settings file, a planted `.mcp.json`, an edit under `~/.claude` — exists there
   fence, which lands in user settings; it is pinned identically only so the
   model steps cannot drift. `--strict-mcp-config` with no `--mcp-config` loads
   zero MCP servers.
-- **It authenticates on the slot `route` picked**, or the key, on the same
-  `AGENT_MODEL`, so a run that got a patch costs a second run on the same
-  account (§ Caps).
+- **It authenticates on the slot `route` picked**, or the key, on
+  `AGENT_REVIEW_MODEL` whichever runtime built the patch (§ Which model runs
+  where), so a run that got a patch costs a second run on the same account
+  (§ Caps).
 - **It gates nothing.** `publish` posts `review.md`, neutralised, as one
   comment, or a fixed "No automated review ran" line when the review failed or
   was skipped.
@@ -732,19 +875,25 @@ on to the sanitiser, Collect, the upload and the diagnostics, on a tree the
 model may have left half-built. The same holds for a model step that errors or
 runs out of turns.
 
-**What decides "unfinished" is the runner, never a file.** Each implementer
-outputs `model_outcome: ${{ steps.model.outcome }}` — the `outcome`, never the
-`conclusion`, which `continue-on-error` makes `success` whatever happened, and
-the structural suite refuses any expression reading a `conclusion`. Anything
-but exactly `success`, absent included, is a run that did not finish.
-`stop_reason` is the `subtype` `agent-diagnose` read off the execution file
-(§ Diagnostics), reduced to `[a-z_]` and at most 40 characters there and again
-by `agent-plan-epic` and `report`, since that file is one the model's code could
-rewrite. It words the note and decides nothing; a step stopped at its time
-limit leaves no result, and the note says so.
+**One step decides "finished", once.** Each implementer's `finished` step
+reads the runner's `outcome` of the model step — never its `conclusion`, which
+`continue-on-error` makes `success` whatever happened, and the structural suite
+refuses any expression reading a `conclusion` — and writes the job output
+`finished`. Collect, `body`, `lots`, `publish`'s draft rule and `report` all
+read that output and nothing else; anything but exactly `true`, absent
+included, is a run that did not finish. The outcome decides, with one
+exception in the two Claude jobs: a model step that **failed** although the
+run's own result subtype is exactly `success` is finished. The action fails a
+run that ended normally past `--max-turns`, and vela run 36878403536, which
+finished its work in 105 turns of 80, was published as a draft closing
+nothing. OpenCode's stream carries no result, so `agent-opencode` decides on
+the outcome alone. `model_outcome` and `stop_reason` — the `subtype`
+`agent-diagnose` read off the execution file (§ Diagnostics), reduced to
+`[a-z_]` and at most 40 characters there and again by `agent-plan-epic` and
+`report` — only word the note; a step stopped at its time limit leaves no
+result, and the note says so.
 
-**Two things relax, and nothing else.** Only when the model step did not
-finish: a missing `.agent/pr-body.md` is stood in for by one fixed line, and the
+**Two things relax, and nothing else.** Only when the run did not finish: a missing `.agent/pr-body.md` is stood in for by one fixed line, and the
 RED run a `## Reproduction` section owes is not required. Everything that
 refuses still refuses, whatever the outcome, and publishes nothing: a commit
 type off the list, an empty patch, a symbolic link under `.agent/`, a key
@@ -754,7 +903,7 @@ outcome that is neither `success` nor `failure`. A finished run is held to the
 body and the RED run exactly as before.
 
 **The pull request says so before anything else.** `body` and `lots` read the
-implementer's `model_outcome` and `stop_reason` as job outputs, and an
+implementer's `finished`, `model_outcome` and `stop_reason` as job outputs, and an
 unfinished run's block opens with a `> [!WARNING]` note: the run did not
 finish, its outcome and result, the checks it was held to, that nothing in it
 should be trusted as complete and that it closes no issue, and — when a RED run
@@ -780,25 +929,35 @@ step's own text, so what a project's setup step wrote to `$GITHUB_ENV` (a
 `BASH_ENV`, say) or `$GITHUB_PATH` is in force when `opencode-binary` and the
 model step start, unchecked; the sanitiser runs only after the model.
 
-**What the model can still do**, stated: it cannot make a stopped run look
-finished, since the outcome is the runner's; it can make a finished run look
+**What the model can still do**, stated. It can make a finished run look
 unfinished, by failing its own step on purpose, which buys it a draft that says
-so, with no RED run required and nothing closed.
+so, with no RED run required and nothing closed. And it can make a failed run
+look finished: the execution file the exception reads is one code the model
+ran can rewrite, and a forged `success` there turns any failed model step —
+one stopped at its time limit included — into a finished run. That buys
+exactly what a finished run gets, a ready pull request carrying its `Closes`
+lines, and holds it to everything a finished run is held to: the body, the RED
+run owed, and every refusal above. It never skips a check. What still stands
+between it and the default branch is the human merging, and `report`'s
+comment on the issue says the model step failed although its result read
+`success`.
 
 ## The write boundary, and why the patch is never applied to the worktree
 
 `publish` verifies the patch in a **throwaway index** and never writes the
-working tree:
+working tree. `PARENT` is the commit the patch is built on (below), and every
+guard is `PARENT`'s copy, set aside in `$RUNNER_TEMP/guards`:
 
 ```
-GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git read-tree HEAD
+GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git read-tree "$PARENT"
 GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git apply --cached  .agent/agent.patch
-GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git diff-index --cached -z --no-renames --name-only HEAD \
-  | .github/agent-write-boundary .github/agent-allowed-paths
+GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git diff-index --cached -z --no-renames --name-only "$PARENT" \
+  | bash "$RUNNER_TEMP/guards/agent-write-boundary" "$RUNNER_TEMP/guards/agent-allowed-paths"
 ```
 
-then builds the commit from that same index with `write-tree` / `commit-tree`
-and pushes the resulting object to a literal `agent/issue-<n>-<run>` ref. Two
+then runs the migration check and the key-shape tripwire over that same index,
+builds the commit from it with `write-tree` / `commit-tree -p "$PARENT"`, and
+pushes the resulting object to a literal `agent/issue-<n>-<run>` ref. Two
 properties follow, and both were bought the hard way:
 
 - **Nothing agent-authored is ever executed.** An earlier version applied the
@@ -812,6 +971,28 @@ properties follow, and both were bought the hard way:
   index writers in a regex, and `git add -f .github/workflows/gate.yml` after
   the boundary produced a pushed commit that deleted the CI gate while the
   boundary reported one allowed path.
+
+**Built on the default branch as it stands at publish.** `publish` fetches the
+default branch once and tries the patch on it in a scratch index. When it
+applies, `PARENT` is that fetched commit; when it does not, `PARENT` is the
+event's commit, and the pull request body opens with a `> [!NOTE]` saying the
+branch lacks the default branch's later changes and that merging them is a
+human's. Building on the current default branch is what keeps the push
+possible at all: the App token carries no `workflows` permission, so a branch
+whose workflow files differ from the default branch's is refused at the push,
+and vela run 36889292409 lost a built and reviewed epic that way. A default
+branch that cannot be fetched refuses the publish.
+
+**Every guard comes from `PARENT`, never from the event's checkout.** The write
+boundary, `agent-allowed-paths`, `agent-denied-names`, `agent-migration-check`
+and `agent-migrations` are read as blobs from `PARENT`'s tree into
+`$RUNNER_TEMP/guards`, each data file beside the script that reads it, and one
+missing there refuses: no guard is not a guard that passed. When `PARENT` is the
+default branch fetched after the model ran, a policy tightened there while the
+run was building is the one the commit built on it must pass; the event's older
+copy would have let it through. The tripwire and the commit diff against the
+same `PARENT`. **The consequence for a project**: the default branch must carry
+all five files, or every publish refuses.
 
 `git apply --numstat` was the obvious way to list a patch's paths here and is
 wrong twice: it rejects `--no-renames` outright, and without it a rename
@@ -841,7 +1022,7 @@ without `python3`, are in `docs/guards.md` § The fold.
 
 | Tier | Paths | Why that tier |
 | ---- | ----- | ------------- |
-| Root only | `Makefile`, `GNUmakefile`, `makefile` | the gate is the root one; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
+| Root only | `Makefile`, `GNUmakefile`, `makefile`, `skeleton.mk`, `.skeleton/` | the gate is the root one, and `skeleton.mk` and `.skeleton/` are its other half — the `all` recipe, the harness list, the drift check it runs; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
 | Every depth | `.gitattributes`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/`, `opencode.json`, `opencode.jsonc`, `.opencode/` | a nested copy **defeats** the root one rather than duplicating it, or a sibling **outranks** one already on the list — `AGENTS.override.md` and `CLAUDE.local.md` are read ahead of `AGENTS.md`/`CLAUDE.md`, `.agents/` is Codex's repo-scoped plugin marketplace path, and OpenCode reads the nearest config walking up to the git root, merging it over the policy this lane passes and running `.opencode/` plugins at startup |
 
 The second tier is the one that cost something to learn. An exact-name deny core
@@ -874,6 +1055,49 @@ the deny core.
 - **It is read from beside the boundary script**, never from the cwd or the
   allowlist's directory, so neither the caller nor the patch can point it at a
   decoy.
+
+## Append-only migration directories
+
+**A directory grant cannot say "new files only".** A migration that has run is
+never edited, and a run built on a stale default branch picks a number the
+default branch already took. `.github/agent-migration-check` is that half: in
+each directory `.github/agent-migrations` lists, the patch may only add. The
+file ships listing nothing, and the check then passes every patch; a directory
+not listed is judged by the write boundary alone.
+
+`publish` runs it right after the write boundary, on the same throwaway index,
+from `PARENT`'s copies of the script and its config (§ The write boundary, and
+why the patch is never applied to the worktree), against `PARENT` and the
+default branch as `publish` fetched it. In a listed directory the patch may:
+
+- **add migrations** named as configured — `width` digits, a lowercase slug,
+  the configured `suffix` — each a regular file directly in the directory, the
+  first numbered exactly one above the highest on both `PARENT` and the
+  default branch, the rest consecutive;
+- **append to the checksum file**, when one is configured: one `<sha256>
+  <file>` line per added migration, in number order, each that file's own hash,
+  checked against `PARENT`'s copy, which the patch cannot reach — so a test in
+  the tree that compares migrations to that file cannot be satisfied by
+  editing both;
+- **append to the append list**, when one is configured: new lowercase
+  identifiers, and only in a patch that adds a migration there.
+
+Everything else in a listed directory is refused before a pull request exists:
+an edit, a delete, a rename, a mode change of either list, any other added
+file — a test included, since a file compiled into the binary that judges the
+migrations can change what it proves — a gap in the numbering, a path that
+spells the directory another way under the fold (`docs/guards.md` § The fold),
+and a `GIT_INDEX_FILE` naming the repository's own index. A missing or
+malformed config refuses every patch. The grammar is the config file's own
+header; the refusals are the script's `P_*` texts.
+
+**The bound, stated.** The number is checked against the default branch at
+publish, and that is all: two lane pull requests that both publish before
+either merges can carry the same number. With a checksum file configured the
+second to merge conflicts on it, since both append at its end; without one,
+only the human merging catches it. The packages the migration tests import
+stay writable under the allowlist alone — this check holds the migration
+directory, not what judges it.
 
 ## Epic mode
 
@@ -909,8 +1133,9 @@ repository", shown as `owner/repo#n`.
 exact or near-miss (§ The issue contract); when it carries
 `agent:runtime:openrouter`, since only Claude Code builds an epic; when it names
 more lots than `MAX_CHILDREN`; when either cap variable is malformed; when the
-open-PR cap is already reached, or an agent pull request for the epic itself is
-still open; and when no `agent:go` label event by a user is found on it.
+open-PR cap is already reached, or a lane pull request of its own is open that
+is not a finished epic run (§ Caps); and when no `agent:go` label event by a
+user is found on it.
 
 **Each lot is authorised as `route` fetched it**, in one GraphQL request with
 route's own read token. A lot is **skipped**, with its reason in the plan, the
@@ -928,8 +1153,9 @@ job summary and the pull request body, when:
 - it declares no `### Owns`, or an entry outside the grammar: an entry is a
   literal file path, or a directory ending in `/`, one backtick pair removed and
   nothing else — no whitespace or annotation, no glob character, no directory
-  without its `/`, nothing absolute, no `..`, no empty or `.` component, and not
-  itself a path in `.github/agent-integrator-paths`;
+  without its `/`, nothing absolute, no `..`, no empty or `.` component, not
+  itself a path in `.github/agent-integrator-paths`, and not inside a directory
+  listed there;
 - an agent pull request for it is already open;
 - `.github/agent-write-boundary`, run over its declared paths, refuses one;
 - it owns a path an earlier lot in checklist order also owns — compared folded
@@ -950,7 +1176,16 @@ it owes a RED run, its body SHA-256, and the skipped lots by number and reason
 — with the epic's body and each built lot's brief, and uploads them as the
 `agent-epic` artefact. `route` runs no model, so that artefact is the trusted
 copy that `agent-epic`, both reviews and `lots` read. No issue title reaches the
-model.
+model. Beside the plan, never in it, sits the claim deny-list,
+`claims-deny.json`: the `### Owns` of every skipped lot still due to be built —
+open, written by a user, not edited after the label — including the lots
+skipped before the plan was made (a sub-issue the Tasks did not name, a Tasks
+line that is no sub-issue). `agent-epic` deletes its copy before the model
+runs; only `lots` reads it (§ After the run).
+
+**The integrator paths** are `.github/agent-integrator-paths`: each line a
+literal file, or a directory ending in `/` that is the integrator's whole. A
+lot owning a path inside one is skipped, and a claim on one is refused.
 
 ### The run
 
@@ -970,11 +1205,16 @@ is writing its own paths at the same moment, so a failure in a file it does not
 own is reported rather than fixed, and runs no git command that writes. The
 paths in `.github/agent-integrator-paths` are the orchestrator's alone: a
 builder names the edit it needs there, and the orchestrator makes it once the
-wave has returned. After the last wave it finishes the integration — every
+wave has returned. **A file no lot owns** and that is not an integrator path
+goes the same way, and the orchestrator then **claims** it for that lot: one
+line `<lot number> <path>` in `.agent/claims.txt`, a literal file, never a
+directory or a glob, and never a file another lot owns, built or skipped, or a
+registry file. After the last wave it finishes the integration — every
 registry line a lot reported, and the integration lot, when the plan has one,
 wiring what the others built. Each lot gets one read-only `lot-reviewer`, on its
 brief and `.agent/review-lot-<n>.diff`, which the orchestrator writes with `git
-diff --output=… <base> -- <the paths the lot owns>`; a file the lot created is
+diff --output=… <base> -- <the paths the lot owns>` and the files claimed for it;
+a file the lot created is
 untracked and missing from that diff, so it is named apart and read whole. The
 reviewer reports missing work as well as wrong work, and the orchestrator fixes
 what survives inside that lot's paths. Last, it runs the tests, build and lint
@@ -1002,16 +1242,18 @@ the docs do not say. What bounds the build, each pinned by the structural suite:
   per repository). No `add`, `commit` or `merge`, no push, worktree, branch or
   install. An `Agent(<name>)` allow rule gates nothing — the Agent tool needs no
   permission.
-- **`--agents`** defines the two sub-agents, each on the pinned model, the
-  builder with 80 turns and the reviewer with 30 and only Read, Glob and Grep.
+- **`--agents`** defines the two sub-agents, each on its role's model
+  (§ Which model runs where), the builder with 80 turns and the reviewer with
+  30 and only Read, Glob and Grep.
 - **`--disallowedTools`** refuses an Agent call setting a model, an isolation
   (a worktree branched from the default branch, outside the fence) or the
   background; every built-in type; and every project agent under
   `.claude/agents/` — the suite holds that list to the directory.
-- **`settings`** is the read fence plus six variables: sub-agents in the
-  foreground, no sub-agent spawning its own, every sub-agent forced onto the
-  pinned model, no built-in agent type, and the shell returned to the checkout
-  root after each command, so a `cd` never leaks into the next call.
+- **`settings`** is the read fence plus four variables: sub-agents in the
+  foreground, no sub-agent spawning its own, no built-in agent type, and the
+  shell returned to the checkout root after each command, so a `cd` never leaks
+  into the next call. No sub-agent model variable: each definition carries its
+  own.
 - **`--max-turns 400`** for the orchestrator, and `AGENT_MAX_LOTS` lots,
   `DEFAULT_MAX_LOTS` when unset; the model step's 270 minutes bound everything
   together.
@@ -1040,31 +1282,46 @@ git diff --cached --binary "$BASE" > .agent/agent.patch
 naming it made git refuse the whole add, which failed every epic Collect run
 from a checkout where `worktrees/` existed. The RED runs owed are route's
 `red_lots`, read off the briefs a human wrote, and each must be a non-empty
-`.agent/red-run-<n>.txt` when the model step finished. The lot review diffs stay
+`.agent/red-run-<n>.txt` when the run finished. The lot review diffs stay
 under `.agent/` and ride in the `agent-patch` artefact: they are the reviewers'
 evidence. Nothing on this runner says which lot a path belongs to.
 
 ### After the run
 
 **`lots`**, on a fresh runner from the default branch holding no secret but its
-own token, with `issues: read` that only the epic's closing line uses, runs
+own token, with `issues: read` and `pull-requests: read` that only the epic's
+closing line uses — a Tasks line naming a pull request resolves to a
+`PullRequest`, which GitHub serves only to a token holding the second — runs
 `agent-plan-epic lots` over route's `agent-epic` artefact and the raw
 `agent-patch` artefact, read as data. **Attribution is by declared ownership,
 never by history.** It applies the assembled patch to a throwaway index on the
 base and lists its paths with `--no-renames`, as `publish` does. A path in
 `.github/agent-integrator-paths` is always the integrator's, even under a
 directory a lot owns. Every other path goes to the one built lot whose `###
-Owns` covers it; a path two lots cover, or one no built lot covers, refuses the
-publish with a fixed `problem` naming no path — the paths go to the log. It
-then composes the pull request body (§ Closing the issue), and its job summary
-names the lots closed, the lots not closed and why, and whether the epic is
-closed or left open.
+Owns` covers it, or, failing that, to the lot that claimed it; a path two lots
+cover, or one no built lot covers or claimed, refuses the publish with a fixed
+`problem` naming no path — the paths go to the log. It then composes the pull
+request body (§ Closing the issue), and its job summary names the lots closed,
+the lots not closed and why, and whether the epic is closed or left open.
+
+**A claim is untrusted input**, since the orchestrator wrote it, and it can
+only move a path from refused to one lot's. `.agent/claims.txt` is read to a
+fixed grammar — `<lot number> <path>`, one space, the path from a closed
+character set — bounded by `MAX_CLAIMS_BYTES` and `MAX_CLAIMS` in
+`.github/agent-plan-epic`, and any line that is not a claim the lane honours
+refuses the whole publish: a lot not built in this run, a directory, an
+integrator path, a path outside the `### Owns` grammar, a path any lot's
+`### Owns` covers, a path claimed twice — all compared folded — and a path
+route's deny-list reserves for a skipped lot still due. A claim never counts
+as its lot landing: the pull request lists it under the lot, and closes the
+lot only by the lot's own paths. The deny-list never reaches the model, so it
+cannot steer what is claimed.
 
 `publish` runs only once `lots` succeeded, checks the assembled patch exactly as
 for one issue, lists each built lot's brief SHA-256 from route's output in the
 commit message, and opens the pull request — titled after the epic, a draft only
-when the model step did not finish — with the body `lots` composed. `checks`
-then dispatches its gate (see *CI on the lane's pull request*), and `report`
+when the run did not finish — with the body `lots` composed. `verify-ci` then
+watches for its gate to start (§ CI on the lane's pull request), and `report`
 comments on the epic.
 
 **Weaker than one issue, stated rather than implied equal**: every lot shares
@@ -1098,88 +1355,114 @@ the diff adds.
 
 ## CI on the lane's pull request
 
-**The lane starts its own pull request's gate.** A pull request opened with
-`GITHUB_TOKEN` creates `gate.yml`'s `pull_request` runs in an
-**approval-required** state — they exist but do not start until someone with
-write access selects "Approve workflows to run" — and until then the pull
-request lists no check at all: vela's PR #102 had none, its run sitting at
-`action_required`. GitHub's [Trigger a
-workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
-page names the exception this uses: a `workflow_dispatch` from `GITHUB_TOKEN`
-always creates a run. So `gate.yml` also runs on `workflow_dispatch`, and the
-`checks` job, after `publish`, runs one literal command:
+**A lane pull request gets `gate.yml`'s ordinary `pull_request` run, like a
+human's.** `publish` opens it with the lane's App token (§ The GitHub App), and
+a pull request an App opens starts its runs by itself. One opened with
+`GITHUB_TOKEN` did not: its `pull_request` runs sat in an approval-required
+state until somebody with write access clicked "Approve workflows to run", and
+until then the pull request listed no check at all — vela's PR #102, its run at
+`action_required`. `gate.yml` therefore takes no `workflow_dispatch`, and
+nothing dispatches it. Its run checks out the pull request merged with the
+latest default branch, and it reports under the same check names a branch
+protection rule requires of a human's pull request.
 
-```
-gh workflow run gate.yml --ref "$BRANCH"
-```
-
-`BRANCH` is `agent/issue-<n>-<run>`, built from the event's issue number and
-the run id — numeric contexts only, never a job output — which is the branch
-`publish` pushed. A dispatched run's `GITHUB_SHA` is the last commit on that
-ref, the one `publish` just pushed. `checks` holds `actions: write` and nothing
-else, with no checkout, no action, no container and no service, and is a job
-of its own so that `publish`, which holds the push token, gains no permission.
+**`verify-ci` watches that run start, and starts nothing.** After `publish`, it
+polls `gh run list` on `gate.yml` for a `pull_request` run on the commit
+`publish` pushed — up to `POLL_ATTEMPTS` times, `POLL_SECONDS` apart, both in
+its env — and answers one of three words, which `report` puts in its comment:
+`observed`, a run started; `held`, a run sits at `action_required`, which the
+App token exists to prevent; `unobserved`, none appeared in the window. The
+last two fail the job. It holds `actions: read` and nothing else, no checkout
+and no App secret. The branch is the literal one `publish` pushed, built from
+the event's issue number and the run id; the commit is `publish`'s output,
+read again as 40 hex characters before it reaches a filter.
 
 **`!cancelled()` is load-bearing.** Its condition is `${{ !cancelled() &&
 needs.publish.result == 'success' }}`. A bare condition keeps the implicit
 `success()`, which reads every job upstream, and two of the three implementers
 are skipped on every run, so on vela it was false every time (run
-36836058581). The structural suite pins the condition and catches the
-implicit-success mutant.
+36836058581, against the job this one replaced). The structural suite pins the
+condition and catches the implicit-success mutant.
 
-**A dispatched run does not show on the pull request, measured.** On vela's PR
-#104 the dispatched suite ran on the head commit and was linked to the pull
-request, and the pull request's status-check rollup still listed only the held
-`pull_request` suite. **A commit status should** — GitHub documents that a
-status posted on a pull request's head commit shows on it — but that is **not
-yet observed live** on this skeleton. So `gate.yml` ends with two jobs that run
-on a dispatch only and each post one commit status, context `gate
-(dispatched)`, on `github.sha`, linking the run: `dispatched-pending` posts
-`pending` as the run starts, and `dispatched-status`, under `always()` and
-needing every other job, posts `success`, `failure` naming the jobs that failed,
-or `error` naming the ones cancelled or skipped. They hold `statuses: write`
-and nothing else, check nothing out and run one `gh api` call each.
+**What the gate tests, and when.**
 
-**The held `pull_request` run stays pending beside it**, and may be ignored or
-approved; the dispatched run, attached to the branch head, is the one that
-counts. A branch protection requiring the `make harness` and `make all` checks
-by name (§ Branch protection) is not known to be satisfied by the dispatched
-run — the measurement above says its suite stays out of the rollup — so on a
-repository requiring them, approving the held run is what satisfies them.
-
-**What the dispatched gate tests, and what it does not.**
-
-- **The branch head, not the merge ref.** A `pull_request` run checks out the
-  pull request merged with the latest default branch; a dispatched run checks
-  out the branch, so a conflict with a default branch that moved on shows on
-  the pull request, not in this gate.
 - **After `publish`, never before it.** The lane runs no `make all` before it
   opens the pull request, so a red gate is **visible, not prevented**: vela's
-  lane PR #118 opened with its lint job failing. Before the dispatch it opened
-  with no check at all.
+  lane PR #118 opened with its lint job failing.
+- **The merge with the default branch as it stood when the run started.** A
+  later push to the default branch re-runs nothing on the pull request by
+  itself; `agent-resync.yml` merges the default branch into the lane branch,
+  and that push starts the next run (§ Keeping lane pull requests current).
 - **No `concurrency:` group.** A group keeps at most one pending run and cancels
   any other pending one whatever `cancel-in-progress` says, so pushes landing
   on the default branch while a gate runs would lose their verdict. Every
   commit gets its own gate; the structural suite refuses a group at either
   level.
 
-**Model-written code now runs in CI with nobody having clicked anything.**
-What runs under `gate.yml` on the lane's branch is the model's tests and
-whatever the project's `make` targets execute, with a `contents: read` token and
-no repository secret: no `gate.yml` job references one. A dispatch runs the
-branch's own copy of the workflow, and that copy and the root `Makefile` are the
-default branch's as of the event's commit, since `.github/` and the root
-`Makefile` are in the write boundary's deny core. Both checkouts persist no
-credential, so a test cannot read the run's token out of `.git/config`, and
-every action is pinned to a commit SHA, since a moving tag is code chosen by
-whoever moves it. The only write in the workflow, `statuses: write`, sits on the
-two jobs that execute nothing from the tree. The approval click this removes
-stopped CI starting on an agent's pull request with nobody having looked; a
-human decided that a pull request with no check on it was the worse outcome
-(`docs/decisions.md`).
+**Model-written code runs in CI with nobody having clicked anything.** What
+runs under `gate.yml` on a lane pull request is the model's tests and whatever
+the project's `make` targets execute, with a `contents: read` token. No
+`harness` or `gate` step references a secret; the one secret reference in the
+file is `action-pins`' `GITHUB_TOKEN`, on the step that resolves tags, and that
+job runs only the pin verifier (`AGENTS.md` § Gate). A `pull_request` run uses
+the workflow file and the root `Makefile` from the pull request's merge commit,
+and the lane cannot change either, since `.github/` and the root `Makefile` are
+in the write boundary's deny core. Every checkout persists no credential, so a
+test cannot read the run's token out of `.git/config`, and every action is
+pinned to a commit SHA carrying a `# <tag>` comment the `action-pins` job
+resolves, since a moving tag is code chosen by whoever moves it. The approval
+click this removes stopped CI starting on an agent's pull request with nobody
+having looked; a human decided that a pull request with no check on it was the
+worse outcome (`docs/decisions.md`).
 
-**When the dispatch fails**, nothing else fails: `report` says the checks could
-not be started and names the approval click instead.
+## Keeping lane pull requests current
+
+`.github/workflows/agent-resync.yml` keeps every open lane pull request merged
+with the default branch, so a lane pull request's gate keeps testing it
+against what it would merge into, and two lane pull requests do not each pass
+alone and break together. Ported from vela, where sessions had merged the
+default branch into agent branches by hand, and one lane pull request merged
+after another had broken the default branch's lint, neither's checks having run
+against the other's change. It is skeleton-owned: it carries no project
+toolchain, and runs no program from the tree.
+
+**When it runs**: on a push to the default branch, on a completed `gate.yml`
+run on an `agent/issue-*` branch of this repository, and on a half-hourly
+schedule that sweeps what both missed. No `workflow_dispatch`, deliberately: a
+dispatch names a ref, and run from a branch it would run that branch's copy of
+the file, with the App's private key in reach. Every run merges the default
+branch as it stands then, read from the repository itself, since a schedule's
+event carries no repository; an empty or unreadable answer refuses the run.
+
+**What it does**, in three jobs:
+
+- **`lanes`** counts the open lane pull requests — head `agent/issue-<n>-<run>`,
+  base the default branch, same repository — with `pull-requests: read` and no
+  environment. With none, nothing else runs: no token is minted while idle.
+- **`resync`**, in the `agent-lane` environment, runs only when
+  `AGENT_APP_CLIENT_ID` is set and `lanes` found work, so an unconfigured clone
+  never requests the environment — a job naming a missing one may create it
+  with no branch policy. It mints the App token with contents and workflows
+  write, then for each pull request, up to a per-run cap stated in the
+  workflow: fetches the branch; skips it when it already contains the default
+  branch; leaves it alone while a `gate.yml` run on its head has not completed,
+  for the `workflow_run` that run's finish starts — a push would move the head
+  past the commit being tested, and with no concurrency group the pull request
+  might never show a finished verdict (vela PR #136); computes the merge with
+  `git merge-tree` from objects alone; and pushes the merge commit **without
+  force**, so a human's push since the fetch refuses it and the next run tries
+  again. It is a merge, never a rebase.
+- **`conflicts`** says once on the pull request, with a marker per head and per
+  kind, when the merge conflicts, or when the merged tree's `.github/` would
+  differ from the default branch's.
+
+**Why the `.github/` rule.** The App token here carries `workflows` write,
+because a merge bringing the default branch's own workflow changes is refused
+without it. What bounds that permission is the comparison made before any
+commit: the pushed tree's whole `.github/` must equal the default branch's, so
+the only workflow changes it can push are the default branch's own. A lane
+branch never changes `.github/` (the write boundary's deny core), so a
+difference means a human changed it there, and the merge is theirs.
 
 ## No database in the implementers
 
@@ -1206,11 +1489,19 @@ Required, and it must be configured rather than merely switched on:
 - require a pull request before merging, **at least one approval**;
 - **dismiss stale approvals** when new commits are pushed, and require approval
   of the most recent push;
-- require the `make harness` and `make all` checks — on a lane pull request,
-  the held `pull_request` run is what reports them (see *CI on the lane's pull
-  request*);
-- **no bypass for apps or administrators** — the box most often left ticked;
+- require the `make harness`, `make all` and `action pins` checks — a lane
+  pull request reports them from its ordinary `pull_request` run, as a human's
+  does (§ CI on the lane's pull request);
+- **no bypass for apps or administrators** — the box most often left ticked,
+  and the lane's own App is one of those apps: its token can write contents,
+  and only `publish`'s literal `agent/` ref and resync's lane-branch filter
+  keep it off the default branch until protection does;
 - block force pushes.
+
+A resync push is a new commit on the pull request, so with stale approvals
+dismissed, every merge of the default branch into a lane branch asks for the
+approval again. That is the rule working: what was approved is no longer what
+would merge.
 
 Until it is in place, the only thing between this lane and the default branch is
 that `.github/` is in the boundary's deny core: a pull request that could edit a
@@ -1224,14 +1515,38 @@ unset. `route` refuses the next labelled issue before any spend, reading the
 open pull requests a page at a time to the last one; `publish` re-checks with
 `gh pr list --limit 100`. Counted by head-branch prefix rather than by a label,
 because a label the model forgets to apply counts zero for ever. An epic is also
-held to `AGENT_MAX_LOTS` lots per run (§ Epic mode). An issue whose own agent
-pull request is still open — a salvaged draft included — is refused whatever
-the count, found by its head branch, `agent/issue-<n>-`.
+held to `AGENT_MAX_LOTS` lots per run (§ Epic mode).
+
+**One issue, one open lane pull request**, whatever the count. A re-label is
+refused, before any spend, when it would build work a pull request already
+open is building:
+
+- **An ordinary issue** beside its own open lane pull request — a salvaged
+  draft included — found by its head branch, `agent/issue-<n>-`; or beside the
+  open lane pull request of an epic it belongs to. Its epics are its GitHub
+  parent, read through the API — a 404 is the answer "none", any other failure
+  refuses — and every `Part of #n` its body names, the line `/specify` opens a
+  lot's brief with. Any open lane pull request for one of those refuses,
+  whether or not that run built this lot.
+- **An epic** beside an open lane pull request of its own, unless that pull
+  request is a **finished epic run**: not a draft, its **first** attribution
+  line naming this epic — the lane's block precedes the model's text, so the
+  first is the lane's, where the last could be the model's — and no line saying
+  the run did not finish. A re-label beside such a pull request builds what is
+  left: its `Closes` lines already make the planner skip each lot it landed.
+  Anything else — a salvaged draft, promoted or not, or a run that built the
+  epic's number as one issue — closes no lot, and building again would
+  duplicate it. `finished_epic_pr()` in `.github/agent-plan-epic` is the rule; a
+  human editing the pull request body can still forge the line, which is that
+  human's call.
 
 **The cap can be exceeded, and is a budget rather than a lock.** Neither count
-is atomic with the push, and `concurrency` is keyed on the issue, so two
-*different* issues labelled at the same moment can both observe one open pull
-request and both proceed.
+is atomic with the push, and two *different* issues labelled at the same moment
+can both observe one open pull request and both proceed: `concurrency` keys on
+the issue. Its group is the issue plus `go` for an `agent:go` label, so two
+`agent:go` runs on one issue never run at once and the newest pending one is
+kept; every other label gets a group of its own run id, since `route` skips it
+and, sharing the issue's group, it would cancel a pending `agent:go` run.
 
 **Turns and time**, the model step's limit then the job's:
 
@@ -1294,8 +1609,11 @@ input of the three Claude jobs, and refuses every other dynamic form —
 resolved secret to the runner is the design's premise; no live run here has
 observed it.
 
-**The probe** is one `max_tokens: 1` request per configured slot, on
-`AGENT_MODEL`, because a plan can cap one model while another still has room.
+**The probe** is one `max_tokens: 1` request per configured slot and per model
+the run requires — both of § Which model runs where under the Claude runtime,
+the review model alone under OpenRouter — because a plan can cap one model while
+another still has room. The two may be set to one id, which is then probed
+once.
 The token reaches `curl` only through its stdin config, never argv; logs and the
 job summary name slots, never values. A token outside the setup-token
 character set is not sent at all and reads `malformed (not sent)`.
@@ -1303,15 +1621,16 @@ character set is not sent at all and reads `malformed (not sent)`.
 **The probe is shaped like Claude Code's own requests**, because the vela port
 saw a bare request answered 429 on three fresh tokens within a second, and the
 working hypothesis is that the API serves a subscription token only to a request
-that looks like Claude Code's. Read out of the Claude Code 2.1.283 binary by
-that port, it sends: `anthropic-version`; `anthropic-beta:
+that looks like Claude Code's. Read out of the Claude Code binary by that port
+(2.1.283, and re-read unchanged in 2.1.284), it sends: `anthropic-version`; `anthropic-beta:
 claude-code-20250219,oauth-2025-04-20`; `x-app: cli`; `User-Agent:
 claude-cli/<version> (external, cli)`; and Claude Code's identity sentence as
 the first system block. Claude Code's optional attribution block and session
 ids are not copied. **The version is the CLI the pinned `claude-code-action`
 installs**, stated on each pin's comment as `(installs Claude Code <version>)`,
 and the structural suite fails unless the picker's `PROBE_CLAUDE_CODE_VERSION`
-equals it: the API gates a model on the CLI version. The response carries
+equals it and is at least `MIN_CLAUDE_CODE`: the API gates a model on the CLI
+version. The response carries
 `anthropic-ratelimit-unified-5h-utilization` and `…-7d-utilization` as
 fractions. **These headers are Claude Code's internal contract, not a public
 one**; if they disappear, rotation degrades to the spreading below.
@@ -1328,8 +1647,11 @@ limit headers go to the job summary, redacted — the slot's own token matched
 before and after control characters are deleted, every `sk-ant-`/`sk-or-`
 shape, and the word after `bearer`.
 
-**The choice.** The score is the larger of the two windows, so an account near
-its weekly cap rests even when its 5-hour window is fresh. The lowest score
+**The choice.** A slot is usable when every required model answered 200. Its
+score is the highest utilisation over its required models and both windows,
+so an account near its weekly cap, or near its cap on one model, rests even
+when the rest is fresh. A slot exhausted on **any** required model is never
+picked, not even unprobed. The lowest score
 wins; scores within `TIE_MARGIN` of it tie, and so does every usable slot as
 soon as one is unmeasured. A tie is broken by the run id, so concurrent runs
 spread across accounts. Least-used-first gives every account roughly the same
@@ -1346,10 +1668,13 @@ annotation naming each slot's status, and a line on the issue — because the
 request shape is the part the API has not confirmed, and a shape Anthropic
 refused would otherwise turn a lane that worked into one that refuses every
 run. The fallback ranks: a slot that may still work — throttled, 5xx,
-unreachable, probe rejected — first; a 401/403, the one answer about the token
-itself, only when nothing else is left, and the warning says so; an exhausted
-or malformed slot never. **The lane refuses only when every configured slot is
-exhausted or malformed**, before any model, and `report` names the reason.
+unreachable, probe rejected — first; a 401/403 on any required model, the one
+answer about the token itself, only when nothing else is left, and the warning
+says so; an exhausted or malformed slot never. **The lane refuses only when
+every configured slot is exhausted on some required model or malformed**,
+before any model, and `report` names the reason. Probing a second model lengthened
+the picker's worst case; its header states the arithmetic, and `route`'s and the
+warm-up's `timeout-minutes` were raised to hold it.
 
 **No mid-run failover.** A slot that runs out during a run fails that run;
 re-applying `agent:go` picks again. An epic is the likeliest to meet this: it
@@ -1359,7 +1684,8 @@ billing that one account.
 **The warm-up.** A 5-hour window opens on the first request after the previous
 one closed. `agent-warmup.yml` probes every slot at 07:07, 12:07 and 17:07 Paris
 time on weekdays, so windows are already running — and reset sooner — when a
-label lands. Each run spends one single-token call per slot on the pinned model.
+label lands. Each run spends one single-token call per slot on each of the
+two models, as a Claude-runtime run requires.
 GitHub gives a schedule no start-time guarantee: runs can be late or dropped.
 `workflow_dispatch` runs it by hand, and its job summary is the quickest way to
 see every slot's utilisation.
@@ -1391,10 +1717,20 @@ a configuration change:
   claim — the OpenCode runtime, the second review, the neutraliser, the
   dynamic token lookup among them — is read from the code, the pinned tools'
   source or their docs.
+- **The GitHub App path and the role models have not run live here.** The
+  canary that would settle them: a small `agent:go` issue whose report says
+  `verify-ci` observed the gate start; a default-branch commit touching
+  `.github/workflows/` while a lane pull request is open, which resync should
+  merge and push; and the default branch moving while a lane gate runs, which
+  resync should leave alone until that run finishes.
+- **Whether `route`'s token can read the `agent-lane` environment** on a
+  private repository is unverified (§ The GitHub App). Where it cannot, the
+  branch policy goes unchecked on every run, and `report` says so.
 - **Not stated by the docs, and unobserved here**: whether `--max-turns`
   counts a sub-agent's turns (one vela run suggests not, § Epic mode); whether several foreground Agent calls in one message run
   at once; whether a sub-agent inherits `--allowedTools` and the deny rules;
-  whether the six settings variables take effect in CLI 2.1.283; whether a
+  whether the four settings variables take effect in the pinned CLI; whether
+  a sub-agent's model is its definition's, as the vela port read it; whether a
   sub-agent's tool calls reach the execution file. Each is written so a failure
   shows in the diagnostics rather than silently.
 - **Label names are quoted raw** in `agent-select-runtime`'s refusals, clipped,
@@ -1414,11 +1750,12 @@ a configuration change:
   caps measured after neutralising rather than before, the mentions hidden
   after `_` and in character references, and the refusal of more than one `##
   Reproduction`.
-- **That the `gate (dispatched)` status shows on the pull request is GitHub's
-  documented behaviour, not yet observed** (see *CI on the lane's pull request*).
-  The dispatched gate tests the branch head, not the merge with the latest
-  default branch, and it runs after `publish`, so a red gate is visible, not
-  prevented.
+- **The gate runs after `publish`**, so a red gate is visible, not prevented
+  (§ CI on the lane's pull request), and `verify-ci` watches it start, never
+  finish.
+- **A forged result reads as finished.** A failed model step whose execution
+  file says `success` is published as a finished run, ready rather than draft
+  and carrying its `Closes` lines (§ Salvaging an unfinished run).
 - **The closing decision is made when the body is composed**, and the window
   until the merge is the human's (§ Closing the issue). A lot closes on scope,
   not completion.
@@ -1426,17 +1763,11 @@ a configuration change:
   reference** — `Fi&#120;es #3`, `[Fixes](u) #3` — are not rewritten, and
   whether GitHub closes on them is unverified either way: its documented
   grammar is on the source, `KEYWORD #N`.
-- **`lots` may be unable to read a pull request's state.** It holds `issues:
-  read` and no `pull-requests: read`, so a pull request listed on an epic may
-  read as unreadable. That fails safe: the epic is left open, with the reason.
-- **Labelling a lot on its own while its epic's pull request is open builds it a
-  second time.** `route` finds an issue's own open pull request only by its
-  own head branch, `agent/issue-<n>-`, and the epic's carries the epic's
-  number. Close or merge the epic's pull request first. A re-label while the
-  issue's own agent pull request is open is refused (§ Caps).
-- **OpenCode's stop reason is coarse.** A step stopped at its time limit reads
-  `no_error_event` when the stream carried no error, which the note reports as
-  the result (§ Diagnostics).
+- **A re-label beside an epic's pull request is read off its body.** Whether
+  an open epic pull request is a finished run is read from its first
+  attribution line, which a human editing the body can forge (§ Caps).
+- **Two lane pull requests can carry one migration number** when both publish
+  before either merges (§ Append-only migration directories).
 - **The refusal net is textual** (§ Salvaging an unfinished run), and a
   project setup step's `BASH_ENV` or `$GITHUB_PATH` is in force, unchecked,
   when the model step starts.

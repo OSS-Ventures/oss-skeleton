@@ -131,10 +131,17 @@ done <<< "$denied_out"
 # case-insensitive macOS or Windows clone, GNU Make's own lookup for
 # `GNUmakefile` resolves a root `GNUMakefile` just as well, so a spelling this
 # list does not fold past is a shadow gate the real one never sees run.
+#
+# skeleton.mk and .skeleton/ are the other half of that gate: the root Makefile
+# includes skeleton.mk, which holds the `all` recipe and the harness list, and
+# harness runs .skeleton/sync --check and its suite. Root-only for the same
+# reason as Makefile — nothing reads a nested copy.
 DENY_CORE=(
     "Makefile"
     "GNUmakefile"
     "makefile"
+    "skeleton.mk"
+    ".skeleton/"
 )
 
 # Control files whose mechanism is scoped to the directory holding them, so a

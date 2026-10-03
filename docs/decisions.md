@@ -709,8 +709,10 @@ properties separately, and leaked a plan on the paths where they disagreed.
   a non-hex digest (three sites), and an empty root key. **4 were not
   constructed** — the `mkdir`, `cd`, `mv` and `mktemp -d` failures at `91`, `97`,
   `150` and `170`, read off the code path to the next `|| die` rather than
-  provoked. **1 is genuinely uncovered**: the `terraform version | head -1` in
-  `check`, whose whole blast radius is one advisory `·` line from `make doctor`.
+  provoked. **1 was genuinely uncovered**: the `terraform version | head -1` in
+  `check`, whose whole blast radius was one advisory `·` line from `make doctor`.
+  That site is covered now — and the defect this campaign was not looking for
+  was sitting inside it. See *The SIGPIPE that was rejected, then reproduced*.
 
   Two things fell out of running them rather than reasoning about them. The
   digest-validation trio is caught by the **store key**, not by `run`'s own
@@ -870,10 +872,12 @@ Everything else was prose and config following the code:
 **Rejected, with the measurement:** an unconditional `chmod 700` on a
 pre-existing `TF_APPLY_DIR` (no exposure to fix — every plan file is 600 on every
 path, and chmodding a directory the user chose for their own reasons is a real
-cost); a `SIGPIPE` risk in `check`'s `terraform version | head -1` (the shape
+cost); a `SIGPIPE` risk in `check`'s `terraform version | head -1` (**overturned — it
+was later reproduced in the wild**; the reasoning as written was: the shape
 reproduces with a slow writer, but `terraform version` is 192 bytes over five
 lines — smaller than any pipe buffer on any platform, so the writer never blocks
-and never reaches the `write` that would take the signal; 0 in 8 runs); and a concern of the
+and never reaches the `write` that would take the signal; 0 in 8 runs. Why that
+is the wrong mechanism is below); and a concern of the
 referee's own, that `git rev-parse --show-toplevel` might return a logical path
 where the store returns a physical one (it does not — git resolves symlinks,
 measured).
@@ -1406,3 +1410,379 @@ branch.
 Rejected: a `concurrency:` group on `gate.yml`. A group keeps at most one
 pending run and cancels the rest whatever `cancel-in-progress` says, so pushes
 to the default branch landing during a run would lose their gate.
+
+## Porting the skeleton: one marked block, not a second file
+
+Adopting or updating the skeleton in a project meant hand-merging `AGENTS.md`:
+skeleton rules and project values were one free text, with placeholders
+interleaved through the pipeline, the gate, TDD and the review thresholds. The
+`Makefile` had the same shape — the gate machinery beside the project's
+commands.
+
+The ask was to keep the skeleton's rules out of the project's `AGENTS.md`, in a
+file still read at session start. Three ways were weighed against what each
+agent actually loads, read from the vendors' docs on 2026-10-02:
+
+- **An `@import` of a skeleton file** — Claude Code expands `@path` in
+  `CLAUDE.md` and in `AGENTS.md`. Codex documents no import or include: it
+  concatenates the `AGENTS.md` files from the git root down to the working
+  directory, one per directory. Every other agents.md reader would see a line
+  starting with `@` and nothing else. Rejected: the rules would reach one tool.
+- **A per-machine install** — `~/.claude/rules/` and `~/.codex/AGENTS.md`,
+  the way ECC installs. Rejected: it does not travel with the repository, so
+  CI, the agent lane and every teammate who has not installed it lose the rules.
+- **One `AGENTS.md`, two owners** — the skeleton's text between
+  `<!-- skeleton:begin` and `<!-- skeleton:end` lines, every project value in
+  § Project above them, and `.skeleton/sync` replacing only the block. Chosen:
+  it is still the one file every reader loads natively.
+
+The same split was applied to the `Makefile` — `skeleton.mk` holds `all`,
+`gate-ready`, `doctor` and `harness`, the project's `Makefile` includes it — and
+to the rest of the tree through `.skeleton/manifest`: **owned** files are
+overwritten, **seeded** ones copied once. The workflows are seeded rather than
+owned because each carries the project's toolchain block, which is the
+remaining hand merge, stated in `AGENTS.md` § Port the skeleton into a project.
+
+Codex challenged the plan (thread `01a0fc15-20a7-7bf1-bf0e-723e1860243b`). What
+it changed: the sync refuses a dirty skeleton checkout, since the lock would
+otherwise name a commit that did not produce the copied bytes; refuses a
+target that is not a repository root; records each owned file's executable bit
+beside its hash, since a hook without it does not run; deletes an owned file
+the skeleton deleted, unless it was edited here; lists new files rather than
+pointing at `git diff`, which does not show them; flags a `Makefile` lacking the
+include; and `docs/decisions.md` became skeleton-owned, since the rules in the
+block cite it and a seeded copy never receives the entries they cite.
+
+What it raised and was not taken, with why:
+
+- **Separate `init`, `migrate` and `update` commands.** One command covers all
+  three; the one-time steps of a first sync — the old `Makefile`, a hand-merged
+  copy of the rules — are printed by it and stated in `AGENTS.md`.
+- **Staging in a temporary tree with rollback.** The target must start clean,
+  so git is the rollback; a failure prints the command.
+- **Workflows owned, with the toolchain moved to a project-owned composite
+  action.** Right direction, and the remaining hand merge is exactly there; it
+  rewrites the workflows the lane's structural suite asserts on, which is its
+  own change.
+- **Flagging extra files inside an owned directory.** A project adding its own
+  skill or hook beside the skeleton's is legitimate.
+- **A missing lock treated as drift.** A template copy has none until its first
+  sync, and `make harness` is green from the first copy; deleting the lock is a
+  visible diff, and the lane's write boundary refuses `.skeleton/`.
+
+`skeleton.mk` and `.skeleton/` joined the write boundary's root-only tier in the
+same change: splitting the `all` recipe out of `Makefile` would otherwise have
+moved it out of the deny core.
+
+**What this does not fix:** the block is still one file, read whole. Codex stops
+loading instructions at `project_doc_max_bytes`, 32 KiB by default per its docs,
+and this `AGENTS.md` is far past that (`wc -c AGENTS.md`), so Codex reads § Project
+and the start of the block, not the rest. § Project sits above the block for
+that reason. Bringing the block under the limit is separate work.
+
+The diff then went through `full-review` — door two, a new public interface —
+for the full three cycles, the Claude side on Opus. Every finding was confirmed
+and fixed with a test that failed first; none was refuted outright (the second cycle's were checked by those failing tests rather than cross-challenged). They share one
+class: **the sync's writes and deletions were bounded by the shape of a path,
+not by where it resolves.** In turn: a symlinked owned directory wrote into the
+user's `~/.claude`; an ignored destination was copied and never committed; a
+lock entry `../x` or `.git/HEAD` was deleted outside git's reach; a missing
+`shasum` wrote empty stamps that matched each other, disabling `--check`; and,
+introduced by a fix in the second cycle, a dangling symlink at an absent seeded
+path was written through, because the preflight and the copy decided "absent"
+with two different tests. What closed the class rather than the instance: one
+predicate for "already there", asked by both; deletion only of a file git
+tracks; and a refusal before the first write instead of a check beside each one.
+
+The third cycle's two findings — that dangling link, and the preflight checking
+seeded files that an owned pattern also matched — were raised by both
+reviewers independently and fixed after the cap, so **no reviewer has read
+those last fixes**; the pull request carries that as a limitation.
+
+## Porting vela as of `e51514e4`: parity, with the skeleton ahead where it already was
+
+Issue #44 brought the skeleton level with vela's harness, first as of vela
+`dbe0e840` and then widened to `e51514e4`: every process and guard improvement
+vela had proved since the last port, generically — no Go, Postgres, tenants or
+product paths. It went in lots: hardening (the blocker's abbreviations,
+allowlist-reach's exact rules, the apostrophe in docs-check, the hooks'
+executable bit), the secret-dump guard, the lane, the append-only migration
+directories, the lot worktree tool, and the repository checks. The two late
+vela commits joined the lane lot: Sonnet builds and Opus reviews and
+integrates, and the GitHub App token.
+
+**Where the skeleton was already ahead, it stayed ahead**: each lot ported a
+delta into the skeleton's file, never vela's file over it — the OpenRouter
+review, the write boundary and its fold, gate readiness, the token pick, the
+blocker's `git -c` handling, `gate.yml` without a concurrency group, and no
+database in the implementers.
+
+**Not ported: vela's auto-format hook.** `AGENTS.md` § Hooks removed a
+formatter hook for resolving the formatter from `PATH`, and the rule that a hook
+earns its place by blocking or deciding something has not changed.
+
+Codex challenged the plan. Rejected, with why:
+
+- **"Defer the lot tool and the migration check."** The goal was parity with
+  vela; both shipped with their contract fixed in the lot brief, and the
+  migration check is inert until a directory is listed.
+- **"The secret guard will be inert in synced projects, since
+  `.claude/settings.json` is seeded."** True, and kept: the guard ships, and
+  `make doctor` fails until the settings register it, so the inert state is
+  visible rather than silent.
+
+Taken: one lane lot instead of three; the resync starting a `gate.yml` that
+exists in the project, which the App token later replaced with a push that
+fires the pull request's own run; and the hooks' wiring check kept in
+`make doctor` rather than moved into the harness (the entry on vela's history,
+below, says why).
+
+## The lane's guards come from the commit the patch is built on
+
+`publish` used to run the write boundary, and read its allowlist and names
+file, from the checkout at the event's commit. Once `publish` builds the commit
+on the default branch as it stands at publish, that checkout is older than the
+tree the guards are judging: a boundary, allowlist, names file or migration list
+tightened on the default branch while the model ran would not apply to a commit
+built on that very branch, and the older, looser copy would pass it.
+
+So every guard and the data it reads is taken from `PARENT` — the commit the
+patch is built on — as blobs into `$RUNNER_TEMP/guards`, each data file beside
+the script that reads it, and a guard missing from `PARENT` refuses. The
+tripwire and the commit diff against the same `PARENT`. The cost, stated in
+`AGENTS.md` § The write boundary: the default branch must carry every guard
+file, or every publish refuses.
+
+## The lane pushes as a GitHub App, and the dispatched gate is gone
+
+This supersedes *The lane dispatches its own gate instead of waiting for the
+approval click*. That design worked around one fact — a pull request
+`GITHUB_TOKEN` opens has its `pull_request` runs held for approval — by
+dispatching `gate.yml` and posting its verdict as a commit status. It left two
+things wrong: the held `pull_request` run stayed on the pull request, pending,
+beside a status nobody had yet seen render there; and a push by `GITHUB_TOKEN`
+starts no workflow at all, so a branch kept current by the lane could never
+start its own checks.
+
+Ported from vela `3979a7d4`: `publish` and the new resync push, and `publish`
+opens the pull request, with a GitHub App installation token. A pull request an
+App opens gets `gate.yml`'s ordinary `pull_request` run, and an App's push fires
+`synchronize`. The `checks` job, the two status jobs and `gate.yml`'s
+`workflow_dispatch` went; `verify-ci`, holding only `actions: read`, watches the
+run start and `report` says whether it did.
+
+**What bounds it.** `publish` mints the token after every guard has passed, for
+this repository only, with contents and pull-requests write, and hands it to
+the push and `gh pr create` alone; the body is neutralised in a step before the
+token exists. The resync's token adds workflows write, bounded by refusing any
+merge whose `.github/` differs from the default branch's. The key is a secret of
+the `agent-lane` environment, whose deployment branches are the default branch
+alone, and only those two jobs name it: as a repository secret, any
+same-repository branch's workflow could read a key that mints tokens on every
+repository the App is installed on. The App token carries no `workflows`
+permission in `publish`, which is why `publish` builds on the current default
+branch: vela run 36889292409 built and reviewed a whole epic on the event's
+commit and lost it at the push, the default branch having changed a workflow
+file meanwhile.
+
+**Added over vela: the check before any model.** A missing variable or
+environment would otherwise fail at the mint, after the model had been paid
+for. So `route`'s readiness refuses first when `AGENT_APP_CLIENT_ID` is empty,
+or the environment is missing, or its policy admits anything but the default
+branch alone. The first version checked only the policy's mode, *selected
+branches*; a review showed that `agent/*` in that list would let a lane
+branch's workflow reach the key while the check passed, so it now reads the
+branch policies and requires exactly one, naming the default branch. Whether
+`route`'s token can read the environment on a private repository is not
+verified; when it cannot, the run goes ahead and `report` says what was not
+checked.
+
+## The secret-dump guard's review: each cycle's fixes were the next cycle's findings
+
+The assembled diff went through three review cycles, and the secret-dump
+guard's findings in the second were regressions in the first cycle's own
+fixes, each of the same shape — a narrowing that was right for the case in hand
+and wrong for a neighbour:
+
+- **Text slots hid taint.** Making a `gh` title or body and a `codex-run`
+  prompt text, the way jq's program already was, was right for the prose; but
+  the substitution inside a slot was checked with no knowledge of the
+  variables the rest of the command set, so a `--body` holding `$(cat $F)`,
+  with `F` assigned a credential path earlier, passed.
+- **Text order is not execution order.** Reading `set -x` in order fixed a
+  false refusal of a `source` followed by `set -x`, and opened a loop whose
+  body sources the file and then turns tracing on, so its second pass is
+  traced.
+- **A narrowed deny list lost coverage.** Replacing `Read(//**/.env.*)` with
+  six named forms, so committed templates stayed readable, left `.env.prod`,
+  `.env.ci`, `.env.vault` and every other suffix readable by `Read` while the
+  Bash guard refused them.
+
+What closed them was the conservative direction rather than a finer rule: a
+substitution inherits every variable the whole command marks or exports; under
+any loop, function or trap word, a `set -x` anywhere counts from the start; and
+the `.env.*` wildcard came back, templates Read-denied as an accepted cost. The
+third cycle's findings — taint still read in text order under the fallback, an
+`export` before its assignment, the timeout a long command can still reach —
+are stated as bounds in `docs/secret-dump-guard.md` rather than fixed: the
+script sits at the 800-line cap of `AGENTS.md` § Conventions (`wc -l
+.claude/hooks/block-secret-dump.py`), and a fourth narrowing would have bought a
+fourth regression.
+
+## Two lessons from vela's history, ported generically
+
+**"Hook bypass: an exact match let the abbreviation straight through"**, in
+vela's words. git accepts any unambiguous abbreviation of a long option, so
+`git commit --no-veri` skips the hooks exactly as `--no-verify` does —
+re-measured here on git 2.50.1, with a pre-commit that exits 1 — and the
+blocker's exact comparison passed it. It now matches every abbreviation from
+`--no-` on, refuses `git am -n`, and skips the value of a free-text option so a
+commit message reading `--no-verify` is not taken for the option.
+
+**"The hooks can still be unwired by a checkout that predates the move"**, in
+vela's words: a clone whose `core.hooksPath` does not point at `.githooks/` runs
+no hook, and nothing says so. Two different failures sit there. A hook file
+that lost its executable bit is skipped by Git in silence, and that is a fact
+about the tree, so the harness checks it. Whether `core.hooksPath` is set is a
+fact about one clone, and stays `make doctor`'s: `make harness` runs on a fresh
+clone and in CI, where nothing has wired it, and would be red there for a
+reason no commit can fix.
+
+## `artifact-port`: the fidelity check that could not exist as specified
+
+The ask was a skill that ports a Claude artifact into a project **at the pixel**,
+with the real data wired in. Both halves were kept; the first draft's way of
+proving it was wrong, and the correction came from outside.
+
+### The premise that was false
+
+The first design compared **computed styles** rather than pixels, on the argument
+that a colour stays `#3B82F6` whatever the text, so the check survives real data.
+Half of that is true. It collapses on geometry: a longer real string wraps, the
+card grows, everything below it shifts — and `getBoundingClientRect` under real
+data is exactly as content-dependent as a screenshot. Without geometry the style
+diff does not prove the render, which had been the original objection to
+style-only comparison in the first place.
+
+`codex-run challenge` found it before any code existed. A four-voice council had
+already endorsed the design — because it had accepted the same false premise
+from the agent that convened it. **A council inherits the framing it is given**,
+which is worth knowing about the instrument.
+
+### What replaced it
+
+Two proofs, separated. The wiring is proved by a tested mapper from the real API
+to the view model; the visual fidelity is proved by rendering **the same
+production component** once under the artifact's own data, where both sides carry
+identical content and any remaining pixel is a defect. The integration keeps its
+real data. Only the measurement uses a fixture.
+
+That also dissolved the machinery the first design needed: `data-ap` anchors, a
+computed-style comparator, a ±1px geometry contract, an exemptions file, and a
+hand-written image diff. Prior-art research had found no tool that diffs computed
+styles across two structurally different DOMs and recommended explicit anchors;
+the challenge then broke anchors on third-party components that do not forward
+props, `asChild`, fragments, portals, and virtualised lists, where "exactly once"
+fails by construction. Nothing was adopted because nothing needed to be: the
+remaining job is `toHaveScreenshot`.
+
+### The trap that took three cycles
+
+`toHaveScreenshot` compares a render against a **stored baseline**. Used to
+compare two live renders — one test writing the reference from the artifact, the
+next asserting the component against it — it puts two writers on one file, and
+Playwright's refresh path then rebases the reference onto the component. Three
+successive shapes, each breaking something the previous one held:
+
+- **Shared name, both tests running.** `--update-snapshots` let the second test
+  overwrite the artifact reference with the component's render.
+- **Gate the first test behind an env flag.** Closed that, opened worse: the
+  default is `updateSnapshots: 'missing'`, not `'none'`, so *whichever* test
+  asserts against an absent snapshot creates it. With the first test skipped, the
+  component became the reference — and nothing re-checked that the committed PNG
+  still matched the artifact it came from.
+- **First test every run, plus an existence guard on the second.** The control is
+  the ordering; the guard covers the runs where ordering does not apply —
+  `--grep`, a line-number run, `--last-failed`, a stray `test.only`.
+
+### The class, and it is not about Playwright
+
+Each correction **moved the control and left every danger paragraph describing
+the previous design**. Twice the prose then claimed a silent green where the
+measured behaviour was a loud red, and one of those sentences carried a
+*"Measured, not assumed"* stamp — true of the shape it was written against, false
+of the shape it ended up on. § Conventions already names this: a statistic true
+of some population and not of the one the sentence is about. The stamp made it
+worse, not better, because a reader who tests the sentence and finds it false
+discounts the whole rule it decorates.
+
+The question that resolves it is not "does the guard protect?" but **"what does
+the first test write, and when"** — the control, not the guardrail. When a fix
+relocates a control, every sentence justifying the old location is stale, and
+nothing type-checks a sentence.
+
+**Rejected, with the reason:** that retries make the first run silently green
+(Playwright sets `shouldNotRetryTest` when it writes a missing snapshot, and the
+dispatcher excludes the serial group — refuted twice, on source); and that the
+degraded no-Playwright path was discovered too late (the prerequisites are read
+before any promise — though the residual it pointed at was real, and missing
+prerequisites became a §1 hard gap).
+
+**The residual, because the cap is spent.** Three cycles ran. The third cycle's
+own fixes — the prose corrections and a switch to named `node:` imports — are
+reviewed by nothing but the referee and `make harness`. Named in the PR's
+`## Limitations` rather than left to be inferred.
+
+## The SIGPIPE that was rejected, then reproduced
+
+`check`'s `terraform version | head -1` was raised as a SIGPIPE risk, measured,
+and rejected. The entry above keeps that reasoning verbatim, because being
+wrong in a checkable way is the useful part. It shipped, and it fires.
+
+**The rejection argued the wrong mechanism.** It reasoned from pipe buffer
+capacity: 192 bytes cannot fill a buffer, so the writer never blocks, so it
+never reaches a `write` that takes the signal. Buffer capacity is irrelevant
+here. `head -1` does not sit in the pipe waiting to be fed — it **exits**, and
+its exit closes the read end. Every subsequent write to that pipe takes
+`SIGPIPE` however few bytes it carries.
+
+What decides whether it fires is *when* the second write happens. `terraform
+version` prints the version immediately, performs a network checkpoint, and
+only then writes its "out of date" notice — by which time `head` is long gone:
+
+```bash
+# a late second write, which is the shape terraform actually has
+( set -uo pipefail; { echo a; echo b; sleep 0.3; echo c; } | head -1 >/dev/null; echo $? )   # 141
+# the same bytes, written at once
+( set -uo pipefail; printf 'a\nb\nc\n' | head -1 >/dev/null; echo $? )                      # 0
+```
+
+**`0 in 8 runs` sampled the wrong population.** Those runs used a terraform with
+no pending upgrade, where the notice is never emitted at all — so the sample
+contained none of the condition it was meant to falsify. § Conventions names
+this directly: a figure true of some population and not of the one the sentence
+is about. The number was honest and it measured nothing.
+
+**The class, stated so it stays checkable:** any pipeline whose exit status is
+consumed under `set -o pipefail` and whose consumer can exit before the producer
+finishes — `head -n`, `grep -q`, `grep -m`, `read`, `sed -n '1q'`. Buffer size is
+not part of it. Enumerated across `.claude/` and `.githooks/`, this was the only
+site that both consumed the status and had an early-exiting consumer:
+`codex-run`'s `| head -1` discards the status and tests the resulting value, and
+`plan-challenge-gate.sh` sets no shell options at all, so pipefail never applies
+there. A one-instance class, so it was closed rather than generalised.
+
+**What it cost.** One advisory `·` line — the blast radius the original entry
+named was right even though its mechanism was not. `make doctor` intermittently
+reported terraform missing on a machine where it worked. The intermittency was
+the real cost: the same command disagreed with itself between two runs minutes
+apart, which is what sent somebody looking.
+
+**The fix** captures the output whole and slices it with parameter expansion, so
+no pipe exists to close. Both halves are pinned, each confirmed by mutating the
+launcher and watching the suite go red: reverting to the original shape, wrapping
+the pipe inside the substitution (the obvious wrong fix, which still prints the
+right first line), dropping the slice, and dropping the `|| die`. That last one
+is the inverse defect — `check` exits 0 on a broken terraform and `make doctor`
+calls the toolchain present — and it had been live and unasserted until the
+review's first cycle found it.

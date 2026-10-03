@@ -85,6 +85,13 @@ deny_case "makefile"                     "makefile"
 # still be caught.
 deny_case "MAKEFILE"                     "MAKEFILE"
 deny_case "GNUMakefile"                  "GNUMakefile"
+# skeleton.mk holds the `all` recipe and the harness list the root Makefile
+# includes, and .skeleton/ holds the sync and the drift check harness runs:
+# either one rewritten is the gate rewritten.
+deny_case "skeleton.mk"                  "skeleton.mk"
+deny_case "Skeleton.MK"                  "Skeleton.MK"
+deny_case ".skeleton/sync"               ".skeleton/"
+deny_case ".skeleton/lock"               ".skeleton/lock"
 deny_case ".gitattributes"               ".gitattributes"
 deny_case "src/.gitattributes"           "src/"
 deny_case "AGENTS.md"                    "AGENTS.md"
@@ -110,6 +117,8 @@ deny_case "src/.opencode/plugins/x.ts"   "src/"
 # Makefiles under it, and refusing them is how the lane ends up unused.
 printf 'src/\n' > "$ALLOW"
 run_paths 0 "a nested Makefile is allowed under a granting allowlist" "src/Makefile"
+run_paths 0 "a nested skeleton.mk is allowed under a granting allowlist" "src/skeleton.mk"
+run_paths 0 "a nested .skeleton/ is allowed under a granting allowlist" "src/.skeleton/x"
 printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
 
 # A nested control file DEFEATS the root one rather than duplicating it, so an

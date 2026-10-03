@@ -37,3 +37,6 @@ override.tf.json
 # Codex run logs and gate receipts (.claude/bin/codex-run) — per-clone evidence
 # of runs that happened here, never shared history.
 .codex-runs/
+
+# Python bytecode the harness suites leave beside the hooks and scripts they run.
+__pycache__/
