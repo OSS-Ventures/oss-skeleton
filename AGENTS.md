@@ -452,6 +452,11 @@ worktree, and **hand the developer the absolute path** `make lot` prints:
 Implement the whole slice in one batch, not drip-fed micro-diffs. Follow § TDD
 and § Conventions, plus this project's own build conventions in § Project.
 
+**If the build starts well after the plan did, re-fetch and diff the default
+branch first** — a sibling pull request can land the same fix, or move a seam
+the plan relies on, in the meantime, and a plan built against a stale tree
+spends a wave rediscovering it.
+
 **One builder per lot, and a wave's lots all run at the same time.** The builder
 is the most capable model available — `[Claude Code]`'s picks are in
 § Sub-agents, and an agent that is not it can skip that section. **Each lot
