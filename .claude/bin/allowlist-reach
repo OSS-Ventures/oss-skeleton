@@ -44,15 +44,37 @@ FORMS=(
 # have to break the documented workflow to cover.
 WRAPPERS='^(timeout|time|nice|nohup|stdbuf|command|builtin|xargs) '
 
-# No mapfile: macOS ships Bash 3.2, where it does not exist — the same trap as
-# `shopt -s globstar`, which this repo's hooks already document.
-PREFIXES=()
+# A rule carrying NO trailing wildcard is an exact match, not a prefix, and the
+# distinction decides the answer. `Bash(git fetch)` auto-approves `git fetch` and
+# nothing else — not even `git fetch origin`. Collapsing it to a bare prefix
+# reported `git fetch --upload-pack=<cmd>` as auto-approved when it is not,
+# which is the instrument overstating the guard's mandatory surface — the one
+# direction a measurement like this must never fail in.
+#
+# Emitted as `kind<TAB>pattern`. No mapfile: macOS ships Bash 3.2, where it does
+# not exist — the same trap as `shopt -s globstar`, which this repo's hooks
+# already document.
+TAB=$'\t'
+RULES=()
 while IFS= read -r line; do
-    [ -n "$line" ] && PREFIXES+=("$line")
+    [ -n "$line" ] && RULES+=("$line")
 done < <(jq -r '.permissions.allow[]
     | select(startswith("Bash("))
     | ltrimstr("Bash(") | rtrimstr(")")
-    | sub(":\\*$"; " ") | sub(" \\*$"; " ")' .claude/settings.json)
+    | if test(":\\*$") then "prefix\t" + (sub(":\\*$"; " "))
+      elif test(" \\*$") then "prefix\t" + (sub(" \\*$"; " "))
+      elif test("\\*$") then "prefix\t" + (sub("\\*$"; ""))
+      else "exact\t" + . end' .claude/settings.json)
+
+# rule_reaches <kind<TAB>pattern> <probe>: does this rule auto-approve <probe>?
+rule_reaches() {
+    local kind=${1%%"$TAB"*} p=${1#*"$TAB"}
+    if [ "$kind" = exact ]; then
+        [ "$2" = "$p" ]
+    else
+        case "$2 " in "$p"*) return 0 ;; *) return 1 ;; esac
+    fi
+}
 
 reach=0
 probed=()
@@ -60,13 +82,16 @@ printf '%-52s %s\n' "form" "auto-approved"
 for f in "${FORMS[@]}"; do
     probe=$(printf '%s' "$f" | sed -E "s/$WRAPPERS//")
     hit="no"
-    for p in "${PREFIXES[@]}"; do
-        case "$probe " in "$p"*) hit="YES via ${p% }"; reach=$((reach + 1)); break ;; esac
+    for r in "${RULES[@]}"; do
+        rule_reaches "$r" "$probe" || continue
+        p=${r#*"$TAB"}; hit="YES via ${p% }"; reach=$((reach + 1)); break
     done
-    # Which prefixes this table says ANYTHING about, hit or miss — a form that
-    # starts with a prefix has tested it, a prefix no form starts with is
+    # Which rules this table says ANYTHING about, hit or miss — a form that
+    # starts with a rule's text has tested it (an exact rule it starts with and
+    # does not equal is a measured miss), a rule no form starts with is
     # untested rather than clean.
-    for p in "${PREFIXES[@]}"; do
+    for r in "${RULES[@]}"; do
+        p=${r#*"$TAB"}
         case "$probe " in "$p"*) probed+=("${p% }") ;; esac
     done
     printf '%-52s %s\n' "$f" "$hit"
@@ -76,15 +101,16 @@ echo
 echo "$reach of ${#FORMS[@]} forms reach the allowlist; the rest prompt a human."
 echo "Every one of those $reach must be covered by .claude/hooks/dangerous-actions-blocker.sh."
 echo
-echo "COVERAGE: these forms probe $covered of ${#PREFIXES[@]} allowlisted prefixes."
+echo "COVERAGE: these forms probe $covered of ${#RULES[@]} allowlisted rules."
 printf '%s\n' ${probed[@]+"${probed[@]}"} | sort -u | sed 's/^/  probed:   /'
-for p in "${PREFIXES[@]}"; do
+for r in "${RULES[@]}"; do
+    p=${r#*"$TAB"}
     case " $(printf '%s ' ${probed[@]+"${probed[@]}"})" in
         *" ${p% } "*) ;;
         *) echo "  UNTESTED: ${p% }" ;;
     esac
 done
 echo
-echo "An UNTESTED prefix is unmeasured, not clean. The completeness claim in"
+echo "An UNTESTED rule is unmeasured, not clean. The completeness claim in"
 echo "AGENTS.md § Hooks is measured over the probed ones only, so add a form"
-echo "whenever the allowlist gains a prefix — or say the bound out loud."
+echo "whenever the allowlist gains a rule — or say the bound out loud."

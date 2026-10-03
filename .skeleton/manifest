@@ -12,14 +12,19 @@ owned .claude/bin/
 owned .claude/hooks/
 owned .claude/skills/full-review/
 owned .claude/skills/specify/
+owned .claude/skills/artifact-port/
 owned .githooks/
 owned .github/agent-*
+owned .github/scripts/
 owned .github/workflows/agent-workflows.test.sh
 owned .github/workflows/agent-regressions.test.py
+# No project toolchain block in it, so it can be owned and overwritten.
+owned .github/workflows/agent-resync.yml
 owned docs/agent-loop.md
 owned docs/codex.md
 owned docs/guards.md
 owned docs/decisions.md
+owned docs/secret-dump-guard.md
 
 # Project files the skeleton only starts: their placeholders, allowlists and
 # toolchain blocks are filled in per project. When the skeleton's copy moves
@@ -34,6 +39,7 @@ seeded .github/agent-allowed-paths
 seeded .github/agent-denied-names
 seeded .github/agent-integrator-paths
 seeded .github/agent-openrouter-models
+seeded .github/agent-migrations
 seeded .github/workflows/gate.yml
 seeded .github/workflows/agent-implement.yml
 seeded .github/workflows/agent-warmup.yml

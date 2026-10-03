@@ -21,9 +21,10 @@ check() {  # <label> <command...>
 }
 
 # --- the fake gh ---------------------------------------------------------------
-# Answers the four reads the script makes, from $FIX: sub_issues.json (absent:
+# Answers the five reads the script makes, from $FIX: sub_issues.json (absent:
 # none; a `sub_issues_404` file: the API answers 404), pulls.json (a `pulls_error` file: the API errors),
-# timeline.json, and issues.json — a map of
+# parent.json (absent: the API answers 404, no parent; "error": it errors), timeline.json, and
+# issues.json — a map of
 # number → issue from which the aliased GraphQL answer is built. Every call is
 # logged, so a test can assert what was NOT asked.
 mkdir -p "$TMP/bin"
@@ -64,6 +65,15 @@ elif "/pulls?state=open" in target:
         log.write("/pulls?state=open page=%d\n" % page)
     pages = load("pulls_pages.json") or [load("pulls.json", [])]
     print(json.dumps(pages[page - 1] if page <= len(pages) else []))
+elif target.endswith("/parent"):
+    data = load("parent.json")
+    if data is None:
+        sys.stderr.write("HTTP 404: No parent issue found\n"); sys.exit(1)
+    if data == "error":
+        sys.stderr.write("HTTP 502: Bad Gateway\n"); sys.exit(1)
+    if isinstance(data, dict):
+        data.setdefault("repository_url", "https://api.github.com/repos/o/r")
+    print(json.dumps(data))
 elif target == "graphql":
     query = next(a[len("query="):] for a in args if a.startswith("query="))
     if "timelineItems" in query:
@@ -107,11 +117,12 @@ chmod +x "$TMP/bin/gh"
 # its own script and refuses every path without it, so the names file travels
 # with it. The integrator list is the fixture's own: the checked-in one ships
 # empty, and the registry-file cases need entries. `src/index.ts` stands for a
-# barrel export and `pkg/api/routes.go` for a router table.
+# barrel export, `pkg/api/routes.go` for a router table, and `src/gen/` for a
+# directory that is the integrator's whole.
 WORK="$TMP/work"
 mkdir -p "$WORK/.github"
 cp "$HERE/agent-write-boundary" "$HERE/agent-denied-names" "$WORK/.github/"
-INTEGRATOR_FIXTURE=$'# fixture\nsrc/index.ts\npkg/api/routes.go\n'
+INTEGRATOR_FIXTURE=$'# fixture\nsrc/index.ts\npkg/api/routes.go\nsrc/gen/\n'
 printf '%s' "$INTEGRATOR_FIXTURE" > "$WORK/.github/agent-integrator-paths"
 mkdir -p "$WORK/pkg/existing"
 printf 'src/\npkg/\ndocs/\n' > "$WORK/.github/agent-allowed-paths"
@@ -157,7 +168,7 @@ run() {
     : > "$TMP/$name.out"
     (cd "$WORK" && env -i PATH="$TMP/bin:$PATH" FIX="$TMP/$name" GITHUB_OUTPUT="$TMP/$name.out" \
         GH_REPO=o/r ISSUE_NUMBER=1 ISSUE_TITLE="$title" ISSUE_BODY="$body" RUNTIME=claude \
-        BASE_SHA=abc123 "$@" python3 -I "$SCRIPT" route .github/agent-allowed-paths "$TMP/$name/plan" \
+        BASE_SHA=abc123 "$@" python3 -I "${UNDER-$SCRIPT}" route .github/agent-allowed-paths "$TMP/$name/plan" \
         >/dev/null 2>"$TMP/$name.err")
     echo $? > "$TMP/$name.rc"
 }
@@ -180,8 +191,8 @@ fixture single
 run single "fix: a bug" $'Fix it.\n\n## Tests to land\n- a case\n'
 check "no sub-issues and no epic title: not an epic" out single "epic=false"
 check "…and it exits 0" grep -qx 0 "$TMP/single.rc"
-check "…having asked GitHub nothing but the sub-issues and the open pull requests" \
-    bash -c "! grep -v -e sub_issues -e '/pulls?state=open' '$TMP/single/calls.log' | grep -q ."
+check "…having asked GitHub nothing but the sub-issues, the open pull requests and the parent" \
+    bash -c "! grep -v -e sub_issues -e '/pulls?state=open' -e '/parent\$' '$TMP/single/calls.log' | grep -q . && grep -q '/parent\$' '$TMP/single/calls.log'"
 
 fixture singleempty
 echo '[]' > "$TMP/singleempty/sub_issues.json"
@@ -217,7 +228,7 @@ fixture ordown
 echo '[{"head":{"ref":"agent/issue-1-77"}}]' > "$TMP/ordown/pulls.json"
 run ordown "fix: a bug" $'Fix it.\n\n## Tests to land\n- a case\n'
 check "an ordinary issue with its own agent pull request open is refused" refused ordown
-check "…naming the head" grep -q 'already open (`agent/issue-1-77`)' "$TMP/ordown.out"
+check "…naming the head" grep -q 'already open (`agent/issue-1-77`), a draft included' "$TMP/ordown.out"
 fixture ordprefix
 echo '[{"head":{"ref":"agent/issue-12-77"}},{"head":{"ref":"agent/issue-10-1"}}]' > "$TMP/ordprefix/pulls.json"
 run ordprefix "fix: a bug" $'Fix it.\n\n## Tests to land\n- a case\n' AGENT_MAX_OPEN_PRS=3
@@ -232,6 +243,41 @@ fixture ordpullserr
 touch "$TMP/ordpullserr/pulls_error"
 run ordpullserr "fix: a bug" "body"
 check "an open-PR list that cannot be read refuses an ordinary issue, it does not guess room" refused ordpullserr
+
+fixture ordforged
+echo '[{"head":{"ref":"agent/issue-1-x`; Closes #9"}}]' > "$TMP/ordforged/pulls.json"
+run ordforged "fix: a bug" $'Fix it.\n\n## Tests to land\n- a case\n'
+check "a head ref is quoted without its backticks, spaces or #" \
+    bash -c "grep -q '^problem=.*agent/issue-1-xCloses9' '$TMP/ordforged.out' && ! grep -q 'Closes #9' '$TMP/ordforged.out'"
+
+# A lot labelled alone while its epic's lane pull request is open: that head
+# names the epic, never the lot, so the lot's own check cannot see it. Its
+# epics are its GitHub parent and every `Part of #n` in its body.
+fixture lotparent
+echo '[{"head":{"ref":"agent/issue-86-777"}}]' > "$TMP/lotparent/pulls.json"
+echo '{"number":86}' > "$TMP/lotparent/parent.json"
+run lotparent "feat: a lot" $'Something.\n\n## Tests to land\n- a case\n'
+check "a lot whose parent epic has an open lane pull request is refused" refused lotparent
+check "…naming the epic and its branch" grep -q 'part of epic #86.*agent/issue-86-777' "$TMP/lotparent.out"
+fixture lotpartof
+echo '[{"head":{"ref":"agent/issue-86-777"}}]' > "$TMP/lotpartof/pulls.json"
+run lotpartof "feat: a lot" $'## 🇬🇧 English\n\nPart of #86. Declare it.\n\n## Tests to land\n- a case\n'
+check "a lot naming its epic by \`Part of #n\`, not a sub-issue, is refused the same way" refused lotpartof
+fixture lotforeign
+echo '[{"head":{"ref":"agent/issue-86-777"}}]' > "$TMP/lotforeign/pulls.json"
+echo '{"number":86,"repository_url":"https://api.github.com/repos/other/r"}' > "$TMP/lotforeign/parent.json"
+run lotforeign "feat: a lot" $'Something.\n\n## Tests to land\n- a case\n'
+check "a parent in another repository is not this repository's #86" out lotforeign "epic=false"
+fixture lotclosed
+echo '[{"head":{"ref":"agent/issue-87-777"}}]' > "$TMP/lotclosed/pulls.json"
+echo '{"number":86}' > "$TMP/lotclosed/parent.json"
+run lotclosed "feat: a lot" $'Part of #86.\n\n## Tests to land\n- a case\n'
+check "an epic with no open lane pull request does not refuse its lot" out lotclosed "epic=false"
+fixture lotparenterr
+echo '"error"' > "$TMP/lotparenterr/parent.json"
+run lotparenterr "feat: a lot" $'Something.\n\n## Tests to land\n- a case\n'
+check "a parent GitHub fails to answer refuses, rather than reading as none" refused lotparenterr
+check "…naming it" grep -q "parent could not be read" "$TMP/lotparenterr.out"
 
 # --- an epic, every skip reason ----------------------------------------------
 fixture epic
@@ -294,6 +340,21 @@ check "the epic body is handed on as the event carried it" grep -q "The plan." "
 check "the base commit travels in the plan" grep -q '"base": "abc123"' "$TMP/epic/plan/plan.json"
 SHA10=$(python3 -I -c 'import json,sys,hashlib; print(hashlib.sha256(json.load(open(sys.argv[1]))["10"]["body"].encode()).hexdigest())' "$TMP/epic/issues.json")
 check "each lot's body SHA-256 is recorded" grep -q "^lot_shas=10:$SHA10 " "$TMP/epic.out"
+# The claim deny-list: the Owns of every skipped lot still due, beside the
+# plan and never in it, for `lots` alone. A closed lot's and an unauthorised
+# body's decide nothing.
+denied() {  # <name> <issue>: the issue reserves something in the deny-list
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if any(r[0]==int(sys.argv[2]) for r in d["reserved"]) else 1)' \
+        "$TMP/$1/plan/claims-deny.json" "$2"
+}
+check "the deny-list reserves a human lot's file, as the file and as a directory" \
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if [14,"exact","docs/e.md"] in d["reserved"] and [14,"prefix","docs/e.md/"] in d["reserved"] else 1)' "$TMP/epic/plan/claims-deny.json"
+for n in 13 15 19 20 21 22 23 24 25; do check "…and a lot skipped as still due (#$n)" denied epic "$n"; done
+check "…never a closed lot's" bash -c "! grep -q '\"docs/i.md' '$TMP/epic/plan/claims-deny.json'"
+check "…nor one edited after the label" bash -c "! grep -q '\"docs/g.md' '$TMP/epic/plan/claims-deny.json'"
+check "…nor one not written by a user" bash -c "! grep -q '\"docs/h.md' '$TMP/epic/plan/claims-deny.json'"
+check "…nor a built lot's, which the plan already names" bash -c "! grep -q '\"src/b.ts' '$TMP/epic/plan/claims-deny.json'"
+check "…and the plan the model reads carries none of it" bash -c "! grep -q 'docs/e.md' '$TMP/epic/plan/plan.json'"
 
 # An exact `## Reproduction` whose first line is `# on staging` reads as an
 # H1 that ends the section: empty, so the RED run it owes would be dropped.
@@ -347,14 +408,43 @@ run capped "epic: the feature" "$EPIC_BODY" AGENT_MAX_LOTS=2
 check "AGENT_MAX_LOTS keeps the first lots in wave order" out capped "lots=10 12"
 check "…and names the rest as over the cap" skipped capped 11 "over the cap of 2"
 
-# A salvaged epic draft writes `Refs` for every lot, so only its head ref says
-# the epic already has a pull request open: re-labelling it is refused.
-fixture epicown
-cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/epicown/"
-echo '[{"head":{"ref":"agent/issue-1-555"}}]' > "$TMP/epicown/pulls.json"
-run epicown "epic: the feature" "$EPIC_BODY"
-check "an epic with its own agent pull request open is refused, not rebuilt" refused epicown
-check "…naming the head" grep -q 'already open (`agent/issue-1-555`)' "$TMP/epicown.out"
+# Only a finished epic run's pull request closes its lots, so only one lets a
+# re-label build what is left (§ Epic mode); any other open pull request on
+# the epic's head — a salvaged draft, the same draft promoted to ready, a
+# single-issue run's — refuses. The lane's block opens every body it composes,
+# so its attribution line is the FIRST one in the body.
+FINISHED_BODY='**Epic #1, as the lane recorded it** (composed by `.github/agent-plan-epic`, not by the model):\n\nCloses #10\nRefs #1 — still open\n\n---\n\nThe work.'
+UNFINISHED_BODY='> [!WARNING]\n> **This run did not finish.** x\n\n**Epic #1, as the lane recorded it** (composed by `.github/agent-plan-epic`, not by the model):\n\nRefs #10 — this run did not finish, so it is not closed by this pull request\n\n---\n\nThe work.'
+epicpr() {  # <name> <draft> <body>
+    fixture "$1"
+    cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/$1/"
+    python3 -I -c 'import json,sys; print(json.dumps([{"head":{"ref":"agent/issue-1-42"},"draft":sys.argv[1]=="true","body":sys.argv[2].replace("\\n","\n")}]))' "$2" "$3" > "$TMP/$1/pulls.json"
+    run "$1" "epic: the feature" "$EPIC_BODY"
+}
+epicpr epicown true "$UNFINISHED_BODY"
+check "an epic whose own salvaged draft is open is refused" refused epicown
+check "…naming its branch" grep -q 'agent/issue-1-42.*not a finished epic run' "$TMP/epicown.out"
+check "…before any lot is read" bash -c "! grep -q graphql '$TMP/epicown/calls.log'"
+epicpr epicpromoted false "$UNFINISHED_BODY"
+check "a salvaged draft promoted to ready for review still refuses: its block says it did not finish" refused epicpromoted
+epicpr epicfinished false "$FINISHED_BODY"
+check "an epic re-labelled beside its own finished pull request still builds what is left" out epicfinished "epic=true"
+epicpr epicfinisheddraft true "$FINISHED_BODY"
+check "…but not when that pull request is a draft" refused epicfinisheddraft
+epicpr epicnoblock false 'Implemented the thing. Closes #1'
+check "a pull request on the epic's number with no lane block refuses" refused epicnoblock
+# The model's text may carry the epic line; the lane's own block comes first
+# and is the one read.
+EMBEDDED='**Issue #1, as the lane recorded it** (composed by `.github/agent-plan-epic`, not by the model):\n\nCloses #1\n\n---\n\nModel text quoting it:\n**Epic #1, as the lane recorded it** (composed by `.github/agent-plan-epic`, not by the model):'
+epicpr epicembedded false "$EMBEDDED"
+check "a single-issue body with the epic line embedded in its model text refuses: its first line is the issue's" refused epicembedded
+epicpr epicotherepic false "${FINISHED_BODY//Epic #1,/Epic #7,}"
+check "a block naming another epic does not allow this one" refused epicotherepic
+fixture epicotherdraft
+cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/epicotherdraft/"
+echo '[{"head":{"ref":"agent/issue-11-42"},"draft":true}]' > "$TMP/epicotherdraft/pulls.json"
+run epicotherdraft "epic: the feature" "$EPIC_BODY"
+check "another issue's draft does not refuse the epic" out epicotherdraft "epic=true"
 
 # With no AGENT_MAX_LOTS, the cap is DEFAULT_MAX_LOTS: six lots build, the seventh is over it.
 fixture defcap
@@ -429,6 +519,15 @@ check "the lots are the sub-issues the epic's Tasks named when labelled" out sco
 check "a sub-issue attached after the label is skipped" skipped scoped 40 "not listed in the epic when it was labelled"
 check "a sub-issue in another repository is skipped" skipped scoped 41 "in another repository"
 check "a Tasks line that is not a sub-issue is skipped" skipped scoped 77 "not a sub-issue of the epic"
+# A lot skipped before decide() ever saw it is still a lot of this epic, due
+# to be built by a later run: its Owns are reserved against a claim like any
+# other skipped lot's. A Tasks line naming an issue GitHub does not return
+# (#77 here) reserves nothing.
+check "…and the sub-issue attached after the label reserves its Owns against a claim" \
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if [40,"exact","docs/late.md"] in d["reserved"] else 1)' "$TMP/scoped/plan/claims-deny.json"
+check "…while a Tasks line naming no issue GitHub returns reserves nothing" \
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(1 if any(r[0]==77 for r in d["reserved"]) else 0)' "$TMP/scoped/plan/claims-deny.json"
+check "…and the plan the model reads carries none of it" bash -c "! grep -q 'docs/late.md' '$TMP/scoped/plan/plan.json'"
 
 # A closed lot of the epic satisfies the lots it blocks.
 fixture closedchild
@@ -623,6 +722,59 @@ run titled "epic: by title" $'## Tasks\n- [ ] #10 A — agent-ready\n'
 check "no sub-issues: an \`epic:\` title with Tasks references is an epic" out titled "epic=true"
 check "…building its referenced lots" out titled "lots=10"
 
+# A human lot's raw Owns, read for the widest thing each could mean, since
+# owns_problem never ran on them.
+fixture denyshape
+issues denyshape \
+    "10:$(issue_json 10 'feat: A' 'src/a.ts' none "$TESTS")" \
+    "11:$(issue_json 11 'feat: B' 'src/features/plan/*,src/features/plan2,docs/x.md — the table,docs/dir/,/abs/x,../up/x,a/**/b.ts' none "$TESTS")"
+run denyshape "epic: shapes" $'## Tasks\n- [ ] #10 A — agent-ready\n- [ ] #11 B — human\n'
+check "deny shapes: the epic builds its one ready lot" out denyshape "lots=10"
+check "deny shapes: each raw entry reserves the widest thing it could mean, and nothing unsafe" \
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); want=[[11,"prefix","src/features/plan/"],[11,"exact","src/features/plan2"],[11,"prefix","src/features/plan2/"],[11,"prefix","docs/"],[11,"prefix","docs/dir/"],[11,"exact","abs/x"],[11,"prefix","abs/x/"],[11,"prefix","a/"]]; print(d["reserved"]); sys.exit(0 if d["reserved"]==want else 1)' \
+    "$TMP/denyshape/plan/claims-deny.json"
+
+# denyfixture <name> <owns...>: a ready lot #10 and a human lot #11 owning
+# exactly these raw bullets, written to issues.json by hand since an entry may
+# carry a comma.
+denyfixture() {
+    local name=$1; shift
+    fixture "$name"
+    python3 -I - "$TMP/$name/issues.json" "$TESTS" "$@" <<'PY'
+import json, sys
+path, tests, owns = sys.argv[1], sys.argv[2], sys.argv[3:]
+def issue(n, entries):
+    body = ("## English\n\n### Owns\n" + "".join("- `%s`\n" % e for e in entries)
+            + "\n### Blocked by\n- none\n" + tests)
+    return {"number": n, "title": "x", "body": body, "state": "OPEN", "stateReason": None,
+            "createdAt": "2026-09-20T00:00:00Z", "lastEditedAt": None,
+            "author": {"__typename": "User"}, "closedByPullRequestsReferences": {"nodes": []}}
+json.dump({"10": issue(10, ["src/a.ts"]), "11": issue(11, owns)}, open(path, "w"))
+PY
+    run "$name" "epic: shapes" $'## Tasks\n- [ ] #10 A — agent-ready\n- [ ] #11 B — human\n'
+}
+denyfixture denyshapes2 'src/plan*.ts' 'docs/e?.md' 'src/{a,b}.ts' './docs/e.md' \
+    '"docs/e.md"' '[docs/e.md](docs/e.md)' '/docs/e.md' 'docs//e.md'
+check "deny shapes: a cut entry reserves up to its last slash; ./, / and // are normalised; quoted or linked reserves all" \
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); want=[[11,"prefix","src/"],[11,"prefix","docs/"],[11,"prefix","src/"],[11,"exact","docs/e.md"],[11,"prefix","docs/e.md/"],[11,"prefix",""],[11,"prefix",""],[11,"exact","docs/e.md"],[11,"prefix","docs/e.md/"],[11,"exact","docs/e.md"],[11,"prefix","docs/e.md/"]]; print(d["reserved"]); sys.exit(0 if d["reserved"]==want else 1)' \
+    "$TMP/denyshapes2/plan/claims-deny.json"
+denyfixture denystar '*'
+check "deny shapes: an entry that reduces to nothing reserves the empty prefix" \
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["reserved"]==[[11,"prefix",""]] else 1)' \
+    "$TMP/denystar/plan/claims-deny.json"
+denyfixture denyglobonly 'src/plan*.ts'
+
+# An integrator entry may be a directory ending in `/`, the integrator's whole:
+# a lot owning a path inside it is skipped, as one naming a registry file is.
+fixture integdir
+echo '[{"number":150},{"number":151},{"number":152}]' > "$TMP/integdir/sub_issues.json"
+issues integdir "150:$(issue_json 150 'x' 'src/gen/x.ts' none "$TESTS")" \
+    "151:$(issue_json 151 'x' 'src/Gen/sub/' none "$TESTS")" "152:$(issue_json 152 'x' 'src/generated.ts' none "$TESTS")"
+run integdir "epic: integrator dir" $'## Tasks\n- [ ] #150\n- [ ] #151\n- [ ] #152\n'
+check "a lot owning a path inside an integrator directory: skipped" skipped integdir 150 "inside an integrator directory"
+check "…compared by fold, as a case-insensitive clone would" skipped integdir 151 "inside an integrator directory"
+check "…while a path that merely starts with its name builds" out integdir "lots=152"
+
 # --- refusals before any spend -------------------------------------------------
 fixture router
 cp "$TMP/epic/sub_issues.json" "$TMP/router/"
@@ -644,6 +796,45 @@ cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/nearepic/"
 run nearepic "epic: the feature" "$EPIC_BODY"$'\n### Reproduction\nRun x.\n'
 check "a near-miss reproduction heading on the epic refuses the run" refused nearepic
 check "…before any lot is read" bash -c "! grep -q graphql '$TMP/nearepic/calls.log'"
+
+# A bilingual body mirrors the English `## Reproduction` as `### Reproduction`
+# under its French heading (AGENTS.md step 9 writes `## 🇫🇷 Français`): the
+# French block is not read for a near miss beside an English `## Reproduction`
+# with content, which still decides the RED run; beside none, or an empty one,
+# it is a near miss. route's awk reads it the same way
+# (agent-regressions.test.py holds the two together).
+FRENCH_REPRO=$'\n## 🇫🇷 Français\n\n### Reproduction\nLancer x.\n'
+frenchlot() {  # <name> <extra sections of lot #40> [script]
+    fixture "$1"
+    echo '[{"number":40}]' > "$TMP/$1/sub_issues.json"
+    issues "$1" "40:$(issue_json 40 'fix: Q' 'docs/q.md' none "$TESTS$2")"
+    UNDER="${3-$SCRIPT}" run "$1" "epic: the feature" $'## Tasks\n- [ ] #40 Q — agent-ready\n'
+}
+frenchlot frenchlot "$REPRO$FRENCH_REPRO"
+check "a lot mirroring its ## Reproduction in the French block is built" out frenchlot "lots=40"
+check "…and still owes the RED run its English heading asks" out frenchlot "red_lots=40"
+frenchlot frenchplain "$REPRO"$'\n## Français\n\n### Reproduction\nLancer x.\n'
+check "…and so does one under a plain \`## Français\` heading" out frenchplain "red_lots=40"
+frenchlot frenchenglish "$REPRO"$'\n## French\n\n### Reproduction\nRun x.\n'
+check "…or \`## French\`" out frenchenglish "red_lots=40"
+frenchlot frenchdeep "$REPRO"$'\n### Français\n\n### Reproduction\nLancer x.\n'
+check "a French heading that is not at level 2 is no block: its reproduction is a near miss" refused frenchdeep
+frenchlot frenchnear "$TESTS"$'\n## Reproduction steps\nRun x.\n'"$FRENCH_REPRO"
+check "a malformed English heading beside a French one still refuses its lot" refused frenchnear
+check "…naming the heading" grep -q "#40 .*not exactly \`## Reproduction\`" "$TMP/frenchnear.out"
+frenchlot frenchafter "$REPRO$FRENCH_REPRO"$'\n## Notes\n\n### Repro\nRun x.\n'
+check "the French block ends at the next ## heading: a near miss past it refuses" refused frenchafter
+frenchlot frenchalone "$FRENCH_REPRO"
+check "a French reproduction heading with no English one is a near miss, refused" refused frenchalone
+check "…naming the heading" grep -q "#40 .*not exactly \`## Reproduction\`" "$TMP/frenchalone.out"
+frenchlot frenchempty $'\n## Reproduction\n'"$FRENCH_REPRO"
+check "an empty English ## Reproduction does not excuse the French one: a near miss" \
+    bash -c "grep -qx 1 '$TMP/frenchempty.rc' && grep -q 'not exactly' '$TMP/frenchempty.out'"
+fixture frenchepic
+cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/frenchepic/"
+run frenchepic "epic: the feature" "$EPIC_BODY$FRENCH_REPRO"
+check "a French ### Reproduction alone on the epic is a near miss, refusing the run" refused frenchepic
+check "…before any lot is read" bash -c "! grep -q graphql '$TMP/frenchepic/calls.log'"
 
 # An epic's body is a plan and owes no RED run of its own: an exact
 # `## Reproduction` on it would be read by nothing, so it is refused, and the
@@ -715,7 +906,9 @@ patch() {
 # directory src/b/ and b.ts; #13 to #16 and other/repo#10 were skipped. Every
 # case name is used once, so its directory starts empty. Env: EPIC_MD, route's
 # epic.md (unset: none, so the epic is never closed); MODEL_OUTCOME (default
-# success), STOP_REASON; NO_BODY=1 writes no pr-body.md. The fake gh answers
+# success), STOP_REASON; NO_BODY=1 writes no pr-body.md; CLAIMS, when set, is
+# written byte for byte to the agent's claims.txt; DENY, a deny-list file to put
+# beside the plan, or `absent` (default: an empty one). The fake gh answers
 # from $TMP/<name>.
 lotcase() {
     local name=$1
@@ -733,13 +926,17 @@ lotcase() {
 JSON
     printf '%s\n' "$2" > "$TMP/$name/agent/agent.patch"
     [ -n "${NO_BODY:-}" ] || printf '%s' "${3:-$MODEL_BODY}" > "$TMP/$name/agent/pr-body.md"
+    if [ "${DENY-}" = absent ]; then rm -f "$TMP/$name/epic/claims-deny.json"
+    elif [ -n "${DENY-}" ]; then cp "$DENY" "$TMP/$name/epic/claims-deny.json"
+    else printf '{"reserved": []}\n' > "$TMP/$name/epic/claims-deny.json"; fi
+    if [ -n "${CLAIMS+set}" ]; then printf '%s' "$CLAIMS" > "$TMP/$name/agent/claims.txt"; fi
     lotrun "$name" "$SCRIPT"
 }
 # lotrun <name> <script>: run `lots` on the case's files, logs fresh.
 lotrun() {
     : > "$TMP/$1/calls.log"; : > "$TMP/$1/asked.log"; : > "$TMP/$1.out"
     (cd "$REPO" && env -i PATH="$TMP/bin:$PATH" FIX="$TMP/$1" GH_REPO=o/r GITHUB_OUTPUT="$TMP/$1.out" \
-        GITHUB_STEP_SUMMARY="$TMP/$1.summary" MODEL_OUTCOME="${MODEL_OUTCOME-success}" STOP_REASON="${STOP_REASON-}" \
+        GITHUB_STEP_SUMMARY="$TMP/$1.summary" FINISHED="${FINISHED-true}" MODEL_OUTCOME="${MODEL_OUTCOME-success}" STOP_REASON="${STOP_REASON-}" \
         python3 -I "$2" lots "$TMP/$1/epic" "$TMP/$1/agent" "$TMP/$1/lots" >/dev/null 2>"$TMP/$1.err")
     echo $? > "$TMP/$1.rc"
 }
@@ -840,7 +1037,7 @@ check "a path no lot owns refuses the publish" refused stray
 check "…with a fixed problem that names no path" bash -c "grep -q 'no lot built in this run owns' '$TMP/stray.out' && ! grep -q 'c.ts' '$TMP/stray.out'"
 check "…while the log names it" grep -q "src/c.ts" "$TMP/stray.err"
 check "…and no body is written" test ! -e "$TMP/stray/lots/pr-body.md"
-MODEL_OUTCOME=failure lotcase straystopped "$(patch src/a.ts src/c.ts)"
+FINISHED=false MODEL_OUTCOME=failure lotcase straystopped "$(patch src/a.ts src/c.ts)"
 check "an unfinished epic writing a path no lot owns is refused as a finished one is" refused straystopped
 
 lotcase integrator "$(patch src/a.ts src/index.ts)"
@@ -858,17 +1055,150 @@ lotcase oldstatus "$(patch src/a.ts)"
 check "a lots.txt in the artefact is not read: ownership alone decides" body oldstatus "Refs #11 — the patch touches none of the paths it owns, so it is not closed by this pull request"
 
 # An unfinished run: the same ownership check, nothing closed, and the note.
-MODEL_OUTCOME=failure STOP_REASON=error_max_turns lotcase lotstopped "$(patch src/a.ts src/b.ts)"
+FINISHED=false MODEL_OUTCOME=failure STOP_REASON=error_max_turns lotcase lotstopped "$(patch src/a.ts src/b.ts)"
 check "an unfinished epic still composes its body" grep -qx 0 "$TMP/lotstopped.rc"
 check "…opening with the lane's warning, before anything else" bash -c "[ \"\$(head -1 '$TMP/lotstopped/lots/pr-body.md')\" = '> [!WARNING]' ]"
-check "…naming each lot's paths among the checks it was held to" grep -qF "the write boundary and each lot's paths" "$TMP/lotstopped/lots/pr-body.md"
+check "…naming the attribution among the checks it was held to, as ownership and not authorship" \
+    grep -qF "the write boundary and every path belonging to a built lot, the integrator or a claim" "$TMP/lotstopped/lots/pr-body.md"
 check "…inside the lane's block, before the separator" python3 -I -c 'import sys; t=open(sys.argv[1]).read(); sys.exit(0 if t.index("[!WARNING]") < t.index("\n---\n") else 1)' "$TMP/lotstopped/lots/pr-body.md"
 check "…closing no lot it touched" body lotstopped "Refs #10 — this run did not finish, so it is not closed by this pull request"
 check "…and not the epic" body lotstopped "Refs #1 — this run did not finish, so the epic is not closed by this pull request"
 check "…with no live closer anywhere in it" live lotstopped 0
 check "…having read nothing from GitHub" bash -c "! grep -q . '$TMP/lotstopped/calls.log'"
-MODEL_OUTCOME=cancelled NO_BODY=1 lotcase lotnobody "$(patch src/a.ts)"
+FINISHED=false MODEL_OUTCOME=cancelled NO_BODY=1 lotcase lotnobody "$(patch src/a.ts)"
 check "an unfinished epic with no model body gets the lane's stand-in" grep -qF "_(the implementer wrote no pull request body before the run stopped)_" "$TMP/lotnobody/lots/pr-body.md"
+# Finished past the turn cap: the verdict is `true` though the outcome reads `failure`.
+FINISHED=true MODEL_OUTCOME=failure STOP_REASON=success lotcase lotpastcap "$(patch src/a.ts src/b.ts)"
+check "an epic finished past its turn cap closes its lots, with no unfinished note" \
+    bash -c "grep -qx 0 '$TMP/lotpastcap.rc' && ! grep -q 'did not finish' '$TMP/lotpastcap/lots/pr-body.md' && grep -qxF 'Closes #10' '$TMP/lotpastcap/lots/pr-body.md'"
+
+# --- claims: a file no lot owns, given to one lot by the orchestrator ---------
+# claims.txt is model-written: read to a fixed grammar, it can only move a
+# path from refused to one built lot's, never take one a lot owns, the
+# integrator's, or one a skipped lot still due owns. Anything else refuses the
+# whole run with a fixed problem.
+# newfile_patch <file>: a patch adding that file to the base.
+newfile_patch() {
+    mkdir -p "$(dirname "$REPO/$1")"; printf 'new\n' > "$REPO/$1"; git -C "$REPO" add -N "$1"
+    git -C "$REPO" diff --binary -- "$1"
+    git -C "$REPO" rm -q --cached "$1"; rm -f "$REPO/$1"
+}
+# claimverdict <name> <problem substring>: refused, for its own reason.
+claimverdict() { refused "$1" && grep -qF -- "$2" "$TMP/$1.out"; }
+CLAIMS=$'10 src/c.ts\n' lotcase claimok "$(patch src/a.ts src/c.ts)"
+check "a claimed file no lot owns is accepted for the built lot that claimed it" grep -qx 0 "$TMP/claimok.rc"
+check "…and the lane's block lists the claim" body claimok '- #10 claimed `src/c.ts` (modified, not in its `### Owns`)'
+check "…before the model's text" python3 -I -c 'import sys; t=open(sys.argv[1]).read(); sys.exit(0 if t.index("claimed `src/c.ts`") < t.index("\n---\n") else 1)' "$TMP/claimok/lots/pr-body.md"
+CLAIMS=$'11 src/c.ts\n' lotcase claimcloses "$(patch src/a.ts src/c.ts)"
+check "a lot whose only change is a claimed file is not closed by it" \
+    body claimcloses "Refs #11 — the patch touches none of the paths it owns, so it is not closed by this pull request"
+check "…the claim still listed" body claimcloses '- #11 claimed `src/c.ts` (modified, not in its `### Owns`)'
+check "…and the caution names the lot as not built here" grep -qF '#11 (the patch touches none of the paths it owns)' "$TMP/claimcloses/lots/pr-body.md"
+CLAIMS=$'10 src/new.ts\n' lotcase claimadded "$(newfile_patch src/new.ts)"
+check "a claimed file the patch adds is listed as added" body claimadded '- #10 claimed `src/new.ts` (added, not in its `### Owns`)'
+# Against route's own deny-lists: the epic fixture's and the shapes'.
+for pair in "docs/e.md:the human lot's file" "docs/d.md:a blocked lot's file" \
+            "src/features/plan/x.ts:a file under a human lot's glob" \
+            "src/features/plan2/y.ts:a file under a human lot's slash-less directory" \
+            "src/features/plan2:a human lot's slash-less entry itself" \
+            "DOCS/E.md:the human lot's file, in another case"; do
+    path=${pair%%:*}; what=${pair#*:}
+    case "$path" in docs/*|DOCS/*) deny="$TMP/epic/plan/claims-deny.json" ;; *) deny="$TMP/denyshape/plan/claims-deny.json" ;; esac
+    name="claimdeny$(printf '%s' "$path" | tr -c 'a-zA-Z0-9' '_')"
+    DENY="$deny" CLAIMS="10 $path"$'\n' lotcase "$name" "$(patch src/a.ts)"
+    check "a claim on $what refuses the run" claimverdict "$name" "a lot not built in this run owns"
+done
+for pair in "docs/i.md:a closed lot's file" "docs/g.md:the file of a lot edited after the label" \
+            "docs/h.md:the file of a lot not written by a user"; do
+    path=${pair%%:*}; what=${pair#*:}
+    name="claimfree$(printf '%s' "$path" | tr -c 'a-z0-9' '_')"
+    DENY="$TMP/epic/plan/claims-deny.json" CLAIMS="10 $path"$'\n' lotcase "$name" "$(patch src/a.ts)"
+    check "a claim on $what is accepted" grep -qx 0 "$TMP/$name.rc"
+done
+DENY="$TMP/scoped/plan/claims-deny.json" CLAIMS=$'10 docs/late.md\n' lotcase claimpreskipped "$(patch src/a.ts)"
+check "a claim on a file a lot skipped before planning owns refuses the run" \
+    claimverdict claimpreskipped "a lot not built in this run owns"
+DENY="$TMP/scoped/plan/claims-deny.json" CLAIMS=$'10 src/c.ts\n' lotcase claimpreskippedfree "$(patch src/a.ts src/c.ts)"
+check "…and a claim on a file nobody owns is still accepted beside that deny-list" grep -qx 0 "$TMP/claimpreskippedfree.rc"
+DENY="$TMP/denyglobonly/plan/claims-deny.json" CLAIMS=$'10 src/plan-x.ts\n' lotcase claimglobmatch "$(patch src/a.ts)"
+check "a claim on a file a skipped lot's glob names refuses the run" claimverdict claimglobmatch "a lot not built in this run owns"
+DENY="$TMP/denyglobonly/plan/claims-deny.json" CLAIMS=$'10 src/other.ts\n' lotcase claimglobdir "$(patch src/a.ts)"
+check "…and so does one beside it, in the directory the glob was cut in" claimverdict claimglobdir "a lot not built in this run owns"
+DENY="$TMP/denyglobonly/plan/claims-deny.json" CLAIMS=$'10 lib/other.ts\n' lotcase claimglobelse "$(patch src/a.ts)"
+check "…while one outside that directory is accepted" grep -qx 0 "$TMP/claimglobelse.rc"
+DENY="$TMP/denystar/plan/claims-deny.json" CLAIMS=$'10 src/c.ts\n' lotcase claimstar "$(patch src/a.ts src/c.ts)"
+check "a skipped lot owning \`*\` refuses every claim" claimverdict claimstar "a lot not built in this run owns"
+for row in '[13, "prefix", "src/plan"]' '[13, "exact", "../x"]' '[13, "exact", "docs/"]' '[13, "prefix", "/x/"]' '[13, "glob", "x"]' '["13", "exact", "x"]'; do
+    printf '{"reserved": [%s]}\n' "$row" > "$TMP/baddenyrow.json"
+    name="claimbadrow$(printf '%s' "$row" | tr -c 'a-z0-9' '_')"
+    DENY="$TMP/baddenyrow.json" CLAIMS=$'10 src/c.ts\n' lotcase "$name" "$(patch src/a.ts src/c.ts)"
+    check "a deny-list row out of shape refuses the run ($row)" claimverdict "$name" "not in its own shape"
+done
+printf 'not json\n' > "$TMP/baddenyjson.json"
+DENY="$TMP/baddenyjson.json" CLAIMS=$'10 src/c.ts\n' lotcase claimbaddenyjson "$(patch src/a.ts src/c.ts)"
+check "a deny-list that is not JSON refuses the run" claimverdict claimbaddenyjson "not in its own shape"
+DENY=absent CLAIMS=$'10 src/c.ts\n' lotcase claimnodeny "$(patch src/a.ts src/c.ts)"
+check "with no deny-list beside the plan, a claim refuses the run" claimverdict claimnodeny "deny-list did not reach this job"
+DENY=absent lotcase noclaimnodeny "$(patch src/a.ts)"
+check "…while a run claiming nothing needs none" grep -qx 0 "$TMP/noclaimnodeny.rc"
+CLAIMS=$'10 src/c.ts\n' lotcase claimunused "$(patch src/a.ts)"
+check "a claim on a path the patch does not touch is accepted, and not listed" \
+    bash -c "grep -qx 0 '$TMP/claimunused.rc' && ! grep -q 'claimed' '$TMP/claimunused/lots/pr-body.md'"
+CLAIMS='' lotcase claimempty "$(patch src/a.ts)"
+check "an empty claims file is no claim" grep -qx 0 "$TMP/claimempty.rc"
+FINISHED=false MODEL_OUTCOME=failure CLAIMS=$'10 src/c.ts\n' lotcase claimstopped "$(patch src/a.ts src/c.ts)"
+check "an unfinished epic's claim is honoured as a finished one's, closing nothing" \
+    bash -c "grep -qx 0 '$TMP/claimstopped.rc' && grep -qxF -- '- #10 claimed \`src/c.ts\` (modified, not in its \`### Owns\`)' '$TMP/claimstopped/lots/pr-body.md' && ! grep -q '^Closes' '$TMP/claimstopped/lots/pr-body.md'"
+
+# claimrefused <name> <claims> <problem substring> [files...]
+claimrefused() {
+    local name=$1 claims=$2 why=$3; shift 3
+    CLAIMS="$claims" lotcase "$name" "$(patch src/a.ts src/c.ts "$@")"
+    check "$name: refused — $why" refused "$name"
+    check "…with a fixed problem that names no path" \
+        bash -c 'grep -qF -- "$1" "$2" && ! grep -q "src/" "$2"' _ "$why" "$TMP/$name.out"
+    check "…and no body is written" test ! -e "$TMP/$name/lots/pr-body.md"
+}
+claimrefused claimother $'10 src/b.ts\n10 src/c.ts\n' "claims a path a lot's \`### Owns\` already covers" src/b.ts
+claimrefused claimownown $'10 src/a.ts\n10 src/c.ts\n' "claims a path a lot's \`### Owns\` already covers"
+claimrefused claimownfold $'10 src/A.ts\n10 src/c.ts\n' "claims a path a lot's \`### Owns\` already covers"
+claimrefused claimunderdir $'10 src/b/x.ts\n10 src/c.ts\n' "claims a path a lot's \`### Owns\` already covers"
+claimrefused claimintegrator $'10 src/index.ts\n10 src/c.ts\n' "claims an integrator path" src/index.ts
+claimrefused claimintegdir $'10 src/gen/x.ts\n10 src/c.ts\n' "claims an integrator path"
+claimrefused claimdir $'10 src/d/\n10 src/c.ts\n' "claims a directory"
+claimrefused claimdirnoslash $'10 src\n10 src/c.ts\n' "outside the \`### Owns\` grammar"
+claimrefused claimclimb $'10 src/../src/c.ts\n' "outside the \`### Owns\` grammar"
+claimrefused claimglob $'10 src/*.ts\n' "a line that is not exactly"
+claimrefused claimunknown $'99 src/c.ts\n' "names an issue that is not a lot of this epic"
+claimrefused claimskipped $'13 src/c.ts\n' "names a lot not built in this run"
+claimrefused claimtwice $'10 src/c.ts\n11 src/c.ts\n' "claims one path twice"
+claimrefused claimtwicefold $'10 src/c.ts\n11 src/C.ts\n' "claims one path twice"
+i=0
+for bad in $'10  src/c.ts\n' $'#10 src/c.ts\n' $'10 src/c.ts extra\n' \
+           $'src/c.ts\n' $'10 src/c.ts\r\n' $'10 src/c.ts\n\n' \
+           $'\n10 src/c.ts\n' $'010 src/c.ts\n' $' 10 src/c.ts\n' \
+           $'10 src/c.ts # mine\n' $'10\tsrc/c.ts\n' $'10 src/c.ts`\n' \
+           $'10 src/fixes:#3.ts\n'; do
+    i=$((i + 1))
+    claimrefused "claimmalformed$i" "$bad" "a line that is not exactly"
+done
+CLAIMS="$(python3 -I -c 'print("\n".join("10 src/f%04d.ts" % n for n in range(700)))')" \
+    lotcase claimoversize "$(patch src/a.ts src/c.ts)"
+check "a claims file over its byte bound refuses the run" \
+    bash -c "grep -qx 1 '$TMP/claimoversize.rc' && grep -q '^problem=.*larger than 8192 bytes' '$TMP/claimoversize.out'"
+CLAIMS="$(python3 -I -c 'print("\n".join("10 f/g%d.ts" % n for n in range(65)))')" \
+    lotcase claimtoomany "$(patch src/a.ts src/c.ts)"
+check "a claims file over its line bound refuses the run" \
+    bash -c "grep -qx 1 '$TMP/claimtoomany.rc' && grep -q '^problem=.*more than 64 claims' '$TMP/claimtoomany.out'"
+CLAIMS=$'10 src/\xff.ts\n' lotcase claimnotutf8 "$(patch src/a.ts src/c.ts)"
+check "a claims file that is not UTF-8 refuses the run" \
+    bash -c "grep -qx 1 '$TMP/claimnotutf8.rc' && grep -q '^problem=.*not UTF-8' '$TMP/claimnotutf8.out'"
+lotcase claimlink "$(patch src/a.ts src/c.ts)"
+printf '10 src/c.ts\n' > "$TMP/claimlink-target.txt"
+ln -s "$TMP/claimlink-target.txt" "$TMP/claimlink/agent/claims.txt"
+lotrun claimlink "$SCRIPT"
+check "a claims file that is a symbolic link refuses the run" \
+    bash -c "grep -qx 1 '$TMP/claimlink.rc' && grep -q '^problem=.*not a regular file' '$TMP/claimlink.out'"
 
 # A rename is its delete and its add, so a lot cannot move a file it does not
 # own into a path it does.
@@ -1061,6 +1391,115 @@ if ! grep -qx 'Closes #11' "$TMP/closesevery/lots/pr-body.md"; then
     echo "  FAIL a mutant that closes a lot the patch never touched passes the never-closed case"; FAIL=$((FAIL + 1))
 else echo "  ok   a mutant that closes a lot the patch never touched fails the never-closed case"; PASS=$((PASS + 1)); fi
 
+# claimmutant <name> <case to replay> <old> <new>: the claim rules, each
+# dropped in turn, replayed on the case that must lose its verdict — refused,
+# for its own reason, since a neighbouring rule may still refuse it for another.
+claimmutant() {
+    mutant "$1" "$3" "$4"
+    mkdir -p "$TMP/$1"
+    cp -R "$TMP/$2/." "$TMP/$1/"
+    rm -rf "$TMP/$1/lots"
+    lotrun "$1" "$MUT/$1"
+}
+claimmutant claimsteals claimother \
+    '    if any(covers(o, path) for l in plan["lots"] for o in l["owns"]):' '    if False:'
+if claimverdict claimsteals "already covers"; then echo "  FAIL a mutant that lets a claim take an owned path still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that lets a claim take an owned path fails the another-lot's-file case"; PASS=$((PASS + 1)); fi
+claimmutant claimsunfolded claimownfold \
+    '    return owns_path(fold(entry), fold(path))' '    return owns_path(entry, path)'
+if claimverdict claimsunfolded "already covers"; then echo "  FAIL a mutant that compares claims case-sensitively still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that compares claims case-sensitively fails the other-case case"; PASS=$((PASS + 1)); fi
+claimmutant claimsregistry claimintegrator \
+    '    if any(covers(entry, path) for entry in integrator):' '    if False:'
+if claimverdict claimsregistry "claims an integrator path"; then echo "  FAIL a mutant that lets a claim name an integrator path still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that lets a claim name an integrator path fails the integrator case"; PASS=$((PASS + 1)); fi
+claimmutant claimsloose claimmalformed10 '        match = CLAIM_LINE.fullmatch(line)' '        match = re.match(r"([0-9]+) (\S+)", line)'
+if claimverdict claimsloose "not exactly"; then echo "  FAIL a mutant that reads the claim grammar loosely still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that reads the claim grammar loosely fails the trailing-comment case"; PASS=$((PASS + 1)); fi
+claimmutant claimsunlisted claimok '    if claimed:
+        lane +=' '    if False:
+        lane +='
+check "the unlisted-claim mutant runs" grep -qx 0 "$TMP/claimsunlisted.rc"
+if body claimsunlisted '- #10 claimed `src/c.ts` (modified, not in its `### Owns`)'; then
+    echo "  FAIL a mutant that leaves claims out of the lane's block still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that leaves claims out of the lane's block fails the listed-claim case"; PASS=$((PASS + 1)); fi
+claimmutant claimsignored claimok '        elif path in claims:' '        elif False:'
+if grep -qx 0 "$TMP/claimsignored.rc"; then echo "  FAIL a mutant that ignores claims still accepts the claimed file"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that ignores claims refuses the accepted-claim case"; PASS=$((PASS + 1)); fi
+claimmutant claimscloses claimcloses '            claimed.append((claims[path], path, CHANGE_WORDS.get(status, "changed")))' \
+    '            claimed.append((claims[path], path, CHANGE_WORDS.get(status, "changed"))); touched[claims[path]].append(path)'
+if grep -qx 'Closes #11' "$TMP/claimscloses/lots/pr-body.md"; then
+    echo "  ok   a mutant that lets a claim close its lot fails the claim-only case"; PASS=$((PASS + 1))
+else echo "  FAIL a mutant that lets a claim close its lot is not caught"; FAIL=$((FAIL + 1)); fi
+claimmutant claimsskipped claimdenydocs_e_md \
+    '    if any(fold(path) == fold(r) if kind == "exact" else (r == "" or covers(r, path)) for _, kind, r in deny):' '    if False:'
+if claimverdict claimsskipped "a lot not built in this run owns"; then echo "  FAIL a mutant that ignores the deny-list still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that ignores the deny-list fails the human-lot case"; PASS=$((PASS + 1)); fi
+claimmutant claimsnodeny claimnodeny '    if lines and deny is None:' '    if False:'
+if claimverdict claimsnodeny "deny-list did not reach this job"; then echo "  FAIL a mutant that honours a claim with no deny-list still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that honours a claim with no deny-list fails the absent-list case"; PASS=$((PASS + 1)); fi
+# denymutant <name> <old> <new> <claimed path> <why>: route mutated, its
+# deny-list replayed under the real `lots`, which must stop refusing.
+denymutant() {
+    mutant "$1" "$2" "$3"
+    fixture "$1"
+    cp "$TMP/${FROM-denyshape}/issues.json" "$TMP/$1/"
+    UNDER="$MUT/$1" run "$1" "epic: shapes" $'## Tasks\n- [ ] #10 A — agent-ready\n- [ ] #11 B — human\n'
+    DENY="$TMP/$1/plan/claims-deny.json" CLAIMS="10 $4"$'\n' lotcase "$1lots" "$(patch src/a.ts)"
+    if claimverdict "$1lots" "a lot not built in this run owns"; then echo "  FAIL a mutant that $5 still passes"; FAIL=$((FAIL + 1))
+    else echo "  ok   a mutant that $5 loses its case"; PASS=$((PASS + 1)); fi
+}
+denymutant denyglob '        cut = next((i for i, c in enumerate(raw) if not CLAIM_CHAR.match(c)), None)' '        cut = None' \
+    src/features/plan/x.ts "keeps a glob whole instead of cutting it"
+FROM=denyglobonly denymutant denyatglob '            forms = [["prefix", head[:head.rfind("/") + 1]]]' '            forms = [["prefix", head]]' \
+    src/other.ts "cuts at the glob character instead of the last slash"
+denymutant denybare '            forms = [["exact", head], ["prefix", head + "/"]]' '            forms = [["exact", head]]' \
+    src/features/plan2/y.ts "reads a slash-less entry as a file only"
+# authorised() dropped: an edited lot's Owns would reserve its file, refusing a claim that is free.
+mutant denyauth '    return not (edited and parse_time(edited) > labeled_at)' '    return True'
+fixture denyauth
+cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/epic/pulls.json" "$TMP/denyauth/"
+UNDER="$MUT/denyauth" run denyauth "epic: the feature" "$EPIC_BODY"
+DENY="$TMP/denyauth/plan/claims-deny.json" CLAIMS=$'10 docs/g.md\n' lotcase denyauthlots "$(patch src/a.ts)"
+if grep -qx 0 "$TMP/denyauthlots.rc"; then echo "  FAIL a mutant that reserves an edited lot's Owns still accepts the free claim"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that reserves an edited lot's Owns refuses the free claim"; PASS=$((PASS + 1)); fi
+
+# Route mutants: the open-pull-request refusals and the French block, each dropped.
+mutant noepicpr '        refuse_open_epic_pr(heads, repo, number, body)
+' ''
+fixture noepicpr
+cp "$TMP/lotparent/pulls.json" "$TMP/lotparent/parent.json" "$TMP/noepicpr/"
+UNDER="$MUT/noepicpr" run noepicpr "feat: a lot" $'Something.\n\n## Tests to land\n- a case\n'
+if refused noepicpr; then echo "  FAIL a mutant that drops the epic pull request refusal still refuses the lot"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that drops the epic pull request refusal builds the lot of an open epic"; PASS=$((PASS + 1)); fi
+mutant lastfooter '    first = footers[0] if footers else None' '    first = footers[-1] if footers else None'
+fixture lastfooter
+cp "$TMP/epicembedded/sub_issues.json" "$TMP/epicembedded/issues.json" "$TMP/epicembedded/pulls.json" "$TMP/lastfooter/"
+UNDER="$MUT/lastfooter" run lastfooter "epic: the feature" "$EPIC_BODY"
+if refused lastfooter; then echo "  FAIL a mutant that reads the last attribution line still refuses the embedded case"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that reads the last attribution line lets the model's embedded epic line through"; PASS=$((PASS + 1)); fi
+mutant draftonly '            and NOT_FINISHED not in body.lower())' '            )'
+fixture draftonly
+cp "$TMP/epicpromoted/sub_issues.json" "$TMP/epicpromoted/issues.json" "$TMP/epicpromoted/pulls.json" "$TMP/draftonly/"
+UNDER="$MUT/draftonly" run draftonly "epic: the feature" "$EPIC_BODY"
+if refused draftonly; then echo "  FAIL a mutant that trusts the draft flag alone still refuses the promoted draft"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that trusts the draft flag alone builds again beside a promoted draft"; PASS=$((PASS + 1)); fi
+mutant alwaysexcused '            french = english and bool(FRENCH_BLOCK.match(line))' '            french = bool(FRENCH_BLOCK.match(line))'
+frenchlot alwaysexcused "$FRENCH_REPRO" "$MUT/alwaysexcused"
+if refused alwaysexcused; then echo "  FAIL a mutant that excuses the French block without the English heading still refuses"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that excuses the French block without the English heading builds the French-only lot"; PASS=$((PASS + 1)); fi
+mutant headingonly '    english = has_content(section(body, "Reproduction", 2))' \
+    '    english = any(EXACT_REPRODUCTION.match(l) for l in (body or "").split("\n"))'
+frenchlot headingonly $'\n## Reproduction\n'"$FRENCH_REPRO" "$MUT/headingonly"
+if grep -q 'not exactly' "$TMP/headingonly.out"; then echo "  FAIL a mutant that excuses the French block on the English heading alone still names a near miss"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that excuses the French block on the English heading alone loses the near miss"; PASS=$((PASS + 1)); fi
+mutant nofrench '        if french:
+            continue
+' ''
+frenchlot nofrench "$REPRO$FRENCH_REPRO" "$MUT/nofrench"
+if out nofrench "lots=40"; then echo "  FAIL a mutant that reads the French block for a near miss still builds"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that reads the French block for a near miss refuses the bilingual lot"; PASS=$((PASS + 1)); fi
+
 # --- single: one issue's pull request body -------------------------------------
 echo "agent-plan-epic single:"
 # The model's body names issues it has no business closing; only the lane's
@@ -1078,7 +1517,7 @@ singlecase() {
     [ -n "${NO_BODY:-}" ] || printf '%s' "${SBODY-$SINGLE_BODY}" > "$TMP/$name/agent/pr-body.md"
     : > "$TMP/$name.out"
     (cd "$TMP" && env -i PATH="$SINGLE_BIN" GITHUB_OUTPUT="$TMP/$name.out" \
-        ISSUE_NUMBER="${ISSUE-29}" MODEL_OUTCOME="${MODEL_OUTCOME-success}" STOP_REASON="${STOP_REASON-}" \
+        ISSUE_NUMBER="${ISSUE-29}" FINISHED="${FINISHED-true}" MODEL_OUTCOME="${MODEL_OUTCOME-success}" STOP_REASON="${STOP_REASON-}" \
         REPRODUCTION="${REPRODUCTION-false}" python3 -I "$script" single "$TMP/$name/agent" "$TMP/$name/body" \
         >/dev/null 2>"$TMP/$name.err")
     echo $? > "$TMP/$name.rc"
@@ -1129,34 +1568,41 @@ unfinished_ok() {  # <name>
         && live "$1" 0 body && sbody "$1" 'Refs #29 — this run did not finish, so it is not closed by this pull request' \
         && python3 -I -c 'import sys; t=open(sys.argv[1]).read(); sys.exit(0 if t.index("[!WARNING]") < t.index("**Issue #29") < t.index("\n---\n") else 1)' "$f"
 }
-MODEL_OUTCOME=failure STOP_REASON=error_max_turns singlecase singlestopped
+FINISHED=false MODEL_OUTCOME=failure STOP_REASON=error_max_turns singlecase singlestopped
 check "a model step that failed: the warning inside the lane block, the issue referenced, never closed" unfinished_ok singlestopped
 check "…the note names the outcome and the result subtype" grep -qF '`failure` (result `error_max_turns`)' "$TMP/singlestopped/body/pr-body.md"
 check "…owing no RED run, the note does not mention one" bash -c "! grep -q 'RED run' '$TMP/singlestopped/body/pr-body.md'"
-MODEL_OUTCOME=cancelled REPRODUCTION=true singlecase singlecancelled
+FINISHED=false MODEL_OUTCOME=cancelled REPRODUCTION=true singlecase singlecancelled
 check "a cancelled model step is unfinished too" unfinished_ok singlecancelled
 check "…and one that owed a RED run says it was not held to it" \
     grep -qF 'It was not held to the RED run a `## Reproduction` section owes' "$TMP/singlecancelled/body/pr-body.md"
 check "…and with no subtype, it says no result was recorded" grep -qF 'no result recorded' "$TMP/singlecancelled/body/pr-body.md"
-MODEL_OUTCOME=failure NO_BODY=1 singlecase singlestandin
+FINISHED=false MODEL_OUTCOME=failure NO_BODY=1 singlecase singlestandin
 check "an unfinished run with no model body gets the lane's stand-in" \
     bash -c "grep -qx 0 '$TMP/singlestandin.rc' && grep -qF '_(the implementer wrote no pull request body before the run stopped)_' '$TMP/singlestandin/body/pr-body.md'"
 check "…and still opens with the warning" bash -c "head -1 '$TMP/singlestandin/body/pr-body.md' | grep -qxF '> [!WARNING]'"
-MODEL_OUTCOME= singlecase singlenooutcome
+FINISHED=false MODEL_OUTCOME= singlecase singlenooutcome
 check "no outcome at all reads as unfinished, never as finished" unfinished_ok singlenooutcome
-MODEL_OUTCOME='success ' singlecase singlespaced
-check "only the exact word success is a finished run" unfinished_ok singlespaced
-MODEL_OUTCOME=failure STOP_REASON=$'abc\n' singlecase singlenewline
+FINISHED='true ' MODEL_OUTCOME=success singlecase singlespaced
+check "only the exact word true is a finished run, whatever the outcome says" unfinished_ok singlespaced
+FINISHED= MODEL_OUTCOME=success singlecase singlenoverdict
+check "no verdict at all reads as unfinished, a successful outcome notwithstanding" unfinished_ok singlenoverdict
+# Finished past the turn cap: the outcome reads `failure`, the run's own result `success`, and the
+# implementer's verdict `true`. The body closes the issue with no note: the verdict, not the outcome, decides.
+FINISHED=true MODEL_OUTCOME=failure STOP_REASON=success singlecase singlepastcap
+check "a run finished past its turn cap closes the issue, with no unfinished note" \
+    bash -c "grep -qx 0 '$TMP/singlepastcap.rc' && grep -qxF 'Closes #29' '$TMP/singlepastcap/body/pr-body.md' && ! grep -q 'did not finish' '$TMP/singlepastcap/body/pr-body.md'"
+FINISHED=false MODEL_OUTCOME=failure STOP_REASON=$'abc\n' singlecase singlenewline
 check "a subtype with a trailing newline is not a word, and is dropped" \
     bash -c "! grep -qF 'result \`abc' '$TMP/singlenewline/body/pr-body.md' && grep -qF 'no result recorded' '$TMP/singlenewline/body/pr-body.md'"
-MODEL_OUTCOME=failure STOP_REASON="$(printf 'a%.0s' $(seq 41))" singlecase singlelong
+FINISHED=false MODEL_OUTCOME=failure STOP_REASON="$(printf 'a%.0s' $(seq 41))" singlecase singlelong
 check "a subtype of 41 characters is dropped" \
     bash -c "! grep -q 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' '$TMP/singlelong/body/pr-body.md' && grep -qF 'no result recorded' '$TMP/singlelong/body/pr-body.md'"
-MODEL_OUTCOME=failure STOP_REASON=$(printf 'a%.0s' $(seq 40)) singlecase singleforty
+FINISHED=false MODEL_OUTCOME=failure STOP_REASON=$(printf 'a%.0s' $(seq 40)) singlecase singleforty
 check "…while one of 40 is printed (the allow case)" grep -qF "result \`$(printf 'a%.0s' $(seq 40))\`" "$TMP/singleforty/body/pr-body.md"
-MODEL_OUTCOME=failure STOP_REASON='x`; Closes #5' singlecase singleforged
+FINISHED=false MODEL_OUTCOME=failure STOP_REASON='x`; Closes #5' singlecase singleforged
 check "a forged subtype is never echoed" bash -c "! grep -qF 'Closes #5' '$TMP/singleforged/body/pr-body.md'"
-MODEL_OUTCOME=$'failure\n' singlecase singlenewlineoutcome
+FINISHED=false MODEL_OUTCOME=$'failure\n' singlecase singlenewlineoutcome
 check "an outcome with a trailing newline is printed as unknown" grep -qF '`unknown` (' "$TMP/singlenewlineoutcome/body/pr-body.md"
 
 mutant noneutral '    model = neutralise(neutralised(model).rstrip("\n"))' '    model = neutralise(model.rstrip("\n"))'
@@ -1164,8 +1610,8 @@ singlecase noneutral "$MUT/noneutral"
 check "the no-neutralise mutant runs" grep -qx 0 "$TMP/noneutral.rc"
 if single_ok noneutral; then echo "  FAIL a mutant that skips neutralisation still passes"; FAIL=$((FAIL + 1))
 else echo "  ok   a mutant that skips neutralisation fails the verdict"; PASS=$((PASS + 1)); fi
-mutant alwaysdone '    if outcome == "success":' '    if True:'
-MODEL_OUTCOME=failure singlecase alwaysdone "$MUT/alwaysdone"
+mutant alwaysdone '    if os.environ.get("FINISHED", "") == "true":' '    if True:'
+FINISHED=false MODEL_OUTCOME=failure singlecase alwaysdone "$MUT/alwaysdone"
 check "the always-finished mutant runs" grep -qx 0 "$TMP/alwaysdone.rc"
 if unfinished_ok alwaysdone; then echo "  FAIL a mutant that reads every run as finished still passes"; FAIL=$((FAIL + 1))
 else echo "  ok   a mutant that reads every run as finished fails the verdict"; PASS=$((PASS + 1)); fi
@@ -1174,7 +1620,7 @@ else echo "  ok   a mutant that reads every run as finished fails the verdict"; 
 echo "agent-integrator-paths:"
 
 # The invariant, for a project that names its own registry files: every entry
-# is a literal file path, listed once, that the lane's real write boundary
+# is a literal file path or a directory ending in `/`, listed once, that the lane's real write boundary
 # lets the agent write under the checked-in allowlist. An entry the boundary
 # refuses — not granted, or in the deny core or agent-denied-names — is dead:
 # `publish` refuses a patch touching it whatever this list says. AGENTS.md
@@ -1189,10 +1635,10 @@ def entries(path):
     text = open(path, encoding="utf-8").read()
     return [e for e in ("".join(l.split("#", 1)[0].split()) for l in text.splitlines()) if e]
 listed = entries(".github/agent-integrator-paths")
-bad = [e for e in listed if e.endswith("/") or set("*?[]") & set(e) or e.startswith("/")
-       or any(part in ("", ".", "..") for part in e.split("/"))]
+bad = [e for e in listed if set("*?[]") & set(e) or e.startswith("/")
+       or any(part in ("", ".", "..") for part in (e[:-1] if e.endswith("/") else e).split("/"))]
 if bad or len(listed) != len(set(listed)):
-    print("not literal file paths, or listed twice: %s" % sorted(bad or listed))
+    print("not literal paths, or listed twice: %s" % sorted(bad or listed))
     sys.exit(1)
 if not listed:
     sys.exit(0)
@@ -1222,8 +1668,12 @@ integrator $'src/.github/x.yml\n'
 check "…nor one the deny core refuses under a granted directory" inconsistent "$CROOT"
 integrator $'src/go.mod\n'
 check "…nor one agent-denied-names refuses" inconsistent "$CROOT"
-integrator $'src/\n'
-check "…nor a directory" inconsistent "$CROOT"
+integrator $'src/gen/\n'
+check "a directory ending in / that the allowlist grants is consistent" consistent "$CROOT"
+integrator $'lib/gen/\n'
+check "…one it does not grant is not" inconsistent "$CROOT"
+integrator $'src/gen//\n'
+check "…nor one with an empty component" inconsistent "$CROOT"
 integrator $'src/*.ts\n'
 check "…nor a glob" inconsistent "$CROOT"
 integrator $'src/index.ts\nsrc/index.ts\n'

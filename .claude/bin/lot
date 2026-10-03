@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# One builder's isolated workspace (AGENTS.md pipeline step 1): its own
+# worktree, branch, env files and port offset, so lots running at once do not
+# share a port or a database and fail intermittently, blaming whichever ran
+# second.
+#
+#   .claude/bin/lot create <name> <n> [base]   n = 1..9, base defaults to HEAD
+#   .claude/bin/lot list
+#   .claude/bin/lot remove <name>
+#
+# `n` is passed, never derived from the name: a hash that collides once a year is
+# worse than a number in the brief that anyone can check against `lot list`.
+#
+# Project-specific setup lives in two optional hooks, each a shell command run
+# from the repo root with LOT_NAME, LOT_N, LOT_DIR and LOT_PORT_OFFSET exported:
+#   LOT_HOOK_CREATE   after the worktree exists — clone a database, write ports
+#   LOT_HOOK_REMOVE   before the worktree goes — drop what the create hook made;
+#                     it must tolerate a create hook that failed half-way.
+#
+# LOT_ENV_STRIP (default "PORT DATABASE_URL") names the keys removed from the
+# copied env files. Env loaders are commonly first-wins, so a value appended
+# after an inherited one is dead: the lot's own value has to be the ONLY
+# occurrence, which the create hook (or the project's loader reading .env.lot)
+# then supplies.
+set -euo pipefail
+
+LOT_ENV_FILE=".env.lot"
+DEFAULT_STRIP="PORT DATABASE_URL"
+SELF=".claude/bin/lot"
+
+die() { printf '%s\n' "$@" >&2; exit 1; }
+
+usage() {
+    die "usage: $SELF create <name> <n> [base]" \
+        "       $SELF list" \
+        "       $SELF remove <name>"
+}
+
+repo_root() {
+    # The common dir, not --show-toplevel: from inside a lot, the toplevel is
+    # the lot, and a new lot would nest under it.
+    local common
+    common=$(git rev-parse --path-format=absolute --git-common-dir) \
+        || die "not inside a git repository"
+    (cd "$common/.." && pwd -P)
+}
+
+validate_name() {
+    local name="$1"
+    LC_ALL=C
+    case "$name" in
+        "" | [!a-z0-9]* | *[!a-z0-9_-]*)
+            die "name must be [a-z0-9_-], starting with a letter or digit (got '$name')" ;;
+    esac
+}
+
+validate_n() {
+    case "$1" in
+        [1-9]) ;;
+        *) die "n must be a single digit 1-9 (got '$1') — it is what keeps this lot's ports disjoint" ;;
+    esac
+}
+
+strip_keys() {
+    local keys="${LOT_ENV_STRIP-$DEFAULT_STRIP}" key alternation=""
+    for key in $keys; do
+        case "$key" in
+            [A-Za-z_]*) ;;
+            *) die "LOT_ENV_STRIP: '$key' is not an env var name" ;;
+        esac
+        case "$key" in
+            *[!A-Za-z0-9_]*) die "LOT_ENV_STRIP: '$key' is not an env var name" ;;
+        esac
+        alternation="${alternation:+$alternation|}$key"
+    done
+    printf '%s' "$alternation"
+}
+
+# Copy one env file, minus the stripped keys. grep exits 1 when every line was
+# stripped, which is a valid (empty) result; 2 is a real error.
+copy_env_file() {
+    local src="$1" dst="$2" alternation="$3"
+    # cp first so the copy keeps the source's mode; the filter then rewrites
+    # its contents in place, and `>` on an existing file does not change mode.
+    cp "$src" "$dst" || return 1
+    [ -n "$alternation" ] || return 0
+    grep -vE "^[[:space:]]*(export[[:space:]]+)?($alternation)[[:space:]]*=" "$src" >"$dst" \
+        || [ $? -eq 1 ]
+}
+
+copy_env_files() {
+    local root="$1" dir="$2" alternation="$3" f base copied=""
+    for f in "$root/.env" "$root"/.env.*; do
+        [ -f "$f" ] || continue
+        base=$(basename "$f")
+        case "$base" in *.example | "$LOT_ENV_FILE") continue ;; esac
+        # Only the gitignored ones: a tracked env file is already in the checkout.
+        git -C "$root" check-ignore -q -- "$base" || continue
+        # `|| return 1` because -e is off inside the command substitution that
+        # calls this: without it a failed copy reads as copied.
+        copy_env_file "$f" "$dir/$base" "$alternation" || return 1
+        copied="$copied $base"
+    done
+    printf '%s' "${copied# }"
+}
+
+run_hook() {                              # run_hook <command> <root> <name> <n> <dir>
+    (cd "$2" && LOT_NAME="$3" LOT_N="$4" LOT_PORT_OFFSET="$4" LOT_DIR="$5" \
+        sh -c "$1")
+}
+
+cmd_create() {
+    [ $# -ge 2 ] && [ $# -le 3 ] || usage
+    local name="$1" n="$2" base="${3:-HEAD}" root dir branch sha alternation copied rc
+    validate_name "$name"
+    validate_n "$n"
+    alternation=$(strip_keys)
+    # Resolved here, in the caller's checkout, so HEAD means the caller's HEAD.
+    sha=$(git rev-parse --verify --quiet "$base^{commit}") || die "base '$base' is not a commit"
+    root=$(repo_root)
+    dir="$root/worktrees/$name"
+    branch="lot/$name"
+    # Every precondition before the first side effect: a refusal after
+    # `worktree add` leaves a half-made lot the operator has to reason about.
+    [ ! -e "$dir" ] || die "$dir already exists — '$SELF remove $name' first"
+    ! git -C "$root" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null \
+        || die "branch $branch already exists — '$SELF remove $name' first"
+
+    # The lot's own env file must be ignored, or every lot reads as dirty and
+    # `remove` refuses it — and it is one `git add .` from being committed.
+    git -C "$root" check-ignore -q --no-index -- "$LOT_ENV_FILE" \
+        || die "$LOT_ENV_FILE is not ignored by this repository's .gitignore — add a line '.env.*' (or '$LOT_ENV_FILE') first"
+
+    git -C "$root" worktree add -q -b "$branch" "$dir" "$sha"
+    copied=$(copy_env_files "$root" "$dir" "$alternation") \
+        || die "" "an env file could not be copied, and the worktree is already created —" \
+               "run '$SELF remove $name' before retrying."
+    printf '# Written by %s. One lot'"'"'s identity; read it, never edit it.\nLOT_NAME=%s\nLOT_N=%s\nLOT_PORT_OFFSET=%s\n' \
+        "$SELF" "$name" "$n" "$n" >"$dir/$LOT_ENV_FILE"
+
+    if [ -n "${LOT_HOOK_CREATE:-}" ]; then
+        rc=0; run_hook "$LOT_HOOK_CREATE" "$root" "$name" "$n" "$dir" || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            die "" "create hook failed (exit $rc), and the worktree is already created —" \
+                "run '$SELF remove $name' before retrying."
+        fi
+    fi
+
+    printf '\nlot %s ready. Brief the builder with these:\n' "$name"
+    printf '  cd %s\n' "$dir"
+    printf '  branch       %s   (base %s)\n' "$branch" "$(git rev-parse --short "$sha")"
+    printf '  port offset  +%s   (%s)\n' "$n" "$LOT_ENV_FILE"
+    printf '  env copied   %s\n' "${copied:-none}"
+    printf '  stripped     %s\n' "${LOT_ENV_STRIP-$DEFAULT_STRIP}"
+    if [ -n "${LOT_ENV_STRIP-$DEFAULT_STRIP}" ] && [ -z "${LOT_HOOK_CREATE:-}" ]; then
+        printf '  warning      no LOT_HOOK_CREATE: the stripped keys are absent, so the app falls back to its defaults — not isolated\n'
+    fi
+    printf '  reviewer     path %s, base %s\n' "$dir" "$sha"
+}
+
+lot_value() {                             # lot_value <dir> <KEY>
+    [ -f "$1/$LOT_ENV_FILE" ] || return 0
+    sed -n "s/^$2=//p" "$1/$LOT_ENV_FILE" | head -n 1
+}
+
+cmd_list() {
+    [ $# -eq 0 ] || usage
+    local root line dir n branch seen=" " dup=""
+    root=$(repo_root)
+    if ! git -C "$root" worktree list --porcelain | grep -qF "worktree $root/worktrees/"; then
+        printf 'no lots checked out under %s/worktrees\n' "$root"
+        return 0
+    fi
+    git -C "$root" worktree list --porcelain | while IFS= read -r line; do
+        case "$line" in
+            "worktree $root/worktrees/"*) dir="${line#worktree }"; branch="(detached)" ;;
+            "worktree "*) dir="" ;;
+            "branch refs/heads/"*) [ -n "${dir:-}" ] && branch="${line#branch refs/heads/}" ;;
+            "")
+                [ -n "${dir:-}" ] || continue
+                n=$(lot_value "$dir" LOT_N)
+                if [ -z "$n" ]; then
+                    printf '  %-20s (no %s — not made by %s)  %s\n' "$(basename "$dir")" "$LOT_ENV_FILE" "$SELF" "$branch"
+                else
+                    printf '  %-20s n=%s  ports +%s  %s\n' "$(basename "$dir")" "$n" "$n" "$branch"
+                    case "$seen" in *" $n "*) printf '  ^ n=%s is used by two live lots: their ports collide\n' "$n" ;; esac
+                    seen="$seen$n "
+                fi
+                dir="" ;;
+        esac
+    done
+}
+
+cmd_remove() {
+    [ $# -eq 1 ] || usage
+    local name="$1" root dir branch here n=""
+    validate_name "$name"
+    root=$(repo_root)
+    dir="$root/worktrees/$name"
+    branch="lot/$name"
+    local has_dir=0 has_branch=0
+    # A directory deleted by hand leaves a stale worktree entry that holds the
+    # branch: prune it before anything reads the registration.
+    git -C "$root" worktree prune
+    [ -d "$dir" ] && has_dir=1
+    if [ "$has_dir" -eq 1 ] && ! git -C "$root" worktree list --porcelain | grep -qxF "worktree $dir"; then
+        die "$dir is not a registered worktree — it was not made by '$SELF create'; look at it and remove it yourself"
+    fi
+    git -C "$root" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null && has_branch=1
+    [ "$has_dir" -eq 1 ] || [ "$has_branch" -eq 1 ] || die "no lot named '$name' (no $dir, no $branch)"
+
+    # Refused, not forced: removing a lot somebody is standing in, or one with
+    # work nobody committed, is worse than the wasted call a refusal costs.
+    here=$(pwd -P)
+    case "$here/" in "$dir/"*) die "you are inside $dir — cd out of it first" ;; esac
+    if [ "$has_dir" -eq 1 ]; then
+        [ -z "$(git -C "$dir" status --porcelain)" ] \
+            || die "$dir has uncommitted changes — commit or discard them first"
+        n=$(lot_value "$dir" LOT_N)
+    fi
+    if [ "$has_branch" -eq 1 ] && ! git merge-base --is-ancestor "$branch" HEAD; then
+        die "$branch is not merged into HEAD ($(git rev-parse --abbrev-ref HEAD)). Merge it first." \
+            "To discard it instead, do it yourself, knowingly:" \
+            "  git worktree remove --force $dir && git branch -D $branch"
+    fi
+
+    if [ -n "${LOT_HOOK_REMOVE:-}" ]; then
+        run_hook "$LOT_HOOK_REMOVE" "$root" "$name" "$n" "$dir" \
+            || die "remove hook failed — nothing removed; fix it and run '$SELF remove $name' again"
+    fi
+    # The worktree holds copies of the env files with real credentials in them,
+    # and a surviving name makes the next `worktree add` fail far from its cause.
+    [ "$has_dir" -eq 0 ] || git -C "$root" worktree remove "$dir"
+    [ "$has_branch" -eq 0 ] || git branch -q -d "$branch"
+    git -C "$root" worktree prune
+    printf 'lot %s removed.\n' "$name"
+}
+
+main() {
+    [ $# -ge 1 ] || usage
+    local sub="$1"; shift
+    case "$sub" in
+        create) cmd_create "$@" ;;
+        list)   cmd_list "$@" ;;
+        remove) cmd_remove "$@" ;;
+        *)      usage ;;
+    esac
+}
+
+main "$@"

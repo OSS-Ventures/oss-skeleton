@@ -173,6 +173,25 @@ check "the OpenRouter redaction marker is shown instead" grep -q 'sk-or-\[redact
 check "control characters are stripped" bash -c "! grep -q \$'\\a' '$TMP/oc.md' && jq -e '.tools[3].detail == \"x y\"' '$TMP/oc/diagnostics.json'"
 check "the OpenCode summary reaches the job summary" grep -q 'openai/gpt-5.3-codex' "$TMP/oc.md"
 
+# The job's `stop_reason`: an OpenCode error event is a result, a stream with
+# none is not — a run killed at its step's time limit leaves exactly that, and
+# writing `no_error_event` worded the issue as if a result had been recorded.
+ocout() {  # <name> <ndjson-content>
+    printf '%s' "$2" > "$TMP/$1.ndjson"; : > "$TMP/$1.out"
+    GITHUB_STEP_SUMMARY="$TMP/$1.md" GITHUB_OUTPUT="$TMP/$1.out" bash "$SCRIPT" --opencode "$TMP/$1.ndjson" "$TMP/$1" 2>/dev/null
+}
+ocout octimeout '{"type":"step_start","timestamp":1000,"sessionID":"s","part":{"type":"step-start"}}
+{"type":"tool_use","timestamp":1100,"sessionID":"s","part":{"type":"tool","tool":"bash","state":{"status":"running","input":{"command":"npm test"}}}}'
+check "an OpenCode stream cut off with no error event writes no subtype, so report reads it as a stop at the time limit" \
+    bash -c "! grep -q subtype '$TMP/octimeout.out'"
+check "…while diagnostics.json still names it" jq -e '.result.subtype == "no_error_event"' "$TMP/octimeout/diagnostics.json"
+ocout ocerror '{"type":"error","timestamp":1700,"sessionID":"s","error":{"name":"APIError","data":{"message":"402"}}}'
+check "an OpenCode error event is written as the subtype \`error\`" grep -qx 'subtype=error' "$TMP/ocerror.out"
+# The same word from a Claude execution file is not OpenCode's absence, and is written.
+printf '[{"type":"result","subtype":"no_error_event","is_error":false}]' > "$TMP/clnoerr.json"; : > "$TMP/clnoerr.out"
+GITHUB_STEP_SUMMARY="$TMP/clnoerr.md" GITHUB_OUTPUT="$TMP/clnoerr.out" bash "$SCRIPT" "$TMP/clnoerr.json" "$TMP/clnoerr" 2>/dev/null
+check "the Claude mode still writes any word it reads, that one included" grep -qx 'subtype=no_error_event' "$TMP/clnoerr.out"
+
 runoc ocempty 'nothing here
 {"partial":'
 check "an OpenCode stream with no event exits 0" grep -qx 0 "$TMP/ocempty.rc"

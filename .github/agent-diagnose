@@ -45,7 +45,8 @@
 #
 # When it can read a result subtype that is a lowercase word of at most 40
 # characters, it also writes `subtype=<word>` to $GITHUB_OUTPUT — the job's
-# `stop_reason` — and nothing there otherwise.
+# `stop_reason` — and nothing there otherwise, nor for OpenCode's
+# `no_error_event`, which is the absence of a result, not one.
 #
 # Missing or unreadable input is not an error: the step that calls this runs
 # whatever the model step did, and a diagnostic that fails the job would hide
@@ -241,9 +242,20 @@ fi
 # The result subtype (`error_max_turns`…) for the job's `stop_reason` output,
 # which words the draft of an unfinished run and the issue comment
 # (docs/agent-loop.md § Salvaging an unfinished run). Reduced to [a-z_]{1,40},
-# anything else dropped: the execution file is one the model's code could
-# rewrite, so the value decides nothing.
+# anything else dropped. The execution file is one the model's code could
+# rewrite, and the value decides one thing: in the Claude jobs, a failed model
+# step whose result is exactly `success` is finished. A forged `success` buys
+# exactly a finished run's checks and outcome (docs/agent-loop.md § Salvaging
+# an unfinished run).
 subtype=$(jq -r '.result.subtype // "" | strings' "$out/diagnostics.json" 2>/dev/null) || subtype=""
+# OpenCode's `no_error_event` is not a result: it says the stream carried no
+# error, which is also exactly what a run killed at its step's time limit
+# leaves. Written out, it reached the issue as "result `no_error_event`" and
+# hid the timeout; left out, the note says no result was recorded, as it does
+# for a Claude run stopped the same way. diagnostics.json keeps it.
+if [ "$mode" = opencode ] && [ "$subtype" = no_error_event ]; then
+    subtype=""
+fi
 # The letters spelled out: `[a-z]` is a collation range, and bash before 4.3
 # (macOS's 3.2 among them) lets it match uppercase letters in most locales.
 case "$subtype" in

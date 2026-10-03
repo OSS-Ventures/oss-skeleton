@@ -136,7 +136,9 @@ could `touch`, and a probe through a `node` that hooks cannot find — are in
 ## Permissions
 
 `.codex/rules/default.rules` mirrors `.claude/settings.json`'s allowlist with
-`prefix_rule` entries. `codex exec` itself is deliberately **not** allowed on
+`prefix_rule` entries. It mirrors the `allow` list only: the `Read` deny rules
+on credential paths and the secret-dump hook (`docs/secret-dump-guard.md`) are
+Claude Code's, and nothing in `.codex/` stands in for them. `codex exec` itself is deliberately **not** allowed on
 either side: `.codex/config.toml` sets `sandbox_mode = "workspace-write"`, so a
 bare prefix would authorise a write-capable session on any prompt, and would also
 cover `--dangerously-bypass-approvals-and-sandbox`. The read-only guarantee for
