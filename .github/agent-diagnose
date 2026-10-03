@@ -1,0 +1,298 @@
+#!/usr/bin/env bash
+# Turn a model run's own record into something a failed run can be debugged
+# from, without uploading the raw transcript.
+#
+#   agent-diagnose <execution-file> <out-dir>                 claude-code-action
+#   agent-diagnose --opencode <events.ndjson> <out-dir> [model] [stderr-log]
+#                                                    `opencode run --format json`
+#
+# The job log shows only totals: a denial COUNT, `is_error: true`, and none of
+# the text that says why — the action sanitises it out, and the downstream-project port's #29
+# rerun of 2026-09-28 was undebuggable because of it. This writes
+# <out-dir>/diagnostics.json and appends a Markdown summary to the job summary:
+#   - the model that actually ran, every model that served a request (a
+#     sub-agent's included), the result subtype, is_error, turns, cost;
+#   - the result text when the run errored (the API's own message), truncated;
+#   - every permission denial;
+#   - the tool timeline — name, and the command or file path only (for a
+#     sub-agent call, its type and the model it asked for), each call made
+#     inside a sub-agent marked — and the tool results that errored, truncated.
+#   - which subscription token slot served the run, when AGENT_TOKEN_SLOT
+#     names one: the index 1-4 agent-pick-token wrote as `slot_index`, never
+#     the token. Anything else in that variable is not recorded.
+# Never the raw transcript: that carries every tool's full, unmasked output.
+# What is kept is truncated, has its control characters replaced by spaces and
+# anything shaped like an Anthropic or OpenRouter key (`sk-ant-…`, `sk-or-…`,
+# in the character set of KEY_CHARS) redacted, but a truncated command or error
+# line is still model-controlled text — read it as such. The summary renders
+# it inert: code spans and fences longer than any backtick run inside them,
+# `<` and image syntax escaped in plain text, `|` escaped in table cells (see
+# `jq_lib`).
+#
+# diagnostics.json always exists once this runs, and always parses. A run that
+# could be read carries `"available": true` and the fields above; one that
+# could not — no execution file, or one jq could not finish — is the stub
+# `{"available": false, "reason": "<why, in this script's words>"}`, never
+# a partial file and never jq's own message, which quotes the input.
+#
+# The OpenCode mode reads the NDJSON event stream: one JSON object per line,
+# `{type, timestamp, sessionID, …}`. It is not a versioned contract, so a
+# malformed or partial line and an unknown event type are skipped rather than
+# fatal, and control characters are stripped before anything reaches the
+# summary. The stream names no model, so the caller passes the one it asked
+# for; "turns" there is the number of `step_start` events. OpenCode's stderr,
+# when passed, is read for permission lines only (below) and never copied.
+#
+# When it can read a result subtype that is a lowercase word of at most 40
+# characters, it also writes `subtype=<word>` to $GITHUB_OUTPUT — the job's
+# `stop_reason` — and nothing there otherwise, nor for OpenCode's
+# `no_error_event`, which is the absence of a result, not one.
+#
+# Missing or unreadable input is not an error: the step that calls this runs
+# whatever the model step did, and a diagnostic that fails the job would hide
+# the failure it exists to explain.
+set -uo pipefail
+
+mode=claude
+if [ "${1:-}" = "--opencode" ]; then
+    mode=opencode
+    shift
+fi
+in=${1:?usage: agent-diagnose [--opencode] <execution-file> <out-dir> [model] [stderr-log]}
+out=${2:?usage: agent-diagnose [--opencode] <execution-file> <out-dir> [model] [stderr-log]}
+model=${3:-}
+stderr_log=${4:-}
+summary=${GITHUB_STEP_SUMMARY:-/dev/null}
+case "${AGENT_TOKEN_SLOT:-}" in
+    1|2|3|4) slot=$AGENT_TOKEN_SLOT ;;
+    *) slot="" ;;
+esac
+mkdir -p "$out"
+
+# The characters a key is made of — the set agent-pick-token redacts with, so
+# a setup token's + / = cannot leave a tail behind in one script and not the other.
+KEY_CHARS='A-Za-z0-9._~+/=-'
+# Shared by both filters and the summary. `clip` strips control characters
+# before it redacts, so nothing it returns can start a line of Markdown.
+# `code` and `fence` wrap in a backtick run longer than any inside the text;
+# `plain` escapes `<`, so no tag in the text opens or closes an HTML block
+# (an `<img>` included), and backslash-escapes every `!` that starts `![` and
+# is not escaped already, so no image — inline, reference or nested — is
+# fetched when the summary is opened: that request would carry a URL the model
+# chose. A link, which needs a click, stays a link: the text stays readable;
+# `cell` escapes `|`, which splits a GFM table cell even inside a code span.
+jq_lib='
+def redact: gsub("sk-ant-['"$KEY_CHARS"']+"; "sk-ant-[redacted]") | gsub("sk-or-['"$KEY_CHARS"']+"; "sk-or-[redacted]");
+def clip($n): tostring | gsub("[\u0000-\u001f\u007f]"; " ") | redact | if length > $n then .[:$n] + "…" else . end;
+def ticks: [scan("`+") | length] | max // 0;
+def code: tostring | gsub("[\u0000-\u001f\u007f]"; " ") | ticks as $n | ("`" * ($n + 1)) as $f
+  | if $n > 0 then "\($f) \(.) \($f)" else "\($f)\(.)\($f)" end;
+def fence: tostring | ([ticks + 1, 3] | max) as $n | "`" * $n;
+def plain: tostring | gsub("[\u0000-\u001f\u007f]"; " ") | gsub("<"; "&lt;")
+  | gsub("(?<b>\\\\*)!(?=\\[)"; if (.b | length) % 2 == 0 then .b + "\\!" else .b + "!" end);
+def cell: gsub("\\|"; "\\|");
+'
+
+# stub REASON — the unavailable shape of diagnostics.json (see the header).
+stub() {
+    jq -n --arg reason "$1" '{available: false, reason: $reason}' > "$out/diagnostics.json"
+}
+
+if [ ! -s "$in" ]; then
+    stub "no execution file: the model step did not start"
+    printf '### Model run diagnostics\n\nNo execution file at `%s`: the model step did not start.\n' \
+        "$in" >> "$summary"
+    exit 0
+fi
+
+filter="$jq_lib"'
+def text_of: if type == "array" then map(if type == "object" then (.text // "") else tostring end) | join(" ") else tostring end;
+def blocks: (.message.content? // []) | if type == "array" then .[] | objects else empty end;
+[.[]? | objects] as $msgs
+| ($msgs | map(select(.type == "system" and .subtype == "init")) | first // {}) as $init
+| ($msgs | map(select(.type == "result")) | last // {}) as $res
+| {
+    available: true,
+    model: ($init.model // null | if . == null then null else clip(200) end),
+    token_slot: (if $slot == "" then null else ($slot | tonumber) end),
+    result: {
+      subtype: ($res.subtype // null | if . == null then null else clip(60) end),
+      is_error: (if $res | has("is_error") then $res.is_error else null end),
+      num_turns: ($res.num_turns // null),
+      total_cost_usd: ($res.total_cost_usd // null),
+      duration_ms: ($res.duration_ms // null),
+      api_error_status: ($res.api_error_status // null),
+      # A `success` result carries its text in `result`; the error_* subtypes
+      # carry `errors[]` and no `result` at all.
+      error: (if $res.is_error == true or (($res.subtype // "") | startswith("error"))
+              then ([$res.result // empty, ($res.errors // [])[]] | map(tostring) | join("\n")
+                    | if . == "" then null else clip(2000) end)
+              else null end)
+    },
+    # The assistant message names the cause even when the prose is empty
+    # (authentication_failed, model_not_found, billing_error, …).
+    assistant_errors: [$msgs[] | select(.type == "assistant") | (.error // .message.error? // empty) | clip(200)],
+    permission_denials: [($res.permission_denials // [])[]
+      | {tool_name: (.tool_name // "?" | clip(60)), input: (.tool_input | tojson | clip(300))}],
+    # Every model that served a request, sub-agents included: the pin is on
+    # the session, and a sub-agent may run on another, so this is where a
+    # drift shows.
+    models_used: (($res.modelUsage // {}) | if type == "object" then keys | map(clip(200)) else [] end),
+    # A sub-agent call keeps its type and any model it asked for; a call made
+    # inside a sub-agent is marked, since both share this timeline.
+    tools: [$msgs[] | select(.type == "assistant") | (.parent_tool_use_id != null) as $sub | blocks
+      | select(.type == "tool_use")
+      | {name: (.name // "?" | clip(60)), subagent: $sub,
+         detail: ((.input.command // .input.file_path // .input.pattern
+                   // (if (.input.subagent_type? // null) != null
+                       then "subagent_type=\(.input.subagent_type) model=\(.input.model // "(its definition)")"
+                       else null end))
+                  | if . == null then null else clip(200) end)}],
+    tool_errors: [$msgs[] | select(.type == "user") | blocks
+      | select(.type == "tool_result" and .is_error == true)
+      | (.content | text_of | clip(300))]
+  }'
+
+# The same shape from `opencode run --format json` (packages/opencode/src/cli/
+# cmd/run.ts at v1.18.33, `emit()`): `tool_use` events carry a `part` whose
+# `state` holds the tool's input (and its full output, which is never read
+# here), `error` events the session's error, `step_start` and `step_finish` one
+# model step each.
+#
+# Denials come from two places, and the stream is the one preferred:
+#   * the stream — a denied call is a `tool_use` whose state is `error`, with
+#     OpenCode's own message as the text: PermissionDeniedError ("…a rule which
+#     prevents you from using this specific tool call…", a `deny` rule) or
+#     PermissionRejectedError ("…rejected permission to use this specific tool
+#     call", an `ask` that `run` rejected) — packages/core/src/v1/permission.ts,
+#     set on the part by src/session/processor.ts `failToolCall`;
+#   * stderr — `run` never emits `permission.asked` into the stream; it prints
+#     "permission requested: <permission> (<patterns>); auto-rejecting" through
+#     UI.println, which writes to stderr (src/cli/ui.ts). Those lines name the
+#     permission and its patterns (an external_directory glob, say), and they
+#     are used when the stream holds no rejection — a stream cut short, or a
+#     message whose wording moved.
+opencode_filter="$jq_lib"'
+def detail: (.state? // {}) | (if type == "object" then (.input // {}) else {} end)
+  | (if type == "object" then (.command // .filePath // .pattern // .path // null) else null end)
+  | if . == null then null else clip(200) end;
+def status: (.state? // {}) | if type == "object" then (.status // "") else "" end;
+def failure: (.state? // {}) | if type == "object" then (.error // "" | tostring) else "" end;
+def denial_kind: if test("prevents you from using this specific tool call") then "denied"
+                 elif test("rejected permission to use this specific tool call") then "rejected"
+                 else null end;
+[inputs | (fromjson? // null) | objects] as $ev
+| [$ev[] | select(.type == "error")] as $errs
+| [$ev[] | select(.type == "tool_use") | .part | objects] as $tools
+| [$tools[] | select(status == "error")] as $failed
+| [$failed[] | (failure | denial_kind) as $kind | select($kind != null)
+    | {tool_name: (.tool // "?" | clip(60)),
+       permission: ((failure | capture("\"permission\":\"(?<p>[^\"]+)\"") | .p) // .tool // "?" | clip(60)),
+       kind: $kind,
+       input: ((.state.input? // {} | if type == "object" then (.command // .filePath // .pattern // .path // tojson) else tojson end) | clip(300)),
+       source: "events"}] as $streamed
+| [$stderr | split("\n")[] | gsub("\u001b\\[[0-9;]*m"; "")
+    | capture("permission requested: (?<p>[^ ]+) \\((?<pat>.*)\\); auto-rejecting")
+    | {tool_name: (.p | clip(60)), permission: (.p | clip(60)), kind: "rejected",
+       input: (.pat | clip(300)), source: "stderr"}] as $asked
+| {
+    available: true,
+    runtime: "opencode",
+    model: (if $model == "" then null else ($model | clip(200)) end),
+    result: {
+      subtype: (if ($ev | length) == 0 then null elif ($errs | length) > 0 then "error" else "no_error_event" end),
+      is_error: (if ($ev | length) == 0 then null else ($errs | length) > 0 end),
+      num_turns: ([$ev[] | select(.type == "step_start")] | length),
+      total_cost_usd: ([$ev[] | select(.type == "step_finish") | .part | objects | .cost | numbers] | add),
+      duration_ms: ([$ev[] | .timestamp | numbers] | if length > 1 then max - min else null end),
+      api_error_status: ([$errs[] | .error | objects | .data | objects | .statusCode | numbers] | first // null),
+      error: (if ($errs | length) > 0
+              then ([$errs[] | .error | if type == "object" then (.data.message? // .name // .) else . end | tostring]
+                    | join(" | ") | clip(2000))
+              else null end)
+    },
+    assistant_errors: [$errs[] | .error | objects | .name | strings | clip(200)],
+    permission_denials: ($streamed + (if any($streamed[]; .kind == "rejected") then [] else $asked end)),
+    tools: [$tools[] | {name: (.tool // "?" | clip(60)), detail: detail}],
+    tool_errors: [$failed[] | "\(.tool // "?") \(detail // "-"): \(failure)" | clip(300)]
+  }'
+
+if [ "$mode" = opencode ]; then
+    if [ -n "$stderr_log" ] && [ -r "$stderr_log" ]; then
+        run_filter() { jq -nR --arg model "$model" --rawfile stderr "$stderr_log" "$opencode_filter" "$in"; }
+    else
+        run_filter() { jq -nR --arg model "$model" --arg stderr "" "$opencode_filter" "$in"; }
+    fi
+else
+    run_filter() { jq --arg slot "$slot" "$filter" "$in"; }
+fi
+
+# jq's stderr quotes the offending input, key and all, so it never lands in
+# $out, which is uploaded: it goes to a file of its own, removed on exit.
+jq_err=$(mktemp 2>/dev/null) || jq_err=""
+[ -z "$jq_err" ] || trap 'rm -f "$jq_err"' EXIT
+if ! run_filter > "$out/diagnostics.json" 2>"${jq_err:-/dev/null}"; then
+    stub "the execution file could not be read"
+    why="(no detail)"
+    [ -z "$jq_err" ] || why=$(jq -Rrs "$jq_lib"' rtrimstr("\n") | clip(300) | code' "$jq_err")
+    printf '### Model run diagnostics\n\nThe execution file could not be read: %s\n' "$why" >> "$summary"
+    exit 0
+fi
+
+# The result subtype (`error_max_turns`…) for the job's `stop_reason` output,
+# which words the draft of an unfinished run and the issue comment
+# (docs/agent-loop.md § Salvaging an unfinished run). Reduced to [a-z_]{1,40},
+# anything else dropped. The execution file is one the model's code could
+# rewrite, and the value decides one thing: in the Claude jobs, a failed model
+# step whose result is exactly `success` is finished. A forged `success` buys
+# exactly a finished run's checks and outcome (docs/agent-loop.md § Salvaging
+# an unfinished run).
+subtype=$(jq -r '.result.subtype // "" | strings' "$out/diagnostics.json" 2>/dev/null) || subtype=""
+# OpenCode's `no_error_event` is not a result: it says the stream carried no
+# error, which is also exactly what a run killed at its step's time limit
+# leaves. Written out, it reached the issue as "result `no_error_event`" and
+# hid the timeout; left out, the note says no result was recorded, as it does
+# for a Claude run stopped the same way. diagnostics.json keeps it.
+if [ "$mode" = opencode ] && [ "$subtype" = no_error_event ]; then
+    subtype=""
+fi
+# The letters spelled out: `[a-z]` is a collation range, and bash before 4.3
+# (macOS's 3.2 among them) lets it match uppercase letters in most locales.
+case "$subtype" in
+    ""|*[!abcdefghijklmnopqrstuvwxyz_]*) ;;
+    *) if [ "${#subtype}" -le 40 ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
+           printf 'subtype=%s\n' "$subtype" >> "$GITHUB_OUTPUT"
+       fi ;;
+esac
+
+jq -r "$jq_lib"'
+  def row($k; $v): "| \($k) | \($v | tostring | cell) |";
+  "### Model run diagnostics",
+  "",
+  "| | |", "|---|---|",
+  row("model"; .model // "unknown" | code),
+  (if .token_slot then row("token slot"; .token_slot | plain) else empty end),
+  (if ((.models_used // []) | length) > 0 then row("models used"; .models_used | map(code) | join(", ")) else empty end),
+  row("result"; "\(.result.subtype // "none" | code), is_error \(.result.is_error | code), API status \(.result.api_error_status // "-" | code)"),
+  (if (.assistant_errors | length) > 0 then row("assistant error"; .assistant_errors | map(code) | join(", ")) else empty end),
+  row("turns"; .result.num_turns // "?" | plain),
+  row("cost"; "\(.result.total_cost_usd // "?" | plain) USD"),
+  row("tool calls"; .tools | length),
+  row("denials"; .permission_denials | length),
+  "",
+  (if .result.error then
+     (.result.error | fence) as $f
+     | "**Error reported by the run:**", "", $f, (.result.error | gsub("[\u0000-\u001f\u007f]"; " ")), $f, ""
+   else empty end),
+  (if (.permission_denials | length) > 0 then
+     "**Permission denials:**", "", (.permission_denials[] | "- \(.tool_name | code) \(.input | plain)"), ""
+   else empty end),
+  (if (.tool_errors | length) > 0 then
+     "**Tool results that errored:**", "", (.tool_errors[] | "- \(plain)"), ""
+   else empty end),
+  (if (.tools | length) > 0 then
+     "<details><summary>Tool timeline</summary>", "",
+     (.tools | to_entries[] | "\(.key + 1). \(if .value.subagent then "↳ " else "" end)\(.value.name | code) \(.value.detail // "" | plain)"),
+     "", "</details>"
+   else empty end)
+' "$out/diagnostics.json" >> "$summary"

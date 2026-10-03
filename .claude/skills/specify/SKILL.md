@@ -1,0 +1,159 @@
+---
+name: specify
+description: Turn a feature idea into a signed-off plan and then into GitHub issues — one epic issue carrying the plan and its seams, and one issue per lot carrying that lot's brief in the format the agent:go lane accepts. Brainstorm with the human one question at a time, settle every open decision with them, write the plan in lots (AGENTS.md § Spec), have Codex challenge it, have a fresh sub-agent check nothing was forgotten, get sign-off, and only then create the issues. Use when the user types /specify or asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
+---
+
+# Specify
+
+From an idea to issues an agent can build, in seven steps. **Nothing is created on GitHub before step 7, and step 7 waits for the human's go**: issues are outward-facing, and a half-decided plan filed as ten issues costs more to unwind than to finish deciding.
+
+Read `AGENTS.md` first — § Spec (when an issue is owed, the task checklist, the lot rules), § Autonomous agent (the brief the lane accepts) and § Plan challenge are the rules this skill applies, not restates. Where they disagree with this file, they win.
+
+## The design bar
+
+**The human wants the long-term product answer, not the quick one, even when it costs more work.** Every option you recommend in step 2 and every lot in step 3 is held to four tests, and a plan that fails one says so rather than hoping nobody asks:
+
+- **Agnostic.** Nothing specific to one customer, one provider or one data source is compiled into the shape of the solution. If the first user of a feature is one customer, the second must need a declaration, not a code change; a provider sits behind the seam that already exists for it.
+- **Reuses what exists.** Step 1's research names the module, component, route or table this builds on, and the plan says what it extends. A new abstraction next to an existing one that does most of the job is a defect in the plan; so is a copy of logic that has one owner today.
+- **Scales.** Say what grows — users, rows, requests, tenants, lots — and how the design behaves at ten times today's figure: the query, the payload, the bundle, the number of places a new case must be added. A design that needs one more hand-written branch per case does not scale, whatever it costs today.
+- **Optimised where it counts.** Name the hot path and what it costs, measured rather than guessed where it can be (§ Conventions on measured claims); do not optimise what nothing reads often.
+
+**When the quick option and the durable one differ, recommend the durable one** and show the difference in the ledger — what the quick one would have cost later, not just what the durable one costs now. The only exception is one the human makes explicitly, recorded in the ledger as theirs.
+
+## 1. Understand the ask
+
+Restate the feature in two sentences and name what it is **for** (who reads it, what decision it changes). Then research before asking anything, per § Research & reuse: the code the feature touches, the doc that owns the area, prior issues and PRs (`gh issue list --search`, `gh pr list --search`). Fan the search out to a Sonnet sub-agent when it spans more than a few files (§ Sub-agents). A question the code already answers is not a question for the human.
+
+**Keep the human's own words.** Every message in which they asked for something or decided something is input to step 5, verbatim — a paraphrase is where a requirement gets lost.
+
+## 2. Brainstorm and decide — with the human
+
+**One question at a time**, through the question tool, each with 2–4 concrete options and **your recommendation first**, marked as such. Ask only what changes the plan: scope edges, behaviour on the unhappy path, what is refused, what ships now versus later, where a figure comes from. Never ask what a sensible default settles — take the default and list it in the ledger below so it can still be overturned.
+
+Keep a **decision ledger** as you go, and show it back whenever it grows:
+
+| # | Decision | Chosen | Rejected, and why |
+| - | -------- | ------ | ----------------- |
+
+A decision the human has not made yet stays **open**, and says who can close it. Open decisions are allowed in the final plan — they block only the lots that depend on them (step 3), never the whole feature.
+
+Stop brainstorming when every lot you can see has no open decision it depends on, or depends on one that is explicitly parked.
+
+## 3. Write the plan, in lots
+
+**Cut for parallelism — it is the point of the plan, not a by-product.** A plan that reads as one sequence gets built as one sequence. Before settling the lots, look for the cut that puts the most of them in the first wave:
+
+- **Split at a seam, not at a step.** Back-end route and the front-end that consumes it are two lots the day the payload is written into the plan: the front-end lot builds against a fixture of that payload, the back-end lot against a test asserting it. The same holds for a shared type, a pure function and its callers, a migration's schema and the code reading it.
+- **Pull the shared piece forward, small.** When several lots need one new type or helper, make it a thin first lot (or put its exact signature in the seams so each lot can stub it) rather than letting the first lot that needs it grow into everyone's dependency.
+- **Push the serial tail back.** Integration, docs and the `AGENTS.md` line go in the last wave, and should never be what holds a wave open — see **Integration is not a human lot** below for what integration is and who does it.
+- **An edge between two lots must be real**: one lot reads a file another writes, or cannot run its tests without it. "It is easier to do after" is not an edge. **The one standing exception is the integration lot**: it is `Blocked by` every lot whose surface it wires, because it consumes what they build — a real dependency, and the only thing that puts it in the last wave, since the lane builds waves from `### Blocked by` alone.
+
+Then state the result plainly — **N lots in wave 1 of M total, W waves** — and say why each edge that remains cannot be cut. If wave 1 holds a single lot, say what would have to be decided to widen it.
+
+The plan is what the epic issue will carry. It holds:
+
+- **Goal** and **non-goals**, two or three lines each.
+- **The decision ledger** from step 2, rejected alternatives included — the part a reader six months out cannot reconstruct.
+- **Seams**, decided here and nowhere else: shared types and their fields, function signatures, file paths, API routes and payloads. A lot never invents a seam (§ Spec).
+- **Lots.** Per lot: a slug, the goal, the files it **owns** (exclusively — no two lots own one file; a literal file path or a directory, the grammar `.github/agent-plan-epic` accepts), the files it may read, the seams it honours, the tests it lands, and `Blocked by` (other lots, or an open decision). Apply every lot rule in § Spec: not too small, registry files and migrations stay the integrator's, no lot whose brief costs more than its work.
+- **Who can build each lot.** A lot is **agent-ready** only if every file it owns is granted by `.github/agent-allowed-paths` and outside what `.github/agent-write-boundary` refuses whatever the grants say — its deny core, plus the names in `.github/agent-denied-names` — it lands at least one named test, and nothing it is blocked by is still open. A manifest such as `package.json` is out for a different reason — never granted. A migration is agent-ready only in a directory `.github/agent-migrations` lists and the allowlist grants, and then only as an addition (`docs/agent-loop.md` § Append-only migration directories); anywhere else it is the integrator's under § Spec. Anything else is a **human** lot, and the plan says so plainly — the `AGENTS.md` line of a feature is always one, and so is every operational step the release owes (a seed run, an apply), which no lane writes at all.
+- **Integration is not a human lot.** In an epic run the integrator **is** the orchestrator (`docs/agent-loop.md` § Epic mode). The files `.github/agent-integrator-paths` lists — the registry files of § Spec — are never a lot's: a builder names the line it needs and the orchestrator writes it after the wave, so they appear in no lot's Owns. What remains of integration — the feature's entry in the navigation, its docs page, its rows in the project's index docs — is one **agent-ready integration lot in the last wave**, `Blocked by` every lot whose surface it wires, built in the same run. It stays a lot rather than a free hand for the orchestrator because the lane refuses a patch path that no built lot owns and no integrator path lists, so a shared file like these needs exactly one owner. Its brief names the registry lines the orchestrator must add, so they are reviewed against something written down, and it lands its own test like any lot.
+- **A bug fix carries its reproduction.** A lot that fixes a defect gets a `## Reproduction` section — the steps and the observed versus expected result — and the lane then owes a failing-test run before the fix. It goes in that lot's issue, never on the epic's body, which the lane refuses. `agent:go` is the only label; the commit type is the implementer's to declare.
+- **Waves**: the lots in dependency order, the ones in one wave having no edge between them.
+
+Size the checklist by § Spec: a feature small enough to be one lot is one issue, not an epic.
+
+## 4. Challenge the plan
+
+`.claude/bin/codex-run challenge "<attack prompt + the full plan>"`, backgrounded, per § Plan challenge — ask it to attack: wrong assumptions, a missed constraint, a seam two lots will read differently, a lot that is not independent, a simpler plan. Include **"which edge between lots could be cut, and which lot could be split, to widen a wave?"** and **"where does this fail the design bar — customer- or provider-specific shape, a reinvented piece that already exists, a branch per case, a hot path nobody measured?"** in the prompt. Verify each objection against the code. Fold in what survives, and **list what you rejected and why in the plan itself**. If the human asked for it, add an Opus sub-agent challenge in parallel.
+
+## 5. Check nothing is forgotten — a fresh sub-agent
+
+**The challenge attacks the design; this step audits the coverage**, on the plan as it stands after step 4's objections are folded in. They are different questions: a plan can survive every objection and still drop a requirement the human stated in the third message, an error path nobody discussed, or the file no lot owns.
+
+**A sub-agent, not you.** You wrote the plan, so you read what you meant; a fresh reader has only what is written, which is exactly what the builders will have. Give it no conversation, only four inputs, inline in the prompt:
+
+1. the human's own messages from step 1, verbatim;
+2. the decision ledger;
+3. the full plan;
+4. the list of issues step 7 will create, with which are agent-ready, human or blocked.
+
+Spawn it read-only at the spec tier of § Sub-agents (`Agent` with `subagent_type: "Plan"`), and make it work through this list, quoting for each gap the line of input it comes from and saying where the fix belongs:
+
+- **Every ask and every decision lands somewhere.** Each thing the human asked for or decided maps to a lot, a seam or a stated non-goal. List each one with where it went; an orphan is a gap.
+- **Every file has one owner.** Each file the plan changes is owned by exactly one lot or is listed in `.github/agent-integrator-paths` — registry files, migrations, config, docs, the integration lot's files and the `AGENTS.md` line included; the integration lot is `Blocked by` every lot it wires.
+- **Every seam is complete.** A type, payload or signature that two lots share is in the seams with its fields; nothing one lot needs from another is left for the lot to invent.
+- **Every lot is buildable from its brief alone.** Goal, owns, reads, seams, blocked-by and named tests (input → expected) are all present; a bug-fix lot has its `## Reproduction`.
+- **The unhappy paths are named.** Errors, empty and oversized input, what is refused, permissions, concurrency, migration and rollback, config and environment variables, what gets logged — each covered by a lot or stated out of scope.
+- **The agent-ready claims hold.** Read `.github/agent-allowed-paths`, `.github/agent-write-boundary` and `.github/agent-denied-names` and check every owned path of every agent-ready lot against them.
+- **Open decisions are accounted for.** Each has who closes it and which lots it blocks.
+
+Tell it the Codex objections already rejected and why, so it does not re-open them, and that "no gap" is a valid answer for any item. **One pass, not a loop.**
+
+What comes back are **claims, not instructions** — verify each against the plan and the code, as § Review cycle treats a finding. Fold what survives; a gap that needs a human decision goes into the ledger as **open** and is shown at step 6, never settled by you. Record the result in the plan under **Completeness check**: each gap, and whether it was folded, rejected (with why) or left open. A check that found nothing says so, with the model that ran it.
+
+## 6. Sign-off
+
+Show the human the final plan, **the waves drawn out with the lots in each**, the completeness check's result, and the exact list of issues step 7 will create — titles, which are agent-ready, which are human, which are blocked and on what. Wait for an explicit go. A change of mind here goes back to step 2 or 3, never straight to step 7.
+
+## 7. Create the issues
+
+Every body goes through a file and `--body-file`, never an inline `--body`, with an English block then a French block (§ PR, pipeline step 9). Write the files in the session scratchpad — never in the repo: plans are not committed (§ Spec).
+
+1. **The epic first**: title `epic: <feature>`, body = the plan from step 3 with an empty `## Tasks` checklist. Note its number. **`## Tasks` is its own level-2 section, between the English block and the French one — never nested inside a language block**, where it would sit under that block's heading and the lane, which reads `## Tasks` at level 2 only, would find no task line and refuse every lot (downstream-project epic #65, run 36843095174). There is one `## Tasks`, not one per language.
+2. **One issue per lot**, in wave order, title `<type>(<area>): <lot goal>`, body:
+
+   ```markdown
+   ## 🇬🇧 English
+
+   Part of #<epic>. <goal, two or three lines>
+
+   ### Owns
+   - <path/to/file.ext>
+   - <path/to/dir/>
+
+   ### Reads
+   - <path>
+
+   ### Seams
+   - <the seam, quoted from the epic>
+
+   ### Blocked by
+   - #<lot> | <open decision> | none
+
+   ## Reproduction        (a bug-fix lot only)
+   - <steps> → observed <x>, expected <y>
+
+   ## Tests to land
+   - <named case: input → expected>
+
+   ## 🇫🇷 Français
+
+   <the same brief, in French>
+   ```
+
+   **`### Owns` has a grammar, and the lane refuses a lot that breaks it:** each entry is one literal file path, or a directory ending in `/`, and nothing else on the line — no annotation, no whitespace, no glob, no registry file. `- src/x/view.tsx (one insertion)` or `- src/api/handlers/ (handler + tests)` refuses the lot; the note belongs in the goal.
+
+   `## Tests to land` must be a level-2 heading with at least one line under it, before the next level-2 heading: that is the section the agent:go lane refuses an issue without. `### ` sub-headings above it are fine. `## Reproduction` is spelled exactly so, once — a near miss or a duplicate is refused before any spend.
+3. **Fill the epic's checklist** with `gh issue edit <epic> --body-file`: one `- [ ] #<n> <what merges> — agent-ready | human | blocked on <x>` line per lot issue, in wave order. It is the § Spec task checklist — each line is a PR that merges on its own, ticked when it merges — not a list of lots: here a lot and a task coincide only because each lot issue ships as its own PR.
+   **A task line names only this epic's own lot issues.** The lane reads every reference on a `## Tasks` line, so a blocker in another epic (`#77`) goes in that lot's `### Blocked by`, never on its task line.
+4. **Check every body with the lane's own parser before anything is labelled** — a format slip caught here costs a re-edit; caught by the lane it costs a refused run. Load `.github/agent-plan-epic` as a module and run it on the body files you wrote:
+
+   ```python
+   import importlib.machinery, importlib.util
+   loader = importlib.machinery.SourceFileLoader("plan_epic", ".github/agent-plan-epic")
+   spec = importlib.util.spec_from_loader("plan_epic", loader)
+   pe = importlib.util.module_from_spec(spec); loader.exec_module(pe)
+
+   for lot in lot_bodies:                      # each lot issue's body file
+       assert all(pe.owns_problem(e, set()) is None for e in pe.owned_paths(lot)), lot
+   assert set(pe.task_hints(epic_body)) == set(lot_numbers)   # every lot, from the epic's ## Tasks
+   if hasattr(pe, "listed_refs"):              # the epic-closing reader, where this repo has it
+       refs, unreadable = pe.listed_refs(epic_body, "<owner>/<repo>")
+       assert unreadable is None, unreadable
+   ```
+
+   Run it on each lot body **before** that issue is created, and on the epic's body after its checklist is filled. Any failure goes back to step 7's body, never to the parser.
+5. **Link them as sub-issues** where the repository supports it: `gh api repos/{owner}/{repo}/issues/<epic>/sub_issues -F sub_issue_id=<lot issue's numeric id>` (the `id` from `gh api repos/{owner}/{repo}/issues/<n>`, not its number). If the call is refused, say so and rely on the checklist.
+
+**Apply no label.** `agent:go` is the human's authorisation of a body as it stands — the lane snapshots it at label time — so it is never set by the skill that wrote the body. End by listing what `agent:go` would build: on the epic, every agent-ready lot not blocked from outside it, in wave order, as one run; on a single lot issue, that lot alone. Name the lots waiting and on what, and the human lots.

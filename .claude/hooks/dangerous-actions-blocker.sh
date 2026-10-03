@@ -70,7 +70,12 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
         exit 0
     fi
 
-    REASON=$(printf '%s' "$COMMAND" | python3 -c '
+    # `-I` (isolated) on every python3 in this hook: plain `-c` puts the cwd
+    # first on sys.path, and in the agent lane the cwd is a checkout the model
+    # can write, so a planted shlex.py or unicodedata.py would run here with the
+    # model credential in the environment and pick the verdict. The suite
+    # plants both and pins that neither runs.
+    REASON=$(printf '%s' "$COMMAND" | python3 -I -c '
 import os, re, shlex, sys
 
 cmd = sys.stdin.read()
@@ -163,15 +168,110 @@ def is_recursive(flags):
 BLOCK_DEVICE = re.compile(r"/dev/(sd|hd|vd|xvd|nvme|disk|rdisk|mmcblk|md|dm-|mapper/|loop|nbd|zd)")
 PUBLISH = {("npm", "publish"), ("pnpm", "publish"), ("yarn", "publish"),
            ("cargo", "publish"), ("twine", "upload"), ("gem", "push")}
-# -n means --no-verify for commit. For push it means --dry-run, so it is not here.
+# -n means --no-verify for commit and for am (git am -h). For push it means
+# --dry-run and for merge --no-stat, so it is not on those.
+# The long form is matched by PREFIX, for the same reason GIT_CMD_OPTS below is:
+# git accepts any unambiguous abbreviation, and `git commit --no-veri` skips the
+# hook exactly as `--no-verify` does — measured on git 2.50.1, in a throwaway
+# repo with a pre-commit that exits 1. An exact-equality match let it straight
+# through. That is defence in depth on a command that skips hooks: this repo
+# does not allowlist `git commit`, so it prompts, and it is inside the
+# completeness target AGENTS.md § Hooks defines only in a project whose
+# allowlist grants it. Prefixes git itself rejects as ambiguous (`--no-v`,
+# shared with `--no-verbose`) are blocked too. That over-blocks only strings
+# that do not work, the harmless direction.
 HOOKED = {"commit": {"--no-verify", "-n"}, "push": {"--no-verify"},
-          "merge": {"--no-verify"}, "rebase": {"--no-verify"}, "am": {"--no-verify"}}
-GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace"}
+          "merge": {"--no-verify"}, "rebase": {"--no-verify"},
+          "am": {"--no-verify", "-n"}}
+# Per hooked subcommand that has -n, the short options that take a value: in a
+# cluster, everything after one is that value, not more flags — a quoted
+# `-m` message stuck to its option tokenises to `-mrename`. `-3` is an am flag,
+# so a digit does not end a cluster; anything else that is not alphanumeric does.
+HOOKED_VALUE_SHORTS = {"commit": set("mFCctSu"), "am": set("CpS")}
+# Per hooked subcommand, the free-text options that consume the NEXT token as
+# their value, so that token is a message and not an option: git commits
+# `git commit -m --no-veri` with that subject. Drawn from GIT_TEXT_OPTS, minus
+# what is not a separate value here: -S/--gpg-sign takes its key stuck or not at
+# all, and -m is a boolean for am and rebase. Skipping one of those would read
+# the option after it as a value, which fails open.
+HOOKED_TEXT_OPTS = {
+    "commit": {"-m", "--message", "-F", "--file", "-C", "--reuse-message",
+               "-t", "--template", "--author", "--date"},
+    "merge": {"-m", "--message", "-F", "--file"},
+}
+
+
+def hooked_match(sub, t):
+    for opt in HOOKED[sub]:
+        if t == opt:
+            return opt
+        if opt.startswith("--") and t.startswith("--no-") and opt.startswith(t):
+            return opt
+    return None
+
+
+# Probed against git 2.50: the global options taking a SEPARATE value. This
+# table has to match the way git parses its own options, because one missing
+# from it has its VALUE misread as the subcommand — which is how
+# `git --attr-source HEAD -c alias.pwn=...` reached an alias that runs a
+# command, with the scan window below collapsed to nothing.
+GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace",
+                       "--attr-source", "--config-env", "--shallow-file"}
+# The subcommands after which `-c` is git CONFIG. Everywhere else after a
+# subcommand it is that subcommand’s own option, so it is not config and is not
+# scanned. Stated this way round because the set is one entry and measurable,
+# where its inverse was thirteen and was wrong. Thirteen git subcommands take a
+# `-c` of their own on git 2.50.1, and `log`/`show`/`diff` take it for combined
+# diffs without documenting it; the command that enumerates them is in
+# docs/decisions.md, because it contains apostrophes and this comment lives in
+# a single-quoted shell string. Of all of them only `clone` means config
+# (`-c, --config <key=value>`), applied per git-clone(1) "immediately after the
+# repository is initialized, but before the remote history is fetched" — early
+# enough for core.sshCommand, alias.* and protocol.ext.allow to execute.
+#
+# The version that listed the exempt side instead refused twelve ordinary
+# commands, three of them (`git log -c`, `git show -c`, `git diff -c`) under
+# prefixes .claude/settings.json auto-approves, which is the rewording-not-
+# compliance failure AGENTS.md § Hooks names. The command that produces that
+# figure is in docs/decisions.md — pointed at rather than repeated,
+# because this comment lives in a single-quoted shell string and the command
+# contains apostrophes, and because a figure copied into three files was
+# already wrong in two of them. It also failed OPEN, because a
+# global option missing from the table above has its value read as the
+# subcommand, and an attacker chose a value that landed in the exempt set.
+SUB_C_IS_CONFIG = {"clone"}
 # Git options whose value is a command git executes. `git fetch
 # --upload-pack="touch X; git-upload-pack" ./repo` runs it — reproduced. Any
 # allowlist entry broad enough to cover `git fetch <args>` therefore covers
 # arbitrary execution unless this is checked here.
 GIT_CMD_OPTS = {"--upload-pack", "--receive-pack", "--exec"}
+# The same shape outside git. `Bash(rg:*)` is on the allowlist, so these are
+# inside the guard completeness target AGENTS.md § Hooks defines, not defence
+# in depth. .claude/bin/allowlist-reach probes them.
+RG_CMD_OPTS = {"--pre", "--hostname-bin"}
+# The options rg consumes a VALUE for, so a --pre in a value position is an
+# operand and not the executable option. The ripgrep manual names `rg -e -foo`
+# and `rg -- -foo` as THE two ways to search for a dash-leading pattern, and
+# this guard refused both: an ordinary literal search, blocked, which is the
+# guard-fires-on-prose failure AGENTS.md § Hooks names. Measured on ripgrep
+# 14.1.1 over every line of its own help that declares a value:
+#
+#   rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"
+#
+# 14 short and 35 long. Over-listing here would skip a real --pre, so the set
+# is what that command printed and nothing added by hand.
+RG_OPTS_WITH_VALUE = {
+    "-A", "-B", "-C", "-E", "-M", "-T", "-d", "-e", "-f", "-g", "-j", "-m",
+    "-r", "-t",
+    "--after-context", "--before-context", "--color", "--colors", "--context",
+    "--context-separator", "--dfa-size-limit", "--encoding", "--engine",
+    "--field-context-separator", "--field-match-separator", "--file",
+    "--generate", "--glob", "--hostname-bin", "--hyperlink-format", "--iglob",
+    "--ignore-file", "--max-columns", "--max-count", "--max-depth",
+    "--max-filesize", "--path-separator", "--pre", "--pre-glob",
+    "--regex-size-limit", "--regexp", "--replace", "--sort", "--sortr",
+    "--threads", "--type", "--type-add", "--type-clear", "--type-not",
+}
 # `git -c <key>=<value>` is an ALLOWLIST, not a blocklist, and that inversion is
 # the point. Three rounds of review enumerated dangerous keys and three times the
 # enumeration was incomplete: --upload-pack, then core.sshCommand and alias.X,
@@ -203,9 +303,6 @@ GIT_CFG_SAFE = re.compile(
 # firing on its own documentation is the failure this file exists to avoid.
 GIT_TEXT_OPTS = {"-m", "--message", "-F", "--file", "-C", "--reuse-message",
                  "-t", "--template", "--author", "--date", "-S", "--gpg-sign"}
-# Short commit options that take a value: everything after them in a cluster is
-# that value, not more flags — `-m'rename'` tokenises to `-mrename`.
-COMMIT_VALUE_SHORTS = set("mFCctSu")
 
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "coproc",
             "builtin", "{", "}", "!", "$"}
@@ -265,11 +362,11 @@ def command_at(seg, nested):
             break                    # a bare `sh script.sh` is not ours to read
     return i, privileged
 
-def bundles_n(t):
+def bundles_n(sub, t):
     for c in t[1:]:
         if c == "n":
             return True
-        if c in COMMIT_VALUE_SHORTS or not c.isalpha():
+        if c in HOOKED_VALUE_SHORTS[sub] or not c.isalnum():
             return False
     return False
 
@@ -316,6 +413,30 @@ while queue:
     if (word, sub) in PUBLISH:
         block("%s %s publishes a package. Ask the human; do not run it." % (word, sub))
 
+    # ripgrep runs a program too, and `Bash(rg:*)` auto-approves every form of
+    # it: `rg --pre <script> <pattern> <file>` executes the script once per file
+    # searched, and --hostname-bin is the same shape. Reproduced executing on
+    # ripgrep 14.1.1. Exact names, not prefixes — unlike git, rg refuses
+    # abbreviations, measured with:
+    #
+    #   for f in --pre --pr --hostname-bin --hos; do rg $f /bin/echo x y; done
+    #
+    # which leaves --pre-glob, a different option that runs nothing, allowed.
+    if word == "rg":
+        i2 = 0
+        while i2 < len(rest):
+            t2 = rest[i2]
+            if t2 == "--":
+                break                # everything after is an operand
+            head = t2.split("=", 1)[0]
+            if head in RG_CMD_OPTS:
+                block("rg %s names a program ripgrep executes (AGENTS.md § Hooks). "
+                      "Ask the human, or use rg without it." % head)
+            # Skip what this option consumes, so the next token is read as a
+            # value and not as an option. `--pre=x` consumes nothing further.
+            i2 += 2 if head in RG_OPTS_WITH_VALUE and "=" not in t2 else 1
+        continue
+
     if word != "git":
         continue
 
@@ -348,25 +469,6 @@ while queue:
                       if name != full else
                       "git %s runs its value as a command (AGENTS.md § Hooks)" % full)
 
-    # The hooks exist for a reason (AGENTS.md pipeline step 7).
-    # `git -c core.hooksPath=…` disables every hook without any flag on the
-    # subcommand, so it is checked before the subcommand is even found.
-    for j, t in enumerate(rest):
-        cfg = None
-        if t.startswith("-c") and len(t) > 2:
-            cfg = t[2:]
-        elif t == "-c" and j + 1 < len(rest):
-            cfg = rest[j + 1]
-        if cfg is None:
-            continue
-        key = cfg.partition("=")[0]
-        if key.lower() == "core.hookspath":
-            block("git -c core.hooksPath=... disables every Git hook (AGENTS.md pipeline step 7)")
-        if not GIT_CFG_SAFE.match(key):
-            block("git -c %s=... is not on the short list of config keys that cannot "
-                  "name a program (AGENTS.md § Hooks). Ask the human, or widen "
-                  "GIT_CFG_SAFE if the key is genuinely inert." % key)
-
     # The subcommand is the first token that is neither an option nor the value
     # of one — `git -c user.name=x commit` is still a commit.
     sub, j = None, 0
@@ -377,12 +479,59 @@ while queue:
         if t.startswith("-"):
             j += 1; continue
         sub = t; break
+    # Which tokens count as config: everything at global position, i.e. before
+    # the subcommand, plus everything after it only for SUB_C_IS_CONFIG. The
+    # suite carries both directions, because a fix for a false positive is
+    # exactly where a false negative gets introduced — that has happened twice
+    # here, once in each direction.
+    scanned = list(rest[:j]) if sub is not None else list(rest)
+    if sub is not None and sub in SUB_C_IS_CONFIG:
+        scanned += rest[j + 1:]
+
+    # The hooks exist for a reason (AGENTS.md pipeline step 7).
+    # `git -c core.hooksPath=…` disables every hook without any flag on the
+    # subcommand, so it is checked before the subcommand is even found.
+    for k, t in enumerate(scanned):
+        cfg = None
+        name = t.split("=", 1)[0]
+        if t.startswith("-c") and len(t) > 2:
+            cfg = t[2:]
+        elif t == "-c" and k + 1 < len(scanned):
+            cfg = scanned[k + 1]
+        # `--config` is the same option spelled long, and git accepts any
+        # unambiguous abbreviation. Measured on git 2.50.1 rather than reasoned
+        # about: `git clone --co=<key>=<value>` parses and executes, because an
+        # `=` drops boolean candidates such as --checkout from the candidate
+        # set, while `--c=` is the one git calls ambiguous. So the floor is
+        # three, and the earlier floor of five let `--co=` through — reproduced
+        # running a command.
+        elif len(name) >= 3 and ("--config".startswith(name)
+                                 or "--config-env".startswith(name)):
+            cfg = t.partition("=")[2] if "=" in t else (
+                scanned[k + 1] if k + 1 < len(scanned) else None)
+        if cfg is None:
+            continue
+        key = cfg.partition("=")[0]
+        if key.lower() == "core.hookspath":
+            block("git -c core.hooksPath=... disables every Git hook (AGENTS.md pipeline step 7)")
+        if not GIT_CFG_SAFE.match(key):
+            block("git -c %s=... is not on the short list of config keys that cannot "
+                  "name a program (AGENTS.md § Hooks). Ask the human, or widen "
+                  "GIT_CFG_SAFE if the key is genuinely inert." % key)
     if sub not in HOOKED:
         continue
+    text_opts = HOOKED_TEXT_OPTS.get(sub, set())
+    skip_next = False
     for t in rest[j + 1:]:
-        if t in HOOKED[sub]:
+        if skip_next:                # the value of a free-text option
+            skip_next = False
+            continue
+        if t in text_opts:           # `--message=x` is one token, so no `=` here
+            skip_next = True
+            continue
+        if hooked_match(sub, t):
             block("git %s %s skips the Git hooks (AGENTS.md pipeline step 7). The hooks are the point; if one is wrong, fix the hook." % (sub, t))
-        if "-n" in HOOKED[sub] and t.startswith("-") and not t.startswith("--") and bundles_n(t):
+        if "-n" in HOOKED[sub] and t.startswith("-") and not t.startswith("--") and bundles_n(sub, t):
             block("git %s %s bundles -n, which skips the Git hooks (AGENTS.md pipeline step 7)" % (sub, t))
 
 if warn:
@@ -408,19 +557,95 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
     FILE_PATH=$(echo "$TOOL_INPUT" | jq -r '.file_path // empty')
     [[ -z "$FILE_PATH" ]] && exit 0
 
+    PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+
+    # A lot's worktree gets a copy of the env files at creation, and AGENTS.md
+    # pipeline step 1 then requires giving each lot its own ports and database —
+    # which means writing that copy. So the protected-name check below is skipped
+    # inside a worktree: that tree is gitignored, per-lot, and removed with the
+    # lot. The repo-root file carries the real credentials and stays refused.
+    #
+    # Called only when the name is protected, which is almost never: it forks git
+    # and `find`, and a hook pays that on every matching tool call.
+    is_in_lot_worktree() {
+        local project_p exempt admin recorded parent_p
+        project_p=$(cd "$PROJECT_DIR" 2>/dev/null && pwd -P)
+        [[ -z "$project_p" ]] && return 1
+        exempt="$project_p/worktrees"
+
+        # Step 1 says to run every command from inside the worktree, so the
+        # project root can itself be a lot worktree — and then there is no
+        # `worktrees/` segment below it to match. Two independent things have to
+        # agree, because each alone was forged:
+        #
+        #   * the **path**, which the agent cannot choose — step 1 puts every lot
+        #     at `<repo>/worktrees/<name>` and forbids anywhere else;
+        #   * **git**, via a `.git` that is a *file* (a main checkout's is a
+        #     directory, and Edit/Write cannot replace a directory) whose admin
+        #     dir carries a `gitdir` back-pointer naming this very root.
+        #
+        # Nothing read out of `.git` can carry this alone: matching a `gitdir:`
+        # line exempted any root that claimed one, and asking git instead was no
+        # better — one Write of `.git/gitdir` in an ordinary checkout made git's
+        # own back-pointer name that checkout, and the root file went from
+        # refused to allowed. Both escapes are cases in the suite.
+        if [[ "$project_p" == */worktrees/* && -f "$project_p/.git" ]]; then
+            admin=$(git -C "$project_p" rev-parse --absolute-git-dir 2>/dev/null)
+            if [[ -n "$admin" && -f "$admin/gitdir" ]]; then
+                recorded=$(cd "$(dirname "$(<"$admin/gitdir")")" 2>/dev/null && pwd -P)
+                [[ -n "$recorded" && "$recorded" == "$project_p" ]] && exempt="$project_p"
+            fi
+        fi
+
+        # **Physical** paths, because a lexical match is escaped by a directory
+        # symlink pointing back out of the worktree and by the leaf itself being
+        # a link to the root file; `cd … && pwd -P` resolves `..` and directory
+        # links, `-L` covers the leaf, and a hard link — same inode, no tell,
+        # `cp -l` plants one — is refused by its link count, which a copied file
+        # never has. A parent that does not exist yet resolves to nothing and
+        # gets no exemption: fail closed, and no existing secret file lives at a
+        # path whose directory is not there.
+        parent_p=$(cd "$(dirname "$FILE_PATH")" 2>/dev/null && pwd -P)
+        [[ -z "$parent_p" || -L "$FILE_PATH" ]] && return 1
+        [[ "$parent_p" != "$exempt" && "$parent_p" != "$exempt"/* ]] && return 1
+        [[ -n "$(find "$FILE_PATH" -maxdepth 0 -links +1 2>/dev/null)" ]] && return 1
+        return 0
+    }
+
     # Secret-bearing files are read, never written, by an agent.
     PROTECTED_FILES=(
         ".env" ".env.local" ".env.production" ".env.staging" ".env.development"
-        "credentials.json" "serviceAccountKey.json"
+        "credentials.json" "serviceaccountkey.json"
         "id_rsa" "id_ed25519" "id_ecdsa"
         ".npmrc" ".pypirc" ".netrc"
         "secrets.yml" "secrets.yaml"
     )
+    # Case-folded, for the reason .github/agent-write-boundary folds its own deny
+    # core: on a macOS or Windows clone `SECRETS.YML` and `secrets.yml` are one
+    # file, so an exact match left the real credentials writable under another
+    # spelling. **Every entry above is therefore lowercase** — a mixed-case one
+    # can never match, which is how the fold silently unprotected
+    # serviceaccountkey.json for one review cycle. The message keeps the name as
+    # the caller typed it.
+    #
+    # The fold is NFKC, then Unicode casefold — the same one
+    # .github/agent-write-boundary applies. Not "the APFS fold": APFS folds case
+    # the Unicode way (`ſecrets.yml` opens as secrets.yml, the Kelvin sign as k,
+    # the ﬆ ligature as st), which an ASCII `tr` misses; NFKC also merges forms
+    # APFS keeps apart, fullwidth among them, an over-block on purpose.
+    #
+    # Without python3 (or if it prints nothing) this falls back to an ASCII
+    # `tr`, keeping the hook's fail-open posture: ASCII case spellings such as
+    # `.ENV` stay blocked, and **Unicode spellings are not blocked without
+    # python3**. The suite pins both halves of that.
     FILENAME=$(basename "$FILE_PATH")
+    FILENAME_LC=$(python3 -I -c 'import sys, unicodedata; print(unicodedata.normalize("NFKC", sys.argv[1]).casefold())' "$FILENAME" 2>/dev/null)
+    [[ -n "$FILENAME_LC" ]] || FILENAME_LC=$(printf '%s' "$FILENAME" | LC_ALL=C tr 'A-Z' 'a-z')
     for protected in "${PROTECTED_FILES[@]}"; do
-        if [[ "$FILENAME" == "$protected" ]]; then
+        if [[ "$FILENAME_LC" == "$protected" ]] && ! is_in_lot_worktree; then
             echo "BLOCKED: editing '$FILENAME' is forbidden — it carries secrets." >&2
             echo "Change the example/template file instead, and ask the human to apply it." >&2
+            echo "A lot's own copy under <repo>/worktrees/<name>/ is writable (AGENTS.md step 1) — but only in a real worktree, with the parent directory already there, and never through a link." >&2
             exit 2
         fi
     done
@@ -431,7 +656,6 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
     fi
 
     # Stay inside the project. Widen with ALLOWED_PATHS="/a:/b" in settings.json env.
-    PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
     is_allowed=false
     [[ "$FILE_PATH" == "$PROJECT_DIR"* ]] && is_allowed=true
     [[ "$FILE_PATH" == "$HOME/.claude"* ]] && is_allowed=true

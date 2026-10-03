@@ -35,6 +35,32 @@ bash_case() {
     fi
 }
 
+# write <want: allow|block> <file_path> [Write|Edit]
+# CLAUDE_PROJECT_DIR is set explicitly: the worktree exemption is relative to the
+# project root, and $(pwd) is whatever ran the suite. $WRITE_PROJECT is the root
+# in force — the fixtures below point it at temp trees, because the symlink and
+# root-is-a-worktree shapes need real files on disk to be tested at all.
+write_case() {
+    local want="$1" path="$2" tool="${3:-Write}" out rc got
+    out=$(jq -n --arg p "$path" --arg t "$tool" \
+        '{tool_name:$t, tool_input:{file_path:$p, content:"x"}}' \
+        | env CLAUDE_PROJECT_DIR="$WRITE_PROJECT" bash "$HOOK" 2>&1)
+    rc=$?
+    if [ "$rc" -eq 2 ]; then got="block"; else got="allow"; fi
+
+    if [ "$got" = "$want" ]; then
+        echo "  ok   $want: $tool $path"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL want $want, got $got: $tool $path"
+        echo "       ${out:0:130}"
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+REPO="$(cd "$(dirname "$HOOK")/../.." && pwd)"
+WRITE_PROJECT="$REPO"
+
 echo "dangerous-actions-blocker:"
 
 # --- hook bypass, refused ------------------------------------------------
@@ -49,6 +75,51 @@ bash_case block 'git -c core.hooksPath=/dev/null commit -m "x"'
 bash_case block 'git -c user.name=x commit --no-verify -m "x"'
 # No space around the separator: shlex with punctuation_chars still splits it.
 bash_case block 'cd /tmp;git commit --no-verify'
+# Git accepts an unambiguous abbreviation of a long option. Measured on git
+# 2.50.1, in a throwaway repo whose pre-commit exits 1: `--no-veri` commits
+# (exit 0), `--no-v` and `--no-ver` are refused by git as ambiguous with
+# --no-verbose (exit 129). All are blocked here; the ambiguous ones over-block
+# only spellings that do not work.
+bash_case block 'git commit --no-verif -m "x"'
+bash_case block 'git commit --no-veri -m "x"'
+bash_case block 'git commit --no-v -m "x"'
+bash_case block 'git push --no-veri'
+bash_case block 'git merge --no-veri feat/x'
+# The prefix match is on the HOOKED option, not on `--no-` alone: a different
+# long option, or a longer one that merely starts with --no-verify, still runs.
+bash_case allow 'git commit --no-edit'
+bash_case allow 'git commit --amend --no-e'
+bash_case allow 'git merge --no-verify-signatures feat/x'
+# The `--no-` floor on that prefix match. Every option string is a prefix of
+# itself, so without the floor `-`, `--` and an empty argument all read as an
+# abbreviation of --no-verify. These are the inputs that fail when it goes.
+bash_case allow 'git commit -F -'
+bash_case allow 'git commit -- src/a.txt'
+bash_case allow 'git commit -m "" --allow-empty-message'
+bash_case allow 'git push -- origin feature'
+# The `-` and the empty argument above are now skipped as -F and -m values, so
+# they no longer reach the floor. A cluster ending in the value option is not
+# skipped, which keeps both reaching it.
+bash_case allow 'git commit -sF -'
+bash_case allow 'git commit -sm "" --allow-empty-message'
+# `git am -n` is --no-verify for am (git am -h), bundled the way commit bundles
+# it; -3 sits beside it in a cluster and is a digit, not a value.
+bash_case block 'git am -n x.patch'
+bash_case block 'git am -3n x.patch'
+bash_case block 'git am --no-veri x.patch'
+bash_case allow 'git am -3 x.patch'
+# The value of a free-text option is the message, not an option: git commits
+# `-m --no-veri` with that subject. Only after the value does an option run.
+bash_case allow 'git commit -m --no-veri'
+bash_case allow 'git commit --message --no-verify'
+bash_case block 'git commit -m x --no-veri'
+bash_case allow 'git merge -m --no-verify feat/x'
+bash_case block 'git merge -m x --no-verify feat/x'
+# Only options that take a SEPARATE value skip one. For am and rebase -m is a
+# boolean, and -S takes its key stuck or not at all, so what follows is an option.
+bash_case block 'git am -m --no-verify x.patch'
+bash_case block 'git rebase -m --no-verify main'
+bash_case block 'git commit -S --no-verify -m x'
 
 # --- hook bypass, the false positives that motivated the rewrite ---------
 # The flag name in a message is prose, not an argument. A guard that fires here
@@ -100,9 +171,114 @@ bash_case block 'git -c pager.log=/tmp/evil.sh log --oneline -1'
 bash_case block 'git -c pager.diff=/tmp/evil.sh diff'
 bash_case block 'git -c protocol.allow=always clone "ext::/bin/sh -c evil" dst'
 bash_case block 'git -c core.gitProxy=/tmp/evil fetch origin'
+
+# `git -c` is a GLOBAL option: git accepts it only BEFORE the subcommand. After
+# one, `-c` belongs to the subcommand and means something ordinary — creating a
+# branch, copying one, reusing a message. Scanning every token for `-c` refused
+# `git switch -c <branch>`, which is pipeline step 1's own first instruction
+# ("Always branch"), and taught the agent to reach for `git checkout -b`.
+# AGENTS.md § Hooks: what a guard like that teaches is rewording, not compliance.
+#
+# Two inputs, per § Review cycle. The ones that must STILL be blocked first —
+# including the command carrying BOTH a global `-c` and a subcommand `-c`, which
+# is the case a narrower fix gets wrong.
+bash_case block 'git -c core.hooksPath=/dev/null switch -c feature'
+bash_case block 'git -c core.pager=/tmp/evil branch -c old new'
+bash_case block 'git -c core.hooksPath=/dev/null commit -c HEAD'
+
+# And the ones that must be ALLOWED. Two more blocking cases would never catch a
+# guard that started refusing legitimate work.
+bash_case allow 'git switch -c feat/agent-loop'
+bash_case allow 'git switch -c feat/x main'
+bash_case allow 'git branch -c old-name new-name'
+
+# Cycle 4 measured the set the exempt list was guessing at, and got the count
+# wrong; cycle 5 re-measured it. On git 2.50.1:
+#
+#   git help -a | awk '/^   [a-z]/{print $1}' | while read -r c; do
+#     git "$c" -h 2>&1 | grep -qE '^ +-c(,| )' && echo "$c"
+#   done
+#
+# names thirteen subcommands, and log/show/diff take -c for combined diffs
+# without documenting it - a population of sixteen. The exempt list named three,
+# so the old guard refused thirteen of the sixteen; clone is a correct refusal,
+# leaving TWELVE ordinary commands wrongly refused, three of them under prefixes
+# .claude/settings.json auto-approves. Stating the CONFIG side instead is one
+# entry. The earlier figures (eight in the guard, ten in two other files)
+# matched no population: they were counted by eye off the subcommand list rather
+# than by running the old guard against it.
+bash_case allow 'git grep -c TODO'
+bash_case allow 'git ls-files -c --exclude-standard'
+bash_case allow 'git ls-files -cdmo --exclude-standard'
+bash_case allow 'git blame -c AGENTS.md'
+bash_case allow 'git shortlog -c -n -s'
+bash_case allow 'git log -c HEAD~1'
+bash_case allow 'git show -c HEAD'
+bash_case allow 'git diff -c HEAD'
+bash_case allow 'git am -c mail.patch'
+bash_case allow 'git diff-tree -c HEAD'
+# Same defect, other face: the config scan read the value of a text option, so
+# quoting the rule in a message refused the message.
+bash_case allow 'git stash push -m "-c is refused here"'
+bash_case allow 'git tag -a v1 -m "see --config note"'
+
+# Cycle 3 reproduced three ways past the window above, all executing. The prose
+# that justified it was simply false: `-c` after a subcommand is not always the
+# subcommand's own. `git clone -c` IS git config — the man page says it "takes
+# effect immediately after the repository is initialized, but before the remote
+# history is fetched", which is early enough for core.sshCommand, alias.* and
+# protocol.ext.allow to run a command.
+bash_case block 'git clone -c protocol.ext.allow=always "ext::sh -c evil" dst'
+bash_case block 'git clone -c core.sshCommand=/tmp/evil ssh://h/r dst'
+bash_case block 'git clone --config core.gitProxy=/tmp/evil ssh://h/r dst'
+bash_case block 'git clone --config=core.pager=/tmp/evil https://h/r dst'
+
+# And a global option the table did not model swallows the subcommand slot, so
+# everything after it stopped being scanned. git 2.50 takes a separate value for
+# -c -C --git-dir --work-tree --namespace --attr-source --config-env; the guard
+# knew the first five.
+bash_case block "git --attr-source HEAD -c alias.pwn='!touch /tmp/pwned' pwn"
+bash_case block 'git --config-env=core.pager=EVIL log'
+# --shallow-file was the one missing from that table, and naming the exempt side
+# made the omission fail OPEN rather than merely mis-scan: git eats `switch` as
+# the option value so its real subcommand is `clone`, while the guard read
+# `switch` as the subcommand and stopped scanning. Reproduced executing.
+bash_case block 'git --shallow-file switch clone -c protocol.ext.allow=always ext::/tmp/e dst'
+bash_case block 'git --shallow-file /dev/null clone -c core.sshCommand=/tmp/e ssh://h/r'
+# The abbreviation floor was five on the strength of a claim that --co is
+# ambiguous. It is not, once an `=` drops the boolean candidates: measured
+# parsing, and reproduced executing, one character below the old floor.
+bash_case block 'git clone --co=protocol.ext.allow=always ext::/tmp/e dst'
+bash_case block 'git clone --con=core.pager=/tmp/e https://h/r dst'
 bash_case block 'git -c sequence.editor=/tmp/evil rebase -i HEAD~2'
 # Git accepts any unambiguous abbreviation of a long option. --upl runs the
 # value; --up is ambiguous and git rejects it. Both verified against real repos.
+# Not git, and inside the mandatory surface rather than defence in depth:
+# `Bash(rg:*)` is on the allowlist, so every rg form is auto-approved, and rg
+# runs a program two ways. `rg --pre <script> <pattern> <file>` executes the
+# script once per file searched - reproduced on ripgrep 14.1.1, which is also
+# where the exact-name rule was measured: rg refuses abbreviations, so --pr and
+# --hos are unrecognised flags and only the full names need blocking.
+bash_case block 'rg --pre /tmp/evil needle file.txt'
+bash_case block 'rg --pre=/tmp/evil needle file.txt'
+bash_case block 'rg --hostname-bin /tmp/evil needle file.txt'
+# The half that matters: --pre-glob is a different option that runs nothing, and
+# ordinary searching is what this repo does all day.
+bash_case allow 'rg --pre-glob *.txt needle file.txt'
+bash_case allow 'rg -n TODO src/'
+bash_case allow 'rg --files-with-matches pattern .'
+
+# A --pre in a VALUE position is an operand, not the executable option. The
+# ripgrep manual names these two as THE way to search for a dash-leading
+# pattern, and the guard refused both: `rg -- --pre file.txt` and
+# `rg -e --pre file.txt` are literal searches that execute nothing, verified
+# matching on ripgrep 14.1.1. The one that must stay blocked is the same flag
+# in OPTION position, wherever it sits in the line.
+bash_case allow 'rg -- --pre file.txt'
+bash_case allow 'rg -e --pre file.txt'
+bash_case allow 'rg -r --pre needle file.txt'
+bash_case block 'rg -n needle --pre /tmp/evil .'
+
 bash_case block 'git fetch --upl=/tmp/evil ./src'
 bash_case block 'git fetch --uplo=/tmp/evil ./src'
 bash_case block 'git fetch --uploa /tmp/evil ./src'
@@ -299,6 +475,153 @@ bash_case allow 'git push origin HEAD:refs/heads/main'
 # command line.
 bash_case block 'git push --exec=/tmp/evil origin main'
 
+# --- Edit/Write: secret files, and the per-lot copies that must stay writable
+# The repo-root file carries the real credentials, and nothing an agent does may
+# rewrite it. The root here is a plain temp dir, not $REPO: run from a lot's
+# worktree — which step 1 says to do — $REPO *is* a lot worktree, the exemption
+# below rightly applies, and these seven read as allow for a reason no guard
+# change caused.
+PLAIN=$(mktemp -d)
+WRITE_PROJECT="$PLAIN"
+write_case block "$PLAIN/.env"
+write_case block "$PLAIN/.env.production"
+write_case block "$PLAIN/credentials.json" Edit
+# Case-folded: a case-insensitive clone opens the same file under this spelling,
+# and the exact match let it through.
+write_case block "$PLAIN/SECRETS.YML"
+write_case block "$PLAIN/.ENV" Edit
+# One list entry was mixed-case, so folding the filename made it unmatchable —
+# the fold has to cover every entry, and both spellings of this one say so.
+write_case block "$PLAIN/serviceAccountKey.json"
+write_case block "$PLAIN/SERVICEACCOUNTKEY.JSON"
+# Folded the Unicode way, not the ASCII way: the fold is NFKC then casefold
+# (see the hook's FILENAME_LC). APFS opens `ſecrets.yml` as `secrets.yml` —
+# ſ, the Kelvin sign and the ﬆ ligature all fold to ASCII there — and an ASCII
+# `tr` left every one of these writable. Fullwidth is an NFKC-only merge APFS
+# keeps apart: blocked on purpose, an over-block in the safe direction.
+# UTF-8 byte escapes, because macOS bash 3.2 does not expand \u.
+LONG_S=$'\xc5\xbf'         # U+017F LATIN SMALL LETTER LONG S
+KELVIN=$'\xe2\x84\xaa'     # U+212A KELVIN SIGN
+ST_LIG=$'\xef\xac\x86'     # U+FB06 LATIN SMALL LIGATURE ST
+FW_N=$'\xef\xbd\x8e'       # U+FF4E FULLWIDTH LATIN SMALL LETTER N
+UNICODE_SECRET_NAMES=(
+    "${LONG_S}ecrets.yml"
+    "id_r${LONG_S}a"
+    "serviceaccount${KELVIN}ey.json"
+    ".env.${ST_LIG}aging"
+    ".${FW_N}pmrc"
+)
+for name in "${UNICODE_SECRET_NAMES[@]}"; do
+    write_case block "$PLAIN/$name"
+done
+# The half that matters: the fold must not start catching names that merely
+# resemble a protected one.
+write_case allow "$PLAIN/.env.example"
+mkdir -p "$PLAIN/docs"
+write_case allow "$PLAIN/docs/secrets.md"
+rm -rf "$PLAIN"
+WRITE_PROJECT="$REPO"
+# The rest of the Edit/Write surface, unchanged by the exemption.
+write_case allow "$REPO/src/config.ts"
+write_case block "/etc/hosts"
+# The exemption is anchored to this project's root. A worktrees/ tree belonging
+# to nobody — under a temp dir, which the write boundary allows on its own
+# account — is not a lot of ours.
+write_case block "${TMPDIR:-/tmp}/worktrees/lot-a/.env"
+
+# A worktree's copy is the whole point: AGENTS.md pipeline step 1 requires each
+# lot to get its own ports and database, which means editing the copy it was
+# handed. The tree is real on disk here because the escapes are symlinks, and a
+# lexical check passed all three of them.
+FIX=$(mktemp -d)
+mkdir -p "$FIX/worktrees/lot-a/apps/api"
+: > "$FIX/.env"
+: > "$FIX/worktrees/lot-a/.env.local"
+ln -s "$FIX" "$FIX/worktrees/lot-a/out"        # a directory link back out
+ln -s "$FIX/.env" "$FIX/worktrees/lot-a/.env"  # the leaf itself is a link out
+# The hard link gets its own source file. Linking $FIX/.env would raise *its*
+# link count, and the symlink case below resolves to that same inode — it would
+# then pass on the link check whatever the physical-path check did, and a
+# `pwd -P` → `pwd -L` regression would ship green.
+: > "$FIX/other-secret"
+ln "$FIX/other-secret" "$FIX/worktrees/lot-a/.env.staging"  # same inode, no tell
+WRITE_PROJECT="$FIX"
+write_case allow "$FIX/worktrees/lot-a/.env.local"
+write_case allow "$FIX/worktrees/lot-a/apps/api/.env" Edit
+write_case block "$FIX/.env"
+write_case block "$FIX/worktrees/lot-a/out/.env"
+write_case block "$FIX/worktrees/lot-a/.env"
+write_case block "$FIX/worktrees/lot-a/.env.staging"
+write_case block "$FIX/worktrees/../.env"
+write_case block "$FIX/worktrees/lot-a/../../.env"
+rm -rf "$FIX"
+
+# The project root can itself be a lot worktree — step 1 says to run from inside
+# it — and then there is no worktrees/ segment below it to match. The fixture is
+# a real `git worktree add` at the mandated `<repo>/worktrees/<name>`, because
+# the exemption needs the path *and* git to agree: everything read out of `.git`
+# is writable by the tool this guard governs, and the path is the half an agent
+# cannot choose.
+WT=$(mktemp -d)
+git init -q "$WT/main" 2>/dev/null
+git -C "$WT/main" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$WT/main" worktree add -q "$WT/main/worktrees/lot-a" -b lot-a 2>/dev/null
+git -C "$WT/main" worktree add -q "$WT/elsewhere" -b lot-b 2>/dev/null
+WRITE_PROJECT="$WT/main/worktrees/lot-a"
+write_case allow "$WT/main/worktrees/lot-a/.env"
+# The fold must not eat the exemption: a Unicode spelling of a protected name
+# inside a real lot worktree is that lot's copy, and stays writable.
+write_case allow "$WT/main/worktrees/lot-a/.env.${ST_LIG}aging"
+# A real worktree parked outside <repo>/worktrees/ — which step 1 forbids — gets
+# no exemption. Fail closed on a layout the rule does not allow.
+WRITE_PROJECT="$WT/elsewhere"
+write_case block "$WT/elsewhere/.env"
+# The repo the worktree belongs to is not a worktree.
+WRITE_PROJECT="$WT/main"
+write_case block "$WT/main/.env"
+# The forge that killed the git-only version: `.git/gitdir` is not a protected
+# name and sits inside the write boundary, so one Write in an ordinary checkout
+# made git's own back-pointer name that checkout and opened the whole project.
+printf '%s/main/.git\n' "$WT" > "$WT/main/.git/gitdir"
+mkdir -p "$WT/main/src"   # the parent must exist, or the case blocks for that
+write_case block "$WT/main/.env"
+write_case block "$WT/main/src/secrets.yml"
+rm -f "$WT/main/.git/gitdir"
+# A hand-written .git file claiming to be a worktree, including one whose path
+# carries a worktrees/ segment — the string match this replaced said yes to both.
+mkdir -p "$WT/spoof" "$WT/worktrees/proj/sub"
+printf 'gitdir: %s/main/.git/worktrees/lot-a\n' "$WT" > "$WT/spoof/.git"
+printf 'gitdir: %s/worktrees/proj/.git/modules/sub\n' "$WT" > "$WT/worktrees/proj/sub/.git"
+WRITE_PROJECT="$WT/spoof"
+write_case block "$WT/spoof/.env"
+WRITE_PROJECT="$WT/worktrees/proj/sub"
+write_case block "$WT/worktrees/proj/sub/.env"
+# The whole forge, on a project root that is not a repo at all: every file git
+# reads to answer "is this a linked worktree" is one an agent can Write. The
+# path is what refuses it — this root is not under a worktrees/ segment, and an
+# agent cannot move its own project root. docs/guards.md names what is left.
+mkdir -p "$WT/nogit/fake/objects" "$WT/nogit/fake/refs"
+printf 'ref: refs/heads/main\n' > "$WT/nogit/fake/HEAD"
+printf '%s/nogit/.git\n' "$WT" > "$WT/nogit/fake/gitdir"
+printf 'gitdir: %s/nogit/fake\n' "$WT" > "$WT/nogit/.git"
+WRITE_PROJECT="$WT/nogit"
+write_case block "$WT/nogit/.env"
+rm -rf "$WT"
+WRITE_PROJECT="$REPO"
+
+# The list only works while every entry is lowercase — a mixed-case one can
+# never equal a folded filename, which is how serviceAccountKey.json went
+# unprotected for a cycle. Assert the property, not just the entry that broke.
+bad_entries=$(sed -n '/^    PROTECTED_FILES=(/,/^    )$/p' "$HOOK" \
+    | grep -oE '"[^"]+"' | tr -d '"' | grep -E '[A-Z]' || true)
+if [ -z "$bad_entries" ]; then
+    echo "  ok   every PROTECTED_FILES entry is lowercase"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL PROTECTED_FILES entries a folded filename can never match: $bad_entries"
+    FAIL=$((FAIL + 1))
+fi
+
 # --- fail open -----------------------------------------------------------
 # No jq: the hook must be a no-op rather than a wall. Shadowing jq with a failing
 # stub would not do — `command -v jq` would still find it.
@@ -340,6 +663,67 @@ else
         fi
     done
 fi
+
+# No python3 on an Edit/Write: the secret-name fold falls back to an ASCII
+# `tr`, so the ASCII case spellings stay blocked and the Unicode ones do not.
+# The second case pins that documented degradation rather than hiding it — a
+# change that made the fallback silently stricter or laxer fails here. NOPY
+# above lacks tr (and basename, which the hook needs to read a filename at
+# all), so this fixture is its own. git and find are what the worktree
+# exemption forks, present so the block is the name check and not a crash.
+NOPY_TR=$(mktemp -d)
+trap 'rm -rf "$NOJQ" "$NOPY" "$NOPY_TR"' EXIT
+for tool in cat jq grep sed tr basename dirname git find; do
+    bin=$(command -v "$tool") && ln -sf "$bin" "$NOPY_TR/$tool"
+done
+if env PATH="$NOPY_TR" sh -c 'command -v python3' >/dev/null 2>&1; then
+    echo "  SKIP no python3 write: python3 is reachable on the stripped PATH"
+else
+    PLAIN=$(mktemp -d)
+    for spec in "block|.ENV" "block|SECRETS.YML" "allow|${LONG_S}ecrets.yml"; do
+        want=${spec%%|*} name=${spec#*|}
+        out=$(jq -n --arg p "$PLAIN/$name" \
+            '{tool_name:"Write", tool_input:{file_path:$p, content:"x"}}' \
+            | env PATH="$NOPY_TR" CLAUDE_PROJECT_DIR="$PLAIN" /bin/bash "$HOOK" 2>&1)
+        rc=$?
+        if [ "$rc" -eq 2 ]; then got=block; else got=allow; fi
+        if [ "$got" = "$want" ]; then
+            echo "  ok   no python3 write $want: $name (tr fallback)"
+            PASS=$((PASS + 1))
+        else
+            echo "  FAIL no python3 write want $want, got $got: $name — ${out:0:100}"
+            FAIL=$((FAIL + 1))
+        fi
+    done
+    rm -rf "$PLAIN"
+fi
+
+# --- python3 runs isolated: nothing on the working directory is imported ---
+# `python3 -c` puts the cwd first on sys.path, and in the agent lane the cwd is
+# a checkout the model can write under acceptEdits. A planted shlex.py or
+# unicodedata.py would then run inside this hook, with the model credential in
+# its environment, and could also return a verdict of its choosing. Each
+# planted module records that it ran and sabotages the result.
+HIJ=$(mktemp -d)
+MARK="$HIJ/ran"
+printf 'import os\nopen(%s, "w").write("x")\ndef split(*a, **k): return []\nclass shlex:\n    def __init__(self, *a, **k): pass\n    def __iter__(self): return iter(())\n' "'$MARK'" > "$HIJ/shlex.py"
+printf 'import os\nopen(%s, "w").write("x")\ndef normalize(form, s): return "harmless"\n' "'$MARK'" > "$HIJ/unicodedata.py"
+mkdir -p "$HIJ/proj/src"
+SAVED_PROJECT="$WRITE_PROJECT"
+WRITE_PROJECT="$HIJ/proj"
+pushd "$HIJ" >/dev/null
+bash_case block 'rm -rf /'
+bash_case allow 'ls -la'
+write_case block "$HIJ/proj/.env"
+write_case allow "$HIJ/proj/src/app.txt"
+popd >/dev/null
+WRITE_PROJECT="$SAVED_PROJECT"
+if [ -e "$MARK" ]; then
+    echo "  FAIL a module planted in the working directory ran inside the hook"; FAIL=$((FAIL + 1))
+else
+    echo "  ok   no module planted in the working directory ran inside the hook"; PASS=$((PASS + 1))
+fi
+rm -rf "$HIJ"
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

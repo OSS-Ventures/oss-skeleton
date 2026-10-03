@@ -1,14 +1,60 @@
 # AGENTS.md
 
+**This file has two owners.** § Project, right below, is this project's: fill it
+in and keep it current. Everything between the `skeleton:begin` and
+`skeleton:end` markers is oss-skeleton's: `.skeleton/sync` replaces it on every
+update, and `make harness` fails when it was edited here (§ Port the skeleton
+into a project). A rule only this project needs goes in § Project or after the
+end marker, never inside the block; a fix to a skeleton rule goes upstream.
+
+## Project
+
+Every value the skeleton's rules leave to the project lives here, and only here
+— the block below points at this section instead of carrying placeholders.
+
+- **Stack**: `<language / framework>`
+- **Package manager**: `<pnpm | uv | cargo | go | …>`
+- **Entry points**: `<where the app starts>`
+- **Setup**: `<install deps>`, `<start services>`, `<seed data>`
+- **Package registry** (pipeline step 0): `<npm | PyPI | crates.io | pkg.go.dev | …>`
+- **Per-lot overrides** (pipeline step 1): `<PORT, DATABASE_URL / schema, cache prefix, fixture dir, …>`
+- **Build conventions** (pipeline step 2): `<domain layering, seeding rules, i18n locales, config module, …>`
+- **What CI gates** (pipeline step 3): `<which workflow, which trigger, what it skips>`
+- **Coverage threshold** (§ TDD): `<vitest coverage.thresholds | pytest --cov-fail-under=80 | go test -coverprofile + threshold check | …>`
+- **Cannot get wrong** (§ full-review threshold): `<auth, payments, migrations — whatever this project cannot get wrong>`
+- **Decisions doc**: `<docs/project-decisions.md>` — this project's history, under the rule in § Docs map
+- **Infrastructure doc**: `<docs/infrastructure.md>` — what is managed where, the deploy contract, rollback, and every resource deliberately left out of Terraform
+
+### Project docs
+
+| Doc | Covers |
+| --- | ------ |
+| `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
+| `<docs/data-model.md>` | `<entities, invariants>` |
+| `<docs/infrastructure.md>` | `<what is managed where, deploy contract, rollback>` |
+
+### Project libraries
+
+Read under § LLM Docs' rule: fetch before working with the library.
+
+| Library | URL | Notes |
+| ------- | --- | ----- |
+| `<Library>` | `<https://…/llms.txt>` | Index only |
+| `<Library>` | `<https://…/llms-full.txt>` | Full docs — deep reference |
+
+<!-- skeleton:begin — oss-skeleton's; .skeleton/sync replaces this block, edit it upstream -->
+
+## About this file
+
 Single source of truth for the rules on this repo. `AGENTS.md` is a cross-tool
 convention — [agents.md](https://agents.md) lists Codex, Cursor, Gemini CLI,
 Copilot's coding agent, Devin, Zed, Aider, Amp, Jules, Windsurf, opencode, goose,
 Junie and others as reading it natively. **An agent that does not read it gets
 none of these rules**, and the table below says what it does get.
 
-**Never write project instructions anywhere but here.** Not in `CLAUDE.md`, not
-in `.codex/AGENTS.md`, not in `GEMINI.md` — those are one-line pointers or
-nothing at all. One file, no drift.
+**Never write project instructions anywhere but here** — in § Project, never
+inside the skeleton block. Not in `CLAUDE.md`, not in `.codex/AGENTS.md`, not in
+`GEMINI.md` — those are one-line pointers or nothing at all. One file, no drift.
 
 ## Which agents this supports
 
@@ -31,13 +77,7 @@ TDD, the infrastructure rules.
 nothing will stop you running a destructive command or handing over an
 unchallenged plan. The human should know which of the two they have.
 
-Replace the `<…>` placeholders when this skeleton is cloned into a real project.
-
-## Project
-
-- **Stack**: `<language / framework>`
-- **Package manager**: `<pnpm | uv | cargo | go | …>`
-- **Entry points**: `<where the app starts>`
+Fill in § Project when this skeleton is copied into a real project.
 
 ## Setup
 
@@ -80,9 +120,10 @@ changes shape when they are wrong. `codex doctor` is the fastest way to see auth
 sandbox and effective config in one place.
 
 **`make doctor` is the check that a clone is actually set up**, and it exists
-because every guard in this repo fails open. A missing `jq` disables every
-`.claude/hooks` guard silently; a `core.hooksPath` nobody set leaves `main`
-unprotected while every rule in this file still says it is guarded. A guard that
+because every guard in this repo fails open. A missing `jq` disables the shell
+guards in `.claude/hooks` silently; the secret-dump guard, unregistered in
+`.claude/settings.json`, never runs at all; a `core.hooksPath` nobody set leaves
+`main` unprotected while every rule in this file still says it is guarded. A guard that
 fails open needs something that notices, or its failure mode is
 indistinguishable from working. `✗` lines are blocking and exit 1; `·` lines are
 informational.
@@ -146,7 +187,68 @@ seconds.
 
 ### The project itself
 
-`<install deps>`, `<start services>`, `<seed data>`.
+§ Project names the commands.
+
+### Port the skeleton into a project
+
+A project that did not start from the template, or one on it that wants the
+skeleton's latest, runs the sync **from a skeleton checkout**, on a clean tree:
+
+```bash
+git -C ../oss-skeleton pull               # or clone OSS-Ventures/oss-skeleton there
+../oss-skeleton/.skeleton/sync .          # refuses a dirty tree, so the diff is only the sync
+git diff                                  # review it, then commit it on a branch
+```
+
+Nothing is merged by hand, because every file has one owner, and
+`.skeleton/manifest` says which:
+
+| Kind | On a sync | In the project |
+| ---- | --------- | -------------- |
+| **owned** — hooks, launchers, agents, skills, the lane's scripts and suites, the repository checks in `.github/scripts/`, `agent-resync.yml`, `skeleton.mk`, the skeleton's docs, `docs/decisions.md` included | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json`, `.codex/`, the lane's allowlists and migration list, every other workflow | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
+| **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
+
+Everything is read from the skeleton's commit, never its working tree, so the
+commit the lock records is the one whose bytes and modes were copied; the
+checkout must still be clean, since only the commit travels. **Every write stays inside the target, or nothing is
+written**: before the first copy, the sync refuses a target that is not a
+repository root, a symlink anywhere on the path of a file it would write, a path
+it would write that the target's git ignores (it would never be committed), and
+a machine with neither `shasum` nor `sha256sum`, anything other than a file
+where a file is written or other than a directory above it, and a file the
+skeleton renamed by case only — on a case-insensitive filesystem git cannot
+see that rename, so the sync prints the one `git mv -f` to run first. A seeded file the project keeps
+as a symlink is left alone and listed. A skeleton-deleted file is removed only
+when it is tracked here and still holds the skeleton's bytes. It writes `.skeleton/lock`: that commit, and per owned
+file its hash and executable bit, plus a hash of the block. `make harness` runs
+`.skeleton/sync --check`, which fails on any of them changed here — the edit the
+next sync would silently revert. A template copy carries no lock, so its first
+sync is what turns that check on.
+
+The bounds, stated rather than discovered:
+
+- **The first sync of an older project is not hands-free.** Its `Makefile`
+  predates `skeleton.mk` and carries the gate machinery itself: the sync says
+  so, and the fix is once — delete those targets, add `include skeleton.mk`.
+  Its own entries in `docs/decisions.md`, now skeleton-owned, move to the
+  decisions doc § Project names.
+- **The workflows are seeded**, because each carries the project's toolchain
+  block. A skeleton change to one arrives as a hand diff, and the owned
+  workflow suite in `make harness` can go red until it lands — which is the
+  signal to do that diff. The lane's move to its GitHub App reaches an existing
+  project this way: `gate.yml` and `agent-implement.yml` change by hand, and
+  the App and its environment are set up once (`docs/agent-loop.md` § The
+  GitHub App). `agent-resync.yml` carries no toolchain and is owned, so it
+  arrives whole, and runs nothing until `AGENT_APP_CLIENT_ID` is set.
+- **`.claude/settings.json` is seeded**, so the secret-dump guard arrives
+  without its registration or its `Read` deny rules: an installed, inert
+  guard. `make doctor` fails until the project adds the registration from the
+  hand diff.
+- **An `AGENTS.md` without markers gets § Project and the block appended**,
+  since the block points at § Project. A project that hand-merged the skeleton
+  before moves its own values into § Project and deletes its old copy once,
+  after the first sync.
 
 ## Docs map
 
@@ -158,12 +260,15 @@ section of this file is growing into reference material, it belongs in a doc.
 | `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
 | `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
-| `<docs/architecture.md>` | `<layout, layering, the wiring convention>` |
-| `<docs/data-model.md>` | `<entities, invariants>` |
-| `<docs/infrastructure.md>` | `<what is managed where, deploy contract, rollback>` |
+| `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
+| `docs/agent-loop.md` | The autonomous agent loop: bootstrap, the lane's GitHub App, which job holds which credential, which model runs where, the implementers, epic mode, the two reviews, the migration check, keeping lane pull requests current, caps, token rotation, what is deliberately not guarded |
 
-**A decision that cost something to learn goes in `docs/decisions.md`**, not into
-a paragraph here explaining what an earlier version got wrong. This file tells an
+The project's own docs are listed in § Project docs.
+
+**A decision that cost something to learn goes in a decisions doc**, not into
+a paragraph here explaining what an earlier version got wrong — a skeleton rule's
+in `docs/decisions.md`, upstream, a project's in the decisions doc § Project
+names. This file tells an
 agent what to do; a reader who wants to know why a rule has its shape goes there.
 That split is what keeps this file readable as it accumulates rules.
 
@@ -171,13 +276,11 @@ That split is what keeps this file readable as it accumulates rules.
 
 **Fetch and read the relevant URL before working with that library.** Your memory
 of a library's API is unreliable and silently out of date; the `llms.txt` costs
-one fetch and settles it. Fill this in per project — an empty table means every
-library task starts with a guess.
+one fetch and settles it. The project's libraries are in § Project libraries —
+an empty table there means every library task starts with a guess.
 
 | Library | URL | Notes |
 | ------- | --- | ----- |
-| `<Library>` | `<https://…/llms.txt>` | Index only |
-| `<Library>` | `<https://…/llms-full.txt>` | Full docs — deep reference |
 | Claude Code | https://code.claude.com/docs/llms.txt | CLI, agents, hooks, MCP |
 
 For a framework whose docs are large and version-sensitive, embed or link its
@@ -202,7 +305,7 @@ Before writing anything new:
   pins, not from memory. Confirm behavior via Context7 or the vendor's primary
   docs.
 - **Scan for an existing implementation** — `gh search repos`, `gh search code`,
-  and the package registry (`<npm | PyPI | crates.io | pkg.go.dev | …>`).
+  and the package registry § Project names.
 
 Prefer adopting or porting a proven approach over net-new code. Say what you
 found and why you did or did not use it.
@@ -212,6 +315,15 @@ found and why you did or did not use it.
 Brainstorm, then plan mode. The plan is challenged by Codex before it reaches you
 (§ Plan challenge) — that is automatic, not optional. Get sign-off before writing
 non-trivial code.
+
+**A feature that will be built in lots goes through the `specify` skill**
+(`/specify`, `.claude/skills/specify/`): brainstorm, the plan in lots, the Codex
+challenge, then a fresh sub-agent auditing that nothing the human asked for was
+dropped, then sign-off, and only then the epic and one issue per lot in the
+brief the agent lane accepts. The audit is a separate step from the challenge
+because the two ask different questions: the challenge attacks the design, the
+audit checks the plan covers every ask, file, seam and unhappy path — and the
+agent that wrote the plan reads what it meant, not what it wrote.
 
 **A medium or large feature gets a GitHub issue once signed off — that is where
 its plan lives.** A fix or a small feature does not: its PR body is the whole
@@ -304,33 +416,46 @@ issue rather than editing it into agreement with what you ended up doing.
 
 **Always branch. Never commit to `main`.** Use a worktree when you need
 isolation, which **parallel lots always do** (step 2), and only under
-`<repo-root>/worktrees/<name>` — never `/tmp`, never `~/.worktrees`. A worktree
-needs a branch of its own, because Git refuses to check the same branch out
-twice, so create both in one command:
-`git worktree add -b lot/<name> worktrees/<name> <base>`. **Remove it once its
-work is merged** (`git worktree remove`, and delete the branch). Nothing collects
-them for you: a differently-named lot next wave collides with nothing and
-succeeds, so the stale trees accumulate under the repo root, each holding a copy
-of the env files below.
+`<repo-root>/worktrees/<name>` — never `/tmp`, never `~/.worktrees`. **`make
+lot name=<slug> n=<1..9> [base=<ref>]` makes one**: `worktrees/<slug>` on its
+own branch `lot/<slug>`, since Git refuses to check one branch out twice. It
+refuses before acting on a bad name or `n`, on an existing directory or branch,
+and when `.env.lot` would not be ignored. **Remove it once its work is merged**
+(step 10). Nothing else collects them: a differently-named lot next wave
+collides with nothing and succeeds, so the stale trees accumulate under the
+repo root, each holding a copy of the env files below.
 
-Copy the gitignored env files in at creation (`cp .env <worktree>/`): a worktree
-without them silently binds default ports, and you debug the wrong process.
-**Then give each one its own ports and its own database** — a straight copy hands
-every lot the same values, and the second lot to run its tests binds a port the
-first already holds, or truncates a table the first is asserting against. That
+**A worktree without the gitignored env files silently binds default ports**,
+and you debug the wrong process, so `make lot` copies them in. **Each lot then
+needs its own ports and its own database** — a straight copy hands every lot
+the same values, and the second lot to run its tests binds a port the first
+already holds, or truncates a table the first is asserting against. That
 failure is intermittent, it blames whichever lot ran second, and § Gate says an
-intermittent gate is worse than a slow one. Fill in the per-lot overrides for
-this project: `<PORT, DATABASE_URL / schema, cache prefix, fixture dir, …>`. If
-they cannot be made disjoint, **the lots do not run their tests at once** — build
-in parallel, test in sequence, and say so in the brief. Run every
-command from inside it, and **hand the developer the absolute path**:
+intermittent gate is worse than a slow one. So the copy drops the keys in
+`LOT_ENV_STRIP` — by default the port and the database URL, `DEFAULT_STRIP` in
+`.claude/bin/lot` — since env loaders are commonly first-wins and an appended
+override would be dead, and writes `.env.lot` with
+`LOT_NAME`, `LOT_N` and `LOT_PORT_OFFSET`. The project's own isolation — a
+database per lot, ports from the offset — goes in `LOT_HOOK_CREATE` and
+`LOT_HOOK_REMOVE`, run with `LOT_NAME`, `LOT_N`, `LOT_PORT_OFFSET` and
+`LOT_DIR` exported; § Project lists the per-lot overrides. Without a create
+hook the stripped keys are absent, the app falls back to its defaults, and
+`make lot` says so. `n` is what keeps two lots' ports apart: `make lot-list`
+shows each live lot's `n` and warns when two share one. If the lots cannot be
+made disjoint, **they do not run their tests at once** — build in parallel,
+test in sequence, and say so in the brief. Run every command from inside the
+worktree, and **hand the developer the absolute path** `make lot` prints:
 `cd /abs/path/to/worktree && …`.
 
 ### 2. Build
 
 Implement the whole slice in one batch, not drip-fed micro-diffs. Follow § TDD
-and § Conventions, plus this project's own:
-`<domain layering, seeding rules, i18n locales, config module, …>`.
+and § Conventions, plus this project's own build conventions in § Project.
+
+**If the build starts well after the plan did, re-fetch and diff the default
+branch first** — a sibling pull request can land the same fix, or move a seam
+the plan relies on, in the meantime, and a plan built against a stale tree
+spends a wave rediscovering it.
 
 **One builder per lot, and a wave's lots all run at the same time.** The builder
 is the most capable model available — `[Claude Code]`'s picks are in
@@ -387,8 +512,8 @@ gate people run three times per commit is a gate people start skipping.
 
 **Assume CI gates nothing until you have read the workflow files and confirmed
 otherwise** — jobs gated on a label, on a branch, or on a path filter do not run
-on your PR, and a suite that exists is not a suite that ran. State what actually
-gates this change: `<which workflow, which trigger, what it skips>`.
+on your PR, and a suite that exists is not a suite that ran. § Project records
+what CI gates here; state what actually gates this change.
 
 ### 4. Review and fix the source
 
@@ -574,24 +699,31 @@ arriving by itself: GitHub acts on the keyword, not on the work. A `Closes` that
 should have been a `Refs` shuts a live plan the moment the PR merges, nothing
 warns you, and the checklist it was holding stops being anywhere a reader looks.
 So the keyword is chosen at step 9 against what the PR actually finishes — and if
-it was chosen wrong, reopening the issue is part of this step.
+it was chosen wrong, reopening the issue is part of this step. **On a lane pull
+request the keyword is the lane's**, chosen by the rules in `docs/agent-loop.md`
+§ Closing the issue rather than by step 9; reopening one it got wrong is still
+part of this step.
 
 **Then clean up, in the same sitting.** A merged PR leaves the feature branch and
 every `lot/*` branch and worktree it spawned, and nothing collects them:
 
 ```bash
-git worktree list                              # what is still checked out
-git worktree remove worktrees/<name>           # per lot, then:
-git branch -d lot/<name> && git push origin --delete <feature-branch>
-git worktree prune                             # stale admin files
+make lot-list                                  # the lots still checked out
+make lot-remove name=<slug>                    # per lot: its remove hook, worktree and branch
+git push origin --delete <feature-branch>
 ```
+
+`make lot-remove` runs `LOT_HOOK_REMOVE` first, then removes the worktree and
+the branch. It refuses a lot you are standing in, one with uncommitted changes,
+one not merged into your `HEAD`, and a directory git does not register as a
+worktree; discarding unmerged work is a `git branch -D` the human types.
 
 Do it whoever merged — a sub-agent that merged its own lot, or the integrator
 after the PR. Two reasons it is a step and not housekeeping: a stale worktree
-holds a copy of the env files with real credentials in it, and the next feature's
-`git worktree add` refuses on any name that survived, which is a confusing
-failure far from its cause. `git worktree list` returning only the main checkout
-is the check that this step actually happened.
+holds a copy of the env files with real credentials in it, and the next
+feature's `make lot` refuses any name that survived, which is a confusing
+failure far from its cause. `make lot-list` reporting no lot is the check that
+this step actually happened.
 
 ## Gate
 
@@ -599,16 +731,25 @@ is the check that this step actually happened.
 replays. Fill it in first — an unrun gate reported as green is the failure this
 repo cares most about preventing.
 
+**Two files, two owners.** The `Makefile` is the project's: `PARALLEL` and the
+step targets below, each a placeholder until filled in. It includes
+`skeleton.mk`, which is the skeleton's and holds the machinery — `all`,
+`gate-ready`, `doctor`, `harness`, the `lot` targets of step 1 and the two
+repository checks below — so a sync updates it without touching a project
+command.
+
 | Step     | Command                        |
 | -------- | ------------------------------ |
-| Lint     | `<lint cmd>`                   |
-| Types    | `<typecheck cmd>`              |
-| Tests    | `<test cmd>`                   |
-| Coverage | `<coverage cmd>`               |
-| IaC      | `<fmt -check + validate>`      |
-| Harness  | `make harness` — the guard suites, filled in already |
+| Lint     | `make lint`                    |
+| Types    | `make types`                   |
+| Tests    | `make test`                    |
+| Coverage | `make coverage`                |
+| IaC      | `make iac` — `fmt -check` + `validate` |
+| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them |
+| Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
+| Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
-| **All**  | **`make all`** — the rows above except `Tests`, in parallel |
+| **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness as shipped |
 
 `Tests` is absent from `make all` on purpose: `Coverage` runs the same suite with
 the threshold attached, so listing both would run it twice. `Tests` is for the
@@ -648,7 +789,7 @@ intermittently, and an intermittent gate is worse than a slow one.
 
 A parallel failure prints **every** broken target rather than stopping at the
 first, which is what you want from a gate. The cost is interleaved output:
-`--output-sync` arrived in GNU make 4.0 and macOS ships 3.81, so the `Makefile`
+`--output-sync` arrived in GNU make 4.0 and macOS ships 3.81, so `skeleton.mk`
 detects it and uses it when present. `brew install make && gmake all` is how to
 get readable parallel output on a Mac.
 
@@ -659,11 +800,22 @@ and a red one is the correct answer to "is this project's gate ready?".
 `harness` is the one target that needs no filling in — it runs this repo's own
 guard suites — so it is green from the first copy.
 
+**On this skeleton itself, `make harness` green authorises a commit**; `make all`
+is still run at step 7 and reported red on the unfilled placeholders, as designed.
+
 **CI calls `make all` too.** Not a job that happens to run the same tools — the
 same target, so the two cannot drift. A CI config that re-lists the steps will
 disagree with the Makefile eventually, and it will disagree silently, in the
 direction of CI being greener than your machine. `.github/workflows/gate.yml`
-ships with two jobs, `make harness` and `make all`, and names no tool of its own.
+ships with two gate jobs, `make harness` and `make all`, and names no gate step
+of its own beyond installing the one Python library `make harness` imports and
+a runner image cannot be assumed to ship. Its third job, `action pins`, is the
+one exception, because it needs a token a make target cannot assume: it runs
+the pin verifier with `--require-resolution` and `GITHUB_TOKEN` on that step
+alone, so a tag comment that does not resolve to its SHA fails in CI where a
+local run only says it could not check. On a human pull request it runs that
+pull request's own copy of the script, which is trusted through review; the
+lane cannot write it.
 
 The second **skips itself while the gate is unfilled**, and says so in the job
 summary. It asks `make gate-ready`, which is true when every target `all` runs
@@ -704,8 +856,7 @@ Rules:
 - Any behavioral change ships with a test that fails before the fix and passes
   after. A fix with no failing test first is a guess.
 - Coverage floor is **80%** (lines and branches), configured in the test runner
-  so CI enforces it: `<vitest coverage.thresholds | pytest --cov-fail-under=80 |
-  go test -coverprofile + threshold check | …>`.
+  so CI enforces it — § Project names where.
 - Never weaken a test, delete an assertion, or soften a guard to make the gate
   pass. That is the fix inverted.
 - Tests are hermetic: no real network, no real model calls, no shared mutable
@@ -899,7 +1050,7 @@ in the invoking user's own temp directory, and anyone who is that user can run
 `terraform apply` directly. It does not establish that the human read the diff;
 nothing local can. And it says nothing about approver identity, policy checks,
 prod-versus-preview or CI: a project adding those is adding a deployment system,
-and names it in `<docs/infrastructure.md>`.
+and names it in the infrastructure doc § Project points to.
 
 **It deliberately does not pin the workspace, a cloud identity, or the Terraform
 environment.** An earlier version did all three and each layer produced defects
@@ -949,7 +1100,8 @@ quietly apply it away — the reason it drifted usually matters more than the
 drift.
 
 Anything deliberately left unmanaged (per-PR preview environments are the common
-case) is named in `<docs/infrastructure.md>` with the reason it is an exception. An
+case) is named in the infrastructure doc § Project points to, with the reason it
+is an exception. An
 unmanaged resource nobody wrote down is indistinguishable from one somebody
 forgot.
 
@@ -1338,7 +1490,7 @@ Any one trigger is enough; tune per project:
 | Lines changed in production source | ≥ 200 |
 | A new module, subsystem, or public interface | any |
 | A change under `terraform/`, `.githooks/`, or `.claude/hooks/` | any |
-| `<auth, payments, migrations — whatever this project cannot get wrong>` | any |
+| The paths § Project lists under "Cannot get wrong" | any |
 
 Tests, fixtures and docs do not count toward the counts: a large test file is not
 a large risk, and counting it would make the threshold trip on exactly the diffs
@@ -1374,13 +1526,19 @@ block a plain `git pull` on `main`. Add it only if those paths become a real
 problem.
 
 **Claude Code — `.claude/hooks/`**: `dangerous-actions-blocker.sh` on
-PreToolUse `Bash|Edit|Write`, and `plan-challenge-gate.sh` on PreToolUse
-`ExitPlanMode`. Registered in `.claude/settings.json`. `docs/guards.md` has what
-each blocks, what fails open, and the named gaps the suite asserts.
+PreToolUse `Bash|Edit|Write`, `block-secret-dump.py` on PreToolUse `Bash`, and
+`plan-challenge-gate.sh` on PreToolUse `ExitPlanMode`. Registered in
+`.claude/settings.json`, beside the `permissions.deny` rules that close `Read`
+on the same credential paths. `docs/guards.md` has what each blocks, what fails
+open, and the named gaps the suite asserts; `docs/secret-dump-guard.md` has the
+secret-dump guard's.
 
-**Two hooks, and that is the ceiling. Add one only if it blocks something or
+**Three hooks, and that is the ceiling. Add one only if it blocks something or
 decides something.** A hook runs a subprocess on every matching tool call, so one
-that only prints is a tax on every call. Two were removed for failing that test:
+that only prints is a tax on every call. The third earned its place by that
+test: `block-secret-dump.py` refuses a command that could print a credential
+file, because whatever a command prints lands in the transcript. Two were
+removed for failing it:
 a nudge that docs precede review, and a formatter resolving `prettier` and
 friends from `PATH` — a globally-installed formatter disagreeing with the version
 a project pins is diff churn. Formatting belongs in `make lint` or
@@ -1396,10 +1554,12 @@ not `rm -rf /`.
 nothing more.** That bound is the difference between a finite job and an endless
 one: "every way git can execute something" failed three review cycles in a row,
 while "every way an auto-approved command can execute something" is a list you
-can finish, because you wrote the allowlist. Read it as prefixes-plus-space, not
-substrings, and remember the matcher strips wrappers before matching —
-`docs/guards.md` has both, with the measurement. Anything outside the target
-prompts a human, which is where an irreducibly dangerous command belongs. **Say
+can finish, because you wrote the allowlist. Read each rule by how it ends — a
+`:*` or ` *` rule is a prefix at a word boundary, a rule with no wildcard an
+exact match, and none of them substrings — and remember the matcher strips
+wrappers before matching; `docs/guards.md` has both, with the measurement.
+Anything outside the target prompts a human, which is where an irreducibly
+dangerous command belongs. **Say
 so rather than growing the guard**: a guard that claims a surface it does not
 cover is worse than one with a stated bound.
 
@@ -1408,10 +1568,291 @@ not by editing the script.
 
 **Codex — none.** § Codex says why, and `docs/codex.md` § Permissions has the detail.
 
+## Autonomous agent
+
+One labelled issue becomes one pull request, opened in CI, never merged. The
+mechanism is `.github/workflows/agent-implement.yml`; the operational detail —
+bootstrap, which job holds which credential, the implementers, epic mode, the
+two automated reviews, caps, the rotation across up to four subscription token
+slots — is `docs/agent-loop.md`. This section is the contract.
+
+**`agent:go` is the only authorisation to write code.** The workflow requires
+three things together: the label, `issue.user.type == 'User'` so a bot-authored
+issue must be re-authored by a human to run, and `sender.type == 'User'` so an
+automation with `issues: write` cannot apply the label on a human's issue. That is what stops
+repository content — a fixture, a vendored doc, a merged outside contribution —
+being laundered into an issue body and executed.
+
+**Everything is decided before any model runs.** A first job, `route`, runs no
+model and no project code: it reads the labels, the credentials, the epic plan,
+the issue contract and the lane's readiness, and only then picks the token slot.
+Every refusal there is reported on the issue as costing no model time.
+
+**The lane pushes as a GitHub App of the project's own**, so its pull requests
+get CI like a human's. A clone sets it up once — the `AGENT_APP_CLIENT_ID`
+variable, the App installed, its key a secret of an `agent-lane` environment
+that admits the default branch alone — and `route` refuses before any model
+while the variable or the environment is missing (`docs/agent-loop.md` § The
+GitHub App).
+
+### An `agent:go` issue is a lot brief, plus its tests
+
+The five fields are already step 2's: the goal, the files it owns, the files it
+may read, the seams it must honour, and the tests it must land. Add:
+
+- **`## Tests to land`, naming actual cases.** No section, or one with nothing
+  under it, and the workflow stops and comments. It does not guess.
+- **`## Reproduction`, exactly, when the change fixes a bug.** That heading with
+  content under it owes a RED run: the bug reproduced as a failing test first,
+  the run written to `.agent/red-run.txt` with its command and exit status. A
+  heading that only resembles it (`## Repro`, `### Reproduction`, `## Steps to
+  reproduce`), an empty section, or more than one such section is refused before
+  any spend, since each would drop the RED run or read it two ways. The one
+  exception is step 9's French block: its `### Reproduction`, mirroring an
+  English `## Reproduction` that has content, is the translation, not a near
+  miss (`docs/agent-loop.md` § The issue contract).
+
+**An epic is built by the same label.** An issue with GitHub sub-issues, or
+titled `epic:` with a `## Tasks` checklist of `#n` lines, builds every lot its
+checklist names that is ready, in waves, as one pull request
+(`docs/agent-loop.md` § Epic mode). Each lot is its own issue carrying the brief
+above plus `### Owns`; the epic's body carries no `## Reproduction` — that
+belongs in the lot it concerns. **An `agent:go` issue is one pull request; a
+plan spanning several pull requests is an epic.** Every lot builds in one
+shared checkout — the lane's one exception to step 2's worktree per lot,
+because the CLI refused every git command issued after a `cd`
+(`docs/agent-loop.md` § Epic mode says what it costs).
+
+**Only the lane's own lines close an issue**, and the rules are in
+`docs/agent-loop.md` § Closing the issue: one issue's pull request carries
+`Closes #<n>`; an epic's closes each lot whose owned paths the patch touches —
+which proves scope, not completion — and closes the epic only when nothing it
+lists is left open; every doubt writes `Refs` with its reason. A run that did
+not finish closes nothing and opens as a draft (`docs/agent-loop.md`
+§ Salvaging an unfinished run).
+
+### What replaced the change classes
+
+The lane once required exactly one class label — `coverage`, `refactor`, `fix`
+— and each declared what the diff could contain. They are gone; one left on an
+issue is ignored. What a class decided is now split by who can be trusted with
+each part:
+
+- **Whether a RED run is owed is the human's**, read off the body a human wrote
+  and labelled — the `## Reproduction` heading above. Nothing the model writes
+  switches it off.
+- **The commit type is the model's**, written to `.agent/commit-type` as one of
+  this repo's conventional-commit types. It opens the commit subject and grants
+  nothing: no check is skipped and no path widened for any value, which is why a
+  model-chosen word is safe to take.
+- **What a class used to oblige is the reviewer's.** No one declares any more
+  that production code is untouched, that test contents are unchanged, or that
+  coverage rose, and nothing checks it. Nor does anything ask for the input that
+  must remain allowed: a reviewer holding a fix to the two-input rule of
+  § Review cycle asks for it.
+
+**Only part of the contract is machine-checked, and the split is stated rather
+than blurred**, because this file is copied unread into every project and a
+sentence claiming an absent guarantee is the failure § Conventions names first.
+
+| Enforced by the workflow | Left to the human reviewing the pull request |
+| ------------------------ | -------------------------------------------- |
+| a `## Tests to land` section with content — on the issue, or on each lot of an epic — checked **before** the model is invoked | that the tests named are the tests landed |
+| a `## Reproduction` owes a RED run: its near misses, an empty one and a duplicate are refused before any spend, and so is one on an epic's body; the run is refused before the model when the implementer grants no test command (`AGENT_CAN_RUN_TESTS`), and after it when a model step that finished left the RED record empty — an unfinished one is published as a draft that says no RED run was held | that the RED run fails at the pre-fix commit, and whether the input that must remain allowed is there |
+| `.agent/commit-type`, when present, is exactly one of the eight types — read before the reviews are paid for, and again in `publish` | that the type is the right one, and what the diff does to production code, test contents and coverage |
+| a non-empty pull request body from a model step that finished; an unfinished one gets a fixed stand-in line | that the body carries both languages and the three sections |
+| the write boundary below, and in a directory `.github/agent-migrations` lists, added migrations only; for an epic, every path owned by exactly one built lot, listed in `.github/agent-integrator-paths`, or claimed for one lot under the rules of `docs/agent-loop.md` § Epic mode | whether each lot is complete — the lane closes one whose owned paths the patch touches, however much of its brief that is |
+| only the lane's own lines close an issue: the model's closing keywords are neutralised in its text and in every field the lane quotes; the epic closes only when nothing it lists is open as the body is composed | whether anything it lists was reopened before the merge, and every closing form GitHub accepts that the rewrite does not know |
+| the push and the pull request are the App's, its token minted after every guard has passed, with contents and pull-requests write only; its key is a secret of the `agent-lane` environment, which only `publish` and resync name; resync pushes no merge whose `.github/` differs from the default branch's | that the App, its permissions and the environment are set up as `docs/agent-loop.md` § The GitHub App says |
+| no Anthropic or OpenRouter key shape, verbatim, under `.agent/` or in the patch | anything encoded or split; what the model's grant exposes (`docs/agent-loop.md` § What the model may do) |
+| every model-written body posted on the pull request is neutralised — no image fetched, no raw HTML, no mention that pings | what the text says |
+| that the project gate is **filled in** (`make gate-ready`), the allowlist non-empty, and the implementer's toolchain configured — checked before the model, because `gate.yml` skips `make all` and reports success while the gate is not | that the gate, once it runs, is testing anything |
+| nothing about the gate's **verdict** | **a green gate on a bot pull request is not evidence.** The agent writes the tests, and a test runner's configuration lives in the test root it is allowed to write — a three-line `conftest.py` makes a failing suite exit 0. This is true of any contributor's pull request, human or not; it is why review exists. Read the test and configuration files the diff adds |
+
+The unenforced half needs the project's own path layout and coverage tooling,
+neither of which a skeleton has. `docs/agent-loop.md` carries it as work not yet
+built rather than as a guarantee.
+
+### What a bot pull request carries
+
+step 9 in full — English then French, the three mandatory sections — as the
+prompt asks and nothing checks; for an issue owing one, the RED run with its
+command and exit status; and two comments, the automated reviews
+(`docs/agent-loop.md` § The second review). The RED run is kept in the
+`agent-patch` workflow **artefact** with 90-day retention. It is an artefact
+rather than a log reference because a log link is not a record: retention policy
+can be shortened org-wide, and an artefact is downloadable rather than something
+to scroll. Every lane pull request opens with a block the lane composes, not the
+model: its closing lines, and for an epic the lots not built with their reasons,
+under a caution when the epic is only partly built.
+
+A pull request is opened as a **draft** when the OpenCode implementer built it,
+since that path has not run live, and when the run did not finish.
+
+**The bot does not run `make all`.** `publish` opens the pull request with the
+App's token, so `gate.yml`'s own `pull_request` run starts on it as on a
+human's, and that run is the run of record. Keeping it there is what stops a
+second copy of that workflow's toolchain setup drifting from the first.
+`verify-ci` only watches it start, and `report` says on the issue whether it
+did. It runs model-written code with no approval click and a read token it does
+not persist, and it runs after the pull request opens: a red gate is visible,
+not prevented. `agent-resync.yml` then keeps every open lane pull request
+merged with the default branch, so the gate keeps testing it against what it
+would merge into.
+
+A run of record means something only where the gate exists, so **the lane
+refuses to start until it does**. `gate.yml` skips `make all` and reports
+SUCCESS while the Makefile still holds placeholders — deliberately, per § Gate — and a bot pull
+request would then reach a reviewer carrying a green required check that ran no
+test and no coverage, with nothing saying so. A human author knows their own
+gate is unfilled; nobody is standing behind a bot pull request to know it. So
+the workflow asks `make gate-ready` **after the checkout and before the model**,
+and refuses with the first unfilled target, spending nothing. One consequence,
+stated because it surprises: **this skeleton cannot run its own lane** — its gate
+is placeholders by design, and a clone must fill them in first.
+
+### Which pipeline steps a bot pull request skips
+
+Named here in full, because a rule that says every plan is challenged while a
+whole class of PRs is not is worse than a rule with a stated bound:
+
+| Skipped | Why, and what replaces it |
+| ------- | ------------------------- |
+| step 1's Codex plan challenge | the issue is the plan — for an epic, the epic and its lot briefs — and a human wrote or promoted it |
+| step 2's lot machinery, for an epic | the lots are built by sub-agents inside one run, on one runner, one credential, one time budget and one shared working tree, each reviewed once by a read-only Claude sub-agent with no cross-challenge. **The assembled diff is built in lots, so the standing `full-review` of it in § Review cycle applies before it merges**, driven by a human |
+| step 3's fast loop | there is no author at a terminal; `gate.yml`'s `pull_request` run is the only run, after the PR opens |
+| step 7's single hand-written commit | the bot lands one machine-written commit, typed from `.agent/commit-type` (`feat` when absent); the message names the issue, the SHA of the body the workflow validated and handed to the model, and for an epic the SHA-256 of each lot's brief |
+| The standing threshold in § full-review | a routine refactor trips it and there is no second reviewer in CI. **A bot PR over that threshold gets one before it merges**, driven by a human. The two automated reviews the lane posts as comments do not count: each is one model, one pass, no cross-challenge, and neither gates anything |
+
+Nothing about § Land is skipped. **Merging is the human's**, and a bot PR is no
+different from any other. The lane's `Closes` lines take effect only through
+that merge, so reading them is part of deciding it.
+
+### The write boundary
+
+**The lane may write only what `.github/agent-allowed-paths` grants**, and that
+file ships empty, so a fresh clone's agent can write nothing until the project
+fills in its own source and test roots. On top of it sits a deny core the
+allowlist cannot grant, whatever it says, in **two tiers**:
+
+- **Root only, case-folded** — `Makefile` and its `GNUmakefile` and `makefile`
+  shadows, plus `skeleton.mk` and `.skeleton/`, the other half of the same
+  gate: the Makefile includes `skeleton.mk`, which holds `all` and the harness
+  list, and the harness runs `.skeleton/`'s drift check. The gate is the root
+  one; a nested `Makefile` is an ordinary build file, and refusing it at every
+  depth would refuse legitimate work.
+  Case-folded so `GNUMakefile`/`MAKEFILE` cannot shadow the real gate on a
+  case-insensitive macOS or Windows clone either.
+- **Every depth, case-folded** — `.gitattributes`, `AGENTS.md`,
+  `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.github/`,
+  `.githooks/`, `.claude/`, `.codex/`, `.agents/`, and OpenCode's
+  `opencode.json`, `opencode.jsonc` and `.opencode/`. These are refused
+  everywhere because a nested copy **defeats** the root one rather than
+  duplicating it, or outranks a sibling already on the list: git reads the
+  nearest `.gitattributes` for a subtree, the agents.md convention reads the
+  nearest instructions file, `AGENTS.override.md` and `CLAUDE.local.md` are
+  read ahead of their sibling `AGENTS.md`/`CLAUDE.md` by the agents that load
+  them, directory-scoped agent, skill and plugin definitions are read out of a
+  nested `.claude/`, `.codex/` or `.agents/` (the last is Codex's own
+  repo-scoped plugin marketplace path, a livelier payload than a scoped
+  instruction file), and OpenCode reads the nearest config walking up to the git
+  root, merges it over the policy the lane passes it, and runs `.opencode/`
+  plugins at startup. Case-folded because those mechanisms are
+  case-insensitive on a macOS or Windows clone, where `.GITATTRIBUTES` is the
+  file git opens. The leading dot is still required, so an ordinary
+  `src/claude/` package is untouched.
+
+"Case-folded" in both tiers means **NFKC then Unicode casefold**, not ASCII
+lowercasing — APFS folds `ſ` to `s` — and without `python3` the boundary refuses
+every patch rather than fall back to ASCII (`docs/guards.md` § The fold).
+**`.github/agent-denied-names` is the project's own list** on top of both tiers:
+names refused at any depth — nested `eslint.config.*`, `vite.config.*`,
+`vitest.config.*`, `go.mod`, `go.work`, `.gitignore`, `node_modules` as shipped
+— edited by a human, fail-closed if missing or malformed (`docs/agent-loop.md`
+§ The write boundary, and why the patch is never applied to the worktree).
+
+**Every guard is read from the commit the patch is built on** — the default
+branch as `publish` fetched it, whenever the patch applies there — never from
+the event's checkout, so a policy tightened on the default branch while the
+model ran is the one the patch must pass. The default branch must therefore
+carry the boundary, its two lists, the migration check and its config, or every
+publish refuses.
+
+`.gitattributes` is the tier-two entry with a demonstrated escape, and the
+reason the tier exists at all: `* -diff` in `src/.gitattributes` renders every
+file under `src/` as `Binary files differ` in the pull request, and
+`* linguist-generated=true` collapses the subtree. A lane that leaves half its
+contract to the human reading that diff cannot let the diff be hidden — and an
+exact-name deny core protected only the root copy.
+
+An allowlist rather than a list of protected paths, because the first version
+was a denylist and three escapes were demonstrated against it: a rename moved
+the CI gate out of `.github/` and showed only its destination, a non-ASCII
+filename was quoted past the prefix match, and `.claude/bin/docs-check` was
+writable while `make harness` executes it. A denylist has to stay complete for
+ever; an allowlist refuses what nobody thought of.
+
+`.github/agent-write-boundary` is the guard and its own suite tests the
+behaviour — **every deny-core entry against an allowlist that grants it**, which
+is the only form of that test that can fail; run under an allowlist that does
+not grant them, all seven entries the deny core then held passed on a boundary
+whose deny core had been deleted.
+It also tests the paths that must remain **allowed** — a boundary
+that refuses legitimate work is how the lane ends up unused rather than safe.
+
+`.github/workflows/agent-workflows.test.sh` asserts the invariants that would
+otherwise break silently, and `make harness` runs it. Its assertions are
+structural rather than textual: credentials are computed per job across
+workflow, job and step scope, and checked for **identity** rather than presence;
+the label and author guards are resolved on the specific job that carries a
+credential; step **order** is checked, and so is what may touch the index after
+the boundary has read it. An earlier version was presence-of-string checks and
+reported 28/28 on six workflows that each broke an invariant it claimed to hold
+— one of them holding the model credential in the job that can push.
+
+**What the write job may do is an allowlist, not a list of routes somebody
+remembered**. Its `run:` blocks are read as commands, not as text: lexed, split
+on the shell operators, and the **command word** of each segment allowlisted —
+plus the actions it may use, the `git` subcommands `GIT_ALLOWED` names, the
+`gh` ones `GH_ALLOWED` names, no container, no service, and no shell this suite
+cannot read. `contents: write` grants the
+Contents API, the merges API, tags, releases and GraphQL, so enumerating the
+dangerous ones is the completeness problem the write boundary itself refuses to
+take on.
+
+Enumerating wrappers was tried first and is what the command word replaced. It
+closed `env`, `sh -c` and `xargs`, and `G=git; $G push origin
+HEAD:refs/heads/main` walked through; testing every token rather than the
+command word then refused `echo Built from the verified tree in record time` for
+containing the word `time`. One allowlist fixes both, and lexing normalises
+`g"h"` to `gh` for free.
+
+**One parse feeds every check in that section**, which is a rule about the suite
+and not about the workflow. Three checks once used three readers — the command
+allowlist a lexer, the push rules a second raw lex, the index ordering a regex —
+and each weaker reader had a hole the strongest did not: `echo $(git push origin
+HEAD:refs/heads/main)` was an `echo` to one and an allowlisted `git` to another,
+and `git -c core.fileMode=false apply --cached` slipped a regex needing the two
+words adjacent. Two readers of one line that disagree are a hole on their own,
+whatever either misses separately.
+
+The `git` subcommand allowlist is what makes the ordering check finite rather
+than hopeful: of the subcommands it allows, only `apply` and `read-tree` write an index,
+so "every index write precedes the boundary read" is a claim over a closed set.
+Before it, `git send-pack` with a resolved URL reached the default branch
+(the nickname form does not — it is plumbing) and `git rm --cached -r
+.github` deleted the CI gate from the verified tree, both scoring a clean run.
+
 ## Keeping this file current
 
 Update `AGENTS.md` whenever a change affects how agents work with the project —
 new env vars, new commands, new structure, changed conventions. Rewrite the
 affected section as a clean whole; docs land in the same commit as the code.
 Reference detail belongs in `docs/*`; conventions belong here.
+
+**In a project, that means § Project.** This block is the skeleton's, and a
+change to it is made in oss-skeleton and arrives through `.skeleton/sync` — an
+edit here is reverted by the next sync and fails `make harness` until then.
+
+<!-- skeleton:end -->
 

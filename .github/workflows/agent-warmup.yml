@@ -1,0 +1,57 @@
+# Start each subscription account's 5-hour usage window early.
+#
+# A subscription's 5-hour window opens on the first request after the previous
+# one closed. Probing every configured token at the start of the working day
+# and twice more means a window is already running — and resets sooner — by
+# the time an `agent:go` label lands, instead of opening on that run.
+#
+# Cost: one `max_tokens: 1` call per configured slot and model per run, on
+# the lane's two pinned models (AGENT_DEV_MODEL and AGENT_REVIEW_MODEL below,
+# route's in agent-implement.yml — agent-workflows.test.sh checks they
+# agree), sent by the same script agent-implement.yml uses to pick a token,
+# in `--probe-only` mode: it writes a row per slot and model to the job
+# summary and chooses nothing. AGENT_RUNTIME is `claude` because that is the
+# runtime requiring both. With no slot configured it prints a line and exits 0.
+#
+# GitHub Actions gives no start-time guarantee for a schedule: runs are
+# commonly delayed under load and can be dropped, so treat these times as
+# "around", never as a contract. `workflow_dispatch` is there to run it by hand.
+name: agent warmup
+
+permissions: {}
+
+on:
+  schedule:
+    # 07:07, 12:07 and 17:07, Monday to Friday, Paris time. Off the hour
+    # because the top of the hour is when scheduled runs queue longest.
+    - cron: '7 7,12,17 * * 1-5'
+      timezone: Europe/Paris
+  workflow_dispatch:
+
+jobs:
+  warmup:
+    name: warmup
+    runs-on: ubuntu-latest
+    # Four slots on two models at three 15 s attempts each, about 7 minutes
+    # at worst (.github/agent-pick-token says how).
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      AGENT_DEV_MODEL: claude-sonnet-5-5
+      AGENT_REVIEW_MODEL: claude-opus-5-5
+      AGENT_RUNTIME: claude
+    steps:
+      # Pinned to the SHA agent-implement.yml uses; agent-workflows.test.sh
+      # checks the two agree. Nothing here needs the job token in .git/config.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Probe every subscription token
+        env:
+          SLOT1_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          SLOT2_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_2 }}
+          SLOT3_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_3 }}
+          SLOT4_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_4 }}
+        run: bash .github/agent-pick-token --probe-only

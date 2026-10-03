@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""What the agent lane may do in a configured migration directory: add, never edit.
+
+    GIT_INDEX_FILE=<throwaway index> python3 -I .github/agent-migration-check <base> <main>
+
+Run by `publish` on the index the write boundary just read — the patch applied
+to <base>, the commit publish builds on — with <main> the default branch
+fetched at publish time. The directories and their rules come from
+.github/agent-migrations, read from beside this script: publish places
+PARENT's copies of the script and its config side by side in
+$RUNNER_TEMP/guards, so both come from the commit the patch is built on,
+which the patch cannot reach; that file's comments are the grammar and the
+rules. Exits 0 when no directory is configured, or when the patch leaves the
+configured ones alone or only adds to them as allowed; 1 with one fixed
+`problem=` line on $GITHUB_OUTPUT otherwise, a missing or malformed config
+included; 2 on a usage error.
+
+Why each rule:
+
+  * A migration that has run is never edited. A test inside the tree that
+    compares migrations to a checksum file is satisfied by an edit to both;
+    this check reads the checksum file as the BASE had it, which the patch
+    cannot reach, and accepts only lines appended after it.
+  * Only migrations are added: a file of any other kind beside them — a test
+    or a source file compiled into the binary that judges the migrations —
+    can change what that binary proves. A migration's test is the
+    integrator's to add.
+  * Numbers exactly next, not merely above: a gap is a number another branch
+    may still take, which is the collision this check exists to stop.
+  * Next on main at publish, not only at the base: a run built on a main
+    that has since gained a migration would reuse its number. The bound is
+    what main holds when this run publishes, and nothing more: a second run
+    is refused only if the first one's pull request merged before it
+    publishes. Two runs started on one main that both publish before either
+    merges are NOT refused — both pull requests open carrying the same
+    number. Where a checksum file is configured, the second to merge then
+    conflicts on it, since both append at its end; where none is, nothing
+    here or in git catches the collision, and the reviewer merging the
+    second pull request is the check.
+  * The append-only list changes only beside an added migration: an entry
+    with no migration names something nothing creates, and removing or
+    rewriting one loosens whatever the list holds the schema to.
+
+Paths go to stderr, never into the problem: they are the implementer's text
+(or the config's), and the problem reaches the issue.
+"""
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+
+CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent-migrations")
+KEYS = ("width", "suffix", "checksums", "append")
+REQUIRED = ("width", "suffix")
+MAX_WIDTH = 12
+DIR_RE = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/$")
+SUFFIX_RE = re.compile(r"^(?:\.[a-z0-9]+)+$")
+FILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+SLUG = r"[a-z0-9]+(?:_[a-z0-9]+)*"
+IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+CHECKSUM_LINE = re.compile(r"^([0-9a-f]{64})  (\S+)$")
+REGULAR_FILE = "100644"
+SHOWN = 3000
+
+P_CONFIG = (".github/agent-migrations is malformed or missing, so the migration directories "
+            "were not checked and nothing is published")
+P_GIT = ("git could not read the patch, its base or main, so the migration directories were not "
+         "checked and nothing is published")
+P_CHANGED = ("the patch modifies, deletes or renames a file already in a migration directory: a "
+             "migration that has run is never edited, so nothing is published — add a new one "
+             "instead")
+P_NAME = ("the patch adds a file to a migration directory that is not a migration named as "
+          "configured in .github/agent-migrations, or is not a regular file directly in it, so "
+          "nothing is published — no other file, a test included, may be added there")
+P_BASE = ("a migration the patch adds is not numbered above the highest on the commit it was "
+          "built on, so nothing is published")
+P_MAIN = ("a migration the patch adds is not numbered above the highest on main as it stands now: "
+          "main gained a migration while this run was building, so nothing is published — "
+          "re-apply agent:go to rebuild the change on the new main")
+P_NEXT = ("the first migration the patch adds is not numbered exactly one above the highest on "
+          "the base and on main, so nothing is published")
+P_SEQUENCE = ("the migrations the patch adds are not numbered consecutively, each number once, so "
+              "nothing is published")
+P_APPEND = ("a migration directory's checksum file changes other than by lines appended at its "
+            "end, so nothing is published")
+P_LINES = ("a migration directory's checksum file does not gain exactly one `<sha256>  <file>` "
+           "line per added migration, in number order, each that file's own hash, so nothing is "
+           "published")
+P_LIST_APPEND = ("a migration directory's append-only list changes other than by lines appended "
+                 "at its end, so nothing is published")
+P_LIST_LINES = ("a line appended to a migration directory's append-only list is not a lowercase "
+                "identifier, or is one the list already holds, so nothing is published")
+P_FOLD = ("the patch adds or changes a path that spells a configured migration directory another "
+          "way — in another case, or in a form NFKC and Unicode casefold make the same — which a "
+          "case-insensitive clone opens as that directory, so nothing is published")
+P_MODE = ("a migration directory's checksum file or append-only list changes mode, so nothing is "
+          "published — only lines appended to it are allowed")
+P_BASE_NEWLINE = ("a migration directory's checksum file or append-only list does not end in a "
+                  "newline on the commit the patch was built on, so no line can be appended to it "
+                  "and nothing is published — a human adds the final newline on main first")
+P_REAL_INDEX = ("GIT_INDEX_FILE names the repository's own index, where every patch looks empty, "
+                "so the migration directories were not checked and nothing is published")
+P_LIST_ALONE = ("a migration directory's append-only list gains an entry but the patch adds no "
+                "migration there, so nothing is published — an entry is appended in the patch "
+                "that adds the migration it belongs to")
+
+
+class Refusal(Exception):
+    pass
+
+
+def fold(path):
+    """As .github/agent-write-boundary's fold_path: NFKC, then Unicode casefold."""
+    return unicodedata.normalize("NFKC", path).casefold()
+
+
+def refuse(problem, detail):
+    sys.stderr.write("%s\n" % detail[:SHOWN])
+    raise Refusal(problem)
+
+
+# --- the config -------------------------------------------------------------
+
+def parse_setting(token, spec, line):
+    key, sep, value = token.partition("=")
+    if not sep or not value:
+        refuse(P_CONFIG, "not key=value: %r" % line)
+    if key not in KEYS:
+        refuse(P_CONFIG, "unknown key %r: %r" % (key, line))
+    if key in spec:
+        refuse(P_CONFIG, "key given twice: %r" % line)
+    if key == "width":
+        if not value.isdigit() or not value.isascii() or not 1 <= int(value) <= MAX_WIDTH:
+            refuse(P_CONFIG, "width is not 1..%d: %r" % (MAX_WIDTH, line))
+        return {**spec, key: int(value)}
+    pattern = SUFFIX_RE if key == "suffix" else FILE_RE
+    if not pattern.match(value) or value in (".", ".."):
+        refuse(P_CONFIG, "bad %s: %r" % (key, line))
+    return {**spec, key: value}
+
+
+def parse_line(line):
+    tokens = line.split()
+    directory = tokens[0]
+    if not DIR_RE.match(directory) or any(s in (".", "..") for s in directory.split("/")[:-1]):
+        refuse(P_CONFIG, "bad directory: %r" % line)
+    spec = {"dir": directory}
+    for token in tokens[1:]:
+        spec = parse_setting(token, spec, line)
+    missing = [k for k in REQUIRED if k not in spec]
+    if missing:
+        refuse(P_CONFIG, "missing %s: %r" % (", ".join(missing), line))
+    if "checksums" in spec and spec.get("checksums") == spec.get("append"):
+        refuse(P_CONFIG, "checksums and append name one file: %r" % line)
+    return spec
+
+
+def load_config(path):
+    """The configured directories, as dicts; refuses on any malformed line."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except (OSError, UnicodeDecodeError) as error:
+        refuse(P_CONFIG, "cannot read %s: %s" % (path, error))
+    specs = []
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if not line.isprintable() or not line.isascii():
+            refuse(P_CONFIG, "a control or non-ASCII character: %r" % line)
+        specs.append(parse_line(line))
+    dirs = [s["dir"] for s in specs]
+    for i, a in enumerate(dirs):
+        for b in dirs[i + 1:]:
+            if a.startswith(b) or b.startswith(a):
+                refuse(P_CONFIG, "directories overlap: %s and %s" % (a, b))
+    return specs
+
+
+# --- git --------------------------------------------------------------------
+
+def git(*args):
+    result = subprocess.run(["git", *args], capture_output=True, timeout=120)
+    if result.returncode != 0:
+        sys.stderr.write("git %s: %s\n" % (" ".join(args[:2]),
+                                          result.stderr.decode(errors="replace")[:400]))
+        raise Refusal(P_GIT)
+    return result.stdout
+
+
+def changes(base):
+    """(status, path) for every path of the index that differs from base."""
+    fields = git("diff-index", "--cached", "-z", "--no-renames", "--name-status", base).split(b"\0")
+    fields = [f.decode("utf-8", "surrogateescape") for f in fields if f]
+    if len(fields) % 2:
+        raise Refusal(P_GIT)
+    return list(zip(fields[0::2], fields[1::2]))
+
+
+def highest(ref, spec):
+    """The highest number any file directly in the directory carries on ref."""
+    numbered = re.compile(r"^(\d{%d})_" % spec["width"])
+    names = git("ls-tree", "-z", "--name-only", ref, "--", spec["dir"]).split(b"\0")
+    numbers = [int(m.group(1)) for n in names if n
+               for m in [numbered.match(n.decode("utf-8", "surrogateescape")[len(spec["dir"]):])] if m]
+    return max(numbers, default=0)
+
+
+def staged(path):
+    return git("cat-file", "blob", ":" + path)
+
+
+def mode(path):
+    return git("ls-files", "-s", "-z", "--", path).decode("utf-8", "surrogateescape").split(" ", 1)[0]
+
+
+def base_mode(base, path):
+    return git("ls-tree", "-z", base, "--", path).decode("utf-8", "surrogateescape").split(" ", 1)[0]
+
+
+def appended_lines(base, path, p_append, p_lines):
+    """What the index adds after the base's content of path, which must end in
+    a newline: anything else is the file edited rather than appended to."""
+    before = git("cat-file", "blob", "%s:%s" % (base, path))
+    if before and not before.endswith(b"\n"):
+        refuse(P_BASE_NEWLINE, "%s has no final newline on the base" % path)
+    after = staged(path)
+    if not after.startswith(before):
+        refuse(p_append, "%s is not the base's content with lines after it" % path)
+    appended = after[len(before):].decode("utf-8", "replace")
+    if not appended.endswith("\n"):
+        refuse(p_lines, "the lines appended to %s do not end in a newline" % path)
+    return appended
+
+
+# --- one directory ----------------------------------------------------------
+
+def sort_touched(base, touched, spec):
+    """The added migration names and the appendable files changed; refuses
+    anything else."""
+    root = spec["dir"]
+    appendable = {root + spec[k] for k in ("checksums", "append") if k in spec}
+    migration = re.compile(r"^(\d{%d})_%s%s$" % (spec["width"], SLUG, re.escape(spec["suffix"])))
+    added, appended_to = [], set()
+    for status, path in touched:
+        if path in appendable and status == "M":
+            if mode(path) != base_mode(base, path):
+                refuse(P_MODE, "%s changes mode" % path)
+            appended_to.add(path)
+            continue
+        if status != "A":
+            refuse(P_CHANGED, "not an addition (%s): %s" % (status, path))
+        name = path[len(root):]
+        if "/" in name or not migration.match(name):
+            refuse(P_NAME, "not a migration: %s" % path)
+        if mode(path) != REGULAR_FILE:
+            refuse(P_NAME, "not a regular file: %s" % path)
+        added.append(name)
+    return sorted(added), appended_to
+
+
+def check_numbers(base, main, spec, added):
+    width = spec["width"]
+    numbers = sorted(int(n[:width]) for n in added)
+    on_base, on_main = highest(base, spec), highest(main, spec)
+    if numbers[0] <= on_base:
+        refuse(P_BASE, "adds %0*d, the base already reaches %0*d" % (width, numbers[0], width, on_base))
+    if numbers[0] <= on_main:
+        refuse(P_MAIN, "adds %0*d, main now reaches %0*d" % (width, numbers[0], width, on_main))
+    if numbers[0] != max(on_base, on_main) + 1:
+        refuse(P_NEXT, "adds %0*d, the next number is %0*d"
+               % (width, numbers[0], width, max(on_base, on_main) + 1))
+    if numbers != list(range(numbers[0], numbers[0] + len(numbers))):
+        refuse(P_SEQUENCE, "adds %s" % ", ".join("%0*d" % (width, n) for n in numbers))
+
+
+def check_checksums(base, spec, added, appended_to):
+    path = spec["dir"] + spec["checksums"]
+    if path not in appended_to:
+        if added:
+            refuse(P_LINES, "%s is unchanged beside %s" % (path, ", ".join(added)))
+        return
+    appended = appended_lines(base, path, P_APPEND, P_LINES)
+    lines = appended[:-1].split("\n")
+    if len(lines) != len(added):
+        refuse(P_LINES, "%d line(s) appended for %d migration(s)" % (len(lines), len(added)))
+    for line, name in zip(lines, added):
+        match = CHECKSUM_LINE.match(line)
+        if not match or match.group(2) != name:
+            refuse(P_LINES, "appended %r where the line for %s belongs" % (line[:120], name))
+        digest = hashlib.sha256(staged(spec["dir"] + name)).hexdigest()
+        if match.group(1) != digest:
+            refuse(P_LINES, "%s records %s, the file hashes to %s" % (name, match.group(1), digest))
+
+
+def check_list(base, spec, added):
+    path = spec["dir"] + spec["append"]
+    if not added:
+        refuse(P_LIST_ALONE, "%s changes beside no added migration" % path)
+    appended = appended_lines(base, path, P_LIST_APPEND, P_LIST_LINES)
+    before = git("cat-file", "blob", "%s:%s" % (base, path)).decode("utf-8", "replace")
+    listed = {line.strip() for line in before.split("\n")}
+    for line in appended[:-1].split("\n"):
+        if not IDENTIFIER.match(line) or line in listed:
+            refuse(P_LIST_LINES, "appended %r to %s" % (line[:120], path))
+        listed = listed | {line}
+
+
+def check_directory(base, main, spec, all_changes):
+    touched = [(s, p) for s, p in all_changes if p.startswith(spec["dir"])]
+    if not touched:
+        print("migrations: the patch adds none to %s" % spec["dir"])
+        return
+    added, appended_to = sort_touched(base, touched, spec)
+    if added:
+        check_numbers(base, main, spec, added)
+    if "append" in spec and spec["dir"] + spec["append"] in appended_to:
+        check_list(base, spec, added)
+    if "checksums" in spec:
+        check_checksums(base, spec, added, appended_to)
+    if added:
+        print("migrations: ok — adds %s to %s, numbered next on the base and main as fetched"
+              % (", ".join(added), spec["dir"]))
+
+
+def check_spellings(specs, all_changes):
+    """Refuses a path another spelling of a configured directory: its bytes
+    escape the prefix match every other rule runs on, while a case-insensitive
+    clone writes it into the directory itself."""
+    folded = [(spec["dir"], fold(spec["dir"])) for spec in specs]
+    for _, path in all_changes:
+        for directory, folded_dir in folded:
+            if fold(path).startswith(folded_dir) and not path.startswith(directory):
+                refuse(P_FOLD, "%s spells %s another way" % (path, directory))
+
+
+def real_index():
+    """The repository's own index, asked of git with GIT_INDEX_FILE unset — git
+    answers --git-path index with that variable when it is set."""
+    env = {k: v for k, v in os.environ.items() if k != "GIT_INDEX_FILE"}
+    result = subprocess.run(["git", "rev-parse", "--git-path", "index"], capture_output=True,
+                            timeout=120, env=env)
+    if result.returncode != 0:
+        raise Refusal(P_GIT)
+    return os.path.realpath(result.stdout.decode("utf-8", "surrogateescape").rstrip("\n"))
+
+
+def check(base, main, specs):
+    # Both refs resolved before anything else, so a fetch that left no main
+    # refuses here rather than only on the patch that happens to add a number.
+    for ref in (base, main):
+        git("rev-parse", "--quiet", "--verify", ref + "^{commit}")
+    all_changes = changes(base)
+    check_spellings(specs, all_changes)
+    for spec in specs:
+        check_directory(base, main, spec, all_changes)
+
+
+def main(argv):
+    if len(argv) != 3:
+        sys.stderr.write("usage: GIT_INDEX_FILE=<index> agent-migration-check <base> <main>\n")
+        return 2
+    try:
+        specs = load_config(CONFIG)
+        if not specs:
+            print("migrations: no migration directory is configured in .github/agent-migrations")
+            return 0
+        # The real index of a clean checkout IS the base: read without the
+        # throwaway one, every patch would look like it touched nothing.
+        index = os.environ.get("GIT_INDEX_FILE", "")
+        if not index or not os.path.isfile(index):
+            refuse(P_GIT, "GIT_INDEX_FILE names no throwaway index")
+        if os.path.realpath(index) == real_index():
+            refuse(P_REAL_INDEX, "GIT_INDEX_FILE is %s" % index)
+        check(argv[1], argv[2], specs)
+    except Refusal as refusal:
+        output = os.environ.get("GITHUB_OUTPUT")
+        if output:
+            with open(output, "a", encoding="utf-8") as fh:
+                fh.write("problem=%s\n" % refusal)
+        sys.stderr.write("refused: %s\n" % refusal)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
