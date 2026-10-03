@@ -11,7 +11,7 @@ these cost to learn.
 | ----- | ----------- | ------ |
 | `.githooks/` | Git itself | Every client — Claude Code, Codex, a terminal, an IDE, an agent nobody planned for |
 | `.claude/hooks/` | Claude Code | Claude Code sessions only |
-| Permission allowlist | Claude Code | Which commands run without asking a human |
+| Permission rules | Claude Code | Which commands run without asking a human (`allow`), and which credential paths `Read` refuses (`deny`, `docs/secret-dump-guard.md`) |
 
 The lower a guard sits, the more clients it covers. That is why branch
 protection lives in Git and not in an agent hook.
@@ -21,14 +21,23 @@ protection lives in Git and not in an agent hook.
 Two behaviours decide what the guard has to cover, and both are easy to get
 wrong by reading the allowlist as a set of substrings.
 
-**A trailing wildcard requires the space before it.** `Bash(git diff:*)` is
-equivalent to `Bash(git diff *)`, and the space is part of the rule. So:
+**How a rule ends decides what it matches.** `:*` and a space before `*` are a
+prefix that stops at a word boundary — `Bash(git diff:*)` is equivalent to
+`Bash(git diff *)`, and the space is part of the rule. A bare trailing `*` is a
+plain string prefix. A rule with **no** trailing wildcard is an exact match, not
+a prefix. So:
 
 | Rule | Matches | Does not match |
 | ---- | ------- | -------------- |
 | `Bash(git diff:*)` | `git diff`, `git diff --stat` | `git difftool` |
 | `Bash(git fetch:*)` | `git fetch origin`, `git fetch --all` | `git -c core.pager=x fetch` |
 | `Bash(ls*)` — no space | `ls -la`, `lsof` | |
+| `Bash(git fetch)` — no wildcard | `git fetch` | `git fetch origin`, `git fetch --upload-pack=<cmd>` |
+
+The last row is the one an instrument gets wrong in the dangerous direction:
+read as a prefix, an exact rule makes a form look auto-approved when it prompts,
+which overstates the guard's mandatory surface. `.claude/bin/allowlist-reach`
+reads each rule by its ending, and its suite pins the exact case.
 
 The consequence worth holding on to: a command that does not *begin* with an
 allowlisted prefix prompts a human, whatever dangerous option it carries.
@@ -55,8 +64,11 @@ git can execute something" failed three review cycles in a row. "Every way a
 command the allowlist auto-approves can execute something" is a list you can
 finish, because the allowlist is short and you wrote it.
 
-Measured on this repo, against the fourteen git forms below — every one of which
-runs a command, and all of which were reproduced doing so:
+Measured on this repo, against the seventeen forms below — every one of which
+runs a command, and all of which were reproduced doing so. **Not only git**:
+the table was git-only for three cycles while the sentence it supports is about
+the whole allowlist, so its answer was measured over a narrower population than
+the claim — the mismatch AGENTS.md § Conventions names, in the file that names it.
 
 | Form | Auto-approved? |
 | ---- | -------------- |
@@ -74,14 +86,51 @@ runs a command, and all of which were reproduced doing so:
 | `git filter-branch --tree-filter '<cmd>'` | no |
 | `git config core.sshCommand '<cmd>'` | no |
 | `GIT_SSH_COMMAND='<cmd>' git fetch ssh://…` | no |
+| `rg --pre <script> <pattern> <file>` | **yes**, via `Bash(rg:*)` — and the guard blocks it |
+| `rg --hostname-bin <script> …` | **yes**, same rule — guard blocks it |
+| `gh api -X POST /repos/o/r/git/refs` | no |
 
-**Two** are auto-approved — the option and its abbreviation, which git treats as
-the same option and the counting must too — and the hook blocks both. The other
-twelve do not begin with an allowlisted prefix, so they prompt a human, which is
-where an irreducibly dangerous command belongs.
+**Four** are auto-approved — two git forms (an option and its abbreviation, which
+git treats as the same option and the counting must too) and two ripgrep forms
+— and the guard blocks all four. The other thirteen do not begin with an
+allowlisted prefix, so they prompt a human, which is where an irreducibly
+dangerous command belongs. ripgrep, unlike git, refuses abbreviations, so the
+two exact names are the whole of it there.
 
-Those two are the guard's whole mandatory surface. Everything else it blocks is
-defence in depth.
+Both are matched in **option position only**. `rg -- --pre file.txt` and
+`rg -e --pre file.txt` are literal searches for the string `--pre`, they execute
+nothing, and the ripgrep manual names those two as the way to search for a
+dash-leading pattern — the guard blocked both until it learned to read operands:
+stop at `--`, and skip what an option consumes. The value-taking option set is
+measured rather than remembered, because over-listing it would skip a real
+`--pre`:
+
+```bash
+rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"
+```
+
+14 short and 35 long, on ripgrep 14.1.1.
+
+Those four are the guard's whole mandatory surface **as measured**, and that
+qualifier is the honest part. The table probes *forms*, and its seventeen forms
+concentrate on two prefixes — `git fetch` and `rg` — out of everything
+`.claude/settings.json` allowlists. Every other rule — the rest of `git`,
+`gh pr`, `gh issue`, the `terraform` and `.claude/bin/tf-apply` prefixes, and
+`.claude/bin/codex-run` — has no probe, so it is **unmeasured, not clean**. The
+exact count is not written here on purpose: it already went stale once, when
+the `tf-apply` prefixes joined the allowlist and this sentence did not.
+`.claude/bin/allowlist-reach` prints the current count and the exact list.
+Widening the probe is how the unmeasured share shrinks; until it does, the claim
+these four bound is a claim about `git fetch` and `rg`.
+
+**Gaps deliberately not guarded, and the reason is the same for all of them:**
+`terraform` is allowlisted at six prefixes and terraform executes programs —
+a `data "external"` block runs one at plan time, and `init` fetches and runs
+provider binaries — but through the configuration and the working directory
+rather than through a flag anyone typed, and AGENTS.md § Infrastructure requires
+running `plan` and `validate`. A guard reading a command line cannot separate
+that from the intended use. Naming it is the alternative to a guard that claims
+a surface it does not cover.
 
 The instrument, re-runnable: `.claude/bin/allowlist-reach` prints this table from
 `.claude/settings.json`, so a project that widens its allowlist gets its own
@@ -99,18 +148,168 @@ stops the next person checking.
 
 | Hook | Event | Blocks |
 | ---- | ----- | ------ |
-| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Destructive commands, publishes, Git-hook bypasses, git options and config keys that name a program, writes to secret files, writes outside the project |
+| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Destructive commands, publishes, Git-hook bypasses, git options and config keys that name a program, writes to secret files outside a lot worktree, writes outside the project |
+| `block-secret-dump.py` | PreToolUse `Bash`, as `python3 -I` | A command that could print a credential file — `docs/secret-dump-guard.md` |
 | `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | An `ExitPlanMode` with no finished Codex challenge behind it |
 
-Both **fail open** when `jq` is missing. Every tokenised Bash check additionally
-needs `python3` and fails open without it, `rm -rf /` included, printing a
-`systemMessage` so the failure is visible rather than silent. The two substring
-lists — the SQL patterns and the fork bomb — keep working without `python3`,
-which means what the guard retains in that state is its false positives rather
-than its true positives.
+The two shell hooks **fail open** when `jq` is missing. Every tokenised Bash
+check in the blocker additionally needs `python3` and fails open without it,
+`rm -rf /` included, printing a `systemMessage` so the failure is visible rather
+than silent. The two substring lists — the SQL patterns and the fork bomb — keep
+working without `python3`, which means what the guard retains in that state is
+its false positives rather than its true positives. The secret-file name check
+falls back to an ASCII fold without `python3` (§ The fold). The secret-dump
+guard needs no `jq`, cannot start without `python3`, and fails open, visibly, on
+any exception; its own doc has the detail.
+
+**A Git-hook bypass is matched the way git parses it.** git accepts any
+unambiguous abbreviation of a long option, so `git commit --no-veri` skips the
+hooks exactly as `--no-verify` does; the blocker matches every abbreviation
+from `--no-` on (`hooked_match`), and the ambiguous ones git itself rejects
+over-block only spellings that do not work. `-n` is `--no-verify` for `commit`
+and for `am`, alone or bundled in a short cluster; for `push` it is
+`--dry-run` and for `merge` `--no-stat`, so it is not refused there
+(`HOOKED`). The value of a free-text option — a `commit` or `merge` message,
+file or template (`HOOKED_TEXT_OPTS`) — is skipped, because git takes it as the
+value and not as an option: `git commit -m --no-veri` commits with that
+subject, and `git commit -m x --no-veri` is refused.
 
 `ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` widens
 the write boundary. Do not edit the script for that.
+
+**A secret-bearing filename** (`.env` and its variants, `credentials.json`, an
+SSH key, `.netrc`, `secrets.yml`) is refused for `Edit` and `Write` — except
+inside a lot's worktree, where it is allowed. `make lot` hands that worktree a
+copy of those files at creation, and AGENTS.md pipeline step 1 then requires
+giving each lot its own ports and database, which can mean writing the copy;
+the tree is gitignored and is removed with the lot. The repo-root file, the one
+carrying the real credentials, stays refused.
+
+**The name is matched folded** (§ The fold), for the reason
+`.github/agent-write-boundary` folds its own deny core: on a case-insensitive
+macOS or Windows clone `SECRETS.YML` and `secrets.yml` are one file, and the
+exact comparison this replaced allowed the first spelling straight onto the real
+credentials, no worktree involved.
+
+Three shapes of the exemption are worth knowing, because a lexical version had
+two demonstrated escapes and one demonstrated false refusal:
+
+- **Physical paths decide it.** The write's parent directory is resolved with
+  `cd … && pwd -P` and compared against the resolved worktree root, and the leaf
+  must be neither a symlink nor a hard link. A lexical match let
+  `worktrees/lot-a/link-out/.env` and a `worktrees/lot-a/.env` symlinked to the
+  root file through to rewrite the real credentials — both scored `rc=0` on that
+  version. A hard link is the same inode with none of the tells, and `cp -l`
+  plants one, so a leaf with more than one link gets no exemption; a copied env
+  file has exactly one. A parent that does not exist yet resolves to nothing and
+  gets no exemption either: fail closed, and no existing secret file lives at
+  such a path anyway.
+- **The project root can be the worktree.** Step 1 says to run every command
+  from inside it, so `CLAUDE_PROJECT_DIR` is often the lot's own root and there
+  is no `worktrees/` segment below it to match. Nothing read out of `.git`
+  settles this on its own, because every file under it is writable by the very
+  tool the check governs: matching a `gitdir:` line for `/worktrees/` exempted
+  any root that claimed one, and asking git instead was no better — a single
+  `Write` of `.git/gitdir` in an ordinary checkout made git's own back-pointer
+  name that checkout, and the root file went from `block` to `allow`. So two
+  independent things must agree. The **path**, which no agent can choose: step 1
+  puts every lot at `<repo>/worktrees/<name>` and forbids anywhere else, and a
+  real worktree parked elsewhere is refused rather than trusted. And **git**: a
+  `.git` that is a *file* — a main checkout's is a directory, and `Edit`/`Write`
+  cannot replace a directory with a file — whose admin dir carries a `gitdir`
+  back-pointer naming this very root, which rejects a `.git` file pointing at
+  somebody else's admin dir.
+- **It is anchored to this project.** Someone else's `worktrees/` tree — under
+  `/tmp`, say, which the write boundary allows on its own account — is not a lot
+  of ours and is refused.
+
+The whole exemption is computed only when the filename is protected, which is
+almost never: it forks `git` and `find`, and a hook pays that on every matching
+tool call. `git` runs rarer still — only when the project root's own path
+carries a `worktrees/` segment.
+
+Copying the files in is `.claude/bin/lot`'s job, behind `make lot`: it copies
+the gitignored `.env` and `.env.*` files of the repo root into the new worktree
+and nothing else, with the keys in `LOT_ENV_STRIP` removed (AGENTS.md pipeline
+step 1). So no `cp` rule is allowlisted, in `.claude/settings.json` or in
+`.codex/rules/default.rules`: a `cp .env` prefix once auto-approved that copy,
+and with it a write of credential content to any destination, which nothing
+bounded. A `cp` by hand now prompts, and `make lot` is not allowlisted either.
+
+**Three refusals of legitimate work, all fail-closed and all deliberate**, since
+the block message names the exemption but not which condition failed: a parent
+directory that does not exist yet (create it first — `Write` would have created
+it), a worktree outside `<repo>/worktrees/`, and `git` failing or absent (a
+container, a stripped `PATH`, `safe.directory` on a worktree owned by another
+uid) when the project root *is* the worktree. The exemption is a convenience;
+losing it costs a prompt, not the work.
+
+**A project root with no `.git` at all is outside the guarantee.** Every file git
+reads to answer "is this a linked worktree" is one an agent can write, so where
+`.git` does not already exist as a directory, a fabricated git dir plus a `.git`
+file forges the answer — the path condition then carries the whole check, and it
+holds only because an agent cannot move its own project root. It does not arise
+in a clone of this skeleton: AGENTS.md § Setup opens with `git config
+core.hooksPath .githooks`, so the root is a repo and its `.git` is a directory.
+
+**The bound, stated rather than implied:** this check governs `Edit` and `Write`,
+so what it refuses is those two tools. A link or a `.git` file planted through
+Bash — or a link planted between the check and the write — is outside it, and
+always was: `cp`, `mv` and `ln` reach a secret file directly, and no path check
+run before a write can see one appear after it. Bash is the other layers' job,
+and for a secret file it is the human's prompt.
+
+## The fold
+
+The secret-file check and the agent lane's write boundary compare names after
+the same fold: **NFKC, then Unicode casefold**. An ASCII `tr` was one
+filesystem short — APFS folds case the Unicode way, opening a name spelled with
+`ſ` as if it were `s`, the Kelvin sign as `k` and the `ﬆ` ligature as `st`, so
+`.env.ﬆaging` stayed writable under the ASCII fold. NFKC also merges forms APFS
+keeps apart, fullwidth letters among them: an over-block, on purpose, in the
+direction a guard should err. Both suites pin the other half too — a name that
+merely resembles a protected one stays allowed.
+
+The two guards differ on what happens without `python3`, deliberately:
+
+- **The hook falls back to ASCII `tr`**, keeping its fail-open posture: ASCII
+  case spellings stay blocked, **Unicode spellings are not**. A broken guard
+  must not brick a session.
+- **The write boundary fails closed** and refuses the whole patch. It is the
+  lane's write boundary in CI, where a fallback would let every Unicode
+  spelling of the deny core through.
+
+The boundary also reads `.github/agent-denied-names`, a project-owned list of
+names refused at any depth. Its grammar, its fail-closed parsing and why it is
+read from beside the script are in `docs/agent-loop.md` § The write boundary,
+and why the patch is never applied to the worktree.
+
+The lane's epic planner, `.github/agent-plan-epic`, compares under the same
+fold when it decides that two lots' `### Owns` entries overlap and that an
+entry names an integrator path, so two spellings of one file on a
+case-insensitive clone are one claim. What the boundary would refuse it does
+not re-derive: it runs the boundary itself over each lot's declared paths
+(`docs/agent-loop.md` § Epic mode). It folds a claim the same way before
+comparing it with any lot's `### Owns`, the integrator paths and the reserved
+paths of a lot still due. `.github/agent-migration-check` folds too: a patch
+path that spells a configured migration directory another way is refused
+(`docs/agent-loop.md` § Append-only migration directories).
+
+## `python3` runs isolated
+
+**Every `python3` a guard runs is `python3 -I`.** Plain `-c` puts the working
+directory first on `sys.path`, and in the agent lane that directory is a
+checkout the model can write: a planted `shlex.py` or `unicodedata.py` ran
+inside the hook, with the model credential in its environment, and flipped
+`rm -rf /` to allowed. The hook suite plants both and pins that neither runs;
+the boundary suite plants a `unicodedata.py` and pins the same. The secret-dump
+hook is a Python file of its own, so `.claude/settings.json` registers it as
+`python3 -I`, and its suite plants a `shlex.py` and pins that it does not run.
+
+The same class is closed wherever a `python3` would start in a checkout it does
+not trust: `gate.yml` runs `python3 -m pip` from `runner.temp` (a `pip.py` at a
+pull request's root would otherwise run there), the workflow suite runs from
+`/`, and `make doctor` probes PyYAML from `/`.
 
 ## Named gaps, asserted by the suite
 

@@ -1,0 +1,14 @@
+# The OpenRouter models this repository's agent lane may use (docs/agent-loop.md).
+# One OpenRouter model id per line, `vendor/model[:variant]`; `#` starts a
+# comment. Read by .github/agent-select-runtime, which picks the implementer,
+# and by .github/agent-openrouter-review, which picks the second reviewer.
+#
+# The first entry is the default when neither an `agent:model:*` label nor the
+# OPENROUTER_DEV_MODEL repository variable names one, and the default reviewer
+# when OPENROUTER_REVIEW_MODEL is unset. A label or a variable naming a model
+# absent from this file is refused before any model is paid for: a label anyone
+# with triage access can apply is not a way to choose what the key is billed for.
+#
+# The default, per the OpenRouter models API and models.dev's openrouter
+# catalogue on 2026-09-28, which OpenCode 1.18.33 resolves `--model` against.
+openai/gpt-5.3-codex

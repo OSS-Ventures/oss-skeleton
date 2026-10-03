@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Choose which implementer runs an agent:go issue, before anything is paid for.
+
+    ISSUE_LABELS='["agent:go", …]' [OPENROUTER_DEV_MODEL=…] \\
+        python3 -I .github/agent-select-runtime .github/agent-openrouter-models
+
+Writes `runtime=claude|openrouter` and, for openrouter, `model=<id>` to
+$GITHUB_OUTPUT. A refusal writes `problem=<sentence>` instead, prints it on
+stderr and exits 1 — `report` then says it on the issue, and no model ran.
+
+The rules (docs/agent-loop.md § Choosing the implementer):
+  * at most one `agent:runtime:*` label; none means claude; a value other than
+    claude or openrouter is refused;
+  * at most one `agent:model:*` label, refused under the claude runtime (whose
+    model is pinned in the workflow), and its value must be an entry of the
+    allowlist file;
+  * without a model label, OPENROUTER_DEV_MODEL, which must ALSO be an entry of
+    the allowlist — else the allowlist's first entry.
+
+Labels arrive through the environment, never interpolated into a `run:` block.
+"""
+import json
+import os
+import re
+import sys
+
+RUNTIME_PREFIX = "agent:runtime:"
+MODEL_PREFIX = "agent:model:"
+RUNTIMES = ("claude", "openrouter")
+# An OpenRouter id is `vendor/model`, optionally with a `:variant`. Anything else
+# on an allowlist line is a typo that would otherwise reach `--model` verbatim.
+MODEL_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._:-]*$")
+
+
+class Refusal(Exception):
+    pass
+
+
+def read_allowlist(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError as exc:
+        raise Refusal("the model allowlist `%s` could not be read (%s)" % (path, exc.strerror))
+    models = []
+    for line in lines:
+        entry = line.split("#", 1)[0].strip()
+        if not entry:
+            continue
+        if not MODEL_ID.match(entry):
+            raise Refusal("the model allowlist `%s` has a malformed entry `%s`" % (path, entry[:60]))
+        models.append(entry)
+    if not models:
+        raise Refusal("the model allowlist `%s` names no model" % path)
+    return models
+
+
+def labels_from(raw):
+    try:
+        labels = json.loads(raw or "[]")
+    except ValueError:
+        raise Refusal("the issue labels could not be read")
+    if not isinstance(labels, list) or not all(isinstance(x, str) for x in labels):
+        raise Refusal("the issue labels could not be read")
+    return labels
+
+
+def valued(labels, prefix, kind):
+    values = [label[len(prefix):] for label in labels if label.startswith(prefix)]
+    if len(values) > 1:
+        raise Refusal("the issue carries %d `%s*` labels; it may carry at most one %s label"
+                      % (len(values), prefix, kind))
+    return values[0] if values else None
+
+
+def select(labels, dev_model, allowlist):
+    runtime = valued(labels, RUNTIME_PREFIX, "runtime")
+    model_label = valued(labels, MODEL_PREFIX, "model")
+    if runtime is None:
+        runtime = "claude"
+    if runtime not in RUNTIMES:
+        raise Refusal("`%s%s` names no runtime this lane has; use `%sclaude` or `%sopenrouter`"
+                      % (RUNTIME_PREFIX, runtime[:40], RUNTIME_PREFIX, RUNTIME_PREFIX))
+    if runtime == "claude":
+        if model_label is not None:
+            raise Refusal("`%s%s` applies only under `%sopenrouter`; the Claude runtime's model is "
+                          "pinned in the workflow" % (MODEL_PREFIX, model_label[:40], RUNTIME_PREFIX))
+        return {"runtime": "claude"}
+    models = read_allowlist(allowlist)
+    if model_label is not None:
+        if model_label not in models:
+            raise Refusal("`%s%s` is not in `.github/agent-openrouter-models`"
+                          % (MODEL_PREFIX, model_label[:40]))
+        return {"runtime": "openrouter", "model": model_label}
+    dev_model = (dev_model or "").strip()
+    if dev_model:
+        if dev_model not in models:
+            raise Refusal("the `OPENROUTER_DEV_MODEL` variable names `%s`, which is not in "
+                          "`.github/agent-openrouter-models`" % dev_model[:60])
+        return {"runtime": "openrouter", "model": dev_model}
+    return {"runtime": "openrouter", "model": models[0]}
+
+
+def write_output(pairs):
+    target = os.environ.get("GITHUB_OUTPUT")
+    lines = "".join("%s=%s\n" % (k, v.replace("\n", " ")) for k, v in pairs.items())
+    if target:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(lines)
+    else:
+        sys.stdout.write(lines)
+
+
+def main(argv):
+    if len(argv) != 2:
+        sys.stderr.write("usage: agent-select-runtime <model-allowlist>\n")
+        return 2
+    try:
+        chosen = select(labels_from(os.environ.get("ISSUE_LABELS")),
+                        os.environ.get("OPENROUTER_DEV_MODEL"), argv[1])
+    except Refusal as refusal:
+        write_output({"problem": str(refusal)})
+        sys.stderr.write("refused: %s\n" % refusal)
+        return 1
+    write_output(chosen)
+    print("runtime: %s%s" % (chosen["runtime"],
+                             " (%s)" % chosen["model"] if "model" in chosen else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

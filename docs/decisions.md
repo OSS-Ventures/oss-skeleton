@@ -887,6 +887,767 @@ own, so they are unreviewed by anything but the referee and the suite. Named in
 the PR's `## Limitations` rather than left for a reader to infer from the commit
 order.
 
+## The blocker refused the pipeline, and the first fix opened a hole
+
+`git -c <key>=<value>` before a subcommand is git config. The blocker scanned
+**every** token for `-c`, so it read the `-c` in `git switch -c <branch>` as a
+config key and denied it — while pipeline step 1 opens with "Always branch."
+
+The shape mattered more than the bug. `git checkout -b` uses a different letter
+and worked, so an agent hits the wall once, learns a synonym and moves on:
+nothing is reported, the guard looks effective, and what it taught was a
+rewording. That is § Hooks on guards firing on prose, arriving from the other
+side — the cost is not a false positive anyone escalates, it is a rule quietly
+routed around.
+
+**The first fix exempted everything after the subcommand, and that was false.**
+Three escapes were reproduced against it, all executing:
+
+```
+git clone -c protocol.ext.allow=always "ext::sh -c <script>" dst
+git clone -c core.sshCommand=<script> ssh://git@127.0.0.1/x/y dst
+git --attr-source HEAD -c "alias.pwn=!touch <path>" pwn
+```
+
+`git clone -c` **is** git config — applied per git-clone(1) "immediately after
+the repository is initialized, but before the remote history is fetched", early
+enough for `core.sshCommand`, `alias.*` and `protocol.ext.allow` to run a
+command. And `--attr-source` was missing from the table of global options taking
+a separate value, so its value was misread as the subcommand and the scan window
+collapsed to nothing.
+
+The second fix named the exempt side — `SUB_C_IS_ARGUMENT = {switch, branch,
+commit}` — and claimed that a subcommand nobody thought of was therefore scanned
+by default and that the misidentification now failed closed. **Both halves of
+that sentence were false**, and the next cycle measured it:
+
+```bash
+git help -a | awk '/^   [a-z]/{print $1}' | while read -r c; do
+  git "$c" -h 2>&1 | grep -qE '^ +-c(,| )' && echo "$c"
+done
+```
+
+names thirteen subcommands on git 2.50.1 - `am annotate blame branch clone
+commit diff-tree grep help ls-files shortlog stripspace switch` - and
+`log`/`show`/`diff` take `-c` for combined diffs without documenting it, so the
+population is sixteen. Feeding each of the sixteen to the previous guard refuses
+thirteen; `clone` is a correct refusal, so **twelve** ordinary commands were
+wrongly refused, and `git log -c`, `git show -c` and `git diff -c` sit under
+prefixes `.claude/settings.json` auto-approves - the friction landing exactly
+where the agent is told not to expect any: the same rewording dynamic, arriving
+on a different letter.
+
+It also **failed open**, which is the part the sentence got backwards. A global
+option missing from the separate-value table has its value read as the
+subcommand, and an attacker picks that value — so it can be made to land in the
+exempt set:
+
+```
+git --shallow-file switch clone -c protocol.ext.allow=always ext::<script> dst
+```
+
+git eats `switch` as the option value, so its real subcommand is `clone` and the
+config applies; the guard read `switch` as the subcommand and stopped scanning.
+Reproduced executing. Naming the exempt side is what turned a missing table
+entry from a mis-scan into a bypass.
+
+What replaced it states the **config** side instead, which is one entry and
+measurable: `SUB_C_IS_CONFIG = {clone}`. Of the thirteen, only `clone` means
+config. `--shallow-file` joined the table in the same pass, but the point is
+that it no longer has to be complete for the guard to fail closed.
+
+The lesson is not "prefer allowlists" — both versions were allowlists. It is
+that **an allowlist has a safe side, and which side you enumerate decides the
+failure direction.** Enumerate the side whose members are dangerous, never the
+side whose members are exempt.
+
+The suite carries both directions, because a fix for a false positive is exactly
+where a false negative gets introduced — that has now happened twice here, once
+in each direction.
+
+## A suite that asserts shape needs the shape to be small, not the list to be long
+
+The workflow assertion suite was rewritten once already, after 28
+presence-of-string checks reported 28/28 on six workflows that each broke an
+invariant they claimed to hold. The rewrite made them structural — parse the
+YAML, resolve guards on the job that carries the credential, check step order —
+and a fourth review cycle still landed **sixteen** one-line mutations of the
+workflow that it scored green on. Four shapes, and each one is the same mistake:
+
+| Mutation | Why it passed |
+| -------- | ------------- |
+| `env git push origin HEAD:refs/heads/main` beside the legitimate push | the push collector was anchored on `toks[0] == "git"`, so a wrapped push never entered the list every refspec assertion hangs off — while the legitimate push kept that list non-empty |
+| `gh pr merge --admin`, `gh api --method PUT .../contents/x -f branch=main`, `gh api graphql` with a `createRef` mutation | one regex refused the refs API. `contents: write` also grants the Contents API, the merges API, tags, releases and GraphQL |
+| `- uses: some/action@<sha>` added to the write job | scored **72/70** — it gained two passes for being SHA-pinned, while putting third-party code in the job holding the push token |
+| a second `git apply --cached` in the step that builds the commit | it *is* `--cached`, it is not `checkout-index`, and the order check is step-granular, so nothing noticed the index gaining paths after the boundary read it |
+
+The fix is not sixteen more assertions. Three of those four are enumeration
+problems — the same one `.github/agent-write-boundary` refuses to take on — and
+the answer is the same: **allowlist what the job needs.** Two actions, two `gh`
+subcommands, no wrapper, no shell indirection, and nothing writing the index
+after the boundary. Four positive constraints replace an open-ended list of
+routes.
+
+Refusing indirection is also what made the first row cheap. The obvious fix was
+to resolve wrappers the way `command_at()` in the blocker does — but the blocker
+has to, because it judges commands a human typed. A suite judges a file under
+review, and a file can simply be **required** to write its commands plainly. The
+mutation then fails on the construct rather than on where the construct led.
+
+One assertion in this pass was itself written wrong in the same style it was
+fixing: `"GH_REPO" in scope_text(...)` is a substring test, and `GH_REPO_UNUSED:
+x` satisfied it while setting nothing. Caught by mutating the assertion rather
+than the code it guards, which is the only thing that finds this class.
+
+## The job that reports failures could not report anything
+
+`gh` resolves the repository from a git remote. The reporting job has no
+checkout — deliberately, it holds `issues: write` and must hold nothing else —
+and `GITHUB_REPOSITORY`, which Actions sets for every job, is **not** a variable
+`gh` reads. So every command in it exited on `not a git repository`: the one job
+whose whole purpose is making a failure visible failed itself, on every run, in
+every project.
+
+Nothing caught it because nothing had ever run, and the two guard suites both
+asserted the job's *permissions* rather than whether its commands could work.
+`GH_REPO` is one line; the assertion that any job running `gh` without a
+checkout sets it is the durable half.
+
+The general shape is worth keeping: **a guard reviewed only for what it forbids
+is not reviewed.** Every check in these suites was about denying something, and
+the failure was a job that denied correctly and did nothing.
+
+## Both fixes solved the instance at the granularity the instance was found at
+
+Cycle 4 closed sixteen mutations of the workflow. Cycle 5 reopened two of them
+with one line each, and the shape is the same both times: the fix was written at
+the granularity of the example, not of the property.
+
+| Cycle 4 fix | What reopened it |
+| ----------- | ---------------- |
+| enumerate the wrapper binaries — `env`, `sh -c`, `xargs`, an absolute path | `G=git; $G push origin HEAD:refs/heads/main`. A variable is not a wrapper, and the literal `git` never appears in command position, so the push never entered the list every refspec assertion hangs off. `g"h" pr merge` does it with a quote instead |
+| compare step indices: no index write after the boundary step | a second `git apply --cached` appended to the boundary step **itself**. Both indices are that step, `3 <= 3` holds, and it scored **77/0** — a pass MORE than clean, because the extra apply also satisfied the every-apply-is-cached loop |
+
+The property in each case is one level below where the fix was written: the
+command *word*, not the command's wrapper; the *line*, not the step. Writing the
+check at the property's granularity closes the class and is no bigger:
+
+- each `run:` line is lexed, split on the shell operators, and the command word
+  of each segment must be in a small allowlist. shlex normalises `g"h"` to
+  `gh`, and `$G` is a word no allowlist contains.
+- index writes and boundary reads are numbered by line across the whole job.
+
+It also fixed a false positive the enumeration had introduced. Testing *every
+token* rather than the command word refused `echo Built from the verified tree
+in record time` for containing `time`, and `command -v gh` for containing
+`command` — the guard-fires-on-prose failure AGENTS.md § Hooks names, in the
+suite written to enforce it.
+
+Two smaller things came from the same pass. `container:`, `services:` and a
+job-level `defaults: run: shell: python` were unasserted, and any of the three
+puts code the maintainer does not control, or a language the suite cannot read,
+into the job holding the write token. And credential *identity* had been fixed
+for the action input `github_token` only, leaving `GH_TOKEN: ${{ secrets.AGENT_PAT }}`
+on the step that runs `gh pr create` — the same defect one key away, which is
+what a fix written for one occurrence looks like.
+
+## The instrument was measured over a narrower population than the sentence it supports
+
+`.claude/bin/allowlist-reach` answers "which command-executing forms does the
+allowlist auto-approve", and AGENTS.md § Hooks sets the guard's completeness
+target by that answer. Its table held fourteen **git** forms and nothing else,
+while `.claude/settings.json` also auto-approves `rg`, `gh` and four `terraform`
+subcommands. So it reported `2 of 14` and the sentence read as though it covered
+the allowlist.
+
+It does not. `rg --pre <script> <pattern> <file>` executes the script once per
+file searched, `--hostname-bin` likewise, and `Bash(rg:*)` auto-approves both —
+inside the mandatory surface, not defence in depth. Reproduced executing on
+ripgrep 14.1.1. The guard had no `rg` branch at all: its command-executing-option
+logic sat behind `if word != "git": continue`.
+
+The table now probes seventeen forms across git, ripgrep and `gh`, and reports
+`4 of 17`. `terraform plan` is named as a gap rather than added as a row: it
+executes programs through a `data "external"` block in the working directory
+rather than through a flag, § Infrastructure requires running plan, and a guard
+cannot separate the two.
+
+The general lesson is the one AGENTS.md § Conventions already states and this
+repo keeps paying for: **name the population a number was measured over.** The
+figure was correct about git and wrong about the claim it was cited for, and
+nothing in "2 of 14" said which.
+
+## A figure copied into three files was wrong in all three
+
+Cycle 4 corrected two false measured claims and introduced a third. The count of
+ordinary commands the old guard refused appears in the guard, in its suite, and
+in this file — as **eight**, **ten** and **ten**. Measured by running the
+previous guard against each of the sixteen subcommands that accept `-c` on git
+2.50.1: thirteen refused, `clone` correctly, so **twelve**. None of the three
+figures matched any population; they were counted by eye off a subcommand list
+rather than by running the thing being described.
+
+The provenance command quoted beside them did not run either. `for c in $(git
+help -a); do git $c -h | …; done` iterates the prose words of the help header and
+prints `git: 'See' is not a git command`. The figure it was offered as evidence
+for was right; the command was not the way anyone got it.
+
+Two rules came out of it, both cheap:
+
+- **Run the command you are about to quote, in the state you are quoting it
+  from.** A provenance command that does not run is worse than none: it looks
+  checkable and is not.
+- **A measured figure lives in one place.** The other two now point at it.
+  AGENTS.md § Conventions already says a comment pointing at a named constant
+  cannot drift while a paraphrase does; a number is the same thing. The guard's
+  copy is a pointer now also because its comment sits inside a single-quoted
+  shell string, and the corrected command contains apostrophes.
+
+## A syntax error in a hook locks out every tool that could fix it
+
+Reached while writing the fix above. The blocker embeds its Python inside a
+single-quoted shell string, so one apostrophe in a comment ends the string and
+the script stops parsing. The hook is registered on `Bash|Edit|Write`, so all
+three then fail — including the edit that would repair the file. Recovery needed
+a human running `git checkout` outside the agent.
+
+`docs/guards.md` documents a fail-open path for a crash *inside* the Python. A
+syntax error in the shell around it has the opposite mode: it fails closed, on
+everything, until someone outside intervenes. `make harness` now runs `bash -n`
+over both hooks, so the harness that tests them refuses to call them well-formed
+when they are not. Writing a hook through a temp file checked with `bash -n`
+before it is moved into place is the other half, and that one is a habit rather
+than a mechanism.
+
+## Three checks, three parsers, and the two weaker ones each had a hole
+
+Cycle 5 replaced a text match with a lexer and closed two mutations. Cycle 6
+found that the lexer had been wired into **one** of the three checks in that
+section, and the other two kept their old readers:
+
+| Check | What it parsed with | What walked through |
+| ----- | ------------------- | ------------------- |
+| command allowlist | `command_words()` — shlex, split on operators, substitutions resolved | nothing |
+| the push refspec rules | a second raw `shlex.split` of the line | `echo $(git push origin $COMMIT:refs/heads/main)` — a plain `echo` to this reader, an allowlisted `git` to the one above. **143/0**, two passes more than clean |
+| index writes before the boundary | a raw regex, `git\s+(?:apply\|read-tree\|…)` | `git -c core.fileMode=false apply --cached .agent/second.patch` — the regex needs the words adjacent. **151/0** |
+
+The comment above the push parser already named the failure — *"enumerating
+ways to move a ref loses the same way the denylist of protected paths lost"* —
+and the code under it enumerated exactly one way. `git send-pack
+"$(git remote get-url origin)" HEAD:refs/heads/main` scored **142/0**, and
+`git rm --cached -r --ignore-unmatch .github` after the boundary read scored
+**142/0** while deleting the CI gate from the tree about to be pushed.
+
+The URL in that first form is load-bearing and was got wrong once here.
+`git send-pack origin …` **fails** — *"fatal: 'origin' does not appear to be a
+git repository"* — because `send-pack` is plumbing and does not read the remote
+nicknames. With the URL resolved it moves the ref, verified on git 2.50.1
+against a scratch bare repo, and `actions/checkout` leaves the job token in
+`.git/config` as an extraheader, so the transport is authenticated. A suite
+result is not an exploit until the command it let through actually runs.
+
+Two changes, and the second is what makes the first finite:
+
+- **one parse feeds all three checks.** Two readers of the same line that
+  disagree are a hole in themselves, independent of what either one misses.
+- **git subcommands are allowlisted**, the way `gh` subcommands already were:
+  `apply`, `commit-tree`, `diff-index`, `hash-object`, `push`, `read-tree`,
+  `write-tree`. With that set closed, the index-ordering check is complete
+  rather than hopeful — of the seven, only two write an index.
+
+The lesson is not "we missed `send-pack`". It is that **`gh` had been given an
+allowlist in cycle 4 and `git` had not**, in the same function, and nothing
+noticed for two cycles because the checks that were weaker were also the ones
+nobody re-read after the strong one was written.
+
+### The mutation harness reported five greens against the wrong tree
+
+Every mutation above was first run through a harness that copied the workflow
+into a scratch directory and invoked `bash <suite> <that directory>`. All five
+came back **141/0**, including `curl` and a bare `git push origin
+HEAD:refs/heads/main` that the suite demonstrably catches. The suite takes no
+argument: its line 22 is
+
+```bash
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+```
+
+so it had been re-reading the real repository each time and `sys.argv[1]` was
+ignored. Copying the suite itself into the scratch tree fixed it.
+
+What caught this was the **positive controls** — mutations that must fail. A
+harness with only negative cases is indistinguishable from a broken one, which
+is the fail-open shape AGENTS.md § Setup describes for the guards themselves.
+Two of them in every mutation run since.
+
+## A required check that is green because it ran nothing
+
+`gate.yml` asks `make gate-ready` and **skips** `make all` when the gate still
+holds placeholders, reporting success. That is deliberate: a permanently red
+check is one people learn to scroll past (§ Gate). It is also what made one
+sentence in § Autonomous agent false in exactly the projects least equipped to
+notice it: *"the bot does not run `make all`, `gate.yml` on the pull request is
+the run of record"*.
+
+The asymmetry is the point. A human author knows their own gate is unfilled. A
+bot pull request arrives at a reviewer with a green required check that ran no
+test and no coverage, and nothing anywhere says so — in a lane whose contract
+already leaves the production-diff and coverage obligations to that reviewer.
+
+So the lane refuses to start when `make gate-ready` fails, **before the model
+is invoked**, and says which targets are still placeholders. A project that has
+filled in `.github/agent-allowed-paths` but not the `Makefile` spends nothing
+finding out. The consequence worth stating: **this skeleton cannot run its own
+agent lane**, because its own gate is placeholders by design.
+
+Rejected: warning instead of refusing. The warning lands in the same job
+summary nobody reads, and the pull request still carries the green check.
+
+## The guard blocked the manual's own example
+
+`rg --pre <script>` executes that script, `Bash(rg:*)` auto-approves every form
+of `rg`, and cycle 5 added a branch that blocked `--pre` and `--hostname-bin`
+anywhere in the command. It scanned every token, so it also blocked:
+
+```
+rg -- --pre file.txt
+rg -e --pre file.txt
+```
+
+Both are literal searches that execute nothing, and the ripgrep manual names
+these two as *the* way to search for a pattern beginning with a dash. Verified
+matching on ripgrep 14.1.1. The guard then blocked the command written to
+verify it, mid-review — the guard-fires-on-prose failure AGENTS.md § Hooks
+describes, arrived at from the inside.
+
+The fix reads operands: stop at `--`, and skip what an option consumes. The
+value-taking set is measured rather than remembered, because over-listing it
+would skip a real `--pre`:
+
+```
+rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"
+```
+
+14 short and 35 long, on 14.1.1.
+
+What cycle 5 shipped was three blocking cases and three allowing cases, and the
+three allowing cases were all *ordinary* searches. None of them put the flag in
+a value position, which is the only place the difference lives. **An allow case
+that does not sit next to the block case tests nothing** — the two-input rule in
+§ Review cycle asks for the input that must remain allowed, not merely for an
+input that is allowed.
+
+## The guard stage was identified by the filename it mentions, not by what runs it
+
+The boundary invocation is a two-stage pipe, and the suite parsed it properly:
+the enumeration stage is checked for its command word (`git diff-index`), for
+four required flags, and for nothing following `HEAD`. The guard stage was
+checked for **containing** two path strings and for nothing coming from
+`.agent/`. Its first word was never looked at.
+
+| Guard stage | Suite | Effect |
+| ----------- | ----- | ------ |
+| `bash .github/agent-write-boundary .github/agent-allowed-paths` | 152/0 | the guard runs |
+| `echo .github/agent-write-boundary .github/agent-allowed-paths` | **152/0** | exits 0, ignores stdin, guard never runs |
+| `cat …` | **152/0** | the same |
+
+Identical to clean, and this suite's own header lists *"replacing the
+write-boundary step with an `echo`"* among the six mutations the 28-check
+version scored 28/28 on and that the rewrite exists to catch. It had been
+caught for one stage of the pipe and not the other, in adjacent lines.
+
+## A deny core nothing could test
+
+`agent-write-boundary.test.sh` ran its deny-core cases under the allowlist
+`src/ tests/ docs/`. Under that allowlist `Makefile`, `AGENTS.md`,
+`.gitattributes` and `.github/workflows/gate.yml` are refused **as not in the
+allowlist**, whether or not a deny core exists. Seven assertions that could not
+fail:
+
+| Mutation to the boundary | Suite before | Suite now |
+| ------------------------ | ------------ | --------- |
+| `DENY_CORE=("__never__")` — the whole root tier gone | 32/0 | 40/3 |
+| `.githooks` and `.codex` deleted from `DENY_ANYWHERE` | 32/0 | 42/1 each |
+| `.gitattributes` deleted | 32/0 | 38/5 |
+
+`.githooks` and `.codex` had **zero** occurrences in the test file. `.githooks/`
+is the only guard layer AGENTS.md § Hooks says covers every client, and it was
+protected by an untested list entry.
+
+The deny core exists precisely so a careless allowlist cannot grant these, so
+**the only test of it that can fail is one run against an allowlist that grants
+it**. The suite already had exactly one case in that shape, for `.github/`; it
+now has one per entry, plus the must-remain-allowed `src/Makefile` under an
+allowlist granting `src/`, because tier one is root-anchored on purpose.
+
+The general form, and it is the same as the mutation-harness lesson above: **an
+assertion is only worth its line if some reachable state makes it fail.** Adding
+a case is cheap; checking that the case can fail is the part that gets skipped.
+
+## Model-authored data was one command word away from being model-authored code
+
+`.agent/` is uploaded wholesale and downloaded into the write job's workspace.
+Two legitimate consumers read from it — `git apply` takes the patch, `gh pr
+create --body-file` takes the body — and the suite checked provenance on the
+boundary invocation line only. Elsewhere in the job:
+
+| Inserted into `publish` | Suite |
+| ----------------------- | ----- |
+| `bash .agent/setup.sh` | **153/0** — model-authored code, in the job holding `contents: write` |
+| `cat .agent/extra >> "$GITHUB_ENV"` | **153/0** — model-authored environment injection |
+
+Neither is in the file today; the gap was in the assertion. The rule is now the
+one sentence that was already true and unenforced: a path under `.agent/` is
+**data**, so it may be an argument to `git` or `gh` and never a program, a
+shell, or the input of anything else. The check reads the command word of the
+segment the path appears in — the same parse every other check in this section
+now shares — and refuses any word but those two.
+
+## Every signal the guard trusted was one the guarded tool could write
+
+`dangerous-actions-blocker.sh` refused `Edit`/`Write` on any file *named* like a
+secret, at any path. AGENTS.md pipeline step 1 hands every lot's worktree a copy
+of the gitignored env files and then requires giving each lot its own ports and
+database — so the guard forbade what the pipeline mandates, and the Bash route is
+closed too. Exempting the worktree took four attempts, and the first three were
+escaped in review before they shipped:
+
+| Version | What it trusted | What walked through |
+| ------- | --------------- | ------------------- |
+| lexical prefix on `worktrees/` | the path string | a directory symlink out of the worktree, and a leaf symlinked to the root file — `rc=0` on both |
+| physical paths, `pwd -P` plus `-L` | the resolved parent | a hard link: same inode, no tell, `cp -l` plants one |
+| the `.git` file's `gitdir:` line | a file inside the write boundary | one `Write` of `.git/gitdir` in an ordinary checkout, and the root file went from refused to allowed |
+| git's own back-pointer | git, reading files under `.git` | the same forge, since every file git reads is one `Write` can author |
+
+The pattern only became visible on the fourth pass: **a guard cannot establish
+identity from data the tool it guards can write.** What holds now is a
+conjunction of one thing the agent cannot choose — the project root's own path,
+which step 1 fixes at `<repo>/worktrees/<name>` — with one it cannot forge: a
+repository checkout's `.git` is a *directory*, and `Edit`/`Write` cannot replace
+a directory with a file. Where neither holds (a project root that is not a repo
+at all), `docs/guards.md` states the gap rather than implying it is covered.
+
+Two smaller things came out of the same run. Case-folding the filename comparison
+— on a case-insensitive clone `SECRETS.YML` opens the file `secrets.yml` names —
+silently unprotected the one **mixed-case entry** in the list it compares
+against, so the suite now asserts the *property* (every entry is lowercase) and
+not only the entry that broke. And the fixture that proved the symlink escape
+hard-linked its own root file, which raised that file's link count and made the
+symlink case pass on the link check whatever the path check did: a `pwd -P` to
+`pwd -L` regression scored green until the hard-link case was given a source file
+of its own. Same lesson as the deny core above, in a new place — an assertion is
+only worth its line if some reachable state makes it fail.
+
+## The lane closes lots after all: ownership proves scope, and a human chose to accept that
+
+The epic lane used to write `Refs`, never `Closes`, for every lot, and leave a
+human to close each one after reading what landed. The reason was sound: no job
+the lane runs can tell a complete lot from a partial one, and a `Closes` on a
+partial lot shuts a live plan the moment the pull request merges (§ Land). A
+single issue's pull request closed nothing either, unless the model's own body
+happened to say so — and a model's `Closes #99` was posted live, closing an
+issue nobody had decided to close.
+
+Reversed by human decision on 2026-10-01, adopting vela's rule. The lane now
+writes every closing line itself, from numbers (`docs/agent-loop.md` § Closing
+the issue): `Closes #<n>` on a single issue's pull request; `Closes #n` for a
+lot whose owned paths the patch touches; `Closes #<epic>` only when nothing the
+epic lists is left open as the body is composed. The model's closing keywords
+are rewritten to `refs`, entity and markup separators included.
+
+**What it costs, stated:** ownership proves scope, not completion. A builder
+that edited one path of a five-path brief closes its lot. Nothing in the lane
+can tell, and the issue closes on merge without a human having closed it.
+
+**What bounds it:** the merge is the human's, and every `Closes` acts only
+through it, so reading the lane's block is part of deciding the merge; the rule
+in § Land to reopen an issue closed wrongly still holds. A run whose model step did
+not finish closes nothing and opens as a draft. Every doubt about the epic —
+an unreadable task line, a foreign reference, a read GitHub refused — writes
+`Refs` with its reason. And the lane's single-issue `Closes` rests on a
+contract stated in `AGENTS.md` § Autonomous agent: an `agent:go` issue is one
+pull request, and a plan spanning several is an epic.
+
+Rejected: rewriting every closing verb unconditionally, which Codex offered as
+the simpler option. It would mangle prose such as "this fixes the layout";
+requiring a reference after the verb, across any separator GitHub renders as a
+space, closes the demonstrated forms and keeps the prose.
+
+## The lane dispatches its own gate instead of waiting for the approval click
+
+A pull request opened with `GITHUB_TOKEN` gets its `pull_request` runs in an
+approval-required state. Measured on vela's PR #102: the run sat at
+`action_required`, and the pull request showed no check at all until somebody
+clicked "Approve workflows to run". Here, `gate.yml` had never run on a bot
+pull request without that click — so the sentence `AGENTS.md` carried, that
+`gate.yml` on the pull request is the run of record, described a run that did
+not start on its own.
+
+Decided by a human on 2026-10-01, adopting vela's design: a `checks` job holding
+only `actions: write` dispatches `gate.yml` on the branch `publish` pushed — a
+`workflow_dispatch` from `GITHUB_TOKEN` always creates a run. Three
+measurements on vela shaped it (`docs/agent-loop.md` has the detail):
+
+- **A bare `if:` never ran it.** The implicit `success()` reads every upstream
+  job, and two implementers are skipped on every run (vela run 36836058581).
+  The condition carries `!cancelled()`.
+- **A dispatched suite never enters the pull request's status-check rollup**
+  (vela PR #104). So the dispatched run posts its verdict as a commit status,
+  `gate (dispatched)`, from two jobs holding only `statuses: write`. That a
+  status shows there is GitHub's documented behaviour, not yet observed.
+- **The gate runs after `publish`**, so a failure is visible, not prevented:
+  vela's lane PR #118 opened with its lint job red.
+
+**What it costs, stated:** model-written code now runs in CI with no human
+having looked at it. What bounds it: no `gate.yml` job references a secret,
+every checkout persists no credential so a test cannot read the run's read
+token out of `.git/config`, every action is pinned to a commit SHA, the
+workflow file and the root `Makefile` cannot be changed by the lane's patch,
+and the only write permission sits on jobs that check nothing out. The
+dispatched run tests the branch head, not the merge with the latest default
+branch.
+
+Rejected: a `concurrency:` group on `gate.yml`. A group keeps at most one
+pending run and cancels the rest whatever `cancel-in-progress` says, so pushes
+to the default branch landing during a run would lose their gate.
+
+## Porting the skeleton: one marked block, not a second file
+
+Adopting or updating the skeleton in a project meant hand-merging `AGENTS.md`:
+skeleton rules and project values were one free text, with placeholders
+interleaved through the pipeline, the gate, TDD and the review thresholds. The
+`Makefile` had the same shape — the gate machinery beside the project's
+commands.
+
+The ask was to keep the skeleton's rules out of the project's `AGENTS.md`, in a
+file still read at session start. Three ways were weighed against what each
+agent actually loads, read from the vendors' docs on 2026-10-02:
+
+- **An `@import` of a skeleton file** — Claude Code expands `@path` in
+  `CLAUDE.md` and in `AGENTS.md`. Codex documents no import or include: it
+  concatenates the `AGENTS.md` files from the git root down to the working
+  directory, one per directory. Every other agents.md reader would see a line
+  starting with `@` and nothing else. Rejected: the rules would reach one tool.
+- **A per-machine install** — `~/.claude/rules/` and `~/.codex/AGENTS.md`,
+  the way ECC installs. Rejected: it does not travel with the repository, so
+  CI, the agent lane and every teammate who has not installed it lose the rules.
+- **One `AGENTS.md`, two owners** — the skeleton's text between
+  `<!-- skeleton:begin` and `<!-- skeleton:end` lines, every project value in
+  § Project above them, and `.skeleton/sync` replacing only the block. Chosen:
+  it is still the one file every reader loads natively.
+
+The same split was applied to the `Makefile` — `skeleton.mk` holds `all`,
+`gate-ready`, `doctor` and `harness`, the project's `Makefile` includes it — and
+to the rest of the tree through `.skeleton/manifest`: **owned** files are
+overwritten, **seeded** ones copied once. The workflows are seeded rather than
+owned because each carries the project's toolchain block, which is the
+remaining hand merge, stated in `AGENTS.md` § Port the skeleton into a project.
+
+Codex challenged the plan (thread `01a0fc15-20a7-7bf1-bf0e-723e1860243b`). What
+it changed: the sync refuses a dirty skeleton checkout, since the lock would
+otherwise name a commit that did not produce the copied bytes; refuses a
+target that is not a repository root; records each owned file's executable bit
+beside its hash, since a hook without it does not run; deletes an owned file
+the skeleton deleted, unless it was edited here; lists new files rather than
+pointing at `git diff`, which does not show them; flags a `Makefile` lacking the
+include; and `docs/decisions.md` became skeleton-owned, since the rules in the
+block cite it and a seeded copy never receives the entries they cite.
+
+What it raised and was not taken, with why:
+
+- **Separate `init`, `migrate` and `update` commands.** One command covers all
+  three; the one-time steps of a first sync — the old `Makefile`, a hand-merged
+  copy of the rules — are printed by it and stated in `AGENTS.md`.
+- **Staging in a temporary tree with rollback.** The target must start clean,
+  so git is the rollback; a failure prints the command.
+- **Workflows owned, with the toolchain moved to a project-owned composite
+  action.** Right direction, and the remaining hand merge is exactly there; it
+  rewrites the workflows the lane's structural suite asserts on, which is its
+  own change.
+- **Flagging extra files inside an owned directory.** A project adding its own
+  skill or hook beside the skeleton's is legitimate.
+- **A missing lock treated as drift.** A template copy has none until its first
+  sync, and `make harness` is green from the first copy; deleting the lock is a
+  visible diff, and the lane's write boundary refuses `.skeleton/`.
+
+`skeleton.mk` and `.skeleton/` joined the write boundary's root-only tier in the
+same change: splitting the `all` recipe out of `Makefile` would otherwise have
+moved it out of the deny core.
+
+**What this does not fix:** the block is still one file, read whole. Codex stops
+loading instructions at `project_doc_max_bytes`, 32 KiB by default per its docs,
+and this `AGENTS.md` is far past that (`wc -c AGENTS.md`), so Codex reads § Project
+and the start of the block, not the rest. § Project sits above the block for
+that reason. Bringing the block under the limit is separate work.
+
+The diff then went through `full-review` — door two, a new public interface —
+for the full three cycles, the Claude side on Opus. Every finding was confirmed
+and fixed with a test that failed first; none was refuted outright (the second cycle's were checked by those failing tests rather than cross-challenged). They share one
+class: **the sync's writes and deletions were bounded by the shape of a path,
+not by where it resolves.** In turn: a symlinked owned directory wrote into the
+user's `~/.claude`; an ignored destination was copied and never committed; a
+lock entry `../x` or `.git/HEAD` was deleted outside git's reach; a missing
+`shasum` wrote empty stamps that matched each other, disabling `--check`; and,
+introduced by a fix in the second cycle, a dangling symlink at an absent seeded
+path was written through, because the preflight and the copy decided "absent"
+with two different tests. What closed the class rather than the instance: one
+predicate for "already there", asked by both; deletion only of a file git
+tracks; and a refusal before the first write instead of a check beside each one.
+
+The third cycle's two findings — that dangling link, and the preflight checking
+seeded files that an owned pattern also matched — were raised by both
+reviewers independently and fixed after the cap, so **no reviewer has read
+those last fixes**; the pull request carries that as a limitation.
+
+## Porting vela as of `e51514e4`: parity, with the skeleton ahead where it already was
+
+Issue #44 brought the skeleton level with vela's harness, first as of vela
+`dbe0e840` and then widened to `e51514e4`: every process and guard improvement
+vela had proved since the last port, generically — no Go, Postgres, tenants or
+product paths. It went in lots: hardening (the blocker's abbreviations,
+allowlist-reach's exact rules, the apostrophe in docs-check, the hooks'
+executable bit), the secret-dump guard, the lane, the append-only migration
+directories, the lot worktree tool, and the repository checks. The two late
+vela commits joined the lane lot: Sonnet builds and Opus reviews and
+integrates, and the GitHub App token.
+
+**Where the skeleton was already ahead, it stayed ahead**: each lot ported a
+delta into the skeleton's file, never vela's file over it — the OpenRouter
+review, the write boundary and its fold, gate readiness, the token pick, the
+blocker's `git -c` handling, `gate.yml` without a concurrency group, and no
+database in the implementers.
+
+**Not ported: vela's auto-format hook.** `AGENTS.md` § Hooks removed a
+formatter hook for resolving the formatter from `PATH`, and the rule that a hook
+earns its place by blocking or deciding something has not changed.
+
+Codex challenged the plan. Rejected, with why:
+
+- **"Defer the lot tool and the migration check."** The goal was parity with
+  vela; both shipped with their contract fixed in the lot brief, and the
+  migration check is inert until a directory is listed.
+- **"The secret guard will be inert in synced projects, since
+  `.claude/settings.json` is seeded."** True, and kept: the guard ships, and
+  `make doctor` fails until the settings register it, so the inert state is
+  visible rather than silent.
+
+Taken: one lane lot instead of three; the resync starting a `gate.yml` that
+exists in the project, which the App token later replaced with a push that
+fires the pull request's own run; and the hooks' wiring check kept in
+`make doctor` rather than moved into the harness (the entry on vela's history,
+below, says why).
+
+## The lane's guards come from the commit the patch is built on
+
+`publish` used to run the write boundary, and read its allowlist and names
+file, from the checkout at the event's commit. Once `publish` builds the commit
+on the default branch as it stands at publish, that checkout is older than the
+tree the guards are judging: a boundary, allowlist, names file or migration list
+tightened on the default branch while the model ran would not apply to a commit
+built on that very branch, and the older, looser copy would pass it.
+
+So every guard and the data it reads is taken from `PARENT` — the commit the
+patch is built on — as blobs into `$RUNNER_TEMP/guards`, each data file beside
+the script that reads it, and a guard missing from `PARENT` refuses. The
+tripwire and the commit diff against the same `PARENT`. The cost, stated in
+`AGENTS.md` § The write boundary: the default branch must carry every guard
+file, or every publish refuses.
+
+## The lane pushes as a GitHub App, and the dispatched gate is gone
+
+This supersedes *The lane dispatches its own gate instead of waiting for the
+approval click*. That design worked around one fact — a pull request
+`GITHUB_TOKEN` opens has its `pull_request` runs held for approval — by
+dispatching `gate.yml` and posting its verdict as a commit status. It left two
+things wrong: the held `pull_request` run stayed on the pull request, pending,
+beside a status nobody had yet seen render there; and a push by `GITHUB_TOKEN`
+starts no workflow at all, so a branch kept current by the lane could never
+start its own checks.
+
+Ported from vela `3979a7d4`: `publish` and the new resync push, and `publish`
+opens the pull request, with a GitHub App installation token. A pull request an
+App opens gets `gate.yml`'s ordinary `pull_request` run, and an App's push fires
+`synchronize`. The `checks` job, the two status jobs and `gate.yml`'s
+`workflow_dispatch` went; `verify-ci`, holding only `actions: read`, watches the
+run start and `report` says whether it did.
+
+**What bounds it.** `publish` mints the token after every guard has passed, for
+this repository only, with contents and pull-requests write, and hands it to
+the push and `gh pr create` alone; the body is neutralised in a step before the
+token exists. The resync's token adds workflows write, bounded by refusing any
+merge whose `.github/` differs from the default branch's. The key is a secret of
+the `agent-lane` environment, whose deployment branches are the default branch
+alone, and only those two jobs name it: as a repository secret, any
+same-repository branch's workflow could read a key that mints tokens on every
+repository the App is installed on. The App token carries no `workflows`
+permission in `publish`, which is why `publish` builds on the current default
+branch: vela run 36889292409 built and reviewed a whole epic on the event's
+commit and lost it at the push, the default branch having changed a workflow
+file meanwhile.
+
+**Added over vela: the check before any model.** A missing variable or
+environment would otherwise fail at the mint, after the model had been paid
+for. So `route`'s readiness refuses first when `AGENT_APP_CLIENT_ID` is empty,
+or the environment is missing, or its policy admits anything but the default
+branch alone. The first version checked only the policy's mode, *selected
+branches*; a review showed that `agent/*` in that list would let a lane
+branch's workflow reach the key while the check passed, so it now reads the
+branch policies and requires exactly one, naming the default branch. Whether
+`route`'s token can read the environment on a private repository is not
+verified; when it cannot, the run goes ahead and `report` says what was not
+checked.
+
+## The secret-dump guard's review: each cycle's fixes were the next cycle's findings
+
+The assembled diff went through three review cycles, and the secret-dump
+guard's findings in the second were regressions in the first cycle's own
+fixes, each of the same shape — a narrowing that was right for the case in hand
+and wrong for a neighbour:
+
+- **Text slots hid taint.** Making a `gh` title or body and a `codex-run`
+  prompt text, the way jq's program already was, was right for the prose; but
+  the substitution inside a slot was checked with no knowledge of the
+  variables the rest of the command set, so a `--body` holding `$(cat $F)`,
+  with `F` assigned a credential path earlier, passed.
+- **Text order is not execution order.** Reading `set -x` in order fixed a
+  false refusal of a `source` followed by `set -x`, and opened a loop whose
+  body sources the file and then turns tracing on, so its second pass is
+  traced.
+- **A narrowed deny list lost coverage.** Replacing `Read(//**/.env.*)` with
+  six named forms, so committed templates stayed readable, left `.env.prod`,
+  `.env.ci`, `.env.vault` and every other suffix readable by `Read` while the
+  Bash guard refused them.
+
+What closed them was the conservative direction rather than a finer rule: a
+substitution inherits every variable the whole command marks or exports; under
+any loop, function or trap word, a `set -x` anywhere counts from the start; and
+the `.env.*` wildcard came back, templates Read-denied as an accepted cost. The
+third cycle's findings — taint still read in text order under the fallback, an
+`export` before its assignment, the timeout a long command can still reach —
+are stated as bounds in `docs/secret-dump-guard.md` rather than fixed: the
+script sits at the 800-line cap of `AGENTS.md` § Conventions (`wc -l
+.claude/hooks/block-secret-dump.py`), and a fourth narrowing would have bought a
+fourth regression.
+
+## Two lessons from vela's history, ported generically
+
+**"Hook bypass: an exact match let the abbreviation straight through"**, in
+vela's words. git accepts any unambiguous abbreviation of a long option, so
+`git commit --no-veri` skips the hooks exactly as `--no-verify` does —
+re-measured here on git 2.50.1, with a pre-commit that exits 1 — and the
+blocker's exact comparison passed it. It now matches every abbreviation from
+`--no-` on, refuses `git am -n`, and skips the value of a free-text option so a
+commit message reading `--no-verify` is not taken for the option.
+
+**"The hooks can still be unwired by a checkout that predates the move"**, in
+vela's words: a clone whose `core.hooksPath` does not point at `.githooks/` runs
+no hook, and nothing says so. Two different failures sit there. A hook file
+that lost its executable bit is skipped by Git in silence, and that is a fact
+about the tree, so the harness checks it. Whether `core.hooksPath` is set is a
+fact about one clone, and stays `make doctor`'s: `make harness` runs on a fresh
+clone and in CI, where nothing has wired it, and would be red there for a
+reason no commit can fix.
+
 ## `artifact-port`: the fidelity check that could not exist as specified
 
 The ask was a skill that ports a Claude artifact into a project **at the pixel**,
