@@ -75,6 +75,51 @@ bash_case block 'git -c core.hooksPath=/dev/null commit -m "x"'
 bash_case block 'git -c user.name=x commit --no-verify -m "x"'
 # No space around the separator: shlex with punctuation_chars still splits it.
 bash_case block 'cd /tmp;git commit --no-verify'
+# Git accepts an unambiguous abbreviation of a long option. Measured on git
+# 2.50.1, in a throwaway repo whose pre-commit exits 1: `--no-veri` commits
+# (exit 0), `--no-v` and `--no-ver` are refused by git as ambiguous with
+# --no-verbose (exit 129). All are blocked here; the ambiguous ones over-block
+# only spellings that do not work.
+bash_case block 'git commit --no-verif -m "x"'
+bash_case block 'git commit --no-veri -m "x"'
+bash_case block 'git commit --no-v -m "x"'
+bash_case block 'git push --no-veri'
+bash_case block 'git merge --no-veri feat/x'
+# The prefix match is on the HOOKED option, not on `--no-` alone: a different
+# long option, or a longer one that merely starts with --no-verify, still runs.
+bash_case allow 'git commit --no-edit'
+bash_case allow 'git commit --amend --no-e'
+bash_case allow 'git merge --no-verify-signatures feat/x'
+# The `--no-` floor on that prefix match. Every option string is a prefix of
+# itself, so without the floor `-`, `--` and an empty argument all read as an
+# abbreviation of --no-verify. These are the inputs that fail when it goes.
+bash_case allow 'git commit -F -'
+bash_case allow 'git commit -- src/a.txt'
+bash_case allow 'git commit -m "" --allow-empty-message'
+bash_case allow 'git push -- origin feature'
+# The `-` and the empty argument above are now skipped as -F and -m values, so
+# they no longer reach the floor. A cluster ending in the value option is not
+# skipped, which keeps both reaching it.
+bash_case allow 'git commit -sF -'
+bash_case allow 'git commit -sm "" --allow-empty-message'
+# `git am -n` is --no-verify for am (git am -h), bundled the way commit bundles
+# it; -3 sits beside it in a cluster and is a digit, not a value.
+bash_case block 'git am -n x.patch'
+bash_case block 'git am -3n x.patch'
+bash_case block 'git am --no-veri x.patch'
+bash_case allow 'git am -3 x.patch'
+# The value of a free-text option is the message, not an option: git commits
+# `-m --no-veri` with that subject. Only after the value does an option run.
+bash_case allow 'git commit -m --no-veri'
+bash_case allow 'git commit --message --no-verify'
+bash_case block 'git commit -m x --no-veri'
+bash_case allow 'git merge -m --no-verify feat/x'
+bash_case block 'git merge -m x --no-verify feat/x'
+# Only options that take a SEPARATE value skip one. For am and rebase -m is a
+# boolean, and -S takes its key stuck or not at all, so what follows is an option.
+bash_case block 'git am -m --no-verify x.patch'
+bash_case block 'git rebase -m --no-verify main'
+bash_case block 'git commit -S --no-verify -m x'
 
 # --- hook bypass, the false positives that motivated the rewrite ---------
 # The flag name in a message is prose, not an argument. A guard that fires here

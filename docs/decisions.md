@@ -1494,3 +1494,152 @@ The third cycle's two findings — that dangling link, and the preflight checkin
 seeded files that an owned pattern also matched — were raised by both
 reviewers independently and fixed after the cap, so **no reviewer has read
 those last fixes**; the pull request carries that as a limitation.
+
+## Porting downstream-project as of `e51514e4`: parity, with the skeleton ahead where it already was
+
+Issue #44 brought the skeleton level with downstream-project's harness, first as of downstream-project
+`dbe0e840` and then widened to `e51514e4`: every process and guard improvement
+downstream-project had proved since the last port, generically — no Go, Postgres, tenants or
+product paths. It went in lots: hardening (the blocker's abbreviations,
+allowlist-reach's exact rules, the apostrophe in docs-check, the hooks'
+executable bit), the secret-dump guard, the lane, the append-only migration
+directories, the lot worktree tool, and the repository checks. The two late
+downstream-project commits joined the lane lot: Sonnet builds and Opus reviews and
+integrates, and the GitHub App token.
+
+**Where the skeleton was already ahead, it stayed ahead**: each lot ported a
+delta into the skeleton's file, never downstream-project's file over it — the OpenRouter
+review, the write boundary and its fold, gate readiness, the token pick, the
+blocker's `git -c` handling, `gate.yml` without a concurrency group, and no
+database in the implementers.
+
+**Not ported: downstream-project's auto-format hook.** `AGENTS.md` § Hooks removed a
+formatter hook for resolving the formatter from `PATH`, and the rule that a hook
+earns its place by blocking or deciding something has not changed.
+
+Codex challenged the plan. Rejected, with why:
+
+- **"Defer the lot tool and the migration check."** The goal was parity with
+  downstream-project; both shipped with their contract fixed in the lot brief, and the
+  migration check is inert until a directory is listed.
+- **"The secret guard will be inert in synced projects, since
+  `.claude/settings.json` is seeded."** True, and kept: the guard ships, and
+  `make doctor` fails until the settings register it, so the inert state is
+  visible rather than silent.
+
+Taken: one lane lot instead of three; the resync starting a `gate.yml` that
+exists in the project, which the App token later replaced with a push that
+fires the pull request's own run; and the hooks' wiring check kept in
+`make doctor` rather than moved into the harness (the entry on downstream-project's history,
+below, says why).
+
+## The lane's guards come from the commit the patch is built on
+
+`publish` used to run the write boundary, and read its allowlist and names
+file, from the checkout at the event's commit. Once `publish` builds the commit
+on the default branch as it stands at publish, that checkout is older than the
+tree the guards are judging: a boundary, allowlist, names file or migration list
+tightened on the default branch while the model ran would not apply to a commit
+built on that very branch, and the older, looser copy would pass it.
+
+So every guard and the data it reads is taken from `PARENT` — the commit the
+patch is built on — as blobs into `$RUNNER_TEMP/guards`, each data file beside
+the script that reads it, and a guard missing from `PARENT` refuses. The
+tripwire and the commit diff against the same `PARENT`. The cost, stated in
+`AGENTS.md` § The write boundary: the default branch must carry every guard
+file, or every publish refuses.
+
+## The lane pushes as a GitHub App, and the dispatched gate is gone
+
+This supersedes *The lane dispatches its own gate instead of waiting for the
+approval click*. That design worked around one fact — a pull request
+`GITHUB_TOKEN` opens has its `pull_request` runs held for approval — by
+dispatching `gate.yml` and posting its verdict as a commit status. It left two
+things wrong: the held `pull_request` run stayed on the pull request, pending,
+beside a status nobody had yet seen render there; and a push by `GITHUB_TOKEN`
+starts no workflow at all, so a branch kept current by the lane could never
+start its own checks.
+
+Ported from downstream-project `3979a7d4`: `publish` and the new resync push, and `publish`
+opens the pull request, with a GitHub App installation token. A pull request an
+App opens gets `gate.yml`'s ordinary `pull_request` run, and an App's push fires
+`synchronize`. The `checks` job, the two status jobs and `gate.yml`'s
+`workflow_dispatch` went; `verify-ci`, holding only `actions: read`, watches the
+run start and `report` says whether it did.
+
+**What bounds it.** `publish` mints the token after every guard has passed, for
+this repository only, with contents and pull-requests write, and hands it to
+the push and `gh pr create` alone; the body is neutralised in a step before the
+token exists. The resync's token adds workflows write, bounded by refusing any
+merge whose `.github/` differs from the default branch's. The key is a secret of
+the `agent-lane` environment, whose deployment branches are the default branch
+alone, and only those two jobs name it: as a repository secret, any
+same-repository branch's workflow could read a key that mints tokens on every
+repository the App is installed on. The App token carries no `workflows`
+permission in `publish`, which is why `publish` builds on the current default
+branch: downstream-project run 36889292409 built and reviewed a whole epic on the event's
+commit and lost it at the push, the default branch having changed a workflow
+file meanwhile.
+
+**Added over downstream-project: the check before any model.** A missing variable or
+environment would otherwise fail at the mint, after the model had been paid
+for. So `route`'s readiness refuses first when `AGENT_APP_CLIENT_ID` is empty,
+or the environment is missing, or its policy admits anything but the default
+branch alone. The first version checked only the policy's mode, *selected
+branches*; a review showed that `agent/*` in that list would let a lane
+branch's workflow reach the key while the check passed, so it now reads the
+branch policies and requires exactly one, naming the default branch. Whether
+`route`'s token can read the environment on a private repository is not
+verified; when it cannot, the run goes ahead and `report` says what was not
+checked.
+
+## The secret-dump guard's review: each cycle's fixes were the next cycle's findings
+
+The assembled diff went through three review cycles, and the secret-dump
+guard's findings in the second were regressions in the first cycle's own
+fixes, each of the same shape — a narrowing that was right for the case in hand
+and wrong for a neighbour:
+
+- **Text slots hid taint.** Making a `gh` title or body and a `codex-run`
+  prompt text, the way jq's program already was, was right for the prose; but
+  the substitution inside a slot was checked with no knowledge of the
+  variables the rest of the command set, so a `--body` holding `$(cat $F)`,
+  with `F` assigned a credential path earlier, passed.
+- **Text order is not execution order.** Reading `set -x` in order fixed a
+  false refusal of a `source` followed by `set -x`, and opened a loop whose
+  body sources the file and then turns tracing on, so its second pass is
+  traced.
+- **A narrowed deny list lost coverage.** Replacing `Read(//**/.env.*)` with
+  six named forms, so committed templates stayed readable, left `.env.prod`,
+  `.env.ci`, `.env.vault` and every other suffix readable by `Read` while the
+  Bash guard refused them.
+
+What closed them was the conservative direction rather than a finer rule: a
+substitution inherits every variable the whole command marks or exports; under
+any loop, function or trap word, a `set -x` anywhere counts from the start; and
+the `.env.*` wildcard came back, templates Read-denied as an accepted cost. The
+third cycle's findings — taint still read in text order under the fallback, an
+`export` before its assignment, the timeout a long command can still reach —
+are stated as bounds in `docs/secret-dump-guard.md` rather than fixed: the
+script sits at the 800-line cap of `AGENTS.md` § Conventions (`wc -l
+.claude/hooks/block-secret-dump.py`), and a fourth narrowing would have bought a
+fourth regression.
+
+## Two lessons from downstream-project's history, ported generically
+
+**"Hook bypass: an exact match let the abbreviation straight through"**, in
+downstream-project's words. git accepts any unambiguous abbreviation of a long option, so
+`git commit --no-veri` skips the hooks exactly as `--no-verify` does —
+re-measured here on git 2.50.1, with a pre-commit that exits 1 — and the
+blocker's exact comparison passed it. It now matches every abbreviation from
+`--no-` on, refuses `git am -n`, and skips the value of a free-text option so a
+commit message reading `--no-verify` is not taken for the option.
+
+**"The hooks can still be unwired by a checkout that predates the move"**, in
+downstream-project's words: a clone whose `core.hooksPath` does not point at `.githooks/` runs
+no hook, and nothing says so. Two different failures sit there. A hook file
+that lost its executable bit is skipped by Git in silence, and that is a fact
+about the tree, so the harness checks it. Whether `core.hooksPath` is set is a
+fact about one clone, and stays `make doctor`'s: `make harness` runs on a fresh
+clone and in CI, where nothing has wired it, and would be red there for a
+reason no commit can fix.

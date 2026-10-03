@@ -1,16 +1,20 @@
 # CI calls the same Makefile targets a developer runs (AGENTS.md § Gate), and
-# names no tool of its own, so CI and local cannot drift.
+# names no tool of its own, so CI and local cannot drift — the action-pin job
+# below is the one exception, and says why.
 #
-# Two jobs on purpose. `make harness` runs this repo's own guard suites and is
+# Two gate jobs on purpose. `make harness` runs this repo's own guard suites and is
 # green from the first copy. `make all` is the project's gate, and it is red
 # until the project fills its targets in — so the job skips it while any
 # placeholder remains, and starts enforcing it the moment they are gone. No
 # switch to flip: a permanent red X trains people to ignore red, which is the
 # same failure as an unrun gate reported as green (AGENTS.md § Gate).
 #
-# Two more jobs run on a dispatch only, when the agent lane's `checks` job
-# starts this workflow on a branch it pushed: they post the run's verdict on
-# the commit as a status (the end of this file says why).
+# Pull requests and pushes to main only. The autonomous lane opens and
+# re-syncs its pull requests with a GitHub App installation token, so their
+# `pull_request` runs start like a human's: a pull request GITHUB_TOKEN opened
+# had them held for approval, and a push by GITHUB_TOKEN started none
+# (docs/agent-loop.md § CI on the lane's pull request). Nothing dispatches
+# this workflow, so it takes no `workflow_dispatch`.
 name: gate
 
 # Least privilege, declared here rather than inherited: this file is copied into
@@ -24,31 +28,23 @@ on:
   pull_request:
   push:
     branches: [main]
-  # How the autonomous lane gets this gate onto the pull request it opens
-  # (docs/agent-loop.md § CI on the lane's pull request). A pull request
-  # GITHUB_TOKEN opens has its pull_request runs held for approval, so
-  # agent-implement.yml's `checks` job dispatches this workflow on the branch
-  # it pushed: a dispatch from GITHUB_TOKEN always creates a run, on the last
-  # commit of that branch. Every job below runs alike under either event —
-  # none reads the pull_request payload. A dispatched run checks out the
-  # branch head, where a pull_request run checks out the merge with main.
-  workflow_dispatch:
 
 # No `concurrency:`. A group keeps at most one pending run and cancels any
 # other pending one whatever `cancel-in-progress` says, so pushes landing on
 # main while a gate runs would lose their verdict. Every commit gets its gate.
 
-# Both checkouts persist no credential: the lane dispatches this workflow on a
-# branch the model wrote, with no approval click, and a test it wrote could
-# otherwise read this run's token out of .git/config while the job runs. And
-# both pin the commit the lane's own checkouts pin: a moving tag is code this
-# run would execute holding the token, chosen by whoever moves the tag.
+# Every checkout persists no credential: on a lane pull request this workflow
+# runs a branch the model wrote, with no approval click, and a test it wrote
+# could otherwise read this run's token out of .git/config while the job
+# runs. And every one pins the commit the lane's own checkouts pin: a moving tag is
+# code this run would execute holding the token, chosen by whoever moves the
+# tag.
 jobs:
   harness:
     name: make harness
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       # `make harness` parses the agent workflows with PyYAML, which is not in
@@ -66,7 +62,7 @@ jobs:
     name: make all
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - id: targets
@@ -97,63 +93,27 @@ jobs:
       - if: steps.targets.outputs.filled == 'true'
         run: make all
 
-  # A dispatched run's verdict, as one commit status. A dispatched suite never
-  # enters a pull request's status-check rollup — measured on downstream-project's PR #104:
-  # its dispatched suite ran on the head commit and was linked to the pull
-  # request, yet the rollup listed only the held pull_request suite. That a
-  # commit status on the head commit does show there is GitHub's documented
-  # behaviour, not yet observed on this skeleton. So these two jobs run on a
-  # dispatch only, hold `statuses: write` and nothing else, check nothing out
-  # and run no project code: each posts one status, under one context, on the
-  # commit this run checked — `pending` while it runs, then the verdict over
-  # every other job. `always()`, so a failed or cancelled job still gets
-  # reported rather than leaving the pending status standing; a cancelled or
-  # skipped one reads as `error`.
-  dispatched-pending:
-    name: gate (dispatched) pending
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+  # Every third-party action is pinned to a commit SHA, and the `# <tag>`
+  # comment beside it must resolve to that SHA — a comment nobody checks is
+  # decoration, and an attacker SHA beside a reassuring `# v6.1.0` reads as
+  # compliant. This is the leg that needs CI: --require-resolution makes a
+  # missing token a failure, where a local run degrades to checking the pin
+  # format and says so. It runs the script rather than a make target because
+  # the token is what a make target cannot assume.
+  #
+  # The one step here holding a token, and it runs only the verifier: a lane
+  # branch cannot rewrite it (.github/ is in the write boundary's deny core),
+  # and the token is this run's contents: read, used to read public tags. On a
+  # human pull request the job runs that pull request's own copy of the script,
+  # so a change to .github/scripts/ is trusted only through review.
+  action-pins:
+    name: action pins
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      statuses: write
     steps:
-      - name: Mark the dispatched gate pending on the commit
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/verify-action-pins.test.sh
+      - run: bash .github/scripts/verify-action-pins.sh --require-resolution
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: >-
-          gh api "repos/$REPO/statuses/$SHA"
-          -f state=pending -f context="gate (dispatched)"
-          -f description="running" -f target_url="$RUN_URL"
-
-  dispatched-status:
-    name: gate (dispatched) verdict
-    if: ${{ always() && github.event_name == 'workflow_dispatch' }}
-    needs: [dispatched-pending, harness, gate]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      statuses: write
-    steps:
-      - name: Post the dispatched gate's verdict on the commit
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<<"$NEEDS")
-          unfinished=$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "failure") | .key] | join(", ")' <<<"$NEEDS")
-          if [ -n "$failed" ]; then
-            state=failure description="failed: $failed"
-          elif [ -n "$unfinished" ]; then
-            state=error description="did not finish: $unfinished"
-          else
-            state=success description="every job passed"
-          fi
-          gh api "repos/$REPO/statuses/$SHA" \
-            -f state="$state" -f context="gate (dispatched)" \
-            -f description="${description:0:140}" -f target_url="$RUN_URL"
