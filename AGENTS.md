@@ -491,6 +491,15 @@ messages § Sub-agents exempted them from writing, and step 7 has nothing left t
 commit. **The gate runs once, at step 7, on the integrated tree**, which § Gate
 says in full.
 
+**A slice that starts from a Claude artifact has a skill**:
+`.claude/skills/artifact-port/` — the real component in its real place against
+real data, plus a Playwright check that can block because it renders that same
+component once under the artifact's own data, where identical content on both
+sides makes every remaining pixel a defect. Its inventory phase stops and waits
+for the human before any component is written: that is step 1's sign-off
+arriving where the facts are, not a second gate, and it replaces neither the
+plan challenge nor the review cycle.
+
 ### 3. Verify locally — the fast loop
 
 Run **the individual targets you are touching** — `make test`, `make lint`,

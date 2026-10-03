@@ -12,6 +12,7 @@ owned .claude/bin/
 owned .claude/hooks/
 owned .claude/skills/full-review/
 owned .claude/skills/specify/
+owned .claude/skills/artifact-port/
 owned .githooks/
 owned .github/agent-*
 owned .github/scripts/

@@ -709,8 +709,10 @@ properties separately, and leaked a plan on the paths where they disagreed.
   a non-hex digest (three sites), and an empty root key. **4 were not
   constructed** — the `mkdir`, `cd`, `mv` and `mktemp -d` failures at `91`, `97`,
   `150` and `170`, read off the code path to the next `|| die` rather than
-  provoked. **1 is genuinely uncovered**: the `terraform version | head -1` in
-  `check`, whose whole blast radius is one advisory `·` line from `make doctor`.
+  provoked. **1 was genuinely uncovered**: the `terraform version | head -1` in
+  `check`, whose whole blast radius was one advisory `·` line from `make doctor`.
+  That site is covered now — and the defect this campaign was not looking for
+  was sitting inside it. See *The SIGPIPE that was rejected, then reproduced*.
 
   Two things fell out of running them rather than reasoning about them. The
   digest-validation trio is caught by the **store key**, not by `run`'s own
@@ -870,10 +872,12 @@ Everything else was prose and config following the code:
 **Rejected, with the measurement:** an unconditional `chmod 700` on a
 pre-existing `TF_APPLY_DIR` (no exposure to fix — every plan file is 600 on every
 path, and chmodding a directory the user chose for their own reasons is a real
-cost); a `SIGPIPE` risk in `check`'s `terraform version | head -1` (the shape
+cost); a `SIGPIPE` risk in `check`'s `terraform version | head -1` (**overturned — it
+was later reproduced in the wild**; the reasoning as written was: the shape
 reproduces with a slow writer, but `terraform version` is 192 bytes over five
 lines — smaller than any pipe buffer on any platform, so the writer never blocks
-and never reaches the `write` that would take the signal; 0 in 8 runs); and a concern of the
+and never reaches the `write` that would take the signal; 0 in 8 runs. Why that
+is the wrong mechanism is below); and a concern of the
 referee's own, that `git rev-parse --show-toplevel` might return a logical path
 where the store returns a physical one (it does not — git resolves symlinks,
 measured).
@@ -1643,3 +1647,142 @@ about the tree, so the harness checks it. Whether `core.hooksPath` is set is a
 fact about one clone, and stays `make doctor`'s: `make harness` runs on a fresh
 clone and in CI, where nothing has wired it, and would be red there for a
 reason no commit can fix.
+
+## `artifact-port`: the fidelity check that could not exist as specified
+
+The ask was a skill that ports a Claude artifact into a project **at the pixel**,
+with the real data wired in. Both halves were kept; the first draft's way of
+proving it was wrong, and the correction came from outside.
+
+### The premise that was false
+
+The first design compared **computed styles** rather than pixels, on the argument
+that a colour stays `#3B82F6` whatever the text, so the check survives real data.
+Half of that is true. It collapses on geometry: a longer real string wraps, the
+card grows, everything below it shifts — and `getBoundingClientRect` under real
+data is exactly as content-dependent as a screenshot. Without geometry the style
+diff does not prove the render, which had been the original objection to
+style-only comparison in the first place.
+
+`codex-run challenge` found it before any code existed. A four-voice council had
+already endorsed the design — because it had accepted the same false premise
+from the agent that convened it. **A council inherits the framing it is given**,
+which is worth knowing about the instrument.
+
+### What replaced it
+
+Two proofs, separated. The wiring is proved by a tested mapper from the real API
+to the view model; the visual fidelity is proved by rendering **the same
+production component** once under the artifact's own data, where both sides carry
+identical content and any remaining pixel is a defect. The integration keeps its
+real data. Only the measurement uses a fixture.
+
+That also dissolved the machinery the first design needed: `data-ap` anchors, a
+computed-style comparator, a ±1px geometry contract, an exemptions file, and a
+hand-written image diff. Prior-art research had found no tool that diffs computed
+styles across two structurally different DOMs and recommended explicit anchors;
+the challenge then broke anchors on third-party components that do not forward
+props, `asChild`, fragments, portals, and virtualised lists, where "exactly once"
+fails by construction. Nothing was adopted because nothing needed to be: the
+remaining job is `toHaveScreenshot`.
+
+### The trap that took three cycles
+
+`toHaveScreenshot` compares a render against a **stored baseline**. Used to
+compare two live renders — one test writing the reference from the artifact, the
+next asserting the component against it — it puts two writers on one file, and
+Playwright's refresh path then rebases the reference onto the component. Three
+successive shapes, each breaking something the previous one held:
+
+- **Shared name, both tests running.** `--update-snapshots` let the second test
+  overwrite the artifact reference with the component's render.
+- **Gate the first test behind an env flag.** Closed that, opened worse: the
+  default is `updateSnapshots: 'missing'`, not `'none'`, so *whichever* test
+  asserts against an absent snapshot creates it. With the first test skipped, the
+  component became the reference — and nothing re-checked that the committed PNG
+  still matched the artifact it came from.
+- **First test every run, plus an existence guard on the second.** The control is
+  the ordering; the guard covers the runs where ordering does not apply —
+  `--grep`, a line-number run, `--last-failed`, a stray `test.only`.
+
+### The class, and it is not about Playwright
+
+Each correction **moved the control and left every danger paragraph describing
+the previous design**. Twice the prose then claimed a silent green where the
+measured behaviour was a loud red, and one of those sentences carried a
+*"Measured, not assumed"* stamp — true of the shape it was written against, false
+of the shape it ended up on. § Conventions already names this: a statistic true
+of some population and not of the one the sentence is about. The stamp made it
+worse, not better, because a reader who tests the sentence and finds it false
+discounts the whole rule it decorates.
+
+The question that resolves it is not "does the guard protect?" but **"what does
+the first test write, and when"** — the control, not the guardrail. When a fix
+relocates a control, every sentence justifying the old location is stale, and
+nothing type-checks a sentence.
+
+**Rejected, with the reason:** that retries make the first run silently green
+(Playwright sets `shouldNotRetryTest` when it writes a missing snapshot, and the
+dispatcher excludes the serial group — refuted twice, on source); and that the
+degraded no-Playwright path was discovered too late (the prerequisites are read
+before any promise — though the residual it pointed at was real, and missing
+prerequisites became a §1 hard gap).
+
+**The residual, because the cap is spent.** Three cycles ran. The third cycle's
+own fixes — the prose corrections and a switch to named `node:` imports — are
+reviewed by nothing but the referee and `make harness`. Named in the PR's
+`## Limitations` rather than left to be inferred.
+
+## The SIGPIPE that was rejected, then reproduced
+
+`check`'s `terraform version | head -1` was raised as a SIGPIPE risk, measured,
+and rejected. The entry above keeps that reasoning verbatim, because being
+wrong in a checkable way is the useful part. It shipped, and it fires.
+
+**The rejection argued the wrong mechanism.** It reasoned from pipe buffer
+capacity: 192 bytes cannot fill a buffer, so the writer never blocks, so it
+never reaches a `write` that takes the signal. Buffer capacity is irrelevant
+here. `head -1` does not sit in the pipe waiting to be fed — it **exits**, and
+its exit closes the read end. Every subsequent write to that pipe takes
+`SIGPIPE` however few bytes it carries.
+
+What decides whether it fires is *when* the second write happens. `terraform
+version` prints the version immediately, performs a network checkpoint, and
+only then writes its "out of date" notice — by which time `head` is long gone:
+
+```bash
+# a late second write, which is the shape terraform actually has
+( set -uo pipefail; { echo a; echo b; sleep 0.3; echo c; } | head -1 >/dev/null; echo $? )   # 141
+# the same bytes, written at once
+( set -uo pipefail; printf 'a\nb\nc\n' | head -1 >/dev/null; echo $? )                      # 0
+```
+
+**`0 in 8 runs` sampled the wrong population.** Those runs used a terraform with
+no pending upgrade, where the notice is never emitted at all — so the sample
+contained none of the condition it was meant to falsify. § Conventions names
+this directly: a figure true of some population and not of the one the sentence
+is about. The number was honest and it measured nothing.
+
+**The class, stated so it stays checkable:** any pipeline whose exit status is
+consumed under `set -o pipefail` and whose consumer can exit before the producer
+finishes — `head -n`, `grep -q`, `grep -m`, `read`, `sed -n '1q'`. Buffer size is
+not part of it. Enumerated across `.claude/` and `.githooks/`, this was the only
+site that both consumed the status and had an early-exiting consumer:
+`codex-run`'s `| head -1` discards the status and tests the resulting value, and
+`plan-challenge-gate.sh` sets no shell options at all, so pipefail never applies
+there. A one-instance class, so it was closed rather than generalised.
+
+**What it cost.** One advisory `·` line — the blast radius the original entry
+named was right even though its mechanism was not. `make doctor` intermittently
+reported terraform missing on a machine where it worked. The intermittency was
+the real cost: the same command disagreed with itself between two runs minutes
+apart, which is what sent somebody looking.
+
+**The fix** captures the output whole and slices it with parameter expansion, so
+no pipe exists to close. Both halves are pinned, each confirmed by mutating the
+launcher and watching the suite go red: reverting to the original shape, wrapping
+the pipe inside the substitution (the obvious wrong fix, which still prints the
+right first line), dropping the slice, and dropping the `|| die`. That last one
+is the inverse defect — `check` exits 0 on a broken terraform and `make doctor`
+calls the toolchain present — and it had been live and unasserted until the
+review's first cycle found it.
