@@ -1,0 +1,332 @@
+# Keep every open lane pull request merged with the default branch.
+# docs/agent-loop.md is the reasoning; this file is the mechanism. Ported from
+# vela, where three sessions had merged main into an agent branch by hand, and
+# one lane pull request merged after another had broken main's lint, because
+# neither's checks ever ran against the other's change.
+#
+# On a push to the default branch, on a finished gate.yml run on a lane branch
+# of this repository, and every half hour, each open pull request whose head
+# is a lane branch of this repository gets the default branch merged into it
+# — a merge, never a rebase, pushed without force, so a human's own pushes
+# are never overwritten. The push is the lane's GitHub App's, so it fires the
+# pull request's `synchronize` and its gate starts on the new head by itself.
+# A branch whose gate is still running on its head is left alone until that
+# run finishes, which is what the `workflow_run` trigger comes back for. A
+# conflict, or a merge whose `.github/` would differ from the default
+# branch's, pushes nothing and is said once on the pull request. No model, and
+# nothing from a branch is ever executed: the merge is computed by
+# `git merge-tree` from objects alone, so no branch file is even written to
+# the runner's disk.
+#
+# The default branch is the repository's, read from the repository itself by
+# each step that names it, never a name written here and never the event: a
+# schedule's event carries no repository, so a branch read from it is empty,
+# and `--base ""` lists no pull request — the sweep merged nothing and reported
+# success. An answer that is empty or unreadable refuses the run.
+#
+# A clone that has not set up the lane's GitHub App — AGENT_APP_CLIENT_ID
+# unset — runs nothing: both jobs skip at their `if`, so the run is not red on
+# every push and schedule, and the `agent-lane` environment is never requested
+# (a job naming a missing one may create it, with no branch policy). Nor does
+# a configured one mint a token while idle: `lanes` lists the open lane pull
+# requests first, with no environment and no key, and `resync` runs only when
+# that list is not empty.
+#
+# No `workflow_dispatch`, deliberately: a dispatch names a ref, and run from a
+# branch it would run that branch's copy of this file — edited by anyone who
+# can push one — with the App's private key in reach.
+name: agent resync
+
+# Deny by default at the top, grant per job.
+permissions: {}
+
+# A push trigger cannot name the default branch, so every branch push starts
+# a run and the resync job's `if` skips all but the default branch's. A
+# finished gate run is taken on a lane branch only, and the job's `if` holds
+# that again, with the run's head in this repository: a fork's run is not
+# ours to answer. The schedule sweeps whatever both missed. Every run merges
+# the default branch as it stands then — `github.sha` on all three events.
+on:
+  push:
+    branches: ['**']
+  workflow_run:
+    workflows: [gate]
+    types: [completed]
+    branches: ['agent/issue-*']
+  schedule:
+    - cron: '17,47 * * * *'
+
+# One resync at a time across the repository, so no branch is ever merged by
+# two runs at once. A newer event replaces a run still queued, which is right:
+# every run merges the default branch as it stands. A run the job's `if` will
+# skip takes a group of its own, so a push to some other branch never replaces
+# a queued run that would have merged.
+concurrency:
+  group: ${{ ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_branch, 'agent/issue-')) || github.event_name == 'schedule') && 'agent-resync' || format('agent-resync-skipped-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  # Counts the open lane pull requests `resync` would take, by its own filter,
+  # so a run with none never requests the environment or mints a token. The
+  # job token reads pull requests and nothing else; no checkout, no action.
+  lanes:
+    name: lanes
+    if: ${{ ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_branch, 'agent/issue-')) || github.event_name == 'schedule') && vars.AGENT_APP_CLIENT_ID != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      found: ${{ steps.list.outputs.found }}
+    steps:
+      - id: list
+        name: Count the open lane pull requests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! BASE=$(gh repo view "$GH_REPO" --json defaultBranchRef --jq '.defaultBranchRef.name // empty') || [ -z "$BASE" ]; then
+            echo "refused: the default branch could not be read from the repository, so nothing is listed" >&2
+            exit 1
+          fi
+          export BASE
+          found=$(gh pr list --state open --base "$BASE" --limit 100 --json number,headRefName,baseRefName,isCrossRepository --jq '[.[] | select(.isCrossRepository == false) | select(.baseRefName == env.BASE) | select(.headRefName | test("^agent/issue-[0-9]+-[0-9]+$"))] | length')
+          if ! [[ "$found" =~ ^[0-9]+$ ]]; then
+            echo "refused: the open lane pull requests could not be counted" >&2
+            exit 1
+          fi
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+          if [ "$found" = "0" ]; then
+            echo "no open lane pull request into $BASE; no token is minted"
+          fi
+
+  # Holds the App token and nothing else that writes. It runs git and gh only,
+  # never a program from the tree: no install, no build, no test. Its `if`
+  # repeats `lanes`' own, so neither an unconfigured App nor an empty list
+  # reaches the environment, whatever `lanes` handed over.
+  resync:
+    name: resync
+    needs: [lanes]
+    if: ${{ ((github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_branch, 'agent/issue-')) || github.event_name == 'schedule') && vars.AGENT_APP_CLIENT_ID != '' && needs.lanes.outputs.found != '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The App's private key is a secret of the `agent-lane` environment,
+    # which admits the default branch alone — never a repository secret a
+    # branch's workflow could read. Its client ID is a repository variable.
+    environment: agent-lane
+    # The job token reads: the checkout (contents), the open pull requests,
+    # and the one question asked before a merge (actions): is the gate still
+    # running on this head? Every fetch of a lane branch and every push go
+    # through the App token below.
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      pushed: ${{ steps.merge.outputs.pushed }}
+      conflicted: ${{ steps.merge.outputs.conflicted }}
+      github: ${{ steps.merge.outputs.github }}
+    steps:
+      # The default branch at this run's commit, with its history, so a
+      # merge base exists. No credential persists: one left in .git/config
+      # would be sent on the push ahead of the App's, and git would push as
+      # GITHUB_TOKEN.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # This repository only (no `owner`, no `repositories`), and exactly what
+      # the push needs: contents, and workflows, because a merge that brings
+      # the default branch's changed workflow files is refused without it.
+      # What bounds `workflows` is the `.github/` check in the step below. A
+      # missing or invalid key fails the run here; nothing falls back to
+      # GITHUB_TOKEN. The action revokes the token when the job ends.
+      - id: app-token
+        name: Mint the lane's GitHub App token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.AGENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
+      # The lane's branches only — `agent/issue-<n>-<run>`, exactly what
+      # publish pushes — on pull requests into the default branch, and only
+      # from this repository: a fork's branch is not ours to push to.
+      # `--base "$BASE"` asks GitHub for that; the filter holds it again. At
+      # most ten a run, by the index the filter numbers them with; the open-PR
+      # cap keeps the real number far below it, and any past it is named and
+      # waits for the next run. The commit identity is publish's, the lane
+      # bot's. git reads the App token from this step's environment, for the
+      # fetches and the push alike, and writes it nowhere.
+      - id: merge
+        name: Merge the default branch into each open lane branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          MAIN: ${{ github.sha }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: url.https://x-access-token:${{ steps.app-token.outputs.token }}@github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: https://github.com/
+        run: |
+          if ! BASE=$(gh repo view "$GH_REPO" --json defaultBranchRef --jq '.defaultBranchRef.name // empty') || [ -z "$BASE" ]; then
+            echo "refused: the default branch could not be read from the repository, so nothing is merged" >&2
+            exit 1
+          fi
+          export BASE
+          prs=$(gh pr list --state open --base "$BASE" --limit 100 --json number,headRefName,baseRefName,isCrossRepository --jq '[.[] | select(.isCrossRepository == false) | select(.baseRefName == env.BASE) | select(.headRefName | test("^agent/issue-[0-9]+-[0-9]+$"))] | range(length) as $i | "\($i) \(.[$i].number) \(.[$i].headRefName)"')
+          pushed=""
+          conflicted=""
+          github=""
+          failed=0
+          while read -r i pr branch; do
+            if [ -z "$pr" ]; then
+              continue
+            fi
+            if [ "$i" -ge 10 ]; then
+              echo "#$pr: skipped, over the cap of 10 lane pull requests a run; the next run takes it"
+              continue
+            fi
+            # Re-read here rather than trusted from the filter: the branch
+            # name reaches a refspec and a commit message.
+            if ! [[ "$pr" =~ ^[0-9]+$ ]] || ! [[ "$branch" =~ ^agent/issue-[0-9]+-[0-9]+$ ]]; then
+              echo "refused: an open pull request's head is not a lane branch" >&2
+              failed=1
+              continue
+            fi
+            if ! git fetch --no-tags --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"; then
+              echo "#$pr: $branch could not be fetched" >&2
+              failed=1
+              continue
+            fi
+            head=$(git rev-parse "refs/remotes/origin/$branch")
+            if git merge-base --is-ancestor "$MAIN" "$head"; then
+              echo "#$pr: $branch already contains $BASE"
+              continue
+            fi
+            # A merge pushed now moves the head past the commit the gate is
+            # still testing. gate.yml has no concurrency group, so nothing
+            # cancels that run: it finishes on a commit the pull request no
+            # longer shows, while a second run starts on the merge beside it
+            # — and with the default branch moving faster than the gate
+            # finishes, the pull request would never show a finished verdict
+            # at all (vela PR #136, whose own checks a resync cancelled every
+            # time). Left for the run that gate.yml's finish starts: a gate.yml
+            # run on this head not yet completed. Unreadable is not "none
+            # running": nothing is pushed and the run fails. `$head` is
+            # rev-parse's hex, so it may sit in the filter.
+            if ! running=$(gh run list --workflow gate.yml --branch "$branch" --limit 20 --json headSha,status --jq "[.[] | select(.headSha == \"$head\" and .status != \"completed\")] | length"); then
+              echo "#$pr: the gate runs on $branch could not be read; nothing is pushed" >&2
+              failed=1
+              continue
+            fi
+            if [ "$running" != "0" ]; then
+              echo "#$pr: the gate is still running on $branch ($head); nothing is pushed, the run its finish starts takes it"
+              continue
+            fi
+            # The merge, from objects alone: exit 1 is a conflict, anything
+            # else above 0 is git failing, and neither writes a commit.
+            status=0
+            tree=$(git merge-tree --write-tree "$head" "$MAIN") || status=$?
+            if [ "$status" -eq 1 ]; then
+              echo "#$pr: $BASE conflicts with $branch; nothing is pushed"
+              conflicted="$conflicted $pr:$head"
+              continue
+            fi
+            if [ "$status" -ne 0 ]; then
+              echo "#$pr: git merge-tree failed on $branch" >&2
+              failed=1
+              continue
+            fi
+            # The App token may push workflow files, so the tree pushed
+            # carries the default branch's `.github/` exactly, compared before
+            # any commit is made: a merge bringing the default branch's own
+            # workflow changes passes, and anything a branch changed there —
+            # the lane never does — is a human's merge, said once, never a
+            # failure. A diff git cannot compute counts as a difference.
+            if ! git diff --quiet "$MAIN" "$tree" -- .github/; then
+              echo "#$pr: the merge's .github/ would differ from $BASE's; nothing is pushed"
+              github="$github $pr:$head"
+              continue
+            fi
+            commit=$(git commit-tree "$tree" -p "$head" -p "$MAIN" -m "Merge $BASE into $branch")
+            # Never forced: a branch somebody pushed to since the fetch
+            # refuses this, and the next run tries again.
+            if git push origin "$commit:refs/heads/$branch"; then
+              echo "#$pr: merged $BASE into $branch"
+              pushed="$pushed $branch"
+            else
+              echo "#$pr: the push to $branch was refused" >&2
+              failed=1
+            fi
+          done <<< "$prs"
+          echo "pushed=${pushed# }" >> "$GITHUB_OUTPUT"
+          echo "conflicted=${conflicted# }" >> "$GITHUB_OUTPUT"
+          echo "github=${github# }" >> "$GITHUB_OUTPUT"
+          if [ -n "$github" ]; then
+            echo "Not re-synced because the merge's .github/ would differ from $BASE's (pull request:head): ${github# }" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+
+  # A conflict, or a merge whose `.github/` would differ from the default
+  # branch's, is a human's to resolve, or a re-label's to rebuild. Said once
+  # per head and per kind: the marker names both, so a run that finds the same
+  # head in the same state says nothing, while a new head gets its own
+  # comment. `pull-requests: write` only, no checkout, no App token.
+  conflicts:
+    name: conflicts
+    needs: [resync]
+    if: ${{ !cancelled() && (needs.resync.outputs.conflicted != '' || needs.resync.outputs.github != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Say once on each pull request the lane could not re-sync
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CONFLICTED: ${{ needs.resync.outputs.conflicted }}
+          DIVERGED: ${{ needs.resync.outputs.github }}
+          MAIN: ${{ github.sha }}
+        run: |
+          if ! BASE=$(gh repo view "$GH_REPO" --json defaultBranchRef --jq '.defaultBranchRef.name // empty') || [ -z "$BASE" ]; then
+            echo "refused: the default branch could not be read from the repository, so nothing is said" >&2
+            exit 1
+          fi
+          export BASE
+          for kind in conflict github; do
+            if [ "$kind" = conflict ]; then
+              list=$CONFLICTED
+            else
+              list=$DIVERGED
+            fi
+            for pair in $list; do
+              pr=${pair%%:*}
+              head=${pair#*:}
+              if ! [[ "$pr" =~ ^[0-9]+$ ]] || ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+                echo "refused: a record is not <number>:<sha>" >&2
+                exit 1
+              fi
+              marker="<!-- agent-resync:$kind:$head -->"
+              seen=$(gh api --paginate "repos/$GH_REPO/issues/$pr/comments" --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\"))) | .id")
+              if [ -n "$seen" ]; then
+                echo "#$pr: already told ($kind, $head)"
+                continue
+              fi
+              if [ "$kind" = conflict ]; then
+                text="\`$BASE\` (\`$MAIN\`) no longer merges cleanly into this branch (\`$head\`), so the lane did not re-sync it and its gate still runs against the older base. A human resolves the conflict on the branch, or closes this pull request and re-applies \`agent:go\` to the issue to build again from the current \`$BASE\`."
+              else
+                text="Merging \`$BASE\` (\`$MAIN\`) into this branch (\`$head\`) would leave its \`.github/\` different from \`$BASE\`'s, which the lane never pushes, so the lane did not re-sync it and its gate still runs against the older base. This branch changed a file under \`.github/\`; a human merges \`$BASE\` into it, or closes this pull request and re-applies \`agent:go\` to the issue to build again from the current \`$BASE\`."
+              fi
+              printf '%s\n\n%s\n' "$marker" "$text" > "$RUNNER_TEMP/resync-comment.md"
+              gh pr comment "$pr" --body-file "$RUNNER_TEMP/resync-comment.md"
+            done
+          done

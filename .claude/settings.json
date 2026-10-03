@@ -9,7 +9,6 @@
       "Bash(git rev-parse:*)",
       "Bash(git fetch:*)",
       "Bash(rg:*)",
-      "Bash(cp .env*)",
       "Bash(gh pr:*)",
       "Bash(gh issue:*)",
       "Bash(terraform plan:*)",
@@ -23,7 +22,65 @@
       "Bash(../.claude/bin/tf-apply plan:*)",
       "Bash(../.claude/bin/tf-apply check:*)",
       "Bash(.claude/bin/codex-run:*)",
+      "mcp__codegraph__codegraph_explore",
+      "mcp__codegraph__codegraph_search",
+      "mcp__codegraph__codegraph_node",
+      "mcp__codegraph__codegraph_callers",
+      "mcp__codegraph__codegraph_callees",
+      "mcp__codegraph__codegraph_impact",
+      "mcp__codegraph__codegraph_files",
+      "mcp__codegraph__codegraph_status",
       "WebSearch"
+    ],
+    "deny": [
+      "Read(//**/.env)",
+      "Read(//**/.env.*)",
+      "Read(//**/.env.local)",
+      "Read(//**/.env.*.local)",
+      "Read(//**/.env.development)",
+      "Read(//**/.env.production)",
+      "Read(//**/.env.staging)",
+      "Read(//**/.env.test)",
+      "Read(//**/.envrc)",
+      "Read(//**/*.env)",
+      "Read(//**/*.pem)",
+      "Read(//**/*.p12)",
+      "Read(//**/*.pfx)",
+      "Read(//**/*.key)",
+      "Read(//**/*.keystore)",
+      "Read(//**/id_rsa*)",
+      "Read(//**/id_dsa*)",
+      "Read(//**/id_ecdsa*)",
+      "Read(//**/id_ed25519*)",
+      "Read(//**/.ssh/**)",
+      "Read(//**/.aws/**)",
+      "Read(//**/.gnupg/**)",
+      "Read(//**/.kube/**)",
+      "Read(//**/.docker/config.json)",
+      "Read(//**/gh/hosts.yml)",
+      "Read(//**/.git-credentials)",
+      "Read(//**/creds*.json)",
+      "Read(//**/credential*.json)",
+      "Read(//**/application_default_credentials.json)",
+      "Read(//**/serviceAccountKey*)",
+      "Read(//**/secret.json)",
+      "Read(//**/secret.yml)",
+      "Read(//**/secret.yaml)",
+      "Read(//**/secret.toml)",
+      "Read(//**/secret.env)",
+      "Read(//**/secrets.json)",
+      "Read(//**/secrets.yml)",
+      "Read(//**/secrets.yaml)",
+      "Read(//**/secrets.toml)",
+      "Read(//**/secrets.env)",
+      "Read(//**/.netrc)",
+      "Read(//**/.pgpass)",
+      "Read(//**/.npmrc)",
+      "Read(//**/*.tfstate)",
+      "Read(//**/*.tfstate.*)",
+      "Read(//**/*.tfplan)",
+      "Read(//**/*.tfvars)",
+      "Read(//**/*.tfvars.json)"
     ]
   },
   "hooks": {
@@ -34,6 +91,15 @@
           {
             "type": "command",
             "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/dangerous-actions-blocker.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PROJECT_DIR}/.claude/hooks/block-secret-dump.py\""
           }
         ]
       },

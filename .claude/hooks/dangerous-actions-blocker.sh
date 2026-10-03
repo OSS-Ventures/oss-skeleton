@@ -168,9 +168,48 @@ def is_recursive(flags):
 BLOCK_DEVICE = re.compile(r"/dev/(sd|hd|vd|xvd|nvme|disk|rdisk|mmcblk|md|dm-|mapper/|loop|nbd|zd)")
 PUBLISH = {("npm", "publish"), ("pnpm", "publish"), ("yarn", "publish"),
            ("cargo", "publish"), ("twine", "upload"), ("gem", "push")}
-# -n means --no-verify for commit. For push it means --dry-run, so it is not here.
+# -n means --no-verify for commit and for am (git am -h). For push it means
+# --dry-run and for merge --no-stat, so it is not on those.
+# The long form is matched by PREFIX, for the same reason GIT_CMD_OPTS below is:
+# git accepts any unambiguous abbreviation, and `git commit --no-veri` skips the
+# hook exactly as `--no-verify` does — measured on git 2.50.1, in a throwaway
+# repo with a pre-commit that exits 1. An exact-equality match let it straight
+# through. That is defence in depth on a command that skips hooks: this repo
+# does not allowlist `git commit`, so it prompts, and it is inside the
+# completeness target AGENTS.md § Hooks defines only in a project whose
+# allowlist grants it. Prefixes git itself rejects as ambiguous (`--no-v`,
+# shared with `--no-verbose`) are blocked too. That over-blocks only strings
+# that do not work, the harmless direction.
 HOOKED = {"commit": {"--no-verify", "-n"}, "push": {"--no-verify"},
-          "merge": {"--no-verify"}, "rebase": {"--no-verify"}, "am": {"--no-verify"}}
+          "merge": {"--no-verify"}, "rebase": {"--no-verify"},
+          "am": {"--no-verify", "-n"}}
+# Per hooked subcommand that has -n, the short options that take a value: in a
+# cluster, everything after one is that value, not more flags — a quoted
+# `-m` message stuck to its option tokenises to `-mrename`. `-3` is an am flag,
+# so a digit does not end a cluster; anything else that is not alphanumeric does.
+HOOKED_VALUE_SHORTS = {"commit": set("mFCctSu"), "am": set("CpS")}
+# Per hooked subcommand, the free-text options that consume the NEXT token as
+# their value, so that token is a message and not an option: git commits
+# `git commit -m --no-veri` with that subject. Drawn from GIT_TEXT_OPTS, minus
+# what is not a separate value here: -S/--gpg-sign takes its key stuck or not at
+# all, and -m is a boolean for am and rebase. Skipping one of those would read
+# the option after it as a value, which fails open.
+HOOKED_TEXT_OPTS = {
+    "commit": {"-m", "--message", "-F", "--file", "-C", "--reuse-message",
+               "-t", "--template", "--author", "--date"},
+    "merge": {"-m", "--message", "-F", "--file"},
+}
+
+
+def hooked_match(sub, t):
+    for opt in HOOKED[sub]:
+        if t == opt:
+            return opt
+        if opt.startswith("--") and t.startswith("--no-") and opt.startswith(t):
+            return opt
+    return None
+
+
 # Probed against git 2.50: the global options taking a SEPARATE value. This
 # table has to match the way git parses its own options, because one missing
 # from it has its VALUE misread as the subcommand — which is how
@@ -264,9 +303,6 @@ GIT_CFG_SAFE = re.compile(
 # firing on its own documentation is the failure this file exists to avoid.
 GIT_TEXT_OPTS = {"-m", "--message", "-F", "--file", "-C", "--reuse-message",
                  "-t", "--template", "--author", "--date", "-S", "--gpg-sign"}
-# Short commit options that take a value: everything after them in a cluster is
-# that value, not more flags — `-m'rename'` tokenises to `-mrename`.
-COMMIT_VALUE_SHORTS = set("mFCctSu")
 
 KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "coproc",
             "builtin", "{", "}", "!", "$"}
@@ -326,11 +362,11 @@ def command_at(seg, nested):
             break                    # a bare `sh script.sh` is not ours to read
     return i, privileged
 
-def bundles_n(t):
+def bundles_n(sub, t):
     for c in t[1:]:
         if c == "n":
             return True
-        if c in COMMIT_VALUE_SHORTS or not c.isalpha():
+        if c in HOOKED_VALUE_SHORTS[sub] or not c.isalnum():
             return False
     return False
 
@@ -484,10 +520,18 @@ while queue:
                   "GIT_CFG_SAFE if the key is genuinely inert." % key)
     if sub not in HOOKED:
         continue
+    text_opts = HOOKED_TEXT_OPTS.get(sub, set())
+    skip_next = False
     for t in rest[j + 1:]:
-        if t in HOOKED[sub]:
+        if skip_next:                # the value of a free-text option
+            skip_next = False
+            continue
+        if t in text_opts:           # `--message=x` is one token, so no `=` here
+            skip_next = True
+            continue
+        if hooked_match(sub, t):
             block("git %s %s skips the Git hooks (AGENTS.md pipeline step 7). The hooks are the point; if one is wrong, fix the hook." % (sub, t))
-        if "-n" in HOOKED[sub] and t.startswith("-") and not t.startswith("--") and bundles_n(t):
+        if "-n" in HOOKED[sub] and t.startswith("-") and not t.startswith("--") and bundles_n(sub, t):
             block("git %s %s bundles -n, which skips the Git hooks (AGENTS.md pipeline step 7)" % (sub, t))
 
 if warn:

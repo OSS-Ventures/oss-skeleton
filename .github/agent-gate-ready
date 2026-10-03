@@ -5,7 +5,7 @@
 # Kept a script so the workflow checker can require this exact call and the
 # regression suite can run it.
 #
-# Four refusals, in this order, each a `problem=` line on $GITHUB_OUTPUT, a
+# Six refusals, in this order, each a `problem=` line on $GITHUB_OUTPUT, a
 # `refused:` line on stderr and exit 1:
 #   1. `make -s gate-ready` fails: the project gate still holds placeholders,
 #      so gate.yml would skip `make all` on the pull request and report
@@ -17,16 +17,36 @@
 #      `placeholder`, or anything else;
 #   4. a RED run is owed — REPRODUCTION=true for one issue, or any RED_LOTS
 #      for an epic — and that job's AGENT_CAN_RUN_TESTS is not `true`, so the
-#      model has no test command to produce it with.
+#      model has no test command to produce it with;
+#   5. the AGENT_APP_CLIENT_ID repository variable is empty: publish mints
+#      the lane's GitHub App token from it, and would fail after the model
+#      had run;
+#   6. the `agent-lane` environment, which holds the App's private key, does
+#      not exist, its deployment branch policy is anything but custom
+#      branches only, or that list is anything but one branch policy naming
+#      the default branch — the mode alone says nothing about which branches
+#      it admits, and `agent/*` in it would admit the lane's own branches.
+#      Read with route's own token; when that token cannot read either, or
+#      the default branch is unknown, the run is not refused, and
+#      `app_warning=` on $GITHUB_OUTPUT says what was not checked, for
+#      `report` to repeat on the issue.
 #
 # Env: RUNTIME (claude | openrouter), EPIC (true | false), REPRODUCTION,
 #      RED_LOTS, AGENT_TOOLCHAIN_{AGENT,OPENCODE,EPIC} and
 #      AGENT_CAN_RUN_TESTS_{AGENT,OPENCODE,EPIC} (route's job env),
-#      GITHUB_OUTPUT.
+#      AGENT_APP_CLIENT_ID, DEFAULT_BRANCH, GH_TOKEN, GH_REPO, GITHUB_OUTPUT.
 set -uo pipefail
 
 ALLOWED_PATHS=.github/agent-allowed-paths
 TOOLCHAIN_READY=configured
+APP_ENVIRONMENT=agent-lane
+# `custom` only when the environment admits selected branches and nothing
+# else; no policy at all (null), protected branches, or both read `open`.
+APP_POLICY='if (.deployment_branch_policy.custom_branch_policies == true) and (.deployment_branch_policy.protected_branches == false) then "custom" else "open" end'
+# The custom list as `<count> <type>:<name>,…`, compared whole against the one
+# shape that admits the default branch alone. One page of 100 is enough: any
+# list longer than one is refused whatever the rest of it holds.
+BRANCH_POLICIES='"\(.total_count) \(.branch_policies | map("\(.type):\(.name)") | join(","))"'
 
 refuse() {
   echo "problem=$1" >> "${GITHUB_OUTPUT:-/dev/null}"
@@ -79,4 +99,43 @@ if [ "$owed" = true ] && [ "$can_run_tests" != true ]; then
   refuse "a RED run is owed (a \`## Reproduction\` section), but the \`$job\` job grants the model no test command to produce it with; add one there and set AGENT_CAN_RUN_TESTS on that job and on \`route\`"
 fi
 
-echo "the lane is ready: the gate is filled in, $granted path(s) granted, and \`$job\` is set up"
+client_id=$(printf '%s' "${AGENT_APP_CLIENT_ID:-}" | tr -d '[:space:]')
+[ -n "$client_id" ] || refuse "the AGENT_APP_CLIENT_ID repository variable is not set, so \`publish\` could not mint the lane's GitHub App token after the model had run; set it to the App's client ID (docs/agent-loop.md § The GitHub App)"
+
+warn_unchecked() {
+  local warning="$1, so whether the \`$APP_ENVIRONMENT\` environment's deployment branch policy admits the default branch alone was not checked; check it in the repository's settings (docs/agent-loop.md § The GitHub App)"
+  echo "app_warning=$warning" >> "${GITHUB_OUTPUT:-/dev/null}"
+  echo "warning: $warning" >&2
+}
+
+admits_default_alone() {
+  local branch=$1 listed
+  if ! listed=$(gh api "repos/$GH_REPO/environments/$APP_ENVIRONMENT/deployment-branch-policies?per_page=100" \
+      --jq "$BRANCH_POLICIES" 2> /dev/null); then
+    warn_unchecked "its branch policies could not be read with route's token"
+    return 0
+  fi
+  [ "$listed" = "1 branch:$branch" ] || refuse "the \`$APP_ENVIRONMENT\` environment's deployment branch policies are not exactly one, naming the default branch (\`$branch\`): any other branch they admit could run a workflow that reaches the App's private key, and without the default branch \`publish\` could not; leave \`$branch\` as its only branch policy (docs/agent-loop.md § The GitHub App)"
+}
+
+# gh's own error text stays in a file and is never repeated: only whether it
+# was a 404 is read off it.
+errors=$(mktemp)
+if policy=$(gh api "repos/$GH_REPO/environments/$APP_ENVIRONMENT" --jq "$APP_POLICY" 2> "$errors"); then
+  rm -f "$errors"
+  [ "$policy" = custom ] || refuse "the \`$APP_ENVIRONMENT\` environment's deployment branch policy does not admit selected branches only, so a branch's workflow could reach the App's private key; set it to the default branch alone (docs/agent-loop.md § The GitHub App)"
+  default_branch=$(printf '%s' "${DEFAULT_BRANCH:-}" | tr -d '[:space:]')
+  if [ -z "$default_branch" ]; then
+    warn_unchecked "the default branch was not known to route"
+  else
+    admits_default_alone "$default_branch"
+  fi
+elif grep -q '(HTTP 404)' "$errors"; then
+  rm -f "$errors"
+  refuse "the \`$APP_ENVIRONMENT\` environment does not exist, so \`publish\` could not read the App's private key after the model had run; create it, admitting the default branch alone, with AGENT_APP_PRIVATE_KEY as its secret (docs/agent-loop.md § The GitHub App)"
+else
+  rm -f "$errors"
+  warn_unchecked "the \`$APP_ENVIRONMENT\` environment could not be read with route's token"
+fi
+
+echo "the lane is ready: the gate is filled in, $granted path(s) granted, \`$job\` is set up, and the App is configured"
