@@ -1375,6 +1375,7 @@ src = open(sys.argv[1]).read()
 assert src.count(sys.argv[3]) == 1, "the mutation does not match exactly once"
 open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
 PY
+    check "the $1 mutation matches the script exactly once" test -s "$MUT/$1"
 }
 mutant alwayscloses '    return still_open_reason(unknown, states)' '    return None'
 UNDER="$MUT/alwayscloses" epiccase alwayscloses "$EPIC_TASKS" 13:CLOSED 14:OPEN
@@ -1432,7 +1433,7 @@ if grep -qx 'Closes #11' "$TMP/claimscloses/lots/pr-body.md"; then
     echo "  ok   a mutant that lets a claim close its lot fails the claim-only case"; PASS=$((PASS + 1))
 else echo "  FAIL a mutant that lets a claim close its lot is not caught"; FAIL=$((FAIL + 1)); fi
 claimmutant claimsskipped claimdenydocs_e_md \
-    '    if any(fold(path) == fold(r) if kind == "exact" else (r == "" or covers(r, path)) for _, kind, r in deny):' '    if False:'
+    '    if reserving_lot(path, deny) is not None:' '    if False:'
 if claimverdict claimsskipped "a lot not built in this run owns"; then echo "  FAIL a mutant that ignores the deny-list still passes"; FAIL=$((FAIL + 1))
 else echo "  ok   a mutant that ignores the deny-list fails the human-lot case"; PASS=$((PASS + 1)); fi
 claimmutant claimsnodeny claimnodeny '    if lines and deny is None:' '    if False:'
@@ -1499,6 +1500,117 @@ mutant nofrench '        if french:
 frenchlot nofrench "$REPRO$FRENCH_REPRO" "$MUT/nofrench"
 if out nofrench "lots=40"; then echo "  FAIL a mutant that reads the French block for a near miss still builds"; FAIL=$((FAIL + 1))
 else echo "  ok   a mutant that reads the French block for a near miss refuses the bilingual lot"; PASS=$((PASS + 1)); fi
+
+echo "agent-plan-epic attribution:"
+
+# attrcase <name> <patch> — lot 10 owns src/a.ts, lot 11 src/b.ts and the
+# directory src/b/; #13 was skipped. The integrator list is the lots fixture's
+# (src/index.ts, pkg/api/routes.go and the directory src/gen/). Env: DENY, the
+# deny-list JSON beside the plan, or `absent` (default: none reserved); CLAIMS,
+# written to claims.txt beside the patch; PLAN, a plan.json to use instead. No
+# gh on PATH at all: the subcommand reads nothing from GitHub.
+ATTR_PATH="/usr/bin:/bin:$(dirname "$(command -v git)")"
+PY3=$(command -v python3)
+ATTR_PLAN='{"epic": 1, "lots": [{"issue": 10, "owns": ["src/a.ts"]}, {"issue": 11, "owns": ["src/b.ts", "src/b/"]}], "skipped": [{"issue": 13, "reason": "marked `human` on the epic"}]}'
+ATTR_DENY='{"reserved": []}'
+attrcase() {
+    local name=$1
+    mkdir -p "$TMP/$name/plan" "$TMP/$name/cand"
+    printf '%s\n' "${PLAN-$ATTR_PLAN}" > "$TMP/$name/plan/plan.json"
+    if [ "${DENY-}" != absent ]; then printf '%s\n' "${DENY-$ATTR_DENY}" > "$TMP/$name/plan/claims-deny.json"; fi
+    if [ -n "${CLAIMS+set}" ]; then printf '%s' "$CLAIMS" > "$TMP/$name/cand/claims.txt"; fi
+    printf '%s\n' "$2" > "$TMP/$name/cand/agent.patch"
+    : > "$TMP/$name.gho"
+    (cd "$REPO" && env -i PATH="$ATTR_PATH" GITHUB_OUTPUT="$TMP/$name.gho" \
+        "$PY3" -I "$SCRIPT" attribution "$TMP/$name/cand/agent.patch" "$TMP/$name/plan/plan.json" \
+        >"$TMP/$name.out" 2>"$TMP/$name.err")
+    echo $? > "$TMP/$name.rc"
+}
+attr_ok() { grep -qx 0 "$TMP/$1.rc" && grep -qx ok "$TMP/$1.out"; }
+attr_refused() { grep -qx 1 "$TMP/$1.rc" && grep -qxF -- "$2" "$TMP/$1.out"; }
+attr_says() { grep -qx 1 "$TMP/$1.rc" && grep -qF -- "$2" "$TMP/$1.out" && ! grep -qx ok "$TMP/$1.out"; }
+
+attrcase attrclean "$(patch src/a.ts src/b.ts src/index.ts)"
+check "attribution: owned and integrator paths → exit 0, ok" attr_ok attrclean
+check "…writing nothing to \$GITHUB_OUTPUT" bash -c "[ ! -s '$TMP/attrclean.gho' ]"
+attrcase attrdirs "$(newfile_patch src/b/new.ts; newfile_patch src/gen/client.ts)"
+check "attribution: a file under an owned directory and one under an integrator directory → ok" attr_ok attrdirs
+attrcase attrstray "$(patch src/a.ts src/c.ts)"
+check "attribution: a path no lot owns → exit 1 naming it" attr_refused attrstray "a path no built lot owns: src/c.ts"
+DENY='{"reserved": [[13, "exact", "src/c.ts"]]}' attrcase attrdormant "$(patch src/c.ts)"
+check "attribution: a dormant lot's file touched → exit 1 naming the lot and the path" \
+    attr_refused attrdormant "a path dormant lot #13 owns: src/c.ts"
+DENY='{"reserved": [[13, "exact", "src/C.ts"]]}' attrcase attrdormantfold "$(patch src/c.ts)"
+check "attribution: the dormant reservation is compared case-folded, as a claim is" \
+    attr_refused attrdormantfold "a path dormant lot #13 owns: src/c.ts"
+DENY='{"reserved": [[13, "prefix", "src/"]]}' attrcase attrdormantdir "$(patch src/a.ts src/c.ts)"
+check "attribution: a built lot's path under a dormant lot's directory is still the built lot's; the rest is dormant" \
+    attr_refused attrdormantdir "a path dormant lot #13 owns: src/c.ts"
+DENY='{"reserved": [[13, "prefix", "src/"]]}' attrcase attrdormantdirok "$(patch src/a.ts src/index.ts)"
+check "…and a patch touching only the built lot's and the integrator's paths there is ok" attr_ok attrdormantdirok
+DENY='{"reserved": [[13, "prefix", ""]]}' attrcase attrdormantall "$(patch src/a.ts src/c.ts)"
+check "attribution: a skipped lot owning \`*\` makes every stray path dormant" \
+    attr_refused attrdormantall "a path dormant lot #13 owns: src/c.ts"
+DENY='{"reserved": [[13, "exact", "docs/x.md"]]}' attrcase attrdormantelse "$(patch src/a.ts src/c.ts)"
+check "attribution: a dormant reservation elsewhere leaves a stray path unowned" \
+    attr_refused attrdormantelse "a path no built lot owns: src/c.ts"
+CLAIMS=$'10 src/c.ts\n' attrcase attrclaim "$(patch src/a.ts src/c.ts)"
+check "attribution: a path claimed beside the patch is honoured, as lots honours it" attr_ok attrclaim
+DENY='{"reserved": [[13, "exact", "src/c.ts"]]}' CLAIMS=$'10 src/c.ts\n' attrcase attrclaimdenied "$(patch src/c.ts)"
+check "attribution: a claim on a dormant lot's path is refused" attr_says attrclaimdenied "a lot not built in this run owns"
+CLAIMS=$'10 src/index.ts\n' attrcase attrclaimintegrator "$(patch src/a.ts src/index.ts)"
+check "attribution: a claim on an integrator path is refused" attr_says attrclaimintegrator "claims an integrator path"
+CLAIMS=$'10 src/gen/x.ts\n' attrcase attrclaimintegratordir "$(patch src/a.ts)"
+check "…and one under an integrator directory" attr_says attrclaimintegratordir "claims an integrator path"
+CLAIMS=$'13 src/c.ts\n' attrcase attrclaimskipped "$(patch src/c.ts)"
+check "attribution: a claim for a lot not built in this run is refused" attr_says attrclaimskipped "names a lot not built in this run"
+DENY=absent CLAIMS=$'10 src/c.ts\n' attrcase attrclaimnodeny "$(patch src/a.ts src/c.ts)"
+check "attribution: with no deny-list beside the plan, a claim is refused" attr_says attrclaimnodeny "deny-list did not reach this job"
+DENY=absent attrcase attrnodeny "$(patch src/a.ts)"
+check "…while a run claiming nothing needs none" attr_ok attrnodeny
+DENY=absent attrcase attrnodenystray "$(patch src/c.ts)"
+check "…and with none, a stray path is named as no lot's, never as a dormant one's" \
+    attr_refused attrnodenystray "a path no built lot owns: src/c.ts"
+PLAN='{"epic": 1, "lots": [{"issue": 10, "owns": ["src/a.ts"]}, {"issue": 11, "owns": ["src/"]}], "skipped": []}' \
+    attrcase attroverlap "$(patch src/a.ts)"
+check "attribution: a path two lots own → exit 1 naming it" attr_refused attroverlap "a path more than one lot owns: src/a.ts"
+attrcase attrnoapply "$(printf 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-nope\n+x\n')"
+check "attribution: a patch that does not apply → exit 1" attr_refused attrnoapply "the candidate patch does not apply to the base"
+# rawnew <path>: a patch adding <path>, whatever characters it holds.
+rawnew() { printf 'diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n@@ -0,0 +1 @@\n+x\n' "$1" "$1" "$1"; }
+attrcase attrmention "$(rawnew 'src/@everyone.ts')"
+check "attribution: a path with an @ is never printed, only the placeholder" \
+    attr_refused attrmention "a path no built lot owns: a path outside the safe character set"
+check "…its raw path goes to stderr, JSON-quoted" grep -qF '"src/@everyone.ts"' "$TMP/attrmention.err"
+check "…and nowhere on stdout" bash -c "! grep -qF '@everyone' '$TMP/attrmention.out'"
+attrcase attrhash "$(rawnew 'src/x#123.ts')"
+check "attribution: a path with a # is never printed" \
+    attr_refused attrhash "a path no built lot owns: a path outside the safe character set"
+attrcase attrsafe "$(rawnew 'src/x_y-z+1.ts')"
+check "…while one in the safe set is printed as it is" attr_refused attrsafe "a path no built lot owns: src/x_y-z+1.ts"
+attrcase attrbadplan "$(patch src/a.ts)"
+printf 'not json' > "$TMP/attrbadplan/plan/plan.json"
+(cd "$REPO" && env -i PATH="$ATTR_PATH" "$PY3" -I "$SCRIPT" attribution "$TMP/attrbadplan/cand/agent.patch" "$TMP/attrbadplan/plan/plan.json" \
+    >"$TMP/attrbadplan.out" 2>/dev/null); echo $? > "$TMP/attrbadplan.rc"
+check "attribution: an unreadable plan → exit 1, never ok" bash -c "grep -qx 1 '$TMP/attrbadplan.rc' && ! grep -qx ok '$TMP/attrbadplan.out'"
+(cd "$REPO" && env -i PATH="$ATTR_PATH" "$PY3" -I "$SCRIPT" attribution "$TMP/attrclean/cand/agent.patch" \
+    >/dev/null 2>&1); echo $? > "$TMP/attrusage.rc"
+check "attribution: a missing argument is a usage error, never ok" bash -c "! grep -qx 0 '$TMP/attrusage.rc'"
+# Each attribution rule dropped in turn, replayed on the case that must lose its verdict.
+mutant attrnoclaims '        if kind != "unowned" or path in claims:' '        if kind != "unowned":'
+CLAIMS=$'10 src/c.ts\n' SCRIPT="$MUT/attrnoclaims" attrcase attrnoclaimsrun "$(patch src/a.ts src/c.ts)"
+if attr_ok attrnoclaimsrun; then echo "  FAIL a mutant whose attribution ignores claims still accepts the claimed file"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant whose attribution ignores claims refuses the claimed-file case"; PASS=$((PASS + 1)); fi
+mutant attrnodormant '        dormant = reserving_lot(path, deny)' '        dormant = None'
+DENY='{"reserved": [[13, "exact", "src/c.ts"]]}' SCRIPT="$MUT/attrnodormant" attrcase attrnodormantrun "$(patch src/c.ts)"
+if attr_refused attrnodormantrun "a path dormant lot #13 owns: src/c.ts"; then echo "  FAIL a mutant that never names the dormant lot still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that never names the dormant lot fails the dormant case"; PASS=$((PASS + 1)); fi
+mutant attrnointegrator '    if any(owns_path(entry, path) for entry in integrator):
+        return "integrator", None' '    if False:
+        return "integrator", None'
+SCRIPT="$MUT/attrnointegrator" attrcase attrnointegratorrun "$(patch src/a.ts src/index.ts)"
+if attr_ok attrnointegratorrun; then echo "  FAIL a mutant that forgets the integrator paths still passes"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that forgets the integrator paths refuses the integrator case"; PASS=$((PASS + 1)); fi
 
 # --- single: one issue's pull request body -------------------------------------
 echo "agent-plan-epic single:"
