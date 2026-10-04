@@ -316,8 +316,10 @@ def main(argv):
     if artifact in refused():
         sys.stderr.write("refused: final-verify's vouch refused %s, and it was still chosen\n" % artifact)
         return 1
+    # A reviewer that skipped itself (no key, a context over its cap) exits 0
+    # beside a `skipped` marker: its job succeeded, and no review happened.
     reviewers = [name for name, job in (("opus", "review-c1"), ("openrouter", "openrouter-c1"))
-                 if steps[job] == "success"]
+                 if steps[job] == "success" and not (d / "c1" / name / "skipped").exists()]
     degraded = degraded or any(v in ("failure", "cancelled") for v in steps.values())
     unverified = open_unverified(d, steps, args.cap_verdict)
     reasons = human_reasons(d, steps, args.cap_verdict, unverified)
