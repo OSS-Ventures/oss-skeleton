@@ -17,9 +17,11 @@ its fix ledger (.agent/fix-ledger.json).
 THE RULE:
 
     next=true ⇔ n < N
-                AND this cycle's envelopes raised at least one must/should
                 AND (the delta needs re-review OR a must survives as
                      refuted, deferred or unresolved)
+
+The delta is read whatever the envelopes raised: a review of only consider
+findings, or of none, still owes a cycle when the referee touched production.
 
 GROUPS. Severity comes from the envelopes only. An entry's `duplicate_of`
 must name a ROOT — a finding whose own entry has no `duplicate_of` — so a
@@ -29,10 +31,13 @@ a `should` makes the group a must), its disposition is the root's, and an id
 the ledger leaves out is `unresolved`. Everything below reads groups.
 
 FIXED IS CHECKED AGAINST THE DELTA. A must/should group whose root the
-ledger calls `fixed` is read as `unresolved` when none of the root entry's
-`files` is a path P1→P2 changes — an empty delta, or an empty `files`,
-included. The fix claimed is then the referee's word alone, and the rest of
-the rule treats it as no disposition at all.
+ledger calls `fixed` is read as `unresolved` when P1→P2 does not change the
+root finding's own `path` — from the envelope, which the referee does not
+write. The ledger's `files` are the referee's word and verify nothing; only a
+root finding with no path falls back to them, verified when one of its
+`files` is in the delta. An empty delta verifies nothing. An unverified fix is
+then the referee's word alone, and the rest of the rule treats it as no
+disposition at all.
 
 SURVIVAL. A must/should group SURVIVES when it is `unresolved` or `deferred`,
 and a must group also when it is `refuted` (a fresh reviewer sees the
@@ -41,24 +46,27 @@ refutation). A refuted should ends on the referee's word; `fixed` and
 
 THE DELTA P1→P2 NEEDS RE-REVIEW when it touches a `production` file, or
 touches in ANY way — lines added, changed or removed, a binary change, a
-mode change, a delete, a re-add — a `test`/`fixture` path that exists in P1
-(the candidate the last reviewer read) or at <sha>. A test the implementer
+mode change, a delete, a re-add — a `test`/`fixture`/`generated` path that
+exists in P1 (the candidate the last reviewer read) or at <sha>: an edit to
+existing generated output was made by the referee, not a generator. A test the implementer
 added is in P1, so the referee editing it owes a cycle: the reviewer read the
 implementer's version. The delta is read tree against tree (P1's against
 P2's, never a diff's hunks), so a path P1 deleted and P2 re-adds —
 byte-identical to <sha> or not — is a change, and caught. A test file new in
-P2, docs and generated output do not. A `fixed` claim never excuses a delta: the referee's account of its
+P2, a generated file new in P2, and docs do not. A `fixed` claim never excuses a delta: the referee's account of its
 own fix is not evidence.
 
 stdout, one `key=value` a line:
     next=true|false
     reason=<code>; first match wins, in this order:
       cap                next=false: n ≥ N (N = 0 is the kill switch)
-      no_findings        next=false: the envelopes raised no must/should
       refuted_must       next=true:  a must group survives as refuted
       deferred_must      next=true:  a must group survives as deferred or
                                      unresolved
-      delta_rereview     next=true:  the delta needs re-review
+      delta_rereview     next=true:  the delta needs re-review, whatever
+                                     the envelopes raised
+      no_findings        next=false: the envelopes raised no must/should,
+                                     and the delta needs no re-review
       needs_human        next=false: none of the above, a group is needs_human
       delta_no_rereview  next=false: findings existed, no must survives,
                                      and the delta touches only docs, new
@@ -68,8 +76,8 @@ stdout, one `key=value` a line:
                          the workflow turns into needs_human and a draft
     needs_human=<ids>    whenever a group's root is needs_human, whatever the
                          reason
-    unverified=<ids>     whenever a must/should group's root is `fixed` with no
-                         file of its entry in the delta, whatever the reason;
+    unverified=<ids>     whenever a must/should group's root is `fixed` and
+                         the delta misses its path, whatever the reason;
                          agent-review-decide drafts on it
 
 CARRY FORWARD. With --carry-out, every member of a must/should group that
@@ -93,6 +101,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 CLASSES = ("production", "test", "fixture", "docs", "generated")
 SEVERITIES = ("must", "should", "consider")
@@ -208,8 +217,20 @@ def read_classes(path):
     return rules
 
 
+def fold(text):
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def matches(path, cls, glob):
+    """A `production` line matches case-folded, every other class exactly:
+    folding widens a match, and only the class that owes a cycle may widen."""
+    if cls == "production":
+        return fnmatch.fnmatchcase(fold(path), fold(glob))
+    return fnmatch.fnmatchcase(path, glob)
+
+
 def class_of(path, rules):
-    return next((cls for cls, glob in rules if fnmatch.fnmatchcase(path, glob)), "production")
+    return next((cls for cls, glob in rules if matches(path, cls, glob)), "production")
 
 
 # --- the decision ------------------------------------------------------------
@@ -286,29 +307,39 @@ def delta(base, prev, new):
     return {f.decode("utf-8", "surrogateescape") for f in out.split(b"\0") if f}, before
 
 
+EXISTING_OWES = ("test", "fixture", "generated")
+
+
 def delta_needs_review(base, before, changed, rules):
-    """Whether P1→P2 touches production, or touches in any way a test or
-    fixture path the previous candidate (P1) holds — or the base does, so a
-    test the implementer deleted and the referee restored is a change too."""
+    """Whether P1→P2 touches production, or touches in any way a test,
+    fixture or generated path the previous candidate (P1) holds — or the
+    base does, so a test the implementer deleted and the referee restored is
+    a change too."""
     for path in sorted(changed):
         cls = class_of(path, rules)
         if cls == "production":
             return True
-        if cls in ("test", "fixture") and (blob(before, path) is not None or blob(base, path) is not None):
+        if cls in EXISTING_OWES and (blob(before, path) is not None or blob(base, path) is not None):
             return True
     return False
 
 
-def unverified_fixes(found, entries, changed):
-    """Every must/should group the ledger calls `fixed` whose root entry
-    names no file the delta touched — an empty delta included: the claim is
-    the referee's word with no change behind it, so it reads as unresolved."""
+def unverified_fixes(found, entries, originals, changed):
+    """Every must/should group the ledger calls `fixed` whose root finding's
+    own path the delta did not touch — an empty delta included. The ledger's
+    `files` are the referee's word, so they count only for a root finding
+    that carries no path. An unverified claim reads as unresolved."""
     out = []
     for root, (severity, disposition) in found.items():
-        if severity in ("must", "should") and disposition == "fixed":
-            files = {f for f in entries[root].get("files") or [] if isinstance(f, str)}
-            if not files & changed:
-                out.append(root)
+        if severity not in ("must", "should") or disposition != "fixed":
+            continue
+        path = (originals.get(root) or {}).get("path")
+        if is_text(path):
+            touched = path in changed
+        else:
+            touched = bool({f for f in entries[root].get("files") or [] if isinstance(f, str)} & changed)
+        if not touched:
+            out.append(root)
     return sorted(out)
 
 
@@ -337,21 +368,21 @@ def decide(args):
     entries = read_ledger(args.ledger, args.cycle, severities)
     found = groups(severities, entries)
     changed, before = delta(args.base, args.prev, args.new)
-    unverified = unverified_fixes(found, entries, changed)
+    unverified = unverified_fixes(found, entries, originals, changed)
     found.update({root: (found[root][0], "unresolved") for root in unverified})
     musts = sorted(r for r, (sev, disp) in found.items() if sev == "must" and surviving(sev, disp))
     human = sorted(r for r, (_, disp) in found.items() if disp == "needs_human")
     raised = any(sev in ("must", "should") for sev in severities.values())
     if args.cycle >= args.max:
         lines = ["next=false", "reason=cap"] + (["contested=" + ",".join(musts)] if musts else [])
-    elif not raised:
-        lines = ["next=false", "reason=no_findings"]
     elif any(found[r][1] == "refuted" for r in musts):
         lines = ["next=true", "reason=refuted_must"]
     elif musts:
         lines = ["next=true", "reason=deferred_must"]
     elif delta_needs_review(args.base, before, changed, rules):
         lines = ["next=true", "reason=delta_rereview"]
+    elif not raised:
+        lines = ["next=false", "reason=no_findings"]
     elif human:
         lines = ["next=false", "reason=needs_human"]
     else:
