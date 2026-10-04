@@ -80,8 +80,9 @@ printf '# Doc\n' > "$REPO/docs/a.md"
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=t -c user.email=t@t commit -qm base
 RBASE=$(git -C "$REPO" rev-parse HEAD)
-mkpatch() {  # <out> <lines of src/app.go after "package x">
-    (cd "$REPO" && printf 'package x\n%s\n' "$2" > src/app.go && git add -A \
+mkpatch() {  # <out> <lines of src/app.go after "package x"> [<src/b.go, absent from the base>]
+    (cd "$REPO" && printf 'package x\n%s\n' "$2" > src/app.go \
+        && { [ -z "${3:-}" ] || printf '%s\n' "$3" > src/b.go; } && git add -A \
         && git diff --cached --binary "$RBASE" > "$1"; git reset -q --hard "$RBASE")
 }
 mkpatch "$TMP/p0.patch" "// impl"
@@ -89,15 +90,19 @@ mkpatch "$TMP/p1.patch" "// impl
 // fix 1"
 mkpatch "$TMP/p2.patch" "// impl
 // fix 1
-// fix 2"
+// fix 2" "package x"
 mkpatch "$TMP/p3.patch" "// impl
 // fix 1
 // fix 2
+// fix 3" "package x
 // fix 3"
-# stamped <dir> <cycle> <severity> — cycle n's Opus envelope, one finding.
+# stamped <dir> <cycle> <severity> [<path>] — cycle n's Opus envelope, one
+# finding, on src/app.go unless named. A fixed claim is verified by whether the
+# cycle's delta touched that path: src/app.go every delta touches, src/b.go
+# only cycle 2's and 3's, docs/a.md none.
 stamped() {
     mkdir -p "$1/work" "$1/c$2/opus"
-    printf '{"findings":[{"severity":"%s","path":"src/app.go","line":1,"claim":"c","failure":"f"}]}\n' "$3" \
+    printf '{"findings":[{"severity":"%s","path":"%s","line":1,"claim":"c","failure":"f"}]}\n' "$3" "${4:-src/app.go}" \
         > "$1/work/model-c$2.json"
     python3 -I "$STAMP" envelope --findings-file "$1/work/model-c$2.json" --reviewer "opus-c$2" --cycle "$2" \
         --scope full --model m --base "$RBASE" --patch "$TMP/p0.patch" --usage "$1/work/none" \
@@ -299,7 +304,7 @@ check "  cycle 2's referee is handed it, and its ledger keeps the disposition" \
 classify "$TMP/c1later" 2 2
 expect "  cycle 2 fixes it with a delta that touches its file: the latest disposition, ready" \
     "artifact=candidate-c2 parent=$MAIN degraded=false draft=false" "$TMP/c1later" "${C2[@]}"
-stamped "$TMP/c1untouched" 1 must
+stamped "$TMP/c1untouched" 1 must docs/a.md
 referee "$TMP/c1untouched" 1 opus-c1-1:deferred:src/app.go
 classify "$TMP/c1untouched" 1 2
 stamped "$TMP/c1untouched" 2 should
@@ -344,7 +349,7 @@ expect "a cycle-1 fix its delta never touched, cycle 2 clean: a draft" \
 check "  and says which cycle and which finding" grep -q "cycle-1 delta never touched (opus-c1-1)" "$TMP/unv1/stderr"
 # Built by the scripts: cycle 1's fix is unverified, so it is carried
 # forward as such, and cycle 2's referee fixes it with a delta that touches it.
-stamped "$TMP/unv2" 1 should
+stamped "$TMP/unv2" 1 should src/b.go
 referee "$TMP/unv2" 1 opus-c1-1:fixed:docs/a.md
 classify "$TMP/unv2" 1 3
 check "  a fix cycle 1's delta never touched is carried forward as unverified" \
@@ -377,7 +382,7 @@ expect "  a later ledger that defers it instead: a draft" \
 C3=("${C2[@]}" R_REVIEW_C3=success R_REFEREE_C3=success FV_CANDIDATE=candidate-c3)
 # Built by the scripts: cycle 1's fix is unverified, cycle 2's referee leaves
 # it out (unresolved, so carried again), and cycle 3 fixes it.
-stamped "$TMP/unv6" 1 should
+stamped "$TMP/unv6" 1 should src/b.go
 referee "$TMP/unv6" 1 opus-c1-1:fixed:docs/a.md
 classify "$TMP/unv6" 1 3
 stamped "$TMP/unv6" 2 should
@@ -395,7 +400,7 @@ echo "a later cycle answers an unverified id through its group root"
 # Cycle 1's should is fixed on a file its delta never touched; cycle 2 (the
 # cap) refutes it directly: a refuted should ends on the referee's word, as the
 # classifier reads it.
-stamped "$TMP/unv7" 1 should
+stamped "$TMP/unv7" 1 should src/b.go
 referee "$TMP/unv7" 1 opus-c1-1:fixed:docs/a.md
 classify "$TMP/unv7" 1 2
 stamped "$TMP/unv7" 2 should
@@ -405,7 +410,7 @@ expect "  refuted later: settled, ready" \
     "artifact=candidate-c2 parent=$MAIN degraded=false draft=false" "$TMP/unv7" "${C2[@]}"
 # The same should filed as a duplicate of a refuted finding: the group root is
 # refuted, so the verdict is the root's — the same answer as refuting it.
-stamped "$TMP/unv8" 1 should
+stamped "$TMP/unv8" 1 should src/b.go
 referee "$TMP/unv8" 1 opus-c1-1:fixed:docs/a.md
 classify "$TMP/unv8" 1 2
 stamped "$TMP/unv8" 2 should
@@ -414,7 +419,7 @@ classify "$TMP/unv8" 2 2
 expect "  fixed as a duplicate of a refuted should: read through the root, ready" \
     "artifact=candidate-c2 parent=$MAIN degraded=false draft=false" "$TMP/unv8" "${C2[@]}"
 # A must laundered the same way stays open: a refuted must is contested at the cap.
-stamped "$TMP/unv9" 1 must
+stamped "$TMP/unv9" 1 must docs/a.md
 referee "$TMP/unv9" 1 opus-c1-1:fixed:docs/a.md
 classify "$TMP/unv9" 1 2
 stamped "$TMP/unv9" 2 should
@@ -423,7 +428,7 @@ classify "$TMP/unv9" 2 2
 expect "  a must filed as a duplicate of a refuted finding: contested at the cap, draft" \
     "artifact=candidate-c2 parent=$MAIN degraded=false draft=true" "$TMP/unv9" "${C2[@]}"
 # Fixed later on a file the later delta never touched: still unverified.
-stamped "$TMP/unv10" 1 should
+stamped "$TMP/unv10" 1 should docs/a.md
 referee "$TMP/unv10" 1 opus-c1-1:fixed:docs/a.md
 classify "$TMP/unv10" 1 2
 stamped "$TMP/unv10" 2 should
