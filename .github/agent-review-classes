@@ -1,0 +1,85 @@
+# The class of every repository path, for .github/agent-review-cycle: whether
+# a fix to it owes another review cycle (AGENTS.md § Review cycle — production
+# code, or a line of an existing test or fixture, does; docs, a brand-new test
+# file and generated output do not).
+#
+# One `<class> <glob>` a line; classes production|test|fixture|docs|generated.
+# The FIRST line that matches wins, and a path no line matches is production.
+# A glob is Python's fnmatch, case-sensitive, where `*` also crosses `/` — so
+# `*.md` is every Markdown file at any depth, and `*/tests/*` every path under
+# a `tests/` directory that is not at the root (the root one needs its own
+# `tests/*` line). `#` starts a comment.
+#
+# THIS IS A SEED. It ships with conventions common across ecosystems and no
+# path of any one project; tune it to this project's layout — its fixture
+# directories, its generated output, its own test suffixes — when the lane
+# first runs here. agent-review-cycle.test.sh pins what each line below
+# classifies, so a change to this file shows up there.
+#
+# When unsure, leave a path unmatched: production is the class that owes a
+# cycle, so a missing line costs a review, never skips one. That is also why
+# lockfiles and dependency manifests are not listed: they pin what runs.
+
+# Agent and harness instructions are behaviour, whatever their extension: an
+# agent prompt or a skill decides what a later run does. Listed before `docs`
+# so `*.md` never reaches them.
+production .claude/*
+production .codex/*
+production .agents/*
+production .opencode/*
+production AGENTS*.md
+production */AGENTS*.md
+production CLAUDE*.md
+production */CLAUDE*.md
+production GEMINI.md
+production */GEMINI.md
+
+# Fixtures: files only a test reads. Before `test`, so a fixture under a
+# test directory — and a README beside fixtures — is a fixture.
+fixture fixtures/*
+fixture */fixtures/*
+fixture __fixtures__/*
+fixture */__fixtures__/*
+fixture testdata/*
+fixture */testdata/*
+fixture */__snapshots__/*
+fixture *.snap
+
+# Tests, by the suffix or the directory each common runner collects. Suffixes
+# name the extension, so a config file like `.env.test.local` or an OpenAPI
+# `api.spec.yaml` is not read as a test.
+test *_test.go
+test *_test.py
+test *_test.rb
+test *_test.exs
+test *_test.dart
+test test_*.py
+test */test_*.py
+test *.test.[jt]s
+test *.test.[jt]sx
+test *.test.mjs
+test *.test.sh
+test *.test.py
+test *.spec.[jt]s
+test *.spec.[jt]sx
+test *.spec.mjs
+test *_spec.rb
+test *Test.java
+test *Test.kt
+test *Tests.cs
+test tests/*
+test */tests/*
+test test/*
+test */test/*
+test __tests__/*
+test */__tests__/*
+
+# Generated output, committed but written by a tool.
+generated generated/*
+generated */generated/*
+generated *.generated.*
+
+# Prose.
+docs docs/*
+docs *.md
+docs *.rst
