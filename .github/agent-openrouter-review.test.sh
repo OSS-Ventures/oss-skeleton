@@ -11,7 +11,7 @@ TMP=$(mktemp -d)
 # copy beside a fixture allowlist; the shipped pair is exercised once, below.
 mkdir -p "$TMP/bin"
 cp "$REAL" "$TMP/bin/agent-openrouter-review"
-cp "$HERE/agent-neutralise" "$TMP/bin/agent-neutralise"  # it loads the shared rules from beside itself
+cp "$HERE/agent-neutralise" "$HERE/agent-openrouter-paths" "$TMP/bin/"  # it loads both from beside itself
 printf '# fixture\nvendor/first-model\ntest/model-x  # trailing comment\nopenai/model-x\ngoogle/model-g\n' > "$TMP/bin/agent-openrouter-models"
 SCRIPT="$TMP/bin/agent-openrouter-review"
 SERVER_PID=""
@@ -369,7 +369,7 @@ check "…nor supplies the default" req cwddefault 'r["model"] == "vendor/first-
 rm -rf "$CO/.github" "$CO/agent-openrouter-models"
 allowlist_dir() {  # <dir> [allowlist content]: a copy of the script beside that allowlist, or none
     mkdir -p "$TMP/$1"
-    cp "$REAL" "$HERE/agent-neutralise" "$TMP/$1/"
+    cp "$REAL" "$HERE/agent-neutralise" "$HERE/agent-openrouter-paths" "$TMP/$1/"
     [ $# -gt 1 ] && printf '%s' "$2" > "$TMP/$1/agent-openrouter-models"
     return 0
 }

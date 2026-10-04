@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Which files a patch touches, and which of them may be read: the path half
+of .github/agent-openrouter-review, loaded by path from beside it.
+
+Paths come from git's own patch parser (`git apply --numstat`, both ways),
+never from the patch's header lines, which are the model's text. A name is
+read only as a regular file inside the checkout: no `..`, no absolute path,
+no `.git` component in any case, and never through a symbolic link.
+"""
+import os
+import subprocess
+import sys
+
+GIT_TIMEOUT_S = 60
+# `git apply --numstat` strips a `/dev/null` it did not read as a creation or
+# a deletion (a hand-written patch without the mode line) to this name.
+GIT_DEVNULL_ARTIFACT = "dev/null"
+
+
+def shown(name):
+    """A patch-supplied name as a note may quote it: printable, no backtick."""
+    return "".join(c if c.isprintable() and c != "`" else "?" for c in name)
+
+
+def parse_numstat(out):
+    """Paths in `git apply --numstat -z` output: `added TAB deleted TAB path
+    NUL` per file. An empty path field is a rename pair, the pre-image then the
+    post-image, as `git diff --numstat -z` writes one; both are kept."""
+    tokens = out.decode("utf-8", errors="replace").split("\0")
+    names = []
+    i = 0
+    while i < len(tokens):
+        fields = tokens[i].split("\t", 2)
+        i += 1
+        if len(fields) < 3:
+            continue
+        if fields[2]:
+            names.append(fields[2])
+        else:
+            names.extend(tokens[i:i + 2])
+            i += 2
+    return names
+
+
+class GitMissing(Exception):
+    """git is not on PATH."""
+
+
+def git_numstat(patch_file, root, reverse):
+    """The paths git's own patch parser names, or None when git refuses the
+    patch (or fails to run on it); GitMissing when git is not on PATH.
+    --numstat applies nothing. Forward, a rename names its post-image;
+    reversed (-R), its pre-image."""
+    cmd = ["git", "apply", "--numstat", "-z"] + (["-R"] if reverse else []) + [str(patch_file)]
+    try:
+        done = subprocess.run(cmd, cwd=root, capture_output=True, timeout=GIT_TIMEOUT_S, check=False)
+    except FileNotFoundError as exc:
+        raise GitMissing() from exc
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_numstat(done.stdout) if done.returncode == 0 else None
+
+
+GIT_REFUSED_NOTE = "git could not parse this patch, so no file content is included."
+GIT_MISSING_NOTE = "git is not on PATH, so no file content is included."
+
+
+def patch_paths(patch_file, root):
+    """(names, note): every path the patch touches, pre-image and post-image,
+    in order, once, from git's parser in both directions. A patch git refuses
+    names nothing: its headers are text git would never apply. Without git it
+    names nothing either, failing closed: the patch's own ---/+++ lines are the
+    model's text. The note says which."""
+    try:
+        forward = git_numstat(patch_file, root, reverse=False)
+        backward = git_numstat(patch_file, root, reverse=True) if forward is not None else None
+    except GitMissing:
+        print("git is not on PATH: no touched file is read", file=sys.stderr)
+        return [], GIT_MISSING_NOTE
+    if backward is None:
+        print("git could not parse the patch: no touched file is read", file=sys.stderr)
+        return [], GIT_REFUSED_NOTE
+    seen = []
+    for name in forward + backward:
+        if name and name != GIT_DEVNULL_ARTIFACT and name not in seen:
+            seen.append(name)
+    return seen, None
+
+
+def symlink_kind(root, parts):
+    """"symlink" when the named path is a symbolic link (lstat), "beyond-symlink"
+    when a directory on the way from root is one, else None."""
+    for index in range(len(parts)):
+        if root.joinpath(*parts[:index + 1]).is_symlink():
+            return "symlink" if index == len(parts) - 1 else "beyond-symlink"
+    return None
+
+
+def resolve_inside(root, name):
+    """(file, None) for a regular file `name` names inside `root`, else
+    (None, why). Refuses `..`, absolute paths, any `.git` component in any
+    case (a case-insensitive clone opens `.GIT/config` as `.git/config`),
+    anything that resolves outside root, and never follows a symbolic link,
+    even one resolving inside: "symlink" when name itself is one,
+    "beyond-symlink" when a directory on the way is. A name the filesystem
+    cannot look up is "invalid", never an exception."""
+    parts = name.split("/")
+    if not name or name.startswith("/") or ".." in parts:
+        return None, "outside"
+    if any(part.casefold() == ".git" for part in parts):
+        return None, "git"
+    try:
+        candidate = (root / name).resolve()
+        if not candidate.is_relative_to(root):
+            return None, "outside"
+        if any(part.casefold() == ".git" for part in candidate.relative_to(root).parts):
+            return None, "git"
+        kind = symlink_kind(root, parts)
+        if kind:
+            return None, kind
+        if not candidate.is_file():
+            return None, "absent"
+    except (ValueError, OSError):
+        return None, "invalid"
+    return candidate, None
+
+
+def read_text(path):
+    data = path.read_bytes()
+    return None if b"\0" in data else data.decode("utf-8", errors="replace")
+
+
+REFUSALS = {
+    "outside": "it resolves outside the checkout",
+    "git": "it is inside a .git directory",
+    "invalid": "it could not be looked up as a file name",
+    "beyond-symlink": "a directory on its path is a symbolic link",
+}
+
+
+def symlink_note(root, name):
+    """The note for a touched symbolic link: its value, never its target."""
+    try:
+        value = os.readlink(root / name)
+    except OSError as exc:
+        return "`%s` is a symbolic link that could not be read (%s); it was not followed." % (
+            shown(name), exc.strerror)
+    return "`%s` is a symbolic link to `%s`; it was not followed." % (shown(name), shown(value))
+
+
+def touched_files(names, root, notes):
+    """(name, text) for every touched name that exists in the checkout as
+    readable text, in order; why each other one was not read, in notes."""
+    files = []
+    for name in names:
+        path, why = resolve_inside(root, name)
+        if why == "symlink":
+            notes.append(symlink_note(root, name))
+        if why in REFUSALS:
+            notes.append("`%s` was not read: %s." % (shown(name), REFUSALS[why]))
+        if path is None:
+            # "absent" is a file the patch creates or deletes: nothing to read.
+            continue
+        try:
+            text = read_text(path)
+        except OSError as exc:
+            notes.append("`%s` could not be read (%s)." % (shown(name), exc.strerror))
+            continue
+        if text is None:
+            notes.append("`%s` is binary and was not included." % shown(name))
+            continue
+        files.append((name, text))
+    return files
