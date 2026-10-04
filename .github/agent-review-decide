@@ -16,6 +16,8 @@ never from a file a model wrote:
     FV_CONFLICT    whether that candidate conflicted with FV_PARENT
     FV_GATE        passed | failed | skipped, of the chosen candidate
     FV_FALLBACK    passed | failed | none, of the implementer's patch (#18)
+    FV_REFUSED     the candidates vouch refused, comma-separated: final-verify
+                   gated the newest one it accepted, so any refusal degrades
     FVC_GATE       passed | failed, of the resolved candidate
 
 D holds the synthesis inputs (agent-review-render layout), among them
@@ -43,15 +45,26 @@ needs_human entry in any ledger, a contest in F, an open unverified fix, and
 a must or should on the conflict resolution.
 
 stdout, one `key=value` a line, for $GITHUB_OUTPUT:
-    artifact=<candidate>  one of CANDIDATES
+    artifact=<candidate>  one of CANDIDATES, and never one FV_REFUSED names;
+                          agent-patch when final-verify chose nothing, since
+                          only final-verify vouches for a candidate
     parent=<sha>          FV_PARENT when the candidate applies there (gated
                           or resolved), else BASE_SHA — never another commit
     degraded=true|false   a step failed or was cancelled, the gate failed,
-                          or the default branch moved and no resolution was gated
+                          vouch refused a candidate, final-verify chose
+                          nothing, or the default branch moved and no
+                          resolution was gated
     draft=true|false      degraded, or a finding is left to a human
     unverified=<ids>      the fixes no cycle verified, comma-separated (may
                           be empty): agent-review-synthesis files them apart
                           from Fixed
+    reviewers=<names>     opus, openrouter: the cycle-1 reviews that finished
+    refereed=<n>          how many referee cycles' fixes the published patch
+                          carries (0 for the implementer's patch)
+    gated=passed|failed|none
+                          the gate of the published patch on that parent;
+                          none when no gate ran on it
+report words its issue comment from these three, never from the configuration.
 
 R, when given, receives every reason a finding is left to a human, one a
 line (the same lines go to stderr): the synthesis' draft banner.
@@ -96,31 +109,51 @@ def load(path):
     return data if isinstance(data, dict) else {}
 
 
+def refused():
+    """The candidates final-verify's vouch refused (FV_REFUSED, comma-separated).
+    Anything in it that is not a candidate name is kept: it still says a
+    refusal happened."""
+    return {c.strip() for c in env("FV_REFUSED").split(",") if c.strip()}
+
+
 def choose(steps):
-    """(artifact, parent, degraded) before the step results are counted."""
-    newest = next(("candidate-c%d" % n for n in (3, 2, 1) if steps["referee-c%d" % n] == "success"),
-                  "agent-patch")
+    """(artifact, parent, degraded, gated) before the step results are counted.
+    gated is passed|failed|none, of the artifact on that parent.
+
+    Only final-verify vouches for a candidate — its manifest names the patch
+    and the base — and it gates the newest one vouch accepts. When it chose
+    nothing, nothing was vouched: the implementer's patch, which needs no
+    manifest, is the only one that may go out (publish's guards still hold it)."""
     parent, conflict = env("FV_PARENT"), env("FV_CONFLICT")
     if not SHA.fullmatch(parent) or conflict not in ("true", "false"):
-        # final-verify chose nothing: the newest good candidate, on the commit
-        # it was built on.
-        return newest, env("BASE_SHA"), True
+        return "agent-patch", env("BASE_SHA"), True, "none"
+    degraded = bool(refused())
     if conflict == "false":
-        artifact = env("FV_CANDIDATE")
-        if env("FV_GATE") == "failed":
+        artifact, gate = env("FV_CANDIDATE"), env("FV_GATE")
+        gated = {"passed": "passed", "failed": "failed"}.get(gate, "none")
+        if gate == "failed":
             # #18: the implementer's patch, gated once, only when it passed.
             steps["final-verify"] = "failure"
             if env("FV_FALLBACK") == "passed":
-                artifact = "agent-patch"
-        return artifact, parent, False
+                artifact, gated = "agent-patch", "passed"
+        return artifact, parent, degraded, gated
     if steps["conflict-resolve"] == "success" and steps["final-verify-conflict"] in ("success", "failure") \
             and env("FVC_GATE") in ("passed", "failed"):
         if env("FVC_GATE") != "passed":
             steps["final-verify-conflict"] = "failure"
-        return "candidate-conflict", parent, False
+        return "candidate-conflict", parent, degraded, env("FVC_GATE")
     # The default branch moved and no resolution was gated on it: the candidate goes out on
     # the commit it was built on, never re-parented silently (#23).
-    return env("FV_CANDIDATE"), env("BASE_SHA"), True
+    return env("FV_CANDIDATE"), env("BASE_SHA"), True, "none"
+
+
+def refereed(artifact):
+    """How many referee cycles' fixes the published patch carries: candidate-c<n>
+    carries n, a resolution carries those of the candidate it resolved, the
+    implementer's patch none."""
+    name = env("FV_CANDIDATE") if artifact == "candidate-conflict" else artifact
+    m = re.fullmatch(r"candidate-c([123])", name)
+    return int(m.group(1)) if m else 0
 
 
 def latest_entries(d):
@@ -276,10 +309,15 @@ def main(argv):
         return 1
     d = Path(args.dir)
     steps = results()
-    artifact, parent, degraded = choose(steps)
+    artifact, parent, degraded, gated = choose(steps)
     if artifact not in CANDIDATES or not SHA.fullmatch(parent or ""):
         sys.stderr.write("refused: no candidate or parent could be decided\n")
         return 1
+    if artifact in refused():
+        sys.stderr.write("refused: final-verify's vouch refused %s, and it was still chosen\n" % artifact)
+        return 1
+    reviewers = [name for name, job in (("opus", "review-c1"), ("openrouter", "openrouter-c1"))
+                 if steps[job] == "success"]
     degraded = degraded or any(v in ("failure", "cancelled") for v in steps.values())
     unverified = open_unverified(d, steps, args.cap_verdict)
     reasons = human_reasons(d, steps, args.cap_verdict, unverified)
@@ -291,9 +329,9 @@ def main(argv):
     except OSError as exc:
         sys.stderr.write("refused: steps.json or the reasons could not be written (%s)\n" % type(exc).__name__)
         return 1
-    print("artifact=%s\nparent=%s\ndegraded=%s\ndraft=%s\nunverified=%s"
+    print("artifact=%s\nparent=%s\ndegraded=%s\ndraft=%s\nunverified=%s\nreviewers=%s\nrefereed=%d\ngated=%s"
           % (artifact, parent, str(degraded).lower(), str(degraded or bool(reasons)).lower(),
-             ",".join(sorted(unverified))))
+             ",".join(sorted(unverified)), ",".join(reviewers), refereed(artifact), gated))
     for reason in reasons:
         sys.stderr.write("needs a human: %s\n" % reason)
     return 0

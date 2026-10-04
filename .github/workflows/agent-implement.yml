@@ -3682,8 +3682,11 @@ jobs:
     needs: [route, agent, agent-opencode, agent-epic, referee-c1, referee-c2, referee-c3]
     if: ${{ !cancelled() && needs.route.outputs.ready == 'true' && (needs.agent.result == 'success' || needs.agent-opencode.result == 'success' || needs.agent-epic.result == 'success') }}
     runs-on: ubuntu-latest
-    # Two gates, the fallback's included, and the setup around them.
-    timeout-minutes: 120
+    # The worst case fits, so the verdict step still runs after a timed-out
+    # gate: two `make all` at 60 and two `make harness` at 15 (the gate and
+    # the fallback's) are 150, and 15 more for checkout, downloads, select,
+    # the pin checks, setup, apply, gate-ready and the verdict — 165.
+    timeout-minutes: 165
     permissions:
       contents: read
     outputs:
@@ -3691,6 +3694,7 @@ jobs:
       base: ${{ steps.select.outputs.base }}
       candidate: ${{ steps.select.outputs.candidate }}
       conflict: ${{ steps.select.outputs.conflict }}
+      refused: ${{ steps.select.outputs.refused }}
       gate: ${{ steps.verdict.outputs.gate }}
       fallback: ${{ steps.verdict.outputs.fallback }}
     # AGENT_TOOLCHAIN says whether the toolchain block below is filled in;
@@ -3720,7 +3724,9 @@ jobs:
 
       # Decided before anything model-written is on disk as code or runs —
       # the aside pattern: which candidate is gated (the newest a successful
-      # referee stamped good, downstream-project ledger #18, else the implementer's patch),
+      # referee stamped good whose manifest the default branch's stamp script
+      # vouches for, downstream-project ledger #18; one it refuses is passed over, named in
+      # `refused`, and the run is degraded; else the implementer's patch),
       # the default branch as this job fetched it, which every later job
       # builds on (ledger #23), and whether the candidate applies to it. These
       # are outputs of this step, which no later step's code can rewrite; the
@@ -3737,15 +3743,19 @@ jobs:
         run: |
           parent=$(git rev-parse "refs/remotes/origin/$DEFAULT_BRANCH")
           candidate=agent-patch
+          refused=""
           for n in 3 2 1; do
             var="R$n"
-            if [ "${!var}" = success ]; then candidate="candidate-c$n"; break; fi
+            if [ "${!var}" != success ]; then continue; fi
+            if python3 -I .github/agent-review-stamp vouch --dir "$RUNNER_TEMP/cands/candidate-c$n" --base "$BASE_SHA"; then
+              candidate="candidate-c$n"
+              break
+            fi
+            echo "::warning::candidate-c$n is not vouched for by its manifest; an older candidate is gated instead"
+            refused="${refused:+$refused,}candidate-c$n"
           done
           dir="$RUNNER_TEMP/cands/$candidate"
           test -s "$dir/agent.patch"
-          if [ "$candidate" != agent-patch ]; then
-            python3 -I .github/agent-review-stamp vouch --dir "$dir" --base "$BASE_SHA"
-          fi
           mkdir -p "$RUNNER_TEMP/aside"
           cp "$dir/agent.patch" "$RUNNER_TEMP/aside/chosen.patch"
           cp "$RUNNER_TEMP/cands/agent-patch/agent.patch" "$RUNNER_TEMP/aside/implementer.patch"
@@ -3759,6 +3769,7 @@ jobs:
             echo "base=$BASE_SHA"
             echo "candidate=$candidate"
             echo "conflict=$conflict"
+            echo "refused=$refused"
           } >> "$GITHUB_OUTPUT"
 
       # The gate's own scripts and toolchain are the published tree's parent:
@@ -3815,6 +3826,7 @@ jobs:
 
       - id: gate-harness
         if: steps.apply.outcome == 'success'
+        timeout-minutes: 15
         run: make harness
       # gate.yml runs `make all` only when `make gate-ready` says every target
       # it runs is filled in, and skips it otherwise. route refused this run
@@ -3851,6 +3863,7 @@ jobs:
       # The same gate again, each step also needing the one before it.
       - id: fallback-harness
         if: failure() && steps.fallback.outcome == 'success'
+        timeout-minutes: 15
         run: make harness
       - id: fallback-ready
         if: failure() && steps.fallback.outcome == 'success' && steps.fallback-harness.outcome == 'success'
@@ -4409,7 +4422,9 @@ jobs:
     needs: [route, final-verify, conflict-resolve, review-conflict]
     if: ${{ !cancelled() && needs.conflict-resolve.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # As final-verify, one gate: `make all` at 60 and `make harness` at 15
+    # are 75, and 15 more for the setup around them and the verdict — 90.
+    timeout-minutes: 90
     permissions:
       contents: read
     outputs:
@@ -4494,6 +4509,7 @@ jobs:
       # final-verify's gate, as there.
       - id: gate-harness
         if: steps.apply.outcome == 'success'
+        timeout-minutes: 15
         run: make harness
       - id: gate-ready
         if: steps.apply.outcome == 'success'
@@ -4530,6 +4546,10 @@ jobs:
       parent: ${{ steps.decide.outputs.parent }}
       degraded: ${{ steps.decide.outputs.degraded }}
       draft: ${{ steps.decide.outputs.draft }}
+      # What actually ran on what is published, for report's wording.
+      reviewers: ${{ steps.decide.outputs.reviewers }}
+      refereed: ${{ steps.decide.outputs.refereed }}
+      gated: ${{ steps.decide.outputs.gated }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -4592,6 +4612,7 @@ jobs:
           FV_CONFLICT: ${{ needs.final-verify.outputs.conflict }}
           FV_GATE: ${{ needs.final-verify.outputs.gate }}
           FV_FALLBACK: ${{ needs.final-verify.outputs.fallback }}
+          FV_REFUSED: ${{ needs.final-verify.outputs.refused }}
           FVC_GATE: ${{ needs.final-verify-conflict.outputs.gate }}
           R_REVIEW_C1: ${{ needs.review-c1.result }}
           R_OPENROUTER_C1: ${{ needs.openrouter-c1.result }}
@@ -5361,12 +5382,38 @@ jobs:
           SYNTHESIS_RESULT: ${{ needs.synthesis.result }}
           REVIEW_DEGRADED: ${{ needs.synthesis.outputs.degraded }}
           REVIEW_DRAFT: ${{ needs.synthesis.outputs.draft }}
+          # What ran on the patch that is published, as agent-review-decide
+          # read it off the job results — never off the configuration.
+          REVIEWERS: ${{ needs.synthesis.outputs.reviewers }}
+          REFEREED: ${{ needs.synthesis.outputs.refereed }}
+          GATED: ${{ needs.synthesis.outputs.gated }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$CYCLES" = "0" ]; then
-            reviewed="reviewed before publish on \`$REVIEW_MODEL\` and, when configured, a model of another family through OpenRouter, with no referee (AGENT_REVIEW_MAX_CYCLES is 0), then gated as gate.yml gates it"
-          else
-            reviewed="reviewed before publish on \`$REVIEW_MODEL\` and, when configured, a model of another family through OpenRouter, then refereed and fixed on \`$REVIEW_MODEL\` for up to ${CYCLES:-1} cycle(s) and gated as gate.yml gates it; the synthesis comment on the pull request says who found what and what became of it"
+          # Each clause is said only of a step that ran on what is published:
+          # a salvaged, degraded or fallen-back run says less, never more.
+          case "$REVIEWERS" in
+            opus,openrouter) reviewed="reviewed before publish on \`$REVIEW_MODEL\` and by a model of another family through OpenRouter" ;;
+            opus) reviewed="reviewed before publish on \`$REVIEW_MODEL\`" ;;
+            openrouter) reviewed="reviewed before publish only by a model of another family through OpenRouter" ;;
+            *) reviewed="not reviewed before publish: no review step finished" ;;
+          esac
+          case "$REFEREED" in
+            1|2|3) reviewed="$reviewed, then refereed and fixed on \`$REVIEW_MODEL\` — $REFEREED cycle(s) of fixes are in what is published" ;;
+            *)
+              if [ "$CYCLES" = "0" ]; then
+                reviewed="$reviewed, with no referee (AGENT_REVIEW_MAX_CYCLES is 0)"
+              else
+                reviewed="$reviewed, with no referee's fix in what is published"
+              fi
+              ;;
+          esac
+          case "$GATED" in
+            passed) reviewed="$reviewed, and it passed the gate as gate.yml runs it, on the commit it is published on" ;;
+            failed) reviewed="$reviewed, and it FAILED the gate as gate.yml runs it" ;;
+            *) reviewed="$reviewed, and it was not gated before publish" ;;
+          esac
+          if [ "$SYNTHESIS_RESULT" = "success" ]; then
+            reviewed="$reviewed; the synthesis comment on the pull request says who found what and what became of it"
           fi
           if [ "$RUNTIME" = "openrouter" ]; then
             ran="Implemented by OpenCode 1.18.33 through OpenRouter, model \`$MODEL\`, and opened as a draft: that path has not been validated live. It was $reviewed."
@@ -5379,7 +5426,7 @@ jobs:
           # it one; the synthesis names the step, the gate or the finding.
           review_note=""
           if [ "$REVIEW_DEGRADED" = "true" ]; then
-            review_note=" It is a draft because the review before publish was degraded — a review step or the gate failed, or the default branch moved and no resolution was gated — so it carries the last candidate that passed; the synthesis comment names which. Mark it ready with \`gh pr ready\` once you have read it."
+            review_note=" It is a draft because the review before publish was degraded — a review step or the gate failed, a candidate's manifest did not vouch for it, or the default branch moved and no resolution was gated — so it carries an older candidate, or one no gate passed, as said above; the synthesis comment names which. Mark it ready with \`gh pr ready\` once you have read it."
           elif [ "$REVIEW_DRAFT" = "true" ]; then
             review_note=" It is a draft because the review left a finding to a human; the synthesis comment lists it. Mark it ready with \`gh pr ready\` once you have settled it."
           fi
