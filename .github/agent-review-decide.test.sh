@@ -37,7 +37,14 @@ decide() {
     "${env[@]}" python3 -I "$DECIDE" --dir "$dir" --cap-verdict "$dir/cap.out" --reasons-out "$dir/reasons" \
         2>"$dir/stderr" > "$dir/stdout"
     grep '^unverified=' "$dir/stdout" > "$dir/unverified"
-    grep -v '^unverified=' "$dir/stdout" | paste -sd' ' -
+    grep -E '^(reviewers|refereed|gated)=' "$dir/stdout" | paste -sd' ' - > "$dir/facts"
+    grep -vE '^(unverified|reviewers|refereed|gated)=' "$dir/stdout" | paste -sd' ' -
+}
+facts() {  # <label> <want> <dir> — what ran, as report words it, from the last decide in <dir>
+    local got
+    got=$(cat "$3/facts")
+    if [ "$got" = "$2" ]; then echo "  ok   $1"; PASS=$((PASS + 1))
+    else echo "  FAIL $1 (got: $got)"; FAIL=$((FAIL + 1)); fi
 }
 expect() {  # <label> <want> <dir> [VAR=value ...]
     local label=$1 want=$2 dir=$3; shift 3
@@ -165,11 +172,50 @@ expect "a resolution whose gate failed is a degraded draft" \
 expect "no resolution gated: the candidate on the commit the run started from, degraded" \
     "artifact=candidate-c1 parent=$BASE degraded=true draft=true" "$TMP/unres" "${CLEAN[@]}" FV_CONFLICT=true \
     FV_GATE=skipped R_CONFLICT_RESOLVE=failure
-expect "final-verify chose nothing: the newest good candidate on that commit, degraded" \
-    "artifact=candidate-c1 parent=$BASE degraded=true draft=true" "$TMP/nofv" R_REVIEW_C1=success \
+expect "final-verify chose nothing: no candidate was vouched, so the implementer's patch on that commit, degraded" \
+    "artifact=agent-patch parent=$BASE degraded=true draft=true" "$TMP/nofv" R_REVIEW_C1=success \
     R_REFEREE_C1=success R_FINAL_VERIFY=failure
+facts "  and nothing claims a referee's fix or a gate" "reviewers=opus refereed=0 gated=none" "$TMP/nofv"
 expect "a parent that is not a commit is never taken" \
-    "artifact=candidate-c1 parent=$BASE degraded=true draft=true" "$TMP/badparent" "${CLEAN[@]}" FV_PARENT='HEAD~1'
+    "artifact=agent-patch parent=$BASE degraded=true draft=true" "$TMP/badparent" "${CLEAN[@]}" FV_PARENT='HEAD~1'
+
+echo "a candidate the manifest does not vouch for"
+C2V=("${CLEAN[@]}" R_REVIEW_C2=success R_REFEREE_C2=success R_CLASSIFY_C2=success)
+expect "cycle 2's refused: the older candidate vouch accepted, gated, as a degraded draft" \
+    "artifact=candidate-c1 parent=$MAIN degraded=true draft=true" "$TMP/vouch-c1" "${C2V[@]}" \
+    FV_CANDIDATE=candidate-c1 FV_REFUSED=candidate-c2
+facts "  one cycle's fixes in what is published, gated" "reviewers=opus,openrouter refereed=1 gated=passed" \
+    "$TMP/vouch-c1"
+expect "every candidate refused: the implementer's patch, gated, as a degraded draft" \
+    "artifact=agent-patch parent=$MAIN degraded=true draft=true" "$TMP/vouch-none" "${C2V[@]}" \
+    FV_CANDIDATE=agent-patch FV_REFUSED=candidate-c2,candidate-c1
+facts "  no referee's fix in what is published" "reviewers=opus,openrouter refereed=0 gated=passed" "$TMP/vouch-none"
+expect "  an empty refusal list degrades nothing: the newest, ready" \
+    "artifact=candidate-c2 parent=$MAIN degraded=false draft=false" "$TMP/vouch-ok" "${C2V[@]}" \
+    FV_CANDIDATE=candidate-c2 FV_REFUSED=
+facts "  two cycles' fixes, gated" "reviewers=opus,openrouter refereed=2 gated=passed" "$TMP/vouch-ok"
+
+echo "what ran, for report's wording"
+expect "a clean run" "artifact=candidate-c1 parent=$MAIN degraded=false draft=false" "$TMP/facts-clean" "${CLEAN[@]}"
+facts "  reviewed by both, one cycle refereed, gated" "reviewers=opus,openrouter refereed=1 gated=passed" \
+    "$TMP/facts-clean"
+expect "a failed gate and a failed fallback" "artifact=candidate-c1 parent=$MAIN degraded=true draft=true" \
+    "$TMP/facts-fail" "${CLEAN[@]}" R_FINAL_VERIFY=failure FV_GATE=failed FV_FALLBACK=failed
+facts "  gated, and failed" "reviewers=opus,openrouter refereed=1 gated=failed" "$TMP/facts-fail"
+expect "the fallback passed" "artifact=agent-patch parent=$MAIN degraded=true draft=true" "$TMP/facts-fb" \
+    "${CLEAN[@]}" R_FINAL_VERIFY=failure FV_GATE=failed FV_FALLBACK=passed
+facts "  the implementer's patch: no referee's fix, gated and passed" \
+    "reviewers=opus,openrouter refereed=0 gated=passed" "$TMP/facts-fb"
+expect "a salvaged build" "artifact=agent-patch parent=$MAIN degraded=false draft=false" "$TMP/facts-salv" \
+    R_FINAL_VERIFY=success FV_PARENT="$MAIN" FV_CONFLICT=false FV_CANDIDATE=agent-patch FV_GATE=skipped
+facts "  no review, no referee, no gate" "reviewers= refereed=0 gated=none" "$TMP/facts-salv"
+expect "a resolution gated on the default branch" "artifact=candidate-conflict parent=$MAIN degraded=false draft=false" \
+    "$TMP/facts-res" "${CONFLICT[@]}" R_FINAL_VERIFY_CONFLICT=success FVC_GATE=passed
+facts "  the resolution of cycle 1's candidate, gated" "reviewers=opus,openrouter refereed=1 gated=passed" \
+    "$TMP/facts-res"
+expect "no resolution gated" "artifact=candidate-c1 parent=$BASE degraded=true draft=true" "$TMP/facts-unres" \
+    "${CLEAN[@]}" FV_CONFLICT=true FV_GATE=skipped R_CONFLICT_RESOLVE=failure
+facts "  on the commit it started from, ungated" "reviewers=opus,openrouter refereed=1 gated=none" "$TMP/facts-unres"
 
 echo "the kill switch, a salvaged build, a failed step"
 expect "AGENT_REVIEW_MAX_CYCLES=0: c1 reviews and the gate, findings reported, ready" \
@@ -389,6 +435,9 @@ expect "  re-fixed later without touching its file: still a draft" \
 echo "refusals"
 check "a candidate outside the lane's five refuses" bash -c "! env -i PATH='$PATH' BASE_SHA=$BASE FV_PARENT=$MAIN \
     FV_CONFLICT=false FV_CANDIDATE=synthesis python3 -I '$DECIDE' --dir '$TMP/r1' >/dev/null 2>&1"
+check "a chosen candidate the vouch refused refuses" bash -c "! env -i PATH='$PATH' BASE_SHA=$BASE FV_PARENT=$MAIN \
+    FV_CONFLICT=false FV_CANDIDATE=candidate-c1 FV_GATE=passed FV_REFUSED=candidate-c1 \
+    python3 -I '$DECIDE' --dir '$TMP/r3' >/dev/null 2>&1"
 check "no parent and no base refuses" bash -c "! env -i PATH='$PATH' python3 -I '$DECIDE' --dir '$TMP/r2' >/dev/null 2>&1"
 check "no --dir refuses" bash -c "! python3 -I '$DECIDE' >/dev/null 2>&1"
 
