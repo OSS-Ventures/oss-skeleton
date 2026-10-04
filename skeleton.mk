@@ -77,6 +77,11 @@ harness:
 	@bash .github/agent-plan-epic.test.sh
 	@bash .github/agent-neutralise.test.sh
 	@bash .github/agent-migration-check.test.sh
+	@bash .github/agent-review-cycle.test.sh
+	@bash .github/agent-review-stamp.test.sh
+	@bash .github/agent-review-synthesis.test.sh
+	@bash .github/agent-review-render.test.sh
+	@bash .github/agent-review-decide.test.sh
 	@bash .skeleton/sync.test.sh
 	@.skeleton/sync --check
 	@bash .github/scripts/check-doc-links.test.sh

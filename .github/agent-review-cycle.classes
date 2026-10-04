@@ -1,0 +1,156 @@
+# The class of every repository path, for .github/agent-review-cycle: whether
+# a fix to it owes another review cycle (AGENTS.md § Review cycle — production
+# code, or a line of an existing test or fixture, does; docs, a brand-new test
+# file and generated output do not).
+#
+# One `<class> <glob>` a line; classes production|test|fixture|docs|generated.
+# The FIRST line that matches wins, and a path no line matches is production.
+# A glob is Python's fnmatch, where `*` also crosses `/` — so `*.md` is every
+# Markdown file at any depth, and `*/tests/*` every path under a `tests/`
+# directory that is not at the root (the root one needs its own `tests/*`
+# line). `#` starts a comment.
+#
+# CASE. A `production` line matches case-folded (NFKC, then Unicode casefold,
+# path and glob alike), so `.Claude/x.md` and `src/Agents.md` reach the
+# instruction-file lines: the file systems agents run on fold case. Every
+# other class matches case-sensitively: folding widens a match, and widening
+# `*Test.java` would read `Latest.java` as a test. Only production, the class
+# that owes a cycle, is ever widened.
+#
+# THIS IS A SEED. It ships with conventions common across ecosystems and no
+# path of any one project; tune it to this project's layout — its fixture
+# directories, its generated output, its own test suffixes — when the lane
+# first runs here. agent-review-cycle.test.sh pins what each line below
+# classifies, so a change to this file shows up there.
+#
+# When unsure, leave a path unmatched: production is the class that owes a
+# cycle, so a missing line costs a review, never skips one. That is also why
+# lockfiles and dependency manifests are not listed: they pin what runs.
+#
+# `*.md` below is prose. A Markdown file the project LOADS AT RUNTIME — a
+# prompt, a template, a rule an agent reads — is behaviour: list it as
+# `production` above the docs lines, or an edit to it ends the cycles.
+
+# Agent and harness instructions are behaviour, whatever their extension: an
+# agent prompt or a skill decides what a later run does. Listed before `docs`
+# so `*.md` never reaches them, and at every depth, since a nested copy is
+# read too. Exact stems: `docs/agents-guide.md` is prose.
+production .claude/*
+production */.claude/*
+production .codex/*
+production */.codex/*
+production .agents/*
+production */.agents/*
+production .opencode/*
+production */.opencode/*
+production .cursor/*
+production */.cursor/*
+production .github/copilot-instructions.md
+production */.github/copilot-instructions.md
+production AGENTS.md
+production */AGENTS.md
+production AGENTS.override.md
+production */AGENTS.override.md
+production CLAUDE.md
+production */CLAUDE.md
+production CLAUDE.local.md
+production */CLAUDE.local.md
+production GEMINI.md
+production */GEMINI.md
+
+# Test-runner configuration, setup and helpers: they change what every test
+# does — a conftest.py's `items.clear()` empties the suite — so they are
+# production wherever they sit. Before `fixture` and `test`, so neither a
+# fixtures/ directory nor a test-looking name reaches them.
+production conftest.py
+production */conftest.py
+production pytest.ini
+production */pytest.ini
+production pyproject.toml
+production */pyproject.toml
+production setup.cfg
+production */setup.cfg
+production tox.ini
+production */tox.ini
+production __init__.py
+production */__init__.py
+production *jest.config.*
+production *jest.setup.*
+production *vitest.config.*
+production *vitest.setup.*
+production *vitest.workspace.*
+production *setupTests.*
+production *setup-tests.*
+production *test-setup.*
+production *test_setup.*
+production *global-setup.*
+production *globalSetup.*
+production *.mocharc*
+production *karma.conf.*
+production *spec_helper.rb
+production *rails_helper.rb
+production tests/*helper*
+production */tests/*helper*
+production test/*helper*
+production */test/*helper*
+production spec/*helper*
+production */spec/*helper*
+production __tests__/*helper*
+production */__tests__/*helper*
+
+# Fixtures: files only a test reads. Before `test`, so a fixture under a
+# test directory — and a README beside fixtures — is a fixture.
+fixture fixtures/*
+fixture */fixtures/*
+fixture __fixtures__/*
+fixture */__fixtures__/*
+fixture testdata/*
+fixture */testdata/*
+fixture */__snapshots__/*
+fixture *.snap
+
+# Tests, by the file name each common runner collects — never by directory
+# alone: a test directory also holds runner config and helpers. Suffixes name
+# the extension, so a dotenv file named like a test, or an OpenAPI
+# `api.spec.yaml`, is not read as a test.
+test *_test.go
+test *_test.py
+test *_test.rb
+test *_test.exs
+test *_test.dart
+test test_*.py
+test */test_*.py
+test *.test.[jt]s
+test *.test.[jt]sx
+test *.test.mjs
+test *.test.sh
+test *.test.py
+test *.spec.[jt]s
+test *.spec.[jt]sx
+test *.spec.mjs
+test *_spec.rb
+test *Test.java
+test *Test.kt
+test *Tests.cs
+
+# Generated output, committed but written by a tool. A NEW file here owes no
+# cycle; an edit to an existing one does, since no generator made the edit.
+generated generated/*
+generated */generated/*
+generated *.generated.*
+
+# Prose. Under docs/, prose extensions and images only: `docs/conf.py`, a
+# docs script or a docs requirements file runs, so it falls through to
+# production.
+production docs/requirements*.txt
+docs docs/*.md
+docs docs/*.rst
+docs docs/*.txt
+docs docs/*.png
+docs docs/*.jpg
+docs docs/*.jpeg
+docs docs/*.gif
+docs docs/*.svg
+docs docs/*.webp
+docs *.md
+docs *.rst

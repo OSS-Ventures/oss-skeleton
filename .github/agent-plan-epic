@@ -33,6 +33,15 @@ pull request body the lane posts, the only text that closes an issue.
         STOP_REASON, REPRODUCTION; no token, no network. Writes <out-dir>/pr-body.md: the lane's block closing
         the event's issue — the only `Closes` the pull request carries — then the implementer's body.
 
+    python3 -I .github/agent-plan-epic attribution <patch> <plan>
+        After every referee, on each candidate patch, with no token: `lots`' attribution and nothing
+        else — no body, no GitHub read, no $GITHUB_OUTPUT. <plan> is route's plan.json; the claim
+        deny-list is read beside it and claims.txt beside the patch, both as `lots` reads them (a claim
+        with no deny-list beside the plan is refused there as here). Exit 0 printing `ok` when every
+        path is an integrator path, a built lot's, or an honoured claim; exit 1 printing the one
+        problem — the first path no built lot owns, naming the dormant lot (skipped, still due) whose
+        `### Owns` reserves it when one does, or the claim refusal `lots` would publish.
+
     Both bodies follow pr_body(): the lane's block first, its untrusted fields and the model's text
     through neutralised(), the model's part cut to the cap. FINISHED is the implementer job's one
     verdict on whether the run finished; anything but FINISHED=true, absent included, is a run that
@@ -1156,6 +1165,13 @@ def claim_lines(agent_dir):
     return [] if lines == [""] else lines
 
 
+def reserving_lot(path, deny):
+    """The skipped lot still due whose deny-list row reserves <path>, or None. The empty prefix — a
+    skipped lot owning `*` — reserves every path, which owns_path, reading "" as a file, would not."""
+    return next((n for n, kind, r in deny or []
+                 if (fold(path) == fold(r) if kind == "exact" else (r == "" or covers(r, path)))), None)
+
+
 def claim_problem(lot, path, plan, integrator, deny):
     """Why a well-formed claim is not one this lane honours, or None."""
     built = {l["issue"] for l in plan["lots"]}
@@ -1172,9 +1188,7 @@ def claim_problem(lot, path, plan, integrator, deny):
         return "claims a path outside the `### Owns` grammar"
     if any(covers(o, path) for l in plan["lots"] for o in l["owns"]):
         return "claims a path a lot's `### Owns` already covers"
-    # The empty prefix — a skipped lot owning `*` — reserves every path, which owns_path, reading "" as a
-    # file, would not.
-    if any(fold(path) == fold(r) if kind == "exact" else (r == "" or covers(r, path)) for _, kind, r in deny):
+    if reserving_lot(path, deny) is not None:
         return "claims a path a lot not built in this run owns"
     return None
 
@@ -1205,21 +1219,33 @@ def read_claims(agent_dir, plan, integrator, deny):
 
 # --- the two bodies --------------------------------------------------------------
 
+def path_owner(path, plan, integrator):
+    """(kind, lot) for one path of a patch, by declared ownership, in the one order `lots` and
+    `attribution` both read: an integrator path first — a registry file is always the integrator's
+    (AGENTS.md pipeline step 1), even under a directory a lot owns, so a registry-only change never
+    closes one — then the built lots' `### Owns`. kind is `integrator`, `lot`, `overlap` (more than
+    one lot owns it) or `unowned`, which only a claim can still attribute."""
+    if any(owns_path(entry, path) for entry in integrator):
+        return "integrator", None
+    owners = [lot["issue"] for lot in plan["lots"] if any(owns_path(o, path) for o in lot["owns"])]
+    if len(owners) > 1:
+        return "overlap", None
+    return ("lot", owners[0]) if owners else ("unowned", None)
+
+
 def attribute(plan, changes, integrator, claims):
     """({lot: [paths it owns that the patch touches]}, [(lot, path, change word)] claimed); refuses a path
     two lots own, or one no built lot owns or claimed outside the declared integrator set."""
     touched, stray, claimed = {lot["issue"]: [] for lot in plan["lots"]}, [], []
     for status, path in changes:
-        # A registry file is always the integrator's (AGENTS.md pipeline step 1), even
-        # under a directory a lot owns: a registry-only change never closes one.
-        if any(owns_path(entry, path) for entry in integrator):
-            continue
-        owners = [lot["issue"] for lot in plan["lots"] if any(owns_path(o, path) for o in lot["owns"])]
-        if len(owners) > 1:
+        kind, lot = path_owner(path, plan, integrator)
+        if kind == "overlap":
             # Route skips an overlap, so this is a plan it did not write.
             raise Refusal("a path of the patch is owned by more than one lot, so nothing is published")
-        if owners:
-            touched[owners[0]].append(path)
+        if kind == "integrator":
+            continue
+        if kind == "lot":
+            touched[lot].append(path)
         elif path in claims:
             # read_claims refused a claim on any owned or integrator path, so a claim only ever reaches a
             # path that would otherwise be stray. It is attributed, never counted towards Closes: a lot
@@ -1293,6 +1319,64 @@ def lots(argv):
     return 0
 
 
+# A path `attribution` may print: the implementer wrote it and the problem reaches a pull request or an
+# issue, so nothing that renders — no `@` mention, no `#` reference, no space, no backtick or markup.
+SHOWN_PATH = re.compile(r"[A-Za-z0-9._+/-]{1,300}")
+UNSHOWN_PATH = "a path outside the safe character set"
+
+
+def shown_path(path):
+    """A patch path as one inert token, or a fixed placeholder with the raw path, JSON-quoted, sent to the
+    log instead."""
+    if SHOWN_PATH.fullmatch(path):
+        return path
+    sys.stderr.write("attribution path: %s\n" % json.dumps(path)[:600])
+    return UNSHOWN_PATH
+
+
+def attribution_problem(patch, plan_path):
+    """The first path `lots` would refuse, as one sentence, or None — through path_owner, the reading
+    `lots` uses, with the claims and the deny-list read as `lots` reads them."""
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    integrator = pattern_lines(INTEGRATOR_PATHS)
+    with tempfile.TemporaryDirectory() as tmp:
+        changes = assembled_changes(patch, os.path.join(tmp, "candidate.idx"))
+    if changes is None:
+        return "the candidate patch does not apply to the base"
+    deny = read_deny(plan_path.parent)
+    claims = read_claims(patch.parent, plan, integrator, deny)
+    for _, path in changes:
+        kind, _ = path_owner(path, plan, integrator)
+        if kind == "overlap":
+            return "a path more than one lot owns: %s" % shown_path(path)
+        if kind != "unowned" or path in claims:
+            continue
+        dormant = reserving_lot(path, deny)
+        if dormant is not None:
+            return "a path dormant lot #%d owns: %s" % (dormant, shown_path(path))
+        return "a path no built lot owns: %s" % shown_path(path)
+    return None
+
+
+def attribution(argv):
+    """Whether a candidate patch is attributable, before anything is spent on it: a token-free `lots`
+    that composes nothing and writes no $GITHUB_OUTPUT."""
+    if len(argv) != 2:
+        raise SystemExit("usage: agent-plan-epic attribution <patch> <plan>")
+    try:
+        problem = attribution_problem(Path(argv[0]), Path(argv[1]))
+    except Refusal as refusal:
+        problem = str(refusal)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
+        problem = "the plan or the patch could not be read (%s)" % type(exc).__name__
+    if problem:
+        print(problem)
+        sys.stderr.write("attribution refused: %s\n" % problem)
+        return 1
+    print("ok")
+    return 0
+
+
 def single(argv):
     """One issue, one pull request that closes it: the number is the event's, never the model's, and the
     model's own keywords close nothing. Reads only <agent-dir>/pr-body.md; no token, no network."""
@@ -1315,9 +1399,9 @@ def single(argv):
 
 
 def main(argv):
-    commands = {"route": route, "lots": lots, "single": single}
+    commands = {"route": route, "lots": lots, "single": single, "attribution": attribution}
     if len(argv) < 2 or argv[1] not in commands:
-        sys.stderr.write("usage: agent-plan-epic route|lots|single …\n")
+        sys.stderr.write("usage: agent-plan-epic route|lots|single|attribution …\n")
         return 2
     try:
         return commands[argv[1]](argv[2:])

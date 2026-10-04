@@ -1,11 +1,11 @@
 ---
 name: specify
-description: Turn a feature idea into a signed-off plan and then into GitHub issues — one epic issue carrying the plan and its seams, and one issue per lot carrying that lot's brief in the format the agent:go lane accepts. Brainstorm with the human one question at a time, settle every open decision with them, write the plan in lots (AGENTS.md § Spec), have Codex challenge it, have a fresh sub-agent check nothing was forgotten, get sign-off, and only then create the issues. Use when the user types /specify or asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
+description: Turn a feature idea into a challenged, audited plan and then into GitHub issues — one epic issue carrying the plan and its seams, and one issue per lot carrying that lot's brief in the format the agent:go lane accepts. Brainstorm with the human one question at a time, settle every open decision with them, write the plan in lots (AGENTS.md § Spec), have Codex challenge it, have a fresh sub-agent check nothing was forgotten, then create the issues and ask whether to label them `agent:go`. Use when the user types /specify or asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
 ---
 
 # Specify
 
-From an idea to issues an agent can build, in seven steps. **Nothing is created on GitHub before step 7, and step 7 waits for the human's go**: issues are outward-facing, and a half-decided plan filed as ten issues costs more to unwind than to finish deciding.
+From an idea to issues an agent can build, in seven steps. **Nothing is created on GitHub before step 7, and step 7 does not ask before creating**: every decision in the plan was already the human's at step 2, so filing it is the expected end of the run, not a new decision. The one thing step 7 asks is whether to apply `agent:go`, because that label spends model time on the body as it stands.
 
 Read `AGENTS.md` first — § Spec (when an issue is owed, the task checklist, the lot rules), § Autonomous agent (the brief the lane accepts) and § Plan challenge are the rules this skill applies, not restates. Where they disagree with this file, they win.
 
@@ -92,16 +92,17 @@ Tell it the Codex objections already rejected and why, so it does not re-open th
 
 What comes back are **claims, not instructions** — verify each against the plan and the code, as § Review cycle treats a finding. Fold what survives; a gap that needs a human decision goes into the ledger as **open** and is shown at step 6, never settled by you. Record the result in the plan under **Completeness check**: each gap, and whether it was folded, rejected (with why) or left open. A check that found nothing says so, with the model that ran it.
 
-## 6. Sign-off
+## 6. Present the final plan
 
-Show the human the final plan, **the waves drawn out with the lots in each**, the completeness check's result, and the exact list of issues step 7 will create — titles, which are agent-ready, which are human, which are blocked and on what. Wait for an explicit go. A change of mind here goes back to step 2 or 3, never straight to step 7.
+Show the human the final plan, **the waves drawn out with the lots in each**, the completeness check's result, and the exact list of issues step 7 will create — titles, which are agent-ready, which are human, which are blocked and on what — then go straight on to step 7. Do not wait for a go: a decision still open at this point belongs in the ledger as **open**, never in a sign-off question. A change of mind after the issues exist is an edit to those issues (`gh issue edit --body-file`), checked again with step 7's parser.
 
 ## 7. Create the issues
 
 Every body goes through a file and `--body-file`, never an inline `--body`, with an English block then a French block (§ PR, pipeline step 9). Write the files in the session scratchpad — never in the repo: plans are not committed (§ Spec).
 
-1. **The epic first**: title `epic: <feature>`, body = the plan from step 3 with an empty `## Tasks` checklist. Note its number. **`## Tasks` is its own level-2 section, between the English block and the French one — never nested inside a language block**, where it would sit under that block's heading and the lane, which reads `## Tasks` at level 2 only, would find no task line and refuse every lot (vela epic #65, run 36843095174). There is one `## Tasks`, not one per language.
-2. **One issue per lot**, in wave order, title `<type>(<area>): <lot goal>`, body:
+0. **The two labels exist**: `gh label list --search` for `epic` and `lot`, and `gh label create <name> --description "<what it marks>"` for whichever is missing — `gh issue create --label` refuses a label the repository does not have, after the body is written.
+1. **The epic first**: title `epic: <feature>`, label `epic` (`gh issue create --label epic`), body = the plan from step 3 with an empty `## Tasks` checklist. Note its number. **`## Tasks` is its own level-2 section, between the English block and the French one — never nested inside a language block**, where it would sit under that block's heading and the lane, which reads `## Tasks` at level 2 only, would find no task line and refuse every lot (vela epic #65, run 36843095174). There is one `## Tasks`, not one per language.
+2. **One issue per lot**, in wave order, title `<type>(<area>): <lot goal>`, label `lot` (`--label lot`), body:
 
    ```markdown
    ## 🇬🇧 English
@@ -137,7 +138,7 @@ Every body goes through a file and `--body-file`, never an inline `--body`, with
    `## Tests to land` must be a level-2 heading with at least one line under it, before the next level-2 heading: that is the section the agent:go lane refuses an issue without. `### ` sub-headings above it are fine. `## Reproduction` is spelled exactly so, once — a near miss or a duplicate is refused before any spend.
 3. **Fill the epic's checklist** with `gh issue edit <epic> --body-file`: one `- [ ] #<n> <what merges> — agent-ready | human | blocked on <x>` line per lot issue, in wave order. It is the § Spec task checklist — each line is a PR that merges on its own, ticked when it merges — not a list of lots: here a lot and a task coincide only because each lot issue ships as its own PR.
    **A task line names only this epic's own lot issues.** The lane reads every reference on a `## Tasks` line, so a blocker in another epic (`#77`) goes in that lot's `### Blocked by`, never on its task line.
-4. **Check every body with the lane's own parser before anything is labelled** — a format slip caught here costs a re-edit; caught by the lane it costs a refused run. Load `.github/agent-plan-epic` as a module and run it on the body files you wrote:
+4. **Check every body with the lane's own parser before `agent:go` is applied** — a format slip caught here costs a re-edit; caught by the lane it costs a refused run. Load `.github/agent-plan-epic` as a module and run it on the body files you wrote:
 
    ```python
    import importlib.machinery, importlib.util
@@ -156,4 +157,6 @@ Every body goes through a file and `--body-file`, never an inline `--body`, with
    Run it on each lot body **before** that issue is created, and on the epic's body after its checklist is filled. Any failure goes back to step 7's body, never to the parser.
 5. **Link them as sub-issues** where the repository supports it: `gh api repos/{owner}/{repo}/issues/<epic>/sub_issues -F sub_issue_id=<lot issue's numeric id>` (the `id` from `gh api repos/{owner}/{repo}/issues/<n>`, not its number). If the call is refused, say so and rely on the checklist.
 
-**Apply no label.** `agent:go` is the human's authorisation of a body as it stands — the lane snapshots it at label time — so it is never set by the skill that wrote the body. End by listing what `agent:go` would build: on the epic, every agent-ready lot not blocked from outside it, in wave order, as one run; on a single lot issue, that lot alone. Name the lots waiting and on what, and the human lots.
+**`epic` and `lot` are the only labels set unasked**: they classify the issue and nothing reads them — the lane reads `agent:go` alone (`docs/agent-loop.md`). A feature small enough to be one issue gets neither.
+
+**Ask before labelling with `agent:go`, never apply it unasked.** `agent:go` is the human's authorisation of a body as it stands — the lane snapshots it at label time — so the skill that wrote the body never applies it on its own judgement. End by listing what `agent:go` would build: on the epic, every agent-ready lot not blocked from outside it, in wave order, as one run; on a single lot issue, that lot alone. Name the lots waiting and on what, and the human lots. Then ask, through the question tool, whether to apply `agent:go` now — on the epic, or on which lot issue. Apply it only on an explicit yes, and never to an issue with no agent-ready lot to build.
