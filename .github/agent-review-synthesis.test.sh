@@ -384,6 +384,21 @@ check "…a decimal HTML entity cannot spell a mention: its # is escaped" bash -
 check "…nor a hex or named one: each is an @ that does not ping" bash -c \
     "item '$D.md' LINKY | grep -qF \"@$(printf '\342\200\213')hubot\" && item '$D.md' LINKY | grep -qF \"@$(printf '\342\200\213')monalisa\" && ! item '$D.md' LINKY | grep -qiE '&#x40;|&commat;'"
 check "…a backslash already in the text cannot cancel an escape" bash -c "item '$D.md' LINKY | grep -qF '\\\\\#9'"
+# An HTML entity spelling a reference character renders as that character on
+# GitHub, so it is escaped as an entity: `&` becomes `&amp;` and the entity
+# shows as its own text.
+D="$TMP/entities"
+ENTY='ENTY see &#x23;46 and owner/repo&#x23;1 and &num;46 and GH&hyphen;12 and https&colon;//evil.example/x and www&period;evil.example and a & b'
+envelope "$D/c1/opus/envelope.json" opus-c1 "[$(finding opus-c1-1 must src/a.ts 1 "$ENTY")]"
+synth "$D" false
+check "an entity spelling # cannot make a reference, local or owner/repo" bash -c \
+    "item '$D.md' ENTY | grep -qF 'see &amp;#x23;46' && item '$D.md' ENTY | grep -qF 'repo&amp;#x23;1' && item '$D.md' ENTY | grep -qF '&amp;num;46'"
+check "…nor one spelling the hyphen of GH-, the colon of a scheme or the dot of www." bash -c \
+    "item '$D.md' ENTY | grep -qF 'GH&amp;hyphen;12' && item '$D.md' ENTY | grep -qF 'https&amp;colon;//' && item '$D.md' ENTY | grep -qF 'www&amp;period;'"
+check "…no entity is left live" bash -c "! item '$D.md' ENTY | grep -qE '&(#x23|num|hyphen|colon|period);'"
+check "…while a plain & still reads as & once rendered" bash -c "item '$D.md' ENTY | grep -qF 'a &amp; b'"
+python3 -I "$HERE/agent-neutralise" < "$D.md" > "$D.again.md"
+check "…and publish's agent-neutralise pass over it changes nothing" cmp -s "$D.md" "$D.again.md"
 D="$TMP/invisible"
 envelope "$D/c1/opus/envelope.json" opus-c1 "[$(finding opus-c1-1 must src/a.ts 1 "$(printf 'INVIS a\342\200\256b\357\273\277c\356\200\200d\342\201\240e')")]"
 jq -n '{"review-c1":"success"}' > "$D/steps.json"

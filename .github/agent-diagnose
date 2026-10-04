@@ -158,9 +158,10 @@ def blocks: (.message.content? // []) | if type == "array" then .[] | objects el
     # drift shows.
     models_used: (($res.modelUsage // {}) | if type == "object" then keys | map(clip(200)) else [] end),
     # modelUsage holds every model, sub-agents included; `usage` only the
-    # session alone, so it is the fallback.
-    usage: ((($res.modelUsage // {}) | if type == "object" then [.[] | objects
-              | select(has("inputTokens") or has("outputTokens"))] else [] end) as $mu
+    # session alone, so it is the fallback. Every served model is kept, an
+    # entry with no count included, so a partial total is unknown, not summed.
+    usage: ((($res.modelUsage // {}) | if type == "object" then [.[] | if type == "object" then . else {} end]
+              else [] end) as $mu
             | (($res.usage // {}) | if type == "object" then . else {} end) as $u
             | (if ($mu | length) > 0 then
                  {in: ($mu | known_sum(.inputTokens) as $in
@@ -227,7 +228,10 @@ def denial_kind: if test("prevents you from using this specific tool call") then
 | [$tools[] | select(status == "error")] as $failed
 | ([$ev[] | .timestamp | numbers] | if length > 1 then max - min else null end) as $duration
 | ([$ev[] | select(.type == "step_finish") | .part | objects | .cost | numbers] | add) as $cost
-| [$ev[] | select(.type == "step_finish") | .part | objects | .tokens | objects] as $tokens
+# Every step_finish, one with no tokens object included (as null), so a
+# partial stream is unknown rather than summed as complete.
+| [$ev[] | select(.type == "step_finish") | (.part? // null)
+    | (if type == "object" then .tokens else null end) | (if type == "object" then . else null end)] as $tokens
 | [$failed[] | (failure | denial_kind) as $kind | select($kind != null)
     | {tool_name: (.tool // "?" | clip(60)),
        permission: ((failure | capture("\"permission\":\"(?<p>[^\"]+)\"") | .p) // .tool // "?" | clip(60)),

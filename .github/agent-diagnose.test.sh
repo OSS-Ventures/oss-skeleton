@@ -382,6 +382,27 @@ mkdir -p "$TMP/usagenofile"
 echo '{"input_tokens":1,"output_tokens":1,"wall_seconds":1,"cost_usd":1}' > "$TMP/usagenofile/usage.json"
 GITHUB_STEP_SUMMARY="$TMP/usagenofile.md" bash "$SCRIPT" "$TMP/absent-execution.json" "$TMP/usagenofile" 2>/dev/null
 check "…and so is one beside a run with no execution file" test ! -e "$TMP/usagenofile/usage.json"
+# A served model whose entry carries no count is a partial total, not a
+# complete one: it is never filtered out before the sum.
+run usageempty '[{"type":"result","is_error":false,"duration_ms":2000,"total_cost_usd":1,
+  "modelUsage":{"a":{"inputTokens":10,"outputTokens":5},"b":{}}}]'
+check "a modelUsage entry with no count beside a complete one: unknown, no usage.json" \
+    bash -c "jq -e '.usage.input_tokens == null and .usage.output_tokens == null' '$TMP/usageempty/diagnostics.json' && test ! -e '$TMP/usageempty/usage.json'"
+run usagetwo '[{"type":"result","is_error":false,"duration_ms":2000,
+  "modelUsage":{"a":{"inputTokens":10,"outputTokens":5},"b":{"inputTokens":1,"outputTokens":2}}}]'
+check "  while every entry complete is summed and written" \
+    jq -e '. == {"input_tokens":11,"output_tokens":7,"wall_seconds":2,"cost_usd":null}' "$TMP/usagetwo/usage.json"
+# A step_finish with no tokens object is a step whose count was not read.
+runoc ocpartial '{"type":"step_start","timestamp":1000}
+{"type":"step_finish","timestamp":2000,"part":{"cost":0.25,"tokens":{"input":100,"output":20}}}
+{"type":"step_finish","timestamp":3000,"part":{"cost":0.25}}' "openai/gpt-5.3-codex"
+check "an OpenCode step_finish with no tokens beside one with them: unknown, no usage.json" \
+    bash -c "jq -e '.usage.input_tokens == null and .usage.output_tokens == null' '$TMP/ocpartial/diagnostics.json' && test ! -e '$TMP/ocpartial/usage.json'"
+runoc ocboth '{"type":"step_start","timestamp":1000}
+{"type":"step_finish","timestamp":2000,"part":{"tokens":{"input":100,"output":20}}}
+{"type":"step_finish","timestamp":3000,"part":{"tokens":{"input":1,"output":2}}}' "openai/gpt-5.3-codex"
+check "  while every step with tokens is summed and written" \
+    jq -e '.input_tokens == 101 and .output_tokens == 22 and .wall_seconds == 2' "$TMP/ocboth/usage.json"
 check "a jq failure writes no usage.json" test ! -e "$TMP/jqfail/usage.json"
 
 echo "  $PASS passed, $FAIL failed"

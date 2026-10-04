@@ -42,7 +42,8 @@ format (Unicode Cf: bidi overrides, zero-width characters) and private-use
 (Co) characters, clipped, key-redacted (KEY_SHAPE) and made inert (`clean`):
 no link — `[text](url)` is its text and the URL, a bare URL has its scheme
 broken (`https[:]//`), `www.` becomes `www[.]`, `#123`, `owner/repo#123` and
-`GH-123` are escaped so nothing is cross-referenced (`unlinked`) — and then
+`GH-123` are escaped so nothing is cross-referenced, and every `&` is
+`&amp;` so no HTML entity spells one (`unlinked`) — and then
 the skeleton's shared .github/agent-neutralise, loaded from beside this
 script: no image fetched, no HTML tag, nobody mentioned. Without it the
 synthesis refuses (exit 1) rather than write raw text. publish's own
@@ -151,21 +152,26 @@ VALIDATOR = _load_validator()
 
 
 def _load_neutralise():
-    """.github/agent-neutralise's `neutralise`, by path from beside this
-    script (python3 -I leaves this directory off sys.path), or None when it
-    cannot be loaded: main then refuses rather than write raw text."""
+    """.github/agent-neutralise, by path from beside this script (python3 -I
+    leaves this directory off sys.path), or None when it cannot be loaded:
+    main then refuses rather than write raw text."""
     path = HERE / "agent-neutralise"
     try:
         loader = importlib.machinery.SourceFileLoader("agent_neutralise", str(path))
         spec = importlib.util.spec_from_loader(loader.name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
-        return module.neutralise
+        return module
     except Exception:  # noqa: BLE001 — any failure to load is "none", and main says so
         return None
 
 
-NEUTRALISE = _load_neutralise()
+_NEUTRALISER = _load_neutralise()
+NEUTRALISE = getattr(_NEUTRALISER, "neutralise", None)
+# agent-neutralise's AT_REFERENCE: the `&…;` spellings of `@` it turns into an
+# @ that does not ping, and so the one `&` `unlinked` leaves unescaped. Absent,
+# every `&` is escaped, which is inert too.
+AT_REFERENCE = getattr(_NEUTRALISER, "AT_REFERENCE", None)
 
 
 def inert(text):
@@ -176,11 +182,24 @@ def inert(text):
     return NEUTRALISE(text)
 
 
+def entities_escaped(text):
+    """Every `&` as `&amp;`, so no character reference renders as the
+    character it spells — `&#x23;46` and `&num;46` are no `#46`, `GH&hyphen;1`
+    no `GH-1` — except one agent-neutralise's AT_REFERENCE matches, which it
+    renders as an @ that does not ping."""
+    def amp(match):
+        if AT_REFERENCE is not None and AT_REFERENCE.match(text, match.start()):
+            return "&"
+        return "&amp;"
+    return re.sub("&", amp, text)
+
+
 def unlinked(text):
     """Nothing in `text` renders as a link or a cross-reference. The text's
     own backslashes are doubled first, so none of them can cancel an escape
-    added here."""
-    text = text.replace("\\", "\\\\")
+    added here, and its entities escaped, so none can spell a character an
+    escape below looks for."""
+    text = entities_escaped(text.replace("\\", "\\\\"))
     text = MD_LINK.sub(lambda m: "%s (%s)" % (m.group(1), m.group(2)), text)
     text = text.replace("[", "\\[").replace("]", "\\]")
     text = SCHEME.sub(lambda m: m.group(1) + "[:]", text)
