@@ -40,6 +40,7 @@ seeded .github/agent-denied-names
 seeded .github/agent-integrator-paths
 seeded .github/agent-openrouter-models
 seeded .github/agent-migrations
+seeded .github/agent-review-classes
 seeded .github/workflows/gate.yml
 seeded .github/workflows/agent-implement.yml
 seeded .github/workflows/agent-warmup.yml

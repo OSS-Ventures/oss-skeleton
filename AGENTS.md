@@ -319,8 +319,11 @@ non-trivial code.
 **A feature that will be built in lots goes through the `specify` skill**
 (`/specify`, `.claude/skills/specify/`): brainstorm, the plan in lots, the Codex
 challenge, then a fresh sub-agent auditing that nothing the human asked for was
-dropped, then sign-off, and only then the epic and one issue per lot in the
-brief the agent lane accepts. The audit is a separate step from the challenge
+dropped, then the epic and one issue per lot in the brief the agent lane
+accepts, labelled `epic` and `lot` — and a question whether to apply `agent:go`,
+which it never applies unasked. Every decision in the plan was already the
+human's while brainstorming, so filing it needs no second sign-off; the label
+does, because it spends model time on the body as it stands. The audit is a separate step from the challenge
 because the two ask different questions: the challenge attacks the design, the
 audit checks the plan covers every ask, file, seam and unhappy path — and the
 agent that wrote the plan reads what it meant, not what it wrote.
