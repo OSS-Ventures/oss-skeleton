@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""Validate one review document against .github/agent-review-schema.json.
+
+    agent-review-validate <schema>[#<def>] <file>
+
+Exit 0 when <file> is valid, 1 otherwise, with every problem (up to
+ERROR_LIMIT) on stderr as `<json path>: <rule>`. A message never quotes the
+document's values: the document is model-written, and stderr reaches a job log.
+
+Without a fragment the schema's root applies, which accepts exactly one of
+envelope / verdicts / ledger / manifest; `#envelope` (or `#/$defs/envelope`)
+names one. After the schema, the checks JSON Schema cannot state are applied
+to the kind that matched (`semantic_errors`): unique ids, a finding id carrying
+its reviewer's id, a reviewer's cycle, scope, provider and family agreeing,
+an OpenRouter reviewer never of the `anthropic` family (downstream-project epic #173, ledger #11),
+a `good` manifest with attribution `ok`.
+
+Only the JSON Schema keywords the schema uses are implemented (SUPPORTED); a
+schema using any other ANYWHERE is refused when it is loaded (`load_schema`
+walks all of it), rather than half-applied or refused only once a document
+happens to reach that branch. A `pattern` is read as JSON Schema reads it
+(ECMA-262): `$` is the end of the string, never "before a final newline" as
+Python's `$` is, so `"<sha>\n"` is not a sha. The parser refuses duplicate keys
+and every non-finite number (NaN, Infinity, and a literal like 1e400 that
+overflows to one), which two readers could disagree on.
+
+Stdlib only, and importable: agent-review-synthesis loads `validate_file`.
+"""
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+ERROR_LIMIT = 20
+FILE_CAP = 5_000_000
+ANNOTATIONS = {"$schema", "$id", "$comment", "title", "description", "$defs"}
+SUPPORTED = ANNOTATIONS | {
+    "$ref", "oneOf", "anyOf", "type", "enum", "const", "required", "properties",
+    "additionalProperties", "items", "minimum", "maximum", "minLength", "maxLength",
+    "pattern", "maxItems", "maxProperties", "propertyNames",
+}
+KINDS = ("envelope", "verdicts", "ledger", "manifest")
+CYCLE_OF_REVIEWER = {"opus-c1": 1, "openrouter-c1": 1, "opus-c2": 2, "opus-c3": 3,
+                     "opus-conflict": "conflict"}
+SCOPE_OF_CYCLE = {1: "full", 2: "delta", 3: "delta", "conflict": "conflict"}
+
+
+class SchemaError(Exception):
+    """The schema itself is unusable: a bug in the repository, not the input."""
+
+
+def _no_duplicates(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError("duplicate key")
+        seen[key] = value
+    return seen
+
+
+def _no_constant(name):
+    raise ValueError("non-finite number")
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite number")
+    return value
+
+
+def load_json(path):
+    """The parsed document, or raises ValueError with a message free of content."""
+    try:
+        raw = Path(path).read_bytes()
+    except OSError as exc:
+        raise ValueError("unreadable: %s" % exc.strerror) from None
+    if len(raw) > FILE_CAP:
+        raise ValueError("larger than %d bytes" % FILE_CAP)
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates,
+                          parse_constant=_no_constant, parse_float=_finite_float)
+    except UnicodeDecodeError:
+        raise ValueError("not UTF-8") from None
+    except ValueError as exc:
+        reason = str(exc) if str(exc) in ("duplicate key", "non-finite number") else "not JSON"
+        raise ValueError(reason) from None
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _type_ok(value, name):
+    if name == "object":
+        return isinstance(value, dict)
+    if name == "array":
+        return isinstance(value, list)
+    if name == "string":
+        return isinstance(value, str)
+    if name == "boolean":
+        return isinstance(value, bool)
+    if name == "null":
+        return value is None
+    if name == "number":
+        return _is_number(value)
+    if name == "integer":
+        # Never float(value): an integer of 400 digits overflows a float.
+        return (isinstance(value, int) and not isinstance(value, bool)) \
+            or (isinstance(value, float) and value.is_integer())
+    raise SchemaError("unknown type %r" % name)
+
+
+def same(a, b):
+    """JSON equality: `true` is not `1`, `1` is `1.0`."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if _is_number(a) and _is_number(b):
+        return a == b
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    return a == b
+
+
+def resolve(root, ref):
+    if not ref.startswith("#"):
+        raise SchemaError("only local $ref is supported")
+    node = root
+    for part in [p for p in ref[1:].split("/") if p]:
+        part = part.replace("~1", "/").replace("~0", "~")
+        if not isinstance(node, dict) or part not in node:
+            raise SchemaError("unresolvable $ref %s" % ref)
+        node = node[part]
+    return node
+
+
+_PATTERNS = {}
+
+
+def _ecma(pattern):
+    """`pattern` compiled with ECMA-262's meaning of `$` — the end of the
+    string, so Python's `\\Z` — wherever it is an anchor: unescaped and
+    outside a character class. ASCII, as ECMA's `\\d` and `\\w` are."""
+    if pattern in _PATTERNS:
+        return _PATTERNS[pattern]
+    if not isinstance(pattern, str):
+        raise SchemaError("a pattern must be a string")
+    out, escaped, in_class = [], False, False
+    for char in pattern:
+        if escaped:
+            out.append(char)
+            escaped = False
+        elif char == "\\":
+            out.append(char)
+            escaped = True
+        elif in_class:
+            out.append(char)
+            in_class = char != "]"
+        elif char == "[":
+            out.append(char)
+            in_class = True
+        else:
+            out.append(r"\Z" if char == "$" else char)
+    try:
+        compiled = re.compile("".join(out), re.ASCII)
+    except re.error as exc:
+        raise SchemaError("a pattern does not compile (%s)" % exc) from None
+    _PATTERNS[pattern] = compiled
+    return compiled
+
+
+def check_schema(root):
+    """Walk the whole schema once: every keyword supported, every $ref
+    resolvable, every pattern compilable. Raises SchemaError."""
+    def walk(node, where):
+        if not isinstance(node, dict):
+            raise SchemaError("a schema must be an object at %s" % where)
+        unknown = set(node) - SUPPORTED
+        if unknown:
+            raise SchemaError("unsupported keyword(s) %s at %s" % (", ".join(sorted(unknown)), where))
+        for key in ("$defs", "properties"):
+            subs = node.get(key, {})
+            if not isinstance(subs, dict):
+                raise SchemaError("%s must be an object at %s" % (key, where))
+            for name, sub in subs.items():
+                walk(sub, "%s/%s/%s" % (where, key, name))
+        for key in ("items", "propertyNames"):
+            if key in node:
+                walk(node[key], "%s/%s" % (where, key))
+        extra = node.get("additionalProperties", True)
+        if isinstance(extra, dict):
+            walk(extra, where + "/additionalProperties")
+        elif not isinstance(extra, bool):
+            raise SchemaError("additionalProperties must be a schema or a boolean at %s" % where)
+        for key in ("oneOf", "anyOf"):
+            if key in node:
+                if not isinstance(node[key], list) or not node[key]:
+                    raise SchemaError("%s must be a non-empty list at %s" % (key, where))
+                for i, sub in enumerate(node[key]):
+                    walk(sub, "%s/%s/%d" % (where, key, i))
+        if "$ref" in node:
+            resolve(root, node["$ref"])
+        if "pattern" in node:
+            _ecma(node["pattern"])
+        if "type" in node:
+            names = node["type"] if isinstance(node["type"], list) else [node["type"]]
+            for name in names:
+                _type_ok(None, name)
+        if "enum" in node and not isinstance(node["enum"], list):
+            raise SchemaError("enum must be a list at %s" % where)
+    walk(root, "#")
+    return root
+
+
+def load_schema(path):
+    """The schema at `path`, walked whole by check_schema before any use."""
+    try:
+        return check_schema(load_json(path))
+    except ValueError as exc:
+        raise SchemaError("the schema %s is %s" % (path, exc)) from None
+
+
+def validate(schema, root, value, where="$"):
+    """Every violation of `schema` by `value`, as `<path>: <rule>` strings."""
+    if not isinstance(schema, dict):
+        raise SchemaError("a schema must be an object at %s" % where)
+    unknown = set(schema) - SUPPORTED
+    if unknown:
+        raise SchemaError("unsupported keyword(s) %s" % ", ".join(sorted(unknown)))
+    errors = []
+    if "$ref" in schema:
+        errors += validate(resolve(root, schema["$ref"]), root, value, where)
+    for key, label in (("oneOf", "exactly one"), ("anyOf", "at least one")):
+        if key in schema:
+            results = [validate(sub, root, value, where) for sub in schema[key]]
+            passing = sum(1 for r in results if not r)
+            if (key == "oneOf" and passing != 1) or (key == "anyOf" and passing == 0):
+                if passing == 0:
+                    errors += min(results, key=len)
+                else:
+                    errors.append("%s: matches more than one alternative" % where)
+    if "type" in schema:
+        names = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        if not any(_type_ok(value, n) for n in names):
+            return errors + ["%s: must be of type %s" % (where, " or ".join(names))]
+    if "enum" in schema and not any(same(value, e) for e in schema["enum"]):
+        errors.append("%s: not one of the allowed values" % where)
+    if "const" in schema and not same(value, schema["const"]):
+        errors.append("%s: not the required constant" % where)
+    if _is_number(value):
+        if "minimum" in schema and value < schema["minimum"]:
+            errors.append("%s: below the minimum %s" % (where, schema["minimum"]))
+        if "maximum" in schema and value > schema["maximum"]:
+            errors.append("%s: above the maximum %s" % (where, schema["maximum"]))
+    if isinstance(value, str):
+        if "minLength" in schema and len(value) < schema["minLength"]:
+            errors.append("%s: shorter than %d characters" % (where, schema["minLength"]))
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            errors.append("%s: longer than %d characters" % (where, schema["maxLength"]))
+        if "pattern" in schema and not _ecma(schema["pattern"]).search(value):
+            errors.append("%s: does not match the required pattern" % where)
+    if isinstance(value, list):
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            errors.append("%s: more than %d items" % (where, schema["maxItems"]))
+        if "items" in schema:
+            for i, item in enumerate(value):
+                errors += validate(schema["items"], root, item, "%s[%d]" % (where, i))
+    if isinstance(value, dict):
+        errors += _validate_object(schema, root, value, where)
+    return errors
+
+
+def _validate_object(schema, root, value, where):
+    errors = []
+    if "maxProperties" in schema and len(value) > schema["maxProperties"]:
+        errors.append("%s: more than %d properties" % (where, schema["maxProperties"]))
+    for key in schema.get("required", []):
+        if key not in value:
+            errors.append("%s: missing required property %s" % (where, key))
+    properties = schema.get("properties", {})
+    extra = schema.get("additionalProperties", True)
+    for key, item in value.items():
+        # A key is model-written: it is named only once it matched a declared one.
+        if "propertyNames" in schema and validate(schema["propertyNames"], root, key, where):
+            errors.append("%s: a property name is not allowed" % where)
+            continue
+        if key in properties:
+            errors += validate(properties[key], root, item, "%s.%s" % (where, key))
+        elif extra is False:
+            errors.append("%s: unexpected property" % where)
+        elif isinstance(extra, dict):
+            errors += validate(extra, root, item, "%s[property]" % where)
+    return errors
+
+
+def _reviewer_errors(reviewer, where):
+    errors = []
+    expected = "openrouter" if reviewer["id"].startswith("openrouter-") else "anthropic"
+    if reviewer["provider"] != expected:
+        errors.append("%s.provider: does not match the reviewer id" % where)
+    if (reviewer["provider"] == "anthropic") != (reviewer["family"] == "anthropic"):
+        errors.append("%s.family: an OpenRouter reviewer is never of the anthropic family, "
+                      "an Anthropic one always is" % where)
+    return errors
+
+
+def _unique(ids, where):
+    seen, errors = set(), []
+    for i, value in enumerate(ids):
+        if value in seen:
+            errors.append("%s[%d].id: duplicate id" % (where, i))
+        seen.add(value)
+    return errors
+
+
+def semantic_errors(kind, doc):
+    """The cross-field rules, for a document that already passed the schema."""
+    errors = []
+    if kind == "envelope":
+        reviewer = doc["reviewer"]
+        errors += _reviewer_errors(reviewer, "$.reviewer")
+        cycle = CYCLE_OF_REVIEWER[reviewer["id"]]
+        if not same(doc["cycle"], cycle):
+            errors.append("$.cycle: does not match the reviewer id")
+        if doc["scope"] != SCOPE_OF_CYCLE.get(cycle):
+            errors.append("$.scope: does not match the cycle")
+        prefix = reviewer["id"] + "-"
+        for i, finding in enumerate(doc["findings"]):
+            if not finding["id"].startswith(prefix):
+                errors.append("$.findings[%d].id: not prefixed by the reviewer id" % i)
+        errors += _unique([f["id"] for f in doc["findings"]], "$.findings")
+    elif kind == "verdicts":
+        errors += _reviewer_errors(doc["by"], "$.by")
+        errors += _unique([v["id"] for v in doc["verdicts"]], "$.verdicts")
+    elif kind == "ledger":
+        errors += _unique([e["id"] for e in doc["entries"]], "$.entries")
+        target_of = {e["id"]: e["duplicate_of"] for e in doc["entries"]}
+        for i, entry in enumerate(doc["entries"]):
+            target = entry["duplicate_of"]
+            if target == entry["id"]:
+                errors.append("$.entries[%d].duplicate_of: a finding is not its own duplicate" % i)
+            elif target is not None and target_of.get(target) is not None:
+                # A chain, and so any cycle: a group is filed under one root.
+                errors.append("$.entries[%d].duplicate_of: names a duplicate, not a root" % i)
+    elif kind == "manifest":
+        if doc["status"] == "good" and doc["attribution"] != "ok":
+            errors.append("$.status: a good candidate needs attribution ok")
+    return errors
+
+
+def split_schema_arg(arg):
+    """(schema path, def name or None) from `<path>[#<def>|#/$defs/<def>]`."""
+    path, _, fragment = arg.partition("#")
+    if fragment.startswith("/$defs/"):
+        fragment = fragment[len("/$defs/"):]
+    return path, (fragment or None)
+
+
+def detect_kind(schema, doc):
+    """The one root alternative `doc` satisfies, or None."""
+    matched = [k for k in KINDS if not validate(schema["$defs"][k], schema, doc)]
+    return matched[0] if len(matched) == 1 else None
+
+
+def validate_doc(schema, kind, doc):
+    """(kind, errors) for an already-parsed document; kind None = the root."""
+    if kind is None:
+        errors = validate(schema, schema, doc)
+        if errors:
+            return None, errors
+        kind = detect_kind(schema, doc)
+    else:
+        if kind not in schema.get("$defs", {}):
+            raise SchemaError("no definition named %s" % kind)
+        errors = validate(schema["$defs"][kind], schema, doc)
+        if errors:
+            return kind, errors
+    return kind, (semantic_errors(kind, doc) if kind else [])
+
+
+def validate_file(schema_arg, path):
+    """(doc or None, kind, errors) — the entry point agent-review-synthesis uses."""
+    schema_path, kind = split_schema_arg(schema_arg)
+    schema = load_schema(schema_path)
+    try:
+        doc = load_json(path)
+    except ValueError as exc:
+        return None, kind, ["$: %s" % exc]
+    kind, errors = validate_doc(schema, kind, doc)
+    return (None if errors else doc), kind, errors
+
+
+def main(argv):
+    if len(argv) != 3:
+        print("usage: agent-review-validate <schema>[#<def>] <file>", file=sys.stderr)
+        return 1
+    try:
+        _, kind, errors = validate_file(argv[1], argv[2])
+    except (SchemaError, ValueError) as exc:
+        print("agent-review-validate: schema unusable: %s" % exc, file=sys.stderr)
+        return 1
+    if errors:
+        shown = errors[:ERROR_LIMIT]
+        if len(errors) > ERROR_LIMIT:
+            shown.append("…and %d more." % (len(errors) - ERROR_LIMIT))
+        print("%s: invalid%s\n%s" % (argv[2], " %s" % kind if kind else "",
+                                    "\n".join(shown)), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
