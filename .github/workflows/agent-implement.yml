@@ -4523,9 +4523,12 @@ jobs:
         if: ${{ !cancelled() }}
         name: Record the gate's verdict
         env:
+          SELECT: ${{ steps.select.outcome }}
           GATE: ${{ steps.gate.outcome }}
         run: |
-          if [ "$GATE" = success ]; then echo "gate=passed" >> "$GITHUB_OUTPUT"; else echo "gate=failed" >> "$GITHUB_OUTPUT"; fi
+          # A resolution its stamp refused is `refused`, which the synthesis never chooses.
+          if [ "$SELECT" != success ]; then echo "gate=refused" >> "$GITHUB_OUTPUT"
+          elif [ "$GATE" = success ]; then echo "gate=passed" >> "$GITHUB_OUTPUT"; else echo "gate=failed" >> "$GITHUB_OUTPUT"; fi
 
   # The one review comment (vela ledger #1, #22), composed on a runner
   # holding no secret and running no model: the reviews' envelopes, the
@@ -4634,7 +4637,8 @@ jobs:
 
       # What is published, so the comment says so (docs/agent-loop.md § The
       # synthesis comment): the decided candidate, the one final-verify chose,
-      # the gate of what is published — the resolution's when one was gated —
+      # the gate of what is published — the resolution's when one was gated,
+      # final-verify's when the resolution's stamp was refused —
       # and the implementer's fallback. A referee's fix that is not in the
       # published patch is never shown as Fixed.
       - name: Write the synthesis
@@ -4642,7 +4646,7 @@ jobs:
           DEGRADED: ${{ steps.decide.outputs.degraded }}
           ARTIFACT: ${{ steps.decide.outputs.artifact }}
           CANDIDATE: ${{ needs.final-verify.outputs.candidate }}
-          GATE: ${{ needs.final-verify-conflict.outputs.gate || needs.final-verify.outputs.gate }}
+          GATE: ${{ needs.final-verify-conflict.outputs.gate != 'refused' && needs.final-verify-conflict.outputs.gate || needs.final-verify.outputs.gate }}
           FALLBACK: ${{ needs.final-verify.outputs.fallback }}
           UNVERIFIED: ${{ steps.decide.outputs.unverified }}
         run: |

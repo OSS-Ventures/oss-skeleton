@@ -7,7 +7,11 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/agent-review-cycle"
-CLASSES="$HERE/agent-review-classes"
+# The pinned cases read a copy of the shipped map: the project's own
+# .github/agent-review-classes is seeded, and tuning it must not turn this
+# owned suite red. The live map is checked for parsing alone, below.
+CLASSES="$HERE/agent-review-cycle.classes"
+LIVE="$HERE/agent-review-classes"
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
 PASS=0
@@ -508,6 +512,25 @@ echo "agent-review-classes, shipped generic:"
 check "the map names no project-specific directory" \
     bash -c "! grep -vE '^[[:space:]]*(#|$)' '$CLASSES' | grep -qE 'front-end|back-end|__baselines__|seed/'"
 check "every line of the shipped map parses" classify src/x.go production
+parses() {  # <map>: every line of it read the way the script reads it
+    python3 -I -B - "$SCRIPT" "$1" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("cycle", sys.argv[1])
+spec = importlib.util.spec_from_loader("cycle", loader)
+mod = importlib.util.module_from_spec(spec); loader.exec_module(mod)
+mod.read_classes(sys.argv[2])
+PY
+}
+check "every line of this repository's own map parses" parses "$LIVE"
+printf 'production\n' > "$TMP/unparsable"
+refuses() { ! parses "$1"; }
+check "  and a line that does not is refused" refuses "$TMP/unparsable"
+# In the skeleton itself the seed is the shipped map, so the copy cannot drift
+# from it; a project's own map is its own.
+case "$(git -C "$HERE" remote get-url origin 2>/dev/null)" in
+    *[/:]OSS-Ventures/oss-skeleton|*[/:]OSS-Ventures/oss-skeleton.git)
+        check "the skeleton's seed is the map these cases pin" cmp -s "$CLASSES" "$LIVE" ;;
+esac
 printf 'production\n' > "$TMP/badclasses"
 ledger "$TMP/badcls.ledger" 1 "${UNRES[@]}"
 (cd "$REPO" && python3 -I "$SCRIPT" --classes "$TMP/badclasses" --base "$BASE" --prev "$TMP/impl.patch" --new "$TMP/prod.patch" \

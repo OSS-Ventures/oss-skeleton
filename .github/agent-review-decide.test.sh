@@ -12,7 +12,7 @@ VALIDATE="$HERE/agent-review-validate"
 STAMP="$HERE/agent-review-stamp"
 RENDER="$HERE/agent-review-render"
 CYCLE="$HERE/agent-review-cycle"
-CLASSES="$HERE/agent-review-classes"
+CLASSES="$HERE/agent-review-cycle.classes"  # the shipped map; the project tunes its own
 SCHEMA="$HERE/agent-review-schema.json"
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
@@ -174,6 +174,9 @@ expect "a resolution gated on the default branch opens ready, on that commit" \
 expect "a resolution whose gate failed is a degraded draft" \
     "artifact=candidate-conflict parent=$MAIN degraded=true draft=true" "$TMP/res-fail" "${CONFLICT[@]}" \
     R_FINAL_VERIFY_CONFLICT=failure FVC_GATE=failed
+expect "a resolution the stamp refused is never chosen: the candidate on the commit it started from" \
+    "artifact=candidate-c1 parent=$BASE degraded=true draft=true" "$TMP/res-refused" "${CONFLICT[@]}" \
+    R_FINAL_VERIFY_CONFLICT=failure FVC_GATE=refused
 expect "no resolution gated: the candidate on the commit the run started from, degraded" \
     "artifact=candidate-c1 parent=$BASE degraded=true draft=true" "$TMP/unres" "${CLEAN[@]}" FV_CONFLICT=true \
     FV_GATE=skipped R_CONFLICT_RESOLVE=failure
@@ -214,6 +217,11 @@ facts "  the implementer's patch: no referee's fix, gated and passed" \
 expect "a salvaged build" "artifact=agent-patch parent=$MAIN degraded=false draft=false" "$TMP/facts-salv" \
     R_FINAL_VERIFY=success FV_PARENT="$MAIN" FV_CONFLICT=false FV_CANDIDATE=agent-patch FV_GATE=skipped
 facts "  no review, no referee, no gate" "reviewers= refereed=0 gated=none" "$TMP/facts-salv"
+mkdir -p "$TMP/or-skip/c1/openrouter"
+echo "no key" > "$TMP/or-skip/c1/openrouter/skipped"
+expect "an OpenRouter review that skipped itself" \
+    "artifact=candidate-c1 parent=$MAIN degraded=false draft=false" "$TMP/or-skip" "${CLEAN[@]}"
+facts "  is not counted as a review" "reviewers=opus refereed=1 gated=passed" "$TMP/or-skip"
 expect "a resolution gated on the default branch" "artifact=candidate-conflict parent=$MAIN degraded=false draft=false" \
     "$TMP/facts-res" "${CONFLICT[@]}" R_FINAL_VERIFY_CONFLICT=success FVC_GATE=passed
 facts "  the resolution of cycle 1's candidate, gated" "reviewers=opus,openrouter refereed=1 gated=passed" \

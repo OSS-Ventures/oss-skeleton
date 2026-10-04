@@ -323,13 +323,14 @@ dropped, then the epic and one issue per lot in the brief the agent lane
 accepts, labelled `epic` and `lot` — and a question whether to apply `agent:go`,
 which it never applies unasked. Every decision in the plan was already the
 human's while brainstorming, so filing it needs no second sign-off; the label
-does, because it spends model time on the body as it stands. The audit is a separate step from the challenge
-because the two ask different questions: the challenge attacks the design, the
+does, because it spends model time on the body as it stands. The audit is a
+separate step from the challenge because the two ask different questions: the challenge attacks the design, the
 audit checks the plan covers every ask, file, seam and unhappy path — and the
 agent that wrote the plan reads what it meant, not what it wrote.
 
-**A medium or large feature gets a GitHub issue once signed off — that is where
-its plan lives.** A fix or a small feature does not: its PR body is the whole
+**A medium or large feature gets a GitHub issue once its plan is settled —
+signed off, or under `/specify` decided with the human while brainstorming —
+and that is where its plan lives.** A fix or a small feature does not: its PR body is the whole
 record, and an issue that only restates one PR is a second place to keep in sync.
 
 Open one when any of these holds, decided at plan time, before a diff exists:

@@ -3086,6 +3086,18 @@ for name in GATE_JOBS:
           and norm((j.get("outputs") or {}).get("gate", "")) == "${{ steps.verdict.outputs.gate }}",
           "job `%s` records the gate's verdict last, whatever the gate did, as its `gate` output" % name)
 
+# final-verify-conflict's verdict, run: a resolution its stamp refused is
+# `refused`, never `failed`, so the synthesis cannot choose it (decide takes
+# only passed or failed) and falls back to the candidate on its own commit.
+_fvc_v = next((st for st in steps(job("final-verify-conflict")) if st.get("id") == "verdict"), {})
+_fvc_cases = [{"SELECT": "failure", "GATE": "skipped"}, {"SELECT": "failure", "GATE": "success"},
+              {"SELECT": "success", "GATE": "success"}, {"SELECT": "success", "GATE": "failure"}]
+_fvc_ran = run_cases(str(_fvc_v.get("run", "")), _fvc_cases) or [(None, [], [])] * len(_fvc_cases)
+check((_fvc_v.get("env") or {}).get("SELECT") == "${{ steps.select.outcome }}"
+      and [out for _, out, _ in _fvc_ran] == [["gate=refused"], ["gate=refused"], ["gate=passed"], ["gate=failed"]],
+      "job `final-verify-conflict` records a resolution its stamp refused as `refused`, never as a failed gate "
+      "(got %s)" % [out for _, out, _ in _fvc_ran])
+
 # final-verify's choice, made before anything model-written is on disk as
 # code: the newest candidate a successful referee uploaded whose manifest the
 # default branch's stamp vouches for (vela ledger #18), an older one when it
@@ -3334,7 +3346,7 @@ SYNTHESIS_PUBLISHED_ENV = {
     "DEGRADED": "${{ steps.%s.outputs.degraded }}" % _dec_id,
     "ARTIFACT": "${{ steps.%s.outputs.artifact }}" % _dec_id,
     "CANDIDATE": "${{ needs.final-verify.outputs.candidate }}",
-    "GATE": "${{ needs.final-verify-conflict.outputs.gate || needs.final-verify.outputs.gate }}",
+    "GATE": "${{ needs.final-verify-conflict.outputs.gate != 'refused' && needs.final-verify-conflict.outputs.gate || needs.final-verify.outputs.gate }}",
     "FALLBACK": "${{ needs.final-verify.outputs.fallback }}",
     "UNVERIFIED": "${{ steps.%s.outputs.unverified }}" % _dec_id}
 _syn_env = {k: norm(v) for k, v in ((_ss[_syn_runs[0][0]].get("env") or {}) if len(_syn_runs) == 1 else {}).items()}

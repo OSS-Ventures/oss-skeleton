@@ -4472,6 +4472,23 @@ class ReviewLoop(Checker):
                 self.assert_fails_with(mutated(lambda w: w["jobs"][job].__setitem__("timeout-minutes", minutes)),
                                        "job `%s` is bounded at" % job)
 
+    def test_a_refused_resolution_recorded_as_a_gate_is_rejected(self):
+        """A resolution final-verify-conflict's stamp refused is `refused`,
+        which the synthesis never chooses — never a `failed` gate it would."""
+        def verdict(w):
+            return step(w, "final-verify-conflict", "verdict")
+
+        def as_failed(w):
+            verdict(w)["run"] = verdict(w)["run"].replace('echo "gate=refused"', 'echo "gate=failed"', 1)
+
+        def unread(w):
+            del verdict(w)["env"]["SELECT"]
+
+        for mutation in (as_failed, unread):
+            with self.subTest(mutation=mutation.__name__):
+                self.assert_fails_with(mutated(mutation),
+                                       "job `final-verify-conflict` records a resolution its stamp refused as `refused`")
+
     def test_final_verify_choosing_off_the_stamp_is_rejected(self):
         """The newest candidate the stamp vouches for, an older one when it
         does not — named in `refused`, never a failed step — and the parent
