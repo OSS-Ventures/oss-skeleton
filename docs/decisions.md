@@ -1786,3 +1786,78 @@ right first line), dropping the slice, and dropping the `|| die`. That last one
 is the inverse defect — `check` exits 0 on a broken terraform and `make doctor`
 calls the toolchain present — and it had been live and unasserted until the
 review's first cycle found it.
+
+## The lane reviews, referees and gates before it opens a pull request
+
+Ported from downstream-project's epic #173 (`76b92812`). The lane used to open its pull
+request first and then post two review comments on it, each one model in one
+pass, neither gating anything; the gate ran only on the open pull request, so a
+red one was visible rather than prevented — downstream-project's lane PR #118 opened with its
+lint job failing. Now every finished run is reviewed by two model families,
+cross-challenged, refereed and fixed for up to `AGENT_REVIEW_MAX_CYCLES`
+cycles, and gated on the exact tree and parent `publish` will push; one push
+and one synthesis comment follow, and the pull request opens ready only when
+all of that completed (`docs/agent-loop.md` § Review before publish).
+
+**Why a dual review runs here with nobody asking.** Locally, `full-review` on
+a change not built in lots comes through a door (`AGENTS.md` § full-review),
+because a human's session pays for it in wall-clock. None of that holds in the
+lane: the run is unattended, and its hours are spent before the pull request
+exists, on runners; it is capped, by `AGENT_REVIEW_MAX_CYCLES` read at `route`
+and by a time limit on every job; and it is measured, every step stamping its
+tokens, wall time and cost from the execution file, never from the model, for
+the synthesis footer to sum. It is the same reasoning that makes `full-review`
+standing for anything built in lots.
+
+**What was refused, so the arithmetic stays the one decided on**: fixing after
+the pull request opens, which makes every cycle a push and a CI run; both
+reviewers on every cycle rather than the review model alone after the first —
+downstream-project's human call on cost; and a referee deciding for itself whether another
+cycle is owed. `.github/agent-review-cycle` decides that from the diff and a
+class map — the local re-review rule mechanised — because a fixer grading its
+own fix is the self-classification `AGENTS.md` § Review cycle refuses.
+
+**What the port did not copy.** No Postgres service and no `pr-checks.yml`:
+the final gate runs `gate.yml`'s commands, held equal to them by the
+structural suite, on a toolchain block the project fills in. The referees'
+and the final gate's toolchains are placeholders like the implementers', and
+`route` refuses before any spend while they are — added over downstream-project, as the
+GitHub App check was, so a missing toolchain fails no paid-for run. The
+OpenRouter request keeps this repo's timeout and sends no reasoning-effort
+parameter, which downstream-project raised for its own default model.
+
+**Fixed here, and ahead of downstream-project.** `final-verify` vouched only the newest
+refereed candidate and failed when the vouch refused it, and the decision then
+fell back to that same candidate by its referee's result alone, so a candidate
+nothing had vouched for could be published ungated; downstream-project `76b92812` has the
+same defect. It now walks the candidates newest first, gates the newest one
+vouched for, names the refused ones — which degrades the run — and falls back
+to the implementer's patch when none is. The OpenRouter script follows no
+redirect, since urllib re-sends a POST answered 301, 302 or 303 as a GET to
+the new host with the `Authorization` header on it; and a usage figure the
+provider omits or malforms is stamped `null`, unknown, where it read as 0.
+
+**The assembled review found three composition defects**, each a seam that was
+right on both sides and wrong where they met:
+
+- **A refused resolution was chosen.** `final-verify-conflict` recorded a
+  resolution its stamp refused as a failed gate, a failed gate on a resolution
+  is still a resolution `agent-review-decide` takes, and the synthesis then
+  chose it. It is now `refused`, a word the decision never takes: the candidate
+  goes out on the commit it was built on, degraded, and the synthesis is told
+  `final-verify`'s gate.
+- **A skipped reviewer was counted.** The OpenRouter reviewer that skipped
+  itself — no key, a context over its cap — exits 0, so its job succeeded, and
+  `report` claimed an OpenRouter review that never ran. The decision now reads
+  the `skipped` marker beside the job's success, and `report` words its comment
+  from what ran on the published patch, never from the configuration.
+- **An owned suite pinned a seeded file.** The class map is seeded, so a
+  project is meant to tune it, yet two owned suites pinned its every line: the
+  first project to tune it would have turned `make harness` red with an edit
+  it was told to make. The suites now pin `agent-review-cycle.classes`, an
+  owned copy of the shipped map, and check the project's own map for parsing
+  only; in the skeleton, the copy must equal the seed.
+
+The class they share: a value read by two owners with two meanings — a status
+word, an exit code, a file's owner. Each side's suite passed, because each
+tested its own reading.

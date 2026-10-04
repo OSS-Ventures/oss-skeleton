@@ -28,7 +28,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # `pip install --user pyyaml` puts the one import this needs.
 cd / || exit 1
 python3 - "$ROOT" <<'PY'
-import json, sys, pathlib, posixpath, re, shlex
+import copy, json, sys, pathlib, posixpath, re, shlex
 
 try:
     import yaml
@@ -46,15 +46,37 @@ GATE = ROOT / ".github/workflows/gate.yml"
 RESYNC = ROOT / ".github/workflows/agent-resync.yml"
 
 # --- the lane's jobs, and what each may hold ----------------------------------
-JOB_NAMES = ("route", "agent", "agent-opencode", "agent-epic", "review",
-             "openrouter-review", "lots", "body", "publish", "verify-ci", "report")
 IMPLEMENTERS = ("agent", "agent-opencode", "agent-epic")
+# Review before publish (docs/agent-loop.md § Review before publish), by the
+# job names its plan froze. Actions has no loops, so the cycles are unrolled:
+# a restricted Opus review per cycle, the OpenRouter review and its refutation
+# of Opus's findings in cycle 1, an Opus referee per cycle in agent's sandbox,
+# a model-free classifier between cycles, a model-free gate on the current
+# default branch, and, when the candidate no longer applies there, an Opus
+# resolution, a restricted review of the resolution alone, and its gate.
+REVIEW_JOBS = ("review-c1", "review-c2", "review-c3", "review-conflict")
+OPENROUTER_JOBS = ("openrouter-c1", "openrouter-refute-c1")
+REFEREE_JOBS = ("referee-c1", "referee-c2", "referee-c3")
+# The jobs that run a Claude model in agent's sandbox, its grant included.
+SANDBOX_JOBS = REFEREE_JOBS + ("conflict-resolve",)
+CLASSIFY_JOBS = ("classify-c1", "classify-c2")
+# The gates: no model, no write token, gate.yml's gate on the candidate. The
+# second is the gate after a conflict's resolution review.
+GATE_JOBS = ("final-verify", "final-verify-conflict")
+LOOP_JOBS = REVIEW_JOBS + OPENROUTER_JOBS + SANDBOX_JOBS + CLASSIFY_JOBS + GATE_JOBS
+JOB_NAMES = (("route",) + IMPLEMENTERS + LOOP_JOBS
+             + ("synthesis", "lots", "body", "publish", "verify-ci", "report"))
 # The jobs that run claude-code-action.
-CLAUDE_JOBS = ("agent", "agent-epic", "review")
+CLAUDE_JOBS = ("agent", "agent-epic") + REVIEW_JOBS + SANDBOX_JOBS
 # route mirrors each implementer's AGENT_TOOLCHAIN and AGENT_CAN_RUN_TESTS
 # under this suffix: a job cannot read another job's env, and route must refuse
 # before the implementer is started.
 MIRROR = {"agent": "AGENT", "agent-opencode": "OPENCODE", "agent-epic": "EPIC"}
+# The review loop's toolchains, one mirror per kind: the referees and the
+# conflict resolution share AGENT_TOOLCHAIN_REFEREE, the two gates
+# AGENT_TOOLCHAIN_FINAL (.github/agent-gate-ready reads both). None of them
+# carries AGENT_CAN_RUN_TESTS: no RED run is owed there.
+LOOP_MIRROR = dict({n: "REFEREE" for n in SANDBOX_JOBS}, **{n: "FINAL" for n in GATE_JOBS})
 TOOLCHAIN = "AGENT_TOOLCHAIN"
 CAN_RUN_TESTS = "AGENT_CAN_RUN_TESTS"
 TOOLCHAIN_VALUES = ("placeholder", "configured")
@@ -118,14 +140,19 @@ def git_auth_env(token):
 # step has it in the runner's memory for all of them. So what each job may
 # reference statically is asserted on the whole job, never on one step — an
 # OpenCode run must not share a runner with a Claude credential. The Claude
-# jobs' token slot is the one dynamic lookup above, counted separately.
+# jobs' token slot is the one dynamic lookup above, counted separately. The
+# review loop: every Claude job the Claude key and its slot and nothing else,
+# the two OpenRouter jobs their key alone, and the classifiers, the gates and
+# the synthesis no secret at all but their own token.
 JOB_SECRETS = {
     "route": MODEL_SECRETS | {ROUTER},
     "agent": {"ANTHROPIC_API_KEY"},
     "agent-opencode": {ROUTER},
     "agent-epic": {"ANTHROPIC_API_KEY"},
-    "review": {"ANTHROPIC_API_KEY"},
-    "openrouter-review": {ROUTER},
+    **{n: {"ANTHROPIC_API_KEY"} for n in REVIEW_JOBS + SANDBOX_JOBS},
+    **{n: {ROUTER} for n in OPENROUTER_JOBS},
+    **{n: set() for n in CLASSIFY_JOBS + GATE_JOBS},
+    "synthesis": set(),
     "lots": set(),
     "body": set(),
     "publish": APP_SECRETS,
@@ -155,18 +182,6 @@ TOKEN_KEY = re.compile(r"(TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)$", re.I)
 # repos/.../contents/x -f branch=main`, and `gh api graphql` with a createRef
 # mutation.
 GH_ALLOWED = (("pr", "list"), ("pr", "create"), ("pr", "comment"))
-# `gh pr comment` in exactly these shapes, one per branch of each reviewer's
-# comment step: the review job's file or a fixed line saying none ran, and the
-# OpenRouter review's file or one of two fixed lines — "not configured" and
-# "did not finish" must never read alike. Anything else — another target,
-# another file, `--body-file -`, `--edit-last`, `--delete-last` — is refused,
-# because a comment is the one place model output about model output reaches
-# the pull request, and `--edit-last` rewrites a comment a human may have read.
-NO_REVIEW_BODY = ("No automated review ran for this pull request "
-                  "(run: $RUN_URL). Review the diff by hand.")
-OR_NONE_BODY = "No OpenRouter review: none is configured on this repository."
-OR_FAILED_BODY = ("No OpenRouter review: the openrouter-review job did not finish "
-                  "(run: $RUN_URL).")
 # Every body publish posts is model-authored markdown, and GitHub renders it:
 # an image fetches on view, raw HTML can hide the lane's own block, a mention
 # pings. So none is posted from its artefact: .github/agent-neutralise, run
@@ -175,10 +190,10 @@ OR_FAILED_BODY = ("No OpenRouter review: the openrouter-review job did not finis
 NEUTRALISER = ["python3", "-I", ".github/agent-neutralise"]
 # The pull request body is never the model's own file: `body` (one issue) or
 # `lots` (an epic) composed it, the lane's closing lines first, and either
-# lands in .agent-pr/.
+# lands in .agent-pr/. The one comment is the synthesis, composed by a job
+# holding no secret, landing in .agent-synthesis/ (downstream-project ledger #1, #22).
 POSTED = {".agent-pr/pr-body.md": "$RUNNER_TEMP/posted-pr-body.md",
-          ".agent-review/review.md": "$RUNNER_TEMP/posted-review.md",
-          ".openrouter-review/review.md": "$RUNNER_TEMP/posted-openrouter-review.md"}
+          ".agent-synthesis/synthesis.md": "$RUNNER_TEMP/posted-synthesis.md"}
 
 def is_neutraliser(segment):
     """The neutraliser reading one artefact body, `./` spellings included,
@@ -209,15 +224,15 @@ def body_files(segment):
             out.append(tok.split("=", 1)[1])
     return out
 
-COMMENT_WITH_REVIEW = ["gh", "pr", "comment", "$PR_URL", "--body-file",
-                       POSTED[".agent-review/review.md"]]
-COMMENT_WITHOUT_REVIEW = ["gh", "pr", "comment", "$PR_URL", "--body", NO_REVIEW_BODY]
-COMMENT_WITH_OR = ["gh", "pr", "comment", "$PR_URL", "--body-file",
-                   POSTED[".openrouter-review/review.md"]]
-COMMENT_OR_NONE = ["gh", "pr", "comment", "$PR_URL", "--body", OR_NONE_BODY]
-COMMENT_OR_FAILED = ["gh", "pr", "comment", "$PR_URL", "--body", OR_FAILED_BODY]
-COMMENT_SHAPES = (COMMENT_WITH_REVIEW, COMMENT_WITHOUT_REVIEW, COMMENT_WITH_OR,
-                  COMMENT_OR_NONE, COMMENT_OR_FAILED)
+# `gh pr comment` in exactly one shape: the synthesis, neutralised, on the
+# pull request just opened. Anything else — another target, another file, an
+# inline `--body`, `--body-file -`, `--edit-last`, `--delete-last` — is
+# refused, because a comment is the one place model output about model output
+# reaches the pull request, and `--edit-last` rewrites a comment a human may
+# have read. The raw reviews stay artefacts.
+COMMENT_SYNTHESIS = ["gh", "pr", "comment", "$PR_URL", "--body-file",
+                     POSTED[".agent-synthesis/synthesis.md"]]
+COMMENT_SHAPES = (COMMENT_SYNTHESIS,)
 # The same allowlist, for git. Only `push` was ever checked, and the comment
 # above the push parser already named why that loses — "enumerating ways to
 # move a ref loses the same way the denylist of protected paths lost" — while
@@ -311,6 +326,58 @@ def conjuncts(cond):
 def interpolations(text):
     return re.findall(r"\$\{\{.*?\}\}", str(text))
 
+def run_cases(run, cases, fakes=None, setup=""):
+    """A step's own `run`, executed once per case, each in a subshell of one
+    bash under `-e -o pipefail`, from an empty directory, with a fake `gh`
+    that logs its argv and answers a pull request URL — and any other `fakes`
+    ({name: sh script}), first on PATH. `setup` runs before each case, in
+    that directory. [(exit status, $GITHUB_OUTPUT lines, gh argvs)] per case,
+    or None when bash could not be run. One process for every case, so a
+    check that executes a step costs one start-up, not one per value.
+
+    The answer is a pure function of its arguments, so it is kept for the
+    life of the interpreter: agent-regressions.test.py runs this program
+    once per mutant, and a mutant that leaves a step's text alone gets the
+    same answer without starting bash again."""
+    import subprocess, tempfile
+    cache = sys.__dict__.setdefault("_agent_workflows_run_cases", {})
+    key = json.dumps([run, cases, fakes, setup], sort_keys=True)
+    if key in cache:
+        return cache[key]
+    cache[key] = _run_cases(run, cases, fakes, setup)
+    return cache[key]
+
+def _run_cases(run, cases, fakes, setup):
+    import subprocess, tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        t = pathlib.Path(tmp)
+        (t / "bin").mkdir()
+        programs = dict({"gh": 'for a in "$@"; do printf "%s\\037" "$a"; done >> "$GH_LOG"\n'
+                               'printf "\\n" >> "$GH_LOG"\necho https://example.invalid/pull/1\n'},
+                        **(fakes or {}))
+        for name, body in programs.items():
+            (t / "bin" / name).write_text("#!/bin/sh\n" + body)
+            (t / "bin" / name).chmod(0o755)
+        script = []
+        for i, env in enumerate(cases):
+            exports = " ".join("export %s=%s;" % (k, shlex.quote(str(v))) for k, v in env.items())
+            script.append('( mkdir "$T/w.%d" && cd "$T/w.%d"; export RUNNER_TEMP="$T/w.%d";'
+                          ' export GITHUB_OUTPUT="$T/out.%d" GH_LOG="$T/gh.%d" GITHUB_STEP_SUMMARY="$T/sum.%d";'
+                          ' %s\n%s\nset -e -o pipefail\n%s\n) </dev/null >/dev/null 2>&1; echo "$?" > "$T/rc.%d"'
+                          % (i, i, i, i, i, i, exports, setup, run.rstrip("\n"), i))
+        try:
+            subprocess.run(["bash", "-c", "\n".join(script)], cwd=tmp, capture_output=True, timeout=120,
+                           env={"PATH": str(t / "bin") + ":/usr/bin:/bin", "T": tmp, "HOME": tmp})
+        except (OSError, subprocess.SubprocessError):
+            return None
+        out = []
+        for i in range(len(cases)):
+            read = lambda name: (t / name).read_text() if (t / name).exists() else ""
+            rc = read("rc.%d" % i).strip()
+            out.append((int(rc) if rc.isdigit() else None, read("out.%d" % i).splitlines(),
+                        [l.split("\037")[:-1] for l in read("gh.%d" % i).splitlines()]))
+        return out
+
 # --- reading a `run:` block as commands, not as text -----------------------
 # Three mutations got past text matching, and they are one shape: the command
 # word is not the literal string the pattern looked for. `G=git; $G push origin
@@ -354,15 +421,18 @@ GUARD_EXTRACT = ["git", "cat-file", "blob", "$PARENT:.github/$name", ">", GUARDS
 # call, never what it holds.
 MIGRATION_CHECK = ["python3", "-I", GUARDS_DIR + "/agent-migration-check", "$PARENT", "refs/remotes/origin/$BASE"]
 MAIN_FETCH = ["git", "fetch", "--no-tags", "--quiet", "origin", "+refs/heads/$BASE:refs/remotes/origin/$BASE"]
-# publish builds on the default branch as it stands now when the patch applies
-# there, and on the event's commit only when it does not: downstream-project run 36889292409
-# lost a whole epic to the token refusing a branch whose workflow files
-# differed from the default branch's. `base` tries the patch on a scratch index
-# and says which; PARENT, the one expression every guard and the commit read,
-# turns that into the commit they diff against and build on — so the guards
-# read the index that is pushed.
-PARENT_EXPR = ("${{ steps.base.outputs.rebased == 'true' && format('refs/remotes/origin/{0}', "
-               "github.event.repository.default_branch) || 'HEAD' }}")
+# publish builds on the parent the review gated on — the synthesis' decision,
+# the default branch as final-verify fetched it — and on nothing else (downstream-project
+# ledger #5, #23): its `base` step refuses a parent that is not forty hex
+# characters, fetches the default branch once, for this and for the
+# migration check, refuses a parent that is not an ancestor of it rather
+# than re-parenting the candidate silently, and refuses a candidate that does
+# not apply to it. The event's commit is no longer a fallback: a tree built
+# there was never gated. PARENT, the one expression every guard and the
+# commit read, is the parent `base` vouched for, so the guards read the index
+# that is pushed.
+PARENT_EXPR = "${{ steps.base.outputs.parent }}"
+SYNTHESIS_PARENT = "${{ needs.synthesis.outputs.parent }}"
 MIGRATION_STEP_NAME = ("Hold the append-only directories to added files, numbered above the default "
                        "branch")
 GUARDS_STEP_NAME = "Take every guard from the commit the patch is built on"
@@ -370,36 +440,47 @@ PARENT_STEPS = ("Verify the patch in a throwaway index", GUARDS_STEP_NAME, MIGRA
                 "Refuse a credential shape in .agent/ and the verified diff",
                 "Build the commit from the verified tree")
 BASE_CHECK = ["git", "apply", "--cached", "--check", "--whitespace=nowarn", ".agent/agent.patch"]
-BASE_NOTE_READ = ["<", ".agent-pr/pr-body.md"]
-BASE_NOTE = ("> Built on \\`$EVENT_SHA\\`, the commit this run started from: the default branch moved and "
-             "the patch does not apply on it, so this branch lacks its later changes, and merging the "
-             "default branch into it is a human's.")
+# The one merge-base publish runs: read-only, the gated parent against the
+# default branch as `base` fetched it.
+ANCESTRY_CHECK = ["git", "merge-base", "--is-ancestor", "$GATED", "refs/remotes/origin/$BASE"]
 BASE_STEP = {
-    "id": "base", "name": "Choose the commit the patch is built on",
-    "env": dict({"BASE": "${{ github.event.repository.default_branch }}", "EVENT_SHA": "${{ github.sha }}"},
+    "id": "base", "name": "Take the parent the review gated on",
+    "env": dict({"BASE": "${{ github.event.repository.default_branch }}", "GATED": SYNTHESIS_PARENT},
                 **git_auth_env("${{ secrets.GITHUB_TOKEN }}")),
     "run": "\n".join([
         'export GIT_INDEX_FILE="$RUNNER_TEMP/agent.idx"',
+        'if ! [[ "$GATED" =~ ^[0-9a-f]{40}$ ]]; then',
+        '  echo "problem=the review handed over no parent this run gated on; nothing is published" '
+        '>> "$GITHUB_OUTPUT"',
+        '  echo "refused: the synthesis named no parent" >&2',
+        "  exit 1",
+        "fi",
         "status=0",
         'git fetch --no-tags --quiet origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" || status=$?',
         'if [ "$status" -ne 0 ]; then',
-        '  echo "problem=the default branch could not be fetched, so the patch was neither built on it nor '
-        'checked against it; nothing is published" >> "$GITHUB_OUTPUT"',
+        '  echo "problem=the default branch could not be fetched, so the patch was not checked against it; '
+        'nothing is published" >> "$GITHUB_OUTPUT"',
         '  echo "refused: the default branch could not be fetched" >&2',
         "  exit 1",
         "fi",
+        'if ! git merge-base --is-ancestor "$GATED" "refs/remotes/origin/$BASE"; then',
+        '  echo "problem=the commit the review gated on is no longer an ancestor of the default branch; '
+        'nothing is published" >> "$GITHUB_OUTPUT"',
+        '  echo "refused: the parent is not an ancestor of the default branch" >&2',
+        "  exit 1",
+        "fi",
         'rm -f "$GIT_INDEX_FILE"',
-        'git read-tree "refs/remotes/origin/$BASE"',
+        'git read-tree "$GATED"',
         "status=0",
         "git apply --cached --check --whitespace=nowarn .agent/agent.patch || status=$?",
         'rm -f "$GIT_INDEX_FILE"',
-        'if [ "$status" -eq 0 ]; then',
-        '  echo "rebased=true" >> "$GITHUB_OUTPUT"',
-        "else",
-        '  echo "rebased=false" >> "$GITHUB_OUTPUT"',
-        "  body=$(< .agent-pr/pr-body.md)",
-        "  printf '%s\\n%s\\n\\n%s\\n' \"> [!NOTE]\" \"" + BASE_NOTE + "\" \"$body\" > .agent-pr/pr-body.md",
-        "fi"])}
+        'if [ "$status" -ne 0 ]; then',
+        '  echo "problem=the final candidate does not apply to the commit the review gated on; nothing is '
+        'published" >> "$GITHUB_OUTPUT"',
+        '  echo "refused: the final candidate does not apply to its parent" >&2',
+        "  exit 1",
+        "fi",
+        'echo "parent=$GATED" >> "$GITHUB_OUTPUT"'])}
 GUARDS_STEP = {
     "id": "guards", "name": GUARDS_STEP_NAME,
     "env": {"PARENT": PARENT_EXPR, "GUARDS": GUARD_FILES},
@@ -415,13 +496,15 @@ GUARDS_STEP = {
         "  fi",
         "done"])}
 
-# All are model-authored: `.agent/` by the implementer, `.agent-review/` by
-# the reviewer, `.openrouter-review/` by the OpenRouter model's reply, and
-# `.agent-pr/` — the pull request body — is the implementer's body under the
-# lane's block `body` or `lots` composed (`.agent-lots/` was its epic-only
-# name, kept here so a step reviving it is still read as data). A path under
-# any of them is data in the write job, never a program.
-ARTIFACT_DIRS = (".agent", ".agent-review", ".openrouter-review", ".agent-pr", ".agent-lots")
+# All are model-authored: `.agent/` by the implementer or a referee,
+# `.agent-review/` by a reviewer, `.openrouter-review/` by the OpenRouter
+# model's reply, `.agent-pr/` — the pull request body — is the implementer's
+# body under the lane's block `body` or `lots` composed (`.agent-lots/` was
+# its epic-only name, kept here so a step reviving it is still read as data),
+# and `.agent-synthesis/` is the synthesis, every reviewer's words quoted. A
+# path under any of them is data in the write job, never a program.
+ARTIFACT_DIRS = (".agent", ".agent-review", ".openrouter-review", ".agent-pr", ".agent-lots",
+                 ".agent-synthesis")
 
 def artifact_path(token):
     """Keep provenance through ./, ../, absolute paths and option=value forms."""
@@ -632,8 +715,9 @@ def generic_checks(label, wf, raw):
         for st in steps(job):
             sh = st.get("shell")
             # The one exception is the sanitiser, by absolute path so a
-            # poisoned PATH cannot pick it — pinned to its exact text below.
-            sanitiser = name in IMPLEMENTERS and st.get("id") == "sanitize" \
+            # poisoned PATH cannot pick it — pinned to its exact text below,
+            # in the implementers and the jobs that copy their sandbox.
+            sanitiser = name in IMPLEMENTERS + SANDBOX_JOBS and st.get("id") == "sanitize" \
                 and sh == SANITIZE_SHELL
             check(sh in (None, "bash", "sh") or sanitiser,
                   "a step in `%s` uses a shell this suite can read (%s)" % (name, sh))
@@ -698,12 +782,28 @@ def generic_checks(label, wf, raw):
     check(bool(jobs) and all("timeout-minutes" in j for j in jobs.values()),
           "%s: every job declares a timeout" % label)
 
+# libyaml's loader when PyYAML was built with it: the same safe constructors,
+# a tenth of the time, which the regression suite pays once per mutant.
+YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+YAML_CACHE_SIZE = 16
+
+def yaml_load(text):
+    """yaml.safe_load, kept for the life of the interpreter keyed on the text,
+    as run_cases is: a mutant that leaves a file alone is not parsed again.
+    A deep copy, so a caller that edits what it got edits nothing shared."""
+    cache = sys.__dict__.setdefault("_agent_workflows_yaml", {})
+    if text not in cache:
+        if len(cache) >= YAML_CACHE_SIZE:
+            del cache[next(iter(cache))]
+        cache[text] = yaml.load(text, Loader=YAML_LOADER)
+    return copy.deepcopy(cache[text])
+
 def load(path):
     if not path.exists():
         check(False, "%s exists" % path.name)
         print("\n  %d passed, %d failed" % (passed, failed)); sys.exit(1)
     text = path.read_text()
-    return text, yaml.safe_load(text)
+    return text, yaml_load(text)
 
 print("agent-implement.yml")
 
@@ -764,10 +864,80 @@ check(not DYNAMIC_SECRET.search(dump(wf.get("env") or {})),
       "the workflow env looks no secret up dynamically")
 
 cred_jobs = credential_jobs(wf)
-check(set(cred_jobs) == {"route", "agent", "agent-opencode", "agent-epic", "review",
-                         "openrouter-review"},
-      "a model credential is carried by exactly `route`, the three implementers, "
-      "`review` and `openrouter-review` (got %s)" % ", ".join(sorted(cred_jobs)))
+# Every job that runs a model, and the slot or key it is billed to; nothing
+# else — the classifiers, the gates and the synthesis hold none.
+MODEL_JOBS = ("route",) + IMPLEMENTERS + REVIEW_JOBS + OPENROUTER_JOBS + SANDBOX_JOBS
+check(set(cred_jobs) == set(MODEL_JOBS),
+      "a model credential is carried by exactly route, the implementers and the review loop's model jobs "
+      "(got %s, differ %s)" % (", ".join(sorted(cred_jobs)), ", ".join(sorted(set(cred_jobs) ^ set(MODEL_JOBS)))))
+
+# --- the review loop's graph --------------------------------------------------
+# Each job, the jobs it must run after: the frozen graph's edges (downstream-project #173
+# § Job graph), with this repo's names. A superset of needs is allowed — a
+# job may wait on more — a missing edge is not.
+LOOP_NEEDS = {
+    "review-c1": {"route"} | set(IMPLEMENTERS),
+    "openrouter-c1": {"route"} | set(IMPLEMENTERS),
+    "openrouter-refute-c1": {"route", "review-c1", "openrouter-c1"} | set(IMPLEMENTERS),
+    "referee-c1": {"route", "review-c1", "openrouter-c1", "openrouter-refute-c1"} | set(IMPLEMENTERS),
+    "classify-c1": {"route", "referee-c1", "openrouter-c1"},
+    "review-c2": {"route", "classify-c1"},
+    "referee-c2": {"route", "referee-c1", "classify-c1", "review-c2"},
+    "classify-c2": {"route", "referee-c2"},
+    "review-c3": {"route", "classify-c2"},
+    "referee-c3": {"route", "referee-c2", "classify-c2", "review-c3"},
+    "final-verify": {"route", "referee-c1", "referee-c2", "referee-c3"} | set(IMPLEMENTERS),
+    "conflict-resolve": {"route", "final-verify"} | set(IMPLEMENTERS),
+    "review-conflict": {"route", "final-verify", "conflict-resolve"},
+    "final-verify-conflict": {"route", "final-verify", "conflict-resolve", "review-conflict"},
+    "synthesis": {"route"} | set(IMPLEMENTERS) | set(LOOP_JOBS),
+    "body": {"route", "agent", "agent-opencode", "synthesis"},
+    "lots": {"route", "agent-epic", "synthesis"},
+}
+for _n, _want in LOOP_NEEDS.items():
+    _got = set(listed(job(_n).get("needs")))
+    check(_n in jobs and _want <= _got,
+          "job `%s` runs after %s, as the review loop's graph has it (missing %s)"
+          % (_n, ", ".join(sorted(_want)), ", ".join(sorted(_want - _got)) or "nothing"))
+# Each job's condition, whole: who may run, on what. A further cycle is the
+# classifier's call, never a model's (downstream-project ledger #9); the referees, the
+# refutation and the conflict resolution run neither under the kill switch
+# (cycles 0) nor on a salvaged build (ledger #17, #19); a gate runs on any
+# finished or salvaged build; the synthesis on every build, whatever failed.
+_IMPL_OK = ("needs.route.outputs.ready == 'true' && (needs.agent.result == 'success' "
+            "|| needs.agent-opencode.result == 'success' || needs.agent-epic.result == 'success')")
+_FINISHED = ("(needs.agent.outputs.finished || needs.agent-opencode.outputs.finished "
+             "|| needs.agent-epic.outputs.finished) == 'true'")
+_CYCLES_ON = "needs.route.outputs.cycles != '0'"
+LOOP_IF = {
+    "review-c1": "${{ !cancelled() && %s }}" % _IMPL_OK,
+    "openrouter-c1": "${{ !cancelled() && %s }}" % _IMPL_OK,
+    "openrouter-refute-c1": ("${{ !cancelled() && %s && %s && %s && needs.review-c1.result == 'success' "
+                             "&& needs.openrouter-c1.result == 'success' }}" % (_IMPL_OK, _CYCLES_ON, _FINISHED)),
+    "referee-c1": ("${{ !cancelled() && %s && %s && %s && needs.review-c1.result == 'success' }}"
+                   % (_IMPL_OK, _CYCLES_ON, _FINISHED)),
+    "classify-c1": "${{ !cancelled() && needs.referee-c1.result == 'success' }}",
+    "review-c2": "${{ !cancelled() && needs.classify-c1.outputs.next == 'true' }}",
+    "referee-c2": "${{ !cancelled() && needs.review-c2.result == 'success' }}",
+    "classify-c2": "${{ !cancelled() && needs.referee-c2.result == 'success' }}",
+    "review-c3": "${{ !cancelled() && needs.classify-c2.outputs.next == 'true' }}",
+    "referee-c3": "${{ !cancelled() && needs.review-c3.result == 'success' }}",
+    "final-verify": "${{ !cancelled() && %s }}" % _IMPL_OK,
+    "conflict-resolve": ("${{ !cancelled() && needs.final-verify.result == 'success' "
+                         "&& needs.final-verify.outputs.conflict == 'true' && %s && %s }}" % (_CYCLES_ON, _FINISHED)),
+    "review-conflict": "${{ !cancelled() && needs.conflict-resolve.result == 'success' }}",
+    "final-verify-conflict": "${{ !cancelled() && needs.conflict-resolve.result == 'success' }}",
+    "synthesis": "${{ !cancelled() && %s }}" % _IMPL_OK,
+}
+for _n, _cond in LOOP_IF.items():
+    check(norm(job(_n).get("if", "")) == _cond,
+          "job `%s` runs on exactly its condition in the review loop (%s)" % (_n, norm(job(_n).get("if", ""))[:60]))
+# What a further review reads, and nothing else: whether its classifier owes it.
+NEXT_CYCLE_IF = {"review-c2": "needs.classify-c1.outputs.next == 'true'",
+                 "review-c3": "needs.classify-c2.outputs.next == 'true'"}
+for _n, _cond in NEXT_CYCLE_IF.items():
+    check(_cond in norm(job(_n).get("if", "")),
+          "job `%s` runs only when the classifier says a further cycle is owed (%s)" % (_n, _cond))
 
 for name, j in cred_jobs.items():
     perms = j.get("permissions") or {}
@@ -814,6 +984,9 @@ GATE_ENV = {"RUNTIME": "${{ steps.select.outputs.runtime }}",
             "EPIC": "${{ steps.plan.outputs.epic }}",
             "REPRODUCTION": "${{ steps.contract.outputs.reproduction }}",
             "RED_LOTS": "${{ steps.plan.outputs.red_lots }}",
+            # How many referee cycles may run: 0 turns the referees off, and
+            # with them the need for their toolchain.
+            "CYCLES": "${{ steps.review-config.outputs.cycles }}",
             # The App's client ID, from the repository variable publish mints
             # with, the default branch the environment must admit alone, and
             # the job's read token for the `agent-lane` environment.
@@ -822,11 +995,28 @@ GATE_ENV = {"RUNTIME": "${{ steps.select.outputs.runtime }}",
             "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
             "GH_REPO": "${{ github.repository }}"}
 ROUTE_PROBLEM = ("${{ steps.select.outputs.problem || steps.configured.outputs.problem || "
-                 "steps.plan.outputs.problem || steps.contract.outputs.problem || "
-                 "steps.gate.outputs.problem }}")
+                 "steps.review-config.outputs.problem || steps.plan.outputs.problem || "
+                 "steps.contract.outputs.problem || steps.gate.outputs.problem }}")
 ROUTE_CMD_ALLOWED = {"python3", "bash", "echo", "printf", "awk", "tr", "test", "exit", "true",
                      "[", "if", "then", "elif", "else", "fi", "{", "}"}
-ROUTE_ORDER = ("select", "configured", "plan", "contract", "gate", "pick")
+ROUTE_ORDER = ("select", "configured", "review-config", "plan", "contract", "gate", "pick")
+# Review before publish's two repository variables, refused before any read
+# or spend (downstream-project ledger #11, #17), the way AGENT_MAX_OPEN_PRS is: a cycle
+# count outside 0..3 — unset is 1 — rather than read as some other number,
+# and an OpenRouter review model of Anthropic's own family, which would make
+# the cross-model review one model twice. Each check is the step's own `run`,
+# executed on the value; its refusal reaches `report` through route's
+# `problem`, and the cycles it allowed reach every job through `cycles`.
+ROUTE_REFUSALS = (
+    ("vars.AGENT_REVIEW_MAX_CYCLES", "AGENT_REVIEW_MAX_CYCLES outside 0..3",
+     (("", "1"), ("0", "0"), ("1", "1"), ("2", "2"), ("3", "3")),
+     ("4", "-1", "x", "1.5", "10", "03", " 1", "1;3", "00")),
+    ("vars.OPENROUTER_REVIEW_MODEL", "an anthropic/* OpenRouter review model",
+     (("", None), ("openai/gpt-5.3-codex", None), ("google/gemini-3-pro-preview", None),
+      ("x-anthropic/y", None)),
+     ("anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5", "anthropic/x",
+      # OpenRouter's alias form, refused by the script's family reading too.
+      "~anthropic/x", " ~Anthropic/claude-opus-5-5 ", "~~anthropic/x", "ANTHROPIC/x")))
 
 route = job("route")
 rsteps = steps(route)
@@ -956,6 +1146,37 @@ check(norm(_route_out.get("app_warning", "")) == "${{ steps.gate.outputs.app_war
 check(norm(_route_out.get("problem", "")) == ROUTE_PROBLEM,
       "route's problem output carries every refusal made before a model, and a pick "
       "refusal is not folded into it")
+check(norm(_route_out.get("cycles", "")) == "${{ steps.review-config.outputs.cycles }}",
+      "route outputs the cycles review-config allowed, and nothing else decides them")
+_rcfg = step_of("route", "review-config")
+check(_rcfg.get("if") == READY_IF and not _rcfg.get("continue-on-error")
+      and {k: norm(v) for k, v in (_rcfg.get("env") or {}).items()}
+      == {"AGENT_REVIEW_MAX_CYCLES": "${{ vars.AGENT_REVIEW_MAX_CYCLES }}",
+          "OPENROUTER_REVIEW_MODEL": "${{ vars.OPENROUTER_REVIEW_MODEL }}"},
+      "review-config reads the two repository variables alone, on every configured run, and cannot be ignored")
+for _var, _what, _good, _bad in ROUTE_REFUSALS:
+    _sts = [st for st in rsteps if _var in dump(st.get("env") or {})]
+    _wired = bool(_sts) and all(st.get("id") and "steps.%s.outputs.problem" % st.get("id") in ROUTE_PROBLEM
+                                and norm(_route_out.get("problem", "")) == ROUTE_PROBLEM
+                                and not st.get("continue-on-error") for st in _sts)
+    _wrong = []
+    for st in _sts:
+        _vals = [v for v, _ in _good] + list(_bad)
+        _cases = [{k: (v if _var in str(raw) else "") for k, raw in (st.get("env") or {}).items()}
+                  for v in _vals]
+        _ran = run_cases(str(st.get("run", "")), _cases) or [(None, [], [])] * len(_vals)
+        for (value, (rc, out, _)), i in zip(zip(_vals, _ran), range(len(_vals))):
+            refused = rc != 0 and any(l.startswith("problem=") and l != "problem=" for l in out)
+            if i < len(_good):
+                cycles = [l.split("=", 1)[1] for l in out if l.startswith("cycles=")]
+                want = _good[i][1]
+                if rc != 0 or refused or (want is not None and cycles != [want]):
+                    _wrong.append("refused or misread %r (%s)" % (value, cycles))
+            elif not refused:
+                _wrong.append("allowed %r" % value)
+    check(_wired and not _wrong,
+          "route refuses %s before anything is spent, on its problem output (%s)"
+          % (_what, ", ".join(_wrong)[:120] or ("no step reads %s" % _var if not _sts else "not wired")))
 
 # --- the credential readiness checks is the credential the implementers get ----
 _configured = step_of("route", "configured")
@@ -1038,20 +1259,36 @@ for name in IMPLEMENTERS:
         check(_route_env.get(mirror) == env.get(key),
               "route's %s mirrors job `%s`'s %s (%r, %r)"
               % (mirror, name, key, _route_env.get(mirror), env.get(key)))
+# The review loop's toolchains: one value per kind, carried by every job of
+# that kind and mirrored once on route, which refuses while it is anything
+# but `configured` (.github/agent-gate-ready, the referees' only when cycles
+# are on). Two referees disagreeing would make the mirror true of one and
+# false of the other.
+for name, kind in LOOP_MIRROR.items():
+    env = job(name).get("env") or {}
+    mirror = "%s_%s" % (TOOLCHAIN, kind)
+    check(env.get(TOOLCHAIN) in TOOLCHAIN_VALUES and _route_env.get(mirror) == env.get(TOOLCHAIN),
+          "job `%s` declares %s as `placeholder` or `configured`, and route's %s mirrors it (%r, %r)"
+          % (name, TOOLCHAIN, mirror, env.get(TOOLCHAIN), _route_env.get(mirror)))
+    check(CAN_RUN_TESTS not in env, "job `%s` owes no RED run, so carries no %s" % (name, CAN_RUN_TESTS))
 check(set(_route_env) == set(MODEL_VARS) | {"%s_%s" % (k, MIRROR[n]) for n in IMPLEMENTERS
-                                             for k in (TOOLCHAIN, CAN_RUN_TESTS)},
-      "route's env is its two models and the six mirrors, nothing else")
-# Set on the implementers and mirrored on route, and nowhere else: a step or
-# another job setting one would be a second, unchecked copy.
+                                             for k in (TOOLCHAIN, CAN_RUN_TESTS)}
+      | {"%s_%s" % (TOOLCHAIN, k) for k in set(LOOP_MIRROR.values())},
+      "route's env is its two models, the six implementer mirrors and the review loop's two, nothing else")
+# Set on the implementers and the loop's toolchain-bearing jobs, mirrored on
+# route, and nowhere else: a step or another job setting one would be a
+# second, unchecked copy.
 _elsewhere = [k for k in (TOOLCHAIN, CAN_RUN_TESTS) if k in (wf.get("env") or {})]
 for n, j in jobs.items():
     for k in (TOOLCHAIN, CAN_RUN_TESTS):
-        if k in (j.get("env") or {}) and n not in IMPLEMENTERS:
+        if k in (j.get("env") or {}) and n not in IMPLEMENTERS and (k, n) not in {
+                (TOOLCHAIN, ln) for ln in LOOP_MIRROR}:
             _elsewhere.append("%s in %s" % (k, n))
         for st in steps(j):
             if any(key.startswith(k) for key in (st.get("env") or {})):
                 _elsewhere.append("%s in a step of %s" % (k, n))
-check(not _elsewhere, "%s and %s are set on the implementer jobs and route's mirrors only (%s)"
+check(not _elsewhere, "%s and %s are set on the implementer jobs, the review loop's toolchain jobs and "
+      "route's mirrors only (%s)"
       % (TOOLCHAIN, CAN_RUN_TESTS, ", ".join(_elsewhere)))
 
 # --- each implementer's steps, in order ------------------------------------------
@@ -1439,8 +1676,8 @@ check(EPIC_DROP_DENY in _snap_lines and "snapshot" in _at and bool(_emodel) and 
 # and wiring another Claude job is `needs: route` plus DYNAMIC_OAUTH.
 _claude_steps = [(n, st) for n, j in jobs.items() for st in steps(j) if is_claude(st)]
 check(sorted(n for n, _ in _claude_steps) == sorted(CLAUDE_JOBS),
-      "claude-code-action runs once in each of `agent`, `agent-epic` and `review`, and "
-      "nowhere else (%s)" % ", ".join(n for n, _ in _claude_steps))
+      "claude-code-action runs once in each of `agent`, `agent-epic`, the reviews, the referees and "
+      "the conflict resolution, and nowhere else (%s)" % ", ".join(n for n, _ in _claude_steps))
 for n, st in _claude_steps:
     w = st.get("with") or {}
     check({k: norm(w.get(k, "")) for k in ("anthropic_api_key", "claude_code_oauth_token")}
@@ -1456,13 +1693,18 @@ for n, st in _claude_steps:
 # is evidence only for the models it asked. Every Claude step, the epic's
 # sub-agents and the warm-up must name the ones route probes, each by its
 # role, or a token healthy on the probed model gets picked for a run that 429s
-# on the real one. `agent` builds; the epic orchestrator integrates and
-# `review` reviews. agent-epic also carries the dev model, for lot-builder.
+# on the real one. `agent` builds; the epic orchestrator integrates; every
+# review, referee and conflict resolution of the review loop is the review
+# model (downstream-project ledger #19). agent-epic also carries the dev model, for
+# lot-builder.
 MODEL_EXPR = {v: "${{ env.%s }}" % v for v in MODEL_VARS}
-ROLE_VAR = {"agent": "AGENT_DEV_MODEL", "agent-epic": "AGENT_REVIEW_MODEL", "review": "AGENT_REVIEW_MODEL"}
-JOB_MODEL_ENV = {"agent": {"AGENT_DEV_MODEL"}, "agent-epic": set(MODEL_VARS), "review": {"AGENT_REVIEW_MODEL"}}
+ROLE_VAR = dict({"agent": "AGENT_DEV_MODEL", "agent-epic": "AGENT_REVIEW_MODEL"},
+                **{n: "AGENT_REVIEW_MODEL" for n in REVIEW_JOBS + SANDBOX_JOBS})
+JOB_MODEL_ENV = dict({"agent": {"AGENT_DEV_MODEL"}, "agent-epic": set(MODEL_VARS)},
+                     **{n: {"AGENT_REVIEW_MODEL"} for n in REVIEW_JOBS + SANDBOX_JOBS})
 check({n for n, _ in _claude_steps} == set(ROLE_VAR),
-      "the Claude steps are exactly the implementer, the epic orchestrator and the review")
+      "the Claude steps are exactly the implementer, the epic orchestrator, the reviews, the referees "
+      "and the conflict resolution")
 for n, st in _claude_steps:
     a = norm((st.get("with") or {}).get("claude_args", ""))
     want = "--model " + MODEL_EXPR.get(ROLE_VAR.get(n), "?")
@@ -1705,15 +1947,23 @@ check((_oc_flag == "true") == opencode_can_test,
 # 7 days. Its behaviour is its own suite's; this pins its wiring.
 DIAG_IF = "${{ !cancelled() && steps.aside.outcome == 'success' }}"
 SLOT_ENV = {"AGENT_TOKEN_SLOT": "${{ needs.route.outputs.slot_index }}"}
-DIAG_OUT = {"agent": "agent-diagnostics", "agent-opencode": "agent-diagnostics",
-            "agent-epic": "agent-diagnostics", "review": "review-diagnostics"}
+# The review loop's Claude jobs write theirs to `diagnostics/`, whose
+# usage.json the envelope's stamp and the synthesis read, and upload the
+# directory under the job's own name.
+DIAG_OUT = dict({"agent": "agent-diagnostics", "agent-opencode": "agent-diagnostics",
+                 "agent-epic": "agent-diagnostics"},
+                **{n: "diagnostics" for n in REVIEW_JOBS + SANDBOX_JOBS})
 DIAG_RUN = {n: 'bash "$RUNNER_TEMP/agent-diagnose" "$RUNNER_TEMP/claude-execution-output.json" '
-               '"$RUNNER_TEMP/%s"' % DIAG_OUT[n] for n in ("agent", "agent-epic", "review")}
+               '"$RUNNER_TEMP/%s"' % DIAG_OUT[n] for n in CLAUDE_JOBS}
 DIAG_RUN["agent-opencode"] = ('bash "$RUNNER_TEMP/agent-diagnose" --opencode '
                               '"$RUNNER_TEMP/opencode-events.ndjson" "$RUNNER_TEMP/agent-diagnostics" '
                               '"$MODEL" "$RUNNER_TEMP/opencode-stderr.log"')
-DIAG_ENV = {"agent": SLOT_ENV, "agent-epic": SLOT_ENV, "review": SLOT_ENV,
-            "agent-opencode": {"MODEL": "${{ needs.route.outputs.model }}"}}
+DIAG_ENV = dict({n: SLOT_ENV for n in CLAUDE_JOBS},
+                **{"agent-opencode": {"MODEL": "${{ needs.route.outputs.model }}"}})
+DIAG_UPLOAD = dict({n: {"name": "agent-diagnostics", "path": "${{ runner.temp }}/agent-diagnostics/diagnostics.json",
+                        "if-no-files-found": "error", "retention-days": 7} for n in IMPLEMENTERS},
+                   **{n: {"name": "diagnostics-" + n, "path": "${{ runner.temp }}/diagnostics/",
+                          "if-no-files-found": "ignore", "retention-days": 7} for n in REVIEW_JOBS + SANDBOX_JOBS})
 for jname in DIAG_OUT:
     js = steps(job(jname))
     model_i = next((i for i, st in enumerate(js) if is_model_step(st)), None)
@@ -1743,26 +1993,29 @@ for jname in DIAG_OUT:
           % jname)
     # In the Claude implementers the diagnostics decide `finished`, so they run
     # before Collect, and carry continue-on-error: a diagnostic must never be
-    # what stops Collect salvaging the tree. Elsewhere nothing reads them.
-    _carried = jname in ("agent", "agent-epic")
+    # what stops Collect salvaging the tree. In the review loop they carry it
+    # too — a diagnostic never fails a review or a referee — and nothing
+    # decides on them but the usage the stamp reads. OpenCode's decide
+    # nothing.
+    _carried = jname != "agent-opencode"
     _coll = [i for i, st in enumerate(js) if st.get("id") == "collect"]
     check(norm(d.get("if", "")) == DIAG_IF and bool(d.get("continue-on-error")) == _carried
-          and (not _carried or (bool(_coll) and diag[0] < _coll[0])),
+          and (jname not in ("agent", "agent-epic") or (bool(_coll) and diag[0] < _coll[0])),
           "the diagnostics in `%s` run whatever the model step did, once the copy exists%s"
-          % (jname, ", before Collect, and cannot stop it" if _carried else ""))
+          % (jname, ", before Collect, and cannot stop it" if jname in ("agent", "agent-epic")
+             else ", and cannot fail the job" if _carried else ""))
     # BASH_ENV, ENV and friends decide what `bash` runs first, and they apply
     # from any scope — so the diagnose line's env is pinned whole.
     check(d.get("env") == DIAG_ENV[jname],
           "the diagnostics in `%s` get %s from route and no other env"
           % (jname, ", ".join(DIAG_ENV[jname])))
+    want = DIAG_UPLOAD[jname]
     ups = [(i, st) for i, st in enumerate(js)
-           if (st.get("with") or {}).get("name") == DIAG_OUT[jname]]
-    want = {"name": DIAG_OUT[jname],
-            "path": "${{ runner.temp }}/%s/diagnostics.json" % DIAG_OUT[jname],
-            "if-no-files-found": "error", "retention-days": 7}
+           if (st.get("with") or {}).get("name") == want["name"]]
     check(len(ups) == 1 and ups[0][0] > diag[0] and (ups[0][1].get("with") or {}) == want
           and norm(ups[0][1].get("if", "")) == DIAG_IF,
-          "job `%s` uploads diagnostics.json alone, after the diagnostics, for 7 days" % jname)
+          "job `%s` uploads its diagnostics alone, as `%s`, after the diagnostics, for 7 days"
+          % (jname, want["name"]))
 for jname, j in jobs.items():
     for st in steps(j):
         if "actions/upload-artifact" not in str(st.get("uses") or ""):
@@ -1772,148 +2025,336 @@ for jname, j in jobs.items():
                                           "opencode-events", "opencode-stderr")),
               "no artifact in `%s` uploads a raw execution record (%s)" % (jname, path[:48]))
 
-# --- the review job ----------------------------------------------------------
-# A second model run, and the reason it is a JOB and not a step: in the same
-# job it read a tree the implementer had just written, where a gitignored
-# `.claude/settings.local.json` (hooks included), a planted `.mcp.json`, an
-# edit to ~/.claude or a pre-written review all neutralise it. A fresh runner
-# on a trusted checkout of the default branch carries none of that. What it may
-# run is an allowlist like the write job's.
-REVIEW_CMD_ALLOWED = {"mkdir", "cp", "printf", "test", "bash"}
+# --- the aside pattern ----------------------------------------------------------
+# A job whose checkout may hold model-written code — a reviewer under
+# acceptEdits writes anywhere in it, .github/ included; a referee or the
+# conflict resolution applies the candidate there and runs the model's code;
+# a gate applies the candidate and runs its tests — runs nothing from the
+# checkout's .github/ from that point on: every program and configuration it
+# relies on after it is the copy set aside before (downstream-project ledger #21).
+def is_worktree_apply(segment):
+    """A git apply or am that writes the working tree: what turns a trusted
+    checkout of the default branch into model-written code."""
+    sub = git_subcommand(segment)
+    return segment[:1] == ["git"] and (sub == "am" or (sub == "apply" and "--cached" not in segment
+                                                      and "--check" not in segment))
+
+def aside_point(j):
+    """The first step after which the checkout may hold model-written code:
+    the model step, or a patch applied to the working tree, whichever is
+    first. None when the job has neither."""
+    at = []
+    for i, st in enumerate(steps(j)):
+        if is_model_step(st):
+            at.append(i)
+        for line in logical_lines(st.get("run", "")):
+            if any(w == "git" and is_worktree_apply(seg) for w, seg in (command_words(line) or [])):
+                at.append(i)
+    return min(at) if at else None
+
+def is_github_path(token):
+    value = posixpath.normpath(token.split("=", 1)[-1].strip("\"'"))
+    return value == ".github" or value.startswith(".github/")
+
+# A worktree of the base set aside before the model: the commit is the
+# event's, or the default branch final-verify — a job with no model —
+# fetched, and nothing else.
+ASIDE_WORKTREE = ["git", "worktree", "add", "--detach", "--quiet"]
+ASIDE_COMMITS = {"${{ github.sha }}", "${{ needs.final-verify.outputs.parent }}"}
+
+def aside_copies(j, wanted=()):
+    """{the default branch's file: its copy in $RUNNER_TEMP}, from every
+    `cp .github/X "$RUNNER_TEMP/…"` made before the aside point — and, for
+    each of `wanted`, its file in a worktree of the base added under
+    $RUNNER_TEMP before it (ASIDE_WORKTREE), which a step then names by that
+    absolute path."""
+    point = aside_point(j)
+    out, dirs = {}, {}
+    for i, st in enumerate(steps(j)):
+        if point is not None and i >= point:
+            break
+        for line in logical_lines(st.get("run", "")):
+            for w, seg in (command_words(line) or []):
+                if (seg[:5] == ASIDE_WORKTREE and len(seg) == 7 and seg[5].startswith("$RUNNER_TEMP/")
+                        and seg[6] == "$BASE" and (st.get("env") or {}).get("BASE") in ASIDE_COMMITS):
+                    dirs[".github"] = seg[5].rstrip("/") + "/.github"
+                    continue
+                if w == "cp" and len(seg) == 3 and is_github_path(seg[1]) and seg[2].startswith("$RUNNER_TEMP/"):
+                    out[posixpath.normpath(seg[1])] = seg[2]
+    for f in wanted:
+        for d, dest in dirs.items():
+            if f not in out and f.startswith(d + "/"):
+                out[f] = dest.rstrip("/") + "/" + f[len(d) + 1:]
+    return out
+
+def aside_problems(j, exempt=lambda st: False):
+    """Every `run:` line from the aside point on that names a path under
+    .github/, or cannot be read."""
+    point = aside_point(j)
+    if point is None:
+        return []
+    bad = []
+    for st in steps(j)[point:]:
+        if exempt(st):
+            continue
+        for line in logical_lines(st.get("run", "")):
+            words = command_words(line)
+            if words is None or any(is_github_path(t) for _, seg in words for t in seg):
+                bad.append(line.strip()[:60])
+    return bad
+
+def flag_pairs(seg, start):
+    """`--flag value` pairs from `start`, or None when they do not pair up or
+    a flag repeats."""
+    rest = seg[start:]
+    if len(rest) % 2 or not all(t.startswith("--") for t in rest[0::2]):
+        return None
+    pairs = dict(zip(rest[0::2], rest[1::2]))
+    return pairs if len(pairs) == len(rest) // 2 else None
+
+def script_runs(j, script, mode):
+    """(step index, argv) of every `python3 -I <script> <mode> …` in `j`."""
+    return [(i, seg) for i, st in enumerate(steps(j)) for ln in logical_lines(st.get("run", ""))
+            for w, seg in (command_words(ln) or [])
+            if w == "python3" and seg[:2] == ["python3", "-I"] and seg[2:4] == [script, mode]]
+
+def uploads(j):
+    return [(i, st.get("with") or {}) for i, st in enumerate(steps(j))
+            if str(st.get("uses", "")).startswith("actions/upload-artifact@")]
+
+def downloaded(j):
+    return {str((st.get("with") or {}).get("name")) for st in steps(j)
+            if str(st.get("uses", "")).startswith("actions/download-artifact@")}
+
+# --- the review jobs ----------------------------------------------------------
+# A model run on a fresh runner per review, and the reason each is a JOB and
+# not a step: in the same job it read a tree the implementer or a referee had
+# just written, where a gitignored `.claude/settings.local.json` (hooks
+# included), a planted `.mcp.json`, an edit to ~/.claude or a pre-written
+# review all neutralise it (downstream-project ledger #6). A fresh runner on a trusted
+# checkout of the default branch carries none of that. What it may run is an
+# allowlist like the write job's.
+REVIEW_CMD_ALLOWED = {"mkdir", "cp", "printf", "test", "bash", "python3"}
 REVIEW_ACTIONS = ("actions/checkout", "actions/download-artifact",
                   "anthropics/claude-code-action", "actions/upload-artifact")
 # One implementer is always skipped, and a skipped need fails the implicit
-# success(); so every job after them states, exactly: not cancelled, route
+# success(); so the first jobs after them state, exactly: not cancelled, route
 # ready, and one implementer succeeded. Never always(), and no other
-# disjunction.
+# disjunction (LOOP_IF holds every loop job's whole condition).
 DOWNSTREAM_IF = ("${{ !cancelled() && needs.route.outputs.ready == 'true' && "
                  "(needs.agent.result == 'success' || needs.agent-opencode.result == 'success' "
                  "|| needs.agent-epic.result == 'success') }}")
-DOWNSTREAM_NEEDS = ["route", "agent", "agent-opencode", "agent-epic"]
 DOWNLOAD_PATH = "${{ runner.temp }}/agent"
 EPIC_DOWNLOAD_PATH = "${{ runner.temp }}/epic"
-# The patch is the one file taken from the artefact. The issue body comes from
-# the event, as the implementers' snapshot does: a reviewer judging a patch
-# against a brief its author edited is reviewing nothing.
-REVIEW_COPY = ["cp", "$RUNNER_TEMP/agent/agent.patch", ".agent-review/agent.patch"]
+# A directory of its own under runner.temp: one or more components, none of
+# them `.` or `..` — `${{ runner.temp }}/../work/…` starts the same and lands
+# in the checkout.
+RUNNER_TEMP_DIR = re.compile(r"\$\{\{ runner\.temp \}\}(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+")
+# The only conditional downloads: route's epic plan for an epic, and what an
+# OpenRouter job wrote only when it succeeded.
+DOWNLOAD_IF = {"agent-epic": "needs.route.outputs.epic == 'true'",
+               "review-openrouter-c1": "needs.openrouter-c1.result == 'success'",
+               "verdicts-c1": "needs.openrouter-refute-c1.result == 'success'"}
+# The issue body comes from the event, as the implementers' snapshot does: a
+# reviewer judging a patch against a brief its author edited is reviewing
+# nothing.
 REVIEW_BRIEFS = ["cp", "-R", "$RUNNER_TEMP/epic/briefs", ".agent-review/lots"]
 REVIEW_BODY = ["printf", "%s", "$ISSUE_BODY", ">", ".agent-review/issue-body.md"]
 REVIEW_BODY_TEST = ["test", "-s", ".agent-review/issue-body.md"]
-REVIEW_ASIDE = ["cp", ".github/agent-diagnose", "$RUNNER_TEMP/agent-diagnose"]
+# The one copy out of .agent-review/ after the model: the prose review, kept
+# beside the stamped envelope.
+REVIEW_KEEP = ["cp", ".agent-review/review.md", "$RUNNER_TEMP/review-out/review.md"]
 REVIEW_BASH = ["bash", "$RUNNER_TEMP/agent-diagnose", "$RUNNER_TEMP/claude-execution-output.json",
-               "$RUNNER_TEMP/review-diagnostics"]
-REVIEW_UPLOAD = {"name": "agent-review", "path": ".agent-review/review.md",
-                 "include-hidden-files": True, "if-no-files-found": "error",
-                 "retention-days": 90}
-REVIEW_PROMPT_NEEDS = (".agent-review/agent.patch", ".agent-review/issue-body.md",
-                       ".agent-review/review.md", ".agent-review/lots/")
+               "$RUNNER_TEMP/diagnostics"]
+# What each reviewer is handed besides the issue and the briefs, and what its
+# prompt must name: cycle 1 the implementer's patch; a later cycle the whole
+# candidate, the delta the classifier measured and the last cycle as it
+# rendered it (downstream-project ledger #8, #16); the conflict review the resolution diff
+# derived from trusted inputs and the candidate before it.
+REVIEW_INPUTS = {"review-c1": {"agent-patch"},
+                 "review-c2": {"candidate-c1", "delta-c1"},
+                 "review-c3": {"candidate-c2", "delta-c2"},
+                 "review-conflict": {"candidate-conflict", "${{ needs.final-verify.outputs.candidate }}"}}
+REVIEW_PROMPT_NEEDS = {
+    "review-c1": (".agent-review/agent.patch",),
+    "review-c2": (".agent-review/agent.patch", ".agent-review/delta.patch", ".agent-review/previous.md"),
+    "review-c3": (".agent-review/agent.patch", ".agent-review/delta.patch", ".agent-review/previous.md"),
+    "review-conflict": (".agent-review/resolution.patch", ".agent-review/candidate.patch"),
+}
+REVIEW_PROMPT_ALWAYS = (".agent-review/issue-body.md", ".agent-review/lots/", ".agent-review/envelope.json",
+                        ".agent-review/review.md")
+# The resolution is reviewed on the default branch it was resolved onto: the
+# commit final-verify, a job with no model, fetched.
+REVIEW_REF = {"review-conflict": "${{ needs.final-verify.outputs.parent }}"}
+# Each review's envelope: its reviewer, cycle and scope, the patch it was
+# handed and the commit that patch is against — the job's, never the model's
+# (downstream-project ledger #21). The model is the job's own env, which route's pins.
+ENVELOPE_STAMP = {
+    "review-c1": ("opus-c1", "1", "full", "$RUNNER_TEMP/agent/agent.patch", "${{ github.sha }}"),
+    "review-c2": ("opus-c2", "2", "delta", "$RUNNER_TEMP/candidate/agent.patch", "${{ github.sha }}"),
+    "review-c3": ("opus-c3", "3", "delta", "$RUNNER_TEMP/candidate/agent.patch", "${{ github.sha }}"),
+    "review-conflict": ("opus-conflict", "conflict", "conflict", "$RUNNER_TEMP/resolved/agent.patch",
+                        "${{ needs.final-verify.outputs.parent }}"),
+}
+REVIEW_STAMP_SCRIPTS = (".github/agent-diagnose", ".github/agent-review-stamp", ".github/agent-review-validate",
+                        ".github/agent-review-schema.json")
 
 def uses_of(job_names, action):
     return {str(s.get("uses")) for n in job_names for s in steps(job(n))
             if str(s.get("uses") or "").split("@")[0] == action}
 
 def downloads_ok(st):
-    """A download is the patch to exactly DOWNLOAD_PATH, or route's epic plan to
-    exactly EPIC_DOWNLOAD_PATH under an epic-only condition — equality, not a
-    prefix: `${{ runner.temp }}/../work/…` starts the same and lands in the
-    checkout."""
+    """A download is one named artefact to a directory of its own under
+    runner.temp — never `..`, never the checkout, never runner.temp itself —
+    conditional only as DOWNLOAD_IF says, and route's epic plan to its own
+    directory alone."""
     w = st.get("with") or {}
-    if w.get("name") == "agent-epic":
-        return (set(w) == {"name", "path"} and str(w.get("path")) == EPIC_DOWNLOAD_PATH
-                and st.get("if") == EPIC_IF)
-    return set(w) == {"name", "path"} and w.get("name") == "agent-patch" \
-        and str(w.get("path")) == DOWNLOAD_PATH and "if" not in st
+    path = str(w.get("path", ""))
+    return (set(w) == {"name", "path"} and RUNNER_TEMP_DIR.fullmatch(path) is not None
+            and posixpath.normpath(path) == path
+            and st.get("if") == DOWNLOAD_IF.get(str(w.get("name")))
+            and (w.get("name") != "agent-epic" or path in (EPIC_DOWNLOAD_PATH, EPIC_DOWNLOAD_PATH + "-again")))
 
-_review = job("review")
-check(_review.get("permissions") == {"contents": "read"}, "job `review` holds exactly contents: read")
-check(listed(_review.get("needs")) == DOWNSTREAM_NEEDS,
-      "job `review` runs after `route` and every implementer")
-check(norm(_review.get("if", "")) == DOWNSTREAM_IF,
-      "job `review` runs only after one implementer succeeded (%s)" % norm(_review.get("if", ""))[:60])
-check(not (wf.get("env") or {}) and (_review.get("env") or {}) == {"AGENT_REVIEW_MODEL": review_model},
-      "the review's env is the review model alone, and the workflow sets none")
-_rsteps = steps(_review)
-_copy, _models = [], []
-for i, st in enumerate(_rsteps):
-    u = str(st.get("uses") or "")
-    w = st.get("with") or {}
-    run = str(st.get("run", ""))
-    epic_step = st.get("if") == EPIC_IF and (w.get("name") == "agent-epic" or "briefs" in run)
-    diag_step = norm(st.get("if", "")) == DIAG_IF and (
-        st.get("id") == "diagnose" or w.get("name") == "review-diagnostics")
-    check("if" not in st or epic_step or diag_step,
-          "no step in `review` is conditional but the epic briefs and the diagnostics")
-    check(not st.get("continue-on-error") or (diag_step and w.get("name") == "review-diagnostics"),
-          "no step in `review` is ignorable but the diagnostics upload")
-    if is_claude(st):
-        _models.append(i)
-    if u:
-        action = u.split("@")[0]
-        check(action in REVIEW_ACTIONS, "job `review` uses only known actions (%s)" % action)
-        # The SHA the rest of this file already trusts, not a second pin.
-        source = {"actions/download-artifact": ["publish"]}.get(action, ["agent"])
-        check(u in uses_of(source, action),
-              "`%s` in `review` is pinned to the SHA %s uses" % (action, "/".join(source)))
-        if action == "actions/checkout":
-            check(w.get("persist-credentials") is False, "the checkout in `review` persists no credential")
-            check(not {"ref", "repository", "path"} & set(w),
-                  "the checkout in `review` is the trusted default branch, not a ref")
-        if action == "actions/download-artifact":
-            check(downloads_ok(st),
-                  "`review` downloads the patch to exactly %s, outside the checkout" % DOWNLOAD_PATH)
-    for line, words in lexed("review", st):
-        for word, segment in words:
-            check(word in REVIEW_CMD_ALLOWED,
-                  "job `review` runs no project code and never applies the patch (`%s` in %s)"
-                  % (word[:24], line.strip()[:34]))
-            if word == "cp":
-                check(segment == REVIEW_COPY or (segment == REVIEW_BRIEFS and epic_step)
-                      or (segment == REVIEW_ASIDE and st.get("id") == "aside"),
-                      "job `review` copies only the patch out of the artefact, the lot "
-                      "briefs out of route's, and the diagnostics script aside (%s)" % " ".join(segment)[:70])
-                if segment == REVIEW_COPY:
-                    _copy.append(i)
-            if word == "printf":
-                check(segment == REVIEW_BODY and st.get("env") == ISSUE_BODY_ENV,
-                      "job `review` writes issue-body.md from the event, never from the "
-                      "artefact (%s)" % " ".join(segment)[:60])
-            if word == "bash":
-                # The raw line too: command_words drops a leading
-                # `BASH_ENV=… bash …`, which would run another file first.
-                check(segment == REVIEW_BASH and line.strip().startswith("bash ")
-                      and st.get("env") == SLOT_ENV,
-                      "job `review` runs bash only as the diagnostics script, with the slot "
-                      "index as its only env")
-            reads = [t for t in segment if "RUNNER_TEMP" in t or "runner.temp" in t]
-            check(not reads or segment in (REVIEW_COPY, REVIEW_BRIEFS, REVIEW_BASH, REVIEW_ASIDE),
-                  "job `review` reads an artefact only through its one copy (%s)" % " ".join(segment)[:60])
-            if any("issue-body.md" in t for t in segment):
-                check(segment in (REVIEW_BODY, REVIEW_BODY_TEST),
-                      "job `review` writes issue-body.md from the event, never from the "
-                      "artefact (%s)" % " ".join(segment)[:60])
-check(len(_models) == 1, "job `review` invokes the model exactly once")
-if len(_models) == 1:
-    _rm = _rsteps[_models[0]]
-    _rw = _rm.get("with") or {}
-    check(_rm.get("id") == "review_model", "the model step in `review` has id `review_model`")
-    _rprompt = str(_rw.get("prompt", ""))
-    check(all(p in _rprompt for p in REVIEW_PROMPT_NEEDS),
-          "the prompt in `review` names the patch, the issue, the lot briefs and the review file")
-    check(interpolations(_rprompt) == [],
-          "the prompt in `review` interpolates nothing (%s)" % interpolations(_rprompt))
-    check(len(_copy) == 1 and _copy[0] < _models[0],
-          "job `review` copies the patch once, before the model")
-    _briefs = [i for i, st in enumerate(_rsteps) if "briefs" in str(st.get("run", ""))]
-    check(all(i < _models[0] for i in _briefs), "job `review` hands over the briefs before the model")
-    _written = [i for i, st in enumerate(_rsteps)
-                if str(st.get("run", "")).strip() == "test -s .agent-review/review.md"]
-    _rups = [(i, st) for i, st in enumerate(_rsteps)
-             if (st.get("with") or {}).get("name") == "agent-review"]
-    check(len(_written) == 1 and _written[0] > _models[0],
-          "job `review` fails when the model wrote no review")
-    check(len(_rups) == 1 and bool(_written) and _rups[0][0] > _written[0]
-          and (_rups[0][1].get("with") or {}) == REVIEW_UPLOAD,
-          "job `review` uploads only .agent-review/review.md, for 90 days")
+check(not (wf.get("env") or {}), "the workflow sets no env, which would reach every job's bash")
+for name in REVIEW_JOBS:
+    j = job(name)
+    js = steps(j)
+    check(j.get("permissions") == {"contents": "read"}, "job `%s` holds exactly contents: read" % name)
+    check((j.get("env") or {}) == {"AGENT_REVIEW_MODEL": review_model},
+          "the env of `%s` is the review model alone, route's" % name)
+    model_i = next((i for i, st in enumerate(js) if is_model_step(st)), None)
+    _dirs = {"$RUNNER_TEMP/" + posixpath.basename(str((st.get("with") or {}).get("path", "")))
+             for st in js[:model_i or 0] if str(st.get("uses", "")).startswith("actions/download-artifact@")}
+    copies = aside_copies(j)
+    check(set(REVIEW_STAMP_SCRIPTS) <= set(copies) and (name != "review-conflict"
+                                                         or ".github/agent-review-render" in copies),
+          "job `%s` sets the default branch's diagnostics, stamp, validator and schema aside before the model"
+          % name)
+    check(not aside_problems(j),
+          "job `%s` runs nothing from the checkout's .github/ once the model has run (%s)"
+          % (name, "; ".join(aside_problems(j))[:80]))
+    check(REVIEW_INPUTS[name] <= downloaded(j),
+          "job `%s` is handed %s" % (name, ", ".join(sorted(REVIEW_INPUTS[name]))))
+    # Every reviewer of an epic — the conflict review included — judges each
+    # lot against its brief: route's briefs, handed before the model runs.
+    check(model_i is not None
+          and any((st.get("with") or {}).get("name") == "agent-epic" and st.get("if") == EPIC_IF
+                  for st in js[:model_i])
+          and any(REVIEW_BRIEFS in [seg for _, seg in (command_words(l) or [])]
+                  for st in js[:model_i] if st.get("if") == EPIC_IF for l in logical_lines(st.get("run", ""))),
+          "job `%s` hands the reviewer route's lot briefs in epic mode, before the model" % name)
+    for i, st in enumerate(js):
+        u = str(st.get("uses") or "")
+        w = st.get("with") or {}
+        run = str(st.get("run", ""))
+        epic_step = st.get("if") == EPIC_IF and (w.get("name") == "agent-epic" or "briefs" in run)
+        diag_step = norm(st.get("if", "")) == DIAG_IF and (
+            st.get("id") == "diagnose" or w.get("name") == DIAG_UPLOAD[name]["name"])
+        check("if" not in st or epic_step or diag_step,
+              "no step in `%s` is conditional but the epic briefs and the diagnostics" % name)
+        check(not st.get("continue-on-error") or diag_step,
+              "no step in `%s` is ignorable but the diagnostics" % name)
+        if u:
+            action = u.split("@")[0]
+            check(action in REVIEW_ACTIONS, "job `%s` uses only known actions (%s)" % (name, action))
+            # The SHA the rest of this file already trusts, not a second pin.
+            source = {"actions/download-artifact": ["publish"]}.get(action, ["agent"])
+            check(u in uses_of(source, action),
+                  "`%s` in `%s` is pinned to the SHA %s uses" % (action, name, "/".join(source)))
+            if action == "actions/checkout":
+                check(w.get("persist-credentials") is False, "the checkout in `%s` persists no credential" % name)
+                check(not {"repository", "path"} & set(w) and w.get("ref", REVIEW_REF.get(name)) == REVIEW_REF.get(name)
+                      and set(w) <= {"persist-credentials", "ref", "fetch-depth"},
+                      "the checkout in `%s` is the trusted default branch, not a ref" % name)
+            if action == "actions/download-artifact":
+                check(downloads_ok(st) and model_i is not None and i < model_i,
+                      "`%s` downloads each input to exactly a directory of its own under runner.temp, outside "
+                      "the checkout, before the model" % name)
+        for line, words in lexed(name, st):
+            for word, segment in words:
+                check(word in REVIEW_CMD_ALLOWED,
+                      "job `%s` runs no project code and never applies the patch (`%s` in %s)"
+                      % (name, word[:24], line.strip()[:34]))
+                if word == "cp":
+                    aside = (st.get("id") == "aside" and len(segment) == 3 and is_github_path(segment[1])
+                             and segment[2] == "$RUNNER_TEMP/" + posixpath.basename(segment[1]))
+                    handed = (model_i is not None and i < model_i and len(segment) == 3
+                              and any(segment[1].startswith(d + "/") for d in _dirs)
+                              and (segment[2] == ".agent-review/" or segment[2].startswith(".agent-review/")))
+                    briefs = segment == REVIEW_BRIEFS and epic_step
+                    kept = segment == REVIEW_KEEP and model_i is not None and i > model_i
+                    check(aside or handed or briefs or kept,
+                          "job `%s` copies only the default branch's scripts aside, its downloaded inputs into "
+                          ".agent-review/ before the model, and the prose review out after it (%s)"
+                          % (name, " ".join(segment)[:70]))
+                if word == "printf":
+                    check(segment == REVIEW_BODY and st.get("env") == ISSUE_BODY_ENV,
+                          "job `%s` writes issue-body.md from the event, never from the artefact (%s)"
+                          % (name, " ".join(segment)[:60]))
+                if word == "bash":
+                    # The raw line too: command_words drops a leading
+                    # `BASH_ENV=… bash …`, which would run another file first.
+                    check(segment == REVIEW_BASH and line.strip().startswith("bash ")
+                          and st.get("env") == SLOT_ENV,
+                          "job `%s` runs bash only as the diagnostics script, with the slot index as its "
+                          "only env" % name)
+                if word == "python3":
+                    # The stamp of the envelope: after the model, by a copy of
+                    # the default branch's script set aside before it — never a
+                    # file the reviewer or the artefact could have written. The
+                    # one exception is the conflict review's resolution diff,
+                    # rendered before the model by the same kind of copy.
+                    check(segment[:2] == ["python3", "-I"] and len(segment) > 2 and segment[2] in copies.values()
+                          and line.strip().startswith("python3 -I ") and model_i is not None
+                          and (i > model_i or (name == "review-conflict" and segment[3:4] == ["resolution"]
+                                               and segment[2] == copies.get(".github/agent-review-render"))),
+                          "job `%s` runs python3 only after the model, on a copy of the default branch's script "
+                          "set aside before it (%s)" % (name, line.strip()[:40]))
+                if any("issue-body.md" in t for t in segment):
+                    check(segment in (REVIEW_BODY, REVIEW_BODY_TEST),
+                          "job `%s` writes issue-body.md from the event, never from the artefact (%s)"
+                          % (name, " ".join(segment)[:60]))
+    models = [i for i, st in enumerate(js) if is_claude(st)]
+    check(len(models) == 1 and js[models[0]].get("id") == "model",
+          "job `%s` invokes the model exactly once, in its step `model`" % name)
+    if len(models) == 1:
+        prompt = str((js[models[0]].get("with") or {}).get("prompt", ""))
+        need = REVIEW_PROMPT_NEEDS[name] + REVIEW_PROMPT_ALWAYS
+        check(all(p in prompt for p in need),
+              "the prompt in `%s` names what it is handed and the two files it writes (missing %s)"
+              % (name, ", ".join(p for p in need if p not in prompt)))
+        check(interpolations(prompt) == [],
+              "the prompt in `%s` interpolates nothing (%s)" % (name, interpolations(prompt)))
+    # The envelope, stamped after the model by the copy set aside, with the
+    # job's identity, validated against the default branch's schema before
+    # its one upload; the job fails when the model wrote no prose review.
+    rid, cyc, scope, patch, base = ENVELOPE_STAMP[name]
+    stamp, validate = copies.get(".github/agent-review-stamp"), copies.get(".github/agent-review-validate")
+    runs = script_runs(j, stamp, "envelope") if stamp else []
+    pairs = flag_pairs(runs[0][1], 4) if len(runs) == 1 else None
+    sst = js[runs[0][0]] if len(runs) == 1 else {}
+    check(model_i is not None and len(runs) == 1 and runs[0][0] > model_i
+          and pairs == {"--findings-file": ".agent-review/envelope.json", "--reviewer": rid, "--cycle": cyc,
+                        "--scope": scope, "--model": "$AGENT_REVIEW_MODEL", "--base": "$BASE_SHA", "--patch": patch,
+                        "--usage": "$RUNNER_TEMP/diagnostics/usage.json",
+                        "--out": "$RUNNER_TEMP/review-out/envelope.json"}
+          and (sst.get("env") or {}) == {"BASE_SHA": base} and not sst.get("continue-on-error") and "if" not in sst,
+          "job `%s` stamps its envelope after the model, by the default branch's agent-review-stamp set aside, "
+          "as %s on cycle %s" % (name, rid, cyc))
+    vals = [(i, seg) for i, s2 in enumerate(js) for ln in logical_lines(s2.get("run", ""))
+            for w, seg in (command_words(ln) or []) if w == "python3" and validate and seg[2:3] == [validate]]
+    ups = [i for i, w in uploads(j) if w.get("name") == "review-" + rid]
+    check(len(runs) == 1 and len(ups) == 1
+          and (js[ups[0]].get("with") or {}) == {"name": "review-" + rid, "path": "${{ runner.temp }}/review-out/",
+                                                  "if-no-files-found": "error", "retention-days": 90}
+          and any(seg[3:] == ["%s#envelope" % copies.get(".github/agent-review-schema.json", "\0"),
+                              "$RUNNER_TEMP/review-out/envelope.json"] and runs[0][0] <= i < ups[0]
+                  for i, seg in vals),
+          "job `%s` validates the stamped envelope against the default branch's schema before its one upload, "
+          "`review-%s`, kept 90 days" % (name, rid))
+    check(len(runs) == 1 and [l.strip() for l in str(sst.get("run", "")).splitlines()][-2:]
+          == ["test -s .agent-review/review.md", " ".join(REVIEW_KEEP[:2]) + ' "' + REVIEW_KEEP[2] + '"'],
+          "job `%s` fails when the model wrote no prose review, and keeps it beside the envelope" % name)
 
 # --- the exact grant ---------------------------------------------------------
 # In automation mode the pinned action grants only what `claude_args` names
@@ -1939,27 +2380,54 @@ SCRUB = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
 MODEL_WITH = {"anthropic_api_key", "claude_code_oauth_token", "github_token",
               "prompt", "claude_args", "settings"}
 READ_FENCE = {"permissions": {"blockReadsOutsideWorkingDirectories": True}}
-FLAGS_BY_JOB = {
-    "agent": {"max-turns", "model", "permission-mode", "allowedTools"},
+FLAGS_BY_JOB = dict({
+    "agent": {"max-turns", "model", "effort", "permission-mode", "allowedTools"},
     "agent-epic": {"max-turns", "model", "permission-mode", "agents", "allowedTools",
-                   "disallowedTools"},
-    # The reviewer's two extra switches take away (see the review job in
+                   "disallowedTools"}},
+    # The reviewer's two extra switches take away (see the review jobs in
     # agent-implement.yml for what each does), and its deny list only narrows.
-    "review": {"model", "max-turns", "restricted", "strict-mcp-config", "permission-mode",
-               "allowedTools", "disallowedTools"},
-}
+    **{n: {"model", "effort", "max-turns", "restricted", "strict-mcp-config", "permission-mode",
+           "allowedTools", "disallowedTools"} for n in REVIEW_JOBS},
+    # The referees and the conflict resolution copy agent's flags, flag for
+    # flag (downstream-project ledger #6).
+    **{n: {"max-turns", "model", "effort", "permission-mode", "allowedTools"} for n in SANDBOX_JOBS})
+# The effort each role runs at, by downstream-project's decision of 2026-10-03: the Sonnet
+# implementer high, every Opus review, referee and conflict resolution xhigh.
+# The epic orchestrator states none and keeps the CLI's default — it is held
+# to its own flags, which have no --effort, so one added there fails too; its
+# two sub-agents state theirs in their definitions.
+DEV_EFFORT = "high"
+REVIEW_EFFORT = "xhigh"
+JOB_EFFORT = dict({"agent": DEV_EFFORT}, **{n: REVIEW_EFFORT for n in REVIEW_JOBS + SANDBOX_JOBS})
 # The orchestrator's 400: downstream-project's run 36706394891 ended at 132 of them across
 # 456 tool calls, which suggests the CLI does not count a sub-agent's turns
-# against it. The review's 150: one review finished in 67 turns against a cap
-# of 60 and was thrown away.
-TURNS = {"agent": 80, "agent-epic": 400, "review": 150}
+# against it. A review's 150: one review finished in 67 turns against a cap
+# of 60 and was thrown away. A referee's 100: it reads every finding's code
+# and runs its tests.
+TURNS = dict({"agent": 80, "agent-epic": 400}, **{n: 150 for n in REVIEW_JOBS},
+             **{n: 100 for n in SANDBOX_JOBS})
 # Each job's limit, and each implementer's model step's own, at least
 # SALVAGE_MARGIN below it: a job stopped at its limit runs no later step, so
 # Collect would never see the tree (downstream-project run 36706394891 lost 46 minutes of
-# lots that way). 300 for an epic, under the hosted runner's 360.
-JOB_TIMEOUTS = {"agent": 45, "agent-opencode": 45, "agent-epic": 300, "review": 45}
-MODEL_TIMEOUTS = {"agent": 30, "agent-opencode": 30, "agent-epic": 270}
+# lots that way). 300 for an epic, under the hosted runner's 360. The review
+# loop's: the OpenRouter jobs 25 (a request may take 900 s); a referee 50, its
+# model step 35, so the stamp still runs after a model stopped at its own
+# limit; final-verify 165, the worst case of two `make all` at 60 and two
+# `make harness` at 15 with 15 to spare for the rest, so its verdict still
+# runs after a timed-out gate; final-verify-conflict 90, one gate of each.
+JOB_TIMEOUTS = dict({"agent": 45, "agent-opencode": 45, "agent-epic": 300},
+                    **{n: 45 for n in REVIEW_JOBS}, **{n: 25 for n in OPENROUTER_JOBS},
+                    **{n: 50 for n in SANDBOX_JOBS}, **{n: 10 for n in CLASSIFY_JOBS},
+                    **{"final-verify": 165, "final-verify-conflict": 90, "synthesis": 10})
+MODEL_TIMEOUTS = dict({"agent": 30, "agent-opencode": 30, "agent-epic": 270},
+                      **{n: 35 for n in SANDBOX_JOBS})
 SALVAGE_MARGIN = 10
+# Each gate step's own limit, so the job's verdict outlives a step stopped at
+# it: the step id, its command, its minutes, in order.
+GATE_STEP_TIMEOUTS = {
+    "final-verify": [("gate-harness", "make harness", 15), ("gate", "make all", 60),
+                     ("fallback-harness", "make harness", 15), ("gate-fallback", "make all", 60)],
+    "final-verify-conflict": [("gate-harness", "make harness", 15), ("gate", "make all", 60)]}
 # The epic implementer: agent's grant entry for entry, plus the two sub-agents
 # and the git subcommands that write no history — the orchestrator lists a
 # lot's changes with them. Nothing commits: no add, commit or merge, no
@@ -1992,15 +2460,17 @@ EPIC_DISALLOWED = {"Agent(model:*)", "Agent(isolation:*)", "Agent(run_in_backgro
 # the file tools and nothing else. The model is the job's env by role, so the
 # definition names the expression, read here as the variable's name.
 EPIC_AGENT_ROLE = {"lot-builder": "AGENT_DEV_MODEL", "lot-reviewer": "AGENT_REVIEW_MODEL"}
-EPIC_AGENT_KEYS = {"lot-builder": {"description", "prompt", "model", "maxTurns"},
-                   "lot-reviewer": {"description", "prompt", "model", "maxTurns", "tools"}}
+EPIC_AGENT_KEYS = {"lot-builder": {"description", "prompt", "effort", "model", "maxTurns"},
+                   "lot-reviewer": {"description", "prompt", "effort", "model", "maxTurns", "tools"}}
+EPIC_AGENT_EFFORT = {"lot-builder": DEV_EFFORT, "lot-reviewer": REVIEW_EFFORT}
 EPIC_AGENT_MAX_TURNS = {"lot-builder": 80, "lot-reviewer": 30}
 EPIC_SETTINGS = {"permissions": {"blockReadsOutsideWorkingDirectories": True},
                  "env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
                          "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1",
                          "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS": "1",
                          "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}}
-SETTINGS_BY_JOB = {"agent": READ_FENCE, "agent-epic": EPIC_SETTINGS, "review": READ_FENCE}
+SETTINGS_BY_JOB = dict({"agent": READ_FENCE, "agent-epic": EPIC_SETTINGS},
+                       **{n: READ_FENCE for n in REVIEW_JOBS + SANDBOX_JOBS})
 
 def claude_arg_flags(text):
     """[(flag, [values])] in order, as the pinned parser splits them."""
@@ -2060,7 +2530,7 @@ for jname, st in _claude_steps:
         parsed = json.loads(settings) if isinstance(settings, str) else None
     except ValueError:
         parsed = None
-    check(parsed == SETTINGS_BY_JOB[jname],
+    check(parsed == SETTINGS_BY_JOB.get(jname, "a job not meant to run Claude"),
           "the model step's inline settings in `%s` are exactly %s (%r)"
           % (jname, "the read fence and its four variables" if jname == "agent-epic"
              else json.dumps(READ_FENCE), str(settings)[:60]))
@@ -2086,7 +2556,7 @@ for jname, st in _claude_steps:
     check(flags is not None, "claude_args in `%s` can be tokenised" % jname)
     flags = flags or []
     names = [n for n, _ in flags]
-    allowed = FLAGS_BY_JOB[jname]
+    allowed = FLAGS_BY_JOB.get(jname, set())
     for name in names:
         check(name in allowed, "the model step in `%s` passes only --%s (got --%s)"
               % (jname, ", --".join(sorted(allowed)), name))
@@ -2099,8 +2569,11 @@ for jname, st in _claude_steps:
     check("bypassPermissions" not in modes,
           "the model in `%s` is never given --permission-mode bypassPermissions" % jname)
     turns = [(vals or [""])[0] for name, vals in flags if name == "max-turns"]
-    check(turns == [str(TURNS[jname])],
-          "`--max-turns` in `%s` is %d (%s)" % (jname, TURNS[jname], turns))
+    check(turns == [str(TURNS.get(jname))],
+          "`--max-turns` in `%s` is %s (%s)" % (jname, TURNS.get(jname, "not a Claude job's"), turns))
+    efforts = [(vals or [""])[0] for name, vals in flags if name == "effort"]
+    check(efforts == ([JOB_EFFORT[jname]] if jname in JOB_EFFORT else []),
+          "`%s` runs at --effort %s (got %s)" % (jname, JOB_EFFORT.get(jname, "of the CLI's default"), efforts))
     granted = entries(flags, GRANT_FLAGS)
     tool_ns = [n for g in granted for n in tool_names(g)]
     check(EXACT_TOOLS <= set(tool_ns),
@@ -2122,19 +2595,31 @@ for entry in _agent_grant:
           "--allowedTools entry `%s` in `agent` is not on the exact list: Read, Glob, Grep, "
           "Bash(<cmd>:*)" % entry[:40])
 
-if "review" in grants:
-    _rf = grants["review"][0]
-    check(sorted(entries(_rf, GRANT_FLAGS)) == sorted(EXACT_TOOLS),
-          "the reviewer is granted exactly Read, Glob and Grep (%s)" % entries(_rf, GRANT_FLAGS))
+# Every review keeps the review grant: the file tools, Bash denied, and the
+# two switches that take away, each a bare switch passed once.
+for _rn in REVIEW_JOBS:
+    _rf = grants.get(_rn, ([], []))[0]
+    check(bool(_rf) and sorted(entries(_rf, GRANT_FLAGS)) == sorted(EXACT_TOOLS),
+          "the review in `%s` is granted exactly Read, Glob and Grep (%s)" % (_rn, entries(_rf, GRANT_FLAGS)))
     check("Bash" in entries(_rf, DENY_FLAGS),
-          "the reviewer denies Bash outright (%s)" % entries(_rf, DENY_FLAGS))
+          "the review in `%s` denies Bash outright (%s)" % (_rn, entries(_rf, DENY_FLAGS)))
     for switch in ("restricted", "strict-mcp-config"):
         values = [vals for name, vals in _rf if name == switch]
         # A value would be swallowed: `--restricted false` is a restricted
         # flag carrying "false" to the pinned parser, and `--restricted=` a
         # value the CLI may reject or misread.
         check(values == [[]],
-              "the reviewer passes --%s once, as a bare switch (%s)" % (switch, values))
+              "the review in `%s` passes --%s once, as a bare switch (%s)" % (_rn, switch, values))
+# The referees and the conflict resolution copy agent's grant, entry for entry
+# (downstream-project ledger #6): a test command granted to the implementer is the referee's
+# too, so a finding is checked against the tests the implementer could run,
+# and nothing more is reachable from a job holding the review model.
+for _sn in SANDBOX_JOBS:
+    _sf = grants.get(_sn, ([], []))[0]
+    check(bool(_sf) and set(entries(_sf, GRANT_FLAGS)) == set(_agent_grant)
+          and not entries(_sf, DENY_FLAGS),
+          "`%s`'s --allowedTools are exactly agent's grant (%s)"
+          % (_sn, ", ".join(sorted(set(entries(_sf, GRANT_FLAGS)) ^ set(_agent_grant)))))
 
 epic_can_test = False
 if "agent-epic" in grants:
@@ -2171,6 +2656,8 @@ if "agent-epic" in grants:
         check(spec.get("model") == EPIC_AGENT_ROLE[aname],
               "sub-agent `%s` runs its role's model, %s (%r)"
               % (aname, MODEL_EXPR[EPIC_AGENT_ROLE[aname]], spec.get("model")))
+        check(spec.get("effort") == EPIC_AGENT_EFFORT[aname],
+              "sub-agent `%s` runs at effort %s (got %s)" % (aname, EPIC_AGENT_EFFORT[aname], spec.get("effort")))
     check(((agents or {}).get("lot-reviewer") or {}).get("tools") == ["Read", "Glob", "Grep"],
           "the lot reviewer is given the file tools and nothing else")
     _builder = " ".join(str(((agents or {}).get("lot-builder") or {}).get("prompt", "")).split())
@@ -2247,87 +2734,670 @@ for bypass in ("allowed_bots", "allowed_non_write_users"):
           "`%s` is not passed — a non-empty allowed_non_write_users also turns the scrub on"
           % bypass)
 
-# --- the OpenRouter review job ----------------------------------------------
-# One HTTPS request from a script on the trusted default branch: no model runs
-# on this runner, so the whole job is its argv, its env and its one secret.
+# --- the OpenRouter jobs ------------------------------------------------------
+# One HTTPS request each from a script on the trusted default branch: no model
+# runs on these runners, so each job is its argv, its env and its one secret.
 # Every check is on that shape rather than on what the script does — which is
-# .github/agent-openrouter-review.test.sh's job.
-OPENROUTER_ARGV = ["python3", "-I", ".github/agent-openrouter-review",
-                   "$RUNNER_TEMP/agent/agent.patch", "$RUNNER_TEMP/issue-body.md",
-                   "$RUNNER_TEMP/openrouter-review/review.md", "$RUNNER_TEMP/epic/briefs"]
+# .github/agent-openrouter-review.test.sh's job. Cycle 1's review, then its
+# refutation of Opus's findings (downstream-project ledger #7), each by its own subcommand
+# and exactly its own flags, every path under runner.temp.
+OPENROUTER_SCRIPT = ["python3", "-I", ".github/agent-openrouter-review"]
+OPENROUTER_MODES = {
+    "openrouter-c1": ("review", {"--patch": "$RUNNER_TEMP/agent/agent.patch", "--issue": "$RUNNER_TEMP/issue-body.md",
+                                 "--briefs": "$RUNNER_TEMP/epic/briefs", "--out-dir": "$RUNNER_TEMP/openrouter-c1",
+                                 "--cycle": "1"}),
+    "openrouter-refute-c1": ("refute", {"--patch": "$RUNNER_TEMP/agent/agent.patch",
+                                        "--issue": "$RUNNER_TEMP/issue-body.md",
+                                        "--briefs": "$RUNNER_TEMP/epic/briefs",
+                                        "--findings": "$RUNNER_TEMP/opus/envelope.json",
+                                        "--out-dir": "$RUNNER_TEMP/refute-c1"})}
+OPENROUTER_INPUTS = {"openrouter-c1": {"agent-patch"}, "openrouter-refute-c1": {"agent-patch", "review-opus-c1"}}
+# Whatever the script wrote — an envelope, verdicts, or `skipped` when no key
+# is configured — uploaded as the one artefact downstream jobs read it from,
+# on any run that was not cancelled, so a failed request still leaves what it
+# wrote for the synthesis.
+OPENROUTER_UPLOADS = {"openrouter-c1": {"name": "review-openrouter-c1", "path": "${{ runner.temp }}/openrouter-c1/",
+                                        "if-no-files-found": "ignore", "retention-days": 90},
+                      "openrouter-refute-c1": {"name": "verdicts-c1", "path": "${{ runner.temp }}/refute-c1/",
+                                               "if-no-files-found": "ignore", "retention-days": 90}}
 OPENROUTER_BODY_RUN = ('printf \'%s\' "$ISSUE_BODY" > "$RUNNER_TEMP/issue-body.md"\n'
                        'test -s "$RUNNER_TEMP/issue-body.md"\n')
 OPENROUTER_ACTIONS = {"actions/checkout", "actions/download-artifact", "actions/upload-artifact"}
 # The base URL is overridable for the tests only: set in the workflow, it sends
 # the patch and the key to whoever it names.
 OPENROUTER_ENV = {ROUTER, "OPENROUTER_REVIEW_MODEL"}
-OPENROUTER_UPLOAD = {"name": "openrouter-review",
-                     "path": "${{ runner.temp }}/openrouter-review/review.md",
-                     "if-no-files-found": "ignore", "retention-days": 90}
 
-_or = job("openrouter-review")
-check(_or.get("permissions") == {"contents": "read"},
-      "job `openrouter-review` holds exactly contents: read")
-check(listed(_or.get("needs")) == DOWNSTREAM_NEEDS,
-      "job `openrouter-review` runs after `route` and every implementer")
-check(norm(_or.get("if", "")) == DOWNSTREAM_IF,
-      "job `openrouter-review` runs only after one implementer succeeded (%s)" % norm(_or.get("if", ""))[:60])
-check(not _or.get("env"), "job `openrouter-review` sets no job-level env")
-check({k: norm(v) for k, v in (_or.get("outputs") or {}).items()}
-      == {"reviewed": "${{ steps.openrouter.outputs.reviewed }}"},
-      "job `openrouter-review` outputs whether the script wrote a review, and nothing else")
-_or_secrets = set(SECRET_REF.findall(dump(_or)))
-check(_or_secrets == {ROUTER},
-      "job `openrouter-review` references only the OPENROUTER_API_KEY secret (got %s)"
-      % (", ".join(sorted(_or_secrets)) or "none"))
-_ojs = steps(_or)
-_body_i = [i for i, st in enumerate(_ojs) if st.get("run") == OPENROUTER_BODY_RUN]
-_rev_i = [i for i, st in enumerate(_ojs) if st.get("id") == "openrouter"]
-check(len(_body_i) == 1 and _ojs[_body_i[0]].get("env") == ISSUE_BODY_ENV
-      and "if" not in _ojs[_body_i[0]] and _rev_i and _body_i[0] < _rev_i[0],
-      "job `openrouter-review` rebuilds the issue body from the event, before the review")
-check(len(_rev_i) == 1 and "if" not in _ojs[_rev_i[0]] and not _ojs[_rev_i[0]].get("continue-on-error"),
-      "the OpenRouter review step is unconditional, and its exit status is the job's")
-_python_runs = 0
-for st in _ojs:
-    if st.get("run") == OPENROUTER_BODY_RUN and st.get("env") == ISSUE_BODY_ENV:
+def openrouter_argv_ok(name, segment):
+    """The exact subcommand of `name`'s job, each of its flags once with its
+    one value."""
+    mode, want = OPENROUTER_MODES[name]
+    return segment[:4] == OPENROUTER_SCRIPT + [mode] and flag_pairs(segment, 4) == want
+
+for name in OPENROUTER_JOBS:
+    j = job(name)
+    js = steps(j)
+    check(j.get("permissions") == {"contents": "read"}, "job `%s` holds exactly contents: read" % name)
+    check(not j.get("env") and not j.get("outputs"), "job `%s` sets no job-level env and hands on no output" % name)
+    check(OPENROUTER_INPUTS[name] <= downloaded(j), "job `%s` is handed %s"
+          % (name, ", ".join(sorted(OPENROUTER_INPUTS[name]))))
+    _secrets = set(SECRET_REF.findall(dump(j)))
+    check(_secrets == {ROUTER},
+          "job `%s` references only the OPENROUTER_API_KEY secret (got %s)" % (name, ", ".join(sorted(_secrets)) or "none"))
+    _body_i = [i for i, st in enumerate(js) if st.get("run") == OPENROUTER_BODY_RUN]
+    _rev_i = [i for i, st in enumerate(js) if any(openrouter_argv_ok(name, seg) for ln in logical_lines(st.get("run", ""))
+                                                  for w, seg in (command_words(ln) or []) if w == "python3")]
+    check(len(_body_i) == 1 and js[_body_i[0]].get("env") == ISSUE_BODY_ENV
+          and "if" not in js[_body_i[0]] and _rev_i and _body_i[0] < _rev_i[0],
+          "job `%s` rebuilds the issue body from the event, before the review" % name)
+    check(len(_rev_i) == 1 and "if" not in js[_rev_i[0]] and not js[_rev_i[0]].get("continue-on-error"),
+          "the OpenRouter step in `%s` is unconditional, and its exit status is the job's" % name)
+    _ups = uploads(j)
+    check([w for _, w in _ups] == [OPENROUTER_UPLOADS[name]] and len(_rev_i) == 1 and _ups[0][0] > _rev_i[0]
+          and norm(js[_ups[0][0]].get("if", "")) == "${{ !cancelled() }}",
+          "job `%s` uploads what the script wrote as `%s`, after it, whether it passed or failed"
+          % (name, OPENROUTER_UPLOADS[name]["name"]))
+    _python_runs = 0
+    for st in js:
+        if st.get("run") == OPENROUTER_BODY_RUN and st.get("env") == ISSUE_BODY_ENV:
+            continue
+        u = str(st.get("uses") or "")
+        w = st.get("with") or {}
+        if u:
+            check(u.split("@")[0] in OPENROUTER_ACTIONS,
+                  "job `%s` uses only known actions, and no model action (%s)" % (name, u.split("@")[0]))
+        if u.startswith("actions/checkout@"):
+            check(w == {"persist-credentials": False},
+                  "the checkout in `%s` is the trusted default branch, with no persisted credential" % name)
+        if u.startswith("actions/download-artifact@"):
+            check(downloads_ok(st),
+                  "`%s` downloads each input to exactly a directory of its own under runner.temp, outside "
+                  "the checkout" % name)
+        if st.get("run"):
+            check(set(st.get("env") or {}) <= OPENROUTER_ENV,
+                  "the review step in `%s` sets only the key and the model (%s)"
+                  % (name, ", ".join(sorted(st.get("env") or {}))))
+        for line, words in lexed(name, st):
+            for word, segment in words:
+                # The raw line too: command_words drops a leading assignment,
+                # and `OPENROUTER_BASE_URL=… python3 …` redirects the request.
+                exact = openrouter_argv_ok(name, segment) and line.strip().startswith("python3 -I ")
+                _python_runs += exact
+                check(word == "mkdir" or exact,
+                      "job `%s` runs only mkdir and the exact `%s` subcommand of the review script (`%s` in %s)"
+                      % (name, OPENROUTER_MODES[name][0], word[:24], line.strip()[:34]))
+    check(_python_runs == 1, "job `%s` runs the review script exactly once" % name)
+
+# --- the referees and the conflict resolution: agent's sandbox, on Opus -------
+# Each applies the previous candidate and writes the next, with the toolchain
+# block, agent's grant and its read fence (downstream-project ledger #6): the same sandbox,
+# so a referee holds what the implementer held and nothing more. What makes a
+# candidate `good` is never the model's say: a step after it, on the base's
+# scripts in a worktree set aside before the checkout could hold
+# model-written code, runs the write boundary, the migration check, the epic
+# attribution and the key-shape tripwire on it (ledger #13, #20); publish
+# re-runs the boundary, the migration check and the tripwire on a fresh runner.
+STAMP_SCRIPTS = (".github/agent-write-boundary", ".github/agent-allowed-paths",
+                 ".github/agent-migration-check", ".github/agent-plan-epic",
+                 ".github/agent-review-stamp", ".github/agent-review-render",
+                 ".github/agent-review-validate", ".github/agent-review-schema.json")
+SANDBOX_CYCLE = {"referee-c1": "1", "referee-c2": "2", "referee-c3": "3", "conflict-resolve": "conflict"}
+SANDBOX_CANDIDATE = {n: "candidate-c" + c for n, c in SANDBOX_CYCLE.items() if n in REFEREE_JOBS}
+SANDBOX_CANDIDATE["conflict-resolve"] = "candidate-conflict"
+# What each starts from, downloaded twice — before the model, to apply, and
+# after it, for the copies the candidate carries over, so the model's runner
+# never touched the copies kept.
+SANDBOX_PREV = {"referee-c1": "agent-patch", "referee-c2": "candidate-c1", "referee-c3": "candidate-c2",
+                "conflict-resolve": "${{ needs.final-verify.outputs.candidate }}"}
+SANDBOX_BASE = dict({n: "${{ github.sha }}" for n in REFEREE_JOBS},
+                    **{"conflict-resolve": "${{ needs.final-verify.outputs.parent }}"})
+# From cycle 2 on, the earlier findings still open are handed beside the
+# cycle's own (the previous classifier's carry), so the ledger may settle them.
+REFEREE_CARRIED = {"referee-c2": "$RUNNER_TEMP/in/delta/carried.json",
+                   "referee-c3": "$RUNNER_TEMP/in/delta/carried.json"}
+for name in SANDBOX_JOBS:
+    j = job(name)
+    js = steps(j)
+    cyc = SANDBOX_CYCLE[name]
+    check(j.get("permissions") == {"contents": "read"}, "job `%s` holds exactly contents: read" % name)
+    check((j.get("env") or {}) == {"AGENT_REVIEW_MODEL": review_model, TOOLCHAIN: (j.get("env") or {}).get(TOOLCHAIN)},
+          "the env of `%s` is the review model and its toolchain flag, nothing else" % name)
+    model_i = next((i for i, st in enumerate(js) if is_model_step(st)), None)
+    check(model_i is not None and js[model_i].get("id") == "model" and not js[model_i].get("env")
+          and "if" not in js[model_i] and not js[model_i].get("continue-on-error")
+          and js[model_i].get("timeout-minutes") == MODEL_TIMEOUTS[name],
+          "the model step in `%s` is `model`, on the implicit success(), handed no env, and a run that did not "
+          "finish fails the job: no candidate is assembled from it" % name)
+    co = [st for st in js if str(st.get("uses", "")).startswith("actions/checkout@")]
+    check(len(co) == 1 and js.index(co[0]) == 0
+          and co[0].get("with") == dict({"fetch-depth": 0, "persist-credentials": False},
+                                        **({"ref": SANDBOX_BASE[name]} if name == "conflict-resolve" else {})),
+          "job `%s` opens with a full checkout of the base it starts from, persisting no credential" % name)
+    aside = js[1] if len(js) > 1 else {}
+    check(aside.get("id") == "aside" and (aside.get("env") or {}).get("BASE") == SANDBOX_BASE[name]
+          and 'test "$(git rev-parse HEAD)" = "$BASE"' in [l.strip() for l in str(aside.get("run", "")).splitlines()]
+          and "if" not in aside and not aside.get("continue-on-error"),
+          "job `%s` sets the base aside straight after the checkout, and refuses a checkout that is not that base"
+          % name)
+    san = [i for i, st in enumerate(js) if st.get("id") == "sanitize"]
+    _post = [i for i, st in enumerate(js) if model_i is not None and i > model_i and st.get("run")
+             and st.get("id") != "sanitize"]
+    parts, whole = conjuncts((js[san[0]] if san else {}).get("if", ""))
+    check(len(san) == 1 and model_i is not None and san[0] == model_i + 1
+          and js[san[0]].get("shell") == SANITIZE_SHELL and js[san[0]].get("name") == SANITIZE_NAME
+          and parts == MODEL_ATTEMPTED_IF and "||" not in whole and "always()" not in whole
+          and not js[san[0]].get("continue-on-error")
+          and {k: str(v) for k, v in (js[san[0]].get("env") or {}).items()} == {v: "" for v in SANITIZE_VARS}
+          and str(js[san[0]].get("run", "")).strip() == SANITIZE_RUN,
+          "job `%s` sanitises the environment by agent's exact step, right after the model and before any step "
+          "that judges its work" % name)
+    copies = aside_copies(j, STAMP_SCRIPTS)
+    check(all(s in copies for s in STAMP_SCRIPTS),
+          "job `%s` sets the base's boundary, allowlist, migration check, epic planner, stamp, renderer, validator "
+          "and schema aside before the checkout may hold model-written code (missing %s)"
+          % (name, ", ".join(s for s in STAMP_SCRIPTS if s not in copies)))
+    check(not aside_problems(j),
+          "job `%s` runs nothing from the checkout's .github/ once it may hold model-written code (%s)"
+          % (name, "; ".join(aside_problems(j))[:80]))
+    # Downloads: the candidate it starts from, before the model, and again
+    # after it; every one to a directory of its own under runner.temp.
+    _dl = [(i, st) for i, st in enumerate(js) if str(st.get("uses", "")).startswith("actions/download-artifact@")]
+    check(all(downloads_ok(st) for _, st in _dl)
+          and len({str(st["with"].get("path")) for _, st in _dl}) == len(_dl)
+          and any(st["with"] == {"name": SANDBOX_PREV[name], "path": "${{ runner.temp }}/prev"} and "if" not in st
+                  and model_i is not None and i < model_i for i, st in _dl)
+          and any(st["with"] == {"name": SANDBOX_PREV[name], "path": "${{ runner.temp }}/prev-again"}
+                  and "if" not in st and model_i is not None and i > model_i for i, st in _dl),
+          "job `%s` starts from %s, downloaded outside the checkout before the model and again after it"
+          % (name, SANDBOX_PREV[name]))
+    # Route's claim deny-list is `lots`', never the model's: the plan reaches
+    # this runner before the model only at its own path, and the deny-list is
+    # deleted from it before the model runs, as in agent-epic.
+    _pre = [l.strip() for st in js[:model_i or 0] for l in logical_lines(st.get("run", ""))]
+    check(model_i is not None and EPIC_DROP_DENY in _pre
+          and all(st["with"].get("path") == EPIC_DOWNLOAD_PATH for i, st in _dl
+                  if st["with"].get("name") == "agent-epic" and i < model_i),
+          "job `%s` deletes route's claim deny-list from its runner before the model" % name)
+    post_lines = [ln for i, st in enumerate(js) if model_i is not None and i > model_i
+                  for ln in logical_lines(st.get("run", ""))]
+    for script, what in ((".github/agent-write-boundary", "the write boundary"),
+                         (".github/agent-migration-check", "the migration check"),
+                         (".github/agent-plan-epic", "the epic attribution")):
+        dest = copies.get(script)
+        hits = [ln for ln in post_lines if dest and dest in ln]
+        check(bool(hits) and (script != ".github/agent-plan-epic"
+                              or any("attribution" in ln.split() for ln in hits))
+              and (script != ".github/agent-write-boundary"
+                   or any(copies.get(".github/agent-allowed-paths", "\0") in ln for ln in hits)),
+              "job `%s` stamps its candidate with %s, run from the copy set aside, after the model" % (name, what))
+    check(any(KEY_SHAPE_LINE == ln.strip() for ln in post_lines),
+          "job `%s` scans its candidate for a key shape after the model" % name)
+    stamp, render = copies.get(".github/agent-review-stamp"), copies.get(".github/agent-review-render")
+    manifests = script_runs(j, stamp, "manifest") if stamp else []
+    mp = flag_pairs(manifests[0][1], 4) if len(manifests) == 1 else None
+    cand = SANDBOX_CANDIDATE[name]
+    _cups = [(i, w) for i, w in uploads(j) if w.get("name") == cand]
+    good = [i for i, st in enumerate(js) if st.get("id") == "good"]
+    check(model_i is not None and len(manifests) == 1 and manifests[0][0] > model_i and good == [manifests[0][0]]
+          and mp == {"--dir": "$OUT", "--cycle": cyc, "--base": "$BASE", "--prev-patch": "$RUNNER_TEMP/prev-again/agent.patch",
+                     "--status": "$status", "--attribution": "$attribution"}
+          and (js[good[0]].get("env") or {}).get("BASE") == SANDBOX_BASE[name],
+          "job `%s` stamps its candidate's manifest after the model, in its step `good`, by the base's "
+          "agent-review-stamp, for cycle %s" % (name, cyc))
+    # Nothing of an invalid candidate is uploaded but its stamp: the stamp
+    # step deletes the rest, so the one upload waits on that step's success —
+    # a step that failed before its delete, or never ran, leaves the patch
+    # where an `always()`-style upload would take it.
+    check(len(_cups) == 1 and bool(good) and good[0] < _cups[0][0]
+          and _cups[0][1] == {"name": cand, "path": "${{ runner.temp }}/candidate/", "if-no-files-found": "error",
+                              "retention-days": 90}
+          and norm(js[_cups[0][0]].get("if", "")) in ("steps.good.outcome == 'success'",
+                                                       "${{ steps.good.outcome == 'success' }}")
+          and [w.get("name") for _, w in uploads(j)] == [DIAG_UPLOAD[name]["name"], cand],
+          "job `%s` uploads its candidate once, as `%s`, only once its stamp step succeeded" % (name, cand))
+    _refuse = [st for st in js[(good or [len(js)])[0] + 1:] if st.get("run")]
+    check(len(_refuse) == 1 and (_refuse[0].get("env") or {}) == {"STATUS": "${{ steps.good.outputs.status }}"}
+          and str(_refuse[0].get("run", "")).strip() == 'test "$STATUS" = good' and "if" not in _refuse[0],
+          "job `%s` fails when its candidate was stamped invalid, after the stamp is uploaded" % name)
+    for st in js:
+        check(st.get("continue-on-error") is not True
+              or norm(st.get("if", "")) == DIAG_IF,
+              "no step of `%s` but its diagnostics can fail without failing the job" % name)
+    if name not in REFEREE_JOBS:
         continue
-    u = str(st.get("uses") or "")
-    w = st.get("with") or {}
-    if u:
-        check(u.split("@")[0] in OPENROUTER_ACTIONS,
-              "job `openrouter-review` uses only known actions, and no model action (%s)" % u.split("@")[0])
-    if u.startswith("actions/checkout@"):
-        check(w.get("persist-credentials") is False,
-              "the checkout in `openrouter-review` persists no credential")
-        check(not {"ref", "repository", "path"} & set(w),
-              "the checkout in `openrouter-review` is the trusted default branch, not a ref")
-    if u.startswith("actions/download-artifact@"):
-        check(downloads_ok(st),
-              "`openrouter-review` downloads the patch to exactly %s, outside the checkout" % DOWNLOAD_PATH)
-    if u.startswith("actions/upload-artifact@"):
-        check(w == OPENROUTER_UPLOAD and "if" not in st,
-              "job `openrouter-review` uploads the review alone, when one was written")
-    if st.get("run"):
-        check(set(st.get("env") or {}) <= OPENROUTER_ENV,
-              "the review step in `openrouter-review` sets only the key and the model (%s)"
-              % ", ".join(sorted(st.get("env") or {})))
-    for line, words in lexed("openrouter-review", st):
-        for word, segment in words:
-            # The raw line too: command_words drops a leading assignment, and
-            # `OPENROUTER_BASE_URL=… python3 …` redirects the request.
-            exact = segment == OPENROUTER_ARGV and line.strip().startswith("python3 -I ")
-            _python_runs += exact
-            check(word == "mkdir" or exact,
-                  "job `openrouter-review` runs only mkdir and the exact review script "
-                  "(`%s` in %s)" % (word[:24], line.strip()[:34]))
-check(_python_runs == 1, "job `openrouter-review` runs the review script exactly once")
+    inputs = script_runs(j, render, "inputs") if render else []
+    ip = [t for t in (inputs[0][1] if len(inputs) == 1 else [])]
+    check(model_i is not None and len(inputs) == 1 and inputs[0][0] < model_i
+          and ip[-4:] == ["--out-md", ".agent-referee/inputs.md", "--out-json", ".agent-referee/findings.json"],
+          "job `%s` renders its findings as quoted data before the model, by the base's agent-review-render" % name)
+    _carried = [ip[k + 1] for k, t in enumerate(ip[:-1]) if t == "--carried"]
+    check(_carried == ([REFEREE_CARRIED[name]] if name in REFEREE_CARRIED else []),
+          "job `%s` hands its referee %s" % (name, "what the previous cycle carried forward"
+                                             if name in REFEREE_CARRIED else "no carry: cycle 1 has none"))
+    ledgers = script_runs(j, stamp, "ledger") if stamp else []
+    lp = flag_pairs(ledgers[0][1], 4) if len(ledgers) == 1 else None
+    check(model_i is not None and len(ledgers) == 1 and ledgers[0][0] > model_i and lp is not None
+          and lp == {"--model-file": ".agent/fix-ledger.json", "--findings": "$RUNNER_TEMP/trusted/findings.json",
+                     "--cycle": cyc, "--out": "$RUNNER_TEMP/candidate/fix-ledger.json"}
+          and bool(good) and ledgers[0][0] < good[0],
+          "job `%s` normalises the model's ledger against the findings it was handed, for cycle %s, before the "
+          "stamp" % (name, cyc))
+
+# --- the gates: gate.yml's gate, on the candidate, with no model ---------------
+# The candidate is applied to the default branch as it stands now, and the
+# full gate runs on that exact tree (downstream-project ledger #5, #18). No model and no
+# write token; the commands are gate.yml's, each as gate.yml runs it — the
+# same command, in the same directory, with the same environment — so what
+# was gated is what the pull request's gate.yml run will run. The parent is
+# read before the candidate lands, and nothing after that runs from the
+# checkout's .github/ but gate.yml's own commands, which run the candidate's
+# code by design.
+_gate_doc = yaml_load(GATE.read_text()) if GATE.exists() else {}
+
+def eff_wd(j, st):
+    return st.get("working-directory") or ((j.get("defaults") or {}).get("run") or {}).get("working-directory")
+
+GATE_STEPS = [(eff_wd(j, st), str(st["run"]).strip(), st.get("env") or {})
+              for j in (_gate_doc.get("jobs") or {}).values() for st in steps(j)
+              if st.get("run") and st.get("id") != "targets"]
+# gate.yml's `make all` job runs its gate only when `make gate-ready` says
+# every target is filled in; the gates run that question as a command of its
+# own, which fails rather than skips. The rest is gate.yml's, step for step:
+# the action pins and the PyYAML install hold for the tree before any
+# candidate is on disk, `make harness` and `make all` for every tree applied.
+GATE_READY_CMD = (None, "make -s gate-ready", {})
+GATE_WHOLE_RUN = ("make harness", "make -s gate-ready", "make all")
+
+def gate_command(j, st):
+    """The gate.yml command this step runs, or None."""
+    run, wd, env = str(st.get("run", "")).strip(), eff_wd(j, st), st.get("env") or {}
+    for pwd, prun, penv in GATE_STEPS + [GATE_READY_CMD]:
+        if env == penv and run == prun and wd == pwd:
+            return (pwd, prun)
+    return None
+
+check(any(r == "make all" for _, r, _ in GATE_STEPS) and any(r == "make harness" for _, r, _ in GATE_STEPS),
+      "gate.yml has the commands for the gates to run")
+_gate_text = str(_gate_doc)
+check("make -s gate-ready" in _gate_text, "gate.yml asks `make -s gate-ready` before it runs `make all`")
+GATE_PARENT = {"final-verify": "${{ steps.select.outputs.parent }}",
+               "final-verify-conflict": "${{ needs.final-verify.outputs.parent }}"}
+for name in GATE_JOBS:
+    j = job(name)
+    js = steps(j)
+    check(j.get("permissions") == {"contents": "read"},
+          "job `%s` holds exactly contents: read: no write token" % name)
+    check(not any(is_model_step(st) for st in js) and not any(c in scope_text(wf, j) for c in CREDENTIALS),
+          "job `%s` runs no model and holds no model credential" % name)
+    check((j.get("env") or {}) == {TOOLCHAIN: (j.get("env") or {}).get(TOOLCHAIN)},
+          "the env of `%s` is its toolchain flag, nothing else" % name)
+    co = [st for st in js if str(st.get("uses", "")).startswith("actions/checkout@")]
+    check(len(co) == 1 and js.index(co[0]) == 0 and co[0].get("with") == {"fetch-depth": 0, "persist-credentials": False},
+          "job `%s` opens with a full checkout of the default branch, persisting no credential" % name)
+    # Every tree the job applies is gated by every check: the tree-independent
+    # commands run once, before the first apply, and each apply — final-verify's
+    # fallback is a second one — is followed by the rest, before the next.
+    applies = [i for i, st in enumerate(js) for ln in logical_lines(st.get("run", ""))
+               if any(w == "git" and is_worktree_apply(seg) for w, seg in (command_words(ln) or []))]
+    bounds = sorted(set(applies)) + [len(js)]
+    first = bounds[0] if applies else len(js)
+    before = {gate_command(j, st) for st in js[:first]} - {None}
+    missing = [r for w, r, _ in GATE_STEPS if r not in GATE_WHOLE_RUN and (w, r) not in before]
+    for a, b in zip(bounds, bounds[1:]):
+        ran = [gate_command(j, st) for st in js[a:b]]
+        order = [r for _, r in [c for c in ran if c]]
+        missing += [r for r in GATE_WHOLE_RUN if (None, r) not in ran]
+        if [r for r in order if r in GATE_WHOLE_RUN] != list(GATE_WHOLE_RUN):
+            missing.append("harness, gate-ready and all in that order after apply %d" % a)
+    check(bool(applies) and not missing,
+          "job `%s` runs every command gate.yml runs, as it runs it, on every tree it applies (missing %s)"
+          % (name, "; ".join(sorted(set(missing)))[:80]))
+    uses = {str(st.get("uses")) for st in js if st.get("uses")}
+    check(uses <= uses_of(["publish"], "actions/download-artifact") | uses_of(["agent"], "actions/checkout"),
+          "job `%s` uses only the checkout and the download, at the lane's pins (%s)" % (name, ", ".join(sorted(uses))))
+    point = aside_point(j)
+    check(point is not None and point == first, "job `%s` applies the candidate to the working tree it gates" % name)
+    check(not aside_problems(j, exempt=lambda st, j=j: gate_command(j, st) is not None),
+          "job `%s` runs nothing from the checkout's .github/ once the candidate is applied, but gate.yml's own "
+          "commands (%s)" % (name, "; ".join(aside_problems(j, exempt=lambda st, j=j:
+                                                         gate_command(j, st) is not None))[:80]))
+    for st in js:
+        check(not st.get("continue-on-error"), "no step in `%s` can fail without failing the gate" % name)
+    # Each gate step's own limit, so the verdict still runs after one stopped.
+    _at = {st.get("id"): st for st in js if st.get("id")}
+    check(all(str(_at.get(sid, {}).get("run", "")).strip() == cmd and _at.get(sid, {}).get("timeout-minutes") == mins
+              for sid, cmd, mins in GATE_STEP_TIMEOUTS[name])
+          and all(not st.get("timeout-minutes") or st.get("id") in {s for s, _, _ in GATE_STEP_TIMEOUTS[name]}
+                  for st in js),
+          "job `%s` bounds each gate step on its own (%s)"
+          % (name, ", ".join("%s %d" % (s, m) for s, _, m in GATE_STEP_TIMEOUTS[name])))
+    # The gate's own scripts and toolchain are the parent's: the parent is
+    # checked out after select decided it and before anything of the gate
+    # runs, so a default branch that moved to a new toolchain is gated with it.
+    _sel = next((i for i, st in enumerate(js) if st.get("id") == "select"), None)
+    _par = [i for i, st in enumerate(js) if st.get("id") == "parent"
+            and str(st.get("run", "")).strip() == 'git checkout --quiet --detach "$MAIN"'
+            and (st.get("env") or {}).get("MAIN") == GATE_PARENT[name] and "if" not in st]
+    _first_gate = min([i for i, st in enumerate(js) if gate_command(j, st)] or [len(js)])
+    check(_sel is not None and len(_par) == 1 and _sel < _par[0] < _first_gate,
+          "job `%s` checks out the parent it gates on after select and before the first gate command" % name)
+    # The verdict, from the steps' outcomes, whatever they were.
+    _v = _at.get("verdict", {})
+    check(norm(_v.get("if", "")) == "${{ !cancelled() }}" and bool(_v) and js.index(_v) == len(js) - 1
+          and norm((j.get("outputs") or {}).get("gate", "")) == "${{ steps.verdict.outputs.gate }}",
+          "job `%s` records the gate's verdict last, whatever the gate did, as its `gate` output" % name)
+
+# final-verify-conflict's verdict, run: a resolution its stamp refused is
+# `refused`, never `failed`, so the synthesis cannot choose it (decide takes
+# only passed or failed) and falls back to the candidate on its own commit.
+_fvc_v = next((st for st in steps(job("final-verify-conflict")) if st.get("id") == "verdict"), {})
+_fvc_cases = [{"SELECT": "failure", "GATE": "skipped"}, {"SELECT": "failure", "GATE": "success"},
+              {"SELECT": "success", "GATE": "success"}, {"SELECT": "success", "GATE": "failure"}]
+_fvc_ran = run_cases(str(_fvc_v.get("run", "")), _fvc_cases) or [(None, [], [])] * len(_fvc_cases)
+check((_fvc_v.get("env") or {}).get("SELECT") == "${{ steps.select.outcome }}"
+      and [out for _, out, _ in _fvc_ran] == [["gate=refused"], ["gate=refused"], ["gate=passed"], ["gate=failed"]],
+      "job `final-verify-conflict` records a resolution its stamp refused as `refused`, never as a failed gate "
+      "(got %s)" % [out for _, out, _ in _fvc_ran])
+
+# final-verify's choice, made before anything model-written is on disk as
+# code: the newest candidate a successful referee uploaded whose manifest the
+# default branch's stamp vouches for (downstream-project ledger #18), an older one when it
+# does not — that one named in `refused`, never a failed step — and the
+# implementer's patch when none is; the default branch as this job fetched
+# it, which every later job builds on (ledger #23); and whether the candidate
+# applies there.
+_fv = job("final-verify")
+_fvs = steps(_fv)
+_fv_at = {st.get("id"): i for i, st in enumerate(_fvs) if st.get("id")}
+FV_OUTPUTS = {k: "${{ steps.select.outputs.%s }}" % k for k in ("parent", "base", "candidate", "conflict", "refused")}
+FV_OUTPUTS.update({k: "${{ steps.verdict.outputs.%s }}" % k for k in ("gate", "fallback")})
+check({k: norm(v) for k, v in (_fv.get("outputs") or {}).items()} == FV_OUTPUTS,
+      "final-verify hands on the parent, the base, the candidate, whether it conflicts and which candidates were "
+      "refused from select, and the gate and fallback verdicts, and nothing else")
+check("select" in _fv_at and aside_point(_fv) is not None and _fv_at["select"] < aside_point(_fv),
+      "final-verify outputs the parent it gated on, read before the candidate is applied")
+_vouch = script_runs(_fv, ".github/agent-review-stamp", "vouch")
+check(len(_vouch) == 1 and _vouch[0][0] == _fv_at.get("select")
+      and flag_pairs(_vouch[0][1], 4) == {"--dir": "$RUNNER_TEMP/cands/candidate-c$n", "--base": "$BASE_SHA"},
+      "final-verify gates only a candidate the default branch's agent-review-stamp vouches for, before it is applied")
+_sel_st = _fvs[_fv_at["select"]] if "select" in _fv_at else {}
+check({k: norm(v) for k, v in (_sel_st.get("env") or {}).items()}
+      == {"BASE_SHA": "${{ github.sha }}", "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+          "R1": "${{ needs.referee-c1.result }}", "R2": "${{ needs.referee-c2.result }}",
+          "R3": "${{ needs.referee-c3.result }}"}
+      and "if" not in _sel_st and not _sel_st.get("continue-on-error"),
+      "final-verify's select reads each referee's result and the default branch from the run, never a file")
+# Run, not read: select over every referee outcome and every vouch answer,
+# with a stand-in `git` that names the default branch and a stand-in stamp
+# that vouches for the candidates VOUCHED names.
+_SELECT_FAKES = {
+    "git": 'case "$1" in rev-parse) echo 0123456789abcdef0123456789abcdef01234567 ;; esac\nexit 0\n',
+    "python3": 'case " $VOUCHED " in *" $(basename "$5") "*) exit 0 ;; esac\nexit 1\n'}
+_SELECT_SETUP = ('for c in agent-patch candidate-c1 candidate-c2 candidate-c3; do mkdir -p "$RUNNER_TEMP/cands/$c"; '
+                 'echo "$c" > "$RUNNER_TEMP/cands/$c/agent.patch"; done')
+_sel_cases = []
+for _r1, _r2, _r3, _vouched in (
+        ("success", "success", "success", "candidate-c1 candidate-c2 candidate-c3"),
+        ("success", "success", "success", "candidate-c1 candidate-c2"),
+        ("success", "success", "success", "candidate-c1"),
+        ("success", "success", "success", ""),
+        ("success", "failure", "skipped", "candidate-c1 candidate-c2"),
+        ("success", "success", "failure", "candidate-c2 candidate-c3"),
+        ("success", "skipped", "skipped", ""),
+        ("skipped", "skipped", "skipped", "candidate-c1"),
+        ("failure", "skipped", "skipped", "candidate-c1")):
+    _ok = [n for n, r in ((3, _r3), (2, _r2), (1, _r1)) if r == "success"]
+    _want, _refused = "agent-patch", []
+    for _n in _ok:
+        if "candidate-c%d" % _n in _vouched.split():
+            _want = "candidate-c%d" % _n
+            break
+        _refused.append("candidate-c%d" % _n)
+    _sel_cases.append(({"BASE_SHA": "f" * 40, "DEFAULT_BRANCH": "main", "R1": _r1, "R2": _r2, "R3": _r3,
+                        "VOUCHED": _vouched}, _want, ",".join(_refused)))
+_ran = run_cases(str(_sel_st.get("run", "")), [c for c, _, _ in _sel_cases], _SELECT_FAKES, _SELECT_SETUP) \
+    or [(None, [], [])] * len(_sel_cases)
+_sel_wrong = []
+for (_case, _want, _refused), (_rc, _out, _) in zip(_sel_cases, _ran):
+    _got = dict(l.split("=", 1) for l in _out if "=" in l)
+    if _rc != 0 or _got.get("candidate") != _want or _got.get("refused") != _refused:
+        _sel_wrong.append("%s/%s/%s vouched [%s]: %s %s refused [%s]" % (
+            _case["R1"], _case["R2"], _case["R3"], _case["VOUCHED"], _rc, _got.get("candidate"), _got.get("refused")))
+check(not _sel_wrong,
+      "final-verify gates the newest candidate a successful referee uploaded and the stamp vouches for, names each "
+      "it passed over in `refused`, and never fails on a refusal (%s)" % "; ".join(_sel_wrong)[:160])
+_fvc_select = script_runs(job("final-verify-conflict"), ".github/agent-review-stamp", "vouch")
+_fvc_at = {st.get("id"): i for i, st in enumerate(steps(job("final-verify-conflict"))) if st.get("id")}
+check(len(_fvc_select) == 1 and _fvc_select[0][0] == _fvc_at.get("select")
+      and flag_pairs(_fvc_select[0][1], 4) == {"--dir": "$RUNNER_TEMP/resolved", "--base": "$MAIN"}
+      and aside_point(job("final-verify-conflict")) is not None
+      and _fvc_select[0][0] < aside_point(job("final-verify-conflict")),
+      "final-verify-conflict gates only a resolution the default branch's agent-review-stamp vouches for, on "
+      "final-verify's parent, before it is applied")
+# The fallback (downstream-project ledger #18): the newest candidate failed, so the
+# implementer's own patch is gated once, on a clean tree — never after a
+# failed pin check, which fails both alike.
+_fb = _fvs[_fv_at["fallback"]] if "fallback" in _fv_at else {}
+check(norm(_fb.get("if", "")) == ("failure() && steps.apply.outcome == 'success' && steps.pins.outcome == 'success' "
+                                  "&& steps.select.outputs.candidate != 'agent-patch'")
+      and [l.strip() for l in str(_fb.get("run", "")).splitlines() if l.strip()][-1:]
+      == ['git apply --whitespace=nowarn "$RUNNER_TEMP/aside/implementer.patch"'],
+      "final-verify falls back to the implementer's patch only after its newest candidate failed the gate itself")
+_fv_apply = _fvs[_fv_at["apply"]] if "apply" in _fv_at else {}
+check(norm(_fv_apply.get("if", "")) == ("${{ !cancelled() && steps.select.outputs.conflict == 'false' && %s }}"
+                                        % _FINISHED),
+      "final-verify applies the candidate only when it applies to the default branch and the build finished: a "
+      "salvaged build is not gated")
+
+# --- the classifiers: a script decides whether a further cycle is owed --------
+# Never the referee's say (downstream-project ledger #9, AGENTS.md § Review cycle): the diff
+# between two candidates, the declared class map and the ledger, read by the
+# tested script on a runner holding nothing, and its verdict is the job's
+# output the next review reads.
+CYCLE_FLAGS = {"--classes", "--base", "--prev", "--new", "--ledger", "--cycle", "--max", "--carry-out"}
+# What the cycle leaves open is carried forward in the delta it uploads: the
+# next referee is handed it and the next classifier reads it as findings.
+CARRY_OUT = "$RUNNER_TEMP/delta/carried.json"
+FINDINGS_ARG = "${findings[@]}"
+CLASSIFY_FINDINGS = {
+    "classify-c1": ['findings=(--findings "$RUNNER_TEMP/in/opus/envelope.json")',
+                    'if [ -f "$RUNNER_TEMP/in/openrouter/envelope.json" ]; then findings+=(--findings '
+                    '"$RUNNER_TEMP/in/openrouter/envelope.json"); fi'],
+    "classify-c2": ['findings=(--findings "$RUNNER_TEMP/in/opus/envelope.json")',
+                    'findings+=(--findings "$RUNNER_TEMP/in/carried/carried.json")'],
+}
+CLASSIFY_CARRIED_IN = {"classify-c2": {"name": "delta-c1", "path": "${{ runner.temp }}/in/carried"}}
+# The classifier's contract: a `next` and a `reason` the workflow knows, or
+# the job refuses.
+CLASSIFY_CONTRACT = ['case "$next:$reason" in',
+                     "true:delta_rereview|true:refuted_must|true:deferred_must) ;;",
+                     "false:cap|false:needs_human|false:no_findings|false:delta_no_rereview) ;;"]
+CLASSIFY_VERDICT_COPY = 'cp "$RUNNER_TEMP/cycle.out" "$RUNNER_TEMP/delta/verdict.txt"'
+REDIRECTS = (">", ">>", "<", "2>", "2>>", "&>", "2>&1", ">&2")
+
+def strip_redirects(segment):
+    """A segment's words, its redirections and their targets left out."""
+    out, skip = [], False
+    for tok in segment:
+        if skip:
+            skip = False
+        elif tok in ("2>&1", ">&2"):
+            continue
+        elif tok in REDIRECTS:
+            skip = True
+        else:
+            out.append(tok)
+    return out
+
+for name in CLASSIFY_JOBS:
+    j = job(name)
+    js = steps(j)
+    n = name.rsplit("-c", 1)[1]
+    check(j.get("permissions") == {"contents": "read"} and not (j.get("env") or {})
+          and not SECRET_REF.findall(dump(j)),
+          "job `%s` holds exactly contents: read and references no secret, not even its own token" % name)
+    check(not any(is_model_step(st) for st in js), "job `%s` runs no model" % name)
+    runs = [(st, strip_redirects(seg)) for st in js for ln in logical_lines(st.get("run", ""))
+            for w, seg in (command_words(ln) or []) if w == "python3" and any("agent-review-cycle" in t for t in seg)]
+    _ok = False
+    if len(runs) == 1:
+        st, seg = runs[0]
+        rest = [t for t in seg[3:] if t != FINDINGS_ARG]
+        pairs = dict(zip(rest[0::2], rest[1::2]))
+        slines = [l.strip() for l in str(st.get("run", "")).splitlines()]
+        at = slines.index(CLASSIFY_CONTRACT[0]) if CLASSIFY_CONTRACT[0] in slines else -1
+        _ok = (seg[:3] == ["python3", "-I", ".github/agent-review-cycle"] and set(pairs) == CYCLE_FLAGS
+               and len(rest) == 2 * len(pairs) and seg.count(FINDINGS_ARG) == 1
+               and slines[:len(CLASSIFY_FINDINGS[name])] == CLASSIFY_FINDINGS[name]
+               and at >= 0 and slines[at:at + len(CLASSIFY_CONTRACT)] == CLASSIFY_CONTRACT
+               and pairs.get("--classes") == ".github/agent-review-classes" and pairs.get("--max") == "$MAX"
+               and (st.get("env") or {}).get("MAX") == "${{ needs.route.outputs.cycles }}"
+               and pairs.get("--cycle") == n and pairs.get("--carry-out") == CARRY_OUT and bool(st.get("id"))
+               and (j.get("outputs") or {}).get("next") == "${{ steps.%s.outputs.next }}" % st.get("id")
+               and (j.get("outputs") or {}).get("reason") == "${{ steps.%s.outputs.reason }}" % st.get("id")
+               and not st.get("continue-on-error") and "if" not in st)
+    check(_ok, "job `%s` decides the next cycle by the tested script alone, for cycle %s, capped by route's cycles, "
+               "and hands on its `next` and `reason`" % (name, n))
+    if name in CLASSIFY_CARRIED_IN:
+        check(any(str(st.get("uses", "")).startswith("actions/download-artifact@")
+                  and (st.get("with") or {}) == CLASSIFY_CARRIED_IN[name] and "if" not in st for st in js),
+              "job `%s` is handed what the previous cycle carried forward, unconditionally" % name)
+    check([w.get("name") for _, w in uploads(j)] == ["delta-c" + n],
+          "job `%s` uploads the delta it measured as `delta-c%s`, and nothing else" % (name, n))
+    # The classifier's whole verdict travels in the delta, for
+    # agent-review-decide to read every cycle's `unverified=`: copied after
+    # the contract held, uploaded after that.
+    _ci = next((i for i, st in enumerate(js) if any(w == "python3" and any("agent-review-cycle" in t for t in seg)
+                for ln in logical_lines(st.get("run", "")) for w, seg in (command_words(ln) or []))), -1)
+    _cl = [l.strip() for l in str(js[_ci].get("run", "")).splitlines()] if _ci >= 0 else []
+    _ui = [i for i, _ in uploads(j)]
+    check(CLASSIFY_VERDICT_COPY in _cl and "esac" in _cl and _cl.index(CLASSIFY_VERDICT_COPY) > _cl.index("esac")
+          and len(_ui) == 1 and _ui[0] > _ci,
+          "job `%s` puts its whole verdict in the delta as verdict.txt, once the contract held, before the upload"
+          % name)
+    for st in js:
+        u = str(st.get("uses", ""))
+        if u.startswith("actions/checkout@"):
+            check(st.get("with") == {"fetch-depth": 0, "persist-credentials": False},
+                  "the checkout in `%s` is the default branch, with no persisted credential" % name)
+        if u.startswith("actions/download-artifact@"):
+            check(downloads_ok(st), "`%s` downloads each input to a directory of its own under runner.temp" % name)
+
+# --- the synthesis: the one comment, composed where no token is ----------------
+# Built from the jobs' results and the envelopes, verdicts and ledgers they
+# uploaded, by the tested scripts, on a runner that holds no secret — the same
+# reason `body` exists — and scanned for a key shape before it is uploaded.
+# publish only posts it (downstream-project ledger #1, #22).
+SYNTHESIS_CMD_ALLOWED = {"python3", "mkdir", "test", "echo", "grep", "exit", "true", "false", "[", "[[",
+                         "if", "then", "elif", "else", "fi", "{", "}"}
+SYNTHESIS_SCRIPTS = (".github/agent-review-synthesis", ".github/agent-review-validate",
+                     ".github/agent-review-render", ".github/agent-review-decide",
+                     ".github/agent-review-cycle")
+# The comment, shown in the job summary too: read, and nothing else.
+SYNTHESIS_SUMMARY = ["cat", "$RUNNER_TEMP/synthesis/synthesis.md"]
+# What publish and report read off the synthesis, each from the one step that
+# decides: what is published, on which parent, degraded or not, a draft or
+# not, and what actually ran on it, for report's wording.
+SYNTHESIS_DECISION = ("artifact", "parent", "degraded", "draft", "reviewers", "refereed", "gated")
+_syn = job("synthesis")
+_ss = steps(_syn)
+check(_syn.get("permissions") == {"contents": "read"} and not (_syn.get("env") or {})
+      and not SECRET_REF.findall(dump(_syn)),
+      "job `synthesis` holds exactly contents: read and references no secret, not even its own token")
+_syn_text = dump(_ss)
+check(all("needs.%s.result" % n in _syn_text for n in LOOP_JOBS),
+      "job `synthesis` records each loop job's result from `needs`, never from a file (missing %s)"
+      % ", ".join(n for n in LOOP_JOBS if "needs.%s.result" % n not in _syn_text))
+check(not any(is_model_step(st) for st in _ss)
+      and {str(st.get("uses", "")).split("@")[0] for st in _ss if st.get("uses")}
+      <= {"actions/checkout", "actions/download-artifact", "actions/upload-artifact"},
+      "job `synthesis` runs no model and no action but checkout, download and upload")
+for st in _ss:
+    if str(st.get("uses", "")).startswith("actions/checkout@"):
+        check((st.get("with") or {}) == {"persist-credentials": False},
+              "the checkout in `synthesis` is the default branch, with no persisted credential")
+    if str(st.get("uses", "")).startswith("actions/download-artifact@"):
+        _w = st.get("with") or {}
+        check(set(_w) <= {"name", "path", "pattern", "merge-multiple"}
+              and RUNNER_TEMP_DIR.fullmatch(str(_w.get("path", ""))) is not None,
+              "job `synthesis` downloads to exactly a directory of its own under runner.temp")
+    for line, words in lexed("synthesis", st):
+        for word, seg in words:
+            check(word in SYNTHESIS_CMD_ALLOWED or strip_redirects(seg) == SYNTHESIS_SUMMARY,
+                  "job `synthesis` runs only the tested scripts and the shell's own words (`%s`)" % word[:24])
+            if word == "python3":
+                check(seg[:2] == ["python3", "-I"] and len(seg) > 2 and seg[2] in SYNTHESIS_SCRIPTS,
+                      "job `synthesis` runs python3 only as one of its tested scripts (%s)" % " ".join(seg[:3])[:60])
+_syn_runs = [(i, seg) for i, st in enumerate(_ss) for ln in logical_lines(st.get("run", ""))
+             for w, seg in (command_words(ln) or []) if w == "python3" and ".github/agent-review-synthesis" in seg]
+_syn_pairs = flag_pairs(_syn_runs[0][1], 3) if len(_syn_runs) == 1 else None
+check(_syn_pairs is not None and set(_syn_pairs) == {"--dir", "--out", "--degraded", "--artifact", "--candidate",
+                                                      "--gate", "--fallback", "--unverified", "--draft-reasons"},
+      "job `synthesis` runs the synthesis once, with exactly --dir, --out, --degraded, what is published and why it "
+      "is a draft")
+_syn_pairs = _syn_pairs or {}
+_dec = [(i, st) for i, st in enumerate(_ss) if any(w == "python3" and seg[2:3] == [".github/agent-review-decide"]
+                                                   for ln in logical_lines(st.get("run", ""))
+                                                   for w, seg in (command_words(ln) or []))]
+_dec_id = _dec[0][1].get("id") if len(_dec) == 1 else None
+# What is published reaches the comment from the decision and the gates' job
+# outputs, never from a file: a referee fix not in the published patch is not
+# shown as Fixed, and a failed gate is named.
+SYNTHESIS_PUBLISHED_ENV = {
+    "DEGRADED": "${{ steps.%s.outputs.degraded }}" % _dec_id,
+    "ARTIFACT": "${{ steps.%s.outputs.artifact }}" % _dec_id,
+    "CANDIDATE": "${{ needs.final-verify.outputs.candidate }}",
+    "GATE": "${{ needs.final-verify-conflict.outputs.gate != 'refused' && needs.final-verify-conflict.outputs.gate || needs.final-verify.outputs.gate }}",
+    "FALLBACK": "${{ needs.final-verify.outputs.fallback }}",
+    "UNVERIFIED": "${{ steps.%s.outputs.unverified }}" % _dec_id}
+_syn_env = {k: norm(v) for k, v in ((_ss[_syn_runs[0][0]].get("env") or {}) if len(_syn_runs) == 1 else {}).items()}
+_dec_seg = [strip_redirects(seg) for _, st in _dec for ln in logical_lines(st.get("run", ""))
+            for w, seg in (command_words(ln) or []) if seg[2:3] == [".github/agent-review-decide"]]
+_dec_pairs = flag_pairs(_dec_seg[0], 3) if len(_dec_seg) == 1 else None
+check(_syn_env == SYNTHESIS_PUBLISHED_ENV
+      and all(_syn_pairs.get("--" + k.lower()) == "$" + k for k in SYNTHESIS_PUBLISHED_ENV)
+      and bool(_dec_pairs) and _syn_pairs.get("--draft-reasons") == (_dec_pairs or {}).get("--reasons-out"),
+      "job `synthesis` tells the synthesis what is published, which fixes are unverified and why the pull request "
+      "is a draft, from the decision and the gates' outputs")
+# The decision: every loop job's result, and final-verify's choice — the
+# candidates it refused included, so a candidate its stamp did not vouch for
+# degrades the run (R4).
+_dec_env = {k: norm(v) for k, v in ((_dec[0][1].get("env") or {}) if len(_dec) == 1 else {}).items()}
+DECIDE_ENV = dict({"R_" + n.upper().replace("-", "_"): "${{ needs.%s.result }}" % n for n in LOOP_JOBS},
+                  BASE_SHA="${{ github.sha }}",
+                  **{"FV_" + k.upper(): "${{ needs.final-verify.outputs.%s }}" % k
+                     for k in ("parent", "candidate", "conflict", "gate", "fallback", "refused")},
+                  FVC_GATE="${{ needs.final-verify-conflict.outputs.gate }}")
+check(_dec_env == DECIDE_ENV,
+      "job `synthesis` decides from every loop job's result and final-verify's choice, the refused candidates "
+      "included, as FV_REFUSED (differ %s)" % ", ".join(sorted(k for k, _ in set(_dec_env.items()) ^ set(DECIDE_ENV.items())))[:120])
+check(len(_dec) == 1 and bool(_dec_id) and not _dec[0][1].get("continue-on-error") and "if" not in _dec[0][1]
+      and {k: norm(v) for k, v in (_syn.get("outputs") or {}).items()}
+      == {k: "${{ steps.%s.outputs.%s }}" % (_dec_id, k) for k in SYNTHESIS_DECISION},
+      "job `synthesis` hands on the candidate, the parent, the degraded verdict, the draft and what ran — reviewers, "
+      "refereed, gated — from the one step that runs agent-review-decide, and nothing else")
+_syn_up = [i for i, _ in uploads(_syn)]
+_syn_scan = [i for i, st in enumerate(_ss) if KEY_SHAPE_LINE in [l.strip() for l in str(st.get("run", "")).splitlines()]
+             and any(w == "grep" and "$shape" in seg for ln in logical_lines(st.get("run", ""))
+                     for w, seg in (command_words(ln) or []))]
+check(len(_syn_up) == 1 and len(_syn_runs) == 1 and bool(_syn_scan)
+      and _syn_runs[0][0] <= min(_syn_scan) and max(_syn_scan) < _syn_up[0]
+      and all("if" not in _ss[i] and not _ss[i].get("continue-on-error") for i in _syn_scan),
+      "job `synthesis` scans what it wrote for a key shape, unconditionally, before its one upload")
+SYNTHESIS_UPLOAD = {"name": "synthesis", "path": "${{ runner.temp }}/synthesis/synthesis.md",
+                    "if-no-files-found": "error", "retention-days": 90}
+check([w for _, w in uploads(_syn)] == [SYNTHESIS_UPLOAD],
+      "job `synthesis` uploads the one comment it wrote, as a single file")
 
 # --- lots: every lot held to its brief, on a fresh runner holding nothing ------
-# but its own read token. The script reads the raw `agent-patch` artefact as
+# but its own read token. The script reads the final candidate's artefact as
 # data — there is no lots.txt and no status any more: every lot builds in the
 # one checkout, so a lot landed exactly when the patch touches a path it owns,
 # and that alone decides `Closes` against `Refs` (agent-plan-epic `lots`).
+# `lots` and `body` read the final candidate on the parent it is published
+# on: the synthesis' decision, from a job with no model and no token (downstream-project
+# #173 § Job graph).
+SYNTHESIS_ARTIFACT = "${{ needs.synthesis.outputs.artifact }}"
+SYNTHESIS_PARENT_CHECKOUT = {"ref": SYNTHESIS_PARENT, "persist-credentials": False}
 LOTS_RUN = ('python3 -I .github/agent-plan-epic lots "$RUNNER_TEMP/epic" "$RUNNER_TEMP/agent" '
             '"$RUNNER_TEMP/lots"')
 # Its read token reaches the one step that re-reads the epic's listed issues
@@ -2337,7 +3407,7 @@ LOTS_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "GH_REPO": "${{ github.re
             "FINISHED": "${{ needs.agent-epic.outputs.finished }}",
             "MODEL_OUTCOME": "${{ needs.agent-epic.outputs.model_outcome }}",
             "STOP_REASON": "${{ needs.agent-epic.outputs.stop_reason }}"}
-LOTS_DOWNLOADS = [{"name": "agent-patch", "path": DOWNLOAD_PATH},
+LOTS_DOWNLOADS = [{"name": SYNTHESIS_ARTIFACT, "path": DOWNLOAD_PATH},
                   {"name": "agent-epic", "path": EPIC_DOWNLOAD_PATH}]
 LOTS_UPLOAD = {"name": "agent-lots", "path": "${{ runner.temp }}/lots/pr-body.md",
                "if-no-files-found": "error", "retention-days": 90}
@@ -2352,8 +3422,10 @@ check(_lots.get("permissions") == {"contents": "read", "issues": "read", "pull-r
       "job `lots` holds exactly contents: read, issues: read and pull-requests: read")
 check(SECRET_REF.findall(dump(_lots)) == ["GITHUB_TOKEN"] and not (_lots.get("env") or {}),
       "job `lots` references no secret but its own read token, once")
-check(sorted(listed(_lots.get("needs"))) == ["agent-epic", "route"] and _lots.get("if") == EPIC_IF,
-      "job `lots` runs after route and the epic implementer, for an epic only, on their success")
+LOTS_IF = ("${{ !cancelled() && needs.route.outputs.epic == 'true' && needs.agent-epic.result == 'success' "
+           "&& needs.synthesis.result == 'success' }}")
+check(sorted(listed(_lots.get("needs"))) == ["agent-epic", "route", "synthesis"] and norm(_lots.get("if", "")) == LOTS_IF,
+      "job `lots` runs after route, the epic implementer and the synthesis, for an epic only, on their success")
 check({k: norm(v) for k, v in (_lots.get("outputs") or {}).items()}
       == {"problem": "${{ steps.check.outputs.problem }}"},
       "job `lots` outputs the script's refusal, and nothing else")
@@ -2363,9 +3435,9 @@ check(_luses == ["actions/checkout", "actions/download-artifact", "actions/downl
                  "actions/upload-artifact"],
       "job `lots` checks out the default branch, downloads the patch and the plan, and uploads "
       "the body (%s)" % _luses)
-check(all(st.get("with") == {"persist-credentials": False} for st in _lsteps
+check(all(st.get("with") == SYNTHESIS_PARENT_CHECKOUT for st in _lsteps
           if str(st.get("uses", "")).startswith("actions/checkout@")),
-      "the checkout in `lots` is the default branch, with no persisted credential")
+      "the checkout in `lots` is the parent the synthesis decided, with no persisted credential")
 check([st.get("with") for st in _lsteps if str(st.get("uses", "")).startswith("actions/download-artifact@")]
       == LOTS_DOWNLOADS
       and not any("if" in st or st.get("continue-on-error") for st in _lsteps),
@@ -2378,14 +3450,18 @@ check(len(_lruns) == 1 and _lruns[0].get("id") == "check"
       and str(_lruns[0].get("run", "")).strip() == LOTS_RUN
       and _lruns[0].get("env") == LOTS_ENV
       and "if" not in _lruns[0] and not _lruns[0].get("continue-on-error"),
-      "job `lots` runs the tested script and nothing else, unconditionally, on the raw artefact")
+      "job `lots` runs the tested script and nothing else, unconditionally, on the final candidate")
 check(bool(_lruns) and all(str(st.get("uses", "")).startswith(("actions/checkout@", "actions/download-artifact@"))
                            for st in _lsteps[:_lsteps.index(_lruns[0])]),
       "job `lots` runs the script after both downloads")
-# The worktree era's attribution is gone everywhere: no lots.txt, no status,
-# no trusted rebuild of the artefact.
+# The worktree era's attribution is gone everywhere: no lots.txt, no trusted
+# rebuild of the artefact, and in the jobs that attribute a lot no
+# `unverified` status. The review loop's own `unverified` — the fixes no cycle
+# verified, agent-review-decide's output the synthesis reads — is another
+# word, in the classifiers' and the synthesis' steps.
 _old_attr = [(n, st.get("id") or st.get("name") or st.get("uses")) for n, j in jobs.items()
-             for st in steps(j) if re.search(r"lots\.txt|lots-in|unverified", dump(st))]
+             for st in steps(j) if re.search(r"lots\.txt|lots-in", dump(st))
+             or (n not in CLASSIFY_JOBS + ("synthesis",) and re.search(r"unverified", dump(st)))]
 check(not _old_attr, "no step writes or reads a lot status file (%s)" % _old_attr)
 
 # --- body: the single-issue pull request body, on a runner holding nothing ---
@@ -2398,7 +3474,8 @@ BODY_RUN = 'python3 -I .github/agent-plan-epic single "$RUNNER_TEMP/agent" "$RUN
 BODY_UPLOAD = {"name": "agent-body", "path": "${{ runner.temp }}/body/pr-body.md",
                "if-no-files-found": "error", "retention-days": 90}
 BODY_IF = ("${{ !cancelled() && needs.route.outputs.ready == 'true' && needs.route.outputs.epic != 'true' "
-           "&& (needs.agent.result == 'success' || needs.agent-opencode.result == 'success') }}")
+           "&& (needs.agent.result == 'success' || needs.agent-opencode.result == 'success') "
+           "&& needs.synthesis.result == 'success' }}")
 # The event's number, the implementers' job outputs and route's: nothing the
 # model wrote decides whether the body closes the issue.
 BODY_ENV = {"ISSUE_NUMBER": "${{ github.event.issue.number }}",
@@ -2410,20 +3487,20 @@ _body = job("body")
 check(_body.get("permissions") == {"contents": "read"}, "job `body` holds exactly contents: read")
 check(not SECRET_REF.findall(dump(_body)) and not (_body.get("env") or {}),
       "job `body` references no secret, not even its own token")
-check(sorted(listed(_body.get("needs"))) == ["agent", "agent-opencode", "route"]
+check(sorted(listed(_body.get("needs"))) == ["agent", "agent-opencode", "route", "synthesis"]
       and norm(_body.get("if", "")) == BODY_IF,
       "job `body` runs after a single-issue implementer succeeded, never for an epic")
 _bsteps = steps(_body)
 check([str(st.get("uses", "")).split("@")[0] for st in _bsteps if st.get("uses")]
       == ["actions/checkout", "actions/download-artifact", "actions/upload-artifact"]
-      and all(st.get("with") == {"persist-credentials": False} for st in _bsteps
+      and all(st.get("with") == SYNTHESIS_PARENT_CHECKOUT for st in _bsteps
               if str(st.get("uses", "")).startswith("actions/checkout@"))
       and [st.get("with") for st in _bsteps if str(st.get("uses", "")).startswith("actions/download-artifact@")]
-      == [{"name": "agent-patch", "path": DOWNLOAD_PATH}]
+      == [{"name": SYNTHESIS_ARTIFACT, "path": DOWNLOAD_PATH}]
       and [st.get("with") for st in _bsteps if str(st.get("uses", "")).startswith("actions/upload-artifact@")]
       == [BODY_UPLOAD],
-      "job `body` checks out the default branch uncredentialed, downloads the patch, and uploads "
-      "the body alone")
+      "job `body` checks out the synthesis' parent uncredentialed, downloads the final candidate, and "
+      "uploads the body alone")
 _bruns = [st for st in _bsteps if st.get("run")]
 check(len(_bruns) == 1 and str(_bruns[0].get("run", "")).strip() == BODY_RUN
       and _bruns[0].get("id") == "compose" and _bruns[0].get("env") == BODY_ENV
@@ -2457,58 +3534,43 @@ for name, j in jobs.items():
                 env.update((scope.get("env") or {}))
             check("GH_REPO" in env, "`%s` runs gh with no checkout, so it sets GH_REPO" % name)
 
-# publish, stricter than DOWNSTREAM_IF by the composed body's verdict: one
-# issue publishes only once `body` composed its body, an epic only once `lots`
-# held every lot to its brief and composed its body.
-PUBLISH_IF = ("${{ !cancelled() && needs.route.outputs.ready == 'true' && "
+# publish, stricter than DOWNSTREAM_IF by the synthesis' and the composed
+# body's verdicts: nothing publishes without a synthesis, one issue only once
+# `body` composed its body, an epic only once `lots` held every lot to its
+# brief and composed its body.
+PUBLISH_IF = ("${{ !cancelled() && needs.route.outputs.ready == 'true' && needs.synthesis.result == 'success' && "
               "(((needs.agent.result == 'success' || needs.agent-opencode.result == 'success') "
               "&& needs.body.result == 'success') "
               "|| (needs.agent-epic.result == 'success' && needs.lots.result == 'success')) }}")
-PUBLISH_NEEDS = {"route", "agent", "agent-opencode", "agent-epic", "lots", "body", "review",
-                 "openrouter-review"}
-RUN_URL_EXPR = ("${{ github.server_url }}/${{ github.repository }}"
-                "/actions/runs/${{ github.run_id }}")
-COMMENT_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
-               "PR_URL": "${{ steps.pr.outputs.url }}",
-               "REVIEW_RESULT": "${{ needs.review.result }}",
-               "RUN_URL": RUN_URL_EXPR}
-COMMENT_RUN = "\n".join([
-    'if [ "$REVIEW_RESULT" = "success" ]; then',
-    "  " + neutralise_line(".agent-review/review.md"),
-    '  gh pr comment "$PR_URL" --body-file "%s"' % POSTED[".agent-review/review.md"],
-    "else",
-    '  gh pr comment "$PR_URL" --body "%s"' % NO_REVIEW_BODY,
-    "fi"])
-OR_COMMENT_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
-                  "PR_URL": "${{ steps.pr.outputs.url }}",
-                  "OPENROUTER_RESULT": "${{ needs.openrouter-review.result }}",
-                  "OPENROUTER_REVIEWED": "${{ needs.openrouter-review.outputs.reviewed }}",
-                  "RUN_URL": RUN_URL_EXPR}
-OR_COMMENT_RUN = "\n".join([
-    'if [ "$OPENROUTER_RESULT" = "success" ] && [ "$OPENROUTER_REVIEWED" = "true" ]; then',
-    "  " + neutralise_line(".openrouter-review/review.md"),
-    '  gh pr comment "$PR_URL" --body-file "%s"' % POSTED[".openrouter-review/review.md"],
-    'elif [ "$OPENROUTER_RESULT" = "success" ]; then',
-    '  gh pr comment "$PR_URL" --body "%s"' % OR_NONE_BODY,
-    "else",
-    '  gh pr comment "$PR_URL" --body "%s"' % OR_FAILED_BODY,
-    "fi"])
-REVIEW_DOWNLOAD = {"name": "agent-review", "path": ".agent-review"}
-REVIEW_OK = "needs.review.result == 'success'"
-OR_DOWNLOAD = {"name": "openrouter-review", "path": ".openrouter-review"}
-OR_OK = ("needs.openrouter-review.result == 'success' && "
-         "needs.openrouter-review.outputs.reviewed == 'true'")
-# publish's two scans, as exact argv: everything under .agent/ and under
-# .agent-pr/ (the composed body the pull request opens with), and the verified
-# tree's diff as text (never the --binary patch alone, whose base85 hides a
-# key).
+PUBLISH_NEEDS = {"route", "agent", "agent-opencode", "agent-epic", "lots", "body", "final-verify", "synthesis"}
+# The one comment publish posts (downstream-project ledger #1): the synthesis, after the
+# pull request is opened, on the job's own token, which holds pull-requests:
+# write so that the App token stays on the two writes that must start
+# workflows.
+COMMENT_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "PR_URL": "${{ steps.pr.outputs.url }}"}
+COMMENT_RUN = 'gh pr comment "$PR_URL" --body-file "%s"' % POSTED[".agent-synthesis/synthesis.md"]
+# Everything publish downloads, and where: the final candidate by the name
+# the synthesis decided, where the implementer's patch used to land, so every
+# guard reads it unchanged; the synthesis apart from every other artefact
+# directory; the composed body, `body`'s for one issue, `lots`' for an epic.
+# No review artefact reaches the job holding the push token.
+PUBLISH_DOWNLOADS = [(None, {"name": "${{ needs.synthesis.outputs.artifact }}", "path": ".agent"}),
+                     (None, {"name": "synthesis", "path": ".agent-synthesis"}),
+                     ("needs.route.outputs.epic != 'true'", {"name": "agent-body", "path": ".agent-pr"}),
+                     (EPIC_IF, {"name": "agent-lots", "path": ".agent-pr"})]
+# The artefact names the lane produces, the only ones the synthesis may name.
+LANE_CANDIDATES = ("agent-patch", "candidate-c1", "candidate-c2", "candidate-c3", "candidate-conflict")
+# publish's two scans, as exact argv: everything under .agent/, .agent-pr/
+# (the composed body the pull request opens with) and .agent-synthesis/ (the
+# one comment), and the verified tree's diff as text (never the --binary
+# patch alone, whose base85 hides a key).
 CAP_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
            "MAX_OPEN": "${{ vars.AGENT_MAX_OPEN_PRS || '2' }}"}
 CAP_LINES = ('if [ -z "$MAX_OPEN" ] || [ -n "${MAX_OPEN//[0-9]/}" ] || [ "$MAX_OPEN" -lt 1 ]; then',
              "--jq '[.[] | select(.headRefName | startswith(\"agent/\"))] | length')",
              'if [ "$open" -ge "$MAX_OPEN" ]; then')
 TRIPWIRE_TEXT_PATCH = '"$RUNNER_TEMP/agent-text.patch"'
-TRIPWIRE_GREPS = (["grep", "-raEq", "--", "$shape", ".agent", ".agent-pr"],
+TRIPWIRE_GREPS = (["grep", "-raEq", "--", "$shape", ".agent", ".agent-pr", ".agent-synthesis"],
                   ["grep", "-aEq", "--", "$shape", "$RUNNER_TEMP/agent-text.patch"])
 
 def gh_segments(st, sub):
@@ -2516,43 +3578,31 @@ def gh_segments(st, sub):
             for w, seg in (command_words(line) or []) if w == "gh" and seg[:3] == ["gh", "pr", sub]]
 
 def publish_comment_checks(name, j, comments):
-    """One comment per reviewer, on the pull request just opened, in fixed shapes."""
+    """One comment, the synthesis, on the pull request just opened."""
     for seg in comments:
         check(seg in COMMENT_SHAPES,
-              "write job `%s` comments only a review file or a fixed no-review line, on "
-              "\"$PR_URL\" (%s)" % (name, " ".join(seg)[:60]))
-    check(len(comments) == len(COMMENT_SHAPES)
-          and all(sum(seg == shape for seg in comments) == 1 for shape in COMMENT_SHAPES),
-          "write job `%s` has exactly one comment call on each branch (%d calls)"
-          % (name, len(comments)))
+              "write job `%s` comments only the neutralised synthesis, on \"$PR_URL\" (%s)" % (name, " ".join(seg)[:60]))
+    check(len(comments) == 1 and comments[0] == COMMENT_SYNTHESIS,
+          "publish posts one comment, the synthesis, and no review of its own (%d calls)" % len(comments))
     order = steps(j)
     creates = [i for i, s in enumerate(order) if gh_segments(s, "create")]
-    for label, run, env, dl, ok in (("review", COMMENT_RUN, COMMENT_ENV, REVIEW_DOWNLOAD, REVIEW_OK),
-                                    ("OpenRouter review", OR_COMMENT_RUN, OR_COMMENT_ENV, OR_DOWNLOAD, OR_OK)):
-        posts = [i for i, s in enumerate(order) if str(s.get("run", "")).strip() == run]
-        # The branch is the shell's, so the text is pinned whole: two comment
-        # lines in sequence would pass every count above and post twice.
-        check(len(posts) == 1,
-              "the %s comment step in `%s` runs exactly its pinned branches" % (label, name))
-        if len(posts) != 1:
-            continue
-        post = order[posts[0]]
-        check({k: norm(v) for k, v in (post.get("env") or {}).items()} == env
-              and "if" not in post and not post.get("continue-on-error"),
-              "the %s comment step in `%s` reads the PR URL, the job's result and the run URL "
-              "from their fixed expressions, unconditionally" % (label, name))
-        check(bool(creates) and max(creates) < posts[0],
-              "the %s comment in `%s` follows `gh pr create`" % (label, name))
-        downloads = [(i, s) for i, s in enumerate(order)
-                     if "actions/download-artifact" in str(s.get("uses") or "")
-                     and (s.get("with") or {}).get("name") == dl["name"]]
-        check(len(downloads) == 1 and all(
-                  d.get("with") == dl and norm(d.get("if", "")) == ok
-                  and max(creates or [len(order)]) < i < posts[0] for i, d in downloads),
-              "the %s download in `%s` is `%s`, only after a review was written, between the "
-              "create and the comment" % (label, name, dl["path"]))
-    in_steps = [i for i, s in enumerate(order) if gh_segments(s, "comment")]
-    check(len(in_steps) == 2, "write job `%s` comments from exactly two steps" % name)
+    posts = [i for i, s in enumerate(order) if str(s.get("run", "")).strip() == COMMENT_RUN]
+    check(len(posts) == 1 and [i for i, s in enumerate(order) if gh_segments(s, "comment")] == posts,
+          "the synthesis comment step in `%s` runs exactly its pinned line" % name)
+    if len(posts) != 1:
+        return
+    post = order[posts[0]]
+    check({k: norm(v) for k, v in (post.get("env") or {}).items()} == COMMENT_ENV
+          and "if" not in post and not post.get("continue-on-error"),
+          "the synthesis comment step in `%s` reads the PR URL and the job's own token, on the implicit "
+          "success()" % name)
+    check(bool(creates) and max(creates) < posts[0],
+          "the synthesis comment in `%s` follows `gh pr create`" % name)
+    dls = [(s.get("if"), s.get("with")) for s in order if "actions/download-artifact" in str(s.get("uses") or "")]
+    check(dls == PUBLISH_DOWNLOADS and not any(s.get("continue-on-error") for s in order
+                                               if "actions/download-artifact" in str(s.get("uses") or "")),
+          "publish downloads the final candidate, the synthesis and the composed body, and no review artefact (%s)"
+          % ", ".join("%s→%s" % ((w or {}).get("name"), (w or {}).get("path")) for _, w in dls)[:120])
 
 # The job that pushes: publish, by name, and any job that could push — one
 # whose own token writes contents, or that names an App secret — so a second
@@ -2572,13 +3622,14 @@ for name, j in write_jobs.items():
     check(not any(c in scope_text(wf, j) for c in CREDENTIALS),
           "write job `%s` carries no model credential, in any scope" % name)
     check(set(listed(j.get("needs"))) == PUBLISH_NEEDS,
-          "write job `%s` waits for route, every implementer, `lots`, `body` and both reviews (%s)"
+          "write job `%s` waits for route, every implementer, `lots`, `body`, the gate and the synthesis (%s)"
           % (name, listed(j.get("needs"))))
-    # `!cancelled()` lets it publish past a failed or skipped review — a
-    # reviewer out of turns must not throw a good patch away — and it also
-    # drops the implicit success(), so the implementers' own results must be
-    # asked for. Compared whole: `always()` or another `||` would publish after
-    # an implementer that failed.
+    # `!cancelled()` lets it publish past a failed review step — as a draft
+    # the synthesis decides, since a reviewer out of turns must not throw a
+    # good patch away — and it also drops the implicit success(), so the
+    # implementers' own results and the synthesis' must be asked for. Compared
+    # whole: `always()` or another `||` would publish after an implementer
+    # that failed, or with no synthesis to say what was reviewed.
     check(norm(j.get("if", "")) == PUBLISH_IF,
           "write job `%s` publishes only after the agent succeeded (%s)" % (name, norm(j.get("if", ""))[:70]))
 
@@ -2612,7 +3663,7 @@ for name, j in write_jobs.items():
                 # `echo Built ... in record time` for containing `time` — the
                 # guard-fires-on-prose failure AGENTS.md § Hooks names.
                 check(word in CMD_ALLOWED or (word == "grep" and segment in TRIPWIRE_GREPS)
-                      or (word == "<" and segment in (COMMIT_TYPE_READERS[1], BASE_NOTE_READ))
+                      or (word == "<" and segment == COMMIT_TYPE_READERS[1])
                       or (word == "python3" and (is_neutraliser(segment) or segment == MIGRATION_CHECK)),
                       "write job `%s` runs only known commands (`%s` in %s)"
                       % (name, word[:24], line.strip()[:34]))
@@ -2641,7 +3692,8 @@ for name, j in write_jobs.items():
                 # token. The legitimate consumers pass it to a reader: `git
                 # apply`, .github/agent-neutralise's stdin (every body
                 # publish posts, in its pinned shape), the tripwire's grep,
-                # and the commit type's reading.
+                # the commit type's reading, and the candidate-name check,
+                # which reads no file.
                 for arg_index, token in enumerate(segment):
                     path = artifact_path(token)
                     if path is None:
@@ -2650,19 +3702,14 @@ for name, j in write_jobs.items():
                                     and len(segment) == 5 and arg_index == 4 and path == ".agent/agent.patch") \
                         or (segment == BASE_CHECK and arg_index == 5)
                     neutral_reader = is_neutraliser(segment) and arg_index == 4
-                    tripwire_reader = segment == TRIPWIRE_GREPS[0] and arg_index in (4, 5)
+                    tripwire_reader = segment == TRIPWIRE_GREPS[0] and arg_index in (4, 5, 6)
                     type_reader = segment in COMMIT_TYPE_READERS
-                    # The fallback note `base` puts above the composed body:
-                    # read whole, and written back with the note first.
-                    note_reader = (segment == BASE_NOTE_READ and arg_index == 1) \
-                        or (segment[:1] == ["printf"] and segment[-2:] == [">", ".agent-pr/pr-body.md"]
-                            and arg_index == len(segment) - 1 and segment[-3] == "$body")
-                    check(patch_reader or neutral_reader or tripwire_reader or type_reader or note_reader,
+                    check(patch_reader or neutral_reader or tripwire_reader or type_reader,
                           "write job `%s` uses artifact `%s` only as patch, PR body "
                           "or review data" % (name, token[:48]))
                 if word == "git":
                     sub = git_subcommand(segment)
-                    check(sub in GIT_ALLOWED or segment in (MAIN_FETCH, GUARD_EXTRACT),
+                    check(sub in GIT_ALLOWED or segment in (MAIN_FETCH, GUARD_EXTRACT, ANCESTRY_CHECK),
                           "write job `%s` runs only known git subcommands "
                           "(`git %s` in %s)" % (name, sub[:20], line.strip()[:30]))
                     if sub == "push":
@@ -2755,7 +3802,7 @@ for name, j in write_jobs.items():
     _held_lexed = [command_words(ln) for i in _holders for ln in logical_lines(_wj[i].get("run", ""))]
     _held_words = sorted({w for ws in _held_lexed if ws is not None for w, _ in ws}
                          | ({"(unreadable)"} if None in _held_lexed else set()))
-    check(bool(_holders) and set(_held_words) <= {"[", "echo", "fi", "gh", "git"},
+    check(bool(_holders) and set(_held_words) <= {"[", "echo", "fi", "gh", "git", "exit", "}"},
           "the steps holding the App token in `%s` run only the push and `gh pr create` (got %s)"
           % (name, _held_words))
     _neu = [i for i, st in enumerate(_wj) if st.get("id") == "neutralise"]
@@ -2763,10 +3810,10 @@ for name, j in write_jobs.items():
     check(len(_neu) == 1 and len(_tok) == 1 and max(_trip_i or [len(_wj)]) < _neu[0] < _tok[0]
           and [[(w, is_neutraliser(seg) and posixpath.normpath(seg[4])) for w, seg in (command_words(l) or [])]
                for l in logical_lines(_neu_st.get("run", "")) if l.strip()]
-          == [[("python3", ".agent-pr/pr-body.md")]]
+          == [[("python3", ".agent-pr/pr-body.md")], [("python3", ".agent-synthesis/synthesis.md")]]
           and not {"if", "env", "continue-on-error", "uses"} & set(_neu_st),
-          "write job `%s` makes the pull request body inert before the App token is minted, in a step "
-          "of its own, after the tripwire scanned it" % name)
+          "write job `%s` makes the pull request body and the synthesis inert before the App token is minted, "
+          "in a step of its own, after the tripwire scanned them" % name)
     # A failed mint is said as itself, in a fixed line, and reaches report.
     _fail = [i for i, st in enumerate(_wj) if st.get("id") == "app-token-failed"]
     _fail_st = _wj[_fail[0]] if len(_fail) == 1 else {}
@@ -2864,9 +3911,25 @@ for name, j in write_jobs.items():
     check(norm((j.get("outputs") or {}).get("problem", ""))
           == "${{ steps.cap.outputs.problem || steps.base.outputs.problem || steps.guards.outputs.problem "
              "|| steps.migrations.outputs.problem || steps.build.outputs.problem "
-             "|| steps.app-token-failed.outputs.problem }}",
-          "publish's problem output carries the cap's refusal, the default branch's fetch, the guards' "
-          "reading, the migration check's, the commit type's and the App token's mint")
+             "|| steps.app-token-failed.outputs.problem || steps.push.outputs.problem "
+             "|| steps.pr-failed.outputs.problem }}",
+          "publish's problem output carries the cap's refusal, the parent's, the guards' reading, the migration "
+          "check's, the commit type's, the App token's mint, the push's and the pull request's creation")
+    # A refused push and a pull request that could not be opened are each
+    # said as themselves, in a fixed line, only when that step failed.
+    for _sid, _fid in (("push", None), ("pr", "pr-failed")):
+        _f = [st for st in steps(j) if st.get("id") == _fid] if _fid else []
+        if _fid:
+            check(len(_f) == 1 and norm(_f[0].get("if", "")) == "failure() && steps.%s.outcome == 'failure'" % _sid
+                  and steps(j).index(_f[0]) == by_id(name).get(_sid, -2) + 1
+                  and not {"env", "continue-on-error", "uses"} & set(_f[0])
+                  and [l.strip() for l in str(_f[0].get("run", "")).splitlines()][-1:] == ["exit 1"]
+                  and str(_f[0].get("run", "")).count('echo "problem=') == 1,
+                  "write job `%s` says why the pull request could not be opened, right after, only when it "
+                  "failed" % name)
+    _push_run = str(step_of(name, "push").get("run", ""))
+    check(_push_run.count('echo "problem=') == 1 and "|| {" in _push_run and _push_run.strip().endswith("}"),
+          "write job `%s` says why its push was refused, in the push's own step" % name)
     # The base is chosen once, before anything reads the index, and every
     # guard and the commit read it through the one expression.
     _js = steps(j)
@@ -2875,8 +3938,26 @@ for name, j in write_jobs.items():
             if len(_base) == 1 else {})
     _verify = next((i for i, st in enumerate(_js) if st.get("name") == PARENT_STEPS[0]), -1)
     check(len(_base) == 1 and _got == BASE_STEP and 0 <= _base[0] < _verify,
-          "publish chooses its base by the exact step, fetching the default branch, before the patch is "
-          "verified")
+          "publish takes the synthesis' parent by the exact step, fetches the default branch once, and refuses "
+          "a parent that is not an ancestor of it or that the candidate does not apply to, before the patch is "
+          "verified: it never re-parents the candidate")
+    # The event's commit is no fallback any more: nothing up to the verified
+    # index names it.
+    check(_verify >= 0 and "github.sha" not in dump(_js[:_verify + 1]),
+          "publish reads no commit of the event before the patch is verified: a tree built there was never gated")
+    # The final candidate's name is the synthesis', held to the lane's five
+    # before it is downloaded — run, not read, on each of them and on others.
+    _hold = [(i, st) for i, st in enumerate(_js) if (st.get("env") or {}).get("ARTIFACT") == SYNTHESIS_ARTIFACT]
+    _cand_dl = [i for i, st in enumerate(_js) if (st.get("with") or {}).get("path") == ".agent"]
+    _hcases = list(LANE_CANDIDATES) + ["synthesis", "agent-body", "candidate-c4", "", "candidate-c1 ", "../agent-patch"]
+    _hran = (run_cases(str(_hold[0][1].get("run", "")), [{"ARTIFACT": v} for v in _hcases]) if len(_hold) == 1
+             else None) or [(None, [], [])] * len(_hcases)
+    _hwrong = [repr(v) for v, (rc, _, _) in zip(_hcases, _hran) if (rc == 0) != (v in LANE_CANDIDATES)]
+    check(len(_hold) == 1 and len(_cand_dl) == 1 and _hold[0][0] < _cand_dl[0] and not _hwrong
+          and set(_hold[0][1].get("env") or {}) == {"ARTIFACT"}
+          and not {"if", "continue-on-error"} & set(_hold[0][1]),
+          "publish holds the synthesis' artefact name to the lane's five candidates before it downloads it "
+          "(wrong on %s)" % ", ".join(_hwrong))
     # Every guard from PARENT's tree: taken once, by the exact step, after the
     # base is chosen and before anything runs one; no other step reads a
     # guard or its data from the checkout.
@@ -2897,7 +3978,7 @@ for name, j in write_jobs.items():
           and all(norm((st.get("env") or {}).get("PARENT", "")) == PARENT_EXPR for st in _pstep)
           and not any("PARENT" in (st.get("env") or {}) for st in _js if st.get("name") not in PARENT_STEPS),
           "the boundary, the migration check, the tripwire and the commit all read the base as PARENT, "
-          "and nothing else does")
+          "the parent `base` vouched for, and nothing else does")
     _vrun = [l.strip() for l in str(_js[_verify].get("run", "") if _verify >= 0 else "").splitlines()]
     check('git read-tree "$PARENT"' in _vrun and "git read-tree HEAD" not in "\n".join(r for _, r in runs),
           "the verified index is built on PARENT, the commit it is pushed on")
@@ -2982,22 +4063,30 @@ for name, j in write_jobs.items():
 
 # publish opens every pull request with the body `body` or `lots` composed,
 # neutralised, and a draft on exactly one rule: OpenCode wrote the patch (that
-# path has not run live), or the implementer's model step did not finish —
+# path has not run live), the implementer's model step did not finish —
 # FINISHED is that job's output, decided there from the runner's verdict
-# (docs/agent-loop.md § Salvaging an unfinished run). Pinned whole, so a third
-# branch, a lost `--draft` or a body read from elsewhere each fail.
+# (docs/agent-loop.md § Salvaging an unfinished run) — or the synthesis does
+# not say ready: a failed review, refutation, referee or gate, a candidate
+# its stamp did not vouch for, a finding left to a human (downstream-project ledger #4,
+# #16). That verdict is the synthesis job's output, decided from the jobs'
+# results and the ledgers by a step that ran no model and held no token —
+# never a file a model wrote — and anything but `false` drafts. Pinned whole,
+# so a third branch, a lost `--draft` or a body read from elsewhere each fail.
 PUBLISH_MODEL_OUTCOME = ("${{ needs.agent.outputs.model_outcome || needs.agent-opencode.outputs.model_outcome "
                          "|| needs.agent-epic.outputs.model_outcome }}")
 PUBLISH_FINISHED = ("${{ needs.agent.outputs.finished || needs.agent-opencode.outputs.finished "
                     "|| needs.agent-epic.outputs.finished }}")
+DRAFT_REF = "${{ needs.synthesis.outputs.draft }}"
 PR_ENV = {"GH_TOKEN": APP_TOKEN_REF, "ISSUE_TITLE": "${{ github.event.issue.title }}",
           "BASE": "${{ github.event.repository.default_branch }}",
           "BRANCH": "agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}",
-          "RUNTIME": "${{ needs.route.outputs.runtime }}", "FINISHED": PUBLISH_FINISHED}
+          "RUNTIME": "${{ needs.route.outputs.runtime }}", "FINISHED": PUBLISH_FINISHED,
+          "REVIEW_DRAFT": DRAFT_REF}
 # Read as commands, the write job's one parse: the draft branch and the plain
 # one, each a `gh pr create` reading the file `neutralise` wrote, and nothing
 # else — no neutraliser here, where the App token is in the environment.
-DRAFT_IF = 'if [ "$RUNTIME" = "openrouter" ] || [ "$FINISHED" != "true" ]; then'
+DRAFT_IF = ('if [ "$RUNTIME" = "openrouter" ] || [ "$FINISHED" != "true" ] || [ "$REVIEW_DRAFT" != "false" ]; '
+            'then')
 _pub_pr = step_of("publish", "pr")
 _branch, _creates, _sources, _other = None, [], [], []
 for _ln in logical_lines(str(_pub_pr.get("run", ""))):
@@ -3020,13 +4109,32 @@ check(_creates == [("draft", True, [POSTED[".agent-pr/pr-body.md"]]),
       and _sources == [] and not _other
       and [l.strip() for l in logical_lines(str(_pub_pr.get("run", "")))
            if l.strip() in (DRAFT_IF, "else", "fi")] == [DRAFT_IF, "else", "fi"],
-      "publish opens a draft exactly when the runtime is openrouter or the run did not finish, "
-      "always from the composed body (%s; %s)" % (_creates, _other))
+      "publish opens a draft exactly when the runtime is openrouter, the run did not finish or the synthesis "
+      "does not say ready, always from the composed body (%s; %s)" % (_creates, _other))
 check({k: norm(v) for k, v in (_pub_pr.get("env") or {}).items()} == PR_ENV
       and not any(("model_outcome" in str(v) or "outputs.finished" in str(v)) for st in steps(job("publish"))
                   for k, v in (st.get("env") or {}).items() if st is not _pub_pr),
       "publish takes the unfinished state from the implementers' job outputs, in the step that "
       "opens the pull request and nowhere else")
+check(not any("needs.synthesis.outputs.draft" in dump(st) for st in steps(job("publish")) if st is not _pub_pr)
+      and "needs.synthesis.outputs.draft" not in dump({k: v for k, v in job("publish").items() if k != "steps"}),
+      "publish reads the draft verdict from the synthesis job's output, in the step that opens the pull request")
+# Run, not read: however the branches are written, what decides a draft is
+# what the shell decides, over every combination of the inputs.
+_dcases = [{"RUNTIME": rt, "FINISHED": fin, "REVIEW_DRAFT": dr, "GH_TOKEN": "x", "ISSUE_TITLE": "t",
+            "BASE": "main", "BRANCH": "agent/issue-1-1"}
+           for rt in ("claude", "openrouter") for fin in ("true", "false", "") for dr in ("true", "false", "")]
+_dran = run_cases(str(_pub_pr.get("run", "")), _dcases) or [(None, [], [])] * len(_dcases)
+_dwrong = []
+for _c, (_rc, _out, _calls) in zip(_dcases, _dran):
+    _got = [c for c in _calls if c[:2] == ["pr", "create"]]
+    _want = _c["RUNTIME"] == "openrouter" or _c["FINISHED"] != "true" or _c["REVIEW_DRAFT"] != "false"
+    if not (_rc == 0 and len(_got) == 1 and ("--draft" in _got[0]) == _want
+            and "url=https://example.invalid/pull/1" in _out):
+        _dwrong.append("%s/%s/%s" % (_c["RUNTIME"], _c["FINISHED"] or "-", _c["REVIEW_DRAFT"] or "-"))
+check(not _dwrong,
+      "publish's pull request step, run, opens a draft exactly when the runtime is openrouter, the run did not "
+      "finish or the synthesis does not say ready (wrong on runtime/finished/draft %s)" % ", ".join(_dwrong))
 # The composed body lands in .agent-pr/ — `body`'s for one issue, `lots`' for
 # an epic — before the tripwire, which scans it; a missing artefact fails the
 # download, and so the job.
@@ -3162,7 +4270,21 @@ REPORT_ENV_PINS = {
     "RESERVE": "${{ needs.route.outputs.reserve }}",
     "FALLBACK": "${{ needs.route.outputs.fallback }}",
     "PR_URL": "${{ needs.publish.outputs.url }}",
+    # Review before publish: how many cycles route allowed, whether the
+    # synthesis ran and what it decided, and what actually ran on what is
+    # published — agent-review-decide's reading of the job results, never the
+    # configuration — from which every clause of the wording is built.
+    "CYCLES": "${{ needs.route.outputs.cycles }}",
+    "SYNTHESIS_RESULT": "${{ needs.synthesis.result }}",
+    "REVIEW_DEGRADED": "${{ needs.synthesis.outputs.degraded }}",
+    "REVIEW_DRAFT": "${{ needs.synthesis.outputs.draft }}",
+    "REVIEWERS": "${{ needs.synthesis.outputs.reviewers }}",
+    "REFEREED": "${{ needs.synthesis.outputs.refereed }}",
+    "GATED": "${{ needs.synthesis.outputs.gated }}",
 }
+# The wording, built from what ran: a case on each of the three, and no
+# clause claiming a review, a referee or a gate that did not run (R4).
+REPORT_CASES = ('case "$REVIEWERS" in', 'case "$REFEREED" in', 'case "$GATED" in')
 # report names each role's model, as literals equal to route's: a job cannot
 # read another job's env.
 REPORT_MODEL_ENV = {"DEV_MODEL": "AGENT_DEV_MODEL", "REVIEW_MODEL": "AGENT_REVIEW_MODEL"}
@@ -3173,8 +4295,8 @@ check(_report.get("permissions") == {"issues": "write"}, "job `report` holds iss
 check(not any("uses" in s for s in steps(_report)), "job `report` runs no action")
 check(not any(c in scope_text(wf, _report) for c in CREDENTIALS), "job `report` carries no model credential")
 check(listed(_report.get("needs")) == ["route", "agent", "agent-opencode", "agent-epic", "lots", "body",
-                                       "publish", "verify-ci"],
-      "job `report` hears route, every implementer, `lots`, `body`, `publish` and `verify-ci`")
+                                       "synthesis", "publish", "verify-ci"],
+      "job `report` hears route, every implementer, `lots`, `body`, the synthesis, `publish` and `verify-ci`")
 # The stop reason is read off a file the model's code could rewrite: reduced
 # by agent-diagnose, and again here before it reaches the issue — the letters
 # spelled out, since `[a-z]` is a collation range in an older bash.
@@ -3188,6 +4310,12 @@ _rep_env = {k: norm(v) for st in steps(_report) for k, v in (st.get("env") or {}
 for k, v in REPORT_ENV_PINS.items():
     check(_rep_env.get(k) == v, "report reads %s from exactly %s" % (k, v))
 check("CHECKS_RESULT" not in _rep_env, "report hears verify-ci's answer, not a dispatch's result")
+_rep_lines = [l.strip() for st in steps(_report) for l in str(st.get("run", "")).splitlines()]
+check(all(c in _rep_lines for c in REPORT_CASES)
+      and not any("needs." in l for l in _rep_lines)
+      and not re.search(r"\bAGENT_REVIEW_MAX_CYCLES\b.*\$CYCLES|reviewed by both", " ".join(_rep_lines)),
+      "report words what was reviewed, refereed and gated from REVIEWERS, REFEREED and GATED, each by a case of "
+      "its own")
 _rep_models = {k: _rep_env.get(k) for k in REPORT_MODEL_ENV}
 check(_rep_models == {k: ROLE_VALUE[v] for k, v in REPORT_MODEL_ENV.items()},
       "report names the models the pick names, by role (%s)" % _rep_models)
@@ -3279,11 +4407,26 @@ _impl_text = raw_text(IMPLEMENT)
 _job_keys = [(m.start(), m.group(1)) for m in re.finditer(r"^  ([A-Za-z0-9_-]+):\n", _impl_text, re.M)]
 _job_text = {n: _impl_text[a:(_job_keys[i + 1][0] if i + 1 < len(_job_keys) else len(_impl_text))]
              for i, (a, n) in enumerate(_job_keys)}
-for _ph in ("<test services + migrate>", "<build cmd>", "<lint cmd>"):
-    _missing = [n for n in IMPLEMENTERS if _ph not in _job_text.get(n, "")]
+for _ph in ("<toolchain setup goes here", "<test services + migrate>", "<build cmd>", "<lint cmd>"):
+    _missing = [n for n in IMPLEMENTERS + SANDBOX_JOBS if _ph not in _job_text.get(n, "")]
     check(not _missing,
-          "agent-implement.yml names the `%s` placeholder in every implementer (%s)"
-          % (_ph, ", ".join(_missing) or "all"))
+          "agent-implement.yml names the `%s` placeholder in every implementer, referee and the conflict "
+          "resolution (%s)" % (_ph, ", ".join(_missing) or "all"))
+# The gates set gate.yml's toolchain up, step for step, and its test services.
+for _ph in ("<toolchain setup goes here", "<test services>"):
+    _missing = [n for n in GATE_JOBS if _ph not in _job_text.get(n, "")]
+    check(not _missing, "agent-implement.yml names the `%s` placeholder in both gates (%s)"
+          % (_ph, ", ".join(_missing) or "both"))
+
+# Every suite of a script this lane runs is run by `make harness`, which CI's
+# harness job runs verbatim: a script tested only where nobody runs the test
+# is a script whose test can rot. The target is skeleton.mk's.
+_mk = raw_text(ROOT / "skeleton.mk") if (ROOT / "skeleton.mk").exists() else ""
+_mk_harness = _mk.split("\nharness:", 1)[1].split("\n\n", 1)[0] if "\nharness:" in _mk else ""
+_suites = sorted(p.name for p in (ROOT / ".github").glob("agent-*.test.sh"))
+check(bool(_suites) and all("bash .github/%s" % n in _mk_harness for n in _suites),
+      "`make harness` runs every agent-lane script suite (missing %s)"
+      % ", ".join(n for n in _suites if "bash .github/%s" % n not in _mk_harness))
 
 # --- cost ------------------------------------------------------------------
 turns = [w for j in jobs.values() for s in steps(j)
@@ -3350,7 +4493,7 @@ for name, j in w_jobs.items():
 # pull request would run in the gate and could rewrite the Makefile it then
 # trusts. Every such step runs from runner.temp.
 if GATE.exists():
-    gate_wf = yaml.safe_load(GATE.read_text()) or {}
+    gate_wf = yaml_load(GATE.read_text()) or {}
     pip_steps = [s for j in (gate_wf.get("jobs") or {}).values() for s in steps(j)
                  # Any spelling that reaches pip — `-m pip`, `-mpip`, `pip3` —
                  # not only the one written today.
@@ -3516,12 +4659,12 @@ RESYNC_RUNNING_READ = ('if ! running=$(gh run list --workflow gate.yml --branch 
                        'and .status != \\"completed\\")] | length"); then')
 RESYNC_RUNNING_SKIP = 'if [ "$running" != "0" ]; then'
 check(RESYNC.exists(), "the resync workflow exists")
-_rs = yaml.safe_load(RESYNC.read_text()) if RESYNC.exists() else {}
+_rs = yaml_load(RESYNC.read_text()) if RESYNC.exists() else {}
 _rson = _rs.get("on", _rs.get(True)) or {}
 check(_rson == RESYNC_ON,
       "the resync runs on a push, a finished gate run on a lane branch and a half-hourly schedule, "
       "and on nothing else: no dispatch")
-_gate_wf = yaml.safe_load((ROOT / ".github/workflows/gate.yml").read_text()) or {}
+_gate_wf = yaml_load((ROOT / ".github/workflows/gate.yml").read_text()) or {}
 check(_gate_wf.get("name") == RESYNC_ON["workflow_run"]["workflows"][0],
       "the workflow the resync's workflow_run names is gate.yml's own name")
 check(_rs.get("permissions") == {}, "the resync declares `permissions: {}` at the top")
@@ -3675,7 +4818,7 @@ for n, j in _rsjobs.items():
 # repository's default token is invisible here.
 _writers, _actions, _app_named = set(), {}, []
 for _wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
-    _w = yaml.safe_load(_wf.read_text()) or {}
+    _w = yaml_load(_wf.read_text()) or {}
     _top = _w.get("permissions")
     for _n, _j in (_w.get("jobs") or {}).items():
         _p = _j.get("permissions", _top)
@@ -3701,7 +4844,7 @@ check(sorted(_app_named) == ["agent-implement.yml:publish:app-token", "agent-res
 # without the App — and by nothing else.
 _client_named = []
 for _wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
-    _w = yaml.safe_load(_wf.read_text()) or {}
+    _w = yaml_load(_wf.read_text()) or {}
     if "vars.AGENT_APP_CLIENT_ID" in dump({k: v for k, v in _w.items() if k != "jobs"}):
         _client_named.append("%s:(workflow)" % _wf.name)
     for _n, _j in (_w.get("jobs") or {}).items():
