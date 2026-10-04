@@ -210,8 +210,9 @@ def fit_comment(text):
 
 
 def inert(text, key):
-    """What review.md may hold: redacted, neutralised by the shared rules, bounded."""
-    return fit_comment(redact(neutralise(text), key))
+    """What review.md may hold: redacted first, while a key holding `<`, `![` or
+    `&#64;` still reads as itself; then neutralised by the shared rules; then bounded."""
+    return fit_comment(neutralise(redact(text, key)))
 
 
 def read_briefs(briefs_dir):
@@ -296,6 +297,17 @@ def request_title():
     return "%s %s" % (repo[:room], TITLE_SUFFIX)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: urllib re-sends a POST answered 301/302/303 as a
+    GET to the Location host with the Authorization header still on it. None
+    here leaves the 3xx to surface as an HTTPError, which structured() fails on."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def post(cfg, system, context, extra=None):
     """(HTTP status, raw body, wall seconds) for one chat-completions call;
     Failed on anything that is not an HTTP answer (a timeout included)."""
@@ -314,7 +326,7 @@ def post(cfg, system, context, extra=None):
                                 "Content-Type": "application/json", "X-Title": request_title()})
     started = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=cfg["timeout"]) as resp:
+        with OPENER.open(req, timeout=cfg["timeout"]) as resp:
             status, raw = resp.status, resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         status, raw = exc.code, exc.read().decode("utf-8", errors="replace")
@@ -339,6 +351,9 @@ def structured(cfg, system, context, name, schema, checked):
     if status in (400, 404):
         raise Failed("OpenRouter answered HTTP %s — the model or every provider serving it may "
                      "refuse strict json_schema output (require_parameters):\n%s" % (status, shown_raw))
+    if 300 <= status < 400:
+        raise Failed("OpenRouter answered HTTP %s, a redirect, which is never followed: "
+                     "it would carry the key to another host" % status)
     if status != 200:
         raise Failed("OpenRouter answered HTTP %s:\n%s" % (status, shown_raw))
     try:
@@ -358,17 +373,27 @@ def structured(cfg, system, context, name, schema, checked):
     return served, reply, usage, wall
 
 
+def usage_cost(cost):
+    """The cost as a finite float ≥ 0, else None (unknown) — an integer too
+    large for a float included, which float() refuses with OverflowError."""
+    if type(cost) not in (int, float):
+        return None
+    try:
+        value = float(cost)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
 def stamp_usage(usage, wall):
-    """The usage block, every figure the schema allows: a count that is not a
-    non-negative integer reads 0, a cost that is not a finite number ≥ 0 reads
-    null (unknown)."""
+    """The usage block, every figure the schema allows: a count the provider
+    omits or that is not a non-negative integer reads null (unknown), never 0;
+    so does a cost usage_cost refuses."""
     def count(name):
         value = usage.get(name)
-        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
-    cost = usage.get("cost")
-    known = type(cost) in (int, float) and math.isfinite(cost) and cost >= 0
+        return value if type(value) is int and value >= 0 else None
     return {"input_tokens": count("prompt_tokens"), "output_tokens": count("completion_tokens"),
-            "wall_seconds": max(0, int(wall)), "cost_usd": float(cost) if known else None}
+            "wall_seconds": max(0, int(wall)), "cost_usd": usage_cost(usage.get("cost"))}
 
 
 def reviewer(model, served):
@@ -521,10 +546,10 @@ def provenance(patch_file, root):
 
 
 def report(model, usage, what):
+    shown_usage = ["?" if usage[k] is None else usage[k]
+                   for k in ("input_tokens", "output_tokens", "wall_seconds", "cost_usd")]
     summary("### OpenRouter review\n\n| model | result | input tokens | output tokens | seconds | cost (USD) |\n"
-            "|---|---|---|---|---|---|\n| `%s` | %s | %d | %d | %d | %s |\n"
-            % (model, what, usage["input_tokens"], usage["output_tokens"],
-               usage["wall_seconds"], "?" if usage["cost_usd"] is None else usage["cost_usd"]))
+            "|---|---|---|---|---|---|\n| `%s` | %s | %s | %s | %s | %s |\n" % (model, what, *shown_usage))
 
 
 def read_inputs(args):

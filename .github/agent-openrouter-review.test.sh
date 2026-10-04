@@ -15,7 +15,8 @@ cp "$HERE/agent-neutralise" "$HERE/agent-openrouter-paths" "$TMP/bin/"  # it loa
 printf '# fixture\nvendor/first-model\ntest/model-x  # trailing comment\nopenai/model-x\ngoogle/model-g\n' > "$TMP/bin/agent-openrouter-models"
 SCRIPT="$TMP/bin/agent-openrouter-review"
 SERVER_PID=""
-trap '[ -n "$SERVER_PID" ] && { kill "$SERVER_PID"; wait "$SERVER_PID"; } 2>/dev/null; rm -rf "$TMP"' EXIT
+SECOND_PID=""
+trap 'for pid in $SERVER_PID $SECOND_PID; do { kill "$pid"; wait "$pid"; } 2>/dev/null; done; rm -rf "$TMP"' EXIT
 PASS=0
 FAIL=0
 
@@ -79,6 +80,12 @@ def answer(mode, req, auth):
         return reply(served, "this is not json")
     if mode == "anthropic-served":
         return reply("anthropic/claude-x", json.dumps({"summary": "s", "findings": []}))
+    if mode == "cost-huge":  # an integer no float can hold
+        return review([], usage={"prompt_tokens": 1, "completion_tokens": 1, "cost": 10 ** 400})
+    if mode == "tokens-bad":
+        return review([], usage={"prompt_tokens": "12", "completion_tokens": -1, "cost": 0.1})
+    if mode == "tokens-float":
+        return review([], usage={"prompt_tokens": True, "completion_tokens": 3.5})
     if mode in ("cost-negative", "cost-string"):
         return review([], usage={"prompt_tokens": 1, "completion_tokens": 1,
                                  "cost": -0.5 if mode == "cost-negative" else "0.1"})
@@ -111,11 +118,22 @@ class Fake(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def do_GET(self):  # what a followed redirect would send: recorded, never answered usefully
+        (tmp / "last-get.json").write_text(json.dumps({"path": self.path, "headers": dict(self.headers)}))
+        self.send_response(404)
+        self.end_headers()
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
         (tmp / "last-request.json").write_text(json.dumps({
             "path": self.path, "headers": dict(self.headers), "body": body}))
         mode = (tmp / "mode").read_text().strip()
+        if mode.startswith("redirect-"):  # to the URL in redirect-to, the second server
+            self.send_response(int(mode[-3:]))
+            self.send_header("Location", (tmp / "redirect-to").read_text().strip())
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         code, out = answer(mode, json.loads(body), self.headers.get("Authorization", ""))
         data = out.encode()
         try:  # a client that timed out has gone
@@ -135,6 +153,12 @@ PY
 python3 -I "$TMP/server.py" "$TMP" & SERVER_PID=$!
 for _ in $(seq 1 50); do [ -s "$TMP/port" ] && break; sleep 0.1; done
 BASE="http://127.0.0.1:$(cat "$TMP/port")"
+# A second host, where a redirect from the first points: it must never see a request.
+mkdir -p "$TMP/second"
+echo clean > "$TMP/second/mode"
+python3 -I "$TMP/server.py" "$TMP/second" & SECOND_PID=$!
+for _ in $(seq 1 50); do [ -s "$TMP/second/port" ] && break; sleep 0.1; done
+echo "http://127.0.0.1:$(cat "$TMP/second/port")/chat/completions" > "$TMP/redirect-to"
 
 # A git repository, as the job's checkout is (base_sha is its HEAD): AGENTS.md,
 # files the patches touch, private files none of them does, a marker in
@@ -337,12 +361,19 @@ check "the key never reaches anything the review wrote" leakfree ok
 
 run clean clean review "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY"
 check "a reply with no finding and no usage block is a valid envelope" bash -c "grep -qx 0 '$TMP/clean.rc' && $(declare -f seam_ok); HERE='$HERE' seam_ok envelope '$TMP/clean/envelope.json'"
-check "…with zero tokens and a null cost" python3 -I -c 'import json,sys; e = json.load(open(sys.argv[1])); assert e["findings"] == [] and e["usage"]["input_tokens"] == 0 and e["usage"]["cost_usd"] is None, e' "$TMP/clean/envelope.json"
+check "…with null (unknown) tokens and a null cost" python3 -I -c 'import json,sys; e = json.load(open(sys.argv[1])); u = e["usage"]; assert e["findings"] == [] and (u["input_tokens"], u["output_tokens"], u["cost_usd"]) == (None, None, None), e' "$TMP/clean/envelope.json"
+check "…which the job summary shows as ?, not 0" grep -q '| ? | ? |' "$TMP/clean.md"
 check "…and review.md is exactly the header and the prose" python3 -I -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); assert t == "**Review through OpenRouter — model `vendor/first-model`** (a comment, never an approval)\n\nNothing.\n\n", repr(t)' "$TMP/clean/review.md"
-for mode in cost-negative cost-string; do
+for mode in cost-negative cost-string cost-huge; do
     run "$mode" "$mode" review "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY"
-    check "a cost the schema refuses ($mode) is stamped null" python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["usage"]["cost_usd"] is None' "$TMP/$mode/envelope.json"
+    check "a cost the schema refuses ($mode) is stamped null, no traceback" bash -c "grep -qx 0 '$TMP/$mode.rc' && ! grep -q Traceback '$TMP/$mode.err' && python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))[\"usage\"][\"cost_usd\"] is None' '$TMP/$mode/envelope.json'"
 done
+for mode in tokens-bad tokens-float; do
+    run "$mode" "$mode" review "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY"
+    check "token counts the provider malforms ($mode) are null (unknown), never 0" python3 -I -c 'import json,sys; u = json.load(open(sys.argv[1]))["usage"]; assert (u["input_tokens"], u["output_tokens"]) == (None, None), u' "$TMP/$mode/envelope.json"
+    check "…and the envelope stays valid ($mode)" seam_ok envelope "$TMP/$mode/envelope.json"
+done
+check "…while a well-formed cost beside malformed counts is kept" python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["usage"]["cost_usd"] == 0.1' "$TMP/tokens-bad/envelope.json"
 
 # --- the model: the allowlist beside the script, its first entry the default
 check "an unset model is the allowlist's first entry" req clean 'r["model"] == "vendor/first-model"'
@@ -439,6 +470,15 @@ check "…the key, a +/= key tail and a Bearer value are redacted everywhere" le
 check "…redacted in place, not dropped" bash -c "grep -q 'sk-ant-\[redacted\]' '$TMP/leak/envelope.json' && grep -q 'Bearer \[redacted\]' '$TMP/leak/envelope.json' && grep -q 'sk-ant-\[redacted\]' '$TMP/leak/review.md'"
 run plainkey leak review "$TMP/agent.patch" OPENROUTER_API_KEY=PLAINKEYVALUE_1234
 check "a configured key of no known shape is redacted too" bash -c "grep -qx 0 '$TMP/plainkey.rc' && ! grep -rq PLAINKEYVALUE '$TMP/plainkey' '$TMP/plainkey.md' && grep -q '\[redacted\] and' '$TMP/plainkey/envelope.json'"
+# A key of no known shape carrying what neutralise rewrites (`<`, `![`, `&#64;`)
+# is redacted BEFORE review.md is neutralised: after, it no longer matches.
+run oddkey leak review "$TMP/agent.patch" OPENROUTER_API_KEY='ODD<KEY![x&#64;y_SECRETTAIL_42'
+check "a key holding < ![ &#64; never reaches review.md, in any form" bash -c "grep -qx 0 '$TMP/oddkey.rc' && ! grep -rq SECRETTAIL_42 '$TMP/oddkey' '$TMP/oddkey.md' '$TMP/oddkey.out' '$TMP/oddkey.err' && grep -q '\[redacted\] and' '$TMP/oddkey/review.md'"
+check "inert() redacts such a key before neutralising, so no rewritten form of it survives" unit 'key = "ODD<KEY![x&#64;y_SECRETTAIL_42"
+out = m.inert("said " + key + " and <b>@octocat</b>", key)
+assert "SECRETTAIL_42" not in out and "said [redacted] and" in out, out
+assert out == m.neutralise(out) and "&lt;b>" in out and "@\u200boctocat" in out, out'
+check "…and review.md is still neutralised after the redaction (the allow case)" bash -c "python3 -I '$HERE/agent-neutralise' < '$TMP/oddkey/review.md' | cmp -s - '$TMP/oddkey/review.md'"
 run refleak refute-leak refute "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY"
 check "a refute echoing credentials still exits 0, and they are redacted" bash -c "grep -qx 0 '$TMP/refleak.rc' && $(declare -f leakfree); TMP='$TMP' KEY='$KEY' leakfree refleak"
 run leakerr leak-error review "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY"
@@ -471,6 +511,15 @@ closers = [i for i, l in enumerate(lines) if i > start and set(l.strip()) == {"`
 assert closers == [max(i for i, l in enumerate(lines) if l)], closers
 assert "![x](https://e.invalid/i.png)" in "\n".join(lines[start:closers[0]])
 ' "$TMP/fence.md"
+
+# --- a redirect is never followed: urllib would re-send the key to its host -
+for code in 301 302 303 307 308; do
+    rm -f "$TMP/second/last-get.json" "$TMP/second/last-request.json"
+    run "redir-$code" "redirect-$code" review "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY"
+    check "a $code redirect exits 1, writes nothing, names the redirect" bash -c "$(declare -f nothing); TMP='$TMP' nothing 'redir-$code' && grep -q 'HTTP $code' '$TMP/redir-$code.err' && grep -q 'never followed' '$TMP/redir-$code.err'"
+    check "…and the host it points at never sees a request, nor the key ($code)" bash -c "test ! -e '$TMP/second/last-get.json' && test ! -e '$TMP/second/last-request.json' && $(declare -f leakfree); TMP='$TMP' KEY='$KEY' leakfree 'redir-$code'"
+done
+check "…while a 200 from the configured host is still read (the allow case)" bash -c "grep -qx 0 '$TMP/ok.rc' && test -s '$TMP/ok/envelope.json'"
 
 # --- over the caps: skipped with the reason, never truncated ---------------
 { cat "$TMP/agent.patch"; echo "diff --git a/pad b/pad"; echo "--- /dev/null"; echo "+++ b/pad"; echo "@@ -0,0 +1 @@"; big "+PAD" 310000; } > "$TMP/overcap.patch"
