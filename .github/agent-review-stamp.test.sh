@@ -148,6 +148,42 @@ check "  keeping what can be made valid" jqt '.entries[0].files == ["src/a.ts","
     "$TMP/ledger-paths-out.json"
 check "  recording how many were dropped" grep -q "named 3 path(s) the schema refuses: dropped" "$TMP/ledger-paths.log"
 check "  an empty reason says so" jqt '.entries[0].reason == "(no reason given)"' "$TMP/ledger-paths-out.json"
+# A non-string id or duplicate_of is absent, as a non-string path is: never a crash.
+cat > "$TMP/ledger-types.json" <<'JSON'
+{"entries": [
+  {"id": ["opus-c1-1"], "disposition": "fixed", "reason": "r"},
+  {"id": "opus-c1-1", "disposition": "fixed", "reason": "r", "duplicate_of": []},
+  {"id": "opus-c1-2", "disposition": "refuted", "reason": "r", "duplicate_of": {"a": 1}}]}
+JSON
+check "a non-string id or duplicate_of is absent, not a crash" ledger "$TMP/ledger-types.json" "$TMP/ledger-types-out.json"
+check "  the entry with a list id dropped, a list or object duplicate_of null" \
+    jqt '[.entries[] | [.id, .duplicate_of]] == [["opus-c1-1",null],["opus-c1-2",null]]' "$TMP/ledger-types-out.json"
+check "  which the validator accepts" python3 -I "$VALIDATE" "$SCHEMA#ledger" "$TMP/ledger-types-out.json"
+# A duplicate is filed under its root: a chain is followed to it, and a cycle
+# with no root leaves its members roots of their own — so the stamped ledger
+# always passes the validator's semantic check, which refuses both.
+printf '%s' '[{"id":"opus-c1-1"},{"id":"opus-c1-2"},{"id":"opus-c1-3"},{"id":"opus-c1-4"},{"id":"opus-c1-5"},{"id":"openrouter-c1-1"},{"id":"openrouter-c1-2"},{"id":"openrouter-c1-3"}]' \
+    > "$TMP/dup-handed.json"
+cat > "$TMP/dup-model.json" <<'JSON'
+{"entries": [
+  {"id": "opus-c1-1", "disposition": "refuted", "reason": "r", "duplicate_of": "opus-c1-2"},
+  {"id": "opus-c1-2", "disposition": "refuted", "reason": "r", "duplicate_of": "opus-c1-3"},
+  {"id": "opus-c1-3", "disposition": "refuted", "reason": "r"},
+  {"id": "opus-c1-4", "disposition": "refuted", "reason": "r", "duplicate_of": "opus-c1-5"},
+  {"id": "opus-c1-5", "disposition": "refuted", "reason": "r", "duplicate_of": "opus-c1-4"},
+  {"id": "openrouter-c1-1", "disposition": "refuted", "reason": "r", "duplicate_of": "openrouter-c1-2"},
+  {"id": "openrouter-c1-2", "disposition": "refuted", "reason": "r", "duplicate_of": "openrouter-c1-3"},
+  {"id": "openrouter-c1-3", "disposition": "refuted", "reason": "r", "duplicate_of": "openrouter-c1-2"}]}
+JSON
+stamp ledger --model-file "$TMP/dup-model.json" --findings "$TMP/dup-handed.json" --cycle 1 --out "$TMP/dup-out.json"
+check "a duplicate chain and duplicate cycles are stamped into a ledger the validator accepts" \
+    python3 -I "$VALIDATE" "$SCHEMA#ledger" "$TMP/dup-out.json"
+check "  a chain is filed under its root" \
+    jqt '[.entries[] | select(.id | IN("opus-c1-1","opus-c1-2","opus-c1-3")) | .duplicate_of] == ["opus-c1-3","opus-c1-3",null]' "$TMP/dup-out.json"
+check "  a two-cycle, and a chain into a cycle, leave no duplicate_of" \
+    jqt '[.entries[] | select(.id | IN("opus-c1-4","opus-c1-5") or startswith("openrouter-")) | .duplicate_of] | all(. == null)' "$TMP/dup-out.json"
+check "  while a plain one-level duplicate is kept as is" \
+    jqt '.entries[1].duplicate_of == "opus-c1-1"' "$TMP/ledger.json"
 echo '{"entries": "no"}' > "$TMP/ledger-bad.json"
 refuses "a ledger with no entries list refuses" ledger "$TMP/ledger-bad.json" "$TMP/x.json"
 refuses "no ledger at all refuses" ledger "$TMP/none.json" "$TMP/x.json"

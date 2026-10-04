@@ -188,6 +188,31 @@ def envelope(args):
     })
 
 
+def root_of(fid, target_of):
+    """The root `fid`'s duplicate_of leads to: followed through every entry
+    that is itself a duplicate, to one whose duplicate_of is null or that the
+    ledger leaves out. None when it leads into a cycle, which has no root."""
+    path, node = {fid}, target_of.get(fid)
+    while node is not None:
+        if node in path:
+            return None
+        nxt = target_of.get(node)
+        if nxt is None:
+            return node
+        path.add(node)
+        node = nxt
+    return None
+
+
+def rooted(entries):
+    """`entries` with each duplicate_of resolved to its root, so no chain or
+    cycle reaches agent-review-validate's semantic check (which refuses both
+    and so the whole ledger): a chain is filed under its root, and a member of
+    a cycle with no root becomes a root of its own (duplicate_of null)."""
+    target_of = {e["id"]: e["duplicate_of"] for e in entries}
+    return [dict(e, duplicate_of=root_of(e["id"], target_of)) for e in entries]
+
+
 def ledger(args):
     try:
         handed = json.loads(Path(args.findings).read_text(encoding="utf-8"))
@@ -201,7 +226,8 @@ def ledger(args):
         raise Refusal("the referee's ledger carries no entries list")
     seen, kept, dropped = set(), [], 0
     for e in entries[:MAX_ENTRIES]:
-        if not isinstance(e, dict) or e.get("id") not in known or e["id"] in seen:
+        fid = e.get("id") if isinstance(e, dict) else None
+        if not isinstance(fid, str) or fid not in known or fid in seen:
             continue
         if e.get("disposition") not in DISPOSITIONS:
             continue
@@ -211,10 +237,10 @@ def ledger(args):
         dropped += len(named) - len(valid)
         files = valid[:MAX_FILES]
         dup = e.get("duplicate_of")
-        kept.append({"id": e["id"], "disposition": e["disposition"],
+        kept.append({"id": fid, "disposition": e["disposition"],
                      "reason": text_or(e.get("reason"), REASON_CLIP, "reason"), "files": files,
-                     "duplicate_of": dup if dup in known and dup != e["id"] else None})
-    write_json(args.out, {"v": 1, "cycle": cycle_value(args.cycle), "entries": kept})
+                     "duplicate_of": dup if isinstance(dup, str) and dup in known and dup != fid else None})
+    write_json(args.out, {"v": 1, "cycle": cycle_value(args.cycle), "entries": rooted(kept)})
     if dropped:
         print("::warning::the referee's ledger named %d path(s) the schema refuses: dropped" % dropped)
     missing = len(known - seen)
