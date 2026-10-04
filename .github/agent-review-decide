@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""What publish builds, on which parent, and whether it opens ready — decided
+by the token-less synthesis job, which ran no model (downstream-project epic #173, ledger #4,
+#16, #18, #22, #23).
+
+    agent-review-decide --dir D [--cap-verdict F] [--reasons-out R]
+
+Reads the job results and final-verify's outputs from the environment —
+never from a file a model wrote:
+
+    R_<JOB>        needs.<job>.result for each job in JOBS, `-` as `_`, upper
+                   case (R_REVIEW_C1, R_FINAL_VERIFY_CONFLICT, …)
+    BASE_SHA       the commit the run started from (github.sha)
+    FV_PARENT      the default branch commit final-verify fetched and gated on
+    FV_CANDIDATE   the candidate it chose (agent-patch or candidate-c<n>)
+    FV_CONFLICT    whether that candidate conflicted with FV_PARENT
+    FV_GATE        passed | failed | skipped, of the chosen candidate
+    FV_FALLBACK    passed | failed | none, of the implementer's patch (#18)
+    FV_REFUSED     the candidates vouch refused, comma-separated: final-verify
+                   gated the newest one it accepted, so any refusal degrades
+    FVC_GATE       passed | failed, of the resolved candidate
+
+D holds the synthesis inputs (agent-review-render layout), among them
+D/c<n>/verdict.txt, classify-c<n>'s agent-review-cycle stdout for cycles 1
+and 2; D/steps.json is written from the results. F is agent-review-cycle's
+stdout for the last cycle a referee ran, the only verdict cycle 3 has: a
+`contested=` line there names the musts still contested at the cap, which a
+human then settles (#16). F absent means no referee ran; F unreadable is a
+contest.
+
+UNVERIFIED FIXES are read off every cycle's verdict, not only the last: an
+id a cycle n verdict reports `unverified=` (marked fixed, none of its ledger
+files in that cycle's delta) stays open unless a LATER cycle m's ledger marks
+it `fixed` AND cycle m's verdict exists and does not report it unverified.
+A later cycle that left no verdict at all verifies nothing. An earlier
+finding still open reaches the later cycle's referee and classifier carried
+forward (agent-review-cycle --carry-out), so the later ledger and verdict can
+settle it — and every id is settled by its latest disposition across cycles.
+
+READINESS reads every cycle a referee ran, not only the last: a must or
+should finding of any such cycle whose latest disposition — its group
+root's, every cycle's ledger merged as agent-review-synthesis merges them —
+is unresolved (no entry) or deferred drafts the pull request, as does a
+needs_human entry in any ledger, a contest in F, an open unverified fix, and
+a must or should on the conflict resolution.
+
+stdout, one `key=value` a line, for $GITHUB_OUTPUT:
+    artifact=<candidate>  one of CANDIDATES, and never one FV_REFUSED names;
+                          agent-patch when final-verify chose nothing, since
+                          only final-verify vouches for a candidate
+    parent=<sha>          FV_PARENT when the candidate applies there (gated
+                          or resolved), else BASE_SHA — never another commit
+    degraded=true|false   a step failed or was cancelled, the gate failed,
+                          vouch refused a candidate, final-verify chose
+                          nothing, or the default branch moved and no
+                          resolution was gated
+    draft=true|false      degraded, or a finding is left to a human
+    unverified=<ids>      the fixes no cycle verified, comma-separated (may
+                          be empty): agent-review-synthesis files them apart
+                          from Fixed
+    reviewers=<names>     opus, openrouter: the cycle-1 reviews that finished
+    refereed=<n>          how many referee cycles' fixes the published patch
+                          carries (0 for the implementer's patch)
+    gated=passed|failed|none
+                          the gate of the published patch on that parent;
+                          none when no gate ran on it
+report words its issue comment from these three, never from the configuration.
+
+R, when given, receives every reason a finding is left to a human, one a
+line (the same lines go to stderr): the synthesis' draft banner.
+
+Exit 0 when decided; 1 when no candidate or parent can be, with the reason
+on stderr. Stdlib only.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+JOBS = ("review-c1", "openrouter-c1", "openrouter-refute-c1", "referee-c1", "classify-c1",
+        "review-c2", "referee-c2", "classify-c2", "review-c3", "referee-c3",
+        "final-verify", "conflict-resolve", "review-conflict", "final-verify-conflict")
+RESULTS = ("success", "failure", "cancelled", "skipped")
+CANDIDATES = ("agent-patch", "candidate-c1", "candidate-c2", "candidate-c3", "candidate-conflict")
+SHA = re.compile(r"[0-9a-f]{40}")
+CONTESTED = re.compile(r"contested=([A-Za-z0-9_, -]{1,2000})")
+UNVERIFIED = re.compile(r"unverified=([A-Za-z0-9_, -]{1,2000})")
+
+
+def env(name):
+    return os.environ.get(name, "")
+
+
+def results():
+    out = {}
+    for job in JOBS:
+        value = env("R_" + job.replace("-", "_").upper())
+        out[job] = value if value in RESULTS else "skipped"
+    return out
+
+
+def load(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def refused():
+    """The candidates final-verify's vouch refused (FV_REFUSED, comma-separated).
+    Anything in it that is not a candidate name is kept: it still says a
+    refusal happened."""
+    return {c.strip() for c in env("FV_REFUSED").split(",") if c.strip()}
+
+
+def choose(steps):
+    """(artifact, parent, degraded, gated) before the step results are counted.
+    gated is passed|failed|none, of the artifact on that parent.
+
+    Only final-verify vouches for a candidate — its manifest names the patch
+    and the base — and it gates the newest one vouch accepts. When it chose
+    nothing, nothing was vouched: the implementer's patch, which needs no
+    manifest, is the only one that may go out (publish's guards still hold it)."""
+    parent, conflict = env("FV_PARENT"), env("FV_CONFLICT")
+    if not SHA.fullmatch(parent) or conflict not in ("true", "false"):
+        return "agent-patch", env("BASE_SHA"), True, "none"
+    degraded = bool(refused())
+    if conflict == "false":
+        artifact, gate = env("FV_CANDIDATE"), env("FV_GATE")
+        gated = {"passed": "passed", "failed": "failed"}.get(gate, "none")
+        if gate == "failed":
+            # #18: the implementer's patch, gated once, only when it passed.
+            steps["final-verify"] = "failure"
+            if env("FV_FALLBACK") == "passed":
+                artifact, gated = "agent-patch", "passed"
+        return artifact, parent, degraded, gated
+    if steps["conflict-resolve"] == "success" and steps["final-verify-conflict"] in ("success", "failure") \
+            and env("FVC_GATE") in ("passed", "failed"):
+        if env("FVC_GATE") != "passed":
+            steps["final-verify-conflict"] = "failure"
+        return "candidate-conflict", parent, degraded, env("FVC_GATE")
+    # The default branch moved and no resolution was gated on it: the candidate goes out on
+    # the commit it was built on, never re-parented silently (#23).
+    return env("FV_CANDIDATE"), env("BASE_SHA"), True, "none"
+
+
+def refereed(artifact):
+    """How many referee cycles' fixes the published patch carries: candidate-c<n>
+    carries n, a resolution carries those of the candidate it resolved, the
+    implementer's patch none."""
+    name = env("FV_CANDIDATE") if artifact == "candidate-conflict" else artifact
+    m = re.fullmatch(r"candidate-c([123])", name)
+    return int(m.group(1)) if m else 0
+
+
+def latest_entries(d):
+    """id → the latest ledger's entry for it, every cycle's ledger merged the
+    way agent-review-synthesis's final_entries merges them: a later cycle's
+    entry for an id replaces an earlier one's."""
+    entries = {}
+    for n in (1, 2, 3):
+        for entry in load(d / ("c%d" % n) / "fix-ledger.json").get("entries") or []:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                entries[entry["id"]] = entry
+    return entries
+
+
+def root_of(fid, entries, known):
+    """`duplicate_of` followed to a finding with no target among the known
+    ones; a loop is filed under its smallest id (agent-review-synthesis's
+    root_of)."""
+    path = [fid]
+    while True:
+        target = (entries.get(path[-1]) or {}).get("duplicate_of")
+        if not isinstance(target, str) or target not in known:
+            return path[-1]
+        if target in path:
+            return min(path[path.index(target):])
+        path.append(target)
+
+
+def open_findings(d, steps):
+    """id → `unresolved`|`deferred` for every must/should finding of every
+    cycle a referee ran whose latest disposition — its group root's, across
+    every cycle's ledger — leaves it open. A cycle no referee ran (the kill
+    switch) settles nothing and is not counted here: its findings are
+    reported, and the run is degraded when the referee failed."""
+    reviewed = [("c%d/opus/envelope.json" % n) for n in (1, 2, 3) if steps["referee-c%d" % n] == "success"]
+    if steps["referee-c1"] == "success":
+        reviewed.append("c1/openrouter/envelope.json")
+    severities = {}
+    for rel in reviewed:
+        for f in load(d / rel).get("findings") or []:
+            if isinstance(f, dict) and isinstance(f.get("id"), str):
+                severities.setdefault(f["id"], f.get("severity"))
+    entries = latest_entries(d)
+    known = set(severities) | set(entries)
+    out = {}
+    for fid, severity in severities.items():
+        if severity not in ("must", "should"):
+            continue
+        entry = entries.get(root_of(fid, entries, known)) or {}
+        disposition = entry.get("disposition") or "unresolved"
+        if disposition not in ("fixed", "refuted", "needs_human"):
+            out[fid] = disposition if disposition == "deferred" else "unresolved"
+    return out
+
+
+def read_verdict(path):
+    """The text of a verdict file, or None when there is none or it cannot be
+    read. A symbolic link is never followed: layout skips them too."""
+    if not path or not os.path.lexists(path) or os.path.islink(path):
+        return None
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def unverified_in(text):
+    ids = set()
+    for line in text.splitlines():
+        m = UNVERIFIED.fullmatch(line.strip())
+        if m:
+            ids.update(i.strip() for i in m.group(1).split(",") if i.strip())
+    return ids
+
+
+def cycle_verdicts(d, steps, cap_verdict):
+    """n → the ids cycle n's verdict reports unverified, or None when cycle n
+    left no readable verdict, for every cycle a referee ran. Cycles 1 and 2
+    have their classifier's; the last such cycle also has F, the only one
+    cycle 3 gets."""
+    ran = [n for n in (1, 2, 3) if steps["referee-c%d" % n] == "success"]
+    out = {}
+    for n in ran:
+        texts = [read_verdict(d / ("c%d" % n) / "verdict.txt")] if n < 3 else []
+        if n == ran[-1]:
+            texts.append(read_verdict(cap_verdict))
+        texts = [t for t in texts if t is not None]
+        out[n] = set().union(*(unverified_in(t) for t in texts)) if texts else None
+    return out
+
+
+def open_unverified(d, steps, cap_verdict):
+    """id → the first cycle that reported it unverified, for every such id the
+    latest later cycle answering it did not settle. That cycle answers through
+    the id's group root in its own ledger — the classifier's reading, never the
+    member's own entry — and settles it with a `fixed` its verdict (which must
+    exist) does not report unverified, or with a `refuted` (a refuted must stays
+    open through open_findings and the cap's `contested=`)."""
+    verdicts = cycle_verdicts(d, steps, cap_verdict)
+    ledgers = {n: {e["id"]: e for e in load(d / ("c%d" % n) / "fix-ledger.json").get("entries") or []
+                   if isinstance(e, dict) and isinstance(e.get("id"), str)} for n in verdicts}
+    out = {}
+    for n in sorted(verdicts):
+        for fid in sorted(verdicts[n] or ()):
+            settled = False
+            for m in sorted(k for k in verdicts if k > n):
+                if fid not in ledgers[m]:
+                    continue
+                root = root_of(fid, ledgers[m], set(ledgers[m]))
+                disposition = (ledgers[m].get(root) or {}).get("disposition")
+                reported = verdicts[m] is None or fid in verdicts[m] or root in verdicts[m]
+                settled = disposition == "refuted" or (disposition == "fixed" and not reported)
+            if not settled:
+                out.setdefault(fid, n)
+    return out
+
+
+def human_reasons(d, steps, cap_verdict, unverified):
+    reasons = []
+    # No file: no referee ran, so no cap was reached. A file that cannot be
+    # read is a contest, not a pass.
+    if cap_verdict and os.path.lexists(cap_verdict):
+        try:
+            text = Path(cap_verdict).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = "contested=unreadable"
+        for line in text.splitlines():
+            m = CONTESTED.fullmatch(line.strip())
+            if m:
+                reasons.append("a must still contested at the cycle cap (%s)" % m.group(1)[:200])
+    for fid, n in sorted(unverified.items()):
+        reasons.append("a finding marked fixed whose files the cycle-%d delta never touched (%s)" % (n, fid[:80]))
+    for n in (1, 2, 3):
+        entries = load(d / ("c%d" % n) / "fix-ledger.json").get("entries") or []
+        if any(isinstance(e, dict) and e.get("disposition") == "needs_human" for e in entries):
+            reasons.append("a finding the cycle-%d referee left to a human" % n)
+    for fid, disposition in sorted(open_findings(d, steps).items()):
+        reasons.append("a must or should finding whose latest disposition is %s (%s)" % (disposition, fid[:80]))
+    if any(isinstance(f, dict) and f.get("severity") in ("must", "should")
+           for f in load(d / "conflict" / "opus" / "envelope.json").get("findings") or []):
+        reasons.append("a must or should finding on the conflict resolution, which no referee settles")
+    return sorted(set(reasons))
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="agent-review-decide", add_help=False)
+    p.add_argument("--dir", required=True)
+    p.add_argument("--cap-verdict")
+    p.add_argument("--reasons-out")
+    try:
+        args = p.parse_args(argv)
+    except SystemExit:
+        return 1
+    d = Path(args.dir)
+    steps = results()
+    artifact, parent, degraded, gated = choose(steps)
+    if artifact not in CANDIDATES or not SHA.fullmatch(parent or ""):
+        sys.stderr.write("refused: no candidate or parent could be decided\n")
+        return 1
+    if artifact in refused():
+        sys.stderr.write("refused: final-verify's vouch refused %s, and it was still chosen\n" % artifact)
+        return 1
+    reviewers = [name for name, job in (("opus", "review-c1"), ("openrouter", "openrouter-c1"))
+                 if steps[job] == "success"]
+    degraded = degraded or any(v in ("failure", "cancelled") for v in steps.values())
+    unverified = open_unverified(d, steps, args.cap_verdict)
+    reasons = human_reasons(d, steps, args.cap_verdict, unverified)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "steps.json").write_text(json.dumps(steps, indent=2) + "\n", encoding="utf-8")
+        if args.reasons_out:
+            Path(args.reasons_out).write_text("".join(r + "\n" for r in reasons), encoding="utf-8")
+    except OSError as exc:
+        sys.stderr.write("refused: steps.json or the reasons could not be written (%s)\n" % type(exc).__name__)
+        return 1
+    print("artifact=%s\nparent=%s\ndegraded=%s\ndraft=%s\nunverified=%s\nreviewers=%s\nrefereed=%d\ngated=%s"
+          % (artifact, parent, str(degraded).lower(), str(degraded or bool(reasons)).lower(),
+             ",".join(sorted(unverified)), ",".join(reviewers), refereed(artifact), gated))
+    for reason in reasons:
+        sys.stderr.write("needs a human: %s\n" % reason)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
