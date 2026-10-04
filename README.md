@@ -23,7 +23,9 @@ agent lane is wanted — the seeded files that carry project values: the lane's
 allowlists under `.github/` and the workflows' toolchain blocks. The lane also
 needs a GitHub App of the project's own and an `agent-lane` environment holding
 its key (`docs/agent-loop.md` § The GitHub App); it refuses to run until both
-exist. An issue written English then French, as `AGENTS.md` step 9 asks, can
+exist, and until the toolchain blocks of its review-before-publish jobs are
+filled in too — the final gate's always, the referees' unless the review cycles
+are turned off (`docs/agent-loop.md` § Review before publish). An issue written English then French, as `AGENTS.md` step 9 asks, can
 carry its bug reproduction in both languages.
 `codegraph install` is once per machine; `codegraph init` once per clone, worth
 running when the clone has real code in it. `AGENTS.md` § Setup is the source of
@@ -74,8 +76,8 @@ that only apply to one tool.
 | `.skeleton/` | `sync` ports the skeleton into a project; `manifest` says what it owns and what it only seeds |
 | `.github/workflows/gate.yml` | CI — calls those two targets, plus an `action pins` job that resolves every action's tag comment |
 | `.github/scripts/` | The repository checks: relative markdown links (`make check-docs`) and action pins (`make check-actions`) |
-| `.github/workflows/agent-*.yml` | The agent lane: one labelled issue becomes one pull request, opened with the lane's GitHub App so its CI runs, `verify-ci` checking it started; resync keeps open lane pull requests merged with the default branch |
-| `.github/agent-*` | The lane's scripts and data — the write boundary, and the migration check that holds listed directories to added files only |
+| `.github/workflows/agent-*.yml` | The agent lane: one labelled issue becomes one pull request — reviewed by two model families, refereed, fixed and gated before it exists, then opened with the lane's GitHub App so its CI runs, with one synthesis comment saying who found what, `verify-ci` checking its CI started; resync keeps open lane pull requests merged with the default branch |
+| `.github/agent-*` | The lane's scripts and data — the write boundary, the migration check that holds listed directories to added files only, and review before publish's classifier, stamp, synthesis and the class map a project tunes |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge; `.claude/settings.json` also denies `Read` on credential paths |
 | `docs/guards.md`, `docs/secret-dump-guard.md` | How those guards work, and what they deliberately do not cover |

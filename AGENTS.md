@@ -239,8 +239,13 @@ The bounds, stated rather than discovered:
   signal to do that diff. The lane's move to its GitHub App reaches an existing
   project this way: `gate.yml` and `agent-implement.yml` change by hand, and
   the App and its environment are set up once (`docs/agent-loop.md` § The
-  GitHub App). `agent-resync.yml` carries no toolchain and is owned, so it
-  arrives whole, and runs nothing until `AGENT_APP_CLIENT_ID` is set.
+  GitHub App). Review before publish arrives the same way: the new job graph
+  is a hand diff of `agent-implement.yml`, plus the referee and final-gate
+  toolchain blocks, and the lane refuses every run until the final gate's is
+  filled, and the referees' unless the review cycles are off
+  (`docs/agent-loop.md` § Upgrading a synced project). `agent-resync.yml`
+  carries no toolchain and is owned, so it arrives whole, and runs nothing
+  until `AGENT_APP_CLIENT_ID` is set.
 - **`.claude/settings.json` is seeded**, so the secret-dump guard arrives
   without its registration or its `Read` deny rules: an installed, inert
   guard. `make doctor` fails until the project adds the registration from the
@@ -261,7 +266,7 @@ section of this file is growing into reference material, it belongs in a doc.
 | `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
-| `docs/agent-loop.md` | The autonomous agent loop: bootstrap, the lane's GitHub App, which job holds which credential, which model runs where, the implementers, epic mode, the two reviews, the migration check, keeping lane pull requests current, caps, token rotation, what is deliberately not guarded |
+| `docs/agent-loop.md` | The autonomous agent loop: bootstrap, the lane's GitHub App, which job holds which credential, which model runs where, the implementers, epic mode, review before publish, the migration check, keeping lane pull requests current, caps, token rotation, what is deliberately not guarded |
 
 The project's own docs are listed in § Project docs.
 
@@ -1576,8 +1581,8 @@ not by editing the script.
 
 One labelled issue becomes one pull request, opened in CI, never merged. The
 mechanism is `.github/workflows/agent-implement.yml`; the operational detail —
-bootstrap, which job holds which credential, the implementers, epic mode, the
-two automated reviews, caps, the rotation across up to four subscription token
+bootstrap, which job holds which credential, the implementers, epic mode,
+review before publish, caps, the rotation across up to four subscription token
 slots — is `docs/agent-loop.md`. This section is the contract.
 
 **`agent:go` is the only authorisation to write code.** The workflow requires
@@ -1588,9 +1593,22 @@ repository content — a fixture, a vendored doc, a merged outside contribution 
 being laundered into an issue body and executed.
 
 **Everything is decided before any model runs.** A first job, `route`, runs no
-model and no project code: it reads the labels, the credentials, the epic plan,
-the issue contract and the lane's readiness, and only then picks the token slot.
+model and no project code: it reads the labels, the credentials, the review
+loop's bounds, the epic plan, the issue contract and the lane's readiness, and
+only then picks the token slot.
 Every refusal there is reported on the issue as costing no model time.
+
+**Nothing is published before it is reviewed, refereed and gated.** A
+finished run's patch is reviewed in parallel by the review model and by an
+OpenRouter model of another family, which also refutes the first's findings; a
+referee on the review model checks every finding against the code and fixes
+what survives; a script, never the referee, decides from the diff whether
+another cycle is owed, up to `AGENT_REVIEW_MAX_CYCLES`; and a job with no model
+runs `gate.yml`'s commands on the exact tree and parent to be published. Only
+then does `publish` push once and post one synthesis comment. **The pull
+request opens ready only when all of that completed**; a failed step, a failed
+gate or a finding left to a human opens it as a draft that says why
+(`docs/agent-loop.md` § Review before publish).
 
 **The lane pushes as a GitHub App of the project's own**, so its pull requests
 get CI like a human's. A clone sets it up once — the `AGENT_APP_CLIENT_ID`
@@ -1664,14 +1682,15 @@ sentence claiming an absent guarantee is the failure § Conventions names first.
 | a `## Tests to land` section with content — on the issue, or on each lot of an epic — checked **before** the model is invoked | that the tests named are the tests landed |
 | a `## Reproduction` owes a RED run: its near misses, an empty one and a duplicate are refused before any spend, and so is one on an epic's body; the run is refused before the model when the implementer grants no test command (`AGENT_CAN_RUN_TESTS`), and after it when a model step that finished left the RED record empty — an unfinished one is published as a draft that says no RED run was held | that the RED run fails at the pre-fix commit, and whether the input that must remain allowed is there |
 | `.agent/commit-type`, when present, is exactly one of the eight types — read before the reviews are paid for, and again in `publish` | that the type is the right one, and what the diff does to production code, test contents and coverage |
+| a pull request opens ready only when review before publish completed — every step succeeded, the final gate passed on what is published, and no `must` or `should` is left unresolved, deferred, unverified, contested at the cap or to a human; whether another cycle is owed is read off the diff by `.github/agent-review-cycle` and the class map, never off the referee; provenance in every envelope, ledger and manifest is stamped by a step that runs no model | whether a referee's fix or refutation is right — a refuted `should` ends on the referee's word, and the reviewers are models; under `AGENT_REVIEW_MAX_CYCLES=0` the cycle-1 findings are reported and not acted on, and do not draft the pull request |
 | a non-empty pull request body from a model step that finished; an unfinished one gets a fixed stand-in line | that the body carries both languages and the three sections |
 | the write boundary below, and in a directory `.github/agent-migrations` lists, added migrations only; for an epic, every path owned by exactly one built lot, listed in `.github/agent-integrator-paths`, or claimed for one lot under the rules of `docs/agent-loop.md` § Epic mode | whether each lot is complete — the lane closes one whose owned paths the patch touches, however much of its brief that is |
 | only the lane's own lines close an issue: the model's closing keywords are neutralised in its text and in every field the lane quotes; the epic closes only when nothing it lists is open as the body is composed | whether anything it lists was reopened before the merge, and every closing form GitHub accepts that the rewrite does not know |
 | the push and the pull request are the App's, its token minted after every guard has passed, with contents and pull-requests write only; its key is a secret of the `agent-lane` environment, which only `publish` and resync name; resync pushes no merge whose `.github/` differs from the default branch's | that the App, its permissions and the environment are set up as `docs/agent-loop.md` § The GitHub App says |
 | no Anthropic or OpenRouter key shape, verbatim, under `.agent/` or in the patch | anything encoded or split; what the model's grant exposes (`docs/agent-loop.md` § What the model may do) |
 | every model-written body posted on the pull request is neutralised — no image fetched, no raw HTML, no mention that pings | what the text says |
-| that the project gate is **filled in** (`make gate-ready`), the allowlist non-empty, and the implementer's toolchain configured — checked before the model, because `gate.yml` skips `make all` and reports success while the gate is not | that the gate, once it runs, is testing anything |
-| nothing about the gate's **verdict** | **a green gate on a bot pull request is not evidence.** The agent writes the tests, and a test runner's configuration lives in the test root it is allowed to write — a three-line `conftest.py` makes a failing suite exit 0. This is true of any contributor's pull request, human or not; it is why review exists. Read the test and configuration files the diff adds |
+| that the project gate is **filled in** (`make gate-ready`), the allowlist non-empty, and the implementer's and the review loop's toolchains configured — checked before the model, because `gate.yml` skips `make all` and reports success while the gate is not | that the gate, once it runs, is testing anything |
+| the gate's **verdict** decides draft or ready, and nothing else: `final-verify` runs `gate.yml`'s commands before publish, and a failure opens a draft whose synthesis says **Gate failed** | **a green gate on a bot pull request is not evidence.** The agent writes the tests, and a test runner's configuration lives in the test root it is allowed to write — a three-line `conftest.py` makes a failing suite exit 0. This is true of any contributor's pull request, human or not; it is why review exists. Read the test and configuration files the diff adds |
 
 The unenforced half needs the project's own path layout and coverage tooling,
 neither of which a skeleton has. `docs/agent-loop.md` carries it as work not yet
@@ -1681,8 +1700,9 @@ built rather than as a guarantee.
 
 step 9 in full — English then French, the three mandatory sections — as the
 prompt asks and nothing checks; for an issue owing one, the RED run with its
-command and exit status; and two comments, the automated reviews
-(`docs/agent-loop.md` § The second review). The RED run is kept in the
+command and exit status; and one comment, the synthesis of review before
+publish — which reviewer found what, and what became of it
+(`docs/agent-loop.md` § The synthesis comment). The RED run is kept in the
 `agent-patch` workflow **artefact** with 90-day retention. It is an artefact
 rather than a log reference because a log link is not a record: retention policy
 can be shortened org-wide, and an artefact is downloadable rather than something
@@ -1691,18 +1711,26 @@ model: its closing lines, and for an epic the lots not built with their reasons,
 under a caution when the epic is only partly built.
 
 A pull request is opened as a **draft** when the OpenCode implementer built it,
-since that path has not run live, and when the run did not finish.
+since that path has not run live, when the run did not finish, and when review
+before publish did not complete — the draft is the human's to promote with
+`gh pr ready` once they have read why.
 
-**The bot does not run `make all`.** `publish` opens the pull request with the
-App's token, so `gate.yml`'s own `pull_request` run starts on it as on a
-human's, and that run is the run of record. Keeping it there is what stops a
-second copy of that workflow's toolchain setup drifting from the first.
-`verify-ci` only watches it start, and `report` says on the issue whether it
-did. It runs model-written code with no approval click and a read token it does
-not persist, and it runs after the pull request opens: a red gate is visible,
-not prevented. `agent-resync.yml` then keeps every open lane pull request
-merged with the default branch, so the gate keeps testing it against what it
-would merge into.
+**The gate runs twice, once before the pull request exists.** `final-verify`
+runs `gate.yml`'s commands — its `make harness`, its `make all` once `make
+gate-ready` says the gate is filled in, its action-pin check — on the exact
+tree and parent `publish` will push, with no model and no write token on the
+runner. The structural suite holds the commands equal to `gate.yml`'s; the
+job's toolchain block is the project's copy of `gate.yml`'s setup, which
+nothing checks against it — the one seam a project keeps in step by hand. A
+failure there makes the pull request a draft, not a refusal. Then `publish` opens the pull request with the App's
+token, so `gate.yml`'s own `pull_request` run starts on it as on a human's, and
+that run is the run of record — the one branch protection reads, on the merge
+with the default branch as it then stands. `verify-ci` only watches it start,
+and `report` says on the issue whether it did. Both runs execute model-written
+code with no approval click and a read token they do not persist.
+`agent-resync.yml` then keeps every open lane pull request merged with the
+default branch, so the gate keeps testing it against what it would merge
+into.
 
 A run of record means something only where the gate exists, so **the lane
 refuses to start until it does**. `gate.yml` skips `make all` and reports
@@ -1724,9 +1752,10 @@ whole class of PRs is not is worse than a rule with a stated bound:
 | ------- | ------------------------- |
 | step 1's Codex plan challenge | the issue is the plan — for an epic, the epic and its lot briefs — and a human wrote or promoted it |
 | step 2's lot machinery, for an epic | the lots are built by sub-agents inside one run, on one runner, one credential, one time budget and one shared working tree, each reviewed once by a read-only Claude sub-agent with no cross-challenge. **The assembled diff is built in lots, so the standing `full-review` of it in § Review cycle applies before it merges**, driven by a human |
-| step 3's fast loop | there is no author at a terminal; `gate.yml`'s `pull_request` run is the only run, after the PR opens |
+| step 3's fast loop | there is no author at a terminal; the referees run the tests their fixes touch, `final-verify` runs the gate's commands before the PR exists, and `gate.yml`'s `pull_request` run follows once it is open |
+| step 4's review cycle, driven by the agent holding the plan | review before publish runs it in CI: two reviewers of two families and a cross-challenge in cycle 1, a referee on the review model that settles every finding, and the re-review rule of § Review cycle mechanised by `.github/agent-review-cycle` over the diff and the project's class map, within `AGENT_REVIEW_MAX_CYCLES` — at most three cycles, as here |
 | step 7's single hand-written commit | the bot lands one machine-written commit, typed from `.agent/commit-type` (`feat` when absent); the message names the issue, the SHA of the body the workflow validated and handed to the model, and for an epic the SHA-256 of each lot's brief |
-| The standing threshold in § full-review | a routine refactor trips it and there is no second reviewer in CI. **A bot PR over that threshold gets one before it merges**, driven by a human. The two automated reviews the lane posts as comments do not count: each is one model, one pass, no cross-challenge, and neither gates anything |
+| The standing threshold in § full-review | a routine refactor trips it, and review before publish approximates `full-review` rather than equals it: cycles 2 and 3 are one model, the OpenRouter reviewer reads only what the script sends it, and no human referees the referee. **A bot PR over that threshold gets a `full-review` before it merges**, driven by a human; review before publish does not count as one, though its synthesis comment is where that review starts |
 
 Nothing about § Land is skipped. **Merging is the human's**, and a bot PR is no
 different from any other. The lane's `Closes` lines take effect only through

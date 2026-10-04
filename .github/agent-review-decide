@@ -18,7 +18,9 @@ never from a file a model wrote:
     FV_FALLBACK    passed | failed | none, of the implementer's patch (#18)
     FV_REFUSED     the candidates vouch refused, comma-separated: final-verify
                    gated the newest one it accepted, so any refusal degrades
-    FVC_GATE       passed | failed, of the resolved candidate
+    FVC_GATE       passed | failed, of the resolved candidate; refused when its
+                   stamp did not vouch for it — never chosen then: choose()
+                   takes the resolution on passed or failed alone
 
 D holds the synthesis inputs (agent-review-render layout), among them
 D/c<n>/verdict.txt, classify-c<n>'s agent-review-cycle stdout for cycles 1
