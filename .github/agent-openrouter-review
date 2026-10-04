@@ -25,7 +25,7 @@ off the list, `anthropic/*`, or an allowlist missing, malformed or empty is
 exit 1 with nothing sent; GITHUB_REPOSITORY names the X-Title;
 OPENROUTER_BASE_URL and OPENROUTER_TIMEOUT_S are for the tests only.
 
-Stdlib only: the job installs nothing. docs/agent-loop.md § The second review.
+Stdlib only: the job installs nothing. docs/agent-loop.md § Cycle 1: two reviewers, two families.
 """
 import argparse
 import hashlib
