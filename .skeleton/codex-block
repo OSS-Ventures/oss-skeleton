@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Put the skeleton's Codex rules block into a project's Codex rules file.
+
+    codex-block <skeleton-rules> <project-rules>
+    codex-block --check <skeleton-rules> <project-rules>
+
+The skeleton's rules file carries its rules between a BEGIN_MARKER line and an
+END_MARKER line, each exactly that, a whole line. The project's file is printed
+on stdout with its own block replaced by the skeleton's. Lines outside the
+project's block are the project's and are printed verbatim, before and after
+it. Nothing is ever written; .skeleton/sync writes stdout to the file.
+
+The block holds the skeleton's rules and nothing generated: a project's own
+command rules go below the end marker, kept in step with its
+.claude/settings.json by hand (AGENTS.md § Codex). project.json's
+command_permissions is the CI lane's grant source only; mirroring it here would
+let local Codex auto-allow what local Claude Code still prompts for.
+
+Replacing a block drops every line of the project's old block that the new one
+does not carry. Each dropped line is listed on stderr, and when one is a guard
+(is_guard: a decision other than the string literal "allow"), nothing is printed
+on stdout and the helper exits 2 — a forbidden or prompt rule a project put
+inside the block would otherwise vanish on the next sync. A rule with no
+decision is Codex's default, allow, and is only listed.
+
+A project file with no marker at all is converted, once: every line identical
+to a line of the new block moves into it, except blank and bare `#` lines
+(is_trivia), which stay where they are; every other line stays outside, in
+order, below the block. Moved and kept lines are listed on stderr, so the human
+sees what the conversion decided.
+
+--check prints nothing and exits 0 when the project file already equals that
+output, or prints one line and exits 1 when it does not; a refusal is exit 2 in
+both modes.
+
+Exit 2 on: a wrong argument count; an unreadable or non-UTF-8 file; markers
+missing from the skeleton file; markers duplicated, unbalanced or out of order
+in either file; a line shaped like a marker but not exactly one
+(NEAR_MARKER_RE: indented, a trailing space or CR, no space after `#`); a
+dropped guard.
+
+Lines are split on LF only; a file without a final LF gains one in the output.
+"""
+
+import re
+import sys
+
+BEGIN_MARKER = "# skeleton:begin"
+END_MARKER = "# skeleton:end"
+NEAR_MARKER_RE = re.compile(r"[ \t]*#[ \t]*skeleton:(begin|end)[ \t\r]*")
+DECISION_RE = re.compile(r"\bdecision\s*=\s*([^,)]*)")
+ALLOW_LITERALS = ('"allow"', "'allow'")
+
+EXIT_OK = 0
+EXIT_DIFFERENT = 1
+EXIT_ERROR = 2
+
+
+class BlockError(Exception):
+    pass
+
+
+def read_text(path):
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError as err:
+        raise BlockError("%s: cannot read: %s" % (path, err.strerror))
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise BlockError("%s: not UTF-8 (byte %d)" % (path, err.start))
+
+
+def split_lines(text):
+    """LF-split lines, without the empty string a final LF leaves."""
+    lines = text.split("\n")
+    return tuple(lines[:-1] if lines[-1] == "" else lines)
+
+
+def find_markers(lines, path):
+    """Return (begin, end) indexes, or None when the file has no marker at all."""
+    begins, ends = [], []
+    for number, line in enumerate(lines):
+        if line == BEGIN_MARKER:
+            begins.append(number)
+        elif line == END_MARKER:
+            ends.append(number)
+        elif NEAR_MARKER_RE.fullmatch(line):
+            raise BlockError("%s:%d: %r is shaped like a marker but is not exactly %r or %r"
+                             % (path, number + 1, line, BEGIN_MARKER, END_MARKER))
+    if not begins and not ends:
+        return None
+    if len(begins) != 1 or len(ends) != 1:
+        raise BlockError("%s: needs exactly one %r line and one %r line, found %d and %d"
+                         % (path, BEGIN_MARKER, END_MARKER, len(begins), len(ends)))
+    if ends[0] < begins[0]:
+        raise BlockError("%s:%d: %r comes before %r" % (path, ends[0] + 1, END_MARKER, BEGIN_MARKER))
+    return begins[0], ends[0]
+
+
+def skeleton_block(path):
+    lines = split_lines(read_text(path))
+    markers = find_markers(lines, path)
+    if markers is None:
+        raise BlockError("%s: the skeleton rules file has no %r / %r block" % (path, BEGIN_MARKER, END_MARKER))
+    begin, end = markers
+    return lines[begin + 1:end]
+
+
+# --- output ------------------------------------------------------------------------
+
+def is_trivia(line):
+    return line.strip() in ("", "#")
+
+
+def is_guard(line):
+    """A non-comment line setting a decision other than the string literal allow."""
+    if line.lstrip().startswith("#"):
+        return False
+    return any(match.group(1).strip() not in ALLOW_LITERALS for match in DECISION_RE.finditer(line))
+
+
+def numbered(lines, first):
+    return tuple((number, line) for number, line in enumerate(lines, first))
+
+
+def compose(block, project_lines, project_path):
+    """Return (output lines, notices, guards dropped)."""
+    wrapped = (BEGIN_MARKER,) + block + (END_MARKER,)
+    block_set = set(block)
+    markers = find_markers(project_lines, project_path)
+    if markers is not None:
+        begin, end = markers
+        old = numbered(project_lines[begin + 1:end], begin + 2)
+        dropped = tuple((n, line) for n, line in old if line not in block_set and not is_trivia(line))
+        notices = tuple(("dropped from the block", n, line) for n, line in dropped)
+        guards = tuple((n, line) for n, line in dropped if is_guard(line))
+        return project_lines[:begin] + wrapped + project_lines[end + 1:], notices, guards
+    rows = numbered(project_lines, 1)
+    moved = tuple((n, line) for n, line in rows if line in block_set and not is_trivia(line))
+    moved_numbers = {n for n, _ in moved}
+    kept = tuple((n, line) for n, line in rows if n not in moved_numbers)
+    notices = (tuple(("moved into the block", n, line) for n, line in moved)
+               + tuple(("kept outside the block", n, line) for n, line in kept if not is_trivia(line)))
+    return wrapped + tuple(line for _, line in kept), notices, ()
+
+
+def build(skeleton_path, project_path):
+    block = skeleton_block(skeleton_path)
+    project_text = read_text(project_path)
+    lines, notices, guards = compose(block, split_lines(project_text), project_path)
+    return "".join(line + "\n" for line in lines), project_text, notices, guards
+
+
+USAGE = "usage: codex-block [--check] <skeleton-rules> <project-rules>"
+
+
+def run(argv):
+    check = bool(argv) and argv[0] == "--check"
+    args = argv[1:] if check else argv
+    if len(args) != 2 or any(a.startswith("-") for a in args):
+        raise BlockError(USAGE)
+    output, current, notices, guards = build(*args)
+    if guards:
+        for number, line in guards:
+            print("codex-block: %s:%d: a non-allow rule inside the block would be dropped: %s"
+                  % (args[1], number, line), file=sys.stderr)
+        raise BlockError("%s: refusing to drop a non-allow rule from the skeleton block; move it below %r first"
+                         % (args[1], END_MARKER))
+    if check:
+        if output == current:
+            return EXIT_OK
+        print("codex-block: %s differs from the skeleton block" % args[1])
+        return EXIT_DIFFERENT
+    for what, number, line in notices:
+        print("codex-block: %s (%s:%d): %s" % (what, args[1], number, line), file=sys.stderr)
+    sys.stdout.write(output)
+    return EXIT_OK
+
+
+def main(argv):
+    try:
+        return run(argv)
+    except BlockError as err:
+        print("codex-block: %s" % err, file=sys.stderr)
+    except OSError as err:
+        print("codex-block: %s: %s" % (err.filename or "", err.strerror), file=sys.stderr)
+    return EXIT_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
