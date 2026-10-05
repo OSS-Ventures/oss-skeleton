@@ -43,10 +43,46 @@ check "…while the same keyword after the fence is" eq "$(refs $'~~~\nCloses #1
 check "a shorter fence inside a longer one does not close it" eq "$(refs $'````\n```\nCloses #13\n````\nCloses #12')" "12"
 check "a keyword in an HTML comment is not read" eq "$(refs $'<!-- Closes #13 -->')" ""
 check "…while the same keyword outside it is, the comment spanning lines" eq "$(refs $'<!--\nCloses #13\n-->\nCloses #12')" "12"
+# Everything refs returns must be a closing form GitHub honours: dropping a
+# span or a comment never makes a keyword and a number adjacent that were not.
+check "a code span between the keyword and the number does not join them" eq "$(refs 'Fixes `x` #3')" ""
+check "an HTML comment between them does not join them" eq "$(refs 'Fixes <!-- a>b --> #13')" ""
+check "…nor one spanning lines" eq "$(refs $'Fixes <!--\nx\n--> #14')" ""
+check "…nor a span after a span" eq "$(refs 'see `x` Closes `y` #15')" ""
+check "a span before the keyword does not make it one" eq "$(refs 'pre`x`Closes #16')" ""
+check "…while a human list beside nothing stripped still reads whole" eq "$(refs 'Closes #5, #6')" "5 6"
+check "…and a keyword on the line after a code span still reads" eq "$(refs $'Quoting `x` here\nFixes #7')" "7"
+# The lane's own pr_body, through the same refs the workflow runs: the model's
+# "Fixes `the bug` #42" is not rewritten by neutralised(), as GitHub does not
+# close on it, so refs must not read it either.
+composed() {
+    (cd / && python3 -I -c '
+import importlib.util, sys
+from importlib.machinery import SourceFileLoader
+sys.dont_write_bytecode = True
+loader = SourceFileLoader("pe", sys.argv[1])
+pe = importlib.util.module_from_spec(importlib.util.spec_from_loader("pe", loader))
+loader.exec_module(pe)
+sys.stdout.write(pe.pr_body(["**Issue #1**", "Closes #1"], sys.argv[2]))' "$HERE/agent-plan-epic" "$1") |
+        python3 -I "$SCRIPT" refs | tr '\n' ' ' | sed 's/ $//'
+}
+check "a lane body whose model text says Fixes \`the bug\` #42 closes only the lane's #1" eq "$(composed 'Done. Fixes `the bug` #42')" "1"
+check "…while a model closer the lane rewrites is not read either" eq "$(composed 'Done. Fixes #42')" "1"
+# An indented code block is code to GitHub; an indented line continuing a
+# paragraph or a list item is not.
+check "an indented code block at the start of the body is not read" eq "$(refs $'    Closes #42')" ""
+check "…nor one after a blank line" eq "$(refs $'Notes:\n\n    Closes #42\n\nCloses #8')" "8"
+check "…nor one indented by a tab" eq "$(refs $'Notes:\n\n\tCloses #42')" ""
+check "…nor one right after a fenced block" eq "$(refs $'text\n```\nx\n```\n    Closes #42')" ""
+check "…nor one nested deep enough inside a list item" eq "$(refs $'- a\n\n      Closes #42')" ""
+check "a list item still reads" eq "$(refs $'- Closes #8')" "8"
+check "a normal line still reads" eq "$(refs $'Some text\nCloses #9')" "9"
+check "an indented line continuing a paragraph still reads" eq "$(refs $'Some text\n    Closes #10')" "10"
+check "an indented paragraph inside a list item still reads" eq "$(refs $'- a\n\n    Closes #11')" "11"
 check "a body naming nothing prints no number and succeeds" eq "$(printf 'no keyword here' | python3 -I "$SCRIPT" refs | tr -d '[:space:]'; echo "rc=${PIPESTATUS[1]}")" "rc=0"
 check "an unknown subcommand is refused" bash -c '! python3 -I "$1" frobnicate </dev/null' _ "$SCRIPT"
 
-# The fake gh: issue states in $TMP/state/<n> (open|closed|closed:<reason>|pr),
+# The fake gh: issue states in $TMP/state/<n> (open|closed|closed:<reason>|pr|pr:merged|pr:closed),
 # parents in $TMP/parent/<n> (a number, or <owner/repo>:<number>), sub-issues in
 # $TMP/subs/<epic> (space-separated numbers), bodies in $TMP/body/<n>. Every close is appended to
 # $TMP/closed and its comment to $TMP/comments.
@@ -63,7 +99,11 @@ fi
 [ "$1" = api ] || { echo "fake gh: unexpected $*" >&2; exit 2; }
 st_json() {
     local v; v=$(cat "$S/state/$1")
-    [ "$v" = pr ] && { printf '"state":"open","state_reason":null,"pull_request":{"url":"u"}'; return; }
+    case "$v" in
+      pr) printf '"state":"open","state_reason":null,"pull_request":{"url":"u","merged_at":null}'; return ;;
+      pr:merged) printf '"state":"closed","state_reason":null,"pull_request":{"url":"u","merged_at":"2026-01-01T00:00:00Z"}'; return ;;
+      pr:closed) printf '"state":"closed","state_reason":null,"pull_request":{"url":"u","merged_at":null}'; return ;;
+    esac
     printf '"state":"%s","state_reason":"%s"' "${v%%:*}" "$([ "${v#*:}" = "$v" ] && echo completed || echo "${v#*:}")"
 }
 path=$2
@@ -181,6 +221,26 @@ echo 105 > "$TMP/parent/106"; echo "106" > "$TMP/subs/105"
 printf '## Tasks\n- [ ] #106 the lot\n- [ ] x/other#9 upstream\n' > "$TMP/body/105"
 run 106
 check "a Tasks line in another repository keeps the epic open" closed "106"
+# A Tasks entry that is a pull request is done once merged, as the lane counts
+# it, and not done while open or closed unmerged.
+for n in 110 111; do echo open > "$TMP/state/$n"; done; echo pr:merged > "$TMP/state/112"
+echo 110 > "$TMP/parent/111"; echo "111" > "$TMP/subs/110"
+printf '## Tasks\n- [ ] #111 the lot\n- [x] #112 a merged pull request\n' > "$TMP/body/110"
+run 111
+check "an epic whose Tasks list a merged pull request closes" closed "110 111"
+for n in 115 116; do echo open > "$TMP/state/$n"; done; echo pr:closed > "$TMP/state/117"
+echo 115 > "$TMP/parent/116"; echo "116" > "$TMP/subs/115"
+printf '## Tasks\n- [ ] #116 the lot\n- [ ] #117 a pull request closed unmerged\n' > "$TMP/body/115"
+run 116
+check "an epic whose Tasks list a pull request closed unmerged stays open" closed "116"
+for n in 120 121; do echo open > "$TMP/state/$n"; done; echo pr > "$TMP/state/122"
+echo 120 > "$TMP/parent/121"; echo "121" > "$TMP/subs/120"
+printf '## Tasks\n- [ ] #121 the lot\n- [ ] #122 an open pull request\n' > "$TMP/body/120"
+run 121
+check "an epic whose Tasks list an open pull request stays open" closed "121"
+echo pr:merged > "$TMP/state/125"
+run 125
+check "a merged pull request named by a keyword is still not closed" closed ""
 
 # --- the workflow -------------------------------------------------------------
 # Structure first: a checker run on the real file, which must pass, and on one
