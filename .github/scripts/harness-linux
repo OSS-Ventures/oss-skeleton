@@ -24,8 +24,9 @@
 #
 # HARNESS_LINUX_UNAME stands in for `uname -s`: the test seam that lets
 # harness-linux.test.sh drive both branches on one machine. HARNESS_LINUX_IMAGE
-# names the image; it defaults to the main repository's directory name, folded
-# to a valid tag, so every worktree of one clone shares one cached image.
+# names the image's tag; it defaults to the main repository's directory name,
+# folded to a valid name, so every worktree of one clone shares one cached
+# image. The run itself takes the image ID the build printed, never the tag.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -49,10 +50,14 @@ docker info >/dev/null 2>&1 || refuse "the Docker daemon is not reachable (docke
 
 COMMON=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
 
-# A tag is lower case, of [a-z0-9._-]: fold the repository's name to that.
+# Docker's repository-name grammar is lower-case alphanumeric runs joined by
+# single separators, so `repo.`, `a..b` or `foo_ bar` is an "invalid reference
+# format": anything outside [a-z0-9._-] becomes `-`, a run of separators one
+# `-`, and none may lead or trail. A name with nothing left falls back to `repo`.
 default_image() {
     local name
-    name=$(basename "$(dirname "$COMMON")" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^[._-]+//')
+    name=$(basename "$(dirname "$COMMON")" | tr '[:upper:]' '[:lower:]' \
+        | sed -E 's/[^a-z0-9._-]/-/g; s/[._-]{2,}/-/g; s/^[._-]+//; s/[._-]+$//')
     echo "${name:-repo}-harness-linux"
 }
 IMAGE="${HARNESS_LINUX_IMAGE:-$(default_image)}"
@@ -63,15 +68,28 @@ case "$COMMON/" in
     *) mounts+=(-v "$COMMON:$COMMON") ;;
 esac
 
-# Layer-cached: a no-op after the first build, a rebuild when the Dockerfile moves.
-docker build --quiet --tag "$IMAGE" - <"$DOCKERFILE" >/dev/null
+# Layer-cached: a no-op after the first build, a rebuild when the Dockerfile
+# moves. The tag is shared by every worktree of the clone, so another worktree
+# building a different Dockerfile can move it between this build and the run:
+# the run takes the immutable ID this build printed, and the tag is only for
+# the cache and for humans.
+build_out=$(docker build --quiet --tag "$IMAGE" - <"$DOCKERFILE") || {
+    echo "harness-linux: building the image $IMAGE failed (docker build, output above)." >&2
+    echo "harness-linux: if that tag is unusable here, name another with HARNESS_LINUX_IMAGE=<tag>." >&2
+    exit 1
+}
+IMAGE_ID=${build_out##*$'\n'}
+if ! [[ $IMAGE_ID =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    echo "harness-linux: docker build of $IMAGE printed no image ID (sha256:…); refusing to run a mutable tag." >&2
+    exit 1
+fi
 
 exec docker run --rm --init \
     --user "$(id -u):$(id -g)" \
     "${mounts[@]}" \
     --workdir "$ROOT" \
     --env HOME=/tmp/harness-home \
-    "$IMAGE" \
+    "$IMAGE_ID" \
     bash -c 'set -e
         mkdir -p "$HOME"
         git config --global safe.directory "*"
