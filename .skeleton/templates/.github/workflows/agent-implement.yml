@@ -4243,10 +4243,13 @@ jobs:
       # The project's toolchain: the `base` and `gate` profiles of
       # .skeleton/project.json, the same steps gate.yml's `gate` job runs, so
       # this gate runs what the pull request's gate.yml run will; there is no
-      # profile of its own to drift from it. Before the apply, and none of it
-      # turns on a cache (the renderer refuses one): a cache saved after the
-      # candidate's code ran would be restored by later runs. Test services
-      # start here too, never as a job `services:`.
+      # profile of its own to drift from it. Before the apply. A cache saved
+      # after the candidate's code ran would be restored by later runs, so the
+      # renderer refuses what it knows turns one on: actions/cache, a `cache`
+      # or `cache-dependency-path` input, and an action of its
+      # CACHE_ON_BY_DEFAULT list left at its default. That list is known
+      # defaults, a bound and not proof. Test services start here too, never
+      # as a job `services:`.
       # oss-skeleton:insert toolchain-final
       # After the toolchain setup, as gate.yml installs it, and from
       # runner.temp, never from the checkout: `make harness` parses the agent
@@ -5042,10 +5045,13 @@ jobs:
       # The project's toolchain: the `base` and `gate` profiles of
       # .skeleton/project.json, the same steps gate.yml's `gate` job runs, so
       # this gate runs what the pull request's gate.yml run will; there is no
-      # profile of its own to drift from it. Before the apply, and none of it
-      # turns on a cache (the renderer refuses one): a cache saved after the
-      # candidate's code ran would be restored by later runs. Test services
-      # start here too, never as a job `services:`.
+      # profile of its own to drift from it. Before the apply. A cache saved
+      # after the candidate's code ran would be restored by later runs, so the
+      # renderer refuses what it knows turns one on: actions/cache, a `cache`
+      # or `cache-dependency-path` input, and an action of its
+      # CACHE_ON_BY_DEFAULT list left at its default. That list is known
+      # defaults, a bound and not proof. Test services start here too, never
+      # as a job `services:`.
       # oss-skeleton:insert toolchain-final
       # After the toolchain setup, as gate.yml installs it, and from
       # runner.temp, never from the checkout: `make harness` parses the agent

@@ -5718,6 +5718,38 @@ class RenderedWorkflows(Checker):
                 self.assert_program_fails_with("job `%s` turns on no cache" % name,
                                                extra_argv=("--configured",), rendered=mutate)
 
+    def test_an_action_left_at_a_default_cache_in_a_gate_job_is_rejected(self):
+        """setup-go's `cache`, setup-uv's `enable-cache` and setup-node v5's
+        `package-manager-cache` default on: a gate step using one must turn it
+        off. A setup-node pin project.json does not name has no tag to read a
+        major from, so it is held to v5's default."""
+        def go_cache_dropped(w):
+            go = next(s for s in w["jobs"]["final-verify"]["steps"] if s.get("name") == "Set up Go")
+            del go["with"]["cache"]
+
+        def uv_default(w):
+            js = w["jobs"]["final-verify-conflict"]["steps"]
+            at = next(i for i, s in enumerate(js) if s.get("id") == "pins")
+            js.insert(at + 1, {"uses": "astral-sh/setup-uv@" + "c" * 40, "with": {"enable-cache": "auto"}})
+
+        def node_unknown_pin(w):
+            node = next(s for s in w["jobs"]["final-verify"]["steps"] if s.get("name") == "Set up Node")
+            node["uses"] = "Actions/Setup-Node@" + "b" * 40
+
+        for mutate, name in ((go_cache_dropped, "final-verify"), (uv_default, "final-verify-conflict"),
+                             (node_unknown_pin, "final-verify")):
+            with self.subTest(mutation=mutate.__name__):
+                self.assert_program_fails_with("job `%s` turns on no cache" % name,
+                                               extra_argv=("--configured",), rendered=mutate)
+
+    def test_a_default_cache_turned_off_or_a_major_without_one_remains_allowed(self):
+        """The configured fixture's base holds setup-go and setup-uv with their
+        cache turned off and setup-node v4, which has no default cache: green."""
+        self.assertIn('"enable-cache": "false"', PROGRAM)
+        self.assertIn('"tag": "v4.4.0"', PROGRAM)
+        status, output = self.run_program(extra_argv=("--configured",))
+        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+
     def test_a_cache_turned_off_in_a_gate_job_or_on_outside_one_remains_allowed(self):
         """The configured fixture's base sets `cache: "false"`, which reaches
         both gates, and its referee profile turns setup-python's pip cache on:

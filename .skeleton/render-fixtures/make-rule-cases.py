@@ -157,6 +157,29 @@ add("cache-action-in-gate", "toolchain.profiles.gate[0].uses: `actions/cache` " 
     with_profile("gate", [uses_step(uses="actions/cache")]), with_profile("referee", [uses_step(uses="actions/cache")]))
 add("cache-action-subpath", "toolchain.profiles.base[2].uses: `Actions/Cache/restore` " + CACHE_RULE,
     with_base(uses_step(uses="Actions/Cache/restore")), with_base(uses_step(uses="actions/cachet")))
+# An action whose cache is on with no input asking for it: refused in those
+# profiles unless the step turns it off; elsewhere, and turned off, it stays.
+DEFAULT_RULE = "turns on a cache by default, refused in a profile final-verify runs unless the step sets `%s: \"false\"`"
+GO = {"uses": "actions/setup-go", "tag": "v5.5.0", "with": {"go-version": "1.24"}}
+add("cache-default-go", "toolchain.profiles.base[2].uses: `actions/setup-go` " + DEFAULT_RULE % "cache",
+    with_base(uses_step(**GO)), with_base(uses_step(**dict(GO, **{"with": {"go-version": "1.24", "cache": "false"}}))))
+add("cache-default-go-case", "toolchain.profiles.gate[0].uses: `Actions/Setup-Go` " + DEFAULT_RULE % "cache",
+    with_profile("gate", [uses_step(**dict(GO, uses="Actions/Setup-Go"))]),
+    with_profile("gate", [uses_step(**dict(GO, uses="Actions/Setup-Go", **{"with": {"CACHE": "false"}}))]))
+add("cache-default-go-elsewhere", "toolchain.profiles.gate[0].uses: `actions/setup-go` " + DEFAULT_RULE % "cache",
+    with_profile("gate", [uses_step(**GO)]), with_profile("implementer", [uses_step(**GO)]))
+NODE5 = {"tag": "v5.0.0", "with": {"node-version": "22"}}
+add("cache-default-node5", "toolchain.profiles.base[2].uses: `actions/setup-node` " + DEFAULT_RULE % "package-manager-cache",
+    with_base(uses_step(**NODE5)),
+    with_base(uses_step(**dict(NODE5, **{"with": {"node-version": "22", "package-manager-cache": "false"}}))))
+# A tag whose major cannot be read is held to the default of the newest major;
+# v4, which has no such default, stays.
+add("cache-default-node-untagged", "toolchain.profiles.gate[0].uses: `actions/setup-node` " + DEFAULT_RULE % "package-manager-cache",
+    with_profile("gate", [uses_step(tag="main")]), with_profile("gate", [uses_step(tag="v4.4.0")]))
+UV = {"uses": "astral-sh/setup-uv", "tag": "v6.4.3"}
+add("cache-default-uv", "toolchain.profiles.base[2].uses: `astral-sh/setup-uv` " + DEFAULT_RULE % "enable-cache",
+    with_base(uses_step(**dict(UV, **{"with": {"enable-cache": "true"}}))),
+    with_base(uses_step(**dict(UV, **{"with": {"enable-cache": "false"}}))))
 
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):

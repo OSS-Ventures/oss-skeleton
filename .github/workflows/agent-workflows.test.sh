@@ -80,6 +80,10 @@ _FIXTURE_NODE = {"name": "Set up Node", "uses": "actions/setup-node",
 _FIXTURE_GO = {"name": "Set up Go", "uses": "actions/setup-go",
                "sha": "d35c59abb061a4a6fb18e82ac0862c26744d6ab5", "tag": "v5.5.0",
                "with": {"go-version": "1.24", "cache": "false"}}
+# A default cache turned off, in `base`, as the Go step's.
+_FIXTURE_UV = {"name": "Set up uv", "uses": "astral-sh/setup-uv",
+               "sha": "e92bafb6253dcd438e0484186d7669ea7a8ca1cc", "tag": "v6.4.3",
+               "with": {"enable-cache": "false"}}
 # A cache turned on where no gate runs: the referees'.
 _FIXTURE_CACHE = {"name": "Set up Python with its pip cache", "uses": "actions/setup-python",
                   "sha": "a26af69be951a213d495a4c3e4e4022e16d87065", "tag": "v5.6.0",
@@ -89,7 +93,7 @@ _FIXTURE_CACHE = {"name": "Set up Python with its pip cache", "uses": "actions/s
 CONFIGURED_FIXTURE = {
     "version": 1,
     "toolchain": {"profiles": {
-        "base": [_FIXTURE_NODE, _FIXTURE_GO, {"name": "Install dependencies", "run": ["npm ci"]}],
+        "base": [_FIXTURE_NODE, _FIXTURE_GO, _FIXTURE_UV, {"name": "Install dependencies", "run": ["npm ci"]}],
         "gate": [{"name": "Build the gate fixtures", "run": ["npm run fixtures"], "cwd": "web"}],
         "implementer": [{"name": "Start the implementer's test database",
                          "run": ["npm run db-start", "npm run db-migrate"]}],
@@ -3502,15 +3506,42 @@ check("make -s gate-ready" in _gate_text, "gate.yml asks `make -s gate-ready` be
 # action reads its inputs — except `cache: "false"`, which turns a default
 # cache off.
 GATE_CACHE_INPUTS = ("cache", "cache-dependency-path")
+# Actions that cache with no input asking for it — the input that turns each
+# off, and the first major whose default is on (None: every one). Known
+# defaults, a bound and not proof; written apart from the renderer's
+# CACHE_ON_BY_DEFAULT. The major is read off the tag project.json pairs with
+# the step's pin, since a parsed workflow keeps no `# <tag>` comment; a pin it
+# does not name has no tag and is held to the newest default.
+GATE_DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("package-manager-cache", 5),
+                       "astral-sh/setup-uv": ("enable-cache", None)}
+
+def config_pin_tags():
+    """{(action folded, sha): tag} for every `uses` step of ACTIVE_CONFIG's raw JSON."""
+    try:
+        profiles = json.loads(ACTIVE_CONFIG_PATH.read_text())["toolchain"]["profiles"]
+        return {(str(s["uses"]).lower(), s["sha"]): str(s["tag"]) for steps in profiles.values()
+                for s in steps if isinstance(s, dict) and "uses" in s}
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return {}
+
+PIN_TAGS = config_pin_tags()
 
 def step_cache(st):
-    uses = str(st.get("uses") or "").split("@", 1)[0].lower()
+    pin = str(st.get("uses") or "")
+    uses, _, sha = pin.partition("@")
+    uses = uses.lower()
     if uses == "actions/cache" or uses.startswith("actions/cache/"):
-        return "uses " + str(st.get("uses"))
+        return "uses " + pin
     inputs = st.get("with") if isinstance(st.get("with"), dict) else {}
     for key, value in inputs.items():
         if str(key).lower() in GATE_CACHE_INPUTS and not (str(key).lower() == "cache" and value == "false"):
             return "with.%s" % key
+    if uses in GATE_DEFAULT_CACHES:
+        off, first = GATE_DEFAULT_CACHES[uses]
+        major = re.match(r"v?([0-9]+)", PIN_TAGS.get((uses, sha), ""))
+        held = first is None or not major or int(major.group(1)) >= first
+        if held and not any(str(k).lower() == off and v == "false" for k, v in inputs.items()):
+            return "uses %s without %s: \"false\"" % (pin, off)
     return None
 
 GATE_PARENT = {"final-verify": "${{ steps.select.outputs.parent }}",

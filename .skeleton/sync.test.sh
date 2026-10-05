@@ -402,6 +402,7 @@ check "no target at all is refused" '[ $rc -ne 0 ]'
 # the frozen CLIs and logging every call, since their own lots test them.
 PH_JSON='{"version": 1, "toolchain": {"profiles": {"base": []}}}'
 FILLED_JSON='{"version": 1, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
+GATE_ONLY_JSON='{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"name": "Fixtures", "run": ["make fx"]}]}}}'
 STUB_LOG=$TMP/helpers.log; export STUB_LOG
 
 write_helper_stubs() {  # <dir>
@@ -593,6 +594,51 @@ mkdir -p "$TMP/proj/.claude" && printf '{ "own":1,   "required": 1 }\n' > "$TMP/
 SYNC "$TMP/proj"; rc=$?
 check "complete settings are not rewritten" '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain -- .claude/settings.json)" ]'
 
+# A merged file kept as a symlink is the project's business while nothing is
+# written to it; the sync refuses only when it would write through the link.
+make_project
+mkdir -p "$TMP/elsewhere" && printf '{"own": 1, "required": 1}\n' > "$TMP/elsewhere/settings.json"
+mkdir -p "$TMP/proj/.claude" && ln -s ../../elsewhere/settings.json "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a symlinked settings file missing nothing is not refused, and stays a link" \
+    '[ $rc -eq 0 ] && [ -L "$TMP/proj/.claude/settings.json" ] && [ "$(cat "$TMP/elsewhere/settings.json")" = "{\"own\": 1, \"required\": 1}" ]'
+make_project
+printf '{"own": 1}\n' > "$TMP/elsewhere/settings.json"
+mkdir -p "$TMP/proj/.claude" && ln -s ../../elsewhere/settings.json "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a symlinked settings file the merge must write is refused, the target untouched" \
+    '[ $rc -ne 0 ] && grep -q ".claude/settings.json" "$TMP/out" && grep -q symlink "$TMP/out" && [ "$(cat "$TMP/elsewhere/settings.json")" = "{\"own\": 1}" ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+make_project
+rm -rf "$TMP/elsewhere-codex" && mkdir -p "$TMP/elsewhere-codex/rules" && cp "$TMP/skel/.codex/rules/default.rules" "$TMP/elsewhere-codex/rules/"
+ln -s ../elsewhere-codex "$TMP/proj/.codex" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "Codex rules under a symlinked directory, block current, are not refused" \
+    '[ $rc -eq 0 ] && [ -L "$TMP/proj/.codex" ] && cmp -s "$TMP/skel/.codex/rules/default.rules" "$TMP/elsewhere-codex/rules/default.rules"'
+make_project
+printf '# ours\n' > "$TMP/elsewhere-codex/rules/default.rules"
+ln -s ../elsewhere-codex "$TMP/proj/.codex" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "Codex rules under a symlinked directory the helper must rewrite are refused, untouched" \
+    '[ $rc -ne 0 ] && grep -q ".codex/rules/default.rules" "$TMP/out" && grep -q symlink "$TMP/out" && [ "$(cat "$TMP/elsewhere-codex/rules/default.rules")" = "# ours" ]'
+
+# --check never follows a symlink above a merged file: what it would judge is
+# not the repository's file.
+make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+rm -rf "$TMP/elsewhere-claude" && cp -R "$TMP/proj/.claude" "$TMP/elsewhere-claude"
+rm -rf "$TMP/proj/.claude" && ln -s ../elsewhere-claude "$TMP/proj/.claude"
+CHECK; rc=$?
+check "--check refuses settings reached through a symlinked directory" \
+    '[ $rc -ne 0 ] && grep -q ".claude/settings.json" "$TMP/out" && grep -q symlink "$TMP/out"'
+rm "$TMP/proj/.claude" && git -C "$TMP/proj" checkout -q -- .claude
+rm -rf "$TMP/elsewhere-codex" && cp -R "$TMP/proj/.codex" "$TMP/elsewhere-codex"
+rm -rf "$TMP/proj/.codex" && ln -s ../elsewhere-codex "$TMP/proj/.codex"
+CHECK; rc=$?
+check "--check refuses Codex rules reached through a symlinked directory" \
+    '[ $rc -ne 0 ] && grep -q ".codex/rules/default.rules" "$TMP/out" && grep -q symlink "$TMP/out"'
+rm "$TMP/proj/.codex" && git -C "$TMP/proj" checkout -q -- .codex
+CHECK; rc=$?
+check "and --check is green on the real directories" '[ $rc -eq 0 ]'
+
 # The migration guard: a hand-kept workflow about to become rendered, in a
 # project with no filled project.json, is refused before anything is written.
 make_gen_skeleton; make_project
@@ -604,9 +650,28 @@ check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)"
 mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$PH_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "a placeholder project.json is refused too" '[ $rc -ne 0 ] && grep -q "our own" "$TMP/proj/wf/a.yml"'
+# The flag is the consent, whatever the project's own project.json holds: a
+# project that installs nothing has a placeholder by right.
+git -C "$TMP/proj" branch -q nothing-installed
 "$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
-check "--adopt-rendered with a placeholder project.json is refused" \
-    '[ $rc -ne 0 ] && grep -q "our own" "$TMP/proj/wf/a.yml" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+check "--adopt-rendered with a project.json that installs nothing regenerates it" \
+    '[ $rc -eq 0 ] && grep -q "AGENT_TOOLCHAIN: \"placeholder\"" "$TMP/proj/wf/a.yml"'
+git -C "$TMP/proj" reset -q --hard nothing-installed && git -C "$TMP/proj" clean -qfd
+printf '%s\n' "$GATE_ONLY_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project.json filling only the gate profile counts as filled in the refusal" \
+    '[ $rc -ne 0 ] && grep -q "wf/a.yml" "$TMP/out" && ! grep -q "absent or" "$TMP/out" && grep -q "our own" "$TMP/proj/wf/a.yml"'
+git -C "$TMP/proj" branch -q gate-only
+"$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "--adopt-rendered with a gate-only project.json regenerates it" \
+    '[ $rc -eq 0 ] && grep -q "AGENT_TOOLCHAIN: \"configured\"" "$TMP/proj/wf/a.yml"'
+git -C "$TMP/proj" reset -q --hard gate-only && git -C "$TMP/proj" clean -qfd
+# Without a project.json of the project's own, the flag has nothing to consent to.
+git -C "$TMP/proj" rm -q .skeleton/project.json && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "--adopt-rendered without the project's own project.json is refused" \
+    '[ $rc -ne 0 ] && grep -q "project.json" "$TMP/out" && grep -q "our own" "$TMP/proj/wf/a.yml" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+mkdir -p "$TMP/proj/.skeleton"
 printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 # A filled project.json is not consent: whether it carries what the hand-kept
 # file held is the human's to say, with the flag.
@@ -636,6 +701,27 @@ make_project
 mkdir -p "$TMP/proj/wf" && cp "$TMP/skel/wf/a.yml" "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "a file still holding the skeleton's bytes is not refused" '[ $rc -eq 0 ]'
+# A template copy carries no lock, and its workflow may hold the bytes of any
+# skeleton commit before the one being synced: still the skeleton's, so it is
+# regenerated without the flag. One edited byte, and it is the project's.
+make_gen_skeleton; make_project
+mkdir -p "$TMP/proj/wf" && cp "$TMP/skel/wf/a.yml" "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
+printf 'name: a later\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"
+"$TMP/skel/.skeleton/render" --template-dir "$TMP/skel/.skeleton/templates" --config "$TMP/skel/.skeleton/project.json" --output-dir "$TMP/skel"
+commit_all "$TMP/skel"
+printf 'name: a latest\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"
+"$TMP/skel/.skeleton/render" --template-dir "$TMP/skel/.skeleton/templates" --config "$TMP/skel/.skeleton/project.json" --output-dir "$TMP/skel"
+commit_all "$TMP/skel"
+git -C "$TMP/proj" branch -q pristine
+SYNC "$TMP/proj"; rc=$?
+check "a lockless file holding an older skeleton commit's bytes is regenerated without the flag" \
+    '[ $rc -eq 0 ] && grep -q "name: a latest" "$TMP/proj/wf/a.yml"'
+git -C "$TMP/proj" reset -q --hard pristine && git -C "$TMP/proj" clean -qfd
+printf '# ours\n' >> "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a lockless file matching no skeleton commit is still refused" \
+    '[ $rc -ne 0 ] && grep -q "wf/a.yml" "$TMP/out" && grep -q "# ours" "$TMP/proj/wf/a.yml"'
+check "and the refusal does not claim the file is a toolchain it would drop" '! grep -q "would drop this project" "$TMP/out"'
 # …or the bytes of the skeleton commit the project last synced from, when the
 # file was seeded then and the skeleton has moved on since.
 make_skeleton; make_project
