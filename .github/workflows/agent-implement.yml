@@ -5952,7 +5952,7 @@ jobs:
           if [ "$RUNTIME" = "openrouter" ]; then
             ran="Implemented by OpenCode 1.18.33 through OpenRouter, model \`$MODEL\`, and opened as a draft: that path has not been validated live. It was $reviewed."
           elif [ "$EPIC" = "true" ]; then
-            ran="Built as an epic by Claude Code sub-agents, one per lot ($LOTS): built on \`$DEV_MODEL\` — on \`$REVIEW_MODEL\` for a lot that owes a RED run — integrated and lot-reviewed on \`$REVIEW_MODEL\`, and the assembled patch $reviewed; the pull request body says which lots it closes, whether it closes the epic, and the lots it did not build."
+            ran="Built as an epic by Claude Code sub-agents, one per lot ($LOTS): built on \`$DEV_MODEL\`, a lot that owes a RED run briefed to \`$REVIEW_MODEL\` — integrated and lot-reviewed on \`$REVIEW_MODEL\`, and the assembled patch $reviewed; the pull request body says which lots it closes, whether it closes the epic, and the lots it did not build."
           else
             ran="Implemented by Claude Code: built on \`$IMPLEMENTER_MODEL\`, and $reviewed."
           fi

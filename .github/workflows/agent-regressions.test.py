@@ -2619,7 +2619,7 @@ class Report(Checker):
                     self.assertIn("built on `claude-sonnet-5-5`", calls)
                 if epic == "true":
                     self.assertIn("integrated and lot-reviewed on `claude-opus-5-5`", calls)
-                    self.assertIn("on `claude-opus-5-5` for a lot that owes a RED run", calls)
+                    self.assertIn("a lot that owes a RED run briefed to `claude-opus-5-5`", calls)
 
     def test_report_names_a_contract_refusal_and_spends_nothing(self):
         calls = self.run_report(CONTRACT_PROBLEM="the issue has no `## Tests to land` section")
@@ -8113,7 +8113,7 @@ class EpicReproduction(Checker):
     def test_report_names_the_reproduction_builder_of_an_epic(self):
         calls = Report.run_report(self, PR_URL="https://example.invalid/pr/1", EPIC="true", RUNTIME="claude",
                                   LOTS="1 2")
-        self.assertIn("built on `claude-sonnet-5-5` — on `claude-opus-5-5` for a lot that owes a RED run", calls)
+        self.assertIn("built on `claude-sonnet-5-5`, a lot that owes a RED run briefed to `claude-opus-5-5`", calls)
 
 
 if __name__ == "__main__":
