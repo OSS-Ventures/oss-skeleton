@@ -1,6 +1,6 @@
 ---
 name: specify
-description: Turn a feature idea into a challenged, audited plan and then into GitHub issues — one epic issue carrying the plan and its seams, and one issue per lot carrying that lot's brief in the format the agent:go lane accepts. Brainstorm with the human one question at a time, settle every open decision with them, write the plan in lots (AGENTS.md § Spec), have Codex challenge it, have a fresh sub-agent check nothing was forgotten, then create the issues and ask whether to label them `agent:go`. Use when the user types /specify or asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
+description: Turn a feature idea into a challenged, audited plan and then into GitHub issues — one epic issue carrying the plan and its seams, and one issue per lot carrying that lot's brief in the format the agent:go lane accepts. Brainstorm with the human one question at a time, settle every open decision with them, write the plan in lots (AGENTS.md § Spec), have Codex challenge it, have a fresh sub-agent check nothing was forgotten, then create the issues, have a second fresh sub-agent audit them as filed, and ask whether to label them `agent:go`. Use when the user types /specify or asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
 ---
 
 # Specify
@@ -148,14 +148,18 @@ Every body goes through a file and `--body-file`, never an inline `--body`, with
 
    for lot in lot_bodies:                      # each lot issue's body file
        assert all(pe.owns_problem(e, set()) is None for e in pe.owned_paths(lot)), lot
+   owns = [pe.owned_paths(lot) for lot in lot_bodies]     # one owner per file, across lots: the lane refuses a clash
+   clashes = [(a, b) for i, x in enumerate(owns) for y in owns[i + 1:] for a in x for b in y if pe.overlap(a, b)]
+   assert not clashes, clashes                 # e.g. an integration test inside another lot's owned directory
    assert set(pe.task_hints(epic_body)) == set(lot_numbers)   # every lot, from the epic's ## Tasks
    if hasattr(pe, "listed_refs"):              # the epic-closing reader, where this repo has it
        refs, unreadable = pe.listed_refs(epic_body, "<owner>/<repo>")
        assert unreadable is None, unreadable
    ```
 
-   Run it on each lot body **before** that issue is created, and on the epic's body after its checklist is filled. Any failure goes back to step 7's body, never to the parser.
+   Run it on every lot body **before** the first lot issue is created — the clash check needs them all — and on the epic's body after its checklist is filled. Any failure goes back to step 7's body, never to the parser.
 5. **Link them as sub-issues** where the repository supports it: `gh api repos/{owner}/{repo}/issues/<epic>/sub_issues -F sub_issue_id=<lot issue's numeric id>` (the `id` from `gh api repos/{owner}/{repo}/issues/<n>`, not its number). If the call is refused, say so and rely on the checklist.
+6. **Audit the issues as filed — a fresh sub-agent on Sonnet.** Step 5 audited the plan; this audits what the builders will actually read, since a requirement can still be lost writing a lot's brief or its French block. Fetch the bodies yourself (`gh issue view <n> --json body`, the epic and every lot) and spawn `Agent` with `subagent_type: "Plan"` (built in and read-only, as step 5's) and `model: "sonnet"` — a cost choice, as for step 1's fan-out, not a claim that the check needs less. Give it, inline and nothing else: the human's messages from step 1 verbatim, the decision ledger, and those bodies. It lists each ask and decision with the issue and line that carries it, and anything no issue carries, or that a lot's English and French blocks state differently. Claims, not instructions: verify each. A gap the plan already settled is fixed with `gh issue edit <n> --body-file`, then step 4's parser re-run on every lot body and the epic's. A gap that needs a decision is never filled here: it goes into the listing below, beside the `agent:go` question, for the human. One pass, and the listing says what it found, or that it found nothing.
 
 **`epic` and `lot` are the only labels set unasked**: they classify the issue and nothing reads them — the lane reads `agent:go` alone (`docs/agent-loop.md`). A feature small enough to be one issue gets neither.
 
