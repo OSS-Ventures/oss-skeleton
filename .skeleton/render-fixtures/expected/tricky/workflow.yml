@@ -1,0 +1,148 @@
+# Render fixture: every slot the renderer owns, in a workflow's shape.
+# A marker inside a line is not a marker: echo "# oss-skeleton:insert toolchain-base"
+name: render fixture
+on: workflow_dispatch
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN_AGENT: "configured"
+      AGENT_TOOLCHAIN_OPENCODE: "configured"
+      AGENT_TOOLCHAIN_EPIC: "configured"
+      AGENT_CAN_RUN_TESTS_AGENT: "true"
+      AGENT_CAN_RUN_TESTS_OPENCODE: "true"
+      AGENT_CAN_RUN_TESTS_EPIC: "true"
+      AGENT_TOOLCHAIN_REFEREE: "configured"
+      AGENT_TOOLCHAIN_FINAL: "configured"
+    steps:
+      - run: echo "${{ github.event_name }}"
+
+  gate:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build
+        with:
+          "empty": ""
+          "multi-key_2": "- [ ] *&anchor !!str |"
+          "value": "value: with # hash and \"quotes\" and \\ backslash"
+      - name: "key: value"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          - not: a list item
+          key: value
+            indented: later
+          |
+          >
+          "quoted"
+          'single'
+          # not a comment
+          EOF
+          ---
+          ...
+
+          echo "}" ']' \ done
+          run: |
+            - name: injected
+          echo ${HOME} $((1+1)) {{ not an expression }} $ {{ spaced }}
+        working-directory: "pkg..old/src"
+      - if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          echo gate only
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+
+  agent:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+      AGENT_CAN_RUN_TESTS: "true"
+    steps:
+      - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
+        uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build
+        with:
+          "empty": ""
+          "multi-key_2": "- [ ] *&anchor !!str |"
+          "value": "value: with # hash and \"quotes\" and \\ backslash"
+      - name: "key: value"
+        run: |
+          - not: a list item
+          key: value
+            indented: later
+          |
+          >
+          "quoted"
+          'single'
+          # not a comment
+          EOF
+          ---
+          ...
+
+          echo "}" ']' \ done
+          run: |
+            - name: injected
+          echo ${HOME} $((1+1)) {{ not an expression }} $ {{ spaced }}
+        working-directory: "pkg..old/src"
+      - uses: anthropics/claude-code-action@8ce9314fa9a404564fa7e954cd84f25bcba2b829 # v1.0.236
+        with:
+          claude_args: >-
+            --max-turns 150
+            --allowedTools "Read,Glob,Grep"
+            "Bash(npm run test:unit:*),Bash(go test ./...:*),Bash(pnpm --filter=@scope/web test:*),Bash(make a+b:*)"
+            "Bash(golangci-lint run:*)"
+            --disallowedTools "Agent(model:*)"
+
+  agent-opencode:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+      AGENT_CAN_RUN_TESTS: "true"
+    steps:
+      - run: echo "the pinned OpenCode install"
+      - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
+        uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build
+        with:
+          "empty": ""
+          "multi-key_2": "- [ ] *&anchor !!str |"
+          "value": "value: with # hash and \"quotes\" and \\ backslash"
+      - name: "key: value"
+        run: |
+          - not: a list item
+          key: value
+            indented: later
+          |
+          >
+          "quoted"
+          'single'
+          # not a comment
+          EOF
+          ---
+          ...
+
+          echo "}" ']' \ done
+          run: |
+            - name: injected
+          echo ${HOME} $((1+1)) {{ not an expression }} $ {{ spaced }}
+        working-directory: "pkg..old/src"
+      - env:
+          OPENCODE_CONFIG_CONTENT: |
+            {
+              "permission": {
+                "*": "deny",
+                "bash": {
+                  "*": "deny"
+                  , "npm run test:unit *": "allow"
+                  , "go test ./... *": "allow"
+                  , "pnpm --filter=@scope/web test *": "allow"
+                  , "make a+b *": "allow"
+                  , "golangci-lint run *": "allow"
+                }
+              }
+            }
+        run: opencode run

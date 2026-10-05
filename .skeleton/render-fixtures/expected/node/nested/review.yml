@@ -1,0 +1,52 @@
+# Render fixture: the review loop's roles, at a nested path, with bytes the
+# renderer must leave alone — non-ASCII (é, ≥), trailing spaces, ${{ }}.
+name: render fixture — review
+on: workflow_dispatch
+jobs:
+  referee:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+    steps:
+      - name: "Set up Node"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "cache": "npm"
+          "node-version": "22"
+      - name: "Install dependencies"
+        run: |
+          npm ci
+      - run: echo "${{ needs.route.outputs.model }}"
+
+  final-verify:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+      AGENT_TOOLCHAIN: "configured"
+    steps:
+      - name: "Set up Node"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "cache": "npm"
+          "node-version": "22"
+      - name: "Install dependencies"
+        run: |
+          npm ci
+      - id: gate
+        run: make all
+      - id: fallback
+        if: failure()
+        run: git clean -qffdx
+      - name: "Set up Node"
+        if: "failure() && steps.fallback.outcome == 'success'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "cache": "npm"
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "failure() && steps.fallback.outcome == 'success'"
+        run: |
+          npm ci
+      - id: gate-fallback
+        if: failure() && steps.fallback.outcome == 'success'
+        run: make all

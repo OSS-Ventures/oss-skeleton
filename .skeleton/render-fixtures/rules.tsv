@@ -1,0 +1,94 @@
+# rule<TAB>fragment the refusal must name — invalid/<rule>.json is refused, allowed/<rule>.json renders
+not-json	invalid JSON
+nan-constant	invalid JSON
+duplicate-key	duplicate key
+top-not-object	must be an object
+version-missing	version
+version-wrong	version
+version-bool	version
+version-string	version
+unknown-top-key	unknown key
+unknown-profile	unknown key
+unknown-toolchain-key	unknown key
+toolchain-missing	toolchain
+base-missing	base
+profile-not-list	must be a list
+step-not-object	must be an object
+step-unknown-key	unknown key
+step-both-run-uses	exactly one of
+step-neither	exactly one of
+forbidden-env	forbidden key `env`
+forbidden-if	forbidden key `if`
+forbidden-permissions	forbidden key `permissions`
+forbidden-continue-on-error	forbidden key `continue-on-error`
+forbidden-shell	forbidden key `shell`
+forbidden-working-directory	forbidden key `working-directory`
+forbidden-in-uses-step	forbidden key `env`
+expr-in-run	${{
+expr-in-name	${{
+expr-in-with	${{
+newline-in-run	control character
+newline-in-name	control character
+cr-in-run	control character
+nul-in-name	control character
+tab-in-run	control character
+del-in-with	control character
+line-separator	line separator
+bom-in-value	line separator
+surrogate-in-name	surrogate
+marker-in-run	oss-skeleton:insert
+marker-in-name	oss-skeleton:insert
+cwd-absolute	cwd
+cwd-dotdot	cwd
+cwd-dot	cwd
+cwd-empty-segment	cwd
+cwd-space	cwd
+cwd-not-string	cwd
+run-not-list	run
+run-empty	run
+run-line-not-string	run
+run-first-line-indented	first line
+run-first-line-empty	first line
+name-not-string	name
+name-empty	name
+uses-local	uses
+uses-docker	uses
+uses-with-ref	uses
+uses-no-repo	uses
+uses-dotdot	uses
+uses-space	uses
+sha-short	sha
+sha-uppercase	sha
+sha-missing	sha
+tag-missing	tag
+tag-space	tag
+with-not-object	with
+with-non-string	with
+with-bad-key	with
+with-on-run-step	unknown key
+run-step-sha	unknown key
+perm-not-object	command_permissions
+perm-unknown-kind	unknown key
+perm-not-list	must be a list
+perm-not-string	grammar
+perm-paren	grammar
+perm-comma	grammar
+perm-star	grammar
+perm-dollar	grammar
+perm-backtick	grammar
+perm-semicolon	grammar
+perm-pipe	grammar
+perm-amp	grammar
+perm-redirect	grammar
+perm-quote	grammar
+perm-single-quote	grammar
+perm-backslash	grammar
+perm-double-space	grammar
+perm-trailing-space	grammar
+perm-empty	grammar
+perm-hash	grammar
+perm-unicode	grammar
+perm-newline	grammar
+perm-leading-dash	leading `-`
+perm-too-long	200
+perm-duplicate	duplicate

@@ -1,0 +1,94 @@
+# Render fixture: every slot the renderer owns, in a workflow's shape.
+# A marker inside a line is not a marker: echo "# oss-skeleton:insert toolchain-base"
+name: render fixture
+on: workflow_dispatch
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN_AGENT: "configured"
+      AGENT_TOOLCHAIN_OPENCODE: "configured"
+      AGENT_TOOLCHAIN_EPIC: "configured"
+      AGENT_CAN_RUN_TESTS_AGENT: "true"
+      AGENT_CAN_RUN_TESTS_OPENCODE: "true"
+      AGENT_CAN_RUN_TESTS_EPIC: "true"
+      AGENT_TOOLCHAIN_REFEREE: "configured"
+      AGENT_TOOLCHAIN_FINAL: "configured"
+    steps:
+      - run: echo "${{ github.event_name }}"
+
+  gate:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "cache": "npm"
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+
+  agent:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+      AGENT_CAN_RUN_TESTS: "true"
+    steps:
+      - name: "Set up Node"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "cache": "npm"
+          "node-version": "22"
+      - name: "Install dependencies"
+        run: |
+          npm ci
+      - uses: anthropics/claude-code-action@8ce9314fa9a404564fa7e954cd84f25bcba2b829 # v1.0.236
+        with:
+          claude_args: >-
+            --max-turns 150
+            --allowedTools "Read,Glob,Grep"
+            "Bash(npm test:*),Bash(npx vitest run:*)"
+            "Bash(npm run build:*)"
+            "Bash(npm run lint:*)"
+            --disallowedTools "Agent(model:*)"
+
+  agent-opencode:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+      AGENT_CAN_RUN_TESTS: "true"
+    steps:
+      - run: echo "the pinned OpenCode install"
+      - name: "Set up Node"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "cache": "npm"
+          "node-version": "22"
+      - name: "Install dependencies"
+        run: |
+          npm ci
+      - env:
+          OPENCODE_CONFIG_CONTENT: |
+            {
+              "permission": {
+                "*": "deny",
+                "bash": {
+                  "*": "deny"
+                  , "npm test *": "allow"
+                  , "npx vitest run *": "allow"
+                  , "npm run build *": "allow"
+                  , "npm run lint *": "allow"
+                }
+              }
+            }
+        run: opencode run
