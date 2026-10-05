@@ -68,8 +68,9 @@ sys.stdout.write(pe.pr_body(["**Issue #1**", "Closes #1"], sys.argv[2]))' "$HERE
 }
 check "a lane body whose model text says Fixes \`the bug\` #42 closes only the lane's #1" eq "$(composed 'Done. Fixes `the bug` #42')" "1"
 check "…while a model closer the lane rewrites is not read either" eq "$(composed 'Done. Fixes #42')" "1"
-# An indented code block is code to GitHub; an indented line continuing a
-# paragraph or a list item is not.
+# A line indented four columns or more is never read: an indented code block
+# is code to GitHub, and telling it from a list continuation needs a Markdown
+# parser — doubt goes to closing less: a missed closer leaves an issue open, as before.
 check "an indented code block at the start of the body is not read" eq "$(refs $'    Closes #42')" ""
 check "…nor one after a blank line" eq "$(refs $'Notes:\n\n    Closes #42\n\nCloses #8')" "8"
 check "…nor one indented by a tab" eq "$(refs $'Notes:\n\n\tCloses #42')" ""
@@ -77,8 +78,13 @@ check "…nor one right after a fenced block" eq "$(refs $'text\n```\nx\n```\n  
 check "…nor one nested deep enough inside a list item" eq "$(refs $'- a\n\n      Closes #42')" ""
 check "a list item still reads" eq "$(refs $'- Closes #8')" "8"
 check "a normal line still reads" eq "$(refs $'Some text\nCloses #9')" "9"
-check "an indented line continuing a paragraph still reads" eq "$(refs $'Some text\n    Closes #10')" "10"
-check "an indented paragraph inside a list item still reads" eq "$(refs $'- a\n\n    Closes #11')" "11"
+check "an indented line continuing a paragraph is not read either: doubt closes less" eq "$(refs $'Some text\n    Closes #10')" ""
+check "…nor an indented paragraph inside a list item" eq "$(refs $'- a\n\n    Closes #11')" ""
+check "an indented line after a heading that ends a list is not read" eq "$(refs $'- item\n# Heading\n    Closes #42')" ""
+check "a list item indented under three columns still reads" eq "$(refs $'   - Closes #12')" "12"
+check "a fence inside a blockquote closes, and what follows it reads" eq "$(refs $'> ```\n> Closes #40\n> ```\n\nCloses #5, #6')" "5 6"
+check "a lone carriage return is a line break, never a join" eq "$(refs $'Fi\rxes #42')" ""
+check "…and a CRLF body still reads its closer" eq "$(refs $'Intro\r\nCloses #13\r\n')" "13"
 check "a body naming nothing prints no number and succeeds" eq "$(printf 'no keyword here' | python3 -I "$SCRIPT" refs | tr -d '[:space:]'; echo "rc=${PIPESTATUS[1]}")" "rc=0"
 check "an unknown subcommand is refused" bash -c '! python3 -I "$1" frobnicate </dev/null' _ "$SCRIPT"
 
