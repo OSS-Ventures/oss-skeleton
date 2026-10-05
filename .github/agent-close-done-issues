@@ -107,14 +107,18 @@ def completed(issue):
 
 
 def epic_done(repo, epic):
-    """Every sub-issue and every same-repository `## Tasks` issue of the epic is
-    closed as completed. Closed as not planned or a duplicate is not delivered,
-    as agent-plan-epic's settle() reads such a blocker."""
+    """Every sub-issue and every `## Tasks` issue of the epic is closed as
+    completed. Closed as not planned or a duplicate is not delivered, as
+    agent-plan-epic's settle() reads such a blocker, and a Tasks line it cannot
+    read as this repository's issue is a doubt that keeps the epic open, as the
+    lane writes `Refs` for it."""
     subs = gh("repos/%s/issues/%d/sub_issues?per_page=100" % (repo, epic))
     if not subs or not all(completed(s) for s in subs):
         return False
     body = gh("repos/%s/issues/%d" % (repo, epic)).get("body") or ""
-    tasks, _unreadable = plan_epic.listed_refs(body, repo)
+    tasks, unreadable = plan_epic.listed_refs(body, repo)
+    if unreadable:
+        return False
     known = {s.get("number") for s in subs} | {epic}
     return all(completed(gh("repos/%s/issues/%d" % (repo, n))) for n in tasks if n not in known)
 

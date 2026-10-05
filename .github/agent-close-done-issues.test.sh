@@ -173,12 +173,14 @@ echo 100 > "$TMP/parent/101"; echo "101" > "$TMP/subs/100"
 printf '## Tasks\n- [ ] #101 the lot\n- [ ] #102 dropped\n' > "$TMP/body/100"
 run 101
 check "an epic whose Tasks list an issue closed as not planned stays open" closed "101"
-# Epic 105: a Tasks line in another repository does not block it.
+# Epic 105: a Tasks line this script cannot read as this repository's issue
+# (another repository, a task never filed) is a doubt, and a doubt keeps the
+# epic open, as the lane writes `Refs` for it.
 for n in 105 106; do echo open > "$TMP/state/$n"; done
 echo 105 > "$TMP/parent/106"; echo "106" > "$TMP/subs/105"
 printf '## Tasks\n- [ ] #106 the lot\n- [ ] x/other#9 upstream\n' > "$TMP/body/105"
 run 106
-check "a Tasks line in another repository does not keep the epic open" closed "105 106"
+check "a Tasks line in another repository keeps the epic open" closed "106"
 
 # --- the workflow -------------------------------------------------------------
 # Structure first: a checker run on the real file, which must pass, and on one
