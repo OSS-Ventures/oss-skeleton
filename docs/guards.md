@@ -152,6 +152,17 @@ stops the next person checking.
 | `block-secret-dump.py` | PreToolUse `Bash`, as `python3 -I` | A command that could print a credential file — `docs/secret-dump-guard.md` |
 | `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | An `ExitPlanMode` with no finished Codex challenge behind it |
 
+**A hook that is not registered never runs**, which is the quietest way to
+fail open, so the registrations are held by the sync rather than by hand. All
+three live in `.claude/settings.json`, which is the project's; a sync adds each
+registration and `Read` deny rule `.skeleton/required-settings.json` lists that
+is missing or altered, and `make harness`, through `.skeleton/sync --check`,
+fails while one is, or while `disableAllHooks` is set
+(`docs/secret-dump-guard.md` § `Read`, `Grep` and `Glob` are closed elsewhere
+says what counts as present). Settings outside the repository —
+`.claude/settings.local.json`, user and managed settings — are beyond that
+check.
+
 The two shell hooks **fail open** when `jq` is missing. Every tokenised Bash
 check in the blocker additionally needs `python3` and fails open without it,
 `rm -rf /` included, printing a `systemMessage` so the failure is visible rather

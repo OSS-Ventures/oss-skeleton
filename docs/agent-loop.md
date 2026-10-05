@@ -21,7 +21,9 @@ Shipped, all under `.github/`:
   closing-keyword list names and an epic whose listed issues are all done
   (§ Closing the issue);
 - `workflows/gate.yml`, whose ordinary `pull_request` run is the lane pull
-  request's gate, as it is a human's;
+  request's gate, as it is a human's — it and `agent-implement.yml` are
+  rendered from `.skeleton/templates/` and the project's
+  `.skeleton/project.json` (§ Bootstrap, per repository);
 - the scripts it calls, each with its own suite: `agent-select-runtime` (which
   implementer, § Choosing the implementer), `agent-plan-epic` (§ Epic mode, and
   every pull request body the lane posts, § Closing the issue),
@@ -170,47 +172,60 @@ fresh clone ships the workflow inert, on purpose, and needs:
    branch. The Actions setting "Allow GitHub Actions to create and approve
    pull requests" is not needed: it governs `GITHUB_TOKEN`, and the lane no
    longer opens a pull request with it.
-5. **The toolchain, per implementer you use.** Each implementer job carries a
-   `<toolchain setup goes here …>` comment block: fill it in with the versions
-   the project pins, then set that job's `AGENT_TOOLCHAIN` to `configured`
-   **and** route's mirror of it (`AGENT_TOOLCHAIN_AGENT`, `_OPENCODE`,
-   `_EPIC`). A job cannot read another job's env, so route refuses on the
-   mirror; the structural suite fails when a mirror and its job disagree. In
-   `agent-opencode` the toolchain goes **after** the OpenCode install step. In
-   `agent-epic` it installs the checkout's dependencies once, since every lot
-   builds in that one checkout (§ Epic mode). Beside each toolchain block sit
-   two more commented placeholders: `<test services + migrate>`, for a project
-   whose tests need a database (§ No database in the implementers), and
-   `<build cmd>` / `<lint cmd>`, the install of the project's build and lint
-   tools, pinned and before the model.
-6. **The review loop's two toolchains**, the same way. The referees and
-   `conflict-resolve` carry `agent`'s toolchain block, mirrored on `route` as
-   `AGENT_TOOLCHAIN_REFEREE`, and their grant carries `agent`'s test, build and
-   lint entries, since a referee checks a finding by running the tests it
-   names. `final-verify` and `final-verify-conflict` carry `gate.yml`'s `gate`
-   job's setup, step for step, mirrored as `AGENT_TOOLCHAIN_FINAL`, so the
-   gate before publish runs what the pull request's gate will. Readiness
-   refuses the final gate's placeholder on every run, and the referees' unless
-   `AGENT_REVIEW_MAX_CYCLES` is `0` (§ Review before publish).
-7. **A test grant, for any issue with a `## Reproduction` section.** The model
-   is granted no command by default (§ What the model may do), so it cannot
-   produce the RED run such an issue owes. Add the project's test command:
-   - for `agent`, a `Bash(<test cmd>:*)` entry in its `--allowedTools`, and the
-     same entry in `agent-epic`'s, since the suite requires the two grants to
-     agree;
-   - for `agent-opencode`, a `"<test cmd>*": "allow"` entry in the policy's
-     `bash` object, **after** its `"*": "deny"`;
+5. **The toolchain, in `.skeleton/project.json`.** Every job that runs the
+   project's code gets its setup from one file, rendered into the workflows by
+   `make skeleton-render` (`AGENTS.md` § Port the skeleton into a project;
+   schema v1 is the header of `.skeleton/render`). Its `toolchain.profiles`
+   hold lists of steps — `{"run": ["line", …], "cwd": "rel/path"}` or
+   `{"uses": "owner/action", "sha": "<40 hex>", "tag": "vX", "with": {…}}` —
+   per role, and each job renders `base` followed by its role's profile:
 
-   then set that job's `AGENT_CAN_RUN_TESTS` to `'true'` and route's mirror.
-   The suite fails when a flag says `'true'` without the grant, or the reverse.
-   Read § What the model may do for what a test grant costs before adding one.
-   A build and a lint command are granted the same way, as `Bash(<build
-   cmd>:*)` and `Bash(<lint cmd>:*)` beside the test entries (and in
-   `agent-epic`'s grant too), or as allow rules in OpenCode's policy; they set
-   no flag, and the prompts ask the model to run them before it finishes. A
-   formatter the lot builders run is the one grant `agent-epic` may carry
-   alone: the commented `<formatter grant>`, listed in the structural suite's
-   `EPIC_FORMATTER_GRANTS` when it is added.
+   | Profile | Rendered into |
+   | ------- | ------------- |
+   | `base` | every job below except the fallback, before its own profile |
+   | `gate` | `gate.yml`'s gate job, and `final-verify` and `final-verify-conflict` — the same steps, so the gate before publish runs what the pull request's gate will |
+   | `implementer` | `agent` and `agent-epic`; in `agent-epic` it installs the checkout's dependencies once, since every lot builds in that one checkout (§ Epic mode) |
+   | `opencode` | `agent-opencode`, after the pinned OpenCode install |
+   | `referee` | the three referees and `conflict-resolve` |
+   | `fallback` | `final-verify`'s fallback alone, without `base` (§ The final gate, on the default branch being published) |
+
+   A role is `configured` when it renders at least one step, and the renderer
+   writes that into the job's `AGENT_TOOLCHAIN` and into route's mirror of it
+   (`AGENT_TOOLCHAIN_AGENT`, `_OPENCODE`, `_EPIC`, `_REFEREE`, `_FINAL`), so
+   the two cannot disagree; route refuses on the mirror, since a job cannot
+   read another job's env. Readiness refuses the implementer's placeholder,
+   the final gate's on every run, and the referees' unless
+   `AGENT_REVIEW_MAX_CYCLES` is `0` (§ Review before publish). A `base`
+   profile with one step configures every role but the fallback. Test
+   services go in a `run` step of the same profile — never a job `services:`
+   (§ No database in the implementers) — and so does the install of the
+   project's build and lint tools, pinned and before the model. A step sets
+   no `env`, `if`, `permissions`, `continue-on-error`, `shell` or
+   `working-directory`, and no `${{` expression; the renderer writes every
+   condition. `base`, `gate` and `fallback` cache nothing (§ The final gate,
+   on the default branch being published).
+6. **The command grants, in the same file.** The model is granted no command
+   by default (§ What the model may do), so it cannot produce the RED run an
+   issue with a `## Reproduction` section owes. `command_permissions` lists
+   the project's `test`, `build` and `lint` command prefixes — words of
+   `[A-Za-z0-9._/@+:=-]` separated by single spaces, the grammar the
+   renderer's header states — and each becomes a `Bash(<prefix>:*)` entry in
+   the `--allowedTools` of `agent`, `agent-epic`, the referees and
+   `conflict-resolve`, and a `"<prefix> *": "allow"` rule in `agent-opencode`'s
+   policy, after its `"*": "deny"`. A `test` prefix sets `AGENT_CAN_RUN_TESTS`
+   to `true` on the three implementers and on route's mirrors of it; build and
+   lint set no flag,
+   and the prompts ask the model to run them before it finishes. Read § What
+   the model may do for what a grant costs before adding one. A formatter the
+   lot builders run is a `build` or `lint` entry, granted to `agent` alike:
+   schema v1 has no epic-only grant, so the structural suite's
+   `EPIC_FORMATTER_GRANTS` stays empty. These grants are the lane's alone; a
+   local session's are `.claude/settings.json`'s and the project's Codex
+   rules (`AGENTS.md` § Codex).
+7. **Commit the config and what it renders together.** `make harness` fails
+   while a rendered workflow differs from what `project.json` renders, so a
+   config edited without `make skeleton-render`, or a workflow edited by
+   hand, is red before it reaches a run.
 8. **Optionally, for epics**, `.github/agent-integrator-paths`: the shared
    registry files — barrel export, router table, lockfile — that are always the
    integrator's (§ Epic mode). Every entry must be a path the allowlist grants
@@ -1173,9 +1188,9 @@ structural suite holds the two equal. On the parent, before the candidate is
 applied: the `action pins` job's verifier suite and
 `verify-action-pins.sh --require-resolution`, on the one step holding this
 run's read token, so that token never shares the runner with model-written
-code. Then the project toolchain, in the job's own `<toolchain setup>` block —
-`gate.yml`'s `gate` job's setup, step for step, configured by
-`AGENT_TOOLCHAIN_FINAL` (§ Bootstrap, per repository) — and PyYAML, as
+code. Then the project toolchain — `project.json`'s `base` and `gate`
+profiles, the steps `.skeleton/render` writes into `gate.yml`'s `gate` job too,
+so the two cannot differ (§ Bootstrap, per repository) — and PyYAML, as
 `gate.yml` installs it. Then the candidate is applied, and `make harness` runs;
 `make -s gate-ready`, which here **fails rather than skips**: `route` refused
 the run unless the gate was filled in, so an unfilled one means the default
@@ -1183,7 +1198,12 @@ branch emptied it since; and `make all`. The first failure skips the rest.
 
 **When the gate fails**, the implementer's own patch is gated once, on a tree
 cleaned of the failed candidate — unless the pin check failed, which fails both
-alike, or the candidate gated was already the implementer's. The verdict step
+alike, or the candidate gated was already the implementer's. Before that gate,
+the fallback runs its own `fallback` profile and nothing else: run steps only,
+since by then the runner has run the failed candidate's code and no action the
+project names runs after it, and not `base` again, since what the setup actions
+put outside the tree is still on `PATH`. It is for what the clean removed or the
+failed tests used — an in-tree install such as `npm ci`, a test service reset. The verdict step
 records `gate` (`passed`, `failed`, or `skipped` when nothing was applied) and
 `fallback` (`passed`, `failed`, `none`). Walking every older candidate back was
 refused for its cost: a run whose gate and fallback both failed publishes the
@@ -1192,12 +1212,27 @@ fallback passed it publishes the implementer's patch, and the banner says so.
 On a salvaged build nothing is applied and the gate is skipped.
 
 **Its limits are set so its verdict is always recorded**: `make harness` at
-30 minutes and `make all` at 60, twice over for the gate and the fallback, in a
-195-minute job — the arithmetic is in the job's comment. `final-verify-conflict`
-runs one gate in 105. The harness steps had 15 minutes when review before
+45 minutes and `make all` at 60, twice over for the gate and the fallback, in a
+225-minute job — the arithmetic is in the job's comment. `final-verify-conflict`
+runs one gate in 120. The harness steps had 15 minutes when review before
 publish shipped (#47), and that would have timed out the first live run: the
 `make harness` job of #47's own gate run took 20m22s on a GitHub runner (run
-37200912191), and #49's took 16m19s (run 37312428088).
+37200912191), and #49's took 16m19s (run 37312428088). They then had 30, and
+the `make harness` job of #52's gate run took 25m39s, so they have 45.
+
+**Nothing in the gate jobs turns a cache on.** A cache saved in `final-verify`
+is saved by a job that has run the candidate's code, and a later run would
+restore it onto a tree nobody reviewed. So the profiles `final-verify` renders
+— `base`, `gate` and `fallback` — refuse `actions/cache` (any sub-action, any
+letter case), a `cache` or `cache-dependency-path` input, and an action of
+`CACHE_ON_BY_DEFAULT` in `.skeleton/render` left at its default; `cache:
+"false"` passes, and two `with` keys differing only by case are refused, since
+an action reads its inputs case-insensitively. That list is the defaults the
+renderer knows, a bound and not proof that no other action caches; the
+structural suite checks the same rule on the rendered jobs independently.
+`gate.yml`'s gate job renders the same profiles, so it does not cache either:
+a human pull request's gate pays for its setup uncached too, the price of one
+set of steps for both gates.
 
 **The conflict path.** When the candidate does not apply to the parent, three
 jobs run, and not under the kill switch or on a salvaged build:
@@ -1339,23 +1374,27 @@ under it, so such a run publishes on its base, degraded, as a draft.
 
 ### Upgrading a synced project
 
-`agent-implement.yml` is **seeded** (`AGENTS.md` § Port the skeleton into a
-project), because it carries the project's toolchain blocks, so a sync brings
-the review loop's scripts and suites — owned, whole — and the new job graph
-only as a hand diff. Until that diff lands, the owned workflow suites in `make
-harness` are red, which is the signal to do it, and the lane refuses every run
-before any spend: the owned `.github/agent-gate-ready` asks for
-`AGENT_TOOLCHAIN_FINAL`, which the old `route` does not set. Once per project:
+`agent-implement.yml` and `gate.yml` are **rendered** (`AGENTS.md` § Port the
+skeleton into a project): the sync regenerates them from the skeleton's
+templates and the project's `.skeleton/project.json`, so a change to the job
+graph — new jobs, a new grant, a new limit — arrives whole on the next sync,
+with the project's toolchain and grants written back into it. There is no hand
+diff of either workflow, and nothing to port.
 
-1. **Diff the workflow** against the skeleton's and port the new jobs, keeping
-   the project's toolchain blocks and grants.
-2. **Fill the two new toolchains**: the referees' and `conflict-resolve`'s
-   block, with `agent`'s test, build and lint grants, then `AGENT_TOOLCHAIN` on
-   those jobs and `AGENT_TOOLCHAIN_REFEREE` on `route`; `final-verify`'s and
-   `final-verify-conflict`'s block, `gate.yml`'s `gate` job's setup step for
-   step, then `AGENT_TOOLCHAIN` on both and `AGENT_TOOLCHAIN_FINAL` on `route`.
-   Readiness refuses every run until the second is set, and the first unless
-   `AGENT_REVIEW_MAX_CYCLES` is `0`.
+What a sync cannot bring:
+
+1. **The first render of a hand-kept workflow.** A project still carrying
+   `agent-implement.yml` or `gate.yml` filled in by hand is refused on the sync
+   that makes them rendered, writing nothing, unless the file is a skeleton
+   copy nobody edited. Write its toolchain steps per role and its grants into
+   `.skeleton/project.json` (§ Bootstrap, per repository), check a render
+   against the old file, then sync again with `--adopt-rendered`.
+2. **A toolchain the project never wrote.** A sync renders what `project.json`
+   says and nothing more: a role renders `base` and its own profile, and with
+   both empty it renders as a placeholder. Readiness refuses the run before any
+   spend while the implementer's or the final gate's is one, and the referees'
+   unless `AGENT_REVIEW_MAX_CYCLES` is `0`. A `base` profile with a step
+   configures all of them but the fallback, a role added upstream included.
 3. **Review `.github/agent-review-classes`**, seeded, against the project's
    layout: its fixture and generated directories, its own test suffixes, and
    every Markdown file it loads at runtime, listed as `production`.
@@ -1366,11 +1405,9 @@ before any spend: the owned `.github/agent-gate-ready` asks for
 5. **Set `AGENT_REVIEW_MAX_CYCLES`** if one cycle is not what you want — `0`
    to turn the referees off, up to `3`.
 
-Later changes to the job graph arrive the same way: `route`'s `implementer`
-step and `agent`'s model read from it, the review grant, the referees' salvage
-and Agent denials, and the implementers' early write boundary are each a hand
-diff of `agent-implement.yml`, and the owned suites stay red until it lands.
-`close-done-issues.yml` carries no toolchain and is owned, so it arrives whole.
+`agent-resync.yml` and `close-done-issues.yml` carry no toolchain and are
+owned, so they arrive whole. The seeded data files — the allowlists, the class
+map — still arrive as a hand diff when the skeleton's copy moves on.
 
 ## Posted content
 
@@ -1756,7 +1793,7 @@ without `python3`, are in `docs/guards.md` § The fold.
 
 | Tier | Paths | Why that tier |
 | ---- | ----- | ------------- |
-| Root only | `Makefile`, `GNUmakefile`, `makefile`, `skeleton.mk`, `.skeleton/` | the gate is the root one, and `skeleton.mk` and `.skeleton/` are its other half — the `all` recipe, the harness list, the drift check it runs; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
+| Root only | `Makefile`, `GNUmakefile`, `makefile`, `skeleton.mk`, `.skeleton/` | the gate is the root one, and `skeleton.mk` and `.skeleton/` are its other half — the `all` recipe, the harness list, the drift check it runs, and the `project.json` the lane's own workflows are rendered from; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
 | Every depth | `.gitattributes`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/`, `opencode.json`, `opencode.jsonc`, `.opencode/` | a nested copy **defeats** the root one rather than duplicating it, or a sibling **outranks** one already on the list — `AGENTS.override.md` and `CLAUDE.local.md` are read ahead of `AGENTS.md`/`CLAUDE.md`, `.agents/` is Codex's repo-scoped plugin marketplace path, and OpenCode reads the nearest config walking up to the git root, merging it over the policy this lane passes and running `.opencode/` plugins at startup |
 
 The second tier is the one that cost something to learn. An exact-name deny core
@@ -1982,8 +2019,9 @@ the docs do not say. What bounds the build, each pinned by the structural suite:
 - **`--allowedTools` is `agent`'s grant plus** `Agent(lot-builder)`,
   `Agent(lot-builder-opus)`, `Agent(lot-reviewer)`, `Bash(git status *)`, `Bash(git diff *)` and
   `Bash(git log *)` — the space-wildcard form, which also matches a bare `git
-  status` — and, when a project adds one, the `<formatter grant>` (§ Bootstrap,
-  per repository). No `add`, `commit` or `merge`, no push, worktree, branch or
+  status` — and the same `command_permissions` grants as `agent`'s; a
+  formatter the builders run is one of those (§ Bootstrap, per repository).
+  No `add`, `commit` or `merge`, no push, worktree, branch or
   install. An `Agent(<name>)` allow rule gates nothing — the Agent tool needs no
   permission.
 - **`--agents`** defines the three sub-agents, each on its role's model and
@@ -2234,10 +2272,11 @@ A skeleton has no database, and the structural suite refuses every `services:`
 in every job: an image is code on a runner, and here the runner holds a model
 credential.
 
-A project whose tests need one starts it where each implementer's commented
-`<test services + migrate>` placeholder sits, beside the toolchain block, and
-migrates it there from the default branch's tree, before the model, so the
-database the model's tests reach is shaped by nothing it wrote. To use a
+A project whose tests need one starts it in a `run` step of its toolchain
+profile in `.skeleton/project.json` — `implementer`, `opencode`, `referee`, or
+`base` for all of them (§ Bootstrap, per repository) — and migrates it there
+from the default branch's tree, before the model, so the database the model's
+tests reach is shaped by nothing it wrote. To use a
 `services:` container instead, narrow the suite's refusal to that one image,
 pinned by digest rather than by tag — a digest names one image, a tag whatever
 the registry serves next — on the implementer jobs only, in the same human
@@ -2320,8 +2359,8 @@ and, sharing the issue's group, it would cancel a pending `agent:go` run.
 | `openrouter-c1`, `openrouter-refute-c1` | one request, `TIMEOUT_S` | 25 minutes |
 | `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | 150 | 35 of 50 minutes |
 | `classify-c1`, `classify-c2`, `synthesis` | no model | 10 minutes |
-| `final-verify` | no model; `make harness` 30 and `make all` 60, for the gate and again for the fallback | 195 minutes |
-| `final-verify-conflict` | no model; `make harness` 30 and `make all` 60 | 105 minutes |
+| `final-verify` | no model; `make harness` 45 and `make all` 60, for the gate and again for the fallback | 225 minutes |
+| `final-verify-conflict` | no model; `make harness` 45 and `make all` 60 | 120 minutes |
 | `close-done-issues.yml` | no model | 5 minutes |
 
 Three of the turn caps rest on downstream-project runs that met them: the single-issue cap
