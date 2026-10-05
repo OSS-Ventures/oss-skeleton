@@ -4814,10 +4814,13 @@ for n, j in _rsjobs.items():
 # whole repository, by name: every job that runs a model, the branch's code or
 # the project toolchain names neither secret. The `actions` scope is read by
 # verify-ci and the resync, and written by nothing — nothing dispatches a
-# workflow. Only an explicit grant is read; a workflow inheriting the
-# repository's default token is invisible here.
+# workflow. A project's own workflow may read it (a run polling a sibling
+# run's status, #48): reading run metadata dispatches nothing. Only an
+# explicit grant is read; a workflow inheriting the repository's default
+# token is invisible here. The `agent-` file prefix is reserved for the lane:
+# a project's own workflow takes another name.
 _writers, _actions, _app_named = set(), {}, []
-for _wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+for _wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):  # GitHub runs both extensions
     _w = yaml_load(_wf.read_text()) or {}
     _top = _w.get("permissions")
     for _n, _j in (_w.get("jobs") or {}).items():
@@ -4843,7 +4846,7 @@ check(sorted(_app_named) == ["agent-implement.yml:publish:app-token", "agent-res
 # readiness check, and by the two resync jobs' `if`, which skip a clone
 # without the App — and by nothing else.
 _client_named = []
-for _wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+for _wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):  # GitHub runs both extensions
     _w = yaml_load(_wf.read_text()) or {}
     if "vars.AGENT_APP_CLIENT_ID" in dump({k: v for k, v in _w.items() if k != "jobs"}):
         _client_named.append("%s:(workflow)" % _wf.name)
@@ -4859,9 +4862,13 @@ check(_client_named == ["agent-implement.yml:publish:app-token", "agent-implemen
       "the App's client ID variable is read by the two mints, route's readiness check and the resync "
       "jobs' `if` alone (got %s)" % ", ".join(_client_named))
 ACTIONS_GRANTS = {"agent-implement.yml:verify-ci": "read", "agent-resync.yml:resync": "read"}
-check(_actions == ACTIONS_GRANTS,
-      "the actions scope is read by verify-ci and the resync and held by nothing else (got %s)"
-      % ", ".join("%s=%s" % kv for kv in sorted(_actions.items())))
+_lane_actions = {k: v for k, v in _actions.items() if k.startswith("agent-")}
+check(_lane_actions == ACTIONS_GRANTS,
+      "the actions scope is read by verify-ci and the resync and held by nothing else in the lane (got %s)"
+      % ", ".join("%s=%s" % kv for kv in sorted(_lane_actions.items())))
+_actions_writers = sorted(k for k, v in _actions.items() if v not in ("read", "read-all", "none"))
+check(not _actions_writers,
+      "no workflow writes the actions scope (got %s)" % ", ".join(_actions_writers))
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
