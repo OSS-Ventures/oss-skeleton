@@ -22,6 +22,8 @@ def with_base(step):
     c = base(); c["toolchain"]["profiles"]["base"].append(step); return c
 def with_perm(kind, value):
     c = base(); c["command_permissions"][kind] = value if isinstance(value, list) else [value]; return c
+def with_profile(name, steps):
+    c = base(); c["toolchain"]["profiles"][name] = steps; return c
 def uses_step(**kw):
     s = {"uses": "actions/setup-node", "sha": SHA, "tag": "v4.4.0"}; s.update(kw); return s
 
@@ -134,6 +136,27 @@ for rule, bad, good in (
 add("perm-leading-dash", T0 + ": '-rf' is refused: a prefix never opens with a leading `-`", with_perm("test", "-rf"), with_perm("test", "npm -rf"))
 add("perm-too-long", 'command_permissions.test[0]: longer than 200 characters', with_perm("test", "a" * 201), with_perm("test", "a" * 200))
 add("perm-duplicate", "command_permissions.test[1]: duplicate prefix 'npm test'", with_perm("test", ["npm test", "npm test"]), with_perm("test", ["npm test", "npm test:unit"]))
+# final-verify runs gate.yml's toolchain: there is no `final` profile to drift from `gate`.
+c = base(); c["toolchain"]["profiles"]["final"] = [run_step()]
+add("profile-final", "toolchain.profiles: unknown key `final`: final-verify reuses `gate`", c,
+    with_profile("gate", [run_step()]))
+# The fallback runs after the candidate's code: run steps only.
+add("fallback-uses", "toolchain.profiles.fallback[0]: `uses` is refused in `fallback`",
+    with_profile("fallback", [uses_step()]), with_profile("fallback", [run_step(cwd="web")]))
+# No cache in a profile final-verify renders, in any spelling; elsewhere, and turned off, it stays.
+CACHE_RULE = "turns on a cache, refused in a profile final-verify runs"
+c = base(); c["toolchain"]["profiles"]["base"][0]["with"]["cache"] = "npm"
+add("cache-in-base", "toolchain.profiles.base[0].with.cache: `cache` " + CACHE_RULE, c,
+    with_profile("implementer", [uses_step(**{"with": {"cache": "npm"}})]))
+add("cache-path-in-gate", "toolchain.profiles.gate[0].with.cache-dependency-path: `cache-dependency-path` " + CACHE_RULE,
+    with_profile("gate", [uses_step(**{"with": {"cache-dependency-path": "web/package-lock.json"}})]),
+    with_profile("referee", [uses_step(**{"with": {"cache-dependency-path": "web/package-lock.json"}})]))
+add("cache-key-case", "toolchain.profiles.base[2].with.Cache: `Cache` " + CACHE_RULE,
+    with_base(uses_step(**{"with": {"Cache": "npm"}})), with_base(uses_step(**{"with": {"cache": "false"}})))
+add("cache-action-in-gate", "toolchain.profiles.gate[0].uses: `actions/cache` " + CACHE_RULE,
+    with_profile("gate", [uses_step(uses="actions/cache")]), with_profile("referee", [uses_step(uses="actions/cache")]))
+add("cache-action-subpath", "toolchain.profiles.base[2].uses: `Actions/Cache/restore` " + CACHE_RULE,
+    with_base(uses_step(uses="Actions/Cache/restore")), with_base(uses_step(uses="actions/cachet")))
 
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
