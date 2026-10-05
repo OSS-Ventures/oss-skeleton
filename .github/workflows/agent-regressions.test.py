@@ -12,6 +12,7 @@ Run: python3 .github/workflows/agent-regressions.test.py
 """
 import contextlib
 import copy
+import fnmatch
 import hashlib
 import io
 import json
@@ -6477,6 +6478,27 @@ def evaluate_files(overrides):
     raise AssertionError("checker did not report a verdict")
 
 
+def evaluate_with_workflow(name, text):
+    """The real checker, with one more workflow of the project's own beside the
+    checked-in ones: listed by the directory glob, read as `text`."""
+    extra = ROOT / ".github/workflows" / name
+    real_glob = Path.glob
+
+    def glob(self, pattern, *args, **kwargs):
+        found = list(real_glob(self, pattern, *args, **kwargs))
+        if self == extra.parent and fnmatch.fnmatch(name, pattern):
+            found = sorted(found + [extra])
+        return iter(found)
+
+    real_open = open
+
+    def opened(path, *args, **kwargs):  # the action-pin check reads files with open()
+        return io.StringIO(text) if Path(path) == extra else real_open(path, *args, **kwargs)
+
+    with patch.object(Path, "glob", glob), patch("builtins.open", opened):
+        return evaluate_files({extra: text})
+
+
 class Resync(unittest.TestCase):
     """agent-resync.yml: each pin with a mutant that must lose it, and the
     checked-in merge and conflict steps run against a scratch repository and a
@@ -6918,12 +6940,34 @@ class Resync(unittest.TestCase):
         def grants(d):
             d["jobs"]["harness"]["permissions"] = {"contents": "write"}
 
-        def reads_actions(d):
-            d["jobs"]["harness"]["permissions"] = {"contents": "read", "actions": "read"}
+        def writes_actions(d):
+            d["jobs"]["harness"]["permissions"] = {"contents": "read", "actions": "write"}
 
         self.assert_resync_fails_with(grants, "no job's own token writes contents in any workflow", path=GATE, base=doc)
-        self.assert_resync_fails_with(reads_actions, "the actions scope is read by verify-ci and the resync",
-                                      path=GATE, base=doc)
+        self.assert_resync_fails_with(writes_actions, "no workflow writes the actions scope", path=GATE, base=doc)
+
+    def test_a_project_workflow_reading_actions_remains_allowed(self):
+        """#48: a project's own workflow polling a sibling run's status holds
+        `actions: read`; reading run metadata dispatches nothing."""
+        for grant in ({"contents": "read", "actions": "read"}, "read-all"):
+            with self.subTest(grant=grant):
+                doc = {"name": "llm-eval", "on": {"workflow_dispatch": None}, "permissions": {},
+                       "jobs": {"eval": {"runs-on": "ubuntu-latest", "permissions": grant,
+                                         "steps": [{"run": "true"}]}}}
+                status, output = evaluate_with_workflow("llm-eval.yml", yaml.safe_dump(doc))
+                self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+
+    def test_a_project_workflow_writing_actions_is_rejected(self):
+        """…whichever extension it has: GitHub runs a `.yaml` workflow too."""
+        doc = {"name": "llm-eval", "on": {"workflow_dispatch": None}, "permissions": {},
+               "jobs": {"eval": {"runs-on": "ubuntu-latest", "permissions": {"actions": "write"},
+                                 "steps": [{"run": "true"}]}}}
+        for name in ("llm-eval.yml", "release.yaml"):
+            with self.subTest(name=name):
+                status, output = evaluate_with_workflow(name, yaml.safe_dump(doc))
+                self.assertNotEqual(status, 0)
+                self.assertTrue(any("no workflow writes the actions scope" in l
+                                    for l in output.splitlines() if "FAIL" in l), output.splitlines()[-1])
 
     def test_a_third_workflow_naming_the_app_key_is_rejected(self):
         doc = yaml.safe_load(GATE.read_text())
