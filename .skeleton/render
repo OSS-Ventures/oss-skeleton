@@ -72,11 +72,15 @@ local, never `docker://` — pinned by `sha`, with `tag` written beside it as th
 `if`, `permissions`, `continue-on-error`, `shell`, `working-directory` —
 because each would let the config change what a step may reach or when it
 runs. In every string: no `${{`, no control character (CR, LF, NUL, tab, …),
-no U+2028/U+2029 line separator, no byte-order mark, no lone surrogate, and no
-`oss-skeleton:insert`.
+no U+2028/U+2029 line separator, no byte-order mark, no lone surrogate, no
+character outside YAML's printable set (YAML_PRINTABLE — U+FFFE and U+FFFF
+among them), and no `oss-skeleton:insert`.
 
 A <prefix> in command_permissions becomes a `Bash(<prefix>:*)` grant and an
-OpenCode `"<prefix>*": "allow"` rule (the form the workflow documents: it also matches the bare command), so it is held to PREFIX_RE —
+OpenCode `"<prefix> *": "allow"` rule. OpenCode's wildcard turns a trailing
+` *` into `( .*)?`, so `"make test *"` matches `make test` and `make test -x`
+alone, where `"make test*"` would also match `make test-release`. So the prefix
+is held to PREFIX_RE —
 words of [A-Za-z0-9._/@+:=-] separated by single spaces — at most
 MAX_PREFIX_LENGTH characters, not starting with `-`, and not repeated within a
 kind. Nothing in it can close the `Bash(...)` pattern or a quoted string:
@@ -149,11 +153,13 @@ commas, so the grants join the base list.
 `grants-opencode-lint`): one line per prefix, an OpenCode bash rule that
 carries its own leading comma —
 
-    , "npm test*": "allow"
+    , "npm test *": "allow"
 
 — or none. Put the markers on the lines after `"*": "deny"` (written with no
-trailing comma) inside the `bash` object of OPENCODE_CONFIG_CONTENT: the JSON
-stays valid for any number of rules, deny first, so the allows win.
+trailing comma) inside the `bash` object of OPENCODE_CONFIG_CONTENT, so the
+JSON stays valid for any number of rules. Their order in the JSON is
+irrelevant: OpenCode sorts the patterns by key length, then by key, and the
+last match wins, so `"*"`, the shortest key, loses to every allow it overlaps.
 """
 
 import argparse
@@ -191,6 +197,9 @@ MARKER_RE = re.compile(r"(?P<indent>[ ]*)# oss-skeleton:insert (?P<slot>[a-z0-9-
 MARKER_LIKE_RE = re.compile(r"[ \t]*#[ \t]*oss-skeleton:insert")
 EXPRESSION_OPEN = "${{"
 INVISIBLE_BREAKS = frozenset("  ﻿")
+# YAML 1.2 c-printable (§5.1), as inclusive code-point ranges.
+YAML_PRINTABLE = ((0x09, 0x09), (0x0A, 0x0A), (0x0D, 0x0D), (0x20, 0x7E), (0x85, 0x85),
+                  (0xA0, 0xD7FF), (0xE000, 0xFFFD), (0x10000, 0x10FFFF))
 
 PREFIX_RE = re.compile(r"[A-Za-z0-9._/@+:=-]+( [A-Za-z0-9._/@+:=-]+)*")
 MAX_PREFIX_LENGTH = 200
@@ -271,6 +280,11 @@ def _refuse_unknown(obj, allowed, path, where):
             _fail(path, where, "unknown key `%s`" % key)
 
 
+def is_yaml_printable(char):
+    code = ord(char)
+    return any(low <= code <= high for low, high in YAML_PRINTABLE)
+
+
 def check_text(value, path, where, allow_empty=True):
     """Every string in the config: the characters no field may carry."""
     if not isinstance(value, str):
@@ -283,6 +297,8 @@ def check_text(value, path, where, allow_empty=True):
             _fail(path, where, "control character U+%04X is refused" % ord(char))
         if char in INVISIBLE_BREAKS or category == "Cs":
             _fail(path, where, "a line separator, byte-order mark or surrogate (U+%04X) is refused" % ord(char))
+        if not is_yaml_printable(char):
+            _fail(path, where, "U+%04X is outside YAML's printable set (c-printable) and is refused" % ord(char))
     if EXPRESSION_OPEN in value:
         _fail(path, where, "`${{` is refused: the renderer writes every expression itself")
     if MARKER_TOKEN in value:
@@ -487,7 +503,7 @@ def claude_grant_lines(config, kind):
 
 
 def opencode_rule_lines(config, kind):
-    return tuple(', %s: "allow"' % json.dumps(p + "*") for p in config["permissions"][kind])
+    return tuple(', %s: "allow"' % json.dumps(p + " *") for p in config["permissions"][kind])
 
 
 def _build_slots():
@@ -540,12 +556,16 @@ def render_text(rel, text, config):
     return "\n".join(out)
 
 
+def _refuse_walk_error(err):
+    raise RenderError("%s: cannot read the template directory: %s" % (err.filename, err.strerror))
+
+
 def collect_templates(template_dir):
     """Every template's relative path, sorted; symlinks and special files refused."""
     if os.path.islink(template_dir) or not os.path.isdir(template_dir):
         raise RenderError("%s: the template directory must be a directory, not a symlink" % template_dir)
     found = []
-    for dirpath, dirnames, filenames in os.walk(template_dir):
+    for dirpath, dirnames, filenames in os.walk(template_dir, onerror=_refuse_walk_error):
         dirnames.sort()
         for name in dirnames + filenames:
             full = os.path.join(dirpath, name)
@@ -655,6 +675,8 @@ def run(argv):
     if not args.check:
         write_outputs(args.output_dir, rendered)
         return EXIT_OK
+    for rel, _ in rendered:
+        _check_destination(args.output_dir, rel)
     different = differing_outputs(args.output_dir, rendered)
     for rel in different:
         print("render: differs from its template: %s" % rel)

@@ -97,6 +97,12 @@ render_to "$FX/configs/node.json" "$TMP/check" --check
 check "--check exits 1 on a missing output, and names it" '[ "$rc" -eq 1 ] && grep -qF "workflow.yml" "$TMP/out" "$TMP/err"'
 render_to "$FX/invalid/forbidden-env.json" "$TMP/check" --check
 check "--check exits 2 on a config error" '[ "$rc" -eq 2 ]'
+mkdir -p "$TMP/check-link" "$TMP/check-link-target"
+cp "$FX/expected/node/workflow.yml" "$TMP/check-link/" && cp -R "$FX/expected/node/nested/." "$TMP/check-link-target/"
+ln -s "$TMP/check-link-target" "$TMP/check-link/nested"
+render_to "$FX/configs/node.json" "$TMP/check-link" --check
+check "--check exits 2 on an output reached through a symlinked directory, as a write would" \
+    '[ "$rc" -eq 2 ] && grep -qF "symlink" "$TMP/err"'
 cp -R "$FX/expected/node" "$TMP/check-extra" && printf 'mine\n' > "$TMP/check-extra/project-file.txt"
 render_to "$FX/configs/node.json" "$TMP/check-extra" --check
 check "--check ignores a file no template produces" '[ "$rc" -eq 0 ]'
@@ -176,6 +182,20 @@ check "refuses a symlink in the template directory" '[ "$rc" -eq 2 ]'
 TEMPLATES=$TMP/no-such-dir render_to "$FX/configs/node.json" "$TMP/t-out-none"
 check "exits 2 on a template directory that does not exist" '[ "$rc" -eq 2 ]'
 
+mkdir -p "$TMP/t-locked/open" "$TMP/t-locked/shut"
+printf 'a: 1\n' > "$TMP/t-locked/open/w.yml"; printf 'b: 1\n' > "$TMP/t-locked/shut/w.yml"
+TEMPLATES=$TMP/t-locked render_to "$FX/configs/node.json" "$TMP/t-out-unlocked"
+check "still renders a template tree whose every directory is readable" '[ "$rc" -eq 0 ] && [ -f "$TMP/t-out-unlocked/shut/w.yml" ]'
+if [ "$(id -u)" -eq 0 ]; then
+    echo "  skip the unreadable template directory: root reads through mode 000"
+else
+    chmod 000 "$TMP/t-locked/shut"
+    TEMPLATES=$TMP/t-locked render_to "$FX/configs/node.json" "$TMP/t-out-locked"
+    chmod 755 "$TMP/t-locked/shut"
+    check "refuses a template directory it cannot read, rather than skipping it" \
+        '[ "$rc" -eq 2 ] && grep -qF "shut" "$TMP/err" && [ -z "$(ls -A "$TMP/t-out-locked")" ]'
+fi
+
 # --- usage ---------------------------------------------------------------------
 "$RENDER" >/dev/null 2>&1; rc=$?
 check "exits 2 with no arguments" '[ "$rc" -eq 2 ]'
@@ -210,6 +230,18 @@ before=$(snapshot "$TMP/link-out")
 render_to "$FX/configs/node.json" "$TMP/link-out"
 check "refuses to write through a symlink in the output directory" \
     '[ "$rc" -eq 2 ] && [ "$(snapshot "$TMP/link-out")" = "$before" ] && [ -z "$(ls -A "$TMP/link-target")" ]'
+
+# --- the OpenCode rule form ---------------------------------------------------
+# OpenCode's wildcard (v1.18.33) turns a trailing " *" into "( .*)?", so
+# "make test *" matches `make test` and `make test -x` but not `make test-release`.
+mkdir -p "$TMP/oc-t"
+printf '{\n  "*": "deny"\n  # oss-skeleton:insert grants-opencode-test\n}\n' > "$TMP/oc-t/oc.json"
+printf '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {"test": ["make test"]}}\n' > "$TMP/oc.json"
+TEMPLATES=$TMP/oc-t render_to "$TMP/oc.json" "$TMP/oc-out"
+check "the OpenCode rule for prefix \`make test\` is exactly \"make test *\"" \
+    '[ "$rc" -eq 0 ] && grep -qxF "  , \"make test *\": \"allow\"" "$TMP/oc-out/oc.json"'
+check "…and no rule without the space, which would also allow \`make test-release\`" \
+    '! grep -qF "\"make test*\"" "$TMP/oc-out/oc.json"'
 
 # --- the flags and grants, read off the placeholder and the node project -------
 P=$TMP/golden-placeholder/workflow.yml
@@ -279,8 +311,8 @@ for name in ("placeholder", "node", "multi", "tricky"):
     expect(granted == exp, "%s: --allowedTools reads back as the base list plus one Bash(<prefix>:*) per permission" % name)
     oc = json.loads(steps(wf, "agent-opencode")[-1]["env"]["OPENCODE_CONFIG_CONTENT"])
     bash = list(oc["permission"]["bash"].items())
-    exp = [("*", "deny")] + [("%s*" % p, "allow") for k in ("test", "build", "lint") for p in perms.get(k, [])]
-    expect(bash == exp, "%s: the OpenCode bash policy is valid JSON, deny first, one allow per permission" % name)
+    exp = [("*", "deny")] + [("%s *" % p, "allow") for k in ("test", "build", "lint") for p in perms.get(k, [])]
+    expect(bash == exp, "%s: the OpenCode bash policy is valid JSON, `*` denied, one `<prefix> *` allow per permission" % name)
     env = wf["jobs"]["agent"]["env"]
     flag = "configured" if want("implementer") else "placeholder"
     expect(env == {"AGENT_TOOLCHAIN": flag, "AGENT_CAN_RUN_TESTS": "true" if perms.get("test") else "false"},
@@ -290,7 +322,7 @@ PY
         case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
     done < "$TMP/yaml.out"
 else
-    echo "  skip the YAML round-trip: PyYAML is not installed (python3 -m pip install pyyaml)"
+    nok "the YAML round-trip needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
 fi
 
 # --- every slot is exercised and documented ------------------------------------

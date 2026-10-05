@@ -137,11 +137,11 @@ jobs:
                 "*": "deny",
                 "bash": {
                   "*": "deny"
-                  , "npm run test:unit*": "allow"
-                  , "go test ./...*": "allow"
-                  , "pnpm --filter=@scope/web test*": "allow"
-                  , "make a+b*": "allow"
-                  , "golangci-lint run*": "allow"
+                  , "npm run test:unit *": "allow"
+                  , "go test ./... *": "allow"
+                  , "pnpm --filter=@scope/web test *": "allow"
+                  , "make a+b *": "allow"
+                  , "golangci-lint run *": "allow"
                 }
               }
             }
