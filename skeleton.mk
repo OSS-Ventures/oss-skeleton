@@ -56,7 +56,7 @@ doctor:
 ## digest-pinned ubuntu:24.04 container elsewhere, refusing without Docker rather
 ## than falling back to this machine's kernel. What `make all` runs.
 harness-linux:
-	+@bash $(CURDIR)/.github/scripts/harness-linux
+	@bash $(CURDIR)/.github/scripts/harness-linux
 
 ## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher — plus
 ## the mechanical doc checks pipeline step 6 asks for.
