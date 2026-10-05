@@ -12,6 +12,7 @@ Run: python3 .github/workflows/agent-regressions.test.py
 """
 import contextlib
 import copy
+import fnmatch
 import hashlib
 import io
 import json
@@ -6485,11 +6486,16 @@ def evaluate_with_workflow(name, text):
 
     def glob(self, pattern, *args, **kwargs):
         found = list(real_glob(self, pattern, *args, **kwargs))
-        if self == extra.parent and pattern == "*.yml":
+        if self == extra.parent and fnmatch.fnmatch(name, pattern):
             found = sorted(found + [extra])
         return iter(found)
 
-    with patch.object(Path, "glob", glob):
+    real_open = open
+
+    def opened(path, *args, **kwargs):  # the action-pin check reads files with open()
+        return io.StringIO(text) if Path(path) == extra else real_open(path, *args, **kwargs)
+
+    with patch.object(Path, "glob", glob), patch("builtins.open", opened):
         return evaluate_files({extra: text})
 
 
@@ -6952,13 +6958,16 @@ class Resync(unittest.TestCase):
                 self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
 
     def test_a_project_workflow_writing_actions_is_rejected(self):
+        """…whichever extension it has: GitHub runs a `.yaml` workflow too."""
         doc = {"name": "llm-eval", "on": {"workflow_dispatch": None}, "permissions": {},
                "jobs": {"eval": {"runs-on": "ubuntu-latest", "permissions": {"actions": "write"},
                                  "steps": [{"run": "true"}]}}}
-        status, output = evaluate_with_workflow("llm-eval.yml", yaml.safe_dump(doc))
-        self.assertNotEqual(status, 0)
-        self.assertTrue(any("no workflow writes the actions scope" in l for l in output.splitlines() if "FAIL" in l),
-                        output.splitlines()[-1])
+        for name in ("llm-eval.yml", "release.yaml"):
+            with self.subTest(name=name):
+                status, output = evaluate_with_workflow(name, yaml.safe_dump(doc))
+                self.assertNotEqual(status, 0)
+                self.assertTrue(any("no workflow writes the actions scope" in l
+                                    for l in output.splitlines() if "FAIL" in l), output.splitlines()[-1])
 
     def test_a_third_workflow_naming_the_app_key_is_rejected(self):
         doc = yaml.safe_load(GATE.read_text())

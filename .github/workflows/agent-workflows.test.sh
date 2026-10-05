@@ -4817,9 +4817,10 @@ for n, j in _rsjobs.items():
 # workflow. A project's own workflow may read it (a run polling a sibling
 # run's status, #48): reading run metadata dispatches nothing. Only an
 # explicit grant is read; a workflow inheriting the repository's default
-# token is invisible here.
+# token is invisible here. The `agent-` file prefix is reserved for the lane:
+# a project's own workflow takes another name.
 _writers, _actions, _app_named = set(), {}, []
-for _wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+for _wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):  # GitHub runs both extensions
     _w = yaml_load(_wf.read_text()) or {}
     _top = _w.get("permissions")
     for _n, _j in (_w.get("jobs") or {}).items():
@@ -4845,7 +4846,7 @@ check(sorted(_app_named) == ["agent-implement.yml:publish:app-token", "agent-res
 # readiness check, and by the two resync jobs' `if`, which skip a clone
 # without the App — and by nothing else.
 _client_named = []
-for _wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+for _wf in sorted((ROOT / ".github/workflows").glob("*.y*ml")):  # GitHub runs both extensions
     _w = yaml_load(_wf.read_text()) or {}
     if "vars.AGENT_APP_CLIENT_ID" in dump({k: v for k, v in _w.items() if k != "jobs"}):
         _client_named.append("%s:(workflow)" % _wf.name)
