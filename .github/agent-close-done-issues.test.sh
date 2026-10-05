@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+# Tests for .github/agent-close-done-issues, against a fake gh, and for the
+# workflow that runs it, .github/workflows/close-done-issues.yml: its structure
+# (each check proven able to fail by a mutant of the real file) and its `run:`
+# glue, executed against the same fake gh. Hermetic: no network, no real gh.
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
+SCRIPT="$HERE/agent-close-done-issues"
+WORKFLOW="$HERE/workflows/close-done-issues.yml"
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAIL=0
+check() {  # <label> <command...>
+    local label=$1; shift
+    if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
+    else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
+}
+refs() { printf '%s' "$1" | python3 -I "$SCRIPT" refs | tr '\n' ' ' | sed 's/ $//'; }
+eq() { [ "$1" = "$2" ]; }
+
+echo "agent-close-done-issues refs"
+check "a comma list after one keyword names every issue" eq "$(refs 'Closes #173, #174, #175 and #176')" "173 174 175 176"
+check "one keyword per line, each read" eq "$(refs $'Closes #224\nfixes #225\nResolved: #226')" "224 225 226"
+check "Refs closes nothing" eq "$(refs 'Refs #223 — still open: #232')" ""
+check "the list stops at prose" eq "$(refs 'Closes #211 — every issue it lists is closed, see #9')" "211"
+check "a keyword inside a word is not one" eq "$(refs 'encloses #5, prefixes #6')" ""
+check "…while the keyword as a word, in any case, still is" eq "$(refs 'CLOSES #5, fixed #6')" "5 6"
+check "a repeated number is named once" eq "$(refs 'Closes #7. Also fixes #7.')" "7"
+check "an Oxford comma does not end the list" eq "$(refs 'Closes #1, #2, and #3')" "1 2 3"
+check "a bare space is not a separator" eq "$(refs 'Fixes #12 #13')" "12"
+check "a comma before et or & does not end the list" eq "$(refs 'Fixes #4, et #5, & #6')" "4 5 6"
+check "a cross-repository reference is not this repository's issue" eq "$(refs 'Closes o/other#8')" ""
+check "a body naming nothing prints no number and succeeds" eq "$(printf 'no keyword here' | python3 -I "$SCRIPT" refs | tr -d '[:space:]'; echo "rc=${PIPESTATUS[1]}")" "rc=0"
+check "an unknown subcommand is refused" bash -c '! python3 -I "$1" frobnicate </dev/null' _ "$SCRIPT"
+
+# The fake gh: issue states in $TMP/state/<n> (open|closed|closed:<reason>|pr),
+# parents in $TMP/parent/<n> (a number, or <owner/repo>:<number>), sub-issues in
+# $TMP/subs/<epic> (space-separated numbers). Every close is appended to
+# $TMP/closed and its comment to $TMP/comments.
+mkdir -p "$TMP/bin" "$TMP/state" "$TMP/parent" "$TMP/subs"
+cat > "$TMP/bin/gh" <<'SH'
+#!/usr/bin/env bash
+S="$FAKE"
+if [ "$1" = issue ] && [ "$2" = close ]; then
+    echo "$3" >> "$S/closed"; echo closed:completed > "$S/state/$3"
+    while [ $# -gt 0 ]; do [ "$1" = --comment ] && echo "$2" >> "$S/comments"; shift; done
+    exit 0
+fi
+[ "$1" = api ] || { echo "fake gh: unexpected $*" >&2; exit 2; }
+st_json() {
+    local v; v=$(cat "$S/state/$1")
+    [ "$v" = pr ] && { printf '"state":"open","state_reason":null,"pull_request":{"url":"u"}'; return; }
+    printf '"state":"%s","state_reason":"%s"' "${v%%:*}" "$([ "${v#*:}" = "$v" ] && echo completed || echo "${v#*:}")"
+}
+path=$2
+case "$path" in
+  */parent)
+    n=$(echo "$path" | sed -E 's#.*/issues/([0-9]+)/parent#\1#')
+    [ -f "$S/parent/$n" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    p=$(cat "$S/parent/$n"); repo=o/R
+    case "$p" in *:*) repo=${p%%:*}; p=${p#*:} ;; esac
+    printf '{"number":%s,%s,"repository_url":"https://api.github.com/repos/%s"}\n' "$p" "$(st_json "$p")" "$repo" ;;
+  */sub_issues*)
+    e=$(echo "$path" | sed -E 's#.*/issues/([0-9]+)/sub_issues.*#\1#')
+    sep=""; printf '['; for s in $(cat "$S/subs/$e"); do printf '%s{"number":%s,%s}' "$sep" "$s" "$(st_json "$s")"; sep=,; done; printf ']\n' ;;
+  */issues/*)
+    n=${path##*/}
+    [ -f "$S/state/$n" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    printf '{"number":%s,%s}\n' "$n" "$(st_json "$n")" ;;
+  *) echo "fake gh: unexpected $*" >&2; exit 2 ;;
+esac
+SH
+chmod +x "$TMP/bin/gh"
+reset() { : > "$TMP/closed"; : > "$TMP/comments"; }
+run() { reset; PATH="$TMP/bin:$PATH" FAKE="$TMP" GH_REPO=o/r PR=9 python3 -I "$SCRIPT" close "$@" > "$TMP/out" 2>&1; echo $? > "$TMP/rc"; }
+closed() { [ "$(sort -n "$TMP/closed" | tr '\n' ' ' | sed 's/ $//')" = "$1" ]; }
+rc() { grep -qx "$1" "$TMP/rc"; }
+
+echo "agent-close-done-issues close"
+# Epic 1 with lots 2, 3; lot 3 already closed; lot 2 still open.
+for n in 1 2; do echo open > "$TMP/state/$n"; done; echo closed > "$TMP/state/3"
+echo 1 > "$TMP/parent/2"; echo 1 > "$TMP/parent/3"; echo "2 3" > "$TMP/subs/1"
+run 2
+check "the open lot is closed, then its epic once every sub-issue is closed" closed "1 2"
+check "…and the run is green" rc 0
+check "…and the comment names the merge that did it" grep -q "the merge of #9" "$TMP/comments"
+
+# Epic 10 with lots 11, 12, both open; only 11 is named.
+for n in 10 11 12; do echo open > "$TMP/state/$n"; done
+echo 10 > "$TMP/parent/11"; echo 10 > "$TMP/parent/12"; echo "11 12" > "$TMP/subs/10"
+run 11
+check "an epic with a sub-issue still open stays open" closed "11"
+
+# An already-closed lot (closed by GitHub's own keyword) still cascades.
+echo open > "$TMP/state/20"; echo closed > "$TMP/state/21"
+echo 20 > "$TMP/parent/21"; echo "21" > "$TMP/subs/20"
+run 21
+check "a lot GitHub already closed still closes its finished epic" closed "20"
+
+# An epic already closed is not closed again.
+echo closed > "$TMP/state/25"; echo closed > "$TMP/state/26"
+echo 25 > "$TMP/parent/26"; echo "26" > "$TMP/subs/25"
+run 26
+check "an epic already closed is left alone" closed ""
+
+# A number that does not exist is reported, the rest still handled, the run red.
+echo open > "$TMP/state/30"
+run 999 30
+check "an unreadable issue does not stop the others" closed "30"
+check "…and turns the run red" rc 1
+
+# A lot closed as not planned is not delivered: the epic stays open.
+echo open > "$TMP/state/40"; echo open > "$TMP/state/41"; echo closed:not_planned > "$TMP/state/42"
+echo 40 > "$TMP/parent/41"; echo 40 > "$TMP/parent/42"; echo "41 42" > "$TMP/subs/40"
+run 41
+check "an epic with a lot closed as not planned stays open" closed "41"
+
+# A number that is a pull request is not closed; an issue beside it is.
+echo pr > "$TMP/state/50"; echo open > "$TMP/state/51"
+run 50 51
+check "a pull request named by a keyword is left alone, the issue beside it closed" closed "51"
+check "…and the run is green" rc 0
+
+# A parent in another repository is not ours to close; one in ours, whatever
+# the case of its name, is.
+echo open > "$TMP/state/60"; echo open > "$TMP/state/61"
+echo "x/other:60" > "$TMP/parent/61"; echo "61" > "$TMP/subs/60"
+run 61
+check "a parent epic in another repository is left alone" closed "61"
+echo open > "$TMP/state/62"; echo open > "$TMP/state/63"
+echo "O/r:62" > "$TMP/parent/63"; echo "63" > "$TMP/subs/62"
+run 63
+check "…while one in this repository, named in another case, is closed" closed "62 63"
+
+# --- the workflow -------------------------------------------------------------
+# Structure first: a checker run on the real file, which must pass, and on one
+# mutant per rule, each of which must fail — a check no mutant can turn red is
+# a check that holds nothing. From /, as agent-workflows.test.sh runs, so a
+# yaml.py in the checkout cannot stand in for PyYAML.
+echo "close-done-issues.yml"
+cat > "$TMP/structure.py" <<'PY'
+import re, sys
+try:
+    import yaml
+except ImportError:
+    sys.exit("needs PyYAML (pip install pyyaml); refusing to report green with no checks run")
+
+GATE_IF = ("github.event_name == 'issues' || (github.event_name == 'pull_request' "
+           "&& github.event.pull_request.merged == true "
+           "&& github.event.pull_request.base.ref == github.event.repository.default_branch)")
+GROUP = "close-done-issues-${{ github.event.pull_request.number || github.event.issue.number }}"
+CHECKOUT_WITH = {"ref": "${{ github.event.repository.default_branch }}",
+                 "sparse-checkout": ".github/agent-close-done-issues",
+                 "sparse-checkout-cone-mode": False, "persist-credentials": False}
+# Event text reaches the step through env, never through the `run:` text.
+STEP_ENV = {"GH_TOKEN": "${{ github.token }}", "GH_REPO": "${{ github.repository }}",
+            "PR": "${{ github.event.pull_request.number }}",
+            "PR_BODY": "${{ github.event.pull_request.body }}",
+            "ISSUE": "${{ github.event.issue.number }}"}
+PIN = re.compile(r"^\s*-?\s*uses:\s*(actions/checkout@[0-9a-f]{40} # \S+)\s*$", re.M)
+
+
+def problems(text, gate_text):
+    out = []
+    w = yaml.safe_load(text) or {}
+    on = w.get("on", w.get(True))
+    if on != {"pull_request": {"types": ["closed"]}, "issues": {"types": ["closed"]}}:
+        out.append("triggers: a closed pull request and a closed issue, no branch filter, nothing else")
+    if w.get("permissions") != {}:
+        out.append("permissions: {} at the top")
+    c = w.get("concurrency") or {}
+    if c.get("group") != GROUP or c.get("cancel-in-progress") is not False:
+        out.append("one concurrency group per pull request or issue, never cancelled")
+    jobs = w.get("jobs") or {}
+    if list(jobs) != ["close"]:
+        return out + ["exactly one job, `close`"]
+    j = jobs["close"]
+    if j.get("if") != GATE_IF:
+        out.append("the job runs on a closed issue or a merge into the default branch, and nothing else")
+    if j.get("permissions") != {"contents": "read", "issues": "write"}:
+        out.append("the job holds contents: read and issues: write, nothing more")
+    if not isinstance(j.get("timeout-minutes"), int):
+        out.append("the job has a timeout")
+    st = j.get("steps") or []
+    if len(st) != 2:
+        return out + ["two steps: the checkout and the close"]
+    pins = set(PIN.findall(gate_text))
+    mine = PIN.findall(text)
+    if len(pins) != 1 or mine != list(pins):
+        out.append("the checkout is the skeleton's own pin of actions/checkout, tag comment included")
+    if st[0].get("with") != CHECKOUT_WITH:
+        out.append("the checkout is the default branch, sparse to the script, persisting no credential")
+    if st[1].get("env") != STEP_ENV:
+        out.append("the close step's env is exactly the event fields it reads and the job token")
+    for s in st:
+        if "${{" in str(s.get("run", "")):
+            out.append("no expression is interpolated into a `run:`")
+    if "secrets." in text:
+        out.append("no secret but the job token")
+    run = str(st[1].get("run", ""))
+    if "python3 -I .github/agent-close-done-issues refs" not in run \
+            or "python3 -I .github/agent-close-done-issues close $numbers" not in run:
+        out.append("the step runs the script's refs and close, isolated")
+    return out
+
+
+real, gate = open(sys.argv[1]).read(), open(sys.argv[2]).read()
+mode = sys.argv[3]
+if mode == "real":
+    p = problems(real, gate)
+    print("\n".join(p))
+    sys.exit(1 if p else 0)
+# mutant <old> <new>: the substitution must change the file, and the checker
+# must then refuse it.
+old, new = sys.argv[4], sys.argv[5]
+if old not in real:
+    sys.exit("mutant does not apply: %r" % old)
+sys.exit(0 if problems(real.replace(old, new, 1), gate) else 1)
+PY
+structure() { (cd / && python3 "$TMP/structure.py" "$WORKFLOW" "$HERE/workflows/gate.yml" "$@"); }
+mutant() {  # <label> <old> <new>
+    check "refused: $1" structure mutant "$2" "$3"
+}
+check "the workflow as shipped passes every structure rule" structure real
+if [ -f "$WORKFLOW" ]; then
+mutant "a branch filter naming main" $'    types: [closed]\n  issues:' $'    types: [closed]\n    branches: [main]\n  issues:'
+mutant "a dispatch trigger" $'  issues:\n    types: [closed]' $'  issues:\n    types: [closed]\n  workflow_dispatch:'
+mutant "no closed-issue trigger" $'  issues:\n    types: [closed]\n' ''
+mutant "a merge into any branch" "&& github.event.pull_request.base.ref == github.event.repository.default_branch" ""
+mutant "a closed, unmerged pull request" "&& github.event.pull_request.merged == true" ""
+mutant "a cancelled run" "cancel-in-progress: false" "cancel-in-progress: true"
+mutant "one shared concurrency group" "group: close-done-issues-\${{ github.event.pull_request.number || github.event.issue.number }}" "group: close-done-issues"
+mutant "a token that writes contents" $'\n      contents: read' $'\n      contents: write'
+mutant "an extra scope" $'\n      issues: write' $'\n      issues: write\n      pull-requests: write'
+mutant "no deny-all at the top" "permissions: {}" "permissions: read-all"
+mutant "a credential left in the checkout" "persist-credentials: false" "persist-credentials: true"
+mutant "the event's ref checked out" "ref: \${{ github.event.repository.default_branch }}" "ref: \${{ github.sha }}"
+mutant "a full checkout" $'          sparse-checkout: .github/agent-close-done-issues\n' ''
+mutant "a checkout pin not the skeleton's" "d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0" "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7"
+mutant "the skeleton's SHA under another tag comment" "# v6.1.0" "# v6"
+mutant "the pull request body in the run text" 'printf '"'"'%s'"'"' "$PR_BODY"' 'printf '"'"'%s'"'"' "${{ github.event.pull_request.body }}"'
+mutant "a secret in the step" "GH_TOKEN: \${{ github.token }}" "GH_TOKEN: \${{ secrets.PAT }}"
+mutant "the script run without -I" "python3 -I .github/agent-close-done-issues close" "python3 .github/agent-close-done-issues close"
+fi
+
+# Then the glue: the close step's own `run:`, executed in a directory shaped
+# like its sparse checkout, against the fake gh.
+mkdir -p "$TMP/co/.github"
+cp "$SCRIPT" "$TMP/co/.github/agent-close-done-issues"
+(cd / && python3 -c '
+import sys, yaml
+w = yaml.safe_load(open(sys.argv[1]))
+print(w["jobs"]["close"]["steps"][-1]["run"])' "$WORKFLOW") > "$TMP/step.sh" 2>/dev/null
+step() {  # env assignments, then the step runs
+    reset; (cd "$TMP/co" && env PATH="$TMP/bin:$PATH" FAKE="$TMP" GH_REPO=o/r "$@" bash -e "$TMP/step.sh") > "$TMP/out" 2>&1
+    echo $? > "$TMP/rc"
+}
+for n in 70 71 72; do echo open > "$TMP/state/$n"; done
+step PR=9 PR_BODY=$'Closes #70, #71 and #72\n' ISSUE=
+check "a merged pull request's whole closing list is closed" closed "70 71 72"
+for n in 73; do echo open > "$TMP/state/$n"; done
+step PR=9 PR_BODY='Refs #73 — nothing closed' ISSUE=
+check "a pull request that closes nothing closes nothing" closed ""
+check "…and the run is green, saying so" bash -c 'grep -qx 0 "$1/rc" && grep -q "nothing to close" "$1/out"' _ "$TMP"
+echo open > "$TMP/state/74"
+step PR=9 PR_BODY='Closes #74 $(touch pwned) `touch pwned`' ISSUE=
+check "a body carrying shell syntax runs none of it" test ! -e "$TMP/co/pwned"
+check "…while the number it names is still closed" closed "74"
+echo open > "$TMP/state/80"; echo closed > "$TMP/state/81"
+echo 80 > "$TMP/parent/81"; echo "81" > "$TMP/subs/80"
+step PR= PR_BODY= ISSUE=81
+check "a closed issue closes the epic it finishes" closed "80"
+
+echo
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
