@@ -60,7 +60,11 @@ FAKE
     chmod +x "$BIN/make"
 }
 
-# fake_docker <info exit status> <run exit status>: logs every call's argv.
+# The immutable ID the fake build prints, as `docker build --quiet` does.
+IMAGE_ID="sha256:$(printf '%064d' 0 | tr 0 a)"
+
+# fake_docker <info exit status> <run exit status> [build stdout] [build exit
+# status]: logs every call's argv; a build prints IMAGE_ID unless told otherwise.
 fake_docker() {
     cat >"$BIN/docker" <<FAKE
 #!/bin/sh
@@ -68,6 +72,7 @@ printf '%s\n' "\$*" >> "$TMP/docker.log"
 [ "\$1" = info ] && exit $1
 [ "\$1" = run ] && exit $2
 cat >/dev/null
+[ "\$1" = build ] && { printf '%s' '${3-$IMAGE_ID}'; [ -n '${3-$IMAGE_ID}' ] && echo; exit ${4:-0}; }
 exit 0
 FAKE
     chmod +x "$BIN/docker"
@@ -136,8 +141,10 @@ case "$line" in *"-v $MAIN:$MAIN "*"--workdir $MAIN "*) r=0 ;; *) r=1 ;; esac
 check $r "the checkout is mounted at its own absolute path and worked in there"
 case "$line" in "") r=1 ;; *" -v "*" -v "*) r=1 ;; *) r=0 ;; esac
 check $r "a main checkout mounts nothing beside itself — its .git is inside it"
-case "$line" in *"--env HOME=/tmp/harness-home my_repo-harness-linux bash -c "*) r=0 ;; *) r=1 ;; esac
-check $r "HOME is a scratch directory in the container, and the image run is the one built"
+case "$line" in *"--env HOME=/tmp/harness-home $IMAGE_ID bash -c "*) r=0 ;; *) r=1 ;; esac
+check $r "HOME is a scratch directory in the container, and the image run is the immutable ID the build printed"
+case "$line" in *" my_repo-harness-linux "*) r=1 ;; *) r=0 ;; esac
+check $r "the run never names the mutable tag, so a concurrent build of another Dockerfile cannot swap the image"
 grep -q 'git config --global safe.directory "\*"' "$TMP/docker.log"
 check $? "the container marks every directory safe, since the mount's owner is the host's"
 # The run's last argument is a multi-line script, so read the log's tail.
@@ -160,13 +167,54 @@ RUN_ENV=(HARNESS_LINUX_IMAGE=custom-tag)
 run Darwin "$MAIN"; rc=$?
 RUN_ENV=()
 [ "$rc" = 0 ] && grep -q "^build --quiet --tag custom-tag -$" "$TMP/docker.log" \
-    && case "$(runline)" in *" custom-tag bash -c "*) true ;; *) false ;; esac
-check $? "HARNESS_LINUX_IMAGE names the image built and run (rc $rc)"
+    && case "$(runline)" in *" $IMAGE_ID bash -c "*) true ;; *) false ;; esac
+check $? "HARNESS_LINUX_IMAGE names the tag built, and the ID that build printed is the one run (rc $rc)"
+
+fake_docker 0 0 "" 0
+run Darwin "$MAIN"; rc=$?
+[ "$rc" != 0 ] && grep -q "printed no image ID" "$TMP/out" && [ -z "$(runline)" ] && [ ! -s "$TMP/make.log" ]
+check $? "a build that prints no sha256 image ID refuses, and nothing is run (rc $rc)"
+
+fake_docker 0 0 "" 1
+run Darwin "$MAIN"; rc=$?
+[ "$rc" != 0 ] && grep -q "building the image my_repo-harness-linux failed" "$TMP/out" \
+    && grep -q "HARNESS_LINUX_IMAGE" "$TMP/out" && [ -z "$(runline)" ] && [ ! -s "$TMP/make.log" ]
+check $? "a failed build refuses, naming the image and the HARNESS_LINUX_IMAGE escape, and runs nothing (rc $rc)"
 
 fake_docker 0 3
 run Darwin "$MAIN"; rc=$?
 [ "$rc" = 3 ]
 check $? "the container's exit status is the script's (rc $rc, want 3)"
+
+# --- the default image name -------------------------------------------------
+
+# image_for <directory name>: the tag a main checkout of that name builds.
+image_for() {
+    local repo="$TMP/names/$1"
+    mkdir -p "$repo/.github/scripts"
+    cp "$SCRIPT_SRC" "$DOCKERFILE_SRC" "$repo/.github/scripts/"
+    git -C "$repo" init -q >/dev/null 2>&1
+    run Darwin "$repo"
+    sed -nE 's/^build --quiet --tag (.*) -$/\1/p' "$TMP/docker.log"
+}
+
+# Docker's repository-name component grammar, for the part before the suffix.
+DOCKER_NAME='^[a-z0-9]+([._-][a-z0-9]+)*$'
+fake_docker 0 0
+for name in 'repo.' 'repo_' 'a..b' 'foo_ bar' 'repo..copy' '...' ; do
+    tag=$(image_for "$name")
+    stem=${tag%-harness-linux}
+    [ "$tag" != "$stem" ] && printf '%s\n' "$stem" | grep -qE "$DOCKER_NAME"
+    check $? "the directory name '$name' folds to a tag Docker accepts ($tag)"
+done
+[ "$(image_for '...')" = repo-harness-linux ]
+check $? "a name with nothing left after folding falls back to repo-harness-linux"
+for pair in 'my.repo=my.repo' 'my_repo=my_repo' 'My Repo=my-repo' 'repo..copy=repo-copy'; do
+    want=${pair#*=}-harness-linux
+    got=$(image_for "${pair%%=*}")
+    [ "$got" = "$want" ]
+    check $? "the directory name '${pair%%=*}' gives the tag $want (got $got)"
+done
 
 # --- the image --------------------------------------------------------------
 
