@@ -40,7 +40,8 @@ BASE = yaml.safe_load(WORKFLOW.read_text())
 WARM = yaml.safe_load(WARMUP.read_text())
 READ_TEXT = Path.read_text
 REAL_OPEN = open
-GUARD = 'bash "$RUNNER_TEMP/guards/agent-write-boundary" "$RUNNER_TEMP/guards/agent-allowed-paths"'
+GUARD = ('bash "$RUNNER_TEMP/guards/agent-write-boundary" "$RUNNER_TEMP/guards/agent-allowed-paths" '
+         '--problem "$GITHUB_OUTPUT"')
 # The same guard as the event checkout holds it, which publish must not run.
 STALE_GUARD = "bash .github/agent-write-boundary .github/agent-allowed-paths"
 DYNAMIC = "${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN{0}', needs.route.outputs.slot)] }}"
@@ -1448,7 +1449,7 @@ class Implementers(Checker):
                     (model_on_always, "keeps the implicit success() guard"),
                     (second_model, "runs its model in exactly one step"),
                     (upload_moved, "straight after Collect"),
-                    (upload_short, "straight after Collect, for 90 days"),
+                    (upload_short, "uploads .agent/ once, straight after Collect"),
                     (checkout_persists, "persisting no credential"),
                     (body_from_api, "writes the event's issue body"),
                     (no_collect_output, "exposes Collect's refusal as `collect_problem`")))
@@ -2089,7 +2090,7 @@ class PublishTripwire(GitFixtures, Checker):
 
         self.cases(((any_type, "exact allowlisted block"), (echoed, "exact allowlisted block"),
                     (no_problem, "carries the cap's refusal, the parent's, the guards' "
-                                 "reading, the migration check's, the commit type's")))
+                                 "reading, the boundary's, the migration check's, the commit type's")))
 
     def test_a_retired_change_class_anywhere_in_github_is_rejected(self):
         leftover = ROOT / ".github" / "retired-class-probe.txt"
@@ -2598,6 +2599,9 @@ class Report(Checker):
                    # reviewers, one referee cycle, the gate passed.
                    "CYCLES": "1", "SYNTHESIS_RESULT": "success", "REVIEW_DEGRADED": "false",
                    "REVIEW_DRAFT": "false", "REVIEWERS": "opus,openrouter", "REFEREED": "1", "GATED": "passed",
+                   # The model route's `implementer` step chose for an issue
+                   # owing no RED run: the dev model.
+                   "IMPLEMENTER_MODEL": str(BASE["jobs"]["route"]["env"]["AGENT_DEV_MODEL"]),
                    **env_values}
             result = run_bash(report["run"], tmp, env, prefix=FAKE_GH)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -2615,6 +2619,7 @@ class Report(Checker):
                     self.assertIn("built on `claude-sonnet-5-5`", calls)
                 if epic == "true":
                     self.assertIn("integrated and lot-reviewed on `claude-opus-5-5`", calls)
+                    self.assertIn("on `claude-opus-5-5` for a lot that owes a RED run", calls)
 
     def test_report_names_a_contract_refusal_and_spends_nothing(self):
         calls = self.run_report(CONTRACT_PROBLEM="the issue has no `## Tests to land` section")
@@ -2958,7 +2963,14 @@ class Pick(Checker):
         # Sonnet builds; Opus reviews and integrates. Each Claude step moved to
         # the other role's model is a regression, though both are probed.
         def agent_on_review(wf):
-            args_of(wf, "agent", "--model ${{ env.AGENT_DEV_MODEL }}", "--model ${{ env.AGENT_REVIEW_MODEL }}")
+            args_of(wf, "agent", "--model ${{ needs.route.outputs.implementer_model }}",
+                    "--model ${{ env.AGENT_REVIEW_MODEL }}")
+
+        # `agent` back on the job env's dev model: right on most runs, and
+        # wrong on exactly the runs owing a RED run.
+        def agent_on_dev(wf):
+            args_of(wf, "agent", "--model ${{ needs.route.outputs.implementer_model }}",
+                    "--model ${{ env.AGENT_DEV_MODEL }}")
 
         def orchestrator_on_dev(wf):
             args_of(wf, "agent-epic", "--model ${{ env.AGENT_REVIEW_MODEL }}",
@@ -2999,6 +3011,7 @@ class Pick(Checker):
                     (epic_dev_drift, "job `agent-epic` carries its role's models"),
                     (leftover_one_model, "job `review-c1` carries its role's models"),
                     (agent_on_review, "the Claude step in `agent` runs its role's model"),
+                    (agent_on_dev, "the Claude step in `agent` runs its role's model"),
                     (orchestrator_on_dev, "the Claude step in `agent-epic` runs its role's model"),
                     (review_on_dev, "the Claude step in `review-c3` runs its role's model"),
                     (referee_on_dev, "the Claude step in `referee-c1` runs its role's model"),
@@ -3541,8 +3554,10 @@ class ReviewJob(Checker):
         def other_checkout_sha(wf, job):
             job_steps(wf, job)[0]["uses"] = "actions/checkout@" + "0" * 40
 
+        # The model step itself carries continue-on-error now (the referees'
+        # salvage, decided by `finished`): what may not is any step after it.
         def ignorable_model(wf, job):
-            review_model(wf, job)["continue-on-error"] = True
+            step(wf, job, "stamp")["continue-on-error"] = True
 
         def conditional_model(wf, job):
             review_model(wf, job)["if"] = "needs.route.outputs.epic != 'true'"
@@ -3572,7 +3587,7 @@ class ReviewJob(Checker):
                    (download_in_tree, "`%(job)s` downloads each input to exactly a directory of its own"),
                    (download_after_model, "`%(job)s` downloads each input to exactly a directory of its own"),
                    (other_checkout_sha, "in `%(job)s` is pinned to the SHA agent uses"),
-                   (ignorable_model, "no step in `%(job)s` is ignorable but the diagnostics"),
+                   (ignorable_model, "no step in `%(job)s` is ignorable but the model and its diagnostics"),
                    (conditional_model, "no step in `%(job)s` is conditional but the epic briefs"),
                    (no_written_check, "job `%(job)s` fails when the model wrote no prose review"),
                    (upload_the_checkout, "job `%(job)s` validates the stamped envelope"),
@@ -3723,10 +3738,10 @@ class ReviewJob(Checker):
                         (set_review_args(replace=("acceptEdits", "default"), job=job),
                          "permission mode is acceptEdits in `%s`" % job),
                         (set_review_args('--allowedTools "Bash(npm test:*)"', job=job),
-                         "the review in `%s` is granted exactly Read, Glob and Grep" % job),
+                         "the review in `%s` is granted exactly Read, Glob, Grep and its one reader" % job),
                         (set_review_args(replace=("Read,Glob,Grep", "Read,Glob,Grep,Edit"), job=job),
-                         "the review in `%s` is granted exactly Read, Glob and Grep" % job),
-                        (set_review_args(replace=('--disallowedTools "Bash"', ""), job=job),
+                         "the review in `%s` is granted exactly Read, Glob, Grep and its one reader" % job),
+                        (set_review_args(replace=('--disallowedTools "Bash,', '--disallowedTools "'), job=job),
                          "the review in `%s` denies Bash outright" % job),
                         (set_review_args(replace=("--max-turns 150", "--max-turns 30"), job=job),
                          "`--max-turns` in `%s`" % job),
@@ -4268,8 +4283,10 @@ class ReviewLoop(Checker):
         def model_env(w, job):
             self.claude(w, job).setdefault("env", {})["DATABASE_URL"] = "postgres://x@db.example.com/prod"
 
+        # The model step carries continue-on-error (the salvage, decided by
+        # `finished`); losing it is what would be the regression now.
         def model_carried_on(w, job):
-            self.claude(w, job)["continue-on-error"] = True
+            del self.claude(w, job)["continue-on-error"]
 
         def on_the_dev_model(w, job):
             st = self.claude(w, job)
@@ -4360,7 +4377,7 @@ class ReviewLoop(Checker):
                           (uploaded_before_the_stamp, "job `%(job)s` uploads its candidate once"),
                           (no_sanitiser, "job `%(job)s` sanitises the environment by agent's exact step"),
                           (uploaded_whatever_the_stamp, "job `%(job)s` uploads its candidate once"),
-                          (stamp_ignorable, "no step of `%(job)s` but its diagnostics can fail"),
+                          (stamp_ignorable, "no step of `%(job)s` but the model and its diagnostics can fail"),
                           (invalid_not_refused, "job `%(job)s` fails when its candidate was stamped invalid"),
                           (the_deny_list_kept, "job `%(job)s` deletes route's claim deny-list"),
                           (manifest_of_another_cycle, "job `%(job)s` stamps its candidate's manifest after the model")),
@@ -4468,10 +4485,19 @@ class ReviewLoop(Checker):
                          GATE_JOBS)
 
     def test_the_gate_timeouts_cut_back_are_rejected(self):
-        for job, minutes in (("final-verify", 150), ("final-verify-conflict", 75)):
-            with self.subTest(job=job):
+        """`make harness` took 20m22s on a GitHub runner (PR #47's gate run),
+        so a harness step bounded at 15 timed out the first live run, and the
+        jobs' budgets were sized on it: each of those numbers is refused."""
+        for job, minutes in (("final-verify", 165), ("final-verify", 150), ("final-verify-conflict", 90),
+                             ("final-verify-conflict", 75)):
+            with self.subTest(job=job, minutes=minutes):
                 self.assert_fails_with(mutated(lambda w: w["jobs"][job].__setitem__("timeout-minutes", minutes)),
                                        "job `%s` is bounded at" % job)
+        for job, sid in (("final-verify", "gate-harness"), ("final-verify", "fallback-harness"),
+                         ("final-verify-conflict", "gate-harness")):
+            with self.subTest(job=job, step=sid):
+                self.assert_fails_with(mutated(lambda w: step(w, job, sid).__setitem__("timeout-minutes", 15)),
+                                       "job `%s` bounds each gate step on its own" % job)
 
     def test_a_refused_resolution_recorded_as_a_gate_is_rejected(self):
         """A resolution final-verify-conflict's stamp refused is `refused`,
@@ -4818,9 +4844,10 @@ class ReviewLoop(Checker):
             mutate.__name__ = "%s %r -> %r" % (job, old, new)
             return mutate
 
-        cases = ((effort("agent", "--effort high", "--effort xhigh"), "`agent` runs at --effort high"),
-                 (effort("agent", "--effort high", ""), "the model step in `agent` passes each of its flags"),
-                 (effort("agent", "--effort high", "--effort high --effort max"),
+        agent_effort = "--effort ${{ needs.route.outputs.implementer_effort }}"
+        cases = ((effort("agent", agent_effort, "--effort high"), "`agent` runs at --effort IMPLEMENTER_EFFORT"),
+                 (effort("agent", agent_effort, ""), "the model step in `agent` passes each of its flags"),
+                 (effort("agent", agent_effort, agent_effort + " --effort max"),
                   "the model step in `agent` passes each of its flags"),
                  (effort("review-c1", "--effort xhigh", "--effort high"), "`review-c1` runs at --effort xhigh"),
                  (effort("review-c2", "--effort xhigh", "--effort max"), "`review-c2` runs at --effort xhigh"),
@@ -4835,9 +4862,15 @@ class ReviewLoop(Checker):
                  (effort("agent-epic", '"effort":"high","model"', '"effort":"xhigh","model"'),
                   "sub-agent `lot-builder` runs at effort high"),
                  (effort("agent-epic", '"effort":"high",', ""), "sub-agent `lot-builder` has exactly its keys"),
-                 (effort("agent-epic", '"effort":"xhigh","model"', '"effort":"high","model"'),
+                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
+                         '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30'),
                   "sub-agent `lot-reviewer` runs at effort xhigh"),
-                 (effort("agent-epic", '"effort":"xhigh",', ""), "sub-agent `lot-reviewer` has exactly its keys"))
+                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
+                         '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30'),
+                  "sub-agent `lot-reviewer` has exactly its keys"),
+                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80',
+                         '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80'),
+                  "sub-agent `lot-builder-opus` runs at effort xhigh"))
         self.cases(cases)
 
     def test_turns_and_timeouts_cut_back_are_rejected(self):
@@ -4861,8 +4894,9 @@ class ReviewLoop(Checker):
             mutate.__name__ = "%s model %d minutes" % (job, minutes)
             return mutate
 
-        self.cases(((turns("referee-c2", 40), "`--max-turns` in `referee-c2` is 100"),
-                    (turns("conflict-resolve", 400), "`--max-turns` in `conflict-resolve` is 100"),
+        self.cases(((turns("referee-c2", 40), "`--max-turns` in `referee-c2` is 150"),
+                    (turns("referee-c1", 100), "`--max-turns` in `referee-c1` is 150"),
+                    (turns("conflict-resolve", 400), "`--max-turns` in `conflict-resolve` is 150"),
                     (turns("review-c3", 60), "`--max-turns` in `review-c3` is 150"),
                     (job_timeout("openrouter-c1", 10), "job `openrouter-c1` is bounded at 25"),
                     (job_timeout("openrouter-refute-c1", 10), "job `openrouter-refute-c1` is bounded at 25"),
@@ -5356,7 +5390,7 @@ class SalvageWiring(Checker):
             w["jobs"]["review-c2"]["timeout-minutes"] = 20
 
         self.cases(((epic_job, "job `agent-epic` is bounded at 300 minutes"),
-                    (review_job, "job `review-c2` is bounded at 45 minutes")))
+                    (review_job, "job `review-c2` is bounded at 60 minutes")))
 
     def test_a_refusal_in_any_continue_on_error_step_is_rejected(self):
         for job in self.JOBS:
@@ -7361,6 +7395,725 @@ else:
             result, _ = self.run_step(tmp, "conflicts", {"CONFLICTED": "7:main"})
             self.assertEqual(result.returncode, 1)
             self.assertFalse((Path(tmp) / "gh.log").exists() and "pr comment" in (Path(tmp) / "gh.log").read_text())
+
+
+class ImplementerChoice(Checker):
+    """route's `implementer` step (vela 87deb197): an issue owing a RED run is
+    implemented by the review model at xhigh, every other by the dev model at
+    high, decided by `reproduction` alone, before the pick that probes it."""
+
+    def run_implementer(self, workflow, reproduction):
+        """route's `implementer` step, executed with route's env: its outputs."""
+        st = step(workflow, "route", "implementer")
+        route_env = {k: str(v) for k, v in (workflow["jobs"]["route"].get("env") or {}).items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            env = {**route_env, "PATH": os.defpath, "GITHUB_OUTPUT": str(output), "REPRODUCTION": reproduction}
+            result = run_bash(st["run"], tmp, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return dict(l.split("=", 1) for l in output.read_text().splitlines())
+
+    def test_the_implementer_is_the_review_model_exactly_when_a_red_run_is_owed(self):
+        """The vela port's issue #218: the dev model never wrote the RED run,
+        twice. Reproduction moves the implementer to the review model at
+        xhigh; nothing else moves it."""
+        route_env = BASE["jobs"]["route"]["env"]
+        self.assertEqual(self.run_implementer(BASE, "true"),
+                         {"model": route_env["AGENT_REVIEW_MODEL"], "effort": "xhigh"})
+        for value in ("false", "", "True", "yes", " true"):
+            with self.subTest(reproduction=value):
+                self.assertEqual(self.run_implementer(BASE, value),
+                                 {"model": route_env["AGENT_DEV_MODEL"], "effort": "high"})
+
+    def test_the_implementer_follows_route_s_models_rather_than_a_literal(self):
+        """The step reads route's two pins: moving one moves the choice, and
+        the suite still holds the pair to the role (the allow case)."""
+        workflow = copy.deepcopy(BASE)
+        workflow["jobs"]["route"]["env"]["AGENT_REVIEW_MODEL"] = "claude-opus-9-9"
+        self.assertEqual(self.run_implementer(workflow, "true"), {"model": "claude-opus-9-9", "effort": "xhigh"})
+
+    def test_the_implementer_choice_moved_or_widened_is_rejected(self):
+        def run_edit(old, new):
+            def mutate(w):
+                st = step(w, "route", "implementer")
+                self.assertIn(old, st["run"])
+                st["run"] = st["run"].replace(old, new, 1)
+            mutate.__name__ = "%r -> %r" % (old, new)
+            return mutate
+
+        def after_pick(w):
+            st = w["jobs"]["route"]["steps"]
+            impl = st.pop(next(i for i, s in enumerate(st) if s.get("id") == "implementer"))
+            st.insert(next(i for i, s in enumerate(st) if s.get("id") == "pick") + 1, impl)
+
+        def other_input(w):
+            step(w, "route", "implementer")["env"]["ISSUE_LABELS"] = "${{ toJSON(github.event.issue.labels.*.name) }}"
+
+        def inline_input(w):
+            st = step(w, "route", "implementer")
+            st["run"] = st["run"].replace('"$REPRODUCTION" = "true"',
+                                          '"${{ steps.select.outputs.runtime }}$REPRODUCTION" = "true"', 1)
+
+        def skippable(w):
+            step(w, "route", "implementer")["continue-on-error"] = True
+
+        def only_on_tokens(w):
+            step(w, "route", "implementer")["if"] = ("steps.configured.outputs.ready == 'true' && "
+                                                     "steps.configured.outputs.auth == 'token'")
+
+        def output_swapped(w):
+            w["jobs"]["route"]["outputs"]["implementer_model"] = "${{ steps.implementer.outputs.effort }}"
+
+        def literal_model(w):
+            st = step(w, "route", "implementer")
+            st["run"] = st["run"].replace("model=$AGENT_REVIEW_MODEL", "model=claude-opus-5-5", 1)
+
+        def agent_effort_literal(w):
+            st = claude_step(w, "agent")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace(
+                "--effort ${{ needs.route.outputs.implementer_effort }}", "--effort xhigh")
+
+        def agent_model_literal(w):
+            st = claude_step(w, "agent")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace(
+                "--model ${{ needs.route.outputs.implementer_model }}", "--model claude-sonnet-5-5")
+
+        # The literal the pick used to carry: right on most runs, and wrong on
+        # exactly the runs that owe a reproduction, whose model it never probes.
+        def pick_literal(w):
+            step(w, "route", "pick")["env"]["AGENT_DEV_MODEL"] = "claude-sonnet-5-5"
+
+        def pick_route_env(w):
+            del step(w, "route", "pick")["env"]["AGENT_DEV_MODEL"]
+
+        self.cases(((run_edit("model=$AGENT_DEV_MODEL", "model=$AGENT_REVIEW_MODEL"),
+                     "an issue owing no RED run is implemented by the dev model"),
+                    (run_edit("model=$AGENT_REVIEW_MODEL", "model=$AGENT_DEV_MODEL"),
+                     "an issue owing a RED run is implemented by the review model"),
+                    (run_edit("effort=xhigh", "effort=high"),
+                     "an issue owing a RED run is implemented by the review model"),
+                    (run_edit("effort=high", "effort=xhigh"),
+                     "an issue owing no RED run is implemented by the dev model"),
+                    (run_edit("effort=xhigh", "effort=max"), "one of exactly two (model, effort) pairs"),
+                    (run_edit('"$REPRODUCTION" = "true"', '"$REPRODUCTION" != "false"'),
+                     "only `reproduction=true` exactly moves the implementer off the dev model"),
+                    (run_edit('echo "effort=$effort" >> "$GITHUB_OUTPUT"', ""),
+                     "an issue owing no RED run is implemented by the dev model"),
+                    (after_pick, "route runs select, configured, plan, contract, gate, implementer and pick"),
+                    (other_input, "driven by the contract's `reproduction` alone"),
+                    (inline_input, "driven by the contract's `reproduction` alone"),
+                    (skippable, "a failure stops route"),
+                    (only_on_tokens, "chosen on every ready run"),
+                    (output_swapped, "route outputs the implementer step's model and effort"),
+                    (literal_model, "names its models through route's env, never a literal"),
+                    (agent_effort_literal, "`agent` runs at --effort IMPLEMENTER_EFFORT"),
+                    (agent_model_literal, "the Claude step in `agent` runs its role's model"),
+                    (pick_literal, "the pick probes the model the implementer step chose"),
+                    (pick_route_env, "the pick probes the model the implementer step chose")))
+
+    def test_report_names_the_model_the_implementer_ran(self):
+        """An issue owing a RED run is built on the review model, and report
+        says so rather than naming the dev model it did not run."""
+        calls = Report.run_report(self, PR_URL="https://example.invalid/pr/1", EPIC="false", RUNTIME="claude",
+                                  IMPLEMENTER_MODEL="claude-opus-5-5")
+        self.assertIn("built on `claude-opus-5-5`", calls)
+        self.assertNotIn("built on `claude-sonnet-5-5`", calls)
+        # The allow case: an issue owing none names the dev model.
+        calls = Report.run_report(self, PR_URL="https://example.invalid/pr/1", EPIC="false", RUNTIME="claude",
+                                  IMPLEMENTER_MODEL="claude-sonnet-5-5")
+        self.assertIn("built on `claude-sonnet-5-5`", calls)
+
+    def test_report_naming_the_dev_model_for_every_issue_is_rejected(self):
+        def dev_again(w):
+            st = w["jobs"]["report"]["steps"][0]
+            st["run"] = st["run"].replace("built on \\`$IMPLEMENTER_MODEL\\`", "built on \\`$DEV_MODEL\\`", 1)
+
+        def unread(w):
+            del w["jobs"]["report"]["steps"][0]["env"]["IMPLEMENTER_MODEL"]
+
+        self.cases(((dev_again, "report names the model the single-issue implementer ran"),
+                    (unread, "report names the model the single-issue implementer ran")))
+
+
+# A boundary standing in for .github/agent-write-boundary's frozen seam
+# (`<allowlist> [--problem <file>]`, one `problem=…` line appended on a
+# refusal): it logs its argv and the paths it was handed, and refuses any path
+# outside src/. The step's wiring is what is under test, not the boundary.
+FAKE_BOUNDARY = r"""#!/bin/bash
+printf '%s\n' "$@" > "$BOUNDARY_LOG.argv"
+tr '\0' '\n' > "$BOUNDARY_LOG.paths"
+bad=$(grep -v '^src/' "$BOUNDARY_LOG.paths" | head -n 1)
+if [ -n "$bad" ]; then
+    if [ "$2" = "--problem" ]; then
+        echo "problem=the patch writes outside .github/agent-allowed-paths: \`$bad\`" >> "$3"
+    fi
+    exit 1
+fi
+exit 0
+"""
+NEW_FILE_PATCH = ("diff --git a/{0} b/{0}\nnew file mode 100644\n--- /dev/null\n+++ b/{0}\n"
+                  "@@ -0,0 +1 @@\n+print('x')\n")
+
+
+class EarlyBoundary(GitFixtures, Checker):
+    """The Claude implementers hold their candidate to the default branch's
+    write boundary, set aside before the model, before any review spends on
+    it; publish's refusal names its paths. The vela port's run 37164581667
+    wrote a path outside its allowlist and was refused only by publish, five
+    review jobs later, and report said only "a branch may exist"."""
+
+    def run_boundary(self, run, tmp, patch_path, guards_dir, base_var):
+        env = self.git_fixture(tmp)
+        t = Path(tmp)
+        base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp, env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+        guards = t / "rt" / guards_dir
+        guards.mkdir(parents=True)
+        (guards / "agent-write-boundary").write_text(FAKE_BOUNDARY)
+        (guards / "agent-allowed-paths").write_text("src/\n")
+        (t / ".agent").mkdir()
+        (t / ".agent/agent.patch").write_text(NEW_FILE_PATCH.format(patch_path))
+        env.update({"RUNNER_TEMP": str(t / "rt"), base_var: base, "BOUNDARY_LOG": str(t / "rt/log")})
+        result = run_bash(run, tmp, env)
+        self.github_output = env["GITHUB_OUTPUT"]
+        return result, Path(env["GITHUB_OUTPUT"]).read_text(), t / "rt/log"
+
+    def test_the_implementers_boundary_refuses_before_any_review(self):
+        for job in ("agent", "agent-epic"):
+            with self.subTest(job=job), tempfile.TemporaryDirectory() as tmp:
+                result, output, log = self.run_boundary(step(BASE, job, "boundary")["run"], tmp,
+                                                        "back-end/cmd/api/main.go", "boundary", "BASE")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output, "problem=the patch writes outside .github/agent-allowed-paths: "
+                                         "`back-end/cmd/api/main.go`\n")
+                self.assertEqual(Path(str(log) + ".argv").read_text().splitlines(),
+                                 [str(Path(tmp) / "rt/boundary/agent-allowed-paths"), "--problem",
+                                  self.github_output])
+                self.assertEqual(Path(str(log) + ".paths").read_text(), "back-end/cmd/api/main.go\n")
+                self.assertIn("steps.boundary.outputs.problem", BASE["jobs"][job]["outputs"]["collect_problem"])
+            # The allow case: a path inside the allowlist passes, naming nothing.
+            with self.subTest(job=job, path="allowed"), tempfile.TemporaryDirectory() as tmp:
+                result, output, _ = self.run_boundary(step(BASE, job, "boundary")["run"], tmp,
+                                                      "src/ok.py", "boundary", "BASE")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output, "")
+
+    def test_the_boundary_s_problem_reaches_the_issue(self):
+        line = "the patch writes outside .github/agent-allowed-paths: `back-end/cmd/api/main.go`"
+        calls = Report.run_report(self, COLLECT_PROBLEM=line)
+        self.assertIn("Not implemented: " + line + ". The model had already run", calls)
+        self.assertNotIn("a branch may exist", calls)
+
+    def test_a_publish_refusal_reaches_the_issue_with_its_reason(self):
+        line = "the patch writes outside .github/agent-allowed-paths: `back-end/cmd/api/main.go`"
+        self.assertIn("steps.verify.outputs.problem", BASE["jobs"]["publish"]["outputs"]["problem"])
+        with tempfile.TemporaryDirectory() as tmp:
+            result, output, _ = self.run_boundary(step(BASE, "publish", "verify")["run"], tmp,
+                                                  "back-end/cmd/api/main.go", "guards", "PARENT")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(output, "problem=" + line + "\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            result, output, _ = self.run_boundary(step(BASE, "publish", "verify")["run"], tmp,
+                                                  "src/ok.py", "guards", "PARENT")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output, "")
+        calls = Report.run_report(self, PUBLISH_PROBLEM=line)
+        self.assertIn("Not implemented: " + line + ".", calls)
+        self.assertNotIn("a branch may exist", calls)
+
+    def test_a_candidate_that_does_not_apply_is_named_at_publish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = self.git_fixture(tmp)
+            t = Path(tmp)
+            (t / ".agent").mkdir()
+            (t / ".agent/agent.patch").write_text("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n")
+            env.update({"RUNNER_TEMP": str(t / "rt"), "PARENT": "HEAD"})
+            (t / "rt").mkdir()
+            result = run_bash(step(BASE, "publish", "verify")["run"], tmp, env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(Path(env["GITHUB_OUTPUT"]).read_text(),
+                             "problem=the final candidate does not apply in a throwaway index; nothing is published\n")
+
+    def test_the_early_boundary_moved_weakened_or_dropped_is_rejected(self):
+        def no_aside(w, job):
+            st = step(w, job, "aside")
+            st["run"] = 'cp .github/agent-diagnose "$RUNNER_TEMP/agent-diagnose"\n'
+
+        def no_names_file(w, job):
+            st = step(w, job, "aside")
+            st["run"] = st["run"].replace(" .github/agent-denied-names", "", 1)
+
+        def from_the_checkout(w, job):
+            st = step(w, job, "boundary")
+            st["run"] = st["run"].replace('"$RUNNER_TEMP/boundary/agent-write-boundary"',
+                                          ".github/agent-write-boundary", 1)
+
+        def no_problem(w, job):
+            st = step(w, job, "boundary")
+            st["run"] = st["run"].replace(' --problem "$GITHUB_OUTPUT"', "", 1)
+
+        def ignorable(w, job):
+            step(w, job, "boundary")["continue-on-error"] = True
+
+        def conditional(w, job):
+            step(w, job, "boundary")["if"] = "steps.finished.outputs.finished == 'true'"
+
+        def after_upload(w, job):
+            js = w["jobs"][job]["steps"]
+            b = step(w, job, "boundary")
+            js.remove(b)
+            js.insert(next(i for i, s in enumerate(js) if (s.get("with") or {}).get("name") == "agent-patch") + 1, b)
+
+        def dropped(w, job):
+            js = w["jobs"][job]["steps"]
+            js.remove(step(w, job, "boundary"))
+
+        def unheard(w, job):
+            w["jobs"][job]["outputs"]["collect_problem"] = "${{ steps.collect.outputs.problem }}"
+
+        def other_base(w, job):
+            step(w, job, "boundary")["env"]["BASE"] = "${{ github.event.repository.default_branch }}"
+
+        cases = ((no_aside, "sets the diagnostics script aside straight after the checkout, and the default"),
+                 (no_names_file, "sets the diagnostics script aside straight after the checkout, and the default"),
+                 (from_the_checkout, "runs the set-aside write boundary on the candidate"),
+                 (no_problem, "runs the set-aside write boundary on the candidate"),
+                 (ignorable, "runs the set-aside write boundary on the candidate"),
+                 (conditional, "runs the set-aside write boundary on the candidate"),
+                 (after_upload, "uploads .agent/ once, straight after Collect and the early write boundary"),
+                 (dropped, "uploads .agent/ once, straight after Collect and the early write boundary"),
+                 (unheard, "exposes Collect's refusal as `collect_problem`"),
+                 (other_base, "runs the set-aside write boundary on the candidate"))
+        for job in ("agent", "agent-epic"):
+            for mutate, expect in cases:
+                with self.subTest(job=job, mutation=mutate.__name__):
+                    workflow = copy.deepcopy(BASE)
+                    mutate(workflow, job)
+                    self.assertNotEqual(workflow, BASE, "the mutant changed nothing")
+                    self.assert_fails_with(workflow, expect)
+
+    def test_an_early_boundary_on_the_opencode_implementer_is_rejected(self):
+        def copied(w):
+            js = w["jobs"]["agent-opencode"]["steps"]
+            js.insert(js.index(collect(w, "agent-opencode")) + 1, copy.deepcopy(step(BASE, "agent", "boundary")))
+
+        self.cases(((copied, "`agent-opencode` runs no early boundary"),))
+
+    def test_publish_s_boundary_unnamed_or_silent_is_rejected(self):
+        def no_problem(w):
+            st = step(w, "publish", "verify")
+            st["run"] = st["run"].replace(' --problem "$GITHUB_OUTPUT"', "", 1)
+
+        def unheard(w):
+            w["jobs"]["publish"]["outputs"]["problem"] = w["jobs"]["publish"]["outputs"]["problem"].replace(
+                "steps.verify.outputs.problem || ", "", 1)
+
+        def apply_unnamed(w):
+            st = step(w, "publish", "verify")
+            st["run"] = st["run"].replace(
+                'echo "problem=the final candidate does not apply in a throwaway index; nothing is published" '
+                '>> "$GITHUB_OUTPUT"', 'echo "the final candidate does not apply" >&2', 1)
+
+        def problem_elsewhere(w):
+            st = step(w, "publish", "verify")
+            st["run"] = st["run"].replace('--problem "$GITHUB_OUTPUT"', '--problem "$RUNNER_TEMP/problem"', 1)
+
+        self.cases(((no_problem, "write job `publish` runs only the exact trusted guard invocation"),
+                    (no_problem, "the guard invocation has no inert flags"),
+                    (problem_elsewhere, "the guard invocation has no inert flags"),
+                    (unheard, "publish's problem output carries"),
+                    (apply_unnamed, "publish's boundary step is `verify`, and a patch that does not apply")))
+
+
+class ReviewDelegation(Checker):
+    """A review delegates to one read-only, foreground reader and nothing
+    else, and one that did not finish fails visibly (vela 9f24adaf: review-c1
+    handed a 19 679-line patch to eight general-purpose sub-agents in the
+    background, ended in 144 s and wrote no envelope)."""
+
+    run_mutants = ReviewLoop.run_mutants
+    claude = staticmethod(ReviewLoop.claude)
+    js = staticmethod(ReviewLoop.js)
+
+    def test_a_review_delegating_outside_its_one_reader_is_rejected(self):
+        def args(w, job, old, new):
+            st = self.claude(w, job)
+            self.assertIn(old, st["with"]["claude_args"])
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace(old, new, 1)
+
+        def reader_writes(w, job):
+            args(w, job, '"tools":["Read","Glob","Grep"]', '"tools":["Read","Glob","Grep","Write"]')
+
+        def reader_bash(w, job):
+            args(w, job, '"tools":["Read","Glob","Grep"]', '"tools":["Read","Glob","Grep","Bash"]')
+
+        def reader_every_tool(w, job):
+            args(w, job, ',"tools":["Read","Glob","Grep"]', "")
+
+        def reader_missing(w, job):
+            st = self.claude(w, job)
+            st["with"]["claude_args"] = re.sub(r"--agents '[^']*'", "", st["with"]["claude_args"])
+
+        def reader_on_the_dev_model(w, job):
+            args(w, job, '"model":"${{ env.AGENT_REVIEW_MODEL }}"', '"model":"${{ env.AGENT_DEV_MODEL }}"')
+
+        def reader_high(w, job):
+            args(w, job, '"effort":"xhigh"', '"effort":"high"')
+
+        def reader_unbounded(w, job):
+            args(w, job, '"maxTurns":80', '"maxTurns":500')
+
+        def reader_writes_by_prompt(w, job):
+            args(w, job, "Write and change nothing: your reply is your report.",
+                 "Write your findings to .agent-review/envelope.json.")
+
+        def a_second_reader(w, job):
+            args(w, job, "}}'", '},"patch-writer":{"description":"x","prompt":"x","effort":"xhigh",'
+                                '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80,"tools":["Read"]}}\'')
+
+        def general_purpose_allowed(w, job):
+            args(w, job, "Agent(general-purpose),", "")
+
+        def general_purpose_granted(w, job):
+            args(w, job, "Agent(patch-reader)", "Agent(patch-reader),Agent(general-purpose)")
+
+        def background_allowed(w, job):
+            args(w, job, "Agent(run_in_background:true),", "")
+
+        def model_param_allowed(w, job):
+            args(w, job, "Agent(model:*),", "")
+
+        def project_agent_allowed(w, job):
+            args(w, job, ",Agent(oss-reviewer)", "")
+
+        def bash_allowed(w, job):
+            args(w, job, '--disallowedTools "Bash,', '--disallowedTools "')
+
+        def reader_ungranted(w, job):
+            args(w, job, ",Agent(patch-reader)", "")
+
+        def env_dropped(var):
+            def mutate(w, job):
+                del self.claude(w, job)["env"][var]
+            mutate.__name__ = "without " + var
+            return mutate
+
+        def env_widened(w, job):
+            self.claude(w, job)["env"]["CLAUDE_CODE_SUBAGENT_MODEL"] = "claude-sonnet-5-5"
+
+        def env_in_settings(w, job):
+            st = self.claude(w, job)
+            st["with"]["settings"] = json.dumps({"permissions": {"blockReadsOutsideWorkingDirectories": True},
+                                                 "env": st.pop("env")})
+
+        def delegation_dropped(w, job):
+            st = self.claude(w, job)
+            st["with"]["prompt"] = st["with"]["prompt"].replace("Wait for every report", "Do not wait for the reports")
+
+        def threshold_moved(w, job):
+            st = self.claude(w, job)
+            st["with"]["prompt"] = st["with"]["prompt"].replace("over 3000 lines", "over 300 lines")
+
+        self.run_mutants((
+            (reader_writes, "patch-reader in `%(job)s` is given the file tools and nothing else"),
+            (reader_bash, "patch-reader in `%(job)s` is given the file tools and nothing else"),
+            (reader_every_tool, "patch-reader in `%(job)s` is given the file tools and nothing else"),
+            (reader_missing, "the review in `%(job)s` defines exactly patch-reader"),
+            (reader_missing, "the model step in `%(job)s` passes each of its flags"),
+            (reader_on_the_dev_model, "patch-reader in `%(job)s` runs the review model"),
+            (reader_high, "patch-reader in `%(job)s` runs the review model at xhigh"),
+            (reader_unbounded, "patch-reader in `%(job)s` runs the review model at xhigh, with at most"),
+            (reader_writes_by_prompt, "patch-reader in `%(job)s` reports to the reviewer and writes nothing"),
+            (a_second_reader, "the review in `%(job)s` defines one sub-agent"),
+            (general_purpose_allowed, "the review in `%(job)s` denies Bash, every other agent type"),
+            (general_purpose_granted, "the review in `%(job)s` is granted exactly Read, Glob, Grep and its one reader"),
+            (background_allowed, "the review in `%(job)s` denies Bash, every other agent type"),
+            (model_param_allowed, "the review in `%(job)s` denies Bash, every other agent type"),
+            (project_agent_allowed, "the review in `%(job)s` denies Bash, every other agent type"),
+            (bash_allowed, "the review in `%(job)s` denies Bash outright"),
+            (reader_ungranted, "the review in `%(job)s` is granted exactly Read, Glob, Grep and its one reader"),
+            (env_dropped("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"),
+             "the model step in `%(job)s` sets exactly the three sub-agent variables"),
+            (env_dropped("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"),
+             "the model step in `%(job)s` sets exactly the three sub-agent variables"),
+            (env_dropped("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"),
+             "the model step in `%(job)s` sets exactly the three sub-agent variables"),
+            (env_widened, "the model step in `%(job)s` sets exactly the three sub-agent variables"),
+            (env_in_settings, "the model step in `%(job)s` sets exactly the three sub-agent variables"),
+            (env_in_settings, "the model step's inline settings in `%(job)s` are exactly"),
+            (delegation_dropped, "the prompt in `%(job)s` says when to hand parts to patch-readers"),
+            (threshold_moved, "the prompt in `%(job)s` says when to hand parts to patch-readers")),
+            REVIEW_JOBS)
+
+    def test_a_review_that_did_not_finish_reading_as_finished_is_rejected(self):
+        def no_salvage(w, job):
+            del self.claude(w, job)["continue-on-error"]
+
+        def no_limit_of_its_own(w, job):
+            del self.claude(w, job)["timeout-minutes"]
+
+        def old_job_limit(w, job):
+            w["jobs"][job]["timeout-minutes"] = 45
+
+        def no_finished(w, job):
+            js = self.js(w, job)
+            js.remove(next(s for s in js if s.get("id") == "finished"))
+
+        def finished_on_any_failure(w, job):
+            s = next(s for s in self.js(w, job) if s.get("id") == "finished")
+            s["run"] = s["run"].replace('[ "$STOP_REASON" = "success" ]', "true")
+
+        def finished_before_diagnose(w, job):
+            js = self.js(w, job)
+            fin = next(s for s in js if s.get("id") == "finished")
+            js.remove(fin)
+            js.insert(js.index(next(s for s in js if s.get("id") == "diagnose")), fin)
+
+        def stamped_unfinished(w, job):
+            del next(s for s in self.js(w, job) if s.get("id") == "stamp")["if"]
+
+        def uploaded_unfinished(w, job):
+            up = next(s for s in self.js(w, job) if str((s.get("with") or {}).get("name", "")).startswith("review-opus-"))
+            del up["if"]
+
+        def no_refusal(w, job):
+            js = self.js(w, job)
+            js.remove(next(s for s in js if s.get("name") == "Fail a review that did not finish"))
+
+        def soft_refusal(w, job):
+            s = next(s for s in self.js(w, job) if s.get("name") == "Fail a review that did not finish")
+            s["run"] = s["run"].replace("exit 1", "exit 0")
+
+        def refusal_with_a_file(w, job):
+            s = next(s for s in self.js(w, job) if s.get("name") == "Fail a review that did not finish")
+            s["run"] += "\nbash .agent-review/run.sh"
+
+        self.run_mutants((
+            (no_salvage, "the model step in `%(job)s` carries continue-on-error"),
+            (no_limit_of_its_own, "the model step in `%(job)s` carries continue-on-error and 50 minutes"),
+            (old_job_limit, "the model step in `%(job)s` carries continue-on-error and 50 minutes"),
+            (old_job_limit, "job `%(job)s` is bounded at 60"),
+            (no_finished, "job `%(job)s` decides `finished` by the implementer's exact step"),
+            (finished_on_any_failure, "job `%(job)s` decides `finished` by the implementer's exact step"),
+            (finished_before_diagnose, "job `%(job)s` decides `finished` by the implementer's exact step"),
+            (stamped_unfinished, "job `%(job)s` stamps and uploads its envelope only for a review that finished"),
+            (stamped_unfinished, "job `%(job)s` stamps its envelope after the model"),
+            (uploaded_unfinished, "job `%(job)s` stamps and uploads its envelope only for a review that finished"),
+            (no_refusal, "job `%(job)s` fails explicitly, at its last step"),
+            (soft_refusal, "job `%(job)s` fails explicitly, at its last step"),
+            (refusal_with_a_file, "job `%(job)s` runs no project code")),
+            REVIEW_JOBS)
+
+    def test_a_review_s_refusal_fails_only_an_unfinished_review(self):
+        for job in REVIEW_JOBS:
+            last = BASE["jobs"][job]["steps"][-1]
+            self.assertEqual(last["if"], "steps.finished.outputs.finished != 'true'")
+            with self.subTest(job=job), tempfile.TemporaryDirectory() as tmp:
+                result = run_bash(last["run"], tmp, {"PATH": os.defpath, "MODEL_OUTCOME": "failure",
+                                                     "STOP_REASON": "error_max_turns"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("result error_max_turns; no findings are stamped", result.stderr)
+            # The allow case: a review that ended past --max-turns with its
+            # own result `success` is finished, so it is stamped.
+            fin = step(BASE, job, "finished")
+            with self.subTest(job=job, outcome="failure past the cap"), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                result = run_bash(fin["run"], tmp, {"PATH": os.defpath, "GITHUB_OUTPUT": str(out),
+                                                    "MODEL_OUTCOME": "failure", "STOP_REASON": "success"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out.read_text(), "finished=true\n")
+
+
+class SandboxSalvage(Checker):
+    """The referees and the conflict resolution: a run the action failed past
+    its turn cap although its own result is `success` keeps its candidate (the
+    vela port's run 37164581667: referee-c1 finished in 104 turns of 100 and
+    its work was lost), and no sub-agent may inherit their Bash grant."""
+
+    run_mutants = ReviewLoop.run_mutants
+    claude = staticmethod(ReviewLoop.claude)
+
+    def test_a_referee_finished_past_its_turn_cap_keeps_its_candidate(self):
+        for job in SANDBOX_JOBS:
+            fin = step(BASE, job, "finished")
+            for outcome, subtype, finished in (("failure", "success", "true"), ("success", "", "true"),
+                                               ("failure", "error_max_turns", "false"),
+                                               ("cancelled", "success", "false")):
+                with self.subTest(job=job, outcome=outcome, subtype=subtype), tempfile.TemporaryDirectory() as tmp:
+                    out = Path(tmp) / "out"
+                    result = run_bash(fin["run"], tmp, {"PATH": os.defpath, "GITHUB_OUTPUT": str(out),
+                                                        "MODEL_OUTCOME": outcome, "STOP_REASON": subtype})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(out.read_text(), "finished=%s\n" % finished)
+            last = BASE["jobs"][job]["steps"][-1]
+            with self.subTest(job=job, step="fail"), tempfile.TemporaryDirectory() as tmp:
+                result = run_bash(last["run"], tmp, {"PATH": os.defpath, "MODEL_OUTCOME": "failure",
+                                                     "STOP_REASON": "error_max_turns"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("result error_max_turns", result.stderr)
+
+    def test_a_referee_without_the_salvage_is_rejected(self):
+        def no_continue(w, job):
+            del step(w, job, "model")["continue-on-error"]
+
+        def old_cap(w, job):
+            st = step(w, job, "model")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace("--max-turns 150", "--max-turns 100")
+
+        def no_finished(w, job):
+            w["jobs"][job]["steps"] = [st for st in w["jobs"][job]["steps"] if st.get("id") != "finished"]
+
+        def loose_finished(w, job):
+            st = step(w, job, "finished")
+            st["run"] = st["run"].replace('[ "$MODEL_OUTCOME" = "failure" ] && ', "")
+
+        def ungated_assemble(w, job):
+            del step(w, job, "assemble")["if"]
+
+        def ungated_stamp(w, job):
+            del step(w, job, "good")["if"]
+
+        def ungated_upload(w, job):
+            for st in w["jobs"][job]["steps"]:
+                if str((st.get("with") or {}).get("name", "")).startswith("candidate-"):
+                    st["if"] = "steps.good.outcome == 'success'"
+
+        def ungated_refusal(w, job):
+            del named(w, job, "Refuse an invalid candidate")["if"]
+
+        def green_unfinished(w, job):
+            w["jobs"][job]["steps"].pop()
+
+        def soft_unfinished(w, job):
+            st = w["jobs"][job]["steps"][-1]
+            st["run"] = st["run"].replace("exit 1", "exit 0")
+
+        self.run_mutants((
+            (no_continue, "the model step in `%(job)s` is `model`, on the implicit success(), handed no env, and "
+                          "carries continue-on-error"),
+            (old_cap, "`--max-turns` in `%(job)s` is 150"),
+            (no_finished, "job `%(job)s` decides `finished` by the implementer's exact step"),
+            (loose_finished, "job `%(job)s` decides `finished` by the implementer's exact step"),
+            (ungated_assemble, "job `%(job)s` assembles, normalises, stamps and refuses only a run that finished"),
+            (ungated_stamp, "job `%(job)s` assembles, normalises, stamps and refuses only a run that finished"),
+            (ungated_upload, "uploads its candidate once, as"),
+            (ungated_refusal, "job `%(job)s` assembles, normalises, stamps and refuses only a run that finished"),
+            (green_unfinished, "job `%(job)s` fails explicitly when the run did not finish"),
+            (soft_unfinished, "job `%(job)s` fails explicitly when the run did not finish")),
+            SANDBOX_JOBS)
+        # The ledger is a referee's alone: its gate moved is refused there.
+        self.run_mutants(((lambda w, job: step(w, job, "ledger").pop("if"),
+                           "job `%(job)s` assembles, normalises, stamps and refuses only a run that finished"),),
+                         REFEREE_JOBS)
+
+    def test_a_referee_able_to_spawn_a_sub_agent_is_rejected(self):
+        def args(w, job, old, new):
+            st = self.claude(w, job)
+            self.assertIn(old, st["with"]["claude_args"])
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace(old, new, 1)
+
+        def general_purpose_allowed(w, job):
+            args(w, job, "Agent(general-purpose),", "")
+
+        def background_allowed(w, job):
+            args(w, job, "Agent(run_in_background:true),", "")
+
+        def no_denials(w, job):
+            st = self.claude(w, job)
+            st["with"]["claude_args"] = re.sub(r'--disallowedTools "[^"]*"', "", st["with"]["claude_args"])
+
+        def env_dropped(var):
+            def mutate(w, job):
+                st = self.claude(w, job)
+                settings = json.loads(st["with"]["settings"])
+                del settings["env"][var]
+                st["with"]["settings"] = json.dumps(settings)
+            mutate.__name__ = "without " + var
+            return mutate
+
+        def env_on_the_step(w, job):
+            st = self.claude(w, job)
+            settings = json.loads(st["with"]["settings"])
+            st["env"] = settings.pop("env")
+            st["with"]["settings"] = json.dumps(settings)
+
+        self.run_mutants((
+            (general_purpose_allowed, "`%(job)s`'s --disallowedTools refuse every agent type"),
+            (background_allowed, "`%(job)s`'s --disallowedTools refuse every agent type"),
+            (no_denials, "`%(job)s`'s --disallowedTools refuse every agent type"),
+            (no_denials, "the model step in `%(job)s` passes each of its flags"),
+            (env_dropped("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"),
+             "the model step's inline settings in `%(job)s` are exactly the read fence and the three sub-agent"),
+            (env_dropped("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"),
+             "the model step's inline settings in `%(job)s` are exactly the read fence and the three sub-agent"),
+            (env_dropped("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"),
+             "the model step's inline settings in `%(job)s` are exactly the read fence and the three sub-agent"),
+            (env_on_the_step, "the model step's inline settings in `%(job)s` are exactly the read fence and the"),
+            (env_on_the_step, "the model step in `%(job)s` is `model`, on the implicit success(), handed no env")),
+            SANDBOX_JOBS)
+
+
+class EpicReproduction(Checker):
+    """An epic lot owing a RED run is built by lot-builder-opus — lot-builder
+    on the review model at xhigh — so an epic lot and a single issue owing a
+    reproduction are built alike (vela 87deb197)."""
+
+    def test_the_reproduction_builder_moved_or_dropped_is_rejected(self):
+        def args(w, old, new):
+            st = claude_step(w, "agent-epic")
+            self.assertIn(old, st["with"]["claude_args"])
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace(old, new, 1)
+
+        opus_spec = '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80'
+
+        def repro_builder_on_dev(w):
+            args(w, opus_spec, '"effort":"xhigh","model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":80')
+
+        def repro_builder_high(w):
+            args(w, opus_spec, '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80')
+
+        def repro_builder_tools(w):
+            args(w, opus_spec + "}", opus_spec + ',"tools":["Read"]}')
+
+        def repro_builder_prompt(w):
+            st = claude_step(w, "agent-epic")
+            a = st["with"]["claude_args"]
+            at = a.index('"lot-builder-opus":')
+            st["with"]["claude_args"] = a[:at] + a[at:].replace("You build exactly one lot", "You build one lot", 1)
+
+        def repro_builder_gone(w):
+            st = claude_step(w, "agent-epic")
+            a = st["with"]["claude_args"]
+            start = a.index(',"lot-builder-opus":')
+            end = a.index(',"lot-reviewer":')
+            st["with"]["claude_args"] = a[:start] + a[end:]
+
+        def fourth_builder(w):
+            args(w, ',"lot-reviewer":', ',"lot-builder-max":{"description":"x","prompt":"x","effort":"max",'
+                 '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80},"lot-reviewer":')
+
+        def repro_builder_ungranted(w):
+            args(w, "Agent(lot-builder-opus),", "")
+
+        def choice_dropped(w):
+            st = claude_step(w, "agent-epic")
+            self.assertIn("lot-builder-opus for a lot whose entry", st["with"]["prompt"])
+            st["with"]["prompt"] = st["with"]["prompt"].replace(
+                "lot-builder-opus for a lot whose entry", "lot-builder-opus for a lot whose brief", 1)
+
+        self.cases(((repro_builder_on_dev, "sub-agent `lot-builder-opus` runs its role's model"),
+                    (repro_builder_high, "sub-agent `lot-builder-opus` runs at effort xhigh"),
+                    (repro_builder_tools, "sub-agent `lot-builder-opus` has exactly its keys"),
+                    (repro_builder_prompt, "the same prompt and turn budget"),
+                    (repro_builder_gone, "defines exactly lot-builder, lot-builder-opus and lot-reviewer"),
+                    (fourth_builder, "defines exactly lot-builder, lot-builder-opus and lot-reviewer"),
+                    (repro_builder_ungranted, "exactly agent's grant plus the lot tools"),
+                    (choice_dropped, "spawns lot-builder-opus for a lot plan.json marks")))
+
+    def test_report_names_the_reproduction_builder_of_an_epic(self):
+        calls = Report.run_report(self, PR_URL="https://example.invalid/pr/1", EPIC="true", RUNTIME="claude",
+                                  LOTS="1 2")
+        self.assertIn("built on `claude-sonnet-5-5` — on `claude-opus-5-5` for a lot that owes a RED run", calls)
 
 
 if __name__ == "__main__":
