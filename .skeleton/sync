@@ -526,12 +526,14 @@ for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
     [ -n "$(lock_stamp_of "$p")" ] && continue
     skeleton_bytes "$p" && continue
     if [ "$ADOPT" -eq 1 ]; then ADOPTED+=("$p"); continue; fi
-    if [ "$SHALLOW" = true ]; then
-        die "$p matches no skeleton commit this checkout holds, and is about to become rendered by the skeleton — but the skeleton checkout is shallow, so the history scan was incomplete and it may still be a skeleton copy. Clone the skeleton fully and sync again, or pass --adopt-rendered to overwrite it with what $PROJECT_JSON renders. Nothing was written."
-    fi
+    # A shallow skeleton checkout cannot tell a skeleton copy from an edit, so
+    # the refusal says so first, then gives the same verify-first advice.
+    shallow=""
+    [ "$SHALLOW" = true ] && shallow="The skeleton checkout is shallow, so the history scan was incomplete and $p may still be a skeleton copy: clone the skeleton fully and sync again. Otherwise: "
     if [ "$TARGET_FILLED" -eq 1 ]; then
-        die "$p is this project's own file and is about to become rendered by the skeleton, which would replace it with what $PROJECT_JSON renders. Check that $PROJECT_JSON carries this file's toolchain steps and permissions (diff it against a render), then sync again with --adopt-rendered to overwrite it. Nothing was written."
+        die "$shallow$p is this project's own file and is about to become rendered by the skeleton, which would replace it with what $PROJECT_JSON renders. Check that $PROJECT_JSON carries this file's toolchain steps and permissions (diff it against a render), then sync again with --adopt-rendered to overwrite it. Nothing was written."
     fi
+    [ -n "$shallow" ] && die "$shallow$p matches no skeleton commit this checkout holds and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or renders no toolchain step, so rendering would replace it with the placeholder, and any toolchain steps or grants it carries with it. Put them in $PROJECT_JSON (schema v1 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
     die "$p was edited here — it matches no skeleton commit — and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or renders no toolchain step, so rendering would replace it with the placeholder, and any toolchain steps or grants it carries with it. Put them in $PROJECT_JSON (schema v1 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
 done
 
