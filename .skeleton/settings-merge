@@ -1,33 +1,48 @@
 #!/usr/bin/env python3
 """Merge the skeleton's required Claude Code settings into a project's.
 
-    settings-merge <skeleton-settings.json> <project-settings.json>
-    settings-merge --check <skeleton-settings.json> <project-settings.json>
+    settings-merge <required-settings.json> <project-settings.json>
+    settings-merge --check <required-settings.json> <project-settings.json>
 
-The project's .claude/settings.json is seeded, so it is the project's: this
-helper only ADDS what the skeleton requires and never removes, reorders or
-rewrites a project entry. Required entries, taken from the skeleton's file:
+The first argument is the skeleton-owned .skeleton/required-settings.json; the
+second is the project's .claude/settings.json, which is seeded, so it is the
+project's: this helper only ADDS what is required and never removes, reorders
+or rewrites a project entry. Required entries, taken from the first file:
 
-  * each hook — the triple (event, matcher, command) of every
-    hooks.<Event>[].hooks[] entry. It is present only when a registration under
-    the same event, with an equal matcher (an absent matcher equals only an
-    absent one), carries a hook with the same command. A hook under another
-    event or another matcher is missing, wherever else it sits.
+  * each hook of every hooks.<Event>[].hooks[] entry. It is present only when a
+    registration under the same event, with an equal matcher, carries a CLEAN
+    copy of it (see _is_clean): every key the required hook defines is equal,
+    by JSON type as well as value, and each key in BEHAVIOUR_KEYS is equal or
+    absent on both sides — so a project copy made async, given an `if`, `args`
+    or `shell`, or a different or missing `timeout` or `type`, is altered, not
+    present. Any other key (statusMessage, …) is cosmetic and allowed. A hook
+    under another event or another matcher is missing, wherever else it sits.
+    A matcher is absent or a string; an explicit `"matcher": null` is refused
+    rather than read as either, and an absent matcher equals only an absent one.
   * each permissions.deny entry, and each permissions.allow entry, by string.
 
-Merge (default): prints the project's settings with every missing entry
-appended in the skeleton's order — a missing hook joins the first project
-registration with the same event and matcher, else the skeleton's registration
-is appended (copied whole, with only its missing hooks); a missing key is
-appended after the project's own. Every other key and value is kept. Output is
-json.dumps(indent=2, ensure_ascii=False) plus one newline, so merging twice
-changes nothing.
+--check also reports a project `disableAllHooks` set to anything but false,
+which turns every hook off; merge leaves that key alone, since it is the
+project's. Only this file is checked: .claude/settings.local.json, user and
+managed settings and a --settings override can do the same, and they are
+outside any repository check.
+
+Merge (default): prints the project's settings with every missing or altered
+entry appended in the required file's order — a hook joins the project
+registration that holds its altered copy (which is kept as it is, never
+edited), else the first registration with the same event and matcher, else the
+required registration is appended (copied whole, with only the hooks it lacks);
+a missing key is appended after the project's own. Every other key and value
+is kept. The output is normalised formatting — json.dumps(indent=2,
+ensure_ascii=False) plus one newline — whether or not anything was added, so a
+caller writes it back only when --check exits 1; merging twice changes nothing.
 
 Exit codes: 0 merged, or (--check) nothing missing; 1 (--check only) entries
-missing, one per line on stdout; 2 usage error, unreadable file, invalid JSON
-(duplicate keys, NaN/Infinity, a non-finite number, a lone surrogate, not
-UTF-8) or a settings shape this helper would have to guess about. Nothing is
-written to stdout on exit 2. Neither input file is ever written.
+missing or altered, or hooks disabled, one per line on stdout; 2 usage error,
+unreadable file, invalid JSON (duplicate keys, NaN/Infinity, a non-finite
+number, a lone surrogate, not UTF-8, nesting too deep to parse) or a settings
+shape this helper would have to guess about. Nothing is written to stdout on
+exit 2. Neither input file is ever written.
 """
 
 import copy
@@ -35,8 +50,13 @@ import json
 import math
 import sys
 
-USAGE = "usage: settings-merge [--check] <skeleton-settings.json> <project-settings.json>"
+USAGE = "usage: settings-merge [--check] <required-settings.json> <project-settings.json>"
 PERMISSION_KINDS = ("allow", "deny")
+# A project hook carrying one of these where the required hook does not, or
+# with a different value, runs differently: not async, not conditional, not
+# with extra arguments or another shell, not with another timeout or type.
+BEHAVIOUR_KEYS = ("async", "if", "args", "shell", "timeout", "type")
+ABSENT = object()
 
 
 class SettingsError(Exception):
@@ -88,12 +108,14 @@ def load(path, is_skeleton=False):
     try:
         data = json.loads(text, object_pairs_hook=_refuse_duplicates,
                           parse_constant=_refuse_constant, parse_float=_finite_float)
+        if not isinstance(data, dict):
+            raise SettingsError(f"{path}: the top level must be an object")
+        if _has_lone_surrogate(data):
+            raise SettingsError(f"{path}: a string holds a lone surrogate, which is not text")
+    except RecursionError as err:
+        raise SettingsError(f"{path}: nested too deeply to read") from err
     except ValueError as err:
         raise SettingsError(f"{path}: invalid JSON: {err}") from err
-    if not isinstance(data, dict):
-        raise SettingsError(f"{path}: the top level must be an object")
-    if _has_lone_surrogate(data):
-        raise SettingsError(f"{path}: a string holds a lone surrogate, which is not text")
     validate(path, data)
     if is_skeleton:
         validate_skeleton_hooks(path, data)
@@ -122,6 +144,9 @@ def validate(path, data):
         for r_index, registration in enumerate(registrations):
             where = f"hooks.{event}[{r_index}]"
             _expect(path, where, registration, dict)
+            if "matcher" in registration:
+                _expect(path, f"{where}.matcher (absent, or a string; never null)",
+                        registration["matcher"], str)
             inner = registration.get("hooks", [])
             _expect(path, f"{where}.hooks", inner, list)
             for h_index, hook in enumerate(inner):
@@ -139,35 +164,53 @@ def validate_skeleton_hooks(path, data):
 
 # --- what is required, and what is missing -----------------------------------
 
-def _commands(registration):
-    return [hook.get("command") for hook in registration.get("hooks", [])]
+def _same(left, right):
+    """Equal as JSON, type included: 30 is not 30.0, and true is not 1."""
+    if left is ABSENT or right is ABSENT:
+        return left is right
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
-def _has_hook(project, event, matcher, command):
-    for registration in project.get("hooks", {}).get(event, []):
-        if registration.get("matcher") == matcher and command in _commands(registration):
-            return True
-    return False
+def _altered_keys(hook, required):
+    keys = set(required) | set(BEHAVIOUR_KEYS)
+    return sorted(k for k in keys if not _same(hook.get(k, ABSENT), required.get(k, ABSENT)))
 
 
-def missing_hooks(skeleton, project):
-    """[(event, skeleton registration, [missing hook objects])] in skeleton order."""
-    found = []
-    for event, registrations in skeleton.get("hooks", {}).items():
+def _is_clean(hook, required):
+    return not _altered_keys(hook, required)
+
+
+def _registrations(settings, event, matcher):
+    return [r for r in settings.get("hooks", {}).get(event, [])
+            if r.get("matcher", ABSENT) == matcher]
+
+
+def hook_status(settings, event, matcher, required):
+    """("present"|"altered"|"missing", target registration or None, altered keys)."""
+    registrations = _registrations(settings, event, matcher)
+    hooks = [(r, h) for r in registrations for h in r.get("hooks", [])]
+    if any(_is_clean(h, required) for _, h in hooks):
+        return "present", None, []
+    for registration, hook in hooks:
+        if _same(hook.get("command", ABSENT), required.get("command")):
+            return "altered", registration, _altered_keys(hook, required)
+    return "missing", (registrations[0] if registrations else None), []
+
+
+def _required_hooks(required):
+    """(event, required registration, matcher, hook) in the required file's order."""
+    for event, registrations in required.get("hooks", {}).items():
         for registration in registrations:
-            matcher = registration.get("matcher")
-            absent = [hook for hook in registration.get("hooks", [])
-                      if not _has_hook(project, event, matcher, hook.get("command"))]
-            if absent:
-                found.append((event, registration, absent))
-    return found
+            matcher = registration.get("matcher", ABSENT)
+            for hook in registration.get("hooks", []):
+                yield event, registration, matcher, hook
 
 
-def missing_permissions(skeleton, project):
-    """[(kind, entry)] in skeleton order, each entry once."""
+def missing_permissions(required, project):
+    """[(kind, entry)] in the required file's order, each entry once."""
     found = []
     have = project.get("permissions", {})
-    for kind, entries in skeleton.get("permissions", {}).items():
+    for kind, entries in required.get("permissions", {}).items():
         if kind not in PERMISSION_KINDS:
             continue
         present = set(have.get(kind, []))
@@ -178,19 +221,27 @@ def missing_permissions(skeleton, project):
     return found
 
 
-def describe(skeleton, project):
-    lines = [f"permissions.{kind}: {entry}" for kind, entry in missing_permissions(skeleton, project)]
-    for event, registration, absent in missing_hooks(skeleton, project):
-        matcher = registration.get("matcher")
-        label = "(no matcher)" if matcher is None else matcher
-        lines.extend(f"hooks.{event} [{label}]: {hook.get('command')}" for hook in absent)
+def describe(required, project):
+    lines = []
+    if project.get("disableAllHooks", False) is not False:
+        lines.append(f"disableAllHooks: {json.dumps(project['disableAllHooks'])} — every hook is off")
+    lines.extend(f"permissions.{kind}: {entry}" for kind, entry in missing_permissions(required, project))
+    for event, _, matcher, hook in _required_hooks(required):
+        status, _, keys = hook_status(project, event, matcher, hook)
+        if status == "present":
+            continue
+        label = "(no matcher)" if matcher is ABSENT else matcher
+        line = f"hooks.{event} [{label}]: {hook.get('command')}"
+        lines.append(line if status == "missing" else f"{line} — altered ({', '.join(keys)})")
     return lines
 
 
 # --- merging -----------------------------------------------------------------
+# Both steps edit `merged`, which merge() deep-copied from the project: the
+# inputs themselves are never touched.
 
-def _merge_permissions(skeleton, merged):
-    additions = missing_permissions(skeleton, merged)
+def _merge_permissions(required, merged):
+    additions = missing_permissions(required, merged)
     if not additions:
         return
     permissions = merged.setdefault("permissions", {})
@@ -198,35 +249,31 @@ def _merge_permissions(skeleton, merged):
         permissions.setdefault(kind, []).append(entry)
 
 
-def _merge_hooks(skeleton, merged):
-    additions = missing_hooks(skeleton, merged)
-    if not additions:
-        return
-    hooks = merged.setdefault("hooks", {})
-    for event, registration, absent in additions:
-        registrations = hooks.setdefault(event, [])
-        matcher = registration.get("matcher")
-        target = next((r for r in registrations if r.get("matcher") == matcher), None)
-        if target is None:
-            new_registration = copy.deepcopy(registration)
-            new_registration["hooks"] = copy.deepcopy(absent)
-            registrations.append(new_registration)
-        else:
-            target.setdefault("hooks", []).extend(copy.deepcopy(absent))
+def _merge_hooks(required, merged):
+    for event, registration, matcher, hook in _required_hooks(required):
+        status, target, _ = hook_status(merged, event, matcher, hook)
+        if status == "present":
+            continue
+        if target is not None:
+            target.setdefault("hooks", []).append(copy.deepcopy(hook))
+            continue
+        new_registration = copy.deepcopy(registration)
+        new_registration["hooks"] = [copy.deepcopy(hook)]
+        merged.setdefault("hooks", {}).setdefault(event, []).append(new_registration)
 
 
-def merge(skeleton, project):
-    """A new settings object: the project's, plus what the skeleton requires.
+def merge(required, project):
+    """A new settings object: the project's, plus what is required.
 
     Permissions are merged before hooks only to fix the order new top-level
-    keys are appended in; the skeleton's own key order decides it instead when
-    both are absent from the project.
+    keys are appended in; the required file's own key order decides it instead
+    when both are absent from the project.
     """
     merged = copy.deepcopy(project)
     steps = {"permissions": _merge_permissions, "hooks": _merge_hooks}
-    order = [key for key in skeleton if key in steps] + [k for k in steps if k not in skeleton]
+    order = [key for key in required if key in steps] + [k for k in steps if k not in required]
     for key in order:
-        steps[key](skeleton, merged)
+        steps[key](required, merged)
     return merged
 
 
@@ -245,16 +292,20 @@ def main(argv):
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        skeleton, project = load(args[0], is_skeleton=True), load(args[1])
+        required, project = load(args[0], is_skeleton=True), load(args[1])
+        output = (describe(required, project) if is_check
+                  else render(merge(required, project)))
     except SettingsError as err:
         print(f"settings-merge: {err}", file=sys.stderr)
         return 2
+    except RecursionError:
+        print("settings-merge: a settings file is nested too deeply to merge", file=sys.stderr)
+        return 2
     if is_check:
-        lines = describe(skeleton, project)
-        for line in lines:
+        for line in output:
             print(line)
-        return 1 if lines else 0
-    sys.stdout.write(render(merge(skeleton, project)))
+        return 1 if output else 0
+    sys.stdout.write(output)
     return 0
 
 
