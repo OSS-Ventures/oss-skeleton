@@ -94,3 +94,10 @@ perm-newline	command_permissions.test[0]: 'npm test\nrm -rf /' does not match th
 perm-leading-dash	command_permissions.test[0]: '-rf' is refused: a prefix never opens with a leading `-`
 perm-too-long	command_permissions.test[0]: longer than 200 characters
 perm-duplicate	command_permissions.test[1]: duplicate prefix 'npm test'
+profile-final	toolchain.profiles: unknown key `final`: final-verify reuses `gate`
+fallback-uses	toolchain.profiles.fallback[0]: `uses` is refused in `fallback`
+cache-in-base	toolchain.profiles.base[0].with.cache: `cache` turns on a cache, refused in a profile final-verify runs
+cache-path-in-gate	toolchain.profiles.gate[0].with.cache-dependency-path: `cache-dependency-path` turns on a cache, refused in a profile final-verify runs
+cache-key-case	toolchain.profiles.base[2].with.Cache: `Cache` turns on a cache, refused in a profile final-verify runs
+cache-action-in-gate	toolchain.profiles.gate[0].uses: `actions/cache` turns on a cache, refused in a profile final-verify runs
+cache-action-subpath	toolchain.profiles.base[2].uses: `Actions/Cache/restore` turns on a cache, refused in a profile final-verify runs
