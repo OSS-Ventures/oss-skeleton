@@ -169,6 +169,16 @@ class Checker(unittest.TestCase):
         self.assertTrue(any(substring in line for line in failures),
                         "no FAIL line contains %r:\n%s" % (substring, "\n".join(failures)))
 
+    def assert_only_unrendered(self, workflow):
+        """Refused, and only because the workflow no longer says what
+        .skeleton/project.json says: flags and grants set by hand that agree
+        with each other, which every other check accepts. The way to that
+        state is project.json and the renderer (RenderedWorkflows)."""
+        status, output = evaluate(workflow)
+        failures = [line for line in output.splitlines() if "FAIL" in line]
+        self.assertNotEqual(status, 0, output[-400:])
+        self.assertTrue(all("project.json" in line for line in failures), "\n".join(failures))
+
     def cases(self, cases):
         for mutate, expect in cases:
             with self.subTest(mutation=getattr(mutate, "__name__", str(mutate)), expect=expect):
@@ -1318,12 +1328,12 @@ class Mirrors(Checker):
                 self.assert_fails_with(mutated(lambda wf: wf["jobs"]["route"]["env"].__setitem__(mirror, value)),
                                        "route's %s mirrors job `%s`" % (mirror, job))
 
-    def test_both_sides_configured_together_remain_allowed(self):
+    def test_both_sides_configured_together_pass_the_mirror_check(self):
         def mutate(wf):
             for job, suffix in (("agent", "AGENT"), ("agent-opencode", "OPENCODE"), ("agent-epic", "EPIC")):
                 wf["jobs"][job]["env"]["AGENT_TOOLCHAIN"] = "configured"
                 wf["jobs"]["route"]["env"]["AGENT_TOOLCHAIN_" + suffix] = "configured"
-        self.assert_allowed(mutated(mutate))
+        self.assert_only_unrendered(mutated(mutate))
 
     def test_a_toolchain_value_outside_the_two_is_rejected(self):
         def mutate(wf):
@@ -1378,13 +1388,13 @@ class Mirrors(Checker):
                 mutated(lambda wf: wf["jobs"]["route"]["env"].__setitem__("AGENT_TOOLCHAIN_REFEREE", "configured")),
                 "and route's AGENT_TOOLCHAIN_REFEREE mirrors it")
 
-    def test_a_loop_kind_configured_together_remains_allowed(self):
+    def test_a_loop_kind_configured_together_passes_the_mirror_check(self):
         def mutate(wf):
             for job in SANDBOX_JOBS + GATE_JOBS:
                 wf["jobs"][job]["env"]["AGENT_TOOLCHAIN"] = "configured"
             wf["jobs"]["route"]["env"]["AGENT_TOOLCHAIN_REFEREE"] = "configured"
             wf["jobs"]["route"]["env"]["AGENT_TOOLCHAIN_FINAL"] = "configured"
-        self.assert_allowed(mutated(mutate))
+        self.assert_only_unrendered(mutated(mutate))
 
 
 class Implementers(Checker):
@@ -3217,8 +3227,8 @@ class GrantRegressions(Checker):
 def grant_tests(wf, entry, flag="true"):
     """Add a test command to agent's and the epic's grant together — and to
     the referees' and the conflict resolution's, which copy agent's — and set
-    the flag on both jobs and route's mirrors: the whole of what a project
-    does."""
+    the flag on both jobs and route's mirrors: by hand, what the renderer does
+    from project.json's command_permissions.test."""
     for job in ("agent", "agent-epic") + SANDBOX_JOBS:
         st = claude_step(wf, job)
         st["with"]["claude_args"] = st["with"]["claude_args"].replace(
@@ -3232,8 +3242,8 @@ class TestGrantAgreement(Checker):
     """Each implementer's AGENT_CAN_RUN_TESTS says what its grant says: route
     refuses a `## Reproduction` issue on the flag, before any spend."""
 
-    def test_a_scoped_test_command_granted_and_flagged_remains_allowed(self):
-        self.assert_allowed(mutated(lambda wf: grant_tests(wf, "Bash(npm test:*)")))
+    def test_a_scoped_test_command_granted_and_flagged_passes_the_agreement_check(self):
+        self.assert_only_unrendered(mutated(lambda wf: grant_tests(wf, "Bash(npm test:*)")))
 
     def test_flag_and_grant_disagreeing_is_rejected(self):
         def granted_unflagged(wf):
@@ -3453,7 +3463,9 @@ class SuiteRunsOutsideTheCheckout(unittest.TestCase):
     def run_suite_in_copy(self, mutate):
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp) / "repo"
-            for part in (".github", ".claude"):
+            # .skeleton/ for the renderer, the templates and project.json the
+            # suite renders the workflows from.
+            for part in (".github", ".claude", ".skeleton"):
                 shutil.copytree(ROOT / part, tree / part, ignore=shutil.ignore_patterns("__pycache__"))
             # The harness target the suite reads to see every lane suite run.
             shutil.copy2(ROOT / "skeleton.mk", tree / "skeleton.mk")
@@ -3471,6 +3483,12 @@ class SuiteRunsOutsideTheCheckout(unittest.TestCase):
         result = self.run_suite_in_copy(break_permissions)
         self.assertNotEqual(result.returncode, 0, result.stdout[-400:])
         self.assertIn("permissions: {}", result.stdout)
+
+    def test_a_missing_renderer_fails_rather_than_crashes(self):
+        result = self.run_suite_in_copy(lambda tree: (tree / ".skeleton/render").unlink())
+        self.assertNotEqual(result.returncode, 0, result.stdout[-400:])
+        self.assertIn("FAIL the checked-in workflows are exactly what .skeleton/render makes", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_the_copied_tree_still_passes_unbroken(self):
         result = self.run_suite_in_copy(lambda tree: None)
@@ -5132,12 +5150,12 @@ class OpenCode(Checker):
             (with_key, "names exactly https://openrouter.ai/api/v1"),
             (collect_data, "data_collection deny"))])
 
-    def test_a_scoped_bash_allow_flagged_on_both_sides_remains_allowed(self):
+    def test_a_scoped_bash_allow_flagged_on_both_sides_passes_the_agreement_check(self):
         def mutate(wf):
             self.config_mutant(lambda cfg: cfg["permission"]["bash"].__setitem__("npm test*", "allow"))(wf)
             wf["jobs"]["agent-opencode"]["env"]["AGENT_CAN_RUN_TESTS"] = "true"
             wf["jobs"]["route"]["env"]["AGENT_CAN_RUN_TESTS_OPENCODE"] = "true"
-        self.assert_allowed(mutated(mutate))
+        self.assert_only_unrendered(mutated(mutate))
 
     def test_opencode_step_mutants_are_rejected(self):
         def unparsable(wf):
@@ -5393,8 +5411,16 @@ class SalvageWiring(Checker):
         def review_job(w):
             w["jobs"]["review-c2"]["timeout-minutes"] = 20
 
+        def gate_job(w):
+            w["jobs"]["final-verify-conflict"]["timeout-minutes"] = 105
+
+        def harness_step(w):
+            step(w, "final-verify", "fallback-harness")["timeout-minutes"] = 30
+
         self.cases(((epic_job, "job `agent-epic` is bounded at 300 minutes"),
-                    (review_job, "job `review-c2` is bounded at 60 minutes")))
+                    (review_job, "job `review-c2` is bounded at 60 minutes"),
+                    (gate_job, "job `final-verify-conflict` is bounded at 120 minutes"),
+                    (harness_step, "job `final-verify` bounds each gate step on its own")))
 
     def test_a_refusal_in_any_continue_on_error_step_is_rejected(self):
         for job in self.JOBS:
@@ -5408,36 +5434,171 @@ class SalvageWiring(Checker):
         st["continue-on-error"] = True
         self.assert_fails_with(workflow, "no step with continue-on-error in `publish` carries a lane refusal")
 
-    def test_a_placeholder_dropped_is_rejected(self):
-        text = READ_TEXT(WORKFLOW)
-        cases = [("agent-opencode", "agent-epic", p, "in every implementer")
-                 for p in ("<test services + migrate>", "<build cmd>", "<lint cmd>")]
-        cases += [("referee-c2", "classify-c2", p, "in every implementer, referee and the conflict resolution")
-                  for p in ("<toolchain setup goes here", "<test services + migrate>", "<build cmd>")]
-        cases += [("final-verify-conflict", "synthesis", p, "in both gates")
-                  for p in ("<toolchain setup goes here", "<test services>")]
-        for job, after, placeholder, where in cases:
-            with self.subTest(job=job, placeholder=placeholder):
-                start = text.index("\n  %s:\n" % job)
-                end = text.index("\n  %s:\n" % after)
-                cut = text[:start] + text[start:end].replace(placeholder, "<gone>") + text[end:]
 
-                def fake_open(file, *args, **kwargs):
-                    if str(file) == str(WORKFLOW):
-                        return io.StringIO(cut)
-                    return REAL_OPEN(file, *args, **kwargs)
+class RenderedWorkflows(Checker):
+    """agent-implement.yml and gate.yml are .skeleton/render's output: a
+    template missing or misplacing a slot, a hand edit of the output, and a
+    configured render whose role steps, flags or grants went astray each fail,
+    for their own reason; the checked-in render and the configured one stay
+    allowed."""
 
-                output = io.StringIO()
-                with patch("builtins.open", fake_open), \
-                        patch.object(sys, "argv", [str(SUITE), str(ROOT)]), \
-                        contextlib.redirect_stdout(output):
-                    try:
-                        exec(compile(PROGRAM, str(SUITE), "exec"), {"__name__": "__main__"})
-                    except SystemExit as exc:
-                        status = exc.code
-                self.assertNotEqual(status, 0)
-                self.assertTrue(any("FAIL" in l and "names the `%s` placeholder %s" % (placeholder, where) in l
-                                    for l in output.getvalue().splitlines()), output.getvalue()[-400:])
+    TEMPLATE = ROOT / ".skeleton/templates/.github/workflows/agent-implement.yml"
+    GATE_TEMPLATE = ROOT / ".skeleton/templates/.github/workflows/gate.yml"
+    GATE_FILE = ROOT / ".github/workflows/gate.yml"
+    FALLBACK_IF = "failure() && steps.fallback.outcome == 'success'"
+
+    def run_program(self, extra_argv=(), raw=None, rendered=None):
+        """The real checker. `raw` {path: text} replaces what open() reads —
+        templates and checked-in outputs as the renderer and the slot check
+        read them; `rendered` edits the configured run's parsed
+        agent-implement.yml, as the checks read it through Path.read_text."""
+        raw = {Path(k): v for k, v in (raw or {}).items()}
+
+        def fake_open(file, mode="r", *args, **kwargs):
+            if isinstance(file, (str, os.PathLike)) and Path(file) in raw:
+                text = raw[Path(file)]
+                return io.BytesIO(text.encode("utf-8")) if "b" in mode else io.StringIO(text)
+            return REAL_OPEN(file, mode, *args, **kwargs)
+
+        def read_text(path, *args, **kwargs):
+            text = READ_TEXT(path, *args, **kwargs)
+            if rendered and path.name == WORKFLOW.name and path != WORKFLOW:
+                doc = yaml.safe_load(text)
+                rendered(doc)
+                return yaml.safe_dump(doc)
+            return text
+
+        output = io.StringIO()
+        with patch("builtins.open", fake_open), patch.object(Path, "read_text", read_text), \
+                patch.object(sys, "argv", [str(SUITE), str(ROOT)] + list(extra_argv)), \
+                contextlib.redirect_stdout(output):
+            try:
+                exec(compile(PROGRAM, str(SUITE), "exec"), {"__name__": "__main__"})
+            except SystemExit as exc:
+                return exc.code, output.getvalue()
+        raise AssertionError("checker did not report a verdict")
+
+    def assert_program_fails_with(self, substring, **kwargs):
+        status, output = self.run_program(**kwargs)
+        failures = [line for line in output.splitlines() if "FAIL" in line]
+        self.assertNotEqual(status, 0, output[-400:])
+        self.assertTrue(any(substring in line for line in failures),
+                        "no FAIL line contains %r:\n%s" % (substring, "\n".join(failures)))
+
+    @staticmethod
+    def without_marker(text, job, slot):
+        """The template with `slot`'s marker line removed from `job` alone."""
+        start = text.index("\n  %s:\n" % job)
+        nxt = re.search(r"\n  [A-Za-z0-9_-]+:\n", text[start + 1:])
+        end = start + 1 + nxt.start() if nxt else len(text)
+        line = re.compile(r"\n *# oss-skeleton:insert %s(?=\n)" % re.escape(slot))
+        cut, n = line.subn("", text[start:end], count=1)
+        assert n == 1, (job, slot)
+        return text[:start] + cut + text[end:]
+
+    def test_the_checked_in_and_the_configured_render_remain_allowed(self):
+        for argv in ((), ("--configured",)):
+            with self.subTest(argv=argv):
+                status, output = self.run_program(extra_argv=argv)
+                self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+
+    def test_a_project_granting_build_and_lint_but_no_test_remains_allowed(self):
+        """A build or a lint command is no test command: it sets no
+        AGENT_CAN_RUN_TESTS, and the flag and grant checks accept that. The
+        fixture's own sanity checks, which insist on a test command so every
+        slot is reached, are the only failures."""
+        fixture = '"test": ["npm test", "npx vitest run"], "build"'
+        self.assertEqual(PROGRAM.count(fixture), 1)
+        program = PROGRAM.replace(fixture, '"test": [], "build"')
+        output = io.StringIO()
+        with patch.object(sys, "argv", [str(SUITE), str(ROOT), "--configured"]), contextlib.redirect_stdout(output):
+            try:
+                exec(compile(program, str(SUITE), "exec"), {"__name__": "__main__"})
+            except SystemExit:
+                pass
+        failures = [line for line in output.getvalue().splitlines() if "FAIL" in line]
+        self.assertTrue(failures, output.getvalue()[-400:])
+        self.assertTrue(all("the configured fixture" in line for line in failures), "\n".join(failures))
+        self.assertIn("job `agent-epic` says AGENT_CAN_RUN_TESTS is false", output.getvalue())
+
+    def test_a_template_missing_a_slot_is_rejected(self):
+        """A toolchain or grant slot dropped renders the same placeholder bytes,
+        so only the slot check sees it; a flag slot dropped changes them too."""
+        text = READ_TEXT(self.TEMPLATE)
+        for job, slot in (("final-verify", "toolchain-fallback"), ("final-verify-conflict", "toolchain-final"),
+                          ("agent-epic", "flag-can-run-tests"), ("agent-opencode", "toolchain-opencode"),
+                          ("agent-opencode", "grants-opencode-test"), ("referee-c2", "grants-claude-lint"),
+                          ("conflict-resolve", "toolchain-referee"), ("route", "route-flag-toolchain-final")):
+            with self.subTest(job=job, slot=slot):
+                self.assert_program_fails_with(
+                    "template .github/workflows/agent-implement.yml places exactly SLOT_SITES' slots in `%s`" % job,
+                    raw={self.TEMPLATE: self.without_marker(text, job, slot)})
+        gate = READ_TEXT(self.GATE_TEMPLATE)
+        self.assert_program_fails_with(
+            "template .github/workflows/gate.yml places exactly SLOT_SITES' slots in `gate`",
+            raw={self.GATE_TEMPLATE: self.without_marker(gate, "gate", "toolchain-gate")})
+
+    def test_a_slot_placed_in_another_job_is_rejected(self):
+        text = READ_TEXT(self.TEMPLATE)
+        moved = self.without_marker(text, "agent", "grants-claude-test")
+        anchor = '            --allowedTools "Read,Glob,Grep,Agent(patch-reader)"\n'
+        at = moved.index(anchor, moved.index("\n  review-c1:\n")) + len(anchor)
+        moved = moved[:at] + "            # oss-skeleton:insert grants-claude-test\n" + moved[at:]
+        for job in ("agent", "review-c1"):
+            with self.subTest(job=job):
+                self.assert_program_fails_with(
+                    "template .github/workflows/agent-implement.yml places exactly SLOT_SITES' slots in `%s`" % job,
+                    raw={self.TEMPLATE: moved})
+
+    def test_a_hand_edit_of_a_rendered_workflow_is_rejected(self):
+        """A comment changes no parsed key, so only the byte comparison sees
+        it — the edit the next sync would silently revert."""
+        for path in (WORKFLOW, self.GATE_FILE):
+            with self.subTest(path=path.name):
+                text = READ_TEXT(path)
+                first = text.index("\n") + 1
+                self.assert_program_fails_with(
+                    "the checked-in workflows are exactly what .skeleton/render makes",
+                    raw={path: text[:first] + "# edited by hand\n" + text[first:]})
+
+    def test_a_configured_render_gone_astray_is_rejected(self):
+        def drop_fallback(w):
+            fv = w["jobs"]["final-verify"]
+            fv["steps"] = [s for s in fv["steps"] if s.get("if") != self.FALLBACK_IF]
+
+        def fallback_unconditional(w):
+            for s in w["jobs"]["final-verify"]["steps"]:
+                if s.get("if") == self.FALLBACK_IF:
+                    del s["if"]
+
+        def opencode_before_install(w):
+            js = w["jobs"]["agent-opencode"]["steps"]
+            at = next(i for i, s in enumerate(js) if s.get("id") == "install-opencode")
+            tool = [s for s in js[at + 1:] if "id" not in s and ("uses" in s or "run" in s)][:3]
+            rest = [s for s in js if all(s is not t for t in tool)]
+            at = next(i for i, s in enumerate(rest) if s.get("id") == "install-opencode")
+            w["jobs"]["agent-opencode"]["steps"] = rest[:at] + tool + rest[at:]
+
+        def referee_grant_dropped(w):
+            st = claude_step(w, "referee-c2")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace(' "Bash(npm run lint:*)"', "")
+
+        def epic_flag_left(w):
+            w["jobs"]["agent-epic"]["env"]["AGENT_TOOLCHAIN"] = "placeholder"
+            w["jobs"]["route"]["env"]["AGENT_TOOLCHAIN_EPIC"] = "placeholder"
+
+        def opencode_rule_dropped(w):
+            env = step(w, "agent-opencode", "model")["env"]
+            env["OPENCODE_CONFIG_CONTENT"] = env["OPENCODE_CONFIG_CONTENT"].replace(', "npm run build *": "allow"', "")
+
+        for mutate, expect in ((drop_fallback, "job `final-verify` runs its fallback toolchain"),
+                               (fallback_unconditional, "job `final-verify` runs its fallback toolchain"),
+                               (opencode_before_install, "job `agent-opencode` runs its opencode toolchain"),
+                               (referee_grant_dropped, "the model in `referee-c2` is granted exactly project.json's"),
+                               (epic_flag_left, "job `agent-epic` says its toolchain is configured"),
+                               (opencode_rule_dropped, "OpenCode's bash policy is the deny and one")):
+            with self.subTest(mutation=mutate.__name__):
+                self.assert_program_fails_with(expect, extra_argv=("--configured",), rendered=mutate)
 
 
 class OpenCodeBinary(Checker):

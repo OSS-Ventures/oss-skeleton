@@ -1,0 +1,122 @@
+# CI calls the same Makefile targets a developer runs (AGENTS.md § Gate), and
+# names no tool of its own, so CI and local cannot drift — the action-pin job
+# below is the one exception, and says why.
+#
+# Two gate jobs on purpose. `make harness` runs this repo's own guard suites and is
+# green from the first copy. `make all` is the project's gate, and it is red
+# until the project fills its targets in — so the job skips it while any
+# placeholder remains, and starts enforcing it the moment they are gone. No
+# switch to flip: a permanent red X trains people to ignore red, which is the
+# same failure as an unrun gate reported as green (AGENTS.md § Gate).
+#
+# Pull requests and pushes to main only. The autonomous lane opens and
+# re-syncs its pull requests with a GitHub App installation token, so their
+# `pull_request` runs start like a human's: a pull request GITHUB_TOKEN opened
+# had them held for approval, and a push by GITHUB_TOKEN started none
+# (docs/agent-loop.md § CI on the lane's pull request). Nothing dispatches
+# this workflow, so it takes no `workflow_dispatch`.
+name: gate
+
+# Least privilege, declared here rather than inherited: this file is copied into
+# every project, and a copy landing in an org whose default is write would hand a
+# read-write GITHUB_TOKEN to a job that runs whatever the Makefile says — which
+# in a filled project means third-party install hooks.
+permissions:
+  contents: read
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# No `concurrency:`. A group keeps at most one pending run and cancels any
+# other pending one whatever `cancel-in-progress` says, so pushes landing on
+# main while a gate runs would lose their verdict. Every commit gets its gate.
+
+# Every checkout persists no credential: on a lane pull request this workflow
+# runs a branch the model wrote, with no approval click, and a test it wrote
+# could otherwise read this run's token out of .git/config while the job
+# runs. And every one pins the commit the lane's own checkouts pin: a moving tag is
+# code this run would execute holding the token, chosen by whoever moves the
+# tag.
+jobs:
+  harness:
+    name: make harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # `make harness` parses the agent workflows with PyYAML, which is not in
+      # the standard library and is not something this repo can assume a runner
+      # image ships. The suite fails closed without it, so the install is what
+      # keeps `harness` green from the first copy.
+      # Run from runner.temp, never from the checkout: `python3 -m` puts the cwd
+      # first on sys.path, so a pip.py at the root of a pull request would run
+      # here and could rewrite the Makefile this job then trusts.
+      - run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+        working-directory: ${{ runner.temp }}
+      - run: make harness
+
+  gate:
+    name: make all
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - id: targets
+        name: Is the gate filled in?
+        run: |
+          # `make gate-ready` knows which targets `all` actually runs; a grep here
+          # would skip a configured gate over a placeholder `test`, which `all`
+          # never runs (AGENTS.md § Gate).
+          if not_ready=$(make -s gate-ready 2>&1); then
+            echo "filled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "filled=false" >> "$GITHUB_OUTPUT"
+            echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
+            echo "Fill those in and this job starts running \`make all\` on every PR." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # The project's toolchain, written here by .skeleton/render from
+      # .skeleton/project.json's `base` and `gate` profiles, each step under
+      # the `if:` below's condition — actions/setup-node,
+      # actions/setup-python, hashicorp/setup-terraform, … at the versions
+      # the project pins, not the runner's defaults.
+      # oss-skeleton:insert toolchain-gate
+      # After the toolchain setup, not before: `actions/setup-python` changes
+      # which `python3` later steps resolve to, so installing here targets the
+      # interpreter `make all` (via `harness-linux` in its PARALLEL) actually runs
+      # under. Installed before it, on a project whose toolchain above sets
+      # up Python, PyYAML lands in the interpreter setup-python just
+      # replaced and `import yaml` fails again under the one that replaced it.
+      - if: steps.targets.outputs.filled == 'true'
+        run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+        working-directory: ${{ runner.temp }}
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+
+  # Every third-party action is pinned to a commit SHA, and the `# <tag>`
+  # comment beside it must resolve to that SHA — a comment nobody checks is
+  # decoration, and an attacker SHA beside a reassuring `# v6.1.0` reads as
+  # compliant. This is the leg that needs CI: --require-resolution makes a
+  # missing token a failure, where a local run degrades to checking the pin
+  # format and says so. It runs the script rather than a make target because
+  # the token is what a make target cannot assume.
+  #
+  # The one step here holding a token, and it runs only the verifier: a lane
+  # branch cannot rewrite it (.github/ is in the write boundary's deny core),
+  # and the token is this run's contents: read, used to read public tags. On a
+  # human pull request the job runs that pull request's own copy of the script,
+  # so a change to .github/scripts/ is trusted only through review.
+  action-pins:
+    name: action pins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/verify-action-pins.test.sh
+      - run: bash .github/scripts/verify-action-pins.sh --require-resolution
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
