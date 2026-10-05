@@ -1,12 +1,12 @@
 #!/bin/bash
 # Self-check for .skeleton/codex-block. Run: bash .skeleton/codex-block.test.sh
 #
-# Hermetic: every input is written under mktemp by this script, except the one
-# case that checks the skeleton's own .codex/rules/default.rules is already in
-# the block shape. When the Codex CLI is on PATH, the rule files the helper
-# produces are also handed to `codex execpolicy check`, so "valid rule syntax"
-# is Codex's verdict rather than this script's reading; without it those cases
-# fall back to a textual check and say so.
+# Hermetic: every input is written under mktemp by this script, except the
+# cases that run the skeleton's own .codex/rules/default.rules through the
+# helper. When the Codex CLI is on PATH, the rule files the helper produces are
+# also handed to `codex execpolicy check`, so "valid rule syntax" is Codex's
+# verdict rather than this script's reading; without it those cases are skipped
+# and say so.
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HELPER=$ROOT/.skeleton/codex-block
@@ -21,7 +21,7 @@ check() { if eval "$2"; then ok "$1"; else nok "$1"; fi; }
 
 # run_block [args…] — runs the helper, stdout in $TMP/out, stderr in $TMP/err,
 # exit status in $rc.
-run_block() { "${RUNNER:-$HELPER}" "$@" >"$TMP/out" 2>"$TMP/err"; rc=$?; }
+run_block() { "$HELPER" "$@" >"$TMP/out" 2>"$TMP/err"; rc=$?; }
 
 HAS_CODEX=0
 if command -v codex >/dev/null 2>&1 && codex execpolicy check --help >/dev/null 2>&1; then HAS_CODEX=1; fi
@@ -43,27 +43,12 @@ cat >"$TMP/skel.rules" <<'EOF'
 # a header the skeleton does not own
 # skeleton:begin
 # skeleton rules
+#
 prefix_rule(pattern = ["git", "status"], decision = "allow", justification = "Repository Git workflow is allowed")
 
 prefix_rule(pattern = ["rg"], decision = "allow", justification = "Repository search is allowed")
 # skeleton:end
 # a footer the skeleton does not own
-EOF
-
-cat >"$TMP/empty.json" <<'EOF'
-{"version": 1, "toolchain": {"profiles": {"base": []}}}
-EOF
-
-cat >"$TMP/perms.json" <<'EOF'
-{
-  "version": 1,
-  "toolchain": {"profiles": {"base": []}},
-  "command_permissions": {
-    "test": ["npm test", "npx vitest run"],
-    "build": ["npm run build"],
-    "lint": ["npm run lint", "npm test"]
-  }
-}
 EOF
 
 cat >"$TMP/project.rules" <<'EOF'
@@ -78,18 +63,13 @@ prefix_rule(pattern = ["make", "lint"], decision = "allow", justification = "pro
 EOF
 
 SKEL_BLOCK='# skeleton rules
+#
 prefix_rule(pattern = ["git", "status"], decision = "allow", justification = "Repository Git workflow is allowed")
 
 prefix_rule(pattern = ["rg"], decision = "allow", justification = "Repository search is allowed")'
 
-MIRROR='# Generated from .skeleton/project.json command_permissions by .skeleton/codex-block; edit that file, not these lines.
-prefix_rule(pattern = ["npm", "test"], decision = "allow", justification = "Project test command (command_permissions)")
-prefix_rule(pattern = ["npx", "vitest", "run"], decision = "allow", justification = "Project test command (command_permissions)")
-prefix_rule(pattern = ["npm", "run", "build"], decision = "allow", justification = "Project build command (command_permissions)")
-prefix_rule(pattern = ["npm", "run", "lint"], decision = "allow", justification = "Project lint command (command_permissions)")'
-
 # --- the block is replaced, the project's lines are kept ---------------------------
-run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/empty.json"
+run_block "$TMP/skel.rules" "$TMP/project.rules"
 printf '%s\n' '# project header, kept' \
     'prefix_rule(pattern = ["make", "test"], decision = "allow", justification = "project'"'"'s own")' \
     '# skeleton:begin' "$SKEL_BLOCK" '# skeleton:end' '' '# project footer, kept' \
@@ -98,52 +78,71 @@ printf '%s\n' '# project header, kept' \
 check "a marked project file exits 0" '[ "$rc" -eq 0 ]'
 check "the block is replaced by the skeleton block and every outside line is kept verbatim" \
     'cmp -s "$TMP/out" "$TMP/want-replaced"'
-check "the stale line inside the old block is gone" '! grep -q "stale skeleton line" "$TMP/out"'
+check "the stale allow line inside the old block is gone" '! grep -q "stale skeleton line" "$TMP/out"'
 check "lines outside the skeleton file's markers are not the skeleton's and are not copied" \
     '! grep -q "a header the skeleton does not own\|a footer the skeleton does not own" "$TMP/out"'
-check "a marked project file prints nothing on stderr" '[ ! -s "$TMP/err" ]'
 check "the helper never writes the project file" \
     'grep -q "stale skeleton line" "$TMP/project.rules"'
 
-# --- the generated Bash mirror ----------------------------------------------------
-run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/perms.json"
-printf '%s\n' '# skeleton:begin' "$SKEL_BLOCK" "$MIRROR" '# skeleton:end' >"$TMP/want-block"
-sed -n '/^# skeleton:begin$/,/^# skeleton:end$/p' "$TMP/out" >"$TMP/got-block"
-check "command_permissions renders one rule per prefix, test then build then lint, at the end of the block" \
-    'cmp -s "$TMP/got-block" "$TMP/want-block"'
-check "a prefix granted under two kinds renders once" \
-    '[ "$(grep -c "pattern = \[\"npm\", \"test\"\]" "$TMP/out")" -eq 1 ]'
-check "the generated mirror leaves the project lines alone" \
-    'grep -q "^# project footer, kept$" "$TMP/out" && grep -q "^# project header, kept$" "$TMP/out"'
-run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/empty.json"
-check "no command_permissions renders no mirror line, not even its comment" \
-    '! grep -q "command_permissions" "$TMP/out"'
+# --- lines dropped from the block are listed; a dropped guard is refused ------------
+check "a stale allow line dropped from the block is listed on stderr with its file and line" \
+    'grep -qxF "codex-block: dropped from the block ($TMP/project.rules:4): prefix_rule(pattern = [\"git\", \"push\"], decision = \"allow\", justification = \"stale skeleton line\")" "$TMP/err"'
+check "only the dropped line is listed" '[ "$(wc -l <"$TMP/err")" -eq 1 ]'
+
+"$HELPER" "$TMP/skel.rules" "$TMP/project.rules" >"$TMP/current.rules" 2>/dev/null
+run_block "$TMP/skel.rules" "$TMP/current.rules"
+check "a block already equal to the skeleton's drops nothing and prints nothing on stderr" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
+
+guard_case() {   # guard_case <name> <old block body, one line per arg…>
+    local name=$1; shift
+    printf '%s\n' '# project header' '# skeleton:begin' "$@" '# skeleton:end' '# project footer' >"$TMP/guard.rules"
+    cp "$TMP/guard.rules" "$TMP/guard-before"
+    run_block "$TMP/skel.rules" "$TMP/guard.rules"
+    check "refused with exit 2, nothing printed: $name" \
+        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "non-allow" "$TMP/err" && cmp -s "$TMP/guard.rules" "$TMP/guard-before"'
+}
+guard_case "a forbidden rule the new block would drop" \
+    'prefix_rule(pattern = ["git", "push"], decision = "forbidden", justification = "project guard")'
+guard_case "a prompt rule the new block would drop" \
+    'prefix_rule(pattern = ["git", "push"], decision = "prompt")'
+guard_case "a forbidden rule written single-quoted" \
+    "prefix_rule(pattern = ['npm', 'publish'], decision = 'forbidden')"
+guard_case "a forbidden rule spread over several lines" \
+    'prefix_rule(' '    pattern = ["npm", "publish"],' '    decision = "forbidden",' ')'
+guard_case "a decision that is not a string literal" \
+    'prefix_rule(pattern = ["npm", "publish"], decision = GUARD)'
+check "the refusal names the guard line" 'grep -qF "decision = GUARD" "$TMP/err"'
+
+printf '%s\n' '# skeleton:begin' 'prefix_rule(pattern = ["git", "push"], decision = "forbidden")' '# skeleton:end' >"$TMP/guard.rules"
+run_block --check "$TMP/skel.rules" "$TMP/guard.rules"
+check "--check exits 2, not 1, when the update would drop a guard" '[ "$rc" -eq 2 ]'
+
+printf '%s\n' '# skeleton:begin' 'prefix_rule(pattern = ["npm", "publish"])' \
+    '# was: decision = "forbidden" on git push' '# skeleton:end' >"$TMP/guard.rules"
+run_block "$TMP/skel.rules" "$TMP/guard.rules"
+check "a dropped rule with no decision (Codex defaults it to allow) and a comment naming one are listed, not refused (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && [ "$(grep -c "dropped from the block" "$TMP/err")" -eq 2 ]'
+
+printf '%s\n' '# skeleton:begin' 'prefix_rule(pattern = ["rg"], decision = "allow", justification = "Repository search is allowed")' \
+    '# skeleton:end' 'prefix_rule(pattern = ["git", "push"], decision = "forbidden")' >"$TMP/guard.rules"
+run_block "$TMP/skel.rules" "$TMP/guard.rules"
+check "a forbidden rule below the end marker is the project's and survives untouched (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && grep -qxF "prefix_rule(pattern = [\"git\", \"push\"], decision = \"forbidden\")" "$TMP/out" && [ ! -s "$TMP/err" ]'
+
+printf '%s\n' '# skeleton:begin' 'prefix_rule(pattern = ["git", "push"], decision = "forbidden")' '# skeleton:end' >"$TMP/guard-skel.rules"
+cp "$TMP/guard-skel.rules" "$TMP/guard.rules"
+run_block "$TMP/guard-skel.rules" "$TMP/guard.rules"
+check "a forbidden rule the new skeleton block still carries is not dropped (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
 
 if [ "$HAS_CODEX" -eq 1 ]; then
-    "$HELPER" "$TMP/skel.rules" "$TMP/project.rules" "$TMP/perms.json" >"$TMP/mirror.rules"
-    check "codex execpolicy allows a mirrored test command" \
-        '[ "$(codex_decision "$TMP/mirror.rules" npx vitest run --watch=false)" = allow ]'
-    check "codex execpolicy allows a mirrored lint command" \
-        '[ "$(codex_decision "$TMP/mirror.rules" npm run lint)" = allow ]'
+    check "codex execpolicy parses the replaced file and allows a skeleton command" \
+        '[ "$(codex_decision "$TMP/current.rules" git status)" = allow ]'
     check "codex execpolicy still matches nothing for an ungranted command (must stay unmatched)" \
-        '[ "$(codex_decision "$TMP/mirror.rules" npm publish)" = none ]'
+        '[ "$(codex_decision "$TMP/current.rules" npm publish)" = none ]'
 else
-    echo "  skip codex execpolicy checks: codex is not on PATH; the rule format is asserted textually above"
-fi
-
-# --- a prefix with every grammar-legal character -------------------------------------
-cat >"$TMP/legal.json" <<'EOF'
-{"version": 1, "toolchain": {"profiles": {"base": []}},
- "command_permissions": {"test": ["./bin/run_tests.sh --scope=@org/pkg+v1.2:unit -x"]}}
-EOF
-run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/legal.json"
-check "a prefix using every character the grammar allows renders" '[ "$rc" -eq 0 ]'
-check "it renders as one token per word, each a plain double-quoted string" \
-    'grep -qxF "prefix_rule(pattern = [\"./bin/run_tests.sh\", \"--scope=@org/pkg+v1.2:unit\", \"-x\"], decision = \"allow\", justification = \"Project test command (command_permissions)\")" "$TMP/out"'
-if [ "$HAS_CODEX" -eq 1 ]; then
-    cp "$TMP/out" "$TMP/legal.rules"
-    check "codex execpolicy parses that rule and allows the command" \
-        '[ "$(codex_decision "$TMP/legal.rules" ./bin/run_tests.sh --scope=@org/pkg+v1.2:unit -x)" = allow ]'
+    echo "  skip codex execpolicy checks: codex is not on PATH"
 fi
 
 # --- first conversion of an unmarked project file --------------------------------------
@@ -152,34 +151,37 @@ cat >"$TMP/unmarked.rules" <<'EOF'
 prefix_rule(pattern = ["git", "status"], decision = "allow", justification = "Repository Git workflow is allowed")
 prefix_rule(pattern = ["make", "test"], decision = "allow", justification = "project's own")
 
-prefix_rule(pattern = ["npm", "test"], decision = "allow", justification = "Project test command (command_permissions)")
+#
 prefix_rule(pattern = ["rg"], decision = "allow", justification = "Repository search is allowed")
 # a project comment
 EOF
-run_block "$TMP/skel.rules" "$TMP/unmarked.rules" "$TMP/perms.json"
-printf '%s\n' '# skeleton:begin' "$SKEL_BLOCK" "$MIRROR" '# skeleton:end' \
+run_block "$TMP/skel.rules" "$TMP/unmarked.rules"
+printf '%s\n' '# skeleton:begin' "$SKEL_BLOCK" '# skeleton:end' \
     'prefix_rule(pattern = ["make", "test"], decision = "allow", justification = "project'"'"'s own")' \
-    '# a project comment' >"$TMP/want-converted"
+    '' '#' '# a project comment' >"$TMP/want-converted"
 check "an unmarked project file converts with exit 0" '[ "$rc" -eq 0 ]'
-check "lines identical to the block (the mirror included) move into it; the rest stay below it, in order" \
+check "lines identical to the block move into it; the rest, blank and bare # lines included, stay below it in order" \
     'cmp -s "$TMP/out" "$TMP/want-converted"'
+check "stderr lists each line moved into the block, with its file and line" \
+    'grep -qxF "codex-block: moved into the block ($TMP/unmarked.rules:1): # skeleton rules" "$TMP/err" && grep -qxF "codex-block: moved into the block ($TMP/unmarked.rules:6): prefix_rule(pattern = [\"rg\"], decision = \"allow\", justification = \"Repository search is allowed\")" "$TMP/err"'
 check "stderr lists each line kept outside the block" \
-    'grep -qF "prefix_rule(pattern = [\"make\", \"test\"]" "$TMP/err" && grep -qF "# a project comment" "$TMP/err"'
-check "stderr does not list a line that moved" '! grep -qF "[\"git\", \"status\"]" "$TMP/err"'
-"$HELPER" "$TMP/skel.rules" "$TMP/unmarked.rules" "$TMP/perms.json" >"$TMP/converted.rules" 2>/dev/null
-run_block "$TMP/skel.rules" "$TMP/converted.rules" "$TMP/perms.json"
-check "a converted file is a fixed point" 'cmp -s "$TMP/out" "$TMP/converted.rules"'
+    'grep -qF "kept outside the block ($TMP/unmarked.rules:3): prefix_rule(pattern = [\"make\", \"test\"]" "$TMP/err" && grep -qF "kept outside the block ($TMP/unmarked.rules:7): # a project comment" "$TMP/err"'
+check "a blank or bare # line is never absorbed, even though the block carries one" \
+    '! grep -q "moved into the block ($TMP/unmarked.rules:[45])" "$TMP/err"'
+"$HELPER" "$TMP/skel.rules" "$TMP/unmarked.rules" >"$TMP/converted.rules" 2>/dev/null
+run_block "$TMP/skel.rules" "$TMP/converted.rules"
+check "a converted file is a fixed point" 'cmp -s "$TMP/out" "$TMP/converted.rules" && [ ! -s "$TMP/err" ]'
 
 : >"$TMP/empty.rules"
-run_block "$TMP/skel.rules" "$TMP/empty.rules" "$TMP/empty.json"
+run_block "$TMP/skel.rules" "$TMP/empty.rules"
 printf '%s\n' '# skeleton:begin' "$SKEL_BLOCK" '# skeleton:end' >"$TMP/want-empty"
 check "an empty project file becomes the block alone" '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/want-empty"'
 
 # --- marker errors, each beside a case that must keep working ------------------------
 marker_case() {   # marker_case <name> <file-role skel|project> <content>
     printf '%s\n' "$3" >"$TMP/case.rules"
-    if [ "$2" = skel ]; then run_block "$TMP/case.rules" "$TMP/project.rules" "$TMP/empty.json"
-    else run_block "$TMP/skel.rules" "$TMP/case.rules" "$TMP/empty.json"; fi
+    if [ "$2" = skel ]; then run_block "$TMP/case.rules" "$TMP/project.rules"
+    else run_block "$TMP/skel.rules" "$TMP/case.rules"; fi
     check "refused with exit 2: $1" '[ "$rc" -eq 2 ] && [ -s "$TMP/err" ] && [ ! -s "$TMP/out" ]'
 }
 marker_case "the skeleton file has no markers" skel 'prefix_rule(pattern = ["rg"], decision = "allow")'
@@ -196,85 +198,53 @@ marker_case "a marker spelled without its space" project $'#skeleton:end\n# skel
 
 printf '%s\n' '# the block opens at a "# skeleton:begin" line' '# skeleton:begin' '# skeleton:end' \
     'x = 1  # skeleton:end is only a marker on its own line' >"$TMP/case.rules"
-run_block "$TMP/skel.rules" "$TMP/case.rules" "$TMP/empty.json"
+run_block "$TMP/skel.rules" "$TMP/case.rules"
 check "the marker words inside a longer line are ordinary text (must remain allowed)" \
     '[ "$rc" -eq 0 ] && grep -qxF "x = 1  # skeleton:end is only a marker on its own line" "$TMP/out"'
 
-# --- project.json errors ----------------------------------------------------------------
-json_case() {   # json_case <name> <json>
-    printf '%s\n' "$2" >"$TMP/case.json"
-    run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/case.json"
-    check "refused with exit 2: $1" '[ "$rc" -eq 2 ] && [ -s "$TMP/err" ] && [ ! -s "$TMP/out" ]'
-}
-json_case "project.json is not JSON" '{"version": 1,'
-json_case "project.json has the wrong version" '{"version": 2, "toolchain": {"profiles": {"base": []}}}'
-json_case "a prefix carrying a double quote" \
-    '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {"test": ["npm \"x"]}}'
-json_case "a prefix carrying a closing bracket" \
-    '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {"test": ["npm ]x"]}}'
-json_case "a prefix opening with a dash" \
-    '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {"test": ["-rf"]}}'
-json_case "an unknown permission kind" \
-    '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {"deploy": ["make deploy"]}}'
-json_case "a toolchain step the renderer refuses" \
-    '{"version": 1, "toolchain": {"profiles": {"base": [{"run": ["x"], "env": {}}]}}}'
-
-# Without .skeleton/render beside it, the helper falls back to its own minimal
-# check, which still guards everything the rule file is built from.
-mkdir -p "$TMP/alone"
-cp "$HELPER" "$TMP/alone/codex-block"
-RUNNER=$TMP/alone/codex-block run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/perms.json"
-check "without render beside it, a valid project.json still renders (must remain allowed)" \
-    '[ "$rc" -eq 0 ] && grep -qF "[\"npx\", \"vitest\", \"run\"]" "$TMP/out"'
-printf '%s\n' '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {"test": ["npm \"x"]}}' >"$TMP/case.json"
-RUNNER=$TMP/alone/codex-block run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/case.json"
-check "without render beside it, a prefix outside the grammar is still refused" '[ "$rc" -eq 2 ]'
-printf '%s\n' '{"version": 2}' >"$TMP/case.json"
-RUNNER=$TMP/alone/codex-block run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/case.json"
-check "without render beside it, the wrong version is still refused" '[ "$rc" -eq 2 ]'
-printf '%s\n' '{"version": 1, "version": 1, "toolchain": {"profiles": {"base": []}}}' >"$TMP/case.json"
-RUNNER=$TMP/alone/codex-block run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/case.json"
-check "without render beside it, a duplicate key is still refused" '[ "$rc" -eq 2 ]'
-
-# --- unreadable inputs -------------------------------------------------------------------
-run_block "$TMP/missing.rules" "$TMP/project.rules" "$TMP/empty.json"
+# --- arguments and unreadable inputs --------------------------------------------------------
+run_block "$TMP/missing.rules" "$TMP/project.rules"
 check "refused with exit 2: the skeleton rules file is missing" '[ "$rc" -eq 2 ] && [ -s "$TMP/err" ]'
-run_block "$TMP/skel.rules" "$TMP/missing.rules" "$TMP/empty.json"
+run_block "$TMP/skel.rules" "$TMP/missing.rules"
 check "refused with exit 2: the project rules file is missing" '[ "$rc" -eq 2 ] && [ -s "$TMP/err" ]'
-run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/missing.json"
-check "refused with exit 2: project.json is missing" '[ "$rc" -eq 2 ] && [ -s "$TMP/err" ]'
 printf '\xff\xfe\n' >"$TMP/binary.rules"
-run_block "$TMP/skel.rules" "$TMP/binary.rules" "$TMP/empty.json"
+run_block "$TMP/skel.rules" "$TMP/binary.rules"
 check "refused with exit 2: the project rules file is not UTF-8" '[ "$rc" -eq 2 ] && [ -s "$TMP/err" ]'
-run_block "$TMP/skel.rules" "$TMP/project.rules"
-check "refused with exit 2: a missing argument" '[ "$rc" -eq 2 ]'
+run_block "$TMP/skel.rules"
+check "refused with exit 2: a missing argument" '[ "$rc" -eq 2 ] && grep -q usage "$TMP/err"'
+printf '%s\n' '{"version": 1}' >"$TMP/project.json"
+run_block "$TMP/skel.rules" "$TMP/project.rules" "$TMP/project.json"
+check "refused with exit 2: a third argument, so a caller still on the old arity fails loudly" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q usage "$TMP/err"'
 
 # --- idempotence and --check ----------------------------------------------------------------
-"$HELPER" "$TMP/skel.rules" "$TMP/project.rules" "$TMP/perms.json" >"$TMP/once.rules"
-"$HELPER" "$TMP/skel.rules" "$TMP/once.rules" "$TMP/perms.json" >"$TMP/twice.rules"
+"$HELPER" "$TMP/skel.rules" "$TMP/project.rules" >"$TMP/once.rules" 2>/dev/null
+"$HELPER" "$TMP/skel.rules" "$TMP/once.rules" >"$TMP/twice.rules" 2>/dev/null
 check "a second run over its own output changes nothing" 'cmp -s "$TMP/once.rules" "$TMP/twice.rules"'
 
-run_block --check "$TMP/skel.rules" "$TMP/once.rules" "$TMP/perms.json"
+run_block --check "$TMP/skel.rules" "$TMP/once.rules"
 check "--check exits 0 when the project file already equals the output" '[ "$rc" -eq 0 ]'
 check "--check prints nothing on stdout when it passes" '[ ! -s "$TMP/out" ]'
-run_block --check "$TMP/skel.rules" "$TMP/project.rules" "$TMP/perms.json"
+run_block --check "$TMP/skel.rules" "$TMP/project.rules"
 check "--check exits 1 when the block is stale" '[ "$rc" -eq 1 ] && [ -s "$TMP/out" ]'
-run_block --check "$TMP/skel.rules" "$TMP/once.rules" "$TMP/empty.json"
-check "--check exits 1 when command_permissions changed under an unchanged block" '[ "$rc" -eq 1 ]'
-run_block --check "$TMP/skel.rules" "$TMP/unmarked.rules" "$TMP/perms.json"
+run_block --check "$TMP/skel.rules" "$TMP/unmarked.rules"
 check "--check exits 1 on a file not yet converted" '[ "$rc" -eq 1 ]'
-run_block --check "$TMP/skel.rules" "$TMP/missing.rules" "$TMP/perms.json"
+run_block --check "$TMP/skel.rules" "$TMP/missing.rules"
 check "--check exits 2, not 1, on an unreadable file" '[ "$rc" -eq 2 ]'
 cp "$TMP/once.rules" "$TMP/once-before"
-run_block --check "$TMP/skel.rules" "$TMP/once.rules" "$TMP/perms.json"
+run_block --check "$TMP/skel.rules" "$TMP/once.rules"
 check "--check writes nothing" 'cmp -s "$TMP/once.rules" "$TMP/once-before"'
 
 # --- the skeleton's own rules file ----------------------------------------------------------
 OWN=$ROOT/.codex/rules/default.rules
-run_block --check "$OWN" "$OWN" "$TMP/empty.json"
-check "the skeleton's own default.rules is in the block shape and a fixed point" '[ "$rc" -eq 0 ]'
-check "its project placeholder line sits outside the block" \
-    '[ "$(tail -n 1 "$OWN")" = "# <lint / typecheck / test / coverage commands go here once the stack exists>" ]'
+run_block --check "$OWN" "$OWN"
+check "the skeleton's own default.rules, checked against itself, is a fixed point" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
+check "its block no longer claims to append a generated mirror" '! grep -q "command_permissions — the prefixes\|appends one rule" "$OWN"'
+sed -n '/^# skeleton:end$/,$p' "$OWN" >"$TMP/own-tail"
+check "its project placeholder sits below the end marker and points at settings.json's permissions.allow" \
+    'grep -qF "permissions.allow" "$TMP/own-tail" && grep -qF "AGENTS.md § Codex" "$TMP/own-tail"'
+check "the placeholder says the CI lane's grants are project.json's command_permissions, a different list" \
+    'grep -qF ".skeleton/project.json" "$TMP/own-tail" && grep -qF "command_permissions" "$TMP/own-tail"'
 if [ "$HAS_CODEX" -eq 1 ]; then
     check "codex execpolicy parses it and still allows git status" \
         '[ "$(codex_decision "$OWN" git status)" = allow ]'
