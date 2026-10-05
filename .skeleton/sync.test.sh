@@ -453,6 +453,24 @@ make_gen_skeleton() {
 CHECK() { (cd "$TMP/proj" && .skeleton/sync --check >"$TMP/out" 2>&1); }
 RERENDER() { (cd "$TMP/proj" && .skeleton/render --template-dir .skeleton/templates --config .skeleton/project.json --output-dir . >/dev/null 2>&1); }
 
+# A locked path the skeleton reclassifies as merged, under another letter case,
+# is a case-only rename like any other: refused with the git mv to run, though
+# a merged file joins the writes only once a merge shows it is written.
+make_skeleton; make_project
+mkdir -p "$TMP/skel/.claude" && printf '{"required": 1}\n' > "$TMP/skel/.claude/Settings.json"
+printf 'owned .claude/Settings.json\n' >> "$TMP/skel/.skeleton/manifest" && commit_all "$TMP/skel"
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+git -C "$TMP/skel" mv .claude/Settings.json .claude/tmp-name && git -C "$TMP/skel" mv .claude/tmp-name .claude/settings.json
+write_helper_stubs "$TMP/skel/.skeleton" && printf '{"required": true}\n' > "$TMP/skel/.skeleton/required-settings.json"
+sed -i.bak 's|^owned .claude/Settings.json$|merged-settings .claude/settings.json|' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"
+commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a locked path renamed by case into a merged kind is refused with the git mv to run" \
+    '[ $rc -ne 0 ] && grep -q " mv -f -- .*.claude/Settings.json.*.claude/settings.json" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+git -C "$TMP/proj" mv -f .claude/Settings.json .claude/settings.json && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "after that git mv, the merged file syncs" '[ $rc -eq 0 ] && git -C "$TMP/proj" ls-files .claude | grep -qx .claude/settings.json'
+
 make_gen_skeleton; make_project; : > "$STUB_LOG"
 SYNC "$TMP/proj"; rc=$?
 check "a rendered output is written on a first sync" \
@@ -648,6 +666,14 @@ SYNC "$TMP/proj"; rc=$?
 check "a hand-kept file becoming rendered is refused without project.json" \
     '[ $rc -ne 0 ] && grep -q "wf/a.yml" "$TMP/out" && grep -q ".skeleton/render" "$TMP/out" && grep -q -- "--adopt-rendered" "$TMP/out"'
 check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "our own" "$TMP/proj/wf/a.yml"'
+check "and a full skeleton checkout calls it edited here" 'grep -q "was edited here" "$TMP/out"'
+# From a shallow skeleton checkout the history scan could not see every commit:
+# the refusal says so rather than calling the file edited here.
+rm -rf "$TMP/shallow" && git clone -q --depth 1 "file://$TMP/skel" "$TMP/shallow" 2>/dev/null
+"$TMP/shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "from a shallow skeleton checkout the refusal says the history scan was incomplete" \
+    '[ $rc -ne 0 ] && grep -q "shallow" "$TMP/out" && grep -q -- "--adopt-rendered" "$TMP/out" && ! grep -q "was edited here" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+rm -rf "$TMP/shallow"
 mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$PH_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "a placeholder project.json is refused too" '[ $rc -ne 0 ] && grep -q "our own" "$TMP/proj/wf/a.yml"'
@@ -684,6 +710,8 @@ check "and the hand-kept file and the tree are untouched" \
 check "and the refusal does not call project.json absent" '! grep -q "absent or a placeholder" "$TMP/out"'
 "$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "--adopt-rendered with a filled project.json regenerates it" '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
+check "and it names the file it adopted" \
+    'grep -qxF "sync: wf/a.yml: hand-kept, replaced by what .skeleton/project.json renders" "$TMP/out"'
 # A rendered file the lock knows is regenerated without the flag, hand edit and all.
 commit_all "$TMP/proj"
 printf '# local\n' >> "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
