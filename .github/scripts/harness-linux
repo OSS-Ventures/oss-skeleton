@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# `make harness` under Linux, as gate.yml's harness job runs it on
+# ubuntu-latest — what `make all` runs in place of the native `make harness`,
+# because the two kernels disagree on limits a guard can hit: Linux caps one
+# argv string at 128 KiB (MAX_ARG_STRLEN), macOS only the whole argv, so a
+# suite that hands a large blob to `jq` on its command line passes on a Mac
+# and fails in CI with `Argument list too long`.
+#
+# On a Linux host the native run already is that kernel, so it runs `make
+# harness` in the checkout directly: CI and the lane's final gate are Linux,
+# where Docker would only add minutes. Anywhere else it runs the same recipe
+# in the image harness-linux.Dockerfile describes. No Docker there is a
+# refusal, never a fallback to the native run: a gate that quietly ran the
+# macOS suites would report green over the exact class it is here to catch.
+# `make harness` stays the native target, named in the refusal.
+#
+# The checkout is the one holding this script, wherever it is run from. It
+# is mounted at its own absolute path, and for a linked worktree so is the
+# main repository's .git, which the worktree's `.git` file points at by
+# absolute path. The container runs as the caller's uid and gid, so nothing
+# it writes is left root-owned; HOME is a scratch directory inside it whose
+# global config marks every directory safe, since the mount's owner is
+# whatever the host reports.
+#
+# HARNESS_LINUX_UNAME stands in for `uname -s`: the test seam that lets
+# harness-linux.test.sh drive both branches on one machine. HARNESS_LINUX_IMAGE
+# names the image; it defaults to the main repository's directory name, folded
+# to a valid tag, so every worktree of one clone shares one cached image.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DOCKERFILE="$HERE/harness-linux.Dockerfile"
+ROOT=$(cd "$(git -C "$HERE" rev-parse --show-toplevel)" && pwd -P)
+KERNEL=${HARNESS_LINUX_UNAME:-$(uname -s)}
+
+if [ "$KERNEL" = Linux ]; then
+    exec make -C "$ROOT" harness
+fi
+
+refuse() {
+    echo "harness-linux: $1" >&2
+    echo "harness-linux: on a $KERNEL host the harness runs under Linux in Docker and never falls back to" >&2
+    echo "harness-linux: this machine's kernel; start Docker, or run the native suites alone with \`make harness\`." >&2
+    exit 1
+}
+
+command -v docker >/dev/null 2>&1 || refuse "docker is not installed"
+docker info >/dev/null 2>&1 || refuse "the Docker daemon is not reachable (docker info failed)"
+
+COMMON=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
+
+# A tag is lower case, of [a-z0-9._-]: fold the repository's name to that.
+default_image() {
+    local name
+    name=$(basename "$(dirname "$COMMON")" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^[._-]+//')
+    echo "${name:-repo}-harness-linux"
+}
+IMAGE="${HARNESS_LINUX_IMAGE:-$(default_image)}"
+
+mounts=(-v "$ROOT:$ROOT")
+case "$COMMON/" in
+    "$ROOT"/*) ;;
+    *) mounts+=(-v "$COMMON:$COMMON") ;;
+esac
+
+# Layer-cached: a no-op after the first build, a rebuild when the Dockerfile moves.
+docker build --quiet --tag "$IMAGE" - <"$DOCKERFILE" >/dev/null
+
+exec docker run --rm --init \
+    --user "$(id -u):$(id -g)" \
+    "${mounts[@]}" \
+    --workdir "$ROOT" \
+    --env HOME=/tmp/harness-home \
+    "$IMAGE" \
+    bash -c 'set -e
+        mkdir -p "$HOME"
+        git config --global safe.directory "*"
+        echo "harness-linux: $(uname -s) $(uname -m), $(python3 --version), $(jq --version)"
+        exec make harness'
