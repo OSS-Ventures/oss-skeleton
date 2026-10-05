@@ -2931,7 +2931,7 @@ class Pick(Checker):
             st["with"]["claude_args"] = st["with"]["claude_args"].replace(old, new)
 
         def drop_model_arg(wf):
-            claude_step(wf, "agent")["with"]["claude_args"] = "--max-turns 80"
+            claude_step(wf, "agent")["with"]["claude_args"] = "--max-turns 150"
 
         def second_model_arg(wf):
             claude_step(wf, "review-c2")["with"]["claude_args"] += " --model claude-haiku-4-5"
@@ -3118,7 +3118,11 @@ class GrantRegressions(Checker):
                              (base + ' --allowedTools "Write"', "grants a write tool"),
                              (base + " --allowed-tools edit", "grants a write tool"),
                              (base + " --fallback-model x", "passes no `--fallback-model`"),
-                             (base.replace("--max-turns 80", "--max-turns 400"), "`--max-turns` in `agent` is 80"),
+                             (base.replace("--max-turns 150", "--max-turns 400"), "`--max-turns` in `agent` is 150"),
+                             # The implementer back at 80, where run 37284319770
+                             # stopped at 81 with no RED run, or one past 150.
+                             (base.replace("--max-turns 150", "--max-turns 80"), "`--max-turns` in `agent` is 150"),
+                             (base.replace("--max-turns 150", "--max-turns 151"), "`--max-turns` in `agent` is 150"),
                              (base + " --allowedTools Bash", "not on the exact list"),
                              (base + ' --allowedTools "Bash(*)"', "not on the exact list"),
                              (base + ' --allowedTools "Bash(:*)"', "not on the exact list"),
@@ -4868,8 +4872,8 @@ class ReviewLoop(Checker):
                  (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
                          '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30'),
                   "sub-agent `lot-reviewer` has exactly its keys"),
-                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80',
-                         '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80'),
+                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150',
+                         '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150'),
                   "sub-agent `lot-builder-opus` runs at effort xhigh"))
         self.cases(cases)
 
@@ -6139,10 +6143,17 @@ class EpicMode(GitFixtures, Checker):
                      "exactly agent's grant plus the lot tools"),
                     (args('"Agent(model:*),', '"'), "refuses exactly the sub-agent calls"),
                     (args("Agent(oss-reviewer)", "Agent(Explore)"), "refuses exactly the sub-agent calls"),
-                    (args('"maxTurns":80', '"maxTurns":800'), "sub-agent `lot-builder` has exactly its keys"),
+                    (args('"maxTurns":150', '"maxTurns":1500'), "sub-agent `lot-builder` has exactly its keys"),
+                    # Each builder's 150 is pinned exactly: back at 80, or one
+                    # past it, is a regression either way.
+                    (args('"maxTurns":150}', '"maxTurns":80}'), "sub-agent `lot-builder` has exactly its keys and 150"),
+                    (args('"maxTurns":150}', '"maxTurns":151}'), "sub-agent `lot-builder` has exactly its keys and 150"),
+                    (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150}',
+                          '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80}'),
+                     "sub-agent `lot-builder-opus` has exactly its keys and 150"),
                     (args('"tools":["Read","Glob","Grep"]', '"tools":["Read","Glob","Grep","Bash"]'),
                      "the lot reviewer is given the file tools"),
-                    (args('"maxTurns":80}', '"maxTurns":80,"permissionMode":"bypassPermissions"}'),
+                    (args('"maxTurns":150}', '"maxTurns":150,"permissionMode":"bypassPermissions"}'),
                      "sub-agent `lot-builder` has exactly its keys"),
                     (args("--max-turns 400", "--max-turns 4000"), "`--max-turns` in `agent-epic` is 400"),
                     (args("--max-turns 400", "--max-turns 150"), "`--max-turns` in `agent-epic` is 400"),
@@ -6170,10 +6181,10 @@ class EpicMode(GitFixtures, Checker):
                      "no CLAUDE_CODE_SUBAGENT_MODEL variable"),
                     # Each sub-agent on the other role's model, or on a
                     # literal or alias the pick never probed.
-                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":80',
-                          '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80'),
+                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":150',
+                          '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150'),
                      "sub-agent `lot-builder` runs its role's model"),
-                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":80', '"model":"sonnet","maxTurns":80'),
+                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":150', '"model":"sonnet","maxTurns":150'),
                      "sub-agent `lot-builder` runs its role's model"),
                     (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
                           '"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":30'),
@@ -8064,13 +8075,13 @@ class EpicReproduction(Checker):
             self.assertIn(old, st["with"]["claude_args"])
             st["with"]["claude_args"] = st["with"]["claude_args"].replace(old, new, 1)
 
-        opus_spec = '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80'
+        opus_spec = '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150'
 
         def repro_builder_on_dev(w):
-            args(w, opus_spec, '"effort":"xhigh","model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":80')
+            args(w, opus_spec, '"effort":"xhigh","model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":150')
 
         def repro_builder_high(w):
-            args(w, opus_spec, '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80')
+            args(w, opus_spec, '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150')
 
         def repro_builder_tools(w):
             args(w, opus_spec + "}", opus_spec + ',"tools":["Read"]}')
@@ -8090,7 +8101,7 @@ class EpicReproduction(Checker):
 
         def fourth_builder(w):
             args(w, ',"lot-reviewer":', ',"lot-builder-max":{"description":"x","prompt":"x","effort":"max",'
-                 '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80},"lot-reviewer":')
+                 '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150},"lot-reviewer":')
 
         def repro_builder_ungranted(w):
             args(w, "Agent(lot-builder-opus),", "")

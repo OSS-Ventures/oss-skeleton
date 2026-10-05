@@ -1294,7 +1294,7 @@ and is not varied here.
 
 | The diff is | Tier |
 | ----------- | ---- |
-| On any `any` row of the threshold table in § full-review: `terraform/`, `.githooks/`, `.claude/hooks/`, a new public interface, whatever this project cannot get wrong | **Opus** |
+| On any `any` row of the threshold table in § full-review: `.github/`, `terraform/`, `.githooks/`, `.claude/hooks/`, a migration directory, a new public interface, whatever this project cannot get wrong | **Opus** |
 | Carrying an invariant no single test states — concurrency, a parser, a permission check, a state machine, money | **Opus** |
 | The assembled diff of a lot-built feature | **Opus**, always — a composition defect is the one no lot review could have seen |
 | Presentation front-end: components, layout, styling, copy, a story or a snapshot | **Sonnet** |
@@ -1519,7 +1519,7 @@ Any one trigger is enough; tune per project:
 | Production source files changed | ≥ 5 |
 | Lines changed in production source | ≥ 200 |
 | A new module, subsystem, or public interface | any |
-| A change under `terraform/`, `.githooks/`, or `.claude/hooks/` | any |
+| A change under `.github/`, `terraform/`, `.githooks/`, `.claude/hooks/`, or a migration directory `.github/agent-migrations` lists | any |
 | The paths § Project lists under "Cannot get wrong" | any |
 
 Tests, fixtures and docs do not count toward the counts: a large test file is not
