@@ -76,7 +76,7 @@ no U+2028/U+2029 line separator, no byte-order mark, no lone surrogate, and no
 `oss-skeleton:insert`.
 
 A <prefix> in command_permissions becomes a `Bash(<prefix>:*)` grant and an
-OpenCode `"<prefix> *": "allow"` rule, so it is held to PREFIX_RE —
+OpenCode `"<prefix>*": "allow"` rule (the form the workflow documents: it also matches the bare command), so it is held to PREFIX_RE —
 words of [A-Za-z0-9._/@+:=-] separated by single spaces — at most
 MAX_PREFIX_LENGTH characters, not starting with `-`, and not repeated within a
 kind. Nothing in it can close the `Bash(...)` pattern or a quoted string:
@@ -149,7 +149,7 @@ commas, so the grants join the base list.
 `grants-opencode-lint`): one line per prefix, an OpenCode bash rule that
 carries its own leading comma —
 
-    , "npm test *": "allow"
+    , "npm test*": "allow"
 
 — or none. Put the markers on the lines after `"*": "deny"` (written with no
 trailing comma) inside the `bash` object of OPENCODE_CONFIG_CONTENT: the JSON
@@ -487,7 +487,7 @@ def claude_grant_lines(config, kind):
 
 
 def opencode_rule_lines(config, kind):
-    return tuple(', %s: "allow"' % json.dumps(p + " *") for p in config["permissions"][kind])
+    return tuple(', %s: "allow"' % json.dumps(p + "*") for p in config["permissions"][kind])
 
 
 def _build_slots():
