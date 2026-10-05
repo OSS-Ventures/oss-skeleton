@@ -1937,3 +1937,20 @@ choosing step rather than reading its text.
 
 **Not ported**: `make lot` migrating the database it clones — the skeleton has
 no database, and a project does it in `LOT_HOOK_CREATE`.
+
+## `.github/` joins the rows where full-review runs
+
+downstream-project's human set it on 2026-10-05: every lane pull request that day touched
+`.github/` and was reviewed by one model alone, though `.github/` is where a
+missed defect breaks the lane itself. Here the threshold table already opens
+`full-review` on its `any` rows; `.github/` and the migration directories
+`.github/agent-migrations` lists join them, and the Opus tier row with them.
+downstream-project narrowed its size rows to an offer in the same change; the skeleton keeps
+its three doors (the human, the threshold, the agent's own judgement), which
+already run on every row — the narrowing answered a cost downstream-project measured, not a
+rule a template should impose.
+
+The same port raised the implementer's and the lot builders' turns from 80 to
+150 (downstream-project run 37284319770 stopped at 81 of 80 with its patch complete but no
+RED run), and the epic sub-agent turns check from an upper bound to equality,
+so a builder left at the old cap fails the suite rather than passing it.
