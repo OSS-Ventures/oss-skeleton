@@ -82,6 +82,7 @@ harness:
 	@bash .github/agent-review-synthesis.test.sh
 	@bash .github/agent-review-render.test.sh
 	@bash .github/agent-review-decide.test.sh
+	@bash .github/agent-close-done-issues.test.sh
 	@bash .skeleton/sync.test.sh
 	@.skeleton/sync --check
 	@bash .github/scripts/check-doc-links.test.sh
