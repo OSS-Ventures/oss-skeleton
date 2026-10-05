@@ -304,17 +304,18 @@ synth "$D" false
 check "a cancelled step shows the degraded banner even with --degraded false" grep -q 'Review degraded' "$D.md"
 check "…and a cancelled review keeps the plain cancelled line" grep -qxF -- '- Step `review-c1` was cancelled.' "$D.md"
 
-# --- a failed review job: it stamped nothing --------------------------------
-# A review job fails when its review did not finish, or finished without an
-# envelope its stamp accepts: either way none of its findings is stamped, which
-# a bare "failed" does not say.
-UNFINISHED='the review did not finish with an envelope its stamp accepts, so it stamped no findings and what it was handed went unreviewed by it.'
+# --- a failed review job: none of its findings reached the comment ----------
+# A review job fails before its stamp, at its stamp, or after a stamp that
+# accepted the envelope (a later check in the same job): in every case none of
+# its findings reaches this comment, which a bare "failed" does not say, and the
+# line claims nothing about how far the job got.
+UNFINISHED='none of its findings reached this comment, so what it was handed went unreviewed by it.'
 for job in review-c1 review-c2 review-c3 review-conflict; do
     D="$TMP/unfinished-$job"
     mkdir -p "$D"
     jq -n --arg j "$job" '{($j):"failure"}' > "$D/steps.json"
     synth "$D" true
-    check "a failed $job says it stamped no findings" \
+    check "a failed $job says none of its findings reached the comment" \
         bash -c "awk '/^### Not reviewed/,/^### Usage/' '$D.md' | grep -qxF -- '- Step \`$job\` failed: $UNFINISHED'"
 done
 check "…under the degraded banner naming it" grep -q '^> \*\*Review degraded\*\*.*review-conflict' "$D.md"
@@ -325,7 +326,7 @@ synth "$D" true
 check "a failed OpenRouter review keeps the plain failed line" grep -qxF -- '- Step `openrouter-c1` failed.' "$D.md"
 check "…as does a failed referee" grep -qxF -- '- Step `referee-c1` failed.' "$D.md"
 check "…and a cancelled review job" grep -qxF -- '- Step `review-c2` was cancelled.' "$D.md"
-check "…none of them claiming an unstamped review" bash -c "! grep -q 'stamped no findings' '$D.md'"
+check "…none of them claiming its findings were lost" bash -c "! grep -q 'none of its findings reached' '$D.md'"
 
 # --- OpenRouter skipped (no key): single family, not degraded ----------------
 D="$TMP/single"
