@@ -24,8 +24,10 @@
 #           the target's .skeleton/project.json (which must be seeded), on
 #           every sync. `--check` re-renders and compares, and the way out of
 #           a difference is the config, never the file. The first sync that
-#           turns a hand-kept file into a rendered one refuses while
-#           project.json is absent or a placeholder (MIGRATION GUARD below).
+#           turns a hand-kept file into a rendered one refuses unless
+#           --adopt-rendered is passed with a filled project.json (MIGRATION
+#           GUARD below). The output's mode is the lock's, checked apart from
+#           its bytes, which the renderer alone compares.
 #   merged-settings <path>
 #           .skeleton/settings-merge adds the entries .skeleton/required-settings.json
 #           lists to the project's file, never removing one of the project's.
@@ -102,8 +104,10 @@ stamp() {
     local h
     [ -f "$1" ] || die "$1 is not a regular file"
     h=$(sha256 < "$1") || die "could not hash $1"
-    printf '%s:%s' "$h" "$([ -x "$1" ] && echo x || echo -)"
+    printf '%s:%s' "$h" "$(x_bit "$1")"
 }
+
+x_bit() { if [ -x "$1" ]; then echo x; else echo -; fi; }  # <file> → x or -
 
 # Exactly one begin line, then exactly one end line.
 check_markers() {  # <file>
@@ -227,7 +231,15 @@ if [ "${1:-}" = "--check" ]; then
     # its generated files are checked.
     while read -r want path; do
         if in_list "$path" ${RENDERED[@]+"${RENDERED[@]}"}; then
-            continue   # judged by re-rendering below, not by the stamp
+            # Its bytes are judged by re-rendering below, not by the stamp; its
+            # mode, which the renderer does not compare, by the stamp alone.
+            case "$want" in *:x|*:-) ;; *) continue ;; esac
+            [ -f "$path" ] && [ ! -L "$path" ] || continue
+            if [ "${want##*:}" != "$(x_bit "$path")" ]; then
+                echo "sync --check: $path gained or lost its executable bit, but the skeleton renders it — restore its mode, or run the skeleton's sync" >&2
+                drift=1
+            fi
+            continue
         elif [ "$path" = "AGENTS.md#skeleton" ]; then
             if [ -L AGENTS.md ]; then have=symlink; else have=$(block_stamp AGENTS.md); fi
         elif ! safe_rel "$path"; then
@@ -313,6 +325,16 @@ while read -r kind path; do
         fi
     done <<< "$files"
 done < "$TREE/.skeleton/manifest"
+# Overlapping patterns (`owned tools/` and `owned tools/a`) name one path
+# twice. Staged twice, its second move would set the first one aside over the
+# real backup, and a rollback would lose the file: one entry per path.
+uniq_paths() { [ $# -eq 0 ] || printf '%s\n' "$@" | awk '!seen[$0]++'; }
+UNIQ=()
+while IFS= read -r f; do UNIQ+=("$f"); done < <(uniq_paths ${OWNED[@]+"${OWNED[@]}"})
+OWNED=(${UNIQ[@]+"${UNIQ[@]}"})
+UNIQ=()
+while IFS= read -r f; do UNIQ+=("$f"); done < <(uniq_paths ${SEEDED[@]+"${SEEDED[@]}"})
+SEEDED=(${UNIQ[@]+"${UNIQ[@]}"})
 
 is_seeded() { in_list "$1" ${SEEDED[@]+"${SEEDED[@]}"}; }
 
@@ -458,17 +480,22 @@ $(cat "$GEN/err")"
 fi
 
 # MIGRATION GUARD. A file the project kept by hand (seeded until now) that is
-# about to become rendered: regenerating it from an absent or placeholder
-# project.json would drop the project's toolchain and grants. Refused unless
-# the file is already what renders, was rendered before (it is in the lock),
-# or still holds skeleton bytes — no guessing what the project meant.
+# about to become rendered: regenerating it would replace the project's
+# toolchain and grants with whatever project.json says, and a filled
+# project.json is no evidence it says the same. Refused unless the file is
+# already what renders, was rendered before (it is in the lock), or still
+# holds skeleton bytes — or the human passed --adopt-rendered, which itself
+# needs a filled project.json (above). No guessing what the project meant.
 for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
     present "$p" || continue
     cmp -s "$GEN/out/$p" "$DST/$p" && continue
     [ -n "$(lock_stamp_of "$p")" ] && continue
     skeleton_bytes "$p" && continue
-    [ "$TARGET_FILLED" -eq 1 ] && continue
-    die "$p is this project's own file and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or a placeholder, so rendering would drop this project's toolchain and grants. Create $PROJECT_JSON from this file's toolchain steps and permissions (schema v1 is the header of .skeleton/render in the skeleton), then sync again — or, once it is filled in, pass --adopt-rendered to overwrite. Nothing was written."
+    [ "$ADOPT" -eq 1 ] && continue
+    if [ "$TARGET_FILLED" -eq 1 ]; then
+        die "$p is this project's own file and is about to become rendered by the skeleton, which would replace it with what $PROJECT_JSON renders. Check that $PROJECT_JSON carries this file's toolchain steps and permissions (diff it against a render), then sync again with --adopt-rendered to overwrite it. Nothing was written."
+    fi
+    die "$p is this project's own file and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or a placeholder, so rendering would drop this project's toolchain and grants. Create $PROJECT_JSON from this file's toolchain steps and permissions (schema v1 is the header of .skeleton/render in the skeleton), then sync again with --adopt-rendered to overwrite it. Nothing was written."
 done
 
 # Settings: rewritten only when the check says an entry is missing, since a
@@ -515,7 +542,8 @@ trap 'echo "sync: failed part-way — $DST was clean before, so revert with: git
 STAGE=$(mktemp -d "$DST/.skeleton-sync.XXXXXX")
 mkdir "$STAGE/new" "$STAGE/old"
 STAGED=()
-stage() {  # <rel> <source file>
+stage() {  # <rel> <source file> — once per path, whatever named it twice
+    in_list "$1" ${STAGED[@]+"${STAGED[@]}"} && return 0
     mkdir -p "$STAGE/new/$(dirname "$1")"
     cp -p "$2" "$STAGE/new/$1"
     STAGED+=("$1")
@@ -532,7 +560,12 @@ for f in $CODEX; do
     NEW_OWNED+=("$UPSTREAM/$f")
 done
 for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
-    if ! present "$p" || ! cmp -s "$GEN/out/$p" "$DST/$p"; then stage "$p" "$GEN/out/$p"; fi
+    # The mode too: bytes that match under a changed x bit are restored, so the
+    # lock below records the rendered mode, never the altered one.
+    if ! present "$p" || ! cmp -s "$GEN/out/$p" "$DST/$p" \
+        || [ "$(x_bit "$GEN/out/$p")" != "$(x_bit "$DST/$p")" ]; then
+        stage "$p" "$GEN/out/$p"
+    fi
     NEW_OWNED+=("$p")
 done
 [ -z "$GEN_SETTINGS" ] || stage "$SETTINGS" "$GEN_SETTINGS"
@@ -548,14 +581,23 @@ done
 
 # ROLLBACK. Each replaced file is set aside before its move; a move that fails
 # puts back every file moved before it, so the tree is as it was.
+# A restore or removal that fails is recorded, never swallowed: the tree is
+# then half-written, and the files set aside may be the only copy.
 MOVED=()
+ROLLBACK_FAILED=0
+restore() {  # <rel> — put its set-aside original back
+    mv -f "$STAGE/old/$1" "$DST/$1" && return 0
+    echo "sync: could not restore $1" >&2
+    ROLLBACK_FAILED=1
+}
 rollback() {
     local f
     for f in ${MOVED[@]+"${MOVED[@]}"}; do
         if [ -f "$STAGE/old/$f" ]; then
-            mv -f "$STAGE/old/$f" "$DST/$f" || echo "sync: could not restore $f — revert with: git -C '$DST' checkout -- . && git -C '$DST' clean -fd" >&2
-        else
-            rm -f "$DST/$f" || echo "sync: could not remove $f — revert with: git -C '$DST' clean -fd" >&2
+            restore "$f"
+        elif ! rm -f "$DST/$f"; then
+            echo "sync: could not remove $f" >&2
+            ROLLBACK_FAILED=1
         fi
     done
 }
@@ -567,7 +609,7 @@ install_staged() {
             mv -f "$DST/$f" "$STAGE/old/$f" || { rollback; return 1; }
         fi
         if ! mv -f "$STAGE/new/$f" "$DST/$f"; then
-            if [ -f "$STAGE/old/$f" ]; then mv -f "$STAGE/old/$f" "$DST/$f" || true; fi
+            if [ -f "$STAGE/old/$f" ]; then restore "$f"; fi
             rollback
             return 1
         fi
@@ -576,8 +618,17 @@ install_staged() {
 }
 if ! install_staged; then
     trap - ERR
+    if [ "$ROLLBACK_FAILED" -eq 1 ]; then
+        kept_stage=$STAGE
+        STAGE=""   # the EXIT trap removes it otherwise
+        die "a file could not be moved into place, and undoing the moves before it failed too — $DST is half-written. The files it replaced are kept in $kept_stage/old: copy out what you need, then revert with: git -C '$DST' checkout -- . && git -C '$DST' clean -fd"
+    fi
     die "a file could not be moved into place; every move before it was rolled back — nothing was written"
 fi
+# Every file is in place: the set-aside originals are git's to restore now, and
+# the staging directory would show in the listing below as an untracked path.
+rm -rf "$STAGE"
+STAGE=""
 
 echo "# Written by .skeleton/sync — do not edit. \`.skeleton/sync --check\` compares against it." > "$LOCK_TMP"
 echo "source $SOURCE_SHA" >> "$LOCK_TMP"

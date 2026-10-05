@@ -92,6 +92,8 @@ chmod 644 "$TMP/proj/AGENTS.md"
 SYNC "$TMP/proj"; rc=$?
 check "replacing the block keeps AGENTS.md's mode" '[ "$(ls -l "$TMP/proj/AGENTS.md" | cut -c1-10)" = "-rw-r--r--" ]'
 check "update succeeds" '[ $rc -eq 0 ]'
+check "the listing of changed paths never shows the staging directory" '! grep -q "skeleton-sync" "$TMP/out"'
+check "but still lists the paths the update changed" 'grep -q "tools/hook.sh" "$TMP/out"'
 outside "$TMP/proj/AGENTS.md" > "$TMP/outside.after"
 check "every byte outside the block survives" 'cmp -s "$TMP/outside.before" "$TMP/outside.after"'
 check "an owned file deleted upstream is deleted here" '[ ! -e "$TMP/proj/tools/retired.sh" ]'
@@ -499,6 +501,21 @@ check "--check fails on a hand edit of a rendered file" '[ $rc -ne 0 ] && grep -
 RERENDER; CHECK; rc=$?
 check "and passes once it is re-rendered" '[ $rc -eq 0 ]'
 
+# The mode of a rendered file is the lock's, judged apart from its content:
+# the renderer compares bytes only, so an x bit gained with identical bytes is
+# drift --check must name, and a sync puts back rather than records.
+chmod +x "$TMP/proj/wf/a.yml"
+CHECK; rc=$?
+check "--check fails on a rendered file whose mode changed, bytes identical" \
+    '[ $rc -ne 0 ] && grep -q "wf/a.yml" "$TMP/out" && grep -q "executable" "$TMP/out"'
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a sync restores the rendered file's mode" '[ $rc -eq 0 ] && [ ! -x "$TMP/proj/wf/a.yml" ]'
+check "and the lock records the rendered mode, not the altered one" 'grep -q ":- wf/a.yml$" "$TMP/proj/.skeleton/lock"'
+CHECK; rc=$?
+check "and --check is green again" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+
 # --check on the merged files: the helpers' verdict, file named.
 printf '{"project": "only"}\n' > "$TMP/proj/.claude/settings.json"
 CHECK; rc=$?
@@ -591,11 +608,29 @@ check "a placeholder project.json is refused too" '[ $rc -ne 0 ] && grep -q "our
 check "--adopt-rendered with a placeholder project.json is refused" \
     '[ $rc -ne 0 ] && grep -q "our own" "$TMP/proj/wf/a.yml" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
 printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+# A filled project.json is not consent: whether it carries what the hand-kept
+# file held is the human's to say, with the flag.
 SYNC "$TMP/proj"; rc=$?
-check "once project.json is filled, the file is regenerated" '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
-git -C "$TMP/proj" checkout -q -- . && git -C "$TMP/proj" clean -qfd
+check "a filled project.json without --adopt-rendered is refused too" \
+    '[ $rc -ne 0 ] && grep -q "wf/a.yml" "$TMP/out" && grep -q -- "--adopt-rendered" "$TMP/out"'
+check "and the hand-kept file and the tree are untouched" \
+    '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "our own" "$TMP/proj/wf/a.yml"'
+check "and the refusal does not call project.json absent" '! grep -q "absent or a placeholder" "$TMP/out"'
 "$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
-check "--adopt-rendered with a filled project.json goes through" '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
+check "--adopt-rendered with a filled project.json regenerates it" '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
+# A rendered file the lock knows is regenerated without the flag, hand edit and all.
+commit_all "$TMP/proj"
+printf '# local\n' >> "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a locked rendered file is regenerated without the flag" \
+    '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml" && ! grep -q "# local" "$TMP/proj/wf/a.yml"'
+# …and so is one still holding the skeleton's bytes, with a filled project.json.
+make_project
+mkdir -p "$TMP/proj/wf" "$TMP/proj/.skeleton" && cp "$TMP/skel/wf/a.yml" "$TMP/proj/wf/a.yml"
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "skeleton bytes are regenerated from a filled project.json without the flag" \
+    '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
 # Allowed without project.json: the file is still the skeleton's own bytes.
 make_project
 mkdir -p "$TMP/proj/wf" && cp "$TMP/skel/wf/a.yml" "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
@@ -644,6 +679,52 @@ check "and no staging directory is left behind" '[ -z "$(ls -A "$TMP/proj" | gre
 SYNC "$TMP/proj"; rc=$?
 check "the same sync goes through once moves work" '[ $rc -eq 0 ] && grep -q "hook v9" "$TMP/proj/tools/hook.sh" && grep -q "a v9" "$TMP/proj/wf/a.yml"'
 
+# A restore that fails during the rollback leaves a half-written tree: the sync
+# says how to revert rather than "nothing was written", and keeps the files it
+# set aside, since they may be the only copy.
+make_gen_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf 'echo hook v9\n' > "$TMP/skel/tools/hook.sh"
+printf 'name: a v9\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+FAILRST=$TMP/failrst; mkdir -p "$FAILRST"
+printf '#!/bin/sh\n[ "$1" = -f ] && shift\ncase "$1" in */new/wf/a.yml|*/old/tools/hook.sh) exit 1 ;; esac\nexec /bin/mv -f "$@"\n' > "$FAILRST/mv" && chmod +x "$FAILRST/mv"
+PATH=$FAILRST:$PATH "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a failed restore is reported with the git revert command" \
+    '[ $rc -ne 0 ] && grep -q "checkout -- ." "$TMP/out" && ! grep -q "nothing was written" "$TMP/out"'
+check "and the files set aside are kept for inspection" \
+    'ls "$TMP"/proj/.skeleton-sync.*/old/tools/hook.sh >/dev/null 2>&1 && grep -q "hook v1" "$TMP"/proj/.skeleton-sync.*/old/tools/hook.sh'
+rm -rf "$TMP"/proj/.skeleton-sync.*
+
+# A failed move after a NEW file was placed: the rollback deletes the new file.
+make_gen_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+mkdir -p "$TMP/skel/extra" && printf 'one\n' > "$TMP/skel/extra/one.txt" && printf 'two\n' > "$TMP/skel/extra/two.txt"
+printf 'seeded extra/one.txt\nseeded extra/two.txt\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+FAILNEW=$TMP/failnew; mkdir -p "$FAILNEW"
+printf '#!/bin/sh\nfor a in "$@"; do case "$a" in */new/extra/two.txt) exit 1 ;; esac; done\nexec /bin/mv "$@"\n' > "$FAILNEW/mv" && chmod +x "$FAILNEW/mv"
+PATH=$FAILNEW:$PATH "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a failed move after a new file was placed rolls back" '[ $rc -ne 0 ] && grep -qi "rolled back" "$TMP/out"'
+check "and the new file is removed again" '[ ! -e "$TMP/proj/extra/one.txt" ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+SYNC "$TMP/proj"; rc=$?
+check "and the same sync seeds both once moves work" '[ $rc -eq 0 ] && [ -f "$TMP/proj/extra/one.txt" ] && [ -f "$TMP/proj/extra/two.txt" ]'
+
+# Overlapping manifest patterns name one path twice: it is staged and moved
+# once, so a later failure restores it and a normal update writes it.
+make_gen_skeleton
+printf 'owned tools/hook.sh\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+make_project
+SYNC "$TMP/proj"; rc=$?
+check "a path two owned patterns match is synced" '[ $rc -eq 0 ] && grep -q "hook v1" "$TMP/proj/tools/hook.sh"'
+check "and locked once" '[ "$(grep -c " tools/hook.sh$" "$TMP/proj/.skeleton/lock")" -eq 1 ]'
+commit_all "$TMP/proj"
+printf 'echo hook v9\n' > "$TMP/skel/tools/hook.sh"
+printf 'name: a v9\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+PATH=$FAILMV:$PATH "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a later failed move restores a path two patterns match" \
+    '[ $rc -ne 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "hook v1" "$TMP/proj/tools/hook.sh"'
+SYNC "$TMP/proj"; rc=$?
+check "and a normal update writes it" '[ $rc -eq 0 ] && grep -q "hook v9" "$TMP/proj/tools/hook.sh"'
+
 # The real manifest, in the skeleton itself (a project has its own files, which
 # no manifest lists): every entry matches a tracked file, and every tracked file
 # is owned, seeded, AGENTS.md or README.md. A file added to the skeleton without
@@ -662,17 +743,30 @@ check "a template copy is not taken for the skeleton" '! is_skeleton "$TMP/proj"
 git -C "$TMP/proj" remote set-url origin https://github.com/OSS-Ventures/oss-skeleton
 check "the skeleton is recognised by its remote" 'is_skeleton "$TMP/proj"'
 
-if is_skeleton "$ROOT"; then
-    covered=$TMP/covered; : > "$covered"; bad=""
+# Every kind a manifest line can carry covers its paths: a rendered output and
+# a merged file are delivered as surely as an owned one.
+audit_manifest() {  # <root> → sets bad (entries matching nothing) and stray (files no entry covers)
+    local covered=$TMP/covered kind path hits
+    : > "$covered"; bad=""
     while read -r kind path; do
-        case "$kind" in owned|seeded) ;; *) continue ;; esac
-        hits=$(git -C "$ROOT" ls-files -- "$path")
+        case "$kind" in owned|seeded|rendered|merged-settings|merged-codex) ;; *) continue ;; esac
+        hits=$(git -C "$1" ls-files -- "$path")
         [ -n "$hits" ] || bad="$bad $path"
         printf '%s\n' "$hits" >> "$covered"
-    done < "$ROOT/.skeleton/manifest"
-    check "every real manifest entry matches a tracked file" '[ -z "$bad" ]'
+    done < "$1/.skeleton/manifest"
     printf 'AGENTS.md\nREADME.md\n' >> "$covered"
-    stray=$(git -C "$ROOT" ls-files | sort | comm -23 - <(sort -u "$covered"))
+    stray=$(git -C "$1" ls-files | sort | comm -23 - <(sort -u "$covered"))
+}
+make_gen_skeleton; audit_manifest "$TMP/skel"
+check "the audit counts every manifest kind as coverage${stray:+ (missing: $stray)}" '[ -z "$stray" ] && [ -z "$bad" ]'
+printf 'nobody\n' > "$TMP/skel/unlisted.txt" && commit_all "$TMP/skel"; audit_manifest "$TMP/skel"
+check "and still names a tracked file no manifest line covers" '[ "$stray" = unlisted.txt ]'
+printf 'rendered wf/gone.yml\n' >> "$TMP/skel/.skeleton/manifest" && commit_all "$TMP/skel"; audit_manifest "$TMP/skel"
+check "and a generated entry matching nothing" '[ "$bad" = " wf/gone.yml" ]'
+
+if is_skeleton "$ROOT"; then
+    audit_manifest "$ROOT"
+    check "every real manifest entry matches a tracked file" '[ -z "$bad" ]'
     check "every tracked skeleton file is in the manifest${stray:+ (missing: $stray)}" '[ -z "$stray" ]'
 fi
 
