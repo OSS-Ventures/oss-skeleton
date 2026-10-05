@@ -17,6 +17,9 @@ Shipped, all under `.github/`:
   request);
 - `workflows/agent-resync.yml`, which keeps every open lane pull request merged
   with the default branch (§ Keeping lane pull requests current);
+- `workflows/close-done-issues.yml`, which after a merge closes every issue a
+  closing-keyword list names and an epic whose listed issues are all done
+  (§ Closing the issue);
 - `workflows/gate.yml`, whose ordinary `pull_request` run is the lane pull
   request's gate, as it is a human's;
 - the scripts it calls, each with its own suite: `agent-select-runtime` (which
@@ -29,8 +32,9 @@ Shipped, all under `.github/`:
   `agent-review-schema.json`, `agent-review-render`, `agent-review-cycle`,
   `agent-review-decide` and `agent-review-synthesis` (§ Review before
   publish), `agent-neutralise` (§ Posted content), `agent-write-boundary`
-  (§ The write boundary, and why the patch is never applied to the worktree)
-  and `agent-migration-check` (§ Append-only migration directories);
+  (§ The write boundary, and why the patch is never applied to the worktree),
+  `agent-migration-check` (§ Append-only migration directories) and
+  `agent-close-done-issues` (§ Closing the issue);
 - the data files a project fills in: `agent-allowed-paths` and
   `agent-integrator-paths`, both shipped **empty**; `agent-denied-names`;
   `agent-openrouter-models`; `agent-migrations`, shipped configuring nothing;
@@ -110,17 +114,20 @@ code and no install. Its steps, in order, each able to refuse:
    toolchain still a placeholder, the review loop's toolchains still
    placeholders, a RED run owed by an implementer granted no test command, and
    the lane's GitHub App unconfigured (§ The GitHub App).
-7. **pick** — on the token path only, which slot serves the run
-   (§ Subscription token rotation).
+7. **implementer** — the single-issue implementer's model and effort, read off
+   whether the issue owes a RED run (§ Which model runs where). It refuses
+   nothing.
+8. **pick** — on the token path only, which slot serves the run, probed on the
+   model the implementer step chose (§ Subscription token rotation).
 
 Every refusal writes a `problem` that `report` posts on the issue, saying no
 model time was spent, and `report` removes `agent:go`. A pick refusal is worded
 apart, since it did spend one single-token probe per slot and required model.
 A refusal after the
-model — in an implementer's Collect step, in the synthesis, in `body`, in
-`lots` or in `publish` — is worded as "the run spent model time and nothing
-was published". A failed step of the review loop is not a refusal: the run is
-degraded and publishes a draft (§ Degraded, not lost).
+model — in an implementer's Collect step or its early write boundary, in the
+synthesis, in `body`, in `lots` or in `publish` — is worded as "the run spent
+model time and nothing was published". A failed step of the review loop is not
+a refusal: the run is degraded and publishes a draft (§ Degraded, not lost).
 A model step that did not finish is not a refusal: what it left is published as
 a draft (§ Salvaging an unfinished run).
 
@@ -229,8 +236,8 @@ the run to a draft (§ Degraded, not lost). `OPENROUTER_REVIEW_MODEL` of the
 
 The Claude models are pinned by role — `AGENT_DEV_MODEL` and
 `AGENT_REVIEW_MODEL` on `route`, with copies on the jobs that run them and on
-`agent-warmup.yml` — and the structural suite checks every copy agrees
-(§ Which model runs where).
+`agent-warmup.yml`, and `agent` reading route's choice through its outputs —
+and the structural suite checks every copy agrees (§ Which model runs where).
 
 The official Claude GitHub App, which is not the lane's App, is installed on a **selected list** of
 repositories, so a project is opt-in. Passing an explicit `github_token` —
@@ -308,15 +315,18 @@ repository. If it cannot, every run carries the warning rather than the check
 ## Which model runs where
 
 **Two Claude models, named by role.** `AGENT_DEV_MODEL` builds and
-`AGENT_REVIEW_MODEL` reviews and integrates — Sonnet and Opus as shipped:
+`AGENT_REVIEW_MODEL` reviews and integrates — Sonnet and Opus as shipped — and
+**the review model also builds whatever owes a RED run**:
 
 | Who | Model |
 | --- | ----- |
-| `agent`, the single-issue implementer | `AGENT_DEV_MODEL`, `--effort high` |
+| `agent`, the single-issue implementer, when the issue owes no RED run | `AGENT_DEV_MODEL`, `--effort high` |
+| `agent`, when the issue owes a RED run | `AGENT_REVIEW_MODEL`, `--effort xhigh` |
 | `agent-epic`'s orchestrator, which integrates | `AGENT_REVIEW_MODEL` |
-| each `lot-builder` | `AGENT_DEV_MODEL`, effort `high` |
+| each `lot-builder`, for a lot that owes no RED run | `AGENT_DEV_MODEL`, effort `high` |
+| each `lot-builder-opus`, for a lot that owes one | `AGENT_REVIEW_MODEL`, effort `xhigh` |
 | each `lot-reviewer` | `AGENT_REVIEW_MODEL`, effort `xhigh` |
-| `review-c1`, `review-c2`, `review-c3`, `review-conflict`, on every runtime | `AGENT_REVIEW_MODEL`, `--effort xhigh` |
+| `review-c1`, `review-c2`, `review-c3`, `review-conflict`, on every runtime, and the `patch-reader` each may spawn | `AGENT_REVIEW_MODEL`, `--effort xhigh` (§ The review grant) |
 | `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve`, on every runtime | `AGENT_REVIEW_MODEL`, `--effort xhigh` |
 | `agent-opencode` | an OpenRouter model (§ Choosing the implementer) |
 | `openrouter-c1`, `openrouter-refute-c1` | an OpenRouter model of another family than Anthropic's (§ Cycle 1: two reviewers, two families) |
@@ -327,14 +337,41 @@ as text for its comment — and the structural suite fails when any copy differs
 from `route`'s. It pins each Claude job's effort too, `DEV_EFFORT` and
 `REVIEW_EFFORT` in `agent-workflows.test.sh`.
 
+**A bug to reproduce is built on the review model.** On the vela port's issue
+#218 the dev model edited the code before writing a failing test and never
+wrote `.agent/red-run.txt`, twice (runs 37138396661 and 37143174673), and
+Collect refused both runs after the model had been paid for. Whether a run
+owes a RED run is already one fact the lane reads off the body a human wrote
+(§ The issue contract), so that fact, and nothing else, picks the builder:
+
+- **One issue.** `route`'s `implementer` step, after readiness and before the
+  pick, turns the contract's `reproduction=true` — exactly that word — into
+  the review model at `xhigh`, and anything else into the dev model at `high`.
+  It outputs both as `implementer_model` and `implementer_effort`, and
+  `agent`'s `--model` and `--effort` read them; `agent` carries no model copy
+  of its own. The two models are route's env, never a literal in the step, and
+  the structural suite **runs** the step on every value `reproduction` takes
+  and several it never does, holding it to exactly those two pairs. An epic
+  skips the contract, so its `route` reads the dev model there.
+- **An epic.** The orchestrator's `--agents` defines `lot-builder-opus` beside
+  `lot-builder` — the same prompt and turn budget, on the review model at
+  `xhigh` — and its prompt says to spawn it for a lot whose entry in
+  `.agent/plan.json` has `"reproduction": true`, the fact the planner already
+  wrote, rather than re-read the briefs. Nothing records which builder the
+  orchestrator actually spawned, so `report` says what such a lot was **briefed
+  to**, never what built it.
+
+`report` names the model `agent` ran, from route's output.
+
 **A sub-agent's model is its definition's.** `--agents` gives `lot-builder`
-the dev model and `lot-reviewer` the review model, and the orchestrator runs
-`--model` the review model. No `CLAUDE_CODE_SUBAGENT_MODEL` or
-`CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set: the second would put both
-sub-agents on one model, and without it the CLI ranks a call's own model, then
-the definition's, then that variable — read from the 2.1.284 binary by the vela
-port, not from documentation — while `Agent(model:*)` in `--disallowedTools`
-refuses a call naming one. The suite refuses either variable.
+the dev model and `lot-builder-opus` and `lot-reviewer` the review model, and
+the orchestrator runs `--model` the review model. No
+`CLAUDE_CODE_SUBAGENT_MODEL` or `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set: the
+second would put every sub-agent on one model, and without it the CLI ranks a
+call's own model, then the definition's, then that variable — read from the
+2.1.284 binary by the vela port, not from documentation — while
+`Agent(model:*)` in `--disallowedTools` refuses a call naming one. The suite
+refuses either variable.
 
 **The CLI must know the model.** The pinned `claude-code-action` installs the
 Claude Code version its pin comment states, `# <tag> (installs Claude Code
@@ -346,8 +383,11 @@ pin comment is below that floor or differs from the picker's
 model pin means checking the pinned CLI knows it.
 
 **The pick probes the models a run requires** (§ Subscription token
-rotation): both under the Claude runtime, the review model alone under
-OpenRouter, whose implementer is not Claude but whose review loop is.
+rotation): under the Claude runtime the implementer step's model and the
+review model — one model, probed once, for an issue owing a RED run, and both
+for an epic, which covers its three definitions — and the review model alone
+under OpenRouter, whose implementer is not Claude but whose review loop is.
+`agent-warmup.yml` keeps probing both.
 
 ## Where each credential lives
 
@@ -368,9 +408,9 @@ credential and no write token for it to find.
 | `agent` | `ANTHROPIC_API_KEY` and the token slot `route` picked | Claude Code and the project toolchain | `contents: read`, `issues: read` |
 | `agent-opencode` | `OPENROUTER_API_KEY`, and no Claude credential | OpenCode and the project toolchain | `contents: read` |
 | `agent-epic` | as `agent` | Claude Code orchestrating one sub-agent per lot | `contents: read`, `issues: read` |
-| `review-c1`, `review-c2`, `review-c3`, `review-conflict` | as `agent`, the same slot; no write token | Claude Code `--restricted` over a checkout of the default branch, the patch (or delta, or resolution diff) as text and the event's issue body; the diagnostics, stamp, validator and schema from copies set aside before the model; no project code | `contents: read` |
+| `review-c1`, `review-c2`, `review-c3`, `review-conflict` | as `agent`, the same slot; no write token | Claude Code `--restricted` over a checkout of the default branch, with read-only `patch-reader` sub-agents (§ The review grant), the patch (or delta, or resolution diff) as text and the event's issue body; the diagnostics, stamp, validator and schema from copies set aside before the model; no project code | `contents: read` |
 | `openrouter-c1`, `openrouter-refute-c1` | `OPENROUTER_API_KEY` | `printf` of the event's issue body and one exact `python3 -I .github/agent-openrouter-review review` (or `refute`); no model on the runner | `contents: read` |
-| `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | as `agent`, the same slot | `agent`'s sandbox on the review model, with the project toolchain; the candidate's `good` stamp, ledger and manifest written by non-model steps from a worktree of the base set aside first | `contents: read` |
+| `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | as `agent`, the same slot | `agent`'s sandbox on the review model, with the project toolchain and no sub-agent; the candidate's `good` stamp, ledger and manifest written by non-model steps from a worktree of the base set aside first | `contents: read` |
 | `classify-c1`, `classify-c2` | nothing | one exact `python3 -I .github/agent-review-cycle` over the delta, and git on throwaway indexes | `contents: read` |
 | `final-verify`, `final-verify-conflict` | its own token, on the one step that resolves action tags, before anything model-written is on the runner | no model: the candidate vouched for, applied to the parent, and `gate.yml`'s commands, with the project toolchain | `contents: read` |
 | `synthesis` | nothing | `agent-review-render layout`, `agent-review-cycle`, `agent-review-decide`, `agent-review-synthesis`, and the key-shape scan on its output | `contents: read` |
@@ -380,6 +420,7 @@ credential and no write token for it to find.
 | `verify-ci` | its own token | `gh run list` on `gate.yml`, polled; no checkout, no action | `actions: read` |
 | `report` | nothing else | `gh issue comment` and `gh issue edit --remove-label`; `GH_REPO` because it has no checkout | `issues: write` |
 | `agent-warmup.yml` | the four token slots | the picker in `--probe-only` | `contents: read` |
+| `close-done-issues.yml` `close` | its own token | a sparse checkout of the default branch's `agent-close-done-issues`, `agent-plan-epic` and `agent-neutralise`, with no persisted credential; one `python3 -I` call per mode, the pull request body on stdin; no model | `contents: read`, `issues: write` |
 | `agent-resync.yml` `lanes` | its own token | `gh repo view` and `gh pr list`; no checkout, no action | `pull-requests: read` |
 | `agent-resync.yml` `resync` | `AGENT_APP_PRIVATE_KEY`, through `agent-lane`; the App token it mints, for its fetches and pushes; its own token for the reads | git and `gh` only — never a program from the tree | `actions: read`, `contents: read`, `pull-requests: read`; the App token: contents and workflows write |
 | `agent-resync.yml` `conflicts` | its own token | `gh api` and `gh pr comment`; no checkout | `pull-requests: write` |
@@ -391,7 +432,8 @@ references, and allows exactly one dynamic lookup, the token slot, in each
 Claude job — the two Claude implementers and every review and sandbox job of
 the loop, `CLAUDE_JOBS` in the suite (§ Subscription token rotation).
 
-`report` exists because none of the other jobs may hold `issues: write`, and a
+`report` exists because no other job of `agent-implement.yml` may hold
+`issues: write`, and a
 failure nobody is told about is a human waiting on a label that will never move.
 
 **The model implements the body a human labelled, not the live one.** An issue
@@ -808,17 +850,12 @@ diagnostics script, stamp, validator and schema are copied out of the checkout
 before the model runs, since the model may write anywhere in it, and run only
 from those copies.
 
-- **The grant is `--restricted --strict-mcp-config`**, `--permission-mode
-  acceptEdits`, Read, Glob and Grep allowed and Bash disallowed, 150 turns,
-  45 minutes. `--restricted` removes the tools that run commands or code and
-  loads no user or project settings, so the checked-in allowlist does not
-  apply, nor does the read fence, which lands in user settings; it is pinned
-  identically only so the model steps cannot drift. `--strict-mcp-config` with
-  no `--mcp-config` loads no MCP server. The structural suite holds the step's
-  `with:` keys and flags to an allowlist, so a `--tools`, `--settings`,
-  `--mcp-config` or `--add-dir` fails. The 150 turns are sized for an epic's
-  assembled diff, after a vela review of a five-lot diff finished in 67 turns
-  against a cap of 60 and the action threw the finished review away (run
+- **The grant is `--restricted --strict-mcp-config`**, read-only, with one
+  read-only sub-agent it may hand parts of a large patch to, 150 turns and a
+  50-minute model step in a 60-minute job — § The review grant has all of it,
+  and what a review that did not finish leaves. The 150 turns are sized for an
+  epic's assembled diff, after a vela review of a five-lot diff finished in 67
+  turns against a cap of 60 and the action threw the finished review away (run
   36719114168).
 - **It authenticates on the slot `route` picked**, or the key, like every
   Claude job of the run (§ Subscription token rotation). No review job holds a
@@ -905,14 +942,85 @@ allowlist, a key with whitespace in it, an HTTP error, a reply breaking the
 schema — exits 1 with the reason redacted: a failed step, and a degraded run
 (§ Degraded, not lost).
 
+### The review grant
+
+What `review-c1`, `review-c2`, `review-c3` and `review-conflict` may do, and
+what one that did not finish leaves. The four are pinned alike.
+
+**`--restricted` and `--strict-mcp-config`.** `--restricted` removes the
+built-in tools that run commands or code, confines the file tools to the
+working directory, and loads no user, project or local settings — so neither
+the checked-in `.claude/settings.json` nor its hooks apply, nor the read fence
+the action writes into user settings, which is pinned identically only so the
+model steps cannot drift. `--strict-mcp-config` with no `--mcp-config` loads no
+MCP server. The structural suite holds the step's `with:` keys and its
+`claude_args` flags to allowlists — `--agents` now among the flags — so a
+`--tools`, `--settings`, `--mcp-config` or `--add-dir` fails.
+`--allowedTools` is exactly `Read,Glob,Grep,Agent(patch-reader)`, and the
+`Bash` in `--disallowedTools` is a second statement of what `--restricted`
+does, not the mechanism. No review job holds a write token.
+
+**A review may hand parts of the patch to one read-only reader, and waits for
+every one.** The vela port's run 37211001727 handed a review a 19 679-line
+patch; it gave it to eight `general-purpose` sub-agents in the background,
+ended in 144 seconds and wrote no envelope, so the run carried no review.
+Denying `Agent` outright would trade that failure for another, since one
+reviewer reading the whole of a large patch runs out of turns. So each review
+delegates the way `agent-epic` does:
+
+- **`--agents` defines exactly one sub-agent, `patch-reader`**: the review
+  model at `xhigh`, at most 80 turns, tools exactly `Read`, `Glob` and `Grep`,
+  and a prompt that reports its findings to the reviewer as its reply and
+  writes and changes nothing. The reviewer stays the only writer of
+  `envelope.json` and `review.md`; the suite pins the definition whole.
+- **`--disallowedTools` refuses every other agent type** — `agent-epic`'s
+  list: every built-in type and every project agent under `.claude/agents/` —
+  and any `Agent` call naming a model, an isolation or `run_in_background:
+  true`.
+- **The model step's `env:` sets three variables**:
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, every sub-agent in the foreground,
+  so the reviewer's turn waits for it; `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`,
+  no reader spawning its own; `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1`, no
+  built-in type. On the step, not in `settings`: the action writes that input
+  to the user settings file, which `--restricted` ignores.
+- **The prompt says when and how.** A patch over 3000 lines is split into parts
+  of at most 2500, one per lot when there are briefs, handed to readers in a
+  single message with the file, the line range and the brief. The reviewer
+  checks each reported finding against the patch and the default branch before
+  keeping it, reads itself any part whose reader failed, and writes its two
+  files once every report is in. Both figures are the vela port's, sized from
+  its single-reviewer runs, not measured here.
+
+**A review that did not finish says so.** The model step carries
+`continue-on-error` and a 50-minute limit of its own in a 60-minute job — up
+from 45, since a delegated review is two passes in series, the readers and
+then the reviewer's check of their findings — so the steps after it still run.
+The implementer's `finished` step follows, byte for byte: `true` for the
+runner's `success`, or for a `failure` whose own result is exactly `success`,
+which is how the action reports a run that ended past `--max-turns`
+(§ Salvaging an unfinished run). The stamp and the envelope's upload run only
+for a finished review, so one that wrote its envelope past its cap is stamped
+rather than lost. One that did not finish fails the job at its last step,
+naming the model step's outcome and result; one that finished with no envelope
+fails at the stamp, which refuses a missing file. Either way the job fails,
+the run is degraded and its pull request a draft (§ Degraded, not lost), and
+the synthesis lists the step under **Not reviewed** with what that means: none
+of its findings reached the comment, so what it was handed went unreviewed by
+it. The deciding and refusing steps sit outside a review job's `run:`
+allowlist and are pinned whole instead; both read only the runner's outcome and
+the diagnostics' subtype.
+
+**What a reader can read** is what its reviewer can — the checkout of the
+default branch and the files copied into `.agent-review/` — with the same three
+tools; the model credential is in the environment, which no file tool reaches.
+
 ### The referee
 
 **`referee-c<n>` gives the main agent's role to a sandboxed run of the review
 model.** It copies `agent`'s sandbox: `contents: read`, the project's toolchain
 block, `agent`'s grant entry for entry and its read fence, on the review model,
-with no git command, 100 turns, a 35-minute model step in a 50-minute job, and
-no `continue-on-error`: a referee that did not finish is a failed step, and
-its candidate is never assembled. It applies the previous candidate — the
+with no git command, 150 turns, and a 35-minute model step in a 50-minute job.
+It applies the previous candidate — the
 implementer's patch in cycle 1 — to the base, reads every finding of the cycle
 (both envelopes and the verdicts in cycle 1, the one review-model envelope
 after, plus every earlier finding still open, carried forward), checks each
@@ -922,6 +1030,27 @@ unresolved, a `consider` may only be `fixed`, `deferred` or `refuted`, and
 `needs_human` is a trade-off the referee must not settle. A refutation is the
 referee's judgement, recorded with its reason and shown in the synthesis; the
 next cycle's reviewer sees the rejections and may raise one again.
+
+**A referee that finished past its turn cap keeps its candidate.** Each
+referee and `conflict-resolve` takes the implementer's salvage: its model step
+carries `continue-on-error`, and a `finished` step — the implementer's, byte
+for byte — decides from the runner's outcome, or a `failure` whose own result
+is exactly `success` (§ Salvaging an unfinished run). Assembly, the ledger, the
+`good` stamp, the candidate's upload and the invalid-candidate refusal run only
+for a finished run; one that did not finish fails the job at its last step, its
+candidate unassembled, and `final-verify` takes the last good one. The cap was
+100 until the vela port's run 37164581667, where `referee-c1` finished its work
+in 104 turns, the action failed the step, and with no salvage the candidate was
+never assembled.
+
+**A referee spawns no sub-agent.** It holds `agent`'s Bash grant, and a
+`general-purpose` sub-agent would inherit it outside the referee's own turn
+budget. So its `--disallowedTools` is `agent-epic`'s Agent list — every
+built-in type, every project agent under `.claude/agents/`, and any call naming
+a model, an isolation or the background — which leaves it no agent type at all,
+and its `settings` add the three sub-agent variables of § The review grant to
+the read fence. In `settings` here, unlike a review's, because a referee runs
+without `--restricted` and the file loads. The suite pins both as equalities.
 
 **The scripts it runs on model-written code are set aside first.** Before the
 model, a referee adds a worktree of the base under `$RUNNER_TEMP` and runs the
@@ -1059,9 +1188,12 @@ fallback passed it publishes the implementer's patch, and the banner says so.
 On a salvaged build nothing is applied and the gate is skipped.
 
 **Its limits are set so its verdict is always recorded**: `make harness` at
-15 minutes and `make all` at 60, twice over for the gate and the fallback, in a
-165-minute job — the arithmetic is in the job's comment. `final-verify-conflict`
-runs one gate in 90.
+30 minutes and `make all` at 60, twice over for the gate and the fallback, in a
+195-minute job — the arithmetic is in the job's comment. `final-verify-conflict`
+runs one gate in 105. The harness steps had 15 minutes when review before
+publish shipped (#47), and that would have timed out the first live run: the
+`make harness` job of #47's own gate run took 20m22s on a GitHub runner (run
+37200912191), and #49's took 16m19s (run 37312428088).
 
 **The conflict path.** When the candidate does not apply to the parent, three
 jobs run, and not under the kill switch or on a salvaged build:
@@ -1131,7 +1263,11 @@ published candidate does not carry, which takes precedence over the others;
 **Refuted**, by whom and why; **Needs a human**; **Deferred**; **Unresolved**;
 and **Not reviewed**, for a document that failed validation or was not the
 reviewer its path promises — a finding nobody can attribute is not shown as if
-it could be. A finding is filed by its latest disposition; a duplicate folds
+it could be — and for a step that failed or was cancelled. A failed
+`review-c1`, `review-c2`, `review-c3` or `review-conflict` says what its
+failure means: "none of its findings reached this comment, so what it was
+handed went unreviewed by it", since such a job can fail before its stamp, at
+it, or after a stamp that accepted the envelope (§ The review grant). A finding is filed by its latest disposition; a duplicate folds
 into its root, and the group is tagged `Opus`, the OpenRouter model, or `both`.
 Banners open it: **Review degraded**, naming the failed step; **Single model
 family**; **Gate failed**, saying whether the fallback passed; a banner when
@@ -1226,6 +1362,12 @@ before any spend: the owned `.github/agent-gate-ready` asks for
 5. **Set `AGENT_REVIEW_MAX_CYCLES`** if one cycle is not what you want — `0`
    to turn the referees off, up to `3`.
 
+Later changes to the job graph arrive the same way: `route`'s `implementer`
+step and `agent`'s model read from it, the review grant, the referees' salvage
+and Agent denials, and the implementers' early write boundary are each a hand
+diff of `agent-implement.yml`, and the owned suites stay red until it lands.
+`close-done-issues.yml` carries no toolchain and is owned, so it arrives whole.
+
 ## Posted content
 
 Every body the lane posts that a model wrote is rendered by GitHub, where an
@@ -1286,8 +1428,10 @@ an unfinished run).
   `.github/agent-integrator-paths` is attributed to no lot, so a registry-only
   change never closes one.
 - **The epic is closed only when nothing it lists is left open.** GitHub
-  closes no parent issue when its sub-issues close, so the lane's line is the
-  only thing that ever closes an epic by a merge. What it lists is a union,
+  closes no parent issue when its sub-issues close, so in the pull request the
+  lane's line is what closes it; an epic the lane left open with `Refs` is
+  closed later by `close-done-issues.yml` once its last listed issue is done
+  (below). What it lists is a union,
   each part read fail-closed: its `## Tasks` as the label carried them (route's
   `epic.md`); every lot route's plan names, built or skipped; and the epic's
   `## Tasks` and sub-issues as they stand now, which `lots` re-reads with its
@@ -1356,6 +1500,56 @@ tripwire, which scans `.agent-pr/` and `.agent-synthesis/` beside `.agent/`,
 and opens every pull request with it. A missing artefact fails the
 download, and with it the job.
 
+### After the merge
+
+**GitHub's keywords stop short twice, and a workflow finishes what they
+leave.** GitHub closes only the first issue of a `Closes #a, #b and #c` list,
+and never a parent issue when its sub-issues close. `close-done-issues.yml`,
+owned by the skeleton like `agent-resync.yml`, runs on every pull request
+merged into the default branch — the lane's or a human's — and on every issue
+close, and:
+
+- **closes every number a closing keyword names**, list and all, read by
+  `.github/agent-close-done-issues refs` from the merged pull request's body;
+- **closes an epic once everything it lists is done**: every sub-issue and
+  every same-repository issue its `## Tasks` names, closed as completed — a
+  Tasks entry that is a pull request counts once merged. A lot closed as not
+  planned or a duplicate, a pull request closed unmerged, or a Tasks line it
+  cannot read as this repository's issue keeps the epic open, as the lane
+  writes `Refs` for each; the Tasks reader is `agent-plan-epic`'s own
+  `listed_refs`, so the two cannot read one line two ways. It runs whether the
+  last lot closed by a merge, by a `Refs` pull request and a human, or by hand.
+
+**It reads only what GitHub reads.** Code spans, HTML comments, every line
+indented four columns or more, and everything from the body's first fence
+marker (three backticks or tildes, in any container) on are dropped before the
+keywords are read, and a stripped construct leaves a word character behind, so
+it never joins a verb to a number it stood between. Every doubt drops: a
+closer it misses leaves an issue open, as it would be without the workflow,
+where one it misreads closes an issue nobody closed. An indented line may be
+code or a list item's continuation, and where a fence ends depends on the
+container it sits in — only a Markdown parser tells either — so neither is
+read, and a closer written after a code block is not read either. The lane's
+own lines come before the model's text, so they are unaffected
+(`docs/decisions.md`).
+
+**It holds the job token alone**, `issues: write` and `contents: read`, and no
+model, secret or App. A sparse checkout of the default branch — never the pull
+request's — fetches the script and the two it loads by path,
+`agent-plan-epic` and `agent-neutralise`, with no persisted credential; the
+body reaches the script on stdin through `env:`, never the command. One
+concurrency group per pull request or issue, never cancelling, so no pending
+run is dropped; the script reads state before it closes, so two runs racing on
+one epic are safe.
+
+**Its limits, stated.** A merged pull request from a fork gets a read-only
+token whatever `permissions:` asks, so every close fails and the run goes red:
+close those issues by hand. A close made with the job token starts no further
+run, so an epic closed here does not close the epic above it — nested epics do
+not cascade. An epic with no sub-issues is never reached, since the epic is
+found through a closed issue's parent: for that shape the lane's line is still
+the only closer.
+
 ## Salvaging an unfinished run
 
 **A build that stops before it finishes is published as a draft rather than
@@ -1389,7 +1583,9 @@ run's own result subtype is exactly `success` is finished. The action fails a
 run that ended normally past `--max-turns`, and vela run 36878403536, which
 finished its work in 105 turns of 80, was published as a draft closing
 nothing. OpenCode's stream carries no result, so `agent-opencode` decides on
-the outcome alone. `model_outcome` and `stop_reason` — the `subtype`
+the outcome alone. The review jobs, the referees and `conflict-resolve` take
+the same step, byte for byte, to decide whether their own envelope is stamped
+or their candidate assembled (§ The review grant, § The referee). `model_outcome` and `stop_reason` — the `subtype`
 `agent-diagnose` read off the execution file (§ Diagnostics), reduced to
 `[a-z_]` and at most 40 characters there and again by `agent-plan-epic` and
 `report` — only word the note; a step stopped at its time limit leaves no
@@ -1456,7 +1652,7 @@ guard is `PARENT`'s copy, set aside in `$RUNNER_TEMP/guards`:
 GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git read-tree "$PARENT"
 GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git apply --cached  .agent/agent.patch
 GIT_INDEX_FILE=$RUNNER_TEMP/agent.idx git diff-index --cached -z --no-renames --name-only "$PARENT" \
-  | bash "$RUNNER_TEMP/guards/agent-write-boundary" "$RUNNER_TEMP/guards/agent-allowed-paths"
+  | bash "$RUNNER_TEMP/guards/agent-write-boundary" "$RUNNER_TEMP/guards/agent-allowed-paths" --problem "$GITHUB_OUTPUT"
 ```
 
 then runs the migration check and the key-shape tripwire over that same index,
@@ -1475,6 +1671,34 @@ properties follow, and both were bought the hard way:
   index writers in a regex, and `git add -f .github/workflows/gate.yml` after
   the boundary produced a pushed commit that deleted the CI gate while the
   boundary reported one allowed path.
+
+**A refusal says why on the issue.** `publish`'s step is `verify`, and both of
+its refusals write `problem`, which `report` posts: a candidate that does not
+apply in the throwaway index, and the boundary's own, through `--problem
+<file>`. Given that, the boundary appends one `problem=` line on a refusal of
+paths, naming at most five refused paths (`PROBLEM_PATHS_SHOWN`), each shown
+only when it is made of path characters alone and no longer than
+`PROBLEM_PATH_MAX` (`PROBLEM_PATH_RE`), a placeholder otherwise — a path is the
+implementer's text and the line reaches an issue comment — and counting the
+rest; stderr keeps the full list. Its other refusals — no `python3`, a broken
+fold, a missing or malformed `agent-denied-names`, no paths at all — write no
+line, and their caller's own failure reports them. Without it the vela port's
+run 37164581667 reached the issue as "a branch may exist" and nothing more.
+
+**The Claude implementers refuse their own candidate first.** `agent` and
+`agent-epic` set the event checkout's `agent-write-boundary`,
+`agent-allowed-paths` and `agent-denied-names` aside beside the diagnostics
+script, before the model runs, and after Collect run that copy on the
+candidate — in a throwaway index read from the event's commit, with
+`--problem` — before the upload any review reads. A path outside the boundary
+ends the run there, its `problem` exposed as `collect_problem`, so `report`
+says the model ran and names the paths. On the vela port's run 37164581667 a
+path outside the allowlist was refused only by `publish`, after five review
+jobs and nearly three hours. On a runner the model has owned this is an early
+refusal, never the guarantee: `publish` runs the boundary from a fresh runner,
+every guard from `PARENT`, unchanged. **`agent-opencode` has no early step**,
+as in the vela port: its candidate goes through the review loop and is held at
+`publish` alone, so a boundary refusal there still costs the reviews.
 
 **Built on the parent the review gated on.** `PARENT` is the synthesis'
 `parent`: the default branch as `final-verify` fetched it, when the candidate
@@ -1640,8 +1864,18 @@ exact or near-miss (§ The issue contract); when it carries
 `agent:runtime:openrouter`, since only Claude Code builds an epic; when it names
 more lots than `MAX_CHILDREN`; when either cap variable is malformed; when the
 open-PR cap is already reached, or a lane pull request of its own is open that
-is not a finished epic run (§ Caps); and when no `agent:go` label event by a
-user is found on it.
+is not a finished epic run (§ Caps); when no `agent:go` label event by a user
+is found on it; and when **two lots own a common file**. That is checked over
+the lots the per-lot skips below leave — a closed lot sharing a file with an
+open one is no clash — but before the blocker settling and the
+`AGENT_MAX_LOTS` cut, so a lot either would drop still clashes. Ownership is
+exclusive, so a clash is a plan error:
+the refusal names both lots and the path, compared folded (`docs/guards.md`
+§ The fold), a directory by prefix, and a file and a directory at one path
+clash, since git holds one. It once skipped the later lot instead, and on the
+vela port's epic #223 the later lot was the integration lot, so the epic
+shipped without it. `/specify` runs the same `overlap` check across every lot
+body before it files the first lot.
 
 **Each lot is authorised as `route` fetched it**, in one GraphQL request with
 route's own read token. A lot is **skipped**, with its reason in the plan, the
@@ -1664,9 +1898,6 @@ job summary and the pull request body, when:
   listed there;
 - an agent pull request for it is already open;
 - `.github/agent-write-boundary`, run over its declared paths, refuses one;
-- it owns a path an earlier lot in checklist order also owns — compared folded
-  (`docs/guards.md` § The fold), a directory by prefix, and a file and a
-  directory at one path clash, since git holds one;
 - it is blocked by an issue that does not exist, is open and not built in this
   run, or was closed other than as completed, or by a pull request not merged —
   to a fixpoint, so a skip strands the lots waiting on it;
@@ -1704,9 +1935,11 @@ worktree, a branch or a git identity: nothing in the job commits.
 
 **Every lot builds in the one checkout.** The orchestrator works wave by wave,
 lowest first, a later wave building on the tree as the earlier ones left it.
-For each wave it spawns one `lot-builder` per lot in a single message, each told
-its lot number, its brief, the paths it owns, the seams it must honour and
-whether it owes a RED run. A builder writes only its `### Owns` paths — plus
+For each wave it spawns one builder per lot in a single message —
+`lot-builder-opus` for a lot whose entry in `.agent/plan.json` has
+`"reproduction": true`, `lot-builder` for every other (§ Which model runs
+where) — each told its lot number, its brief, the paths it owns, the seams it
+must honour and whether it owes a RED run. A builder writes only its `### Owns` paths — plus
 `.agent/red-run-<n>.txt`, before the fix, when one is owed — knows another lot
 is writing its own paths at the same moment, so a failure in a file it does not
 own is reported rather than fixed, and runs no git command that writes. The
@@ -1743,15 +1976,16 @@ which suggests `--max-turns` does not count a sub-agent's turns — one run, and
 the docs do not say. What bounds the build, each pinned by the structural suite:
 
 - **`--allowedTools` is `agent`'s grant plus** `Agent(lot-builder)`,
-  `Agent(lot-reviewer)`, `Bash(git status *)`, `Bash(git diff *)` and
+  `Agent(lot-builder-opus)`, `Agent(lot-reviewer)`, `Bash(git status *)`, `Bash(git diff *)` and
   `Bash(git log *)` — the space-wildcard form, which also matches a bare `git
   status` — and, when a project adds one, the `<formatter grant>` (§ Bootstrap,
   per repository). No `add`, `commit` or `merge`, no push, worktree, branch or
   install. An `Agent(<name>)` allow rule gates nothing — the Agent tool needs no
   permission.
-- **`--agents`** defines the two sub-agents, each on its role's model
-  (§ Which model runs where), the builder with 80 turns and the reviewer with
-  30 and only Read, Glob and Grep.
+- **`--agents`** defines the three sub-agents, each on its role's model and
+  effort (§ Which model runs where): the two builders with 80 turns each —
+  `lot-builder-opus` is `lot-builder`'s prompt and budget on the review model
+  — and the reviewer with 30 and only Read, Glob and Grep.
 - **`--disallowedTools`** refuses an Agent call setting a model, an isolation
   (a worktree branched from the default branch, outside the fence) or the
   background; every built-in type; and every project agent under
@@ -2077,18 +2311,20 @@ and, sharing the issue's group, it would cancel a pending `agent:go` run.
 | --- | ----- | ---- |
 | `agent` | 80 | 30 of 45 minutes |
 | `agent-opencode` | 80 steps | 30 of 45 minutes |
-| `agent-epic` | 400 for the orchestrator; 80 per builder, 30 per reviewer | 270 of 300 minutes |
-| `review-c1`, `review-c2`, `review-c3`, `review-conflict` | 150 | 45 minutes |
+| `agent-epic` | 400 for the orchestrator; 80 per builder, either one, 30 per reviewer | 270 of 300 minutes |
+| `review-c1`, `review-c2`, `review-c3`, `review-conflict` | 150; 80 per `patch-reader` | 50 of 60 minutes |
 | `openrouter-c1`, `openrouter-refute-c1` | one request, `TIMEOUT_S` | 25 minutes |
-| `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | 100 | 35 of 50 minutes |
+| `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | 150 | 35 of 50 minutes |
 | `classify-c1`, `classify-c2`, `synthesis` | no model | 10 minutes |
-| `final-verify` | no model; `make harness` 15 and `make all` 60, for the gate and again for the fallback | 165 minutes |
-| `final-verify-conflict` | no model; `make harness` 15 and `make all` 60 | 90 minutes |
+| `final-verify` | no model; `make harness` 30 and `make all` 60, for the gate and again for the fallback | 195 minutes |
+| `final-verify-conflict` | no model; `make harness` 30 and `make all` 60 | 105 minutes |
+| `close-done-issues.yml` | no model | 5 minutes |
 
-Two of the turn caps rest on vela runs that met them: the single-issue cap was
-raised after a complete patch was discarded at 43 turns of 40 (§ What the
-model may do), and the review's to 150 after a finished five-lot review was
-discarded at 67 turns of vela's 60 (§ Cycle 1: two reviewers, two families).
+Three of the turn caps rest on vela runs that met them: the single-issue cap
+was raised after a complete patch was discarded at 43 turns of 40 (§ What the
+model may do), the review's to 150 after a finished five-lot review was
+discarded at 67 turns of vela's 60 (§ Cycle 1: two reviewers, two families),
+and the referee's to 150 after one finished in 104 of 100 (§ The referee).
 `--max-turns` bounds turns, not tokens or spend. Whether it counts a
 sub-agent's turns the docs do not say; one vela run suggests it does not
 (§ Epic mode).
@@ -2147,10 +2383,12 @@ resolved secret to the runner is the design's premise; no live run here has
 observed it.
 
 **The probe** is one `max_tokens: 1` request per configured slot and per model
-the run requires — both of § Which model runs where under the Claude runtime,
-the review model alone under OpenRouter — because a plan can cap one model while
-another still has room. The two may be set to one id, which is then probed
-once.
+the run requires — under the Claude runtime the model `route`'s `implementer`
+step chose, passed to the picker as `AGENT_DEV_MODEL`, and the review model
+(§ Which model runs where); the review model alone under OpenRouter — because
+a plan can cap one model while another still has room. Two roles on one id are
+probed once, which is what an issue owing a RED run gets: its implementer is
+the review model.
 The token reaches `curl` only through its stdin config, never argv; logs and the
 job summary name slots, never values. A token outside the setup-token
 character set is not sent at all and reads `malformed (not sent)`.
@@ -2325,3 +2563,14 @@ a configuration change:
   when the model step starts.
 - **The epic grant writes no history but is not read-only, and lots share one
   tree** (§ Epic mode).
+- **Which builder built an epic's lot is not recorded**: the orchestrator is
+  told to spawn `lot-builder-opus` for a lot owing a RED run, and `report` says
+  what the lot was briefed to (§ Which model runs where).
+- **`agent-opencode` has no early write boundary**: its candidate is reviewed
+  before `publish` refuses a path outside the allowlist (§ The write boundary,
+  and why the patch is never applied to the worktree).
+- **A delegated review's split figures are the vela port's**, and how long a
+  delegated review takes end to end is unmeasured (§ The review grant).
+- **`close-done-issues.yml` fails on a merged fork pull request, does not
+  cascade to a nested epic, and never reaches an epic with no sub-issues**
+  (§ After the merge).
