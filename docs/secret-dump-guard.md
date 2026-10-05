@@ -207,11 +207,20 @@ long before `od`, so `Read` on the credential paths is closed by
 `permissions.deny`. The hook's PreToolUse `Bash` entry, run as `python3 -I`, and
 those deny rules both live in `.claude/settings.json`.
 
-**That file is seeded, not owned** (`AGENTS.md` § Port the skeleton into a
-project), so a project that syncs the skeleton receives this hook's file and
-not its registration: an installed, inert guard. `make doctor` fails until
-`.claude/settings.json` names the hook, and that is what surfaces it; the
-registration and the deny list arrive as a hand diff.
+**That file is the project's, and the sync merges into it** (`AGENTS.md`
+§ Port the skeleton into a project). `.skeleton/required-settings.json` lists
+this hook's registration, the two others and the `Read` deny rules, and a sync
+adds every one that is missing, never removing or reordering an entry of the
+project's. A registration counts as present only under the same event and an
+equal matcher, with every key the required one defines equal and none of
+`async`, `if`, `args`, `shell`, `timeout` or `type` changed or added
+(`BEHAVIOUR_KEYS` in `.skeleton/settings-merge`), so a copy that runs
+differently is altered, not present, and the required one is added beside it.
+`make harness` runs `.skeleton/sync --check`, which fails while an entry is
+missing or altered, or while the file sets `disableAllHooks`. `make doctor`
+still greps for the hook's name, the quicker signal on a clone. Only this file
+is checked: `.claude/settings.local.json`, user and managed settings can still
+turn hooks off, outside any repository check.
 
 Deny patterns have no negation, and the list carries `.env.*`, so a committed
 template such as `.env.example` is refused to `Read` as well — an accepted cost.

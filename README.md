@@ -19,13 +19,17 @@ open, so a missing `jq` or an unset `core.hooksPath` leaves the rules true on
 paper and unenforced in fact.
 
 Then fill in `AGENTS.md` § Project and the `Makefile`'s targets, and — when the
-agent lane is wanted — the seeded files that carry project values: the lane's
-allowlists under `.github/` and the workflows' toolchain blocks. The lane also
-needs a GitHub App of the project's own and an `agent-lane` environment holding
-its key (`docs/agent-loop.md` § The GitHub App); it refuses to run until both
-exist, and until the toolchain blocks of its review-before-publish jobs are
-filled in too — the final gate's always, the referees' unless the review cycles
-are turned off (`docs/agent-loop.md` § Review before publish). An issue written English then French, as `AGENTS.md` step 9 asks, can
+agent lane is wanted — the files that carry project values: the lane's
+allowlists under `.github/`, and `.skeleton/project.json`, the toolchain steps
+per role and the commands the lane's models may run. `make skeleton-render`
+writes it into `gate.yml` and `agent-implement.yml`, which are generated and
+never edited by hand (`docs/agent-loop.md` § Bootstrap, per repository). The
+lane also needs a GitHub App of the project's own and an `agent-lane`
+environment holding its key (`docs/agent-loop.md` § The GitHub App); it refuses
+to run until both exist, and until `project.json` configures the toolchains of
+its review-before-publish jobs too — the final gate's always, the referees'
+unless the review cycles are turned off (`docs/agent-loop.md` § Review before
+publish). An issue written English then French, as `AGENTS.md` step 9 asks, can
 carry its bug reproduction in both languages.
 `codegraph install` is once per machine; `codegraph init` once per clone, worth
 running when the clone has real code in it. `AGENTS.md` § Setup is the source of
@@ -39,12 +43,21 @@ git diff                           # review, commit on a branch
 ```
 
 Nothing is merged by hand: `AGENTS.md` keeps the skeleton's rules between two
-markers and the project's values above them, and `.skeleton/manifest` says
-which other files the skeleton overwrites and which it only seeds.
-A seeded file the skeleton changed arrives as a hand diff: `.claude/settings.json`
-among them, which registers the secret-dump guard (`make doctor` fails until it
-does), and the lane's workflows. `AGENTS.md` § Port the skeleton into a project
-has the detail and the bounds.
+markers and the project's values above them, and `.skeleton/manifest` says who
+owns every other file. The skeleton overwrites what it owns; it regenerates the
+lane's workflows from its templates and the project's `.skeleton/project.json`;
+it adds its required hooks and permissions to `.claude/settings.json` without
+removing the project's; it replaces only its own block of
+`.codex/rules/default.rules`; and it seeds the rest once. `make harness` fails
+when what it owns, renders or requires was changed here.
+
+A project whose workflows were filled in by hand is refused on the first sync
+that would render them, with nothing written: move their toolchain steps and
+grants into `.skeleton/project.json`, then run the sync again with
+`--adopt-rendered`. After that, change the workflows only through
+`project.json` and `make skeleton-render`. A seeded file the skeleton changed —
+the `Makefile`, the lane's data files — still arrives as a hand diff.
+`AGENTS.md` § Port the skeleton into a project has the detail and the bounds.
 
 `make all` is **red on a fresh clone, on purpose** (`AGENTS.md` § Gate): a gate
 that passes because nobody wrote it yet is the failure this repo cares most
@@ -73,9 +86,9 @@ that only apply to one tool.
 | `AGENTS.md` | The rules — single source of truth. Codex reads it natively; `CLAUDE.md` is a one-line pointer to it |
 | `docs/` | Reference behind the rules: `agent-loop.md` for the agent lane, `codex.md` for the CLI and the plan gate, `decisions.md` for what was tried and replaced |
 | `Makefile` | The project's gate commands; it includes `skeleton.mk` |
-| `skeleton.mk` | `make all` is the gate; `make harness` runs the guard suites, and `make harness-linux` runs them under Linux, as `make all` does; `make doctor` checks the clone is set up |
-| `.skeleton/` | `sync` ports the skeleton into a project; `manifest` says what it owns and what it only seeds |
-| `.github/workflows/gate.yml` | CI — calls those two targets, plus an `action pins` job that resolves every action's tag comment |
+| `skeleton.mk` | `make all` is the gate; `make harness` runs the guard suites, and `make harness-linux` runs them under Linux, as `make all` does; `make doctor` checks the clone is set up; `make skeleton-render` regenerates the lane's workflows |
+| `.skeleton/` | `sync` ports the skeleton into a project; `manifest` says who owns each file; `render` and `templates/` generate the lane's workflows from `project.json`, the project's toolchain and grants; `settings-merge` and `codex-block` merge the Claude settings and Codex rules |
+| `.github/workflows/gate.yml` | CI — calls those two targets, plus an `action pins` job that resolves every action's tag comment; rendered, its toolchain from `project.json` |
 | `.github/scripts/` | The repository checks: relative markdown links (`make check-docs`) and action pins (`make check-actions`), and `harness-linux` with its Dockerfile |
 | `.github/workflows/agent-*.yml` | The agent lane: one labelled issue becomes one pull request — reviewed by two model families, refereed, fixed and gated before it exists, then opened with the lane's GitHub App so its CI runs, with one synthesis comment saying who found what, `verify-ci` checking its CI started; a bug to reproduce is built on the review model; resync keeps open lane pull requests merged with the default branch |
 | `.github/workflows/close-done-issues.yml` | After any merge, closes every issue a `Closes #a, #b` list names and an epic whose listed issues are all done — the cases GitHub's own keywords miss |
