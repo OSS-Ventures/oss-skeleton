@@ -532,9 +532,13 @@ implementer).
   recognises in Bash — reading outside the checkout. Without it `Read` reaches
   `/proc/self/environ`, the model's own credential. It fences the model's
   tools, **not** code a granted test command runs.
-- **`--max-turns 80`.** It was 40 until a vela run finished its work in 43
+- **`--max-turns 150`.** It was 40 until a vela run finished its work in 43
   turns and the action failed it for exceeding the cap, throwing a complete
-  patch away. The model step's own 30-minute limit still bounds it. The action
+  patch away; then 80 until vela run 37284319770, on the review model with a
+  RED run owed, stopped at 81 of 80 with its patch complete but no RED run and
+  no body. The model step's own 30-minute limit still bounds it. A run past its
+  cap with no RED run still opens as an unfinished draft: no body is composed
+  for it, since the RED run is the only proof the bug was reproduced. The action
   still fails a run that ends normally past the cap, so such a run — a failed
   step whose own result is `success` — counts as finished (§ Salvaging an
   unfinished run).
@@ -617,7 +621,7 @@ review before publish is Claude Code on the review model either way; readiness
 refuses the runtime with a
 problem on the issue unless both are set. Cost control belongs on the OpenRouter
 key's own spend limit. `steps: 80` caps the build agent's model steps as
-`--max-turns 80` does Claude's; neither bounds tokens.
+`--max-turns` does Claude's; neither bounds tokens.
 
 **How it runs**, in `agent-opencode`:
 
@@ -1983,7 +1987,7 @@ the docs do not say. What bounds the build, each pinned by the structural suite:
   install. An `Agent(<name>)` allow rule gates nothing — the Agent tool needs no
   permission.
 - **`--agents`** defines the three sub-agents, each on its role's model and
-  effort (§ Which model runs where): the two builders with 80 turns each —
+  effort (§ Which model runs where): the two builders with 150 turns each —
   `lot-builder-opus` is `lot-builder`'s prompt and budget on the review model
   — and the reviewer with 30 and only Read, Glob and Grep.
 - **`--disallowedTools`** refuses an Agent call setting a model, an isolation
@@ -2309,9 +2313,9 @@ and, sharing the issue's group, it would cancel a pending `agent:go` run.
 
 | Job | Turns | Time |
 | --- | ----- | ---- |
-| `agent` | 80 | 30 of 45 minutes |
+| `agent` | 150 | 30 of 45 minutes |
 | `agent-opencode` | 80 steps | 30 of 45 minutes |
-| `agent-epic` | 400 for the orchestrator; 80 per builder, either one, 30 per reviewer | 270 of 300 minutes |
+| `agent-epic` | 400 for the orchestrator; 150 per builder, either one, 30 per reviewer | 270 of 300 minutes |
 | `review-c1`, `review-c2`, `review-c3`, `review-conflict` | 150; 80 per `patch-reader` | 50 of 60 minutes |
 | `openrouter-c1`, `openrouter-refute-c1` | one request, `TIMEOUT_S` | 25 minutes |
 | `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | 150 | 35 of 50 minutes |
