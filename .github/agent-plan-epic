@@ -590,18 +590,16 @@ def decide(epic_number, epic_body, children, issues, outside, labeled_at, heads,
                               "reproduction": has_content(section(body, "Reproduction", 2)),
                               "body_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()}
 
-    # Owned paths are exclusive (AGENTS.md pipeline step 1): the later lot of a clash
-    # is the one skipped, so an earlier plan line keeps its meaning.
+    # Owned paths are exclusive (AGENTS.md pipeline step 1). A clash is a plan
+    # error, so the run refuses: skipping the later lot ships the epic without
+    # it, and the later lot is almost always the integration lot.
     order = in_order(candidates)
     for index, number in enumerate(order):
         for other in order[:index]:
-            if other not in candidates or number not in candidates:
-                continue
-            clash = [(a, b) for a in candidates[number]["owns"] for b in candidates[other]["owns"] if overlap(a, b)]
+            clash = [a for a in candidates[number]["owns"] for b in candidates[other]["owns"] if overlap(a, b)]
             if clash:
-                del candidates[number]
-                skip(number, "owns `%s`, which #%d also owns" % (clash[0][0], other))
-                break
+                raise Refusal("lot #%d owns `%s`, which lot #%d also owns; give the file one owner in their "
+                              "`### Owns` and label the epic again" % (number, clash[0], other))
 
     def settle():
         """Drop a lot whose blocker is neither built here nor closed, to a fixpoint: skipping one lot
