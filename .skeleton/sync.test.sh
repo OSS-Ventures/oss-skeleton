@@ -673,6 +673,8 @@ rm -rf "$TMP/shallow" && git clone -q --depth 1 "file://$TMP/skel" "$TMP/shallow
 "$TMP/shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "from a shallow skeleton checkout the refusal says the history scan was incomplete" \
     '[ $rc -ne 0 ] && grep -q "shallow" "$TMP/out" && grep -q -- "--adopt-rendered" "$TMP/out" && ! grep -q "was edited here" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+check "and it still warns that adopting would drop the file's toolchain steps and grants" \
+    'grep -q "toolchain steps or grants" "$TMP/out"'
 rm -rf "$TMP/shallow"
 mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$PH_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
