@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Merge the skeleton's required Claude Code settings into a project's.
+
+    settings-merge <skeleton-settings.json> <project-settings.json>
+    settings-merge --check <skeleton-settings.json> <project-settings.json>
+
+The project's .claude/settings.json is seeded, so it is the project's: this
+helper only ADDS what the skeleton requires and never removes, reorders or
+rewrites a project entry. Required entries, taken from the skeleton's file:
+
+  * each hook — the triple (event, matcher, command) of every
+    hooks.<Event>[].hooks[] entry. It is present only when a registration under
+    the same event, with an equal matcher (an absent matcher equals only an
+    absent one), carries a hook with the same command. A hook under another
+    event or another matcher is missing, wherever else it sits.
+  * each permissions.deny entry, and each permissions.allow entry, by string.
+
+Merge (default): prints the project's settings with every missing entry
+appended in the skeleton's order — a missing hook joins the first project
+registration with the same event and matcher, else the skeleton's registration
+is appended (copied whole, with only its missing hooks); a missing key is
+appended after the project's own. Every other key and value is kept. Output is
+json.dumps(indent=2, ensure_ascii=False) plus one newline, so merging twice
+changes nothing.
+
+Exit codes: 0 merged, or (--check) nothing missing; 1 (--check only) entries
+missing, one per line on stdout; 2 usage error, unreadable file, invalid JSON
+(duplicate keys, NaN/Infinity, a non-finite number, a lone surrogate, not
+UTF-8) or a settings shape this helper would have to guess about. Nothing is
+written to stdout on exit 2. Neither input file is ever written.
+"""
+
+import copy
+import json
+import math
+import sys
+
+USAGE = "usage: settings-merge [--check] <skeleton-settings.json> <project-settings.json>"
+PERMISSION_KINDS = ("allow", "deny")
+
+
+class SettingsError(Exception):
+    """An input this helper refuses; the message names the file and the rule."""
+
+
+# --- reading -----------------------------------------------------------------
+
+def _refuse_duplicates(pairs):
+    seen = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError(f"duplicate key {key!r}")
+        seen.add(key)
+    return dict(pairs)
+
+
+def _refuse_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"number {text} is not finite")
+    return value
+
+
+def _has_lone_surrogate(value):
+    if isinstance(value, str):
+        return any(0xD800 <= ord(ch) <= 0xDFFF for ch in value)
+    if isinstance(value, list):
+        return any(_has_lone_surrogate(item) for item in value)
+    if isinstance(value, dict):
+        return any(_has_lone_surrogate(k) or _has_lone_surrogate(v) for k, v in value.items())
+    return False
+
+
+def load(path, is_skeleton=False):
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError as err:
+        raise SettingsError(f"{path}: cannot read: {err.strerror}") from err
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise SettingsError(f"{path}: not UTF-8: {err.reason} at byte {err.start}") from err
+    try:
+        data = json.loads(text, object_pairs_hook=_refuse_duplicates,
+                          parse_constant=_refuse_constant, parse_float=_finite_float)
+    except ValueError as err:
+        raise SettingsError(f"{path}: invalid JSON: {err}") from err
+    if not isinstance(data, dict):
+        raise SettingsError(f"{path}: the top level must be an object")
+    if _has_lone_surrogate(data):
+        raise SettingsError(f"{path}: a string holds a lone surrogate, which is not text")
+    validate(path, data)
+    if is_skeleton:
+        validate_skeleton_hooks(path, data)
+    return data
+
+
+def _expect(path, where, value, kind):
+    if not isinstance(value, kind):
+        name = {dict: "an object", list: "a list", str: "a string"}[kind]
+        raise SettingsError(f"{path}: {where} must be {name}")
+
+
+def validate(path, data):
+    """Refuse every shape the merge would otherwise have to guess about."""
+    permissions = data.get("permissions", {})
+    _expect(path, "permissions", permissions, dict)
+    for kind in PERMISSION_KINDS:
+        entries = permissions.get(kind, [])
+        _expect(path, f"permissions.{kind}", entries, list)
+        for index, entry in enumerate(entries):
+            _expect(path, f"permissions.{kind}[{index}]", entry, str)
+    hooks = data.get("hooks", {})
+    _expect(path, "hooks", hooks, dict)
+    for event, registrations in hooks.items():
+        _expect(path, f"hooks.{event}", registrations, list)
+        for r_index, registration in enumerate(registrations):
+            where = f"hooks.{event}[{r_index}]"
+            _expect(path, where, registration, dict)
+            inner = registration.get("hooks", [])
+            _expect(path, f"{where}.hooks", inner, list)
+            for h_index, hook in enumerate(inner):
+                _expect(path, f"{where}.hooks[{h_index}]", hook, dict)
+
+
+def validate_skeleton_hooks(path, data):
+    """A required hook is identified by its command, so the skeleton's must have one."""
+    for event, registrations in data.get("hooks", {}).items():
+        for r_index, registration in enumerate(registrations):
+            for h_index, hook in enumerate(registration.get("hooks", [])):
+                _expect(path, f"hooks.{event}[{r_index}].hooks[{h_index}].command",
+                        hook.get("command"), str)
+
+
+# --- what is required, and what is missing -----------------------------------
+
+def _commands(registration):
+    return [hook.get("command") for hook in registration.get("hooks", [])]
+
+
+def _has_hook(project, event, matcher, command):
+    for registration in project.get("hooks", {}).get(event, []):
+        if registration.get("matcher") == matcher and command in _commands(registration):
+            return True
+    return False
+
+
+def missing_hooks(skeleton, project):
+    """[(event, skeleton registration, [missing hook objects])] in skeleton order."""
+    found = []
+    for event, registrations in skeleton.get("hooks", {}).items():
+        for registration in registrations:
+            matcher = registration.get("matcher")
+            absent = [hook for hook in registration.get("hooks", [])
+                      if not _has_hook(project, event, matcher, hook.get("command"))]
+            if absent:
+                found.append((event, registration, absent))
+    return found
+
+
+def missing_permissions(skeleton, project):
+    """[(kind, entry)] in skeleton order, each entry once."""
+    found = []
+    have = project.get("permissions", {})
+    for kind, entries in skeleton.get("permissions", {}).items():
+        if kind not in PERMISSION_KINDS:
+            continue
+        present = set(have.get(kind, []))
+        for entry in entries:
+            if entry not in present:
+                found.append((kind, entry))
+                present.add(entry)
+    return found
+
+
+def describe(skeleton, project):
+    lines = [f"permissions.{kind}: {entry}" for kind, entry in missing_permissions(skeleton, project)]
+    for event, registration, absent in missing_hooks(skeleton, project):
+        matcher = registration.get("matcher")
+        label = "(no matcher)" if matcher is None else matcher
+        lines.extend(f"hooks.{event} [{label}]: {hook.get('command')}" for hook in absent)
+    return lines
+
+
+# --- merging -----------------------------------------------------------------
+
+def _merge_permissions(skeleton, merged):
+    additions = missing_permissions(skeleton, merged)
+    if not additions:
+        return
+    permissions = merged.setdefault("permissions", {})
+    for kind, entry in additions:
+        permissions.setdefault(kind, []).append(entry)
+
+
+def _merge_hooks(skeleton, merged):
+    additions = missing_hooks(skeleton, merged)
+    if not additions:
+        return
+    hooks = merged.setdefault("hooks", {})
+    for event, registration, absent in additions:
+        registrations = hooks.setdefault(event, [])
+        matcher = registration.get("matcher")
+        target = next((r for r in registrations if r.get("matcher") == matcher), None)
+        if target is None:
+            new_registration = copy.deepcopy(registration)
+            new_registration["hooks"] = copy.deepcopy(absent)
+            registrations.append(new_registration)
+        else:
+            target.setdefault("hooks", []).extend(copy.deepcopy(absent))
+
+
+def merge(skeleton, project):
+    """A new settings object: the project's, plus what the skeleton requires.
+
+    Permissions are merged before hooks only to fix the order new top-level
+    keys are appended in; the skeleton's own key order decides it instead when
+    both are absent from the project.
+    """
+    merged = copy.deepcopy(project)
+    steps = {"permissions": _merge_permissions, "hooks": _merge_hooks}
+    order = [key for key in skeleton if key in steps] + [k for k in steps if k not in skeleton]
+    for key in order:
+        steps[key](skeleton, merged)
+    return merged
+
+
+def render(data):
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+# --- entry point -------------------------------------------------------------
+
+def main(argv):
+    args = argv[1:]
+    is_check = bool(args) and args[0] == "--check"
+    if is_check:
+        args = args[1:]
+    if len(args) != 2 or any(arg.startswith("-") for arg in args):
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        skeleton, project = load(args[0], is_skeleton=True), load(args[1])
+    except SettingsError as err:
+        print(f"settings-merge: {err}", file=sys.stderr)
+        return 2
+    if is_check:
+        lines = describe(skeleton, project)
+        for line in lines:
+            print(line)
+        return 1 if lines else 0
+    sys.stdout.write(render(merge(skeleton, project)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
