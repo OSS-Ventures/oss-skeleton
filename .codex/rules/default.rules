@@ -1,3 +1,4 @@
+# skeleton:begin
 # Codex command permissions, mirrored from ../.claude/settings.json.
 #
 # Codex runs on the agent's own initiative here (AGENTS.md § Codex), so without
@@ -5,8 +6,13 @@
 # with settings.json: a permission granted on one side and not the other is a
 # workflow that behaves differently depending on which agent is driving.
 #
-# Add the project's own gate commands once the stack is chosen — the read-only
-# Git/GitHub/search/IaC set below is all a fresh skeleton can honestly allow.
+# Everything between the skeleton markers is oss-skeleton's: .skeleton/sync
+# replaces it, then appends one rule per test, build and lint prefix in
+# .skeleton/project.json's command_permissions — the prefixes .skeleton/render
+# also grants the agent lane. So the project's gate commands go in
+# project.json, not here; a rule only this project needs goes below the end
+# marker, where the sync never touches it. The read-only Git/GitHub/search/IaC
+# set is all a fresh skeleton can honestly allow.
 
 prefix_rule(pattern = ["git", "status"], decision = "allow", justification = "Repository Git workflow is allowed")
 prefix_rule(pattern = ["git", "diff"], decision = "allow", justification = "Repository Git workflow is allowed")
@@ -52,4 +58,5 @@ prefix_rule(pattern = ["../.claude/bin/tf-apply", "check"], decision = "allow", 
 # applies — but it is worth knowing that the plan half of the deferred destroy
 # question (docs/decisions.md) is already auto-approved.
 
+# skeleton:end
 # <lint / typecheck / test / coverage commands go here once the stack exists>

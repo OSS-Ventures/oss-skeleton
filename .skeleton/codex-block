@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Put the skeleton's Codex rules block into a project's Codex rules file.
+
+    codex-block <skeleton-rules> <project-rules> <project.json>
+    codex-block --check <skeleton-rules> <project-rules> <project.json>
+
+The skeleton's rules file carries its rules between a BEGIN_MARKER line and an
+END_MARKER line, each exactly that, a whole line. The project's file is printed
+on stdout with its own block replaced by the skeleton's, followed — still
+inside the block — by a generated Bash mirror: one Codex rule per
+command_permissions prefix in project.json, kinds in PERMISSION_KINDS order,
+each prefix once (rule_line has the shape). Lines outside the project's block
+are the project's and are printed verbatim, before and after it. Nothing is
+ever written; .skeleton/sync writes stdout to the file.
+
+A project file with no marker at all is converted, once: every line identical
+to a line of the new block (the generated mirror included) moves into it, and
+every other line stays outside, in order, below the block. The lines kept
+outside are listed on stderr, so the human sees what the conversion decided.
+
+--check prints nothing and exits 0 when the project file already equals that
+output, or prints one line and exits 1 when it does not.
+
+Exit 2 on: an unreadable or non-UTF-8 file; markers missing from the skeleton
+file; markers duplicated, unbalanced or out of order in either file; a line
+shaped like a marker but not exactly one (NEAR_MARKER_RE: indented, a trailing
+space or CR, no space after `#`); an invalid project.json. project.json is
+validated by `.skeleton/render validate` when render sits beside this helper
+(schema v1 in full); without it, by minimal_config_check, which covers what
+this helper reads — strict JSON, version 1, command_permissions. Either way,
+every prefix is held to PREFIX_RE here, since it becomes Starlark source: a
+prefix can hold no quote, backslash or bracket, so a double-quoted token is
+always a plain string literal.
+
+Lines are split on LF only; a file without a final LF gains one in the output.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+BEGIN_MARKER = "# skeleton:begin"
+END_MARKER = "# skeleton:end"
+NEAR_MARKER_RE = re.compile(r"[ \t]*#[ \t]*skeleton:(begin|end)[ \t\r]*")
+PERMISSION_KINDS = ("test", "build", "lint")
+PREFIX_RE = re.compile(r"[A-Za-z0-9._/@+:=-]+( [A-Za-z0-9._/@+:=-]+)*")
+MAX_PREFIX_LENGTH = 200
+SCHEMA_VERSION = 1
+MIRROR_HEADER = ("# Generated from .skeleton/project.json command_permissions by "
+                 ".skeleton/codex-block; edit that file, not these lines.")
+RENDER_NAME = "render"
+
+EXIT_OK = 0
+EXIT_DIFFERENT = 1
+EXIT_ERROR = 2
+
+
+class BlockError(Exception):
+    pass
+
+
+def read_text(path):
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError as err:
+        raise BlockError("%s: cannot read: %s" % (path, err.strerror))
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise BlockError("%s: not UTF-8 (byte %d)" % (path, err.start))
+
+
+def split_lines(text):
+    """LF-split lines, without the empty string a final LF leaves."""
+    lines = text.split("\n")
+    return tuple(lines[:-1] if lines[-1] == "" else lines)
+
+
+def find_markers(lines, path):
+    """Return (begin, end) indexes, or None when the file has no marker at all."""
+    begins, ends = [], []
+    for number, line in enumerate(lines):
+        if line == BEGIN_MARKER:
+            begins.append(number)
+        elif line == END_MARKER:
+            ends.append(number)
+        elif NEAR_MARKER_RE.fullmatch(line):
+            raise BlockError("%s:%d: %r is shaped like a marker but is not exactly %r or %r"
+                             % (path, number + 1, line, BEGIN_MARKER, END_MARKER))
+    if not begins and not ends:
+        return None
+    if len(begins) != 1 or len(ends) != 1:
+        raise BlockError("%s: needs exactly one %r line and one %r line, found %d and %d"
+                         % (path, BEGIN_MARKER, END_MARKER, len(begins), len(ends)))
+    if ends[0] < begins[0]:
+        raise BlockError("%s:%d: %r comes before %r" % (path, ends[0] + 1, END_MARKER, BEGIN_MARKER))
+    return begins[0], ends[0]
+
+
+def skeleton_block(path):
+    lines = split_lines(read_text(path))
+    markers = find_markers(lines, path)
+    if markers is None:
+        raise BlockError("%s: the skeleton rules file has no %r / %r block" % (path, BEGIN_MARKER, END_MARKER))
+    begin, end = markers
+    return lines[begin + 1:end]
+
+
+# --- project.json ----------------------------------------------------------------
+
+def _object_without_duplicates(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError("duplicate key `%s`" % key)
+        seen[key] = value
+    return seen
+
+
+def _refuse_constant(name):
+    raise ValueError("`%s` is not JSON" % name)
+
+
+def load_json(path):
+    text = read_text(path)
+    if text.startswith("﻿"):
+        raise BlockError("%s: must be UTF-8 without a byte-order mark" % path)
+    try:
+        return json.loads(text, object_pairs_hook=_object_without_duplicates, parse_constant=_refuse_constant)
+    except ValueError as err:
+        raise BlockError("%s: invalid JSON: %s" % (path, err))
+
+
+def validate_with_render(render, path):
+    result = subprocess.run([sys.executable, render, "validate", "--config", path],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip() or "exit %d" % result.returncode
+        raise BlockError("project.json refused by %s: %s" % (render, detail))
+
+
+def minimal_config_check(data, path):
+    """What this helper reads, checked without the renderer: version and command_permissions."""
+    if not isinstance(data, dict):
+        raise BlockError("%s: the top level must be an object" % path)
+    if type(data.get("version")) is not int or data["version"] != SCHEMA_VERSION:
+        raise BlockError("%s: version: `version` must be the integer %d" % (path, SCHEMA_VERSION))
+    permissions = data.get("command_permissions", {})
+    if not isinstance(permissions, dict):
+        raise BlockError("%s: command_permissions: must be an object" % path)
+    unknown = sorted(set(permissions) - set(PERMISSION_KINDS))
+    if unknown:
+        raise BlockError("%s: command_permissions: unknown key `%s`" % (path, unknown[0]))
+    for kind in PERMISSION_KINDS:
+        if not isinstance(permissions.get(kind, []), list):
+            raise BlockError("%s: command_permissions.%s: must be a list" % (path, kind))
+
+
+def check_prefix(prefix, path, where):
+    if (not isinstance(prefix, str) or not PREFIX_RE.fullmatch(prefix)
+            or prefix.startswith("-") or len(prefix) > MAX_PREFIX_LENGTH):
+        raise BlockError("%s: %s: %r is not a prefix the grammar allows (see PREFIX_RE in .skeleton/render)"
+                         % (path, where, prefix))
+    return prefix
+
+
+def permission_prefixes(config_path):
+    """Validate project.json; return its prefixes, kinds in order, each kept once with its first kind."""
+    data = load_json(config_path)
+    render = os.path.join(os.path.dirname(os.path.realpath(__file__)), RENDER_NAME)
+    if os.path.isfile(render):
+        validate_with_render(render, config_path)
+    else:
+        minimal_config_check(data, config_path)
+    seen, result = set(), []
+    for kind in PERMISSION_KINDS:
+        for index, prefix in enumerate(data.get("command_permissions", {}).get(kind, [])):
+            check_prefix(prefix, config_path, "command_permissions.%s[%d]" % (kind, index))
+            if prefix not in seen:
+                seen.add(prefix)
+                result.append((kind, prefix))
+    return tuple(result)
+
+
+# --- output ------------------------------------------------------------------------
+
+def rule_line(kind, prefix):
+    tokens = ", ".join('"%s"' % word for word in prefix.split(" "))
+    return ('prefix_rule(pattern = [%s], decision = "allow", '
+            'justification = "Project %s command (command_permissions)")' % (tokens, kind))
+
+
+def mirror_lines(prefixes):
+    if not prefixes:
+        return ()
+    return (MIRROR_HEADER,) + tuple(rule_line(kind, prefix) for kind, prefix in prefixes)
+
+
+def compose(block, project_lines, project_path):
+    """Return (output lines, lines kept outside on a first conversion)."""
+    wrapped = (BEGIN_MARKER,) + block + (END_MARKER,)
+    markers = find_markers(project_lines, project_path)
+    if markers is not None:
+        begin, end = markers
+        return project_lines[:begin] + wrapped + project_lines[end + 1:], ()
+    block_set = set(block)
+    kept = tuple((number, line) for number, line in enumerate(project_lines, 1) if line not in block_set)
+    return wrapped + tuple(line for _, line in kept), kept
+
+
+def build(skeleton_path, project_path, config_path):
+    block = skeleton_block(skeleton_path)
+    project_text = read_text(project_path)
+    block = block + mirror_lines(permission_prefixes(config_path))
+    lines, kept = compose(block, split_lines(project_text), project_path)
+    return "".join(line + "\n" for line in lines), project_text, kept
+
+
+USAGE = "usage: codex-block [--check] <skeleton-rules> <project-rules> <project.json>"
+
+
+def run(argv):
+    check = bool(argv) and argv[0] == "--check"
+    args = argv[1:] if check else argv
+    if len(args) != 3 or any(a.startswith("-") for a in args):
+        raise BlockError(USAGE)
+    output, current, kept = build(*args)
+    if check:
+        if output == current:
+            return EXIT_OK
+        print("codex-block: %s differs from the skeleton block and the generated mirror" % args[1])
+        return EXIT_DIFFERENT
+    for number, line in kept:
+        print("codex-block: kept outside the block (%s:%d): %s" % (args[1], number, line), file=sys.stderr)
+    sys.stdout.write(output)
+    return EXIT_OK
+
+
+def main(argv):
+    try:
+        return run(argv)
+    except BlockError as err:
+        print("codex-block: %s" % err, file=sys.stderr)
+    except OSError as err:
+        print("codex-block: %s: %s" % (err.filename or "", err.strerror), file=sys.stderr)
+    return EXIT_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
