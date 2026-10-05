@@ -84,10 +84,10 @@ jobs:
                 "*": "deny",
                 "bash": {
                   "*": "deny"
-                  , "npm test *": "allow"
-                  , "npx vitest run *": "allow"
-                  , "npm run build *": "allow"
-                  , "npm run lint *": "allow"
+                  , "npm test*": "allow"
+                  , "npx vitest run*": "allow"
+                  , "npm run build*": "allow"
+                  , "npm run lint*": "allow"
                 }
               }
             }

@@ -279,7 +279,7 @@ for name in ("placeholder", "node", "multi", "tricky"):
     expect(granted == exp, "%s: --allowedTools reads back as the base list plus one Bash(<prefix>:*) per permission" % name)
     oc = json.loads(steps(wf, "agent-opencode")[-1]["env"]["OPENCODE_CONFIG_CONTENT"])
     bash = list(oc["permission"]["bash"].items())
-    exp = [("*", "deny")] + [("%s *" % p, "allow") for k in ("test", "build", "lint") for p in perms.get(k, [])]
+    exp = [("*", "deny")] + [("%s*" % p, "allow") for k in ("test", "build", "lint") for p in perms.get(k, [])]
     expect(bash == exp, "%s: the OpenCode bash policy is valid JSON, deny first, one allow per permission" % name)
     env = wf["jobs"]["agent"]["env"]
     flag = "configured" if want("implementer") else "placeholder"
