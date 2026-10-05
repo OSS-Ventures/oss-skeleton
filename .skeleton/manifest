@@ -1,9 +1,14 @@
 # What .skeleton/sync moves into a project, and who owns it afterwards.
 # `owned <path>`: overwritten on every sync, never edited in the project.
 # `seeded <path>`: copied once when absent, the project's from then on.
+# `rendered <path>`: generated from .skeleton/templates/<path> and the project's
+#   .skeleton/project.json on every sync; `make skeleton-render` regenerates it.
+# `merged-settings <path>`: the project's; the sync adds the entries
+#   .skeleton/required-settings.json requires, never removing one.
+# `merged-codex <path>`: the project's, around a skeleton block the sync replaces.
 # A trailing slash or a glob expands to every tracked file it matches; seeded
-# wins over an owned pattern that also matches. AGENTS.md is handled apart:
-# only its marked block is the skeleton's.
+# and the generated kinds win over an owned pattern that also matches.
+# AGENTS.md is handled apart: only its marked block is the skeleton's.
 
 owned .skeleton/
 owned skeleton.mk
@@ -33,15 +38,16 @@ owned docs/secret-dump-guard.md
 seeded Makefile
 seeded CLAUDE.md
 seeded .gitignore
-seeded .claude/settings.json
+merged-settings .claude/settings.json
 seeded .codex/config.toml
-seeded .codex/rules/default.rules
+merged-codex .codex/rules/default.rules
 seeded .github/agent-allowed-paths
 seeded .github/agent-denied-names
 seeded .github/agent-integrator-paths
 seeded .github/agent-openrouter-models
 seeded .github/agent-migrations
 seeded .github/agent-review-classes
-seeded .github/workflows/gate.yml
-seeded .github/workflows/agent-implement.yml
+seeded .skeleton/project.json
+rendered .github/workflows/gate.yml
+rendered .github/workflows/agent-implement.yml
 seeded .github/workflows/agent-warmup.yml
