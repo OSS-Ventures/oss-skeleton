@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Close what a merge finished, where GitHub's own closing keywords stop short.
+
+    python3 -I .github/agent-close-done-issues refs            (body on stdin)
+        Prints every issue number a closing keyword names, one per line.
+        GitHub closes only the first of `Closes #1, #2 and #3`; this reads the
+        whole list.
+
+    python3 -I .github/agent-close-done-issues close <n>...
+        Env: GH_REPO, PR (optional, named in the comment). Closes each open
+        issue, then closes its parent epic once every sub-issue of that epic,
+        and every same-repository issue its `## Tasks` lists, is closed as
+        completed — the union the lane counts (agent-plan-epic's
+        epic_left_open), read here through its own listed_refs. A lot closed
+        by hand or by a `Refs` pull request leaves its epic open otherwise. A
+        Tasks line in another repository does not block. An issue whose state
+        cannot be read is reported and left alone; the exit is non-zero so the
+        run shows red.
+
+    Code spans, fenced blocks and HTML comments are dropped before the
+    keywords are read, as GitHub reads none inside them.
+
+Run by .github/workflows/close-done-issues.yml; docs/agent-loop.md § Closing
+the issue. Ported from vela.
+"""
+import importlib.util
+import json
+import os
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+# agent-plan-epic's `## Tasks` reader, loaded by path from this script's own
+# directory, which python3 -I leaves off sys.path; it loads agent-neutralise
+# beside it in turn, so the workflow's sparse checkout lists all three.
+sys.dont_write_bytecode = True  # no __pycache__ left under .github/
+_LOADER = SourceFileLoader("agent_plan_epic", str(Path(__file__).resolve().with_name("agent-plan-epic")))
+plan_epic = importlib.util.module_from_spec(importlib.util.spec_from_loader(_LOADER.name, _LOADER))
+_LOADER.exec_module(plan_epic)
+
+KEYWORD = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+"
+    r"(#\d+(?:[ \t]*(?:,[ \t]*(?:(?:\band\b|\bet\b|&)[ \t]*)?|(?:\band\b|\bet\b|&)[ \t]*)#\d+)*)",
+    re.IGNORECASE)
+
+
+FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+
+
+def without_fences(body):
+    """The body with every fenced block dropped: a fence closes on a line of at
+    least as many of the same character, or runs to the end, as GitHub reads it."""
+    kept, fence = [], None
+    for line in body.split("\n"):
+        if fence is None:
+            opening = FENCE_OPEN.match(line)
+            if opening:
+                fence = opening.group(1)
+            else:
+                kept.append(line)
+        elif re.match(r"^ {0,3}%s%s*[ \t]*$" % (re.escape(fence), re.escape(fence[0])), line):
+            fence = None
+    return "\n".join(kept)
+
+
+def readable(body):
+    """What GitHub reads keywords in: no fenced block, code span or HTML comment."""
+    return COMMENT.sub(" ", CODE_SPAN.sub(" ", without_fences(body.replace("\r", ""))))
+
+
+def refs(body):
+    seen = []
+    for group in KEYWORD.findall(readable(body)):
+        for n in re.findall(r"#(\d+)", group):
+            if int(n) not in seen:
+                seen.append(int(n))
+    return seen
+
+
+def run_gh(*args):
+    out = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip()[:200])
+    return out.stdout
+
+
+def gh(*args):
+    """A `gh api` call, whose answer is JSON; `gh issue close` prints prose and goes through run_gh."""
+    text = run_gh("api", *args)
+    try:
+        return json.loads(text) if text.strip() else None
+    except ValueError as exc:
+        raise RuntimeError("gh api %s answered no JSON" % args[0]) from exc
+
+
+def close(repo, number, why):
+    run_gh("issue", "close", str(number), "--repo", repo, "--reason", "completed", "--comment", why)
+
+
+def completed(issue):
+    return not issue.get("pull_request") and issue.get("state") == "closed" \
+        and issue.get("state_reason") == "completed"
+
+
+def epic_done(repo, epic):
+    """Every sub-issue and every `## Tasks` issue of the epic is closed as
+    completed. Closed as not planned or a duplicate is not delivered, as
+    agent-plan-epic's settle() reads such a blocker, and a Tasks line it cannot
+    read as this repository's issue is a doubt that keeps the epic open, as the
+    lane writes `Refs` for it."""
+    subs = gh("repos/%s/issues/%d/sub_issues?per_page=100" % (repo, epic))
+    if not subs or not all(completed(s) for s in subs):
+        return False
+    body = gh("repos/%s/issues/%d" % (repo, epic)).get("body") or ""
+    tasks, unreadable = plan_epic.listed_refs(body, repo)
+    if unreadable:
+        return False
+    known = {s.get("number") for s in subs} | {epic}
+    return all(completed(gh("repos/%s/issues/%d" % (repo, n))) for n in tasks if n not in known)
+
+
+def parent_epic(repo, number):
+    try:
+        data = gh("repos/%s/issues/%d/parent" % (repo, number))
+    except RuntimeError as exc:
+        if "404" in str(exc) or "Not Found" in str(exc):
+            return None
+        raise
+    own = "/repos/%s" % repo.lower()
+    if str(data.get("repository_url", "")).lower().rstrip("/").endswith(own):
+        return data
+    return None
+
+
+def main(argv):
+    if argv[:1] == ["refs"]:
+        print("\n".join(str(n) for n in refs(sys.stdin.read())))
+        return 0
+    if argv[:1] != ["close"]:
+        sys.exit(__doc__)
+    repo, pr = os.environ["GH_REPO"], os.environ.get("PR")
+    by = "the merge of #%s" % pr if pr else "the close of #%s" % (argv[1:2] or ["?"])[0]
+    failed, epics = False, set()
+    for number in [int(a) for a in argv[1:]]:
+        try:
+            issue = gh("repos/%s/issues/%d" % (repo, number))
+            if issue.get("pull_request"):
+                continue
+            if issue["state"] == "open":
+                close(repo, number, "Closed by %s, which names it with a closing keyword." % by)
+                print("closed #%d" % number)
+            parent = parent_epic(repo, number)
+            if parent and parent["state"] == "open":
+                epics.add(parent["number"])
+        except (RuntimeError, KeyError, subprocess.TimeoutExpired) as exc:
+            print("::warning::#%d not handled: %s" % (number, exc))
+            failed = True
+    for epic in sorted(epics):
+        try:
+            if epic_done(repo, epic):
+                close(repo, epic, "Every issue this epic lists is closed (last one via %s)." % by)
+                print("closed epic #%d" % epic)
+        except (RuntimeError, AttributeError, subprocess.TimeoutExpired) as exc:
+            print("::warning::epic #%d not handled: %s" % (epic, exc))
+            failed = True
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
