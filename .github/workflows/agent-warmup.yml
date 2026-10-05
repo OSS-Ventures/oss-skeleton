@@ -6,10 +6,11 @@
 # the time an `agent:go` label lands, instead of opening on that run.
 #
 # Cost: one `max_tokens: 1` call per configured slot and model per run, on
-# the lane's two pinned models (AGENT_DEV_MODEL and AGENT_REVIEW_MODEL below,
-# route's in agent-implement.yml — agent-workflows.test.sh checks they
-# agree), sent by the same script agent-implement.yml uses to pick a token,
-# in `--probe-only` mode: it writes a row per slot and model to the job
+# the lane's two pinned models, both always (AGENT_DEV_MODEL and
+# AGENT_REVIEW_MODEL below, route's in agent-implement.yml — route's pick
+# probes the one its run's `implementer` step chose, and
+# agent-workflows.test.sh checks these two equal route's), sent by the same
+# script agent-implement.yml uses to pick a token, in `--probe-only` mode: it writes a row per slot and model to the job
 # summary and chooses nothing. AGENT_RUNTIME is `claude` because that is the
 # runtime requiring both. With no slot configured it prints a line and exits 0.
 #
