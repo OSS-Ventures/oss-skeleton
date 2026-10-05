@@ -83,7 +83,7 @@ jobs:
       #  project pins, not the runner's defaults>
       # After the toolchain setup, not before: `actions/setup-python` changes
       # which `python3` later steps resolve to, so installing here targets the
-      # interpreter `make all` (via `harness` in its PARALLEL) actually runs
+      # interpreter `make all` (via `harness-linux` in its PARALLEL) actually runs
       # under. Installed before it, on a project that added setup-python at the
       # placeholder above, PyYAML lands in the interpreter setup-python just
       # replaced and `import yaml` fails again under the one that replaced it.
