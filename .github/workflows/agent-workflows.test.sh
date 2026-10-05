@@ -2590,9 +2590,14 @@ JOB_EFFORT = dict({"agent": "IMPLEMENTER_EFFORT"}, **{n: REVIEW_EFFORT for n in 
 # against it. A review's 150: one review finished in 67 turns against a cap
 # of 60 and was thrown away. A referee's 150: it reads every finding's code
 # and runs its tests, and the downstream-project port's run 37164581667 had one finish in
-# 104 turns of 100.
+# 104 turns of 100. The implementer's 150, and each lot builder's: the downstream-project
+# port's run 37284319770 (Opus, a RED run owed) stopped on error_max_turns at
+# 81 of 80 with its patch complete but no RED run recorded and no body
+# written; 80 had replaced 40 after a run was failed at 43. One number for
+# all three, read by TURNS here and by EPIC_AGENT_MAX_TURNS below.
 SANDBOX_MAX_TURNS = 150
-TURNS = dict({"agent": 80, "agent-epic": 400}, **{n: 150 for n in REVIEW_JOBS},
+IMPLEMENTER_MAX_TURNS = 150
+TURNS = dict({"agent": IMPLEMENTER_MAX_TURNS, "agent-epic": 400}, **{n: 150 for n in REVIEW_JOBS},
              **{n: SANDBOX_MAX_TURNS for n in SANDBOX_JOBS})
 # Each job's limit, and each implementer's model step's own, at least
 # SALVAGE_MARGIN below it: a job stopped at its limit runs no later step, so
@@ -2661,7 +2666,8 @@ EPIC_AGENT_KEYS = {"lot-builder": {"description", "prompt", "effort", "model", "
                    "lot-builder-opus": {"description", "prompt", "effort", "model", "maxTurns"},
                    "lot-reviewer": {"description", "prompt", "effort", "model", "maxTurns", "tools"}}
 EPIC_AGENT_EFFORT = {"lot-builder": DEV_EFFORT, "lot-builder-opus": REVIEW_EFFORT, "lot-reviewer": REVIEW_EFFORT}
-EPIC_AGENT_MAX_TURNS = {"lot-builder": 80, "lot-builder-opus": 80, "lot-reviewer": 30}
+EPIC_AGENT_MAX_TURNS = {"lot-builder": IMPLEMENTER_MAX_TURNS, "lot-builder-opus": IMPLEMENTER_MAX_TURNS,
+                        "lot-reviewer": 30}
 # The orchestrator's rule for picking a builder, read off the fact route
 # already computed per lot (plan.json's `reproduction`), never re-parsed.
 EPIC_BUILDER_CHOICE = ('lot-builder-opus for a lot whose entry in .agent/plan.json has '
@@ -2924,8 +2930,8 @@ if "agent-epic" in grants:
         spec = spec if isinstance(spec, dict) else {}
         n_turns = spec.get("maxTurns")
         check(set(spec) == want_keys
-              and isinstance(n_turns, int) and 0 < n_turns <= EPIC_AGENT_MAX_TURNS[aname],
-              "sub-agent `%s` has exactly its keys and at most %d turns"
+              and isinstance(n_turns, int) and n_turns == EPIC_AGENT_MAX_TURNS[aname],
+              "sub-agent `%s` has exactly its keys and %d turns"
               % (aname, EPIC_AGENT_MAX_TURNS[aname]))
         check(spec.get("model") == EPIC_AGENT_ROLE[aname],
               "sub-agent `%s` runs its role's model, %s (%r)"
