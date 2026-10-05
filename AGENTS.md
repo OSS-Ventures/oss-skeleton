@@ -205,7 +205,7 @@ Nothing is merged by hand, because every file has one owner, and
 
 | Kind | On a sync | In the project |
 | ---- | --------- | -------------- |
-| **owned** — hooks, launchers, agents, skills, the lane's scripts and suites, the repository checks in `.github/scripts/`, `agent-resync.yml`, `skeleton.mk`, the skeleton's docs, `docs/decisions.md` included | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream |
+| **owned** — hooks, launchers, agents, skills, the lane's scripts and suites, the repository checks in `.github/scripts/`, `agent-resync.yml` and `close-done-issues.yml`, `skeleton.mk`, the skeleton's docs, `docs/decisions.md` included | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream |
 | **seeded** — `Makefile`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json`, `.codex/`, the lane's allowlists and migration list, every other workflow | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
@@ -245,7 +245,10 @@ The bounds, stated rather than discovered:
   filled, and the referees' unless the review cycles are off
   (`docs/agent-loop.md` § Upgrading a synced project). `agent-resync.yml`
   carries no toolchain and is owned, so it arrives whole, and runs nothing
-  until `AGENT_APP_CLIENT_ID` is set.
+  until `AGENT_APP_CLIENT_ID` is set; `close-done-issues.yml` is owned for the
+  same reason and needs nothing set. The `Makefile` is seeded too, so its
+  `PARALLEL` naming `harness-linux` in place of `harness` (§ Gate) is a hand
+  diff.
 - **`.claude/settings.json` is seeded**, so the secret-dump guard arrives
   without its registration or its `Read` deny rules: an installed, inert
   guard. `make doctor` fails until the project adds the registration from the
@@ -325,8 +328,11 @@ non-trivial code.
 (`/specify`, `.claude/skills/specify/`): brainstorm, the plan in lots, the Codex
 challenge, then a fresh sub-agent auditing that nothing the human asked for was
 dropped, then the epic and one issue per lot in the brief the agent lane
-accepts, labelled `epic` and `lot` — and a question whether to apply `agent:go`,
-which it never applies unasked. Every decision in the plan was already the
+accepts, labelled `epic` and `lot` — refused before the first is filed when two
+lots own a common file, which the lane would refuse too — then a second fresh
+sub-agent, the built-in read-only `Plan` on Sonnet, auditing the issues as
+filed against the human's own words, and a question whether to apply
+`agent:go`, which it never applies unasked. Every decision in the plan was already the
 human's while brainstorming, so filing it needs no second sign-off; the label
 does, because it spends model time on the body as it stands. The audit is a
 separate step from the challenge because the two ask different questions: the challenge attacks the design, the
@@ -743,9 +749,9 @@ repo cares most about preventing.
 **Two files, two owners.** The `Makefile` is the project's: `PARALLEL` and the
 step targets below, each a placeholder until filled in. It includes
 `skeleton.mk`, which is the skeleton's and holds the machinery — `all`,
-`gate-ready`, `doctor`, `harness`, the `lot` targets of step 1 and the two
-repository checks below — so a sync updates it without touching a project
-command.
+`gate-ready`, `doctor`, `harness`, `harness-linux`, the `lot` targets of step 1
+and the two repository checks below — so a sync updates it without touching a
+project command.
 
 | Step     | Command                        |
 | -------- | ------------------------------ |
@@ -754,11 +760,12 @@ command.
 | Tests    | `make test`                    |
 | Coverage | `make coverage`                |
 | IaC      | `make iac` — `fmt -check` + `validate` |
-| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them |
+| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them; native, and the target CI's `harness` job runs |
+| Harness under Linux | `make harness-linux` — `make harness` natively on a Linux host, and elsewhere in a digest-pinned `ubuntu:24.04` container: Docker required on a Mac, a refusal without it |
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
-| **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness as shipped |
+| **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness under Linux as shipped |
 
 `Tests` is absent from `make all` on purpose: `Coverage` runs the same suite with
 the threshold attached, so listing both would run it twice. `Tests` is for the
@@ -766,6 +773,19 @@ tight loop of step 3, where the coverage pass is dead weight.
 
 The individual rows are for the tight loop while writing; `make all` is what
 authorises a commit.
+
+**`make all` runs the guard suites under Linux; `make harness` stays native.**
+Linux caps a single argv string (`MAX_ARG_STRLEN`) where macOS caps only the
+argv as a whole, so a suite can pass on a Mac and fail on CI's Ubuntu runner, and the gate
+that authorises a commit would have run it on the wrong kernel. On a Linux host
+— CI, the lane's final gate — `harness-linux` runs `make harness` directly,
+since that is already the kernel in question. Elsewhere it builds the image
+`.github/scripts/harness-linux.Dockerfile` describes, layer-cached, and runs
+the suites in it by the image ID the build printed, never by the tag every
+worktree of the clone shares. No Docker, or a daemon that does not answer, is a
+refusal naming `make harness`, never a fallback to the native run, which would
+report green over exactly the check that did not run. `docs/decisions.md` has
+the reasoning.
 
 **`make all` runs once per commit, at step 7.** Not at step 3, not after each
 review fix. Once, on the tree being committed — that is the only run whose result
@@ -806,8 +826,9 @@ The `Makefile` ships with every **placeholder** target failing until it is
 filled in, and `make all` on a fresh clone is red on purpose. A gate that passes
 because nobody wrote it yet is exactly the "unrun gate reported as green" above,
 and a red one is the correct answer to "is this project's gate ready?".
-`harness` is the one target that needs no filling in — it runs this repo's own
-guard suites — so it is green from the first copy.
+`harness` and `harness-linux` are the targets that need no filling in — they run
+this repo's own guard suites — so they are green from the first copy, the
+second wherever Docker runs or the host is Linux.
 
 **On this skeleton itself, `make harness` green authorises a commit**; `make all`
 is still run at step 7 and reported red on the unfilled placeholders, as designed.
@@ -1594,8 +1615,10 @@ being laundered into an issue body and executed.
 
 **Everything is decided before any model runs.** A first job, `route`, runs no
 model and no project code: it reads the labels, the credentials, the review
-loop's bounds, the epic plan, the issue contract and the lane's readiness, and
-only then picks the token slot.
+loop's bounds, the epic plan, the issue contract and the lane's readiness,
+chooses the implementer's model — the review model for an issue owing a RED
+run, the dev model otherwise (`docs/agent-loop.md` § Which model runs where) —
+and only then picks the token slot.
 Every refusal there is reported on the issue as costing no model time.
 
 **Nothing is published before it is reviewed, refereed and gated.** A
@@ -1645,13 +1668,18 @@ shared checkout — the lane's one exception to step 2's worktree per lot,
 because the CLI refused every git command issued after a `cd`
 (`docs/agent-loop.md` § Epic mode says what it costs).
 
-**Only the lane's own lines close an issue**, and the rules are in
-`docs/agent-loop.md` § Closing the issue: one issue's pull request carries
-`Closes #<n>`; an epic's closes each lot whose owned paths the patch touches —
-which proves scope, not completion — and closes the epic only when nothing it
-lists is left open; every doubt writes `Refs` with its reason. A run that did
-not finish closes nothing and opens as a draft (`docs/agent-loop.md`
-§ Salvaging an unfinished run).
+**In a lane pull request, only the lane's own lines close an issue**, and the
+rules are in `docs/agent-loop.md` § Closing the issue: one issue's pull request
+carries `Closes #<n>`; an epic's closes each lot whose owned paths the patch
+touches — which proves scope, not completion — and closes the epic only when
+nothing it lists is left open; every doubt writes `Refs` with its reason. A run
+that did not finish closes nothing and opens as a draft (`docs/agent-loop.md`
+§ Salvaging an unfinished run). **After any merge into the default branch**,
+the lane's or a human's, `close-done-issues.yml` closes every issue a
+closing-keyword list names, where GitHub closes only the first, and an epic
+whose sub-issues and `## Tasks` issues are all closed as completed — it reads
+only text GitHub reads, and a doubt leaves the issue open (`docs/agent-loop.md`
+§ After the merge).
 
 ### What replaced the change classes
 
@@ -1685,7 +1713,7 @@ sentence claiming an absent guarantee is the failure § Conventions names first.
 | a pull request opens ready only when review before publish completed — every step succeeded, the final gate passed on what is published, and no `must` or `should` is left unresolved, deferred, unverified, contested at the cap or to a human; whether another cycle is owed is read off the diff by `.github/agent-review-cycle` and the class map, never off the referee; provenance in every envelope, ledger and manifest is stamped by a step that runs no model | whether a referee's fix or refutation is right — a refuted `should` ends on the referee's word, and the reviewers are models; under `AGENT_REVIEW_MAX_CYCLES=0` the cycle-1 findings are reported and not acted on, and do not draft the pull request |
 | a non-empty pull request body from a model step that finished; an unfinished one gets a fixed stand-in line | that the body carries both languages and the three sections |
 | the write boundary below, and in a directory `.github/agent-migrations` lists, added migrations only; for an epic, every path owned by exactly one built lot, listed in `.github/agent-integrator-paths`, or claimed for one lot under the rules of `docs/agent-loop.md` § Epic mode | whether each lot is complete — the lane closes one whose owned paths the patch touches, however much of its brief that is |
-| only the lane's own lines close an issue: the model's closing keywords are neutralised in its text and in every field the lane quotes; the epic closes only when nothing it lists is open as the body is composed | whether anything it lists was reopened before the merge, and every closing form GitHub accepts that the rewrite does not know |
+| only the lane's own lines close an issue from a lane pull request's body: the model's closing keywords are neutralised in its text and in every field the lane quotes; the epic closes only when nothing it lists is open as the body is composed, or later through `close-done-issues.yml` once everything it lists is closed as completed | whether anything it lists was reopened before the merge, and every closing form GitHub accepts that the rewrite does not know |
 | the push and the pull request are the App's, its token minted after every guard has passed, with contents and pull-requests write only; its key is a secret of the `agent-lane` environment, which only `publish` and resync name; resync pushes no merge whose `.github/` differs from the default branch's | that the App, its permissions and the environment are set up as `docs/agent-loop.md` § The GitHub App says |
 | no Anthropic or OpenRouter key shape, verbatim, under `.agent/` or in the patch | anything encoded or split; what the model's grant exposes (`docs/agent-loop.md` § What the model may do) |
 | every model-written body posted on the pull request is neutralised — no image fetched, no raw HTML, no mention that pings | what the text says |

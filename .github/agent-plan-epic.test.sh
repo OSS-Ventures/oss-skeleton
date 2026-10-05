@@ -297,7 +297,7 @@ issues epic \
     "18:$(issue_json 18 'feat: I' 'docs/i.md' none "$TESTS" CLOSED)" \
     "19:$(issue_json 19 'feat: J' 'docs/j.md' 'the pricing decision' "$TESTS")" \
     "20:$(issue_json 20 'feat: K' '.github/workflows/x.yml' none "$TESTS")" \
-    "21:$(issue_json 21 'feat: L' 'src/a/inner.ts' none "$TESTS")" \
+    "21:$(issue_json 21 'feat: L' 'docs/l.md' '#98' "$TESTS")" \
     "22:$(issue_json 22 'feat: M' 'docs/m.md' none "$TESTS")" \
     "23:$(issue_json 23 'feat: N' 'docs/n.md' '#15' "$TESTS")" \
     "24:$(issue_json 24 'fix: O' 'docs/o.md' none "$TESTS"$'\n## Steps to reproduce\nRun x.\n')" \
@@ -330,7 +330,7 @@ check "closed: skipped" skipped epic 18 "closed"
 check "blocked by an open decision: skipped" skipped epic 19 "open decision"
 check "an owned path the write boundary refuses: skipped" skipped epic 20 "write boundary refuses"
 check "…a name agent-denied-names refuses too, under a granted directory" skipped epic 25 "write boundary refuses an owned path (docs/sub/go.mod)"
-check "a path another lot owns: the later lot is skipped" skipped epic 21 "#10 also owns"
+check "blocked by the same open issue as another lot: skipped" skipped epic 21 "blocked by #98"
 check "an agent pull request already open for the lot: skipped" skipped epic 22 "already open"
 check "blocked by a lot that was skipped: skipped too" skipped epic 23 "blocked by #15"
 check "a near-miss reproduction heading on a lot: skipped" skipped epic 24 "not exactly \`## Reproduction\`"
@@ -402,6 +402,42 @@ check "…with its image, HTML and mention inert" \
     bash -c "grep -qF '!\\[x](https://e.invalid/i.png) &lt;img src=x> &lt;picture> @$(printf '\342\200\213')octocat' '$TMP/problemmd.out' && ! grep -qE '(^|[^\\\\])!\\[|<|(^|[^A-Za-z0-9_])@octocat' '$TMP/problemmd.out'"
 check "…and still names the reason" grep -qF "no lot of the epic can be built now: #34 blocked by an open decision" "$TMP/problemmd.out"
 
+# Two lots owning a common file is a plan error, not a lot to drop: skipping
+# the later one ships the epic without it, and the later lot is almost always
+# the integration lot. The whole run refuses before any model; lots whose
+# owns are disjoint still plan.
+fixture epicclash
+echo '[{"number":30},{"number":31},{"number":32}]' > "$TMP/epicclash/sub_issues.json"
+echo '[]' > "$TMP/epicclash/pulls.json"
+issues epicclash \
+    "30:$(issue_json 30 'feat: A' 'src/a/' none "$TESTS")" \
+    "31:$(issue_json 31 'feat: B' 'docs/b.md' none "$TESTS")" \
+    "32:$(issue_json 32 'docs: C' 'docs/c.md,src/a/acceptance.test.ts' '#30,#31' "$TESTS")"
+run epicclash "epic: clash" $'## Tasks\n- [ ] #30 A — agent-ready\n- [ ] #31 B — agent-ready\n- [ ] #32 C — agent-ready\n'
+check "two lots owning a common file refuse the whole epic" refused epicclash
+check "…naming both lots and the path" bash -c "grep -q '^problem=.*#32.*src/a/acceptance.test.ts.*#30' '$TMP/epicclash.out'"
+check "…and saying to give it one owner and label the epic again" bash -c "grep -q '^problem=.*give the file one owner.*label the epic again' '$TMP/epicclash.out'"
+fixture epicdisjoint
+cp "$TMP/epicclash/sub_issues.json" "$TMP/epicclash/pulls.json" "$TMP/epicdisjoint/"
+issues epicdisjoint \
+    "30:$(issue_json 30 'feat: A' 'src/a/' none "$TESTS")" \
+    "31:$(issue_json 31 'feat: B' 'docs/b.md' none "$TESTS")" \
+    "32:$(issue_json 32 'docs: C' 'docs/c.md,src/c/acceptance.test.ts' '#30,#31' "$TESTS")"
+run epicdisjoint "epic: disjoint" $'## Tasks\n- [ ] #30 A — agent-ready\n- [ ] #31 B — agent-ready\n- [ ] #32 C — agent-ready\n'
+check "lots whose owns are disjoint still plan, every one of them" out epicdisjoint "lots=30 31 32"
+# The clash check reads the lots left after the per-lot skips: a lot already
+# closed is delivered, so an open lot owning the same file is no clash.
+fixture epicclosedclash
+cp "$TMP/epicclash/sub_issues.json" "$TMP/epicclash/pulls.json" "$TMP/epicclosedclash/"
+issues epicclosedclash \
+    "30:$(issue_json 30 'feat: A' 'src/a/acceptance.test.ts' none "$TESTS" CLOSED)" \
+    "31:$(issue_json 31 'feat: B' 'docs/b.md' none "$TESTS")" \
+    "32:$(issue_json 32 'docs: C' 'docs/c.md,src/a/acceptance.test.ts' none "$TESTS")"
+run epicclosedclash "epic: closed clash" $'## Tasks\n- [ ] #30 A — agent-ready\n- [ ] #31 B — agent-ready\n- [ ] #32 C — agent-ready\n'
+check "a closed lot owning the file an open lot owns does not refuse the epic: the open lot builds" \
+    out epicclosedclash "lots=31 32"
+check "…and the closed lot is skipped as closed" skipped epicclosedclash 30 "closed"
+
 fixture capped
 cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/epic/pulls.json" "$TMP/capped/"
 run capped "epic: the feature" "$EPIC_BODY" AGENT_MAX_LOTS=2
@@ -468,11 +504,18 @@ check "…a skipped lot is its number and reason only" python3 -I -c 'import jso
 fixture ranked
 echo '[{"number":10},{"number":100},{"number":130},{"number":131}]' > "$TMP/ranked/sub_issues.json"
 issues ranked "10:$(issue_json 10 'x' 'docs/r10.md' none "$TESTS")" "100:$(issue_json 100 'x' 'docs/r100.md' none "$TESTS")" \
-    "130:$(issue_json 130 'x' 'docs/same.md' none "$TESTS")" "131:$(issue_json 131 'x' 'docs/same.md' none "$TESTS")"
+    "130:$(issue_json 130 'x' 'docs/r130.md' none "$TESTS")" "131:$(issue_json 131 'x' 'docs/r131.md' none "$TESTS")"
 run ranked "epic: ranked" $'## Tasks\n- [ ] #100\n- [ ] #10\n- [ ] #131\n- [ ] #130\n' AGENT_MAX_LOTS=1
 check "AGENT_MAX_LOTS keeps the first lot of the checklist, not the lowest number" out ranked "lots=100"
 check "…and marks the later one over the cap" skipped ranked 10 "over the cap of 1"
-check "of two lots owning one path, the later in the checklist is skipped" skipped ranked 130 "#131 also owns"
+fixture rankedclash
+cp "$TMP/ranked/sub_issues.json" "$TMP/rankedclash/"
+issues rankedclash "10:$(issue_json 10 'x' 'docs/r10.md' none "$TESTS")" "100:$(issue_json 100 'x' 'docs/r100.md' none "$TESTS")" \
+    "130:$(issue_json 130 'x' 'docs/same.md' none "$TESTS")" "131:$(issue_json 131 'x' 'docs/same.md' none "$TESTS")"
+run rankedclash "epic: ranked" $'## Tasks\n- [ ] #100\n- [ ] #10\n- [ ] #131\n- [ ] #130\n'
+check "of two lots owning one path, the epic is refused" refused rankedclash
+check "…naming the later lot in the checklist as the one that clashes" \
+    grep -q '^problem=.*lot #130 owns `docs/same.md`, which lot #131 also owns' "$TMP/rankedclash.out"
 run ranked "epic: ranked" $'## Tasks\n- [ ] #10\n- [ ] #100\n' AGENT_MAX_LOTS=1
 check "…while a checklist in number order still keeps the first" out ranked "lots=10"
 
@@ -483,9 +526,13 @@ issues filedir "140:$(issue_json 140 'x' 'src/generated' none "$TESTS")" \
     "141:$(issue_json 141 'x' 'src/generated/' none "$TESTS")" \
     "142:$(issue_json 142 'x' 'src/generated/item.ts' none "$TESTS")" \
     "143:$(issue_json 143 'x' 'src/gen' none "$TESTS")" "144:$(issue_json 144 'x' 'src/genx/' none "$TESTS")"
-run filedir "epic: filedir" $'## Tasks\n- [ ] #140\n- [ ] #141\n- [ ] #142\n- [ ] #143\n- [ ] #144\n' AGENT_MAX_LOTS=9
-check "a file and a directory at one path clash" skipped filedir 141 "#140 also owns"
-check "…as do a file and a path beneath it" skipped filedir 142 "#140 also owns"
+run filedir "epic: filedir" $'## Tasks\n- [ ] #140\n- [ ] #141\n' AGENT_MAX_LOTS=9
+check "a file and a directory at one path clash: the epic is refused" \
+    grep -q '^problem=.*lot #141 owns `src/generated/`, which lot #140 also owns' "$TMP/filedir.out"
+run filedir "epic: filedir" $'## Tasks\n- [ ] #140\n- [ ] #142\n' AGENT_MAX_LOTS=9
+check "…as do a file and a path beneath it" \
+    grep -q '^problem=.*lot #142 owns `src/generated/item.ts`, which lot #140 also owns' "$TMP/filedir.out"
+run filedir "epic: filedir" $'## Tasks\n- [ ] #140\n- [ ] #143\n- [ ] #144\n' AGENT_MAX_LOTS=9
 check "…while \`src/gen\` beside \`src/generated\` and \`src/genx/\` all build" out filedir "lots=140 143 144"
 fixture filedir2
 echo '[{"number":143},{"number":141}]' > "$TMP/filedir2/sub_issues.json"
@@ -670,8 +717,10 @@ issues folded \
     "122:$(issue_json 122 'x' 'src/Index.ts' none "$TESTS")" \
     "123:$(issue_json 123 'x' 'src/c.ts' none "$TESTS")" \
     "124:$(issue_json 124 'x' 'src/ca.ts' none "$TESTS")"
-run folded "epic: folded" $'## Tasks\n- [ ] #120\n- [ ] #121\n- [ ] #122\n- [ ] #123\n- [ ] #124\n' AGENT_MAX_LOTS=9
-check "two lots owning one path in different case: the later is skipped" skipped folded 121 "#120 also owns"
+run folded "epic: folded" $'## Tasks\n- [ ] #120\n- [ ] #121\n' AGENT_MAX_LOTS=9
+check "two lots owning one path in different case: the epic is refused" \
+    grep -q '^problem=.*lot #121 owns `src/A.ts`, which lot #120 also owns' "$TMP/folded.out"
+run folded "epic: folded" $'## Tasks\n- [ ] #120\n- [ ] #122\n- [ ] #123\n- [ ] #124\n' AGENT_MAX_LOTS=9
 check "a lot owning a registry file in different case: skipped" skipped folded 122 "names a registry file"
 check "…while distinct paths all build" out folded "lots=120 123 124"
 

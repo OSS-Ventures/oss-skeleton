@@ -1861,3 +1861,79 @@ right on both sides and wrong where they met:
 The class they share: a value read by two owners with two meanings — a status
 word, an exit code, a file's owner. Each side's suite passed, because each
 tested its own reading.
+
+## Porting vela's lane after its first live runs: a Linux harness, a timeout already wrong, and a closer that misread
+
+Ported from vela `87deb197`, `39a6e40b` and `9f24adaf` (issue #50), each a
+change vela made after review before publish first ran live there. Four
+decisions in it cost something to learn.
+
+**The guard suites run under Linux inside `make all`.** Vela's PR #219 passed
+`make all` on macOS while the same tree's CI `harness` job failed on
+`ubuntu-latest`: `/usr/bin/jq: Argument list too long`. A suite handed `jq` a
+findings array larger than 128 KiB as one argument, and Linux caps a single
+argv string at that size (`MAX_ARG_STRLEN`) where macOS caps only the argv as
+a whole. The fix there fed the array through stdin; the gap it exposed is that
+the gate authorising a commit ran the suites on a kernel CI does not, so the
+class could return in any later suite and pass locally again. So `make all`
+runs `harness-linux` where it ran `harness`, and vela proved it before adopting
+it: with the old argument put back, `make harness` passed and the Linux run
+failed, as CI had. Three choices here:
+
+- **Native on a Linux host**, which vela does not do: the kernel the check
+  exists for is already the host's, and every Linux caller here — `gate.yml`,
+  the lane's final gate — is a CI runner where Docker would only add minutes.
+- **Docker anywhere else, and a refusal without it.** A silent fallback to the
+  native run would print a green `harness-linux` over exactly the check that
+  did not run. `make harness` stays the native target, named in the refusal,
+  for a machine without Docker, whose owner then knows which of the two ran.
+- **The image ID, not the tag.** The tag defaults to the main repository's
+  directory name, so every worktree of a clone shares one cached image, and a
+  build of another worktree's Dockerfile could move it between this build and
+  the run. The run takes the immutable ID `docker build --quiet` printed, and
+  refuses when there is none. The default name is also folded to Docker's
+  reference grammar; a directory such as `repo.` gave an invalid one.
+
+**The final gate's harness limit was wrong on the day it shipped.** Review
+before publish (#47) gave `final-verify`'s `make harness` steps 15 minutes; the
+`make harness` job of #47's own gate run took 20m22s on a GitHub runner (run
+37200912191), and #49's took 16m19s (run 37312428088). The first live run would
+have timed out its gate and opened its pull request as a **Gate failed** draft.
+The Codex challenge of this port's plan found it, not vela. The steps now have
+30, and the jobs 195 and 105 minutes, so the verdict still records after a
+timed-out gate.
+
+**The issue closer's composition defect, found by the assembled review.**
+`close-done-issues` strips code spans before reading closing keywords, as
+GitHub reads none inside code. It stripped them to a space, so `` Fixes `x` #3 ``
+read as `Fixes #3`: a closer GitHub does not honour, and one the lane's
+`neutralised()` correctly leaves alone because a code span stands between verb
+and number. A model-written body could therefore close an issue on merge
+through the workflow, with both sides correct alone — the neutraliser reading
+GitHub's grammar, the closer stripping what GitHub ignores. A stripped
+construct now leaves a word character, which no keyword can cross. The second
+cycle then found the closer's emulation of Markdown list columns wrong both
+ways — a heading ending a list left a code line read, nested items were
+misread. Telling an indented code block from a list continuation needs a
+Markdown parser, so **every line indented four columns or more is dropped**
+instead. That misses a closer written as a nested list item's continuation,
+and the miss is the safe direction: the issue stays open, as without the
+workflow, where a misread one closes an issue nobody closed. The third cycle
+found the same class in fences: a quoted fence at another depth closed one, a
+fence in a list item went unseen, a backtick in an info string flipped which
+side was read — each reading code as a closer. So the body is now cut at its
+first fence marker, in any container: a human closer after a code block is
+missed, the same safe direction. That last fix landed after the three-cycle
+cap, checked by tests built from the reviewer's own inputs.
+
+**The review model builds what owes a reproduction.** On vela's issue #218 the
+dev model edited the code before writing a failing test and never wrote the
+RED run, twice (runs 37138396661 and 37143174673), and Collect refused both
+after the model had been paid for. Whether a RED run is owed is already one
+fact the lane reads off the human-written body, so that fact alone moves an
+issue to the review model at `xhigh`, and an epic lot to `lot-builder-opus`.
+The models stay variables, never literals, and the structural suite runs the
+choosing step rather than reading its text.
+
+**Not ported**: `make lot` migrating the database it clones — the skeleton has
+no database, and a project does it in `LOT_HOOK_CREATE`.

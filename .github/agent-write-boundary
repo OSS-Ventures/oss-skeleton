@@ -1,10 +1,17 @@
 #!/bin/bash
 # The write boundary for the autonomous agent lane (AGENTS.md § Autonomous agent).
 #
-#   <NUL-separated paths on stdin> | agent-write-boundary <allowlist-file>
+#   <NUL-separated paths on stdin> | agent-write-boundary <allowlist-file> [--problem <file>]
 #
 # Exits non-zero if any path is one the project has not explicitly allowed the
-# agent to write.
+# agent to write. With --problem, a refusal of paths also appends one
+# `problem=` line to <file> ($GITHUB_OUTPUT), naming the refused paths for
+# `report` to put on the issue: at most five, each kept only when it is made of
+# path characters alone (see PROBLEM_PATH_RE, PROBLEM_PATH_MAX) and replaced by
+# a placeholder otherwise, since a path is the implementer's text and the line
+# reaches a comment. stderr keeps the full list. The other refusals — no
+# python3, a broken fold, a missing or malformed agent-denied-names, no paths
+# at all — write no problem line: the caller's own failure path reports them.
 #
 # Paths arrive on stdin rather than being read from the index here, because the
 # caller must enumerate them from a THROWAWAY index — see agent-implement.yml.
@@ -36,8 +43,19 @@
 # judges it.
 set -uo pipefail
 
+USAGE="usage: agent-write-boundary <allowlist-file> [--problem <file>]"
 ALLOWLIST=${1:-}
-[ -n "$ALLOWLIST" ] || { echo "usage: agent-write-boundary <allowlist-file>" >&2; exit 2; }
+[ -n "$ALLOWLIST" ] || { echo "$USAGE" >&2; exit 2; }
+PROBLEM_FILE=""
+case $# in
+    1) ;;
+    3) [ "$2" = "--problem" ] && [ -n "$3" ] || { echo "$USAGE" >&2; exit 2; }
+       PROBLEM_FILE=$3 ;;
+    *) echo "$USAGE" >&2; exit 2 ;;
+esac
+PROBLEM_PATHS_SHOWN=5
+PROBLEM_PATH_MAX=120
+PROBLEM_PATH_RE='^[A-Za-z0-9._/@+-]+$'
 [ -f "$ALLOWLIST" ] || { echo "boundary: no allowlist at $ALLOWLIST" >&2; exit 2; }
 
 # Every deny comparison below runs on the path after fold_path: NFKC, then
@@ -222,7 +240,26 @@ while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] && patterns+=("$line")
 done < "$ALLOWLIST"
 
+# One `problem=` line naming the refused paths, appended to $1. See --problem
+# in the header for why a path is shown only when it is plain path characters.
+write_problem() {
+    local named=() path list more
+    for path in "${refused_paths[@]:0:$PROBLEM_PATHS_SHOWN}"; do
+        if [[ ${#path} -le $PROBLEM_PATH_MAX && "$path" =~ $PROBLEM_PATH_RE ]]; then
+            named+=("\`$path\`")
+        else
+            named+=("(a path with other characters)")
+        fi
+    done
+    list=$(printf '%s, ' "${named[@]}")
+    list=${list%, }
+    more=$(( ${#refused_paths[@]} - ${#named[@]} ))
+    [ "$more" -le 0 ] || list="$list and $more more"
+    printf 'problem=the patch writes outside .github/agent-allowed-paths: %s\n' "$list" >> "$1"
+}
+
 refused=()
+refused_paths=()
 allowed=0
 
 while IFS= read -r -d '' path; do
@@ -261,6 +298,7 @@ while IFS= read -r -d '' path; do
     done
     if [ -n "$denied" ]; then
         refused+=("$path  (deny core: $denied)")
+        refused_paths+=("$path")
         continue
     fi
 
@@ -275,6 +313,7 @@ while IFS= read -r -d '' path; do
         allowed=$((allowed + 1))
     else
         refused+=("$path  (not in $ALLOWLIST)")
+        refused_paths+=("$path")
     fi
 done < <(cat)
 
@@ -292,6 +331,7 @@ if [ ${#refused[@]} -gt 0 ]; then
     if [ ${#patterns[@]} -eq 0 ]; then
         echo "  (the allowlist is empty, so every path is refused — see AGENTS.md § Autonomous agent)" >&2
     fi
+    [ -z "$PROBLEM_FILE" ] || write_problem "$PROBLEM_FILE"
     exit 1
 fi
 

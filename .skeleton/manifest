@@ -20,6 +20,7 @@ owned .github/workflows/agent-workflows.test.sh
 owned .github/workflows/agent-regressions.test.py
 # No project toolchain block in it, so it can be owned and overwritten.
 owned .github/workflows/agent-resync.yml
+owned .github/workflows/close-done-issues.yml
 owned docs/agent-loop.md
 owned docs/codex.md
 owned docs/guards.md

@@ -36,9 +36,12 @@ include skeleton.mk
 # attached, so listing both would run it twice. `test` stays for the tight loop
 # of pipeline step 3, where the coverage pass is dead weight.
 #
-# `harness` is present because the guards are code in this repo too, and they
-# travel into every clone. Its suites use mktemp and contend for nothing.
-PARALLEL = harness lint types coverage iac
+# `harness-linux` is the guard suites (`make harness`) run under Linux: natively
+# on a Linux host, in a pinned ubuntu container elsewhere, because the two
+# kernels disagree on limits a guard can hit. The guards are code in this repo
+# too, and they travel into every clone; their suites use mktemp and contend
+# for nothing.
+PARALLEL = harness-linux lint types coverage iac
 
 ## lint: style and static checks
 lint:

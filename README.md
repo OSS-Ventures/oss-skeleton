@@ -48,7 +48,8 @@ has the detail and the bounds.
 
 `make all` is **red on a fresh clone, on purpose** (`AGENTS.md` § Gate): a gate
 that passes because nobody wrote it yet is the failure this repo cares most
-about. `make harness` is the part that is green from day one.
+about. `make harness` is the part that is green from day one; `make all` runs
+it under Linux, in a pinned container on a Mac, so Docker is needed there.
 
 ## Which agents it supports
 
@@ -72,11 +73,12 @@ that only apply to one tool.
 | `AGENTS.md` | The rules — single source of truth. Codex reads it natively; `CLAUDE.md` is a one-line pointer to it |
 | `docs/` | Reference behind the rules: `agent-loop.md` for the agent lane, `codex.md` for the CLI and the plan gate, `decisions.md` for what was tried and replaced |
 | `Makefile` | The project's gate commands; it includes `skeleton.mk` |
-| `skeleton.mk` | `make all` is the gate; `make harness` runs the guard suites; `make doctor` checks the clone is set up |
+| `skeleton.mk` | `make all` is the gate; `make harness` runs the guard suites, and `make harness-linux` runs them under Linux, as `make all` does; `make doctor` checks the clone is set up |
 | `.skeleton/` | `sync` ports the skeleton into a project; `manifest` says what it owns and what it only seeds |
 | `.github/workflows/gate.yml` | CI — calls those two targets, plus an `action pins` job that resolves every action's tag comment |
-| `.github/scripts/` | The repository checks: relative markdown links (`make check-docs`) and action pins (`make check-actions`) |
-| `.github/workflows/agent-*.yml` | The agent lane: one labelled issue becomes one pull request — reviewed by two model families, refereed, fixed and gated before it exists, then opened with the lane's GitHub App so its CI runs, with one synthesis comment saying who found what, `verify-ci` checking its CI started; resync keeps open lane pull requests merged with the default branch |
+| `.github/scripts/` | The repository checks: relative markdown links (`make check-docs`) and action pins (`make check-actions`), and `harness-linux` with its Dockerfile |
+| `.github/workflows/agent-*.yml` | The agent lane: one labelled issue becomes one pull request — reviewed by two model families, refereed, fixed and gated before it exists, then opened with the lane's GitHub App so its CI runs, with one synthesis comment saying who found what, `verify-ci` checking its CI started; a bug to reproduce is built on the review model; resync keeps open lane pull requests merged with the default branch |
+| `.github/workflows/close-done-issues.yml` | After any merge, closes every issue a `Closes #a, #b` list names and an epic whose listed issues are all done — the cases GitHub's own keywords miss |
 | `.github/agent-*` | The lane's scripts and data — the write boundary, the migration check that holds listed directories to added files only, and review before publish's classifier, stamp, synthesis and the class map a project tunes |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge; `.claude/settings.json` also denies `Read` on credential paths |
