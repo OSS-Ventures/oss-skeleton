@@ -120,9 +120,9 @@ STEP_PROMISES = {
     "referee-c3": "c3/fix-ledger.json",
     "review-conflict": "conflict/opus/envelope.json",
 }
-# A review job on the review model fails when its review did not finish, or
-# finished without an envelope its stamp accepts: either way none of its
-# findings is stamped, which a bare "failed" does not say.
+# A review job on the review model can fail before its stamp, at it, or after a
+# stamp that accepted the envelope: in every case none of its findings reaches
+# this comment, which a bare "failed" does not say.
 OPUS_REVIEWS = ("review-c1", "review-c2", "review-c3", "review-conflict")
 
 # The one reviewer id each input path may hold: a document under another
@@ -470,8 +470,8 @@ def not_reviewed(inputs):
     items = []
     for step, result in sorted(inputs.steps.items()):
         if result == "failure" and step in OPUS_REVIEWS:
-            items.append("- Step %s failed: the review did not finish with an envelope its stamp accepts, so it "
-                         "stamped no findings and what it was handed went unreviewed by it." % code(step))
+            items.append("- Step %s failed: none of its findings reached this comment, so what it was handed "
+                         "went unreviewed by it." % code(step))
         elif result in ("failure", "cancelled"):
             items.append("- Step %s %s." % (code(step), "failed" if result == "failure" else "was cancelled"))
         elif result == "success" and step in STEP_PROMISES and not (inputs.root / STEP_PROMISES[step]).exists():

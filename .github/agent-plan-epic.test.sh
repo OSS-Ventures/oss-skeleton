@@ -425,6 +425,18 @@ issues epicdisjoint \
     "32:$(issue_json 32 'docs: C' 'docs/c.md,src/c/acceptance.test.ts' '#30,#31' "$TESTS")"
 run epicdisjoint "epic: disjoint" $'## Tasks\n- [ ] #30 A — agent-ready\n- [ ] #31 B — agent-ready\n- [ ] #32 C — agent-ready\n'
 check "lots whose owns are disjoint still plan, every one of them" out epicdisjoint "lots=30 31 32"
+# The clash check reads the lots left after the per-lot skips: a lot already
+# closed is delivered, so an open lot owning the same file is no clash.
+fixture epicclosedclash
+cp "$TMP/epicclash/sub_issues.json" "$TMP/epicclash/pulls.json" "$TMP/epicclosedclash/"
+issues epicclosedclash \
+    "30:$(issue_json 30 'feat: A' 'src/a/acceptance.test.ts' none "$TESTS" CLOSED)" \
+    "31:$(issue_json 31 'feat: B' 'docs/b.md' none "$TESTS")" \
+    "32:$(issue_json 32 'docs: C' 'docs/c.md,src/a/acceptance.test.ts' none "$TESTS")"
+run epicclosedclash "epic: closed clash" $'## Tasks\n- [ ] #30 A — agent-ready\n- [ ] #31 B — agent-ready\n- [ ] #32 C — agent-ready\n'
+check "a closed lot owning the file an open lot owns does not refuse the epic: the open lot builds" \
+    out epicclosedclash "lots=31 32"
+check "…and the closed lot is skipped as closed" skipped epicclosedclash 30 "closed"
 
 fixture capped
 cp "$TMP/epic/sub_issues.json" "$TMP/epic/issues.json" "$TMP/epic/pulls.json" "$TMP/capped/"
