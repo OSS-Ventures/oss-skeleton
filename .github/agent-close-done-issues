@@ -19,10 +19,10 @@
         issue whose state cannot be read is reported and left alone; the exit
         is non-zero so the run shows red.
 
-    Code spans, fenced blocks, HTML comments and every line indented four
-    columns or more are dropped before the keywords are read, as GitHub reads
-    none inside code, and never so as to join a keyword to a number they stood
-    between. Doubt drops: a missed closer leaves an issue open, as it would be
+    Code spans, HTML comments, every line indented four columns or more, and
+    everything from the first fence marker on are dropped before the keywords
+    are read, as GitHub reads none inside code, and never so as to join a
+    keyword to a number they stood between. Doubt drops: a missed closer leaves an issue open, as it would be
     without this workflow; a wrongly read one closes an issue nobody closed.
 
 Run by .github/workflows/close-done-issues.yml; docs/agent-loop.md § Closing
@@ -51,7 +51,7 @@ KEYWORD = re.compile(
     re.IGNORECASE)
 
 
-FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+FENCE_MARK = re.compile(r"`{3,}|~{3,}")
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 QUOTE_MARKS = re.compile(r"^(?: {0,3}> ?)*")
@@ -68,26 +68,19 @@ def indent_of(text):
 
 
 def without_blocks(body):
-    """The body with every fenced block and every line indented four columns or
-    more blanked out, line for line, inside a blockquote too. A fence closes on
-    a line of at least as many of the same character, or runs to the end. An
-    indented line may be an indented code block or a list continuation, and
-    only a Markdown parser can tell which: it is never read, since a closer
-    missed leaves an issue open, as without this workflow, and one read here
-    may be code GitHub ignores."""
-    kept, fence = [], None
+    """The body cut at its first line holding a fence marker (a run of three
+    backticks or tildes, in any container), with every line indented four
+    columns or more blanked out, line for line. Where a fence ends depends on
+    the container it sits in, and an indented line may be code or a list
+    continuation: only a Markdown parser can tell either, and a guess read
+    wrong reads code as a closer. So neither is read: a missed closer leaves an
+    issue open, as without this workflow, and the lane's own lines come before
+    the model's text."""
+    kept = []
     for line in body.split("\n"):
+        if FENCE_MARK.search(line):
+            break
         content = line[QUOTE_MARKS.match(line).end():]
-        if fence is not None:
-            if re.match(r"^ {0,3}%s%s*[ \t]*$" % (re.escape(fence), re.escape(fence[0])), content):
-                fence = None
-            kept.append("")
-            continue
-        opening = FENCE_OPEN.match(content)
-        if opening:
-            fence = opening.group(1)
-            kept.append("")
-            continue
         kept.append("" if content.strip() and indent_of(content) >= CODE_INDENT else line)
     return "\n".join(kept)
 
