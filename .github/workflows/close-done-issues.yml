@@ -1,0 +1,70 @@
+# Closes what a merge finished where GitHub's own keywords stop short: every
+# issue of a `Closes #1, #2` list (GitHub closes only the first), and an epic
+# once its last sub-issue is closed as completed, by a merge or by hand. The
+# logic and its tests are .github/agent-close-done-issues (its suite also holds
+# this file's structure); docs/agent-loop.md § Closing the issue. Ported from
+# downstream-project.
+#
+# No model, no secret, no App: the job token alone, holding issues: write and
+# contents: read. Nothing from the pull request is executed — the script is
+# read from the default branch, the body reaches it on stdin through env.
+#
+# On a merged pull request from a fork, GitHub hands the job a read-only token
+# whatever `permissions:` asks, so every close fails and the run goes red: close
+# those issues by hand. Lane pull requests come from this repository and are
+# unaffected.
+name: Close done issues
+
+# A trigger cannot name the default branch, so every closed pull request
+# starts a run and the job's `if` keeps only a merge into the default branch.
+# An issue closed by hand or by GitHub's own keyword starts one too, so its
+# epic closes once its last lot does.
+on:
+  pull_request:
+    types: [closed]
+  issues:
+    types: [closed]
+
+permissions: {}
+
+# One group per pull request or issue: a single shared group keeps one pending
+# run and silently cancels the older one, which could leave an epic open. The
+# script reads state before closing, so two runs racing on one epic are safe.
+concurrency:
+  group: close-done-issues-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  close:
+    if: github.event_name == 'issues' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # The default branch's copy of the script, never the pull request's:
+      # sparse to it and the two files it loads by path (agent-plan-epic's
+      # `## Tasks` reader, and the neutraliser that loads), no credential left.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            .github/agent-close-done-issues
+            .github/agent-plan-epic
+            .github/agent-neutralise
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Close the named issues and any epic they finish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          if [ -n "$ISSUE" ]; then numbers=$ISSUE
+          else numbers=$(printf '%s' "$PR_BODY" | python3 -I .github/agent-close-done-issues refs); fi
+          [ -n "$numbers" ] || { echo "nothing to close"; exit 0; }
+          # shellcheck disable=SC2086 # one number per word, by construction
+          python3 -I .github/agent-close-done-issues close $numbers

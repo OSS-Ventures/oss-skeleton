@@ -390,6 +390,75 @@ else
 fi
 
 echo
+echo "agent-write-boundary — the problem line a refusal hands report"
+
+# Its own allowlist: an earlier section leaves $ALLOW granting docs/ alone.
+P_ALLOW="$TMP/problem-allow"
+printf 'src/\ntests/\ndocs/\n' > "$P_ALLOW"
+
+# problem_case <label> <expected problem file content, or empty for none> <paths…>
+problem_case() {
+    local label=$1 want=$2; shift 2
+    : > "$TMP/problem"
+    printf '%s\0' "$@" | "$BOUNDARY" "$P_ALLOW" --problem "$TMP/problem" >/dev/null 2>&1
+    local got
+    got=$(cat "$TMP/problem")
+    if [ "$got" = "$want" ]; then
+        echo "  ok   $label"; pass=$((pass + 1))
+    else
+        echo "  FAIL $label (got: $got)"; fail=$((fail + 1))
+    fi
+}
+PROBLEM_HEAD='problem=the patch writes outside .github/agent-allowed-paths:'
+problem_case "a refusal names the refused path, for report" \
+    "$PROBLEM_HEAD \`vendor/cmd/main.go\`" "src/a.ts" "vendor/cmd/main.go"
+problem_case "a deny-core path is named too" "$PROBLEM_HEAD \`Makefile\`" "Makefile"
+problem_case "a nested tier-two path is named" "$PROBLEM_HEAD \`src/.claude/settings.json\`" "src/.claude/settings.json"
+problem_case "an agent-denied-names path is named" "$PROBLEM_HEAD \`src/x/go.mod\`" "src/x/go.mod"
+problem_case "a path of other characters is never copied into the issue" \
+    "$PROBLEM_HEAD (a path with other characters)" 'vendor/`x` <b>.py'
+problem_case "a non-ASCII path is a placeholder too, even when the fold refuses it" \
+    "$PROBLEM_HEAD (a path with other characters)" "src/AGENTſ.md"
+LONG_PATH="vendor/$(printf 'a%.0s' $(seq 1 113))"
+problem_case "a path of 120 characters is named" "$PROBLEM_HEAD \`$LONG_PATH\`" "$LONG_PATH"
+problem_case "a path over 120 characters is a placeholder" \
+    "$PROBLEM_HEAD (a path with other characters)" "${LONG_PATH}b"
+problem_case "at most five paths are named, and the rest counted" \
+    "$PROBLEM_HEAD \`v/1\`, \`v/2\`, \`v/3\`, \`v/4\`, \`v/5\` and 2 more" \
+    v/1 v/2 v/3 v/4 v/5 v/6 v/7
+problem_case "exactly five paths: no count" \
+    "$PROBLEM_HEAD \`v/1\`, \`v/2\`, \`v/3\`, \`v/4\`, \`v/5\`" v/1 v/2 v/3 v/4 v/5
+problem_case "a clean patch writes no problem" "" "src/a.ts"
+err=$(printf '%s\0' v/1 v/2 v/3 v/4 v/5 v/6 v/7 | "$BOUNDARY" "$P_ALLOW" --problem "$TMP/problem" 2>&1 >/dev/null)
+if [[ "$err" == *"v/6"* && "$err" == *"v/7"* ]]; then echo "  ok   stderr keeps the full list"; pass=$((pass + 1))
+else echo "  FAIL stderr lost a refused path: ${err:0:200}"; fail=$((fail + 1)); fi
+printf 'tail\n' > "$TMP/problem"
+printf 'vendor/x\0' | "$BOUNDARY" "$P_ALLOW" --problem "$TMP/problem" >/dev/null 2>&1
+if [ "$(head -1 "$TMP/problem")" = "tail" ] && [ "$(wc -l < "$TMP/problem")" -eq 2 ]; then
+    echo "  ok   the problem line is appended, never overwriting \$GITHUB_OUTPUT"; pass=$((pass + 1))
+else echo "  FAIL the problem file was overwritten"; fail=$((fail + 1)); fi
+: > "$TMP/problem"
+printf 'vendor/x\0' | "$BOUNDARY" "$P_ALLOW" >/dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 1 ] && [ ! -s "$TMP/problem" ]; then echo "  ok   without --problem: refused as before, nothing written"; pass=$((pass + 1))
+else echo "  FAIL without --problem (rc=$rc, or a problem was written)"; fail=$((fail + 1)); fi
+printf 'src/a.ts\0' | "$BOUNDARY" "$P_ALLOW" >/dev/null 2>&1
+rc=$?
+if [ "$rc" -eq 0 ]; then echo "  ok   without --problem: an allowed path still passes"; pass=$((pass + 1))
+else echo "  FAIL without --problem an allowed path was refused (rc=$rc)"; fail=$((fail + 1)); fi
+usage_case() {  # <label> <args after the allowlist…>
+    local label=$1; shift
+    printf 'vendor/x\0' | "$BOUNDARY" "$P_ALLOW" "$@" >/dev/null 2>&1
+    local rc=$?
+    if [ "$rc" -eq 2 ]; then echo "  ok   $label"; pass=$((pass + 1))
+    else echo "  FAIL $label (expected exit 2, got $rc)"; fail=$((fail + 1)); fi
+}
+usage_case "--problem with no file is a usage error" --problem
+usage_case "--problem with an empty file name is a usage error" --problem ""
+usage_case "an unknown flag is a usage error" --problems "$TMP/problem"
+usage_case "an argument after the problem file is a usage error" --problem "$TMP/problem" extra
+
+echo
 echo "agent-write-boundary — python3 runs isolated"
 # The boundary's cwd is the trusted checkout today, but a merged agent pull
 # request could put a unicodedata.py at its root; run from there it would be

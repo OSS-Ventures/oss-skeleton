@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all doctor gate-ready harness lot lot-list lot-remove check-docs check-actions
+.PHONY: all doctor gate-ready harness harness-linux lot lot-list lot-remove check-docs check-actions
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -52,6 +52,12 @@ doctor:
 	[ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC"; \
 	if [ "$$fail" -eq 0 ]; then echo "✓ clone is set up"; else exit 1; fi
 
+## harness-linux: `make harness` under Linux — natively on a Linux host, in a
+## digest-pinned ubuntu:24.04 container elsewhere, refusing without Docker rather
+## than falling back to this machine's kernel. What `make all` runs.
+harness-linux:
+	@bash $(CURDIR)/.github/scripts/harness-linux
+
 ## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher — plus
 ## the mechanical doc checks pipeline step 6 asks for.
 ## Filled in already; green on a fresh clone, and the one target CI can trust here.
@@ -82,6 +88,8 @@ harness:
 	@bash .github/agent-review-synthesis.test.sh
 	@bash .github/agent-review-render.test.sh
 	@bash .github/agent-review-decide.test.sh
+	@bash .github/agent-close-done-issues.test.sh
+	@bash .github/scripts/harness-linux.test.sh
 	@bash .skeleton/sync.test.sh
 	@.skeleton/sync --check
 	@bash .github/scripts/check-doc-links.test.sh
