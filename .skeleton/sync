@@ -561,9 +561,14 @@ $(cat "$GEN/codex.report")"
     CODEX_REPORT=$(cat "$GEN/codex.report")
 fi
 
-# The merged files the helpers rewrite, refused like every other write.
+# The merged files, refused like every other write — and a symlink on their
+# path refused even when nothing is written: --check refuses it (it would judge
+# a file outside the repository), so passing it here leaves make harness red.
 [ -z "$GEN_SETTINGS" ] || refuse_writes "$SETTINGS"
 [ -z "$GEN_CODEX" ] || refuse_writes "$CODEX"
+for f in ${SETTINGS:+"$SETTINGS"} ${CODEX:+"$CODEX"}; do
+    through_symlink "$f" && die "$f: a symlink sits on its path in the target — sync --check would refuse it; replace the link with the file"
+done
 
 # A failure past this point leaves a half-written tree. It started clean, so
 # git can put it back; say how rather than leave the next run refusing a dirty
