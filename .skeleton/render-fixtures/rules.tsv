@@ -67,6 +67,7 @@ tag-space	toolchain.profiles.base[2].tag: `tag` must match [A-Za-z0-9][A-Za-z0-9
 with-not-object	toolchain.profiles.base[2].with: must be an object
 with-non-string	toolchain.profiles.base[2].with.node-version: must be a string
 with-bad-key	toolchain.profiles.base[2].with: `with` key 'a b' must match [A-Za-z0-9_][A-Za-z0-9_-]*
+with-key-case-duplicate	toolchain.profiles.base[2].with: `with` keys 'Node-Version' and 'node-version' differ only by case: an action reads its inputs case-insensitively
 with-on-run-step	toolchain.profiles.base[2]: unknown key `with`
 run-step-sha	toolchain.profiles.base[2]: unknown key `sha`
 perm-not-object	command_permissions: must be an object
@@ -106,4 +107,5 @@ cache-default-go-case	toolchain.profiles.gate[0].uses: `Actions/Setup-Go` turns 
 cache-default-go-elsewhere	toolchain.profiles.gate[0].uses: `actions/setup-go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
 cache-default-node5	toolchain.profiles.base[2].uses: `actions/setup-node` turns on a cache by default, refused in a profile final-verify runs unless the step sets `package-manager-cache: "false"`
 cache-default-node-untagged	toolchain.profiles.gate[0].uses: `actions/setup-node` turns on a cache by default, refused in a profile final-verify runs unless the step sets `package-manager-cache: "false"`
+cache-default-case-duplicate	toolchain.profiles.gate[0].with: `with` keys 'PACKAGE-MANAGER-CACHE' and 'package-manager-cache' differ only by case: an action reads its inputs case-insensitively
 cache-default-uv	toolchain.profiles.base[2].uses: `astral-sh/setup-uv` turns on a cache by default, refused in a profile final-verify runs unless the step sets `enable-cache: "false"`

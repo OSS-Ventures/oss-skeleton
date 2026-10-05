@@ -5742,6 +5742,20 @@ class RenderedWorkflows(Checker):
                 self.assert_program_fails_with("job `%s` turns on no cache" % name,
                                                extra_argv=("--configured",), rendered=mutate)
 
+    def test_a_gate_step_with_inputs_differing_only_by_case_is_rejected(self):
+        """An action reads its inputs case-insensitively, so `ENABLE-CACHE:
+        "true"` beside `enable-cache: "false"` leaves the cache to GitHub's
+        pick; the configured fixture's distinct keys stay green (the allowed
+        case below)."""
+        def uv_case_twin(w):
+            js = w["jobs"]["final-verify-conflict"]["steps"]
+            at = next(i for i, s in enumerate(js) if s.get("id") == "pins")
+            js.insert(at + 1, {"uses": "astral-sh/setup-uv@" + "c" * 40,
+                               "with": {"enable-cache": "false", "ENABLE-CACHE": "true"}})
+
+        self.assert_program_fails_with("job `final-verify-conflict` turns on no cache",
+                                       extra_argv=("--configured",), rendered=uv_case_twin)
+
     def test_a_default_cache_turned_off_or_a_major_without_one_remains_allowed(self):
         """The configured fixture's base holds setup-go and setup-uv with their
         cache turned off and setup-node v4, which has no default cache: green."""

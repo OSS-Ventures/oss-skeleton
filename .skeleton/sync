@@ -364,8 +364,8 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 # What this run will actually write: every owned path, the seeded ones that are
 # absent (a present one is only compared, so a project's symlink there is its
 # own business), AGENTS.md and the lock. The merged files join once generating
-# them has shown they are written (refuse_writes below): one the helper leaves
-# as it is may be a project's symlink too.
+# them has shown they are written (refuse_writes below), and a symlink on
+# either path is refused there whether or not it is written.
 #
 # `present` is the one test of "already there" — the preflight and the copy
 # both ask it, so no path is judged absent by one and present by the other. A
@@ -418,18 +418,21 @@ refuse_writes "${WRITES[@]}"
 # The fold is ASCII only (LC_ALL=C tr): an accented capital changed alone is
 # outside it, which is why a skeleton path never differs from another by the
 # case of a non-ASCII letter alone. Each list is folded once, not per pair.
+# The merged files are scanned whether or not they will be written: a locked
+# path reclassified as one under another case is the same rename.
 tracked() { [ "$(git -C "$DST" -c core.quotePath=false --literal-pathspecs ls-files -- "$1")" = "$1" ]; }
-WRITES_LOWER=$(printf '%s\n' "${WRITES[@]}" | LC_ALL=C tr 'A-Z' 'a-z')
+NAMED=("${WRITES[@]}" $SETTINGS $CODEX)
+NAMED_LOWER=$(printf '%s\n' "${NAMED[@]}" | LC_ALL=C tr 'A-Z' 'a-z')
 while read -r was path; do
     [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
-    in_list "$path" "${WRITES[@]}" && continue
+    in_list "$path" "${NAMED[@]}" && continue
     low=$(printf '%s' "$path" | LC_ALL=C tr 'A-Z' 'a-z')
-    printf '%s\n' "$WRITES_LOWER" | grep -qxF -- "$low" || continue
+    printf '%s\n' "$NAMED_LOWER" | grep -qxF -- "$low" || continue
     # Only while git still tracks the old spelling exactly (after the git mv
     # the old lock still names it, and the sync must go through), and only when
     # the new spelling is not a file of its own (two files differing by case).
     tracked "$path" || continue
-    n=$(paste <(printf '%s\n' "${WRITES[@]}") <(printf '%s\n' "$WRITES_LOWER") | awk -F'\t' -v l="$low" '$2 == l { print $1; exit }')
+    n=$(paste <(printf '%s\n' "${NAMED[@]}") <(printf '%s\n' "$NAMED_LOWER") | awk -F'\t' -v l="$low" '$2 == l { print $1; exit }')
     tracked "$n" && continue
     die "the skeleton renamed $path to $n by case only — run once: git -C '$DST' mv -f -- '$path' '$n' && git -C '$DST' commit -m 'chore: follow the skeleton rename', then sync again"
 done <<< "$(lock_entries "$DST/$LOCK")"
@@ -513,14 +516,19 @@ fi
 # project.json is no evidence it says the same. Refused unless the file is
 # already what renders, was rendered before (it is in the lock), or still
 # holds bytes of a skeleton commit — or the human passed --adopt-rendered,
-# which needs the project's own project.json (above). No guessing what the
-# project meant.
+# which needs a project.json of the project's own to be `present` (above), a
+# seeded placeholder included. No guessing what the project meant.
+SHALLOW=$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || echo false)
+ADOPTED=()
 for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
     present "$p" || continue
     cmp -s "$GEN/out/$p" "$DST/$p" && continue
     [ -n "$(lock_stamp_of "$p")" ] && continue
     skeleton_bytes "$p" && continue
-    [ "$ADOPT" -eq 1 ] && continue
+    if [ "$ADOPT" -eq 1 ]; then ADOPTED+=("$p"); continue; fi
+    if [ "$SHALLOW" = true ]; then
+        die "$p matches no skeleton commit this checkout holds, and is about to become rendered by the skeleton — but the skeleton checkout is shallow, so the history scan was incomplete and it may still be a skeleton copy. Clone the skeleton fully and sync again, or pass --adopt-rendered to overwrite it with what $PROJECT_JSON renders. Nothing was written."
+    fi
     if [ "$TARGET_FILLED" -eq 1 ]; then
         die "$p is this project's own file and is about to become rendered by the skeleton, which would replace it with what $PROJECT_JSON renders. Check that $PROJECT_JSON carries this file's toolchain steps and permissions (diff it against a render), then sync again with --adopt-rendered to overwrite it. Nothing was written."
     fi
@@ -737,6 +745,9 @@ if [ ${#review[@]} -gt 0 ]; then
     echo "sync: these seeded files differ from the skeleton and were left alone — diff them by hand:"
     for f in "${review[@]}"; do echo "      git -C '$SRC' show $SOURCE_SHA:'$f' | diff - '$DST/$f'"; done
 fi
+for f in ${ADOPTED[@]+"${ADOPTED[@]}"}; do
+    echo "sync: $f: hand-kept, replaced by what $PROJECT_JSON renders"
+done
 if [ -n "$CODEX_REPORT" ]; then
     echo "sync: $CODEX — what .skeleton/codex-block changed outside the project's own rules:"
     printf '%s\n' "$CODEX_REPORT" | sed 's/^/      /'

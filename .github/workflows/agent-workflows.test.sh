@@ -3504,10 +3504,12 @@ check("make -s gate-ready" in _gate_text, "gate.yml asks `make -s gate-ready` be
 # actions/cache or a sub-action of it, in any letter case, as GitHub resolves
 # it; a `cache` or `cache-dependency-path` input, case-insensitively, as an
 # action reads its inputs — except `cache: "false"`, which turns a default
-# cache off.
+# cache off. Two inputs equal once case-folded are refused outright: which one
+# the action reads is GitHub's pick, so a `"false"` beside its twin proves nothing.
 GATE_CACHE_INPUTS = ("cache", "cache-dependency-path")
 # Actions that cache with no input asking for it — the input that turns each
-# off, and the first major whose default is on (None: every one). Known
+# off, and the first major whose default is on (None: every one — setup-go's
+# default is on from v4, and earlier majors are held too as a fail-safe). Known
 # defaults, a bound and not proof; written apart from the renderer's
 # CACHE_ON_BY_DEFAULT. The major is read off the tag project.json pairs with
 # the step's pin, since a parsed workflow keeps no `# <tag>` comment; a pin it
@@ -3533,6 +3535,9 @@ def step_cache(st):
     if uses == "actions/cache" or uses.startswith("actions/cache/"):
         return "uses " + pin
     inputs = st.get("with") if isinstance(st.get("with"), dict) else {}
+    folded = [str(k).lower() for k in inputs]
+    if len(set(folded)) != len(folded):
+        return "with keys differing only by case (%s)" % ", ".join(sorted(map(str, inputs)))
     for key, value in inputs.items():
         if str(key).lower() in GATE_CACHE_INPUTS and not (str(key).lower() == "cache" and value == "false"):
             return "with.%s" % key

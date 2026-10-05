@@ -88,10 +88,11 @@ reads its indentation off that line). `cwd` is relative, segments of
 [A-Za-z0-9._-], never `.` or `..`. `uses` is a repository action — never `./`
 local, never `docker://` — pinned by `sha`, with `tag` written beside it as the
 `# <tag>` comment the action-pin check resolves (USES_RE, SHA_RE, TAG_RE).
-`with` values are strings. FORBIDDEN_STEP_KEYS are refused by name — `env`,
-`if`, `permissions`, `continue-on-error`, `shell`, `working-directory` —
-because each would let the config change what a step may reach or when it
-runs. In every string: no `${{`, no control character (CR, LF, NUL, tab, …),
+`with` values are strings, and no two `with` keys of a step differ only by
+letter case, since an action reads its inputs case-insensitively.
+FORBIDDEN_STEP_KEYS are refused by name — `env`, `if`, `permissions`,
+`continue-on-error`, `shell`, `working-directory` — because each would let
+the config change what a step may reach or when it runs. In every string: no `${{`, no control character (CR, LF, NUL, tab, …),
 no U+2028/U+2029 line separator, no byte-order mark, no lone surrogate, no
 character outside YAML's printable set (YAML_PRINTABLE — U+FFFE and U+FFFF
 among them), and no `oss-skeleton:insert`.
@@ -221,7 +222,8 @@ CACHE_OFF = "false"
 CACHE_ACTION = "actions/cache"
 # Actions known to turn a cache on with no input asking for it, each with the
 # input that turns it off and the first major whose default is on (None: every
-# major). A known-defaults list: a bound, not proof that no other action
+# major — setup-go's default is on from v4, and earlier majors are held too as
+# a fail-safe). A known-defaults list: a bound, not proof that no other action
 # caches. A tag whose major cannot be read is held to the newest default.
 CACHE_ON_BY_DEFAULT = types.MappingProxyType({
     "actions/setup-go": ("cache", None),
@@ -405,10 +407,14 @@ def _validate_uses_step(step, path, where):
     if "with" in step:
         inputs = step["with"]
         _require_object(inputs, path, where + ".with")
-        pairs = []
+        pairs, folded = [], {}
         for key in sorted(inputs):
             if not WITH_KEY_RE.fullmatch(key):
                 _fail(path, where + ".with", "`with` key %r must match [A-Za-z0-9_][A-Za-z0-9_-]*" % key)
+            if key.lower() in folded:
+                _fail(path, where + ".with", "`with` keys %r and %r differ only by case: an action reads its "
+                                             "inputs case-insensitively" % (folded[key.lower()], key))
+            folded[key.lower()] = key
             pairs.append((key, check_text(inputs[key], path, "%s.with.%s" % (where, key))))
         result["with"] = tuple(pairs)
     return result

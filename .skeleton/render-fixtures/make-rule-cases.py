@@ -107,6 +107,12 @@ add("tag-space", 'toolchain.profiles.base[2].tag: `tag` must match [A-Za-z0-9][A
 add("with-not-object", 'toolchain.profiles.base[2].with: must be an object', with_base(uses_step(**{"with": ["a"]})), with_base(uses_step(**{"with": {"a": "b"}})))
 add("with-non-string", 'toolchain.profiles.base[2].with.node-version: must be a string', with_base(uses_step(**{"with": {"node-version": 22}})), with_base(uses_step(**{"with": {"node-version": "22"}})))
 add("with-bad-key", "toolchain.profiles.base[2].with: `with` key 'a b' must match [A-Za-z0-9_][A-Za-z0-9_-]*", with_base(uses_step(**{"with": {"a b": "x"}})), with_base(uses_step(**{"with": {"a_b-c": "x"}})))
+# GitHub reads action inputs case-insensitively: two keys equal once folded
+# leave which one the action reads to GitHub, so a later `"false"` could not turn it off.
+CASE_RULE = "`with` keys %r and %r differ only by case: an action reads its inputs case-insensitively"
+add("with-key-case-duplicate", B2 + ".with: " + CASE_RULE % ("Node-Version", "node-version"),
+    with_base(uses_step(**{"with": {"node-version": "22", "Node-Version": "20"}})),
+    with_base(uses_step(**{"with": {"node-version": "22", "node_version": "20"}})))
 add("with-on-run-step", 'toolchain.profiles.base[2]: unknown key `with`', with_base(run_step(**{"with": {"a": "b"}})), with_base(run_step()))
 add("run-step-sha", 'toolchain.profiles.base[2]: unknown key `sha`', with_base(run_step(sha=SHA)), with_base(run_step()))
 add("perm-not-object", 'command_permissions: must be an object', dict(base(), command_permissions=["npm test"]), base())
@@ -176,6 +182,10 @@ add("cache-default-node5", "toolchain.profiles.base[2].uses: `actions/setup-node
 # v4, which has no such default, stays.
 add("cache-default-node-untagged", "toolchain.profiles.gate[0].uses: `actions/setup-node` " + DEFAULT_RULE % "package-manager-cache",
     with_profile("gate", [uses_step(tag="main")]), with_profile("gate", [uses_step(tag="v4.4.0")]))
+# The bypass the case rule closes: an off input and its on twin in one step.
+add("cache-default-case-duplicate", "toolchain.profiles.gate[0].with: " + CASE_RULE % ("PACKAGE-MANAGER-CACHE", "package-manager-cache"),
+    with_profile("gate", [uses_step(**dict(NODE5, **{"with": {"PACKAGE-MANAGER-CACHE": "false", "package-manager-cache": "true"}}))]),
+    with_profile("gate", [uses_step(**dict(NODE5, **{"with": {"PACKAGE-MANAGER-CACHE": "false"}}))]))
 UV = {"uses": "astral-sh/setup-uv", "tag": "v6.4.3"}
 add("cache-default-uv", "toolchain.profiles.base[2].uses: `astral-sh/setup-uv` " + DEFAULT_RULE % "enable-cache",
     with_base(uses_step(**dict(UV, **{"with": {"enable-cache": "true"}}))),
