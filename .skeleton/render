@@ -42,17 +42,33 @@ no key anywhere that this header does not list:
       "toolchain": {"profiles": {
         "base": [<step>, ...],                 required
         "gate" | "implementer" | "opencode" |
-        "referee" | "final" | "fallback": [<step>, ...]      each optional
+        "referee" | "fallback": [<step>, ...]   each optional
       }},
       "command_permissions": {                 optional, each kind optional
         "test": [<prefix>, ...], "build": [...], "lint": [...]
       }
     }
 
-A role's steps are `base` followed by that role's own profile: a role profile
-adds to base and replaces nothing; an absent one means base alone. ROLES names
-the roles; ROLE_IF the `if:` the renderer puts on every step of a role (the
-config can never set one).
+ROLES names the roles a template can place, ROLE_PROFILES the profiles each
+renders, in order. Most roles render `base` followed by their own profile: it
+adds to base and replaces nothing, and an absent one means base alone. Two do
+not. `final` — final-verify and final-verify-conflict — renders `base` then
+`gate`, exactly what gate.yml's gate job runs, so there is no `final` profile
+to drift from it: a config holding one is refused (RETIRED_PROFILES). And
+`fallback` renders its own profile alone: it runs after the candidate's code,
+after a clean that keeps what the setup actions put outside the tree on PATH.
+ROLE_IF is the `if:` the renderer puts on every step of a role (the config can
+never set one).
+
+Two rules hold for the profiles those two roles render, because they run on
+the runner that gates the candidate. RUN_ONLY_PROFILES (`fallback`) hold run
+steps only: nothing the project names runs as an action after model-written
+code. NO_CACHE_PROFILES (`base`, `gate`, `fallback`) turn on no cache — no
+`uses` of `actions/cache` or a sub-action of it, in any letter case, and no
+`with` key in CACHE_WITH_KEYS (`cache`, `cache-dependency-path`, matched
+case-insensitively) — since a cache saved after the candidate's code ran would
+be restored by later runs. `cache: "false"`, which turns a default cache off,
+passes.
 
 A <step> is exactly one of:
 
@@ -77,10 +93,11 @@ character outside YAML's printable set (YAML_PRINTABLE — U+FFFE and U+FFFF
 among them), and no `oss-skeleton:insert`.
 
 A <prefix> in command_permissions becomes a `Bash(<prefix>:*)` grant and an
-OpenCode `"<prefix> *": "allow"` rule. OpenCode's wildcard turns a trailing
-` *` into `( .*)?`, so `"make test *"` matches `make test` and `make test -x`
-alone, where `"make test*"` would also match `make test-release`. So the prefix
-is held to PREFIX_RE —
+OpenCode `"<prefix> *": "allow"` rule; prefix_problem is the one grammar both
+are written from, and agent-workflows.test.sh reads them back by it.
+OpenCode's wildcard turns a trailing ` *` into `( .*)?`, so `"make test *"`
+matches `make test` and `make test -x` alone, where `"make test*"` would also
+match `make test-release`. So the prefix is held to PREFIX_RE —
 words of [A-Za-z0-9._/@+:=-] separated by single spaces — at most
 MAX_PREFIX_LENGTH characters, not starting with `-`, and not repeated within a
 kind. Nothing in it can close the `Bash(...)` pattern or a quoted string:
@@ -95,9 +112,9 @@ at a marker indented by zero:
 
 `toolchain-<role>`, one per role in ROLES (`toolchain-gate`,
 `toolchain-implementer`, `toolchain-opencode`, `toolchain-referee`,
-`toolchain-final`, `toolchain-fallback`): the role's steps as YAML sequence
-items, put the marker where a step would go. Per step, keys in this order,
-each present only when it applies:
+`toolchain-final`, `toolchain-fallback`): the role's steps — its
+ROLE_PROFILES, in order — as YAML sequence items, put the marker where a step
+would go. Per step, keys in this order, each present only when it applies:
 
     - name: "<name>"
       if: "<ROLE_IF[role]>"
@@ -116,7 +133,7 @@ No line at all when the role has no step.
 `flag-toolchain-referee`, `flag-toolchain-final`, `flag-toolchain-fallback`):
 one line, the job env entry the slot owns, key included —
 
-    AGENT_TOOLCHAIN: "configured"     base + the role's steps non-empty
+    AGENT_TOOLCHAIN: "configured"     the role's steps non-empty
     AGENT_TOOLCHAIN: "placeholder"    otherwise
 
 `flag-can-run-tests`: one line —
@@ -175,7 +192,29 @@ import unicodedata
 SCHEMA_VERSION = 1
 BASE_PROFILE = "base"
 ROLES = ("gate", "implementer", "opencode", "referee", "final", "fallback")
-PROFILES = (BASE_PROFILE,) + ROLES
+# The profiles each role renders, in order. `final` is final-verify's: it runs
+# what gate.yml's gate job runs, so it has no profile of its own. `fallback`
+# runs after the candidate's code, so base's actions are not run again there.
+ROLE_PROFILES = types.MappingProxyType({
+    "gate": (BASE_PROFILE, "gate"), "implementer": (BASE_PROFILE, "implementer"),
+    "opencode": (BASE_PROFILE, "opencode"), "referee": (BASE_PROFILE, "referee"),
+    "final": (BASE_PROFILE, "gate"), "fallback": ("fallback",),
+})
+PROFILES = (BASE_PROFILE, "gate", "implementer", "opencode", "referee", "fallback")
+RETIRED_PROFILES = types.MappingProxyType({
+    "final": "final-verify reuses `gate`: it must run what gate.yml's gate job runs, "
+             "so `toolchain-final` renders `base` then `gate`",
+})
+# The roles rendered into final-verify and final-verify-conflict, and so the
+# profiles that may hold no cache: a cache saved after the candidate's code ran
+# would be restored by later runs, on trees nobody reviewed.
+GATE_JOB_ROLES = ("final", "fallback")
+NO_CACHE_PROFILES = tuple(p for p in PROFILES if any(p in ROLE_PROFILES[r] for r in GATE_JOB_ROLES))
+# Profiles that run after the candidate is applied: run steps only.
+RUN_ONLY_PROFILES = ("fallback",)
+CACHE_WITH_KEYS = ("cache", "cache-dependency-path")
+CACHE_OFF = "false"
+CACHE_ACTION = "actions/cache"
 PERMISSION_KINDS = ("test", "build", "lint")
 ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
@@ -374,6 +413,37 @@ def validate_step(step, path, where):
     return types.MappingProxyType(result)
 
 
+def is_cache_action(uses):
+    """`actions/cache` or one of its sub-actions, as GitHub resolves it: case-insensitively."""
+    folded = uses.lower()
+    return folded == CACHE_ACTION or folded.startswith(CACHE_ACTION + "/")
+
+
+def cache_problem(step):
+    """(field, value) of what turns a cache on in a validated step, or None.
+    A `with` key is matched case-insensitively, as an action reads its inputs;
+    `cache: "false"` turns a default cache off and is not one."""
+    if "uses" not in step:
+        return None
+    if is_cache_action(step["uses"]):
+        return ("uses", step["uses"])
+    for key, value in step["with"]:
+        if key.lower() in CACHE_WITH_KEYS and not (key.lower() == "cache" and value == CACHE_OFF):
+            return ("with." + key, key)
+    return None
+
+
+def _check_profile_rules(name, step, path, where):
+    if name in RUN_ONLY_PROFILES and "uses" in step:
+        _fail(path, where, "`uses` is refused in `%s`: it runs after the candidate's code, where only run "
+                           "steps may follow (the setup actions run before the apply stay on PATH)" % name)
+    problem = cache_problem(step) if name in NO_CACHE_PROFILES else None
+    if problem:
+        _fail(path, "%s.%s" % (where, problem[0]),
+              "`%s` turns on a cache, refused in a profile final-verify runs: a cache saved after the "
+              "candidate's code ran would be restored by later runs (only `cache: \"false\"` passes)" % problem[1])
+
+
 def _validate_profiles(toolchain, path):
     _require_object(toolchain, path, "toolchain")
     _refuse_unknown(toolchain, ("profiles",), path, "toolchain")
@@ -381,6 +451,9 @@ def _validate_profiles(toolchain, path):
         _fail(path, "toolchain", "`profiles` is required")
     profiles = toolchain["profiles"]
     _require_object(profiles, path, "toolchain.profiles")
+    for key in sorted(profiles):
+        if key in RETIRED_PROFILES:
+            _fail(path, "toolchain.profiles", "unknown key `%s`: %s" % (key, RETIRED_PROFILES[key]))
     _refuse_unknown(profiles, PROFILES, path, "toolchain.profiles")
     if BASE_PROFILE not in profiles:
         _fail(path, "toolchain.profiles", "`base` is required")
@@ -389,18 +462,33 @@ def _validate_profiles(toolchain, path):
         steps = profiles.get(name, [])
         where = "toolchain.profiles." + name
         _require_list(steps, path, where)
-        result[name] = tuple(validate_step(s, path, "%s[%d]" % (where, i)) for i, s in enumerate(steps))
+        checked = []
+        for i, raw in enumerate(steps):
+            step_where = "%s[%d]" % (where, i)
+            step = validate_step(raw, path, step_where)
+            _check_profile_rules(name, step, path, step_where)
+            checked.append(step)
+        result[name] = tuple(checked)
     return types.MappingProxyType(result)
 
 
-def _validate_prefix(prefix, path, where):
+def prefix_problem(prefix):
+    """Why `prefix` is not a command prefix, or None: the one grammar a grant and
+    an OpenCode rule are written from, and agent-workflows.test.sh reads them back by."""
     if not isinstance(prefix, str) or not PREFIX_RE.fullmatch(prefix):
-        _fail(path, where, "%r does not match the grammar: words of [A-Za-z0-9._/@+:=-] "
-                           "separated by single spaces" % (prefix,))
+        return ("%r does not match the grammar: words of [A-Za-z0-9._/@+:=-] "
+                "separated by single spaces" % (prefix,))
     if prefix.startswith("-"):
-        _fail(path, where, "%r is refused: a prefix never opens with a leading `-`" % prefix)
+        return "%r is refused: a prefix never opens with a leading `-`" % prefix
     if len(prefix) > MAX_PREFIX_LENGTH:
-        _fail(path, where, "longer than %d characters" % MAX_PREFIX_LENGTH)
+        return "longer than %d characters" % MAX_PREFIX_LENGTH
+    return None
+
+
+def _validate_prefix(prefix, path, where):
+    problem = prefix_problem(prefix)
+    if problem:
+        _fail(path, where, problem)
     return prefix
 
 
@@ -455,7 +543,7 @@ def yaml_quote(value):
 
 
 def role_steps(config, role):
-    return config["profiles"][BASE_PROFILE] + config["profiles"][role]
+    return tuple(step for profile in ROLE_PROFILES[role] for step in config["profiles"][profile])
 
 
 def _step_fields(step, condition):

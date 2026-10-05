@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       AGENT_TOOLCHAIN: "configured"
-      AGENT_TOOLCHAIN: "configured"
+      AGENT_TOOLCHAIN: "placeholder"
     steps:
       - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
         uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build
@@ -66,38 +66,13 @@ jobs:
             - name: injected
           echo ${HOME} $((1+1)) {{ not an expression }} $ {{ spaced }}
         working-directory: "pkg..old/src"
+      - run: |
+          echo gate only
       - id: gate
         run: make all
       - id: fallback
         if: failure()
         run: git clean -qffdx
-      - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
-        if: "failure() && steps.fallback.outcome == 'success'"
-        uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build
-        with:
-          "empty": ""
-          "multi-key_2": "- [ ] *&anchor !!str |"
-          "value": "value: with # hash and \"quotes\" and \\ backslash"
-      - name: "key: value"
-        if: "failure() && steps.fallback.outcome == 'success'"
-        run: |
-          - not: a list item
-          key: value
-            indented: later
-          |
-          >
-          "quoted"
-          'single'
-          # not a comment
-          EOF
-          ---
-          ...
-
-          echo "}" ']' \ done
-          run: |
-            - name: injected
-          echo ${HOME} $((1+1)) {{ not an expression }} $ {{ spaced }}
-        working-directory: "pkg..old/src"
       - id: gate-fallback
         if: failure() && steps.fallback.outcome == 'success'
         run: make all
