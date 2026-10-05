@@ -394,6 +394,256 @@ check "a target that is not a git repository is refused" '[ $rc -ne 0 ]'
 SYNC; rc=$?
 check "no target at all is refused" '[ $rc -ne 0 ]'
 
+# --- rendered outputs, merged settings and Codex rules -----------------------
+# A skeleton whose manifest carries the three generated kinds. The renderer is
+# the real one (frozen, stdlib only); the two merge helpers are stubs keeping
+# the frozen CLIs and logging every call, since their own lots test them.
+PH_JSON='{"version": 1, "toolchain": {"profiles": {"base": []}}}'
+FILLED_JSON='{"version": 1, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
+STUB_LOG=$TMP/helpers.log; export STUB_LOG
+
+write_helper_stubs() {  # <dir>
+    cat > "$1/settings-merge" <<'EOF'
+#!/bin/bash
+echo "settings-merge $*" >> "${STUB_LOG:-/dev/null}"
+if [ "$1" = --check ]; then
+    grep -q NULLMATCHER "$3" && { echo "settings-merge: $3: matcher is null" >&2; exit 2; }
+    grep -q disableAllHooks "$3" && { echo "hooks disabled"; exit 1; }
+    grep -q '"required"' "$3" && exit 0
+    echo "missing: required"; exit 1
+fi
+grep -q BROKEN "$2" && { echo "settings-merge: $2 is broken" >&2; exit 2; }
+cat "$2"; grep -q '"required"' "$2" || echo '"required"'
+echo '// merged'
+EOF
+    cat > "$1/codex-block" <<'EOF'
+#!/bin/bash
+echo "codex-block $*" >> "${STUB_LOG:-/dev/null}"
+check=0; [ "$1" = --check ] && { check=1; shift; }
+grep -q DENYRULE "$2" && { echo "codex-block: replacing the block would drop a deny rule in $2" >&2; exit 2; }
+out=$(awk '/^# skeleton:begin/{on=1} !on{print} /^# skeleton:end/{on=0}' "$2"
+      echo "# skeleton:begin"; awk '/^# skeleton:end/{on=0} on{print} /^# skeleton:begin/{on=1}' "$1"; echo "# skeleton:end")
+if [ "$check" = 1 ]; then [ "$out" = "$(cat "$2")" ]; exit $?; fi
+echo "codex-block: moved into the block: stub line" >&2
+printf '%s\n' "$out"
+EOF
+    chmod +x "$1/settings-merge" "$1/codex-block"
+}
+
+make_gen_skeleton() {
+    make_skeleton
+    local s=$TMP/skel
+    mkdir -p "$s/.skeleton/templates/wf" "$s/.claude" "$s/.codex/rules"
+    cp "$ROOT/.skeleton/render" "$s/.skeleton/render"
+    write_helper_stubs "$s/.skeleton"
+    printf 'name: a\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
+    printf '%s\n' "$PH_JSON" > "$s/.skeleton/project.json"
+    printf '{"skeleton": "settings"}\n' > "$s/.claude/settings.json"
+    printf '{"required": true}\n' > "$s/.skeleton/required-settings.json"
+    printf '# skeleton:begin\n# skeleton rules\n# skeleton:end\n' > "$s/.codex/rules/default.rules"
+    printf 'seeded .skeleton/project.json\nrendered wf/a.yml\nmerged-settings .claude/settings.json\nmerged-codex .codex/rules/default.rules\n' \
+        >> "$s/.skeleton/manifest"
+    "$s/.skeleton/render" --template-dir "$s/.skeleton/templates" --config "$s/.skeleton/project.json" --output-dir "$s"
+    commit_all "$s"
+}
+
+CHECK() { (cd "$TMP/proj" && .skeleton/sync --check >"$TMP/out" 2>&1); }
+RERENDER() { (cd "$TMP/proj" && .skeleton/render --template-dir .skeleton/templates --config .skeleton/project.json --output-dir . >/dev/null 2>&1); }
+
+make_gen_skeleton; make_project; : > "$STUB_LOG"
+SYNC "$TMP/proj"; rc=$?
+check "a rendered output is written on a first sync" \
+    '[ $rc -eq 0 ] && grep -q "AGENT_TOOLCHAIN: \"placeholder\"" "$TMP/proj/wf/a.yml"'
+check "and project.json is seeded from the skeleton" 'cmp -s "$TMP/skel/.skeleton/project.json" "$TMP/proj/.skeleton/project.json"'
+check "the lock records the rendered output" 'grep -q " wf/a.yml$" "$TMP/proj/.skeleton/lock"'
+check "an absent settings file is created through the merge helper" \
+    'grep -q skeleton "$TMP/proj/.claude/settings.json" && grep -q "\"required\"" "$TMP/proj/.claude/settings.json"'
+check "the settings helper got the skeleton's required settings and the project's file" \
+    'grep -q "^settings-merge .*/\.skeleton/required-settings\.json .*/\.claude/settings\.json$" "$STUB_LOG"'
+check "absent Codex rules are seeded with the skeleton's" 'cmp -s "$TMP/skel/.codex/rules/default.rules" "$TMP/proj/.codex/rules/default.rules"'
+check "the skeleton's rules are kept for --check, locked" \
+    'cmp -s "$TMP/skel/.codex/rules/default.rules" "$TMP/proj/.skeleton/upstream/.codex/rules/default.rules" && grep -q " .skeleton/upstream/.codex/rules/default.rules$" "$TMP/proj/.skeleton/lock"'
+check "no staging directory is left behind" '[ -z "$(ls -A "$TMP/proj" | grep skeleton-sync)" ]'
+: > "$STUB_LOG"; CHECK; rc=$?
+check "--check is green right after a sync with generated files" '[ $rc -eq 0 ]'
+check "--check runs both helpers' check modes" \
+    'grep -q "^settings-merge --check .skeleton/required-settings.json .claude/settings.json$" "$STUB_LOG" && grep -q "^codex-block --check .skeleton/upstream/.codex/rules/default.rules .codex/rules/default.rules$" "$STUB_LOG"'
+commit_all "$TMP/proj"
+
+# The project fills project.json in: the committed output is now stale, and
+# --check says to re-render — never to edit the file.
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+CHECK; rc=$?
+check "--check fails when project.json no longer renders the committed output" \
+    '[ $rc -ne 0 ] && grep -q "wf/a.yml" "$TMP/out" && grep -q "make skeleton-render" "$TMP/out" && grep -q "project.json" "$TMP/out"'
+check "and does not call it an upstream edit" '! grep -q "move the change upstream" "$TMP/out"'
+# Re-rendering in place, as make skeleton-render does, is the allowed path:
+# the lock's stamp of the old output must not turn it red.
+RERENDER; CHECK; rc=$?
+check "--check passes after a re-render, before any new sync" '[ $rc -eq 0 ]'
+git -C "$TMP/proj" checkout -q -- wf/a.yml
+SYNC "$TMP/proj"; rc=$?
+check "a sync regenerates the rendered output from the project's config" \
+    '[ $rc -eq 0 ] && grep -q "AGENT_TOOLCHAIN: \"configured\"" "$TMP/proj/wf/a.yml"'
+commit_all "$TMP/proj"
+printf 'name: a v2\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a template change upstream is regenerated, keeping the project's values" \
+    '[ $rc -eq 0 ] && grep -q "name: a v2" "$TMP/proj/wf/a.yml" && grep -q configured "$TMP/proj/wf/a.yml"'
+commit_all "$TMP/proj"
+
+# A hand edit of a rendered file is drift, named with the way out.
+printf '# local\n' >> "$TMP/proj/wf/a.yml"
+CHECK; rc=$?
+check "--check fails on a hand edit of a rendered file" '[ $rc -ne 0 ] && grep -q "wf/a.yml" "$TMP/out" && grep -q "make skeleton-render" "$TMP/out"'
+RERENDER; CHECK; rc=$?
+check "and passes once it is re-rendered" '[ $rc -eq 0 ]'
+
+# --check on the merged files: the helpers' verdict, file named.
+printf '{"project": "only"}\n' > "$TMP/proj/.claude/settings.json"
+CHECK; rc=$?
+check "--check fails when the settings lack what the skeleton requires" '[ $rc -ne 0 ] && grep -q ".claude/settings.json" "$TMP/out"'
+git -C "$TMP/proj" checkout -q -- .claude/settings.json
+sed -i.bak 's/# skeleton rules/# edited in the block/' "$TMP/proj/.codex/rules/default.rules" && rm "$TMP/proj/.codex/rules/default.rules.bak"
+CHECK; rc=$?
+check "--check fails when the Codex block was edited here" '[ $rc -ne 0 ] && grep -q "default.rules" "$TMP/out"'
+git -C "$TMP/proj" checkout -q -- .codex/rules/default.rules
+{ printf '# a project rule\n'; cat "$TMP/proj/.codex/rules/default.rules"; } > "$TMP/rules" && cat "$TMP/rules" > "$TMP/proj/.codex/rules/default.rules"
+printf '{"project": "own", "required": 1}\n' > "$TMP/proj/.claude/settings.json"
+CHECK; rc=$?
+check "--check stays green on the project's own settings and rules" '[ $rc -eq 0 ]'
+git -C "$TMP/proj" checkout -q -- .
+printf 'x' >> "$TMP/proj/.skeleton/upstream/.codex/rules/default.rules"
+CHECK; rc=$?
+check "--check fails on an edited upstream copy" '[ $rc -ne 0 ] && grep -q "upstream/.codex/rules/default.rules" "$TMP/out"'
+git -C "$TMP/proj" checkout -q -- .
+
+# A project.json that is not valid schema v1: refused, naming it, nothing written.
+make_gen_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton" && printf '{"version": 2}\n' > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an invalid project.json is refused, naming it" '[ $rc -ne 0 ] && grep -q ".skeleton/project.json" "$TMP/out" && grep -q "version" "$TMP/out"'
+check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/wf" ]'
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a valid one goes through" '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
+
+# A helper refusing the project's file refuses the sync, before any write.
+make_project
+mkdir -p "$TMP/proj/.claude" && printf '{"BROKEN": 1}\n' > "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a settings helper error refuses the sync" '[ $rc -ne 0 ] && grep -q "settings" "$TMP/out"'
+check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/wf" ]'
+printf '{"own": 1}\n' > "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the project's own settings are merged, not replaced" \
+    '[ $rc -eq 0 ] && grep -q own "$TMP/proj/.claude/settings.json" && grep -q required "$TMP/proj/.claude/settings.json"'
+# A check that stays 1 after the merge (the project disables every hook, and a
+# merge never changes the project's own keys): the merge is written, the sync
+# succeeds, and --check is what reports it.
+make_project
+mkdir -p "$TMP/proj/.claude" && printf '{"disableAllHooks": true}\n' > "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "settings still failing the check after a merge do not fail the sync" \
+    '[ $rc -eq 0 ] && grep -q disableAllHooks "$TMP/proj/.claude/settings.json" && grep -q required "$TMP/proj/.claude/settings.json"'
+CHECK; rc=$?
+check "and --check reports them" '[ $rc -ne 0 ] && grep -q ".claude/settings.json" "$TMP/out"'
+# The check mode refusing the file (exit 2) refuses the sync, naming it.
+make_project
+mkdir -p "$TMP/proj/.claude" && printf '{"NULLMATCHER": 1}\n' > "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a settings check refusal refuses the sync, naming the file" \
+    '[ $rc -ne 0 ] && grep -q ".claude/settings.json" "$TMP/out" && grep -q "matcher is null" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+
+# Present Codex rules go through the helper, its report shown; its refusal
+# refuses the sync, naming the file.
+make_project
+mkdir -p "$TMP/proj/.codex/rules" && printf '# ours\nDENYRULE\n' > "$TMP/proj/.codex/rules/default.rules" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a Codex helper refusal refuses the sync, naming the file" \
+    '[ $rc -ne 0 ] && grep -q "default.rules" "$TMP/out" && grep -q "deny rule" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+printf '# ours\n' > "$TMP/proj/.codex/rules/default.rules" && commit_all "$TMP/proj"
+: > "$STUB_LOG"; SYNC "$TMP/proj"; rc=$?
+check "present Codex rules get the block, the project's own rules kept" \
+    '[ $rc -eq 0 ] && grep -q "^# ours$" "$TMP/proj/.codex/rules/default.rules" && grep -q "^# skeleton rules$" "$TMP/proj/.codex/rules/default.rules"'
+check "the Codex helper got the skeleton's rules and the project's" 'grep -q "^codex-block .*/\.codex/rules/default\.rules .*/\.codex/rules/default\.rules$" "$STUB_LOG"'
+check "and what it moved is shown" 'grep -q "moved into the block: stub line" "$TMP/out"'
+
+# A file already holding every required entry is left byte for byte: a merge
+# would normalise its formatting for nothing.
+make_project
+mkdir -p "$TMP/proj/.claude" && printf '{ "own":1,   "required": 1 }\n' > "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "complete settings are not rewritten" '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain -- .claude/settings.json)" ]'
+
+# The migration guard: a hand-kept workflow about to become rendered, in a
+# project with no filled project.json, is refused before anything is written.
+make_gen_skeleton; make_project
+mkdir -p "$TMP/proj/wf" && printf 'name: a\nsteps: our own toolchain\n' > "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a hand-kept file becoming rendered is refused without project.json" \
+    '[ $rc -ne 0 ] && grep -q "wf/a.yml" "$TMP/out" && grep -q ".skeleton/render" "$TMP/out" && grep -q -- "--adopt-rendered" "$TMP/out"'
+check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "our own" "$TMP/proj/wf/a.yml"'
+mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$PH_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a placeholder project.json is refused too" '[ $rc -ne 0 ] && grep -q "our own" "$TMP/proj/wf/a.yml"'
+"$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "--adopt-rendered with a placeholder project.json is refused" \
+    '[ $rc -ne 0 ] && grep -q "our own" "$TMP/proj/wf/a.yml" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "once project.json is filled, the file is regenerated" '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
+git -C "$TMP/proj" checkout -q -- . && git -C "$TMP/proj" clean -qfd
+"$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "--adopt-rendered with a filled project.json goes through" '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
+# Allowed without project.json: the file is still the skeleton's own bytes.
+make_project
+mkdir -p "$TMP/proj/wf" && cp "$TMP/skel/wf/a.yml" "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a file still holding the skeleton's bytes is not refused" '[ $rc -eq 0 ]'
+# …or the bytes of the skeleton commit the project last synced from, when the
+# file was seeded then and the skeleton has moved on since.
+make_skeleton; make_project
+mkdir -p "$TMP/skel/wf" && printf 'seeded v1\n' > "$TMP/skel/wf/a.yml"
+printf 'seeded wf/a.yml\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+s=$TMP/skel
+sed -i.bak '/^seeded wf\/a.yml$/d' "$s/.skeleton/manifest" && rm "$s/.skeleton/manifest.bak"
+mkdir -p "$s/.skeleton/templates/wf" "$s/.claude" "$s/.codex/rules"
+cp "$ROOT/.skeleton/render" "$s/.skeleton/render"; write_helper_stubs "$s/.skeleton"
+printf 'name: a\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
+printf '%s\n' "$PH_JSON" > "$s/.skeleton/project.json"
+printf 'seeded .skeleton/project.json\nrendered wf/a.yml\n' >> "$s/.skeleton/manifest"
+"$s/.skeleton/render" --template-dir "$s/.skeleton/templates" --config "$s/.skeleton/project.json" --output-dir "$s"
+commit_all "$s"
+SYNC "$TMP/proj"; rc=$?
+check "a file holding the last synced skeleton's seeded bytes is regenerated" '[ $rc -eq 0 ] && grep -q placeholder "$TMP/proj/wf/a.yml"'
+
+# Manifest consistency: a rendered output with no seeded project.json would be
+# rendered from a config the project never gets.
+make_gen_skeleton; make_project
+sed -i.bak '/^seeded .skeleton\/project.json$/d' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "rendered outputs without a seeded project.json are refused" '[ $rc -ne 0 ] && grep -q "project.json" "$TMP/out"'
+make_gen_skeleton; printf 'rendered wf/none.yml\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a rendered output with no template is refused" '[ $rc -ne 0 ] && grep -q "wf/none.yml" "$TMP/out"'
+
+# A move failing half-way: the moves already made are undone, nothing is left.
+make_gen_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf 'echo hook v9\n' > "$TMP/skel/tools/hook.sh"
+printf 'name: a v9\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+FAILMV=$TMP/failmv; mkdir -p "$FAILMV"
+printf '#!/bin/sh\nfor a in "$@"; do case "$a" in */new/wf/a.yml) exit 1 ;; esac; done\nexec /bin/mv "$@"\n' > "$FAILMV/mv" && chmod +x "$FAILMV/mv"
+PATH=$FAILMV:$PATH "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a failed move refuses the sync and says it rolled back" '[ $rc -ne 0 ] && grep -qi "rolled back" "$TMP/out"'
+check "and the files moved before it are restored" \
+    '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "hook v1" "$TMP/proj/tools/hook.sh"'
+check "and no staging directory is left behind" '[ -z "$(ls -A "$TMP/proj" | grep skeleton-sync)" ]'
+SYNC "$TMP/proj"; rc=$?
+check "the same sync goes through once moves work" '[ $rc -eq 0 ] && grep -q "hook v9" "$TMP/proj/tools/hook.sh" && grep -q "a v9" "$TMP/proj/wf/a.yml"'
+
 # The real manifest, in the skeleton itself (a project has its own files, which
 # no manifest lists): every entry matches a tracked file, and every tracked file
 # is owned, seeded, AGENTS.md or README.md. A file added to the skeleton without
