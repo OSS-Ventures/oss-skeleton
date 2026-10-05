@@ -594,14 +594,15 @@ mkdir -p "$TMP/proj/.claude" && printf '{ "own":1,   "required": 1 }\n' > "$TMP/
 SYNC "$TMP/proj"; rc=$?
 check "complete settings are not rewritten" '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain -- .claude/settings.json)" ]'
 
-# A merged file kept as a symlink is the project's business while nothing is
-# written to it; the sync refuses only when it would write through the link.
+# A merged file kept as a symlink is refused whether or not the sync would
+# write it: `--check` refuses the same path (it would judge a file outside the
+# repository), so a sync that passed it would leave make harness red.
 make_project
 mkdir -p "$TMP/elsewhere" && printf '{"own": 1, "required": 1}\n' > "$TMP/elsewhere/settings.json"
 mkdir -p "$TMP/proj/.claude" && ln -s ../../elsewhere/settings.json "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
-check "a symlinked settings file missing nothing is not refused, and stays a link" \
-    '[ $rc -eq 0 ] && [ -L "$TMP/proj/.claude/settings.json" ] && [ "$(cat "$TMP/elsewhere/settings.json")" = "{\"own\": 1, \"required\": 1}" ]'
+check "a symlinked settings file missing nothing is refused too, the target untouched" \
+    '[ $rc -ne 0 ] && grep -q symlink "$TMP/out" && [ -L "$TMP/proj/.claude/settings.json" ] && [ "$(cat "$TMP/elsewhere/settings.json")" = "{\"own\": 1, \"required\": 1}" ]'
 make_project
 printf '{"own": 1}\n' > "$TMP/elsewhere/settings.json"
 mkdir -p "$TMP/proj/.claude" && ln -s ../../elsewhere/settings.json "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
@@ -612,8 +613,8 @@ make_project
 rm -rf "$TMP/elsewhere-codex" && mkdir -p "$TMP/elsewhere-codex/rules" && cp "$TMP/skel/.codex/rules/default.rules" "$TMP/elsewhere-codex/rules/"
 ln -s ../elsewhere-codex "$TMP/proj/.codex" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
-check "Codex rules under a symlinked directory, block current, are not refused" \
-    '[ $rc -eq 0 ] && [ -L "$TMP/proj/.codex" ] && cmp -s "$TMP/skel/.codex/rules/default.rules" "$TMP/elsewhere-codex/rules/default.rules"'
+check "Codex rules under a symlinked directory, block current, are refused too, untouched" \
+    '[ $rc -ne 0 ] && grep -q symlink "$TMP/out" && cmp -s "$TMP/skel/.codex/rules/default.rules" "$TMP/elsewhere-codex/rules/default.rules"'
 make_project
 printf '# ours\n' > "$TMP/elsewhere-codex/rules/default.rules"
 ln -s ../elsewhere-codex "$TMP/proj/.codex" && commit_all "$TMP/proj"
