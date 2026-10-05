@@ -19,9 +19,11 @@
         issue whose state cannot be read is reported and left alone; the exit
         is non-zero so the run shows red.
 
-    Code spans, fenced and indented code blocks and HTML comments are dropped
-    before the keywords are read, as GitHub reads none inside them, and never
-    so as to join a keyword to a number they stood between.
+    Code spans, fenced blocks, HTML comments and every line indented four
+    columns or more are dropped before the keywords are read, as GitHub reads
+    none inside code, and never so as to join a keyword to a number they stood
+    between. Doubt drops: a missed closer leaves an issue open, as it would be
+    without this workflow; a wrongly read one closes an issue nobody closed.
 
 Run by .github/workflows/close-done-issues.yml; docs/agent-loop.md § Closing
 the issue. Ported from downstream-project.
@@ -53,11 +55,6 @@ FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 QUOTE_MARKS = re.compile(r"^(?: {0,3}> ?)*")
-LIST_ITEM = re.compile(r"^( {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+)\S")
-# A line after which an indented line opens a code block rather than continuing
-# a paragraph: a heading, a thematic break or setext underline, or the end of an
-# HTML block. Read broadly — a false match drops a line, which closes less.
-BLOCK_END = re.compile(r"^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-=*_])[ \t]*(?:\1[ \t]*)+$)|>[ \t]*$")
 # What a stripped span or comment leaves behind: a word character, so neither
 # KEYWORD's \b before the verb nor the whitespace after it can cross the gap.
 # A blank would make `Fixes `x` #3` read as `Fixes #3`, which GitHub does not close.
@@ -71,50 +68,34 @@ def indent_of(text):
 
 
 def without_blocks(body):
-    """The body with every fenced and indented code block blanked out, line for
-    line. A fence closes on a line of at least as many of the same character, or
-    runs to the end. An indented line (four columns, a tab counting to the next
-    stop) is code at the start, after a blank line or a block that ends a
-    paragraph, unless a list item it continues claims it; inside a list item it
-    is code from the item's content column plus four."""
-    kept, fence, in_code, can_code, item_col = [], None, False, True, None
+    """The body with every fenced block and every line indented four columns or
+    more blanked out, line for line, inside a blockquote too. A fence closes on
+    a line of at least as many of the same character, or runs to the end. An
+    indented line may be an indented code block or a list continuation, and
+    only a Markdown parser can tell which: it is never read, since a closer
+    missed leaves an issue open, as without this workflow, and one read here
+    may be code GitHub ignores."""
+    kept, fence = [], None
     for line in body.split("\n"):
+        content = line[QUOTE_MARKS.match(line).end():]
         if fence is not None:
-            if re.match(r"^ {0,3}%s%s*[ \t]*$" % (re.escape(fence), re.escape(fence[0])), line):
-                fence, can_code = None, True
+            if re.match(r"^ {0,3}%s%s*[ \t]*$" % (re.escape(fence), re.escape(fence[0])), content):
+                fence = None
             kept.append("")
             continue
-        content = line[QUOTE_MARKS.match(line).end():]
-        blank, indent = not content.strip(), indent_of(content)
         opening = FENCE_OPEN.match(content)
-        if opening and not in_code:
+        if opening:
             fence = opening.group(1)
             kept.append("")
             continue
-        code_from = CODE_INDENT if item_col is None else item_col + CODE_INDENT
-        if blank:
-            kept.append("" if in_code else line)
-            can_code = True
-            continue
-        if indent >= code_from and (in_code or can_code):
-            in_code = True
-            kept.append("")
-            continue
-        in_code = False
-        item = LIST_ITEM.match(content)
-        if item:
-            item_col = len(item.group(1).expandtabs(TAB_WIDTH))
-        elif can_code and item_col is not None and indent < item_col:
-            item_col = None  # a paragraph left of the item, after a blank line, ends the list
-        can_code = bool(BLOCK_END.search(content))
-        kept.append(line)
+        kept.append("" if content.strip() and indent_of(content) >= CODE_INDENT else line)
     return "\n".join(kept)
 
 
 def readable(body):
     """What GitHub reads keywords in: no fenced or indented code block, code span
     or HTML comment — each stripped without joining what was either side of it."""
-    text = without_blocks(body.replace("\r", ""))
+    text = without_blocks(body.replace("\r\n", "\n").replace("\r", "\n"))
     return COMMENT.sub(PLACEHOLDER, CODE_SPAN.sub(PLACEHOLDER, text))
 
 
