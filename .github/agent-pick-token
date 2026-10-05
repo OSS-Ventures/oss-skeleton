@@ -7,9 +7,11 @@
 # .github/agent-pick-token.test.sh pins it. The probe's shape, the retry, the
 # fallback and the refusal diagnostics were ported back from the downstream-project port.
 #
-# Inputs:  AGENT_DEV_MODEL and AGENT_REVIEW_MODEL (the two models the lane
-#          runs: the dev model builds, the review model reviews and
-#          integrates — docs/agent-loop.md § Which model runs where);
+# Inputs:  AGENT_DEV_MODEL and AGENT_REVIEW_MODEL (the model this run's
+#          implementer runs — route's `implementer` step picks the dev model,
+#          or the review model for an issue owing a RED run — and the model
+#          that reviews and integrates; docs/agent-loop.md § Which model runs
+#          where);
 #          AGENT_RUNTIME (`claude` or `openrouter`), which decides the models
 #          the run REQUIRES: both under claude, the review model alone under
 #          openrouter, whose implementer is not Claude. Each slot is probed on
