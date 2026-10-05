@@ -8,6 +8,11 @@
 # No model, no secret, no App: the job token alone, holding issues: write and
 # contents: read. Nothing from the pull request is executed — the script is
 # read from the default branch, the body reaches it on stdin through env.
+#
+# On a merged pull request from a fork, GitHub hands the job a read-only token
+# whatever `permissions:` asks, so every close fails and the run goes red: close
+# those issues by hand. Lane pull requests come from this repository and are
+# unaffected.
 name: Close done issues
 
 # A trigger cannot name the default branch, so every closed pull request
@@ -39,11 +44,15 @@ jobs:
       issues: write
     steps:
       # The default branch's copy of the script, never the pull request's:
-      # sparse to the one file, and no credential left in the checkout.
+      # sparse to it and the two files it loads by path (agent-plan-epic's
+      # `## Tasks` reader, and the neutraliser that loads), no credential left.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
-          sparse-checkout: .github/agent-close-done-issues
+          sparse-checkout: |
+            .github/agent-close-done-issues
+            .github/agent-plan-epic
+            .github/agent-neutralise
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Close the named issues and any epic they finish

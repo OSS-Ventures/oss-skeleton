@@ -31,19 +31,32 @@ check "an Oxford comma does not end the list" eq "$(refs 'Closes #1, #2, and #3'
 check "a bare space is not a separator" eq "$(refs 'Fixes #12 #13')" "12"
 check "a comma before et or & does not end the list" eq "$(refs 'Fixes #4, et #5, & #6')" "4 5 6"
 check "a cross-repository reference is not this repository's issue" eq "$(refs 'Closes o/other#8')" ""
+# GitHub reads no keyword inside code or an HTML comment: each form, once
+# inside (not closed) and once beside the same keyword outside (closed).
+check "a keyword in an inline code span is not read" eq "$(refs 'Quoting `Closes #13` here')" ""
+check "…while the same keyword outside it, in the same body, is" eq "$(refs 'Quoting `Closes #13` here. Closes #12')" "12"
+check "a keyword in a double-backtick code span is not read" eq "$(refs 'See ``Closes #13 `x` `` then Closes #12')" "12"
+check "a keyword in a backtick-fenced block is not read" eq "$(refs $'```\nCloses #13\n```')" ""
+check "…while the same keyword after the fence is" eq "$(refs $'```sh\nCloses #13\n```\nCloses #12')" "12"
+check "a keyword in a tilde-fenced block is not read" eq "$(refs $'~~~\nCloses #13\n~~~')" ""
+check "…while the same keyword after the fence is" eq "$(refs $'~~~\nCloses #13\n~~~\nCloses #12')" "12"
+check "a shorter fence inside a longer one does not close it" eq "$(refs $'````\n```\nCloses #13\n````\nCloses #12')" "12"
+check "a keyword in an HTML comment is not read" eq "$(refs $'<!-- Closes #13 -->')" ""
+check "…while the same keyword outside it is, the comment spanning lines" eq "$(refs $'<!--\nCloses #13\n-->\nCloses #12')" "12"
 check "a body naming nothing prints no number and succeeds" eq "$(printf 'no keyword here' | python3 -I "$SCRIPT" refs | tr -d '[:space:]'; echo "rc=${PIPESTATUS[1]}")" "rc=0"
 check "an unknown subcommand is refused" bash -c '! python3 -I "$1" frobnicate </dev/null' _ "$SCRIPT"
 
 # The fake gh: issue states in $TMP/state/<n> (open|closed|closed:<reason>|pr),
 # parents in $TMP/parent/<n> (a number, or <owner/repo>:<number>), sub-issues in
-# $TMP/subs/<epic> (space-separated numbers). Every close is appended to
+# $TMP/subs/<epic> (space-separated numbers), bodies in $TMP/body/<n>. Every close is appended to
 # $TMP/closed and its comment to $TMP/comments.
-mkdir -p "$TMP/bin" "$TMP/state" "$TMP/parent" "$TMP/subs"
+mkdir -p "$TMP/bin" "$TMP/state" "$TMP/parent" "$TMP/subs" "$TMP/body"
 cat > "$TMP/bin/gh" <<'SH'
 #!/usr/bin/env bash
 S="$FAKE"
 if [ "$1" = issue ] && [ "$2" = close ]; then
     echo "$3" >> "$S/closed"; echo closed:completed > "$S/state/$3"
+    echo "✓ Closed issue o/r#$3 (a title)"  # the real gh prints this line; it is not JSON
     while [ $# -gt 0 ]; do [ "$1" = --comment ] && echo "$2" >> "$S/comments"; shift; done
     exit 0
 fi
@@ -67,7 +80,8 @@ case "$path" in
   */issues/*)
     n=${path##*/}
     [ -f "$S/state/$n" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-    printf '{"number":%s,%s}\n' "$n" "$(st_json "$n")" ;;
+    body='""'; [ -f "$S/body/$n" ] && body=$(python3 -c 'import json,sys; print(json.dumps(open(sys.argv[1]).read()))' "$S/body/$n")
+    printf '{"number":%s,%s,"body":%s}\n' "$n" "$(st_json "$n")" "$body" ;;
   *) echo "fake gh: unexpected $*" >&2; exit 2 ;;
 esac
 SH
@@ -133,6 +147,39 @@ echo "O/r:62" > "$TMP/parent/63"; echo "63" > "$TMP/subs/62"
 run 63
 check "…while one in this repository, named in another case, is closed" closed "62 63"
 
+# gh issue close prints a human line, not JSON: a second close in the same run
+# still happens.
+for n in 85 86; do echo open > "$TMP/state/$n"; done
+run 85 86
+check "two issues closed in one run are both closed" closed "85 86"
+check "…and the run is green" rc 0
+
+# The epic's `## Tasks` counts beside its sub-issues, as the lane counts them.
+# Epic 90: sub-issue 91, and a Tasks-only #94 still open.
+for n in 90 91 94; do echo open > "$TMP/state/$n"; done
+echo 90 > "$TMP/parent/91"; echo "91" > "$TMP/subs/90"
+printf '## Tasks\n- [ ] #91 the lot\n- [ ] #94 a task that is no sub-issue\n' > "$TMP/body/90"
+run 91
+check "an epic whose Tasks list an open issue stays open, its sub-issues all closed" closed "91"
+# Epic 95: sub-issue 96, Tasks-only #97 closed as completed.
+for n in 95 96; do echo open > "$TMP/state/$n"; done; echo closed > "$TMP/state/97"
+echo 95 > "$TMP/parent/96"; echo "96" > "$TMP/subs/95"
+printf '## Tasks\n- [x] #97 done earlier\n- [ ] #96 the lot\n' > "$TMP/body/95"
+run 96
+check "an epic closes once its Tasks and sub-issues are all closed as completed" closed "95 96"
+# Epic 100: a Tasks-only #102 closed as not planned.
+for n in 100 101; do echo open > "$TMP/state/$n"; done; echo closed:not_planned > "$TMP/state/102"
+echo 100 > "$TMP/parent/101"; echo "101" > "$TMP/subs/100"
+printf '## Tasks\n- [ ] #101 the lot\n- [ ] #102 dropped\n' > "$TMP/body/100"
+run 101
+check "an epic whose Tasks list an issue closed as not planned stays open" closed "101"
+# Epic 105: a Tasks line in another repository does not block it.
+for n in 105 106; do echo open > "$TMP/state/$n"; done
+echo 105 > "$TMP/parent/106"; echo "106" > "$TMP/subs/105"
+printf '## Tasks\n- [ ] #106 the lot\n- [ ] x/other#9 upstream\n' > "$TMP/body/105"
+run 106
+check "a Tasks line in another repository does not keep the epic open" closed "105 106"
+
 # --- the workflow -------------------------------------------------------------
 # Structure first: a checker run on the real file, which must pass, and on one
 # mutant per rule, each of which must fail — a check no mutant can turn red is
@@ -150,8 +197,12 @@ GATE_IF = ("github.event_name == 'issues' || (github.event_name == 'pull_request
            "&& github.event.pull_request.merged == true "
            "&& github.event.pull_request.base.ref == github.event.repository.default_branch)")
 GROUP = "close-done-issues-${{ github.event.pull_request.number || github.event.issue.number }}"
+# The script and what it loads by path: agent-plan-epic's `## Tasks` reader,
+# and the neutraliser that module loads in turn.
+SPARSE = (".github/agent-close-done-issues\n.github/agent-plan-epic\n"
+          ".github/agent-neutralise\n")
 CHECKOUT_WITH = {"ref": "${{ github.event.repository.default_branch }}",
-                 "sparse-checkout": ".github/agent-close-done-issues",
+                 "sparse-checkout": SPARSE,
                  "sparse-checkout-cone-mode": False, "persist-credentials": False}
 # Event text reaches the step through env, never through the `run:` text.
 STEP_ENV = {"GH_TOKEN": "${{ github.token }}", "GH_REPO": "${{ github.repository }}",
@@ -236,7 +287,8 @@ mutant "an extra scope" $'\n      issues: write' $'\n      issues: write\n      
 mutant "no deny-all at the top" "permissions: {}" "permissions: read-all"
 mutant "a credential left in the checkout" "persist-credentials: false" "persist-credentials: true"
 mutant "the event's ref checked out" "ref: \${{ github.event.repository.default_branch }}" "ref: \${{ github.sha }}"
-mutant "a full checkout" $'          sparse-checkout: .github/agent-close-done-issues\n' ''
+mutant "a full checkout" $'          sparse-checkout: |\n            .github/agent-close-done-issues\n            .github/agent-plan-epic\n            .github/agent-neutralise\n' ''
+mutant "a sparse checkout missing the Tasks reader" $'            .github/agent-plan-epic\n' ''
 mutant "a checkout pin not the skeleton's" "d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0" "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7"
 mutant "the skeleton's SHA under another tag comment" "# v6.1.0" "# v6"
 mutant "the pull request body in the run text" 'printf '"'"'%s'"'"' "$PR_BODY"' 'printf '"'"'%s'"'"' "${{ github.event.pull_request.body }}"'
@@ -246,8 +298,14 @@ fi
 
 # Then the glue: the close step's own `run:`, executed in a directory shaped
 # like its sparse checkout, against the fake gh.
+# Only the files the sparse checkout lists are there, so a module the script
+# loads and the list leaves out fails here as it would on the runner.
 mkdir -p "$TMP/co/.github"
-cp "$SCRIPT" "$TMP/co/.github/agent-close-done-issues"
+(cd / && python3 -c '
+import sys, yaml
+w = yaml.safe_load(open(sys.argv[1]))
+print(w["jobs"]["close"]["steps"][0]["with"]["sparse-checkout"])' "$WORKFLOW") 2>/dev/null |
+    while read -r f; do [ -n "$f" ] && cp "$ROOT/$f" "$TMP/co/$f"; done
 (cd / && python3 -c '
 import sys, yaml
 w = yaml.safe_load(open(sys.argv[1]))
@@ -271,6 +329,12 @@ echo open > "$TMP/state/80"; echo closed > "$TMP/state/81"
 echo 80 > "$TMP/parent/81"; echo "81" > "$TMP/subs/80"
 step PR= PR_BODY= ISSUE=81
 check "a closed issue closes the epic it finishes" closed "80"
+echo open > "$TMP/state/82"; echo closed > "$TMP/state/83"; echo open > "$TMP/state/84"
+echo 82 > "$TMP/parent/83"; echo "83" > "$TMP/subs/82"
+printf '## Tasks\n- [x] #83 the lot\n- [ ] #84 not a sub-issue\n' > "$TMP/body/82"
+step PR= PR_BODY= ISSUE=83
+check "from the sparse checkout, an epic whose Tasks list an open issue stays open" closed ""
+check "…and the run is green, its Tasks reader loaded" rc 0
 
 echo
 echo "$PASS passed, $FAIL failed"
