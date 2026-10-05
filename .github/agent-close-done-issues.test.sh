@@ -37,10 +37,10 @@ check "a keyword in an inline code span is not read" eq "$(refs 'Quoting `Closes
 check "…while the same keyword outside it, in the same body, is" eq "$(refs 'Quoting `Closes #13` here. Closes #12')" "12"
 check "a keyword in a double-backtick code span is not read" eq "$(refs 'See ``Closes #13 `x` `` then Closes #12')" "12"
 check "a keyword in a backtick-fenced block is not read" eq "$(refs $'```\nCloses #13\n```')" ""
-check "…while the same keyword after the fence is" eq "$(refs $'```sh\nCloses #13\n```\nCloses #12')" "12"
+check "…while the same keyword before the fence is" eq "$(refs $'Closes #12\n```sh\nCloses #13\n```')" "12"
 check "a keyword in a tilde-fenced block is not read" eq "$(refs $'~~~\nCloses #13\n~~~')" ""
-check "…while the same keyword after the fence is" eq "$(refs $'~~~\nCloses #13\n~~~\nCloses #12')" "12"
-check "a shorter fence inside a longer one does not close it" eq "$(refs $'````\n```\nCloses #13\n````\nCloses #12')" "12"
+check "…while the same keyword before the fence is" eq "$(refs $'Closes #12\n~~~\nCloses #13\n~~~')" "12"
+check "a shorter fence inside a longer one reads nothing after either" eq "$(refs $'Closes #12\n````\n```\nCloses #13\n````\nCloses #14')" "12"
 check "a keyword in an HTML comment is not read" eq "$(refs $'<!-- Closes #13 -->')" ""
 check "…while the same keyword outside it is, the comment spanning lines" eq "$(refs $'<!--\nCloses #13\n-->\nCloses #12')" "12"
 # Everything refs returns must be a closing form GitHub honours: dropping a
@@ -82,7 +82,18 @@ check "an indented line continuing a paragraph is not read either: doubt closes 
 check "…nor an indented paragraph inside a list item" eq "$(refs $'- a\n\n    Closes #11')" ""
 check "an indented line after a heading that ends a list is not read" eq "$(refs $'- item\n# Heading\n    Closes #42')" ""
 check "a list item indented under three columns still reads" eq "$(refs $'   - Closes #12')" "12"
-check "a fence inside a blockquote closes, and what follows it reads" eq "$(refs $'> ```\n> Closes #40\n> ```\n\nCloses #5, #6')" "5 6"
+# From the first line holding a fence marker on, nothing is read: which
+# container a fence belongs to, and so where it ends, needs a Markdown parser,
+# and a fence closed in the wrong place reads code as a closer.
+check "a closer before any fence reads" eq "$(refs $'Closes #5, #6\n\n```\nx\n```')" "5 6"
+check "nothing after a fence in a blockquote is read" eq "$(refs $'> ```\n> Closes #40\n> ```\n\nCloses #5, #6')" ""
+check "a quoted fence inside a fence never closes it" eq "$(refs $'```\n> ```\nCloses #42\n```')" ""
+check "a deeper quoted fence never closes a shallower one" eq "$(refs $'> ```\n>> ```\n> Closes #42\n> ```')" ""
+check "an unquoted fence after a quoted one opens code, never reads it" eq "$(refs $'> ```\n> x\n```\nCloses #42')" ""
+check "a fence inside a list item is code" eq "$(refs $'- ```\n  Closes #42\n  ```')" ""
+check "…an ordered one too" eq "$(refs $'1. ```\n   Closes #42\n   ```')" ""
+check "a backtick in the info string does not flip the fence" eq "$(refs $'``` a`b\nCloses #5\n```\nCloses #42\n```')" ""
+check "tildes count as a fence marker" eq "$(refs $'Closes #7\n~~~\nCloses #42')" "7"
 check "a lone carriage return is a line break, never a join" eq "$(refs $'Fi\rxes #42')" ""
 check "…and a CRLF body still reads its closer" eq "$(refs $'Intro\r\nCloses #13\r\n')" "13"
 check "a body naming nothing prints no number and succeeds" eq "$(printf 'no keyword here' | python3 -I "$SCRIPT" refs | tr -d '[:space:]'; echo "rc=${PIPESTATUS[1]}")" "rc=0"
