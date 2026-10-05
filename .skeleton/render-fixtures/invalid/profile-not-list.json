@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "toolchain": {
+    "profiles": {
+      "base": {
+        "run": [
+          "x"
+        ]
+      }
+    }
+  },
+  "command_permissions": {
+    "test": [
+      "npm test"
+    ],
+    "build": [],
+    "lint": []
+  }
+}
