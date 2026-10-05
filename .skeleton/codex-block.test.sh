@@ -240,16 +240,50 @@ OWN=$ROOT/.codex/rules/default.rules
 run_block --check "$OWN" "$OWN"
 check "the skeleton's own default.rules, checked against itself, is a fixed point" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
 check "its block no longer claims to append a generated mirror" '! grep -q "command_permissions — the prefixes\|appends one rule" "$OWN"'
-sed -n '/^# skeleton:end$/,$p' "$OWN" >"$TMP/own-tail"
-check "its project placeholder sits below the end marker and points at settings.json's permissions.allow" \
-    'grep -qF "permissions.allow" "$TMP/own-tail" && grep -qF "AGENTS.md § Codex" "$TMP/own-tail"'
-check "the placeholder says the CI lane's grants are project.json's command_permissions, a different list" \
-    'grep -qF ".skeleton/project.json" "$TMP/own-tail" && grep -qF "command_permissions" "$TMP/own-tail"'
+# Below the end marker the file is the project's: only in the skeleton itself
+# is that tail the skeleton's placeholder, so only there is it asserted. Which
+# repository is the skeleton is read off its remote, as sync.test.sh does.
+is_skeleton() {
+    case "$(git -C "$1" remote get-url origin 2>/dev/null)" in
+        *[/:]OSS-Ventures/oss-skeleton|*[/:]OSS-Ventures/oss-skeleton.git) return 0 ;;
+    esac
+    return 1
+}
+if is_skeleton "$ROOT"; then
+    sed -n '/^# skeleton:end$/,$p' "$OWN" >"$TMP/own-tail"
+    check "its project placeholder sits below the end marker and points at settings.json's permissions.allow" \
+        'grep -qF "permissions.allow" "$TMP/own-tail" && grep -qF "AGENTS.md § Codex" "$TMP/own-tail"'
+    check "the placeholder says the CI lane's grants are project.json's command_permissions, a different list" \
+        'grep -qF ".skeleton/project.json" "$TMP/own-tail" && grep -qF "command_permissions" "$TMP/own-tail"'
+else
+    echo "  skip the placeholder below the end marker: this is a project, and that tail is its own"
+fi
 if [ "$HAS_CODEX" -eq 1 ]; then
     check "codex execpolicy parses it and still allows git status" \
         '[ "$(codex_decision "$OWN" git status)" = allow ]'
     check "codex execpolicy still leaves codex exec unmatched" \
         '[ "$(codex_decision "$OWN" codex exec hello)" = none ]'
+fi
+
+# --- this suite in a synced project -----------------------------------------------------------
+# A copy of the suite and the helper in a project whose rules tail is its own:
+# green there, and red in a repository whose remote is the skeleton's, where
+# the tail is the skeleton's to hold. CODEX_BLOCK_NESTED stops the copy recursing.
+if [ -z "${CODEX_BLOCK_NESTED:-}" ]; then
+    in_repo() {  # <dir> <origin url> — this suite, run in a copy of the helper there
+        local d=$1
+        mkdir -p "$d/.skeleton" "$d/.codex/rules"
+        cp "$HELPER" "$ROOT/.skeleton/codex-block.test.sh" "$d/.skeleton/"
+        awk '/^# skeleton:end$/ { print; exit } { print }' "$OWN" > "$d/.codex/rules/default.rules"
+        printf '# this project'"'"'s own rules\nprefix_rule(pattern = ["make", "test"], decision = "allow")\n' >> "$d/.codex/rules/default.rules"
+        git init -q "$d" && git -C "$d" remote add origin "$2"
+        CODEX_BLOCK_NESTED=1 bash "$d/.skeleton/codex-block.test.sh" >"$d.out" 2>&1
+    }
+    in_repo "$TMP/converted" git@github.com:OSS-Ventures/my-app.git; rc=$?
+    check "the suite passes on a converted project's rules, whose tail is its own" '[ "$rc" -eq 0 ]'
+    in_repo "$TMP/as-skeleton" https://github.com/OSS-Ventures/oss-skeleton.git; rc=$?
+    check "…and still asserts the placeholder where the remote is the skeleton's" \
+        '[ "$rc" -ne 0 ] && grep -q "FAIL its project placeholder" "$TMP/as-skeleton.out"'
 fi
 
 echo

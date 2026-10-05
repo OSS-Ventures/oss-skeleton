@@ -25,8 +25,8 @@
 #           every sync. `--check` re-renders and compares, and the way out of
 #           a difference is the config, never the file. The first sync that
 #           turns a hand-kept file into a rendered one refuses unless
-#           --adopt-rendered is passed with a filled project.json (MIGRATION
-#           GUARD below). The output's mode is the lock's, checked apart from
+#           --adopt-rendered is passed with the project's own project.json
+#           (MIGRATION GUARD below). The output's mode is the lock's, checked apart from
 #           its bytes, which the renderer alone compares.
 #   merged-settings <path>
 #           .skeleton/settings-merge adds the entries .skeleton/required-settings.json
@@ -204,7 +204,11 @@ check_rendered() {  # <scratch dir>
 # judged against.
 check_merged() {  # <helper> <reference> <path> [extra arg]
     local rc=0
-    if [ ! -f "$3" ] || [ -L "$3" ]; then
+    if through_symlink "$3" || through_symlink "$2"; then
+        echo "sync --check: a symlink sits on the path of $3 or of $2 — the check reads the repository's own files only; replace the link" >&2
+        return 1
+    fi
+    if [ ! -f "$3" ]; then
         echo "sync --check: $3 is missing or not a regular file — run the skeleton's sync" >&2
         return 1
     fi
@@ -359,7 +363,9 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 # --- preflight: refuse before writing anything ------------------------------
 # What this run will actually write: every owned path, the seeded ones that are
 # absent (a present one is only compared, so a project's symlink there is its
-# own business), AGENTS.md and the lock.
+# own business), AGENTS.md and the lock. The merged files join once generating
+# them has shown they are written (refuse_writes below): one the helper leaves
+# as it is may be a project's symlink too.
 #
 # `present` is the one test of "already there" — the preflight and the copy
 # both ask it, so no path is judged absent by one and present by the other. A
@@ -369,7 +375,7 @@ WRITES=(AGENTS.md "$LOCK")
 for f in ${OWNED[@]+"${OWNED[@]}"}; do
     is_seeded "$f" || WRITES+=("$f")
 done
-for f in ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX ${UPSTREAM_COPIES[@]+"${UPSTREAM_COPIES[@]}"}; do
+for f in ${RENDERED[@]+"${RENDERED[@]}"} ${UPSTREAM_COPIES[@]+"${UPSTREAM_COPIES[@]}"}; do
     WRITES+=("$f")
 done
 for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
@@ -393,10 +399,18 @@ type_conflict() {
     done
     return 1
 }
-for f in "${WRITES[@]}"; do
-    through_symlink "$f" && die "$f: a symlink sits on its path in the target — the sync would write outside the repository; replace the link first"
-    type_conflict "$f" && die "$f: something other than a file sits at this path, or other than a directory above it — move it, then sync again"
-done
+refuse_writes() {  # <rel>... — every path the sync will write
+    local f ignored
+    for f in "$@"; do
+        through_symlink "$f" && die "$f: a symlink sits on its path in the target — the sync would write outside the repository; replace the link first"
+        type_conflict "$f" && die "$f: something other than a file sits at this path, or other than a directory above it — move it, then sync again"
+    done
+    # check-ignore reports only untracked paths, so a tracked file is never caught.
+    ignored=$(printf '%s\n' "$@" | git -C "$DST" -c core.quotePath=false check-ignore --stdin || true)
+    [ -z "$ignored" ] || die "the target's git ignores paths the sync would write, so they would never be committed — un-ignore them first:
+$ignored"
+}
+refuse_writes "${WRITES[@]}"
 # A case-only rename upstream is one file under two names on a case-insensitive
 # filesystem: copying writes the old entry, retiring deletes it, and git never
 # sees the new spelling. Refused, with the one command that makes it ordinary.
@@ -420,11 +434,6 @@ while read -r was path; do
     die "the skeleton renamed $path to $n by case only — run once: git -C '$DST' mv -f -- '$path' '$n' && git -C '$DST' commit -m 'chore: follow the skeleton rename', then sync again"
 done <<< "$(lock_entries "$DST/$LOCK")"
 
-# check-ignore reports only untracked paths, so a tracked file is never caught.
-ignored=$(printf '%s\n' "${WRITES[@]}" | git -C "$DST" -c core.quotePath=false check-ignore --stdin || true)
-[ -z "$ignored" ] || die "the target's git ignores paths the sync would write, so they would never be committed — un-ignore them first:
-$ignored"
-
 # --- preflight: generate everything, still writing nothing -------------------
 OLD_LOCK=$(lock_entries "$DST/$LOCK")
 # The skeleton commit the project last synced from: the lock is the project's
@@ -441,18 +450,34 @@ lock_stamp_of() {  # <path> → its stamp in the previous lock, or nothing
     return 0
 }
 
-# A filled project.json is the target's own, with a non-empty base profile.
+# A filled project.json renders a step into at least one role, as the
+# skeleton's renderer reads it (its ROLES and role_steps), base or not.
 is_configured() {  # <project.json>, already validated
-    python3 -c 'import json, sys
-sys.exit(0 if json.load(open(sys.argv[1]))["toolchain"]["profiles"]["base"] else 1)' "$1" 2>/dev/null
+    python3 - "$TREE/.skeleton/render" "$1" 2>/dev/null <<'PY'
+import importlib.machinery, importlib.util, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("render", sys.argv[1])
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("render", loader))
+loader.exec_module(mod)
+config = mod.load_config(sys.argv[2])
+sys.exit(0 if any(mod.role_steps(config, role) for role in mod.ROLES) else 1)
+PY
 }
 
 # The target's file is bytes a skeleton shipped: the commit being synced, or
-# the one the project last synced from (a seeded copy nobody edited).
+# any commit before it that touched the path, or the one the lock names — a
+# seeded copy nobody edited, a template copy's file from the commit it was
+# made at, lock or none.
 skeleton_bytes() {  # <path>
+    local have c blob
     [ -f "$TREE/$1" ] && cmp -s "$TREE/$1" "$DST/$1" && return 0
-    [ -n "$OLD_SOURCE" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE:$1" 2>/dev/null || return 1
-    git -C "$SRC" show "$OLD_SOURCE:$1" | cmp -s - "$DST/$1"
+    have=$(git -C "$SRC" hash-object --no-filters -- "$DST/$1") || return 1
+    while read -r c; do
+        blob=$(git -C "$SRC" rev-parse -q --verify "$c:$1" 2>/dev/null) || continue
+        [ "$blob" = "$have" ] && return 0
+    done < <(git -C "$SRC" log --full-history --format=%H "$SOURCE_SHA" -- "$1"
+             [ -z "$OLD_SOURCE" ] || echo "$OLD_SOURCE")
+    return 1
 }
 
 CONFIG=$DST/$PROJECT_JSON
@@ -467,8 +492,11 @@ if [ ${#RENDERED[@]} -gt 0 ]; then
 $(cat "$GEN/err")"
     if present "$PROJECT_JSON" && is_configured "$CONFIG"; then TARGET_FILLED=1; fi
 fi
-if [ "$ADOPT" -eq 1 ] && [ "$TARGET_FILLED" -eq 0 ]; then
-    die "--adopt-rendered overwrites with what $PROJECT_JSON renders, so it needs a filled one (a non-empty base profile) — fill it in first; nothing was written"
+# The flag is the human's consent to whatever the project's own project.json
+# renders — a placeholder included, for a project that installs nothing — so
+# it needs one; the skeleton's placeholder is not a project's answer.
+if [ "$ADOPT" -eq 1 ] && ! present "$PROJECT_JSON"; then
+    die "--adopt-rendered overwrites with what $PROJECT_JSON renders, so it needs the project's own (schema v1, empty profiles allowed) — create it first; nothing was written"
 fi
 
 if [ ${#RENDERED[@]} -gt 0 ]; then
@@ -484,8 +512,9 @@ fi
 # toolchain and grants with whatever project.json says, and a filled
 # project.json is no evidence it says the same. Refused unless the file is
 # already what renders, was rendered before (it is in the lock), or still
-# holds skeleton bytes — or the human passed --adopt-rendered, which itself
-# needs a filled project.json (above). No guessing what the project meant.
+# holds bytes of a skeleton commit — or the human passed --adopt-rendered,
+# which needs the project's own project.json (above). No guessing what the
+# project meant.
 for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
     present "$p" || continue
     cmp -s "$GEN/out/$p" "$DST/$p" && continue
@@ -495,7 +524,7 @@ for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
     if [ "$TARGET_FILLED" -eq 1 ]; then
         die "$p is this project's own file and is about to become rendered by the skeleton, which would replace it with what $PROJECT_JSON renders. Check that $PROJECT_JSON carries this file's toolchain steps and permissions (diff it against a render), then sync again with --adopt-rendered to overwrite it. Nothing was written."
     fi
-    die "$p is this project's own file and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or a placeholder, so rendering would drop this project's toolchain and grants. Create $PROJECT_JSON from this file's toolchain steps and permissions (schema v1 is the header of .skeleton/render in the skeleton), then sync again with --adopt-rendered to overwrite it. Nothing was written."
+    die "$p was edited here — it matches no skeleton commit — and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or renders no toolchain step, so rendering would replace it with the placeholder, and any toolchain steps or grants it carries with it. Put them in $PROJECT_JSON (schema v1 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
 done
 
 # Settings: rewritten only when the check says an entry is missing, since a
@@ -531,6 +560,10 @@ $(cat "$GEN/codex.report")"
     cmp -s "$GEN/codex" "$DST/$CODEX" || GEN_CODEX=$GEN/codex
     CODEX_REPORT=$(cat "$GEN/codex.report")
 fi
+
+# The merged files the helpers rewrite, refused like every other write.
+[ -z "$GEN_SETTINGS" ] || refuse_writes "$SETTINGS"
+[ -z "$GEN_CODEX" ] || refuse_writes "$CODEX"
 
 # A failure past this point leaves a half-written tree. It started clean, so
 # git can put it back; say how rather than leave the next run refusing a dirty

@@ -101,3 +101,9 @@ cache-path-in-gate	toolchain.profiles.gate[0].with.cache-dependency-path: `cache
 cache-key-case	toolchain.profiles.base[2].with.Cache: `Cache` turns on a cache, refused in a profile final-verify runs
 cache-action-in-gate	toolchain.profiles.gate[0].uses: `actions/cache` turns on a cache, refused in a profile final-verify runs
 cache-action-subpath	toolchain.profiles.base[2].uses: `Actions/Cache/restore` turns on a cache, refused in a profile final-verify runs
+cache-default-go	toolchain.profiles.base[2].uses: `actions/setup-go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
+cache-default-go-case	toolchain.profiles.gate[0].uses: `Actions/Setup-Go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
+cache-default-go-elsewhere	toolchain.profiles.gate[0].uses: `actions/setup-go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
+cache-default-node5	toolchain.profiles.base[2].uses: `actions/setup-node` turns on a cache by default, refused in a profile final-verify runs unless the step sets `package-manager-cache: "false"`
+cache-default-node-untagged	toolchain.profiles.gate[0].uses: `actions/setup-node` turns on a cache by default, refused in a profile final-verify runs unless the step sets `package-manager-cache: "false"`
+cache-default-uv	toolchain.profiles.base[2].uses: `astral-sh/setup-uv` turns on a cache by default, refused in a profile final-verify runs unless the step sets `enable-cache: "false"`

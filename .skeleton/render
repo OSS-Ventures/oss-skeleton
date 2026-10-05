@@ -68,7 +68,11 @@ code. NO_CACHE_PROFILES (`base`, `gate`, `fallback`) turn on no cache — no
 `with` key in CACHE_WITH_KEYS (`cache`, `cache-dependency-path`, matched
 case-insensitively) — since a cache saved after the candidate's code ran would
 be restored by later runs. `cache: "false"`, which turns a default cache off,
-passes.
+passes. An action that caches with no input asking for it is refused there
+too unless the step turns it off: CACHE_ON_BY_DEFAULT names each, the input
+that turns it off (`"false"`, the key matched case-insensitively) and the
+first major, read off `tag`, whose default is on. It is a list of known
+defaults, a bound and not proof that no other action caches.
 
 A <step> is exactly one of:
 
@@ -215,6 +219,16 @@ RUN_ONLY_PROFILES = ("fallback",)
 CACHE_WITH_KEYS = ("cache", "cache-dependency-path")
 CACHE_OFF = "false"
 CACHE_ACTION = "actions/cache"
+# Actions known to turn a cache on with no input asking for it, each with the
+# input that turns it off and the first major whose default is on (None: every
+# major). A known-defaults list: a bound, not proof that no other action
+# caches. A tag whose major cannot be read is held to the newest default.
+CACHE_ON_BY_DEFAULT = types.MappingProxyType({
+    "actions/setup-go": ("cache", None),
+    "actions/setup-node": ("package-manager-cache", 5),
+    "astral-sh/setup-uv": ("enable-cache", None),
+})
+TAG_MAJOR_RE = re.compile(r"v?(\d+)")
 PERMISSION_KINDS = ("test", "build", "lint")
 ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
@@ -433,6 +447,23 @@ def cache_problem(step):
     return None
 
 
+def default_cache_problem(step):
+    """(field, input) when a validated step uses an action of CACHE_ON_BY_DEFAULT
+    at a major whose cache is on, and does not set that input to `"false"`."""
+    if "uses" not in step:
+        return None
+    known = CACHE_ON_BY_DEFAULT.get(step["uses"].lower())
+    if known is None:
+        return None
+    off_input, first_major = known
+    major = TAG_MAJOR_RE.match(step["tag"])
+    if first_major is not None and major and int(major.group(1)) < first_major:
+        return None
+    if any(key.lower() == off_input and value == CACHE_OFF for key, value in step["with"]):
+        return None
+    return ("uses", off_input)
+
+
 def _check_profile_rules(name, step, path, where):
     if name in RUN_ONLY_PROFILES and "uses" in step:
         _fail(path, where, "`uses` is refused in `%s`: it runs after the candidate's code, where only run "
@@ -442,6 +473,11 @@ def _check_profile_rules(name, step, path, where):
         _fail(path, "%s.%s" % (where, problem[0]),
               "`%s` turns on a cache, refused in a profile final-verify runs: a cache saved after the "
               "candidate's code ran would be restored by later runs (only `cache: \"false\"` passes)" % problem[1])
+    default = default_cache_problem(step) if name in NO_CACHE_PROFILES else None
+    if default:
+        _fail(path, "%s.%s" % (where, default[0]),
+              "`%s` turns on a cache by default, refused in a profile final-verify runs unless the step sets "
+              "`%s: \"false\"` (CACHE_ON_BY_DEFAULT)" % (step["uses"], default[1]))
 
 
 def _validate_profiles(toolchain, path):
