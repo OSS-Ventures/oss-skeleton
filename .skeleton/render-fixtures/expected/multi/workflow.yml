@@ -144,12 +144,12 @@ jobs:
                 "*": "deny",
                 "bash": {
                   "*": "deny"
-                  , "npm --prefix web test*": "allow"
-                  , "python -m pytest*": "allow"
-                  , "npm --prefix web run build*": "allow"
-                  , "npm --prefix web run lint*": "allow"
-                  , "ruff check*": "allow"
-                  , "terraform fmt*": "allow"
+                  , "npm --prefix web test *": "allow"
+                  , "python -m pytest *": "allow"
+                  , "npm --prefix web run build *": "allow"
+                  , "npm --prefix web run lint *": "allow"
+                  , "ruff check *": "allow"
+                  , "terraform fmt *": "allow"
                 }
               }
             }

@@ -1,94 +1,96 @@
-# rule<TAB>fragment the refusal must name — invalid/<rule>.json is refused, allowed/<rule>.json renders
-not-json	invalid JSON
-nan-constant	invalid JSON
-duplicate-key	duplicate key
-top-not-object	must be an object
-version-missing	version
-version-wrong	version
-version-bool	version
-version-string	version
-unknown-top-key	unknown key
-unknown-profile	unknown key
-unknown-toolchain-key	unknown key
-toolchain-missing	toolchain
-base-missing	base
-profile-not-list	must be a list
-step-not-object	must be an object
-step-unknown-key	unknown key
-step-both-run-uses	exactly one of
-step-neither	exactly one of
-forbidden-env	forbidden key `env`
-forbidden-if	forbidden key `if`
-forbidden-permissions	forbidden key `permissions`
-forbidden-continue-on-error	forbidden key `continue-on-error`
-forbidden-shell	forbidden key `shell`
-forbidden-working-directory	forbidden key `working-directory`
-forbidden-in-uses-step	forbidden key `env`
-expr-in-run	${{
-expr-in-name	${{
-expr-in-with	${{
-newline-in-run	control character
-newline-in-name	control character
-cr-in-run	control character
-nul-in-name	control character
-tab-in-run	control character
-del-in-with	control character
-line-separator	line separator
-bom-in-value	line separator
-surrogate-in-name	surrogate
-marker-in-run	oss-skeleton:insert
-marker-in-name	oss-skeleton:insert
-cwd-absolute	cwd
-cwd-dotdot	cwd
-cwd-dot	cwd
-cwd-empty-segment	cwd
-cwd-space	cwd
-cwd-not-string	cwd
-run-not-list	run
-run-empty	run
-run-line-not-string	run
-run-first-line-indented	first line
-run-first-line-empty	first line
-name-not-string	name
-name-empty	name
-uses-local	uses
-uses-docker	uses
-uses-with-ref	uses
-uses-no-repo	uses
-uses-dotdot	uses
-uses-space	uses
-sha-short	sha
-sha-uppercase	sha
-sha-missing	sha
-tag-missing	tag
-tag-space	tag
-with-not-object	with
-with-non-string	with
-with-bad-key	with
-with-on-run-step	unknown key
-run-step-sha	unknown key
-perm-not-object	command_permissions
-perm-unknown-kind	unknown key
-perm-not-list	must be a list
-perm-not-string	grammar
-perm-paren	grammar
-perm-comma	grammar
-perm-star	grammar
-perm-dollar	grammar
-perm-backtick	grammar
-perm-semicolon	grammar
-perm-pipe	grammar
-perm-amp	grammar
-perm-redirect	grammar
-perm-quote	grammar
-perm-single-quote	grammar
-perm-backslash	grammar
-perm-double-space	grammar
-perm-trailing-space	grammar
-perm-empty	grammar
-perm-hash	grammar
-perm-unicode	grammar
-perm-newline	grammar
-perm-leading-dash	leading `-`
-perm-too-long	200
-perm-duplicate	duplicate
+# rule<TAB>JSON path and rule the refusal must name — invalid/<rule>.json is refused, allowed/<rule>.json renders
+not-json	invalid JSON: Expecting property name
+nan-constant	invalid JSON: `NaN` is not JSON
+duplicate-key	invalid JSON: duplicate key `version`
+top-not-object	(top level): must be an object
+version-missing	version: `version` must be the integer 1
+version-wrong	version: `version` must be the integer 1
+version-bool	version: `version` must be the integer 1
+version-string	version: `version` must be the integer 1
+unknown-top-key	(top level): unknown key `extra`
+unknown-profile	toolchain.profiles: unknown key `deploy`
+unknown-toolchain-key	toolchain: unknown key `extra`
+toolchain-missing	(top level): `toolchain` is required
+base-missing	toolchain.profiles: `base` is required
+profile-not-list	toolchain.profiles.base: must be a list
+step-not-object	toolchain.profiles.base[2]: must be an object
+step-unknown-key	toolchain.profiles.base[2]: unknown key `id`
+step-both-run-uses	toolchain.profiles.base[2]: a step holds exactly one of `run` or `uses`
+step-neither	toolchain.profiles.base[2]: a step holds exactly one of `run` or `uses`
+forbidden-env	toolchain.profiles.base[2]: forbidden key `env`
+forbidden-if	toolchain.profiles.base[2]: forbidden key `if`
+forbidden-permissions	toolchain.profiles.base[2]: forbidden key `permissions`
+forbidden-continue-on-error	toolchain.profiles.base[2]: forbidden key `continue-on-error`
+forbidden-shell	toolchain.profiles.base[2]: forbidden key `shell`
+forbidden-working-directory	toolchain.profiles.base[2]: forbidden key `working-directory`
+forbidden-in-uses-step	toolchain.profiles.base[2]: forbidden key `env`
+expr-in-run	toolchain.profiles.base[2].run[0]: `${{` is refused
+expr-in-name	toolchain.profiles.base[2].name: `${{` is refused
+expr-in-with	toolchain.profiles.base[2].with.token: `${{` is refused
+newline-in-run	toolchain.profiles.base[2].run[0]: control character U+000A is refused
+newline-in-name	toolchain.profiles.base[2].name: control character U+000A is refused
+cr-in-run	toolchain.profiles.base[2].run[0]: control character U+000D is refused
+nul-in-name	toolchain.profiles.base[2].name: control character U+0000 is refused
+tab-in-run	toolchain.profiles.base[2].run[0]: control character U+0009 is refused
+del-in-with	toolchain.profiles.base[2].with.a: control character U+007F is refused
+line-separator	toolchain.profiles.base[2].run[0]: a line separator, byte-order mark or surrogate (U+2028) is refused
+bom-in-value	toolchain.profiles.base[2].name: a line separator, byte-order mark or surrogate (U+FEFF) is refused
+noncharacter-fffe-in-name	toolchain.profiles.base[2].name: U+FFFE is outside YAML's printable set
+noncharacter-ffff-in-with	toolchain.profiles.base[2].with.a: U+FFFF is outside YAML's printable set
+surrogate-in-name	toolchain.profiles.base[2].name: a line separator, byte-order mark or surrogate (U+D800) is refused
+marker-in-run	toolchain.profiles.base[2].run[0]: `oss-skeleton:insert` is refused
+marker-in-name	toolchain.profiles.base[2].name: `oss-skeleton:insert` is refused
+cwd-absolute	toolchain.profiles.base[2].cwd: `cwd` must be relative
+cwd-dotdot	toolchain.profiles.base[2].cwd: `cwd` segment '..' is refused
+cwd-dot	toolchain.profiles.base[2].cwd: `cwd` segment '.' is refused
+cwd-empty-segment	toolchain.profiles.base[2].cwd: `cwd` segment '' is refused
+cwd-space	toolchain.profiles.base[2].cwd: `cwd` segment 'my app' is refused
+cwd-not-string	toolchain.profiles.base[2].cwd: must be a string
+run-not-list	toolchain.profiles.base[2].run: must be a list
+run-empty	toolchain.profiles.base[2].run: `run` must hold at least one line
+run-line-not-string	toolchain.profiles.base[2].run[0]: must be a string
+run-first-line-indented	toolchain.profiles.base[2].run[0]: the first line must be non-empty and must not start with a space
+run-first-line-empty	toolchain.profiles.base[2].run[0]: the first line must be non-empty and must not start with a space
+name-not-string	toolchain.profiles.base[2].name: must be a string
+name-empty	toolchain.profiles.base[2].name: must not be empty
+uses-local	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+uses-docker	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+uses-with-ref	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+uses-no-repo	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+uses-dotdot	toolchain.profiles.base[2].uses: `uses` segment '..' is refused
+uses-space	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+sha-short	toolchain.profiles.base[2].sha: `sha` must be 40 lowercase hex characters
+sha-uppercase	toolchain.profiles.base[2].sha: `sha` must be 40 lowercase hex characters
+sha-missing	toolchain.profiles.base[2]: `sha` is required beside `uses`
+tag-missing	toolchain.profiles.base[2]: `tag` is required beside `uses`
+tag-space	toolchain.profiles.base[2].tag: `tag` must match [A-Za-z0-9][A-Za-z0-9._+-]*
+with-not-object	toolchain.profiles.base[2].with: must be an object
+with-non-string	toolchain.profiles.base[2].with.node-version: must be a string
+with-bad-key	toolchain.profiles.base[2].with: `with` key 'a b' must match [A-Za-z0-9_][A-Za-z0-9_-]*
+with-on-run-step	toolchain.profiles.base[2]: unknown key `with`
+run-step-sha	toolchain.profiles.base[2]: unknown key `sha`
+perm-not-object	command_permissions: must be an object
+perm-unknown-kind	command_permissions: unknown key `deploy`
+perm-not-list	command_permissions.test: must be a list
+perm-not-string	command_permissions.test[0]: 1 does not match the grammar
+perm-paren	command_permissions.test[0]: 'npm test)' does not match the grammar
+perm-comma	command_permissions.test[0]: 'npm test,Bash' does not match the grammar
+perm-star	command_permissions.test[0]: 'npm *' does not match the grammar
+perm-dollar	command_permissions.test[0]: 'npm $X' does not match the grammar
+perm-backtick	command_permissions.test[0]: 'npm `x`' does not match the grammar
+perm-semicolon	command_permissions.test[0]: 'npm test;rm' does not match the grammar
+perm-pipe	command_permissions.test[0]: 'npm test|sh' does not match the grammar
+perm-amp	command_permissions.test[0]: 'npm test&' does not match the grammar
+perm-redirect	command_permissions.test[0]: 'npm test>x' does not match the grammar
+perm-quote	command_permissions.test[0]: 'npm "test"' does not match the grammar
+perm-single-quote	command_permissions.test[0]: "npm 'test'" does not match the grammar
+perm-backslash	command_permissions.test[0]: 'npm \\test' does not match the grammar
+perm-double-space	command_permissions.test[0]: 'npm  test' does not match the grammar
+perm-trailing-space	command_permissions.test[0]: 'npm test ' does not match the grammar
+perm-empty	command_permissions.test[0]: '' does not match the grammar
+perm-hash	command_permissions.test[0]: 'npm test #x' does not match the grammar
+perm-unicode	command_permissions.test[0]: 'npm tést' does not match the grammar
+perm-newline	command_permissions.test[0]: 'npm test\nrm -rf /' does not match the grammar
+perm-leading-dash	command_permissions.test[0]: '-rf' is refused: a prefix never opens with a leading `-`
+perm-too-long	command_permissions.test[0]: longer than 200 characters
+perm-duplicate	command_permissions.test[1]: duplicate prefix 'npm test'
