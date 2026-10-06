@@ -477,8 +477,8 @@ def finished_epic_pr(draft, body, number):
     it landed: not a draft, its FIRST attribution line the epic's for this very number, and no line of an
     unfinished run anywhere. The draft flag alone is not it — "Ready for review" on a salvaged draft flips
     it — nor is the head, which a single-issue run on the same number had too. Only the first attribution
-    line counts because pr_body() puts the lane's block before the model's text (downstream-project appends it after, and
-    reads the last): an epic line the model wrote into a single-issue body sits below that body's `Issue`
+    line counts because pr_body() puts the lane's block before the model's text (a lane that appended it after
+    would read the last): an epic line the model wrote into a single-issue body sits below that body's `Issue`
     line and allows nothing. A human editing the body can still forge one; that is their call."""
     footers = [m for m in (FOOTER_LINE.match(line) for line in body.splitlines()) if m]
     first = footers[0] if footers else None

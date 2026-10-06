@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Review-loop documents laid out for their next reader, by a step that runs
-no model (downstream-project epic #173, ledger #8, #21).
+no model (issue #46).
 
     agent-review-render inputs --title T [--findings E]... [--carried C]
         [--verdicts V] [--ledger L] --out-md M [--out-json J]
@@ -23,7 +23,7 @@ layout  The run's artefacts, downloaded each under its own name into A,
         envelopes, the verdicts, the ledgers, the classifiers' cycle
         verdicts, the OpenRouter review's and refutation's skip markers and
         the referees' usage. A symbolic link or a missing file is skipped.
-resolution  What a conflict resolver decided, and nothing else (ledger #5):
+resolution  What a conflict resolver decided, and nothing else:
         P, the candidate that no longer applied, three-way merged onto SHA
         in a throwaway worktree, markers and all; R, the resolved candidate,
         applied to SHA in a throwaway index; and the diff between the two

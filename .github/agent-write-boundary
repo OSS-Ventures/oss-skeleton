@@ -200,7 +200,7 @@ DENY_CORE=(
 #
 # opencode.json, opencode.jsonc and .opencode are OpenCode's own
 # configuration, for the lane's OpenCode implementer. In the words of the
-# commit that added them upstream (downstream-project 35cc8ee1): "a project opencode.json, or
+# commit that added them in a downstream port: "a project opencode.json, or
 # anything under .opencode/ — plugins there are executed at startup — merges
 # over the permission policy the workflow passes it. A patch adding one would
 # arm it for the next OpenCode run on a branch built from this one." Every

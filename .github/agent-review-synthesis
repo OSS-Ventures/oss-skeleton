@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The one review comment a lane pull request carries: who found what, and
-what became of it (issue #46, ported from downstream-project's epic #173, ledger #1).
+what became of it (issue #46).
 
     agent-review-synthesis --dir D --out O.md --degraded true|false
         [--artifact A --candidate C --gate G --fallback F]
@@ -35,7 +35,7 @@ it duplicates (`root_of`), and the merged item is tagged `both` when the two
 came from different model families; the group shows its most severe member's
 severity and its root's disposition. The degraded banner shows when --degraded is true
 OR any step failed or was cancelled; the single-family banner when the
-OpenRouter reviewer was skipped (ledger #15).
+OpenRouter reviewer was skipped.
 
 All reviewer-written text is collapsed to one line, stripped of control,
 format (Unicode Cf: bidi overrides, zero-width characters) and private-use

@@ -3,7 +3,7 @@
 `AGENTS.md` § Autonomous agent is the contract. This is everything else: what a
 clone needs before the loop runs, which job holds which credential, what each
 job decides, and what is deliberately not guarded. The lane is ported from
-`OSS-Ventures/downstream-project`'s, where it was first run; the places this repo's code
+a downstream downstream-project project, where it was first run; the places this repo's code
 differs from that port are named where they matter.
 
 ## What ships, and what does not
@@ -265,7 +265,7 @@ endpoints need App-JWT auth and return 401 to a user token.
 
 **The lane pushes and opens its pull requests as a GitHub App of the project's
 own, not as `GITHUB_TOKEN`.** GitHub holds the `pull_request` runs of a pull
-request `GITHUB_TOKEN` opened for approval — downstream-project's PR #102 showed no check at
+request `GITHUB_TOKEN` opened for approval — a downstream-project pull request showed no check at
 all, its run sitting at `action_required` — and a push by `GITHUB_TOKEN` starts
 no workflow. An App installation token does neither, so a lane pull request
 gets `gate.yml`'s ordinary `pull_request` run, like a human's (§ CI on the
@@ -318,7 +318,7 @@ then delete the old key on the App. On a suspected leak, delete the key first
 and suspend the installation, then rotate.
 
 **The environment is infrastructure** (`AGENTS.md` § Infrastructure): declare
-it in the project's `terraform/` — downstream-project declares `github_repository_environment`
+it in the project's `terraform/` — the downstream-project declares `github_repository_environment`
 and its deployment branch policy — or name it as an exception in the project's
 infrastructure doc.
 
@@ -352,9 +352,9 @@ as text for its comment — and the structural suite fails when any copy differs
 from `route`'s. It pins each Claude job's effort too, `DEV_EFFORT` and
 `REVIEW_EFFORT` in `agent-workflows.test.sh`.
 
-**A bug to reproduce is built on the review model.** On the downstream-project port's issue
-#218 the dev model edited the code before writing a failing test and never
-wrote `.agent/red-run.txt`, twice (runs 37138396661 and 37143174673), and
+**A bug to reproduce is built on the review model.** On a downstream-project
+issue the dev model edited the code before writing a failing test and never
+wrote `.agent/red-run.txt`, twice (two live runs), and
 Collect refused both runs after the model had been paid for. Whether a run
 owes a RED run is already one fact the lane reads off the body a human wrote
 (§ The issue contract), so that fact, and nothing else, picks the builder:
@@ -384,7 +384,7 @@ the orchestrator runs `--model` the review model. No
 `CLAUDE_CODE_SUBAGENT_MODEL` or `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set: the
 second would put every sub-agent on one model, and without it the CLI ranks a
 call's own model, then the definition's, then that variable — read from the
-2.1.284 binary by the downstream-project port, not from documentation — while
+2.1.284 binary in the downstream-project, not from documentation — while
 `Agent(model:*)` in `--disallowedTools` refuses a call naming one. The suite
 refuses either variable.
 
@@ -523,7 +523,7 @@ subject and decides nothing else.
 
 **In automation mode the action grants the model only what `claude_args`
 names.** With no permission mode the model can write no file at all — the downstream-project
-port measured ten permission denials and no `.agent/pr-body.md`. `agent`
+measured ten permission denials and no `.agent/pr-body.md`. `agent`
 therefore passes `--permission-mode acceptEdits --allowedTools "Read,Glob,Grep"`,
 and the structural suite pins that grant exactly: an allowlist of flags, an
 allowlist of `--allowedTools` entries (those three, plus `Bash(<cmd>:*)`
@@ -547,9 +547,9 @@ implementer).
   recognises in Bash — reading outside the checkout. Without it `Read` reaches
   `/proc/self/environ`, the model's own credential. It fences the model's
   tools, **not** code a granted test command runs.
-- **`--max-turns 150`.** It was 40 until a downstream-project run finished its work in 43
+- **`--max-turns 150`.** It was 40 until a live run finished its work in 43
   turns and the action failed it for exceeding the cap, throwing a complete
-  patch away; then 80 until downstream-project run 37284319770, on the review model with a
+  patch away; then 80 until a live run, on the review model with a
   RED run owed, stopped at 81 of 80 with its patch complete but no RED run and
   no body. The model step's own 30-minute limit still bounds it. A run past its
   cap with no RED run still opens as an unfinished draft: no body is composed
@@ -570,7 +570,7 @@ that allowlist widens these jobs with it.
 
 **The subprocess scrub is pinned off.** `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`,
 enabled, was observed forcing permission mode `default` in CLI 2.1.260 — read
-from the binary by the downstream-project port, not from documentation, and not re-checked on
+from the binary in the downstream-project, not from documentation, and not re-checked on
 the CLI the pinned action now installs — which silently cancels
 `acceptEdits`. The pinned `action.yml` computes it as
 `env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB || (inputs.allowed_non_write_users != ''
@@ -648,7 +648,7 @@ key's own spend limit. `steps: 80` caps the build agent's model steps as
    `--ignore-scripts`, no secret in its environment, before any toolchain step:
    the `opencode-ai` wrapper's binary is a stub until its postinstall copies the
    real one in. The binary is checked against a sha256 pinned in the workflow,
-   computed by the downstream-project port from that package.
+   computed in the downstream-project from that package.
 3. After every toolchain hook, the `opencode-binary` step checks that sha256
    again and refuses a `~/.opencode`, which cannot be moved. It is a step of
    its own, without `continue-on-error`, and the structural suite holds it
@@ -775,8 +775,8 @@ on the review model that checks every finding against the code and fixes what
 survives, up to two more cycles on what the fixes changed, a gate on the exact
 tree and parent being published — then **one push** and **one synthesis
 comment** saying which reviewer found what and what became of it. Ported from
-downstream-project's epic #173 (downstream-project `76b92812`), whose decision ledger the workflow's
-comments cite by number; the places this repo's code differs are named below.
+the downstream-project by this repo's issue #46 and PR #47; the places this repo's code differs are named
+below.
 
 It approximates the local `full-review` (`AGENTS.md` § full-review); it is not
 its equivalent. Cycles 2 and 3 are the review model alone, the OpenRouter
@@ -873,9 +873,8 @@ from those copies.
   read-only sub-agent it may hand parts of a large patch to, 150 turns and a
   50-minute model step in a 60-minute job — § The review grant has all of it,
   and what a review that did not finish leaves. The 150 turns are sized for an
-  epic's assembled diff, after a downstream-project review of a five-lot diff finished in 67
-  turns against a cap of 60 and the action threw the finished review away (run
-  36719114168).
+  epic's assembled diff, after a live review of a five-lot diff finished in 67
+  turns against a cap of 60 and the action threw the finished review away.
 - **It authenticates on the slot `route` picked**, or the key, like every
   Claude job of the run (§ Subscription token rotation). No review job holds a
   write token.
@@ -980,7 +979,7 @@ MCP server. The structural suite holds the step's `with:` keys and its
 does, not the mechanism. No review job holds a write token.
 
 **A review may hand parts of the patch to one read-only reader, and waits for
-every one.** The downstream-project port's run 37211001727 handed a review a 19 679-line
+every one.** A live run handed a review a 19 679-line
 patch; it gave it to eight `general-purpose` sub-agents in the background,
 ended in 144 seconds and wrote no envelope, so the run carried no review.
 Denying `Agent` outright would trade that failure for another, since one
@@ -1007,7 +1006,7 @@ delegates the way `agent-epic` does:
   single message with the file, the line range and the brief. The reviewer
   checks each reported finding against the patch and the default branch before
   keeping it, reads itself any part whose reader failed, and writes its two
-  files once every report is in. Both figures are the downstream-project port's, sized from
+  files once every report is in. Both figures are the downstream-project's, sized from
   its single-reviewer runs, not measured here.
 
 **A review that did not finish says so.** The model step carries
@@ -1058,7 +1057,7 @@ is exactly `success` (§ Salvaging an unfinished run). Assembly, the ledger, the
 `good` stamp, the candidate's upload and the invalid-candidate refusal run only
 for a finished run; one that did not finish fails the job at its last step, its
 candidate unassembled, and `final-verify` takes the last good one. The cap was
-100 until the downstream-project port's run 37164581667, where `referee-c1` finished its work
+100 until a live run where `referee-c1` finished its work
 in 104 turns, the action failed the step, and with no salvage the candidate was
 never assembled.
 
@@ -1465,7 +1464,7 @@ an unfinished run).
   landed exactly when the patch changes a path it owns. That proves **scope,
   not completion**: a lot whose builder wrote half its brief still closes,
   which the reviews and the human merging are there to catch. It is a human
-  decision adopted from downstream-project (`docs/decisions.md`). A path in
+  decision adopted from the downstream-project (`docs/decisions.md`). A path in
   `.github/agent-integrator-paths` is attributed to no lot, so a registry-only
   change never closes one.
 - **The epic is closed only when nothing it lists is left open.** GitHub
@@ -1521,8 +1520,8 @@ lane's block is never cut.
 built in this pull request — skipped for any reason but being already closed,
 or built without touching its paths — the block opens with a `> [!CAUTION]`
 line naming each, with its reason: "Partial epic: … not built here. Check that
-this pull request stands on its own before merging." On downstream-project's epic #65 the
-integration lot, a human's, was skipped and the pull request (#118) shipped
+this pull request stands on its own before merging." On a downstream-project epic the
+integration lot, a human's, was skipped and the pull request shipped
 links to a view only that lot mounts; nothing on it said a lot was missing.
 
 **The decision is made when the body is composed, not at merge.** A listed
@@ -1594,7 +1593,7 @@ the only closer.
 ## Salvaging an unfinished run
 
 **A build that stops before it finishes is published as a draft rather than
-lost.** downstream-project's run 36706394891 built an epic's lots for 46 minutes and lost all
+lost.** A live run built an epic's lots for 46 minutes and lost all
 of it: the job ended at its own timeout, and a job stopped at its limit runs no
 later step, so Collect never saw the tree. So every implementer's model step
 carries a `timeout-minutes` of its own, below its job's, and
@@ -1621,7 +1620,7 @@ read that output and nothing else; anything but exactly `true`, absent
 included, is a run that did not finish. The outcome decides, with one
 exception in the two Claude jobs: a model step that **failed** although the
 run's own result subtype is exactly `success` is finished. The action fails a
-run that ended normally past `--max-turns`, and downstream-project run 36878403536, which
+run that ended normally past `--max-turns`, and a live run, which
 finished its work in 105 turns of 80, was published as a draft closing
 nothing. OpenCode's stream carries no result, so `agent-opencode` decides on
 the outcome alone. The review jobs, the referees and `conflict-resolve` take
@@ -1723,8 +1722,8 @@ only when it is made of path characters alone and no longer than
 implementer's text and the line reaches an issue comment — and counting the
 rest; stderr keeps the full list. Its other refusals — no `python3`, a broken
 fold, a missing or malformed `agent-denied-names`, no paths at all — write no
-line, and their caller's own failure reports them. Without it the downstream-project port's
-run 37164581667 reached the issue as "a branch may exist" and nothing more.
+line, and their caller's own failure reports them. Without it a live
+run reached the issue as "a branch may exist" and nothing more.
 
 **The Claude implementers refuse their own candidate first.** `agent` and
 `agent-epic` set the event checkout's `agent-write-boundary`,
@@ -1733,12 +1732,12 @@ script, before the model runs, and after Collect run that copy on the
 candidate — in a throwaway index read from the event's commit, with
 `--problem` — before the upload any review reads. A path outside the boundary
 ends the run there, its `problem` exposed as `collect_problem`, so `report`
-says the model ran and names the paths. On the downstream-project port's run 37164581667 a
+says the model ran and names the paths. On a live run a
 path outside the allowlist was refused only by `publish`, after five review
 jobs and nearly three hours. On a runner the model has owned this is an early
 refusal, never the guarantee: `publish` runs the boundary from a fresh runner,
 every guard from `PARENT`, unchanged. **`agent-opencode` has no early step**,
-as in the downstream-project port: its candidate goes through the review loop and is held at
+as in the downstream-project: its candidate goes through the review loop and is held at
 `publish` alone, so a boundary refusal there still costs the reviews.
 
 **Built on the parent the review gated on.** `PARENT` is the synthesis'
@@ -1751,7 +1750,7 @@ its ancestor, and a candidate that does not apply to `PARENT`: it never
 re-parents silently. Building on the current default branch is what keeps the
 push possible at all: the App token carries no `workflows` permission, so a
 branch whose workflow files differ from the default branch's is refused at the
-push, and downstream-project run 36889292409 lost a built and reviewed epic that way. A
+push, and a live run lost a built and reviewed epic that way. A
 default branch that cannot be fetched refuses the publish.
 
 **Every guard comes from `PARENT`, never from the event's checkout.** The write
@@ -1805,8 +1804,8 @@ this lane leaves half its contract to a human reading.
 **`.github/agent-denied-names` is the project's own list** of names refused at
 any depth, each with its reason in the file. It ships with the six
 `eslint.config.*` spellings (a nested one with `rules: {}` disabled every lint
-rule beneath it, measured on downstream-project), `go.mod` (`go test ./...` silently skipped
-a nested module's directory, measured on downstream-project), `go.work` (the go command takes
+rule beneath it, measured in the downstream-project), `go.mod` (`go test ./...` silently skipped
+a nested module's directory, measured in the downstream-project), `go.work` (the go command takes
 the nearest one walking up, and its `replace` directives override `go.mod`'s),
 every `vite.config.*` and `vitest.config.*` extension Vitest looks up (not a
 walk-up: Vite loads the one at its root and a Vitest `projects` folder glob
@@ -1913,8 +1912,8 @@ open one is no clash — but before the blocker settling and the
 exclusive, so a clash is a plan error:
 the refusal names both lots and the path, compared folded (`docs/guards.md`
 § The fold), a directory by prefix, and a file and a directory at one path
-clash, since git holds one. It once skipped the later lot instead, and on the
-downstream-project port's epic #223 the later lot was the integration lot, so the epic
+clash, since git holds one. It once skipped the later lot instead, and on a
+downstream-project epic the later lot was the integration lot, so the epic
 shipped without it. `/specify` runs the same `overlap` check across every lot
 body before it files the first lot.
 
@@ -2001,7 +2000,7 @@ reviewer reports missing work as well as wrong work, and the orchestrator fixes
 what survives inside that lot's paths. Last, it runs the tests, build and lint
 the lane grants and writes `.agent/pr-body.md` and `.agent/commit-type`.
 
-**Why one checkout, and what it costs.** downstream-project's run 36706394891 (epic #86, CLI
+**Why one checkout, and what it costs.** A live run (CLI
 2.1.283) gave each lot a worktree on a `lot/<n>` branch, and the CLI refused
 every git command issued after a `cd`, so no builder could commit on its own
 branch; the orchestrator committed every lot in the main checkout and left each
@@ -2115,7 +2114,7 @@ comments on the epic.
 one runner, one model credential, one 270-minute budget and one working tree;
 ownership says whose a path is, not which builder wrote it; and each lot's
 review is one model in one pass. **A composition defect needs the assembled
-diff read by a human-driven review**: on downstream-project's epic #65 two lots were each
+diff read by a human-driven review**: on a downstream-project epic two lots were each
 fine alone and broke together, and only an Opus review of the assembled diff
 saw it. Review before publish reads the assembled patch with two families
 and a referee, but it approximates `full-review` rather than equals it
@@ -2154,7 +2153,7 @@ human's.** `publish` opens it with the lane's App token (§ The GitHub App), and
 a pull request an App opens starts its runs by itself. One opened with
 `GITHUB_TOKEN` did not: its `pull_request` runs sat in an approval-required
 state until somebody with write access clicked "Approve workflows to run", and
-until then the pull request listed no check at all — downstream-project's PR #102, its run at
+until then the pull request listed no check at all — a downstream-project pull request, its run at
 `action_required`. `gate.yml` therefore takes no `workflow_dispatch`, and
 nothing dispatches it. Its run checks out the pull request merged with the
 latest default branch, and it reports under the same check names a branch
@@ -2174,8 +2173,8 @@ read again as 40 hex characters before it reaches a filter.
 **`!cancelled()` is load-bearing.** Its condition is `${{ !cancelled() &&
 needs.publish.result == 'success' }}`. A bare condition keeps the implicit
 `success()`, which reads every job upstream, and two of the three implementers
-are skipped on every run, so on downstream-project it was false every time (run
-36836058581, against the job this one replaced). The structural suite pins the
+are skipped on every run, so in the downstream-project it was false every time (against
+the job this one replaced). The structural suite pins the
 condition and catches the implicit-success mutant.
 
 **What the gate tests, and when.**
@@ -2184,7 +2183,7 @@ condition and catches the implicit-success mutant.
   on the exact tree and parent to be published (§ The final gate, on the
   default branch being published), so a red gate is caught before the pull
   request exists and opens it as a draft whose synthesis says **Gate failed**:
-  downstream-project's lane PR #118, from before that gate existed, opened with its lint
+  a downstream-project lane pull request, from before that gate existed, opened with its lint
   job failing. `gate.yml`'s `pull_request` run on the pull request is
   still the run the branch protection rule reads, and the one that sees the
   merge with the default branch as it then stands.
@@ -2219,7 +2218,7 @@ worse outcome (`docs/decisions.md`).
 `.github/workflows/agent-resync.yml` keeps every open lane pull request merged
 with the default branch, so a lane pull request's gate keeps testing it
 against what it would merge into, and two lane pull requests do not each pass
-alone and break together. Ported from downstream-project, where sessions had merged the
+alone and break together. Ported from the downstream-project, where sessions had merged the
 default branch into agent branches by hand, and one lane pull request merged
 after another had broken the default branch's lint, neither's checks having run
 against the other's change. It is skeleton-owned: it carries no project
@@ -2247,7 +2246,7 @@ event carries no repository; an empty or unreadable answer refuses the run.
   branch; leaves it alone while a `gate.yml` run on its head has not completed,
   for the `workflow_run` that run's finish starts — a push would move the head
   past the commit being tested, and with no concurrency group the pull request
-  might never show a finished verdict (downstream-project PR #136); computes the merge with
+  might never show a finished verdict (seen on a downstream-project pull request); computes the merge with
   `git merge-tree` from objects alone; and pushes the merge commit **without
   force**, so a human's push since the fetch refuses it and the next run tries
   again. It is a merge, never a rebase.
@@ -2265,7 +2264,7 @@ difference means a human changed it there, and the merge is theirs.
 
 ## No database in the implementers
 
-**Not ported from downstream-project, deliberately.** downstream-project's three implementers each run a
+**Not ported from the downstream-project, deliberately.** Its three implementers each run a
 throwaway Postgres as a job `services:` container, migrated from the default
 branch's tree before the model, so its integration tests run rather than skip.
 A skeleton has no database, and the structural suite refuses every `services:`
@@ -2363,13 +2362,13 @@ and, sharing the issue's group, it would cancel a pending `agent:go` run.
 | `final-verify-conflict` | no model; `make harness` 45 and `make all` 60 | 120 minutes |
 | `close-done-issues.yml` | no model | 5 minutes |
 
-Three of the turn caps rest on downstream-project runs that met them: the single-issue cap
+Three of the turn caps rest on live runs that met them: the single-issue cap
 was raised after a complete patch was discarded at 43 turns of 40 (§ What the
 model may do), the review's to 150 after a finished five-lot review was
-discarded at 67 turns of downstream-project's 60 (§ Cycle 1: two reviewers, two families),
+discarded at 67 turns of a cap of 60 (§ Cycle 1: two reviewers, two families),
 and the referee's to 150 after one finished in 104 of 100 (§ The referee).
 `--max-turns` bounds turns, not tokens or spend. Whether it counts a
-sub-agent's turns the docs do not say; one downstream-project run suggests it does not
+sub-agent's turns the docs do not say; one live run suggests it does not
 (§ Epic mode).
 
 **What review before publish costs** is bounded by these limits and by
@@ -2413,7 +2412,7 @@ the implementer and every Claude job of the review loop bill one account; `agent
 `slot_index`. On the API-key path both are empty and the expression names slot
 1, which readiness guarantees is unset.
 
-**One dynamic lookup, not downstream-project's static chain.** The downstream-project port maps its index
+**One dynamic lookup, not the downstream-project's static chain.** The downstream-project maps its index
 back through four static references, `(slot == '1' && secrets.…) || …`, so
 every Claude runner references — and is sent — all four tokens, and the model's
 code can read every account's. Here the one lookup is meant to hand each
@@ -2436,7 +2435,7 @@ The token reaches `curl` only through its stdin config, never argv; logs and the
 job summary name slots, never values. A token outside the setup-token
 character set is not sent at all and reads `malformed (not sent)`.
 
-**The probe is shaped like Claude Code's own requests**, because the downstream-project port
+**The probe is shaped like Claude Code's own requests**, because the downstream-project
 saw a bare request answered 429 on three fresh tokens within a second, and the
 working hypothesis is that the API serves a subscription token only to a request
 that looks like Claude Code's. Read out of the Claude Code binary by that port
@@ -2533,8 +2532,8 @@ a configuration change:
 ## Limitations
 
 - **Nothing in this lane has run live on this repository.** Where a section
-  cites a downstream-project run or pull request, that is the live evidence for the
-  behaviour, from downstream-project's own copy of the code, and it is one run. Every other
+  cites a live run or pull request, that is the live evidence for the
+  behaviour, from the downstream-project's own copy of the code, and it is one run. Every other
   claim — the OpenCode runtime, review before publish, the neutraliser, the
   dynamic token lookup among them — is read from the code, the pinned tools'
   source or their docs.
@@ -2548,10 +2547,10 @@ a configuration change:
   private repository is unverified (§ The GitHub App). Where it cannot, the
   branch policy goes unchecked on every run, and `report` says so.
 - **Not stated by the docs, and unobserved here**: whether `--max-turns`
-  counts a sub-agent's turns (one downstream-project run suggests not, § Epic mode); whether several foreground Agent calls in one message run
+  counts a sub-agent's turns (one live run suggests not, § Epic mode); whether several foreground Agent calls in one message run
   at once; whether a sub-agent inherits `--allowedTools` and the deny rules;
   whether the four settings variables take effect in the pinned CLI; whether
-  a sub-agent's model is its definition's, as the downstream-project port read it; whether a
+  a sub-agent's model is its definition's, as the downstream-project read it; whether a
   sub-agent's tool calls reach the execution file. Each is written so a failure
   shows in the diagnostics rather than silently.
 - **Label names are quoted raw** in `agent-select-runtime`'s refusals, clipped,
@@ -2612,7 +2611,7 @@ a configuration change:
 - **`agent-opencode` has no early write boundary**: its candidate is reviewed
   before `publish` refuses a path outside the allowlist (§ The write boundary,
   and why the patch is never applied to the worktree).
-- **A delegated review's split figures are the downstream-project port's**, and how long a
+- **A delegated review's split figures are the downstream-project's**, and how long a
   delegated review takes end to end is unmeasured (§ The review grant).
 - **`close-done-issues.yml` fails on a merged fork pull request, does not
   cascade to a nested epic, and never reaches an epic with no sub-issues**

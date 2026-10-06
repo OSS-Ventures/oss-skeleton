@@ -12,7 +12,7 @@ envelope / verdicts / ledger / manifest; `#envelope` (or `#/$defs/envelope`)
 names one. After the schema, the checks JSON Schema cannot state are applied
 to the kind that matched (`semantic_errors`): unique ids, a finding id carrying
 its reviewer's id, a reviewer's cycle, scope, provider and family agreeing,
-an OpenRouter reviewer never of the `anthropic` family (downstream-project epic #173, ledger #11),
+an OpenRouter reviewer never of the `anthropic` family,
 a `good` manifest with attribution `ok`.
 
 Only the JSON Schema keywords the schema uses are implemented (SUPPORTED); a

@@ -2,8 +2,7 @@
 # issue of a `Closes #1, #2` list (GitHub closes only the first), and an epic
 # once its last sub-issue is closed as completed, by a merge or by hand. The
 # logic and its tests are .github/agent-close-done-issues (its suite also holds
-# this file's structure); docs/agent-loop.md § Closing the issue. Ported from
-# downstream-project.
+# this file's structure); docs/agent-loop.md § Closing the issue.
 #
 # No model, no secret, no App: the job token alone, holding issues: write and
 # contents: read. Nothing from the pull request is executed — the script is
