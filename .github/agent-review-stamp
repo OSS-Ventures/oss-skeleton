@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""What a review-loop job knows, stamped by a step that runs no model (downstream-project epic
-#173, ledger #20, #21) — never read from a file the model wrote, except the
+"""What a review-loop job knows, stamped by a step that runs no model (issue
+#46) — never read from a file the model wrote, except the
 parts of it that are the model's own say, each held to its shape.
 
     agent-review-stamp envelope --findings-file F --reviewer ID --cycle C

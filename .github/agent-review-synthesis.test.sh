@@ -392,7 +392,7 @@ check "a key with + / = is redacted whole" bash -c "! grep -qF 'BBBB' '$D.md' &&
 
 # --- links, references and invisible characters ------------------------------
 D="$TMP/links"
-LINKY='LINKY [click](https://evil.example/a) bare https://evil.example/b <https://evil.example/c> www.evil.example/d ftp://evil.example/e see #123 and OSS-Ventures/downstream-project#45 and GH-7 &#64;octocat &#x40;hubot &commat;monalisa \#9'
+LINKY='LINKY [click](https://evil.example/a) bare https://evil.example/b <https://evil.example/c> www.evil.example/d ftp://evil.example/e see #123 and OSS-Ventures/acme#45 and GH-7 &#64;octocat &#x40;hubot &commat;monalisa \#9'
 envelope "$D/c1/opus/envelope.json" opus-c1 "[$(finding opus-c1-1 must src/a.ts 1 "$LINKY")]"
 ledger "$D/c1/fix-ledger.json" 1 "[$(entry opus-c1-1 fixed 'see [the docs](http://evil.example/f)')]"
 jq -n '{"review-c1":"success","referee-c1":"success"}' > "$D/steps.json"
@@ -400,7 +400,7 @@ synth "$D" false
 check "a Markdown link becomes its text and its URL, unlinked" bash -c "item '$D.md' LINKY | grep -qF 'click (https[:]//evil.example/a)' && item '$D.md' LINKY | grep -qF 'the docs (http[:]//evil.example/f)'"
 check "…no URL keeps a clickable scheme, bare or in angle brackets" bash -c "! item '$D.md' LINKY | grep -q '://'"
 check "…www. is broken" bash -c "item '$D.md' LINKY | grep -qF 'www[.]evil.example/d' && ! item '$D.md' LINKY | grep -q 'www\.evil'"
-check "…an issue reference, local or owner/repo, is escaped" bash -c "item '$D.md' LINKY | grep -qF 'see \#123' && item '$D.md' LINKY | grep -qF 'downstream-project\#45' && ! item '$D.md' LINKY | grep -qE '(^|[^\\\\])#[0-9]'"
+check "…an issue reference, local or owner/repo, is escaped" bash -c "item '$D.md' LINKY | grep -qF 'see \#123' && item '$D.md' LINKY | grep -qF 'acme\#45' && ! item '$D.md' LINKY | grep -qE '(^|[^\\\\])#[0-9]'"
 check "…a GH- reference is escaped" bash -c "item '$D.md' LINKY | grep -qF 'GH\-7'"
 # Inert text goes through the skeleton's shared .github/agent-neutralise: a
 # decimal reference is no reference once its `#` is escaped, and the forms

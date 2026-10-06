@@ -7,8 +7,8 @@
 #                                                    `opencode run --format json`
 #
 # The job log shows only totals: a denial COUNT, `is_error: true`, and none of
-# the text that says why — the action sanitises it out, and the downstream-project port's #29
-# rerun of 2026-09-28 was undebuggable because of it. This writes
+# the text that says why — the action sanitises it out, and a live rerun of
+# 2026-09-28 was undebuggable because of it. This writes
 # <out-dir>/diagnostics.json and appends a Markdown summary to the job summary:
 #   - the model that actually ran, every model that served a request (a
 #     sub-agent's included), the result subtype, is_error, turns, cost;

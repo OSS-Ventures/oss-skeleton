@@ -31,7 +31,7 @@
 # refuses nothing extra.
 
 # ESLint 10's FLAT_CONFIG_FILENAMES: a nested one with `rules: {}` switches
-# every lint rule off beneath it (measured on downstream-project).
+# every lint rule off beneath it (measured on a downstream project).
 eslint.config.js
 # ESLint flat config, ESM spelling — same walk-up.
 eslint.config.mjs
@@ -43,7 +43,8 @@ eslint.config.ts
 eslint.config.mts
 # ESLint flat config, TypeScript CommonJS spelling — same walk-up.
 eslint.config.cts
-# `go test ./...` silently skips a nested module's directory (measured on downstream-project).
+# `go test ./...` silently skips a nested module's directory (measured on a
+# downstream project).
 go.mod
 # Executable TypeScript that Vite, and Vitest when it has no vitest config,
 # loads from its root; a folder glob in Vitest's `projects` also takes a matched

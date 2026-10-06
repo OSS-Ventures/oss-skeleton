@@ -5,7 +5,7 @@
 # 7-day utilisation.
 # docs/agent-loop.md § Subscription token rotation is the reasoning, and
 # .github/agent-pick-token.test.sh pins it. The probe's shape, the retry, the
-# fallback and the refusal diagnostics were ported back from the downstream-project port.
+# fallback and the refusal diagnostics were ported back from a downstream port.
 #
 # Inputs:  AGENT_DEV_MODEL and AGENT_REVIEW_MODEL (the model this run's
 #          implementer runs — route's `implementer` step picks the dev model,
@@ -100,10 +100,10 @@ esac
 # One probe per distinct model: the two may be set to the same id.
 [ "${#MODELS[@]}" -lt 2 ] || [ "${MODELS[0]}" != "${MODELS[1]}" ] || MODELS=("${MODELS[0]}")
 # The probe is shaped the way Claude Code 2.1.284 shapes its own requests with
-# a subscription token, read out of that release's binary by the downstream-project port
+# a subscription token, read out of that release's binary
 # (2.1.283 first; re-read unchanged in 2.1.284). A
-# bare request was answered 429 on three fresh tokens within a second in the
-# downstream-project port's live runs, and the working
+# bare request was answered 429 on three fresh tokens within a second in
+# downstream-project runs, and the working
 # hypothesis is that the API serves a subscription token only to requests that
 # look like Claude Code's; each piece below is one Claude Code sends, and
 # nothing it sends optionally is copied.
