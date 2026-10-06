@@ -1954,3 +1954,91 @@ The same port raised the implementer's and the lot builders' turns from 80 to
 150 (vela run 37284319770 stopped at 81 of 80 with its patch complete but no
 RED run), and the epic sub-agent turns check from an upper bound to equality,
 so a builder left at the old cap fails the suite rather than passing it.
+
+## The lane's workflows are rendered at sync time, from one project file
+
+The skeleton's earlier port (§ Porting the skeleton: one marked block, not a
+second file) left one hand merge standing: `gate.yml` and
+`agent-implement.yml` were seeded, because each carried the project's
+toolchain blocks, so every change to the lane's job graph reached a synced
+project as a hand diff of a workflow thousands of lines long. Review before
+publish alone asked for the new jobs, two new toolchain blocks, their flags
+and their grants, by hand, with the lane refusing every run until they landed.
+Issue #53 replaced it with a narrower promise: once a project has
+`.skeleton/project.json`, a skeleton update of those two workflows is a
+deterministic regeneration, never a hand diff.
+
+**Rendered when the sync runs, from owned templates.** `.skeleton/render`
+replaces whole-line markers in `.skeleton/templates/` with the steps and
+grants `project.json` declares, and copies every other byte; it never parses
+or serialises YAML, and the structural suite judges the committed output. Three
+other designs were rejected while the plan went through three Codex
+challenges:
+
+- **A local composite action holding the toolchain, resolved at run time.** The
+  workflows could then have been owned outright. But a local action's bytes
+  are read from the checkout the job runs on, which a pull request controls,
+  and the final gate would read its toolchain from one commit and its gate
+  from another once the default branch moved under it — two config snapshots
+  in one verdict.
+- **A three-way merge of the seeded workflows.** It cannot reconstruct the
+  project's input from a file the project edited freely, and every conflict is
+  still a hand diff, of the same file.
+- **Rendering the `Makefile`, `settings.json` and the Codex rules wholesale.**
+  Lossy: a gate target a project disabled, a target taken out of `PARALLEL`
+  because it contends for a port, a project's own deny rules, its `env`, an
+  extra hook — none has a faithful field in a schema, so regenerating the file
+  drops it.
+
+The `Makefile` stays seeded (`skeleton.mk` already carries the machinery), and
+the other two are merged rather than rendered.
+
+**Settings are merged additively.** `.claude/settings.json` stays the
+project's; the sync adds what `.skeleton/required-settings.json` lists —
+the three hook registrations, the `Read` deny rules, the base `allow` entries —
+and never removes or reorders an entry. A registration copied but changed —
+made async, given an `if`, another timeout — counts as altered, not present, so
+a project copy that runs differently never stands in for the required one.
+Before this, the secret-dump guard reached a synced
+project unregistered and only `make doctor`'s grep noticed; now `make harness`
+fails while any required entry is missing or altered, or hooks are disabled.
+
+**The Codex rules carry a block, and it is not generated.** The plan had the
+block's Bash rules generated from `command_permissions` as well as the
+skeleton's base list, so Claude and Codex could not drift. Building it showed the
+opposite: `command_permissions` is what the CI lane is granted, and it never
+reaches `settings.json`, so a generated mirror would have let local Codex
+auto-approve a command local Claude Code still prompts for — creating the
+drift the mirror existed to prevent. It was removed before the change landed. The block carries the skeleton's rules
+only; the project keeps its own below it, in step with its own
+`settings.json`, by hand. The sync refuses to replace a block when that would
+drop a forbidden or prompt rule a project had put inside it.
+
+**No cache after the candidate.** `final-verify` runs the project's toolchain
+and then model-written code on one runner; a cache that job saves would be
+restored by later runs, onto trees nobody reviewed. So the profiles it renders
+— `base`, `gate`, `fallback` — refuse every cache the renderer can see, and
+the fallback, which runs after the failed candidate's code, takes run steps
+only, so no action the project names runs after it. The renderer refuses the
+caching inputs and `actions/cache` by name, and actions that cache by default
+from a list (`CACHE_ON_BY_DEFAULT`) that is a bound, not proof: an action that
+caches on its own and is not on it passes. `gate.yml`'s gate job shares the
+profiles, so a human pull request's gate is uncached too. The schema also lost
+its `final` profile: the final gate renders `base` then `gate`, exactly what
+`gate.yml`'s gate job runs, where the seeded design had left the two to a
+human to keep equal.
+
+**What the first sync of an older project costs.** A hand-kept workflow about
+to become rendered is refused — nothing is written — unless it is already what
+renders, was rendered before, or still holds a skeleton commit's bytes; the
+human writes its toolchain into `project.json` and passes `--adopt-rendered`.
+The importer the issue planned, which would have inferred `project.json` from
+an old workflow, was not built in this change; the refusal names what to do
+instead of guessing. Staging every write and rolling back a failed move, which
+the earlier port refused because git is the rollback, is in now: every file is
+generated in a preflight before the first write, then staged inside the target
+and moved into place, and a move that fails puts back the ones before it.
+
+The same change raised `final-verify`'s `make harness` steps from 30 to 45
+minutes and its jobs to 225 and 120: the `make harness` job of #52's own gate
+run took 25m39s on a GitHub runner, inside the 30 with little to spare.

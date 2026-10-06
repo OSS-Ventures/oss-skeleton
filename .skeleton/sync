@@ -2,13 +2,14 @@
 # Port oss-skeleton into a project, or update a project already on it, without
 # hand-merging anything (AGENTS.md § Port the skeleton into a project).
 #
-#   <skeleton>/.skeleton/sync <project-root>   copy the skeleton in
+#   <skeleton>/.skeleton/sync [--adopt-rendered] <project-root>
+#                                              copy the skeleton in
 #   .skeleton/sync --check                     in a project: did anyone edit
 #                                              what the skeleton owns?
 #
-# What moves is decided by .skeleton/manifest, one `owned <path>` or
-# `seeded <path>` a line (a trailing slash or a glob is every tracked file it
-# matches):
+# What moves is decided by .skeleton/manifest, one `<kind> <path>` a line. For
+# owned and seeded, a trailing slash or a glob is every tracked file it
+# matches; the three generated kinds take one literal path each:
 #
 #   owned   overwritten on every sync, and never edited in the project — a fix
 #           goes upstream, or the next sync silently reverts it. That is what
@@ -18,6 +19,30 @@
 #   seeded  copied when absent, never overwritten. A seeded file that differs
 #           from the skeleton is listed so the human can diff it by hand.
 #           Seeded wins over an owned pattern that also matches.
+#   rendered <out>
+#           generated: .skeleton/render renders .skeleton/templates/<out> with
+#           the target's .skeleton/project.json (which must be seeded), on
+#           every sync. `--check` re-renders and compares, and the way out of
+#           a difference is the config, never the file. The first sync that
+#           turns a hand-kept file into a rendered one refuses unless
+#           --adopt-rendered is passed with the project's own project.json
+#           (MIGRATION GUARD below). The output's mode is the lock's, checked apart from
+#           its bytes, which the renderer alone compares.
+#   merged-settings <path>
+#           .skeleton/settings-merge adds the entries .skeleton/required-settings.json
+#           lists to the project's file, never removing one of the project's.
+#           The file is rewritten only when its check mode says something is
+#           missing (a merge normalises formatting); an absent one starts as
+#           the skeleton's copy. `--check` asks the check mode against the
+#           project's owned copy of required-settings.json.
+#   merged-codex <path>
+#           .skeleton/codex-block rewrites the skeleton block of the project's
+#           rules file, the project's own rules outside it untouched; what it
+#           drops or moves is printed. An absent file is seeded with the
+#           skeleton's. The skeleton's rules file is kept, locked, at
+#           .skeleton/upstream/<path>: `--check` asks the helper's own check
+#           mode against it.
+#   The generated kinds win over an owned pattern; one also seeded is refused.
 #
 # AGENTS.md is the one file with two owners. Everything between the
 # `<!-- skeleton:begin` and `<!-- skeleton:end` lines is the skeleton's and is
@@ -27,9 +52,17 @@
 # exactly the sync, and reverting it is a checkout; the skeleton so that the
 # commit the lock records is the one whose bytes were copied.
 #
-# .skeleton/lock records the skeleton commit and, per owned file, its sha256
-# and whether it is executable — a hook that lost its x bit is a hook that no
-# longer runs.
+# .skeleton/lock records the skeleton commit and, per owned file, rendered
+# output and upstream copy, its sha256 and whether it is executable — a hook
+# that lost its x bit is a hook that no longer runs. A rendered output's stamp
+# serves the sync (a locked output is regenerated freely, a retired one deleted
+# only if unchanged); `--check` judges its content by re-rendering instead, so
+# a project.json edit re-rendered in place is not drift.
+#
+# Everything is generated in the preflight, before the first write — a config
+# error or a helper refusal writes nothing — and every file is staged inside
+# the target, then moved into place. A move that fails undoes the ones before
+# it (ROLLBACK below).
 #
 # Every write stays inside the target: a symlink on the way to a path the sync
 # writes, an owned path the target's git ignores, or a lock entry leaving the
@@ -41,6 +74,11 @@ set -Eeuo pipefail
 BEGIN='<!-- skeleton:begin'
 END='<!-- skeleton:end'
 LOCK=.skeleton/lock
+PROJECT_JSON=.skeleton/project.json
+TEMPLATES=.skeleton/templates
+UPSTREAM=.skeleton/upstream
+REQUIRED_SETTINGS=.skeleton/required-settings.json
+RENDER_HINT="edit $PROJECT_JSON and run \`make skeleton-render\`, never the file itself"
 
 die() { echo "sync: $*" >&2; exit 1; }
 
@@ -66,8 +104,10 @@ stamp() {
     local h
     [ -f "$1" ] || die "$1 is not a regular file"
     h=$(sha256 < "$1") || die "could not hash $1"
-    printf '%s:%s' "$h" "$([ -x "$1" ] && echo x || echo -)"
+    printf '%s:%s' "$h" "$(x_bit "$1")"
 }
+
+x_bit() { if [ -x "$1" ]; then echo x; else echo -; fi; }  # <file> → x or -
 
 # Exactly one begin line, then exactly one end line.
 check_markers() {  # <file>
@@ -107,13 +147,104 @@ through_symlink() {
     return 1
 }
 
+in_list() { local x n=$1; shift; for x in "$@"; do [ "$x" = "$n" ] && return 0; done; return 1; }
+
+# The generated kinds of a manifest: RENDERED, SETTINGS, CODEX. One literal,
+# plain relative path each, never twice.
+read_generated() {  # <manifest>
+    RENDERED=() SETTINGS="" CODEX=""
+    local kind path
+    while read -r kind path; do
+        case "$kind" in rendered|merged-settings|merged-codex) ;; *) continue ;; esac
+        safe_rel "$path" || die "manifest: $kind '$path' is not a plain relative path"
+        case "$path" in *[*?[]*|*/) die "manifest: $kind takes one literal file path, not '$path'" ;; esac
+        in_list "$path" ${RENDERED[@]+"${RENDERED[@]}"} "$SETTINGS" "$CODEX" && die "manifest: $path is listed twice"
+        case "$kind" in
+            rendered) RENDERED+=("$path") ;;
+            merged-settings) [ -z "$SETTINGS" ] || die "manifest: more than one merged-settings line"; SETTINGS=$path ;;
+            merged-codex) [ -z "$CODEX" ] || die "manifest: more than one merged-codex line"; CODEX=$path ;;
+        esac
+    done < "$1"
+}
+is_generated() { in_list "$1" ${RENDERED[@]+"${RENDERED[@]}"} "$SETTINGS" "$CODEX"; }
+
+# A directory holding exactly the templates of the rendered outputs, so the
+# renderer renders those and nothing else under the templates directory.
+collect_templates() {  # <root> <dest>
+    local p
+    for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
+        [ -f "$1/$TEMPLATES/$p" ] && [ ! -L "$1/$TEMPLATES/$p" ] \
+            || die "manifest: rendered $p has no template at $TEMPLATES/$p"
+        mkdir -p "$2/$(dirname "$p")"
+        cp "$1/$TEMPLATES/$p" "$2/$p"
+    done
+}
+
 # --- check mode: run inside a project ---------------------------------------
+# Re-render every rendered output from the project's own (owned) renderer,
+# templates and project.json, and compare.
+check_rendered() {  # <scratch dir>
+    local rc=0 line
+    collect_templates . "$1/tpl"
+    rc=0; .skeleton/render --template-dir "$1/tpl" --config "$PROJECT_JSON" --output-dir . --check \
+        >"$1/out" 2>"$1/err" || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        1) while IFS= read -r line; do
+               case "$line" in "render: differs from its template: "*)
+                   echo "sync --check: ${line#render: differs from its template: } is not what $PROJECT_JSON renders — $RENDER_HINT" >&2 ;;
+               esac
+           done < "$1/out" ;;
+        *) echo "sync --check: the rendered outputs could not be re-rendered — $(cat "$1/err")" >&2 ;;
+    esac
+    return 1
+}
+
+# A merged file against the helper's check mode, given the reference it is
+# judged against.
+check_merged() {  # <helper> <reference> <path> [extra arg]
+    local rc=0
+    if through_symlink "$3" || through_symlink "$2"; then
+        echo "sync --check: a symlink sits on the path of $3 or of $2 — the check reads the repository's own files only; replace the link" >&2
+        return 1
+    fi
+    if [ ! -f "$3" ]; then
+        echo "sync --check: $3 is missing or not a regular file — run the skeleton's sync" >&2
+        return 1
+    fi
+    ".skeleton/$1" --check "$2" "$3" "${@:4}" >&2 || rc=$?
+    set -- "$1" "$3"
+    [ "$rc" -eq 0 ] && return 0
+    if [ "$rc" -eq 1 ]; then
+        case "$1" in
+            codex-block) echo "sync --check: $2: the skeleton block was changed here or is out of date — run the skeleton's sync; the project's own rules go outside the block" >&2 ;;
+            *) echo "sync --check: $2 is missing what the skeleton requires (or disables it) — run the skeleton's sync, and keep every entry .skeleton/required-settings.json lists" >&2 ;;
+        esac
+    else
+        echo "sync --check: .skeleton/$1 could not check $2 (exit $rc)" >&2
+    fi
+    return 1
+}
+
 if [ "${1:-}" = "--check" ]; then
-    [ -f "$LOCK" ] || exit 0   # the skeleton itself, or a template copy never synced: nothing to drift from
     DST=.
     drift=0
+    RENDERED=() SETTINGS="" CODEX=""
+    [ -f .skeleton/manifest ] && read_generated .skeleton/manifest
+    # The skeleton itself, or a template copy never synced, has no lock: only
+    # its generated files are checked.
     while read -r want path; do
-        if [ "$path" = "AGENTS.md#skeleton" ]; then
+        if in_list "$path" ${RENDERED[@]+"${RENDERED[@]}"}; then
+            # Its bytes are judged by re-rendering below, not by the stamp; its
+            # mode, which the renderer does not compare, by the stamp alone.
+            case "$want" in *:x|*:-) ;; *) continue ;; esac
+            [ -f "$path" ] && [ ! -L "$path" ] || continue
+            if [ "${want##*:}" != "$(x_bit "$path")" ]; then
+                echo "sync --check: $path gained or lost its executable bit, but the skeleton renders it — restore its mode, or run the skeleton's sync" >&2
+                drift=1
+            fi
+            continue
+        elif [ "$path" = "AGENTS.md#skeleton" ]; then
             if [ -L AGENTS.md ]; then have=symlink; else have=$(block_stamp AGENTS.md); fi
         elif ! safe_rel "$path"; then
             have=unsafe
@@ -129,11 +260,23 @@ if [ "${1:-}" = "--check" ]; then
             drift=1
         fi
     done < <(lock_entries "$LOCK")
+    SCRATCH=$(mktemp -d)
+    trap 'rm -rf "$SCRATCH"' EXIT
+    if [ ${#RENDERED[@]} -gt 0 ]; then check_rendered "$SCRATCH" || drift=1; fi
+    if [ -n "$SETTINGS" ]; then check_merged settings-merge "$REQUIRED_SETTINGS" "$SETTINGS" || drift=1; fi
+    if [ -n "$CODEX" ]; then
+        # The skeleton's rules the last sync kept; the file itself where none
+        # was kept (the skeleton, or a project synced before the copy existed).
+        up="$UPSTREAM/$CODEX"; [ -f "$up" ] || up=$CODEX
+        check_merged codex-block "$up" "$CODEX" || drift=1
+    fi
     exit "$drift"
 fi
 
 # --- sync mode: run from a skeleton checkout --------------------------------
-[ $# -eq 1 ] || die "usage: <skeleton>/.skeleton/sync <project-root>   |   .skeleton/sync --check"
+ADOPT=0
+if [ "${1:-}" = "--adopt-rendered" ]; then ADOPT=1; shift; fi
+[ $# -eq 1 ] || die "usage: <skeleton>/.skeleton/sync [--adopt-rendered] <project-root>   |   .skeleton/sync --check"
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 DST=$(cd "$1" 2>/dev/null && pwd -P) || die "$1: no such directory"
 [ "$SRC" != "$DST" ] || die "the target is the skeleton itself"
@@ -151,7 +294,9 @@ top=$(git -C "$DST" rev-parse --show-toplevel 2>/dev/null) || die "$DST is not a
 SOURCE_SHA=$(git -C "$SRC" rev-parse HEAD)
 TREE=$(mktemp -d)
 LOCK_TMP=$(mktemp)
-trap 'rm -rf "$TREE" "$TREE.index" "$LOCK_TMP"' EXIT
+GEN=$(mktemp -d)
+STAGE=""
+trap 'rm -rf "$TREE" "$TREE.index" "$LOCK_TMP" "$GEN" ${STAGE:+"$STAGE"}' EXIT
 # Through a scratch index rather than `git archive`, which applies export-ignore
 # and export-subst: a file the manifest lists would be missing, or rewritten.
 GIT_INDEX_FILE="$TREE.index" git -C "$SRC" read-tree "$SOURCE_SHA"
@@ -164,27 +309,63 @@ fi
 
 # Expand the manifest into two file lists, git-tracked files only, so a
 # skeleton's own scratch (receipts, .DS_Store) never travels.
+read_generated "$TREE/.skeleton/manifest"
 OWNED=() SEEDED=()
 while read -r kind path; do
-    case "$kind" in '#'*|'') continue ;; owned|seeded) ;; *) die "manifest: unknown kind '$kind'" ;; esac
+    case "$kind" in
+        '#'*|'') continue ;;
+        owned|seeded) ;;
+        rendered|merged-settings|merged-codex) continue ;;
+        *) die "manifest: unknown kind '$kind'" ;;
+    esac
     # quotePath off, or a non-ASCII path comes back as a quoted escape.
     files=$(git -C "$SRC" -c core.quotePath=false ls-files -- "$path")
     [ -n "$files" ] || die "manifest: $path matches no tracked file in the skeleton"
     while IFS= read -r f; do
-        if [ "$kind" = owned ]; then OWNED+=("$f"); else SEEDED+=("$f"); fi
+        if [ "$kind" = owned ]; then
+            is_generated "$f" || OWNED+=("$f")
+        else
+            SEEDED+=("$f")
+        fi
     done <<< "$files"
 done < "$TREE/.skeleton/manifest"
+# Overlapping patterns (`owned tools/` and `owned tools/a`) name one path
+# twice. Staged twice, its second move would set the first one aside over the
+# real backup, and a rollback would lose the file: one entry per path.
+uniq_paths() { [ $# -eq 0 ] || printf '%s\n' "$@" | awk '!seen[$0]++'; }
+UNIQ=()
+while IFS= read -r f; do UNIQ+=("$f"); done < <(uniq_paths ${OWNED[@]+"${OWNED[@]}"})
+OWNED=(${UNIQ[@]+"${UNIQ[@]}"})
+UNIQ=()
+while IFS= read -r f; do UNIQ+=("$f"); done < <(uniq_paths ${SEEDED[@]+"${SEEDED[@]}"})
+SEEDED=(${UNIQ[@]+"${UNIQ[@]}"})
 
-in_list() { local x n=$1; shift; for x in "$@"; do [ "$x" = "$n" ] && return 0; done; return 1; }
 is_seeded() { in_list "$1" ${SEEDED[@]+"${SEEDED[@]}"}; }
 
-copy() { mkdir -p "$DST/$(dirname "$1")"; cp -p "$TREE/$1" "$DST/$1"; }
+for f in ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX; do
+    is_seeded "$f" && die "manifest: $f is both seeded and generated — keep one line"
+done
+for f in $SETTINGS $CODEX; do
+    [ -f "$TREE/$f" ] || die "manifest: $f is merged but the skeleton has no $f"
+done
+if [ -n "$SETTINGS" ]; then
+    [ -f "$TREE/$REQUIRED_SETTINGS" ] || die "manifest: merged-settings needs $REQUIRED_SETTINGS in the skeleton"
+fi
+if [ ${#RENDERED[@]} -gt 0 ]; then
+    is_seeded "$PROJECT_JSON" \
+        || die "manifest: rendered outputs read $PROJECT_JSON, so it must be seeded (seeded $PROJECT_JSON)"
+fi
+# The skeleton's rules file, kept for --check.
+UPSTREAM_COPIES=()
+for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 
 
 # --- preflight: refuse before writing anything ------------------------------
 # What this run will actually write: every owned path, the seeded ones that are
 # absent (a present one is only compared, so a project's symlink there is its
-# own business), AGENTS.md and the lock.
+# own business), AGENTS.md and the lock. The merged files join once generating
+# them has shown they are written (refuse_writes below), and a symlink on
+# either path is refused there whether or not it is written.
 #
 # `present` is the one test of "already there" — the preflight and the copy
 # both ask it, so no path is judged absent by one and present by the other. A
@@ -193,6 +374,9 @@ present() { [ -e "$DST/$1" ] || [ -L "$DST/$1" ]; }
 WRITES=(AGENTS.md "$LOCK")
 for f in ${OWNED[@]+"${OWNED[@]}"}; do
     is_seeded "$f" || WRITES+=("$f")
+done
+for f in ${RENDERED[@]+"${RENDERED[@]}"} ${UPSTREAM_COPIES[@]+"${UPSTREAM_COPIES[@]}"}; do
+    WRITES+=("$f")
 done
 for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
     present "$f" || WRITES+=("$f")
@@ -215,10 +399,18 @@ type_conflict() {
     done
     return 1
 }
-for f in "${WRITES[@]}"; do
-    through_symlink "$f" && die "$f: a symlink sits on its path in the target — the sync would write outside the repository; replace the link first"
-    type_conflict "$f" && die "$f: something other than a file sits at this path, or other than a directory above it — move it, then sync again"
-done
+refuse_writes() {  # <rel>... — every path the sync will write
+    local f ignored
+    for f in "$@"; do
+        through_symlink "$f" && die "$f: a symlink sits on its path in the target — the sync would write outside the repository; replace the link first"
+        type_conflict "$f" && die "$f: something other than a file sits at this path, or other than a directory above it — move it, then sync again"
+    done
+    # check-ignore reports only untracked paths, so a tracked file is never caught.
+    ignored=$(printf '%s\n' "$@" | git -C "$DST" -c core.quotePath=false check-ignore --stdin || true)
+    [ -z "$ignored" ] || die "the target's git ignores paths the sync would write, so they would never be committed — un-ignore them first:
+$ignored"
+}
+refuse_writes "${WRITES[@]}"
 # A case-only rename upstream is one file under two names on a case-insensitive
 # filesystem: copying writes the old entry, retiring deletes it, and git never
 # sees the new spelling. Refused, with the one command that makes it ordinary.
@@ -226,41 +418,269 @@ done
 # The fold is ASCII only (LC_ALL=C tr): an accented capital changed alone is
 # outside it, which is why a skeleton path never differs from another by the
 # case of a non-ASCII letter alone. Each list is folded once, not per pair.
+# The merged files are scanned whether or not they will be written: a locked
+# path reclassified as one under another case is the same rename.
 tracked() { [ "$(git -C "$DST" -c core.quotePath=false --literal-pathspecs ls-files -- "$1")" = "$1" ]; }
-WRITES_LOWER=$(printf '%s\n' "${WRITES[@]}" | LC_ALL=C tr 'A-Z' 'a-z')
+NAMED=("${WRITES[@]}" $SETTINGS $CODEX)
+NAMED_LOWER=$(printf '%s\n' "${NAMED[@]}" | LC_ALL=C tr 'A-Z' 'a-z')
 while read -r was path; do
     [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
-    in_list "$path" "${WRITES[@]}" && continue
+    in_list "$path" "${NAMED[@]}" && continue
     low=$(printf '%s' "$path" | LC_ALL=C tr 'A-Z' 'a-z')
-    printf '%s\n' "$WRITES_LOWER" | grep -qxF -- "$low" || continue
+    printf '%s\n' "$NAMED_LOWER" | grep -qxF -- "$low" || continue
     # Only while git still tracks the old spelling exactly (after the git mv
     # the old lock still names it, and the sync must go through), and only when
     # the new spelling is not a file of its own (two files differing by case).
     tracked "$path" || continue
-    n=$(paste <(printf '%s\n' "${WRITES[@]}") <(printf '%s\n' "$WRITES_LOWER") | awk -F'\t' -v l="$low" '$2 == l { print $1; exit }')
+    n=$(paste <(printf '%s\n' "${NAMED[@]}") <(printf '%s\n' "$NAMED_LOWER") | awk -F'\t' -v l="$low" '$2 == l { print $1; exit }')
     tracked "$n" && continue
     die "the skeleton renamed $path to $n by case only — run once: git -C '$DST' mv -f -- '$path' '$n' && git -C '$DST' commit -m 'chore: follow the skeleton rename', then sync again"
 done <<< "$(lock_entries "$DST/$LOCK")"
 
-# check-ignore reports only untracked paths, so a tracked file is never caught.
-ignored=$(printf '%s\n' "${WRITES[@]}" | git -C "$DST" -c core.quotePath=false check-ignore --stdin || true)
-[ -z "$ignored" ] || die "the target's git ignores paths the sync would write, so they would never be committed — un-ignore them first:
-$ignored"
+# --- preflight: generate everything, still writing nothing -------------------
+OLD_LOCK=$(lock_entries "$DST/$LOCK")
+# The skeleton commit the project last synced from: the lock is the project's
+# text, so only a full hex sha is believed.
+OLD_SOURCE=$( { grep -m1 '^source ' "$DST/$LOCK" 2>/dev/null || true; } | cut -d' ' -f2)
+case "$OLD_SOURCE" in *[!0-9a-f]*) OLD_SOURCE="" ;; esac
+[ ${#OLD_SOURCE} -eq 40 ] || OLD_SOURCE=""
+
+lock_stamp_of() {  # <path> → its stamp in the previous lock, or nothing
+    local st p
+    while read -r st p; do
+        [ "$p" = "$1" ] && { printf '%s' "$st"; return 0; }
+    done <<< "$OLD_LOCK"
+    return 0
+}
+
+# A filled project.json renders a step into at least one role, as the
+# skeleton's renderer reads it (its ROLES and role_steps), base or not.
+is_configured() {  # <project.json>, already validated
+    python3 - "$TREE/.skeleton/render" "$1" 2>/dev/null <<'PY'
+import importlib.machinery, importlib.util, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("render", sys.argv[1])
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("render", loader))
+loader.exec_module(mod)
+config = mod.load_config(sys.argv[2])
+sys.exit(0 if any(mod.role_steps(config, role) for role in mod.ROLES) else 1)
+PY
+}
+
+# The target's file is bytes a skeleton shipped: the commit being synced, or
+# any commit before it that touched the path, or the one the lock names — a
+# seeded copy nobody edited, a template copy's file from the commit it was
+# made at, lock or none.
+skeleton_bytes() {  # <path>
+    local have c blob
+    [ -f "$TREE/$1" ] && cmp -s "$TREE/$1" "$DST/$1" && return 0
+    have=$(git -C "$SRC" hash-object --no-filters -- "$DST/$1") || return 1
+    while read -r c; do
+        blob=$(git -C "$SRC" rev-parse -q --verify "$c:$1" 2>/dev/null) || continue
+        [ "$blob" = "$have" ] && return 0
+    done < <(git -C "$SRC" log --full-history --format=%H "$SOURCE_SHA" -- "$1"
+             [ -z "$OLD_SOURCE" ] || echo "$OLD_SOURCE")
+    return 1
+}
+
+CONFIG=$DST/$PROJECT_JSON
+present "$PROJECT_JSON" || CONFIG=$TREE/$PROJECT_JSON
+TARGET_FILLED=0
+if [ ${#RENDERED[@]} -gt 0 ]; then
+    through_symlink "$PROJECT_JSON" && die "$PROJECT_JSON: a symlink sits on its path in the target — the config is read from the repository only; replace the link first"
+    [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to validate $PROJECT_JSON with"
+    [ -f "$CONFIG" ] || die "$PROJECT_JSON is not a regular file — move what is there, then sync again"
+    "$TREE/.skeleton/render" validate --config "$CONFIG" >/dev/null 2>"$GEN/err" \
+        || die "$PROJECT_JSON is not valid schema v1 — fix it and sync again; nothing was written:
+$(cat "$GEN/err")"
+    if present "$PROJECT_JSON" && is_configured "$CONFIG"; then TARGET_FILLED=1; fi
+fi
+# The flag is the human's consent to whatever the project's own project.json
+# renders — a placeholder included, for a project that installs nothing — so
+# it needs one; the skeleton's placeholder is not a project's answer.
+if [ "$ADOPT" -eq 1 ] && ! present "$PROJECT_JSON"; then
+    die "--adopt-rendered overwrites with what $PROJECT_JSON renders, so it needs the project's own (schema v1, empty profiles allowed) — create it first; nothing was written"
+fi
+
+if [ ${#RENDERED[@]} -gt 0 ]; then
+    collect_templates "$TREE" "$GEN/tpl"
+    mkdir -p "$GEN/out"
+    "$TREE/.skeleton/render" --template-dir "$GEN/tpl" --config "$CONFIG" --output-dir "$GEN/out" >/dev/null 2>"$GEN/err" \
+        || die "the rendered outputs could not be rendered — nothing was written:
+$(cat "$GEN/err")"
+fi
+
+# MIGRATION GUARD. A file the project kept by hand (seeded until now) that is
+# about to become rendered: regenerating it would replace the project's
+# toolchain and grants with whatever project.json says, and a filled
+# project.json is no evidence it says the same. Refused unless the file is
+# already what renders, was rendered before (it is in the lock), or still
+# holds bytes of a skeleton commit — or the human passed --adopt-rendered,
+# which needs a project.json of the project's own to be `present` (above), a
+# seeded placeholder included. No guessing what the project meant.
+SHALLOW=$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || echo false)
+ADOPTED=()
+for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
+    present "$p" || continue
+    cmp -s "$GEN/out/$p" "$DST/$p" && continue
+    [ -n "$(lock_stamp_of "$p")" ] && continue
+    skeleton_bytes "$p" && continue
+    if [ "$ADOPT" -eq 1 ]; then ADOPTED+=("$p"); continue; fi
+    # A shallow skeleton checkout cannot tell a skeleton copy from an edit, so
+    # the refusal says so first, then gives the same verify-first advice.
+    shallow=""
+    [ "$SHALLOW" = true ] && shallow="The skeleton checkout is shallow, so the history scan was incomplete and $p may still be a skeleton copy: clone the skeleton fully and sync again. Otherwise: "
+    if [ "$TARGET_FILLED" -eq 1 ]; then
+        die "$shallow$p is this project's own file and is about to become rendered by the skeleton, which would replace it with what $PROJECT_JSON renders. Check that $PROJECT_JSON carries this file's toolchain steps and permissions (diff it against a render), then sync again with --adopt-rendered to overwrite it. Nothing was written."
+    fi
+    [ -n "$shallow" ] && die "$shallow$p matches no skeleton commit this checkout holds and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or renders no toolchain step, so rendering would replace it with the placeholder, and any toolchain steps or grants it carries with it. Put them in $PROJECT_JSON (schema v1 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
+    die "$p was edited here — it matches no skeleton commit — and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or renders no toolchain step, so rendering would replace it with the placeholder, and any toolchain steps or grants it carries with it. Put them in $PROJECT_JSON (schema v1 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
+done
+
+# Settings: rewritten only when the check says an entry is missing, since a
+# merge normalises the formatting of a file that needed nothing.
+GEN_SETTINGS=""
+if [ -n "$SETTINGS" ]; then
+    [ -x "$TREE/.skeleton/settings-merge" ] || die "the skeleton has no executable .skeleton/settings-merge"
+    base=$DST/$SETTINGS; present "$SETTINGS" || base=$TREE/$SETTINGS
+    rc=0
+    "$TREE/.skeleton/settings-merge" --check "$TREE/$REQUIRED_SETTINGS" "$base" >"$GEN/settings.check" 2>&1 || rc=$?
+    case "$rc" in
+        0) present "$SETTINGS" || GEN_SETTINGS=$TREE/$SETTINGS ;;
+        1) "$TREE/.skeleton/settings-merge" "$TREE/$REQUIRED_SETTINGS" "$base" >"$GEN/settings" 2>"$GEN/err" \
+               || die "$SETTINGS could not be merged with the skeleton's required settings — nothing was written:
+$(cat "$GEN/err")"
+           GEN_SETTINGS=$GEN/settings ;;
+        *) die "$SETTINGS could not be checked against the skeleton's required settings — nothing was written:
+$(cat "$GEN/settings.check")" ;;
+    esac
+fi
+
+# Codex rules: an absent file is seeded with the skeleton's, which already
+# holds the block; a present one has its block rewritten by the helper, whose
+# report of the lines it dropped or moved is shown once the sync is done.
+GEN_CODEX="" CODEX_REPORT=""
+if [ -n "$CODEX" ] && ! present "$CODEX"; then
+    GEN_CODEX=$TREE/$CODEX
+elif [ -n "$CODEX" ]; then
+    [ -x "$TREE/.skeleton/codex-block" ] || die "the skeleton has no executable .skeleton/codex-block"
+    "$TREE/.skeleton/codex-block" "$TREE/$CODEX" "$DST/$CODEX" >"$GEN/codex" 2>"$GEN/codex.report" \
+        || die "$CODEX: the skeleton block could not be replaced — nothing was written:
+$(cat "$GEN/codex.report")"
+    cmp -s "$GEN/codex" "$DST/$CODEX" || GEN_CODEX=$GEN/codex
+    CODEX_REPORT=$(cat "$GEN/codex.report")
+fi
+
+# The merged files, refused like every other write — and a symlink on their
+# path refused even when nothing is written: --check refuses it (it would judge
+# a file outside the repository), so passing it here leaves make harness red.
+[ -z "$GEN_SETTINGS" ] || refuse_writes "$SETTINGS"
+[ -z "$GEN_CODEX" ] || refuse_writes "$CODEX"
+for f in ${SETTINGS:+"$SETTINGS"} ${CODEX:+"$CODEX"}; do
+    through_symlink "$f" && die "$f: a symlink sits on its path in the target — sync --check would refuse it; replace the link with the file"
+done
 
 # A failure past this point leaves a half-written tree. It started clean, so
 # git can put it back; say how rather than leave the next run refusing a dirty
 # tree with no explanation.
 trap 'echo "sync: failed part-way — $DST was clean before, so revert with: git -C '"'"'$DST'"'"' checkout -- . && git -C '"'"'$DST'"'"' clean -fd" >&2' ERR
 
-OLD_LOCK=$(lock_entries "$DST/$LOCK")
-echo "# Written by .skeleton/sync — do not edit. \`.skeleton/sync --check\` compares against it." > "$LOCK_TMP"
-echo "source $SOURCE_SHA" >> "$LOCK_TMP"
+# --- stage every file, then move them into place -----------------------------
+# Inside the target, so each move is a rename on one filesystem.
+STAGE=$(mktemp -d "$DST/.skeleton-sync.XXXXXX")
+mkdir "$STAGE/new" "$STAGE/old"
+STAGED=()
+stage() {  # <rel> <source file> — once per path, whatever named it twice
+    in_list "$1" ${STAGED[@]+"${STAGED[@]}"} && return 0
+    mkdir -p "$STAGE/new/$(dirname "$1")"
+    cp -p "$2" "$STAGE/new/$1"
+    STAGED+=("$1")
+}
 
 NEW_OWNED=()
 for f in ${OWNED[@]+"${OWNED[@]}"}; do
     is_seeded "$f" && continue
-    copy "$f"
+    stage "$f" "$TREE/$f"
     NEW_OWNED+=("$f")
+done
+for f in $CODEX; do
+    stage "$UPSTREAM/$f" "$TREE/$f"
+    NEW_OWNED+=("$UPSTREAM/$f")
+done
+for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
+    # The mode too: bytes that match under a changed x bit are restored, so the
+    # lock below records the rendered mode, never the altered one.
+    if ! present "$p" || ! cmp -s "$GEN/out/$p" "$DST/$p" \
+        || [ "$(x_bit "$GEN/out/$p")" != "$(x_bit "$DST/$p")" ]; then
+        stage "$p" "$GEN/out/$p"
+    fi
+    NEW_OWNED+=("$p")
+done
+[ -z "$GEN_SETTINGS" ] || stage "$SETTINGS" "$GEN_SETTINGS"
+[ -z "$GEN_CODEX" ] || stage "$CODEX" "$GEN_CODEX"
+review=()
+for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
+    if ! present "$f"; then
+        stage "$f" "$TREE/$f"
+    elif [ -L "$DST/$f" ] || ! cmp -s "$TREE/$f" "$DST/$f"; then
+        review+=("$f")
+    fi
+done
+
+# ROLLBACK. Each replaced file is set aside before its move; a move that fails
+# puts back every file moved before it, so the tree is as it was.
+# A restore or removal that fails is recorded, never swallowed: the tree is
+# then half-written, and the files set aside may be the only copy.
+MOVED=()
+ROLLBACK_FAILED=0
+restore() {  # <rel> — put its set-aside original back
+    mv -f "$STAGE/old/$1" "$DST/$1" && return 0
+    echo "sync: could not restore $1" >&2
+    ROLLBACK_FAILED=1
+}
+rollback() {
+    local f
+    for f in ${MOVED[@]+"${MOVED[@]}"}; do
+        if [ -f "$STAGE/old/$f" ]; then
+            restore "$f"
+        elif ! rm -f "$DST/$f"; then
+            echo "sync: could not remove $f" >&2
+            ROLLBACK_FAILED=1
+        fi
+    done
+}
+install_staged() {
+    local f
+    for f in ${STAGED[@]+"${STAGED[@]}"}; do
+        mkdir -p "$DST/$(dirname "$f")" "$STAGE/old/$(dirname "$f")" || { rollback; return 1; }
+        if [ -e "$DST/$f" ]; then
+            mv -f "$DST/$f" "$STAGE/old/$f" || { rollback; return 1; }
+        fi
+        if ! mv -f "$STAGE/new/$f" "$DST/$f"; then
+            if [ -f "$STAGE/old/$f" ]; then restore "$f"; fi
+            rollback
+            return 1
+        fi
+        MOVED+=("$f")
+    done
+}
+if ! install_staged; then
+    trap - ERR
+    if [ "$ROLLBACK_FAILED" -eq 1 ]; then
+        kept_stage=$STAGE
+        STAGE=""   # the EXIT trap removes it otherwise
+        die "a file could not be moved into place, and undoing the moves before it failed too — $DST is half-written. The files it replaced are kept in $kept_stage/old: copy out what you need, then revert with: git -C '$DST' checkout -- . && git -C '$DST' clean -fd"
+    fi
+    die "a file could not be moved into place; every move before it was rolled back — nothing was written"
+fi
+# Every file is in place: the set-aside originals are git's to restore now, and
+# the staging directory would show in the listing below as an untracked path.
+rm -rf "$STAGE"
+STAGE=""
+
+echo "# Written by .skeleton/sync — do not edit. \`.skeleton/sync --check\` compares against it." > "$LOCK_TMP"
+echo "source $SOURCE_SHA" >> "$LOCK_TMP"
+for f in ${NEW_OWNED[@]+"${NEW_OWNED[@]}"}; do
     st=$(stamp "$DST/$f")
     echo "$st $f" >> "$LOCK_TMP"
 done
@@ -271,8 +691,9 @@ kept=()
 while read -r was path; do
     [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
     in_list "$path" ${NEW_OWNED[@]+"${NEW_OWNED[@]}"} && continue
-    # Seeded now: the project's, not retired.
+    # Seeded or merged now: the project's, not retired.
     is_seeded "$path" && continue
+    is_generated "$path" && continue
     # Only a tracked file is git's to restore, so only one is ever deleted:
     # that alone excludes .git/, untracked files, and paths leaving the tree.
     if ! safe_rel "$path" || through_symlink "$path" \
@@ -288,15 +709,6 @@ while read -r was path; do
         kept+=("$path")
     fi
 done <<< "$OLD_LOCK"
-
-review=()
-for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
-    if ! present "$f"; then
-        copy "$f"
-    elif [ -L "$DST/$f" ] || ! cmp -s "$TREE/$f" "$DST/$f"; then
-        review+=("$f")
-    fi
-done
 
 if [ ! -f "$DST/AGENTS.md" ]; then
     cp "$TREE/AGENTS.md" "$DST/AGENTS.md"
@@ -334,6 +746,13 @@ fi
 if [ ${#review[@]} -gt 0 ]; then
     echo "sync: these seeded files differ from the skeleton and were left alone — diff them by hand:"
     for f in "${review[@]}"; do echo "      git -C '$SRC' show $SOURCE_SHA:'$f' | diff - '$DST/$f'"; done
+fi
+for f in ${ADOPTED[@]+"${ADOPTED[@]}"}; do
+    echo "sync: $f: hand-kept, replaced by what $PROJECT_JSON renders"
+done
+if [ -n "$CODEX_REPORT" ]; then
+    echo "sync: $CODEX — what .skeleton/codex-block changed outside the project's own rules:"
+    printf '%s\n' "$CODEX_REPORT" | sed 's/^/      /'
 fi
 if [ ${#kept[@]} -gt 0 ]; then
     echo "sync: the skeleton no longer ships these, but they were edited here, so they were kept — delete or adopt them:"

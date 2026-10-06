@@ -1,0 +1,78 @@
+# Render fixture: the review loop's roles, at a nested path, with bytes the
+# renderer must leave alone — non-ASCII (é, ≥), trailing spaces, ${{ }}.
+name: render fixture — review
+on: workflow_dispatch
+jobs:
+  referee:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+    steps:
+      - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
+        uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build
+        with:
+          "empty": ""
+          "multi-key_2": "- [ ] *&anchor !!str |"
+          "value": "value: with # hash and \"quotes\" and \\ backslash"
+      - name: "key: value"
+        run: |
+          - not: a list item
+          key: value
+            indented: later
+          |
+          >
+          "quoted"
+          'single'
+          # not a comment
+          EOF
+          ---
+          ...
+
+          echo "}" ']' \ done
+          run: |
+            - name: injected
+          echo ${HOME} $((1+1)) {{ not an expression }} $ {{ spaced }}
+        working-directory: "pkg..old/src"
+      - run: echo "${{ needs.route.outputs.model }}"
+
+  final-verify:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "configured"
+      AGENT_TOOLCHAIN: "placeholder"
+    steps:
+      - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
+        uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build
+        with:
+          "empty": ""
+          "multi-key_2": "- [ ] *&anchor !!str |"
+          "value": "value: with # hash and \"quotes\" and \\ backslash"
+      - name: "key: value"
+        run: |
+          - not: a list item
+          key: value
+            indented: later
+          |
+          >
+          "quoted"
+          'single'
+          # not a comment
+          EOF
+          ---
+          ...
+
+          echo "}" ']' \ done
+          run: |
+            - name: injected
+          echo ${HOME} $((1+1)) {{ not an expression }} $ {{ spaced }}
+        working-directory: "pkg..old/src"
+      - run: |
+          echo gate only
+      - id: gate
+        run: make all
+      - id: fallback
+        if: failure()
+        run: git clean -qffdx
+      - id: gate-fallback
+        if: failure() && steps.fallback.outcome == 'success'
+        run: make all

@@ -1,0 +1,26 @@
+# Render fixture: the review loop's roles, at a nested path, with bytes the
+# renderer must leave alone — non-ASCII (é, ≥), trailing spaces, ${{ }}.
+name: render fixture — review
+on: workflow_dispatch
+jobs:
+  referee:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "placeholder"
+    steps:
+      - run: echo "${{ needs.route.outputs.model }}"
+
+  final-verify:
+    runs-on: ubuntu-latest
+    env:
+      AGENT_TOOLCHAIN: "placeholder"
+      AGENT_TOOLCHAIN: "placeholder"
+    steps:
+      - id: gate
+        run: make all
+      - id: fallback
+        if: failure()
+        run: git clean -qffdx
+      - id: gate-fallback
+        if: failure() && steps.fallback.outcome == 'success'
+        run: make all

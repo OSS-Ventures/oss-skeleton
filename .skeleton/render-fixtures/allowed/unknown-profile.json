@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "toolchain": {
+    "profiles": {
+      "base": [],
+      "fallback": []
+    }
+  },
+  "command_permissions": {
+    "test": [
+      "npm test"
+    ],
+    "build": [],
+    "lint": []
+  }
+}

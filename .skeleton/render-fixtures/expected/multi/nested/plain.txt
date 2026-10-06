@@ -1,0 +1,2 @@
+A template with no marker is copied byte for byte.
+Not a marker, mid-line: x # oss-skeleton:insert toolchain-base

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "toolchain": {
+    "profiles": {
+      "base": [
+        {
+          "name": "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥",
+          "uses": "some-org/some.action/sub-dir",
+          "sha": "0123456789abcdef0123456789abcdef01234567",
+          "tag": "v1.2.3-rc.1+build",
+          "with": {
+            "value": "value: with # hash and \"quotes\" and \\ backslash",
+            "multi-key_2": "- [ ] *&anchor !!str |",
+            "empty": ""
+          }
+        },
+        {
+          "name": "key: value",
+          "run": [
+            "- not: a list item",
+            "key: value",
+            "  indented: later",
+            "|",
+            ">",
+            "\"quoted\"",
+            "'single'",
+            "# not a comment",
+            "EOF",
+            "---",
+            "...",
+            "",
+            "echo \"}\" ']' \\ done",
+            "run: |",
+            "  - name: injected",
+            "echo ${HOME} $((1+1)) {{ not an expression }} $ {{ spaced }}"
+          ],
+          "cwd": "pkg..old/src"
+        }
+      ],
+      "gate": [
+        {
+          "run": [
+            "echo gate only"
+          ]
+        }
+      ]
+    }
+  },
+  "command_permissions": {
+    "test": [
+      "npm run test:unit",
+      "go test ./...",
+      "pnpm --filter=@scope/web test",
+      "make a+b"
+    ],
+    "build": [],
+    "lint": [
+      "golangci-lint run"
+    ]
+  }
+}

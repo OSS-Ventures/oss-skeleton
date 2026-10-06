@@ -1,0 +1,111 @@
+# rule<TAB>JSON path and rule the refusal must name — invalid/<rule>.json is refused, allowed/<rule>.json renders
+not-json	invalid JSON: Expecting property name
+nan-constant	invalid JSON: `NaN` is not JSON
+duplicate-key	invalid JSON: duplicate key `version`
+top-not-object	(top level): must be an object
+version-missing	version: `version` must be the integer 1
+version-wrong	version: `version` must be the integer 1
+version-bool	version: `version` must be the integer 1
+version-string	version: `version` must be the integer 1
+unknown-top-key	(top level): unknown key `extra`
+unknown-profile	toolchain.profiles: unknown key `deploy`
+unknown-toolchain-key	toolchain: unknown key `extra`
+toolchain-missing	(top level): `toolchain` is required
+base-missing	toolchain.profiles: `base` is required
+profile-not-list	toolchain.profiles.base: must be a list
+step-not-object	toolchain.profiles.base[2]: must be an object
+step-unknown-key	toolchain.profiles.base[2]: unknown key `id`
+step-both-run-uses	toolchain.profiles.base[2]: a step holds exactly one of `run` or `uses`
+step-neither	toolchain.profiles.base[2]: a step holds exactly one of `run` or `uses`
+forbidden-env	toolchain.profiles.base[2]: forbidden key `env`
+forbidden-if	toolchain.profiles.base[2]: forbidden key `if`
+forbidden-permissions	toolchain.profiles.base[2]: forbidden key `permissions`
+forbidden-continue-on-error	toolchain.profiles.base[2]: forbidden key `continue-on-error`
+forbidden-shell	toolchain.profiles.base[2]: forbidden key `shell`
+forbidden-working-directory	toolchain.profiles.base[2]: forbidden key `working-directory`
+forbidden-in-uses-step	toolchain.profiles.base[2]: forbidden key `env`
+expr-in-run	toolchain.profiles.base[2].run[0]: `${{` is refused
+expr-in-name	toolchain.profiles.base[2].name: `${{` is refused
+expr-in-with	toolchain.profiles.base[2].with.token: `${{` is refused
+newline-in-run	toolchain.profiles.base[2].run[0]: control character U+000A is refused
+newline-in-name	toolchain.profiles.base[2].name: control character U+000A is refused
+cr-in-run	toolchain.profiles.base[2].run[0]: control character U+000D is refused
+nul-in-name	toolchain.profiles.base[2].name: control character U+0000 is refused
+tab-in-run	toolchain.profiles.base[2].run[0]: control character U+0009 is refused
+del-in-with	toolchain.profiles.base[2].with.a: control character U+007F is refused
+line-separator	toolchain.profiles.base[2].run[0]: a line separator, byte-order mark or surrogate (U+2028) is refused
+bom-in-value	toolchain.profiles.base[2].name: a line separator, byte-order mark or surrogate (U+FEFF) is refused
+noncharacter-fffe-in-name	toolchain.profiles.base[2].name: U+FFFE is outside YAML's printable set
+noncharacter-ffff-in-with	toolchain.profiles.base[2].with.a: U+FFFF is outside YAML's printable set
+surrogate-in-name	toolchain.profiles.base[2].name: a line separator, byte-order mark or surrogate (U+D800) is refused
+marker-in-run	toolchain.profiles.base[2].run[0]: `oss-skeleton:insert` is refused
+marker-in-name	toolchain.profiles.base[2].name: `oss-skeleton:insert` is refused
+cwd-absolute	toolchain.profiles.base[2].cwd: `cwd` must be relative
+cwd-dotdot	toolchain.profiles.base[2].cwd: `cwd` segment '..' is refused
+cwd-dot	toolchain.profiles.base[2].cwd: `cwd` segment '.' is refused
+cwd-empty-segment	toolchain.profiles.base[2].cwd: `cwd` segment '' is refused
+cwd-space	toolchain.profiles.base[2].cwd: `cwd` segment 'my app' is refused
+cwd-not-string	toolchain.profiles.base[2].cwd: must be a string
+run-not-list	toolchain.profiles.base[2].run: must be a list
+run-empty	toolchain.profiles.base[2].run: `run` must hold at least one line
+run-line-not-string	toolchain.profiles.base[2].run[0]: must be a string
+run-first-line-indented	toolchain.profiles.base[2].run[0]: the first line must be non-empty and must not start with a space
+run-first-line-empty	toolchain.profiles.base[2].run[0]: the first line must be non-empty and must not start with a space
+name-not-string	toolchain.profiles.base[2].name: must be a string
+name-empty	toolchain.profiles.base[2].name: must not be empty
+uses-local	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+uses-docker	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+uses-with-ref	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+uses-no-repo	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+uses-dotdot	toolchain.profiles.base[2].uses: `uses` segment '..' is refused
+uses-space	toolchain.profiles.base[2].uses: `uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`
+sha-short	toolchain.profiles.base[2].sha: `sha` must be 40 lowercase hex characters
+sha-uppercase	toolchain.profiles.base[2].sha: `sha` must be 40 lowercase hex characters
+sha-missing	toolchain.profiles.base[2]: `sha` is required beside `uses`
+tag-missing	toolchain.profiles.base[2]: `tag` is required beside `uses`
+tag-space	toolchain.profiles.base[2].tag: `tag` must match [A-Za-z0-9][A-Za-z0-9._+-]*
+with-not-object	toolchain.profiles.base[2].with: must be an object
+with-non-string	toolchain.profiles.base[2].with.node-version: must be a string
+with-bad-key	toolchain.profiles.base[2].with: `with` key 'a b' must match [A-Za-z0-9_][A-Za-z0-9_-]*
+with-key-case-duplicate	toolchain.profiles.base[2].with: `with` keys 'Node-Version' and 'node-version' differ only by case: an action reads its inputs case-insensitively
+with-on-run-step	toolchain.profiles.base[2]: unknown key `with`
+run-step-sha	toolchain.profiles.base[2]: unknown key `sha`
+perm-not-object	command_permissions: must be an object
+perm-unknown-kind	command_permissions: unknown key `deploy`
+perm-not-list	command_permissions.test: must be a list
+perm-not-string	command_permissions.test[0]: 1 does not match the grammar
+perm-paren	command_permissions.test[0]: 'npm test)' does not match the grammar
+perm-comma	command_permissions.test[0]: 'npm test,Bash' does not match the grammar
+perm-star	command_permissions.test[0]: 'npm *' does not match the grammar
+perm-dollar	command_permissions.test[0]: 'npm $X' does not match the grammar
+perm-backtick	command_permissions.test[0]: 'npm `x`' does not match the grammar
+perm-semicolon	command_permissions.test[0]: 'npm test;rm' does not match the grammar
+perm-pipe	command_permissions.test[0]: 'npm test|sh' does not match the grammar
+perm-amp	command_permissions.test[0]: 'npm test&' does not match the grammar
+perm-redirect	command_permissions.test[0]: 'npm test>x' does not match the grammar
+perm-quote	command_permissions.test[0]: 'npm "test"' does not match the grammar
+perm-single-quote	command_permissions.test[0]: "npm 'test'" does not match the grammar
+perm-backslash	command_permissions.test[0]: 'npm \\test' does not match the grammar
+perm-double-space	command_permissions.test[0]: 'npm  test' does not match the grammar
+perm-trailing-space	command_permissions.test[0]: 'npm test ' does not match the grammar
+perm-empty	command_permissions.test[0]: '' does not match the grammar
+perm-hash	command_permissions.test[0]: 'npm test #x' does not match the grammar
+perm-unicode	command_permissions.test[0]: 'npm tést' does not match the grammar
+perm-newline	command_permissions.test[0]: 'npm test\nrm -rf /' does not match the grammar
+perm-leading-dash	command_permissions.test[0]: '-rf' is refused: a prefix never opens with a leading `-`
+perm-too-long	command_permissions.test[0]: longer than 200 characters
+perm-duplicate	command_permissions.test[1]: duplicate prefix 'npm test'
+profile-final	toolchain.profiles: unknown key `final`: final-verify reuses `gate`
+fallback-uses	toolchain.profiles.fallback[0]: `uses` is refused in `fallback`
+cache-in-base	toolchain.profiles.base[0].with.cache: `cache` turns on a cache, refused in a profile final-verify runs
+cache-path-in-gate	toolchain.profiles.gate[0].with.cache-dependency-path: `cache-dependency-path` turns on a cache, refused in a profile final-verify runs
+cache-key-case	toolchain.profiles.base[2].with.Cache: `Cache` turns on a cache, refused in a profile final-verify runs
+cache-action-in-gate	toolchain.profiles.gate[0].uses: `actions/cache` turns on a cache, refused in a profile final-verify runs
+cache-action-subpath	toolchain.profiles.base[2].uses: `Actions/Cache/restore` turns on a cache, refused in a profile final-verify runs
+cache-default-go	toolchain.profiles.base[2].uses: `actions/setup-go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
+cache-default-go-case	toolchain.profiles.gate[0].uses: `Actions/Setup-Go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
+cache-default-go-elsewhere	toolchain.profiles.gate[0].uses: `actions/setup-go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
+cache-default-node5	toolchain.profiles.base[2].uses: `actions/setup-node` turns on a cache by default, refused in a profile final-verify runs unless the step sets `package-manager-cache: "false"`
+cache-default-node-untagged	toolchain.profiles.gate[0].uses: `actions/setup-node` turns on a cache by default, refused in a profile final-verify runs unless the step sets `package-manager-cache: "false"`
+cache-default-case-duplicate	toolchain.profiles.gate[0].with: `with` keys 'PACKAGE-MANAGER-CACHE' and 'package-manager-cache' differ only by case: an action reads its inputs case-insensitively
+cache-default-uv	toolchain.profiles.base[2].uses: `astral-sh/setup-uv` turns on a cache by default, refused in a profile final-verify runs unless the step sets `enable-cache: "false"`
