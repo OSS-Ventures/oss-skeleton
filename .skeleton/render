@@ -1,0 +1,827 @@
+#!/usr/bin/env python3
+"""Render the skeleton's workflow templates from a project's .skeleton/project.json.
+
+    render --template-dir T --config P --output-dir D [--check]
+    render validate --config P
+
+Every file under T (any relative path) is rendered to the same relative path
+under D. Files under D that no template produces are never read or touched.
+
+Exit codes: 0 rendered, or (--check) every output equal; 1 (--check only) an
+output differs or is missing, each listed on stdout; 2 a usage, config,
+template or filesystem error, the message naming the file, the line (a
+template) or the JSON path (a config), and the rule. Nothing is written unless
+every template rendered: the outputs go to a temporary directory inside D and
+are moved into place only after the last one succeeded. --check writes nothing.
+
+Templates
+---------
+A template is opaque UTF-8 text, LF only. The renderer never parses or
+serialises YAML; it replaces marker lines and copies every other byte. A
+marker is a WHOLE line matching MARKER_RE:
+
+    <spaces># oss-skeleton:insert <slot>
+
+and is replaced by the slot's lines, each prefixed with the marker's
+indentation (an empty generated line gets none). A slot may produce no line,
+which removes the marker line. Only that exact shape is a marker: the same
+words inside a line are ordinary text and stay as they are, and `${{` is never
+touched. A line that starts like a marker but is not exactly one (a tab, a
+trailing space, no slot, a slot outside [a-z0-9-]) is refused, so is an
+unknown slot, and so is any rendered line still shaped like a marker. A
+template comment must therefore never open a line with `# oss-skeleton:insert`
+unless it is a marker.
+
+Schema v1 — .skeleton/project.json
+----------------------------------
+Strict JSON, UTF-8, no byte-order mark, no duplicate key, no NaN/Infinity, and
+no key anywhere that this header does not list:
+
+    {
+      "version": 1,
+      "toolchain": {"profiles": {
+        "base": [<step>, ...],                 required
+        "gate" | "implementer" | "opencode" |
+        "referee" | "fallback": [<step>, ...]   each optional
+      }},
+      "command_permissions": {                 optional, each kind optional
+        "test": [<prefix>, ...], "build": [...], "lint": [...]
+      }
+    }
+
+ROLES names the roles a template can place, ROLE_PROFILES the profiles each
+renders, in order. Most roles render `base` followed by their own profile: it
+adds to base and replaces nothing, and an absent one means base alone. Two do
+not. `final` — final-verify and final-verify-conflict — renders `base` then
+`gate`, exactly what gate.yml's gate job runs, so there is no `final` profile
+to drift from it: a config holding one is refused (RETIRED_PROFILES). And
+`fallback` renders its own profile alone: it runs after the candidate's code,
+after a clean that keeps what the setup actions put outside the tree on PATH.
+ROLE_IF is the `if:` the renderer puts on every step of a role (the config can
+never set one).
+
+Two rules hold for the profiles those two roles render, because they run on
+the runner that gates the candidate. RUN_ONLY_PROFILES (`fallback`) hold run
+steps only: nothing the project names runs as an action after model-written
+code. NO_CACHE_PROFILES (`base`, `gate`, `fallback`) turn on no cache — no
+`uses` of `actions/cache` or a sub-action of it, in any letter case, and no
+`with` key in CACHE_WITH_KEYS (`cache`, `cache-dependency-path`, matched
+case-insensitively) — since a cache saved after the candidate's code ran would
+be restored by later runs. `cache: "false"`, which turns a default cache off,
+passes. An action that caches with no input asking for it is refused there
+too unless the step turns it off: CACHE_ON_BY_DEFAULT names each, the input
+that turns it off (`"false"`, the key matched case-insensitively) and the
+first major, read off `tag`, whose default is on. It is a list of known
+defaults, a bound and not proof that no other action caches.
+
+A <step> is exactly one of:
+
+    {"run": ["line", ...], "cwd": "rel/path"?, "name": "text"?}
+    {"uses": "owner/repo[/path]", "sha": "<40 lowercase hex>", "tag": "<tag>",
+     "with": {"key": "string", ...}?, "name": "text"?}
+
+`run` lines are free shell, one line each: setup code from the project's
+maintainers, trusted as any workflow line they would write by hand, and run
+before the model on runners that later hold the lane's credentials. Its first
+line must be non-empty and must not start with a space (a YAML block scalar
+reads its indentation off that line). `cwd` is relative, segments of
+[A-Za-z0-9._-], never `.` or `..`. `uses` is a repository action — never `./`
+local, never `docker://` — pinned by `sha`, with `tag` written beside it as the
+`# <tag>` comment the action-pin check resolves (USES_RE, SHA_RE, TAG_RE).
+`with` values are strings, and no two `with` keys of a step differ only by
+letter case, since an action reads its inputs case-insensitively.
+FORBIDDEN_STEP_KEYS are refused by name — `env`, `if`, `permissions`,
+`continue-on-error`, `shell`, `working-directory` — because each would let
+the config change what a step may reach or when it runs. In every string: no `${{`, no control character (CR, LF, NUL, tab, …),
+no U+2028/U+2029 line separator, no byte-order mark, no lone surrogate, no
+character outside YAML's printable set (YAML_PRINTABLE — U+FFFE and U+FFFF
+among them), and no `oss-skeleton:insert`.
+
+A <prefix> in command_permissions becomes a `Bash(<prefix>:*)` grant and an
+OpenCode `"<prefix> *": "allow"` rule; prefix_problem is the one grammar both
+are written from, and agent-workflows.test.sh reads them back by it.
+OpenCode's wildcard turns a trailing ` *` into `( .*)?`, so `"make test *"`
+matches `make test` and `make test -x` alone, where `"make test*"` would also
+match `make test-release`. So the prefix is held to PREFIX_RE —
+words of [A-Za-z0-9._/@+:=-] separated by single spaces — at most
+MAX_PREFIX_LENGTH characters, not starting with `-`, and not repeated within a
+kind. Nothing in it can close the `Bash(...)` pattern or a quoted string:
+no parenthesis, comma, quote, backslash, `*`, `$`, backtick, `;|&<>`, `#`.
+
+Slots — the frozen seam the templates are written against
+---------------------------------------------------------
+Every scalar the renderer emits goes through yaml_quote (a YAML double-quoted
+string) except a `run` body, emitted as a `|` block scalar, and the `uses`
+value, whose parts USES_RE, SHA_RE and TAG_RE already confine. Shapes, shown
+at a marker indented by zero:
+
+`toolchain-<role>`, one per role in ROLES (`toolchain-gate`,
+`toolchain-implementer`, `toolchain-opencode`, `toolchain-referee`,
+`toolchain-final`, `toolchain-fallback`): the role's steps — its
+ROLE_PROFILES, in order — as YAML sequence items, put the marker where a step
+would go. Per step, keys in this order, each present only when it applies:
+
+    - name: "<name>"
+      if: "<ROLE_IF[role]>"
+      uses: <owner/repo[/path]>@<sha> # <tag>
+      with:
+        "<key>": "<value>"            keys sorted
+    - run: |
+        <line>
+        <line>
+      working-directory: "<cwd>"
+
+No line at all when the role has no step.
+
+`flag-toolchain-<role>`, one per role (`flag-toolchain-gate`,
+`flag-toolchain-implementer`, `flag-toolchain-opencode`,
+`flag-toolchain-referee`, `flag-toolchain-final`, `flag-toolchain-fallback`):
+one line, the job env entry the slot owns, key included —
+
+    AGENT_TOOLCHAIN: "configured"     the role's steps non-empty
+    AGENT_TOOLCHAIN: "placeholder"    otherwise
+
+`flag-can-run-tests`: one line —
+
+    AGENT_CAN_RUN_TESTS: "true"       command_permissions.test non-empty
+    AGENT_CAN_RUN_TESTS: "false"      otherwise
+
+`route-flag-toolchain-<mirror>`: route's mirror of a job's flag, one line,
+`AGENT_TOOLCHAIN_<MIRROR>: "configured" | "placeholder"`, valued from the role
+ROUTE_TOOLCHAIN_MIRRORS maps it to: `route-flag-toolchain-agent` and
+`route-flag-toolchain-epic` (implementer), `route-flag-toolchain-opencode`
+(opencode), `route-flag-toolchain-referee` (referee),
+`route-flag-toolchain-final` (final).
+
+`route-flag-can-run-tests-<mirror>`, for `route-flag-can-run-tests-agent`,
+`route-flag-can-run-tests-opencode` and `route-flag-can-run-tests-epic`: one
+line, `AGENT_CAN_RUN_TESTS_<MIRROR>: "true" | "false"`, as
+`flag-can-run-tests`.
+
+`grants-claude-<kind>` (`grants-claude-test`, `grants-claude-build`,
+`grants-claude-lint`): one line holding one double-quoted shell word, the
+kind's prefixes as comma-joined `Bash(<prefix>:*)` entries —
+
+    "Bash(npm test:*),Bash(npx vitest run:*)"
+
+— or no line when the kind is empty. Put the marker inside the `claude_args`
+folded scalar, on its own line at the indentation of the lines around it,
+directly after the `--allowedTools "<base list>"` line (or after another grant
+marker): the fold joins it with a space, and claude-code-action's parser takes
+every word after `--allowedTools` up to the next `--` flag and splits each on
+commas, so the grants join the base list.
+
+`grants-opencode-<kind>` (`grants-opencode-test`, `grants-opencode-build`,
+`grants-opencode-lint`): one line per prefix, an OpenCode bash rule that
+carries its own leading comma —
+
+    , "npm test *": "allow"
+
+— or none. Put the markers on the lines after `"*": "deny"` (written with no
+trailing comma) inside the `bash` object of OPENCODE_CONFIG_CONTENT, so the
+JSON stays valid for any number of rules. Their order in the JSON is
+irrelevant: OpenCode sorts the patterns by key length, then by key, and the
+last match wins, so `"*"`, the shortest key, loses to every allow it overlaps.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import types
+import unicodedata
+
+SCHEMA_VERSION = 1
+BASE_PROFILE = "base"
+ROLES = ("gate", "implementer", "opencode", "referee", "final", "fallback")
+# The profiles each role renders, in order. `final` is final-verify's: it runs
+# what gate.yml's gate job runs, so it has no profile of its own. `fallback`
+# runs after the candidate's code, so base's actions are not run again there.
+ROLE_PROFILES = types.MappingProxyType({
+    "gate": (BASE_PROFILE, "gate"), "implementer": (BASE_PROFILE, "implementer"),
+    "opencode": (BASE_PROFILE, "opencode"), "referee": (BASE_PROFILE, "referee"),
+    "final": (BASE_PROFILE, "gate"), "fallback": ("fallback",),
+})
+PROFILES = (BASE_PROFILE, "gate", "implementer", "opencode", "referee", "fallback")
+RETIRED_PROFILES = types.MappingProxyType({
+    "final": "final-verify reuses `gate`: it must run what gate.yml's gate job runs, "
+             "so `toolchain-final` renders `base` then `gate`",
+})
+# The roles rendered into final-verify and final-verify-conflict, and so the
+# profiles that may hold no cache: a cache saved after the candidate's code ran
+# would be restored by later runs, on trees nobody reviewed.
+GATE_JOB_ROLES = ("final", "fallback")
+NO_CACHE_PROFILES = tuple(p for p in PROFILES if any(p in ROLE_PROFILES[r] for r in GATE_JOB_ROLES))
+# Profiles that run after the candidate is applied: run steps only.
+RUN_ONLY_PROFILES = ("fallback",)
+CACHE_WITH_KEYS = ("cache", "cache-dependency-path")
+CACHE_OFF = "false"
+CACHE_ACTION = "actions/cache"
+# Actions known to turn a cache on with no input asking for it, each with the
+# input that turns it off and the first major whose default is on (None: every
+# major — setup-go's default is on from v4, and earlier majors are held too as
+# a fail-safe). A known-defaults list: a bound, not proof that no other action
+# caches. A tag whose major cannot be read is held to the newest default.
+CACHE_ON_BY_DEFAULT = types.MappingProxyType({
+    "actions/setup-go": ("cache", None),
+    "actions/setup-node": ("package-manager-cache", 5),
+    "astral-sh/setup-uv": ("enable-cache", None),
+})
+TAG_MAJOR_RE = re.compile(r"v?(\d+)")
+PERMISSION_KINDS = ("test", "build", "lint")
+ROLE_IF = types.MappingProxyType({
+    "gate": "steps.targets.outputs.filled == 'true'",
+    "fallback": "failure() && steps.fallback.outcome == 'success'",
+})
+ROUTE_TOOLCHAIN_MIRRORS = types.MappingProxyType({
+    "agent": "implementer", "opencode": "opencode", "epic": "implementer",
+    "referee": "referee", "final": "final",
+})
+ROUTE_TEST_MIRRORS = ("agent", "opencode", "epic")
+
+TOP_KEYS = ("version", "toolchain", "command_permissions")
+RUN_STEP_KEYS = ("run", "cwd", "name")
+USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
+FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
+
+MARKER_TOKEN = "oss-skeleton:insert"
+MARKER_RE = re.compile(r"(?P<indent>[ ]*)# oss-skeleton:insert (?P<slot>[a-z0-9-]+)")
+MARKER_LIKE_RE = re.compile(r"[ \t]*#[ \t]*oss-skeleton:insert")
+EXPRESSION_OPEN = "${{"
+INVISIBLE_BREAKS = frozenset("  ﻿")
+# YAML 1.2 c-printable (§5.1), as inclusive code-point ranges.
+YAML_PRINTABLE = ((0x09, 0x09), (0x0A, 0x0A), (0x0D, 0x0D), (0x20, 0x7E), (0x85, 0x85),
+                  (0xA0, 0xD7FF), (0xE000, 0xFFFD), (0x10000, 0x10FFFF))
+
+PREFIX_RE = re.compile(r"[A-Za-z0-9._/@+:=-]+( [A-Za-z0-9._/@+:=-]+)*")
+MAX_PREFIX_LENGTH = 200
+SHA_RE = re.compile(r"[0-9a-f]{40}")
+TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+USES_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*")
+SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]+")
+WITH_KEY_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
+DOT_SEGMENTS = (".", "..")
+
+EXIT_OK, EXIT_DIFFERENT, EXIT_ERROR = 0, 1, 2
+OUTPUT_MODE = 0o644
+
+
+class RenderError(Exception):
+    """A refusal: the message names the file, the line or JSON path, and the rule."""
+
+
+# --- config -----------------------------------------------------------------
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _object_without_duplicates(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise _DuplicateKey("duplicate key `%s`" % key)
+        seen[key] = value
+    return seen
+
+
+def _refuse_constant(name):
+    raise ValueError("`%s` is not JSON" % name)
+
+
+def load_config(path):
+    """Read, parse and validate project.json; return the validated config."""
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+    except OSError as err:
+        raise RenderError("%s: cannot read: %s" % (path, err.strerror))
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise RenderError("%s: must be UTF-8 without a byte-order mark" % path)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise RenderError("%s: not UTF-8 (byte %d)" % (path, err.start))
+    try:
+        data = json.loads(text, object_pairs_hook=_object_without_duplicates,
+                          parse_constant=_refuse_constant)
+    except json.JSONDecodeError as err:
+        raise RenderError("%s:%d: invalid JSON: %s" % (path, err.lineno, err.msg))
+    except ValueError as err:
+        raise RenderError("%s: invalid JSON: %s" % (path, err))
+    return validate_config(data, path)
+
+
+def _fail(path, where, rule):
+    raise RenderError("%s: %s: %s" % (path, where, rule))
+
+
+def _require_object(value, path, where):
+    if not isinstance(value, dict):
+        _fail(path, where, "must be an object")
+
+
+def _require_list(value, path, where):
+    if not isinstance(value, list):
+        _fail(path, where, "must be a list")
+
+
+def _refuse_unknown(obj, allowed, path, where):
+    for key in sorted(obj):
+        if key not in allowed:
+            _fail(path, where, "unknown key `%s`" % key)
+
+
+def is_yaml_printable(char):
+    code = ord(char)
+    return any(low <= code <= high for low, high in YAML_PRINTABLE)
+
+
+def check_text(value, path, where, allow_empty=True):
+    """Every string in the config: the characters no field may carry."""
+    if not isinstance(value, str):
+        _fail(path, where, "must be a string")
+    if not allow_empty and value == "":
+        _fail(path, where, "must not be empty")
+    for char in value:
+        category = unicodedata.category(char)
+        if category == "Cc":
+            _fail(path, where, "control character U+%04X is refused" % ord(char))
+        if char in INVISIBLE_BREAKS or category == "Cs":
+            _fail(path, where, "a line separator, byte-order mark or surrogate (U+%04X) is refused" % ord(char))
+        if not is_yaml_printable(char):
+            _fail(path, where, "U+%04X is outside YAML's printable set (c-printable) and is refused" % ord(char))
+    if EXPRESSION_OPEN in value:
+        _fail(path, where, "`${{` is refused: the renderer writes every expression itself")
+    if MARKER_TOKEN in value:
+        _fail(path, where, "`%s` is refused: it would read as a template marker" % MARKER_TOKEN)
+    return value
+
+
+def _check_segments(value, path, where, field):
+    segments = value.split("/")
+    for segment in segments:
+        if segment in DOT_SEGMENTS or not SEGMENT_RE.fullmatch(segment):
+            _fail(path, where, "`%s` segment %r is refused: segments of [A-Za-z0-9._-], never `.` or `..`"
+                  % (field, segment))
+
+
+def _validate_run_step(step, path, where):
+    _refuse_unknown(step, RUN_STEP_KEYS, path, where)
+    lines = step["run"]
+    _require_list(lines, path, where + ".run")
+    if not lines:
+        _fail(path, where + ".run", "`run` must hold at least one line")
+    checked = tuple(check_text(line, path, "%s.run[%d]" % (where, i)) for i, line in enumerate(lines))
+    if checked[0] == "" or checked[0].startswith(" "):
+        _fail(path, where + ".run[0]", "the first line must be non-empty and must not start with a space")
+    result = {"run": checked}
+    if "cwd" in step:
+        cwd = check_text(step["cwd"], path, where + ".cwd")
+        if cwd.startswith("/"):
+            _fail(path, where + ".cwd", "`cwd` must be relative")
+        _check_segments(cwd, path, where + ".cwd", "cwd")
+        result["cwd"] = cwd
+    return result
+
+
+def _validate_uses_step(step, path, where):
+    _refuse_unknown(step, USES_STEP_KEYS, path, where)
+    for key in ("sha", "tag"):
+        if key not in step:
+            _fail(path, where, "`%s` is required beside `uses`" % key)
+    uses = check_text(step["uses"], path, where + ".uses")
+    if uses.startswith("./") or uses.startswith("docker://") or not USES_RE.fullmatch(uses):
+        _fail(path, where + ".uses", "`uses` must be owner/repo[/path] — no `./`, no `docker://`, no `@ref`")
+    _check_segments(uses, path, where + ".uses", "uses")
+    sha = check_text(step["sha"], path, where + ".sha")
+    if not SHA_RE.fullmatch(sha):
+        _fail(path, where + ".sha", "`sha` must be 40 lowercase hex characters")
+    tag = check_text(step["tag"], path, where + ".tag")
+    if not TAG_RE.fullmatch(tag):
+        _fail(path, where + ".tag", "`tag` must match [A-Za-z0-9][A-Za-z0-9._+-]*")
+    result = {"uses": uses, "sha": sha, "tag": tag, "with": ()}
+    if "with" in step:
+        inputs = step["with"]
+        _require_object(inputs, path, where + ".with")
+        pairs, folded = [], {}
+        for key in sorted(inputs):
+            if not WITH_KEY_RE.fullmatch(key):
+                _fail(path, where + ".with", "`with` key %r must match [A-Za-z0-9_][A-Za-z0-9_-]*" % key)
+            if key.lower() in folded:
+                _fail(path, where + ".with", "`with` keys %r and %r differ only by case: an action reads its "
+                                             "inputs case-insensitively" % (folded[key.lower()], key))
+            folded[key.lower()] = key
+            pairs.append((key, check_text(inputs[key], path, "%s.with.%s" % (where, key))))
+        result["with"] = tuple(pairs)
+    return result
+
+
+def validate_step(step, path, where):
+    _require_object(step, path, where)
+    for key in FORBIDDEN_STEP_KEYS:
+        if key in step:
+            _fail(path, where, "forbidden key `%s`: the renderer owns what a step may reach and when it runs" % key)
+    if ("run" in step) == ("uses" in step):
+        _fail(path, where, "a step holds exactly one of `run` or `uses`")
+    result = _validate_run_step(step, path, where) if "run" in step else _validate_uses_step(step, path, where)
+    if "name" in step:
+        result["name"] = check_text(step["name"], path, where + ".name", allow_empty=False)
+    return types.MappingProxyType(result)
+
+
+def is_cache_action(uses):
+    """`actions/cache` or one of its sub-actions, as GitHub resolves it: case-insensitively."""
+    folded = uses.lower()
+    return folded == CACHE_ACTION or folded.startswith(CACHE_ACTION + "/")
+
+
+def cache_problem(step):
+    """(field, value) of what turns a cache on in a validated step, or None.
+    A `with` key is matched case-insensitively, as an action reads its inputs;
+    `cache: "false"` turns a default cache off and is not one."""
+    if "uses" not in step:
+        return None
+    if is_cache_action(step["uses"]):
+        return ("uses", step["uses"])
+    for key, value in step["with"]:
+        if key.lower() in CACHE_WITH_KEYS and not (key.lower() == "cache" and value == CACHE_OFF):
+            return ("with." + key, key)
+    return None
+
+
+def default_cache_problem(step):
+    """(field, input) when a validated step uses an action of CACHE_ON_BY_DEFAULT
+    at a major whose cache is on, and does not set that input to `"false"`."""
+    if "uses" not in step:
+        return None
+    known = CACHE_ON_BY_DEFAULT.get(step["uses"].lower())
+    if known is None:
+        return None
+    off_input, first_major = known
+    major = TAG_MAJOR_RE.match(step["tag"])
+    if first_major is not None and major and int(major.group(1)) < first_major:
+        return None
+    if any(key.lower() == off_input and value == CACHE_OFF for key, value in step["with"]):
+        return None
+    return ("uses", off_input)
+
+
+def _check_profile_rules(name, step, path, where):
+    if name in RUN_ONLY_PROFILES and "uses" in step:
+        _fail(path, where, "`uses` is refused in `%s`: it runs after the candidate's code, where only run "
+                           "steps may follow (the setup actions run before the apply stay on PATH)" % name)
+    problem = cache_problem(step) if name in NO_CACHE_PROFILES else None
+    if problem:
+        _fail(path, "%s.%s" % (where, problem[0]),
+              "`%s` turns on a cache, refused in a profile final-verify runs: a cache saved after the "
+              "candidate's code ran would be restored by later runs (only `cache: \"false\"` passes)" % problem[1])
+    default = default_cache_problem(step) if name in NO_CACHE_PROFILES else None
+    if default:
+        _fail(path, "%s.%s" % (where, default[0]),
+              "`%s` turns on a cache by default, refused in a profile final-verify runs unless the step sets "
+              "`%s: \"false\"` (CACHE_ON_BY_DEFAULT)" % (step["uses"], default[1]))
+
+
+def _validate_profiles(toolchain, path):
+    _require_object(toolchain, path, "toolchain")
+    _refuse_unknown(toolchain, ("profiles",), path, "toolchain")
+    if "profiles" not in toolchain:
+        _fail(path, "toolchain", "`profiles` is required")
+    profiles = toolchain["profiles"]
+    _require_object(profiles, path, "toolchain.profiles")
+    for key in sorted(profiles):
+        if key in RETIRED_PROFILES:
+            _fail(path, "toolchain.profiles", "unknown key `%s`: %s" % (key, RETIRED_PROFILES[key]))
+    _refuse_unknown(profiles, PROFILES, path, "toolchain.profiles")
+    if BASE_PROFILE not in profiles:
+        _fail(path, "toolchain.profiles", "`base` is required")
+    result = {}
+    for name in PROFILES:
+        steps = profiles.get(name, [])
+        where = "toolchain.profiles." + name
+        _require_list(steps, path, where)
+        checked = []
+        for i, raw in enumerate(steps):
+            step_where = "%s[%d]" % (where, i)
+            step = validate_step(raw, path, step_where)
+            _check_profile_rules(name, step, path, step_where)
+            checked.append(step)
+        result[name] = tuple(checked)
+    return types.MappingProxyType(result)
+
+
+def prefix_problem(prefix):
+    """Why `prefix` is not a command prefix, or None: the one grammar a grant and
+    an OpenCode rule are written from, and agent-workflows.test.sh reads them back by."""
+    if not isinstance(prefix, str) or not PREFIX_RE.fullmatch(prefix):
+        return ("%r does not match the grammar: words of [A-Za-z0-9._/@+:=-] "
+                "separated by single spaces" % (prefix,))
+    if prefix.startswith("-"):
+        return "%r is refused: a prefix never opens with a leading `-`" % prefix
+    if len(prefix) > MAX_PREFIX_LENGTH:
+        return "longer than %d characters" % MAX_PREFIX_LENGTH
+    return None
+
+
+def _validate_prefix(prefix, path, where):
+    problem = prefix_problem(prefix)
+    if problem:
+        _fail(path, where, problem)
+    return prefix
+
+
+def _validate_permissions(permissions, path):
+    _require_object(permissions, path, "command_permissions")
+    _refuse_unknown(permissions, PERMISSION_KINDS, path, "command_permissions")
+    result = {}
+    for kind in PERMISSION_KINDS:
+        where = "command_permissions." + kind
+        prefixes = permissions.get(kind, [])
+        _require_list(prefixes, path, where)
+        checked = tuple(_validate_prefix(p, path, "%s[%d]" % (where, i)) for i, p in enumerate(prefixes))
+        for i, prefix in enumerate(checked):
+            if prefix in checked[:i]:
+                _fail(path, "%s[%d]" % (where, i), "duplicate prefix %r" % prefix)
+        result[kind] = checked
+    return types.MappingProxyType(result)
+
+
+def validate_config(data, path):
+    """Schema v1, as the header states it; returns read-only profiles and permissions."""
+    if not isinstance(data, dict):
+        _fail(path, "(top level)", "must be an object")
+    _refuse_unknown(data, TOP_KEYS, path, "(top level)")
+    version = data.get("version")
+    if type(version) is not int or version != SCHEMA_VERSION:
+        _fail(path, "version", "`version` must be the integer %d" % SCHEMA_VERSION)
+    if "toolchain" not in data:
+        _fail(path, "(top level)", "`toolchain` is required")
+    return types.MappingProxyType({
+        "profiles": _validate_profiles(data["toolchain"], path),
+        "permissions": _validate_permissions(data.get("command_permissions", {}), path),
+    })
+
+
+# --- generators ---------------------------------------------------------------
+
+def yaml_quote(value):
+    """The one quoting function: a YAML double-quoted scalar that cannot break structure."""
+    out = ['"']
+    for char in value:
+        if char == "\\":
+            out.append("\\\\")
+        elif char == '"':
+            out.append('\\"')
+        elif unicodedata.category(char) in ("Cc", "Cs") or char in INVISIBLE_BREAKS:
+            out.append("\\u%04x" % ord(char))
+        else:
+            out.append(char)
+    out.append('"')
+    return "".join(out)
+
+
+def role_steps(config, role):
+    return tuple(step for profile in ROLE_PROFILES[role] for step in config["profiles"][profile])
+
+
+def _step_fields(step, condition):
+    """A step's lines, relative to its key column; the caller adds `- ` and `  `."""
+    fields = []
+    if "name" in step:
+        fields.append("name: " + yaml_quote(step["name"]))
+    if condition:
+        fields.append("if: " + yaml_quote(condition))
+    if "uses" in step:
+        fields.append("uses: %s@%s # %s" % (step["uses"], step["sha"], step["tag"]))
+        if step["with"]:
+            fields.append("with:")
+            fields.extend("  %s: %s" % (yaml_quote(k), yaml_quote(v)) for k, v in step["with"])
+    else:
+        fields.append("run: |")
+        fields.extend(("  " + line) if line else "" for line in step["run"])
+        if "cwd" in step:
+            fields.append("working-directory: " + yaml_quote(step["cwd"]))
+    return fields
+
+
+def toolchain_lines(config, role):
+    lines = []
+    for step in role_steps(config, role):
+        fields = _step_fields(step, ROLE_IF.get(role))
+        lines.append("- " + fields[0])
+        lines.extend(("  " + f) if f else "" for f in fields[1:])
+    return tuple(lines)
+
+
+def toolchain_state(config, role):
+    return "configured" if role_steps(config, role) else "placeholder"
+
+
+def can_run_tests(config):
+    return "true" if config["permissions"]["test"] else "false"
+
+
+def claude_grant_lines(config, kind):
+    prefixes = config["permissions"][kind]
+    if not prefixes:
+        return ()
+    return ('"%s"' % ",".join("Bash(%s:*)" % p for p in prefixes),)
+
+
+def opencode_rule_lines(config, kind):
+    return tuple(', %s: "allow"' % json.dumps(p + " *") for p in config["permissions"][kind])
+
+
+def _build_slots():
+    slots = {}
+    for role in ROLES:
+        slots["toolchain-" + role] = (lambda r: lambda c: toolchain_lines(c, r))(role)
+        slots["flag-toolchain-" + role] = (
+            lambda r: lambda c: ("AGENT_TOOLCHAIN: " + yaml_quote(toolchain_state(c, r)),))(role)
+    slots["flag-can-run-tests"] = lambda c: ("AGENT_CAN_RUN_TESTS: " + yaml_quote(can_run_tests(c)),)
+    for mirror, role in ROUTE_TOOLCHAIN_MIRRORS.items():
+        slots["route-flag-toolchain-" + mirror] = (lambda m, r: lambda c: (
+            "AGENT_TOOLCHAIN_%s: %s" % (m.upper(), yaml_quote(toolchain_state(c, r))),))(mirror, role)
+    for mirror in ROUTE_TEST_MIRRORS:
+        slots["route-flag-can-run-tests-" + mirror] = (lambda m: lambda c: (
+            "AGENT_CAN_RUN_TESTS_%s: %s" % (m.upper(), yaml_quote(can_run_tests(c))),))(mirror)
+    for kind in PERMISSION_KINDS:
+        slots["grants-claude-" + kind] = (lambda k: lambda c: claude_grant_lines(c, k))(kind)
+        slots["grants-opencode-" + kind] = (lambda k: lambda c: opencode_rule_lines(c, k))(kind)
+    return types.MappingProxyType(dict(sorted(slots.items())))
+
+
+SLOTS = _build_slots()
+
+
+# --- templates ------------------------------------------------------------------
+
+def render_text(rel, text, config):
+    """One template's text, markers replaced; raises RenderError naming file:line."""
+    lines = text.split("\n")
+    out = []
+    for number, line in enumerate(lines, 1):
+        if "\r" in line:
+            raise RenderError("%s:%d: CR is refused: templates are LF only" % (rel, number))
+        marker = MARKER_RE.fullmatch(line)
+        if marker:
+            generate = SLOTS.get(marker.group("slot"))
+            if generate is None:
+                raise RenderError("%s:%d: unknown slot `%s` (SLOTS in .skeleton/render lists them)"
+                                  % (rel, number, marker.group("slot")))
+            indent = marker.group("indent")
+            out.extend((indent + generated) if generated else "" for generated in generate(config))
+            continue
+        if MARKER_LIKE_RE.match(line):
+            raise RenderError("%s:%d: malformed marker: a marker is a whole line "
+                              "`<spaces># oss-skeleton:insert <slot>`, slot of [a-z0-9-]" % (rel, number))
+        out.append(line)
+    for number, line in enumerate(out, 1):
+        if MARKER_LIKE_RE.match(line):
+            raise RenderError("%s: rendered line %d still reads as a marker" % (rel, number))
+    return "\n".join(out)
+
+
+def _refuse_walk_error(err):
+    raise RenderError("%s: cannot read the template directory: %s" % (err.filename, err.strerror))
+
+
+def collect_templates(template_dir):
+    """Every template's relative path, sorted; symlinks and special files refused."""
+    if os.path.islink(template_dir) or not os.path.isdir(template_dir):
+        raise RenderError("%s: the template directory must be a directory, not a symlink" % template_dir)
+    found = []
+    for dirpath, dirnames, filenames in os.walk(template_dir, onerror=_refuse_walk_error):
+        dirnames.sort()
+        for name in dirnames + filenames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, template_dir).replace(os.sep, "/")
+            if os.path.islink(full):
+                raise RenderError("%s: a symlink in the template directory is refused" % rel)
+            if name in filenames and not os.path.isfile(full):
+                raise RenderError("%s: not a regular file" % rel)
+            if name in filenames:
+                found.append(rel)
+    if not found:
+        raise RenderError("%s: no template to render" % template_dir)
+    return tuple(sorted(found))
+
+
+def render_all(template_dir, config):
+    """((relative path, bytes), ...) for every template, in path order."""
+    rendered = []
+    for rel in collect_templates(template_dir):
+        with open(os.path.join(template_dir, rel), "rb") as handle:
+            raw = handle.read()
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as err:
+            raise RenderError("%s: not UTF-8 (byte %d)" % (rel, err.start))
+        rendered.append((rel, render_text(rel, text, config).encode("utf-8")))
+    return tuple(rendered)
+
+
+# --- output -----------------------------------------------------------------------
+
+def _require_output_dir(output_dir):
+    if os.path.islink(output_dir) or not os.path.isdir(output_dir):
+        raise RenderError("%s: the output directory must exist and not be a symlink" % output_dir)
+
+
+def _check_destination(output_dir, rel):
+    """Refuse a path whose existing components are a symlink or the wrong kind."""
+    parts = rel.split("/")
+    current = output_dir
+    for i, part in enumerate(parts):
+        current = os.path.join(current, part)
+        if os.path.islink(current):
+            raise RenderError("%s: refusing to write through the symlink %s"
+                              % (rel, "/".join(parts[:i + 1])))
+        is_last = i == len(parts) - 1
+        if os.path.exists(current) and not (os.path.isfile(current) if is_last else os.path.isdir(current)):
+            raise RenderError("%s: %s exists and is not a %s"
+                              % (rel, "/".join(parts[:i + 1]), "file" if is_last else "directory"))
+
+
+def write_outputs(output_dir, rendered):
+    """Stage every output in a temporary directory inside D, then move each into place."""
+    for rel, _ in rendered:
+        _check_destination(output_dir, rel)
+    staging = tempfile.mkdtemp(prefix=".render-", dir=output_dir)
+    try:
+        for rel, data in rendered:
+            staged = os.path.join(staging, rel)
+            os.makedirs(os.path.dirname(staged), exist_ok=True)
+            with open(staged, "wb") as handle:
+                handle.write(data)
+            os.chmod(staged, OUTPUT_MODE)
+        for rel, _ in rendered:
+            destination = os.path.join(output_dir, rel)
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            os.replace(os.path.join(staging, rel), destination)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def differing_outputs(output_dir, rendered):
+    different = []
+    for rel, data in rendered:
+        path = os.path.join(output_dir, rel)
+        if os.path.islink(path) or not os.path.isfile(path):
+            different.append(rel)
+            continue
+        with open(path, "rb") as handle:
+            if handle.read() != data:
+                different.append(rel)
+    return tuple(different)
+
+
+# --- command line -------------------------------------------------------------------
+
+def parse_args(argv):
+    if argv and argv[0] == "validate":
+        parser = argparse.ArgumentParser(prog="render validate", description="Check project.json against schema v1.")
+        parser.add_argument("--config", required=True)
+        return "validate", parser.parse_args(argv[1:])
+    parser = argparse.ArgumentParser(prog="render", description="Render the skeleton's templates (see the header).")
+    parser.add_argument("--template-dir", required=True)
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--check", action="store_true", help="compare instead of writing; exit 1 on a difference")
+    return "render", parser.parse_args(argv)
+
+
+def run(argv):
+    mode, args = parse_args(argv)
+    config = load_config(args.config)
+    if mode == "validate":
+        return EXIT_OK
+    _require_output_dir(args.output_dir)
+    rendered = render_all(args.template_dir, config)
+    if not args.check:
+        write_outputs(args.output_dir, rendered)
+        return EXIT_OK
+    for rel, _ in rendered:
+        _check_destination(args.output_dir, rel)
+    different = differing_outputs(args.output_dir, rendered)
+    for rel in different:
+        print("render: differs from its template: %s" % rel)
+    return EXIT_DIFFERENT if different else EXIT_OK
+
+
+def main(argv):
+    try:
+        return run(argv)
+    except RenderError as err:
+        print("render: %s" % err, file=sys.stderr)
+    except OSError as err:
+        print("render: %s: %s" % (err.filename or "", err.strerror), file=sys.stderr)
+    return EXIT_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

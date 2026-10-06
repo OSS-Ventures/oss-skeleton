@@ -205,26 +205,58 @@ Nothing is merged by hand, because every file has one owner, and
 
 | Kind | On a sync | In the project |
 | ---- | --------- | -------------- |
-| **owned** — hooks, launchers, agents, skills, the lane's scripts and suites, the repository checks in `.github/scripts/`, `agent-resync.yml` and `close-done-issues.yml`, `skeleton.mk`, the skeleton's docs, `docs/decisions.md` included | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream |
-| **seeded** — `Makefile`, `CLAUDE.md`, `.gitignore`, `.claude/settings.json`, `.codex/`, the lane's allowlists and migration list, every other workflow | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
+| **owned** — hooks, launchers, agents, skills, the lane's scripts and suites, the repository checks in `.github/scripts/`, `agent-resync.yml` and `close-done-issues.yml`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs, `docs/decisions.md` included | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream |
+| **rendered** — `gate.yml` and `agent-implement.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
+| **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is removed or reordered | the project's, beside the skeleton's required entries |
+| **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced | everything below the block |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.gitignore`, `.codex/config.toml`, `.skeleton/project.json`, the lane's data files under `.github/`, `agent-warmup.yml` | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
+
+**A project changes its workflows in one file, `.skeleton/project.json`.**
+Schema v1 is the header of `.skeleton/render`: a `toolchain.profiles` object —
+`base`, required, and `gate`, `implementer`, `opencode`, `referee`, `fallback`,
+each optional, each a list of typed steps, a `run` list of shell lines or a
+`uses` action pinned by SHA with its tag — and `command_permissions`, the
+`test`, `build` and `lint` command prefixes the lane's models are granted. Edit
+it, run `make skeleton-render`, and commit the file with what it renders.
+Every role's readiness flag is derived from it — a role is `configured` when
+it renders a step, the test flag is true when `test` lists a prefix — never
+set by hand (`docs/agent-loop.md` § Bootstrap, per repository). A hand edit of
+a rendered workflow fails `make harness`, which re-renders and compares, and
+the next sync would overwrite it anyway. `.skeleton/` is in the lane's write
+boundary, so the model never edits the config its own workflows are rendered
+from.
 
 Everything is read from the skeleton's commit, never its working tree, so the
 commit the lock records is the one whose bytes and modes were copied; the
-checkout must still be clean, since only the commit travels. **Every write stays inside the target, or nothing is
+checkout must still be clean, since only the commit travels. **Every file is
+generated before the first write**: each rendered output, the merged settings
+and the Codex rules are produced in a preflight, so an invalid `project.json`
+or a helper's refusal writes nothing. Each file is then staged inside the
+target and moved into place, and a move that fails puts back every file moved
+before it. **Every write stays inside the target, or nothing is
 written**: before the first copy, the sync refuses a target that is not a
 repository root, a symlink anywhere on the path of a file it would write, a path
 it would write that the target's git ignores (it would never be committed), and
 a machine with neither `shasum` nor `sha256sum`, anything other than a file
 where a file is written or other than a directory above it, and a file the
 skeleton renamed by case only — on a case-insensitive filesystem git cannot
-see that rename, so the sync prints the one `git mv -f` to run first. A seeded file the project keeps
-as a symlink is left alone and listed. A skeleton-deleted file is removed only
-when it is tracked here and still holds the skeleton's bytes. It writes `.skeleton/lock`: that commit, and per owned
-file its hash and executable bit, plus a hash of the block. `make harness` runs
-`.skeleton/sync --check`, which fails on any of them changed here — the edit the
-next sync would silently revert. A template copy carries no lock, so its first
-sync is what turns that check on.
+see that rename, so the sync prints the one `git mv -f` to run first. A seeded
+file the project keeps as a symlink is left alone and listed; a symlink on the
+path of `project.json` or of a merged file is refused, written or not, because
+`--check` refuses to judge a file outside the repository. A skeleton-deleted
+file is removed only when it is tracked here and still holds the skeleton's
+bytes. It writes `.skeleton/lock`: that commit, and per owned file and rendered
+output its hash and executable bit, plus a hash of the block — and keeps the
+skeleton's own Codex rules, locked, at `.skeleton/upstream/.codex/rules/default.rules`.
+
+`make harness` runs `.skeleton/sync --check`, which fails on any of these
+changed here — the edit the next sync would silently revert: an owned file or
+the block edited; a rendered output that is not what `project.json` renders,
+or whose mode changed; `.claude/settings.json` missing or altering a required
+entry, or setting `disableAllHooks`; the Codex block differing from the
+upstream copy. A template copy carries no lock, so its first sync is what turns
+the owned-file check on; the generated files are checked from the first copy.
 
 The bounds, stated rather than discovered:
 
@@ -233,26 +265,37 @@ The bounds, stated rather than discovered:
   so, and the fix is once — delete those targets, add `include skeleton.mk`.
   Its own entries in `docs/decisions.md`, now skeleton-owned, move to the
   decisions doc § Project names.
-- **The workflows are seeded**, because each carries the project's toolchain
-  block. A skeleton change to one arrives as a hand diff, and the owned
-  workflow suite in `make harness` can go red until it lands — which is the
-  signal to do that diff. The lane's move to its GitHub App reaches an existing
-  project this way: `gate.yml` and `agent-implement.yml` change by hand, and
-  the App and its environment are set up once (`docs/agent-loop.md` § The
-  GitHub App). Review before publish arrives the same way: the new job graph
-  is a hand diff of `agent-implement.yml`, plus the referee and final-gate
-  toolchain blocks, and the lane refuses every run until the final gate's is
-  filled, and the referees' unless the review cycles are off
-  (`docs/agent-loop.md` § Upgrading a synced project). `agent-resync.yml`
-  carries no toolchain and is owned, so it arrives whole, and runs nothing
-  until `AGENT_APP_CLIENT_ID` is set; `close-done-issues.yml` is owned for the
-  same reason and needs nothing set. The `Makefile` is seeded too, so its
-  `PARALLEL` naming `harness-linux` in place of `harness` (§ Gate) is a hand
-  diff.
-- **`.claude/settings.json` is seeded**, so the secret-dump guard arrives
-  without its registration or its `Read` deny rules: an installed, inert
-  guard. `make doctor` fails until the project adds the registration from the
-  hand diff.
+- **The first sync to render a hand-kept workflow refuses.** A `gate.yml` or
+  `agent-implement.yml` the project filled in by hand would be replaced by
+  whatever `project.json` renders, so the sync refuses — writing nothing —
+  unless the file already renders the same, was rendered before, or still
+  holds the bytes of a skeleton commit. The way through is once: write the
+  file's toolchain steps and grants into `.skeleton/project.json` (an empty
+  profile for a project that installs nothing), diff a render against the
+  file, then sync again with `--adopt-rendered`, which needs the project's own
+  `project.json` and names each file it adopted. A shallow skeleton clone
+  cannot prove a file is a skeleton copy, and says so.
+- **Schema v1 is one runner, one root, no matrix.** Each role is one list of
+  steps on `ubuntu-latest`; a project needing a build matrix, several runners
+  or a toolchain per subdirectory beyond a step's `cwd` is outside it, and the
+  schema is versioned to grow. No step may set `env`, `if`, `permissions`,
+  `continue-on-error`, `shell` or `working-directory`, or carry a `${{`
+  expression: the renderer writes every condition itself.
+- **The gate jobs cache nothing.** `base`, `gate` and `fallback` are what
+  `final-verify` runs around model-written code, and a cache saved in that job
+  would be restored by later runs, so those profiles refuse `actions/cache`, a
+  `cache` or `cache-dependency-path` input, and an action known to cache by
+  default unless the step turns it off. That last list
+  (`CACHE_ON_BY_DEFAULT` in `.skeleton/render`) is the defaults the renderer
+  knows, a bound and not proof that no other action caches. `gate.yml`'s gate
+  job renders the same two profiles, so it does not cache either.
+- **The `Makefile` and the seeded data stay the project's**, so a skeleton
+  change to one arrives as a hand diff: the `PARALLEL` naming `harness-linux`
+  in place of `harness` (§ Gate) is one. Changes to the lane's job graph do
+  not: they arrive in the templates, and the sync renders them with the
+  project's config (`docs/agent-loop.md` § Upgrading a synced project). The
+  lane's GitHub App and its environment are still set up once, by a human
+  (`docs/agent-loop.md` § The GitHub App).
 - **An `AGENTS.md` without markers gets § Project and the block appended**,
   since the block points at § Project. A project that hand-merged the skeleton
   before moves its own values into § Project and deletes its old copy once,
@@ -749,9 +792,9 @@ repo cares most about preventing.
 **Two files, two owners.** The `Makefile` is the project's: `PARALLEL` and the
 step targets below, each a placeholder until filled in. It includes
 `skeleton.mk`, which is the skeleton's and holds the machinery — `all`,
-`gate-ready`, `doctor`, `harness`, `harness-linux`, the `lot` targets of step 1
-and the two repository checks below — so a sync updates it without touching a
-project command.
+`gate-ready`, `doctor`, `harness`, `harness-linux`, `skeleton-render`, the
+`lot` targets of step 1 and the two repository checks below — so a sync
+updates it without touching a project command.
 
 | Step     | Command                        |
 | -------- | ------------------------------ |
@@ -765,6 +808,7 @@ project command.
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
+| Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` and `agent-implement.yml` from `.skeleton/project.json` (§ Port the skeleton into a project); `make harness` fails while they differ from what it renders |
 | **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness under Linux as shipped |
 
 `Tests` is absent from `make all` on purpose: `Coverage` runs the same suite with
@@ -839,7 +883,9 @@ disagree with the Makefile eventually, and it will disagree silently, in the
 direction of CI being greener than your machine. `.github/workflows/gate.yml`
 ships with two gate jobs, `make harness` and `make all`, and names no gate step
 of its own beyond installing the one Python library `make harness` imports and
-a runner image cannot be assumed to ship. Its third job, `action pins`, is the
+a runner image cannot be assumed to ship. The toolchain `make all` needs is
+rendered into the `gate` job from `.skeleton/project.json`'s `base` and `gate`
+profiles — `gate.yml` is generated, so that is where the setup steps live. Its third job, `action pins`, is the
 one exception, because it needs a token a make target cannot assume: it runs
 the pin verifier with `--require-resolution` and `GITHUB_TOKEN` on that step
 alone, so a tag comment that does not resolve to its SHA fails in CI where a
@@ -1427,10 +1473,19 @@ over. **Never a sub-agent that shells out to a generic Codex turn for a review**
 a free-form run used as a review loses the diff scope and the verdict, which is
 also why this repo does not drive Codex over MCP at all.
 
-`.codex/rules/default.rules` mirrors the allowlist in `.claude/settings.json`.
-**Keep the two in sync** — a permission granted on one side and not the other is
-a workflow that behaves differently depending on which agent is driving, and
-that difference surfaces as a mystery stall. `.codex/` may also carry agent,
+`.codex/rules/default.rules` mirrors the allowlist in `.claude/settings.json`,
+in two parts. Between `# skeleton:begin` and `# skeleton:end` sit the
+skeleton's rules, the Codex form of the `Bash` entries the skeleton requires in
+`settings.json`; the sync replaces that block, and refuses to when it would
+drop a forbidden or prompt rule put inside it. Below the end marker sit the
+project's own rules, which the sync never touches. **Keep the project's half in
+step with its own `permissions.allow`** — a permission granted on one side and
+not the other is a workflow that behaves differently depending on which agent
+is driving, and that difference surfaces as a mystery stall. The CI lane's
+grants are a different list: `.skeleton/project.json`'s `command_permissions`,
+rendered into the lane's workflows only. A command there is allowed to local
+Codex or Claude Code only once it is added to both files by hand, so a grant
+given to the lane never widens what a local session auto-approves. `.codex/` may also carry agent,
 command and skill definitions, but **no hooks**: Codex resolves those through its
 plugin system, so a project-level `.codex/hooks.json` is silently inert.
 
@@ -1747,10 +1802,12 @@ before publish did not complete — the draft is the human's to promote with
 runs `gate.yml`'s commands — its `make harness`, its `make all` once `make
 gate-ready` says the gate is filled in, its action-pin check — on the exact
 tree and parent `publish` will push, with no model and no write token on the
-runner. The structural suite holds the commands equal to `gate.yml`'s; the
-job's toolchain block is the project's copy of `gate.yml`'s setup, which
-nothing checks against it — the one seam a project keeps in step by hand. A
-failure there makes the pull request a draft, not a refusal. Then `publish` opens the pull request with the App's
+runner. The structural suite holds the commands equal to `gate.yml`'s, and
+the toolchain is the same by construction: `.skeleton/render` writes
+`project.json`'s `base` and `gate` profiles into `final-verify`,
+`final-verify-conflict` and `gate.yml`'s gate job alike, and schema v1 has no
+profile of the final gate's own to drift from them. A failure there makes the
+pull request a draft, not a refusal. Then `publish` opens the pull request with the App's
 token, so `gate.yml`'s own `pull_request` run starts on it as on a human's, and
 that run is the run of record — the one branch protection reads, on the merge
 with the default branch as it then stands. `verify-ci` only watches it start,
@@ -1799,7 +1856,9 @@ allowlist cannot grant, whatever it says, in **two tiers**:
 - **Root only, case-folded** — `Makefile` and its `GNUmakefile` and `makefile`
   shadows, plus `skeleton.mk` and `.skeleton/`, the other half of the same
   gate: the Makefile includes `skeleton.mk`, which holds `all` and the harness
-  list, and the harness runs `.skeleton/`'s drift check. The gate is the root
+  list, and the harness runs `.skeleton/`'s drift check — and
+  `.skeleton/project.json` is what the lane's own workflows, their toolchain
+  and their grants included, are rendered from. The gate is the root
   one; a nested `Makefile` is an ordinary build file, and refusing it at every
   depth would refuse legitimate work.
   Case-folded so `GNUMakefile`/`MAKEFILE` cannot shadow the real gate on a

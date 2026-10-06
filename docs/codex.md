@@ -136,7 +136,28 @@ could `touch`, and a probe through a `node` that hooks cannot find — are in
 ## Permissions
 
 `.codex/rules/default.rules` mirrors `.claude/settings.json`'s allowlist with
-`prefix_rule` entries. It mirrors the `allow` list only: the `Read` deny rules
+`prefix_rule` entries, in two parts. Between `# skeleton:begin` and
+`# skeleton:end` sit the skeleton's rules, the Codex form of the `Bash` entries
+`.skeleton/required-settings.json` requires in `settings.json`; below the end
+marker sit the project's own, kept in step with its own `permissions.allow` by
+hand (`AGENTS.md` § Codex). The sync rewrites the block with
+`.skeleton/codex-block`, prints every line it drops, and refuses — writing
+nothing — when a dropped line is a guard, a rule whose decision is set to
+anything but `"allow"`, since a forbidden or prompt rule put inside the block would
+otherwise vanish. A file with no markers is converted once: each line identical
+to a line of the skeleton's block moves into it, every other line stays below,
+and both lists are printed. `make harness`, through `.skeleton/sync --check`,
+fails while the block differs from the skeleton's copy the last sync kept at
+`.skeleton/upstream/.codex/rules/default.rules`.
+
+The block is not generated from `.skeleton/project.json`'s
+`command_permissions`. Those are the CI lane's grants, rendered into its
+workflows only; mirrored here, they would let local Codex auto-approve a
+command local Claude Code still prompts for — the very drift the mirror exists
+to prevent. On the Claude side, the merge adds the required entries to
+`settings.json` without touching the project's (`docs/secret-dump-guard.md`).
+
+It mirrors the `allow` list only: the `Read` deny rules
 on credential paths and the secret-dump hook (`docs/secret-dump-guard.md`) are
 Claude Code's, and nothing in `.codex/` stands in for them. `codex exec` itself is deliberately **not** allowed on
 either side: `.codex/config.toml` sets `sandbox_mode = "workspace-write"`, so a

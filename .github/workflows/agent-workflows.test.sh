@@ -26,8 +26,21 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # yaml.py at the repo root would be imported below and could exit 0 before a
 # single assertion ran. Not `-I`, which would also drop the user site where
 # `pip install --user pyyaml` puts the one import this needs.
+#
+# Twice: on the checked-in workflows, which .skeleton/render produced from the
+# templates and the skeleton's placeholder .skeleton/project.json, and with
+# --configured on a render of the same templates under a configured
+# project.json (CONFIGURED_FIXTURE below), so every check holds for a project
+# that filled its toolchain and grants in, not only for the placeholder. Read
+# into a variable and piped, never passed as an argument: the program is far
+# larger than the one-argument limit Linux sets (MAX_ARG_STRLEN, 128 KiB);
+# by `read`, not a command substitution, which bash 3.2 parses for quotes and
+# parentheses a heredoc of Python is full of. `read` ends at the heredoc's
+# end with status 1, which `set -e`, off here, would have stopped on; the line
+# ends at the heredoc word, because agent-regressions.test.py finds the program
+# by it.
 cd / || exit 1
-python3 - "$ROOT" <<'PY'
+IFS= read -r -d '' program <<'PY'
 import copy, json, sys, pathlib, posixpath, re, shlex
 
 try:
@@ -44,6 +57,150 @@ PICKER = ROOT / ".github/agent-pick-token"
 SETTINGS = ROOT / ".claude/settings.json"
 GATE = ROOT / ".github/workflows/gate.yml"
 RESYNC = ROOT / ".github/workflows/agent-resync.yml"
+
+# --- the rendered workflows ---------------------------------------------------
+# agent-implement.yml and gate.yml are .skeleton/render's output: the templates
+# under .skeleton/templates/ (one per output path) with the project's
+# .skeleton/project.json filled into their marker lines. A plain run checks the
+# checked-in output, which the renderer must reproduce byte for byte; a
+# --configured run renders the same templates under CONFIGURED_FIXTURE — a
+# project.json reaching every slot, every role's steps told apart by name — and
+# runs every check below on that output instead, so a project that filled its
+# toolchain and grants in is held to the same invariants as the placeholder.
+RENDERER = ROOT / ".skeleton/render"
+TEMPLATES = ROOT / ".skeleton/templates"
+PROJECT_CONFIG = ROOT / ".skeleton/project.json"
+RENDERED = (".github/workflows/agent-implement.yml", ".github/workflows/gate.yml")
+CONFIGURED = sys.argv[2:] == ["--configured"]
+_FIXTURE_NODE = {"name": "Set up Node", "uses": "actions/setup-node",
+                 "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4.4.0",
+                 "with": {"node-version": "22"}}
+# A default cache turned off, in `base`: it reaches both gates, where a cache
+# turned on is refused.
+_FIXTURE_GO = {"name": "Set up Go", "uses": "actions/setup-go",
+               "sha": "d35c59abb061a4a6fb18e82ac0862c26744d6ab5", "tag": "v5.5.0",
+               "with": {"go-version": "1.24", "cache": "false"}}
+# A default cache turned off, in `base`, as the Go step's.
+_FIXTURE_UV = {"name": "Set up uv", "uses": "astral-sh/setup-uv",
+               "sha": "e92bafb6253dcd438e0484186d7669ea7a8ca1cc", "tag": "v6.4.3",
+               "with": {"enable-cache": "false"}}
+# A cache turned on where no gate runs: the referees'.
+_FIXTURE_CACHE = {"name": "Set up Python with its pip cache", "uses": "actions/setup-python",
+                  "sha": "a26af69be951a213d495a4c3e4e4022e16d87065", "tag": "v5.6.0",
+                  "with": {"python-version": "3.12", "cache": "pip"}}
+# Every prefix edge PREFIX_RE admits — `@`, `:`, `=`, `+`, a word opening with
+# `-` — so the grant and rule checks below are held to the renderer's grammar.
+CONFIGURED_FIXTURE = {
+    "version": 1,
+    "toolchain": {"profiles": {
+        "base": [_FIXTURE_NODE, _FIXTURE_GO, _FIXTURE_UV, {"name": "Install dependencies", "run": ["npm ci"]}],
+        "gate": [{"name": "Build the gate fixtures", "run": ["npm run fixtures"], "cwd": "web"}],
+        "implementer": [{"name": "Start the implementer's test database",
+                         "run": ["npm run db-start", "npm run db-migrate"]}],
+        "opencode": [{"name": "Rebuild the native modules for OpenCode", "run": ["npm rebuild"]}],
+        "referee": [_FIXTURE_CACHE, {"name": "Warm the referee's test cache", "run": ["npm run warm"]}],
+        "fallback": [{"name": "Reinstall after the fallback's clean", "run": ["npm ci --prefer-offline"]}],
+    }},
+    "command_permissions": {"test": ["npm test", "npx vitest run", "npm run test:unit"],
+                            "build": ["npm run build", "tool --flag=a+b"],
+                            "lint": ["npm run lint", "npx @biomejs/biome lint"]},
+}
+
+def load_renderer():
+    """.skeleton/render as a module, once per interpreter: its own functions
+    are the renderer and the checker both, so the two cannot drift."""
+    import importlib.machinery, importlib.util
+    cache = sys.__dict__.setdefault("_agent_workflows_renderer", {})
+    if "module" not in cache:
+        loader = importlib.machinery.SourceFileLoader("skeleton_render", str(RENDERER))
+        spec = importlib.util.spec_from_loader("skeleton_render", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        cache["module"] = module
+    return cache["module"]
+
+def run_renderer(argv):
+    """The renderer's own command line, in process: (exit status, stdout, stderr)."""
+    import contextlib, io
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = load_renderer().main([str(a) for a in argv])
+    except Exception as exc:  # a renderer that is missing or will not load
+        return 2, out.getvalue(), "%s: %s" % (RENDERER, exc)
+    return status, out.getvalue(), err.getvalue()
+
+if CONFIGURED:
+    import atexit, shutil, tempfile
+    _configured_dir = pathlib.Path(tempfile.mkdtemp(prefix="agent-workflows-configured-"))
+    atexit.register(shutil.rmtree, str(_configured_dir), True)
+    CONFIGURED_CONFIG = _configured_dir / "project.json"
+    CONFIGURED_CONFIG.write_text(json.dumps(CONFIGURED_FIXTURE, indent=2) + "\n")
+    (_configured_dir / "out").mkdir()
+    _status, _out, _err = run_renderer(["--template-dir", TEMPLATES, "--config", CONFIGURED_CONFIG,
+                                        "--output-dir", _configured_dir / "out"])
+    if _status != 0:
+        print("  FAIL the templates render under the configured fixture (%s)" % (_err or _out).strip())
+        print("\n  0 passed, 1 failed"); sys.exit(1)
+    IMPLEMENT = _configured_dir / "out" / RENDERED[0]
+    GATE = _configured_dir / "out" / RENDERED[1]
+
+# The project.json the workflows under check were rendered from, validated by
+# the renderer's own load_config; None, with the reason, when it is not valid.
+ACTIVE_CONFIG_PATH = CONFIGURED_CONFIG if CONFIGURED else PROJECT_CONFIG
+try:
+    ACTIVE_CONFIG, ACTIVE_CONFIG_PROBLEM = load_renderer().load_config(str(ACTIVE_CONFIG_PATH)), ""
+except Exception as _exc:  # RenderError, or a renderer that would not load
+    ACTIVE_CONFIG, ACTIVE_CONFIG_PROBLEM = None, str(_exc) or type(_exc).__name__
+
+# Which profiles of project.json each role renders, read apart from the
+# renderer's ROLE_PROFILES: final-verify runs what gate.yml's gate job runs,
+# and the fallback, after the candidate's code, its own run steps alone.
+ROLE_PROFILES = {"final": ("base", "gate"), "fallback": ("fallback",)}
+
+def role_profiles(role):
+    return ROLE_PROFILES.get(role, ("base", role))
+
+# Which toolchain roles each job carries, in the order its slots appear.
+JOB_ROLES = dict({"agent": ("implementer",), "agent-opencode": ("opencode",), "agent-epic": ("implementer",),
+                  "final-verify": ("final", "fallback"), "final-verify-conflict": ("final",)},
+                 **{n: ("referee",) for n in ("referee-c1", "referee-c2", "referee-c3", "conflict-resolve")})
+
+def role_steps(role):
+    """The steps the renderer writes for a role under ACTIVE_CONFIG, parsed."""
+    if ACTIVE_CONFIG is None:
+        return []
+    # Each line ends in a newline, as it does in a workflow: a `run` block
+    # scalar ending the text without one would parse without its last.
+    return yaml.safe_load("".join(l + "\n" for l in load_renderer().toolchain_lines(ACTIVE_CONFIG, role))) or []
+
+def config_list(*path):
+    """A list out of ACTIVE_CONFIG's raw JSON (absent: empty), read apart from
+    the renderer so a check below does not take the renderer's word for it."""
+    try:
+        node = json.loads(ACTIVE_CONFIG_PATH.read_text())
+        for key in path:
+            node = node.get(key, {} if key != path[-1] else [])
+        return list(node) if isinstance(node, list) else []
+    except (OSError, ValueError, AttributeError):
+        return []
+
+PERMISSION_KINDS = ("test", "build", "lint")
+# What the project's command_permissions grant, as Claude entries and as
+# OpenCode rules. A test command is what lets an implementer owe a RED run; a
+# command project.json lists only as a build or a lint is none, and every
+# other grant counts as one, so a hand-added command is never taken for less.
+_TESTS = set(config_list("command_permissions", "test"))
+_NOT_TESTS = {p for k in ("build", "lint") for p in config_list("command_permissions", k)} - _TESTS
+CONFIG_NOT_TEST_GRANTS = {"Bash(%s:*)" % p for p in _NOT_TESTS}
+CONFIG_NOT_TEST_RULES = {p + " *" for p in _NOT_TESTS}
+CONFIG_TEST_GRANTS = {"Bash(%s:*)" % p for p in _TESTS}
+CONFIG_GRANTS = {"Bash(%s:*)" % p for k in PERMISSION_KINDS for p in config_list("command_permissions", k)}
+CONFIG_RULES = {p + " *": "allow" for k in PERMISSION_KINDS for p in config_list("command_permissions", k)}
+
+def role_uses(name):
+    """The actions a job's toolchain steps use: the project's pins, not the lane's."""
+    return {str(s["uses"]) for r in JOB_ROLES.get(name, ()) for s in role_steps(r) if "uses" in s}
 
 # --- the lane's jobs, and what each may hold ----------------------------------
 IMPLEMENTERS = ("agent", "agent-opencode", "agent-epic")
@@ -1872,10 +2029,21 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENCODE_TOOLS_ALLOWED = ("read", "glob", "grep", "edit")
 OPENCODE_TOOLS_DENIED = ("external_directory", "webfetch", "websearch", "task",
                          "skill", "lsp", "question", "doom_loop")
-# A project's test command, as a bash rule: a literal command prefix, optionally
-# ending in OpenCode's `*` (a trailing ` *` makes the space optional, so
-# `npx vitest *` does not also match `npx vitest-other`). No other wildcard.
-OPENCODE_BASH_RULE = re.compile(r"[A-Za-z0-9_./-][A-Za-z0-9_./ -]*\*?")
+# A project's command, as a bash rule: a command prefix ending in OpenCode's
+# ` *` (the trailing ` *` makes the space optional, so `npx vitest *` does not
+# also match `npx vitest-other`). No other wildcard.
+def is_command_prefix(prefix):
+    """The renderer's own prefix grammar (load_renderer().prefix_problem): the
+    one grammar a grant and a rule are written from and read back by. A
+    renderer that will not load accepts nothing."""
+    try:
+        return load_renderer().prefix_problem(prefix) is None
+    except Exception:
+        return False
+
+def is_opencode_bash_rule(rule):
+    """`<prefix> *`, exactly as the renderer writes it: no other wildcard."""
+    return rule.endswith(" *") and is_command_prefix(rule[:-2])
 # The steps that may run before the install: nothing of the project's.
 OPENCODE_BEFORE_INSTALL = ("aside", "opencode-tree")
 opencode_can_test = False
@@ -2008,10 +2176,12 @@ for i in _oc_i:
     check(list(bash)[:1] == ["*"] and bash.get("*") == "deny",
           "OpenCode's bash rules open with \"*\": \"deny\"")
     rules = {k: v for k, v in bash.items() if k != "*"}
-    check(all(v == "allow" and OPENCODE_BASH_RULE.fullmatch(k) for k, v in rules.items()),
+    check(all(v == "allow" and is_opencode_bash_rule(k) for k, v in rules.items()),
           "OpenCode's bash rules after the deny are literal command allows, no wider "
           "wildcard (%s)" % ", ".join(sorted(rules)))
-    opencode_can_test = opencode_can_test or bool(rules)
+    # A rule is a test command when project.json lists it as one; a build or
+    # lint rule lets OpenCode run that command and owes no RED run.
+    opencode_can_test = opencode_can_test or bool(set(rules) - CONFIG_NOT_TEST_RULES)
     check(cfg.get("share") == "disabled", "OpenCode sharing is disabled")
     steps_cap = ((cfg.get("agent") or {}).get("build") or {}).get("steps")
     check(isinstance(steps_cap, int) and 0 < steps_cap <= 80,
@@ -2555,7 +2725,7 @@ ACCUMULATING = GRANT_FLAGS + DENY_FLAGS + ("mcp-config", "add-dir")
 WRITE_TOOLS = ("write", "edit", "multiedit", "notebookedit")
 WRITE_TOOL_RE = re.compile(r"""(^|[\s,"'])(Write|Edit|MultiEdit|NotebookEdit)\b""")
 EXACT_TOOLS = {"Read", "Glob", "Grep"}
-BASH_GRANT = re.compile(r"Bash\(([A-Za-z0-9_./ -]+):\*\)")
+BASH_GRANT = re.compile(r"Bash\((.*):\*\)")
 SCRUB = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
 MODEL_WITH = {"anthropic_api_key", "claude_code_oauth_token", "github_token",
               "prompt", "claude_args", "settings"}
@@ -2605,21 +2775,22 @@ TURNS = dict({"agent": IMPLEMENTER_MAX_TURNS, "agent-epic": 400}, **{n: 150 for 
 # lots that way). 300 for an epic, under the hosted runner's 360. The review
 # loop's: the OpenRouter jobs 25 (a request may take 900 s); a referee 50, its
 # model step 35, so the stamp still runs after a model stopped at its own
-# limit; a review 60, its model step 50; final-verify 195, the worst case of
-# two `make all` at 60 and two `make harness` at 30 with 15 to spare for the
+# limit; a review 60, its model step 50; final-verify 225, the worst case of
+# two `make all` at 60 and two `make harness` at 45 with 15 to spare for the
 # rest, so its verdict still runs after a timed-out gate; final-verify-conflict
-# 105, one gate of each. A harness at 30, not 15: `make harness` took 20m22s
-# on a GitHub runner (PR #47's gate run), so 15 timed out the first live run.
+# 120, one gate of each. A harness at 45: `make harness` took 25m39s on a
+# GitHub runner (PR #52's gate run), where 30 had replaced 15 after it took
+# 20m22s (PR #47's) and 15 timed out the first live run.
 JOB_TIMEOUTS = dict({"agent": 45, "agent-opencode": 45, "agent-epic": 300},
                     **{n: REVIEW_JOB_MINUTES for n in REVIEW_JOBS}, **{n: 25 for n in OPENROUTER_JOBS},
                     **{n: 50 for n in SANDBOX_JOBS}, **{n: 10 for n in CLASSIFY_JOBS},
-                    **{"final-verify": 195, "final-verify-conflict": 105, "synthesis": 10})
+                    **{"final-verify": 225, "final-verify-conflict": 120, "synthesis": 10})
 MODEL_TIMEOUTS = dict({"agent": 30, "agent-opencode": 30, "agent-epic": 270},
                       **{n: 35 for n in SANDBOX_JOBS})
 SALVAGE_MARGIN = 10
 # Each gate step's own limit, so the job's verdict outlives a step stopped at
 # it: the step id, its command, its minutes, in order.
-HARNESS_MINUTES = 30
+HARNESS_MINUTES = 45
 ALL_MINUTES = 60
 GATE_STEP_TIMEOUTS = {
     "final-verify": [("gate-harness", "make harness", HARNESS_MINUTES), ("gate", "make all", ALL_MINUTES),
@@ -2751,8 +2922,9 @@ def entries(flags, which):
             for v in vals for e in v.split(",") if e.strip()]
 
 def is_bash_grant(entry):
+    """`Bash(<prefix>:*)`, the prefix held to the renderer's grammar (is_command_prefix)."""
     m = BASH_GRANT.fullmatch(entry)
-    return m is not None and m.group(1).strip() != ""
+    return m is not None and is_command_prefix(m.group(1))
 
 grants = {}
 for jname, st in _claude_steps:
@@ -2957,6 +3129,10 @@ if "agent-epic" in grants:
 # the model cannot produce one; route's readiness step refuses such an issue
 # before any model time is spent, on each implementer's flag. So each flag must
 # say what that implementer's grant says.
+# A command project.json lists only as a build or a lint is no test command.
+_agent_tests = _agent_tests - CONFIG_NOT_TEST_GRANTS
+epic_can_test = epic_can_test and bool(set(grants.get("agent-epic", ([], []))[1]) - EXACT_TOOLS
+                                       - EPIC_LANE_TOOLS - EPIC_FORMATTER_GRANTS - CONFIG_NOT_TEST_GRANTS)
 for name, can_test in (("agent", bool(_agent_tests)), ("agent-epic", epic_can_test)):
     flag = (job(name).get("env") or {}).get(CAN_RUN_TESTS)
     check((flag == "true") == can_test,
@@ -3323,6 +3499,56 @@ check(any(r == "make all" for _, r, _ in GATE_STEPS) and any(r == "make harness"
       "gate.yml has the commands for the gates to run")
 _gate_text = str(_gate_doc)
 check("make -s gate-ready" in _gate_text, "gate.yml asks `make -s gate-ready` before it runs `make all`")
+# What turns a cache on in a gate job's step, read apart from the renderer's
+# cache_problem so a renderer that stopped refusing one is still caught here:
+# actions/cache or a sub-action of it, in any letter case, as GitHub resolves
+# it; a `cache` or `cache-dependency-path` input, case-insensitively, as an
+# action reads its inputs — except `cache: "false"`, which turns a default
+# cache off. Two inputs equal once case-folded are refused outright: which one
+# the action reads is GitHub's pick, so a `"false"` beside its twin proves nothing.
+GATE_CACHE_INPUTS = ("cache", "cache-dependency-path")
+# Actions that cache with no input asking for it — the input that turns each
+# off, and the first major whose default is on (None: every one — setup-go's
+# default is on from v4, and earlier majors are held too as a fail-safe). Known
+# defaults, a bound and not proof; written apart from the renderer's
+# CACHE_ON_BY_DEFAULT. The major is read off the tag project.json pairs with
+# the step's pin, since a parsed workflow keeps no `# <tag>` comment; a pin it
+# does not name has no tag and is held to the newest default.
+GATE_DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("package-manager-cache", 5),
+                       "astral-sh/setup-uv": ("enable-cache", None)}
+
+def config_pin_tags():
+    """{(action folded, sha): tag} for every `uses` step of ACTIVE_CONFIG's raw JSON."""
+    try:
+        profiles = json.loads(ACTIVE_CONFIG_PATH.read_text())["toolchain"]["profiles"]
+        return {(str(s["uses"]).lower(), s["sha"]): str(s["tag"]) for steps in profiles.values()
+                for s in steps if isinstance(s, dict) and "uses" in s}
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return {}
+
+PIN_TAGS = config_pin_tags()
+
+def step_cache(st):
+    pin = str(st.get("uses") or "")
+    uses, _, sha = pin.partition("@")
+    uses = uses.lower()
+    if uses == "actions/cache" or uses.startswith("actions/cache/"):
+        return "uses " + pin
+    inputs = st.get("with") if isinstance(st.get("with"), dict) else {}
+    folded = [str(k).lower() for k in inputs]
+    if len(set(folded)) != len(folded):
+        return "with keys differing only by case (%s)" % ", ".join(sorted(map(str, inputs)))
+    for key, value in inputs.items():
+        if str(key).lower() in GATE_CACHE_INPUTS and not (str(key).lower() == "cache" and value == "false"):
+            return "with.%s" % key
+    if uses in GATE_DEFAULT_CACHES:
+        off, first = GATE_DEFAULT_CACHES[uses]
+        major = re.match(r"v?([0-9]+)", PIN_TAGS.get((uses, sha), ""))
+        held = first is None or not major or int(major.group(1)) >= first
+        if held and not any(str(k).lower() == off and v == "false" for k, v in inputs.items()):
+            return "uses %s without %s: \"false\"" % (pin, off)
+    return None
+
 GATE_PARENT = {"final-verify": "${{ steps.select.outputs.parent }}",
                "final-verify-conflict": "${{ needs.final-verify.outputs.parent }}"}
 for name in GATE_JOBS:
@@ -3356,8 +3582,20 @@ for name in GATE_JOBS:
           "job `%s` runs every command gate.yml runs, as it runs it, on every tree it applies (missing %s)"
           % (name, "; ".join(sorted(set(missing)))[:80]))
     uses = {str(st.get("uses")) for st in js if st.get("uses")}
-    check(uses <= uses_of(["publish"], "actions/download-artifact") | uses_of(["agent"], "actions/checkout"),
-          "job `%s` uses only the checkout and the download, at the lane's pins (%s)" % (name, ", ".join(sorted(uses))))
+    check(uses <= uses_of(["publish"], "actions/download-artifact") | uses_of(["agent"], "actions/checkout")
+          | role_uses(name),
+          "job `%s` uses only the checkout and the download, at the lane's pins, and its toolchain's actions (%s)"
+          % (name, ", ".join(sorted(uses))))
+    # Nothing project-supplied runs as an action once model-written code is on
+    # the runner: an action after the first apply could read or replace what
+    # the gate is about to judge, and the renderer lets the fallback profile
+    # hold run steps only.
+    _late = [str(st.get("uses")) for st in js[first:] if st.get("uses")]
+    check(not _late, "job `%s` runs no action after the first apply (%s)" % (name, ", ".join(_late) or "none"))
+    _cached = [c for c in (step_cache(st) for st in js) if c]
+    check(not _cached,
+          "job `%s` turns on no cache: one saved after the candidate's code ran would be restored by later "
+          "runs (%s)" % (name, ", ".join(_cached) or "none"))
     point = aside_point(j)
     check(point is not None and point == first, "job `%s` applies the candidate to the working tree it gates" % name)
     check(not aside_problems(j, exempt=lambda st, j=j: gate_command(j, st) is not None),
@@ -4711,28 +4949,204 @@ for name, j in jobs.items():
                   "no step with continue-on-error in `%s` carries a lane refusal (%s)"
                   % (name, st.get("id") or st.get("name")))
 
-# --- the placeholders a project fills in, in every implementer ---------------
-# A test database and its migration, and a build and a lint command with their
-# install: commented, so the skeleton runs none, and named in each implementer
-# so a project filling one in sees where the others go. `services:` stays
-# refused above: a project narrowing that to one digest-pinned image changes
-# this suite with it (docs/agent-loop.md).
-# Read through `open`: comments do not survive a YAML fixture. Each job's
-# text runs from its key to the next job's.
-_impl_text = raw_text(IMPLEMENT)
-_job_keys = [(m.start(), m.group(1)) for m in re.finditer(r"^  ([A-Za-z0-9_-]+):\n", _impl_text, re.M)]
-_job_text = {n: _impl_text[a:(_job_keys[i + 1][0] if i + 1 < len(_job_keys) else len(_impl_text))]
-             for i, (a, n) in enumerate(_job_keys)}
-for _ph in ("<toolchain setup goes here", "<test services + migrate>", "<build cmd>", "<lint cmd>"):
-    _missing = [n for n in IMPLEMENTERS + SANDBOX_JOBS if _ph not in _job_text.get(n, "")]
-    check(not _missing,
-          "agent-implement.yml names the `%s` placeholder in every implementer, referee and the conflict "
-          "resolution (%s)" % (_ph, ", ".join(_missing) or "all"))
-# The gates set gate.yml's toolchain up, step for step, and its test services.
-for _ph in ("<toolchain setup goes here", "<test services>"):
-    _missing = [n for n in GATE_JOBS if _ph not in _job_text.get(n, "")]
-    check(not _missing, "agent-implement.yml names the `%s` placeholder in both gates (%s)"
-          % (_ph, ", ".join(_missing) or "both"))
+# --- the rendered workflows: templates, slots and what fills them ------------
+# A project fills nothing in by hand: its toolchain, its flags and its grants
+# come from .skeleton/project.json through the renderer, at the marker lines
+# the templates place. Three checks hold that together. On a plain run, the
+# checked-in workflows are exactly the renderer's output — a hand edit there is
+# what the next sync would silently revert. Every template places each slot
+# where the lane needs it, read off the template itself: a marker dropped from
+# a job renders that job without its toolchain, flag or grant whatever
+# project.json says, and a placeholder render cannot tell (it writes nothing
+# for the slot either way). And every job runs its role's steps at the point
+# its slot sits, with the renderer's `if:`, its flags saying what project.json
+# says and its grants carrying every command — checked on the placeholder
+# output and, under --configured, on output where each of them is non-empty.
+print("rendered workflows")
+check(ACTIVE_CONFIG is not None, "%s is a valid project.json (%s)"
+      % (ACTIVE_CONFIG_PATH.name, ACTIVE_CONFIG_PROBLEM or "schema v1"))
+if not CONFIGURED:
+    try:
+        _templates = load_renderer().collect_templates(str(TEMPLATES))
+    except Exception as _exc:
+        _templates = (str(_exc),)
+    check(tuple(_templates) == RENDERED,
+          ".skeleton/templates holds exactly the rendered workflows' templates (%s)" % ", ".join(_templates))
+    _status, _out, _err = run_renderer(["--template-dir", TEMPLATES, "--config", PROJECT_CONFIG,
+                                        "--output-dir", ROOT, "--check"])
+    check(_status == 0,
+          "the checked-in workflows are exactly what .skeleton/render makes of .skeleton/templates and "
+          ".skeleton/project.json — render them, never edit them (%s)" % ((_out + _err).strip() or "equal"))
+
+# Every template, and so every output, opens with the line saying where the
+# file comes from: a reader about to edit a rendered workflow is sent to its
+# template and to project.json before the byte comparison above refuses them.
+BANNER = ("# Generated by .skeleton/render from .skeleton/templates/%s and .skeleton/project.json — edit those, "
+          "then run make skeleton-render; a hand edit fails make harness.")
+for _rel, _out in zip(RENDERED, (IMPLEMENT, GATE)):
+    for _what, _path in (("template", TEMPLATES / _rel), ("output", _out)):
+        try:
+            _first = raw_text(_path).split("\n", 1)[0]
+        except OSError as _exc:
+            _first = str(_exc)
+        check(_first == BANNER % _rel, "the %s of %s opens with its generated-file banner (%s)"
+              % (_what, _rel, _first[:60]))
+
+# Every slot, the job it belongs in, in the order it appears there; every job
+# not named here, and the text before `jobs:`, holds none.
+_CLAUDE_GRANT_SLOTS = ["grants-claude-test", "grants-claude-build", "grants-claude-lint"]
+SLOT_SITES = {
+    RENDERED[0]: dict({
+        "route": ["route-flag-toolchain-agent", "route-flag-toolchain-opencode", "route-flag-toolchain-epic",
+                  "route-flag-can-run-tests-agent", "route-flag-can-run-tests-opencode",
+                  "route-flag-can-run-tests-epic", "route-flag-toolchain-referee", "route-flag-toolchain-final"],
+        "agent": ["flag-toolchain-implementer", "flag-can-run-tests", "toolchain-implementer"]
+                 + _CLAUDE_GRANT_SLOTS,
+        "agent-opencode": ["flag-toolchain-opencode", "flag-can-run-tests", "toolchain-opencode",
+                           "grants-opencode-test", "grants-opencode-build", "grants-opencode-lint"],
+        "agent-epic": ["flag-toolchain-implementer", "flag-can-run-tests", "toolchain-implementer"]
+                      + _CLAUDE_GRANT_SLOTS,
+        "final-verify": ["flag-toolchain-final", "toolchain-final", "toolchain-fallback"],
+        "final-verify-conflict": ["flag-toolchain-final", "toolchain-final"]},
+        **{n: ["flag-toolchain-referee", "toolchain-referee"] + _CLAUDE_GRANT_SLOTS for n in SANDBOX_JOBS}),
+    RENDERED[1]: {"gate": ["toolchain-gate"]},
+}
+
+def template_slots(text):
+    """{job or "(top)": [slot, ...]} for a template's marker lines, in order."""
+    marker = load_renderer().MARKER_RE
+    found, current = {"(top)": []}, "(top)"
+    in_jobs = False
+    for line in text.split("\n"):
+        if line == "jobs:":
+            in_jobs = True
+        m = re.fullmatch(r"  ([A-Za-z0-9_-]+):", line) if in_jobs else None
+        if m:
+            current = m.group(1)
+            found.setdefault(current, [])
+        mk = marker.fullmatch(line)
+        if mk:
+            found.setdefault(current, []).append(mk.group("slot"))
+    return found
+
+for _rel, _want in SLOT_SITES.items():
+    _path = TEMPLATES / _rel
+    try:
+        _got, _why = template_slots(raw_text(_path)), ""
+    except Exception as _exc:  # no template, or no renderer to read markers with
+        _got, _why = None, str(_exc)
+    check(_got is not None, "the template %s exists and its markers read (%s)" % (_rel, _why or "yes"))
+    _got = _got or {}
+    for _job in sorted(set(_got) | set(_want)):
+        check(_got.get(_job, []) == _want.get(_job, []),
+              "template %s places exactly SLOT_SITES' slots in `%s` (want %s, got %s)"
+              % (_rel, _job, ", ".join(_want.get(_job, [])) or "none", ", ".join(_got.get(_job, [])) or "none"))
+
+# Where each role's steps go: right after the first step, and right before the
+# second — after the checkout's aside and before the model's input, after the
+# pinned OpenCode install, after the gates' pin checks and before the PyYAML
+# install gate.yml runs after its toolchain, after the fallback's clean. Each
+# step carries the `if:` TOOLCHAIN_IF names for its role, and no other.
+def _id(sid):
+    return lambda st, sid=sid: st.get("id") == sid
+
+def _download(st):
+    return str(st.get("uses", "")).startswith("actions/download-artifact@")
+
+def _pyyaml(st):
+    return "pip install" in str(st.get("run", "")) and "pyyaml" in str(st.get("run", ""))
+
+TOOLCHAIN_IF = {"gate": "steps.targets.outputs.filled == 'true'",
+                "fallback": "failure() && steps.fallback.outcome == 'success'"}
+TOOLCHAIN_SITES = [
+    ("agent", "implementer", "aside", _id("aside"), "snapshot", _id("snapshot")),
+    ("agent-opencode", "opencode", "install-opencode", _id("install-opencode"), "snapshot", _id("snapshot")),
+    ("agent-epic", "implementer", "aside", _id("aside"), "the download", _download),
+] + [(n, "referee", "aside", _id("aside"), "the download", _download) for n in SANDBOX_JOBS] + [
+    ("final-verify", "final", "pins", _id("pins"), "the PyYAML install", _pyyaml),
+    ("final-verify", "fallback", "fallback", _id("fallback"), "fallback-harness", _id("fallback-harness")),
+    ("final-verify-conflict", "final", "pins", _id("pins"), "the PyYAML install", _pyyaml),
+]
+_gate_jobs = (_gate_doc.get("jobs") or {}) if isinstance(_gate_doc, dict) else {}
+
+def toolchain_between(js, after, before):
+    """The steps between the first `after` and the first `before` after it,
+    or None when either is missing."""
+    a = next((i for i, st in enumerate(js) if after(st)), None)
+    if a is None:
+        return None
+    b = next((i for i in range(a + 1, len(js)) if before(js[i])), None)
+    return None if b is None else js[a + 1:b]
+
+def role_names(role):
+    """A role's step names as project.json lists them, profile by profile."""
+    return [s.get("name") if isinstance(s, dict) else None
+            for p in role_profiles(role) for s in config_list("toolchain", "profiles", p)]
+
+_sites = [(n, r, an, a, bn, b, steps(job(n))) for n, r, an, a, bn, b in TOOLCHAIN_SITES]
+_sites.append(("gate", "gate", "targets", _id("targets"), "the PyYAML install", _pyyaml,
+               steps(_gate_jobs.get("gate") or {})))
+for _n, _role, _an, _a, _bn, _b, _js in _sites:
+    _between = toolchain_between(_js, _a, _b)
+    _want = role_steps(_role)
+    check(_between is not None and _between == _want
+          and [st.get("name") for st in _between] == role_names(_role)
+          and all(st.get("if") == TOOLCHAIN_IF.get(_role) for st in _between),
+          "job `%s` runs its %s toolchain (%d steps) right after %s and right before %s, each step "
+          "with %s (got %s)" % (_n, _role, len(_want), _an, _bn,
+                                "`if: %s`" % TOOLCHAIN_IF[_role] if _role in TOOLCHAIN_IF else "no `if:`",
+                                None if _between is None else [st.get("name") or st.get("run") for st in _between]))
+    if CONFIGURED:
+        check(bool(_want), "the configured fixture gives `%s`'s %s role steps to check" % (_n, _role))
+
+# The flags say what project.json says, and route's mirrors with them.
+def _state(role):
+    return "configured" if role_names(role) else "placeholder"
+
+_tests_flag = "true" if config_list("command_permissions", "test") else "false"
+for _n, _roles in JOB_ROLES.items():
+    _env = job(_n).get("env") or {}
+    check(_env.get(TOOLCHAIN) == _state(_roles[0]),
+          "job `%s` says its toolchain is %s, as project.json's %s profiles make it (%r)"
+          % (_n, _state(_roles[0]), " and ".join(role_profiles(_roles[0])), _env.get(TOOLCHAIN)))
+for _n in IMPLEMENTERS:
+    _env = job(_n).get("env") or {}
+    check(_env.get(CAN_RUN_TESTS) == _tests_flag,
+          "job `%s` says %s is %s, as project.json's command_permissions.test makes it (%r)"
+          % (_n, CAN_RUN_TESTS, _tests_flag, _env.get(CAN_RUN_TESTS)))
+_route_env = job("route").get("env") or {}
+_route_want = {"AGENT_TOOLCHAIN_AGENT": _state("implementer"), "AGENT_TOOLCHAIN_OPENCODE": _state("opencode"),
+               "AGENT_TOOLCHAIN_EPIC": _state("implementer"), "AGENT_TOOLCHAIN_REFEREE": _state("referee"),
+               "AGENT_TOOLCHAIN_FINAL": _state("final"), "AGENT_CAN_RUN_TESTS_AGENT": _tests_flag,
+               "AGENT_CAN_RUN_TESTS_OPENCODE": _tests_flag, "AGENT_CAN_RUN_TESTS_EPIC": _tests_flag}
+check({k: _route_env.get(k) for k in _route_want} == _route_want,
+      "route's mirrors say what project.json says (%s)"
+      % ", ".join("%s=%s" % (k, _route_env.get(k)) for k in sorted(_route_want) if _route_env.get(k) != _route_want[k]))
+if CONFIGURED:
+    check(_tests_flag == "true" and all(_state(r) == "configured" for r in ("implementer", "opencode", "referee",
+                                                                          "final", "fallback", "gate")),
+          "the configured fixture configures every role and grants a test command")
+
+# Every grant site carries every command project.json lists, and no other.
+for _n in ("agent", "agent-epic") + SANDBOX_JOBS:
+    # agent-epic's declared formatter is the one grant project.json does not hold.
+    _granted = {e for e in grants.get(_n, ([], []))[1] if is_bash_grant(e)} - (
+        EPIC_FORMATTER_GRANTS if _n == "agent-epic" else set())
+    check(_granted == CONFIG_GRANTS,
+          "the model in `%s` is granted exactly project.json's commands as Bash(<prefix>:*) (differ: %s)"
+          % (_n, ", ".join(sorted(_granted ^ CONFIG_GRANTS)) or "none"))
+_oc_model = step_of("agent-opencode", "model")
+try:
+    _oc_bash = ((json.loads(str((_oc_model.get("env") or {}).get("OPENCODE_CONFIG_CONTENT", "")))
+                 .get("permission") or {}).get("bash") or {})
+except (ValueError, AttributeError):
+    _oc_bash = {}
+check(_oc_bash == dict({"*": "deny"}, **CONFIG_RULES),
+      "OpenCode's bash policy is the deny and one `\"<prefix> *\": \"allow\"` per command project.json lists (%s)"
+      % ", ".join(sorted(set(_oc_bash) ^ set(dict({"*": "deny"}, **CONFIG_RULES)))))
+if CONFIGURED:
+    check(len(CONFIG_GRANTS) == len(CONFIG_RULES) > len(CONFIG_TEST_GRANTS) > 0 and CONFIG_NOT_TEST_GRANTS,
+          "the configured fixture grants test, build and lint commands to check")
 
 # Every suite of a script this lane runs is run by `make harness`, which CI's
 # harness job runs verbatim: a script tested only where nobody runs the test
@@ -5189,3 +5603,9 @@ check(not _actions_writers,
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
 PY
+status=0
+printf '%s\n' "$program" | python3 - "$ROOT" || status=1
+echo
+echo "configured fixture"
+printf '%s\n' "$program" | python3 - "$ROOT" --configured || status=1
+exit "$status"

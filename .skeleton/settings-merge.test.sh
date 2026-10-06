@@ -1,0 +1,368 @@
+#!/bin/bash
+# Self-check for .skeleton/settings-merge. Run: bash .skeleton/settings-merge.test.sh
+#
+# Hermetic: every input is written under mktemp from the heredocs below; the
+# one exception is the last block, which reads the owned
+# .skeleton/required-settings.json and the real .claude/settings.json, and
+# writes only mutated copies of the latter under mktemp.
+#
+# "Unchanged" means byte-equal to the project file normalised to the helper's
+# one output format: json.dumps(obj, indent=2, ensure_ascii=False) plus a
+# trailing newline — NORMALISE below.
+#
+# Each refusal is beside the nearest input that must keep being accepted.
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+MERGE=$ROOT/.skeleton/settings-merge
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+pass=0
+fail=0
+
+ok()   { echo "  ok   $1"; pass=$((pass + 1)); }
+nok()  { echo "  FAIL $1"; fail=$((fail + 1)); }
+check() { if eval "$2"; then ok "$1"; else nok "$1"; fi; }
+
+# run [args…] — stdout in $TMP/out, stderr in $TMP/err, status in $rc.
+run() { "$MERGE" "$@" >"$TMP/out" 2>"$TMP/err"; rc=$?; }
+
+# py <python expression over m (the merged JSON in $TMP/out)> — true/false.
+py() { python3 -c "import json,sys; m=json.load(open('$TMP/out')); sys.exit(0 if ($1) else 1)"; }
+
+NORMALISE='import json,sys; sys.stdout.write(json.dumps(json.load(open(sys.argv[1])), indent=2, ensure_ascii=False) + "\n")'
+
+echo "skeleton settings-merge"
+
+check "the helper exists and is executable" '[ -x "$MERGE" ]'
+
+# --- fixtures ----------------------------------------------------------------
+# The skeleton: two allow, two deny, three PreToolUse registrations.
+cat >"$TMP/skel.json" <<'EOF'
+{
+  "permissions": {
+    "allow": ["Bash(git status:*)", "Bash(git diff:*)"],
+    "deny": ["Read(//**/*.pem)", "Read(//**/.ssh/**)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash|Edit|Write", "hooks": [{"type": "command", "command": "blocker.sh"}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 -I secret-dump.py"}]},
+      {"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "plan-gate.sh", "timeout": 30}]}
+    ]
+  }
+}
+EOF
+
+# A project already carrying everything — and its own extras on every axis.
+cat >"$TMP/full.json" <<'EOF'
+{
+  "zeta": {"unknown": [1, 2.5, null, true, "é"]},
+  "env": {"ALLOWED_PATHS": "/srv/a:/srv/b"},
+  "permissions": {
+    "deny": ["Read(//**/own-secret)", "Read(//**/.ssh/**)", "Read(//**/*.pem)"],
+    "ask": ["Bash(npm publish:*)"],
+    "allow": ["Bash(pnpm test:*)", "Bash(git diff:*)", "Bash(git status:*)"],
+    "defaultMode": "default"
+  },
+  "hooks": {
+    "PostToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt.sh"}]}],
+    "PreToolUse": [
+      {"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "plan-gate.sh", "timeout": 30}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "own-bash-hook.sh"},
+                                    {"type": "command", "command": "python3 -I secret-dump.py"}]},
+      {"matcher": "Bash|Edit|Write", "hooks": [{"type": "command", "command": "blocker.sh"}]}
+    ]
+  }
+}
+EOF
+
+# A project with extras and nothing of the skeleton's but one allow entry.
+cat >"$TMP/sparse.json" <<'EOF'
+{
+  "env": {"FOO": "bar"},
+  "permissions": {
+    "allow": ["Bash(pnpm test:*)", "Bash(git diff:*)"],
+    "deny": ["Read(//**/own-secret)"],
+    "ask": ["Bash(npm publish:*)"]
+  },
+  "hooks": {
+    "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "own-bash-hook.sh"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "stop.sh"}]}]
+  },
+  "unknownTopLevel": {"kept": true}
+}
+EOF
+
+# --- usage -------------------------------------------------------------------
+run "$TMP/skel.json"
+check "one argument is a usage error (exit 2)" '[ "$rc" -eq 2 ] && [ -s "$TMP/err" ]'
+run --frobnicate "$TMP/skel.json" "$TMP/full.json"
+check "an unknown option is a usage error (exit 2)" '[ "$rc" -eq 2 ]'
+run "$TMP/skel.json" "$TMP/full.json"
+check "two arguments merge (exit 0) — the allowed case for both" '[ "$rc" -eq 0 ]'
+run "$TMP/skel.json" "$TMP/nope.json"
+check "a missing project file is refused (exit 2)" '[ "$rc" -eq 2 ] && grep -q nope.json "$TMP/err"'
+
+# --- nothing missing: unchanged ---------------------------------------------
+run "$TMP/skel.json" "$TMP/full.json"
+python3 -c "$NORMALISE" "$TMP/full.json" >"$TMP/full.norm"
+check "a project missing nothing comes back byte-equal to its normalised form" \
+    'cmp -s "$TMP/out" "$TMP/full.norm"'
+check "the output ends in exactly one newline" \
+    'python3 -c "import sys; b=open(sys.argv[1],\"rb\").read(); sys.exit(0 if b.endswith(b\"}\n\") else 1)" "$TMP/out"'
+check "the output is indented by two spaces" 'sed -n 2p "$TMP/out" | grep -q "^  \"zeta\""'
+check "non-ASCII text stays literal, not escaped" 'grep -q "é" "$TMP/out"'
+run --check "$TMP/skel.json" "$TMP/full.json"
+check "--check passes a project missing nothing (exit 0)" '[ "$rc" -eq 0 ]'
+check "a misordered matcher list (ExitPlanMode first) still counts as present" '[ "$rc" -eq 0 ]'
+
+# --- extras kept, missing entries gained ------------------------------------
+before=$(cksum <"$TMP/sparse.json")
+run "$TMP/skel.json" "$TMP/sparse.json"
+check "merging a sparse project succeeds" '[ "$rc" -eq 0 ]'
+check "the input file is not modified" '[ "$(cksum <"$TMP/sparse.json")" = "$before" ]'
+check "the project's top-level key order is kept" \
+    'py "list(m) == [\"env\", \"permissions\", \"hooks\", \"unknownTopLevel\"]"'
+check "env and unknown top-level keys are kept by value" \
+    'py "m[\"env\"] == {\"FOO\": \"bar\"} and m[\"unknownTopLevel\"] == {\"kept\": True}"'
+check "permissions.ask is kept" 'py "m[\"permissions\"][\"ask\"] == [\"Bash(npm publish:*)\"]"'
+check "allow keeps the project's entries first, in order, and appends only what is missing" \
+    'py "m[\"permissions\"][\"allow\"] == [\"Bash(pnpm test:*)\", \"Bash(git diff:*)\", \"Bash(git status:*)\"]"'
+check "deny keeps the project's entry and appends the skeleton's in its order" \
+    'py "m[\"permissions\"][\"deny\"] == [\"Read(//**/own-secret)\", \"Read(//**/*.pem)\", \"Read(//**/.ssh/**)\"]"'
+check "an unrelated event's registration (Stop) is kept" \
+    'py "m[\"hooks\"][\"Stop\"] == [{\"hooks\": [{\"type\": \"command\", \"command\": \"stop.sh\"}]}]"'
+check "a missing hook command joins the existing registration with the same matcher" \
+    'py "m[\"hooks\"][\"PreToolUse\"][0] == {\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"own-bash-hook.sh\"}, {\"type\": \"command\", \"command\": \"python3 -I secret-dump.py\"}]}"'
+check "missing registrations are appended whole, in the skeleton's order, extra fields included" \
+    'py "[r[\"matcher\"] for r in m[\"hooks\"][\"PreToolUse\"]] == [\"Bash\", \"Bash|Edit|Write\", \"ExitPlanMode\"] and m[\"hooks\"][\"PreToolUse\"][2][\"hooks\"][0].get(\"timeout\") == 30"'
+cp "$TMP/out" "$TMP/sparse.merged"
+run --check "$TMP/skel.json" "$TMP/sparse.merged"
+check "the merged project passes --check" '[ "$rc" -eq 0 ]'
+
+run --check "$TMP/skel.json" "$TMP/sparse.json"
+check "--check fails the sparse project (exit 1)" '[ "$rc" -eq 1 ]'
+check "--check lists the missing allow entry" 'grep -qF "permissions.allow: Bash(git status:*)" "$TMP/out"'
+check "--check lists each missing deny entry" \
+    'grep -qF "permissions.deny: Read(//**/*.pem)" "$TMP/out" && grep -qF "permissions.deny: Read(//**/.ssh/**)" "$TMP/out"'
+check "--check lists a missing hook by event, matcher and command" \
+    'grep -qF "hooks.PreToolUse [ExitPlanMode]: plan-gate.sh" "$TMP/out"'
+check "--check does not list what is present" '! grep -qF "git diff" "$TMP/out"'
+check "--check lists exactly the six missing entries" '[ "$(wc -l <"$TMP/out" | tr -d " ")" -eq 6 ]'
+
+# --- idempotence -------------------------------------------------------------
+run "$TMP/skel.json" "$TMP/sparse.merged"
+check "merging an already-merged project changes nothing" 'cmp -s "$TMP/out" "$TMP/sparse.merged"'
+
+# --- empty project -----------------------------------------------------------
+printf '{}\n' >"$TMP/empty.json"
+run "$TMP/skel.json" "$TMP/empty.json"
+check "an empty project gains permissions then hooks, in the skeleton's key order" \
+    'py "list(m) == [\"permissions\", \"hooks\"] and list(m[\"permissions\"]) == [\"allow\", \"deny\"]"'
+cp "$TMP/out" "$TMP/empty.merged"
+run "$TMP/skel.json" "$TMP/empty.merged"
+check "an empty project's merge is idempotent" 'cmp -s "$TMP/out" "$TMP/empty.merged"'
+
+# --- misnesting counts as missing -------------------------------------------
+cat >"$TMP/misnested.json" <<'EOF'
+{
+  "permissions": {"allow": ["Bash(git status:*)", "Bash(git diff:*)"],
+                  "deny": ["Read(//**/*.pem)", "Read(//**/.ssh/**)"]},
+  "hooks": {
+    "PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 -I secret-dump.py"}]}],
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "blocker.sh"}]},
+      {"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "plan-gate.sh", "timeout": 30}]}
+    ]
+  }
+}
+EOF
+run --check "$TMP/skel.json" "$TMP/misnested.json"
+check "a hook under the wrong event is reported missing" \
+    '[ "$rc" -eq 1 ] && grep -qF "hooks.PreToolUse [Bash]: python3 -I secret-dump.py" "$TMP/out"'
+check "a hook under a different matcher is reported missing" \
+    'grep -qF "hooks.PreToolUse [Bash|Edit|Write]: blocker.sh" "$TMP/out"'
+check "a correctly nested hook beside them is not reported" '! grep -qF "plan-gate.sh" "$TMP/out"'
+run "$TMP/skel.json" "$TMP/misnested.json"
+check "merge adds the misnested hook under the right event and matcher" \
+    'py "[\"python3 -I secret-dump.py\" in [h[\"command\"] for h in r[\"hooks\"]] for r in m[\"hooks\"][\"PreToolUse\"] if r[\"matcher\"] == \"Bash\"] == [True]"'
+check "merge keeps the misnested copy where the project put it" \
+    'py "m[\"hooks\"][\"PostToolUse\"][0][\"hooks\"][0][\"command\"] == \"python3 -I secret-dump.py\""'
+check "merge adds a registration for the different matcher rather than editing the project's" \
+    'py "m[\"hooks\"][\"PreToolUse\"][0] == {\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"blocker.sh\"}, {\"type\": \"command\", \"command\": \"python3 -I secret-dump.py\"}]} and m[\"hooks\"][\"PreToolUse\"][2][\"matcher\"] == \"Bash|Edit|Write\""'
+
+# A matcher absent and a matcher present are different registrations.
+cat >"$TMP/nomatcher.json" <<'EOF'
+{"permissions": {"allow": ["Bash(git status:*)", "Bash(git diff:*)"], "deny": ["Read(//**/*.pem)", "Read(//**/.ssh/**)"]},
+ "hooks": {"PreToolUse": [
+   {"hooks": [{"type": "command", "command": "blocker.sh"}]},
+   {"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 -I secret-dump.py"}]},
+   {"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "plan-gate.sh", "timeout": 30}]}]}}
+EOF
+run --check "$TMP/skel.json" "$TMP/nomatcher.json"
+check "a hook in a registration with no matcher does not satisfy one with a matcher" \
+    '[ "$rc" -eq 1 ] && grep -qF "[Bash|Edit|Write]: blocker.sh" "$TMP/out"'
+
+# --- refusals, each beside an accepted input --------------------------------
+refuse() { # refuse <label> <file content> [skeleton|project]
+    printf '%s' "$2" >"$TMP/bad.json"
+    if [ "${3:-project}" = skeleton ]; then run "$TMP/bad.json" "$TMP/full.json"; else run "$TMP/skel.json" "$TMP/bad.json"; fi
+    check "$1 is refused (exit 2, with a message)" '[ "$rc" -eq 2 ] && [ -s "$TMP/err" ] && [ ! -s "$TMP/out" ]'
+    if [ "${3:-project}" = skeleton ]; then run --check "$TMP/bad.json" "$TMP/full.json"; else run --check "$TMP/skel.json" "$TMP/bad.json"; fi
+    check "$1 is refused by --check too (exit 2)" '[ "$rc" -eq 2 ]'
+}
+accept() { # accept <label> <file content>
+    printf '%s' "$2" >"$TMP/good.json"
+    run "$TMP/skel.json" "$TMP/good.json"
+    check "$1 is accepted" '[ "$rc" -eq 0 ]'
+}
+
+refuse "invalid JSON" '{"permissions": {'
+accept "the same object closed" '{"permissions": {}}'
+refuse "a duplicate top-level key" '{"env": {}, "env": {}}'
+refuse "a duplicate nested key" '{"permissions": {"allow": [], "allow": ["x"]}}'
+accept "the same key in two different objects" '{"env": {"allow": 1}, "permissions": {"allow": []}}'
+refuse "a duplicate key in the skeleton" '{"hooks": {}, "hooks": {}}' skeleton
+refuse "a skeleton hook with no command" '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "prompt", "prompt": "x"}]}]}}' skeleton
+printf '%s' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "x.sh"}]}]}}' >"$TMP/skel-ok.json"
+run "$TMP/skel-ok.json" "$TMP/full.json"
+check "a skeleton hook with a command is accepted" '[ "$rc" -eq 0 ]'
+accept "a project hook with no command (the project's own business)" \
+    '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "prompt", "prompt": "x"}]}]}}'
+refuse "NaN" '{"zeta": NaN}'
+refuse "Infinity" '{"zeta": Infinity}'
+refuse "a number that overflows to infinity" '{"zeta": 1e400}'
+accept "an ordinary float and a large integer" '{"zeta": [1.5e300, 123456789012345678901234567890]}'
+refuse "a top-level array" '[]'
+accept "a top-level object" '{}'
+refuse "permissions that is not an object" '{"permissions": []}'
+refuse "permissions.allow that is not a list" '{"permissions": {"allow": "Bash(ls)"}}'
+refuse "a non-string permissions.deny entry" '{"permissions": {"deny": [1]}}'
+accept "a list of strings" '{"permissions": {"deny": ["Read(x)"]}}'
+refuse "hooks that is not an object" '{"hooks": []}'
+refuse "an event that is not a list" '{"hooks": {"PreToolUse": {}}}'
+refuse "a registration that is not an object" '{"hooks": {"PreToolUse": ["x"]}}'
+refuse "a registration whose hooks is not a list" '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": {}}]}}'
+refuse "a hook that is not an object" '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": ["x"]}]}}'
+accept "an event of a project's own with any well-formed registration" \
+    '{"hooks": {"Notification": [{"hooks": [{"type": "command", "command": "n.sh"}]}]}}'
+refuse "a lone surrogate in a string" '{"zeta": "\ud800"}'
+accept "an escaped non-ASCII character" '{"zeta": "\u00e9"}'
+printf '\xff{}' >"$TMP/bad.json"
+run "$TMP/skel.json" "$TMP/bad.json"
+check "a file that is not UTF-8 is refused (exit 2)" '[ "$rc" -eq 2 ]'
+
+# --- an altered hook is not a present one ----------------------------------
+# alter <label> <python statement over h, the project's plan-gate.sh hook>:
+# the full project with that one hook changed.
+alter() {
+    python3 - "$TMP/full.json" "$TMP/altered.json" "$2" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1]))
+reg = [r for r in data["hooks"]["PreToolUse"] if r["matcher"] == "ExitPlanMode"][0]
+h = reg["hooks"][0]
+exec(sys.argv[3])
+json.dump(data, open(sys.argv[2], "w"))
+PY
+}
+alter base 'pass'
+run --check "$TMP/skel.json" "$TMP/altered.json"
+check "a hook equal on every required key passes --check (the allowed base)" '[ "$rc" -eq 0 ]'
+for case in 'async:h["async"] = True' 'timeout:h["timeout"] = 0.001' 'if:h["if"] = "Bash(git *)"' \
+            'args:h["args"] = ["--noop"]' 'type:h["type"] = "prompt"' 'shell:h["shell"] = "powershell"' \
+            'timeout absent:del h["timeout"]'; do
+    key=${case%%:*}
+    alter "$key" "${case#*:}"
+    run --check "$TMP/skel.json" "$TMP/altered.json"
+    check "a hook with $key changed fails --check (exit 1), named as altered" \
+        '[ "$rc" -eq 1 ] && grep -qF "hooks.PreToolUse [ExitPlanMode]: plan-gate.sh — altered" "$TMP/out"'
+    run "$TMP/skel.json" "$TMP/altered.json"
+    check "merge keeps the $key-altered hook and appends a clean copy beside it" \
+        'py "[r[\"hooks\"] for r in m[\"hooks\"][\"PreToolUse\"] if r[\"matcher\"] == \"ExitPlanMode\"][0][1] == {\"type\": \"command\", \"command\": \"plan-gate.sh\", \"timeout\": 30} and len([r for r in m[\"hooks\"][\"PreToolUse\"] if r[\"matcher\"] == \"ExitPlanMode\"]) == 1"'
+    cp "$TMP/out" "$TMP/altered.merged"
+    run --check "$TMP/skel.json" "$TMP/altered.merged"
+    check "the $key-altered project passes --check once merged" '[ "$rc" -eq 0 ]'
+done
+alter typed 'h["timeout"] = 30.0'
+run --check "$TMP/skel.json" "$TMP/altered.json"
+check "a timeout of 30.0 against a required 30 is altered (compared by JSON type too)" '[ "$rc" -eq 1 ]'
+alter cosmetic 'h["statusMessage"] = "Checking the plan"'
+run --check "$TMP/skel.json" "$TMP/altered.json"
+check "a hook carrying a cosmetic statusMessage still counts as present" '[ "$rc" -eq 0 ]'
+alter twocopies 'reg["hooks"].insert(0, dict(h, **{"async": True}))'
+run --check "$TMP/skel.json" "$TMP/altered.json"
+check "an altered copy beside a clean one counts as present" '[ "$rc" -eq 0 ]'
+
+# --- disableAllHooks ---------------------------------------------------------
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["disableAllHooks"]=True; json.dump(d,open(sys.argv[2],"w"))' \
+    "$TMP/full.json" "$TMP/disabled.json"
+run --check "$TMP/skel.json" "$TMP/disabled.json"
+check "disableAllHooks: true fails --check (exit 1), named" \
+    '[ "$rc" -eq 1 ] && grep -qF "disableAllHooks: true" "$TMP/out"'
+run "$TMP/skel.json" "$TMP/disabled.json"
+check "merge leaves disableAllHooks as the project set it" '[ "$rc" -eq 0 ] && py "m[\"disableAllHooks\"] is True"'
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["disableAllHooks"]=False; json.dump(d,open(sys.argv[2],"w"))' \
+    "$TMP/full.json" "$TMP/enabled.json"
+run --check "$TMP/skel.json" "$TMP/enabled.json"
+check "disableAllHooks: false passes --check" '[ "$rc" -eq 0 ]'
+
+# --- matcher: absent or a string, never null ---------------------------------
+refuse "an explicit null matcher" '{"hooks": {"Stop": [{"matcher": null, "hooks": []}]}}'
+refuse "an explicit null matcher in the skeleton" \
+    '{"hooks": {"PreToolUse": [{"matcher": null, "hooks": [{"type": "command", "command": "x.sh"}]}]}}' skeleton
+refuse "a matcher that is not a string" '{"hooks": {"Stop": [{"matcher": 1, "hooks": []}]}}'
+accept "an absent matcher" '{"hooks": {"Stop": [{"hooks": []}]}}'
+accept "an empty-string matcher" '{"hooks": {"Stop": [{"matcher": "", "hooks": []}]}}'
+
+# --- depth -------------------------------------------------------------------
+python3 -c 'import sys; n=100000; sys.stdout.write("{\"zeta\": " + "["*n + "]"*n + "}")' >"$TMP/deep.json"
+run "$TMP/skel.json" "$TMP/deep.json"
+check "a 100000-deep array is refused (exit 2, with a message, nothing on stdout)" \
+    '[ "$rc" -eq 2 ] && grep -q "nested" "$TMP/err" && [ ! -s "$TMP/out" ]'
+run --check "$TMP/skel.json" "$TMP/deep.json"
+check "a 100000-deep array is refused by --check too (exit 2)" '[ "$rc" -eq 2 ]'
+python3 -c 'import sys; n=100; sys.stdout.write("{\"zeta\": " + "["*n + "]"*n + "}")' >"$TMP/nested.json"
+run "$TMP/skel.json" "$TMP/nested.json"
+check "a 100-deep array is accepted and kept" '[ "$rc" -eq 0 ] && py "isinstance(m[\"zeta\"], list)"'
+
+# --- the owned required file against the real settings ----------------------
+REQ=$ROOT/.skeleton/required-settings.json
+REAL=$ROOT/.claude/settings.json
+check "the required file carries only permissions.allow, permissions.deny and hooks" \
+    'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if set(d)=={\"permissions\",\"hooks\"} and set(d[\"permissions\"])=={\"allow\",\"deny\"} else 1)" "$REQ"'
+run --check "$REQ" "$REAL"
+check "the real .claude/settings.json passes --check against the required file" '[ "$rc" -eq 0 ]'
+run "$REQ" "$REAL"
+check "the real settings merged with the required file are unchanged in value" \
+    '[ "$rc" -eq 0 ] && python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])) else 1)" "$TMP/out" "$REAL"'
+
+# mutate <label> <python statement over d (the real settings) and q (the required file)>
+mutate() {
+    python3 - "$REAL" "$REQ" "$TMP/mutated.json" "$1" <<'PY'
+import json, sys
+d, q = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+exec(sys.argv[4])
+json.dump(d, open(sys.argv[3], "w"))
+PY
+    run --check "$REQ" "$TMP/mutated.json"
+}
+mutate 'd["hooks"]["PreToolUse"] = [r for r in d["hooks"]["PreToolUse"] if not any("plan-challenge-gate" in h.get("command", "") for h in r.get("hooks", []))]'
+check "deleting the plan-challenge-gate registration fails --check, naming it" \
+    '[ "$rc" -eq 1 ] && grep -qF "[ExitPlanMode]: \${CLAUDE_PROJECT_DIR}/.claude/hooks/plan-challenge-gate.sh" "$TMP/out"'
+mutate '[r.update(matcher="Bash|Edit") for r in d["hooks"]["PreToolUse"] if any("dangerous-actions-blocker" in h.get("command", "") for h in r.get("hooks", []))]'
+check "changing the blocker's matcher fails --check, naming it" \
+    '[ "$rc" -eq 1 ] && grep -qF "[Bash|Edit|Write]: \${CLAUDE_PROJECT_DIR}/.claude/hooks/dangerous-actions-blocker.sh" "$TMP/out"'
+mutate 'd["permissions"]["deny"].remove(q["permissions"]["deny"][0])'
+first_deny=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["permissions"]["deny"][0])' "$REQ")
+check "removing a deny rule fails --check, naming it" \
+    '[ "$rc" -eq 1 ] && grep -qxF "permissions.deny: $first_deny" "$TMP/out"'
+mutate 'd["permissions"]["allow"].remove(q["permissions"]["allow"][0])'
+first_allow=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["permissions"]["allow"][0])' "$REQ")
+check "removing an allow entry fails --check, naming it" \
+    '[ "$rc" -eq 1 ] && grep -qxF "permissions.allow: $first_allow" "$TMP/out"'
+run --check "$REQ" "$TMP/sparse.json"
+check "a project without the real hooks fails --check against the required file" \
+    '[ "$rc" -eq 1 ] && grep -qF "block-secret-dump.py" "$TMP/out"'
+
+echo "  $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
