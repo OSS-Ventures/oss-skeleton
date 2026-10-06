@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Feed agent-diagnose execution files shaped like the ones the lane produces
-# (the vela port's live runs supplied the shapes) and check what a human
+# (testbed runs supplied the shapes) and check what a human
 # debugging a red run gets out of each. Hermetic: jq over fixtures, no network.
 set -uo pipefail
 
@@ -25,7 +25,7 @@ run() {  # <name> <execution-file-content> → $TMP/<name>/{diagnostics.json,sum
 
 echo "agent-diagnose:"
 
-# The vela port's #29 rerun of 2026-09-28: one turn, 419 ms, is_error, and
+# A live rerun of 2026-09-28: one turn, 419 ms, is_error, and
 # nothing in the log saying why. The result text is what the run needed to show.
 run error '[{"type":"system","subtype":"init","model":"claude-opus-5-5"},
  {"type":"result","subtype":"success","is_error":true,"num_turns":1,"total_cost_usd":0,
@@ -319,7 +319,7 @@ check "a jq failure still says why, redacted, in the summary" bash -c "grep -q '
 check "a readable run is marked available" jq -e '.available == true' "$TMP/work/diagnostics.json"
 check "a missing execution file writes the stub too" jq -e '.available == false' "$TMP/none/diagnostics.json"
 
-# Usage, for the step that stamps it into a review envelope (issue #46; vela epic #173, ledger #21):
+# Usage, for the step that stamps it into a review envelope (issue #46):
 # every model summed, cache tokens counted as input, wall time in seconds.
 SCHEMA="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-review-schema.json"
 VALIDATE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agent-review-validate"

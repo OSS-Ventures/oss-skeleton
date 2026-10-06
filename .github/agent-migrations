@@ -55,7 +55,7 @@
 # matters where a test binary built from the directory judges the migrations,
 # since a new file compiled into it can change what it proves.
 #
-# Example — vela's Go back end, golang-migrate files, a checksum file a Go
+# Example — a Go back end, golang-migrate files, a checksum file a Go
 # test holds them to, and the table list its fresh-database test reads:
 #
 #   back-end/migrations/  width=6  suffix=.up.sql  checksums=checksums.txt  append=expected_tables.txt

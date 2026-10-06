@@ -279,7 +279,7 @@ expect "a must on the conflict resolution, which no referee settles, drafts" \
     "artifact=candidate-conflict parent=$MAIN degraded=false draft=true" "$TMP/confl" "${CONFLICT[@]}" \
     R_FINAL_VERIFY_CONFLICT=success FVC_GATE=passed
 
-echo "every cycle's latest disposition, not only the last referee's (vela #173 integration)"
+echo "every cycle's latest disposition, not only the last referee's"
 C2=("${CLEAN[@]}" R_REVIEW_C2=success R_REFEREE_C2=success R_CLASSIFY_C2=success FV_CANDIDATE=candidate-c2)
 envelope "$TMP/c1def/c1/opus/envelope.json" opus-c1 must
 ledger "$TMP/c1def/c1/fix-ledger.json" opus-c1-1 deferred
@@ -295,7 +295,7 @@ ledger "$TMP/c1open/c2/fix-ledger.json" opus-c2-1 fixed
 expect "a cycle-1 should no ledger mentions, a clean cycle 2: a draft" \
     "artifact=candidate-c2 parent=$MAIN degraded=false draft=true" "$TMP/c1open" "${C2[@]}"
 check "  read as unresolved" grep -q "latest disposition is unresolved (openrouter-c1-1)" "$TMP/c1open/stderr"
-# Carried forward (vela #173 integration): cycle 1 defers a must, so its
+# Carried forward: cycle 1 defers a must, so its
 # classifier carries it into cycle 2, whose referee is handed it and settles
 # it. Built by the scripts the workflow runs, so the state is one production
 # can create.
@@ -341,7 +341,7 @@ printf 'next=false\nreason=delta_no_rereview\nunverified=opus-c1-1\n' > "$TMP/un
 expect "a fix the last delta never touched (unverified=) drafts" \
     "artifact=candidate-c1 parent=$MAIN degraded=false draft=true" "$TMP/unver" "${CLEAN[@]}"
 
-echo "an unverified fix in any cycle, not only the last (vela #173 integration)"
+echo "an unverified fix in any cycle, not only the last"
 # c1: a should marked fixed whose files c1's delta never touched; c1 goes on
 # for another reason (a delta to re-review); c2 is clean. Only the last
 # cycle's verdict used to be read, so this opened ready.

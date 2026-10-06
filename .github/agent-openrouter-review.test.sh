@@ -275,7 +275,7 @@ root = pathlib.Path(sys.argv[2]).resolve()
 big() {  # <marker> <chars> → a text of about <chars> starting with <marker>
     python3 -I -c 'import sys; m, n = sys.argv[1], int(sys.argv[2]); sys.stdout.write(m + "\n" + ("x" * 79 + "\n") * (n // 80))' "$1" "$2"
 }
-# Envelope v1 and verdicts v1 (epic #173's frozen seams). The canonical schema
+# Envelope v1 and verdicts v1, the frozen seams. The canonical schema
 # and validator are .github/agent-review-schema.json and
 # .github/agent-review-validate; until both sit beside this suite, a mirror of
 # the seam, field by field.
@@ -632,8 +632,9 @@ check "a lot-briefs directory that does not exist adds nothing and still reviews
 
 # --- X-Title: named after this repository, never another project ------------
 run titled clean review "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY" GITHUB_REPOSITORY=acme/widgets
+run untitled clean review "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY"
 check "X-Title names the repository the run belongs to" bash -c "$(declare -f title); [ \"\$(title '$TMP/titled.req')\" = 'acme/widgets agent review' ]"
-check "X-Title and the request name no other project" bash -c "$(declare -f title body); ! title '$TMP/titled.req' | grep -qi vela && ! body '$TMP/titled.req' | grep -qi vela"
+check "GITHUB_REPOSITORY changes X-Title and nothing else: the payload is the same without it" bash -c "$(declare -f body); [ \"\$(body '$TMP/titled.req')\" = \"\$(body '$TMP/untitled.req')\" ]"
 check "without GITHUB_REPOSITORY, X-Title is generic" bash -c "$(declare -f title); [ \"\$(title '$TMP/clean.req')\" = 'agent review' ]"
 run badtitle clean review "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY" GITHUB_REPOSITORY="$(printf 'acme/w\tdgets')"
 run utftitle clean review "$TMP/agent.patch" OPENROUTER_API_KEY="$KEY" GITHUB_REPOSITORY="acme/wïdgets"

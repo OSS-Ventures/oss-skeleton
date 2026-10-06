@@ -26,7 +26,7 @@
     without this workflow; a wrongly read one closes an issue nobody closed.
 
 Run by .github/workflows/close-done-issues.yml; docs/agent-loop.md § Closing
-the issue. Ported from vela.
+the issue.
 """
 import importlib.util
 import json

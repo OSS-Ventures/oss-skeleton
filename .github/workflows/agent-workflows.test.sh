@@ -348,7 +348,7 @@ NEUTRALISER = ["python3", "-I", ".github/agent-neutralise"]
 # The pull request body is never the model's own file: `body` (one issue) or
 # `lots` (an epic) composed it, the lane's closing lines first, and either
 # lands in .agent-pr/. The one comment is the synthesis, composed by a job
-# holding no secret, landing in .agent-synthesis/ (vela ledger #1, #22).
+# holding no secret, landing in .agent-synthesis/.
 POSTED = {".agent-pr/pr-body.md": "$RUNNER_TEMP/posted-pr-body.md",
           ".agent-synthesis/synthesis.md": "$RUNNER_TEMP/posted-synthesis.md"}
 
@@ -568,7 +568,7 @@ GUARDS_DIR = "$RUNNER_TEMP/guards"
 GUARD_FILES = ("agent-write-boundary agent-allowed-paths agent-denied-names agent-migration-check "
                "agent-migrations")
 # --problem names the refused paths on publish's `problem`, for `report`
-# (the vela port's run 37164581667 said only "a branch may exist"). The
+# (a testbed run said only "a branch may exist"). The
 # boundary appends one `problem=…` line to that file when it refuses.
 GUARD_COMMAND = ["bash", GUARDS_DIR + "/agent-write-boundary", GUARDS_DIR + "/agent-allowed-paths",
                  "--problem", "$GITHUB_OUTPUT"]
@@ -583,8 +583,8 @@ GUARD_EXTRACT = ["git", "cat-file", "blob", "$PARENT:.github/$name", ">", GUARDS
 MIGRATION_CHECK = ["python3", "-I", GUARDS_DIR + "/agent-migration-check", "$PARENT", "refs/remotes/origin/$BASE"]
 MAIN_FETCH = ["git", "fetch", "--no-tags", "--quiet", "origin", "+refs/heads/$BASE:refs/remotes/origin/$BASE"]
 # publish builds on the parent the review gated on — the synthesis' decision,
-# the default branch as final-verify fetched it — and on nothing else (vela
-# ledger #5, #23): its `base` step refuses a parent that is not forty hex
+# the default branch as final-verify fetched it — and on nothing else:
+# its `base` step refuses a parent that is not forty hex
 # characters, fetches the default branch once, for this and for the
 # migration check, refuses a parent that is not an ancestor of it rather
 # than re-parenting the candidate silently, and refuses a candidate that does
@@ -1033,8 +1033,8 @@ check(set(cred_jobs) == set(MODEL_JOBS),
       "(got %s, differ %s)" % (", ".join(sorted(cred_jobs)), ", ".join(sorted(set(cred_jobs) ^ set(MODEL_JOBS)))))
 
 # --- the review loop's graph --------------------------------------------------
-# Each job, the jobs it must run after: the frozen graph's edges (vela #173
-# § Job graph), with this repo's names. A superset of needs is allowed — a
+# Each job, the jobs it must run after: the frozen graph's edges, introduced by
+# issue #46 and held here in `LOOP_NEEDS`. A superset of needs is allowed — a
 # job may wait on more — a missing edge is not.
 LOOP_NEEDS = {
     "review-c1": {"route"} | set(IMPLEMENTERS),
@@ -1061,9 +1061,9 @@ for _n, _want in LOOP_NEEDS.items():
           "job `%s` runs after %s, as the review loop's graph has it (missing %s)"
           % (_n, ", ".join(sorted(_want)), ", ".join(sorted(_want - _got)) or "nothing"))
 # Each job's condition, whole: who may run, on what. A further cycle is the
-# classifier's call, never a model's (vela ledger #9); the referees, the
+# classifier's call, never a model's; the referees, the
 # refutation and the conflict resolution run neither under the kill switch
-# (cycles 0) nor on a salvaged build (ledger #17, #19); a gate runs on any
+# (cycles 0) nor on a salvaged build; a gate runs on any
 # finished or salvaged build; the synthesis on every build, whatever failed.
 _IMPL_OK = ("needs.route.outputs.ready == 'true' && (needs.agent.result == 'success' "
             "|| needs.agent-opencode.result == 'success' || needs.agent-epic.result == 'success')")
@@ -1162,7 +1162,7 @@ ROUTE_CMD_ALLOWED = {"python3", "bash", "echo", "printf", "awk", "tr", "test", "
                      "[", "if", "then", "elif", "else", "fi", "{", "}"}
 ROUTE_ORDER = ("select", "configured", "review-config", "plan", "contract", "gate", "implementer", "pick")
 # Review before publish's two repository variables, refused before any read
-# or spend (vela ledger #11, #17), the way AGENT_MAX_OPEN_PRS is: a cycle
+# or spend, the way AGENT_MAX_OPEN_PRS is: a cycle
 # count outside 0..3 — unset is 1 — rather than read as some other number,
 # and an OpenRouter review model of Anthropic's own family, which would make
 # the cross-model review one model twice. Each check is the step's own `run`,
@@ -1277,7 +1277,7 @@ PICK_RUNTIME_ENV = "${{ steps.select.outputs.runtime }}"
 # The dev model the pick probes is the one the `implementer` step chose — the
 # review model for an issue owing a RED run — never route's literal: that was
 # right on most runs and wrong on exactly the runs owing a reproduction, whose
-# implementer model it never probed (vela 87deb197).
+# implementer model it never probed.
 IMPLEMENTER_OUT = {"model": "${{ steps.implementer.outputs.model }}",
                    "effort": "${{ steps.implementer.outputs.effort }}"}
 check({k: norm(v) for k, v in (_pick.get("env") or {}).items() if k != "AGENT_DEV_MODEL"}
@@ -1304,8 +1304,8 @@ check(str(dev_model).startswith("claude-sonnet-"),
 check(str(review_model).startswith("claude-opus-"),
       "the pick's review model is an Opus model (%s)" % review_model)
 # The single-issue implementer's model and effort come from route's
-# `implementer` step, decided by `reproduction` and nothing else (vela
-# 87deb197, after its issue #218: the dev model never wrote the RED run,
+# `implementer` step, decided by `reproduction` and nothing else (after
+# a testbed issue where the dev model never wrote the RED run,
 # twice). The step is EXECUTED on every value the contract can write and some
 # it never does, with route's env, so the pairs are read off what it outputs
 # rather than off its text: exactly two pairs, the dev model at high for every
@@ -1507,13 +1507,13 @@ check(not _elsewhere, "%s and %s are set on the implementer jobs, the review loo
 # --- each implementer's steps, in order ------------------------------------------
 TRUSTED_COPY = 'cp .github/agent-diagnose "$RUNNER_TEMP/agent-diagnose"'
 # The Claude implementers hold their own candidate to the default branch's
-# write boundary before any review is spent on it (the vela port's run
-# 37164581667: a path outside the allowlist was refused only by publish, five
+# write boundary before any review is spent on it (a testbed run:
+# a path outside the allowlist was refused only by publish, five
 # review jobs later). The boundary, its allowlist and the names file it reads
 # beside itself are set aside with the diagnostics, before the model, and run
 # on the candidate Collect staged, in a throwaway index read from the event's
 # commit, naming the refused paths on `problem` (the boundary's --problem).
-# agent-opencode is not among them, as in vela: publish's boundary holds it.
+# agent-opencode is not among them: publish's boundary holds it.
 EARLY_BOUNDARY_JOBS = ("agent", "agent-epic")
 EARLY_BOUNDARY_ASIDE = (TRUSTED_COPY + '\n'
                         'mkdir -p "$RUNNER_TEMP/boundary"\n'
@@ -1564,7 +1564,7 @@ MODEL_OUTCOME_ENV = {"MODEL_OUTCOME": "${{ steps.model.outcome }}",
 COLLECT_REPRODUCTION_ENV = {"REPRODUCTION": "${{ needs.route.outputs.reproduction }}", **MODEL_OUTCOME_ENV}
 # The `finished` step, whole. In the Claude jobs a failed model step whose
 # run's own result is exactly `success` is finished: the action fails a run
-# that ended normally past --max-turns (vela run 36878403536 finished its work
+# that ended normally past --max-turns (a testbed run finished its work
 # in 105 turns of 80 and was published as a draft closing nothing). OpenCode's
 # stream has no result event, so its verdict is the outcome alone.
 FINISHED_HEAD = ["finished=false", 'if [ "$MODEL_OUTCOME" = "success" ]; then', "finished=true"]
@@ -1613,7 +1613,7 @@ EPIC_PROMPT_INTEGRATION = "After the last wave you finish the integration"
 EPIC_PROMPT_INTEGRATOR_PATHS = ("The files listed in .github/agent-integrator-paths are yours, never a "
                                 "builder's")
 # Every lot builds in the one checkout and nothing commits: a lot's work is
-# attributed by the paths it owns, never by history (aee17528 on vela).
+# attributed by the paths it owns, never by history.
 EPIC_PROMPT_NO_GIT_WRITE = ("Run no git command that writes — no add, commit, stash, checkout, reset, "
                             "merge, branch or push")
 # Not `### Owns`: a `#` in claude_args is read one way by the pinned parser
@@ -1636,7 +1636,7 @@ EPIC_BUILDER_CONCURRENT = "Another lot of your wave is writing its own paths at 
 EPIC_REVIEWER_MISSING = "work the brief asks for that is missing"
 EPIC_REVIEWER_NEW_FILES = "any new file the caller names, read whole"
 # What a project's build and lint commands buy once they are granted: the
-# model runs what CI runs before it finishes (vela PR #104 failed CI on lint
+# model runs what CI runs before it finishes (a testbed pull request failed CI on lint
 # the implementer never ran).
 PROMPT_BUILD_LINT = ("When this lane grants you a build or a lint command, run it before you "
                      "finish and fix what it reports.")
@@ -1879,8 +1879,8 @@ for name in ("agent", "agent-epic"):
 # The briefs come from route's artefact, never the API; and every lot builds
 # in the one checkout, so no step makes a worktree, a branch or an identity.
 # The lane's one exception to AGENTS.md's worktree-per-lot rule, measured
-# necessary: on CLI 2.1.283 every git command after a `cd` was refused (vela
-# run 36706394891), so no builder could commit in a worktree of its own.
+# necessary: on CLI 2.1.283 every git command after a `cd` was refused (a
+# testbed run), so no builder could commit in a worktree of its own.
 EPIC_DOWNLOAD = {"name": "agent-epic", "path": "${{ runner.temp }}/epic"}
 _ej = steps(job("agent-epic"))
 _at = by_id("agent-epic")
@@ -1945,7 +1945,7 @@ for n, st in _claude_steps:
 # role, or a token healthy on the probed model gets picked for a run that 429s
 # on the real one. `agent` builds; the epic orchestrator integrates; every
 # review, referee and conflict resolution of the review loop is the review
-# model (vela ledger #19). agent-epic also carries the dev model, for
+# model. agent-epic also carries the dev model, for
 # lot-builder. `agent` runs the pair route's `implementer` step chose, read
 # through route's outputs, so it carries no model copy of its own.
 MODEL_EXPR = {v: "${{ env.%s }}" % v for v in MODEL_VARS}
@@ -1981,7 +1981,7 @@ ACTION_PIN = re.compile(
     r"""(?:^|[\s{,\-])["']?uses["']?\s*:\s*["']?anthropics/claude-code-action(?:/[^@\s"']*)?@[^\s"']+["']?(.*)$""")
 PIN_CLI = re.compile(r"^\s*#\s*\S+\s+\(installs Claude Code ([0-9]+\.[0-9]+\.[0-9]+)\)\s*$")
 # The dev model, claude-sonnet-5-5, is unknown to every CLI before 2.1.284
-# (absent from the 2.1.283 binary, per the vela port), so pins and probe
+# (absent from the 2.1.283 binary), so pins and probe
 # agreeing on an older CLI is not enough.
 MIN_CLAUDE_CODE = (2, 1, 284)
 
@@ -2298,7 +2298,7 @@ for jname, j in jobs.items():
 # conflict resolution applies the candidate there and runs the model's code;
 # a gate applies the candidate and runs its tests — runs nothing from the
 # checkout's .github/ from that point on: every program and configuration it
-# relies on after it is the copy set aside before (vela ledger #21).
+# relies on after it is the copy set aside before.
 def is_worktree_apply(segment):
     """A git apply or am that writes the working tree: what turns a trusted
     checkout of the default branch into model-written code."""
@@ -2398,7 +2398,7 @@ def downloaded(j):
 # not a step: in the same job it read a tree the implementer or a referee had
 # just written, where a gitignored `.claude/settings.local.json` (hooks
 # included), a planted `.mcp.json`, an edit to ~/.claude or a pre-written
-# review all neutralise it (vela ledger #6). A fresh runner on a trusted
+# review all neutralise it. A fresh runner on a trusted
 # checkout of the default branch carries none of that. What it may run is an
 # allowlist like the write job's.
 REVIEW_CMD_ALLOWED = {"mkdir", "cp", "printf", "test", "bash", "python3"}
@@ -2436,7 +2436,7 @@ REVIEW_BASH = ["bash", "$RUNNER_TEMP/agent-diagnose", "$RUNNER_TEMP/claude-execu
 # What each reviewer is handed besides the issue and the briefs, and what its
 # prompt must name: cycle 1 the implementer's patch; a later cycle the whole
 # candidate, the delta the classifier measured and the last cycle as it
-# rendered it (vela ledger #8, #16); the conflict review the resolution diff
+# rendered it; the conflict review the resolution diff
 # derived from trusted inputs and the candidate before it.
 REVIEW_INPUTS = {"review-c1": {"agent-patch"},
                  "review-c2": {"candidate-c1", "delta-c1"},
@@ -2454,8 +2454,8 @@ REVIEW_PROMPT_ALWAYS = (".agent-review/issue-body.md", ".agent-review/lots/", ".
 # commit final-verify, a job with no model, fetched.
 REVIEW_REF = {"review-conflict": "${{ needs.final-verify.outputs.parent }}"}
 # Each review's envelope: its reviewer, cycle and scope, the patch it was
-# handed and the commit that patch is against — the job's, never the model's
-# (vela ledger #21). The model is the job's own env, which route's pins.
+# handed and the commit that patch is against — the job's, never the model's.
+# The model is the job's own env, which route's pins.
 ENVELOPE_STAMP = {
     "review-c1": ("opus-c1", "1", "full", "$RUNNER_TEMP/agent/agent.patch", "${{ github.sha }}"),
     "review-c2": ("opus-c2", "2", "delta", "$RUNNER_TEMP/candidate/agent.patch", "${{ github.sha }}"),
@@ -2465,7 +2465,7 @@ ENVELOPE_STAMP = {
 }
 REVIEW_STAMP_SCRIPTS = (".github/agent-diagnose", ".github/agent-review-stamp", ".github/agent-review-validate",
                         ".github/agent-review-schema.json")
-# The referees' salvage, on a review (vela 9f24adaf): the model step carries
+# The referees' salvage, on a review: the model step carries
 # continue-on-error and a limit of its own below the job's, `finished` is the
 # implementer's exact step, the stamp and the upload run only for a finished
 # review — one that ended past --max-turns with its own result `success`
@@ -2484,7 +2484,7 @@ REVIEW_JOB_MINUTES = 60
 REVIEW_MODEL_MINUTES = 50
 # agent-epic's three sub-agent variables, the ones that bound a sub-agent: in
 # the foreground (a background one is a notification a headless run may end
-# before — vela run 37211001727's review spawned eight and ended in 144 s with
+# before — a testbed review spawned eight and ended in 144 s with
 # no envelope), none spawning its own, no built-in type. On a review they go
 # on the model step: `settings` lands in the user settings file, which
 # --restricted ignores.
@@ -2740,11 +2740,11 @@ FLAGS_BY_JOB = dict({
     **{n: {"model", "effort", "max-turns", "restricted", "strict-mcp-config", "permission-mode",
            "agents", "allowedTools", "disallowedTools"} for n in REVIEW_JOBS},
     # The referees and the conflict resolution copy agent's flags, flag for
-    # flag (vela ledger #6), plus the Agent denials: a general-purpose
+    # flag, plus the Agent denials: a general-purpose
     # sub-agent would inherit their Bash grant outside the turn budget.
     **{n: {"max-turns", "model", "effort", "permission-mode", "allowedTools", "disallowedTools"}
        for n in SANDBOX_JOBS})
-# The effort each role runs at, by vela's decision of 2026-10-03: the Sonnet
+# The effort each role runs at, by a testbed decision of 2026-10-03: the Sonnet
 # implementer high, every Opus review, referee and conflict resolution xhigh.
 # The epic orchestrator states none and keeps the CLI's default — it is held
 # to its own flags, which have no --effort, so one added there fails too; its
@@ -2755,13 +2755,13 @@ REVIEW_EFFORT = "xhigh"
 # REVIEW_EFFORT for an issue owing a RED run — read through route's output,
 # which claude_args names as the token IMPLEMENTER_EFFORT once substituted.
 JOB_EFFORT = dict({"agent": "IMPLEMENTER_EFFORT"}, **{n: REVIEW_EFFORT for n in REVIEW_JOBS + SANDBOX_JOBS})
-# The orchestrator's 400: vela's run 36706394891 ended at 132 of them across
+# The orchestrator's 400: a testbed run ended at 132 of them across
 # 456 tool calls, which suggests the CLI does not count a sub-agent's turns
 # against it. A review's 150: one review finished in 67 turns against a cap
 # of 60 and was thrown away. A referee's 150: it reads every finding's code
-# and runs its tests, and the vela port's run 37164581667 had one finish in
-# 104 turns of 100. The implementer's 150, and each lot builder's: the vela
-# port's run 37284319770 (Opus, a RED run owed) stopped on error_max_turns at
+# and runs its tests, and a testbed run had one finish in
+# 104 turns of 100. The implementer's 150, and each lot builder's: a live
+# run (Opus, a RED run owed) stopped on error_max_turns at
 # 81 of 80 with its patch complete but no RED run recorded and no body
 # written; 80 had replaced 40 after a run was failed at 43. One number for
 # all three, read by TURNS here and by EPIC_AGENT_MAX_TURNS below.
@@ -2771,7 +2771,7 @@ TURNS = dict({"agent": IMPLEMENTER_MAX_TURNS, "agent-epic": 400}, **{n: 150 for 
              **{n: SANDBOX_MAX_TURNS for n in SANDBOX_JOBS})
 # Each job's limit, and each implementer's model step's own, at least
 # SALVAGE_MARGIN below it: a job stopped at its limit runs no later step, so
-# Collect would never see the tree (vela run 36706394891 lost 46 minutes of
+# Collect would never see the tree (a testbed run lost 46 minutes of
 # lots that way). 300 for an epic, under the hosted runner's 360. The review
 # loop's: the OpenRouter jobs 25 (a request may take 900 s); a referee 50, its
 # model step 35, so the stamp still runs after a model stopped at its own
@@ -2830,7 +2830,7 @@ EPIC_DISALLOWED = {"Agent(model:*)", "Agent(isolation:*)", "Agent(run_in_backgro
 # definition names the expression, read here as the variable's name. The two
 # builders run the implementer step's two pairs — lot-builder-opus the one a
 # RED run owes — so an epic lot and a single issue owing a reproduction are
-# built alike (vela 87deb197).
+# built alike.
 EPIC_AGENT_ROLE = {"lot-builder": "AGENT_DEV_MODEL", "lot-builder-opus": "AGENT_REVIEW_MODEL",
                    "lot-reviewer": "AGENT_REVIEW_MODEL"}
 EPIC_AGENT_KEYS = {"lot-builder": {"description", "prompt", "effort", "model", "maxTurns"},
@@ -3046,8 +3046,8 @@ for _rn in REVIEW_JOBS:
         # value the CLI may reject or misread.
         check(values == [[]],
               "the review in `%s` passes --%s once, as a bare switch (%s)" % (_rn, switch, values))
-# The referees and the conflict resolution copy agent's grant, entry for entry
-# (vela ledger #6): a test command granted to the implementer is the referee's
+# The referees and the conflict resolution copy agent's grant, entry for entry:
+# a test command granted to the implementer is the referee's
 # too, so a finding is checked against the tests the implementer could run,
 # and nothing more is reachable from a job holding the review model.
 for _sn in SANDBOX_JOBS:
@@ -3056,7 +3056,7 @@ for _sn in SANDBOX_JOBS:
           "`%s`'s --allowedTools are exactly agent's grant (%s)"
           % (_sn, ", ".join(sorted(set(entries(_sf, GRANT_FLAGS)) ^ set(_agent_grant)))))
     # A general-purpose sub-agent would inherit the Bash grant outside the
-    # turn budget: no agent type is left to a referee (vela 9f24adaf).
+    # turn budget: no agent type is left to a referee.
     _sd = set(entries(_sf, DENY_FLAGS))
     check(_sd == EPIC_DISALLOWED,
           "`%s`'s --disallowedTools refuse every agent type and every escaping Agent call, as the epic's do (%s)"
@@ -3195,7 +3195,7 @@ for bypass in ("allowed_bots", "allowed_non_write_users"):
 # runs on these runners, so each job is its argv, its env and its one secret.
 # Every check is on that shape rather than on what the script does — which is
 # .github/agent-openrouter-review.test.sh's job. Cycle 1's review, then its
-# refutation of Opus's findings (vela ledger #7), each by its own subcommand
+# refutation of Opus's findings, each by its own subcommand
 # and exactly its own flags, every path under runner.temp.
 OPENROUTER_SCRIPT = ["python3", "-I", ".github/agent-openrouter-review"]
 OPENROUTER_MODES = {
@@ -3285,12 +3285,12 @@ for name in OPENROUTER_JOBS:
 
 # --- the referees and the conflict resolution: agent's sandbox, on Opus -------
 # Each applies the previous candidate and writes the next, with the toolchain
-# block, agent's grant and its read fence (vela ledger #6): the same sandbox,
+# block, agent's grant and its read fence: the same sandbox,
 # so a referee holds what the implementer held and nothing more. What makes a
 # candidate `good` is never the model's say: a step after it, on the base's
 # scripts in a worktree set aside before the checkout could hold
 # model-written code, runs the write boundary, the migration check, the epic
-# attribution and the key-shape tripwire on it (ledger #13, #20); publish
+# attribution and the key-shape tripwire on it; publish
 # re-runs the boundary, the migration check and the tripwire on a fresh runner.
 STAMP_SCRIPTS = (".github/agent-write-boundary", ".github/agent-allowed-paths",
                  ".github/agent-migration-check", ".github/agent-plan-epic",
@@ -3318,7 +3318,7 @@ for name in SANDBOX_JOBS:
     check((j.get("env") or {}) == {"AGENT_REVIEW_MODEL": review_model, TOOLCHAIN: (j.get("env") or {}).get(TOOLCHAIN)},
           "the env of `%s` is the review model and its toolchain flag, nothing else" % name)
     model_i = next((i for i, st in enumerate(js) if is_model_step(st)), None)
-    # The implementer's salvage (the vela port's run 37164581667: referee-c1
+    # The implementer's salvage (a testbed run: referee-c1
     # finished in 104 turns of 100, the action failed the step, and the
     # candidate was lost): continue-on-error, and `finished` decides below.
     check(model_i is not None and js[model_i].get("id") == "model" and not js[model_i].get("env")
@@ -3464,7 +3464,7 @@ for name in SANDBOX_JOBS:
 
 # --- the gates: gate.yml's gate, on the candidate, with no model ---------------
 # The candidate is applied to the default branch as it stands now, and the
-# full gate runs on that exact tree (vela ledger #5, #18). No model and no
+# full gate runs on that exact tree. No model and no
 # write token; the commands are gate.yml's, each as gate.yml runs it — the
 # same command, in the same directory, with the same environment — so what
 # was gated is what the pull request's gate.yml run will run. The parent is
@@ -3642,10 +3642,10 @@ check((_fvc_v.get("env") or {}).get("SELECT") == "${{ steps.select.outcome }}"
 
 # final-verify's choice, made before anything model-written is on disk as
 # code: the newest candidate a successful referee uploaded whose manifest the
-# default branch's stamp vouches for (vela ledger #18), an older one when it
+# default branch's stamp vouches for, an older one when it
 # does not — that one named in `refused`, never a failed step — and the
 # implementer's patch when none is; the default branch as this job fetched
-# it, which every later job builds on (ledger #23); and whether the candidate
+# it, which every later job builds on; and whether the candidate
 # applies there.
 _fv = job("final-verify")
 _fvs = steps(_fv)
@@ -3715,7 +3715,7 @@ check(len(_fvc_select) == 1 and _fvc_select[0][0] == _fvc_at.get("select")
       and _fvc_select[0][0] < aside_point(job("final-verify-conflict")),
       "final-verify-conflict gates only a resolution the default branch's agent-review-stamp vouches for, on "
       "final-verify's parent, before it is applied")
-# The fallback (vela ledger #18): the newest candidate failed, so the
+# The fallback: the newest candidate failed, so the
 # implementer's own patch is gated once, on a clean tree — never after a
 # failed pin check, which fails both alike.
 _fb = _fvs[_fv_at["fallback"]] if "fallback" in _fv_at else {}
@@ -3731,7 +3731,7 @@ check(norm(_fv_apply.get("if", "")) == ("${{ !cancelled() && steps.select.output
       "salvaged build is not gated")
 
 # --- the classifiers: a script decides whether a further cycle is owed --------
-# Never the referee's say (vela ledger #9, AGENTS.md § Review cycle): the diff
+# Never the referee's say (AGENTS.md § Review cycle): the diff
 # between two candidates, the declared class map and the ledger, read by the
 # tested script on a runner holding nothing, and its verdict is the job's
 # output the next review reads.
@@ -3828,7 +3828,7 @@ for name in CLASSIFY_JOBS:
 # Built from the jobs' results and the envelopes, verdicts and ledgers they
 # uploaded, by the tested scripts, on a runner that holds no secret — the same
 # reason `body` exists — and scanned for a key shape before it is uploaded.
-# publish only posts it (vela ledger #1, #22).
+# publish only posts it.
 SYNTHESIS_CMD_ALLOWED = {"python3", "mkdir", "test", "echo", "grep", "exit", "true", "false", "[", "[[",
                          "if", "then", "elif", "else", "fi", "{", "}"}
 SYNTHESIS_SCRIPTS = (".github/agent-review-synthesis", ".github/agent-review-validate",
@@ -3936,8 +3936,8 @@ check([w for _, w in uploads(_syn)] == [SYNTHESIS_UPLOAD],
 # one checkout, so a lot landed exactly when the patch touches a path it owns,
 # and that alone decides `Closes` against `Refs` (agent-plan-epic `lots`).
 # `lots` and `body` read the final candidate on the parent it is published
-# on: the synthesis' decision, from a job with no model and no token (vela
-# #173 § Job graph).
+# on: the synthesis' decision, from a job with no model and no token
+# (the graph's edges in `LOOP_NEEDS`).
 SYNTHESIS_ARTIFACT = "${{ needs.synthesis.outputs.artifact }}"
 SYNTHESIS_PARENT_CHECKOUT = {"ref": SYNTHESIS_PARENT, "persist-credentials": False}
 LOTS_RUN = ('python3 -I .github/agent-plan-epic lots "$RUNNER_TEMP/epic" "$RUNNER_TEMP/agent" '
@@ -4085,7 +4085,7 @@ PUBLISH_IF = ("${{ !cancelled() && needs.route.outputs.ready == 'true' && needs.
               "&& needs.body.result == 'success') "
               "|| (needs.agent-epic.result == 'success' && needs.lots.result == 'success')) }}")
 PUBLISH_NEEDS = {"route", "agent", "agent-opencode", "agent-epic", "lots", "body", "final-verify", "synthesis"}
-# The one comment publish posts (vela ledger #1): the synthesis, after the
+# The one comment publish posts: the synthesis, after the
 # pull request is opened, on the job's own token, which holds pull-requests:
 # write so that the App token stays on the two writes that must start
 # workflows.
@@ -4615,8 +4615,8 @@ for name, j in write_jobs.items():
 # FINISHED is that job's output, decided there from the runner's verdict
 # (docs/agent-loop.md § Salvaging an unfinished run) — or the synthesis does
 # not say ready: a failed review, refutation, referee or gate, a candidate
-# its stamp did not vouch for, a finding left to a human (vela ledger #4,
-# #16). That verdict is the synthesis job's output, decided from the jobs'
+# its stamp did not vouch for, a finding left to a human.
+# That verdict is the synthesis job's output, decided from the jobs'
 # results and the ledgers by a step that ran no model and held no token —
 # never a file a model wrote — and anything but `false` drafts. Pinned whole,
 # so a third branch, a lost `--draft` or a body read from elsewhere each fail.
@@ -4705,12 +4705,12 @@ check(not any((st.get("with") or {}).get("name") in ("agent-body", "agent-lots")
 # --- verify-ci: CI on the lane's pull request ---------------------------------
 # publish opens the pull request with the App token, so its pull_request run
 # of gate.yml starts by itself; a pull request GITHUB_TOKEN opened had it held
-# for approval (`action_required`, vela PR #102). `verify-ci` only watches:
+# for approval (`action_required`). `verify-ci` only watches:
 # `actions: read` and nothing else, no checkout, no secret but its own token,
 # after publish succeeded, on publish's commit and the literal branch it
 # pushed, refusing a held run — and report hears its answer. A bare `if:`
 # keeps the implicit success(), which reads every job upstream, and two
-# implementers are always skipped — so it never ran (vela 03a70acd).
+# implementers are always skipped — so it never ran.
 VERIFY_IF = "${{ !cancelled() && needs.publish.result == 'success' }}"
 VERIFY_ENV = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "GH_REPO": "${{ github.repository }}",
               "BRANCH": "agent/issue-${{ github.event.issue.number }}-${{ github.run_id }}",
@@ -4888,7 +4888,7 @@ check('if [ -n "$PR_URL" ] && [ "$FINISHED" != "true" ]; then' in _report_run
 
 # --- salvaging an unfinished run --------------------------------------------------
 # A job stopped at its own timeout runs no later step, so Collect never sees
-# the tree and the build is lost (vela run 36706394891). So the model step
+# the tree and the build is lost (seen on a testbed run). So the model step
 # carries a limit of its own, comfortably below the job's, and
 # continue-on-error: a step stopped at its limit is a failed step
 # (actions/runner StepsRunner.cs), and the job carries on to Collect. The
@@ -5315,7 +5315,7 @@ for _jn, _phrase in PROMPT_LANE_CLOSES.items():
 # once. Held to publish's standard: deny by default, each job the permissions
 # it needs, the App secrets in its token step alone.
 LANE_BRANCH_RE = "^agent/issue-[0-9]+-[0-9]+$"
-# Three triggers, as vela's: a push to the default branch, a finished gate run
+# Three triggers: a push to the default branch, a finished gate run
 # on a lane branch of this repository — the retry for a branch the first left
 # alone while its gate was still running — and a half-hourly sweep. No
 # workflow_dispatch: run from a branch, it would run that branch's copy of

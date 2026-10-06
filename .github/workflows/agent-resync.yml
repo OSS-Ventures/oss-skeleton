@@ -1,8 +1,8 @@
 # Keep every open lane pull request merged with the default branch.
 # docs/agent-loop.md is the reasoning; this file is the mechanism. Ported from
-# vela, where three sessions had merged main into an agent branch by hand, and
-# one lane pull request merged after another had broken main's lint, because
-# neither's checks ever ran against the other's change.
+# a downstream project, where three sessions had merged main into an agent
+# branch by hand, and one lane pull request merged after another had broken
+# main's lint, because neither's checks ever ran against the other's change.
 #
 # On a push to the default branch, on a finished gate.yml run on a lane branch
 # of this repository, and every half hour, each open pull request whose head
@@ -215,8 +215,8 @@ jobs:
             # longer shows, while a second run starts on the merge beside it
             # — and with the default branch moving faster than the gate
             # finishes, the pull request would never show a finished verdict
-            # at all (vela PR #136, whose own checks a resync cancelled every
-            # time). Left for the run that gate.yml's finish starts: a gate.yml
+            # at all (seen on a downstream pull request, whose own checks a resync
+            # cancelled every time). Left for the run that gate.yml's finish starts: a gate.yml
             # run on this head not yet completed. Unreadable is not "none
             # running": nothing is pushed and the run fails. `$head` is
             # rev-parse's hex, so it may sit in the filter.

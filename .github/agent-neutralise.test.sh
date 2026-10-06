@@ -40,7 +40,7 @@ for ref in '&#64;' '&#064;' '&#0000064;' '&#x40;' '&#X40;' '&#x0040;' '&commat;'
     check "the reference $ref becomes an @ that does not ping" same "${ref}octocat" "@${ZW}octocat"
 done
 check "…before anything, not only a name" same 'a &#64; b' "a @${ZW} b"
-# Vela's inputs (its OpenRouter review's own neutraliser): a run of `!`
+# A downstream port's inputs (its OpenRouter review's own neutraliser): a run of `!`
 # before an image, nested brackets, and a mention behind `@`, a code span, a
 # non-ASCII letter or an underscore. Each was inert here already.
 check "a reference image after two bangs is escaped" same '!![ref][r]' '!!\[ref][r]'

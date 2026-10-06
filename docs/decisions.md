@@ -1348,7 +1348,7 @@ single issue's pull request closed nothing either, unless the model's own body
 happened to say so — and a model's `Closes #99` was posted live, closing an
 issue nobody had decided to close.
 
-Reversed by human decision on 2026-10-01, adopting vela's rule. The lane now
+Reversed by human decision on 2026-10-01, adopting the testbed's rule. The lane now
 writes every closing line itself, from numbers (`docs/agent-loop.md` § Closing
 the issue): `Closes #<n>` on a single issue's pull request; `Closes #n` for a
 lot whose owned paths the patch touches; `Closes #<epic>` only when nothing the
@@ -1376,27 +1376,27 @@ space, closes the demonstrated forms and keeps the prose.
 ## The lane dispatches its own gate instead of waiting for the approval click
 
 A pull request opened with `GITHUB_TOKEN` gets its `pull_request` runs in an
-approval-required state. Measured on vela's PR #102: the run sat at
+approval-required state. Measured on a testbed pull request: the run sat at
 `action_required`, and the pull request showed no check at all until somebody
 clicked "Approve workflows to run". Here, `gate.yml` had never run on a bot
 pull request without that click — so the sentence `AGENTS.md` carried, that
 `gate.yml` on the pull request is the run of record, described a run that did
 not start on its own.
 
-Decided by a human on 2026-10-01, adopting vela's design: a `checks` job holding
+Decided by a human on 2026-10-01, adopting the testbed's design: a `checks` job holding
 only `actions: write` dispatches `gate.yml` on the branch `publish` pushed — a
 `workflow_dispatch` from `GITHUB_TOKEN` always creates a run. Three
-measurements on vela shaped it (`docs/agent-loop.md` has the detail):
+measurements in the testbed shaped it (`docs/agent-loop.md` has the detail):
 
 - **A bare `if:` never ran it.** The implicit `success()` reads every upstream
-  job, and two implementers are skipped on every run (vela run 36836058581).
+  job, and two implementers are skipped on every run (seen on a testbed run).
   The condition carries `!cancelled()`.
 - **A dispatched suite never enters the pull request's status-check rollup**
-  (vela PR #104). So the dispatched run posts its verdict as a commit status,
+  (seen on a testbed pull request). So the dispatched run posts its verdict as a commit status,
   `gate (dispatched)`, from two jobs holding only `statuses: write`. That a
   status shows there is GitHub's documented behaviour, not yet observed.
 - **The gate runs after `publish`**, so a failure is visible, not prevented:
-  vela's lane PR #118 opened with its lint job red.
+  a testbed lane pull request opened with its lint job red.
 
 **What it costs, stated:** model-written code now runs in CI with no human
 having looked at it. What bounds it: no `gate.yml` job references a secret,
@@ -1499,32 +1499,32 @@ seeded files that an owned pattern also matched — were raised by both
 reviewers independently and fixed after the cap, so **no reviewer has read
 those last fixes**; the pull request carries that as a limitation.
 
-## Porting vela as of `e51514e4`: parity, with the skeleton ahead where it already was
+## Porting the testbed's harness: parity, with the skeleton ahead where it already was
 
-Issue #44 brought the skeleton level with vela's harness, first as of vela
-`dbe0e840` and then widened to `e51514e4`: every process and guard improvement
-vela had proved since the last port, generically — no Go, Postgres, tenants or
+Issue #44 brought the skeleton level with the downstream testbed's harness,
+in two passes: every process and guard improvement
+the testbed had proved since the last port, generically — no Go, Postgres, tenants or
 product paths. It went in lots: hardening (the blocker's abbreviations,
 allowlist-reach's exact rules, the apostrophe in docs-check, the hooks'
 executable bit), the secret-dump guard, the lane, the append-only migration
 directories, the lot worktree tool, and the repository checks. The two late
-vela commits joined the lane lot: Sonnet builds and Opus reviews and
+testbed commits joined the lane lot: Sonnet builds and Opus reviews and
 integrates, and the GitHub App token.
 
 **Where the skeleton was already ahead, it stayed ahead**: each lot ported a
-delta into the skeleton's file, never vela's file over it — the OpenRouter
+delta into the skeleton's file, never the testbed's file over it — the OpenRouter
 review, the write boundary and its fold, gate readiness, the token pick, the
 blocker's `git -c` handling, `gate.yml` without a concurrency group, and no
 database in the implementers.
 
-**Not ported: vela's auto-format hook.** `AGENTS.md` § Hooks removed a
+**Not ported: the testbed's auto-format hook.** `AGENTS.md` § Hooks removed a
 formatter hook for resolving the formatter from `PATH`, and the rule that a hook
 earns its place by blocking or deciding something has not changed.
 
 Codex challenged the plan. Rejected, with why:
 
 - **"Defer the lot tool and the migration check."** The goal was parity with
-  vela; both shipped with their contract fixed in the lot brief, and the
+  the testbed; both shipped with their contract fixed in the lot brief, and the
   migration check is inert until a directory is listed.
 - **"The secret guard will be inert in synced projects, since
   `.claude/settings.json` is seeded."** True, and kept: the guard ships, and
@@ -1534,7 +1534,7 @@ Codex challenged the plan. Rejected, with why:
 Taken: one lane lot instead of three; the resync starting a `gate.yml` that
 exists in the project, which the App token later replaced with a push that
 fires the pull request's own run; and the hooks' wiring check kept in
-`make doctor` rather than moved into the harness (the entry on vela's history,
+`make doctor` rather than moved into the harness (the entry on the testbed's history,
 below, says why).
 
 ## The lane's guards come from the commit the patch is built on
@@ -1564,7 +1564,7 @@ beside a status nobody had yet seen render there; and a push by `GITHUB_TOKEN`
 starts no workflow at all, so a branch kept current by the lane could never
 start its own checks.
 
-Ported from vela `3979a7d4`: `publish` and the new resync push, and `publish`
+Ported from the testbed: `publish` and the new resync push, and `publish`
 opens the pull request, with a GitHub App installation token. A pull request an
 App opens gets `gate.yml`'s ordinary `pull_request` run, and an App's push fires
 `synchronize`. The `checks` job, the two status jobs and `gate.yml`'s
@@ -1581,11 +1581,11 @@ alone, and only those two jobs name it: as a repository secret, any
 same-repository branch's workflow could read a key that mints tokens on every
 repository the App is installed on. The App token carries no `workflows`
 permission in `publish`, which is why `publish` builds on the current default
-branch: vela run 36889292409 built and reviewed a whole epic on the event's
+branch: a testbed run built and reviewed a whole epic on the event's
 commit and lost it at the push, the default branch having changed a workflow
 file meanwhile.
 
-**Added over vela: the check before any model.** A missing variable or
+**Added over the testbed: the check before any model.** A missing variable or
 environment would otherwise fail at the mint, after the model had been paid
 for. So `route`'s readiness refuses first when `AGENT_APP_CLIENT_ID` is empty,
 or the environment is missing, or its policy admits anything but the default
@@ -1629,10 +1629,10 @@ script sits at the 800-line cap of `AGENTS.md` § Conventions (`wc -l
 .claude/hooks/block-secret-dump.py`), and a fourth narrowing would have bought a
 fourth regression.
 
-## Two lessons from vela's history, ported generically
+## Two lessons from the testbed's history, ported generically
 
 **"Hook bypass: an exact match let the abbreviation straight through"**, in
-vela's words. git accepts any unambiguous abbreviation of a long option, so
+the testbed's words. git accepts any unambiguous abbreviation of a long option, so
 `git commit --no-veri` skips the hooks exactly as `--no-verify` does —
 re-measured here on git 2.50.1, with a pre-commit that exits 1 — and the
 blocker's exact comparison passed it. It now matches every abbreviation from
@@ -1640,7 +1640,7 @@ blocker's exact comparison passed it. It now matches every abbreviation from
 commit message reading `--no-verify` is not taken for the option.
 
 **"The hooks can still be unwired by a checkout that predates the move"**, in
-vela's words: a clone whose `core.hooksPath` does not point at `.githooks/` runs
+the testbed's words: a clone whose `core.hooksPath` does not point at `.githooks/` runs
 no hook, and nothing says so. Two different failures sit there. A hook file
 that lost its executable bit is skipped by Git in silence, and that is a fact
 about the tree, so the harness checks it. Whether `core.hooksPath` is set is a
@@ -1789,11 +1789,11 @@ review's first cycle found it.
 
 ## The lane reviews, referees and gates before it opens a pull request
 
-Ported from vela's epic #173 (`76b92812`). The lane used to open its pull
+Ported from the testbed by this repo's issue #46 and PR #47. The lane used to open its pull
 request first and then post two review comments on it, each one model in one
 pass, neither gating anything; the gate ran only on the open pull request, so a
-red one was visible rather than prevented — vela's lane PR #118 opened with its
-lint job failing. Now every finished run is reviewed by two model families,
+red one was visible rather than prevented — a testbed lane pull request opened
+with its lint job failing. Now every finished run is reviewed by two model families,
 cross-challenged, refereed and fixed for up to `AGENT_REVIEW_MAX_CYCLES`
 cycles, and gated on the exact tree and parent `publish` will push; one push
 and one synthesis comment follow, and the pull request opens ready only when
@@ -1812,7 +1812,7 @@ standing for anything built in lots.
 **What was refused, so the arithmetic stays the one decided on**: fixing after
 the pull request opens, which makes every cycle a push and a CI run; both
 reviewers on every cycle rather than the review model alone after the first —
-vela's human call on cost; and a referee deciding for itself whether another
+the testbed's human call on cost; and a referee deciding for itself whether another
 cycle is owed. `.github/agent-review-cycle` decides that from the diff and a
 class map — the local re-review rule mechanised — because a fixer grading its
 own fix is the self-classification `AGENTS.md` § Review cycle refuses.
@@ -1821,15 +1821,15 @@ own fix is the self-classification `AGENTS.md` § Review cycle refuses.
 the final gate runs `gate.yml`'s commands, held equal to them by the
 structural suite, on a toolchain block the project fills in. The referees'
 and the final gate's toolchains are placeholders like the implementers', and
-`route` refuses before any spend while they are — added over vela, as the
+`route` refuses before any spend while they are — added over the testbed, as the
 GitHub App check was, so a missing toolchain fails no paid-for run. The
 OpenRouter request keeps this repo's timeout and sends no reasoning-effort
-parameter, which vela raised for its own default model.
+parameter, which the testbed raised for its own default model.
 
-**Fixed here, and ahead of vela.** `final-verify` vouched only the newest
+**Fixed here, and ahead of the testbed.** `final-verify` vouched only the newest
 refereed candidate and failed when the vouch refused it, and the decision then
 fell back to that same candidate by its referee's result alone, so a candidate
-nothing had vouched for could be published ungated; vela `76b92812` has the
+nothing had vouched for could be published ungated; the testbed's port had the
 same defect. It now walks the candidates newest first, gates the newest one
 vouched for, names the refused ones — which degrades the run — and falls back
 to the implementer's patch when none is. The OpenRouter script follows no
@@ -1862,13 +1862,13 @@ The class they share: a value read by two owners with two meanings — a status
 word, an exit code, a file's owner. Each side's suite passed, because each
 tested its own reading.
 
-## Porting vela's lane after its first live runs: a Linux harness, a timeout already wrong, and a closer that misread
+## Porting the testbed's lane after its first live runs: a Linux harness, a timeout already wrong, and a closer that misread
 
-Ported from vela `87deb197`, `39a6e40b` and `9f24adaf` (issue #50), each a
-change vela made after review before publish first ran live there. Four
+Ported from three testbed commits (issue #50), each a
+change the testbed made after review before publish first ran live there. Four
 decisions in it cost something to learn.
 
-**The guard suites run under Linux inside `make all`.** Vela's PR #219 passed
+**The guard suites run under Linux inside `make all`.** A testbed pull request passed
 `make all` on macOS while the same tree's CI `harness` job failed on
 `ubuntu-latest`: `/usr/bin/jq: Argument list too long`. A suite handed `jq` a
 findings array larger than 128 KiB as one argument, and Linux caps a single
@@ -1876,11 +1876,11 @@ argv string at that size (`MAX_ARG_STRLEN`) where macOS caps only the argv as
 a whole. The fix there fed the array through stdin; the gap it exposed is that
 the gate authorising a commit ran the suites on a kernel CI does not, so the
 class could return in any later suite and pass locally again. So `make all`
-runs `harness-linux` where it ran `harness`, and vela proved it before adopting
+runs `harness-linux` where it ran `harness`, and the testbed proved it before adopting
 it: with the old argument put back, `make harness` passed and the Linux run
 failed, as CI had. Three choices here:
 
-- **Native on a Linux host**, which vela does not do: the kernel the check
+- **Native on a Linux host**, which the testbed does not do: the kernel the check
   exists for is already the host's, and every Linux caller here — `gate.yml`,
   the lane's final gate — is a CI runner where Docker would only add minutes.
 - **Docker anywhere else, and a refusal without it.** A silent fallback to the
@@ -1899,7 +1899,7 @@ before publish (#47) gave `final-verify`'s `make harness` steps 15 minutes; the
 `make harness` job of #47's own gate run took 20m22s on a GitHub runner (run
 37200912191), and #49's took 16m19s (run 37312428088). The first live run would
 have timed out its gate and opened its pull request as a **Gate failed** draft.
-The Codex challenge of this port's plan found it, not vela. The steps now have
+The Codex challenge of this port's plan found it, not the testbed. The steps now have
 30, and the jobs 195 and 105 minutes, so the verdict still records after a
 timed-out gate.
 
@@ -1926,9 +1926,9 @@ first fence marker, in any container: a human closer after a code block is
 missed, the same safe direction. That last fix landed after the three-cycle
 cap, checked by tests built from the reviewer's own inputs.
 
-**The review model builds what owes a reproduction.** On vela's issue #218 the
+**The review model builds what owes a reproduction.** On a testbed issue the
 dev model edited the code before writing a failing test and never wrote the
-RED run, twice (runs 37138396661 and 37143174673), and Collect refused both
+RED run, twice, and Collect refused both
 after the model had been paid for. Whether a RED run is owed is already one
 fact the lane reads off the human-written body, so that fact alone moves an
 issue to the review model at `xhigh`, and an epic lot to `lot-builder-opus`.
@@ -1940,18 +1940,18 @@ no database, and a project does it in `LOT_HOOK_CREATE`.
 
 ## `.github/` joins the rows where full-review runs
 
-Vela's human set it on 2026-10-05: every lane pull request that day touched
+The testbed's human set it on 2026-10-05: every lane pull request that day touched
 `.github/` and was reviewed by one model alone, though `.github/` is where a
 missed defect breaks the lane itself. Here the threshold table already opens
 `full-review` on its `any` rows; `.github/` and the migration directories
 `.github/agent-migrations` lists join them, and the Opus tier row with them.
-Vela narrowed its size rows to an offer in the same change; the skeleton keeps
+The testbed narrowed its size rows to an offer in the same change; the skeleton keeps
 its three doors (the human, the threshold, the agent's own judgement), which
-already run on every row — the narrowing answered a cost vela measured, not a
+already run on every row — the narrowing answered a cost the testbed measured, not a
 rule a template should impose.
 
 The same port raised the implementer's and the lot builders' turns from 80 to
-150 (vela run 37284319770 stopped at 81 of 80 with its patch complete but no
+150 (a testbed run stopped at 81 of 80 with its patch complete but no
 RED run), and the epic sub-agent turns check from an upper bound to equality,
 so a builder left at the old cap fails the suite rather than passing it.
 

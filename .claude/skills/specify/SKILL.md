@@ -102,7 +102,7 @@ Show the human the final plan, **the waves drawn out with the lots in each**, th
 Every body goes through a file and `--body-file`, never an inline `--body`, with an English block then a French block (§ PR, pipeline step 9). Write the files in the session scratchpad — never in the repo: plans are not committed (§ Spec).
 
 0. **The two labels exist**: `gh label list --search` for `epic` and `lot`, and `gh label create <name> --description "<what it marks>"` for whichever is missing — `gh issue create --label` refuses a label the repository does not have, after the body is written.
-1. **The epic first**: title `epic: <feature>`, label `epic` (`gh issue create --label epic`), body = the plan from step 3 with an empty `## Tasks` checklist. Note its number. **`## Tasks` is its own level-2 section, between the English block and the French one — never nested inside a language block**, where it would sit under that block's heading and the lane, which reads `## Tasks` at level 2 only, would find no task line and refuse every lot (vela epic #65, run 36843095174). There is one `## Tasks`, not one per language.
+1. **The epic first**: title `epic: <feature>`, label `epic` (`gh issue create --label epic`), body = the plan from step 3 with an empty `## Tasks` checklist. Note its number. **`## Tasks` is its own level-2 section, between the English block and the French one — never nested inside a language block**, where it would sit under that block's heading and the lane, which reads `## Tasks` at level 2 only, would find no task line and refuse every lot (seen on a testbed run). There is one `## Tasks`, not one per language.
 2. **One issue per lot**, in wave order, title `<type>(<area>): <lot goal>`, label `lot` (`--label lot`), body:
 
    ```markdown
