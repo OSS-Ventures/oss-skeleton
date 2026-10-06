@@ -142,8 +142,8 @@ jobs:
       # Every refusal here is made before any model runs, which is how
       # `report` words it.
       problem: ${{ steps.select.outputs.problem || steps.configured.outputs.problem || steps.review-config.outputs.problem || steps.plan.outputs.problem || steps.contract.outputs.problem || steps.gate.outputs.problem }}
-      # How many referee cycles review before publish may run, 0 to 3 (vela
-      # ledger #12, #17); the review-config step refuses anything else.
+      # How many referee cycles review before publish may run, 0 to 3; the
+      # review-config step refuses anything else.
       cycles: ${{ steps.review-config.outputs.cycles }}
       # What the readiness check could not read (the App's environment, when
       # this job's token may not read it): not a refusal, repeated by report.
@@ -251,9 +251,9 @@ jobs:
       # refused here, before any read or spend, the way AGENT_MAX_OPEN_PRS
       # is: AGENT_REVIEW_MAX_CYCLES is 0 (the kill switch: the cycle-1
       # reviews, the synthesis and the gate, no referee), 1 when unset, at
-      # most 3 (vela ledger #17); OPENROUTER_REVIEW_MODEL may not be an
+      # most 3; OPENROUTER_REVIEW_MODEL may not be an
       # `anthropic/` model, since the second reviewer exists to be of another
-      # family (ledger #11).
+      # family.
       - id: review-config
         if: steps.configured.outputs.ready == 'true'
         name: Is review before publish configured within its bounds?
@@ -448,7 +448,7 @@ jobs:
       # Which model implements, decided by one fact: whether the issue owes a
       # RED run. A bug to reproduce goes to the review model at xhigh, its
       # effort for every review; everything else to the dev model at high.
-      # On the vela port's issue #218 the dev model edited the code before
+      # On a testbed issue the dev model edited the code before
       # writing a failing test and never wrote .agent/red-run.txt, twice, and
       # Collect refused both runs after the model spend (docs/agent-loop.md
       # § Which model runs where). Before the pick, which probes the model
@@ -625,7 +625,7 @@ jobs:
       # version and the matching claude-agent-sdk bump, 0.3.283 to 0.3.284
       # (`gh api repos/anthropics/claude-code-action/compare/v1.0.235...v1.0.236`).
       # v1.0.215 installed 2.1.260, and the API refuses claude-opus-5-5 from
-      # it ("2.1.280 or newer is required", reported by the vela port's live
+      # it ("2.1.280 or newer is required", reported by a live
       # run), so moving a model pin means checking this CLI supports it.
       - id: model
         name: Implement the issue
@@ -703,7 +703,7 @@ jobs:
           # settingSources are user, project and local), so its allowlist and
           # its hooks apply to this run — docs/agent-loop.md says more.
           #
-          # 150 turns: the vela port's run 37284319770 (Opus, a RED run owed)
+          # 150 turns: a testbed run (Opus, a RED run owed)
           # stopped on error_max_turns at 81 of 80 with its patch complete but
           # no RED run recorded and no body written, so it opened as an
           # unfinished draft; 80 had replaced 40 after a run was failed at 43,
@@ -810,7 +810,7 @@ jobs:
       # output `finished`. The runner's outcome decides, with one exception: a
       # model step that failed although the run's own result is exactly
       # `success`. The action fails a run that ended normally past
-      # --max-turns — vela run 36878403536 finished its work in 105 turns of
+      # --max-turns — a testbed run finished its work in 105 turns of
       # 80 and was published as a draft closing nothing — and such a run is
       # finished, so it is held to everything a finished run is. Cancelled,
       # every other subtype and no result at all stay unfinished
@@ -930,7 +930,7 @@ jobs:
       # The default branch's write boundary, set aside before the model, on
       # the candidate Collect staged: a path outside .github/agent-allowed-paths
       # ends the run here, before any review spends on it, naming the refused
-      # paths on `problem` for `report`. The vela port's run 37164581667 wrote
+      # paths on `problem` for `report`. A testbed run wrote
       # a path outside its allowlist and was refused only by publish, after
       # five review jobs and nearly three hours. A throwaway index read from
       # the event's commit, as publish builds its own. On a runner the model
@@ -1039,7 +1039,7 @@ jobs:
       # --ignore-scripts here is exact rather than hopeful. No secret is in
       # this step's environment, and it runs before any toolchain step, so no
       # project install hook has run when the binary lands. The sha256 is the
-      # binary's own, computed by the vela port from bin/opencode in
+      # binary's own, computed from bin/opencode in
       # opencode-linux-x64-1.18.33.tgz; `opencode-binary` checks it again,
       # just before the model, since a later hook could replace the file.
       - id: install-opencode
@@ -1112,7 +1112,7 @@ jobs:
 
       # OpenCode has no sandbox: this config is the whole policy, and
       # docs/agent-loop.md § Choosing the implementer names what it does not
-      # cover. Verified by the vela port against the v1.18.33 source:
+      # cover. Verified against the v1.18.33 source:
       #   * rules are evaluated last-match-wins in key order, so `"*"` comes
       #     FIRST and every later key overrides it; an unmatched call is
       #     `ask`, which `run` without --auto rejects;
@@ -1418,7 +1418,7 @@ jobs:
   #
   # One checkout, not a worktree per lot: the lane's one exception to AGENTS.md
   # step 2's worktree-per-lot rule, measured necessary — on CLI 2.1.283 every
-  # git command issued after a `cd` was refused (vela run 36706394891), so no
+  # git command issued after a `cd` was refused (a testbed run), so no
   # builder could commit in a worktree of its own. The price, stated in
   # docs/agent-loop.md: lots share one tree and its caches, see half-written
   # neighbours, and can write inside a neighbour's ownership. `lots` does not
@@ -1586,7 +1586,7 @@ jobs:
           # and nothing else: the three sub-agents defined in --agents, and the
           # git subcommands that write no history, which the orchestrator lists
           # a lot's changes with. Nothing commits, so no git subcommand that
-          # writes: vela's run 36706394891 had the CLI refuse every git command
+          # writes: a testbed run had the CLI refuse every git command
           # after a `cd`, which is what ended per-lot worktrees and branches.
           # No push, no branch, no install. `Bash(git status *)` also matches a
           # bare `git status`.
@@ -1614,7 +1614,7 @@ jobs:
           # reviews and integrates. No CLAUDE_CODE_SUBAGENT_MODEL(_FORCE) in settings:
           # FORCE would put both sub-agents on one model, and without it the
           # CLI ranks a call's model, then the definition's, then that
-          # variable (2.1.284, read from the binary by the vela port), and
+          # variable (2.1.284, read from the binary), and
           # Agent(model:*) below refuses a call's.
           #
           # An `Agent(<name>)` ALLOW rule gates nothing — the Agent
@@ -1626,7 +1626,7 @@ jobs:
           # .claude/agents/ — the suite holds that list to the directory. The
           # reviewer gets the file tools only.
           #
-          # --max-turns 400 is the orchestrator's: vela's run 36706394891 ended
+          # --max-turns 400 is the orchestrator's: a testbed run ended
           # at 132 of them across 456 tool calls, which suggests the CLI does
           # not count a sub-agent's turns against it (one run; the docs do not
           # say).
@@ -1805,7 +1805,7 @@ jobs:
       # The default branch's write boundary, set aside before the model, on
       # the candidate Collect staged: a path outside .github/agent-allowed-paths
       # ends the run here, before any review spends on it, naming the refused
-      # paths on `problem` for `report`. The vela port's run 37164581667 wrote
+      # paths on `problem` for `report`. A testbed run wrote
       # a path outside its allowlist and was refused only by publish, after
       # five review jobs and nearly three hours. A throwaway index read from
       # the event's commit, as publish builds its own. On a runner the model
@@ -1840,16 +1840,16 @@ jobs:
           retention-days: 7
 
   # Review before publish, cycle 1 (docs/agent-loop.md § Review before
-  # publish; vela epic #173): the implementer's patch is reviewed on a fresh
+  # publish; issue #46): the implementer's patch is reviewed on a fresh
   # runner by Opus, here, and by a model of another family through
   # OpenRouter, beside it. A fresh runner because a reviewer sharing the
   # implementer's can be neutralised there — a gitignored settings file, a
-  # planted .mcp.json, an edit under ~/.claude, a pre-written review (vela
-  # ledger #6). It checks out the TRUSTED default branch (the event is
+  # planted .mcp.json, an edit under ~/.claude, a pre-written review.
+  # It checks out the TRUSTED default branch (the event is
   # `issues`, so the default ref is the default branch) and reads the patch
   # as text: nothing here applies it or runs project code. It runs on every
   # finished or salvaged build and under every AGENT_REVIEW_MAX_CYCLES, 0
-  # included: the kill switch keeps the cycle-1 reviews (ledger #17).
+  # included: the kill switch keeps the cycle-1 reviews.
   review-c1:
     name: review-c1
     needs: [route, agent, agent-opencode, agent-epic]
@@ -1871,7 +1871,7 @@ jobs:
       # acceptEdits lets the reviewer write anywhere in the checkout, .github/
       # included, and the steps after the model execute these copies — one the
       # model wrote would hand back the shell --restricted takes away, or stamp
-      # its own provenance (vela ledger #21).
+      # its own provenance.
       - id: aside
         name: Set the default branch's diagnostics, stamp, validator and schema aside
         run: |
@@ -1996,15 +1996,15 @@ jobs:
           # being the mechanism. acceptEdits is what lets the model write its
           # two files in the checkout. agent-workflows.test.sh holds these
           # flags to an allowlist: --tools, --settings, --mcp-config and
-          # --add-dir each widen what --restricted leaves. 150 turns: a vela
+          # --add-dir each widen what --restricted leaves. 150 turns: a live
           # review of an epic's assembled diff finished in 67 against a cap of
           # 60, and the action threw the finished review away. The review
-          # model, AGENT_REVIEW_MODEL, at --effort xhigh: vela's choice for
+          # model, AGENT_REVIEW_MODEL, at --effort xhigh: the choice for
           # every Opus review, referee and resolution. One sub-agent,
           # patch-reader, defined in --agents on the review model with the
           # file tools alone; --disallowedTools refuses every other agent type
           # and any Agent call naming a model, an isolation or the background,
-          # as agent-epic's does (vela run 37211001727: a review handed a
+          # as agent-epic's does (a testbed review handed a
           # 19 679-line patch to eight general-purpose sub-agents in the
           # background, ended in 144 s and wrote no envelope).
           claude_args: >-
@@ -2061,12 +2061,12 @@ jobs:
           fi
           echo "finished=$finished" >> "$GITHUB_OUTPUT"
 
-      # Provenance (vela ledger #21): who reviewed, the cycle, the commit, the
+      # Provenance: who reviewed, the cycle, the commit, the
       # patch's hash and the usage are stamped here, by the default branch's
       # agent-review-stamp set aside above, never read from the model's file —
       # only its findings are, renumbered under this reviewer's id. An envelope
       # the validator refuses fails the job, and a failed review degrades the
-      # run: its pull request opens as a draft (ledger #4).
+      # run: its pull request opens as a draft.
       - id: stamp
         if: steps.finished.outputs.finished == 'true'
         name: Stamp the envelope with what the job knows
@@ -2099,7 +2099,7 @@ jobs:
           echo "refused: the review did not finish: the model step ended ${MODEL_OUTCOME:-unknown}, result ${STOP_REASON:-none}; no findings are stamped" >&2
           exit 1
 
-  # The second family (vela ledger #7, #11): one chat-completions request
+  # The second family: one chat-completions request
   # from a script on the trusted default branch, with no tools and no model
   # running on this runner. What it sends — the patch, the issue, AGENTS.md
   # and the touched files' content on the default branch — is what that model
@@ -2138,15 +2138,15 @@ jobs:
           printf '%s' "$ISSUE_BODY" > "$RUNNER_TEMP/issue-body.md"
           test -s "$RUNNER_TEMP/issue-body.md"
 
-      # One structured request (ledger #10): strict json_schema,
+      # One structured request: strict json_schema,
       # require_parameters, and an anthropic/ model refused (route refuses it
-      # first, ledger #11). The script stamps the envelope itself — reviewer,
+      # first). The script stamps the envelope itself — reviewer,
       # ids, the checkout's commit and the patch's hash — and validates it
-      # before writing it (ledger #21). No key, or a request over its size
+      # before writing it. No key, or a request over its size
       # cap: it writes `skipped` and exits 0, and the loop runs Opus-only,
-      # which the synthesis says (ledger #15). A provider refusing the
+      # which the synthesis says. A provider refusing the
       # schema, a timeout or an invalid reply exits 1: a failed step, so a
-      # degraded draft (ledger #4). Which of the two it wrote is read off the
+      # degraded draft. Which of the two it wrote is read off the
       # artefact by the jobs downstream, never off a line it printed.
       # GITHUB_REPOSITORY, which the runner sets for every step, names the
       # request in OpenRouter's X-Title header.
@@ -2167,10 +2167,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-  # The cross-challenge (vela ledger #7): the OpenRouter model refutes or
+  # The cross-challenge: the OpenRouter model refutes or
   # upholds each of Opus's cycle-1 findings; the referee settles the rest
   # with the code in hand. Only when a referee will run; with no key
-  # configured the script writes `skipped`, as the review does (ledger #15).
+  # configured the script writes `skipped`, as the review does.
   openrouter-refute-c1:
     name: openrouter-refute-c1
     needs: [route, agent, agent-opencode, agent-epic, review-c1, openrouter-c1]
@@ -2226,12 +2226,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-  # The referee (vela ledger #7, #8): Opus checks every finding of the
+  # The referee: Opus checks every finding of the
   # cycle against the code, fixes what survives and records a disposition
-  # for each in the fix ledger. A sandbox of its own, agent's (ledger #6):
+  # for each in the fix ledger. A sandbox of its own, agent's:
   # contents: read, the toolchain block, agent's grant and read fence, on
-  # the review model. Not under the kill switch (AGENT_REVIEW_MAX_CYCLES=0,
-  # ledger #17), and not on a salvaged build (ledger #19).
+  # the review model. Not under the kill switch (AGENT_REVIEW_MAX_CYCLES=0),
+  # and not on a salvaged build.
   referee-c1:
     name: referee-c1
     needs: [route, agent, agent-opencode, agent-epic, review-c1, openrouter-c1, openrouter-refute-c1]
@@ -2313,7 +2313,7 @@ jobs:
 
       # The findings rendered as quoted data by the base's agent-review-render,
       # from the worktree set aside, then the candidate applied to the checkout
-      # and handed over as a file too (vela ledger #21: reasons and
+      # and handed over as a file too (reasons and
       # refutations reach a model as untrusted, quoted data). The claim
       # deny-list is `lots`', as in agent-epic: gone from this runner before
       # the model runs on it.
@@ -2340,11 +2340,10 @@ jobs:
         # A limit of its own below the job's, as in `agent`, and the same
         # salvage: continue-on-error, so a run the action fails past its turn
         # limit although its own result is `success` still assembles its
-        # candidate (the `finished` step below decides). The vela port's run
-        # 37164581667 had referee-c1 finish in 104 turns of 100, and its work
+        # candidate (the `finished` step below decides). A testbed run
+        # had referee-c1 finish in 104 turns of 100, and its work
         # was lost. Any other unfinished run fails the job at its last step,
-        # its candidate unassembled, and final-verify takes the last good one
-        # (vela ledger #18).
+        # its candidate unassembled, and final-verify takes the last good one.
         timeout-minutes: 35
         continue-on-error: true
         uses: anthropics/claude-code-action@8ce9314fa9a404564fa7e954cd84f25bcba2b829 # v1.0.236 (installs Claude Code 2.1.284)
@@ -2387,7 +2386,7 @@ jobs:
             writes, do not push and do not open a pull request: a later job
             does all of that.
           # agent's sandbox grant and read fence, exactly, on the review model
-          # at --effort xhigh (vela ledger #6: referee and conflict jobs copy
+          # at --effort xhigh (referee and conflict jobs copy
           # agent's sandbox, on Opus). No git: the change it starts from is
           # handed over as a file. 150 turns: a referee reads every finding's
           # code and runs its tests, and one finished in 104 against a cap of
@@ -2528,7 +2527,7 @@ jobs:
           python3 -I "$RUNNER_TEMP/trusted/tree/.github/agent-review-stamp" ledger --model-file .agent/fix-ledger.json --findings "$RUNNER_TEMP/trusted/findings.json" --cycle 1 --out "$RUNNER_TEMP/candidate/fix-ledger.json"
           python3 -I "$RUNNER_TEMP/trusted/tree/.github/agent-review-validate" "$RUNNER_TEMP/trusted/tree/.github/agent-review-schema.json#ledger" "$RUNNER_TEMP/candidate/fix-ledger.json"
 
-      # What makes a candidate "good" (vela ledger #20), stamped by this step
+      # What makes a candidate "good", stamped by this step
       # and never by the model: it applies to its base, every path it writes
       # is inside the write boundary, an epic's paths are each a built lot's
       # (`agent-plan-epic attribution`, on route's plan and claim deny-list
@@ -2677,7 +2676,7 @@ jobs:
           python3 -I .github/agent-review-render inputs --title "Cycle 1, as the next reviewer inherits it" --findings "$RUNNER_TEMP/in/opus/envelope.json" --findings "$RUNNER_TEMP/in/openrouter/envelope.json" --ledger "$RUNNER_TEMP/new/fix-ledger.json" --out-md "$RUNNER_TEMP/delta/previous.md"
 
       # Whether another cycle is owed is the script's call, read off the diff
-      # and the ledger (vela ledger #9, #16), never the referee's. Its stdout
+      # and the ledger, never the referee's. Its stdout
       # is read for exactly three keys, each held to its shape before it
       # reaches an output.
       - id: classify
@@ -2720,9 +2719,9 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  # Cycle 2: Opus alone, on the delta (vela ledger #3), only when
+  # Cycle 2: Opus alone, on the delta, only when
   # classify-c1's script, reading the diff and never the referee's word,
-  # owes one (ledger #9).
+  # owes one.
   review-c2:
     name: review-c2
     needs: [route, classify-c1]
@@ -2744,7 +2743,7 @@ jobs:
       # acceptEdits lets the reviewer write anywhere in the checkout, .github/
       # included, and the steps after the model execute these copies — one the
       # model wrote would hand back the shell --restricted takes away, or stamp
-      # its own provenance (vela ledger #21).
+      # its own provenance.
       - id: aside
         name: Set the default branch's diagnostics, stamp, validator and schema aside
         run: |
@@ -2877,15 +2876,15 @@ jobs:
           # being the mechanism. acceptEdits is what lets the model write its
           # two files in the checkout. agent-workflows.test.sh holds these
           # flags to an allowlist: --tools, --settings, --mcp-config and
-          # --add-dir each widen what --restricted leaves. 150 turns: a vela
+          # --add-dir each widen what --restricted leaves. 150 turns: a live
           # review of an epic's assembled diff finished in 67 against a cap of
           # 60, and the action threw the finished review away. The review
-          # model, AGENT_REVIEW_MODEL, at --effort xhigh: vela's choice for
+          # model, AGENT_REVIEW_MODEL, at --effort xhigh: the choice for
           # every Opus review, referee and resolution. One sub-agent,
           # patch-reader, defined in --agents on the review model with the
           # file tools alone; --disallowedTools refuses every other agent type
           # and any Agent call naming a model, an isolation or the background,
-          # as agent-epic's does (vela run 37211001727: a review handed a
+          # as agent-epic's does (a testbed review handed a
           # 19 679-line patch to eight general-purpose sub-agents in the
           # background, ended in 144 s and wrote no envelope).
           claude_args: >-
@@ -2942,12 +2941,12 @@ jobs:
           fi
           echo "finished=$finished" >> "$GITHUB_OUTPUT"
 
-      # Provenance (vela ledger #21): who reviewed, the cycle, the commit, the
+      # Provenance: who reviewed, the cycle, the commit, the
       # patch's hash and the usage are stamped here, by the default branch's
       # agent-review-stamp set aside above, never read from the model's file —
       # only its findings are, renumbered under this reviewer's id. An envelope
       # the validator refuses fails the job, and a failed review degrades the
-      # run: its pull request opens as a draft (ledger #4).
+      # run: its pull request opens as a draft.
       - id: stamp
         if: steps.finished.outputs.finished == 'true'
         name: Stamp the envelope with what the job knows
@@ -3057,7 +3056,7 @@ jobs:
 
       # The findings rendered as quoted data by the base's agent-review-render,
       # from the worktree set aside, then the candidate applied to the checkout
-      # and handed over as a file too (vela ledger #21: reasons and
+      # and handed over as a file too (reasons and
       # refutations reach a model as untrusted, quoted data). The claim
       # deny-list is `lots`', as in agent-epic: gone from this runner before
       # the model runs on it.
@@ -3084,11 +3083,10 @@ jobs:
         # A limit of its own below the job's, as in `agent`, and the same
         # salvage: continue-on-error, so a run the action fails past its turn
         # limit although its own result is `success` still assembles its
-        # candidate (the `finished` step below decides). The vela port's run
-        # 37164581667 had referee-c1 finish in 104 turns of 100, and its work
+        # candidate (the `finished` step below decides). A testbed run
+        # had referee-c1 finish in 104 turns of 100, and its work
         # was lost. Any other unfinished run fails the job at its last step,
-        # its candidate unassembled, and final-verify takes the last good one
-        # (vela ledger #18).
+        # its candidate unassembled, and final-verify takes the last good one.
         timeout-minutes: 35
         continue-on-error: true
         uses: anthropics/claude-code-action@8ce9314fa9a404564fa7e954cd84f25bcba2b829 # v1.0.236 (installs Claude Code 2.1.284)
@@ -3133,7 +3131,7 @@ jobs:
             writes, do not push and do not open a pull request: a later job
             does all of that.
           # agent's sandbox grant and read fence, exactly, on the review model
-          # at --effort xhigh (vela ledger #6: referee and conflict jobs copy
+          # at --effort xhigh (referee and conflict jobs copy
           # agent's sandbox, on Opus). No git: the change it starts from is
           # handed over as a file. 150 turns: a referee reads every finding's
           # code and runs its tests, and one finished in 104 against a cap of
@@ -3274,7 +3272,7 @@ jobs:
           python3 -I "$RUNNER_TEMP/trusted/tree/.github/agent-review-stamp" ledger --model-file .agent/fix-ledger.json --findings "$RUNNER_TEMP/trusted/findings.json" --cycle 2 --out "$RUNNER_TEMP/candidate/fix-ledger.json"
           python3 -I "$RUNNER_TEMP/trusted/tree/.github/agent-review-validate" "$RUNNER_TEMP/trusted/tree/.github/agent-review-schema.json#ledger" "$RUNNER_TEMP/candidate/fix-ledger.json"
 
-      # What makes a candidate "good" (vela ledger #20), stamped by this step
+      # What makes a candidate "good", stamped by this step
       # and never by the model: it applies to its base, every path it writes
       # is inside the write boundary, an epic's paths are each a built lot's
       # (`agent-plan-epic attribution`, on route's plan and claim deny-list
@@ -3424,7 +3422,7 @@ jobs:
           python3 -I .github/agent-review-render inputs --title "Cycle 2, as the next reviewer inherits it" --findings "$RUNNER_TEMP/in/opus/envelope.json" --carried "$RUNNER_TEMP/in/carried/carried.json" --ledger "$RUNNER_TEMP/new/fix-ledger.json" --out-md "$RUNNER_TEMP/delta/previous.md"
 
       # Whether another cycle is owed is the script's call, read off the diff
-      # and the ledger (vela ledger #9, #16), never the referee's. Its stdout
+      # and the ledger, never the referee's. Its stdout
       # is read for exactly three keys, each held to its shape before it
       # reaches an output.
       - id: classify
@@ -3467,9 +3465,9 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  # Cycle 3: Opus alone, on the delta (vela ledger #3), only when
+  # Cycle 3: Opus alone, on the delta, only when
   # classify-c2's script, reading the diff and never the referee's word,
-  # owes one (ledger #9).
+  # owes one.
   review-c3:
     name: review-c3
     needs: [route, classify-c2]
@@ -3491,7 +3489,7 @@ jobs:
       # acceptEdits lets the reviewer write anywhere in the checkout, .github/
       # included, and the steps after the model execute these copies — one the
       # model wrote would hand back the shell --restricted takes away, or stamp
-      # its own provenance (vela ledger #21).
+      # its own provenance.
       - id: aside
         name: Set the default branch's diagnostics, stamp, validator and schema aside
         run: |
@@ -3624,15 +3622,15 @@ jobs:
           # being the mechanism. acceptEdits is what lets the model write its
           # two files in the checkout. agent-workflows.test.sh holds these
           # flags to an allowlist: --tools, --settings, --mcp-config and
-          # --add-dir each widen what --restricted leaves. 150 turns: a vela
+          # --add-dir each widen what --restricted leaves. 150 turns: a live
           # review of an epic's assembled diff finished in 67 against a cap of
           # 60, and the action threw the finished review away. The review
-          # model, AGENT_REVIEW_MODEL, at --effort xhigh: vela's choice for
+          # model, AGENT_REVIEW_MODEL, at --effort xhigh: the choice for
           # every Opus review, referee and resolution. One sub-agent,
           # patch-reader, defined in --agents on the review model with the
           # file tools alone; --disallowedTools refuses every other agent type
           # and any Agent call naming a model, an isolation or the background,
-          # as agent-epic's does (vela run 37211001727: a review handed a
+          # as agent-epic's does (a testbed review handed a
           # 19 679-line patch to eight general-purpose sub-agents in the
           # background, ended in 144 s and wrote no envelope).
           claude_args: >-
@@ -3689,12 +3687,12 @@ jobs:
           fi
           echo "finished=$finished" >> "$GITHUB_OUTPUT"
 
-      # Provenance (vela ledger #21): who reviewed, the cycle, the commit, the
+      # Provenance: who reviewed, the cycle, the commit, the
       # patch's hash and the usage are stamped here, by the default branch's
       # agent-review-stamp set aside above, never read from the model's file —
       # only its findings are, renumbered under this reviewer's id. An envelope
       # the validator refuses fails the job, and a failed review degrades the
-      # run: its pull request opens as a draft (ledger #4).
+      # run: its pull request opens as a draft.
       - id: stamp
         if: steps.finished.outputs.finished == 'true'
         name: Stamp the envelope with what the job knows
@@ -3804,7 +3802,7 @@ jobs:
 
       # The findings rendered as quoted data by the base's agent-review-render,
       # from the worktree set aside, then the candidate applied to the checkout
-      # and handed over as a file too (vela ledger #21: reasons and
+      # and handed over as a file too (reasons and
       # refutations reach a model as untrusted, quoted data). The claim
       # deny-list is `lots`', as in agent-epic: gone from this runner before
       # the model runs on it.
@@ -3831,11 +3829,10 @@ jobs:
         # A limit of its own below the job's, as in `agent`, and the same
         # salvage: continue-on-error, so a run the action fails past its turn
         # limit although its own result is `success` still assembles its
-        # candidate (the `finished` step below decides). The vela port's run
-        # 37164581667 had referee-c1 finish in 104 turns of 100, and its work
+        # candidate (the `finished` step below decides). A testbed run
+        # had referee-c1 finish in 104 turns of 100, and its work
         # was lost. Any other unfinished run fails the job at its last step,
-        # its candidate unassembled, and final-verify takes the last good one
-        # (vela ledger #18).
+        # its candidate unassembled, and final-verify takes the last good one.
         timeout-minutes: 35
         continue-on-error: true
         uses: anthropics/claude-code-action@8ce9314fa9a404564fa7e954cd84f25bcba2b829 # v1.0.236 (installs Claude Code 2.1.284)
@@ -3880,7 +3877,7 @@ jobs:
             writes, do not push and do not open a pull request: a later job
             does all of that.
           # agent's sandbox grant and read fence, exactly, on the review model
-          # at --effort xhigh (vela ledger #6: referee and conflict jobs copy
+          # at --effort xhigh (referee and conflict jobs copy
           # agent's sandbox, on Opus). No git: the change it starts from is
           # handed over as a file. 150 turns: a referee reads every finding's
           # code and runs its tests, and one finished in 104 against a cap of
@@ -4021,7 +4018,7 @@ jobs:
           python3 -I "$RUNNER_TEMP/trusted/tree/.github/agent-review-stamp" ledger --model-file .agent/fix-ledger.json --findings "$RUNNER_TEMP/trusted/findings.json" --cycle 3 --out "$RUNNER_TEMP/candidate/fix-ledger.json"
           python3 -I "$RUNNER_TEMP/trusted/tree/.github/agent-review-validate" "$RUNNER_TEMP/trusted/tree/.github/agent-review-schema.json#ledger" "$RUNNER_TEMP/candidate/fix-ledger.json"
 
-      # What makes a candidate "good" (vela ledger #20), stamped by this step
+      # What makes a candidate "good", stamped by this step
       # and never by the model: it applies to its base, every path it writes
       # is inside the write boundary, an epic's paths are each a built lot's
       # (`agent-plan-epic attribution`, on route's plan and claim deny-list
@@ -4108,13 +4105,13 @@ jobs:
           echo "refused: the model step ended ${MODEL_OUTCOME:-unknown}, result ${STOP_REASON:-none}; this cycle's candidate is not assembled" >&2
           exit 1
 
-  # The final gate (vela ledger #5, #18): no model, no model credential, no
+  # The final gate: no model, no model credential, no
   # write token. The newest good candidate applied to the CURRENT default
   # branch and, when it applies cleanly, what gate.yml runs on the pull
   # request — its `make harness` job, its `make all` job when `make
   # gate-ready`, and its `action pins` job — on that exact tree; when it does
   # not apply, the conflict path below. Its `parent` output is the commit
-  # publish builds on (ledger #23). On a salvaged build the gate is skipped:
+  # publish builds on. On a salvaged build the gate is skipped:
   # the draft says it was not held to one, as before. A failed gate fails
   # this job — the synthesis then reads the run as degraded — after the
   # fallback and the verdict ran.
@@ -4169,10 +4166,10 @@ jobs:
       # Decided before anything model-written is on disk as code or runs —
       # the aside pattern: which candidate is gated (the newest a successful
       # referee stamped good whose manifest the default branch's stamp script
-      # vouches for, vela ledger #18; one it refuses is passed over, named in
+      # vouches for; one it refuses is passed over, named in
       # `refused`, and the run is degraded; else the implementer's patch),
       # the default branch as this job fetched it, which every later job
-      # builds on (ledger #23), and whether the candidate applies to it. These
+      # builds on, and whether the candidate applies to it. These
       # are outputs of this step, which no later step's code can rewrite; the
       # stamp script is the default branch's, run from this checkout before
       # the candidate lands in it.
@@ -4290,7 +4287,7 @@ jobs:
         timeout-minutes: 60
         run: make all
 
-      # The fallback (vela ledger #18): the newest good candidate failed, so
+      # The fallback: the newest good candidate failed, so
       # the implementer's own patch is gated once, on a clean tree. It runs on
       # a runner the failed candidate's code has owned — whichever way that
       # tips it, the run is degraded and its pull request a draft. Not after
@@ -4349,7 +4346,7 @@ jobs:
             echo "fallback=$fallback"
           } >> "$GITHUB_OUTPUT"
 
-  # Base drift (vela ledger #5): the default branch moved and the chosen
+  # Base drift: the default branch moved and the chosen
   # candidate no longer applies to it. Opus, in referee-c1's sandbox,
   # resolves the three-way merge onto the commit final-verify fetched; the
   # result is a candidate whose base is that commit, reviewed again as a
@@ -4443,11 +4440,10 @@ jobs:
         # A limit of its own below the job's, as in `agent`, and the same
         # salvage: continue-on-error, so a run the action fails past its turn
         # limit although its own result is `success` still assembles its
-        # candidate (the `finished` step below decides). The vela port's run
-        # 37164581667 had referee-c1 finish in 104 turns of 100, and its work
+        # candidate (the `finished` step below decides). A testbed run
+        # had referee-c1 finish in 104 turns of 100, and its work
         # was lost. Any other unfinished run fails the job at its last step,
-        # its candidate unassembled, and final-verify takes the last good one
-        # (vela ledger #18).
+        # its candidate unassembled, and final-verify takes the last good one.
         timeout-minutes: 35
         continue-on-error: true
         uses: anthropics/claude-code-action@8ce9314fa9a404564fa7e954cd84f25bcba2b829 # v1.0.236 (installs Claude Code 2.1.284)
@@ -4481,7 +4477,7 @@ jobs:
             writes, do not push and do not open a pull request: a later job
             does all of that.
           # agent's sandbox grant and read fence, exactly, on the review model
-          # at --effort xhigh (vela ledger #6: referee and conflict jobs copy
+          # at --effort xhigh (referee and conflict jobs copy
           # agent's sandbox, on Opus). No git: the change it starts from is
           # handed over as a file. 150 turns: a referee reads every finding's
           # code and runs its tests, and one finished in 104 against a cap of
@@ -4611,7 +4607,7 @@ jobs:
           done
           find "$PREV" -maxdepth 1 -type f -name 'red-run*.txt' -exec cp {} "$OUT/" \;
 
-      # What makes a candidate "good" (vela ledger #20), stamped by this step
+      # What makes a candidate "good", stamped by this step
       # and never by the model: it applies to its base, every path it writes
       # is inside the write boundary, an epic's paths are each a built lot's
       # (`agent-plan-epic attribution`, on route's plan and claim deny-list
@@ -4703,7 +4699,7 @@ jobs:
           echo "refused: the model step ended ${MODEL_OUTCOME:-unknown}, result ${STOP_REASON:-none}; this cycle's candidate is not assembled" >&2
           exit 1
 
-  # A fresh Opus review of the conflict resolution alone (vela ledger #5):
+  # A fresh Opus review of the conflict resolution alone:
   # not the whole change again, which the cycles already reviewed, but what
   # the resolver decided. Its findings have no referee: a must or should here
   # leaves the pull request a draft for a human.
@@ -4730,7 +4726,7 @@ jobs:
       # acceptEdits lets the reviewer write anywhere in the checkout, .github/
       # included, and the steps after the model execute these copies — one the
       # model wrote would hand back the shell --restricted takes away, or stamp
-      # its own provenance (vela ledger #21).
+      # its own provenance.
       - id: aside
         name: Set the default branch's diagnostics, stamp, validator, schema and renderer aside
         run: |
@@ -4872,15 +4868,15 @@ jobs:
           # being the mechanism. acceptEdits is what lets the model write its
           # two files in the checkout. agent-workflows.test.sh holds these
           # flags to an allowlist: --tools, --settings, --mcp-config and
-          # --add-dir each widen what --restricted leaves. 150 turns: a vela
+          # --add-dir each widen what --restricted leaves. 150 turns: a live
           # review of an epic's assembled diff finished in 67 against a cap of
           # 60, and the action threw the finished review away. The review
-          # model, AGENT_REVIEW_MODEL, at --effort xhigh: vela's choice for
+          # model, AGENT_REVIEW_MODEL, at --effort xhigh: the choice for
           # every Opus review, referee and resolution. One sub-agent,
           # patch-reader, defined in --agents on the review model with the
           # file tools alone; --disallowedTools refuses every other agent type
           # and any Agent call naming a model, an isolation or the background,
-          # as agent-epic's does (vela run 37211001727: a review handed a
+          # as agent-epic's does (a testbed review handed a
           # 19 679-line patch to eight general-purpose sub-agents in the
           # background, ended in 144 s and wrote no envelope).
           claude_args: >-
@@ -4937,12 +4933,12 @@ jobs:
           fi
           echo "finished=$finished" >> "$GITHUB_OUTPUT"
 
-      # Provenance (vela ledger #21): who reviewed, the cycle, the commit, the
+      # Provenance: who reviewed, the cycle, the commit, the
       # patch's hash and the usage are stamped here, by the default branch's
       # agent-review-stamp set aside above, never read from the model's file —
       # only its findings are, renumbered under this reviewer's id. An envelope
       # the validator refuses fails the job, and a failed review degrades the
-      # run: its pull request opens as a draft (ledger #4).
+      # run: its pull request opens as a draft.
       - id: stamp
         if: steps.finished.outputs.finished == 'true'
         name: Stamp the envelope with what the job knows
@@ -5096,7 +5092,7 @@ jobs:
           if [ "$SELECT" != success ]; then echo "gate=refused" >> "$GITHUB_OUTPUT"
           elif [ "$GATE" = success ]; then echo "gate=passed" >> "$GITHUB_OUTPUT"; else echo "gate=failed" >> "$GITHUB_OUTPUT"; fi
 
-  # The one review comment (vela ledger #1, #22), composed on a runner
+  # The one review comment, composed on a runner
   # holding no secret and running no model: the reviews' envelopes, the
   # verdicts and the ledgers, attributed and made inert by
   # agent-review-synthesis. It also decides what publish builds — which
@@ -5134,8 +5130,8 @@ jobs:
       - name: Lay the reviews out as the synthesis reads them
         run: python3 -I .github/agent-review-render layout --from "$RUNNER_TEMP/all" --to "$RUNNER_TEMP/synthesis-in"
 
-      # At the cap a must still surviving becomes needs_human (vela ledger
-      # #16). classify-c1 and classify-c2 say so of their cycle; the last
+      # At the cap a must still surviving becomes needs_human.
+      # classify-c1 and classify-c2 say so of their cycle; the last
       # cycle a referee ran is asked here, by the same script on the same
       # inputs, since no classify follows a third referee. A reading that
       # fails is a contest, not a pass.
@@ -5167,8 +5163,8 @@ jobs:
             echo "contested=unreadable" > "$RUNNER_TEMP/cap.out"
           fi
 
-      # What is published, on which parent, and whether ready (vela ledger #4,
-      # #16, #18, #23), decided by the tested script on a runner holding no
+      # What is published, on which parent, and whether ready,
+      # decided by the tested script on a runner holding no
       # secret: the candidate final-verify gated or its fallback, the parent
       # it fetched, and a draft whenever a step failed, the gate failed, or a
       # finding is left to a human. steps.json is written from needs.*.result.
@@ -5221,7 +5217,7 @@ jobs:
           test -s "$RUNNER_TEMP/synthesis/synthesis.md"
 
       # publish's tripwire, on the one comment publish posts: a key shape in
-      # it refuses the upload, and so the pull request (vela ledger #22).
+      # it refuses the upload, and so the pull request.
       # publish scans it again, and makes it inert before posting it.
       - name: Refuse a credential shape in the synthesis
         run: |
@@ -5256,7 +5252,7 @@ jobs:
   # request's body — the lane's block first, its `Closes`/`Refs` lines, then
   # the model's text with its closing keywords neutralised. `publish`'s write
   # boundary over the same patch still decides what may be pushed. It reads
-  # the final candidate (vela #173 § Job graph), on the parent the synthesis
+  # the final candidate, on the parent the synthesis
   # chose; each referee already ran the attribution half on its own
   # candidate.
   lots:
@@ -5330,7 +5326,7 @@ jobs:
   # token — runs only the allowlisted commands agent-workflows.test.sh pins.
   # Here it holds nothing: a checkout with no credential, the final
   # candidate's artefact, and the event's issue number, never the model's.
-  # It composes the final candidate's body (vela #173 § Job graph), on the
+  # It composes the final candidate's body, on the
   # parent the synthesis chose.
   body:
     name: body
@@ -5392,8 +5388,8 @@ jobs:
   # it builds is the synthesis' decision — the final candidate, on the parent
   # final-verify fetched, ready or a draft — and the one comment it posts is
   # the synthesis. A failed review step or gate no longer publishes as ready:
-  # it publishes the last good candidate as a draft that says so (vela ledger
-  # #4). That covers what fails before publication; a refusal here — a guard,
+  # it publishes the last good candidate as a draft that says so.
+  # That covers what fails before publication; a refusal here — a guard,
   # the mint, the push, the pull request's creation — opens nothing, not even
   # a draft, and `report` says so.
   publish:
@@ -5480,7 +5476,7 @@ jobs:
           path: .agent-pr
 
       # route refused this issue before any spend when the cap was already
-      # reached (vela ledger #24, by .github/agent-plan-epic for every
+      # reached (by .github/agent-plan-epic for every
       # issue); this is the authoritative re-check, at the push, since other
       # runs may have opened pull requests while the review loop ran. Counted
       # by head-branch prefix, not by a label the model has to remember to
@@ -5509,8 +5505,8 @@ jobs:
             exit 1
           fi
 
-      # The commit is built on the parent the synthesis decided (vela ledger
-      # #23): the default branch as final-verify fetched it, for a candidate
+      # The commit is built on the parent the synthesis decided:
+      # the default branch as final-verify fetched it, for a candidate
       # that applied there or was resolved onto it; the run's own base only
       # when the default branch moved and no resolution was gated — the
       # synthesis comment says which, and that run is a draft. It is refused
@@ -5521,7 +5517,7 @@ jobs:
       # not push a branch whose workflow files differ from the default
       # branch's: if the default branch changed one after final-verify fetched
       # it, the push below is refused, and no draft can be opened either, a
-      # known limit `report` names (vela run 36889292409 lost every lot of an
+      # known limit `report` names (a testbed run lost every lot of an
       # epic to it).
       - id: base
         name: Take the parent the review gated on
@@ -5605,7 +5601,7 @@ jobs:
       #
       # A refusal names itself on `problem` — the refused paths as the
       # boundary's --problem line gives them — so `report` says why instead
-      # of "a branch may exist" (the vela port's run 37164581667).
+      # of "a branch may exist" (as a testbed run once did).
       - id: verify
         name: Verify the patch in a throwaway index
         env:
@@ -5832,7 +5828,7 @@ jobs:
           echo "refused: the pull request could not be opened" >&2
           exit 1
 
-      # The one review comment (vela ledger #1): the synthesis, model output
+      # The one review comment: the synthesis, model output
       # about model output, attributed and made inert by a job holding no
       # secret, and made inert again by `neutralise`. A comment, never an
       # approval — the merge stays a human's, after reading the diff. The raw
@@ -5847,14 +5843,14 @@ jobs:
   # its `pull_request` run of gate.yml should start by itself; this watches
   # for that run on the pushed commit for about three minutes and refuses one
   # held for approval (`action_required`), which is what a pull request
-  # opened by GITHUB_TOKEN gets (vela PR #102). It starts nothing: it holds
+  # opened by GITHUB_TOKEN gets. It starts nothing: it holds
   # `actions: read` and nothing else, no checkout and no App secret, and its
   # answer reaches `report` as `observed`, `held` or `unobserved`. The branch
   # is the literal one `publish` pushed; the commit is publish's output, read
   # again as hex before it reaches a filter. `!cancelled()` because a bare
   # condition keeps the implicit success(), which reads every job upstream:
-  # two implementers are always skipped, so it was false on every run (vela
-  # run 36836058581 skipped the job this replaced after publish succeeded).
+  # two implementers are always skipped, so it was false on every run (a
+  # testbed run skipped the job this replaced after publish succeeded).
   verify-ci:
     name: verify-ci
     needs: [publish]

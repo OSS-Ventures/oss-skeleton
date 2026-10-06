@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "agent-review-schema.json",
   "title": "Agent lane review documents, v1",
-  "$comment": "The review loop's frozen seams (vela epic #173): the envelope a reviewer emits, the verdicts of a cross-challenge, the referee's fix ledger, a candidate's manifest and the synthesis job's steps.json. The root accepts exactly one of the first four; a fragment (`agent-review-schema.json#envelope`) names one. Validated by .github/agent-review-validate, which implements only the keywords used here and refuses any other.",
+  "$comment": "The review loop's frozen seams, introduced by issue #46 and held in this file: the envelope a reviewer emits, the verdicts of a cross-challenge, the referee's fix ledger, a candidate's manifest and the synthesis job's steps.json. The root accepts exactly one of the first four; a fragment (`agent-review-schema.json#envelope`) names one. Validated by .github/agent-review-validate, which implements only the keywords used here and refuses any other.",
   "oneOf": [
     {"$ref": "#/$defs/envelope"},
     {"$ref": "#/$defs/verdicts"},

@@ -72,7 +72,7 @@ refuses "a file with no findings list refuses" envelope "$TMP/notobj.json" "$TMP
 refuses "an unreadable findings file refuses" envelope "$TMP/missing.json" "$TMP/x.json"
 python3 -c 'import json;print(json.dumps({"findings":[{"severity":"must"}]*201}))' > "$TMP/many.json"
 refuses "more than 200 findings refuses" envelope "$TMP/many.json" "$TMP/x.json"
-# Telemetry never fails a review (vela #173, integration): a run agent-diagnose
+# Telemetry never fails a review: a run agent-diagnose
 # wrote no usage.json for is stamped with every figure unknown.
 check "no usage stamps every figure null instead of refusing" stamp envelope --findings-file "$TMP/model.json" \
     --reviewer opus-c1 --cycle 1 --scope full --model m --base "$BASE" --patch "$TMP/agent.patch" \
@@ -187,7 +187,7 @@ check "  while a plain one-level duplicate is kept as is" \
 echo '{"entries": "no"}' > "$TMP/ledger-bad.json"
 refuses "a ledger with no entries list refuses" ledger "$TMP/ledger-bad.json" "$TMP/x.json"
 refuses "no ledger at all refuses" ledger "$TMP/none.json" "$TMP/x.json"
-# A carried finding (vela #173, integration): the referee is handed its cycle's
+# A carried finding: the referee is handed its cycle's
 # findings and the earlier ones still open, rendered into one list, and the
 # ledger keeps exactly that union.
 cat > "$TMP/carry-env.json" <<'JSON'

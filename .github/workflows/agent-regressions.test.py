@@ -55,7 +55,7 @@ ALPHABET_KEY = "sk-" + "ant-" + "a+b/c=d.e~f+g/h"
 # refused.
 PROSE = "the risk-or-reward-ratio of this change is low\n"
 # The bilingual shape AGENTS.md step 9 asks for: the English `## Reproduction`
-# mirrored as `### Reproduction` under `## 🇫🇷 Français` (vela run 36878244287
+# mirrored as `### Reproduction` under `## 🇫🇷 Français` (a testbed run
 # was refused on exactly that, under `## Français`).
 BILINGUAL_REPRO = ("## 🇬🇧 English\n\nFix it.\n\n## Reproduction\nRun x, see y.\n\n## Tests to land\n"
                    "- Named regression\n\n## 🇫🇷 Français\n\nCorriger.\n\n### Reproduction\nLancer x, voir y.\n\n"
@@ -473,7 +473,7 @@ class Secrets(Checker):
                 self.assert_fails_with(mutated(mutate), "job `%s` references exactly" % job)
 
     def test_the_static_four_way_chain_is_rejected(self):
-        """vela's form names all four slots, so every Claude runner holds them."""
+        """The static form names all four slots, so every Claude runner holds them."""
         chain = ("${{ (needs.route.outputs.slot == '1' && secrets.CLAUDE_CODE_OAUTH_TOKEN) || "
                  "(needs.route.outputs.slot == '2' && secrets.CLAUDE_CODE_OAUTH_TOKEN_2) || '' }}")
         for job in ("agent", "agent-epic") + REVIEW_JOBS + SANDBOX_JOBS:
@@ -671,7 +671,7 @@ class Route(Checker):
 
     def test_the_review_config_refusals_weakened_are_rejected(self):
         """Review before publish's two variables are refused before any read
-        or spend (vela ledger #11, #17): each mutant of the step that reads
+        or spend: each mutant of the step that reads
         them, run by the suite on every value, loses the refusal it names."""
         for var, expect in (("vars.AGENT_REVIEW_MAX_CYCLES", "route refuses AGENT_REVIEW_MAX_CYCLES outside 0..3"),
                             ("vars.OPENROUTER_REVIEW_MODEL", "route refuses an anthropic/* OpenRouter review model")):
@@ -1834,8 +1834,8 @@ class Salvage(GitFixtures, Checker):
                 self.assertIn("half a feature", (t / ".agent/agent.patch").read_text())
 
     def test_collect_holds_a_run_finished_past_its_turn_cap_to_everything(self):
-        """The model step `failure`, its own result `success`: finished (vela
-        run 36878403536 ended normally past --max-turns and was salvaged as a
+        """The model step `failure`, its own result `success`: finished (a live
+        run ended normally past --max-turns and was salvaged as a
         draft). It owes what a finished run owes — the RED run its issue asks
         and a body of its own — and with both, it is collected."""
         def red(t):
@@ -2115,7 +2115,7 @@ class PublishBase(GitFixtures, Checker):
     """publish builds on the parent the review gated on — the synthesis'
     decision — and nowhere else: a parent the default branch does not hold,
     or one the final candidate does not apply to, refuses; and every guard
-    reads the index that is pushed (vela ledger #5, #23)."""
+    reads the index that is pushed."""
 
     VERIFY = "Verify the patch in a throwaway index"
 
@@ -2195,7 +2195,7 @@ class PublishBase(GitFixtures, Checker):
                                          capture_output=True, text=True).stdout.strip(), commit
 
     def test_publish_builds_on_the_parent_the_gate_chose(self):
-        """vela run 36889292409's shape: the default branch changed a workflow
+        """A testbed run's shape: the default branch changed a workflow
         file after the run started, and the gate ran on the default branch as
         it is now: the commit is built on that parent and carries its workflow
         file unchanged, and every guard's diff is the patch alone."""
@@ -2288,7 +2288,7 @@ class PublishBase(GitFixtures, Checker):
                           "built on", Path(env["GITHUB_OUTPUT"]).read_text())
 
     def test_publish_refuses_a_parent_the_default_branch_does_not_hold(self):
-        """Never re-parented silently (vela ledger #5, #23): a parent that is
+        """Never re-parented silently: a parent that is
         not an ancestor of the default branch as publish fetches it, none at
         all, or anything but a commit's forty hex digits, refuses with a
         problem `report` can word, and the body is left as `body` wrote it."""
@@ -3129,7 +3129,7 @@ class GrantRegressions(Checker):
                              (base + " --allowed-tools edit", "grants a write tool"),
                              (base + " --fallback-model x", "passes no `--fallback-model`"),
                              (base.replace("--max-turns 150", "--max-turns 400"), "`--max-turns` in `agent` is 150"),
-                             # The implementer back at 80, where run 37284319770
+                             # The implementer back at 80, where a testbed run
                              # stopped at 81 with no RED run, or one past 150.
                              (base.replace("--max-turns 150", "--max-turns 80"), "`--max-turns` in `agent` is 150"),
                              (base.replace("--max-turns 150", "--max-turns 151"), "`--max-turns` in `agent` is 150"),
@@ -3283,7 +3283,7 @@ class TestGrantAgreement(Checker):
 
     def test_a_test_grant_the_referees_do_not_share_is_rejected(self):
         """A referee checks a finding against the tests the implementer could
-        run, and reaches nothing more (vela ledger #6): its grant is agent's,
+        run, and reaches nothing more: its grant is agent's,
         entry for entry, whichever side moved."""
         def but_not_on(job):
             def mutate(wf):
@@ -3707,8 +3707,8 @@ class ReviewJob(Checker):
                    (set_aside_after, "job `%(job)s` sets the default branch's diagnostics, stamp, validator")))
 
     def test_an_envelope_stamped_with_the_models_word_is_rejected(self):
-        """Who reviewed, the cycle, the commit and the patch are the job's
-        (vela ledger #21): each flag of the stamp moved off the job's own
+        """Who reviewed, the cycle, the commit and the patch are the job's: each
+        flag of the stamp moved off the job's own
         value, or the stamp run where it can be skipped, is refused."""
         def flag(old, new):
             def mutate(wf, job):
@@ -4334,8 +4334,8 @@ class ReviewLoop(Checker):
 
     def test_a_candidate_stamped_where_the_model_could_reach_is_rejected(self):
         """`good` is stamped by a step after the model, on the base's scripts
-        set aside before the checkout could hold model-written code (vela
-        ledger #13, #20, and the aside pattern)."""
+        set aside before the checkout could hold model-written code (the aside
+        pattern)."""
         def boundary_from_the_checkout(w, job):
             self.edit_after_model(w, job, lambda line: line.replace(self.TRUSTED + "agent-write-boundary",
                                                                     ".github/agent-write-boundary"))
@@ -4541,7 +4541,7 @@ class ReviewLoop(Checker):
     def test_final_verify_choosing_off_the_stamp_is_rejected(self):
         """The newest candidate the stamp vouches for, an older one when it
         does not — named in `refused`, never a failed step — and the parent
-        read before the candidate lands (vela ledger #18, #23; R4)."""
+        read before the candidate lands."""
         def sel(w):
             return step(w, "final-verify", "select")
 
@@ -4856,8 +4856,8 @@ class ReviewLoop(Checker):
     # --- effort, turns and timeouts -----------------------------------------
     def test_effort_per_role_moved_or_dropped_is_rejected(self):
         """Sonnet implements at high, every Opus review, referee and conflict
-        resolution runs at xhigh, the orchestrator states none (vela,
-        2026-10-03); its two sub-agents state theirs."""
+        resolution runs at xhigh, the orchestrator states none (a testbed
+        decision of 2026-10-03); its two sub-agents state theirs."""
         def effort(job, old, new):
             def mutate(w):
                 st = claude_step(w, job)
@@ -6153,7 +6153,7 @@ class VerifyCi(Checker):
             w["jobs"]["verify-ci"]["if"] = "${{ !cancelled() && needs.route.outputs.ready == 'true' }}"
 
         def implicit_success(w):
-            # vela 03a70acd: a bare condition keeps the implicit success(),
+            # A bare condition keeps the implicit success(),
             # which two always-skipped implementers make false on every run.
             w["jobs"]["verify-ci"]["if"] = "needs.publish.result == 'success'"
 
@@ -7596,7 +7596,7 @@ else:
             self.assertIn("#110: skipped, over the cap of 10", result.stdout)
 
     def test_the_merge_step_pushes_a_merge_that_brings_the_default_branchs_workflow_change(self):
-        """vela #153 and #155's failure: the default branch changed a workflow
+        """A downstream failure: the default branch changed a workflow
         file, and the merge that carries it to a lane branch is now pushed."""
         with tempfile.TemporaryDirectory() as tmp:
             origin, work = self.scratch(tmp, workflow=True)
@@ -7743,7 +7743,7 @@ else:
 
 
 class ImplementerChoice(Checker):
-    """route's `implementer` step (vela 87deb197): an issue owing a RED run is
+    """route's `implementer` step: an issue owing a RED run is
     implemented by the review model at xhigh, every other by the dev model at
     high, decided by `reproduction` alone, before the pick that probes it."""
 
@@ -7759,7 +7759,7 @@ class ImplementerChoice(Checker):
             return dict(l.split("=", 1) for l in output.read_text().splitlines())
 
     def test_the_implementer_is_the_review_model_exactly_when_a_red_run_is_owed(self):
-        """The vela port's issue #218: the dev model never wrote the RED run,
+        """A testbed issue: the dev model never wrote the RED run,
         twice. Reproduction moves the implementer to the review model at
         xhigh; nothing else moves it."""
         route_env = BASE["jobs"]["route"]["env"]
@@ -7903,7 +7903,7 @@ NEW_FILE_PATCH = ("diff --git a/{0} b/{0}\nnew file mode 100644\n--- /dev/null\n
 class EarlyBoundary(GitFixtures, Checker):
     """The Claude implementers hold their candidate to the default branch's
     write boundary, set aside before the model, before any review spends on
-    it; publish's refusal names its paths. The vela port's run 37164581667
+    it; publish's refusal names its paths. A testbed run
     wrote a path outside its allowlist and was refused only by publish, five
     review jobs later, and report said only "a branch may exist"."""
 
@@ -8072,7 +8072,7 @@ class EarlyBoundary(GitFixtures, Checker):
 
 class ReviewDelegation(Checker):
     """A review delegates to one read-only, foreground reader and nothing
-    else, and one that did not finish fails visibly (vela 9f24adaf: review-c1
+    else, and one that did not finish fails visibly (a testbed review-c1
     handed a 19 679-line patch to eight general-purpose sub-agents in the
     background, ended in 144 s and wrote no envelope)."""
 
@@ -8271,8 +8271,8 @@ class ReviewDelegation(Checker):
 
 class SandboxSalvage(Checker):
     """The referees and the conflict resolution: a run the action failed past
-    its turn cap although its own result is `success` keeps its candidate (the
-    vela port's run 37164581667: referee-c1 finished in 104 turns of 100 and
+    its turn cap although its own result is `success` keeps its candidate (a
+    testbed run: referee-c1 finished in 104 turns of 100 and
     its work was lost), and no sub-agent may inherit their Bash grant."""
 
     run_mutants = ReviewLoop.run_mutants
@@ -8401,7 +8401,7 @@ class SandboxSalvage(Checker):
 class EpicReproduction(Checker):
     """An epic lot owing a RED run is built by lot-builder-opus — lot-builder
     on the review model at xhigh — so an epic lot and a single issue owing a
-    reproduction are built alike (vela 87deb197)."""
+    reproduction are built alike."""
 
     def test_the_reproduction_builder_moved_or_dropped_is_rejected(self):
         def args(w, old, new):
