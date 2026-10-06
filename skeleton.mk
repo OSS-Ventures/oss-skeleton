@@ -63,47 +63,79 @@ skeleton-render:
 harness-linux:
 	@bash $(CURDIR)/.github/scripts/harness-linux
 
-## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher — plus
-## the mechanical doc checks pipeline step 6 asks for.
-## Filled in already; green on a fresh clone, and the one target CI can trust here.
+# Every suite `make harness` runs, one quoted shell command each, all launched
+# at once by .github/scripts/run-parallel. Each suite works in its own
+# temporary directory; commands that share a real file go in one entry,
+# joined by `&&`. No `#` anywhere in the list: make carries a comment across a
+# backslash continuation, so one would silently drop every entry after it —
+# agent-workflows.test.sh refuses it.
+HARNESS_SUITES = \
+	"bash -n .claude/hooks/dangerous-actions-blocker.sh && bash -n .claude/hooks/plan-challenge-gate.sh" \
+	"bash .githooks/protected-branches.test.sh" \
+	"bash .claude/hooks/dangerous-actions-blocker.test.sh" \
+	"bash .claude/hooks/plan-challenge-gate.test.sh" \
+	"bash .claude/hooks/block-secret-dump.test.sh" \
+	"bash .claude/bin/codex-run.test.sh" \
+	"bash .claude/bin/tf-apply.test.sh" \
+	"bash .claude/bin/allowlist-reach.test.sh" \
+	"bash .claude/bin/docs-check.test.sh" \
+	"bash .claude/bin/lot.test.sh" \
+	"bash .github/workflows/agent-workflows.test.sh" \
+	"bash .github/agent-write-boundary.test.sh" \
+	"bash .github/agent-pick-token.test.sh" \
+	"bash .github/agent-diagnose.test.sh" \
+	"bash .github/agent-select-runtime.test.sh" \
+	"bash .github/agent-openrouter-review.test.sh" \
+	"bash .github/agent-plan-epic.test.sh" \
+	"bash .github/agent-neutralise.test.sh" \
+	"bash .github/agent-migration-check.test.sh" \
+	"bash .github/agent-review-cycle.test.sh" \
+	"bash .github/agent-review-stamp.test.sh" \
+	"bash .github/agent-review-synthesis.test.sh" \
+	"bash .github/agent-review-render.test.sh" \
+	"bash .github/agent-review-decide.test.sh" \
+	"bash .github/agent-close-done-issues.test.sh" \
+	"bash .github/scripts/harness-linux.test.sh" \
+	"bash .github/scripts/run-parallel.test.sh" \
+	"bash .github/scripts/harness-shards.test.sh" \
+	"bash .skeleton/sync.test.sh" \
+	"bash .skeleton/render.test.sh" \
+	"bash .skeleton/settings-merge.test.sh" \
+	"bash .skeleton/codex-block.test.sh" \
+	".skeleton/sync --check" \
+	"bash .github/scripts/check-doc-links.test.sh" \
+	"bash .github/scripts/verify-action-pins.test.sh" \
+	"python3 -I .github/scripts/check-doc-links.py" \
+	"bash .claude/bin/docs-check"
+
+# The regression suite, the longest of them, runs as HARNESS_SHARDS shards
+# beside the rest: shard i/n runs the tests whose sorted-id index is i modulo
+# n, and one that selects no test fails, naming the suite's test count. The
+# default, 4, is a public repository's standard GitHub runner's vCPUs; a
+# private repository's has 2, which four shards beside the other suites
+# oversubscribe — slower there, not wrong. Overridable so a test of the
+# recipe can stand a fake in for it. Not `python3 -I`: that drops the user
+# site, where an unprivileged `pip install pyyaml` puts the one import the
+# suite needs — the reason agent-workflows.test.sh gives for avoiding it. Run
+# by path, the script's own directory heads sys.path, never the cwd.
+HARNESS_REGRESSIONS = python3 .github/workflows/agent-regressions.test.py
+# What launches the entries: overridable so a test can count them without
+# starting hundreds of processes.
+HARNESS_RUN = bash .github/scripts/run-parallel
+
+## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher, the
+## lane's scripts — plus the mechanical doc checks pipeline step 6 asks for, all
+## at once through run-parallel. Filled in already; green on a fresh clone, and
+## the one target CI can trust here. HARNESS_SHARDS sets the shards: a whole
+## number from 1 to 999, or refused — run as-is, a bad one launched no shard
+## and reported green — and no more than the regression suite has tests, or
+## the surplus shards fail.
 harness:
-	@bash -n .claude/hooks/dangerous-actions-blocker.sh
-	@bash -n .claude/hooks/plan-challenge-gate.sh
-	@bash .githooks/protected-branches.test.sh
-	@bash .claude/hooks/dangerous-actions-blocker.test.sh
-	@bash .claude/hooks/plan-challenge-gate.test.sh
-	@bash .claude/hooks/block-secret-dump.test.sh
-	@bash .claude/bin/codex-run.test.sh
-	@bash .claude/bin/tf-apply.test.sh
-	@bash .claude/bin/allowlist-reach.test.sh
-	@bash .claude/bin/docs-check.test.sh
-	@bash .claude/bin/lot.test.sh
-	@bash .github/workflows/agent-workflows.test.sh
-	@python3 .github/workflows/agent-regressions.test.py
-	@bash .github/agent-write-boundary.test.sh
-	@bash .github/agent-pick-token.test.sh
-	@bash .github/agent-diagnose.test.sh
-	@bash .github/agent-select-runtime.test.sh
-	@bash .github/agent-openrouter-review.test.sh
-	@bash .github/agent-plan-epic.test.sh
-	@bash .github/agent-neutralise.test.sh
-	@bash .github/agent-migration-check.test.sh
-	@bash .github/agent-review-cycle.test.sh
-	@bash .github/agent-review-stamp.test.sh
-	@bash .github/agent-review-synthesis.test.sh
-	@bash .github/agent-review-render.test.sh
-	@bash .github/agent-review-decide.test.sh
-	@bash .github/agent-close-done-issues.test.sh
-	@bash .github/scripts/harness-linux.test.sh
-	@bash .skeleton/sync.test.sh
-	@bash .skeleton/render.test.sh
-	@bash .skeleton/settings-merge.test.sh
-	@bash .skeleton/codex-block.test.sh
-	@.skeleton/sync --check
-	@bash .github/scripts/check-doc-links.test.sh
-	@bash .github/scripts/verify-action-pins.test.sh
-	@python3 -I .github/scripts/check-doc-links.py
-	@bash .claude/bin/docs-check
+	@n=$${HARNESS_SHARDS:-4}; case "$$n" in ''|*[!0-9]*|0*|????*) \
+		echo "HARNESS_SHARDS must be a whole number from 1 to 999 (got '$$n')" >&2; exit 1;; esac; \
+	set -- $(HARNESS_SUITES); i=0; while [ $$i -lt $$n ]; do \
+		set -- "$$@" "AGENT_REGRESSIONS_SHARD=$$i/$$n $(HARNESS_REGRESSIONS)"; i=$$((i+1)); \
+	done; $(HARNESS_RUN) "$$@"
 
 ## lot: an isolated worktree for one lot — name=<slug> n=<1..9> [base=HEAD]
 ## (AGENTS.md pipeline step 1; .claude/bin/lot does the work)

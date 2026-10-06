@@ -151,13 +151,19 @@ srv = http.server.HTTPServer(("127.0.0.1", 0), Fake)
 srv.serve_forever()
 PY
 python3 -I "$TMP/server.py" "$TMP" & SERVER_PID=$!
-for _ in $(seq 1 50); do [ -s "$TMP/port" ] && break; sleep 0.1; done
+# Up to a minute for each fake server to bind: make harness runs every suite at
+# once, and on a loaded host five seconds was measured not to be enough.
+wait_for_port() {
+    for _ in $(seq 1 600); do [ -s "$1" ] && return 0; sleep 0.1; done
+    echo "  FAIL the fake server never wrote $1"; exit 1
+}
+wait_for_port "$TMP/port"
 BASE="http://127.0.0.1:$(cat "$TMP/port")"
 # A second host, where a redirect from the first points: it must never see a request.
 mkdir -p "$TMP/second"
 echo clean > "$TMP/second/mode"
 python3 -I "$TMP/server.py" "$TMP/second" & SECOND_PID=$!
-for _ in $(seq 1 50); do [ -s "$TMP/second/port" ] && break; sleep 0.1; done
+wait_for_port "$TMP/second/port"
 echo "http://127.0.0.1:$(cat "$TMP/second/port")/chat/completions" > "$TMP/redirect-to"
 
 # A git repository, as the job's checkout is (base_sha is its HEAD): AGENTS.md,

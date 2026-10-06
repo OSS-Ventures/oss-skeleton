@@ -341,7 +341,8 @@ repository. If it cannot, every run carries the warning rather than the check
 | each `lot-builder`, for a lot that owes no RED run | `AGENT_DEV_MODEL`, effort `high` |
 | each `lot-builder-opus`, for a lot that owes one | `AGENT_REVIEW_MODEL`, effort `xhigh` |
 | each `lot-reviewer` | `AGENT_REVIEW_MODEL`, effort `xhigh` |
-| `review-c1`, `review-c2`, `review-c3`, `review-conflict`, on every runtime, and the `patch-reader` each may spawn | `AGENT_REVIEW_MODEL`, `--effort xhigh` (§ The review grant) |
+| `review-c1`, `review-c2`, `review-c3`, `review-conflict`, on every runtime | `AGENT_REVIEW_MODEL`, `--effort xhigh` (§ The review grant) |
+| each `patch-reader` a review spawns, six at most | `AGENT_REVIEW_MODEL`, effort `high` (§ The review grant) |
 | `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve`, on every runtime | `AGENT_REVIEW_MODEL`, `--effort xhigh` |
 | `agent-opencode` | an OpenRouter model (§ Choosing the implementer) |
 | `openrouter-c1`, `openrouter-refute-c1` | an OpenRouter model of another family than Anthropic's (§ Cycle 1: two reviewers, two families) |
@@ -987,10 +988,14 @@ reviewer reading the whole of a large patch runs out of turns. So each review
 delegates the way `agent-epic` does:
 
 - **`--agents` defines exactly one sub-agent, `patch-reader`**: the review
-  model at `xhigh`, at most 80 turns, tools exactly `Read`, `Glob` and `Grep`,
+  model at `high`, at most 80 turns, tools exactly `Read`, `Glob` and `Grep`,
   and a prompt that reports its findings to the reviewer as its reply and
   writes and changes nothing. The reviewer stays the only writer of
   `envelope.json` and `review.md`; the suite pins the definition whole.
+  `high`, not the reviewer's `xhigh`: a reader reads one part and reports,
+  and the reviewer, still at `xhigh`, judges. On a testbed run one review
+  spawned 18 readers at `xhigh` and hit the subscription's session limit
+  with no review written.
 - **`--disallowedTools` refuses every other agent type** — `agent-epic`'s
   list: every built-in type and every project agent under `.claude/agents/` —
   and any `Agent` call naming a model, an isolation or `run_in_background:
@@ -1001,13 +1006,18 @@ delegates the way `agent-epic` does:
   no reader spawning its own; `CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS=1`, no
   built-in type. On the step, not in `settings`: the action writes that input
   to the user settings file, which `--restricted` ignores.
-- **The prompt says when and how.** A patch over 3000 lines is split into parts
-  of at most 2500, one per lot when there are briefs, handed to readers in a
-  single message with the file, the line range and the brief. The reviewer
-  checks each reported finding against the patch and the default branch before
-  keeping it, reads itself any part whose reader failed, and writes its two
-  files once every report is in. Both figures are the testbed's, sized from
-  its single-reviewer runs, not measured here.
+- **The prompt says when and how.** A patch over 3000 lines is split into at
+  most six parts of about equal size, whole lots in each when there are
+  briefs, handed to readers in a single message with the file, the line range
+  and the brief. The reviewer checks each reported finding against the patch
+  and the default branch before keeping it, reads itself any part whose reader
+  failed, and writes its two files once every report is in. Both figures are
+  the testbed's — the threshold sized from its single-reviewer runs, the cap
+  from the run above — not measured here. The cap is a trade: a part's size
+  is no longer bounded, so a very large patch hands each of the six readers a
+  larger range within the same 80 turns. A reader is told to name any part of
+  its range it did not read, and the reviewer reads itself any part whose
+  reader failed.
 
 **A review that did not finish says so.** The model step carries
 `continue-on-error` and a 50-minute limit of its own in a 60-minute job — up
