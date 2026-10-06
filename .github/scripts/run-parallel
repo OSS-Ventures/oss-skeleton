@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Runs every argument as a shell command, all at once, each into its own log;
+# prints one `ok`/`FAIL` line per command with its wall time, and the whole
+# log of each that failed. Exits 1 if any failed, 130 if interrupted (INT,
+# TERM or HUP — a closed terminal must not orphan the suites). A passing
+# command's log stays hidden except its skip lines, so a check that did not
+# run is never hidden behind an `ok`.
+# `make harness` runs its suites through it (skeleton.mk). The caller keeps
+# commands that share a real file in one argument, joined by `&&`: nothing
+# here serialises anything.
+set -u
+# The skip forms the harness suites print: `SKIP …` / `skip …` opening a line,
+# `ok   (…: skipped)`, and unittest's `… skipped 'reason'`.
+SKIP_PATTERN='^[[:space:]]*skip([^[:alnum:]]|$)|: skipped\)$|\.\.\. skipped'
+[ $# -gt 0 ] || { echo "run-parallel: no command given" >&2; exit 2; }
+logs=$(mktemp -d) || exit 1
+pids=()
+# Job control puts each command in its own process group, so an interrupt
+# reaches the suite and everything it started, not only its wrapper.
+set -m
+interrupt() {
+    local pid
+    for pid in "${pids[@]}"; do kill -TERM -- "-$pid" 2>/dev/null; done
+    rm -rf "$logs"
+    echo "run-parallel: interrupted"
+    exit 130
+}
+trap interrupt INT TERM HUP
+i=0
+for cmd in "$@"; do
+    # stdin from /dev/null: under job control a background read from the
+    # terminal would stop the suite, and wait with it.
+    ( start=$SECONDS; bash -c "$cmd" < /dev/null > "$logs/$i.log" 2>&1; rc=$?
+      echo "$rc $((SECONDS - start))" > "$logs/$i.rc" ) &
+    pids+=("$!")
+    i=$((i + 1))
+done
+wait "${pids[@]}"
+failed=0
+i=0
+for cmd in "$@"; do
+    # No status file means the command never reported one: a failure, never
+    # a pass.
+    read -r rc secs < "$logs/$i.rc" 2>/dev/null || { rc=missing; secs=?; }
+    if [ "$rc" = 0 ]; then
+        printf '  ok   %4ss  %s\n' "$secs" "$cmd"
+        grep -iE "$SKIP_PATTERN" "$logs/$i.log" | sed 's/^/    | /'
+    else
+        failed=1
+        printf '  FAIL %4ss  %s (exit %s)\n' "$secs" "$cmd" "$rc"
+        sed 's/^/    | /' "$logs/$i.log"
+    fi
+    i=$((i + 1))
+done
+rm -rf "$logs"
+exit "$failed"

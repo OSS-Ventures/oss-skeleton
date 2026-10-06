@@ -803,7 +803,7 @@ updates it without touching a project command.
 | Tests    | `make test`                    |
 | Coverage | `make coverage`                |
 | IaC      | `make iac` — `fmt -check` + `validate` |
-| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them; native, and the target CI's `harness` job runs |
+| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the regression suite as `HARNESS_SHARDS` shards (default 4; a whole number from 1 to 999 or refused, and no more than the suite has tests, or the surplus shards fail); native, and the target CI's `harness` job runs |
 | Harness under Linux | `make harness-linux` — `make harness` natively on a Linux host, and elsewhere in a digest-pinned `ubuntu:24.04` container: Docker required on a Mac, a refusal without it |
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
