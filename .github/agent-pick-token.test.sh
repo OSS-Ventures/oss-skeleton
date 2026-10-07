@@ -514,6 +514,95 @@ else
     ko "a malformed slot beside an exhausted one refuses, and sends neither as a fallback"
 fi
 
+echo "agent-pick-token — the alternate"
+
+# alt CASE N LABEL — the case exited 0 and wrote exactly one alternate, slot N
+# in both spellings (the secret-name suffix and the index), or none: both
+# empty when N is empty. `alternate=` alone cannot say "none", since slot 1's
+# suffix is empty too; alternate_index is what decides.
+alt() {
+    local case=$1 n=$2 suffix=""
+    [ -z "$n" ] || [ "$n" = 1 ] || suffix="_$n"
+    if [ "$(status_of "$case")" = 0 ] && output_has "$case" "alternate=$suffix" \
+            && output_has "$case" "alternate_index=$n" \
+            && [ "$(grep -c '^alternate=' "$TMP/cases/$case/output")" = 1 ] \
+            && [ "$(grep -c '^alternate_index=' "$TMP/cases/$case/output")" = 1 ]; then
+        ok "$3"
+    else
+        ko "$3 (output: $(tr '\n' ' ' < "$TMP/cases/$case/output"))"
+    fi
+}
+
+# Picks `low` (slot 2); of the others `tie-a` (0.30) outranks `far` (0.40)
+# and `high` (0.60), so the alternate is the next-best, not the next index.
+pick alt-ranked 0 high low far tie-a
+alt alt-ranked 4 "the alternate is the best-ranked usable slot after the pick"
+expect alt-ranked 0 2 false "naming an alternate leaves the pick itself unchanged"
+pick alt-one 0 far high "" ""
+alt alt-one 2 "an alternate of slot 2 is written as the suffix _2 and the index 2"
+pick alt-first 0 far low "" ""
+alt alt-first 1 "an alternate of slot 1 is written as the empty suffix and the index 1"
+pick alt-lone 0 low "" "" ""
+alt alt-lone "" "a lone slot has no alternate, and says so with an empty index"
+pick alt-exhausted 0 low exhausted "" ""
+alt alt-exhausted "" "an exhausted slot is never the alternate"
+pick alt-malformed 0 low 'x" -o "/tmp/x' "" ""
+alt alt-malformed "" "a malformed slot, never sent, is never the alternate"
+pick alt-dead 0 low e401 throttled slow
+alt alt-dead "" "a refused, throttled or unreachable slot is never the alternate beside a usable pick"
+# Two slots within the tie margin: whichever the run id picks, the other is
+# the alternate, so the two never coincide.
+pick alt-tie0 0 tie-a far tie-b ""
+pick alt-tie1 1 tie-a far tie-b ""
+if picked alt-tie0 1 && output_has alt-tie0 "alternate_index=3" \
+        && picked alt-tie1 3 && output_has alt-tie1 "alternate_index=1"; then
+    ok "within a tie, the alternate is the tied slot the run id did not pick"
+else
+    ko "within a tie, the alternate is the tied slot the run id did not pick"
+fi
+# Unmeasured: no ranking, so the run id picks among the rest.
+pick alt-unmeasured 0 unmeasured-missing low far ""
+if picked alt-unmeasured 1 && output_has alt-unmeasured "alternate_index=2"; then
+    ok "with a slot unmeasured, the alternate is chosen by run id among the other usable slots"
+else
+    ko "with a slot unmeasured, the alternate is chosen by run id among the other usable slots"
+fi
+# A fallback draws the alternate from the fallback pool — sent, not
+# exhausted — the non-refused tier first, then the refused one.
+pick alt-fallback 0 e404 exhausted e401 ""
+if output_has alt-fallback "fallback=true" && picked alt-fallback 1 \
+        && output_has alt-fallback "alternate_index=3"; then
+    ok "on a fallback with no other likely slot, the alternate is a refused one, never the exhausted"
+else
+    ko "on a fallback with no other likely slot, the alternate is a refused one, never the exhausted"
+fi
+pick alt-fallback-likely 0 e404 e401 throttled ""
+if picked alt-fallback-likely 1 && output_has alt-fallback-likely "alternate_index=3"; then
+    ok "on a fallback, another slot that may still work is the alternate before a refused one"
+else
+    ko "on a fallback, another slot that may still work is the alternate before a refused one"
+fi
+pick alt-fallback-lone 0 e404 exhausted "" ""
+alt alt-fallback-lone "" "on a fallback with no other sendable, non-exhausted slot, there is no alternate"
+if grep -qF "retries once on slot 4" "$TMP/cases/alt-ranked/summary" \
+        && grep -qF "retries once on no other slot" "$TMP/cases/alt-lone/summary"; then
+    ok "the job summary names the alternate, or that there is none"
+else
+    ko "the job summary names the alternate, or that there is none"
+fi
+pick alt-probe 0 low far "" "" --probe-only
+if ! grep -q '^alternate' "$TMP/cases/alt-probe/output"; then
+    ok "--probe-only chooses no alternate either"
+else
+    ko "--probe-only chooses no alternate either"
+fi
+pick alt-dead-all 0 exhausted exhausted2 "" ""
+if [ "$(status_of alt-dead-all)" = 1 ] && ! grep -q '^alternate' "$TMP/cases/alt-dead-all/output"; then
+    ok "a refusal names no alternate"
+else
+    ko "a refusal names no alternate"
+fi
+
 echo "agent-pick-token — the models probed"
 
 : > "$TMP/argv"
