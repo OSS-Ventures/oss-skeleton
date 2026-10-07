@@ -2042,3 +2042,99 @@ and moved into place, and a move that fails puts back the ones before it.
 The same change raised `final-verify`'s `make harness` steps from 30 to 45
 minutes and its jobs to 225 and 120: the `make harness` job of #52's own gate
 run took 25m39s on a GitHub runner, inside the 30 with little to spare.
+
+## `make harness` runs every suite at once, and the checker remembers
+
+Ported from the downstream-project, where the CI `harness` job had become the slowest
+gate by far and held every merge. The skeleton's own serial run was no better:
+`time make harness` on this machine took 30m06s before the change, the
+regression suite alone 1 273 s of it (`Ran … in` from its own output), on a
+host carrying other work.
+
+**Where the time went**, read with `cProfile` on the patch-reader mutants
+(one test, 100 mutants, 168 s under the profiler): PyYAML's pure-Python emitter dumping each
+mutant to text before the checker reads it (36 s), `shlex` re-lexing the same
+shell lines once per mutant (26 s), and one probe of the write boundary run in
+a fresh temporary file on every checker run (17 s), which no memo could hit.
+The checker already loaded with libyaml and kept `run_cases` and its YAML
+parses for the life of the interpreter; this change finishes the job:
+
+- the regression suite dumps with `CSafeDumper` when the PyYAML wheel carries
+  it, through a named Dumper rather than a wrapper around `yaml.safe_dump`,
+  which would nest once per run;
+- `command_words` and the boundary probe are kept for the life of the
+  interpreter, keyed on every input — the line and `ARTIFACT_DIRS`; the
+  boundary's text, the `agent-denied-names` beside it, the allowlist and the
+  path — and `command_words` hands each caller lists of its own;
+- the checker is compiled once, not once per mutant.
+
+The same test then took 35 s in a whole serial run of the suite on the same
+loaded host (`--durations`). Two tests pin the memo: a mutant warmed
+behind the clean workflow still fails and the clean one still passes after
+it, and a caller editing what `command_words` returned edits nothing shared;
+both fail against a memo keyed on less than its input.
+
+**Every suite at once.** `make harness` hands `HARNESS_SUITES` to
+`.github/scripts/run-parallel`, which runs each command in its own process
+group with stdin from `/dev/null`, prints one line per command and the whole
+log of each that failed, and exits 1 on any failure and 130 on an interrupt —
+INT, TERM or a hang-up, so a closed terminal orphans nothing — which it passes
+to every group. A passing command's log stays hidden except its skip lines:
+the suites say `SKIP …`, `skip …` or `ok (…: skipped)` when a check could not
+run here, and a hidden skip would read as a check that passed. The regression
+suite runs beside them as `HARNESS_SHARDS` shards, shard `i/n` the tests whose
+sorted-id index is `i` modulo `n`. The default, 4, is the vCPUs of a public
+repository's standard GitHub runner; a private repository's has 2, and the
+template makes projects private, so there four shards beside the other suites
+oversubscribe the runner — slower, not wrong. The knobs are refused rather
+than trusted: a `HARNESS_SHARDS` that is not a whole number from 1 to 999 stops
+before anything runs — unchecked, a bad value launched no shard and reported
+green — a shard that selects no test fails, saying the count exceeds the
+suite's tests, and the checker refuses a `#` inside `HARNESS_SUITES`, since
+make carries a comment across a continuation and one would silently drop every
+entry after it. The shards run `python3`, not `python3 -I`, which would drop
+the user site where an unprivileged `pip install pyyaml` lands — the reason
+`agent-workflows.test.sh` gives for the same choice. The runner itself is
+`HARNESS_RUN`, so the suite testing the recipe checks the 999 ceiling by
+counting what a fake runner is handed, and launches at most four real ones.
+Its inner `make` calls start clean — no `MAKEFLAGS`, no inherited
+`HARNESS_*` — since `make harness HARNESS_SHARDS=2` puts the value in
+`MAKEFLAGS`, where it beat every case's own; the suite re-runs itself under
+that environment to prove it.
+
+That is safe only while no suite writes a file another reads, so every suite
+was read for writes outside its temporary directory. One regression test wrote
+a probe into the real `.github/` for a few seconds, which every concurrent scan
+of `.github/` — the structural suite's among them — would have read; the probe
+is now virtual, the test asserts it never reaches the disk, and its twin
+without the probe passes. The downstream-project's other case, a suite rewriting
+`.claude/settings.json` beside the script reading it, does not exist here:
+`allowlist-reach.test.sh` works on fixtures. So every entry stands alone, and
+an entry joining two commands with `&&` is the way to serialise a pair that
+one day shares a file.
+
+Running everything at once also took away the idle CPU two suites had leaned
+on. The first `make harness-linux` of the change failed both under a load
+average near 78: the OpenRouter suite gave its fake server five seconds to
+bind, and `run-parallel.test.sh` sent its interrupt after a fixed second and
+timed its concurrency check with a clock. The server now gets up to a minute,
+returning as soon as it binds; the interrupt waits for files the commands
+write first, and concurrency is proven by a barrier three commands only pass
+together. The second failed in the regression suite: a step bounded at 30 s
+timed out on the same host. Every subprocess bound in the regression suite and
+the structural checker is now one `HANG_TIMEOUT` of 600 s, a guard against a
+hang and not a measure of how long a step takes, and the plan-epic suite's
+lone 60 s bound went to 600 with them.
+
+Measured on this machine, as `time make harness` on the tree that landed,
+all green: 4m07s, against the 30m06s above, and 7m35s and 7m47s on earlier
+runs of the change — all on a host whose load average moved between 8 and 78
+over the afternoon, so the ratio is the finding and no figure is a
+benchmark. `make harness-linux` took 27m05s there, in Docker on the same host.
+
+**The review's patch-readers run at `high`, six at most.** A downstream-project run spawned
+18 readers at `xhigh` for one review and hit the subscription's session limit
+with no review written. A reader reads and reports; the reviewer, still at
+`xhigh`, judges. The review prompt now splits a long patch into at most six
+parts of about equal size, whole lots in each, and the structural suite pins
+both the effort and the cap.
