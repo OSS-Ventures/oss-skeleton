@@ -3,7 +3,7 @@
   "toolchain": {
     "profiles": {
       "base": [],
-      "fallback": []
+      "referee": []
     }
   },
   "command_permissions": {

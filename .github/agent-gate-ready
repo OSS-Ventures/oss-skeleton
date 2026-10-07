@@ -5,19 +5,21 @@
 # Kept a script so the workflow checker can require this exact call and the
 # regression suite can run it.
 #
-# Seven refusals, in this order, each a `problem=` line on $GITHUB_OUTPUT, a
+# Eight refusals, in this order, each a `problem=` line on $GITHUB_OUTPUT, a
 # `refused:` line on stderr and exit 1:
 #   1. `make -s gate-ready` fails: the project gate still holds placeholders,
 #      so gate.yml would skip `make all` on the pull request and report
 #      success without running it;
+#   1b. `make gate-targets` names a target .github/agent-gate-units refuses,
+#      which the final gate would refuse only after the model had run;
 #   2. .github/agent-allowed-paths grants no path: the write boundary in
 #      `publish` would refuse every path of the patch after the model ran;
 #   3. the implementer job this run would start is not TOOLCHAIN_READY — its
 #      `AGENT_TOOLCHAIN`, mirrored on `route`, is still the shipped
 #      `placeholder`, or anything else;
 #   3b. review before publish's own toolchains are not TOOLCHAIN_READY: the
-#      final gate's (`final-verify`, `final-verify-conflict`, mirrored as
-#      AGENT_TOOLCHAIN_FINAL) on every run, and the referees' and the
+#      final gate's legs (`final-verify-gate`, `final-verify-fallback`,
+#      `final-verify-conflict-gate`, mirrored as AGENT_TOOLCHAIN_FINAL) on every run, and the referees' and the
 #      conflict resolver's (AGENT_TOOLCHAIN_REFEREE) unless CYCLES is `0`,
 #      the kill switch under which neither runs;
 #   4. a RED run is owed — REPRODUCTION=true for one issue, or any RED_LOTS
@@ -64,6 +66,13 @@ if ! not_ready=$(make -s gate-ready 2>&1); then
   refuse "the project gate is not filled in ($(printf '%s' "$not_ready" | head -1)), so gate.yml would skip \`make all\` on the pull request and report success without running it"
 fi
 
+# The final gate runs one leg per target `make all` runs, and refuses a name
+# that is not a plain make target only once the model has run: the same check
+# here, from the same script, costs no model time.
+if ! units=$(make -s --no-print-directory gate-targets | bash .github/agent-gate-units 2>&1); then
+  refuse "the final gate cannot run one leg per target \`make all\` runs ($(printf '%s' "$units" | head -1)); rename the target in PARALLEL"
+fi
+
 [ -f "$ALLOWED_PATHS" ] || refuse "$ALLOWED_PATHS is missing, so the write boundary would refuse every path of the patch"
 # agent-write-boundary's own reading of the file: a comment stripped, blanks
 # dropped, and whatever is left is a grant.
@@ -99,7 +108,7 @@ esac
 # gate on every run, the referees and the conflict resolver unless the kill
 # switch (CYCLES=0) turns them off. An unknown CYCLES needs them, which is the
 # side that refuses.
-[ "${AGENT_TOOLCHAIN_FINAL:-}" = "$TOOLCHAIN_READY" ] || refuse "the \`final-verify\` and \`final-verify-conflict\` jobs' toolchain is not set up (AGENT_TOOLCHAIN_FINAL is not \`$TOOLCHAIN_READY\`), so the final gate could not run what gate.yml runs; add the project's toolchain to both jobs and set AGENT_TOOLCHAIN on them and AGENT_TOOLCHAIN_FINAL on \`route\`"
+[ "${AGENT_TOOLCHAIN_FINAL:-}" = "$TOOLCHAIN_READY" ] || refuse "the final gate's legs' toolchain (\`final-verify-gate\`, \`final-verify-fallback\`, \`final-verify-conflict-gate\`) is not set up (AGENT_TOOLCHAIN_FINAL is not \`$TOOLCHAIN_READY\`), so the final gate could not run what gate.yml runs; add the project's toolchain to .skeleton/project.json's \`base\` and \`gate\` profiles and run make skeleton-render"
 if [ "${CYCLES:-}" != 0 ]; then
   [ "${AGENT_TOOLCHAIN_REFEREE:-}" = "$TOOLCHAIN_READY" ] || refuse "the referee and \`conflict-resolve\` jobs' toolchain is not set up (AGENT_TOOLCHAIN_REFEREE is not \`$TOOLCHAIN_READY\`), so a referee could not run the tests its fixes need; add the project's toolchain to \`referee-c1\`, \`referee-c2\`, \`referee-c3\` and \`conflict-resolve\` and set AGENT_TOOLCHAIN on them and AGENT_TOOLCHAIN_REFEREE on \`route\`, or set AGENT_REVIEW_MAX_CYCLES to 0"
 fi

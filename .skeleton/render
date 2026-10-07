@@ -42,7 +42,7 @@ no key anywhere that this header does not list:
       "toolchain": {"profiles": {
         "base": [<step>, ...],                 required
         "gate" | "implementer" | "opencode" |
-        "referee" | "fallback": [<step>, ...]   each optional
+        "referee": [<step>, ...]               each optional
       }},
       "command_permissions": {                 optional, each kind optional
         "test": [<prefix>, ...], "build": [...], "lint": [...]
@@ -51,19 +51,17 @@ no key anywhere that this header does not list:
 
 ROLES names the roles a template can place, ROLE_PROFILES the profiles each
 renders, in order. Most roles render `base` followed by their own profile: it
-adds to base and replaces nothing, and an absent one means base alone. Two do
-not. `final` — final-verify and final-verify-conflict — renders `base` then
-`gate`, exactly what gate.yml's gate job runs, so there is no `final` profile
-to drift from it: a config holding one is refused (RETIRED_PROFILES). And
-`fallback` renders its own profile alone: it runs after the candidate's code,
-after a clean that keeps what the setup actions put outside the tree on PATH.
-ROLE_IF is the `if:` the renderer puts on every step of a role (the config can
-never set one).
+adds to base and replaces nothing, and an absent one means base alone. One
+does not. `final` — every leg of the final gate, the fallback's and the
+conflict path's included — renders `base` then `gate`, exactly what gate.yml's
+gate job runs, so there is no `final` profile to drift from it: a config
+holding one is refused (RETIRED_PROFILES). A `fallback` profile is refused the
+same way: the fallback gates on fresh runners, each set up by `base` and
+`gate`, so nothing is left for one to reinstall. ROLE_IF is the `if:` the
+renderer puts on every step of a role (the config can never set one).
 
-Two rules hold for the profiles those two roles render, because they run on
-the runner that gates the candidate. RUN_ONLY_PROFILES (`fallback`) hold run
-steps only: nothing the project names runs as an action after model-written
-code. NO_CACHE_PROFILES (`base`, `gate`, `fallback`) turn on no cache — no
+The profiles `final` renders run on the runners that gate the candidate, so
+NO_CACHE_PROFILES (`base`, `gate`) turn on no cache — no
 `uses` of `actions/cache` or a sub-action of it, in any letter case, and no
 `with` key in CACHE_WITH_KEYS (`cache`, `cache-dependency-path`, matched
 case-insensitively) — since a cache saved after the candidate's code ran would
@@ -117,7 +115,7 @@ at a marker indented by zero:
 
 `toolchain-<role>`, one per role in ROLES (`toolchain-gate`,
 `toolchain-implementer`, `toolchain-opencode`, `toolchain-referee`,
-`toolchain-final`, `toolchain-fallback`): the role's steps — its
+`toolchain-final`): the role's steps — its
 ROLE_PROFILES, in order — as YAML sequence items, put the marker where a step
 would go. Per step, keys in this order, each present only when it applies:
 
@@ -135,7 +133,7 @@ No line at all when the role has no step.
 
 `flag-toolchain-<role>`, one per role (`flag-toolchain-gate`,
 `flag-toolchain-implementer`, `flag-toolchain-opencode`,
-`flag-toolchain-referee`, `flag-toolchain-final`, `flag-toolchain-fallback`):
+`flag-toolchain-referee`, `flag-toolchain-final`):
 one line, the job env entry the slot owns, key included —
 
     AGENT_TOOLCHAIN: "configured"     the role's steps non-empty
@@ -196,27 +194,27 @@ import unicodedata
 
 SCHEMA_VERSION = 1
 BASE_PROFILE = "base"
-ROLES = ("gate", "implementer", "opencode", "referee", "final", "fallback")
-# The profiles each role renders, in order. `final` is final-verify's: it runs
-# what gate.yml's gate job runs, so it has no profile of its own. `fallback`
-# runs after the candidate's code, so base's actions are not run again there.
+ROLES = ("gate", "implementer", "opencode", "referee", "final")
+# The profiles each role renders, in order. `final` is the final gate's legs':
+# they run what gate.yml's gate job runs, so it has no profile of its own.
 ROLE_PROFILES = types.MappingProxyType({
     "gate": (BASE_PROFILE, "gate"), "implementer": (BASE_PROFILE, "implementer"),
     "opencode": (BASE_PROFILE, "opencode"), "referee": (BASE_PROFILE, "referee"),
-    "final": (BASE_PROFILE, "gate"), "fallback": ("fallback",),
+    "final": (BASE_PROFILE, "gate"),
 })
-PROFILES = (BASE_PROFILE, "gate", "implementer", "opencode", "referee", "fallback")
+PROFILES = (BASE_PROFILE, "gate", "implementer", "opencode", "referee")
 RETIRED_PROFILES = types.MappingProxyType({
     "final": "final-verify reuses `gate`: it must run what gate.yml's gate job runs, "
              "so `toolchain-final` renders `base` then `gate`",
+    "fallback": "the final gate's fallback runs on fresh runners, each set up by `base` then `gate` "
+                "as every leg of the gate is, so there is no clean for it to reinstall after; "
+                "delete it, and move a step it still needs into `gate`",
 })
-# The roles rendered into final-verify and final-verify-conflict, and so the
-# profiles that may hold no cache: a cache saved after the candidate's code ran
-# would be restored by later runs, on trees nobody reviewed.
-GATE_JOB_ROLES = ("final", "fallback")
+# The roles rendered into the final gate's legs, and so the profiles that may
+# hold no cache: a cache saved after the candidate's code ran would be
+# restored by later runs, on trees nobody reviewed.
+GATE_JOB_ROLES = ("final",)
 NO_CACHE_PROFILES = tuple(p for p in PROFILES if any(p in ROLE_PROFILES[r] for r in GATE_JOB_ROLES))
-# Profiles that run after the candidate is applied: run steps only.
-RUN_ONLY_PROFILES = ("fallback",)
 CACHE_WITH_KEYS = ("cache", "cache-dependency-path")
 CACHE_OFF = "false"
 CACHE_ACTION = "actions/cache"
@@ -234,7 +232,6 @@ TAG_MAJOR_RE = re.compile(r"v?(\d+)")
 PERMISSION_KINDS = ("test", "build", "lint")
 ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
-    "fallback": "failure() && steps.fallback.outcome == 'success'",
 })
 ROUTE_TOOLCHAIN_MIRRORS = types.MappingProxyType({
     "agent": "implementer", "opencode": "opencode", "epic": "implementer",
@@ -471,9 +468,6 @@ def default_cache_problem(step):
 
 
 def _check_profile_rules(name, step, path, where):
-    if name in RUN_ONLY_PROFILES and "uses" in step:
-        _fail(path, where, "`uses` is refused in `%s`: it runs after the candidate's code, where only run "
-                           "steps may follow (the setup actions run before the apply stay on PATH)" % name)
     problem = cache_problem(step) if name in NO_CACHE_PROFILES else None
     if problem:
         _fail(path, "%s.%s" % (where, problem[0]),

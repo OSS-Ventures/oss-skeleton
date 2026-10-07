@@ -20,11 +20,12 @@
           "cwd": "web"
         }
       ],
-      "fallback": [
+      "gate": [
         {
-          "uses": "actions/setup-node",
-          "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
-          "tag": "v4.4.0"
+          "run": [
+            "npm ci"
+          ],
+          "cwd": "web"
         }
       ]
     }
