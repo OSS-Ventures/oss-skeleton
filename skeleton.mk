@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all doctor gate-ready harness harness-linux skeleton-render lot lot-list lot-remove check-docs check-actions
+.PHONY: all doctor gate-ready gate-targets gate-flags harness harness-linux skeleton-render lot lot-list lot-remove check-docs check-actions
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -34,6 +34,18 @@ all:
 gate-ready:
 	@test -z "$(UNFILLED_IN_GATE)" || { \
 		printf 'gate not ready — still placeholders: %s\n' "$(UNFILLED_IN_GATE)" >&2; exit 1; }
+
+## gate-targets: the targets `all` runs, one per line, read off PARALLEL as
+## `all` reads it — the units the agent lane's final gate runs a runner each
+## (docs/agent-loop.md, the final gate's section).
+gate-targets:
+	@printf '%s\n' $(PARALLEL)
+
+## gate-flags: the flags `all` runs its targets with — output sync where make
+## has it, and -j$(JOBS) — so a leg of the agent lane's final gate runs its
+## one target as `all` would, with nothing of the skeleton's in its variables.
+gate-flags:
+	@printf '%s\n' '$(OUTPUT_SYNC) -j$(JOBS)'
 
 ## doctor: is this clone set up? Exits 1 and prints the lines to run when not.
 ## Setup, not gate — deliberately outside `all` (AGENTS.md § Setup).
@@ -96,6 +108,7 @@ HARNESS_SUITES = \
 	"bash .github/agent-review-render.test.sh" \
 	"bash .github/agent-review-decide.test.sh" \
 	"bash .github/agent-close-done-issues.test.sh" \
+	"bash .github/agent-gate-units.test.sh" \
 	"bash .github/scripts/harness-linux.test.sh" \
 	"bash .github/scripts/run-parallel.test.sh" \
 	"bash .github/scripts/harness-shards.test.sh" \

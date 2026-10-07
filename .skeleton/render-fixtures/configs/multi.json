@@ -44,10 +44,6 @@
           "with": {"path": "~/.npm", "key": "npm-referee", "cache-dependency-path": "web/package-lock.json"}
         },
         {"name": "Warm the test cache", "run": ["npx vitest --run --passWithNoTests related"], "cwd": "web"}
-      ],
-      "fallback": [
-        {"name": "Reinstall the web app after the clean", "run": ["npm ci"], "cwd": "web"},
-        {"name": "Reinstall the API after the clean", "run": ["python -m pip install -r requirements.txt"], "cwd": "api"}
       ]
     }
   },
