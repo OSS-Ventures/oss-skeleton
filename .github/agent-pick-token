@@ -22,8 +22,17 @@
 # Outputs: slot= one of "" (slot 1), _2, _3, _4 — the suffix of the secret
 #          name CLAUDE_CODE_OAUTH_TOKEN{slot}, never a token;
 #          slot_index=1|2|3|4 — the same slot as a plain number, which
-#          agent-diagnose records as AGENT_TOKEN_SLOT; reserve=true|false;
-#          fallback=true|false; and on refusal problem=<text> with exit 1.
+#          agent-diagnose records as AGENT_TOKEN_SLOT;
+#          alternate= and alternate_index= — another slot in the same two
+#          spellings, the best-ranked one other than `slot` from the pool the
+#          pick was drawn from (the usable slots, or on a fallback the
+#          sendable, non-exhausted ones, the non-refused first), both empty
+#          when that pool holds no other slot: the one a review retries on
+#          after its model step hit a usage limit (docs/agent-loop.md
+#          § Subscription token rotation). alternate_index decides whether
+#          there is one — `alternate` is empty for slot 1 too;
+#          reserve=true|false; fallback=true|false; and on refusal
+#          problem=<text> with exit 1.
 #
 # The probe ranks slots; it does not gate the lane. A slot is usable when
 # every required model answered 200, and ranked by the highest utilisation
@@ -407,17 +416,18 @@ write_summary() {
     } >> "$GITHUB_STEP_SUMMARY"
 }
 
-# Candidates, by slot number: when every usable slot is measured, those within
-# TIE_MARGIN of the lowest score; otherwise every usable slot, because an
-# unmeasured slot cannot be ranked against the others.
+# candidates [SLOTS] — of SLOTS (the usable slots by default), by slot
+# number: when every usable slot is measured, those within TIE_MARGIN of the
+# lowest score among SLOTS; otherwise all of SLOTS, because an unmeasured
+# slot cannot be ranked against the others.
 candidates() {
-    local slot min
+    local pool=${1-$USABLE} slot min
     if [ "$MEASURED_ALL" != true ]; then
-        printf '%s' "$USABLE"
+        printf '%s' "$pool"
         return 0
     fi
-    min=$(for slot in $USABLE; do get_slot SCORE "$slot"; echo; done | sort -n | head -1)
-    for slot in $USABLE; do
+    min=$(for slot in $pool; do get_slot SCORE "$slot"; echo; done | sort -n | head -1)
+    for slot in $pool; do
         if awk -v s="$(get_slot SCORE "$slot")" -v m="$min" -v t="$TIE_MARGIN" \
                 'BEGIN { exit !(s + 0 <= m + t + 1e-9) }'; then
             printf ' %s' "$slot"
@@ -459,8 +469,31 @@ by_run_id() {
     echo $list | cut -d' ' -f"$index"
 }
 
+# without CHOSEN LIST — LIST with CHOSEN taken out.
+without() {
+    local chosen=$1 slot
+    for slot in $2; do [ "$slot" = "$chosen" ] || printf ' %s' "$slot"; done
+}
+
+# alternate CHOSEN — the best-ranked slot other than CHOSEN, from the pool
+# the pick was drawn from: among the usable slots ranked as the pick ranks
+# them; or, on a fallback, by run id among the other fallback slots, the
+# non-refused tier first. Empty when there is none. A review that ran out of
+# its plan mid-run retries once on it.
+alternate() {
+    local chosen=$1 pool
+    if [ -n "$USABLE" ]; then
+        pool=$(without "$chosen" "$USABLE")
+        [ -z "$pool" ] || by_run_id "$(candidates "$pool")"
+        return 0
+    fi
+    pool=$(without "$chosen" "$(fallback_slots likely)")
+    [ -n "$pool" ] || pool=$(without "$chosen" "$(fallback_slots refused)")
+    [ -z "$pool" ] || by_run_id "$pool"
+}
+
 choose() {
-    local list chosen score reserve=false fallback=false refused_only=false
+    local list chosen score alt reserve=false fallback=false refused_only=false
     : "${GITHUB_OUTPUT:?GITHUB_OUTPUT must be set outside --probe-only}"
     [ -n "$CONFIGURED" ] || refuse "no usable subscription token: none is configured"
     if [ -n "$USABLE" ]; then
@@ -492,13 +525,22 @@ choose() {
             echo "Chose slot $chosen at score $score, at or above the reserve threshold of $(awk -v r="$RESERVE_THRESHOLD" 'BEGIN { print r * 100 }') %."
         } >> "$GITHUB_STEP_SUMMARY"
     fi
+    alt=$(alternate "$chosen")
     if [ "$chosen" = 1 ]; then echo "slot=" >> "$GITHUB_OUTPUT"
     else echo "slot=_$chosen" >> "$GITHUB_OUTPUT"
     fi
     echo "slot_index=$chosen" >> "$GITHUB_OUTPUT"
+    if [ -z "$alt" ] || [ "$alt" = 1 ]; then echo "alternate=" >> "$GITHUB_OUTPUT"
+    else echo "alternate=_$alt" >> "$GITHUB_OUTPUT"
+    fi
+    echo "alternate_index=$alt" >> "$GITHUB_OUTPUT"
     echo "reserve=$reserve" >> "$GITHUB_OUTPUT"
     echo "fallback=$fallback" >> "$GITHUB_OUTPUT"
-    echo "chose slot $chosen of candidates:$list"
+    echo "chose slot $chosen of candidates:$list; alternate ${alt:-none}"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || {
+        echo
+        echo "Chose slot $chosen; a review that hits a usage limit retries once on ${alt:+slot }${alt:-no other slot (none is usable)}."
+    } >> "$GITHUB_STEP_SUMMARY"
 }
 
 classify_all

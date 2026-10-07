@@ -1794,9 +1794,15 @@ model: its closing lines, and for an epic the lots not built with their reasons,
 under a caution when the epic is only partly built.
 
 A pull request is opened as a **draft** when the OpenCode implementer built it,
-since that path has not run live, when the run did not finish, and when review
-before publish did not complete — the draft is the human's to promote with
-`gh pr ready` once they have read why.
+since that path has not run live, when the run did not finish, when review
+before publish did not complete, and when `publish` built it on a default
+branch no gate ran on — re-parented there because that branch changed a
+workflow while the run was in flight, which the App token could not have
+pushed otherwise, or because it gained a migration the patch's own number
+collided with, the patch's migrations renumbered above it
+(`docs/agent-loop.md` § The final gate, on the default branch being
+published, and § Append-only migration directories). The draft is the human's
+to promote with `gh pr ready` once they have read why.
 
 **The gate runs twice, once before the pull request exists.** `final-verify`
 runs `gate.yml`'s commands — its `make harness`, its `make all` once `make
