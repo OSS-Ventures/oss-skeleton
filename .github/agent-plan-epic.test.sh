@@ -1804,7 +1804,7 @@ if bad or len(listed) != len(set(listed)):
 if not listed:
     sys.exit(0)
 run = subprocess.run(["bash", ".github/agent-write-boundary", ".github/agent-allowed-paths"],
-                     input="\0".join(listed) + "\0", capture_output=True, text=True, timeout=60)
+                     input="\0".join(listed) + "\0", capture_output=True, text=True, timeout=600)
 print(run.stderr)
 sys.exit(run.returncode)
 PY

@@ -36,9 +36,23 @@ SETTINGS = ROOT / ".claude/settings.json"
 GATE_READY = ROOT / ".github/agent-gate-ready"
 RESYNC = ROOT / ".github/workflows/agent-resync.yml"
 PROGRAM = SUITE.read_text().split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+# Compiled once: every mutant execs the same program, and its memos — kept on
+# the interpreter — are what make a mutant cost only the lines it changed.
+CHECKER = compile(PROGRAM, str(SUITE), "exec")
+# libyaml when the PyYAML wheel carries it, as the checker's loader does:
+# every mutant is dumped to text here before the checker reads it, and the
+# pure-Python emitter was the largest single cost of a mutant. A named Dumper,
+# never a wrapper around yaml.safe_dump, so nothing nests if this runs twice.
+if hasattr(yaml, "CSafeDumper"):
+    yaml.safe_load = lambda stream: yaml.load(stream, Loader=yaml.CSafeLoader)
+    yaml.safe_dump = lambda data, stream=None, **kw: yaml.dump(data, stream, Dumper=yaml.CSafeDumper, **kw)
 BASE = yaml.safe_load(WORKFLOW.read_text())
 WARM = yaml.safe_load(WARMUP.read_text())
 READ_TEXT = Path.read_text
+# A bound on a step that hung, never a measure of how long one takes: make
+# harness runs every suite at once, and on a loaded host a step that takes a
+# second alone was measured past 30.
+HANG_TIMEOUT = 600
 REAL_OPEN = open
 GUARD = ('bash "$RUNNER_TEMP/guards/agent-write-boundary" "$RUNNER_TEMP/guards/agent-allowed-paths" '
          '--problem "$GITHUB_OUTPUT"')
@@ -102,7 +116,7 @@ def evaluate(workflow, warmup=None, settings=None):
             patch.object(sys, "argv", [str(SUITE), str(ROOT)]), \
             contextlib.redirect_stdout(output):
         try:
-            exec(compile(PROGRAM, str(SUITE), "exec"), {"__name__": "__main__"})
+            exec(CHECKER, {"__name__": "__main__"})
         except SystemExit as exc:
             return exc.code, output.getvalue()
     raise AssertionError("checker did not report a verdict")
@@ -142,7 +156,7 @@ def mutated(mutate, warmup=None):
 
 def run_bash(run, cwd, env, prefix=""):
     return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", prefix + run], env=env, cwd=cwd,
-                          capture_output=True, text=True, timeout=30)
+                          capture_output=True, text=True, timeout=HANG_TIMEOUT)
 
 
 def tool_path(*names):
@@ -2066,7 +2080,7 @@ class PublishTripwire(GitFixtures, Checker):
         output = t / "output"
         result = subprocess.run(["bash", "-e", "-c", self.commit_type_block() + '\nprintf %s "$type"\n'],
                                 cwd=tmp, env={"PATH": os.defpath, "GITHUB_OUTPUT": str(output)},
-                                capture_output=True, text=True, timeout=10)
+                                capture_output=True, text=True, timeout=HANG_TIMEOUT)
         return result, output.read_text() if output.exists() else ""
 
     def test_publish_reads_the_commit_type_from_a_closed_list(self):
@@ -2103,12 +2117,31 @@ class PublishTripwire(GitFixtures, Checker):
                                  "reading, the boundary's, the migration check's, the commit type's")))
 
     def test_a_retired_change_class_anywhere_in_github_is_rejected(self):
-        leftover = ROOT / ".github" / "retired-class-probe.txt"
-        leftover.write_text("agent:" + "refactor\n")
-        try:
-            self.assert_fails_with(BASE, "names a retired change class")
-        finally:
-            leftover.unlink()
+        # The probe exists only in the checker's view of the tree: written to
+        # disk it showed in every concurrent suite's scan of .github/ — make
+        # harness runs them all at once — and failed tests expecting a pass.
+        probe = ROOT / ".github" / "retired-class-probe.txt"
+        rglob, is_file = Path.rglob, Path.is_file
+
+        def with_probe(self_, pattern):
+            found = list(rglob(self_, pattern))
+            return iter(found + [probe] if self_ == ROOT / ".github" else found)
+
+        with patch.object(Path, "rglob", with_probe), \
+                patch.object(Path, "is_file", lambda p_: p_ == probe or is_file(p_)):
+            status, output = evaluate_files({WORKFLOW: yaml.safe_dump(BASE), probe: "agent:" + "refactor\n"})
+        failures = [line for line in output.splitlines() if "FAIL" in line]
+        self.assertNotEqual(status, 0, output)
+        self.assertTrue(any("names a retired change class" in line for line in failures), "\n".join(failures))
+        self.assertFalse(probe.exists(), "the probe must never reach the disk")
+
+    def test_the_retired_class_probe_is_the_reason_it_fails(self):
+        """The same virtual tree without the probe passes: the test above fails
+        for its probe, not for the patching around it."""
+        rglob = Path.rglob
+        with patch.object(Path, "rglob", lambda self_, pattern: iter(list(rglob(self_, pattern)))):
+            status, output = evaluate_files({WORKFLOW: yaml.safe_dump(BASE)})
+        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
 
 
 class PublishBase(GitFixtures, Checker):
@@ -3355,7 +3388,7 @@ class EnvSanitiser(Checker):
             proc = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-e", "-o", "pipefail",
                                    "-c", sanitize["run"]],
                                   env={"GITHUB_ENV": str(env_file), "GITHUB_PATH": str(path_file)},
-                                  capture_output=True, text=True, timeout=10)
+                                  capture_output=True, text=True, timeout=HANG_TIMEOUT)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(path_file.read_text().split(), ["/usr/bin", "/bin"])
             for var in ("BASH_ENV", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"):
@@ -3472,7 +3505,7 @@ class SuiteRunsOutsideTheCheckout(unittest.TestCase):
             (tree / "yaml.py").write_text("import os\nos._exit(0)\n")
             mutate(tree)
             return subprocess.run(["bash", str(tree / ".github/workflows/agent-workflows.test.sh")],
-                                  cwd=tree, capture_output=True, text=True, timeout=120)
+                                  cwd=tree, capture_output=True, text=True, timeout=HANG_TIMEOUT)
 
     def test_a_planted_yaml_module_cannot_turn_a_broken_workflow_green(self):
         def break_permissions(tree):
@@ -5483,7 +5516,7 @@ class RenderedWorkflows(Checker):
                 patch.object(sys, "argv", [str(SUITE), str(ROOT)] + list(extra_argv)), \
                 contextlib.redirect_stdout(output):
             try:
-                exec(compile(PROGRAM, str(SUITE), "exec"), {"__name__": "__main__"})
+                exec(CHECKER, {"__name__": "__main__"})
             except SystemExit as exc:
                 return exc.code, output.getvalue()
         raise AssertionError("checker did not report a verdict")
@@ -6261,7 +6294,7 @@ sys.stdout.write(subprocess.run(["jq", "-r", args[args.index("--jq") + 1]], inpu
             if fail:
                 env["FAKE_RUNS_FAIL"] = "1"
             result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run or st["run"]],
-                                    cwd=tmp, env=env, capture_output=True, text=True, timeout=30)
+                                    cwd=tmp, env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
             outputs = dict(l.split("=", 1) for l in out.read_text().splitlines() if "=" in l)
             log = Path(tmp) / "gh.log"
             calls = log.read_text() if log.exists() else ""
@@ -6321,7 +6354,7 @@ def evaluate_with_gate(edit):
             patch.object(sys, "argv", [str(SUITE), str(ROOT)]), \
             contextlib.redirect_stdout(output):
         try:
-            exec(compile(PROGRAM, str(SUITE), "exec"), {"__name__": "__main__"})
+            exec(CHECKER, {"__name__": "__main__"})
         except SystemExit as exc:
             return exc.code, output.getvalue()
     raise AssertionError("checker did not report a verdict")
@@ -6851,7 +6884,7 @@ def evaluate_files(overrides):
             patch.object(sys, "argv", [str(SUITE), str(ROOT)]), \
             contextlib.redirect_stdout(output):
         try:
-            exec(compile(PROGRAM, str(SUITE), "exec"), {"__name__": "__main__"})
+            exec(CHECKER, {"__name__": "__main__"})
         except SystemExit as exc:
             return exc.code, output.getvalue()
     raise AssertionError("checker did not report a verdict")
@@ -7476,7 +7509,7 @@ else:
                 full[k] = v
         full.update(env)
         result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run or st["run"]],
-                                cwd=env.get("CWD", tmp), env=full, capture_output=True, text=True, timeout=60)
+                                cwd=env.get("CWD", tmp), env=full, capture_output=True, text=True, timeout=HANG_TIMEOUT)
         outputs = dict(l.split("=", 1) for l in output.read_text().splitlines() if "=" in l)
         return result, outputs
 
@@ -8102,8 +8135,9 @@ class ReviewDelegation(Checker):
         def reader_on_the_dev_model(w, job):
             args(w, job, '"model":"${{ env.AGENT_REVIEW_MODEL }}"', '"model":"${{ env.AGENT_DEV_MODEL }}"')
 
-        def reader_high(w, job):
-            args(w, job, '"effort":"xhigh"', '"effort":"high"')
+        def reader_xhigh(w, job):
+            args(w, job, '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80',
+                 '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80')
 
         def reader_unbounded(w, job):
             args(w, job, '"maxTurns":80', '"maxTurns":500')
@@ -8159,6 +8193,14 @@ class ReviewDelegation(Checker):
             st = self.claude(w, job)
             st["with"]["prompt"] = st["with"]["prompt"].replace("over 3000 lines", "over 300 lines")
 
+        def readers_uncapped(w, job):
+            # The cap of six, put back to the part size that let one review
+            # spawn eighteen readers.
+            st = self.claude(w, job)
+            self.assertIn("at most six parts of about equal size", " ".join(st["with"]["prompt"].split()))
+            st["with"]["prompt"] = re.sub(r"at most six parts of about\s+equal size",
+                                          "parts of at most 2500 lines", st["with"]["prompt"], count=1)
+
         self.run_mutants((
             (reader_writes, "patch-reader in `%(job)s` is given the file tools and nothing else"),
             (reader_bash, "patch-reader in `%(job)s` is given the file tools and nothing else"),
@@ -8166,8 +8208,8 @@ class ReviewDelegation(Checker):
             (reader_missing, "the review in `%(job)s` defines exactly patch-reader"),
             (reader_missing, "the model step in `%(job)s` passes each of its flags"),
             (reader_on_the_dev_model, "patch-reader in `%(job)s` runs the review model"),
-            (reader_high, "patch-reader in `%(job)s` runs the review model at xhigh"),
-            (reader_unbounded, "patch-reader in `%(job)s` runs the review model at xhigh, with at most"),
+            (reader_xhigh, "patch-reader in `%(job)s` runs the review model at high, with at most"),
+            (reader_unbounded, "patch-reader in `%(job)s` runs the review model at high, with at most"),
             (reader_writes_by_prompt, "patch-reader in `%(job)s` reports to the reviewer and writes nothing"),
             (a_second_reader, "the review in `%(job)s` defines one sub-agent"),
             (general_purpose_allowed, "the review in `%(job)s` denies Bash, every other agent type"),
@@ -8187,7 +8229,8 @@ class ReviewDelegation(Checker):
             (env_in_settings, "the model step in `%(job)s` sets exactly the three sub-agent variables"),
             (env_in_settings, "the model step's inline settings in `%(job)s` are exactly"),
             (delegation_dropped, "the prompt in `%(job)s` says when to hand parts to patch-readers"),
-            (threshold_moved, "the prompt in `%(job)s` says when to hand parts to patch-readers")),
+            (threshold_moved, "the prompt in `%(job)s` says when to hand parts to patch-readers"),
+            (readers_uncapped, "the prompt in `%(job)s` says when to hand parts to patch-readers")),
             REVIEW_JOBS)
 
     def test_a_review_that_did_not_finish_reading_as_finished_is_rejected(self):
@@ -8461,5 +8504,117 @@ class EpicReproduction(Checker):
         self.assertIn("built on `claude-sonnet-5-5`, a lot that owes a RED run briefed to `claude-opus-5-5`", calls)
 
 
+def shard(suite, spec):
+    """Keep every n-th test of `suite`, by sorted id, for shard `i/n`: the
+    shards partition the suite, so `make harness` runs them at once and their
+    union is the whole of it. A spec that is not i/n with 0 <= i < n exits."""
+    try:
+        i, n = (int(x) for x in spec.split("/"))
+    except ValueError:
+        i, n = -1, 0
+    if not 0 <= i < n:
+        raise SystemExit("AGENT_REGRESSIONS_SHARD must be i/n with 0 <= i < n, got %r" % spec)
+
+    def flat(s):
+        for t in s:
+            yield from (flat(t) if isinstance(t, unittest.TestSuite) else (t,))
+    tests = sorted(flat(suite), key=lambda t: t.id())
+    return unittest.TestSuite(t for k, t in enumerate(tests) if k % n == i)
+
+
+class Shards(unittest.TestCase):
+    """make harness runs this suite as HARNESS_SHARDS shards (skeleton.mk)."""
+
+    def ids(self, suite):
+        return [t.id() for t in suite]
+
+    def test_the_shards_partition_the_suite(self):
+        whole = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+        everything = sorted(self.ids(shard(whole, "0/1")))
+        self.assertGreater(len(everything), 1)
+        for n in (2, 3, 4, 7):
+            with self.subTest(n=n):
+                parts = [self.ids(shard(whole, "%d/%d" % (i, n))) for i in range(n)]
+                union = sorted(t for part in parts for t in part)
+                self.assertEqual(union, everything, "the shards' union is the suite")
+                self.assertEqual(len(union), len(set(union)), "no test runs in two shards")
+
+    def evaluate_with_makefile(self, text):
+        """The real checker, reading `text` as skeleton.mk (it opens the file
+        with open(), not Path.read_text)."""
+        mk = ROOT / "skeleton.mk"
+        real_open = open
+
+        def opened(path, *args, **kwargs):
+            return io.StringIO(text) if Path(path) == mk else real_open(path, *args, **kwargs)
+
+        with patch("builtins.open", opened):
+            return evaluate_files({mk: text})
+
+    def test_a_harness_suite_list_that_drops_suites_is_rejected(self):
+        """Make carries a comment across a backslash continuation, so one `#`
+        in HARNESS_SUITES drops every suite after it while their names stay in
+        the text; and a recipe naming the variable only in a comment runs none."""
+        text = (ROOT / "skeleton.mk").read_text()
+        entry = '\t"bash .github/agent-pick-token.test.sh" \\\n'
+        expand = "\tset -- $(HARNESS_SUITES);"
+        self.assertIn(entry, text)
+        self.assertIn(expand, text)
+        status, output = self.evaluate_with_makefile(text)
+        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+        for label, mutated in (("a commented entry", text.replace(entry, "\t# " + entry.lstrip("\t"), 1)),
+                               ("the expansion only in a comment",
+                                text.replace(expand, "\t@# $(HARNESS_SUITES)\n\tset -- ;", 1))):
+            with self.subTest(label):
+                status, output = self.evaluate_with_makefile(mutated)
+                failures = [line for line in output.splitlines() if "FAIL" in line]
+                self.assertNotEqual(status, 0, output)
+                self.assertTrue(any("expands HARNESS_SUITES on a command line" in line for line in failures),
+                                "\n".join(failures))
+
+    def test_the_checker_memo_never_hides_a_mutant(self):
+        """The checker keeps command_words, run_cases and the boundary probe
+        for the life of the interpreter. Warmed on the checked-in workflow, a
+        mutant that changes one line must still fail, and the clean workflow
+        still pass after it: a memo keyed on less than its whole input would
+        answer the mutant with the clean verdict, or the reverse."""
+        def pushes_main(w):
+            st = step(w, "publish", "build")
+            st["run"] = st["run"] + "\ngit push origin HEAD:refs/heads/main\n"
+        self.assertEqual(evaluate(BASE)[0], 0)
+        status, output = evaluate(mutated(pushes_main))
+        self.assertNotEqual(status, 0, "a mutant passed with the memo warm")
+        self.assertEqual(evaluate(BASE)[0], 0, "the clean workflow failed after a mutant")
+
+    def test_command_words_hands_each_caller_its_own_lists(self):
+        namespace = {"__name__": "checker"}
+        with patch.object(sys, "argv", [str(SUITE), str(ROOT)]), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                exec(CHECKER, namespace)
+            except SystemExit:
+                pass
+        words = namespace["command_words"]
+        first = words("git push origin HEAD")
+        first[0][1].append("--force")
+        self.assertEqual(words("git push origin HEAD"), [("git", ["git", "push", "origin", "HEAD"])])
+
+    def test_a_malformed_shard_spec_exits(self):
+        whole = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+        for spec in ("4/4", "-1/4", "0/0", "1", "a/b", "1/2/3", ""):
+            with self.subTest(spec=spec), self.assertRaises(SystemExit):
+                shard(whole, spec)
+
+
 if __name__ == "__main__":
+    spec = os.environ.get("AGENT_REGRESSIONS_SHARD", "")
+    if spec and len(sys.argv) == 1:
+        whole = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+        suite = shard(whole, spec)
+        if not suite.countTestCases():
+            # A shard that selects nothing is a failure, never a green skip,
+            # and the cause is the knob, not the suite.
+            sys.exit("shard %s selects no test: HARNESS_SHARDS=%s exceeds the suite's test count (%d)"
+                     % (spec, spec.split("/")[1], whole.countTestCases()))
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        sys.exit(0 if result.wasSuccessful() and result.testsRun else 1)
     unittest.main(verbosity=2)
