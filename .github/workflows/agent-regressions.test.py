@@ -1056,9 +1056,15 @@ class GateReady(Checker):
     """The one pre-spend readiness check, run for real in a scratch tree with a
     fake `make` — the script, not a copy of its logic."""
 
+    # A project Makefile with a parse-time `$(info …)`: noise on stdout, and
+    # the list only in the file SKELETON_GATE_OUT names, or on stdout when it
+    # names none.
     FAKE_MAKE = '''make() {
       printf '%s\\n' "$*" >> "$MAKE_CALLS"
-      case "$*" in *gate-targets*) printf '%s\\n' ${MAKE_TARGETS-lint types}; return 0 ;; esac
+      echo "noise from a parse-time info"
+      local a out=/dev/stdout
+      for a in "$@"; do case "$a" in SKELETON_GATE_OUT=*) out=${a#SKELETON_GATE_OUT=} ;; esac; done
+      case "$*" in *gate-targets*) printf '%s\\n' ${MAKE_TARGETS-lint types} > "$out"; return 0 ;; esac
       [ "$MAKE_STATUS" -eq 0 ] || echo 'gate not ready — still placeholders: coverage'
       return "$MAKE_STATUS"
     }
@@ -1142,7 +1148,7 @@ class GateReady(Checker):
                 result, output, calls = self.gate(**overrides)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(output, "")
-                self.assertEqual(calls, "-s gate-ready\n-s --no-print-directory gate-targets")
+                self.assertRegex(calls, r"\A-s gate-ready\n-s gate-targets SKELETON_GATE_OUT=\S+\Z")
 
     def test_a_gate_target_the_final_gate_would_refuse_is_refused_before_any_spend(self):
         """agent-gate-units, the script final-verify-select lists the units
@@ -1153,8 +1159,16 @@ class GateReady(Checker):
                 self.assert_refused(self.gate(MAKE_TARGETS=targets),
                                     "the final gate cannot run one leg per target `make all` runs")
 
+    def test_no_gate_target_at_all_is_refused_before_any_spend(self):
+        """An empty PARALLEL: the final gate would gate `harness` alone and
+        call the project's gate passed without running any of it."""
+        for targets in ("", " "):
+            with self.subTest(targets=targets):
+                self.assert_refused(self.gate(MAKE_TARGETS=targets),
+                                    "the final gate cannot run one leg per target `make all` runs")
+
     def test_plain_gate_targets_remain_allowed(self):
-        for targets in ("harness-linux lint types coverage iac", "build.web_2 lint", ""):
+        for targets in ("harness-linux lint types coverage iac", "build.web_2 lint", "harness"):
             with self.subTest(targets=targets):
                 result, output, _ = self.gate(MAKE_TARGETS=targets)
                 self.assertEqual((result.returncode, output), (0, ""), result.stderr)
@@ -5404,23 +5418,30 @@ class ReviewLoop(Checker):
         def units(w):
             return step(w, "final-verify-select", "units")
 
+        read_file = 'units=$(bash .github/agent-gate-units < "$RUNNER_TEMP/gate-targets")'
+        listing = 'make -s gate-targets SKELETON_GATE_OUT="$RUNNER_TEMP/gate-targets"\n' + read_file
+
+        def swap(w, old, new):
+            assert old in units(w)["run"], "the anchor moved"
+            units(w)["run"] = units(w)["run"].replace(old, new, 1)
+
         def own_rule(w):
-            units(w)["run"] = units(w)["run"].replace(
-                "| bash .github/agent-gate-units)", "| awk 'BEGIN{printf \"[\\\"harness\\\"\"} "
-                "{printf \",\\\"%s\\\"\", $0} END{print \"]\"}')", 1)
+            swap(w, read_file, "units=$(awk 'BEGIN{printf \"[\\\"harness\\\"\"} "
+                               "{printf \",\\\"%s\\\"\", $0} END{print \"]\"}' \"$RUNNER_TEMP/gate-targets\")")
 
         def a_target_dropped(w):
-            units(w)["run"] = units(w)["run"].replace("gate-targets)", "gate-targets | grep -vx iac)", 1)
-            assert "grep -vx iac" in units(w)["run"], "the anchor moved"
+            swap(w, read_file, 'units=$(grep -vx iac "$RUNNER_TEMP/gate-targets" | bash .github/agent-gate-units)')
 
         def make_at_the_head_of_a_pipe(w):
             # The first version: under a run step's bash, with no pipefail, a
-            # `make gate-targets` that failed left `harness` alone to be gated.
-            units(w)["run"] = units(w)["run"].replace(
-                "targets=$(make -s --no-print-directory gate-targets)\n"
-                "units=$(printf '%s\\n' \"$targets\" | bash .github/agent-gate-units)",
-                "units=$(make -s --no-print-directory gate-targets | bash .github/agent-gate-units)", 1)
-            assert "gate-targets | bash" in units(w)["run"], "the anchor moved"
+            # `make gate-targets` that failed left what it printed to be gated.
+            swap(w, listing, "units=$(make -s gate-targets | bash .github/agent-gate-units)")
+
+        def units_off_stdout(w):
+            # The second: the list read off make's stdout, where a project
+            # Makefile's parse-time `$(info …)` joins it.
+            swap(w, listing, "targets=$(make -s --no-print-directory gate-targets)\n"
+                             "units=$(printf '%s\\n' \"$targets\" | bash .github/agent-gate-units)")
 
         def harness_only(w):
             units(w)["run"] = units(w)["run"].replace(
@@ -5432,7 +5453,7 @@ class ReviewLoop(Checker):
         listed = "final-verify-select lists `harness` then every target `make gate-targets` names"
         one = "final-verify-select and route's readiness list the units with the one agent-gate-units"
         self.cases(((own_rule, listed), (own_rule, one), (a_target_dropped, listed), (a_target_dropped, one),
-                    (harness_only, listed),
+                    (harness_only, listed), (units_off_stdout, listed),
                     (make_at_the_head_of_a_pipe, "final-verify-select's units step fails when `make gate-targets` "
                                                  "fails, under a run step's bash with no pipefail"),
                     (off_the_event_commit, "final-verify-select lists the units last, off the parent select read")))
@@ -5441,14 +5462,29 @@ class ReviewLoop(Checker):
         mk = ROOT / "skeleton.mk"
         text = READ_TEXT(mk)
         targets = "`make gate-targets` lists exactly the PARALLEL"
-        flags = "`make gate-flags` prints the flags `all` runs its targets with"
+        unit = "`make gate-unit` runs its one target through the recursive $(MAKE) `all` runs"
+        seen = "a leg's unit step hands its target what `make all` would"
+        listed = "\t@printf '%s\\n' $(PARALLEL) $(if $(SKELETON_GATE_OUT),> '$(SKELETON_GATE_OUT)')\n"
+        unit_run = "\t@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(SKELETON_GATE_UNIT)\n"
         for old, new, want in (
-                ("\t@printf '%s\\n' $(PARALLEL)\n", "\t@printf '%s\\n' $(filter-out iac,$(PARALLEL))\n", targets),
-                ("\t@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)\n",
-                 "\t@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL) e2e\n", targets),
-                ("\t@printf '%s\\n' '$(OUTPUT_SYNC) -j$(JOBS)'\n", "\t@printf '%s\\n' '$(OUTPUT_SYNC) -j'\n", flags),
-                ("\t@printf '%s\\n' '$(OUTPUT_SYNC) -j$(JOBS)'\n", "\t@printf '%s\\n' ''\n", flags),
-                ("\t@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)\n", "\t@$(MAKE) -j$(JOBS) $(PARALLEL)\n", flags)):
+                (listed, listed.replace("$(PARALLEL)", "$(filter-out iac,$(PARALLEL))"), targets),
+                # The list on stdout beside whatever the Makefile printed.
+                (listed, "\t@printf '%s\\n' $(PARALLEL)\n", targets),
+                ("\t@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)\n",
+                 "\t@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL) e2e\n", targets),
+                (unit_run, "\t@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j $(SKELETON_GATE_UNIT)\n", unit),
+                (unit_run, "\t@SKELETON_IN_GATE=1 $(MAKE) -j$(JOBS) $(SKELETON_GATE_UNIT)\n", unit),
+                ("\t@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)\n", "\t@SKELETON_IN_GATE=1 $(MAKE) -j$(JOBS) $(PARALLEL)\n", unit),
+                # The unit handed on to the target, as an exported variable
+                # or on the sub-make's command line, where `all` sets neither.
+                ("\nunexport SKELETON_GATE_UNIT\n", "\nexport SKELETON_GATE_UNIT\n", seen),
+                (unit_run, "\t@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(SKELETON_GATE_UNIT) "
+                           "SKELETON_GATE_UNIT=$(SKELETON_GATE_UNIT)\n", seen),
+                # The unit run at the top level, not through $(MAKE): one
+                # MAKELEVEL below what `all` gives its targets.
+                (unit_run, "\t@true\n", seen),
+                # The re-entry sentinel handed on to the targets' recipes.
+                ("\nunexport SKELETON_IN_GATE\n", "\nexport SKELETON_IN_GATE\n", seen)):
             with self.subTest(edit=new.strip()):
                 self.assertIn(old, text)
                 fixtures = {mk: text.replace(old, new, 1)}

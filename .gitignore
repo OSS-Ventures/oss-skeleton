@@ -1,3 +1,4 @@
+# oss-skeleton:gitignore:begin
 # Worktrees live under the repo root (AGENTS.md pipeline step 1) but are never committed.
 worktrees/
 
@@ -40,3 +41,8 @@ override.tf.json
 
 # Python bytecode the harness suites leave beside the hooks and scripts they run.
 __pycache__/
+# oss-skeleton:gitignore:end
+
+# This project's own lines go below; one that must win over a line of the block
+# — a negation un-ignoring what it ignores — is the project's call, and only
+# takes effect below the end marker (AGENTS.md § Port the skeleton into a project).

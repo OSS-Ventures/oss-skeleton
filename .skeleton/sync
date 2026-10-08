@@ -42,6 +42,15 @@
 #           skeleton's. The skeleton's rules file is kept, locked, at
 #           .skeleton/upstream/<path>: `--check` asks the helper's own check
 #           mode against it.
+#   merged-gitignore <path>
+#           the same helper with --gitignore puts the block of the skeleton's
+#           .skeleton/required-gitignore, between markers of its own, into
+#           the project's file, the project's own lines untouched: an
+#           unmarked file gets the block
+#           appended after them, so the block wins over every line above it
+#           and a project line below the end marker wins over the block. An
+#           absent file becomes the block alone. `--check` asks the helper's
+#           check mode against the project's owned copy of required-gitignore.
 #   The generated kinds win over an owned pattern; one also seeded is refused.
 #
 # AGENTS.md is the one file with two owners. Everything between the
@@ -78,6 +87,7 @@ PROJECT_JSON=.skeleton/project.json
 TEMPLATES=.skeleton/templates
 UPSTREAM=.skeleton/upstream
 REQUIRED_SETTINGS=.skeleton/required-settings.json
+REQUIRED_GITIGNORE=.skeleton/required-gitignore
 RENDER_HINT="edit $PROJECT_JSON and run \`make skeleton-render\`, never the file itself"
 
 die() { echo "sync: $*" >&2; exit 1; }
@@ -149,24 +159,25 @@ through_symlink() {
 
 in_list() { local x n=$1; shift; for x in "$@"; do [ "$x" = "$n" ] && return 0; done; return 1; }
 
-# The generated kinds of a manifest: RENDERED, SETTINGS, CODEX. One literal,
-# plain relative path each, never twice.
+# The generated kinds of a manifest: RENDERED, SETTINGS, CODEX, GITIGNORE.
+# One literal, plain relative path each, never twice.
 read_generated() {  # <manifest>
-    RENDERED=() SETTINGS="" CODEX=""
+    RENDERED=() SETTINGS="" CODEX="" GITIGNORE=""
     local kind path
     while read -r kind path; do
-        case "$kind" in rendered|merged-settings|merged-codex) ;; *) continue ;; esac
+        case "$kind" in rendered|merged-settings|merged-codex|merged-gitignore) ;; *) continue ;; esac
         safe_rel "$path" || die "manifest: $kind '$path' is not a plain relative path"
         case "$path" in *[*?[]*|*/) die "manifest: $kind takes one literal file path, not '$path'" ;; esac
-        in_list "$path" ${RENDERED[@]+"${RENDERED[@]}"} "$SETTINGS" "$CODEX" && die "manifest: $path is listed twice"
+        is_generated "$path" && die "manifest: $path is listed twice"
         case "$kind" in
             rendered) RENDERED+=("$path") ;;
             merged-settings) [ -z "$SETTINGS" ] || die "manifest: more than one merged-settings line"; SETTINGS=$path ;;
             merged-codex) [ -z "$CODEX" ] || die "manifest: more than one merged-codex line"; CODEX=$path ;;
+            merged-gitignore) [ -z "$GITIGNORE" ] || die "manifest: more than one merged-gitignore line"; GITIGNORE=$path ;;
         esac
     done < "$1"
 }
-is_generated() { in_list "$1" ${RENDERED[@]+"${RENDERED[@]}"} "$SETTINGS" "$CODEX"; }
+is_generated() { in_list "$1" ${RENDERED[@]+"${RENDERED[@]}"} "$SETTINGS" "$CODEX" "$GITIGNORE"; }
 
 # A directory holding exactly the templates of the rendered outputs, so the
 # renderer renders those and nothing else under the templates directory.
@@ -202,7 +213,7 @@ check_rendered() {  # <scratch dir>
 
 # A merged file against the helper's check mode, given the reference it is
 # judged against.
-check_merged() {  # <helper> <reference> <path> [extra arg]
+check_merged() {  # <helper> <reference> <path> [helper flag]
     local rc=0
     if through_symlink "$3" || through_symlink "$2"; then
         echo "sync --check: a symlink sits on the path of $3 or of $2 — the check reads the repository's own files only; replace the link" >&2
@@ -212,12 +223,13 @@ check_merged() {  # <helper> <reference> <path> [extra arg]
         echo "sync --check: $3 is missing or not a regular file — run the skeleton's sync" >&2
         return 1
     fi
-    ".skeleton/$1" --check "$2" "$3" "${@:4}" >&2 || rc=$?
+    ".skeleton/$1" --check "${@:4}" "$2" "$3" >&2 || rc=$?
     set -- "$1" "$3"
     [ "$rc" -eq 0 ] && return 0
     if [ "$rc" -eq 1 ]; then
-        case "$1" in
-            codex-block) echo "sync --check: $2: the skeleton block was changed here or is out of date — run the skeleton's sync; the project's own rules go outside the block" >&2 ;;
+        case "$1:$2" in
+            "codex-block:$GITIGNORE") echo "sync --check: $2: the skeleton block is missing, was changed here, or is out of date — run the skeleton's sync; the project's own lines go outside the block, and one that must win over it below the end marker" >&2 ;;
+            codex-block:*) echo "sync --check: $2: the skeleton block was changed here or is out of date — run the skeleton's sync; the project's own rules go outside the block" >&2 ;;
             *) echo "sync --check: $2 is missing what the skeleton requires (or disables it) — run the skeleton's sync, and keep every entry .skeleton/required-settings.json lists" >&2 ;;
         esac
     else
@@ -229,7 +241,7 @@ check_merged() {  # <helper> <reference> <path> [extra arg]
 if [ "${1:-}" = "--check" ]; then
     DST=.
     drift=0
-    RENDERED=() SETTINGS="" CODEX=""
+    RENDERED=() SETTINGS="" CODEX="" GITIGNORE=""
     [ -f .skeleton/manifest ] && read_generated .skeleton/manifest
     # The skeleton itself, or a template copy never synced, has no lock: only
     # its generated files are checked.
@@ -270,6 +282,7 @@ if [ "${1:-}" = "--check" ]; then
         up="$UPSTREAM/$CODEX"; [ -f "$up" ] || up=$CODEX
         check_merged codex-block "$up" "$CODEX" || drift=1
     fi
+    if [ -n "$GITIGNORE" ]; then check_merged codex-block "$REQUIRED_GITIGNORE" "$GITIGNORE" --gitignore || drift=1; fi
     exit "$drift"
 fi
 
@@ -315,7 +328,7 @@ while read -r kind path; do
     case "$kind" in
         '#'*|'') continue ;;
         owned|seeded) ;;
-        rendered|merged-settings|merged-codex) continue ;;
+        rendered|merged-settings|merged-codex|merged-gitignore) continue ;;
         *) die "manifest: unknown kind '$kind'" ;;
     esac
     # quotePath off, or a non-ASCII path comes back as a quoted escape.
@@ -342,7 +355,7 @@ SEEDED=(${UNIQ[@]+"${UNIQ[@]}"})
 
 is_seeded() { in_list "$1" ${SEEDED[@]+"${SEEDED[@]}"}; }
 
-for f in ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX; do
+for f in ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX $GITIGNORE; do
     is_seeded "$f" && die "manifest: $f is both seeded and generated — keep one line"
 done
 for f in $SETTINGS $CODEX; do
@@ -350,6 +363,9 @@ for f in $SETTINGS $CODEX; do
 done
 if [ -n "$SETTINGS" ]; then
     [ -f "$TREE/$REQUIRED_SETTINGS" ] || die "manifest: merged-settings needs $REQUIRED_SETTINGS in the skeleton"
+fi
+if [ -n "$GITIGNORE" ]; then
+    [ -f "$TREE/$REQUIRED_GITIGNORE" ] || die "manifest: merged-gitignore needs $REQUIRED_GITIGNORE in the skeleton"
 fi
 if [ ${#RENDERED[@]} -gt 0 ]; then
     is_seeded "$PROJECT_JSON" \
@@ -421,7 +437,7 @@ refuse_writes "${WRITES[@]}"
 # The merged files are scanned whether or not they will be written: a locked
 # path reclassified as one under another case is the same rename.
 tracked() { [ "$(git -C "$DST" -c core.quotePath=false --literal-pathspecs ls-files -- "$1")" = "$1" ]; }
-NAMED=("${WRITES[@]}" $SETTINGS $CODEX)
+NAMED=("${WRITES[@]}" $SETTINGS $CODEX $GITIGNORE)
 NAMED_LOWER=$(printf '%s\n' "${NAMED[@]}" | LC_ALL=C tr 'A-Z' 'a-z')
 while read -r was path; do
     [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
@@ -571,14 +587,36 @@ $(cat "$GEN/codex.report")"
     CODEX_REPORT=$(cat "$GEN/codex.report")
 fi
 
+# The .gitignore: the block of required-gitignore appended to the project's
+# lines, or replaced where it is; an absent file becomes the block alone.
+GEN_GITIGNORE="" GITIGNORE_REPORT=""
+if [ -n "$GITIGNORE" ]; then
+    [ -x "$TREE/.skeleton/codex-block" ] || die "the skeleton has no executable .skeleton/codex-block"
+    base=$DST/$GITIGNORE; present "$GITIGNORE" || base=/dev/null
+    "$TREE/.skeleton/codex-block" --gitignore "$TREE/$REQUIRED_GITIGNORE" "$base" >"$GEN/gitignore" 2>"$GEN/gitignore.report" \
+        || die "$GITIGNORE: the skeleton block could not be put in — nothing was written:
+$(cat "$GEN/gitignore.report")"
+    if ! present "$GITIGNORE" || ! cmp -s "$GEN/gitignore" "$DST/$GITIGNORE"; then GEN_GITIGNORE=$GEN/gitignore; fi
+    GITIGNORE_REPORT=$(cat "$GEN/gitignore.report")
+fi
+
 # The merged files, refused like every other write — and a symlink on their
 # path refused even when nothing is written: --check refuses it (it would judge
 # a file outside the repository), so passing it here leaves make harness red.
 [ -z "$GEN_SETTINGS" ] || refuse_writes "$SETTINGS"
 [ -z "$GEN_CODEX" ] || refuse_writes "$CODEX"
-for f in ${SETTINGS:+"$SETTINGS"} ${CODEX:+"$CODEX"}; do
+[ -z "$GEN_GITIGNORE" ] || refuse_writes "$GITIGNORE"
+for f in ${SETTINGS:+"$SETTINGS"} ${CODEX:+"$CODEX"} ${GITIGNORE:+"$GITIGNORE"}; do
     through_symlink "$f" && die "$f: a symlink sits on its path in the target — sync --check would refuse it; replace the link with the file"
 done
+
+# The tracked files the project's ignore rules already match, before the
+# merged .gitignore lands: the ones it matches after and not before are listed
+# once the sync is done, so a project tracking what the block ignores is told.
+TRACKED_IGNORED=""
+if [ -n "$GEN_GITIGNORE" ]; then
+    TRACKED_IGNORED=$(git -C "$DST" -c core.quotePath=false ls-files -ci --exclude-standard | sort)
+fi
 
 # A failure past this point leaves a half-written tree. It started clean, so
 # git can put it back; say how rather than leave the next run refusing a dirty
@@ -618,6 +656,7 @@ for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
 done
 [ -z "$GEN_SETTINGS" ] || stage "$SETTINGS" "$GEN_SETTINGS"
 [ -z "$GEN_CODEX" ] || stage "$CODEX" "$GEN_CODEX"
+[ -z "$GEN_GITIGNORE" ] || stage "$GITIGNORE" "$GEN_GITIGNORE"
 review=()
 for f in ${SEEDED[@]+"${SEEDED[@]}"}; do
     if ! present "$f"; then
@@ -739,13 +778,47 @@ trap - ERR
 
 echo "sync: $DST is on skeleton $(git -C "$SRC" rev-parse --short HEAD). Every path it changed, new files included:"
 git -C "$DST" status --short | sed 's/^/      /'
-if ! grep -q '^include skeleton.mk' "$DST/Makefile" 2>/dev/null; then
+# The Makefile is the project's, and what the skeleton needs of it is two
+# lines: the include, and a PARALLEL listing the gate's targets. Read
+# statically, never by running the project's make; `override` and `export`
+# prefixes, and every assignment operator, count. One that has both differs
+# from the skeleton's on every sync by design, so it is listed only when the
+# skeleton's own Makefile changed since the commit the lock names — and then
+# with that change, not the whole file. With no such commit it is listed.
+has_include() { grep -q '^include skeleton.mk' "$DST/Makefile" 2>/dev/null; }
+has_parallel() {
+    grep -qE '^((override|export)[[:space:]]+)*PARALLEL[[:space:]]*(::?|[+?!])?=[[:space:]]*[^[:space:]#]' "$DST/Makefile" 2>/dev/null
+}
+skeleton_makefile_moved() {  # since the last sync: true when unknown
+    [ -n "$OLD_SOURCE" ] || return 0
+    ! git -C "$SRC" diff --quiet "$OLD_SOURCE" "$SOURCE_SHA" -- Makefile 2>/dev/null
+}
+if ! has_include; then
     echo "sync: the Makefile does not 'include skeleton.mk', so make harness, make all and the drift check are not the skeleton's."
-    echo "      Once: delete its all/gate-ready/doctor/harness targets and put 'include skeleton.mk' on its first line."
+    echo "      Once: delete its all/gate-ready/doctor/harness targets, put 'include skeleton.mk' on its first line, and"
+    echo "      define PARALLEL, the targets make all runs (AGENTS.md § Gate)."
+elif ! has_parallel; then
+    echo "sync: the Makefile includes skeleton.mk, but no \`PARALLEL =\` line was found in it: list the targets make all runs (AGENTS.md § Gate) — make all refuses until it does."
+fi
+makefile_delta=""
+if has_include && has_parallel; then
+    if ! skeleton_makefile_moved; then
+        quiet=()
+        for f in ${review[@]+"${review[@]}"}; do [ "$f" = Makefile ] || quiet+=("$f"); done
+        review=(${quiet[@]+"${quiet[@]}"})
+    elif [ -n "$OLD_SOURCE" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE^{commit}" 2>/dev/null; then
+        makefile_delta=1
+    fi
 fi
 if [ ${#review[@]} -gt 0 ]; then
     echo "sync: these seeded files differ from the skeleton and were left alone — diff them by hand:"
-    for f in "${review[@]}"; do echo "      git -C '$SRC' show $SOURCE_SHA:'$f' | diff - '$DST/$f'"; done
+    for f in "${review[@]}"; do
+        if [ "$f" = Makefile ] && [ -n "$makefile_delta" ]; then
+            echo "      git -C '$SRC' diff $OLD_SOURCE..$SOURCE_SHA -- Makefile    # what the skeleton's Makefile changed since the last sync"
+        else
+            echo "      git -C '$SRC' show $SOURCE_SHA:'$f' | diff - '$DST/$f'"
+        fi
+    done
 fi
 for f in ${ADOPTED[@]+"${ADOPTED[@]}"}; do
     echo "sync: $f: hand-kept, replaced by what $PROJECT_JSON renders"
@@ -753,6 +826,17 @@ done
 if [ -n "$CODEX_REPORT" ]; then
     echo "sync: $CODEX — what .skeleton/codex-block changed outside the project's own rules:"
     printf '%s\n' "$CODEX_REPORT" | sed 's/^/      /'
+fi
+if [ -n "$GITIGNORE_REPORT" ]; then
+    echo "sync: $GITIGNORE — the block is appended after the project's lines, so it wins over them; a line of the project's that must win over it goes below the end marker:"
+    printf '%s\n' "$GITIGNORE_REPORT" | sed 's/^/      /'
+fi
+if [ -n "$GEN_GITIGNORE" ]; then
+    newly=$(git -C "$DST" -c core.quotePath=false ls-files -ci --exclude-standard | sort | comm -13 <(printf '%s\n' "$TRACKED_IGNORED") -)
+    if [ -n "$newly" ]; then
+        echo "sync: $GITIGNORE now matches these tracked files — git keeps tracking them, but a new file like them would be ignored; untrack one that should not be committed (git rm --cached), or un-ignore it below the end marker:"
+        printf '%s\n' "$newly" | sed 's/^/      /'
+    fi
 fi
 if [ ${#kept[@]} -gt 0 ]; then
     echo "sync: the skeleton no longer ships these, but they were edited here, so they were kept — delete or adopt them:"

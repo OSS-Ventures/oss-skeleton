@@ -9,11 +9,19 @@
 # digits, `.`, `_` or `-` — is refused: exit 1, naming it on stderr, nothing on
 # stdout. It would otherwise reach a matrix and a `make` command line.
 #
+# No target at all is refused too: an empty PARALLEL, which skeleton.mk's
+# `gate-targets` already refuses, would otherwise gate `harness` alone and
+# call the project's gate passed without running any of it.
+#
 # Usage: make -s --no-print-directory gate-targets | bash .github/agent-gate-units
 set -uo pipefail
 set -f
 
 targets=$(cat) || exit 1
+if [ -z "${targets//[[:space:]]/}" ]; then
+  echo "refused: \`make gate-targets\` named no target, so the final gate would run \`harness\` alone and none of \`make all\`" >&2
+  exit 1
+fi
 units='"harness"'
 seen=' harness '
 for t in $targets; do

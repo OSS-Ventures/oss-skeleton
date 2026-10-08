@@ -4752,18 +4752,21 @@ jobs:
       # The parent's Makefile, read with no toolchain and nothing
       # model-written on disk, and listed by the parent's agent-gate-units,
       # the check route's readiness already ran: a name that is not a plain
-      # make target fails this job, and the gate with it, rather than
-      # reaching a matrix. `make gate-targets` runs alone, never at the head
-      # of a pipe: a run step's bash has no pipefail, so a Makefile that fails
-      # to parse would hand the script nothing and gate `harness` alone.
+      # make target, or no target at all, fails this job, and the gate with
+      # it, rather than reaching a matrix. `make gate-targets` runs alone,
+      # never at the head of a pipe: a run step's bash has no pipefail, so a
+      # Makefile that fails to parse would hand the script what it printed.
+      # And it writes the list into a file of its own, never onto make's
+      # stdout, where a project Makefile's parse-time `$(info …)` would join
+      # the units.
       - id: units
         name: List the gate's units off the parent's Makefile
         env:
           MAIN: ${{ steps.select.outputs.parent }}
         run: |
           git checkout --quiet --detach "$MAIN"
-          targets=$(make -s --no-print-directory gate-targets)
-          units=$(printf '%s\n' "$targets" | bash .github/agent-gate-units)
+          make -s gate-targets SKELETON_GATE_OUT="$RUNNER_TEMP/gate-targets"
+          units=$(bash .github/agent-gate-units < "$RUNNER_TEMP/gate-targets")
           echo "units=$units" >> "$GITHUB_OUTPUT"
 
   # gate.yml's `action pins` job, on the parent, with nothing model-written
@@ -4895,9 +4898,10 @@ jobs:
           git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
 
       # The unit: gate.yml's `make harness`, or one target of its `make all`,
-      # run with the flags `all` runs its targets with — skeleton.mk's
-      # `gate-flags`: the same -j$(JOBS) and output sync, and no variable of
-      # the skeleton's set for the target. TARGET is one of the units select
+      # run as `all` runs it — skeleton.mk's `gate-unit`: through the same
+      # recursive $(MAKE), with the same -j$(JOBS) and output sync, the
+      # target named in an environment variable skeleton.mk unexports, so no
+      # variable of the skeleton's reaches the target. The unit is one select
       # listed off `make gate-targets`, so it is a target `all` runs.
       # gate.yml runs `make all` only when `make gate-ready` says every
       # target it runs is filled in, and skips it otherwise. route refused
@@ -4915,10 +4919,8 @@ jobs:
         if: matrix.target != 'harness'
         timeout-minutes: 60
         env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          flags=$(make -s --no-print-directory gate-flags)
-          make $flags "$TARGET"
+          SKELETON_GATE_UNIT: ${{ matrix.target }}
+        run: make gate-unit
 
   # The fallback: the newest good candidate failed a unit, so the
   # implementer's own patch is gated once, in the same units, each on a fresh
@@ -5019,9 +5021,10 @@ jobs:
           git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
 
       # The unit: gate.yml's `make harness`, or one target of its `make all`,
-      # run with the flags `all` runs its targets with — skeleton.mk's
-      # `gate-flags`: the same -j$(JOBS) and output sync, and no variable of
-      # the skeleton's set for the target. TARGET is one of the units select
+      # run as `all` runs it — skeleton.mk's `gate-unit`: through the same
+      # recursive $(MAKE), with the same -j$(JOBS) and output sync, the
+      # target named in an environment variable skeleton.mk unexports, so no
+      # variable of the skeleton's reaches the target. The unit is one select
       # listed off `make gate-targets`, so it is a target `all` runs.
       # gate.yml runs `make all` only when `make gate-ready` says every
       # target it runs is filled in, and skips it otherwise. route refused
@@ -5039,10 +5042,8 @@ jobs:
         if: matrix.target != 'harness'
         timeout-minutes: 60
         env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          flags=$(make -s --no-print-directory gate-flags)
-          make $flags "$TARGET"
+          SKELETON_GATE_UNIT: ${{ matrix.target }}
+        run: make gate-unit
 
   # The verdict, and the one gate job everything downstream reads: select's
   # choice, passed through, and the units' result. The gate passed only when
@@ -6003,9 +6004,10 @@ jobs:
           git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
 
       # The unit: gate.yml's `make harness`, or one target of its `make all`,
-      # run with the flags `all` runs its targets with — skeleton.mk's
-      # `gate-flags`: the same -j$(JOBS) and output sync, and no variable of
-      # the skeleton's set for the target. TARGET is one of the units select
+      # run as `all` runs it — skeleton.mk's `gate-unit`: through the same
+      # recursive $(MAKE), with the same -j$(JOBS) and output sync, the
+      # target named in an environment variable skeleton.mk unexports, so no
+      # variable of the skeleton's reaches the target. The unit is one select
       # listed off `make gate-targets`, so it is a target `all` runs.
       # gate.yml runs `make all` only when `make gate-ready` says every
       # target it runs is filled in, and skips it otherwise. route refused
@@ -6023,10 +6025,8 @@ jobs:
         if: matrix.target != 'harness'
         timeout-minutes: 60
         env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          flags=$(make -s --no-print-directory gate-flags)
-          make $flags "$TARGET"
+          SKELETON_GATE_UNIT: ${{ matrix.target }}
+        run: make gate-unit
 
   # The conflict path's verdict: `refused` when the stamp refused the
   # resolution — the synthesis never chooses it, and falls back to the

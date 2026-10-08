@@ -6,6 +6,9 @@
 # `merged-settings <path>`: the project's; the sync adds the entries
 #   .skeleton/required-settings.json requires, never removing one.
 # `merged-codex <path>`: the project's, around a skeleton block the sync replaces.
+# `merged-gitignore <path>`: the project's, around the block of
+#   .skeleton/required-gitignore, appended after the project's lines when the
+#   file has none yet and replaced where it is after that.
 # A trailing slash or a glob expands to every tracked file it matches; seeded
 # and the generated kinds win over an owned pattern that also matches.
 # AGENTS.md is handled apart: only its marked block is the skeleton's.
@@ -37,7 +40,7 @@ owned docs/secret-dump-guard.md
 # on, sync lists them for a hand diff instead of overwriting the project's.
 seeded Makefile
 seeded CLAUDE.md
-seeded .gitignore
+merged-gitignore .gitignore
 merged-settings .claude/settings.json
 seeded .codex/config.toml
 merged-codex .codex/rules/default.rules
