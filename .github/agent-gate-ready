@@ -10,8 +10,9 @@
 #   1. `make -s gate-ready` fails: the project gate still holds placeholders,
 #      so gate.yml would skip `make all` on the pull request and report
 #      success without running it;
-#   1b. `make gate-targets` names a target .github/agent-gate-units refuses,
-#      which the final gate would refuse only after the model had run;
+#   1b. `make gate-targets` fails, or names no target or one
+#      .github/agent-gate-units refuses, which the final gate would refuse
+#      only after the model had run;
 #   2. .github/agent-allowed-paths grants no path: the write boundary in
 #      `publish` would refuse every path of the patch after the model ran;
 #   3. the implementer job this run would start is not TOOLCHAIN_READY — its
@@ -68,10 +69,16 @@ fi
 
 # The final gate runs one leg per target `make all` runs, and refuses a name
 # that is not a plain make target only once the model has run: the same check
-# here, from the same script, costs no model time.
-if ! units=$(make -s --no-print-directory gate-targets | bash .github/agent-gate-units 2>&1); then
-  refuse "the final gate cannot run one leg per target \`make all\` runs ($(printf '%s' "$units" | head -1)); rename the target in PARALLEL"
+# here, from the same script, costs no model time. The list is read as the
+# final gate reads it, from the file `make gate-targets` writes, never from
+# make's stdout, where a parse-time `$(info …)` would join it.
+targets=$(mktemp)
+if ! listed=$(make -s gate-targets SKELETON_GATE_OUT="$targets" 2>&1 >/dev/null) \
+    || ! units=$(bash .github/agent-gate-units < "$targets" 2>&1); then
+  rm -f "$targets"
+  refuse "the final gate cannot run one leg per target \`make all\` runs ($(printf '%s' "${units:-$listed}" | head -1)); list plain target names in PARALLEL"
 fi
+rm -f "$targets"
 
 [ -f "$ALLOWED_PATHS" ] || refuse "$ALLOWED_PATHS is missing, so the write boundary would refuse every path of the patch"
 # agent-write-boundary's own reading of the file: a comment stripped, blanks

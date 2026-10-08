@@ -265,6 +265,67 @@ if [ "$HAS_CODEX" -eq 1 ]; then
         '[ "$(codex_decision "$OWN" codex exec hello)" = none ]'
 fi
 
+# --- --gitignore: a .gitignore, whose later lines win -----------------------------------------
+cat >"$TMP/skel.gitignore" <<'EOF'
+# oss-skeleton:gitignore:begin
+worktrees/
+.env
+.env.*
+!.env.example
+# oss-skeleton:gitignore:end
+EOF
+GI_BLOCK=$'# oss-skeleton:gitignore:begin\nworktrees/\n.env\n.env.*\n!.env.example\n# oss-skeleton:gitignore:end'
+printf '%s\n' 'node_modules/' '!keep.log' '.env' '*.log' >"$TMP/project.gitignore"
+cp "$TMP/project.gitignore" "$TMP/project.gitignore.before"
+run_block --gitignore "$TMP/skel.gitignore" "$TMP/project.gitignore"
+printf '%s\n' 'node_modules/' '!keep.log' '.env' '*.log' '' "$GI_BLOCK" >"$TMP/want-appended"
+check "--gitignore on an unmarked file keeps every project line where it is, a duplicate of the block included, and appends the block after a blank line" \
+    '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/want-appended"'
+check "--gitignore lists each negation left above the block, and nothing else" \
+    'grep -qxF "codex-block: a negation above the block, which now follows it ($TMP/project.gitignore:2): !keep.log" "$TMP/err" && [ "$(wc -l <"$TMP/err")" -eq 1 ]'
+check "--gitignore writes nothing" 'cmp -s "$TMP/project.gitignore" "$TMP/project.gitignore.before"'
+cp "$TMP/out" "$TMP/appended.gitignore"
+run_block --gitignore "$TMP/skel.gitignore" "$TMP/appended.gitignore"
+check "an appended file is a fixed point" '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/appended.gitignore" && [ ! -s "$TMP/err" ]'
+run_block --check --gitignore "$TMP/skel.gitignore" "$TMP/appended.gitignore"
+check "--check --gitignore passes on it" '[ "$rc" -eq 0 ]'
+run_block --gitignore --check "$TMP/skel.gitignore" "$TMP/project.gitignore"
+check "--gitignore --check fails on a file without the block, in either flag order" '[ "$rc" -eq 1 ]'
+printf '%s\n' 'node_modules/' '# oss-skeleton:gitignore:begin' 'worktrees/' '# oss-skeleton:gitignore:end' '!.env.local' >"$TMP/marked.gitignore"
+run_block --gitignore "$TMP/skel.gitignore" "$TMP/marked.gitignore"
+printf '%s\n' 'node_modules/' "$GI_BLOCK" '!.env.local' >"$TMP/want-marked"
+check "--gitignore replaces a marked block in place, the project's lines before and after it untouched" \
+    '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/want-marked"'
+# A project's own section between the generic Codex markers is plain project
+# lines here: kept, the block appended after it, nothing dropped.
+printf '%s\n' '# skeleton:begin' 'node_modules/' '# skeleton:end' >"$TMP/foreign.gitignore"
+run_block --gitignore "$TMP/skel.gitignore" "$TMP/foreign.gitignore"
+printf '%s\n' '# skeleton:begin' 'node_modules/' '# skeleton:end' '' "$GI_BLOCK" >"$TMP/want-foreign"
+check "--gitignore keeps a project section between generic skeleton markers as its own lines, the block appended after it" \
+    '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/want-foreign" && ! grep -q "dropped" "$TMP/err"'
+run_block "$TMP/skel.rules" "$TMP/project.rules"
+check "the Codex rules still use the generic markers (must remain allowed)" '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/want-replaced"'
+printf '' >"$TMP/empty.gitignore"
+run_block --gitignore "$TMP/skel.gitignore" "$TMP/empty.gitignore"
+check "--gitignore on an empty file is the block alone" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$GI_BLOCK" ]'
+run_block --gitignore --gitignore "$TMP/skel.gitignore" "$TMP/empty.gitignore"
+check "a flag given twice is refused" '[ "$rc" -eq 2 ] && grep -q usage "$TMP/err"'
+
+# What git makes of it: the block's ignores and its negation hold, and a
+# project negation after the end marker is the project's call.
+gi_repo=$TMP/gi-repo
+git init -q "$gi_repo"
+printf '%s\n' "$GI_BLOCK" '!.env.development' >"$gi_repo/.gitignore"
+mkdir -p "$gi_repo/worktrees"
+touch "$gi_repo/.env" "$gi_repo/.env.local" "$gi_repo/.env.example" "$gi_repo/.env.development" "$gi_repo/worktrees/x"
+ignored() { git -C "$gi_repo" check-ignore -q "$1"; }
+check "git ignores what the block ignores (.env, .env.local, worktrees/)" \
+    'ignored .env && ignored .env.local && ignored worktrees/x'
+check "git keeps the block's own negation (.env.example) out of it (must remain allowed)" '! ignored .env.example'
+check "a project negation after the block un-ignores what the block ignores (must remain allowed)" '! ignored .env.development'
+printf '%s\n' '!.env.development' "$GI_BLOCK" >"$gi_repo/.gitignore"
+check "a project negation above the block is overridden by it" 'ignored .env.development'
+
 # --- this suite in a synced project -----------------------------------------------------------
 # A copy of the suite and the helper in a project whose rules tail is its own:
 # green there, and red in a repository whose remote is the skeleton's, where
