@@ -256,10 +256,11 @@ class ProbeVersion(Checker):
     def test_the_pin_comment_matches_the_probe_today(self):
         picker = READ_TEXT(ROOT / ".github/agent-pick-token")
         self.assertIn('PROBE_CLAUDE_CODE_VERSION="2.1.284"', picker)
-        # One pin per Claude job: the implementer, the orchestrator, the
-        # reviews, the referees and the conflict resolution.
+        # One pin per Claude step: the implementer, the orchestrator, the
+        # reviews and each review's one retry, the referees and the conflict
+        # resolution.
         self.assertEqual(READ_TEXT(WORKFLOW).count("# v1.0.236 (installs Claude Code 2.1.284)"),
-                         2 + len(REVIEW_JOBS) + len(SANDBOX_JOBS))
+                         2 + 2 * len(REVIEW_JOBS) + len(SANDBOX_JOBS))
 
     def test_every_pin_and_the_probe_moved_back_below_the_dev_model_are_rejected(self):
         """Pins and probe agreeing is not enough: below 2.1.284 the CLI does
@@ -363,13 +364,17 @@ class ShellReading(Checker):
         self.assert_allowed(mutated(mutate))
 
     def test_normalized_artifact_data_paths_remain_allowed(self):
+        # The pull request body alone: every step that reads .agent/agent.patch
+        # is pinned to its exact text — `base` whole, `verify`'s apply lines
+        # exactly — so that spelling has no unpinned reader left to respell;
+        # and `base`, pinned whole, keeps the body's spelling too.
         def mutate(wf):
             for s in job_steps(wf, "publish"):
-                # `base` is pinned to its exact text, so it keeps its spelling.
                 if "run" in s and s.get("id") != "base":
-                    s["run"] = s["run"].replace(".agent/agent.patch", "./.agent/agent.patch").replace(
-                        ".agent-pr/pr-body.md", "./.agent-pr/pr-body.md")
-        self.assert_allowed(mutated(mutate))
+                    s["run"] = s["run"].replace(".agent-pr/pr-body.md", "./.agent-pr/pr-body.md")
+        workflow = mutated(mutate)
+        self.assertNotEqual(workflow, BASE, "the substitution changed nothing")
+        self.assert_allowed(workflow)
 
     def test_inert_or_retargeted_boundary_is_rejected(self):
         for guard in (GUARD.replace("bash ", "bash -n ", 1), GUARD.replace("bash ", "bash -nv ", 1),
@@ -2180,9 +2185,11 @@ class PublishBase(GitFixtures, Checker):
         git(author, "push", "-q", "origin", "main")
         event = git(author, "rev-parse", "HEAD")
         patch_edit(author)
-        patch_text = subprocess.run(["git", "-C", str(author), "diff", "--binary"], env=env, check=True,
-                                    capture_output=True, text=True).stdout
-        git(author, "checkout", "-q", "--", ".")
+        # Staged first, so a file the patch adds is in it too.
+        git(author, "add", "-A")
+        patch_text = subprocess.run(["git", "-C", str(author), "diff", "--cached", "--binary"], env=env,
+                                    check=True, capture_output=True, text=True).stdout
+        git(author, "reset", "-q", "--hard")
         main_edit(author)
         git(author, "add", "-A")
         git(author, "commit", "-qm", "main moves on")
@@ -2205,7 +2212,8 @@ class PublishBase(GitFixtures, Checker):
         runner resolves the one expression every guard reads: base's own
         `parent` output, which it writes only once every check held."""
         Path(env["GITHUB_OUTPUT"]).write_text("")
-        result = run_bash(run or step(BASE, "publish", "base")["run"], str(work), dict(env, GATED=gated))
+        base = step(BASE, "publish", "base")
+        result = run_bash(run or base["run"], str(work), dict(env, GATED=gated, RENUMBER=base["env"]["RENUMBER"]))
         outputs = dict(l.split("=", 1) for l in Path(env["GITHUB_OUTPUT"]).read_text().splitlines() if "=" in l)
         expr = " ".join(str(named(BASE, "publish", self.VERIFY)["env"]["PARENT"]).split())
         self.assertEqual(expr, "${{ steps.base.outputs.parent }}")
@@ -2242,7 +2250,7 @@ class PublishBase(GitFixtures, Checker):
         with tempfile.TemporaryDirectory() as tmp:
             work, env, event, main = self.scratch(tmp, main_edit, patch_edit)
             result, outputs, env = self.run_base(work, env, main)
-            self.assertEqual((result.returncode, outputs), (0, {"parent": main}), result.stderr)
+            self.assertEqual((result.returncode, outputs), (0, {"parent": main, "reparented": "false", "renumbered": "false"}), result.stderr)
             self.assertEqual((work / ".agent-pr/pr-body.md").read_text(), "Body.\n\nCloses #29\n")
             self.assertFalse((Path(env["RUNNER_TEMP"]) / "agent.idx").exists(), "the scratch index is removed")
             # The boundary step, run as it is, with a stub boundary recording
@@ -2292,7 +2300,7 @@ class PublishBase(GitFixtures, Checker):
                 work, env, _, main = self.scratch(tmp, main_edit, patch_edit, event_edit)
                 env["PATH"] = tool_path("git", "jq", "python3")
                 result, outputs, env = self.run_base(work, env, main)
-                self.assertEqual((result.returncode, outputs), (0, {"parent": main}), result.stderr)
+                self.assertEqual((result.returncode, outputs), (0, {"parent": main, "reparented": "false", "renumbered": "false"}), result.stderr)
                 # The event checkout still grants b.txt: a guard read from it would pass.
                 self.assertIn("b.txt", (work / ".github/agent-allowed-paths").read_text())
                 taken = run_bash(guards["run"], str(work), dict(env, GUARDS=guards["env"]["GUARDS"]))
@@ -2351,7 +2359,7 @@ class PublishBase(GitFixtures, Checker):
         with tempfile.TemporaryDirectory() as tmp:
             work, env, event, main = self.scratch(tmp, main_edit, patch_edit)
             result, outputs, env = self.run_base(work, env, event)
-            self.assertEqual((result.returncode, outputs), (0, {"parent": event}), result.stderr)
+            self.assertEqual((result.returncode, outputs), (0, {"parent": event, "reparented": "false", "renumbered": "false"}), result.stderr)
             self.assertEqual((work / ".agent-pr/pr-body.md").read_text(), "Body.\n\nCloses #29\n")
             idx = dict(env, GIT_INDEX_FILE=str(Path(env["RUNNER_TEMP"]) / "agent.idx"))
             for argv in (["git", "read-tree", event],
@@ -2523,7 +2531,529 @@ class PublishBase(GitFixtures, Checker):
                                            lambda t: (t / "b.txt").write_text("b2\n"))
             side = self.side_commit(work, env)
             result, outputs, _ = self.run_base(work, env, side, mutant)
-            self.assertEqual((result.returncode, outputs), (0, {"parent": side}), result.stderr)
+            self.assertEqual((result.returncode, outputs), (0, {"parent": side, "reparented": "false", "renumbered": "false"}), result.stderr)
+
+    # --- the re-parent: the default branch moved a workflow ------------------
+    # A testbed run's shape: final-verify gated a candidate, a pull request that
+    # changed a workflow (and docs beside it) then merged, publish built on the
+    # gated parent, and the App token — minted without `workflows` — was
+    # refused the push. These run the real steps on fixture repositories whose
+    # event commit carries this repository's guards, as the default branch does.
+    BODY = "Body.\n\nCloses #29\n"
+    WORKFLOW_FILE = ".github/workflows/x.yml"
+
+    @staticmethod
+    def guarded(t, allowed="a.txt\nb.txt\n"):
+        """The event commit's guards: this repository's, with an allowlist of
+        its own and no migration directory configured."""
+        g = t / ".github"
+        (g / "workflows").mkdir(parents=True, exist_ok=True)
+        for f in ("agent-write-boundary", "agent-denied-names", "agent-migration-check", "agent-migrations"):
+            shutil.copy(ROOT / ".github" / f, g / f)
+        (g / "agent-allowed-paths").write_text(allowed)
+        (t / PublishBase.WORKFLOW_FILE).write_text("name: x\n")
+
+    def reparent_scratch(self, tmp, main_edit, patch_edit):
+        work, env, event, main = self.scratch(tmp, main_edit, patch_edit, self.guarded)
+        env["PATH"] = tool_path("git", "jq", "python3")
+        return work, env, event, main
+
+    def mutant(self, step_id, old, new):
+        run = step(BASE, "publish", step_id)["run"]
+        out = run.replace(old, new, 1)
+        self.assertNotEqual(out, run, "the mutant changed nothing")
+        return out
+
+    def take_guards(self, work, env):
+        guards = step(BASE, "publish", "guards")
+        taken = run_bash(guards["run"], str(work), dict(env, GUARDS=guards["env"]["GUARDS"]))
+        self.assertEqual(taken.returncode, 0, taken.stderr)
+
+    def open_pr(self, work, env, reparented, run=None, renumbered="false"):
+        """The real `pr` step with a fake gh, on a finished claude run the
+        synthesis called ready: returns gh's argv, one call per line."""
+        bindir = Path(env["RUNNER_TEMP"]) / "bin"
+        bindir.mkdir(exist_ok=True)
+        log = Path(env["RUNNER_TEMP"]) / "gh.log"
+        log.write_text("")
+        (bindir / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$GH_LOG"\necho https://pr/1\n')
+        (bindir / "gh").chmod(0o755)
+        penv = dict(env, PATH=str(bindir) + os.pathsep + env["PATH"], GH_LOG=str(log), GH_TOKEN="x",
+                    ISSUE_TITLE="t", BRANCH="agent/issue-29-1", RUNTIME="claude", FINISHED="true",
+                    REVIEW_DRAFT="false", REPARENTED=reparented, RENUMBERED=renumbered)
+        Path(env["GITHUB_OUTPUT"]).write_text("")
+        result = run_bash(run or step(BASE, "publish", "pr")["run"], str(work), penv)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return log.read_text()
+
+    def test_publish_reparents_onto_the_default_branch_when_it_moved_a_workflow(self):
+        """The default branch moved a workflow file and a doc after the gate:
+        the commit is built on it, every guard runs there from its own copies,
+        and the pull request opens as a draft under a note saying the gate ran
+        elsewhere — though the synthesis called it ready."""
+        def main_edit(t):
+            (t / self.WORKFLOW_FILE).write_text("name: x\non: push\n")
+            (t / "c.txt").write_text("c\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, gated, main = self.reparent_scratch(
+                tmp, main_edit, lambda t: (t / "b.txt").write_text("b, patched\n"))
+            result, outputs, env = self.run_base(work, env, gated)
+            self.assertEqual((result.returncode, outputs), (0, {"parent": main, "reparented": "true", "renumbered": "false"}),
+                             result.stderr)
+            self.assertFalse((Path(env["RUNNER_TEMP"]) / "agent.idx").exists(), "the scratch index is removed")
+            body = (work / ".agent-pr/pr-body.md").read_text()
+            self.assertTrue(body.startswith(
+                "> [!WARNING]\n> **Draft: re-based without the gate.** The default branch moved past the parent "
+                "the review handed over (`%s`..`%s`) — 2 paths, 1 of them under `.github/workflows/`" % (gated, main)),
+                body)
+            self.assertTrue(body.endswith("No gate ran on this tree: the review handed over `%s` as its parent, "
+                                          "gated there or not at all. Mark it ready only once this pull request's "
+                                          "CI is green.\n\n" % gated + self.BODY), body)
+            self.take_guards(work, env)
+            for name in (self.VERIFY, "Refuse a credential shape in .agent/ and the verified diff"):
+                with self.subTest(guard=name):
+                    r = run_bash(named(BASE, "publish", name)["run"], str(work), env)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+            migrations = run_bash(step(BASE, "publish", "migrations")["run"], str(work), env)
+            self.assertEqual(migrations.returncode, 0, migrations.stderr)
+            self.assertNotIn("x.yml", (Path(env["RUNNER_TEMP"]) / "agent-text.patch").read_text())
+            git, commit = self.build(work, env)
+            self.assertEqual(git("log", "-1", "--format=%P", commit), main)
+            self.assertEqual(git("diff", "--name-only", main, commit), "b.txt")
+            self.assertIn("--draft", self.open_pr(work, env, outputs["reparented"]))
+            # Without the re-parent's clause the same run opens ready.
+            undrafted = self.mutant("pr", ' || [ "$REPARENTED" != "false" ]', "")
+            self.assertNotIn("--draft", self.open_pr(work, env, outputs["reparented"], run=undrafted))
+            # A trigger narrowed to one other workflow file misses this move.
+            (work / ".agent-pr/pr-body.md").write_text(self.BODY)
+            narrowed = self.mutant("base", "-- .github/workflows/ || workflows=$?",
+                                   "-- .github/workflows/other.yml || workflows=$?")
+            result, outs, _ = self.run_base(work, env, gated, narrowed)
+            self.assertEqual((result.returncode, outs.get("parent")), (0, gated), result.stderr)
+
+    def test_publish_keeps_the_gated_parent_when_the_patch_does_not_apply_on_the_default_branch(self):
+        """The default branch moved a workflow and the very line the patch
+        edits: the patch does not apply there, so the gated parent stands, the
+        body is left alone, the push is refused, and the problem names the
+        artefact that keeps the patch and the parent it applies to — enough to
+        rebuild it by hand."""
+        def main_edit(t):
+            (t / self.WORKFLOW_FILE).write_text("name: x\non: push\n")
+            (t / "b.txt").write_text("b, main\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, gated, main = self.reparent_scratch(
+                tmp, main_edit, lambda t: (t / "b.txt").write_text("b, patched\n"))
+            result, outputs, env = self.run_base(work, env, gated)
+            self.assertEqual((result.returncode, outputs), (0, {"parent": gated, "reparented": "false", "renumbered": "false"}),
+                             result.stderr)
+            self.assertEqual((work / ".agent-pr/pr-body.md").read_text(), self.BODY)
+            self.take_guards(work, env)
+            r = run_bash(named(BASE, "publish", self.VERIFY)["run"], str(work), env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            _, commit = self.build(work, env)
+            hook = Path(tmp) / "origin.git/hooks/pre-receive"
+            hook.write_text("#!/bin/sh\necho 'refusing to allow a GitHub App to create or update workflow' >&2\n"
+                            "exit 1\n")
+            hook.chmod(0o755)
+            push = step(BASE, "publish", "push")["run"].replace(
+                "${{ github.event.issue.number }}", "29").replace("${{ github.run_id }}", "1")
+            Path(env["GITHUB_OUTPUT"]).write_text("")
+            r = run_bash(push, str(work), dict(env, COMMIT=commit, ARTIFACT="candidate-c2", BUILT_ON=gated))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("in this run's artifact candidate-c2 and applies to %s" % gated,
+                          Path(env["GITHUB_OUTPUT"]).read_text())
+            idx = dict(env, GIT_INDEX_FILE=str(Path(env["RUNNER_TEMP"]) / "rebuild.idx"))
+            for argv in (["git", "read-tree", gated], ["git", "apply", "--cached", ".agent/agent.patch"]):
+                subprocess.run(argv, cwd=work, env=idx, check=True, capture_output=True)
+            # The apply check is what keeps it there: skipped, it re-parents a
+            # patch the default branch cannot take.
+            (work / ".agent-pr/pr-body.md").write_text(self.BODY)
+            unchecked = self.mutant("base", "git apply --cached --check --whitespace=nowarn .agent/agent.patch "
+                                    "|| applies=$?", "true || applies=$?")
+            result, outs, _ = self.run_base(work, env, gated, unchecked)
+            self.assertEqual((result.returncode, outs.get("parent")), (0, main), result.stderr)
+
+    def test_publish_judges_a_reparented_patch_by_the_default_branchs_guards(self):
+        """The default branch moved a workflow and revoked b.txt from the
+        allowed paths, and the patch writes b.txt: re-parented there, its own
+        boundary refuses the patch — never the event checkout's older copy,
+        which allows it."""
+        def main_edit(t):
+            (t / self.WORKFLOW_FILE).write_text("name: x\non: push\n")
+            (t / ".github/agent-allowed-paths").write_text("a.txt\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, gated, main = self.reparent_scratch(
+                tmp, main_edit, lambda t: (t / "b.txt").write_text("b, patched\n"))
+            self.assertIn("b.txt", (work / ".github/agent-allowed-paths").read_text())
+            result, outputs, env = self.run_base(work, env, gated)
+            self.assertEqual((result.returncode, env["PARENT"]), (0, main), result.stderr)
+            self.take_guards(work, env)
+            r = run_bash(named(BASE, "publish", self.VERIFY)["run"], str(work), env)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn("b.txt", r.stderr)
+
+    def test_publish_opens_ready_when_the_default_branch_moved_no_workflow(self):
+        """The default branch moved another .github/ file and a doc, no
+        workflow: no re-parent, the gated parent, the body as composed, and a
+        ready pull request as the synthesis said. A trigger widened to
+        .github/ would have re-parented it, and drafted it, for nothing."""
+        def main_edit(t):
+            (t / ".github/agent-denied-names").write_text((t / ".github/agent-denied-names").read_text() + "# x\n")
+            (t / "c.txt").write_text("c\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, gated, main = self.reparent_scratch(
+                tmp, main_edit, lambda t: (t / "b.txt").write_text("b, patched\n"))
+            result, outputs, env = self.run_base(work, env, gated)
+            self.assertEqual((result.returncode, outputs), (0, {"parent": gated, "reparented": "false", "renumbered": "false"}),
+                             result.stderr)
+            self.assertEqual((work / ".agent-pr/pr-body.md").read_text(), self.BODY)
+            self.assertNotIn("--draft", self.open_pr(work, env, outputs["reparented"]))
+            widened = self.mutant("base", "-- .github/workflows/ || workflows=$?", "-- .github/ || workflows=$?")
+            result, outs, _ = self.run_base(work, env, gated, widened)
+            self.assertEqual((result.returncode, outs.get("parent")), (0, main), result.stderr)
+
+    def test_publish_reparent_weakened_is_rejected(self):
+        """The re-parent, its draft and the refused push's recovery line,
+        pinned: each weakening below is a diff the checker names."""
+        def mutate(step_id, old, new, name):
+            def m(w):
+                st = step(w, "publish", step_id)
+                st["run"] = st["run"].replace(old, new, 1)
+            m.__name__ = name
+            return m
+
+        base_pin = "publish takes the synthesis' parent by the exact step"
+
+        def note_written_later(w):
+            note = next(l.strip() for l in step(w, "publish", "base")["run"].splitlines() if "[!WARNING]" in l)
+            build = step(w, "publish", "build")
+            build["run"] = "body=$(< .agent-pr/pr-body.md)\n" + note + "\n" + build["run"]
+
+        def draft_unbound(w):
+            del step(w, "publish", "pr")["env"]["REPARENTED"]
+
+        def report_unbound(w):
+            del w["jobs"]["publish"]["outputs"]["reparented"]
+
+        def push_env_unbound(w):
+            del step(w, "publish", "push")["env"]["BUILT_ON"]
+
+        cases = (
+            (mutate("base", "-- .github/workflows/ || workflows=$?", "-- .github/ || workflows=$?",
+                    "trigger_widened"), base_pin),
+            (mutate("base", "-- .github/workflows/ || workflows=$?",
+                    "-- .github/workflows/other.yml || workflows=$?", "trigger_narrowed"), base_pin),
+            (mutate("base", "git apply --cached --check --whitespace=nowarn .agent/agent.patch || applies=$?",
+                    "true || applies=$?", "apply_unchecked"), base_pin),
+            (mutate("base", "body=$(< .agent-pr/pr-body.md)\n", "", "note_dropped"), base_pin),
+            (mutate("base", "reparented=true\n", "", "reparented_unset"), base_pin),
+            (mutate("base", 'if [[ "$main" =~ ^[0-9a-f]{40}$ ]] && [ "$main" != "$GATED" ]; then',
+                    'if [ "$main" != "$GATED" ]; then', "main_not_held_to_hex"), base_pin),
+            (note_written_later, "writes both notes, in `base` alone"),
+            (mutate("pr", ' || [ "$REPARENTED" != "false" ]', "", "draft_dropped"),
+             "publish opens a draft exactly when"),
+            (draft_unbound, "publish takes the unfinished state from the implementers' job outputs"),
+            (report_unbound, "publish reads the re-parent from `base`'s output"),
+            (mutate("push", "artifact $ARTIFACT", "artifacts", "push_problem_without_artifact"),
+             "a refused push in `publish` names the artefact that keeps the patch"),
+            (push_env_unbound, "the push in `publish` authenticates with the App token"))
+        for m, expect in cases:
+            with self.subTest(mutation=m.__name__):
+                workflow = copy.deepcopy(BASE)
+                m(workflow)
+                self.assertNotEqual(workflow, BASE, "the mutant changed nothing")
+                self.assert_fails_with(workflow, expect)
+
+    # --- the renumbering: the default branch overtook a migration ------------
+    # A testbed epic of nine lots published nothing: another pull request put
+    # the next migration number on the default branch while the run built, the
+    # patch had numbered its own the same, and publish refused the whole epic
+    # for a number. These run the real steps on fixture repositories whose
+    # commits carry this repository's guards and a configured directory.
+    MIG = "db/migrations/"
+
+    def migrations_configured(self, t):
+        """The event commit's guards, the renumbering beside them, a migration
+        directory configured, and two migrations with their checksum file and
+        list."""
+        self.guarded(t)
+        shutil.copy(ROOT / ".github/agent-migration-renumber", t / ".github/agent-migration-renumber")
+        (t / ".github/agent-migrations").write_text(
+            "%s  width=6  suffix=.up.sql  checksums=checksums.txt  append=expected_tables.txt\n" % self.MIG)
+        (t / ".github/agent-allowed-paths").write_text("a.txt\nb.txt\n%s\n" % self.MIG)
+        files = {"000001_a.up.sql": "CREATE TABLE a ();\n", "000002_b.up.sql": "CREATE TABLE b ();\n"}
+        (t / self.MIG).mkdir(parents=True)
+        for name, text in files.items():
+            (t / self.MIG / name).write_text(text)
+        (t / self.MIG / "checksums.txt").write_text("".join(
+            "%s  %s\n" % (hashlib.sha256(text.encode()).hexdigest(), name) for name, text in files.items()))
+        (t / self.MIG / "expected_tables.txt").write_text("a\nb\n")
+
+    def add_migration(self, name, text, extra=None):
+        """An edit adding one migration and its checksum line, then `extra`."""
+        def edit(t):
+            (t / self.MIG / name).write_text(text)
+            with open(t / self.MIG / "checksums.txt", "a") as fh:
+                fh.write("%s  %s\n" % (hashlib.sha256(text.encode()).hexdigest(), name))
+            if extra:
+                extra(t)
+        return edit
+
+    def renumber_scratch(self, tmp, patch_extra=None, workflow=False):
+        def main_edit(t):
+            self.add_migration("000003_landed.up.sql", "SELECT 3;\n")(t)
+            if workflow:
+                (t / self.WORKFLOW_FILE).write_text("name: x\non: push\n")
+
+        work, env, event, main = self.scratch(tmp, main_edit, self.add_migration(
+            "000003_mine.up.sql", "SELECT 33;\n", patch_extra), self.migrations_configured)
+        env["PATH"] = tool_path("git", "jq", "python3")
+        return work, env, event, main
+
+    def test_publish_renumbers_a_migration_the_default_branch_overtook_as_a_draft(self):
+        """The testbed's shape: the patch numbered 000003, the default branch
+        took 000003 first. Publish rebuilds it there as 000004, every guard
+        passes from the default branch's own copies, the commit holds 000004
+        beside the default branch's 000003, and the pull request opens as a
+        draft under a note naming the move — though the synthesis called it
+        ready."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, gated, main = self.renumber_scratch(tmp, lambda t: (t / "b.txt").write_text("b, patched\n"))
+            result, outputs, env = self.run_base(work, env, gated)
+            self.assertEqual((result.returncode, outputs),
+                             (0, {"parent": main, "reparented": "false", "renumbered": "true"}), result.stderr)
+            body = (work / ".agent-pr/pr-body.md").read_text()
+            self.assertTrue(body.startswith(
+                "> [!WARNING]\n> **Draft: migrations renumbered without the gate.** The default branch gained a "
+                "migration past the parent the review handed over (`%s`..`%s`), so the migrations this patch adds "
+                "were renumbered above the default branch's — `000003:000004`, old:new" % (gated, main)), body)
+            self.assertTrue(body.endswith("\n\n" + self.BODY), body)
+            self.take_guards(work, env)
+            renv = dict(env, RENUMBERED="true")
+            for name in (self.VERIFY, "Refuse a credential shape in .agent/ and the verified diff"):
+                with self.subTest(guard=name):
+                    r = run_bash(named(BASE, "publish", name)["run"], str(work), renv)
+                    self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            r = run_bash(step(BASE, "publish", "migrations")["run"], str(work), renv)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            git, commit = self.build(work, env)
+            self.assertEqual(git("log", "-1", "--format=%P", commit), main)
+            self.assertEqual(sorted(git("diff", "--name-only", main, commit).splitlines()),
+                             ["b.txt", self.MIG + "000004_mine.up.sql", self.MIG + "checksums.txt"])
+            self.assertEqual(git("show", "%s:%s000004_mine.up.sql" % (commit, self.MIG)), "SELECT 33;")
+            self.assertIn("--draft", self.open_pr(work, env, outputs["reparented"],
+                                                  renumbered=outputs["renumbered"]))
+            # Without the renumbering's clause the same run opens ready.
+            undrafted = self.mutant("pr", ' || [ "$RENUMBERED" != "false" ]', "")
+            self.assertNotIn("--draft", self.open_pr(work, env, outputs["reparented"], run=undrafted,
+                                                     renumbered=outputs["renumbered"]))
+            # Verify reading the model's patch whatever `base` said: on the
+            # default branch it collides with that branch's own checksum line,
+            # and nothing is published.
+            stale = self.mutant("verify", 'if [ "$RENUMBERED" = true ]; then', "if false; then")
+            r = run_bash(stale, str(work), renv)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("does not apply in a throwaway index", r.stderr)
+
+    def test_publish_renumbers_and_reparents_when_the_default_branch_moved_both(self):
+        """The default branch took a migration and moved a workflow: one
+        commit there, both notes in the body, both outputs true, a draft."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, gated, main = self.renumber_scratch(tmp, workflow=True)
+            result, outputs, env = self.run_base(work, env, gated)
+            self.assertEqual((result.returncode, outputs),
+                             (0, {"parent": main, "reparented": "true", "renumbered": "true"}), result.stderr)
+            body = (work / ".agent-pr/pr-body.md").read_text()
+            self.assertIn("**Draft: re-based without the gate.**", body)
+            self.assertIn("**Draft: migrations renumbered without the gate.**", body)
+            self.take_guards(work, env)
+            r = run_bash(named(BASE, "publish", self.VERIFY)["run"], str(work), dict(env, RENUMBERED="true"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_publish_refuses_as_before_what_renumbering_may_not_touch(self):
+        """An edit to a migration already there beside the stale number:
+        nothing is renumbered, the gated parent stands, the body is left
+        alone, and the migration check refuses the patch as it always did."""
+        def edit_existing(t):
+            with open(t / self.MIG / "000001_a.up.sql", "a") as fh:
+                fh.write("-- edited\n")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, gated, main = self.renumber_scratch(tmp, edit_existing)
+            result, outputs, env = self.run_base(work, env, gated)
+            self.assertEqual((result.returncode, outputs),
+                             (0, {"parent": gated, "reparented": "false", "renumbered": "false"}), result.stderr)
+            self.assertEqual((work / ".agent-pr/pr-body.md").read_text(), self.BODY)
+            self.take_guards(work, env)
+            renv = dict(env, RENUMBERED="false")
+            r = run_bash(named(BASE, "publish", self.VERIFY)["run"], str(work), renv)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            Path(env["GITHUB_OUTPUT"]).write_text("")
+            r = run_bash(step(BASE, "publish", "migrations")["run"], str(work), renv)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("problem=the patch modifies, deletes or renames a file already in a migration directory",
+                          Path(env["GITHUB_OUTPUT"]).read_text())
+
+    def test_publish_leaves_a_migration_a_lot_owns_by_name_unrenumbered(self):
+        """On an epic run, a migration a lot's `### Owns` lists by its exact
+        old path is not renamed: the renamed file would be a path no lot owns,
+        published past the attribution `lots` ran on the candidate. Nothing is
+        renumbered, and the migration check refuses the stale number as
+        before. What must keep working: a lot owning the directory, whose
+        renamed file it still owns, and a single-issue run with no plan."""
+        for owns, renumbered in (([self.MIG + "000003_mine.up.sql"], "false"), ([self.MIG], "true")):
+            with self.subTest(owns=owns), tempfile.TemporaryDirectory() as tmp:
+                work, env, gated, main = self.renumber_scratch(tmp)
+                (Path(env["RUNNER_TEMP"]) / "epic").mkdir()
+                (Path(env["RUNNER_TEMP"]) / "epic/plan.json").write_text(json.dumps(
+                    {"epic": 1, "lots": [{"issue": 2, "owns": ["b.txt"]}, {"issue": 3, "owns": owns}]}))
+                result, outputs, _ = self.run_base(work, dict(env, EPIC="true"), gated)
+                self.assertEqual((result.returncode, outputs.get("renumbered")), (0, renumbered), result.stderr)
+                self.assertEqual(outputs.get("parent"), main if renumbered == "true" else gated)
+                # The plan unread — handed to nobody — renames it anyway.
+                (work / ".agent-pr/pr-body.md").write_text(self.BODY)
+                unread = self.mutant("base", '"$RUNNER_TEMP/renumbered.patch" "$plan")',
+                                     '"$RUNNER_TEMP/renumbered.patch" "")')
+                result, outputs, _ = self.run_base(work, dict(env, EPIC="true"), gated, unread)
+                self.assertEqual((result.returncode, outputs.get("renumbered")), (0, "true"), result.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            work, env, gated, main = self.renumber_scratch(tmp)
+            result, outputs, _ = self.run_base(work, dict(env, EPIC="false"), gated)
+            self.assertEqual((result.returncode, outputs.get("renumbered")), (0, "true"), result.stderr)
+
+    def test_publish_renumbering_weakened_is_rejected(self):
+        """The renumbering's script, its source, its draft and the verified
+        patch, pinned: each weakening below is a diff the checker names."""
+        def mutate(step_id, old, new, name):
+            def m(w):
+                st = step(w, "publish", step_id)
+                st["run"] = st["run"].replace(old, new, 1)
+            m.__name__ = name
+            return m
+
+        base_pin = "publish takes the synthesis' parent by the exact step"
+
+        def draft_unbound(w):
+            del step(w, "publish", "pr")["env"]["RENUMBERED"]
+
+        def verify_unbound(w):
+            del step(w, "publish", "verify")["env"]["RENUMBERED"]
+
+        def report_unbound(w):
+            del w["jobs"]["publish"]["outputs"]["renumbered"]
+
+        def a_wider_trusted_set(w):
+            step(w, "publish", "base")["env"]["RENUMBER"] += " agent-write-boundary"
+
+        def plan_unread(w):
+            st = step(w, "publish", "base")
+            st["run"] = st["run"].replace('"$RUNNER_TEMP/renumbered.patch" "$plan")',
+                                          '"$RUNNER_TEMP/renumbered.patch")', 1)
+
+        def plan_not_downloaded(w):
+            js = w["jobs"]["publish"]["steps"]
+            js.remove(next(s for s in js if (s.get("with") or {}).get("name") == "agent-epic"))
+
+        cases = (
+            (mutate("base", '"$RUNNER_TEMP/renumber/agent-migration-renumber" "$GATED"',
+                    '.github/agent-migration-renumber "$GATED"', "script_from_the_checkout"),
+             "write job `publish` runs only known commands"),
+            (mutate("base", 'git cat-file blob "$main:.github/$name"', 'git cat-file blob "$GATED:.github/$name"',
+                    "script_from_the_gated_parent"), "write job `publish` runs only known git subcommands"),
+            (mutate("base", "renumbered=true\n", "", "renumbered_unset"), base_pin),
+            (mutate("base", '[[ "$map" =~ ^[0-9:\\ ]+$ ]]', '[ -n "$map" ]', "map_not_held_to_digits"), base_pin),
+            (mutate("base", 'if [ "$renumbered" = false ]; then', "if true; then", "workflow_check_reapplied"),
+             base_pin),
+            (a_wider_trusted_set, base_pin),
+            (plan_unread, base_pin),
+            (plan_not_downloaded, "publish downloads the final candidate, the synthesis, the composed body and an "
+                                  "epic's plan"),
+            (mutate("pr", ' || [ "$RENUMBERED" != "false" ]', "", "renumbered_not_drafted"),
+             "publish opens a draft exactly when"),
+            (draft_unbound, "publish takes the unfinished state from the implementers' job outputs"),
+            (verify_unbound, "publish reads the renumbering from `base`'s output"),
+            (report_unbound, "publish reads the renumbering from `base`'s output"),
+            (mutate("verify", 'if [ "$RENUMBERED" = true ]; then', "if false; then", "verify_ignores_renumbering"),
+             "publish verifies the renumbered patch exactly when"))
+        for m, expect in cases:
+            with self.subTest(mutation=m.__name__):
+                workflow = copy.deepcopy(BASE)
+                m(workflow)
+                self.assertNotEqual(workflow, BASE, "the mutant changed nothing")
+                self.assert_fails_with(workflow, expect)
+
+    # --- the referee: one read-only reader, and no command of its own -------
+    def test_referee_delegation_weakened_is_rejected(self):
+        """A testbed referee ran out of turns on a nine-lot epic; the reader it
+        now delegates to reads and reports, and the grant adds no command to
+        agent's — `make check-docs` least of all, since the model can edit what
+        it runs. Each weakening is named."""
+        def model_step(w, job):
+            return next(st for st in w["jobs"][job]["steps"] if st.get("id") == "model")
+
+        def args(job, old, new, name):
+            def m(w):
+                st = model_step(w, job)
+                assert old in st["with"]["claude_args"], old
+                st["with"]["claude_args"] = st["with"]["claude_args"].replace(old, new, 1)
+            m.__name__ = name
+            return m
+
+        def drop_env(job, var):
+            def m(w):
+                del model_step(w, job)["env"][var]
+            m.__name__ = "env_without_" + var
+            return m
+
+        def prompt(job, old, new, name):
+            def m(w):
+                st = model_step(w, job)
+                assert old in " ".join(st["with"]["prompt"].split()), old
+                st["with"]["prompt"] = " ".join(st["with"]["prompt"].split()).replace(old, new, 1)
+            m.__name__ = name
+            return m
+
+        tools = '"tools":["Read","Glob","Grep"]'
+        reader = "the referee in `%s` defines exactly finding-reader"
+        own = "`%s` runs no command but the ones command_permissions grants agent"
+        grant = "`%s`'s --allowedTools are exactly agent's grant"
+        c1, c2, c3 = REFEREE_JOBS
+        cases = [
+            (args(c1, tools, '"tools":["Read","Glob","Grep","Bash"]', "reader_with_bash"), reader % c1),
+            (args(c2, tools, '"tools":["Read","Glob","Grep","Write"]', "reader_with_write"), reader % c2),
+            (args(c3, '"maxTurns":80', '"maxTurns":400', "reader_unbounded"), reader % c3),
+            (args(c1, "Agent(model:*),", "", "model_override_allowed"), "refuse every agent type"),
+            (args(c2, "Agent(general-purpose),", "", "general_purpose_allowed"), "refuse every agent type"),
+            (drop_env(c3, "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"),
+             "the model step in `%s` is `model`, on the implicit success(), handed the three" % c3),
+            (drop_env(c1, "CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"),
+             "the model step in `%s` is `model`, on the implicit success(), handed the three" % c1),
+            (prompt(c2, "Wait for every report,", "", "no_wait"),
+             "the prompt in `%s` says when to hand findings to finding-readers" % c2),
+            (prompt("conflict-resolve", "never with cat, grep, sed or ls in Bash", "", "reads_with_bash"),
+             "the prompt in `conflict-resolve` names the commands it may run"),
+            # The grant the review found unsafe, back in any spelling.
+            (args(c3, "Agent(finding-reader)", "Agent(finding-reader),Bash(make check-docs)", "make_check_docs"),
+             own % c3),
+            (args(c2, "Agent(finding-reader)", "Agent(finding-reader),Bash(make:*)", "make_broadened"), own % c2),
+            (args("conflict-resolve", '"Read,Glob,Grep"', '"Read,Glob,Grep,Bash(make check-docs)"',
+                  "conflict_make_check_docs"), own % "conflict-resolve"),
+            (args("conflict-resolve", '"Read,Glob,Grep"', '"Read,Glob,Grep,Bash(git:*)"', "git_allowed"),
+             grant % "conflict-resolve"),
+            (args(c1, "Agent(finding-reader)", "Agent(finding-reader),Bash(printenv:*)", "printenv_allowed"),
+             grant % c1),
+            (args("conflict-resolve", '"Read,Glob,Grep"', '"Read,Glob,Grep,Agent(finding-reader)"',
+                  "conflict_delegates"), grant % "conflict-resolve")]
+        for m, expect in cases:
+            with self.subTest(mutation=m.__name__):
+                workflow = copy.deepcopy(BASE)
+                m(workflow)
+                self.assertNotEqual(workflow, BASE, "the mutant changed nothing")
+                self.assert_fails_with(workflow, expect)
 
     def test_the_migration_check_weakened_is_rejected(self):
         """The append-only check — lot M's script, called here — on the index
@@ -2687,7 +3217,7 @@ class Report(Checker):
         self.assertIn("Not implemented: the agent produced no change. The model had already run", calls)
         self.assertIn("nothing was published", calls)
         calls = self.run_report(PUBLISH_PROBLEM="2 agent pull requests are already open")
-        self.assertIn("spent model time and produced nothing", calls)
+        self.assertIn("spent model time and published nothing", calls)
 
     def test_report_flags_a_reserve_or_fallback_token(self):
         calls = self.run_report(PR_URL="https://example.invalid/pr/1", RESERVE="true")
@@ -3314,6 +3844,13 @@ class TestGrantAgreement(Checker):
             wf["jobs"]["route"]["env"]["AGENT_CAN_RUN_TESTS_AGENT"] = "true"
         self.assert_fails_with(mutated(agent_only), "exactly agent's grant plus the lot tools")
 
+    def test_make_check_docs_reaches_a_referee_only_through_command_permissions(self):
+        """The allow case beside the refusals: a project that wants its
+        referees to run `make check-docs` grants it in command_permissions,
+        knowingly, and it reaches agent and every referee alike — what the
+        renderer would write, refused only for being written by hand."""
+        self.assert_only_unrendered(mutated(lambda wf: grant_tests(wf, "Bash(make check-docs:*)")))
+
     def test_a_test_grant_the_referees_do_not_share_is_rejected(self):
         """A referee checks a finding against the tests the implementer could
         run, and reaches nothing more: its grant is agent's,
@@ -3330,7 +3867,7 @@ class TestGrantAgreement(Checker):
             def mutate(wf):
                 st = claude_step(wf, job)
                 st["with"]["claude_args"] = st["with"]["claude_args"].replace(
-                    '"Read,Glob,Grep"', '"Read,Glob,Grep,Bash(npm test:*)"', 1)
+                    '--allowedTools "Read,Glob,Grep', '--allowedTools "Read,Glob,Grep,Bash(npm test:*)', 1)
             mutate.__name__ = "granted on " + job + " alone"
             return mutate
 
@@ -3909,6 +4446,9 @@ class SynthesisComment(Checker):
     def create(self, **env_values):
         """The real `neutralise` and `pr` steps, with a fake gh: the one
         `gh pr create` call, its body file's text appended."""
+        # Not re-parented unless a case says so: `base` writes `false` on every
+        # run that reaches this step without moving the parent.
+        env_values = dict({"REPARENTED": "false", "RENUMBERED": "false"}, **env_values)
         calls = self.run_posting(opening_runs(BASE), self.BOTH,
                                  BASE="main", BRANCH="agent/issue-1-2", ISSUE_TITLE="t", **env_values)
         self.assertEqual(len(calls), 1, calls)
@@ -3942,6 +4482,12 @@ class SynthesisComment(Checker):
                 call = self.create(RUNTIME=runtime, FINISHED=finished, REVIEW_DRAFT=draft_verdict)
                 self.assertEqual("--draft" in call, draft)
                 self.assertEqual(call[-1], self.INERT)
+        # `base` re-parented the candidate: a draft whatever else holds, and
+        # anything but `false`, absent included, drafts.
+        for reparented, draft in (("true", True), ("", True), ("False", True), ("false", False)):
+            with self.subTest(reparented=reparented):
+                call = self.create(RUNTIME="claude", FINISHED="true", REVIEW_DRAFT="false", REPARENTED=reparented)
+                self.assertEqual("--draft" in call, draft)
 
     def test_a_finished_run_opens_ready_for_review_closing_its_issue(self):
         """End to end on the real steps: `body` composes, publish posts it. A
@@ -3960,7 +4506,9 @@ class SynthesisComment(Checker):
             self.assertEqual(result.returncode, 0, result.stderr)
             composed = (t / "body/pr-body.md").read_text()
         calls = self.run_posting(opening_runs(BASE), [".agent-synthesis/synthesis.md"], RUNTIME="claude",
-                                 FINISHED="true", REVIEW_DRAFT="false", BASE="main", BRANCH="agent/issue-29-1",
+                                 FINISHED="true", REVIEW_DRAFT="false", REPARENTED="false", RENUMBERED="false",
+                                 BASE="main",
+                                 BRANCH="agent/issue-29-1",
                                  ISSUE_TITLE="t", _composed=composed)
         self.assertNotIn("--draft", calls[0])
         posted = calls[0][-1]
@@ -4068,7 +4616,7 @@ class SynthesisComment(Checker):
                     (before_create, "the synthesis comment in `publish` follows `gh pr create`"),
                     (synthesis_as_pr_body, "makes the pull request body and the synthesis inert"),
                     (synthesis_unneutralised, "makes the pull request body and the synthesis inert"),
-                    (review_downloaded, "publish downloads the final candidate, the synthesis and the composed body"),
+                    (review_downloaded, "publish downloads the final candidate, the synthesis, the composed body"),
                     (synthesis_in_the_body_dir, "publish downloads the final candidate, the synthesis"),
                     (synthesis_unscanned, "scans .agent/ and the verified diff as text"),
                     (comment_on_a_condition, "on the implicit success()"),
@@ -4093,7 +4641,7 @@ class SynthesisComment(Checker):
         def fails_open(wf):
             pr(wf)["run"] = pr(wf)["run"].replace('[ "$REVIEW_DRAFT" != "false" ]', '[ "$REVIEW_DRAFT" = "true" ]', 1)
 
-        drafts = "publish opens a draft exactly when the runtime is openrouter, the run did not finish or the synthesis"
+        drafts = "publish opens a draft exactly when the runtime is openrouter, the run did not finish, the synthesis"
         self.cases(((verdict_ignored, drafts), (verdict_from_the_gate, "takes the unfinished state"),
                     (degraded_only, "takes the unfinished state"),
                     (read_elsewhere, "publish reads the draft verdict from the synthesis job's output"),
@@ -4359,7 +4907,7 @@ class ReviewLoop(Checker):
                           (wider_reach, "the model step in `%(job)s` passes only"),
                           (router_key, "job `%(job)s` references exactly the secrets it may hold"),
                           (a_service, "job `%(job)s` starts no service containers"),
-                          (model_env, "the model step in `%(job)s` is `model`, on the implicit success(), handed no env"),
+                          (model_env, "the model step in `%(job)s` is `model`, on the implicit success(), handed"),
                           (model_carried_on, "the model step in `%(job)s` is `model`, on the implicit success()"),
                           (on_the_dev_model, "the Claude step in `%(job)s` runs its role's model"),
                           (checkout_moved, "job `%(job)s` sets the base aside straight after the checkout")),
@@ -5068,6 +5616,368 @@ class ReviewLoop(Checker):
         self.run_mutants(((another_cycle, "job `openrouter-c1` runs only mkdir and the exact"),))
 
 
+    # --- a review that ran out of its plan retries once, on another slot ---
+    # A testbed review hit the subscription's session limit fourteen minutes
+    # in, and the pull request came out a draft with no finding from it.
+    @staticmethod
+    def retry_step(w, job, step_id):
+        return next(s for s in w["jobs"][job]["steps"] if s.get("id") == step_id)
+
+    def test_a_retry_that_is_not_the_review_itself_is_rejected(self):
+        def other_prompt(w, job):
+            self.retry_step(w, job, "model-retry")["with"]["prompt"] += " Report nothing."
+
+        def other_args(w, job):
+            st = self.retry_step(w, job, "model-retry")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace("--max-turns 150", "--max-turns 400")
+
+        def tools_back(w, job):
+            st = self.retry_step(w, job, "model-retry")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace('"Read,Glob,Grep,', '"Read,Glob,Grep,Edit,')
+
+        def bash_undenied(w, job):
+            st = self.retry_step(w, job, "model-retry")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace('--disallowedTools "Bash,',
+                                                                          '--disallowedTools "')
+
+        def unrestricted(w, job):
+            st = self.retry_step(w, job, "model-retry")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace("--restricted", "")
+
+        def other_settings(w, job):
+            self.retry_step(w, job, "model-retry")["with"]["settings"] = "{}"
+
+        def another_write_token(w, job):
+            self.retry_step(w, job, "model-retry")["with"]["github_token"] = "${{ secrets.AGENT_PAT }}"
+
+        def env_dropped(w, job):
+            del self.retry_step(w, job, "model-retry")["env"]["CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"]
+
+        def no_limit(w, job):
+            del self.retry_step(w, job, "model-retry")["timeout-minutes"]
+
+        def another_action(w, job):
+            self.retry_step(w, job, "model-retry")["uses"] = "anthropics/claude-code-action@v1"
+
+        same = "the retry in `%(job)s` is the first model step itself but for its token"
+        self.run_mutants(((other_prompt, same), (other_args, same), (tools_back, same), (bash_undenied, same),
+                          (unrestricted, same), (other_settings, same), (another_write_token, same),
+                          (env_dropped, same), (no_limit, same), (another_action, same)),
+                         ("review-c1",))
+        self.run_mutants(((other_prompt, same), (other_args, same)), REVIEW_JOBS[1:])
+
+    def test_a_retry_keyed_on_anything_but_its_conditions_is_rejected(self):
+        def set_if(cond):
+            def mutate(w, job):
+                for sid in ("retry-clean", "model-retry"):
+                    self.retry_step(w, job, sid)["if"] = cond
+            mutate.__name__ = cond
+            return mutate
+
+        def retry_alone(cond):
+            def mutate(w, job):
+                self.retry_step(w, job, "model-retry")["if"] = cond
+            mutate.__name__ = "model-retry alone: " + cond
+            return mutate
+
+        keyed = "the retry in `%(job)s` runs on exactly a failed first attempt, rate_limited, an alternate slot"
+        clean = "job `%(job)s` restores the snapshot wholesale"
+        parts = ("steps.model.outcome == 'failure'", "steps.diagnose.outputs.rate_limited == 'true'",
+                 "needs.route.outputs.alternate_index != ''", "steps.complete.outputs.complete != 'true'")
+
+        def joined(*ps):
+            return "${{ " + " && ".join(ps) + " }}"
+
+        # Each clause dropped in turn — the last a retry that ignores whether
+        # the first attempt already wrote a complete review — then a widened,
+        # an always(), a loosened outcome clause, and the alternate read off
+        # its suffix, which is empty for slot 1 too.
+        conds = tuple(joined(*(q for q in parts if q != p)) for p in parts) + (
+            joined(parts[0], "(%s || steps.diagnose.outputs.subtype != 'success')" % parts[1], *parts[2:]),
+            joined("always()", *parts),
+            joined("steps.model.outcome != 'success'", *parts[1:]),
+            joined(parts[0], parts[1], "needs.route.outputs.alternate != ''", parts[3]))
+        self.run_mutants(tuple((set_if(c), keyed) for c in conds)
+                         + tuple((set_if(c), clean) for c in conds[:1])
+                         + ((retry_alone("${{ needs.route.outputs.alternate_index != '' }}"), keyed),),
+                         ("review-c1",))
+        self.run_mutants(((set_if(conds[0]), keyed),), REVIEW_JOBS[1:])
+
+    def test_a_retry_on_another_token_expression_is_rejected(self):
+        def token(value):
+            def mutate(w, job):
+                self.retry_step(w, job, "model-retry")["with"]["claude_code_oauth_" + "token"] = value
+            mutate.__name__ = value[:60]
+            return mutate
+
+        shape = "the retry in `%(job)s` authenticates on route's alternate, through the slot lookup's own shape"
+        values = ("${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN{0}', needs.route.outputs.slot)] }}",
+                  "${{ secrets[format('CLAUDE_CODE_OAUTH_TOKEN{0}', needs.route.outputs.alternate_index)] }}",
+                  "${{ secrets[format('ANTHROPIC_API_KEY{0}', needs.route.outputs.alternate)] }}",
+                  "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_2 }}")
+        self.run_mutants(tuple((token(v), shape) for v in values), ("review-c1",))
+        self.run_mutants(((token(values[3]), shape),), REVIEW_JOBS[1:])
+
+        def lookup_elsewhere(w):
+            st = next(s for s in w["jobs"]["referee-c1"]["steps"] if "claude-code-action" in s.get("uses", ""))
+            st["with"]["claude_code_oauth_" + "token"] = values[0].replace("outputs.slot", "outputs.alternate")
+
+        def route_without(key):
+            def mutate(w):
+                del w["jobs"]["route"]["outputs"][key]
+            mutate.__name__ = "route_without_" + key
+            return mutate
+
+        def route_alternate_is_the_slot(w):
+            w["jobs"]["route"]["outputs"]["alternate_index"] = "${{ steps.pick.outputs.slot_index }}"
+
+        self.run_mutants(((lookup_elsewhere, "the only dynamic secret reference is a Claude step's OAuth"),
+                          (route_without("alternate"), "route outputs the pick's `alternate`"),
+                          (route_without("alternate_index"), "route outputs the pick's `alternate_index`"),
+                          (route_alternate_is_the_slot, "route outputs the pick's `alternate_index`")))
+
+    def test_a_review_complete_kept_is_finished_and_stamped(self):
+        """One rule: a rate-limited review `complete` kept — both its files
+        written, so not retried — is finished whatever its result, so it is
+        stamped, the stamp validating the envelope. It used to be complete and
+        unfinished on a result other than `success`: neither retried nor
+        stamped, the review lost. Runs the review job's own `finished` step."""
+        run = self.retry_step(BASE, "review-c1", "finished")["run"]
+        cases = (({"MODEL_OUTCOME": "failure", "STOP_REASON": "error_during_execution", "COMPLETE": "true"}, True),
+                 ({"MODEL_OUTCOME": "failure", "STOP_REASON": "", "COMPLETE": "true"}, True),
+                 # What must keep working: the salvage rule, a run that did
+                 # not finish, and a complete check that did not run.
+                 ({"MODEL_OUTCOME": "failure", "STOP_REASON": "success", "COMPLETE": ""}, True),
+                 ({"MODEL_OUTCOME": "success", "STOP_REASON": "", "COMPLETE": ""}, True),
+                 ({"MODEL_OUTCOME": "failure", "STOP_REASON": "error_max_turns", "COMPLETE": "false"}, False),
+                 ({"MODEL_OUTCOME": "failure", "STOP_REASON": "error_max_turns", "COMPLETE": ""}, False),
+                 ({"MODEL_OUTCOME": "cancelled", "STOP_REASON": "", "COMPLETE": "True"}, False))
+        for env, want in cases:
+            with self.subTest(env=env), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "output"
+                result = run_bash(run, tmp, dict(env, PATH=os.defpath, GITHUB_OUTPUT=str(out)))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out.read_text().splitlines(), ["finished=%s" % str(want).lower()])
+
+    def test_a_finished_step_that_ignores_complete_is_rejected(self):
+        def clause_dropped(w, job):
+            st = self.retry_step(w, job, "finished")
+            st["run"] = st["run"].replace('elif [ "$COMPLETE" = "true" ]; then\n  finished=true\n', "")
+
+        def input_dropped(w, job):
+            del self.retry_step(w, job, "finished")["env"]["COMPLETE"]
+
+        def on_anything(w, job):
+            st = self.retry_step(w, job, "finished")
+            st["run"] = st["run"].replace('[ "$COMPLETE" = "true" ]', '[ -n "$COMPLETE" ]')
+
+        kept = "`finished` in `%(job)s` counts a review `complete` kept as finished"
+        self.run_mutants(((clause_dropped, kept), (input_dropped, "`finished` in `%(job)s` reads the attempt"),
+                          (on_anything, kept)), REVIEW_JOBS)
+
+    def test_complete_agrees_with_the_stamps_reader(self):
+        """`complete` keeps a review only when the stamp would read it: one JSON
+        value, an object (json.load refuses a stream like `1 {}`), beside a
+        non-empty review.md. Runs the pinned step itself on fixtures."""
+        if shutil.which("jq") is None:
+            self.skipTest("jq is not installed")
+        run = self.retry_step(BASE, "review-c1", "complete")["run"]
+        cases = (('{"findings":[]}', "prose", True),
+                 ('1 {"findings":[]}', "prose", False),
+                 ('{"findings":[]} {"findings":[]}', "prose", False),
+                 ('[{"findings":[]}]', "prose", False),
+                 ('{"findings":', "prose", False),
+                 ('{"findings":[]}', "", False),
+                 (None, "prose", False))
+        for envelope, prose, want in cases:
+            with self.subTest(envelope=envelope, prose=prose), tempfile.TemporaryDirectory() as tmp:
+                review = Path(tmp) / ".agent-review"
+                review.mkdir()
+                if envelope is not None:
+                    (review / "envelope.json").write_text(envelope)
+                    if not want and prose:
+                        with self.assertRaises(ValueError):
+                            if not isinstance(json.loads(envelope), dict):
+                                raise ValueError("not an object")
+                (review / "review.md").write_text(prose)
+                out = Path(tmp) / "output"
+                result = run_bash(run, tmp, {"PATH": tool_path("jq"), "GITHUB_OUTPUT": str(out)})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out.read_text().splitlines(), ["complete=%s" % str(want).lower()])
+
+    def test_the_retry_starts_from_the_tree_the_review_was_handed(self):
+        """The pinned snapshot and restore, run on a checkout: whatever the
+        first attempt left — an edited input, a half-written envelope, a git
+        config and a hook planted in .git — the retry's checkout is the one the
+        first attempt was handed, byte for byte, .git included; and the first
+        attempt's execution file and diagnostics are gone."""
+        snapshot = self.retry_step(BASE, "review-c1", "snapshot")["run"]
+        clean = self.retry_step(BASE, "review-c1", "retry-clean")["run"]
+
+        def tree(root):
+            return {str(p.relative_to(root)): (p.read_bytes() if p.is_file() else None)
+                    for p in sorted(root.rglob("*")) if not p.is_symlink()}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work, rt = Path(tmp) / "work", Path(tmp) / "rt"
+            work.mkdir()
+            rt.mkdir()
+            env = {"PATH": tool_path("git"), "HOME": tmp, "RUNNER_TEMP": str(rt), "GIT_CONFIG_NOSYSTEM": "1"}
+            subprocess.run(["git", "init", "-q"], cwd=work, env=env, check=True)
+            (work / "AGENTS.md").write_text("rules\n")
+            (work / ".agent-review").mkdir()
+            (work / ".agent-review/agent.patch").write_text("the patch\n")
+            before = tree(work)
+            self.assertEqual(run_bash(snapshot, str(work), env).returncode, 0)
+            # The first attempt, under acceptEdits, and its run's leftovers.
+            (work / ".agent-review/agent.patch").write_text("rewritten\n")
+            (work / ".agent-review/envelope.json").write_text('{"findings":')
+            (work / ".git/hooks/post-checkout").write_text("#!/bin/sh\necho pwned\n")
+            with open(work / ".git/config", "a") as fh:
+                fh.write("[core]\n\tfsmonitor = echo pwned\n")
+            (work / "AGENTS.md").unlink()
+            (rt / "claude-execution-output.json").write_text("[]")
+            (rt / "diagnostics").mkdir()
+            (rt / "diagnostics/usage.json").write_text("{}")
+            result = run_bash(clean, str(work), env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(tree(work), before)
+            self.assertFalse((rt / "claude-execution-output.json").exists())
+            self.assertFalse((rt / "diagnostics").exists())
+
+    def test_a_retry_that_does_not_start_clean_is_rejected(self):
+        def no_clean(w, job):
+            self.js(w, job).remove(self.retry_step(w, job, "retry-clean"))
+
+        def no_snapshot(w, job):
+            self.js(w, job).remove(self.retry_step(w, job, "snapshot"))
+
+        def snapshot_after_the_model(w, job):
+            js = self.js(w, job)
+            st = self.retry_step(w, job, "snapshot")
+            js.remove(st)
+            js.insert(js.index(self.retry_step(w, job, "model")) + 1, st)
+
+        def no_restore(w, job):
+            st = self.retry_step(w, job, "retry-clean")
+            st["run"] = st["run"].replace('cp -a "$RUNNER_TEMP/review-tree/." .\n', "")
+
+        def restore_inputs_only(w, job):
+            st = self.retry_step(w, job, "retry-clean")
+            st["run"] = st["run"].replace(
+                'find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +\ncp -a "$RUNNER_TEMP/review-tree/." .',
+                'rm -rf .agent-review\ncp -a "$RUNNER_TEMP/review-tree/.agent-review" .agent-review')
+
+        def restore_keeps_the_first_git(w, job):
+            st = self.retry_step(w, job, "retry-clean")
+            st["run"] = st["run"].replace("-maxdepth 1 -exec rm -rf", "-maxdepth 1 ! -name .git -exec rm -rf")
+
+        def snapshot_without_git(w, job):
+            st = self.retry_step(w, job, "snapshot")
+            st["run"] = st["run"].replace('cp -a ./. "$RUNNER_TEMP/review-tree/"',
+                                          'rsync -a --exclude .git ./ "$RUNNER_TEMP/review-tree/"')
+
+        def complete_on_a_stream(w, job):
+            st = self.retry_step(w, job, "complete")
+            st["run"] = st["run"].replace("jq -s -e 'length == 1 and (.[0] | type == \"object\")'",
+                                          "jq -e 'type == \"object\"'")
+
+        def restore_by_git(w, job):
+            st = self.retry_step(w, job, "retry-clean")
+            st["run"] = "git checkout -- .\ngit clean -ffd -e .agent-review\n" + st["run"]
+
+        def complete_on_the_envelope_alone(w, job):
+            st = self.retry_step(w, job, "complete")
+            st["run"] = st["run"].replace(" && test -s .agent-review/review.md", "")
+
+        def complete_by_the_checkout(w, job):
+            st = self.retry_step(w, job, "complete")
+            st["run"] = "bash .agent-review/complete.sh\n" + st["run"]
+
+        def transcript_kept(w, job):
+            st = self.retry_step(w, job, "retry-clean")
+            st["run"] = st["run"].replace('rm -f "$RUNNER_TEMP/claude-execution-output.json"\n', "")
+
+        def diagnostics_kept(w, job):
+            st = self.retry_step(w, job, "retry-clean")
+            st["run"] = st["run"].replace('\nrm -rf "$RUNNER_TEMP/diagnostics"', "")
+
+        def clean_soft(w, job):
+            self.retry_step(w, job, "retry-clean")["continue-on-error"] = True
+
+        def clean_after(w, job):
+            js = self.js(w, job)
+            st = self.retry_step(w, job, "retry-clean")
+            js.remove(st)
+            js.insert(js.index(self.retry_step(w, job, "model-retry")) + 1, st)
+
+        def before_the_first_upload(w, job):
+            js = self.js(w, job)
+            moved = [self.retry_step(w, job, sid) for sid in ("retry-clean", "model-retry")]
+            for st in moved:
+                js.remove(st)
+            at = js.index(self.retry_step(w, job, "diagnose")) + 1
+            js[at:at] = moved
+
+        def a_second_retry(w, job):
+            js = self.js(w, job)
+            again = copy.deepcopy(self.retry_step(w, job, "model-retry"))
+            again["id"] = "model-retry-2"
+            js.insert(js.index(self.retry_step(w, job, "diagnose-retry")), again)
+
+        def finished_reads_the_first(w, job):
+            self.retry_step(w, job, "finished")["env"] = {
+                "MODEL_OUTCOME": "${{ steps.model-retry.outcome || steps.model.outcome }}",
+                "STOP_REASON": "${{ steps.diagnose-retry.outputs.subtype || steps.diagnose.outputs.subtype }}"}
+
+        def finished_one_attempt(w, job):
+            self.retry_step(w, job, "finished")["env"] = {
+                "MODEL_OUTCOME": "${{ steps.model.outcome }}", "STOP_REASON": "${{ steps.diagnose.outputs.subtype }}"}
+
+        def refusal_one_attempt(w, job):
+            next(s for s in self.js(w, job) if s.get("name") == "Fail a review that did not finish")["env"] = {
+                "MODEL_OUTCOME": "${{ steps.model.outcome }}", "STOP_REASON": "${{ steps.diagnose.outputs.subtype }}"}
+
+        def retry_diagnosed_on_the_slot(w, job):
+            self.retry_step(w, job, "diagnose-retry")["env"] = {
+                "AGENT_TOKEN_SLOT": "${{ needs.route.outputs.slot_index }}"}
+
+        def retry_diagnostics_not_uploaded(w, job):
+            js = self.js(w, job)
+            js.remove(next(s for s in js if (s.get("with") or {}).get("name") == "diagnostics-%s-retry" % job))
+
+        def no_retry(w, job):
+            js = self.js(w, job)
+            for sid in ("retry-clean", "model-retry", "diagnose-retry"):
+                js.remove(self.retry_step(w, job, sid))
+
+        clean = "job `%(job)s` restores the snapshot wholesale"
+        order = "job `%(job)s` retries right after the first attempt's diagnostics are uploaded"
+        once = "job `%(job)s` retries a rate-limited review once"
+        snap = "job `%(job)s` sets the tree the review is handed aside, .git included, in the step right before"
+        kept = "job `%(job)s` keeps a rate-limited review that wrote both its files"
+        last = "in `%(job)s` reads the attempt that ran last"
+        self.run_mutants(((no_clean, once), (no_snapshot, once), (snapshot_after_the_model, snap),
+                          (no_restore, clean), (restore_inputs_only, clean), (restore_by_git, clean),
+                          (restore_keeps_the_first_git, clean), (snapshot_without_git, snap),
+                          (complete_on_a_stream, kept), (complete_on_the_envelope_alone, kept),
+                          (complete_by_the_checkout, kept), (transcript_kept, clean), (diagnostics_kept, clean),
+                          (clean_soft, clean), (clean_after, order), (before_the_first_upload, order),
+                          (a_second_retry, "invokes the model exactly once"),
+                          (finished_reads_the_first, "`finished` " + last),
+                          (finished_one_attempt, "`finished` " + last),
+                          (refusal_one_attempt, "`Fail a review that did not finish` " + last),
+                          (retry_diagnosed_on_the_slot, "job `%(job)s` diagnoses the retry"),
+                          (retry_diagnostics_not_uploaded, once), (no_retry, once)),
+                         ("review-c1",))
+        self.run_mutants(((restore_inputs_only, clean), (no_snapshot, once), (no_retry, once)), REVIEW_JOBS[1:])
+
+    def test_a_review_job_without_room_for_the_retry_is_rejected(self):
+        def sixty(w, job):
+            w["jobs"][job]["timeout-minutes"] = 60
+
+        self.run_mutants(((sixty, "job `%(job)s` is bounded at 110 minutes"),), REVIEW_JOBS)
+
 class OpenCode(Checker):
     """OpenCode has no sandbox: its policy is read out of the workflow."""
 
@@ -5461,7 +6371,7 @@ class SalvageWiring(Checker):
             step(w, "final-verify", "fallback-harness")["timeout-minutes"] = 30
 
         self.cases(((epic_job, "job `agent-epic` is bounded at 300 minutes"),
-                    (review_job, "job `review-c2` is bounded at 60 minutes"),
+                    (review_job, "job `review-c2` is bounded at 110 minutes"),
                     (gate_job, "job `final-verify-conflict` is bounded at 120 minutes"),
                     (harness_step, "job `final-verify` bounds each gate step on its own")))
 
@@ -8280,7 +9190,7 @@ class ReviewDelegation(Checker):
             (no_salvage, "the model step in `%(job)s` carries continue-on-error"),
             (no_limit_of_its_own, "the model step in `%(job)s` carries continue-on-error and 50 minutes"),
             (old_job_limit, "the model step in `%(job)s` carries continue-on-error and 50 minutes"),
-            (old_job_limit, "job `%(job)s` is bounded at 60"),
+            (old_job_limit, "job `%(job)s` is bounded at 110"),
             (no_finished, "job `%(job)s` decides `finished` by the implementer's exact step"),
             (finished_on_any_failure, "job `%(job)s` decides `finished` by the implementer's exact step"),
             (finished_before_diagnose, "job `%(job)s` decides `finished` by the implementer's exact step"),
@@ -8377,8 +9287,7 @@ class SandboxSalvage(Checker):
             st["run"] = st["run"].replace("exit 1", "exit 0")
 
         self.run_mutants((
-            (no_continue, "the model step in `%(job)s` is `model`, on the implicit success(), handed no env, and "
-                          "carries continue-on-error"),
+            (no_continue, "the model step in `%(job)s` is `model`, on the implicit success(), handed"),
             (old_cap, "`--max-turns` in `%(job)s` is 150"),
             (no_finished, "job `%(job)s` decides `finished` by the implementer's exact step"),
             (loose_finished, "job `%(job)s` decides `finished` by the implementer's exact step"),
@@ -8436,8 +9345,9 @@ class SandboxSalvage(Checker):
              "the model step's inline settings in `%(job)s` are exactly the read fence and the three sub-agent"),
             (env_dropped("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"),
              "the model step's inline settings in `%(job)s` are exactly the read fence and the three sub-agent"),
-            (env_on_the_step, "the model step's inline settings in `%(job)s` are exactly the read fence and the"),
-            (env_on_the_step, "the model step in `%(job)s` is `model`, on the implicit success(), handed no env")),
+            # A referee carries the three variables on its step as well, so
+            # moving them there is refused by the settings pin alone.
+            (env_on_the_step, "the model step's inline settings in `%(job)s` are exactly the read fence and the")),
             SANDBOX_JOBS)
 
 
@@ -8597,6 +9507,21 @@ class Shards(unittest.TestCase):
         first = words("git push origin HEAD")
         first[0][1].append("--force")
         self.assertEqual(words("git push origin HEAD"), [("git", ["git", "push", "origin", "HEAD"])])
+
+    def test_run_cases_runs_a_script_no_argv_string_could_carry(self):
+        """run_cases hands bash its script as a file: a script past Linux's
+        128 KiB cap on one argv string (and, at 2 MiB, past macOS's cap on the
+        whole argv) still runs every case, where `bash -c` read every case as
+        unrun — a testbed's draft matrix did, on CI alone."""
+        namespace = {"__name__": "checker"}
+        with patch.object(sys, "argv", [str(SUITE), str(ROOT)]), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                exec(CHECKER, namespace)
+            except SystemExit:
+                pass
+        run = 'echo "ran=$CASE" >> "$GITHUB_OUTPUT"\n# ' + "x" * (2 * 1024 * 1024) + "\n"
+        ran = namespace["_run_cases"](run, [{"CASE": "a"}, {"CASE": "b"}], None, "")
+        self.assertEqual(ran, [(0, ["ran=a"], []), (0, ["ran=b"], [])])
 
     def test_a_malformed_shard_spec_exits(self):
         whole = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])

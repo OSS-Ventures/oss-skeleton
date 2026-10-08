@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Renumber the migrations a patch adds above the default branch's, when that is
+all that stands between the patch and the default branch.
+
+    python3 -I agent-migration-renumber <gated> <main> <patch> <out> [<plan>]
+
+Run by publish's `base` step, from the default branch's own copy, beside that
+branch's copies of agent-migration-check and agent-migrations: the directories,
+their width, suffix, checksum file and append-only list are that file's, read
+through agent-migration-check's own parser, so the two can never disagree on
+what a migration is. <gated> is the commit the review gated the patch on,
+<main> the default branch as publish fetched it. <plan>, given on an epic run
+and empty otherwise, is route's plan.json, whose lots' `### Owns` decide which
+lot a path belongs to. Exit codes:
+
+  0  <out> is written: a patch onto <main> whose added migrations are
+     renumbered above the default branch's highest, in their order, and stdout
+     is one line of `OLD:NEW` pairs, each number at its directory's width,
+     space-separated. A checksum file or list it rebuilds keeps the mode it
+     has on <main>, which the migration check holds unchanged.
+  3  nothing to renumber: no directory is configured, the patch adds no
+     migration, or it numbers them above the default branch's highest already.
+     Publish carries on as it would without this.
+  1  renumbering refused; why goes to stderr. Publish carries on as it would
+     without this, and the migration check then refuses a stale number.
+  2  usage.
+
+Why it exists: a testbed epic of nine lots published nothing because the
+default branch took the next migration number from another pull request while
+the run built, and the patch had numbered its own the same. A number is the one
+part of a migration the run cannot know in advance and publish can decide
+mechanically.
+
+What it refuses, and why each:
+
+  * Anything agent-migration-check refuses on <gated> as if the default branch
+    had not moved (it is run with <gated> as both base and main): an edited,
+    deleted or renamed migration, a file that is not one, a checksum line that
+    is not the file's hash, a gap. Renumbering rewrites the checksum lines from
+    scratch, so a patch that edited them otherwise would have that edit
+    silently dropped; refusing keeps today's refusal for it.
+  * A file the patch writes that names one of the old numbers on a line it
+    adds — a test reading a migration by name, a doc citing it, the
+    migration's own comment. Rewriting those is guessing at prose; refusing is
+    today's behaviour, and a human renumbers by hand. The checksum files and
+    append-only lists of every configured directory are the exception: they
+    are manifests, rebuilt or carried over, never prose — and another
+    directory's own checksum line can carry the same digits as an old number.
+    The bound: only the number as written in the file name, zero-padded to its
+    width, is looked for. An unpadded integer (`migration 3`, a version
+    constant) is not, since refusing every small integer would refuse most
+    patches; the pull request is a draft whose banner says to wait for its CI.
+  * On an epic run, a migration a lot's `### Owns` lists by its exact old
+    file name: renamed, it would be a path no lot owns, which `lots` refused
+    on the candidate it attributed. A lot owning the directory still owns the
+    renamed file.
+  * The rest of the patch not applying onto <main>: renumbering is the only
+    edit made, never a merge.
+  * The renumbered tree failing agent-migration-check against <main>: it must
+    pass exactly what a patch built fresh on the default branch would.
+
+Paths go to stderr only: they are the implementer's text.
+"""
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CHECK_SCRIPT = os.path.join(HERE, "agent-migration-check")
+NOTHING, REFUSED, USAGE = 3, 1, 2
+
+
+class Refusal(Exception):
+    pass
+
+
+class Nothing(Exception):
+    pass
+
+
+def load_check():
+    """agent-migration-check, beside this script, as a module: its parser and
+    its migration grammar, never a copy of them."""
+    if not os.path.isfile(CHECK_SCRIPT):
+        raise Refusal("agent-migration-check is not beside this script")
+    loader = importlib.machinery.SourceFileLoader("agent_migration_check", CHECK_SCRIPT)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def git(args, index=None, stdin=None):
+    env = dict(os.environ)
+    env.pop("GIT_INDEX_FILE", None)
+    if index:
+        env["GIT_INDEX_FILE"] = index
+    result = subprocess.run(["git", *args], input=stdin, capture_output=True, env=env, timeout=120)
+    if result.returncode != 0:
+        sys.stderr.write("git %s: %s\n" % (" ".join(args[:2]), result.stderr.decode(errors="replace")[:400]))
+        raise Refusal("git could not read or build the trees")
+    return result.stdout
+
+
+def check(index, base, main):
+    """agent-migration-check on `index`, its refusal kept off GITHUB_OUTPUT."""
+    env = {k: v for k, v in os.environ.items() if k != "GITHUB_OUTPUT"}
+    env["GIT_INDEX_FILE"] = index
+    result = subprocess.run([sys.executable, "-I", CHECK_SCRIPT, base, main], capture_output=True, env=env,
+                            timeout=120)
+    sys.stderr.write(result.stderr.decode(errors="replace")[:2000])
+    return result.returncode == 0
+
+
+def migration_name(spec, mc):
+    return re.compile(r"^(\d{%d})_%s%s$" % (spec["width"], mc.SLUG, re.escape(spec["suffix"])))
+
+
+def highest(ref, spec):
+    numbered = re.compile(r"^(\d{%d})_" % spec["width"])
+    names = git(["ls-tree", "-z", "--name-only", ref, "--", spec["dir"]]).split(b"\0")
+    numbers = [int(m.group(1)) for n in names if n
+               for m in [numbered.match(n.decode("utf-8", "surrogateescape")[len(spec["dir"]):])] if m]
+    return max(numbers, default=0)
+
+
+def added_migrations(index, gated, spec, mc):
+    fields = git(["diff-index", "--cached", "-z", "--no-renames", "--name-status", gated, "--", spec["dir"]],
+                 index).split(b"\0")
+    fields = [f.decode("utf-8", "surrogateescape") for f in fields if f]
+    pairs = list(zip(fields[0::2], fields[1::2]))
+    name = migration_name(spec, mc)
+    return sorted(p[len(spec["dir"]):] for s, p in pairs
+                  if s == "A" and "/" not in p[len(spec["dir"]):] and name.match(p[len(spec["dir"]):]))
+
+
+def added_lines(index, gated, excluded):
+    """(path, line) for every line the patch adds, the paths in `excluded` aside."""
+    args = ["diff-index", "--cached", "-p", "-U0", "--text", "--no-renames", "--no-ext-diff", gated, "--", "."]
+    args += [":(exclude,literal)" + p for p in excluded]
+    text = git(args, index).decode("utf-8", "replace")
+    path, in_hunk = None, False
+    for line in text.split("\n"):
+        if line.startswith("diff --git "):
+            path, in_hunk = line.split(" b/", 1)[-1], False
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
+            yield path, line[1:]
+
+
+def blob(ref_path):
+    return git(["cat-file", "blob", ref_path])
+
+
+def mode_on(ref, path):
+    """The mode `path` has on `ref`: the migration check refuses a manifest
+    whose mode changes, so a rebuilt one keeps it."""
+    entry = git(["ls-tree", "-z", ref, "--", path]).decode("utf-8", "surrogateescape")
+    mode = entry.split(" ", 1)[0]
+    if mode not in ("100644", "100755"):
+        raise Refusal("the default branch's %s is not a regular file" % path.rsplit("/", 1)[-1])
+    return mode
+
+
+def append(index, main, path, lines):
+    """The default branch's content of `path` with `lines` after it, staged in
+    `index` at the mode it has there."""
+    base = blob("%s:%s" % (main, path))
+    if base and not base.endswith(b"\n"):
+        raise Refusal("the default branch's %s does not end in a newline" % path.rsplit("/", 1)[-1])
+    sha = git(["hash-object", "-w", "--stdin"], stdin=base + lines).decode().strip()
+    git(["update-index", "--cacheinfo", "%s,%s,%s" % (mode_on(main, path), sha, path)], index)
+
+
+def plan(gated, main, on_gated, specs, mc):
+    """[(spec, added names, the default branch's highest)] for every directory
+    whose added migrations are not numbered above the default branch's."""
+    moves, any_added = [], False
+    for spec in specs:
+        added = added_migrations(on_gated, gated, spec, mc)
+        if not added:
+            continue
+        any_added = True
+        top = highest(main, spec)
+        if int(added[0][:spec["width"]]) <= top:
+            moves.append((spec, added, top))
+    if not any_added:
+        raise Nothing("the patch adds no migration")
+    if not moves:
+        raise Nothing("the patch's migrations are numbered above the default branch's already")
+    return moves
+
+
+def manifests(specs):
+    """Every configured directory's checksum file and append-only list."""
+    return [spec["dir"] + spec[key] for spec in specs for key in ("checksums", "append") if key in spec]
+
+
+def refuse_cited(on_gated, gated, moves, specs):
+    """Refuses a line the patch adds, outside every directory's manifests,
+    that names a number renumbering would change."""
+    old = sorted({name[:spec["width"]] for spec, added, _ in moves for name in added})
+    cited = re.compile(r"(?<![0-9])(%s)(?![0-9])" % "|".join(old))
+    for path, line in added_lines(on_gated, gated, manifests(specs)):
+        hit = cited.search(line)
+        if hit:
+            sys.stderr.write("%s names %s\n" % (path, hit.group(1)))
+            raise Refusal("a file the patch writes names a migration number renumbering would change")
+
+
+def move(on_gated, on_main, gated, main, spec, added, top):
+    """Stages one directory's migrations under their new numbers, its checksum
+    lines after the default branch's and its appended list lines after the
+    default branch's list; returns the `OLD:NEW` pairs."""
+    width, root = spec["width"], spec["dir"]
+    pairs, sums = [], []
+    for i, name in enumerate(added):
+        number = "%0*d" % (width, top + 1 + i)
+        new = number + name[width:]
+        sha = git(["rev-parse", ":" + root + name], on_gated).decode().strip()
+        git(["update-index", "--add", "--cacheinfo", "100644,%s,%s" % (sha, root + new)], on_main)
+        sums.append("%s  %s\n" % (hashlib.sha256(blob(sha)).hexdigest(), new))
+        pairs.append("%s:%s" % (name[:width], number))
+    if "checksums" in spec:
+        append(on_main, main, root + spec["checksums"], "".join(sums).encode())
+    if "append" in spec:
+        path = root + spec["append"]
+        before = blob("%s:%s" % (gated, path))
+        after = git(["cat-file", "blob", ":" + path], on_gated)
+        if after != before:
+            append(on_main, main, path, after[len(before):])
+    return pairs
+
+
+def refuse_owned_by_name(plan_path, moves):
+    """On an epic run, refuses a migration a lot owns by its exact old path."""
+    if not plan_path:
+        return
+    try:
+        with open(plan_path, encoding="utf-8") as fh:
+            owned = {entry for lot in json.load(fh)["lots"] for entry in lot["owns"]}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise Refusal("the epic's plan could not be read (%s)" % type(exc).__name__) from None
+    for spec, added, _ in moves:
+        for name in added:
+            if spec["dir"] + name in owned:
+                sys.stderr.write("a lot owns %s%s by name\n" % (spec["dir"], name))
+                raise Refusal("a lot owns a migration renumbering would rename by its exact path, so the renamed "
+                              "file would be a path no lot owns")
+
+
+def renumber(gated, main, patch, out, workdir, plan_path=""):
+    mc = load_check()
+    try:
+        specs = mc.load_config(mc.CONFIG)
+    except mc.Refusal as refusal:
+        raise Refusal(str(refusal)) from None
+    if not specs:
+        raise Nothing("no migration directory is configured")
+    for ref in (gated, main):
+        git(["rev-parse", "--quiet", "--verify", ref + "^{commit}"])
+    on_gated = os.path.join(workdir, "gated.idx")
+    git(["read-tree", gated], on_gated)
+    git(["apply", "--cached", "--whitespace=nowarn", patch], on_gated)
+
+    moves = plan(gated, main, on_gated, specs, mc)
+    if not check(on_gated, gated, gated):
+        raise Refusal("the patch's migrations do not pass the migration check on the commit it was built on")
+    refuse_cited(on_gated, gated, moves, specs)
+    refuse_owned_by_name(plan_path, moves)
+
+    on_main = os.path.join(workdir, "main.idx")
+    git(["read-tree", main], on_main)
+    rest = git(["diff-index", "--cached", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
+                gated, "--", "."] + [":(exclude,literal)" + spec["dir"] for spec, _, _ in moves], on_gated)
+    if rest:
+        try:
+            git(["apply", "--cached", "--whitespace=nowarn", "-"], on_main, stdin=rest)
+        except Refusal:
+            raise Refusal("the rest of the patch does not apply onto the default branch") from None
+
+    pairs = []
+    for spec, added, top in moves:
+        pairs += move(on_gated, on_main, gated, main, spec, added, top)
+
+    if not check(on_main, main, main):
+        raise Refusal("the renumbered tree does not pass the migration check against the default branch")
+    with open(out, "wb") as fh:
+        fh.write(git(["diff-index", "--cached", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
+                      main], on_main))
+    return " ".join(pairs)
+
+
+def main(argv):
+    if len(argv) not in (5, 6):
+        sys.stderr.write("usage: agent-migration-renumber <gated> <main> <patch> <out> [<plan>]\n")
+        return USAGE
+    try:
+        with tempfile.TemporaryDirectory() as workdir:
+            print(renumber(argv[1], argv[2], argv[3], argv[4], workdir, argv[5] if len(argv) == 6 else ""))
+    except Nothing as nothing:
+        sys.stderr.write("not renumbered: %s\n" % nothing)
+        return NOTHING
+    except Refusal as refusal:
+        sys.stderr.write("renumbering refused: %s\n" % refusal)
+        return REFUSED
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

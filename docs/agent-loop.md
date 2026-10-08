@@ -1020,9 +1020,11 @@ delegates the way `agent-epic` does:
   reader failed.
 
 **A review that did not finish says so.** The model step carries
-`continue-on-error` and a 50-minute limit of its own in a 60-minute job — up
-from 45, since a delegated review is two passes in series, the readers and
-then the reviewer's check of their findings — so the steps after it still run.
+`continue-on-error` and a 50-minute limit of its own — up from 45, since a
+delegated review is two passes in series, the readers and then the reviewer's
+check of their findings — in a 110-minute job that holds it, the one retry on
+the alternate slot at the same limit (§ Subscription token rotation), and the
+salvage margin, so the steps after it still run.
 The implementer's `finished` step follows, byte for byte: `true` for the
 runner's `success`, or for a `failure` whose own result is exactly `success`,
 which is how the action reports a run that ended past `--max-turns`
@@ -1071,14 +1073,41 @@ candidate unassembled, and `final-verify` takes the last good one. The cap was
 in 104 turns, the action failed the step, and with no salvage the candidate was
 never assembled.
 
-**A referee spawns no sub-agent.** It holds `agent`'s Bash grant, and a
-`general-purpose` sub-agent would inherit it outside the referee's own turn
-budget. So its `--disallowedTools` is `agent-epic`'s Agent list — every
-built-in type, every project agent under `.claude/agents/`, and any call naming
-a model, an isolation or the background — which leaves it no agent type at all,
-and its `settings` add the three sub-agent variables of § The review grant to
-the read fence. In `settings` here, unlike a review's, because a referee runs
-without `--restricted` and the file loads. The suite pins both as equalities.
+**A referee may delegate its reading, to one reader and nothing else.** A
+testbed referee ended at 151 turns of 150 on a nine-lot epic, its candidate
+unassembled. So past eight findings, or a candidate over 3000 lines, it groups
+the findings by the files they name, at most six groups, and hands each to a
+`finding-reader` in one message: a sub-agent defined in `--agents` on the
+review model at `high`, 80 turns, with the file tools alone, which checks each
+finding against the code and reports a verdict with its evidence, and writes,
+runs and changes nothing. The referee checks every verdict before it acts — a
+reader's verdict is a claim like the finding — settles itself any finding whose
+reader failed, and alone fixes, runs commands and writes the ledger. Its own
+Bash grant is never inherited: `--disallowedTools` is `agent-epic`'s Agent list
+— every built-in type, every project agent under `.claude/agents/`, and any
+call naming a model, an isolation or the background — so `finding-reader` is
+the only agent type left, and the three sub-agent variables of § The review
+grant are set both in its `settings`, beside the read fence — a referee runs
+without `--restricted`, so the file loads — and on its model step, as the
+reviews carry them. `conflict-resolve` spawns none: the same Agent list, with
+no reader defined. The suite pins all of it as equalities.
+
+**No command beyond `agent`'s grant — not even `make check-docs`.** Every
+command a referee or `conflict-resolve` may run comes from
+`command_permissions`, through `agent`'s grant; the suite refuses any other,
+`make` above all. The testbed granted its referees `make check-docs`, and an
+exact grant stops an injected argument, not an injected file: under
+`acceptEdits` the referee can write a root `GNUmakefile` or `makefile`, or edit
+`skeleton.mk` or the script the target runs, and the granted command then runs
+its code on a runner holding the subscription token — for a project with no
+`command_permissions`, the referees' first way to run code at all. That is
+what any granted command is, a test command included, so a project that wants
+`make check-docs` there grants it in `command_permissions`, knowingly, beside
+its tests. The prompt says the commands it may run are exactly the ones its
+grant lists, and that it reads with the file tools, never `cat` or `grep` in
+Bash. No git command is granted, `git diff` included: the change it starts
+from is handed over as `.agent-referee/candidate.patch`, and a `.git/config`
+the model wrote could make git run a program.
 
 **The scripts it runs on model-written code are set aside first.** Before the
 model, a referee adds a worktree of the base under `$RUNNER_TEMP` and runs the
@@ -1264,16 +1293,47 @@ jobs run, and not under the kill switch or on a salvaged build:
    never chosen: the run then publishes the candidate on the commit it was
    built on, degraded, and the synthesis is told `final-verify`'s gate.
 
-**`publish` builds on the parent the synthesis decided, and never re-parents
-silently**: `final-verify`'s parent for a candidate that applied there or was
+**`publish` builds on the parent the synthesis decided, and re-parents by one
+rule only**: `final-verify`'s parent for a candidate that applied there or was
 resolved onto it, and the run's own base only when the default branch moved
 and no resolution was gated — a degraded run, whose synthesis says so. It
 refuses that parent unless it is an ancestor of the default branch it fetches,
 and unless the candidate applies to it (§ The write boundary, and why the patch
-is never applied to the worktree). **One case has no way out**: if the default
-branch changed a workflow file between `final-verify` and the push, the App
-token, minted without `workflows`, refuses the push — no pull request, and so
-no draft either. `report` says so on the issue.
+is never applied to the worktree).
+
+**The one re-parent: the default branch moved a workflow.** The App token is
+minted without `workflows`, so GitHub refuses it a branch whose
+`.github/workflows/` differs from the default branch's. A workflow change
+merged while a run was in flight therefore lost a reviewed, gated candidate at
+the push — on a testbed, every lot of an epic once, and an 86-file candidate
+another time. So when the gated parent's `.github/workflows/` differs from the
+default branch as `publish` fetches it, and the candidate applies there,
+`base` builds the commit on the default branch instead and outputs
+`reparented=true`:
+
+- **the pull request is always a draft**, whatever the synthesis decided — no
+  gate ran on that tree — and its body opens with a warning naming both
+  commits, how many paths moved and how many of them under
+  `.github/workflows/`, and saying to mark it ready only once its own CI is
+  green; `report` says the same on the issue;
+- **any other movement rides along**: a lane pull request ships docs with
+  code, and so does the change that moved the workflow, so the trigger is the
+  workflows alone, not "the default branch moved only under `.github/`" — that
+  narrower trigger would have missed the testbed's case;
+- **every guard then runs from the default branch's own copies**, since they
+  are read from `PARENT` (§ The write boundary, and why the patch is never
+  applied to the worktree): a policy tightened there is the one the re-parented
+  commit must pass;
+- **a candidate that does not apply there keeps the gated parent.** Its push is
+  then refused, and the problem names the artefact holding the patch and the
+  parent it applies to, so a human can rebuild the commit by hand; nothing is
+  lost but the pull request.
+
+A default branch that moved anything else, `.github/` outside `workflows/`
+included, is no reason to re-parent: the gated parent stands, and the push
+succeeds — unless it gained a migration the patch's own number collides with,
+which is the one other reason to build there: the patch is renumbered onto it,
+as a draft too (§ Append-only migration directories).
 
 ### The synthesis comment
 
@@ -1756,12 +1816,16 @@ applied there or a resolution was gated on it, and the event's commit only when
 the default branch moved and no resolution was gated — a degraded run, whose
 synthesis says so (§ The final gate, on the default branch being published).
 `publish` fetches the default branch once and refuses a `PARENT` that is not
-its ancestor, and a candidate that does not apply to `PARENT`: it never
-re-parents silently. Building on the current default branch is what keeps the
-push possible at all: the App token carries no `workflows` permission, so a
-branch whose workflow files differ from the default branch's is refused at the
-push, and a live run lost a built and reviewed epic that way. A
-default branch that cannot be fetched refuses the publish.
+its ancestor, and a candidate that does not apply to `PARENT`. Building on the
+current default branch is what keeps the push possible at all: the App token
+carries no `workflows` permission, so a branch whose workflow files differ
+from the default branch's is refused at the push, and a live run lost a built
+and reviewed epic that way. So `PARENT` is moved once more, to the default
+branch as `publish` fetched it, when its `.github/workflows/` differs from the
+gated parent's and the candidate applies there — never silently: the pull
+request is then a draft whose body says no gate ran on that tree (§ The final
+gate, on the default branch being published). A default branch that cannot be
+fetched refuses the publish.
 
 **Every guard comes from `PARENT`, never from the event's checkout.** The write
 boundary, `agent-allowed-paths`, `agent-denied-names`, `agent-migration-check`
@@ -1870,6 +1934,54 @@ spells the directory another way under the fold (`docs/guards.md` § The fold),
 and a `GIT_INDEX_FILE` naming the repository's own index. A missing or
 malformed config refuses every patch. The grammar is the config file's own
 header; the refusals are the script's `P_*` texts.
+
+**A number the default branch overtook is renumbered, not refused.** A
+testbed epic of nine lots published nothing because another pull request put
+the next migration number on the default branch while the run built, and the
+patch had numbered its own the same. So when the default branch moved,
+`publish`'s `base` step runs `.github/agent-migration-renumber` — the default
+branch's own copy, read out of it beside that branch's migration check and
+config — which rebuilds the patch on the default branch with the migrations it
+adds renumbered above the default branch's highest, in their order, in every
+listed directory at its own width and suffix; their checksum lines are
+rewritten and appended after the default branch's, and the lines the patch
+appended to the list after the default branch's list. `base` then builds on the
+default branch and outputs `renumbered=true`: the pull request is always a
+draft, whose body opens with a warning naming both commits and each `old:new`
+number, and `report` says so on the issue. Every guard, the migration check
+included, then judges the renumbered patch from the default branch's copies,
+and the push's problem, if it is refused, still names the gated parent the
+artefact's patch applies to.
+
+It renumbers nothing else, and refuses — leaving the gated parent, and the
+migration check to refuse the stale number as before — whatever the migration
+check refuses on the gated parent as if the default branch had not moved (an
+edit, a delete, a stray file, a checksum line that is not the file's hash), a
+line the patch adds anywhere that names an old number (a test reading a
+migration by name, a doc, the migration's own comment: rewriting those is
+guessing at prose), the rest of the patch not applying onto the default
+branch, a renumbered tree the migration check refuses against the default
+branch, and, on an epic run, a migration a lot's `### Owns` lists by its exact
+old path — renamed, it would be a path no lot owns, published past the
+attribution `lots` ran on the candidate; `publish` hands the script route's
+plan for that, and a lot owning the directory still owns the renamed file. The
+checksum files and lists of every listed directory are never read as prose:
+another directory's own checksum line can carry the same digits. Each manifest
+the script rebuilds keeps the mode it has on the default branch, which the
+migration check holds unchanged.
+
+**What the citation scan does not see.** It looks for the number as the file
+name writes it, zero-padded to its directory's width. An unpadded integer — a
+`migration 3` in prose, a schema version constant — is not looked for, since
+refusing every small integer would refuse most patches. That is the bound,
+and the reason the renumbered pull request is a draft whose banner says to mark
+it ready only once its own CI is green. A migration no `### Owns` entry
+covers, attributed to a lot through `.agent/claims.txt`, is renamed like any
+other, and the lane block's `claimed` line keeps naming the old path, which the published patch no longer
+holds — claims never count towards `Closes`, so the stale line is the whole
+of it. When the default branch also moved a workflow, one commit carries both
+the renumbering and the re-parent, and both notes reach the body (§ The final
+gate, on the default branch being published).
 
 **The bound, stated.** The number is checked against the default branch at
 publish, and that is all: two lane pull requests that both publish before
@@ -2364,9 +2476,9 @@ and, sharing the issue's group, it would cancel a pending `agent:go` run.
 | `agent` | 150 | 30 of 45 minutes |
 | `agent-opencode` | 80 steps | 30 of 45 minutes |
 | `agent-epic` | 400 for the orchestrator; 150 per builder, either one, 30 per reviewer | 270 of 300 minutes |
-| `review-c1`, `review-c2`, `review-c3`, `review-conflict` | 150; 80 per `patch-reader` | 50 of 60 minutes |
+| `review-c1`, `review-c2`, `review-c3`, `review-conflict` | 150; 80 per `patch-reader` | 50 of 110 minutes, and 50 more for the one retry on the alternate slot (§ Subscription token rotation) |
 | `openrouter-c1`, `openrouter-refute-c1` | one request, `TIMEOUT_S` | 25 minutes |
-| `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | 150 | 35 of 50 minutes |
+| `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | 150; 80 per `finding-reader`, a referee's alone | 35 of 50 minutes |
 | `classify-c1`, `classify-c2`, `synthesis` | no model | 10 minutes |
 | `final-verify` | no model; `make harness` 45 and `make all` 60, for the gate and again for the fallback | 225 minutes |
 | `final-verify-conflict` | no model; `make harness` 45 and `make all` 60 | 120 minutes |
@@ -2420,7 +2532,8 @@ outputs: `slot`, the suffix of the secret name (`""`, `_2`, `_3`, `_4`), and
 `secrets[format('CLAUDE_CODE_OAUTH_TOKEN{0}', needs.route.outputs.slot)]`, so
 the implementer and every Claude job of the review loop bill one account; `agent-diagnose` records
 `slot_index`. On the API-key path both are empty and the expression names slot
-1, which readiness guarantees is unset.
+1, which readiness guarantees is unset. A review's one retry (below)
+authenticates on the same lookup with `alternate` for `slot`.
 
 **One dynamic lookup, not the testbed's static chain.** The testbed maps its index
 back through four static references, `(slot == '1' && secrets.…) || …`, so
@@ -2429,7 +2542,8 @@ code can read every account's. Here the one lookup is meant to hand each
 runner only the token it runs on. The price is that a dynamic lookup names no
 secret and could resolve any secret the repository holds, so the structural
 suite pins its exact text, allows it only as the `claude_code_oauth_token`
-input of the Claude jobs — `CLAUDE_JOBS` in the suite — and refuses every other dynamic form —
+input of the Claude jobs — `CLAUDE_JOBS` in the suite — and the `alternate`
+form only on a review's `model-retry` step, and refuses every other dynamic form —
 `secrets[…]`, `toJSON(secrets)` — anywhere. That GitHub delivers only the
 resolved secret to the runner is the design's premise; no live run here has
 observed it.
@@ -2503,12 +2617,60 @@ before any model, and `report` names the reason. Probing a second model lengthen
 the picker's worst case; its header states the arithmetic, and `route`'s and the
 warm-up's `timeout-minutes` were raised to hold it.
 
-**No mid-run failover.** A slot that runs out during a run fails that run;
-re-applying `agent:go` picks again. The review loop holds the same slot
-after the implementer, so a slot exhausted there fails that step and degrades
-the run (§ Degraded, not lost). An epic is the likeliest to meet this: it
-holds one slot for up to its 270 minutes, the orchestrator and every sub-agent
-billing that one account, then the loop.
+**The alternate, and the one retry it buys.** The picker also writes
+`alternate` and `alternate_index`: the best-ranked slot other than the pick,
+in the same two spellings, drawn from the pool the pick was — the usable
+slots ranked as the pick ranks them, or on a fallback the sendable,
+non-exhausted ones, a slot that may still work before a refused one — and both
+empty when that pool holds no other slot. `alternate_index` decides whether
+there is one: `alternate` is empty for slot 1 too. `route` hands both on, and
+the job summary names the alternate.
+
+A review job — `review-c1`, `review-c2`, `review-c3`, `review-conflict` — uses
+it once. A testbed review hit the subscription's session limit fourteen
+minutes in, and its pull request opened as a draft with no finding from it: a
+usage limit is a retry, not a verdict. So:
+
+- **the signal** is `agent-diagnose`'s `rate_limited`, read off the run's own
+  result: true only when the run ended in error (`is_error: true`) and either
+  the API status was 429 or the last assistant message carried the SDK's
+  `rate_limit` error class. A limit met earlier and followed by another error
+  is that error's run; an overloaded 529, a 5xx, an auth or a billing error is
+  not retried, and no wording is matched, since it changes with the limit and
+  the CLI release. The file is one the model's code could rewrite: a forged
+  `true` buys exactly one more review on another slot;
+- **a review the limit cut short after it wrote both its files is kept**, and
+  stamped as before: `complete` holds `envelope.json` to exactly one JSON
+  value, an object — a stream like `1 {}` fails, as it fails the stamp's
+  reader — and `review.md` to non-empty, by `jq` and `test` alone. A kept
+  review counts as finished whatever its result says, so the stamp runs, and
+  still validates the envelope: one rule, where a kept review whose result was
+  not `success` had been neither retried nor stamped;
+- **otherwise, with an alternate, the review runs once more on that slot**,
+  the model step copied whole but for its token, which the structural suite
+  pins. It starts from the first attempt's exact starting tree, `.git`
+  included: a `snapshot` step copies the checkout aside right before the
+  model, and `retry-clean` removes every entry and copies the snapshot back,
+  so neither an input the first attempt edited under `acceptEdits`, a
+  half-written envelope, nor a git config, hook or filter it planted survives.
+  The restore runs no git command: until it is done, `.git` is the first
+  attempt's, and its hooks, filters and fsmonitor are programs. The first
+  attempt's execution file and diagnostics, uploaded before, are removed so
+  the retry's are read alone, and uploaded under a name of their own;
+- **`finished` and the refusal read the attempt that ran last**: the retry's
+  outcome and result when `retry-clean` ran, the first attempt's otherwise.
+
+**One retry, and its limits.** Nothing retries the retry. A second limit
+leaves the salvage rule reading the retry as finished — a `failure` whose
+result is `success` — so the job then fails at the stamp, which finds no
+envelope, unless the retry wrote both its files first; the run is degraded as
+any failed review is (§ Degraded, not lost). A retried review's usage total
+counts the retry alone. The job's limit went from 60 to 110 minutes to hold
+both 50-minute steps and the salvage margin. The implementers, the referees and
+the conflict resolution do not retry: a slot that runs out there fails that
+run, and re-applying `agent:go` picks again. An epic is the likeliest to meet
+this: it holds one slot for up to its 270 minutes, the orchestrator and every
+sub-agent billing that one account, then the loop.
 
 **The warm-up.** A 5-hour window opens on the first request after the previous
 one closed. `agent-warmup.yml` probes every slot at 07:07, 12:07 and 17:07 Paris
@@ -2591,9 +2753,12 @@ a configuration change:
   readiness, so with `AGENT_REVIEW_MAX_CYCLES=0` the findings are reported and
   the pull request opens ready when the gate passes.
 - **A workflow file changed on the default branch between `final-verify` and
-  the push** leaves the App token unable to push: no pull request and no
-  draft, and `report` says so (§ The final gate, on the default branch being
-  published).
+  the push, where the candidate does not apply onto the new default branch,**
+  leaves the App token unable to push: no pull request and no draft. The
+  refused push names the artefact holding the patch and the parent it applies
+  to, so it can be rebuilt by hand. Where the candidate does apply, it is
+  re-parented there and opens as a draft no gate ran on (§ The final gate, on
+  the default branch being published).
 - **The OpenRouter requests set no `zdr`**: a provider may retain the patch
   and the files sent with it (§ Cycle 1: two reviewers, two families).- **A forged result reads as finished.** A failed model step whose execution
   file says `success` is published as a finished run, ready rather than draft

@@ -28,7 +28,10 @@ Why each rule:
   * Numbers exactly next, not merely above: a gap is a number another branch
     may still take, which is the collision this check exists to stop.
   * Next on main at publish, not only at the base: a run built on a main
-    that has since gained a migration would reuse its number. The bound is
+    that has since gained a migration would reuse its number. Publish first
+    tries agent-migration-renumber, which rebuilds the patch on main with its
+    numbers moved up and this check passing there; what reaches this check
+    with a stale number is a patch that could not be renumbered. The bound is
     what main holds when this run publishes, and nothing more: a second run
     is refused only if the first one's pull request merged before it
     publishes. Two runs started on one main that both publish before either
@@ -77,8 +80,9 @@ P_NAME = ("the patch adds a file to a migration directory that is not a migratio
 P_BASE = ("a migration the patch adds is not numbered above the highest on the commit it was "
           "built on, so nothing is published")
 P_MAIN = ("a migration the patch adds is not numbered above the highest on main as it stands now: "
-          "main gained a migration while this run was building, so nothing is published — "
-          "re-apply agent:go to rebuild the change on the new main")
+          "main gained a migration while this run was building and publish could not renumber the "
+          "patch's onto it (its log says why), so nothing is published — re-apply agent:go to rebuild "
+          "the change on the new main")
 P_NEXT = ("the first migration the patch adds is not numbered exactly one above the highest on "
           "the base and on main, so nothing is published")
 P_SEQUENCE = ("the migrations the patch adds are not numbered consecutively, each number once, so "

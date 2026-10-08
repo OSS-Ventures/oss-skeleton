@@ -58,6 +58,12 @@
 # `stop_reason` — and nothing there otherwise, nor for OpenCode's
 # `no_error_event`, which is the absence of a result, not one.
 #
+# In the Claude mode it also writes `rate_limited=true|false` there, whenever
+# it could read the execution file: whether the run ended on the
+# subscription's usage limit (below, where it is decided). A review retries
+# once on another token slot on `true` alone (docs/agent-loop.md
+# § Subscription token rotation).
+#
 # Missing or unreadable input is not an error: the step that calls this runs
 # whatever the model step did, and a diagnostic that fails the job would hide
 # the failure it exists to explain.
@@ -151,6 +157,12 @@ def blocks: (.message.content? // []) | if type == "array" then .[] | objects el
     # The assistant message names the cause even when the prose is empty
     # (authentication_failed, model_not_found, billing_error, …).
     assistant_errors: [$msgs[] | select(.type == "assistant") | (.error // .message.error? // empty) | clip(200)],
+    # The error of the LAST assistant message, or null: the one that ended
+    # the run, which is what decides `rate_limited` below; an error on an
+    # earlier message is a past one the run went on from.
+    last_assistant_error: ([$msgs[] | select(.type == "assistant")] | last
+                           | if . == null then null else (.error // .message.error? // null)
+                             | if . == null then null else clip(200) end end),
     permission_denials: [($res.permission_denials // [])[]
       | {tool_name: (.tool_name // "?" | clip(60)), input: (.tool_input | tojson | clip(300))}],
     # Every model that served a request, sub-agents included: the pin is on
@@ -331,6 +343,34 @@ case "$subtype" in
            printf 'subtype=%s\n' "$subtype" >> "$GITHUB_OUTPUT"
        fi ;;
 esac
+
+# Whether the run ended on the plan's usage limit: what a review job retries
+# on another token slot, once. Read off what a real one left — a testbed
+# review whose execution file ended on a result of subtype `success` with
+# `is_error: true`, `api_error_status: 429` and the text "You've hit your
+# session limit", after an assistant message carrying `error: "rate_limit"`.
+# Conservative on purpose: the run itself must have ended in error
+# (`is_error: true` — a sub-agent's 429 the session survived is not one), and
+# then one of two structured fields must say rate limit — the API status 429,
+# or the SDK's own `rate_limit` error class on the LAST assistant message, the
+# one the run ended on: a limit met earlier and then followed by another error
+# (a 401, say) is that other error's run, and not retried. No wording is
+# matched: the message changes with the limit hit ("session limit", "weekly
+# limit"…) and with the CLI release, where those two fields are the SDK's
+# schema. A 529 (overloaded), a 5xx, an auth or billing error is not retried.
+# The file is one the model's code could rewrite, as for the subtype above; a
+# forged `true` buys exactly one more review on another slot, the retry being
+# bounded to one.
+if [ "$mode" = claude ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
+    if jq -e '.result.is_error == true
+              and ((.result.api_error_status | tostring) == "429"
+                   or .last_assistant_error == "rate_limit")' \
+            "$out/diagnostics.json" >/dev/null 2>&1; then
+        echo "rate_limited=true" >> "$GITHUB_OUTPUT"
+    else
+        echo "rate_limited=false" >> "$GITHUB_OUTPUT"
+    fi
+fi
 
 jq -r "$jq_lib"'
   def row($k; $v): "| \($k) | \($v | tostring | cell) |";
