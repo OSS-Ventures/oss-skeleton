@@ -77,7 +77,6 @@ comment. Stdlib only.
 import argparse
 import importlib.machinery
 import importlib.util
-import json
 import re
 import sys
 import unicodedata
@@ -385,7 +384,7 @@ def root_of(fid, entries, findings):
 
 def group_tag(labels):
     anthropic = "Opus" in labels
-    others = sorted(l for l in labels if l != "Opus")
+    others = sorted(ln for ln in labels if ln != "Opus")
     if anthropic and others:
         return "both"
     return "Opus" if anthropic else ", ".join(others)

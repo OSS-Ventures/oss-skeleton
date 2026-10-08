@@ -2445,3 +2445,49 @@ line, the entry above found, hands a variable on to the target through
 suite's probe target, run under `make all` and under a leg's step, now
 compares `MAKELEVEL` and `MAKEFLAGS` as well as every variable the skeleton
 has used to name a unit.
+
+## The skeleton's suites pin its shipped state, never the project's live one
+
+An adoption audit filled in two projects the way this file tells them to — a
+new one from the template, an existing one synced in — and `make harness`, the
+check that is "green from the first copy", went red in both the moment the
+`Makefile` targets and `.skeleton/project.json` were filled. Owned suites had
+asserted the skeleton's own unfilled state against the project's live files:
+`skeleton-mk.test.sh` pinned the shipped `PARALLEL` and an unready
+`gate-ready`, and the regression suite mutated the live rendered workflows
+assuming every toolchain a placeholder and no test grant — "both sides
+configured together pass the mirror check" passed nothing to refuse once both
+sides already were, and "the shipped mirrors refuse every implementer"
+asserted that a project could not run its own lane. Since `make harness` is
+also `make all`'s and CI's, filling a project in as documented turned its
+whole gate red.
+
+The rule kept: **a suite the skeleton owns tests either a fixture of the
+skeleton's shipped files or a property any valid configuration holds, never
+the project's live configuration.** The regression suite now runs on a
+temporary copy of the lane's files whose `project.json` is the shipped one and
+whose workflows are rendered from it, so its mutants always start from the
+state they were written against; holding the live workflows to the live
+`project.json` stays the structural suite's job, which it already did for any
+configuration and, with `--configured`, for a filled-in one. `skeleton-mk`'s
+shipped-`Makefile` cases gained a fixture with placeholders and a property of
+the project's own `Makefile`: `gate-targets` lists what make reads `PARALLEL`
+as, and `gate-ready` passes silently or names its placeholders.
+
+The pins themselves were kept, not dropped: a skeleton commit that took
+`harness-linux` out of the seeded `PARALLEL` or filled a seeded placeholder
+would otherwise reach every fresh clone unchallenged, and the fixture's
+copy of the shipped `project.json` could drift from the seeded file. They run
+only in the skeleton's own checkout, told apart by its origin remote through
+`.github/scripts/is-skeleton` — the test `.skeleton/sync.test.sh` already
+used for its skeleton-only checks, now one script every suite shares. Gating
+them on a missing `.skeleton/lock` was rejected: a template copy has no lock
+either, and was one of the two projects that went red.
+
+The check that found it is repeatable and was run on this change: a clone at
+`HEAD` with the `Makefile` targets filled with trivial commands and `iac`
+dropped from `PARALLEL`, `project.json` given a pinned `actions/setup-node`,
+`npm ci`, and a test and a lint grant, `.github/agent-allowed-paths` given
+`src/` and `test/`, then `make skeleton-render` and `make harness`. A suite
+that reads a project-owned file is checked that way before it lands.
+

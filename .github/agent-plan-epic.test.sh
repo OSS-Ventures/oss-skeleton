@@ -1452,7 +1452,7 @@ claimmutant() {
     lotrun "$1" "$MUT/$1"
 }
 claimmutant claimsteals claimother \
-    '    if any(covers(o, path) for l in plan["lots"] for o in l["owns"]):' '    if False:'
+    '    if any(covers(o, path) for ln in plan["lots"] for o in ln["owns"]):' '    if False:'
 if claimverdict claimsteals "already covers"; then echo "  FAIL a mutant that lets a claim take an owned path still passes"; FAIL=$((FAIL + 1))
 else echo "  ok   a mutant that lets a claim take an owned path fails the another-lot's-file case"; PASS=$((PASS + 1)); fi
 claimmutant claimsunfolded claimownfold \

@@ -2,7 +2,9 @@
 # Regenerates invalid/, allowed/ and rules.tsv beside it: one blocking config
 # per schema refusal and the nearest config that must keep rendering.
 # Run: python3 .skeleton/render-fixtures/make-rule-cases.py .skeleton/render-fixtures
-import json, copy, os, sys
+import json
+import os
+import sys
 root = sys.argv[1]
 SHA = "49933ea5288caeca8642d1e84afbd3f7d6820020"
 # Each fragment is the JSON path and the rule's text, as the refusal prints them,
@@ -17,15 +19,25 @@ def base():
                 {"name": "Install", "run": ["npm ci"], "cwd": "web"}]}},
             "command_permissions": {"test": ["npm test"], "build": [], "lint": []}}
 def run_step(**kw):
-    s = {"run": ["npm ci"]}; s.update(kw); return s
+    s = {"run": ["npm ci"]}
+    s.update(kw)
+    return s
 def with_base(step):
-    c = base(); c["toolchain"]["profiles"]["base"].append(step); return c
+    c = base()
+    c["toolchain"]["profiles"]["base"].append(step)
+    return c
 def with_perm(kind, value):
-    c = base(); c["command_permissions"][kind] = value if isinstance(value, list) else [value]; return c
+    c = base()
+    c["command_permissions"][kind] = value if isinstance(value, list) else [value]
+    return c
 def with_profile(name, steps):
-    c = base(); c["toolchain"]["profiles"][name] = steps; return c
+    c = base()
+    c["toolchain"]["profiles"][name] = steps
+    return c
 def uses_step(**kw):
-    s = {"uses": "actions/setup-node", "sha": SHA, "tag": "v4.4.0"}; s.update(kw); return s
+    s = {"uses": "actions/setup-node", "sha": SHA, "tag": "v4.4.0"}
+    s.update(kw)
+    return s
 
 cases = []  # (rule, fragment, invalid, allowed) — str means raw text
 def add(rule, frag, bad, good):
@@ -41,14 +53,17 @@ add("version-wrong", 'version: `version` must be the integer 1', dict(base(), ve
 add("version-bool", 'version: `version` must be the integer 1', dict(base(), version=True), base())
 add("version-string", 'version: `version` must be the integer 1', dict(base(), version="1"), base())
 add("unknown-top-key", '(top level): unknown key `extra`', dict(base(), extra={}), base())
-c = base(); c["toolchain"]["profiles"]["deploy"] = []
+c = base()
+c["toolchain"]["profiles"]["deploy"] = []
 add("unknown-profile", 'toolchain.profiles: unknown key `deploy`', c, dict(base(), toolchain={"profiles": {"base": [], "referee": []}}))
-c = base(); c["toolchain"]["extra"] = 1
+c = base()
+c["toolchain"]["extra"] = 1
 add("unknown-toolchain-key", 'toolchain: unknown key `extra`', c, base())
 add("toolchain-missing", '(top level): `toolchain` is required', {"version": 1}, {"version": 1, "toolchain": {"profiles": {"base": []}}})
 add("base-missing", 'toolchain.profiles: `base` is required', {"version": 1, "toolchain": {"profiles": {"gate": []}}},
     {"version": 1, "toolchain": {"profiles": {"base": [], "gate": []}}})
-c = base(); c["toolchain"]["profiles"]["base"] = {"run": ["x"]}
+c = base()
+c["toolchain"]["profiles"]["base"] = {"run": ["x"]}
 add("profile-not-list", 'toolchain.profiles.base: must be a list', c, base())
 add("step-not-object", 'toolchain.profiles.base[2]: must be an object', with_base("npm ci"), with_base(run_step()))
 add("step-unknown-key", 'toolchain.profiles.base[2]: unknown key `id`', with_base(run_step(id="x")), with_base(run_step(name="x")))
@@ -143,16 +158,19 @@ add("perm-leading-dash", T0 + ": '-rf' is refused: a prefix never opens with a l
 add("perm-too-long", 'command_permissions.test[0]: longer than 200 characters', with_perm("test", "a" * 201), with_perm("test", "a" * 200))
 add("perm-duplicate", "command_permissions.test[1]: duplicate prefix 'npm test'", with_perm("test", ["npm test", "npm test"]), with_perm("test", ["npm test", "npm test:unit"]))
 # final-verify runs gate.yml's toolchain: there is no `final` profile to drift from `gate`.
-c = base(); c["toolchain"]["profiles"]["final"] = [run_step()]
+c = base()
+c["toolchain"]["profiles"]["final"] = [run_step()]
 add("profile-final", "toolchain.profiles: unknown key `final`: final-verify reuses `gate`", c,
     with_profile("gate", [run_step()]))
 # The fallback gates on fresh runners set up by `base` then `gate`: no profile of its own.
-c = base(); c["toolchain"]["profiles"]["fallback"] = [run_step(cwd="web")]
+c = base()
+c["toolchain"]["profiles"]["fallback"] = [run_step(cwd="web")]
 add("profile-fallback", "toolchain.profiles: unknown key `fallback`: the final gate's fallback runs on fresh runners", c,
     with_profile("gate", [run_step(cwd="web")]))
 # No cache in a profile final-verify renders, in any spelling; elsewhere, and turned off, it stays.
 CACHE_RULE = "turns on a cache, refused in a profile final-verify runs"
-c = base(); c["toolchain"]["profiles"]["base"][0]["with"]["cache"] = "npm"
+c = base()
+c["toolchain"]["profiles"]["base"][0]["with"]["cache"] = "npm"
 add("cache-in-base", "toolchain.profiles.base[0].with.cache: `cache` " + CACHE_RULE, c,
     with_profile("implementer", [uses_step(**{"with": {"cache": "npm"}})]))
 add("cache-path-in-gate", "toolchain.profiles.gate[0].with.cache-dependency-path: `cache-dependency-path` " + CACHE_RULE,
