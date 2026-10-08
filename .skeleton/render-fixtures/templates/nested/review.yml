@@ -11,19 +11,19 @@ jobs:
       # oss-skeleton:insert toolchain-referee
       - run: echo "${{ needs.route.outputs.model }}"
 
-  final-verify:
+  final-verify-gate:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: ${{ fromJSON(needs.final-verify-select.outputs.units) }}
     env:
       # oss-skeleton:insert flag-toolchain-final
-      # oss-skeleton:insert flag-toolchain-fallback
     steps:
       # oss-skeleton:insert toolchain-final
+      - id: apply
+        run: git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
       - id: gate
-        run: make all
-      - id: fallback
-        if: failure()
-        run: git clean -qffdx
-      # oss-skeleton:insert toolchain-fallback
-      - id: gate-fallback
-        if: failure() && steps.fallback.outcome == 'success'
-        run: make all
+        if: matrix.target != 'harness'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make "$TARGET"

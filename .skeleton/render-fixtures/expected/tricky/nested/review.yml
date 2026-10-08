@@ -35,11 +35,13 @@ jobs:
         working-directory: "pkg..old/src"
       - run: echo "${{ needs.route.outputs.model }}"
 
-  final-verify:
+  final-verify-gate:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: ${{ fromJSON(needs.final-verify-select.outputs.units) }}
     env:
       AGENT_TOOLCHAIN: "configured"
-      AGENT_TOOLCHAIN: "placeholder"
     steps:
       - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
         uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build
@@ -68,11 +70,10 @@ jobs:
         working-directory: "pkg..old/src"
       - run: |
           echo gate only
+      - id: apply
+        run: git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
       - id: gate
-        run: make all
-      - id: fallback
-        if: failure()
-        run: git clean -qffdx
-      - id: gate-fallback
-        if: failure() && steps.fallback.outcome == 'success'
-        run: make all
+        if: matrix.target != 'harness'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make "$TARGET"

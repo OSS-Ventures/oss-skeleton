@@ -2281,3 +2281,78 @@ rule does not outgrow it. `make harness-linux` exists for exactly this class of
 failure (*Porting the testbed's lane after its first live runs: a Linux
 harness, a timeout already wrong, and a closer that misread*); a regression
 test now runs a script no argv string could carry on either kernel.
+
+## The final gate's commands at once on one runner: measured on a testbed, refused
+
+A testbed's `final-verify` ran its gate's commands one step after another and
+took 23 to 96 minutes a run, so it was changed to run them at once inside the
+job, through `run-parallel`. A probe then ran both shapes on one commit, each
+on its own hosted runner — two vCPUs, a private repository's. One after
+another: green, 34 minutes. At once: red, 35.6 minutes, every command three to
+four times slower than alone, four timing-sensitive front-end tests past their
+5-second bound and the longest suite within 30 seconds of its own. The change
+was reverted the same day: no speed-up, and false reds. A runner with no idle
+core gains nothing from running more at once on it; what was left was a runner
+per command, which the next entry takes.
+
+The skeleton's `final-verify` was already in the refused shape for part of its
+gate, without anyone having chosen it: after `make harness` it runs `make
+all`, whose `-j` runs every `PARALLEL` target at once on the same runner.
+Nothing here measured what that costs.
+
+## The final gate runs a runner per unit
+
+Ported from the same testbed, which fanned its final gate out over a runner
+per lane after the entry above: one job choosing, a matrix of legs each gating
+the same patch bytes on the same parent, a fallback matrix, and a verdict job
+keeping the old job's name and outputs so nothing downstream changed. The
+testbed grouped its gate's commands into four lanes by measured times, one
+per toolchain of its stack. The skeleton knows no stack, so its unit is what
+it does know: `gate.yml`'s `make harness`, and each target `make all` runs.
+`make gate-targets` prints the same `PARALLEL` that `make all` runs, and
+`final-verify-select` asks the parent's Makefile for it — the Makefile and
+`skeleton.mk` are in the write boundary's deny core, so the published tree's
+are the same. No lane is named anywhere in the template, and a project that
+wants two targets on one runner says so in its Makefile, with one target
+running both.
+
+Each leg runs its target with the `-j$(JOBS)` and output sync `all` uses,
+read off skeleton.mk's `make gate-flags` — not through a `make gate-unit
+UNIT=<t>` wrapper, a second review found, since make hands a command-line
+variable on to the target, which then sees a `UNIT` that `make all` never
+sets — and every leg runs to its end — the
+review of the port found the first version failing fast, which cancelled the
+remaining units after the first failure, where `make all` reports every
+broken target. The name check the legs depend on runs in `route`'s readiness
+too, from the one script, so a target name the gate would refuse costs no
+model time. A project extending `all` beyond `PARALLEL` is outside the
+contract, stated rather than detected: reading `all` back out of `make -pn`
+was judged less reliable than the rule.
+
+Three things differ from the testbed, each for a reason it did not have:
+
+- **The pin check is a job of its own**, on the parent, with nothing
+  model-written ever on its runner; the testbed ran it in a leg, after the
+  apply. One step of one job holds the token, and both verdicts read it.
+- **The conflict path has a select job too.** The skeleton's conflict verdict
+  tells a resolution its stamp refused (`refused`, never chosen) from one
+  that failed the gate; a matrix's one result cannot, so
+  `final-verify-conflict-select` vouches once, outputs the sha256 it vouched
+  for, and every leg refuses other bytes.
+- **The `fallback` profile is retired.** It reinstalled what a clean removed
+  on the runner that had just failed; the fallback now gates on fresh
+  runners, set up by `base` then `gate` as every leg is, so the profile would
+  render nowhere. The renderer refuses it with the reason, as it refuses a
+  `final` profile, and the sync writes nothing until it is gone.
+
+The testbed's run expected its gate to fall from 34 minutes to 12–14, an
+estimate it had not measured when this was ported; the skeleton cannot run
+its own lane, so nothing here measured either the wall time or the extra
+runner minutes the repeated setup costs.
+
+A review on the testbed found its select's decision lines checked by
+membership, so a later `gated=false` — the gate skipped, read as `skipped`,
+the pull request ready and ungated — or a `chosen_sha=$implementer_sha`
+inserted before the output block passed. The structural suite here pins them
+as one run of lines ending the step, each assigned once, with a mutant for
+each insertion.

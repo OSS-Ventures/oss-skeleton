@@ -42,7 +42,7 @@ add("version-bool", 'version: `version` must be the integer 1', dict(base(), ver
 add("version-string", 'version: `version` must be the integer 1', dict(base(), version="1"), base())
 add("unknown-top-key", '(top level): unknown key `extra`', dict(base(), extra={}), base())
 c = base(); c["toolchain"]["profiles"]["deploy"] = []
-add("unknown-profile", 'toolchain.profiles: unknown key `deploy`', c, dict(base(), toolchain={"profiles": {"base": [], "deploy".replace("deploy", "fallback"): []}}))
+add("unknown-profile", 'toolchain.profiles: unknown key `deploy`', c, dict(base(), toolchain={"profiles": {"base": [], "referee": []}}))
 c = base(); c["toolchain"]["extra"] = 1
 add("unknown-toolchain-key", 'toolchain: unknown key `extra`', c, base())
 add("toolchain-missing", '(top level): `toolchain` is required', {"version": 1}, {"version": 1, "toolchain": {"profiles": {"base": []}}})
@@ -146,9 +146,10 @@ add("perm-duplicate", "command_permissions.test[1]: duplicate prefix 'npm test'"
 c = base(); c["toolchain"]["profiles"]["final"] = [run_step()]
 add("profile-final", "toolchain.profiles: unknown key `final`: final-verify reuses `gate`", c,
     with_profile("gate", [run_step()]))
-# The fallback runs after the candidate's code: run steps only.
-add("fallback-uses", "toolchain.profiles.fallback[0]: `uses` is refused in `fallback`",
-    with_profile("fallback", [uses_step()]), with_profile("fallback", [run_step(cwd="web")]))
+# The fallback gates on fresh runners set up by `base` then `gate`: no profile of its own.
+c = base(); c["toolchain"]["profiles"]["fallback"] = [run_step(cwd="web")]
+add("profile-fallback", "toolchain.profiles: unknown key `fallback`: the final gate's fallback runs on fresh runners", c,
+    with_profile("gate", [run_step(cwd="web")]))
 # No cache in a profile final-verify renders, in any spelling; elsewhere, and turned off, it stays.
 CACHE_RULE = "turns on a cache, refused in a profile final-verify runs"
 c = base(); c["toolchain"]["profiles"]["base"][0]["with"]["cache"] = "npm"

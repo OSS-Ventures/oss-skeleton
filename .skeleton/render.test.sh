@@ -252,8 +252,8 @@ check "placeholder: no implementer can run tests" \
     '[ "$(grep -c "CAN_RUN_TESTS[A-Z_]*: \"false\"" "$P")" -eq 5 ] && ! grep -q "CAN_RUN_TESTS[A-Z_]*: \"true\"" "$P"'
 check "placeholder: no grant line and no toolchain step is rendered" \
     '! grep -q "Bash(" "$P" && ! grep -q "\": \"allow\"" "$P" && ! grep -q "working-directory" "$P"'
-check "node: a base-only toolchain configures every role but the fallback, which runs its own profile alone" \
-    '[ "$(grep -c "TOOLCHAIN[A-Z_]*: \"configured\"" "$N")" -eq 8 ] && grep -qx "      AGENT_TOOLCHAIN: \"placeholder\"" "$TMP/golden-node/nested/review.yml"'
+check "node: a base-only toolchain configures every role, the final gate's legs included" \
+    '[ "$(grep -c "TOOLCHAIN[A-Z_]*: \"configured\"" "$N")" -eq 8 ] && ! grep -q "placeholder" "$TMP/golden-node/nested/review.yml"'
 check "node: a test permission lets every implementer run tests" \
     '[ "$(grep -c "CAN_RUN_TESTS[A-Z_]*: \"true\"" "$N")" -eq 5 ]'
 
@@ -277,19 +277,17 @@ for name in ("placeholder", "node", "multi", "tricky"):
     cfg = json.load(open("%s/configs/%s.json" % (fx, name), encoding="utf-8"))
     prof = cfg["toolchain"]["profiles"]
     wf, rv = load(name, "workflow.yml"), load(name, "nested/review.yml")
-    # Which profiles each role renders, read apart from the renderer: final-verify
-    # runs gate.yml's toolchain, and the fallback only its own run steps.
-    role_profiles = {"final": ("base", "gate"), "fallback": ("fallback",)}
+    # Which profiles each role renders, read apart from the renderer: every leg
+    # of the final gate runs gate.yml's toolchain.
+    role_profiles = {"final": ("base", "gate")}
     def want(role):
         return [s for p in role_profiles.get(role, ("base", role)) for s in prof.get(p, [])]
-    fv = steps(rv, "final-verify")
+    fv = steps(rv, "final-verify-gate")
     ids = [s.get("id") for s in fv]
     rendered = {"gate": steps(wf, "gate")[2:-1], "implementer": steps(wf, "agent")[:-1],
                 "opencode": steps(wf, "agent-opencode")[1:-1], "referee": steps(rv, "referee")[:-1],
-                "final": fv[:ids.index("gate")],
-                "fallback": fv[ids.index("fallback") + 1:ids.index("gate-fallback")]}
-    role_if = {"gate": "steps.targets.outputs.filled == 'true'",
-               "fallback": "failure() && steps.fallback.outcome == 'success'"}
+                "final": fv[:ids.index("apply")]}
+    role_if = {"gate": "steps.targets.outputs.filled == 'true'"}
     for role, got in rendered.items():
         exp = want(role)
         good = len(got) == len(exp)

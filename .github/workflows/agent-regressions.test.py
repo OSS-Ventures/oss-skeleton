@@ -95,6 +95,8 @@ REFEREE_JOBS = ("referee-c1", "referee-c2", "referee-c3")
 SANDBOX_JOBS = REFEREE_JOBS + ("conflict-resolve",)
 CLASSIFY_JOBS = ("classify-c1", "classify-c2")
 GATE_JOBS = ("final-verify", "final-verify-conflict")
+# The final gate's legs: a runner per unit, each applying a candidate.
+GATE_LEG_JOBS = ("final-verify-gate", "final-verify-fallback", "final-verify-conflict-gate")
 LOOP_JOBS = REVIEW_JOBS + OPENROUTER_JOBS + SANDBOX_JOBS + CLASSIFY_JOBS + GATE_JOBS
 OPENROUTER_STEP = {"openrouter-c1": "openrouter", "openrouter-refute-c1": "refute"}
 
@@ -480,7 +482,9 @@ class Secrets(Checker):
                  ("referee-c1", "CLAUDE_CODE_OAUTH_TOKEN"),
                  ("classify-c1", "ANTHROPIC_API_KEY"), ("classify-c2", "OPENROUTER_API_KEY"),
                  ("final-verify", "ANTHROPIC_API_KEY"), ("final-verify-conflict", "OPENROUTER_API_KEY"),
-                 ("final-verify", "CLAUDE_CODE_OAUTH_TOKEN_4"),
+                 ("final-verify-select", "CLAUDE_CODE_OAUTH_TOKEN_4"), ("final-verify-pins", "ANTHROPIC_API_KEY"),
+                 ("final-verify-gate", "ANTHROPIC_API_KEY"), ("final-verify-fallback", "OPENROUTER_API_KEY"),
+                 ("final-verify-conflict-gate", "CLAUDE_CODE_OAUTH_TOKEN"),
                  ("synthesis", "ANTHROPIC_API_KEY"), ("synthesis", "OPENROUTER_API_KEY"),
                  ("lots", "OPENROUTER_API_KEY"), ("publish", "OPENROUTER_API_KEY"),
                  ("report", "ANTHROPIC_API_KEY"))
@@ -525,7 +529,7 @@ class Secrets(Checker):
     def test_dynamic_lookup_under_an_innocent_key_or_in_another_job_is_rejected(self):
         for job, step_id in (("agent", "snapshot"), ("openrouter-c1", "openrouter"),
                              ("openrouter-refute-c1", "refute"), ("classify-c1", "classify"),
-                             ("final-verify", "select"), ("synthesis", "decide"), ("route", "select")):
+                             ("final-verify-select", "select"), ("synthesis", "decide"), ("route", "select")):
             with self.subTest(job=job):
                 self.assert_fails_with(mutated(lambda w: step(w, job, step_id).setdefault(
                     "env", {}).__setitem__("LABEL", DYNAMIC)), "the only dynamic secret reference")
@@ -1054,6 +1058,7 @@ class GateReady(Checker):
 
     FAKE_MAKE = '''make() {
       printf '%s\\n' "$*" >> "$MAKE_CALLS"
+      case "$*" in *gate-targets*) printf '%s\\n' ${MAKE_TARGETS-lint types}; return 0 ;; esac
       [ "$MAKE_STATUS" -eq 0 ] || echo 'gate not ready — still placeholders: coverage'
       return "$MAKE_STATUS"
     }
@@ -1110,6 +1115,7 @@ class GateReady(Checker):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             (t / ".github").mkdir()
+            shutil.copy(ROOT / ".github/agent-gate-units", t / ".github/agent-gate-units")
             if allowed is not None:
                 (t / ".github/agent-allowed-paths").write_text(allowed)
             output, calls, gh_calls = t / "output", t / "calls", t / "gh-calls"
@@ -1136,7 +1142,22 @@ class GateReady(Checker):
                 result, output, calls = self.gate(**overrides)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(output, "")
-                self.assertEqual(calls, "-s gate-ready")
+                self.assertEqual(calls, "-s gate-ready\n-s --no-print-directory gate-targets")
+
+    def test_a_gate_target_the_final_gate_would_refuse_is_refused_before_any_spend(self):
+        """agent-gate-units, the script final-verify-select lists the units
+        with, refuses a name that is not a plain make target; route runs it
+        first, so the refusal costs no model time."""
+        for targets in ("lint web/lint", "-x", "a;b", ".hidden"):
+            with self.subTest(targets=targets):
+                self.assert_refused(self.gate(MAKE_TARGETS=targets),
+                                    "the final gate cannot run one leg per target `make all` runs")
+
+    def test_plain_gate_targets_remain_allowed(self):
+        for targets in ("harness-linux lint types coverage iac", "build.web_2 lint", ""):
+            with self.subTest(targets=targets):
+                result, output, _ = self.gate(MAKE_TARGETS=targets)
+                self.assertEqual((result.returncode, output), (0, ""), result.stderr)
 
     def test_an_unfilled_gate_is_refused(self):
         for status in (2, 127):
@@ -1165,7 +1186,7 @@ class GateReady(Checker):
         the conflict resolution the project's tests unless the kill switch
         turns them off: either toolchain still a placeholder is refused
         before any spend, the referees' whatever cycles say but 0."""
-        final = "`final-verify` and `final-verify-conflict` jobs' toolchain"
+        final = "the final gate's legs' toolchain"
         referee = "the referee and `conflict-resolve` jobs' toolchain"
         cases = [({"AGENT_TOOLCHAIN_FINAL": v, "CYCLES": c}, final)
                  for v in ("placeholder", "", "Configured") for c in ("0", "1", "3")]
@@ -1394,9 +1415,10 @@ class Mirrors(Checker):
 
     def test_a_loop_mirror_disagreeing_with_one_of_its_jobs_is_rejected(self):
         """One value per kind: the three referees and the conflict resolution
-        share AGENT_TOOLCHAIN_REFEREE, the two gates AGENT_TOOLCHAIN_FINAL."""
+        share AGENT_TOOLCHAIN_REFEREE, the final gate's legs AGENT_TOOLCHAIN_FINAL."""
         for job, mirror in (("referee-c1", "REFEREE"), ("referee-c3", "REFEREE"), ("conflict-resolve", "REFEREE"),
-                            ("final-verify", "FINAL"), ("final-verify-conflict", "FINAL")):
+                            ("final-verify-gate", "FINAL"), ("final-verify-fallback", "FINAL"),
+                            ("final-verify-conflict-gate", "FINAL")):
             with self.subTest(job=job, side="job"):
                 self.assert_fails_with(
                     mutated(lambda wf: wf["jobs"][job]["env"].__setitem__("AGENT_TOOLCHAIN", "configured")),
@@ -1409,7 +1431,7 @@ class Mirrors(Checker):
 
     def test_a_loop_kind_configured_together_passes_the_mirror_check(self):
         def mutate(wf):
-            for job in SANDBOX_JOBS + GATE_JOBS:
+            for job in SANDBOX_JOBS + GATE_LEG_JOBS:
                 wf["jobs"][job]["env"]["AGENT_TOOLCHAIN"] = "configured"
             wf["jobs"]["route"]["env"]["AGENT_TOOLCHAIN_REFEREE"] = "configured"
             wf["jobs"]["route"]["env"]["AGENT_TOOLCHAIN_FINAL"] = "configured"
@@ -4751,10 +4773,17 @@ class ReviewLoop(Checker):
              "referee-c2": ("route", "referee-c1", "classify-c1", "review-c2"),
              "classify-c2": ("referee-c2",), "review-c3": ("route", "classify-c2"),
              "referee-c3": ("route", "referee-c2", "classify-c2", "review-c3"),
-             "final-verify": ("referee-c1", "referee-c2", "referee-c3", "agent"),
+             "final-verify-select": ("referee-c1", "referee-c2", "referee-c3", "agent"),
+             "final-verify-pins": ("final-verify-select",), "final-verify-gate": ("final-verify-select",),
+             "final-verify-fallback": ("final-verify-select", "final-verify-pins", "final-verify-gate"),
+             "final-verify": ("final-verify-select", "final-verify-pins", "final-verify-gate",
+                              "final-verify-fallback", "referee-c3", "agent"),
              "conflict-resolve": ("route", "final-verify"),
              "review-conflict": ("route", "final-verify", "conflict-resolve"),
-             "final-verify-conflict": ("final-verify", "conflict-resolve", "review-conflict"),
+             "final-verify-conflict-select": ("final-verify", "conflict-resolve", "review-conflict"),
+             "final-verify-conflict-gate": ("final-verify-select", "final-verify", "final-verify-conflict-select"),
+             "final-verify-conflict": ("final-verify-pins", "final-verify-conflict-select",
+                                       "final-verify-conflict-gate", "conflict-resolve"),
              "synthesis": LOOP_JOBS, "body": ("synthesis",), "lots": ("synthesis",)}
 
     def run_mutants(self, cases, jobs=(None,)):
@@ -5012,11 +5041,8 @@ class ReviewLoop(Checker):
                           (renamed, "job `%(job)s` uploads its candidate once, as `candidate-c")),
                          REFEREE_JOBS)
 
-    # --- the gates: model-free, gate.yml's gate -----------------------------
-    def test_a_gate_weakened_is_rejected(self):
-        def run_step(w, job, sid):
-            return step(w, job, sid)
-
+    # --- the gates: model-free, gate.yml's gate, a runner per unit ------------
+    def test_a_gate_leg_weakened_is_rejected(self):
         def with_a_model(w, job):
             self.js(w, job).append(self.claude_copy())
 
@@ -5024,83 +5050,231 @@ class ReviewLoop(Checker):
             w["jobs"][job]["permissions"] = {"contents": "write"}
 
         def harness_dropped(w, job):
-            self.js(w, job).remove(run_step(w, job, "gate-harness"))
+            self.js(w, job).remove(step(w, job, "gate-harness"))
 
         def gate_ready_dropped(w, job):
-            self.js(w, job).remove(run_step(w, job, "gate-ready"))
+            self.js(w, job).remove(step(w, job, "gate-ready"))
 
-        def all_moved(w, job):
-            run_step(w, job, "gate")["working-directory"] = "src"
+        def target_moved(w, job):
+            step(w, job, "gate")["working-directory"] = "src"
 
-        def all_with_env(w, job):
-            run_step(w, job, "gate")["env"] = {"CI": "false"}
+        def target_with_env(w, job):
+            step(w, job, "gate")["env"]["CI"] = "false"
 
-        def pins_dropped(w, job):
-            self.js(w, job).remove(run_step(w, job, "pins"))
+        def target_fixed(w, job):
+            step(w, job, "gate")["run"] = "make all\n"
 
-        def pins_after_apply(w, job):
-            js = self.js(w, job)
-            st = run_step(w, job, "pins")
-            js.remove(st)
-            js.insert(js.index(run_step(w, job, "apply")) + 1, st)
+        def harness_for_every_unit(w, job):
+            del step(w, job, "gate-harness")["if"]
+
+        def target_for_the_harness_too(w, job):
+            del step(w, job, "gate")["if"]
+
+        def pins_in_a_leg(w, job):
+            self.js(w, job).append(copy.deepcopy(step(BASE, "final-verify-pins", "pins")))
 
         def gate_ignorable(w, job):
-            run_step(w, job, "gate")["continue-on-error"] = True
+            step(w, job, "gate")["continue-on-error"] = True
 
         def checkout_script_after_apply(w, job):
             self.js(w, job).append({"name": "mutant", "run": "python3 -I .github/agent-review-cycle --help\n"})
 
         def a_model_key(w, job):
-            run_step(w, job, "gate").setdefault("env", {})["K"] = "${{ secrets.ANTHROPIC_API_KEY }}"
+            step(w, job, "gate").setdefault("env", {})["K"] = "${{ secrets.ANTHROPIC_API_KEY }}"
 
         def gate_unbounded(w, job):
-            del run_step(w, job, "gate")["timeout-minutes"]
+            del step(w, job, "gate")["timeout-minutes"]
 
         def harness_too_long(w, job):
-            run_step(w, job, "gate-harness")["timeout-minutes"] = 60
+            step(w, job, "gate-harness")["timeout-minutes"] = 60
 
-        def verdict_skippable(w, job):
-            step(w, job, "verdict")["if"] = "success()"
-
-        def parent_after_the_pins(w, job):
+        def parent_after_the_apply(w, job):
             js = self.js(w, job)
             st = step(w, job, "parent")
             js.remove(st)
-            js.insert(js.index(step(w, job, "pins")) + 1, st)
+            js.insert(js.index(step(w, job, "apply")) + 1, st)
 
         def no_parent(w, job):
             self.js(w, job).remove(step(w, job, "parent"))
 
+        def bytes_unchecked(w, job):
+            st = step(w, job, "select")
+            st["run"] = st["run"].replace('test "$got" = "$WANT"\n', "", 1)
+
+        def bytes_checked_after_apply(w, job):
+            js = self.js(w, job)
+            st = step(w, job, "select")
+            js.remove(st)
+            js.insert(js.index(step(w, job, "apply")) + 1, st)
+
+        def another_hash(w, job):
+            step(w, job, "select")["env"]["WANT"] = "${{ needs.final-verify-select.outputs.parent }}"
+
+        def another_artifact(w, job):
+            dl = next(s for s in self.js(w, job) if str(s.get("uses", "")).startswith("actions/download-artifact@"))
+            dl["with"]["name"] = "candidate-c1"
+
+        def unit_ignorable(w, job):
+            w["jobs"][job]["continue-on-error"] = True
+
+        def unit_as_a_variable(w, job):
+            # The first version: `make gate-unit UNIT=<t>` set UNIT, a make and
+            # an env variable, for the target, where `make all` sets none.
+            step(w, job, "gate")["run"] = 'make gate-unit UNIT="$TARGET"\n'
+
+        def fail_fast_restored(w, job):
+            w["jobs"][job]["strategy"]["fail-fast"] = True
+
+        def units_fixed(w, job):
+            w["jobs"][job]["strategy"]["matrix"]["target"] = ["harness", "lint"]
+
+        def a_unit_added(w, job):
+            w["jobs"][job]["strategy"]["matrix"]["include"] = [{"target": "e2e"}]
+
+        def a_unit_excluded(w, job):
+            w["jobs"][job]["strategy"]["matrix"]["exclude"] = [{"target": "coverage"}]
+
+        def a_service(w, job):
+            w["jobs"][job]["services"] = {"db": {"image": "postgres"}}
+
         every = "job `%(job)s` runs every command gate.yml runs"
+        unit = "job `%(job)s` runs its unit after the apply and nothing else"
+        matrix = "job `%(job)s` runs one leg per unit final-verify-select listed"
+        taken = "job `%(job)s` refuses any bytes but those whose sha256 is"
         self.run_mutants(((with_a_model, "job `%(job)s` runs no model and holds no model credential"),
                           (writes, "job `%(job)s` holds exactly contents: read: no write token"),
-                          (harness_dropped, every), (gate_ready_dropped, every), (all_moved, every),
-                          (all_with_env, every), (pins_dropped, every), (pins_after_apply, every),
+                          (harness_dropped, every), (gate_ready_dropped, unit), (target_moved, unit),
+                          (target_with_env, unit), (target_fixed, every), (harness_for_every_unit, unit),
+                          (target_for_the_harness_too, unit),
+                          (pins_in_a_leg, "job `%(job)s` leaves the action pins to final-verify-pins"),
                           (gate_ignorable, "no step in `%(job)s` can fail without failing the gate"),
                           (checkout_script_after_apply,
                            "job `%(job)s` runs nothing from the checkout's .github/ once the candidate is applied"),
                           (a_model_key, "job `%(job)s` references exactly the secrets it may hold"),
                           (gate_unbounded, "job `%(job)s` bounds each gate step on its own"),
                           (harness_too_long, "job `%(job)s` bounds each gate step on its own"),
-                          (verdict_skippable, "job `%(job)s` records the gate's verdict last"),
-                          (parent_after_the_pins, "job `%(job)s` checks out the parent it gates on after select"),
-                          (no_parent, "job `%(job)s` checks out the parent it gates on after select")),
-                         GATE_JOBS)
+                          (parent_after_the_apply, "job `%(job)s` checks out the parent it gates on before"),
+                          (no_parent, "job `%(job)s` checks out the parent it gates on before"),
+                          (bytes_unchecked, taken), (bytes_checked_after_apply, taken), (another_hash, taken),
+                          (another_artifact, "job `%(job)s` downloads exactly"),
+                          (unit_ignorable, "job `%(job)s` is a leg and nothing more"),
+                          (a_service, "job `%(job)s` is a leg and nothing more"),
+                          (fail_fast_restored, matrix), (unit_as_a_variable, unit), (units_fixed, matrix), (a_unit_added, matrix),
+                          (a_unit_excluded, matrix)),
+                         GATE_LEG_JOBS)
+
+    def test_the_pin_check_moved_or_weakened_is_rejected(self):
+        """The one step holding the token runs on the parent, where nothing
+        model-written ever is: in its own job, never in a leg, and gate.yml's
+        command exactly."""
+        def pins(w):
+            return step(w, "final-verify-pins", "pins")
+
+        def token_in_a_leg(w):
+            step(w, "final-verify-gate", "gate")["env"]["GH_TOKEN"] = "${{ secrets.GITHUB_TOKEN }}"
+
+        def token_on_the_test(w):
+            step(w, "final-verify-pins", "pins-test")["env"] = {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+
+        def unresolved(w):
+            pins(w)["run"] = "bash .github/scripts/verify-action-pins.sh\n"
+
+        def pins_dropped(w):
+            self.js(w, "final-verify-pins").remove(pins(w))
+
+        def candidate_downloaded(w):
+            self.js(w, "final-verify-pins").insert(1, copy.deepcopy(next(
+                s for s in self.js(BASE, "final-verify-gate")
+                if str(s.get("uses", "")).startswith("actions/download-artifact@"))))
+
+        def candidate_applied(w):
+            self.js(w, "final-verify-pins").append(copy.deepcopy(step(BASE, "final-verify-gate", "apply")))
+
+        def on_the_event_commit(w):
+            self.js(w, "final-verify-pins").remove(step(w, "final-verify-pins", "parent"))
+
+        moved = "of the final gate's jobs, only final-verify-pins's pin resolution holds the token"
+        runs = "final-verify-pins runs gate.yml's action-pin commands"
+        self.cases(((token_in_a_leg, moved), (token_on_the_test, moved), (unresolved, runs), (pins_dropped, runs),
+                    (candidate_downloaded, "final-verify-pins downloads and applies nothing"),
+                    (candidate_applied, "final-verify-pins downloads and applies nothing"),
+                    (on_the_event_commit, runs)))
+
+    def test_a_part_of_the_gate_read_downstream_is_rejected(self):
+        """Everything downstream reads a verdict: a later job taking a leg's
+        result, or select's choice, would read a gate nobody aggregated."""
+        def synthesis_reads_a_leg(w):
+            step(w, "synthesis", "decide")["env"]["FV_GATE"] = "${{ needs.final-verify-gate.result }}"
+
+        def publish_reads_select(w):
+            w["jobs"]["publish"]["steps"][0].setdefault("env", {})["P"] = (
+                "${{ needs.final-verify-select.outputs.parent }}")
+
+        def conflict_resolve_reads_pins(w):
+            w["jobs"]["conflict-resolve"]["steps"][0].setdefault("env", {})["P"] = (
+                "${{ needs.final-verify-pins.result }}")
+
+        reads = "no job but the final gate's own reads a part of it"
+        self.cases(((synthesis_reads_a_leg, reads), (publish_reads_select, reads),
+                    (conflict_resolve_reads_pins, reads)))
 
     def test_the_gate_timeouts_cut_back_are_rejected(self):
         """`make harness` took 20m22s on a GitHub runner (PR #47's gate run),
-        so a harness step bounded at 15 timed out the first live run, and the
-        jobs' budgets were sized on it: each of those numbers is refused."""
-        for job, minutes in (("final-verify", 165), ("final-verify", 150), ("final-verify-conflict", 90),
-                             ("final-verify-conflict", 75)):
+        so a harness step bounded at 15 timed out the first live run, and a
+        leg's budget is sized on its longest unit: each cut is refused."""
+        for job, minutes in (("final-verify-gate", 60), ("final-verify-fallback", 45),
+                             ("final-verify-conflict-gate", 60)):
             with self.subTest(job=job, minutes=minutes):
                 self.assert_fails_with(mutated(lambda w: w["jobs"][job].__setitem__("timeout-minutes", minutes)),
                                        "job `%s` is bounded at" % job)
-        for job, sid in (("final-verify", "gate-harness"), ("final-verify", "fallback-harness"),
-                         ("final-verify-conflict", "gate-harness")):
-            with self.subTest(job=job, step=sid):
-                self.assert_fails_with(mutated(lambda w: step(w, job, sid).__setitem__("timeout-minutes", 15)),
-                                       "job `%s` bounds each gate step on its own" % job)
+        for job in GATE_LEG_JOBS:
+            with self.subTest(job=job, step="gate-harness"):
+                self.assert_fails_with(mutated(lambda w: step(w, job, "gate-harness").__setitem__(
+                    "timeout-minutes", 15)), "job `%s` bounds each gate step on its own" % job)
+
+    def test_a_verdict_misread_is_rejected(self):
+        """The gate passed only when the pins and every unit succeeded: a unit
+        skipped, cancelled or timed out while owed reads failed, a fallback
+        that did not run is `none`, and a verdict job that reads anything but
+        the run's own results is refused."""
+        def verdict(w):
+            return step(w, "final-verify", "verdict")
+
+        def skipped_passes(w):
+            verdict(w)["run"] = verdict(w)["run"].replace(
+                'if [ "$PINS" = success ] && [ "$GATE" = success ]; then gate=passed;',
+                'if [ "$PINS" = success ] && [ "$GATE" != failure ]; then gate=passed;', 1)
+
+        def pins_unread(w):
+            verdict(w)["run"] = verdict(w)["run"].replace('[ "$PINS" = success ] && ', "", 1)
+
+        def fallback_unrun_passes(w):
+            verdict(w)["run"] = verdict(w)["run"].replace("skipped) fallback=none ;;", "skipped) fallback=passed ;;", 1)
+
+        def gate_from_a_file(w):
+            verdict(w)["env"]["GATE"] = "${{ steps.x.outputs.gate }}"
+
+        def failure_not_failing(w):
+            st = w["jobs"]["final-verify"]["steps"][1]
+            st["run"] = st["run"].replace('if [ "$GATE" = failed ]; then', 'if [ "$GATE" = nope ]; then', 1)
+
+        def select_failure_not_failing(w):
+            st = w["jobs"]["final-verify"]["steps"][1]
+            st["run"] = st["run"].replace('if [ "$SELECT" != success ]; then', 'if false; then', 1)
+
+        def checks_out(w):
+            w["jobs"]["final-verify"]["steps"].insert(0, copy.deepcopy(self.js(BASE, "final-verify-gate")[0]))
+
+        def parent_from_a_leg(w):
+            w["jobs"]["final-verify"]["outputs"]["parent"] = "${{ steps.verdict.outputs.parent }}"
+
+        is_passed = "final-verify's verdict is `passed` only when the pins and every unit succeeded"
+        self.cases(((skipped_passes, is_passed), (pins_unread, is_passed), (fallback_unrun_passes, is_passed),
+                    (gate_from_a_file, "final-verify's verdict reads whether select gated"),
+                    (failure_not_failing, "final-verify fails when select did not succeed or the gate failed"),
+                    (select_failure_not_failing, "final-verify fails when select did not succeed or the gate failed"),
+                    (checks_out, "final-verify checks out nothing and runs two steps"),
+                    (parent_from_a_leg, "final-verify hands on the parent, the base, the candidate")))
 
     def test_a_refused_resolution_recorded_as_a_gate_is_rejected(self):
         """A resolution final-verify-conflict's stamp refused is `refused`,
@@ -5111,26 +5285,42 @@ class ReviewLoop(Checker):
         def as_failed(w):
             verdict(w)["run"] = verdict(w)["run"].replace('echo "gate=refused"', 'echo "gate=failed"', 1)
 
+        def pins_unread(w):
+            verdict(w)["run"] = verdict(w)["run"].replace('[ "$PINS" = success ] && ', "", 1)
+
         def unread(w):
             del verdict(w)["env"]["SELECT"]
 
-        for mutation in (as_failed, unread):
-            with self.subTest(mutation=mutation.__name__):
-                self.assert_fails_with(mutated(mutation),
-                                       "job `final-verify-conflict` records a resolution its stamp refused as `refused`")
+        def unvouched(w):
+            st = step(w, "final-verify-conflict-select", "select")
+            st["run"] = st["run"].replace("python3 -I .github/agent-review-stamp vouch", "true", 1)
+
+        def leg_unchecked(w):
+            st = step(w, "final-verify-conflict-gate", "select")
+            st["env"]["WANT"] = "${{ needs.final-verify-select.outputs.patch_sha256 }}"
+
+        recorded = "job `final-verify-conflict` records a resolution its stamp refused as `refused`"
+        self.cases(((as_failed, recorded), (pins_unread, recorded),
+                    (unread, "final-verify-conflict reads the stamp's, the pins' and the units' results"),
+                    (unvouched, "final-verify-conflict-select vouches for the resolution"),
+                    (leg_unchecked, "job `final-verify-conflict-gate` refuses any bytes but those whose sha256 is")))
 
     def test_final_verify_choosing_off_the_stamp_is_rejected(self):
         """The newest candidate the stamp vouches for, an older one when it
-        does not — named in `refused`, never a failed step — and the parent
-        read before the candidate lands."""
+        does not — named in `refused`, never a failed step — gated only when
+        it applies and the run finished, and the parent read before anything
+        lands."""
         def sel(w):
-            return step(w, "final-verify", "select")
+            return step(w, "final-verify-select", "select")
 
-        def parent_after(w):
-            js = self.js(w, "final-verify")
-            st = sel(w)
+        def units_first(w):
+            js = self.js(w, "final-verify-select")
+            st = step(w, "final-verify-select", "units")
             js.remove(st)
-            js.insert(js.index(step(w, "final-verify", "apply")) + 1, st)
+            js.insert(js.index(sel(w)), st)
+
+        def applied_in_select(w):
+            self.js(w, "final-verify-select").append(copy.deepcopy(step(BASE, "final-verify-gate", "apply")))
 
         def refusal_fails(w):
             sel(w)["run"] = sel(w)["run"].replace(
@@ -5151,29 +5341,138 @@ class ReviewLoop(Checker):
         def a_failed_referees_candidate(w):
             sel(w)["run"] = sel(w)["run"].replace('if [ "${!var}" != success ]; then continue; fi\n', "", 1)
 
+        def a_salvage_gated(w):
+            sel(w)["run"] = sel(w)["run"].replace(' && [ "$FINISHED" = true ]', "", 1)
+
+        def a_conflict_gated(w):
+            sel(w)["run"] = sel(w)["run"].replace('[ "$conflict" = false ] && ', "", 1)
+
         def refused_dropped(w):
             del w["jobs"]["final-verify"]["outputs"]["refused"]
 
         def refused_from_a_file(w):
             w["jobs"]["final-verify"]["outputs"]["refused"] = "${{ steps.verdict.outputs.refused }}"
 
+        def gated_dropped(w):
+            del w["jobs"]["final-verify-select"]["outputs"]["gated"]
+
         def result_from_a_file(w):
             sel(w)["env"]["R3"] = "${{ steps.x.outputs.r3 }}"
 
-        newest = "final-verify gates the newest candidate a successful referee uploaded and the stamp vouches for"
-        self.run_mutants(((parent_after, "final-verify outputs the parent it gated on, read before the candidate"),
+        def finished_from_a_file(w):
+            sel(w)["env"]["FINISHED"] = "true"
+
+        newest = "final-verify-select gates the newest candidate a successful referee uploaded and the stamp vouches"
+        self.run_mutants(((units_first, "final-verify-select lists the units last"),
+                          (applied_in_select, "final-verify-select applies nothing to its working tree"),
                           (refusal_fails, newest), (oldest_first, newest), (unvouched, newest),
                           (refused_unsaid, newest), (a_failed_referees_candidate, newest),
+                          (a_salvage_gated, newest), (a_conflict_gated, newest),
                           (refused_dropped, "final-verify hands on the parent, the base, the candidate"),
                           (refused_from_a_file, "final-verify hands on the parent, the base, the candidate"),
-                          (result_from_a_file, "final-verify's select reads each referee's result")))
+                          (gated_dropped, "final-verify-select outputs the parent, the base, the candidate"),
+                          (result_from_a_file, "final-verify-select's select reads each referee's result"),
+                          (finished_from_a_file, "final-verify-select's select reads each referee's result")))
+
+    def test_select_decision_rewritten_before_its_outputs_is_rejected(self):
+        """The decision lines were checked by membership on a testbed, so a
+        later `gated=false` (the gate skipped, read as `skipped`, the pull
+        request ready and ungated), `gated=true` or `chosen_sha=$implementer_sha`
+        inserted before the output block passed. They are one run of lines
+        ending the step."""
+        def before_outputs(line):
+            def mutate(w):
+                st = step(w, "final-verify-select", "select")
+                st["run"] = st["run"].replace("{\n  echo \"parent=$parent\"", line + "\n{\n  echo \"parent=$parent\"", 1)
+                assert line in st["run"], "the anchor moved"
+            mutate.__name__ = "before_outputs_" + line.split("=")[0]
+            return mutate
+
+        def output_block_not_last(w):
+            st = step(w, "final-verify-select", "select")
+            st["run"] = st["run"] + 'echo "gated=false" >> "$GITHUB_OUTPUT"\n'
+
+        run = "final-verify-select's decision — gated, the two sha256, the output block — is one run of lines"
+        self.cases(((before_outputs("gated=false"), run), (before_outputs("gated=true"), run),
+                    (before_outputs("chosen_sha=$implementer_sha"), run), (output_block_not_last, run)))
+
+    def test_units_off_anything_but_the_parents_makefile_are_rejected(self):
+        """The units are `make gate-targets` on the parent: every target `make
+        all` runs, the harness first, a name that is not a plain target
+        refused — and the skeleton's `make all` and `make gate-targets` read
+        one PARALLEL."""
+        def units(w):
+            return step(w, "final-verify-select", "units")
+
+        def own_rule(w):
+            units(w)["run"] = units(w)["run"].replace(
+                "| bash .github/agent-gate-units)", "| awk 'BEGIN{printf \"[\\\"harness\\\"\"} "
+                "{printf \",\\\"%s\\\"\", $0} END{print \"]\"}')", 1)
+
+        def a_target_dropped(w):
+            units(w)["run"] = units(w)["run"].replace("gate-targets)", "gate-targets | grep -vx iac)", 1)
+            assert "grep -vx iac" in units(w)["run"], "the anchor moved"
+
+        def make_at_the_head_of_a_pipe(w):
+            # The first version: under a run step's bash, with no pipefail, a
+            # `make gate-targets` that failed left `harness` alone to be gated.
+            units(w)["run"] = units(w)["run"].replace(
+                "targets=$(make -s --no-print-directory gate-targets)\n"
+                "units=$(printf '%s\\n' \"$targets\" | bash .github/agent-gate-units)",
+                "units=$(make -s --no-print-directory gate-targets | bash .github/agent-gate-units)", 1)
+            assert "gate-targets | bash" in units(w)["run"], "the anchor moved"
+
+        def harness_only(w):
+            units(w)["run"] = units(w)["run"].replace(
+                'echo "units=$units"', "echo 'units=[\"harness\"]'", 1)
+
+        def off_the_event_commit(w):
+            units(w)["env"]["MAIN"] = "${{ github.sha }}"
+
+        listed = "final-verify-select lists `harness` then every target `make gate-targets` names"
+        one = "final-verify-select and route's readiness list the units with the one agent-gate-units"
+        self.cases(((own_rule, listed), (own_rule, one), (a_target_dropped, listed), (a_target_dropped, one),
+                    (harness_only, listed),
+                    (make_at_the_head_of_a_pipe, "final-verify-select's units step fails when `make gate-targets` "
+                                                 "fails, under a run step's bash with no pipefail"),
+                    (off_the_event_commit, "final-verify-select lists the units last, off the parent select read")))
+
+    def test_gate_targets_not_what_make_all_runs_is_rejected(self):
+        mk = ROOT / "skeleton.mk"
+        text = READ_TEXT(mk)
+        targets = "`make gate-targets` lists exactly the PARALLEL"
+        flags = "`make gate-flags` prints the flags `all` runs its targets with"
+        for old, new, want in (
+                ("\t@printf '%s\\n' $(PARALLEL)\n", "\t@printf '%s\\n' $(filter-out iac,$(PARALLEL))\n", targets),
+                ("\t@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)\n",
+                 "\t@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL) e2e\n", targets),
+                ("\t@printf '%s\\n' '$(OUTPUT_SYNC) -j$(JOBS)'\n", "\t@printf '%s\\n' '$(OUTPUT_SYNC) -j'\n", flags),
+                ("\t@printf '%s\\n' '$(OUTPUT_SYNC) -j$(JOBS)'\n", "\t@printf '%s\\n' ''\n", flags),
+                ("\t@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)\n", "\t@$(MAKE) -j$(JOBS) $(PARALLEL)\n", flags)):
+            with self.subTest(edit=new.strip()):
+                self.assertIn(old, text)
+                fixtures = {mk: text.replace(old, new, 1)}
+
+                def read_text(path, *args, **kwargs):
+                    return fixtures[path] if path in fixtures else READ_TEXT(path, *args, **kwargs)
+
+                output = io.StringIO()
+                with patch.object(Path, "read_text", read_text), \
+                        patch.object(sys, "argv", [str(SUITE), str(ROOT)]), contextlib.redirect_stdout(output):
+                    try:
+                        exec(CHECKER, {"__name__": "__main__"})
+                    except SystemExit as exc:
+                        status = exc.code
+                fails = [l for l in output.getvalue().splitlines() if "FAIL" in l]
+                self.assertNotEqual(status, 0)
+                self.assertTrue(any(want in l for l in fails), fails)
 
     def test_final_verify_select_run_vouches_newest_first_and_names_the_refused(self):
         """The checked-in select step, run with a stand-in git and stamp: a
         candidate the stamp refuses is passed over and named, an older one
         gated, and the step exits 0 — then the allow case, every candidate
         vouched, gates the newest and refuses nothing."""
-        sel = step(BASE, "final-verify", "select")
+        sel = step(BASE, "final-verify-select", "select")
         for vouched, results, want, refused in (
                 ("candidate-c1", ("success", "success", "success"), "candidate-c1", "candidate-c3,candidate-c2"),
                 ("candidate-c1 candidate-c2 candidate-c3", ("success", "success", "success"), "candidate-c3", ""),
@@ -5184,18 +5483,23 @@ class ReviewLoop(Checker):
                 (t / "bin/git").write_text('#!/bin/sh\n[ "$1" = rev-parse ] && echo %s\nexit 0\n' % ("a" * 40))
                 (t / "bin/python3").write_text('#!/bin/sh\ncase " $VOUCHED " in *" $(basename "$5") "*) exit 0 ;; '
                                                'esac\nexit 1\n')
-                for f in ("git", "python3"):
+                # coreutils' sha256sum on a runner; shasum answers alike where it is absent.
+                (t / "bin/sha256sum").write_text('#!/bin/sh\nfor s in /usr/bin/sha256sum /bin/sha256sum; do '
+                                                 '[ -x "$s" ] && exec "$s" "$@"; done\nexec shasum -a 256 "$@"\n')
+                for f in ("git", "python3", "sha256sum"):
                     (t / "bin" / f).chmod(0o755)
                 for c in ("agent-patch", "candidate-c1", "candidate-c2", "candidate-c3"):
                     (t / "rt/cands" / c).mkdir(parents=True)
                     (t / "rt/cands" / c / "agent.patch").write_text(c + "\n")
                 env = {"PATH": str(t / "bin") + os.pathsep + os.defpath, "RUNNER_TEMP": str(t / "rt"),
                        "GITHUB_OUTPUT": str(t / "out"), "BASE_SHA": "b" * 40, "DEFAULT_BRANCH": "main",
-                       "VOUCHED": vouched, "R1": results[0], "R2": results[1], "R3": results[2]}
+                       "FINISHED": "true", "VOUCHED": vouched, "R1": results[0], "R2": results[1],
+                       "R3": results[2]}
                 result = run_bash(sel["run"], tmp, env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 out = dict(l.split("=", 1) for l in (t / "out").read_text().splitlines())
-                self.assertEqual((out["candidate"], out["refused"]), (want, refused))
+                self.assertEqual((out["candidate"], out["refused"], out["gated"]), (want, refused, "true"))
+                self.assertEqual(out["patch_sha256"], hashlib.sha256((want + "\n").encode()).hexdigest())
                 self.assertEqual((t / "rt/aside/chosen.patch").read_text(), want + "\n")
 
     # --- the classifiers ------------------------------------------------------
@@ -6365,15 +6669,15 @@ class SalvageWiring(Checker):
             w["jobs"]["review-c2"]["timeout-minutes"] = 20
 
         def gate_job(w):
-            w["jobs"]["final-verify-conflict"]["timeout-minutes"] = 105
+            w["jobs"]["final-verify-conflict-gate"]["timeout-minutes"] = 70
 
         def harness_step(w):
-            step(w, "final-verify", "fallback-harness")["timeout-minutes"] = 30
+            step(w, "final-verify-fallback", "gate-harness")["timeout-minutes"] = 30
 
         self.cases(((epic_job, "job `agent-epic` is bounded at 300 minutes"),
                     (review_job, "job `review-c2` is bounded at 110 minutes"),
-                    (gate_job, "job `final-verify-conflict` is bounded at 120 minutes"),
-                    (harness_step, "job `final-verify` bounds each gate step on its own")))
+                    (gate_job, "job `final-verify-conflict-gate` is bounded at 75 minutes"),
+                    (harness_step, "job `final-verify-fallback` bounds each gate step on its own")))
 
     def test_a_refusal_in_any_continue_on_error_step_is_rejected(self):
         for job in self.JOBS:
@@ -6398,7 +6702,6 @@ class RenderedWorkflows(Checker):
     TEMPLATE = ROOT / ".skeleton/templates/.github/workflows/agent-implement.yml"
     GATE_TEMPLATE = ROOT / ".skeleton/templates/.github/workflows/gate.yml"
     GATE_FILE = ROOT / ".github/workflows/gate.yml"
-    FALLBACK_IF = "failure() && steps.fallback.outcome == 'success'"
 
     def run_program(self, extra_argv=(), raw=None, rendered=None):
         """The real checker. `raw` {path: text} replaces what open() reads —
@@ -6478,7 +6781,7 @@ class RenderedWorkflows(Checker):
         """A toolchain or grant slot dropped renders the same placeholder bytes,
         so only the slot check sees it; a flag slot dropped changes them too."""
         text = READ_TEXT(self.TEMPLATE)
-        for job, slot in (("final-verify", "toolchain-fallback"), ("final-verify-conflict", "toolchain-final"),
+        for job, slot in (("final-verify-fallback", "toolchain-final"), ("final-verify-conflict-gate", "toolchain-final"),
                           ("agent-epic", "flag-can-run-tests"), ("agent-opencode", "toolchain-opencode"),
                           ("agent-opencode", "grants-opencode-test"), ("referee-c2", "grants-claude-lint"),
                           ("conflict-resolve", "toolchain-referee"), ("route", "route-flag-toolchain-final")):
@@ -6515,14 +6818,15 @@ class RenderedWorkflows(Checker):
                     raw={path: text[:first] + "# edited by hand\n" + text[first:]})
 
     def test_a_configured_render_gone_astray_is_rejected(self):
-        def drop_fallback(w):
-            fv = w["jobs"]["final-verify"]
-            fv["steps"] = [s for s in fv["steps"] if s.get("if") != self.FALLBACK_IF]
+        def drop_fallback_toolchain(w):
+            fb = w["jobs"]["final-verify-fallback"]
+            fb["steps"] = [s for s in fb["steps"] if s.get("name") != "Install dependencies"]
 
-        def fallback_unconditional(w):
-            for s in w["jobs"]["final-verify"]["steps"]:
-                if s.get("if") == self.FALLBACK_IF:
-                    del s["if"]
+        def fallback_toolchain_after_apply(w):
+            js = w["jobs"]["final-verify-fallback"]["steps"]
+            st = next(s for s in js if s.get("name") == "Install dependencies")
+            js.remove(st)
+            js.insert(next(i for i, s in enumerate(js) if s.get("id") == "apply") + 1, st)
 
         def opencode_before_install(w):
             js = w["jobs"]["agent-opencode"]["steps"]
@@ -6544,8 +6848,8 @@ class RenderedWorkflows(Checker):
             env = step(w, "agent-opencode", "model")["env"]
             env["OPENCODE_CONFIG_CONTENT"] = env["OPENCODE_CONFIG_CONTENT"].replace(', "npm run build *": "allow"', "")
 
-        for mutate, expect in ((drop_fallback, "job `final-verify` runs its fallback toolchain"),
-                               (fallback_unconditional, "job `final-verify` runs its fallback toolchain"),
+        for mutate, expect in ((drop_fallback_toolchain, "job `final-verify-fallback` runs its final toolchain"),
+                               (fallback_toolchain_after_apply, "job `final-verify-fallback` runs its final toolchain"),
                                (opencode_before_install, "job `agent-opencode` runs its opencode toolchain"),
                                (referee_grant_dropped, "the model in `referee-c2` is granted exactly project.json's"),
                                (epic_flag_left, "job `agent-epic` says its toolchain is configured"),
@@ -6604,15 +6908,15 @@ class RenderedWorkflows(Checker):
                 self.assert_program_fails_with(expect, extra_argv=("--configured",), rendered=mutate)
 
     def test_final_verify_runs_gate_ymls_toolchain(self):
-        """No `final` profile: final-verify renders base then gate, so
-        dropping the gate profile's step from it is refused."""
+        """No `final` profile: every leg renders base then gate, so
+        dropping the gate profile's step from one is refused."""
         def gate_step_dropped(w):
-            for name in ("final-verify", "final-verify-conflict"):
+            for name in GATE_LEG_JOBS:
                 w["jobs"][name]["steps"] = [s for s in w["jobs"][name]["steps"]
                                             if s.get("name") != "Build the gate fixtures"]
 
         self.assertNotIn('"final":', PROGRAM.split("CONFIGURED_FIXTURE = {", 1)[1].split("\n}\n", 1)[0])
-        self.assert_program_fails_with("job `final-verify` runs its final toolchain", extra_argv=("--configured",),
+        self.assert_program_fails_with("job `final-verify-gate` runs its final toolchain", extra_argv=("--configured",),
                                        rendered=gate_step_dropped)
 
     @staticmethod
@@ -6623,10 +6927,10 @@ class RenderedWorkflows(Checker):
 
     def test_an_action_in_a_gate_job_that_project_json_does_not_name_is_rejected(self):
         workflow = copy.deepcopy(BASE)
-        js = workflow["jobs"]["final-verify"]["steps"]
-        at = next(i for i, s in enumerate(js) if s.get("id") == "pins")
+        js = workflow["jobs"]["final-verify-gate"]["steps"]
+        at = next(i for i, s in enumerate(js) if s.get("id") == "select")
         js.insert(at + 1, {"name": "Rogue", "uses": "some-org/rogue@" + "a" * 40})
-        self.assert_fails_with(workflow, "job `final-verify` uses only the checkout and the download")
+        self.assert_fails_with(workflow, "job `final-verify-gate` uses only the checkout and the download")
 
     def test_a_project_action_after_the_apply_is_rejected(self):
         def node_after_apply(name):
@@ -6636,27 +6940,27 @@ class RenderedWorkflows(Checker):
             mutate.__name__ = "node_after_apply_" + name
             return mutate
 
-        for name in ("final-verify", "final-verify-conflict"):
+        for name in GATE_LEG_JOBS:
             with self.subTest(job=name):
-                self.assert_program_fails_with("job `%s` runs no action after the first apply" % name,
+                self.assert_program_fails_with("job `%s` runs its unit after the apply and nothing else" % name,
                                                extra_argv=("--configured",), rendered=node_after_apply(name))
 
     def test_a_cache_in_a_gate_job_is_rejected(self):
         def cache_input(key, value):
             def mutate(w):
-                node = next(s for s in w["jobs"]["final-verify"]["steps"] if s.get("name") == "Set up Node")
+                node = next(s for s in w["jobs"]["final-verify-gate"]["steps"] if s.get("name") == "Set up Node")
                 node["with"][key] = value
             mutate.__name__ = "cache_input_%s_%s" % (key, value)
             return mutate
 
         def cache_action(w):
-            js = w["jobs"]["final-verify-conflict"]["steps"]
-            at = next(i for i, s in enumerate(js) if s.get("id") == "pins")
+            js = w["jobs"]["final-verify-conflict-gate"]["steps"]
+            at = next(i for i, s in enumerate(js) if s.get("id") == "parent")
             js.insert(at + 1, {"uses": "Actions/Cache/restore@" + "a" * 40, "with": {"path": "~/.npm", "key": "k"}})
 
-        for mutate, name in ((cache_input("cache", "npm"), "final-verify"),
-                             (cache_input("Cache-Dependency-Path", "web/package-lock.json"), "final-verify"),
-                             (cache_action, "final-verify-conflict")):
+        for mutate, name in ((cache_input("cache", "npm"), "final-verify-gate"),
+                             (cache_input("Cache-Dependency-Path", "web/package-lock.json"), "final-verify-gate"),
+                             (cache_action, "final-verify-conflict-gate")):
             with self.subTest(mutation=mutate.__name__):
                 self.assert_program_fails_with("job `%s` turns on no cache" % name,
                                                extra_argv=("--configured",), rendered=mutate)
@@ -6667,20 +6971,20 @@ class RenderedWorkflows(Checker):
         off. A setup-node pin project.json does not name has no tag to read a
         major from, so it is held to v5's default."""
         def go_cache_dropped(w):
-            go = next(s for s in w["jobs"]["final-verify"]["steps"] if s.get("name") == "Set up Go")
+            go = next(s for s in w["jobs"]["final-verify-gate"]["steps"] if s.get("name") == "Set up Go")
             del go["with"]["cache"]
 
         def uv_default(w):
-            js = w["jobs"]["final-verify-conflict"]["steps"]
-            at = next(i for i, s in enumerate(js) if s.get("id") == "pins")
+            js = w["jobs"]["final-verify-conflict-gate"]["steps"]
+            at = next(i for i, s in enumerate(js) if s.get("id") == "parent")
             js.insert(at + 1, {"uses": "astral-sh/setup-uv@" + "c" * 40, "with": {"enable-cache": "auto"}})
 
         def node_unknown_pin(w):
-            node = next(s for s in w["jobs"]["final-verify"]["steps"] if s.get("name") == "Set up Node")
+            node = next(s for s in w["jobs"]["final-verify-gate"]["steps"] if s.get("name") == "Set up Node")
             node["uses"] = "Actions/Setup-Node@" + "b" * 40
 
-        for mutate, name in ((go_cache_dropped, "final-verify"), (uv_default, "final-verify-conflict"),
-                             (node_unknown_pin, "final-verify")):
+        for mutate, name in ((go_cache_dropped, "final-verify-gate"), (uv_default, "final-verify-conflict-gate"),
+                             (node_unknown_pin, "final-verify-gate")):
             with self.subTest(mutation=mutate.__name__):
                 self.assert_program_fails_with("job `%s` turns on no cache" % name,
                                                extra_argv=("--configured",), rendered=mutate)
@@ -6691,12 +6995,12 @@ class RenderedWorkflows(Checker):
         pick; the configured fixture's distinct keys stay green (the allowed
         case below)."""
         def uv_case_twin(w):
-            js = w["jobs"]["final-verify-conflict"]["steps"]
-            at = next(i for i, s in enumerate(js) if s.get("id") == "pins")
+            js = w["jobs"]["final-verify-conflict-gate"]["steps"]
+            at = next(i for i, s in enumerate(js) if s.get("id") == "parent")
             js.insert(at + 1, {"uses": "astral-sh/setup-uv@" + "c" * 40,
                                "with": {"enable-cache": "false", "ENABLE-CACHE": "true"}})
 
-        self.assert_program_fails_with("job `final-verify-conflict` turns on no cache",
+        self.assert_program_fails_with("job `final-verify-conflict-gate` turns on no cache",
                                        extra_argv=("--configured",), rendered=uv_case_twin)
 
     def test_a_default_cache_turned_off_or_a_major_without_one_remains_allowed(self):
@@ -7335,14 +7639,16 @@ class Gate(Checker):
             # step gate.yml gains, or one it runs differently, is a step the
             # gate before publish no longer holds the candidate to.
             (lambda t: t.replace("      - run: make harness\n", "      - run: make harness\n      - run: make e2e\n", 1),
-             "job `final-verify` runs every command gate.yml runs"),
+             "job `final-verify-gate` runs every command gate.yml runs"),
             (lambda t: t.replace("      - run: make harness\n", "      - run: make harness\n      - run: make e2e\n", 1),
-             "job `final-verify-conflict` runs every command gate.yml runs"),
+             "job `final-verify-conflict-gate` runs every command gate.yml runs"),
             (lambda t: t.replace("      - run: bash .github/scripts/verify-action-pins.test.sh\n",
                                  "      - run: bash .github/scripts/verify-action-pins.test.sh --strict\n", 1),
-             "job `final-verify` runs every command gate.yml runs"),
+             "final-verify-pins runs gate.yml's action-pin commands"),
             (lambda t: t.replace("        run: make all\n", "        run: make all\n        env:\n          CI: 'true'\n", 1),
-             "job `final-verify` runs every command gate.yml runs"),
+             "job `final-verify-fallback` runs every command gate.yml runs"),
+            (lambda t: t.replace("        run: make all\n", "        run: make all\n        working-directory: src\n", 1),
+             "job `final-verify-gate` runs every command gate.yml runs"),
             (lambda t: t.replace("if not_ready=$(make -s gate-ready 2>&1); then", "if true; then", 1),
              "gate.yml asks `make -s gate-ready` before it runs `make all`"),
         )
