@@ -77,7 +77,33 @@ check "an error_* subtype is read even with is_error false" jq -e '.result.error
 # The execution file is one the model's code could rewrite, so the value only
 # words the draft's note and decides nothing.
 check "the result subtype reaches \$GITHUB_OUTPUT, for the draft's note" grep -qx 'subtype=error_max_turns' "$TMP/maxturns.out"
-check "…as the one line written there" bash -c "[ \"\$(wc -l < '$TMP/maxturns.out')\" -eq 1 ]"
+check "…as the one subtype line written there" bash -c "[ \"\$(grep -c '^subtype=' '$TMP/maxturns.out')\" -eq 1 ]"
+check "…beside rate_limited=false and nothing else" bash -c "[ \"\$(grep -vc '^subtype=' '$TMP/maxturns.out')\" -eq 1 ] && grep -qx rate_limited=false '$TMP/maxturns.out'"
+# The usage limit, as a downstream-project review left it: the result says `success`
+# with is_error true, API status 429 and the limit's own sentence, after an
+# assistant message whose error is `rate_limit`.
+LIMIT_INIT='{"type":"system","subtype":"init","model":"claude-opus-5-5"}'
+LIMIT_MSG='{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"You'"'"'ve hit your session limit"}]}}'
+LIMIT_RES='"subtype":"success","num_turns":37,"duration_ms":873624,"total_cost_usd":68.86,"result":"You'"'"'ve hit your session limit · resets 6:40pm (UTC)","permission_denials":[]'
+run limit "[$LIMIT_INIT,$LIMIT_MSG,{\"type\":\"result\",\"is_error\":true,\"api_error_status\":429,$LIMIT_RES}]"
+check "a run that ended on the usage limit writes rate_limited=true" grep -qx 'rate_limited=true' "$TMP/limit.out"
+check "…once" bash -c "[ \"\$(grep -c '^rate_limited=' '$TMP/limit.out')\" -eq 1 ]"
+check "…and still its subtype, which finished reads unchanged" grep -qx 'subtype=success' "$TMP/limit.out"
+run limit-status "[$LIMIT_INIT,{\"type\":\"result\",\"is_error\":true,\"api_error_status\":429,$LIMIT_RES}]"
+check "the API status 429 alone, on an errored run, is a rate limit" grep -qx 'rate_limited=true' "$TMP/limit-status.out"
+run limit-class "[$LIMIT_INIT,$LIMIT_MSG,{\"type\":\"result\",\"is_error\":true,$LIMIT_RES}]"
+check "the SDK's rate_limit error alone, on an errored run, is a rate limit" grep -qx 'rate_limited=true' "$TMP/limit-class.out"
+run limit-survived "[$LIMIT_INIT,$LIMIT_MSG,{\"type\":\"result\",\"is_error\":false,\"api_error_status\":429,$LIMIT_RES}]"
+check "a 429 the run survived (is_error false) is not a rate limit" grep -qx 'rate_limited=false' "$TMP/limit-survived.out"
+run limit-overloaded "[$LIMIT_INIT,{\"type\":\"assistant\",\"error\":\"overloaded\",\"message\":{\"content\":[]}},{\"type\":\"result\",\"is_error\":true,\"api_error_status\":529,$LIMIT_RES}]"
+check "an overloaded 529 is not a rate limit" grep -qx 'rate_limited=false' "$TMP/limit-overloaded.out"
+run limit-words '[{"type":"result","subtype":"success","is_error":true,"result":"API Error: 429 usage limit reached, rate_limit"}]'
+check "the words alone, with no structured field, are not a rate limit" grep -qx 'rate_limited=false' "$TMP/limit-words.out"
+run limit-past "[$LIMIT_INIT,$LIMIT_MSG,{\"type\":\"assistant\",\"error\":\"authentication_failed\",\"message\":{\"content\":[]}},{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"api_error_status\":401}]"
+check "a past rate_limit followed by a terminal 401 is not a rate limit" grep -qx 'rate_limited=false' "$TMP/limit-past.out"
+check "…the two errors are both recorded, the last one named" jq -e '.assistant_errors == ["rate_limit","authentication_failed"] and .last_assistant_error == "authentication_failed"' "$TMP/limit-past/diagnostics.json"
+run limit-auth '[{"type":"assistant","error":"authentication_failed","message":{"content":[]}},{"type":"result","subtype":"success","is_error":true,"api_error_status":401}]'
+check "an authentication failure is not a rate limit" grep -qx 'rate_limited=false' "$TMP/limit-auth.out"
 run forgedsub '[{"type":"result","subtype":"error`; Closes #5","is_error":true}]'
 check "a subtype that is not a lowercase word is not written" bash -c "! grep -q subtype '$TMP/forgedsub.out'"
 run longsub '[{"type":"result","subtype":"'"$(printf 'a%.0s' $(seq 1 41))"'","is_error":true}]'
@@ -93,6 +119,7 @@ check "…nor one carrying a newline that would forge a second output line" bash
 printf '' > "$TMP/nofile.json"; : > "$TMP/nofile.out"
 GITHUB_STEP_SUMMARY="$TMP/nofile.md" GITHUB_OUTPUT="$TMP/nofile.out" bash "$SCRIPT" "$TMP/nofile.json" "$TMP/nofile" 2>/dev/null
 check "no execution file, as a step stopped at its time limit leaves, writes no subtype" bash -c "! grep -q subtype '$TMP/nofile.out'"
+check "…and no rate_limited, so nothing retries on it" bash -c "! grep -q rate_limited '$TMP/nofile.out'"
 
 # The error_* subtypes carry errors[] and no result field.
 run errsub '[{"type":"assistant","error":"model_not_found","message":{"content":"plain string content"}},
@@ -187,6 +214,7 @@ check "an OpenCode stream cut off with no error event writes no subtype, so repo
 check "…while diagnostics.json still names it" jq -e '.result.subtype == "no_error_event"' "$TMP/octimeout/diagnostics.json"
 ocout ocerror '{"type":"error","timestamp":1700,"sessionID":"s","error":{"name":"APIError","data":{"message":"402"}}}'
 check "an OpenCode error event is written as the subtype \`error\`" grep -qx 'subtype=error' "$TMP/ocerror.out"
+check "the OpenCode mode writes no rate_limited: only the Claude reviews retry" bash -c "! grep -q rate_limited '$TMP/ocerror.out'"
 # The same word from a Claude execution file is not OpenCode's absence, and is written.
 printf '[{"type":"result","subtype":"no_error_event","is_error":false}]' > "$TMP/clnoerr.json"; : > "$TMP/clnoerr.out"
 GITHUB_STEP_SUMMARY="$TMP/clnoerr.md" GITHUB_OUTPUT="$TMP/clnoerr.out" bash "$SCRIPT" "$TMP/clnoerr.json" "$TMP/clnoerr" 2>/dev/null

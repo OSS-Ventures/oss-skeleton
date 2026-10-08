@@ -2138,3 +2138,146 @@ with no review written. A reader reads and reports; the reviewer, still at
 `xhigh`, judges. The review prompt now splits a long patch into at most six
 parts of about equal size, whole lots in each, and the structural suite pins
 both the effort and the cap.
+
+## `publish` re-parents a gated candidate when the default branch moved a workflow
+
+Ported from the downstream-project. The lane's App token is minted without `workflows`,
+so GitHub refuses it any branch whose `.github/workflows/` differs from the
+default branch's. A workflow change merged while a run was in flight therefore
+lost a reviewed, gated candidate at the push: a downstream-project epic lost every lot
+that way, and a later run an 86-file candidate, after a pull request that moved
+a workflow, its suites and a doc had merged past `final-verify`.
+
+`publish` now builds the commit on the default branch when the gated parent's
+`.github/workflows/` differs from it and the candidate applies there, and
+always opens that pull request as a draft whose body says no gate ran on the
+tree. Three shapes were rejected on the way, each by a review of the downstream-project's
+change:
+
+- **"The default branch moved only under `.github/`"** as the trigger. It
+  would not have caught the incident it exists for: the change that moved the
+  workflow moved a doc beside it, as lane pull requests do. The trigger is the
+  workflows having moved; anything else may move alongside.
+- **Re-parenting without a draft.** The gate ran on the gated parent, not on
+  the tree published, and a workflow change can move the gate's own tooling.
+  The draft and the banner are what keep "ready" meaning gated.
+- **Guards from the event checkout.** They are read from `PARENT`, which the
+  re-parent moves to the default branch, so a policy tightened there is the
+  one the commit must pass (*The lane's guards come from the commit the patch
+  is built on*).
+
+A candidate that does not apply onto the new default branch keeps its gated
+parent, and its push is still refused; what changed there is that the problem
+names the artefact holding the patch and the parent it applies to, so the work
+can be rebuilt by hand rather than rerun.
+
+## A rate-limited review retries once, on another slot, from the tree it was handed
+
+Ported from the downstream-project. A review hit the subscription's session limit
+fourteen minutes in, and the pull request opened as a draft with no finding
+from it, although another account had room. The rotation had picked once per
+run and held that slot to the end (*No mid-run failover*, as
+`docs/agent-loop.md` then said), so a limit on the picked slot cost the review.
+
+The picker now names an alternate slot beside its pick, and a review job whose
+model step ended on the usage limit runs once more on it. What the downstream-project's
+three review cycles of the change settled, each kept here:
+
+- **The signal is structured, never prose.** `rate_limited` is true only when
+  the run ended in error and the API status was 429 or the last assistant
+  message carried `rate_limit`. A limit met earlier and followed by a 401 is
+  the 401's run: the first version read any assistant message and would have
+  retried an expired token.
+- **The retry starts from the tree the first attempt was handed, `.git`
+  included, restored without running git.** The first version cleaned only the
+  review's own inputs; the reviewer runs under `acceptEdits`, so an input it
+  edited would have been the retry's input. The second excluded `.git`; the
+  action runs `git config` there and the CLI runs git, so a config, hook or
+  filter the first attempt planted would have run in the retry. The snapshot
+  is taken in the step right before the model and restored wholesale.
+- **A complete review is kept.** A review the limit cut short after it wrote
+  both its files is stamped as before; `complete` reads the envelope as the
+  stamp does — exactly one JSON value, an object — since `jq -e` alone accepts
+  a stream like `1 {}` that the stamp refuses.
+
+The skeleton's slot lookup is one dynamic `secrets[format(…)]`, not the
+downstream-project's static chain, so its alternate is written in the same two spellings
+as the pick — the secret-name suffix and the index — and the retry's
+condition reads the index, since slot 1's suffix is empty and could not say
+"none". The structural suite allows the alternate lookup on a review's
+`model-retry` step alone. The implementers, referees and conflict resolution
+were left out of the change: a limit there still fails that run, and
+re-applying `agent:go` picks again.
+
+## A migration number the default branch overtook is renumbered at publish
+
+Ported from the downstream-project, where a nine-lot epic built for nearly three hours
+and published nothing: another pull request had put the next migration number
+on the default branch while the run built, the patch had numbered its own the
+same, and the migration check refused the whole epic for a number. A number is
+the one part of a migration the run cannot know in advance and publish can
+decide mechanically, so `publish` now renumbers it, from the default branch's
+own `agent-migration-renumber`, and opens the pull request as a draft.
+
+The downstream-project's script hard-coded its one directory, a six-digit width, a
+`.up.sql` suffix and its two manifest files. Here it reads
+`.github/agent-migrations` through `agent-migration-check`'s own parser,
+loaded as a module from beside it, so the two can never disagree on what a
+migration is, and every listed directory is renumbered at its own width and
+suffix, with or without a checksum file or a list. No field was added to the
+config: width, suffix, checksum file and list were already the whole of what
+renumbering needs.
+
+What it refuses is the rule the change rests on: anything the migration check
+refuses on the gated parent, since renumbering rewrites the checksum lines and
+would drop an edit to them silently; any added line naming an old number,
+since rewriting prose is guessing; and anything that is more than a
+renumbering — the rest of the patch not applying, or the result failing the
+check against the default branch. Each refusal leaves today's behaviour: the
+migration check refuses the stale number, and its problem now says publish
+could not renumber it.
+
+The full review of the port added three more. Every directory's manifests are
+kept out of the citation scan, since another directory's own checksum line can
+carry the same digits at the same next number. A rebuilt manifest keeps its
+mode on the default branch, since one tracked executable failed the final
+check at 100644. And on an epic run a migration a lot owns by its exact old
+path is not renamed, since the renamed file would be a path no lot owns:
+`publish` hands the script route's plan, which re-checking the ownership needed
+— a lot owning the directory is unaffected — rather than re-running `lots`'
+whole attribution in the job that holds the push token. The citation scan's
+bound was kept, not widened: an unpadded integer is not refused, the false
+positives outweighing it, and the draft and its banner carry the rest.
+
+## The referee delegates its reading, and gains no command
+
+Ported from the same downstream-project run, whose first referee ended at 151 turns of
+150 with its candidate unassembled. A referee may now hand groups of findings
+to a read-only `finding-reader`, as a reviewer hands parts of a patch to a
+`patch-reader`, and still alone fixes, runs and writes the ledger.
+
+The downstream-project also granted its referees the three commands they had been refused
+most, its own formatter and linter among them, as exact strings once a review
+found that `make check-docs --eval='$(info $(shell env))'` printed the
+environment. The port first carried the one the skeleton owns, `make
+check-docs`, exactly; the full review of the port refused it. Exact stops an
+injected argument, not an injected file: under `acceptEdits` the referee can
+write a root `GNUmakefile` or edit `skeleton.mk` or the script the target
+runs, and the command then runs that code on a runner holding the token — for
+a project with no `command_permissions`, the referees' first code execution.
+Every command a referee runs now comes from `command_permissions`, through
+`agent`'s grant, and the structural suite refuses any other; a project that
+wants `make check-docs` there grants it, knowingly, as it grants a test.
+
+## `run_cases` reads its script from a file, bounded per case
+
+The structural checker runs a step's own `run` once per case, every case in
+one bash process. On the downstream-project it built that script as one `bash -c`
+argument, and the draft matrix grew past Linux's 128 KiB cap on one argv
+string: every case read as unrun on CI, while macOS, which caps only the argv
+as a whole, stayed green. The script is now written to a file, and the bound on
+the call grows with the number of cases, so a matrix that grows with the draft
+rule does not outgrow it. `make harness-linux` exists for exactly this class of
+failure (*Porting the downstream-project's lane after its first live runs: a Linux
+harness, a timeout already wrong, and a closer that misread*); a regression
+test now runs a script no argv string could carry on either kernel.
