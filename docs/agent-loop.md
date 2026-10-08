@@ -112,7 +112,8 @@ code and no install. Its steps, in order, each able to refuse:
 5. **contract** — for an issue that is not an epic, the issue contract
    (§ The issue contract).
 6. **gate** — `.github/agent-gate-ready`, whose header lists its refusals in
-   order: the project gate unfilled, an empty write allowlist, the implementer's
+   order: the project gate unfilled, a target name the final gate would refuse
+   (`.github/agent-gate-units`), an empty write allowlist, the implementer's
    toolchain still a placeholder, the review loop's toolchains still
    placeholders, a RED run owed by an implementer granted no test command, and
    the lane's GitHub App unconfigured (§ The GitHub App).
@@ -182,12 +183,11 @@ fresh clone ships the workflow inert, on purpose, and needs:
 
    | Profile | Rendered into |
    | ------- | ------------- |
-   | `base` | every job below except the fallback, before its own profile |
-   | `gate` | `gate.yml`'s gate job, and `final-verify` and `final-verify-conflict` — the same steps, so the gate before publish runs what the pull request's gate will |
+   | `base` | every job below, before its own profile |
+   | `gate` | `gate.yml`'s gate job, and every leg of the final gate — `final-verify-gate`, `final-verify-fallback`, `final-verify-conflict-gate` — the same steps, so the gate before publish runs what the pull request's gate will |
    | `implementer` | `agent` and `agent-epic`; in `agent-epic` it installs the checkout's dependencies once, since every lot builds in that one checkout (§ Epic mode) |
    | `opencode` | `agent-opencode`, after the pinned OpenCode install |
    | `referee` | the three referees and `conflict-resolve` |
-   | `fallback` | `final-verify`'s fallback alone, without `base` (§ The final gate, on the default branch being published) |
 
    A role is `configured` when it renders at least one step, and the renderer
    writes that into the job's `AGENT_TOOLCHAIN` and into route's mirror of it
@@ -196,14 +196,16 @@ fresh clone ships the workflow inert, on purpose, and needs:
    read another job's env. Readiness refuses the implementer's placeholder,
    the final gate's on every run, and the referees' unless
    `AGENT_REVIEW_MAX_CYCLES` is `0` (§ Review before publish). A `base`
-   profile with one step configures every role but the fallback. Test
+   profile with one step configures every role. Test
    services go in a `run` step of the same profile — never a job `services:`
    (§ No database in the implementers) — and so does the install of the
    project's build and lint tools, pinned and before the model. A step sets
    no `env`, `if`, `permissions`, `continue-on-error`, `shell` or
    `working-directory`, and no `${{` expression; the renderer writes every
-   condition. `base`, `gate` and `fallback` cache nothing (§ The final gate,
-   on the default branch being published).
+   condition. `base` and `gate` cache nothing (§ The final gate, on the
+   default branch being published). A `final` or a `fallback` profile is
+   refused, each with the reason: the final gate's legs, its fallback's
+   included, render `base` then `gate`.
 6. **The command grants, in the same file.** The model is granted no command
    by default (§ What the model may do), so it cannot produce the RED run an
    issue with a `## Reproduction` section owes. `command_permissions` lists
@@ -414,9 +416,9 @@ third-party install hooks; a job holding all three lets a compromised
 implementers, and the referees and `conflict-resolve` that copy their sandbox,
 do hold a model credential beside the project toolchain — a residual named
 rather than solved: a compromised dependency's install script has egress and
-could send that credential out. `final-verify` and `final-verify-conflict`
-run the project toolchain on model-written code too, and hold no model
-credential and no write token for it to find.
+could send that credential out. The final gate's legs run the project
+toolchain on model-written code too, and hold no model credential and no
+write token for it to find.
 
 | Job | Holds | Runs | Permissions |
 | --- | ----- | ---- | ----------- |
@@ -428,7 +430,10 @@ credential and no write token for it to find.
 | `openrouter-c1`, `openrouter-refute-c1` | `OPENROUTER_API_KEY` | `printf` of the event's issue body and one exact `python3 -I .github/agent-openrouter-review review` (or `refute`); no model on the runner | `contents: read` |
 | `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | as `agent`, the same slot | `agent`'s sandbox on the review model, with the project toolchain and no sub-agent; the candidate's `good` stamp, ledger and manifest written by non-model steps from a worktree of the base set aside first | `contents: read` |
 | `classify-c1`, `classify-c2` | nothing | one exact `python3 -I .github/agent-review-cycle` over the delta, and git on throwaway indexes | `contents: read` |
-| `final-verify`, `final-verify-conflict` | its own token, on the one step that resolves action tags, before anything model-written is on the runner | no model: the candidate vouched for, applied to the parent, and `gate.yml`'s commands, with the project toolchain | `contents: read` |
+| `final-verify-select`, `final-verify-conflict-select` | nothing | the stamp's `vouch`, git on a throwaway index, `make gate-targets` on the parent; nothing applied | `contents: read` |
+| `final-verify-pins` | its own token, on the one step that resolves action tags, on a runner nothing model-written ever reaches | `gate.yml`'s `action pins` commands, on the parent | `contents: read` |
+| `final-verify-gate`, `final-verify-fallback`, `final-verify-conflict-gate` | nothing | no model: the bytes select hashed, applied to the parent, and one unit of `gate.yml`'s commands, with the project toolchain | `contents: read` |
+| `final-verify`, `final-verify-conflict` | nothing | the verdict, from the other jobs' results; no checkout | `contents: read` |
 | `synthesis` | nothing | `agent-review-render layout`, `agent-review-cycle`, `agent-review-decide`, `agent-review-synthesis`, and the key-shape scan on its output | `contents: read` |
 | `lots` | its own read token, handed to the one step that runs the script | one `python3 -I .github/agent-plan-epic lots` over a checkout of the parent the synthesis decided, and git on a throwaway index | `contents: read`, `issues: read`, `pull-requests: read` — job-wide, since a permission is never step-local; only the epic's closing line uses the last two |
 | `body` | nothing — a checkout with no persisted credential | one `python3 -I .github/agent-plan-epic single` over a checkout of the parent the synthesis decided, the candidate it chose and the event's issue number | `contents: read` |
@@ -793,8 +798,10 @@ Actions has no loops, so the cycles are unrolled into jobs:
 ```
 implementer → [review-c1 ∥ openrouter-c1] → openrouter-refute-c1 → referee-c1 → classify-c1
             → review-c2 → referee-c2 → classify-c2 → review-c3 → referee-c3
-            → final-verify (no model: the newest vouched candidate on the current default branch; applies? → gate.yml's commands)
-              ↳ on conflict: conflict-resolve → review-conflict (the resolution diff only) → final-verify-conflict
+            → final-verify-select (no model: the newest vouched candidate on the current default branch; applies? the units)
+              → final-verify-pins ∥ final-verify-gate (a runner per unit) → final-verify-fallback (a unit failed) → final-verify
+              ↳ on conflict: conflict-resolve → review-conflict (the resolution diff only)
+                → final-verify-conflict-select → final-verify-conflict-gate (a runner per unit) → final-verify-conflict
             → synthesis (no model, no secret: decides the candidate, its parent, degraded and draft)
             → body | lots (on that candidate and parent) → publish (ready | draft; posts the synthesis) → verify-ci → report
 ```
@@ -1210,67 +1217,144 @@ skeleton itself it also checks that the copy equals the seed.
 
 ### The final gate, on the default branch being published
 
-**`final-verify` gates the newest vouched candidate on the default branch as
-it is now, not on the base it was built on**, since hours may have passed. It
-holds no model, no model credential and no write token. Its `select` step,
-before anything model-written is on disk, walks the candidates newest first,
-taking one only when its referee succeeded and `agent-review-stamp vouch`
-accepts it — its manifest says `good`, names the base, and hashes the patch as
-it is on disk. One vouch refuses is passed over and named in `refused`, which
-degrades the run; when none is vouched, the implementer's patch, which needs
-no manifest, is gated. It records the parent — the default branch as this job
-fetched it — and whether the candidate applies there.
+**The final gate gates the newest vouched candidate on the default branch as
+it is now, not on the base it was built on**, since hours may have passed. No
+job of it holds a model, a model credential or a write token, and it is five
+jobs, each on runners of its own:
 
-**The gate is `gate.yml`'s commands, as `gate.yml` runs them**, and the
-structural suite holds the two equal. On the parent, before the candidate is
-applied: the `action pins` job's verifier suite and
-`verify-action-pins.sh --require-resolution`, on the one step holding this
-run's read token, so that token never shares the runner with model-written
-code. Then the project toolchain — `project.json`'s `base` and `gate`
-profiles, the steps `.skeleton/render` writes into `gate.yml`'s `gate` job too,
-so the two cannot differ (§ Bootstrap, per repository) — and PyYAML, as
-`gate.yml` installs it. Then the candidate is applied, and `make harness` runs;
-`make -s gate-ready`, which here **fails rather than skips**: `route` refused
-the run unless the gate was filled in, so an unfilled one means the default
-branch emptied it since; and `make all`. The first failure skips the rest.
+| Job | Does | Runs model-written code |
+| --- | ---- | ----------------------- |
+| `final-verify-select` | chooses the candidate, the parent and the units, and hashes the patches | no — the candidate is a file in `runner.temp`, never applied |
+| `final-verify-pins` | `gate.yml`'s `action pins` job, on the parent | no — nothing model-written is ever on its runner |
+| `final-verify-gate` | one leg per unit: the candidate applied to the parent, then the unit | yes |
+| `final-verify-fallback` | the same legs on the implementer's patch, when a unit failed | yes |
+| `final-verify` | the verdict, and the one job everything downstream reads | no — it checks nothing out |
 
-**When the gate fails**, the implementer's own patch is gated once, on a tree
-cleaned of the failed candidate — unless the pin check failed, which fails both
-alike, or the candidate gated was already the implementer's. Before that gate,
-the fallback runs its own `fallback` profile and nothing else: run steps only,
-since by then the runner has run the failed candidate's code and no action the
-project names runs after it, and not `base` again, since what the setup actions
-put outside the tree is still on `PATH`. It is for what the clean removed or the
-failed tests used — an in-tree install such as `npm ci`, a test service reset. The verdict step
-records `gate` (`passed`, `failed`, or `skipped` when nothing was applied) and
-`fallback` (`passed`, `failed`, `none`). Walking every older candidate back was
+**`final-verify-select` decides before anything model-written is on disk as
+code.** It walks the candidates newest first, taking one only when its referee
+succeeded and `agent-review-stamp vouch` accepts it — its manifest says
+`good`, names the base, and hashes the patch as it is on disk. One vouch
+refuses is passed over and named in `refused`, which degrades the run; when
+none is vouched, the implementer's patch, which needs no manifest, is gated.
+It records the parent — the default branch as this job fetched it — whether
+the candidate applies there, whether it is gated at all (it applies, and the
+build finished: a salvaged build is not), and the sha256 of the chosen patch
+and of the implementer's. The decision ends the step as one run of lines,
+each assigned once, so nothing inserted before the output block can rewrite
+what it writes; the structural suite pins that run, since a downstream-project's review
+found a `gated=false` inserted ahead of the outputs passing a check by
+membership.
+
+**The units are `gate.yml`'s `make harness` and every target its `make all`
+runs.** `make all` is `$(PARALLEL)` run with `-j` (`AGENTS.md` § Gate), and
+`make gate-targets` prints that same `PARALLEL`, one target a line; the select
+job checks the parent out and asks it, with no toolchain and nothing
+model-written on disk. The `Makefile` and `skeleton.mk` are in the write
+boundary's deny core, so the published tree's are the parent's byte for byte,
+and the units are exactly what `make all` would have run there. `harness`
+comes first and each target once. The list comes out of
+`.github/agent-gate-units`, which refuses a name that is not a plain make
+target — `web/lint`, say — and `route`'s readiness runs the same script on the
+same `make gate-targets` before any model, so such a name is refused on the
+issue at no model cost rather than failing this job after it. A project's
+`PARALLEL` therefore decides the fan-out; a target outside it is no unit, as
+`make all` does not run it either.
+
+**`PARALLEL` is the project's whole say over `make all`.** A project
+`Makefile` that extends `all` itself — a prerequisite added to it, or a
+recipe overriding skeleton.mk's after the `include` — is outside that
+contract: `gate.yml`'s `make all` would run the extension and the final gate
+would not, since its units come from `PARALLEL` alone. Nothing checks for it:
+reading `all` back out of make's database was judged less reliable than the
+rule, so the rule is stated (`AGENTS.md` § Gate) and a project wanting more
+in the gate adds a target to `PARALLEL`.
+
+**Each leg is `gate.yml`'s gate on one unit, as `gate.yml` runs it**, and the
+structural suite holds the two equal. A leg downloads the artefact select
+named and refuses it unless its sha256 is the one select output, so every leg
+gates the same bytes; checks the parent out, so the toolchain it installs is
+the published tree's; runs the project toolchain — `project.json`'s `base` and
+`gate` profiles, the steps `.skeleton/render` writes into `gate.yml`'s `gate`
+job too, so the two cannot differ (§ Bootstrap, per repository) — and PyYAML,
+as `gate.yml` installs it; then applies the candidate and runs its unit: `make
+harness`, or `make -s gate-ready` and the target, run with the flags `all`
+runs its targets with — skeleton.mk's `make gate-flags` prints them, the same
+`-j$(JOBS)` and output sync — and with nothing of the skeleton's set for it: a
+first version passed the target as `UNIT=` on the command line, which make
+hands on to the target as a make and an environment variable that `make all`
+never sets. The target is one of select's units, so it is one `all` runs.
+`make -s gate-ready` here **fails rather than
+skips**: `route` refused the run unless the gate was filled in, so an
+unfilled one means the default branch emptied it since. The matrix does not
+fail fast: every unit runs to its end whatever the others did, so the gate
+reports every broken target, as `make all` does (`AGENTS.md` § Gate), and the
+verdict fails on any of them.
+
+**Why a runner per unit.** One runner running the gate's commands at once was
+measured on a downstream-project and refused: no faster on two vCPUs, and red where one
+after another was green (`docs/decisions.md`). The one-job gate this replaced
+ran `make harness` and then `make all`, whose `-j` is that same shape. A leg
+runs one unit alone, and the wall time is the slowest unit's plus its setup.
+The cost is setup paid once per unit — the checkout, the toolchain, PyYAML —
+in runner minutes, not wall time, and nothing here has measured it. Two units
+can be the same command: as shipped, `PARALLEL` lists `harness-linux`, which
+on a Linux runner is `make harness`, so the harness runs on two runners as it
+does across `gate.yml`'s two jobs.
+
+**The pin check runs alone.** `final-verify-pins` checks the parent out and
+runs the `action pins` job's verifier suite and `verify-action-pins.sh
+--require-resolution`, the one step of the final gate holding this run's read
+token. Nothing model-written is ever on that runner, where the one-job gate
+had to run it before the apply. The published tree's `.github/` is the
+parent's byte for byte: the write boundary refuses any patch path under it,
+and `publish` re-checks that on a fresh runner. Both verdicts read it.
+
+**When a unit fails**, `final-verify-fallback` gates the implementer's own
+patch once, in the same units, each on a fresh runner the failed candidate's
+code never owned — unless the pin check failed, which fails both alike, or
+the candidate gated was already the implementer's. Each leg refuses any bytes
+but the implementer sha256 select output, and sets up with `base` and `gate`
+as every leg does, so there is no fallback profile: a `project.json` holding
+one is refused, with the reason, since it would render nowhere.
+
+**The verdict is `final-verify`'s**, read off the jobs' results and nothing
+else: `gate` is `passed` only when the pin check and every unit succeeded —
+a unit failed, cancelled, timed out or skipped while the candidate was owed
+reads `failed` — and `skipped` when nothing was gated; `fallback` is
+`passed`, `failed`, or `none` when it did not run. A failed gate, or a select
+that failed, then fails the job. Its outputs are the one-job gate's —
+select's choice passed through, and the two verdicts — so the conflict path,
+the synthesis and `publish` read it unchanged, and no job but the final
+gate's own reads one of its parts. Walking every older candidate back was
 refused for its cost: a run whose gate and fallback both failed publishes the
 gated candidate as a draft whose synthesis opens on **Gate failed**; when the
 fallback passed it publishes the implementer's patch, and the banner says so.
 On a salvaged build nothing is applied and the gate is skipped.
 
-**Its limits are set so its verdict is always recorded**: `make harness` at
-45 minutes and `make all` at 60, twice over for the gate and the fallback, in a
-225-minute job — the arithmetic is in the job's comment. `final-verify-conflict`
-runs one gate in 120. The harness steps had 15 minutes when review before
-publish shipped (#47), and that would have timed out the first live run: the
-`make harness` job of #47's own gate run took 20m22s on a GitHub runner (run
-37200912191), and #49's took 16m19s (run 37312428088). They then had 30, and
-the `make harness` job of #52's gate run took 25m39s, so they have 45.
+**Its limits are set per leg**: `make harness` at 45 minutes, a target at 60,
+in a 75-minute leg; select and the pin check at 10, each verdict at 5. The
+harness steps had 15 minutes when review before publish shipped (#47), and
+that would have timed out the first live run: the `make harness` job of #47's
+own gate run took 20m22s on a GitHub runner (run 37200912191), and #49's took
+16m19s (run 37312428088). They then had 30, and the `make harness` job of
+#52's gate run took 25m39s, so they have 45. A re-run of failed jobs re-runs
+the legs on the parent and the bytes the first attempt's select chose, since
+select is not re-run: a default branch that moved since is not what that
+re-run gates.
 
-**Nothing in the gate jobs turns a cache on.** A cache saved in `final-verify`
-is saved by a job that has run the candidate's code, and a later run would
-restore it onto a tree nobody reviewed. So the profiles `final-verify` renders
-— `base`, `gate` and `fallback` — refuse `actions/cache` (any sub-action, any
-letter case), a `cache` or `cache-dependency-path` input, and an action of
+**Nothing in the gate's legs turns a cache on.** A cache saved in a leg is
+saved by a job that has run the candidate's code, and a later run would
+restore it onto a tree nobody reviewed. So the profiles the legs render —
+`base` and `gate` — refuse `actions/cache` (any sub-action, any letter case),
+a `cache` or `cache-dependency-path` input, and an action of
 `CACHE_ON_BY_DEFAULT` in `.skeleton/render` left at its default; `cache:
-"false"` passes, and two `with` keys differing only by case are refused, since
-an action reads its inputs case-insensitively. That list is the defaults the
-renderer knows, a bound and not proof that no other action caches; the
-structural suite checks the same rule on the rendered jobs independently.
-`gate.yml`'s gate job renders the same profiles, so it does not cache either:
-a human pull request's gate pays for its setup uncached too, the price of one
-set of steps for both gates.
+"false"` passes, and two `with` keys differing only by case are refused,
+since an action reads its inputs case-insensitively. That list is the
+defaults the renderer knows, a bound and not proof that no other action
+caches; the structural suite checks the same rule on the rendered jobs
+independently. `gate.yml`'s gate job renders the same profiles, so it does not
+cache either: a human pull request's gate pays for its setup uncached too, the
+price of one set of steps for both gates.
 
 **The conflict path.** When the candidate does not apply to the parent, three
 jobs run, and not under the kill switch or on a salvaged build:
@@ -1287,11 +1371,15 @@ jobs run, and not under the kill switch or on a salvaged build:
    full re-review on every drift was refused: it costs a cycle where a clean
    apply changes nothing. Its findings have no referee, so a `must` or `should`
    there leaves the pull request a draft.
-3. **`final-verify-conflict`** — the same gate, with no fallback, after
-   `vouch` accepts the resolution with the parent as its base. A resolution
-   its stamp refused is recorded as `refused`, never as a gate verdict, and is
-   never chosen: the run then publishes the candidate on the commit it was
-   built on, degraded, and the synthesis is told `final-verify`'s gate.
+3. **`final-verify-conflict`** — the same gate, with no fallback:
+   `final-verify-conflict-select` has `vouch` accept the resolution with the
+   parent as its base and outputs the sha256 it vouched for,
+   `final-verify-conflict-gate` runs select's units on it, each leg refusing
+   any other bytes, and the verdict reads those and the pin check. A
+   resolution its stamp refused is recorded as `refused`, never as a gate
+   verdict, and is never chosen: the run then publishes the candidate on the
+   commit it was built on, degraded, and the synthesis is told
+   `final-verify`'s gate.
 
 **`publish` builds on the parent the synthesis decided, and re-parents by one
 rule only**: `final-verify`'s parent for a candidate that applied there or was
@@ -1463,7 +1551,11 @@ What a sync cannot bring:
    both empty it renders as a placeholder. Readiness refuses the run before any
    spend while the implementer's or the final gate's is one, and the referees'
    unless `AGENT_REVIEW_MAX_CYCLES` is `0`. A `base` profile with a step
-   configures all of them but the fallback, a role added upstream included.
+   configures all of them, a role added upstream included. A `fallback`
+   profile kept from before the final gate ran on a runner per unit is
+   refused by the sync, writing nothing: its fallback is set up as every leg
+   is, by `base` then `gate`, so the fix is to delete it and move into `gate`
+   any step the gate still needs.
 3. **Review `.github/agent-review-classes`**, seeded, against the project's
    layout: its fixture and generated directories, its own test suffixes, and
    every Markdown file it loads at runtime, listed as `production`.
@@ -2301,7 +2393,7 @@ condition and catches the implicit-success mutant.
 
 **What the gate tests, and when.**
 
-- **Before `publish` and after it.** `final-verify` runs `gate.yml`'s commands
+- **Before `publish` and after it.** The final gate runs `gate.yml`'s commands
   on the exact tree and parent to be published (§ The final gate, on the
   default branch being published), so a red gate is caught before the pull
   request exists and opens it as a draft whose synthesis says **Gate failed**:
@@ -2480,8 +2572,9 @@ and, sharing the issue's group, it would cancel a pending `agent:go` run.
 | `openrouter-c1`, `openrouter-refute-c1` | one request, `TIMEOUT_S` | 25 minutes |
 | `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | 150; 80 per `finding-reader`, a referee's alone | 35 of 50 minutes |
 | `classify-c1`, `classify-c2`, `synthesis` | no model | 10 minutes |
-| `final-verify` | no model; `make harness` 45 and `make all` 60, for the gate and again for the fallback | 225 minutes |
-| `final-verify-conflict` | no model; `make harness` 45 and `make all` 60 | 120 minutes |
+| `final-verify-select`, `final-verify-conflict-select`, `final-verify-pins` | no model | 10 minutes |
+| `final-verify-gate`, `final-verify-fallback`, `final-verify-conflict-gate` | no model; one unit a leg, `make harness` 45 or a target 60 | 75 minutes a leg |
+| `final-verify`, `final-verify-conflict` | no model; the verdict | 5 minutes |
 | `close-done-issues.yml` | no model | 5 minutes |
 
 Three of the turn caps rest on live runs that met them: the single-issue cap

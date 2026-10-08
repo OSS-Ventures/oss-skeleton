@@ -214,7 +214,7 @@ Nothing is merged by hand, because every file has one owner, and
 
 **A project changes its workflows in one file, `.skeleton/project.json`.**
 Schema v1 is the header of `.skeleton/render`: a `toolchain.profiles` object —
-`base`, required, and `gate`, `implementer`, `opencode`, `referee`, `fallback`,
+`base`, required, and `gate`, `implementer`, `opencode`, `referee`,
 each optional, each a list of typed steps, a `run` list of shell lines or a
 `uses` action pinned by SHA with its tag — and `command_permissions`, the
 `test`, `build` and `lint` command prefixes the lane's models are granted. Edit
@@ -281,8 +281,8 @@ The bounds, stated rather than discovered:
   schema is versioned to grow. No step may set `env`, `if`, `permissions`,
   `continue-on-error`, `shell` or `working-directory`, or carry a `${{`
   expression: the renderer writes every condition itself.
-- **The gate jobs cache nothing.** `base`, `gate` and `fallback` are what
-  `final-verify` runs around model-written code, and a cache saved in that job
+- **The gate jobs cache nothing.** `base` and `gate` are what every leg of
+  the final gate runs around model-written code, and a cache saved in a leg
   would be restored by later runs, so those profiles refuse `actions/cache`, a
   `cache` or `cache-dependency-path` input, and an action known to cache by
   default unless the step turns it off. That last list
@@ -792,9 +792,9 @@ repo cares most about preventing.
 **Two files, two owners.** The `Makefile` is the project's: `PARALLEL` and the
 step targets below, each a placeholder until filled in. It includes
 `skeleton.mk`, which is the skeleton's and holds the machinery — `all`,
-`gate-ready`, `doctor`, `harness`, `harness-linux`, `skeleton-render`, the
-`lot` targets of step 1 and the two repository checks below — so a sync
-updates it without touching a project command.
+`gate-ready`, `gate-targets`, `doctor`, `harness`, `harness-linux`,
+`skeleton-render`, the `lot` targets of step 1 and the two repository checks
+below — so a sync updates it without touching a project command.
 
 | Step     | Command                        |
 | -------- | ------------------------------ |
@@ -859,6 +859,14 @@ Move a target out of `PARALLEL` in the `Makefile` the moment it contends for a
 real resource — a fixed port, a test database, a shared build directory, a
 lockfile. Two targets writing the same path do not fail cleanly; they fail
 intermittently, and an intermittent gate is worse than a slow one.
+
+**`PARALLEL` is the project's whole say over `make all`.** The agent lane's
+final gate runs one runner per target `PARALLEL` lists (`docs/agent-loop.md`
+§ The final gate, on the default branch being published), so a `Makefile`
+that extends `all` itself — a prerequisite added to it, or a recipe
+overriding skeleton.mk's — is outside the contract: `gate.yml` would run the
+extension and the final gate would not. Put what the gate needs in
+`PARALLEL`.
 
 A parallel failure prints **every** broken target rather than stopping at the
 first, which is what you want from a gate. The cost is interleaved output:
@@ -1773,7 +1781,7 @@ sentence claiming an absent guarantee is the failure § Conventions names first.
 | no Anthropic or OpenRouter key shape, verbatim, under `.agent/` or in the patch | anything encoded or split; what the model's grant exposes (`docs/agent-loop.md` § What the model may do) |
 | every model-written body posted on the pull request is neutralised — no image fetched, no raw HTML, no mention that pings | what the text says |
 | that the project gate is **filled in** (`make gate-ready`), the allowlist non-empty, and the implementer's and the review loop's toolchains configured — checked before the model, because `gate.yml` skips `make all` and reports success while the gate is not | that the gate, once it runs, is testing anything |
-| the gate's **verdict** decides draft or ready, and nothing else: `final-verify` runs `gate.yml`'s commands before publish, and a failure opens a draft whose synthesis says **Gate failed** | **a green gate on a bot pull request is not evidence.** The agent writes the tests, and a test runner's configuration lives in the test root it is allowed to write — a three-line `conftest.py` makes a failing suite exit 0. This is true of any contributor's pull request, human or not; it is why review exists. Read the test and configuration files the diff adds |
+| the gate's **verdict** decides draft or ready, and nothing else: the final gate runs `gate.yml`'s commands before publish, and `final-verify` reads its verdict, and a failure opens a draft whose synthesis says **Gate failed** | **a green gate on a bot pull request is not evidence.** The agent writes the tests, and a test runner's configuration lives in the test root it is allowed to write — a three-line `conftest.py` makes a failing suite exit 0. This is true of any contributor's pull request, human or not; it is why review exists. Read the test and configuration files the diff adds |
 
 The unenforced half needs the project's own path layout and coverage tooling,
 neither of which a skeleton has. `docs/agent-loop.md` carries it as work not yet
@@ -1804,15 +1812,18 @@ collided with, the patch's migrations renumbered above it
 published, and § Append-only migration directories). The draft is the human's
 to promote with `gh pr ready` once they have read why.
 
-**The gate runs twice, once before the pull request exists.** `final-verify`
+**The gate runs twice, once before the pull request exists.** The final gate
 runs `gate.yml`'s commands — its `make harness`, its `make all` once `make
 gate-ready` says the gate is filled in, its action-pin check — on the exact
-tree and parent `publish` will push, with no model and no write token on the
-runner. The structural suite holds the commands equal to `gate.yml`'s, and
-the toolchain is the same by construction: `.skeleton/render` writes
-`project.json`'s `base` and `gate` profiles into `final-verify`,
-`final-verify-conflict` and `gate.yml`'s gate job alike, and schema v1 has no
-profile of the final gate's own to drift from them. A failure there makes the
+tree and parent `publish` will push, with no model and no write token on any
+of its runners: a runner per unit, `make harness` or one target `make all`
+runs, every one gating the same patch bytes on the same parent, and the pin
+check on a runner nothing model-written reaches; `final-verify` passes only
+when all of them did. The structural suite holds the commands equal to
+`gate.yml`'s, and the toolchain is the same by construction: `.skeleton/render`
+writes `project.json`'s `base` and `gate` profiles into every leg of the final
+gate and `gate.yml`'s gate job alike, and schema v1 has no profile of the
+final gate's own to drift from them. A failure there makes the
 pull request a draft, not a refusal. Then `publish` opens the pull request with the App's
 token, so `gate.yml`'s own `pull_request` run starts on it as on a human's, and
 that run is the run of record — the one branch protection reads, on the merge
@@ -1843,7 +1854,7 @@ whole class of PRs is not is worse than a rule with a stated bound:
 | ------- | ------------------------- |
 | step 1's Codex plan challenge | the issue is the plan — for an epic, the epic and its lot briefs — and a human wrote or promoted it |
 | step 2's lot machinery, for an epic | the lots are built by sub-agents inside one run, on one runner, one credential, one time budget and one shared working tree, each reviewed once by a read-only Claude sub-agent with no cross-challenge. **The assembled diff is built in lots, so the standing `full-review` of it in § Review cycle applies before it merges**, driven by a human |
-| step 3's fast loop | there is no author at a terminal; the referees run the tests their fixes touch, `final-verify` runs the gate's commands before the PR exists, and `gate.yml`'s `pull_request` run follows once it is open |
+| step 3's fast loop | there is no author at a terminal; the referees run the tests their fixes touch, the final gate runs the gate's commands before the PR exists, and `gate.yml`'s `pull_request` run follows once it is open |
 | step 4's review cycle, driven by the agent holding the plan | review before publish runs it in CI: two reviewers of two families and a cross-challenge in cycle 1, a referee on the review model that settles every finding, and the re-review rule of § Review cycle mechanised by `.github/agent-review-cycle` over the diff and the project's class map, within `AGENT_REVIEW_MAX_CYCLES` — at most three cycles, as here |
 | step 7's single hand-written commit | the bot lands one machine-written commit, typed from `.agent/commit-type` (`feat` when absent); the message names the issue, the SHA of the body the workflow validated and handed to the model, and for an epic the SHA-256 of each lot's brief |
 | The standing threshold in § full-review | a routine refactor trips it, and review before publish approximates `full-review` rather than equals it: cycles 2 and 3 are one model, the OpenRouter reviewer reads only what the script sends it, and no human referees the referee. **A bot PR over that threshold gets a `full-review` before it merges**, driven by a human; review before publish does not count as one, though its synthesis comment is where that review starts |

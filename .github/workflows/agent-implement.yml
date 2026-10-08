@@ -63,10 +63,11 @@ jobs:
   #     the `--restricted` grant; `openrouter-c1` and `openrouter-refute-c1`
   #     hold OPENROUTER_API_KEY alone and run no model on their runner;
   #     `referee-c<n>` and `conflict-resolve` copy `agent`'s sandbox on the
-  #     review model; `classify-c<n>`, `final-verify`,
-  #     `final-verify-conflict` and `synthesis` run no model and hold no
-  #     model credential — `final-verify` and `final-verify-conflict` run
-  #     gate.yml's gate on the exact tree and parent to be published;
+  #     review model; `classify-c<n>`, the final gate's jobs and
+  #     `synthesis` run no model and hold no model credential — the final
+  #     gate (`final-verify` and the jobs it reads, and on the conflict path
+  #     `final-verify-conflict` and its own) runs gate.yml's gate on the
+  #     exact tree and parent to be published, a runner per unit;
   #   * `publish` holds the lane's GitHub App token for its push and its
   #     `gh pr create` and posts the synthesis, `verify-ci` holds
   #     `actions: read` to see gate.yml start on the pull request, and
@@ -111,8 +112,9 @@ jobs:
     # AGENT_CAN_RUN_TESTS, because a job cannot read another job's env and the
     # readiness step below must refuse BEFORE that job is started; and the
     # review loop's two toolchains — AGENT_TOOLCHAIN_REFEREE for the referees
-    # and `conflict-resolve`, AGENT_TOOLCHAIN_FINAL for `final-verify` and
-    # `final-verify-conflict`. .skeleton/render writes every mirror and every
+    # and `conflict-resolve`, AGENT_TOOLCHAIN_FINAL for the final gate's legs
+    # (`final-verify-gate`, `final-verify-fallback`,
+    # `final-verify-conflict-gate`). .skeleton/render writes every mirror and every
     # job's own flag from .skeleton/project.json, so they move together; the
     # suite still fails when a mirror and its jobs disagree.
     env:
@@ -4605,29 +4607,28 @@ jobs:
           echo "refused: the model step ended ${MODEL_OUTCOME:-unknown}, result ${STOP_REASON:-none}; this cycle's candidate is not assembled" >&2
           exit 1
 
-  # The final gate: no model, no model credential, no
-  # write token. The newest good candidate applied to the CURRENT default
-  # branch and, when it applies cleanly, what gate.yml runs on the pull
-  # request — its `make harness` job, its `make all` job when `make
-  # gate-ready`, and its `action pins` job — on that exact tree; when it does
-  # not apply, the conflict path below. Its `parent` output is the commit
-  # publish builds on. On a salvaged build the gate is skipped:
-  # the draft says it was not held to one, as before. A failed gate fails
-  # this job — the synthesis then reads the run as degraded — after the
-  # fallback and the verdict ran.
-  final-verify:
-    name: final-verify
+  # The final gate: no model, no model credential, no write token. The newest
+  # good candidate applied to the CURRENT default branch and, when it applies
+  # cleanly, what gate.yml runs on the pull request — its `make harness` job,
+  # its `make all` job when `make gate-ready`, and its `action pins` job — on
+  # that exact tree; when it does not apply, the conflict path below. Five
+  # jobs carry it, each on runners of its own (docs/agent-loop.md § The final
+  # gate, on the default branch being published): final-verify-select
+  # chooses the candidate, the parent it is gated on and the units, and runs
+  # none of it; final-verify-pins runs the action-pin check on the parent,
+  # where nothing model-written ever is; final-verify-gate runs every unit
+  # on a runner of its own, each on that parent and those patch bytes;
+  # final-verify-fallback, only when a unit failed, gates the implementer's
+  # patch the same way; final-verify reads them and is the one job
+  # downstream reads — its `parent` is the commit publish builds on. On a
+  # salvaged build the gate is skipped: the draft says it was not held to
+  # one, as before.
+  final-verify-select:
+    name: final-verify-select
     needs: [route, agent, agent-opencode, agent-epic, referee-c1, referee-c2, referee-c3]
     if: ${{ !cancelled() && needs.route.outputs.ready == 'true' && (needs.agent.result == 'success' || needs.agent-opencode.result == 'success' || needs.agent-epic.result == 'success') }}
     runs-on: ubuntu-latest
-    # The worst case fits, so the verdict step still runs after a timed-out
-    # gate: two `make all` at 60 and two `make harness` at 45 (the gate and
-    # the fallback's) are 210, and 15 more for checkout, downloads, select,
-    # the pin checks, setup, apply, gate-ready and the verdict — 225. 45 for
-    # a harness: `make harness` took 25m39s on a GitHub runner (the
-    # skeleton's PR #52 gate run), where 30 had replaced 15 after it took
-    # 20m22s (PR #47's).
-    timeout-minutes: 225
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -4636,14 +4637,10 @@ jobs:
       candidate: ${{ steps.select.outputs.candidate }}
       conflict: ${{ steps.select.outputs.conflict }}
       refused: ${{ steps.select.outputs.refused }}
-      gate: ${{ steps.verdict.outputs.gate }}
-      fallback: ${{ steps.verdict.outputs.fallback }}
-    # AGENT_TOOLCHAIN says whether this job's toolchain steps exist;
-    # route mirrors it as AGENT_TOOLCHAIN_FINAL, one value for this job and
-    # `final-verify-conflict`, and refuses before any spend while it is
-    # anything but `configured` (.github/agent-gate-ready).
-    env:
-      AGENT_TOOLCHAIN: "placeholder"
+      gated: ${{ steps.select.outputs.gated }}
+      patch_sha256: ${{ steps.select.outputs.patch_sha256 }}
+      implementer_sha256: ${{ steps.select.outputs.implementer_sha256 }}
+      units: ${{ steps.units.outputs.units }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -4669,15 +4666,19 @@ jobs:
       # vouches for; one it refuses is passed over, named in
       # `refused`, and the run is degraded; else the implementer's patch),
       # the default branch as this job fetched it, which every later job
-      # builds on, and whether the candidate applies to it. These
-      # are outputs of this step, which no later step's code can rewrite; the
-      # stamp script is the default branch's, run from this checkout before
-      # the candidate lands in it.
+      # builds on, whether the candidate applies to it, whether it is gated
+      # at all (it applies, and the run finished), and the sha256 of both
+      # patches, which every leg refuses to differ from. These are outputs of
+      # this step, which no later step's code can rewrite, and the decision
+      # ends the step as one run of lines; the stamp script is the default
+      # branch's, run from this checkout, to which nothing model-written is
+      # ever applied.
       - id: select
         name: Choose the candidate, and try it on the current default branch
         env:
           BASE_SHA: ${{ github.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          FINISHED: ${{ (needs.agent.outputs.finished || needs.agent-opencode.outputs.finished || needs.agent-epic.outputs.finished) == 'true' }}
           R1: ${{ needs.referee-c1.result }}
           R2: ${{ needs.referee-c2.result }}
           R3: ${{ needs.referee-c3.result }}
@@ -4705,29 +4706,67 @@ jobs:
           git read-tree "$parent"
           conflict=false
           git apply --cached --check --whitespace=nowarn "$RUNNER_TEMP/aside/chosen.patch" || conflict=true
+          gated=false
+          if [ "$conflict" = false ] && [ "$FINISHED" = true ]; then gated=true; fi
+          chosen_sha=$(sha256sum < "$RUNNER_TEMP/aside/chosen.patch" | cut -d' ' -f1)
+          implementer_sha=$(sha256sum < "$RUNNER_TEMP/aside/implementer.patch" | cut -d' ' -f1)
           {
             echo "parent=$parent"
             echo "base=$BASE_SHA"
             echo "candidate=$candidate"
             echo "conflict=$conflict"
             echo "refused=$refused"
+            echo "gated=$gated"
+            echo "patch_sha256=$chosen_sha"
+            echo "implementer_sha256=$implementer_sha"
           } >> "$GITHUB_OUTPUT"
 
-      # The gate's own scripts and toolchain are the published tree's parent:
-      # the default branch select read, not the event's commit.
+      # The units the gate runs a runner each: gate.yml's `make harness`, and
+      # every target the parent's `make all` runs, as its `make gate-targets`
+      # lists them — the Makefile and skeleton.mk are in the write boundary's
+      # deny core, so the published tree's are the parent's byte for byte.
+      # The parent's Makefile, read with no toolchain and nothing
+      # model-written on disk, and listed by the parent's agent-gate-units,
+      # the check route's readiness already ran: a name that is not a plain
+      # make target fails this job, and the gate with it, rather than
+      # reaching a matrix. `make gate-targets` runs alone, never at the head
+      # of a pipe: a run step's bash has no pipefail, so a Makefile that fails
+      # to parse would hand the script nothing and gate `harness` alone.
+      - id: units
+        name: List the gate's units off the parent's Makefile
+        env:
+          MAIN: ${{ steps.select.outputs.parent }}
+        run: |
+          git checkout --quiet --detach "$MAIN"
+          targets=$(make -s --no-print-directory gate-targets)
+          units=$(printf '%s\n' "$targets" | bash .github/agent-gate-units)
+          echo "units=$units" >> "$GITHUB_OUTPUT"
+
+  # gate.yml's `action pins` job, on the parent, with nothing model-written
+  # on this runner at any point: the one step holding a token — this run's
+  # contents: read GITHUB_TOKEN, to resolve each pin's tag — shares the
+  # runner with nothing a model wrote. The published tree's .github/ is the
+  # parent's byte for byte: the write boundary refuses any patch path under
+  # it, and publish re-checks that on a fresh runner. Both verdicts read it,
+  # the conflict path's too, since the resolution's parent is the same.
+  final-verify-pins:
+    name: final-verify-pins
+    needs: [final-verify-select]
+    if: ${{ !cancelled() && needs.final-verify-select.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - id: parent
         name: Check out the parent the gate runs on
         env:
-          MAIN: ${{ steps.select.outputs.parent }}
+          MAIN: ${{ needs.final-verify-select.outputs.parent }}
         run: git checkout --quiet --detach "$MAIN"
-
-      # gate.yml's `action pins` job, before anything model-written is on
-      # this runner and before any toolchain hook runs, so the one step
-      # holding a token — this run's contents: read GITHUB_TOKEN, to resolve
-      # each pin's tag — shares the runner with nothing a model wrote. The
-      # published tree's .github/ is this parent's byte for byte: the write
-      # boundary refuses any patch path under it, and publish re-checks that
-      # on a fresh runner. A failure here fails the gate below, never skips it.
       - id: pins-test
         name: Check the action-pin verifier, as gate.yml does
         run: bash .github/scripts/verify-action-pins.test.sh
@@ -4736,6 +4775,70 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash .github/scripts/verify-action-pins.sh --require-resolution
+
+  # The gate's units, on the candidate select chose, applied to the parent
+  # it fetched.
+  final-verify-gate:
+    name: final-verify-gate
+    needs: [final-verify-select]
+    if: ${{ !cancelled() && needs.final-verify-select.result == 'success' && needs.final-verify-select.outputs.gated == 'true' }}
+    runs-on: ubuntu-latest
+    # A leg runs one unit: `make harness` at 45, or `make -s gate-ready` and
+    # one target of `make all` at 60, and 15 more for the checkout, the download, the
+    # parent, the toolchain and the apply — 75.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    # One runner per unit (docs/agent-loop.md § The final gate, on the default
+    # branch being published): gate.yml's `make harness`, and `make all` taken
+    # apart into the targets it runs, as the parent's `make gate-targets`
+    # names them — running them at once on one runner was measured on a
+    # downstream-project and refused. Every unit runs to its end whatever the others
+    # did, so the gate reports every broken target, as `make all` does; one
+    # that did not succeed makes the job's result, which is all the verdict
+    # reads, a failure.
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.final-verify-select.outputs.units) }}
+    # AGENT_TOOLCHAIN says whether this job's toolchain steps exist;
+    # route mirrors it as AGENT_TOOLCHAIN_FINAL, one value for every leg of
+    # the final gate, and refuses before any spend while it is anything but
+    # `configured` (.github/agent-gate-ready).
+    env:
+      AGENT_TOOLCHAIN: "placeholder"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.final-verify-select.outputs.candidate }}
+          path: ${{ runner.temp }}/candidate
+
+      # The bytes final-verify-select chose and hashed, or nothing: a patch
+      # whose sha256 is not the one select output is refused before it is on the
+      # tree, so every leg gates the same patch on the same parent.
+      - id: select
+        name: Take the candidate, and refuse any other bytes
+        env:
+          WANT: ${{ needs.final-verify-select.outputs.patch_sha256 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/aside"
+          cp "$RUNNER_TEMP/candidate/agent.patch" "$RUNNER_TEMP/aside/gated.patch"
+          got=$(sha256sum < "$RUNNER_TEMP/aside/gated.patch" | cut -d' ' -f1)
+          test -n "$WANT"
+          test "$got" = "$WANT"
+
+      # The gate's own scripts and toolchain are the published tree's parent:
+      # the default branch final-verify-select read, not the event's commit.
+      - id: parent
+        name: Check out the parent the gate runs on
+        env:
+          MAIN: ${{ needs.final-verify-select.outputs.parent }}
+        run: git checkout --quiet --detach "$MAIN"
 
       # The project's toolchain: the `base` and `gate` profiles of
       # .skeleton/project.json, the same steps gate.yml's `gate` job runs, so
@@ -4755,94 +4858,220 @@ jobs:
         run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
         working-directory: ${{ runner.temp }}
 
-      # The candidate onto the current default branch, in the worktree: from
-      # here on this runner runs model-written code, and holds no model
-      # credential and no write token for it to find. `!cancelled()` so a
-      # failed pin check or setup still applies it, and the gate below is
-      # failed — skipped behind the failure — rather than read as skipped.
+      # The candidate onto the parent, in the worktree: from here on this
+      # runner runs model-written code, and holds no model credential and no
+      # write token for it to find.
       - id: apply
-        if: ${{ !cancelled() && steps.select.outputs.conflict == 'false' && (needs.agent.outputs.finished || needs.agent-opencode.outputs.finished || needs.agent-epic.outputs.finished) == 'true' }}
-        name: Apply the candidate to the current default branch
+        name: Apply the candidate to the parent
         env:
-          MAIN: ${{ steps.select.outputs.parent }}
+          MAIN: ${{ needs.final-verify-select.outputs.parent }}
         run: |
           git checkout --quiet --detach "$MAIN"
-          git apply --whitespace=nowarn "$RUNNER_TEMP/aside/chosen.patch"
+          git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
 
+      # The unit: gate.yml's `make harness`, or one target of its `make all`,
+      # run with the flags `all` runs its targets with — skeleton.mk's
+      # `gate-flags`: the same -j$(JOBS) and output sync, and no variable of
+      # the skeleton's set for the target. TARGET is one of the units select
+      # listed off `make gate-targets`, so it is a target `all` runs.
+      # gate.yml runs `make all` only when `make gate-ready` says every
+      # target it runs is filled in, and skips it otherwise. route refused
+      # this run before any spend unless the gate was filled in, so an
+      # unfilled one here means the default branch emptied it since: that
+      # fails this gate rather than reading a skipped target as passed.
       - id: gate-harness
-        if: steps.apply.outcome == 'success'
+        if: matrix.target == 'harness'
         timeout-minutes: 45
         run: make harness
-      # gate.yml runs `make all` only when `make gate-ready` says every target
-      # it runs is filled in, and skips it otherwise. route refused this run
-      # before any spend unless the gate was filled in, so an unfilled one
-      # here means the default branch emptied it since: that fails this gate
-      # rather than reading a skipped `make all` as passed.
       - id: gate-ready
-        if: steps.apply.outcome == 'success'
+        if: matrix.target != 'harness'
         run: make -s gate-ready
       - id: gate
-        if: steps.apply.outcome == 'success'
+        if: matrix.target != 'harness'
         timeout-minutes: 60
-        run: make all
-
-      # The fallback: the newest good candidate failed, so
-      # the implementer's own patch is gated once, on a clean tree. It runs on
-      # a runner the failed candidate's code has owned — whichever way that
-      # tips it, the run is degraded and its pull request a draft. Not after
-      # a failed pin check, which fails both alike.
-      - id: fallback
-        if: failure() && steps.apply.outcome == 'success' && steps.pins.outcome == 'success' && steps.select.outputs.candidate != 'agent-patch'
-        name: Fall back to the implementer's patch
         env:
-          MAIN: ${{ steps.select.outputs.parent }}
+          TARGET: ${{ matrix.target }}
         run: |
-          git checkout --quiet --force --detach "$MAIN"
-          git clean -qffdx
-          git apply --whitespace=nowarn "$RUNNER_TEMP/aside/implementer.patch"
-      # The `fallback` profile of .skeleton/project.json — the toolchain's
-      # in-tree install again (an `npm ci`, say) and any test service reset —
-      # each step rendered with `if: failure() && steps.fallback.outcome ==
-      # 'success'`: the clean above removed what the setup put in the tree,
-      # and the failed candidate's tests used the services. Run steps only,
-      # and `base` is not run again: no action of the project's runs after
-      # model-written code, and what the setup actions put outside the tree
-      # is still on PATH.
+          flags=$(make -s --no-print-directory gate-flags)
+          make $flags "$TARGET"
 
-      # The same gate again, each step also needing the one before it.
-      - id: fallback-harness
-        if: failure() && steps.fallback.outcome == 'success'
+  # The fallback: the newest good candidate failed a unit, so the
+  # implementer's own patch is gated once, in the same units, each on a fresh
+  # runner the failed candidate's code never owned — not after a failed pin
+  # check, which fails both alike, and not when the candidate gated was
+  # already the implementer's. Whichever way it tips, the run is degraded
+  # and its pull request a draft.
+  final-verify-fallback:
+    name: final-verify-fallback
+    needs: [final-verify-select, final-verify-pins, final-verify-gate]
+    if: ${{ !cancelled() && needs.final-verify-select.result == 'success' && needs.final-verify-select.outputs.gated == 'true' && needs.final-verify-select.outputs.candidate != 'agent-patch' && needs.final-verify-gate.result != 'success' && needs.final-verify-pins.result == 'success' }}
+    runs-on: ubuntu-latest
+    # A leg runs one unit: `make harness` at 45, or `make -s gate-ready` and
+    # one target of `make all` at 60, and 15 more for the checkout, the download, the
+    # parent, the toolchain and the apply — 75.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    # One runner per unit (docs/agent-loop.md § The final gate, on the default
+    # branch being published): gate.yml's `make harness`, and `make all` taken
+    # apart into the targets it runs, as the parent's `make gate-targets`
+    # names them — running them at once on one runner was measured on a
+    # downstream-project and refused. Every unit runs to its end whatever the others
+    # did, so the gate reports every broken target, as `make all` does; one
+    # that did not succeed makes the job's result, which is all the verdict
+    # reads, a failure.
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.final-verify-select.outputs.units) }}
+    # AGENT_TOOLCHAIN says whether this job's toolchain steps exist;
+    # route mirrors it as AGENT_TOOLCHAIN_FINAL, one value for every leg of
+    # the final gate, and refuses before any spend while it is anything but
+    # `configured` (.github/agent-gate-ready).
+    env:
+      AGENT_TOOLCHAIN: "placeholder"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: agent-patch
+          path: ${{ runner.temp }}/candidate
+
+      # The implementer's bytes, as final-verify-select hashed them, or nothing:
+      # a patch whose sha256 is not the one select output is refused before it
+      # is on the tree, so every leg gates the same patch on the same parent.
+      - id: select
+        name: Take the candidate, and refuse any other bytes
+        env:
+          WANT: ${{ needs.final-verify-select.outputs.implementer_sha256 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/aside"
+          cp "$RUNNER_TEMP/candidate/agent.patch" "$RUNNER_TEMP/aside/gated.patch"
+          got=$(sha256sum < "$RUNNER_TEMP/aside/gated.patch" | cut -d' ' -f1)
+          test -n "$WANT"
+          test "$got" = "$WANT"
+
+      # The gate's own scripts and toolchain are the published tree's parent:
+      # the default branch final-verify-select read, not the event's commit.
+      - id: parent
+        name: Check out the parent the gate runs on
+        env:
+          MAIN: ${{ needs.final-verify-select.outputs.parent }}
+        run: git checkout --quiet --detach "$MAIN"
+
+      # The project's toolchain: the `base` and `gate` profiles of
+      # .skeleton/project.json, the same steps gate.yml's `gate` job runs, so
+      # this gate runs what the pull request's gate.yml run will; there is no
+      # profile of its own to drift from it. Before the apply. A cache saved
+      # after the candidate's code ran would be restored by later runs, so the
+      # renderer refuses what it knows turns one on: actions/cache, a `cache`
+      # or `cache-dependency-path` input, and an action of its
+      # CACHE_ON_BY_DEFAULT list left at its default. That list is known
+      # defaults, a bound and not proof. Test services start here too, never
+      # as a job `services:`.
+      # After the toolchain setup, as gate.yml installs it, and from
+      # runner.temp, never from the checkout: `make harness` parses the agent
+      # workflows with PyYAML, and `python3 -m` puts the cwd first on
+      # sys.path. Still the parent's code, nothing model-written yet.
+      - name: Install PyYAML, as gate.yml does
+        run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+        working-directory: ${{ runner.temp }}
+
+      # The candidate onto the parent, in the worktree: from here on this
+      # runner runs model-written code, and holds no model credential and no
+      # write token for it to find.
+      - id: apply
+        name: Apply the candidate to the parent
+        env:
+          MAIN: ${{ needs.final-verify-select.outputs.parent }}
+        run: |
+          git checkout --quiet --detach "$MAIN"
+          git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
+
+      # The unit: gate.yml's `make harness`, or one target of its `make all`,
+      # run with the flags `all` runs its targets with — skeleton.mk's
+      # `gate-flags`: the same -j$(JOBS) and output sync, and no variable of
+      # the skeleton's set for the target. TARGET is one of the units select
+      # listed off `make gate-targets`, so it is a target `all` runs.
+      # gate.yml runs `make all` only when `make gate-ready` says every
+      # target it runs is filled in, and skips it otherwise. route refused
+      # this run before any spend unless the gate was filled in, so an
+      # unfilled one here means the default branch emptied it since: that
+      # fails this gate rather than reading a skipped target as passed.
+      - id: gate-harness
+        if: matrix.target == 'harness'
         timeout-minutes: 45
         run: make harness
-      - id: fallback-ready
-        if: failure() && steps.fallback.outcome == 'success' && steps.fallback-harness.outcome == 'success'
+      - id: gate-ready
+        if: matrix.target != 'harness'
         run: make -s gate-ready
-      - id: gate-fallback
-        if: failure() && steps.fallback.outcome == 'success' && steps.fallback-ready.outcome == 'success'
+      - id: gate
+        if: matrix.target != 'harness'
         timeout-minutes: 60
-        run: make all
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          flags=$(make -s --no-print-directory gate-flags)
+          make $flags "$TARGET"
 
+  # The verdict, and the one gate job everything downstream reads: select's
+  # choice, passed through, and the units' result. The gate passed only when
+  # the pin check and every unit succeeded — a unit failed, cancelled, timed
+  # out or skipped while the candidate was to be gated reads as failed. A
+  # failed gate, or a select that failed, fails this job after the verdict is
+  # recorded — the synthesis then reads the run as degraded.
+  final-verify:
+    name: final-verify
+    needs: [route, agent, agent-opencode, agent-epic, referee-c1, referee-c2, referee-c3, final-verify-select, final-verify-pins, final-verify-gate, final-verify-fallback]
+    if: ${{ !cancelled() && needs.route.outputs.ready == 'true' && (needs.agent.result == 'success' || needs.agent-opencode.result == 'success' || needs.agent-epic.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      parent: ${{ needs.final-verify-select.outputs.parent }}
+      base: ${{ needs.final-verify-select.outputs.base }}
+      candidate: ${{ needs.final-verify-select.outputs.candidate }}
+      conflict: ${{ needs.final-verify-select.outputs.conflict }}
+      refused: ${{ needs.final-verify-select.outputs.refused }}
+      gate: ${{ steps.verdict.outputs.gate }}
+      fallback: ${{ steps.verdict.outputs.fallback }}
+    steps:
       - id: verdict
-        if: ${{ !cancelled() }}
         name: Record the gate's verdict
         env:
-          APPLY: ${{ steps.apply.outcome }}
-          GATE: ${{ steps.gate.outcome }}
-          FALLBACK_APPLY: ${{ steps.fallback.outcome }}
-          FALLBACK: ${{ steps.gate-fallback.outcome }}
+          GATED: ${{ needs.final-verify-select.outputs.gated }}
+          PINS: ${{ needs.final-verify-pins.result }}
+          GATE: ${{ needs.final-verify-gate.result }}
+          FALLBACK: ${{ needs.final-verify-fallback.result }}
         run: |
           gate=skipped
           fallback=none
-          if [ "$APPLY" = success ]; then
-            if [ "$GATE" = success ]; then gate=passed; else gate=failed; fi
+          if [ "$GATED" = true ]; then
+            if [ "$PINS" = success ] && [ "$GATE" = success ]; then gate=passed; else gate=failed; fi
           fi
-          if [ "$FALLBACK_APPLY" = success ]; then
-            if [ "$FALLBACK" = success ]; then fallback=passed; else fallback=failed; fi
+          if [ "$gate" = failed ]; then
+            case "$FALLBACK" in
+              success) fallback=passed ;;
+              skipped) fallback=none ;;
+              *) fallback=failed ;;
+            esac
           fi
           {
             echo "gate=$gate"
             echo "fallback=$fallback"
           } >> "$GITHUB_OUTPUT"
+      - name: Fail a gate that did not pass
+        env:
+          SELECT: ${{ needs.final-verify-select.result }}
+          GATE: ${{ steps.verdict.outputs.gate }}
+        run: |
+          if [ "$SELECT" != success ]; then echo "refused: final-verify-select ended ${SELECT:-unknown}, so no candidate was chosen" >&2; exit 1; fi
+          if [ "$GATE" = failed ]; then echo "refused: the pin check or a unit of the gate did not pass" >&2; exit 1; fi
 
   # Base drift: the default branch moved and the chosen
   # candidate no longer applies to it. Opus, in referee-c1's sandbox,
@@ -5614,27 +5843,22 @@ jobs:
           echo "refused: the review did not finish: the model step ended ${MODEL_OUTCOME:-unknown}, result ${STOP_REASON:-none}; no findings are stamped" >&2
           exit 1
 
-  # The conflict path's gate: final-verify's, on the resolved candidate and
-  # the commit it was resolved onto, with no fallback — nothing older
-  # applies to that commit.
-  final-verify-conflict:
-    name: final-verify-conflict
+  # The conflict path's gate: final-verify's units, on the resolved
+  # candidate and the commit it was resolved onto, with no fallback —
+  # nothing older applies to that commit — then its verdict. Before anything
+  # model-written runs: the manifest vouches for the patch and names
+  # final-verify's parent as its base, by the default branch's stamp script,
+  # and the sha256 of the bytes it vouched for is what every leg gates.
+  final-verify-conflict-select:
+    name: final-verify-conflict-select
     needs: [route, final-verify, conflict-resolve, review-conflict]
     if: ${{ !cancelled() && needs.conflict-resolve.result == 'success' }}
     runs-on: ubuntu-latest
-    # As final-verify, one gate: `make all` at 60 and `make harness` at 45
-    # are 105, and 15 more for the setup around them and the verdict — 120.
-    timeout-minutes: 120
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
-      gate: ${{ steps.verdict.outputs.gate }}
-    # AGENT_TOOLCHAIN says whether this job's toolchain steps exist;
-    # route mirrors it as AGENT_TOOLCHAIN_FINAL, one value for this job and
-    # `final-verify-conflict`, and refuses before any spend while it is
-    # anything but `configured` (.github/agent-gate-ready).
-    env:
-      AGENT_TOOLCHAIN: "placeholder"
+      patch_sha256: ${{ steps.select.outputs.patch_sha256 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -5646,40 +5870,77 @@ jobs:
           name: candidate-conflict
           path: ${{ runner.temp }}/resolved
 
-      # Before anything model-written runs: the manifest vouches for the patch
-      # and names final-verify's parent as its base, by the default branch's
-      # stamp script.
       - id: select
         name: Check the resolved candidate's stamp
         env:
           MAIN: ${{ needs.final-verify.outputs.parent }}
         run: |
           python3 -I .github/agent-review-stamp vouch --dir "$RUNNER_TEMP/resolved" --base "$MAIN"
-          mkdir -p "$RUNNER_TEMP/aside"
-          cp "$RUNNER_TEMP/resolved/agent.patch" "$RUNNER_TEMP/aside/resolved.patch"
+          resolved_sha=$(sha256sum < "$RUNNER_TEMP/resolved/agent.patch" | cut -d' ' -f1)
+          echo "patch_sha256=$resolved_sha" >> "$GITHUB_OUTPUT"
 
-      # As in final-verify: the parent's own scripts and toolchain.
+  final-verify-conflict-gate:
+    name: final-verify-conflict-gate
+    needs: [final-verify-select, final-verify, final-verify-conflict-select]
+    if: ${{ !cancelled() && needs.final-verify-conflict-select.result == 'success' }}
+    runs-on: ubuntu-latest
+    # A leg runs one unit: `make harness` at 45, or `make -s gate-ready` and
+    # one target of `make all` at 60, and 15 more for the checkout, the download, the
+    # parent, the toolchain and the apply — 75.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    # One runner per unit (docs/agent-loop.md § The final gate, on the default
+    # branch being published): gate.yml's `make harness`, and `make all` taken
+    # apart into the targets it runs, as the parent's `make gate-targets`
+    # names them — running them at once on one runner was measured on a
+    # downstream-project and refused. Every unit runs to its end whatever the others
+    # did, so the gate reports every broken target, as `make all` does; one
+    # that did not succeed makes the job's result, which is all the verdict
+    # reads, a failure.
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.final-verify-select.outputs.units) }}
+    # AGENT_TOOLCHAIN says whether this job's toolchain steps exist;
+    # route mirrors it as AGENT_TOOLCHAIN_FINAL, one value for every leg of
+    # the final gate, and refuses before any spend while it is anything but
+    # `configured` (.github/agent-gate-ready).
+    env:
+      AGENT_TOOLCHAIN: "placeholder"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: candidate-conflict
+          path: ${{ runner.temp }}/candidate
+
+      # The resolution's bytes, as final-verify-conflict-select vouched for
+      # them, or nothing: a patch whose sha256 is not the one
+      # final-verify-conflict-select output is refused before it is on the
+      # tree, so every leg gates the same patch on the same parent.
+      - id: select
+        name: Take the candidate, and refuse any other bytes
+        env:
+          WANT: ${{ needs.final-verify-conflict-select.outputs.patch_sha256 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/aside"
+          cp "$RUNNER_TEMP/candidate/agent.patch" "$RUNNER_TEMP/aside/gated.patch"
+          got=$(sha256sum < "$RUNNER_TEMP/aside/gated.patch" | cut -d' ' -f1)
+          test -n "$WANT"
+          test "$got" = "$WANT"
+
+      # The gate's own scripts and toolchain are the published tree's parent:
+      # the default branch final-verify-select read, not the event's commit.
       - id: parent
         name: Check out the parent the gate runs on
         env:
           MAIN: ${{ needs.final-verify.outputs.parent }}
         run: git checkout --quiet --detach "$MAIN"
-
-      # gate.yml's `action pins` job, before anything model-written is on
-      # this runner and before any toolchain hook runs, so the one step
-      # holding a token — this run's contents: read GITHUB_TOKEN, to resolve
-      # each pin's tag — shares the runner with nothing a model wrote. The
-      # published tree's .github/ is this parent's byte for byte: the write
-      # boundary refuses any patch path under it, and publish re-checks that
-      # on a fresh runner. A failure here fails the gate below, never skips it.
-      - id: pins-test
-        name: Check the action-pin verifier, as gate.yml does
-        run: bash .github/scripts/verify-action-pins.test.sh
-      - id: pins
-        name: Verify every action pin resolves to its tag, as gate.yml does
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/verify-action-pins.sh --require-resolution
 
       # The project's toolchain: the `base` and `gate` profiles of
       # .skeleton/project.json, the same steps gate.yml's `gate` job runs, so
@@ -5699,40 +5960,74 @@ jobs:
         run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
         working-directory: ${{ runner.temp }}
 
-      # As in final-verify: the gate below fails, never skips, behind a
-      # failed pin check or setup.
+      # The candidate onto the parent, in the worktree: from here on this
+      # runner runs model-written code, and holds no model credential and no
+      # write token for it to find.
       - id: apply
-        if: ${{ !cancelled() && steps.select.outcome == 'success' }}
-        name: Apply the resolved candidate to its parent
+        name: Apply the candidate to the parent
         env:
           MAIN: ${{ needs.final-verify.outputs.parent }}
         run: |
           git checkout --quiet --detach "$MAIN"
-          git apply --whitespace=nowarn "$RUNNER_TEMP/aside/resolved.patch"
+          git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
 
-      # final-verify's gate, as there.
+      # The unit: gate.yml's `make harness`, or one target of its `make all`,
+      # run with the flags `all` runs its targets with — skeleton.mk's
+      # `gate-flags`: the same -j$(JOBS) and output sync, and no variable of
+      # the skeleton's set for the target. TARGET is one of the units select
+      # listed off `make gate-targets`, so it is a target `all` runs.
+      # gate.yml runs `make all` only when `make gate-ready` says every
+      # target it runs is filled in, and skips it otherwise. route refused
+      # this run before any spend unless the gate was filled in, so an
+      # unfilled one here means the default branch emptied it since: that
+      # fails this gate rather than reading a skipped target as passed.
       - id: gate-harness
-        if: steps.apply.outcome == 'success'
+        if: matrix.target == 'harness'
         timeout-minutes: 45
         run: make harness
       - id: gate-ready
-        if: steps.apply.outcome == 'success'
+        if: matrix.target != 'harness'
         run: make -s gate-ready
       - id: gate
-        if: steps.apply.outcome == 'success'
+        if: matrix.target != 'harness'
         timeout-minutes: 60
-        run: make all
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          flags=$(make -s --no-print-directory gate-flags)
+          make $flags "$TARGET"
 
+  # The conflict path's verdict: `refused` when the stamp refused the
+  # resolution — the synthesis never chooses it, and falls back to the
+  # candidate on its own commit — `passed` only when the pin check and every
+  # unit succeeded, `failed` otherwise. Anything but `passed` fails the job.
+  final-verify-conflict:
+    name: final-verify-conflict
+    needs: [route, final-verify, conflict-resolve, review-conflict, final-verify-pins, final-verify-conflict-select, final-verify-conflict-gate]
+    if: ${{ !cancelled() && needs.conflict-resolve.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      gate: ${{ steps.verdict.outputs.gate }}
+    steps:
       - id: verdict
-        if: ${{ !cancelled() }}
         name: Record the gate's verdict
         env:
-          SELECT: ${{ steps.select.outcome }}
-          GATE: ${{ steps.gate.outcome }}
+          SELECT: ${{ needs.final-verify-conflict-select.result }}
+          PINS: ${{ needs.final-verify-pins.result }}
+          GATE: ${{ needs.final-verify-conflict-gate.result }}
         run: |
           # A resolution its stamp refused is `refused`, which the synthesis never chooses.
           if [ "$SELECT" != success ]; then echo "gate=refused" >> "$GITHUB_OUTPUT"
-          elif [ "$GATE" = success ]; then echo "gate=passed" >> "$GITHUB_OUTPUT"; else echo "gate=failed" >> "$GITHUB_OUTPUT"; fi
+          elif [ "$PINS" = success ] && [ "$GATE" = success ]; then echo "gate=passed" >> "$GITHUB_OUTPUT"
+          else echo "gate=failed" >> "$GITHUB_OUTPUT"; fi
+      - name: Fail a gate that did not pass
+        env:
+          GATE: ${{ steps.verdict.outputs.gate }}
+        run: |
+          if [ "$GATE" != passed ]; then echo "refused: the resolution's stamp, the pin check or a unit of the conflict gate did not pass" >&2; exit 1; fi
 
   # The one review comment, composed on a runner
   # holding no secret and running no model: the reviews' envelopes, the
