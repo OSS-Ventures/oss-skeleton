@@ -1,0 +1,48 @@
+# The lines every project's .gitignore carries, between the markers below:
+# .skeleton/sync puts this block into the project's .gitignore (merged-gitignore
+# in .skeleton/manifest), and `.skeleton/sync --check` fails when it differs.
+# Lines outside the markers, like these, are never copied.
+# oss-skeleton:gitignore:begin
+# Worktrees live under the repo root (AGENTS.md pipeline step 1) but are never committed.
+worktrees/
+
+# Secrets. Commit the example, never the real thing.
+.env
+.env.*
+!.env.example
+
+# IaC — state carries secrets in plaintext and is owned by the remote backend.
+# Committing it is both a leak and a source of conflicting truth.
+.terraform/
+.terraform.lock.hcl.bak
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+# A saved plan carries the same plaintext values tfstate does (AGENTS.md
+# section Applying), and is handed to the human to apply, never committed.
+*.tfplan
+tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+.DS_Store
+
+# The permission dialog's "always allow" writes a standing rule here — a
+# granted `terraform apply:*` no rule in AGENTS.md can see. Per-clone, never
+# committed; do not rely on a machine-level global ignore for it.
+.claude/settings.local.json
+
+# Code index (AGENTS.md § Setup) — per-clone, rebuilt by `codegraph init`.
+.codegraph/
+
+# Codex run logs and gate receipts (.claude/bin/codex-run) — per-clone evidence
+# of runs that happened here, never shared history.
+.codex-runs/
+
+# Python bytecode the harness suites leave beside the hooks and scripts they run.
+__pycache__/
+# oss-skeleton:gitignore:end

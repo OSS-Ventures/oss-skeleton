@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Put the skeleton's Codex rules block into a project's Codex rules file.
+"""Put a skeleton block into a project file: the Codex rules, and, with
+--gitignore, the .gitignore (.skeleton/sync's merged-codex and
+merged-gitignore).
 
-    codex-block <skeleton-rules> <project-rules>
-    codex-block --check <skeleton-rules> <project-rules>
+    codex-block [--gitignore] <skeleton-rules> <project-rules>
+    codex-block --check [--gitignore] <skeleton-rules> <project-rules>
 
 The skeleton's rules file carries its rules between a BEGIN_MARKER line and an
 END_MARKER line, each exactly that, a whole line. The project's file is printed
@@ -29,6 +31,19 @@ to a line of the new block moves into it, except blank and bare `#` lines
 order, below the block. Moved and kept lines are listed on stderr, so the human
 sees what the conversion decided.
 
+--gitignore uses markers of its own, GITIGNORE_MARKERS, so a project's
+.gitignore that already brackets a section of its own with the generic
+`# skeleton:begin` / `# skeleton:end` keeps it as plain project lines, never
+taken for the skeleton's block and replaced. And it converts an unmarked file
+differently, since in a .gitignore
+later lines win: every line of the project's stays where it is, none moved,
+and the block is appended after the last of them, with a blank line before it.
+So the block's lines win over the project's before it, and a line of the
+project's after the end marker wins over the block — a negation there that
+un-ignores what the block ignores is the project's call. Each negation line
+(one starting with `!`) left above the block is listed on stderr, since the
+block now follows it. A marked file is replaced as without --gitignore.
+
 --check prints nothing and exits 0 when the project file already equals that
 output, or prints one line and exits 1 when it does not; a refusal is exit 2 in
 both modes.
@@ -48,6 +63,11 @@ import sys
 BEGIN_MARKER = "# skeleton:begin"
 END_MARKER = "# skeleton:end"
 NEAR_MARKER_RE = re.compile(r"[ \t]*#[ \t]*skeleton:(begin|end)[ \t\r]*")
+GITIGNORE_BEGIN = "# oss-skeleton:gitignore:begin"
+GITIGNORE_END = "# oss-skeleton:gitignore:end"
+GITIGNORE_NEAR_RE = re.compile(r"[ \t]*#[ \t]*oss-skeleton:gitignore:(begin|end)[ \t\r]*")
+CODEX_MARKERS = (BEGIN_MARKER, END_MARKER, NEAR_MARKER_RE)
+GITIGNORE_MARKERS = (GITIGNORE_BEGIN, GITIGNORE_END, GITIGNORE_NEAR_RE)
 DECISION_RE = re.compile(r"\bdecision\s*=\s*([^,)]*)")
 ALLOW_LITERALS = ('"allow"', "'allow'")
 
@@ -78,15 +98,16 @@ def split_lines(text):
     return tuple(lines[:-1] if lines[-1] == "" else lines)
 
 
-def find_markers(lines, path):
+def find_markers(lines, path, markers=CODEX_MARKERS):
     """Return (begin, end) indexes, or None when the file has no marker at all."""
+    BEGIN_MARKER, END_MARKER, near = markers
     begins, ends = [], []
     for number, line in enumerate(lines):
         if line == BEGIN_MARKER:
             begins.append(number)
         elif line == END_MARKER:
             ends.append(number)
-        elif NEAR_MARKER_RE.fullmatch(line):
+        elif near.fullmatch(line):
             raise BlockError("%s:%d: %r is shaped like a marker but is not exactly %r or %r"
                              % (path, number + 1, line, BEGIN_MARKER, END_MARKER))
     if not begins and not ends:
@@ -99,11 +120,12 @@ def find_markers(lines, path):
     return begins[0], ends[0]
 
 
-def skeleton_block(path):
+def skeleton_block(path, markers=CODEX_MARKERS):
     lines = split_lines(read_text(path))
-    markers = find_markers(lines, path)
-    if markers is None:
-        raise BlockError("%s: the skeleton rules file has no %r / %r block" % (path, BEGIN_MARKER, END_MARKER))
+    found = find_markers(lines, path, markers)
+    if found is None:
+        raise BlockError("%s: the skeleton file has no %r / %r block" % (path, markers[0], markers[1]))
+    markers = found
     begin, end = markers
     return lines[begin + 1:end]
 
@@ -125,11 +147,24 @@ def numbered(lines, first):
     return tuple((number, line) for number, line in enumerate(lines, first))
 
 
-def compose(block, project_lines, project_path):
+def is_negation(line):
+    return line.startswith("!")
+
+
+def append_block(wrapped, project_lines):
+    """--gitignore's conversion: the project's lines untouched, the block after them."""
+    gap = ("",) if project_lines and not is_trivia(project_lines[-1]) else ()
+    notices = tuple(("a negation above the block, which now follows it", n, line)
+                    for n, line in numbered(project_lines, 1) if is_negation(line))
+    return project_lines + gap + wrapped, notices, ()
+
+
+def compose(block, project_lines, project_path, gitignore=False):
     """Return (output lines, notices, guards dropped)."""
-    wrapped = (BEGIN_MARKER,) + block + (END_MARKER,)
+    begin_marker, end_marker, _ = GITIGNORE_MARKERS if gitignore else CODEX_MARKERS
+    wrapped = (begin_marker,) + block + (end_marker,)
     block_set = set(block)
-    markers = find_markers(project_lines, project_path)
+    markers = find_markers(project_lines, project_path, GITIGNORE_MARKERS if gitignore else CODEX_MARKERS)
     if markers is not None:
         begin, end = markers
         old = numbered(project_lines[begin + 1:end], begin + 2)
@@ -137,6 +172,8 @@ def compose(block, project_lines, project_path):
         notices = tuple(("dropped from the block", n, line) for n, line in dropped)
         guards = tuple((n, line) for n, line in dropped if is_guard(line))
         return project_lines[:begin] + wrapped + project_lines[end + 1:], notices, guards
+    if gitignore:
+        return append_block(wrapped, project_lines)
     rows = numbered(project_lines, 1)
     moved = tuple((n, line) for n, line in rows if line in block_set and not is_trivia(line))
     moved_numbers = {n for n, _ in moved}
@@ -146,22 +183,26 @@ def compose(block, project_lines, project_path):
     return wrapped + tuple(line for _, line in kept), notices, ()
 
 
-def build(skeleton_path, project_path):
-    block = skeleton_block(skeleton_path)
+def build(skeleton_path, project_path, gitignore=False):
+    block = skeleton_block(skeleton_path, GITIGNORE_MARKERS if gitignore else CODEX_MARKERS)
     project_text = read_text(project_path)
-    lines, notices, guards = compose(block, split_lines(project_text), project_path)
+    lines, notices, guards = compose(block, split_lines(project_text), project_path, gitignore)
     return "".join(line + "\n" for line in lines), project_text, notices, guards
 
 
-USAGE = "usage: codex-block [--check] <skeleton-rules> <project-rules>"
+USAGE = "usage: codex-block [--check] [--gitignore] <skeleton-file> <project-file>"
+FLAGS = ("--check", "--gitignore")
 
 
 def run(argv):
-    check = bool(argv) and argv[0] == "--check"
-    args = argv[1:] if check else argv
+    flags = []
+    args = list(argv)
+    while args and args[0] in FLAGS and args[0] not in flags:
+        flags.append(args.pop(0))
+    check = "--check" in flags
     if len(args) != 2 or any(a.startswith("-") for a in args):
         raise BlockError(USAGE)
-    output, current, notices, guards = build(*args)
+    output, current, notices, guards = build(*args, gitignore="--gitignore" in flags)
     if guards:
         for number, line in guards:
             print("codex-block: %s:%d: a non-allow rule inside the block would be dropped: %s"

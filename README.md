@@ -48,7 +48,8 @@ owns every other file. The skeleton overwrites what it owns; it regenerates the
 lane's workflows from its templates and the project's `.skeleton/project.json`;
 it adds its required hooks and permissions to `.claude/settings.json` without
 removing the project's; it replaces only its own block of
-`.codex/rules/default.rules`; and it seeds the rest once. `make harness` fails
+`.codex/rules/default.rules`, and of `.gitignore`, appending it after the
+project's own lines the first time; and it seeds the rest once. `make harness` fails
 when what it owns, renders or requires was changed here.
 
 A project whose workflows were filled in by hand is refused on the first sync
@@ -87,7 +88,7 @@ that only apply to one tool.
 | `docs/` | Reference behind the rules: `agent-loop.md` for the agent lane, `codex.md` for the CLI and the plan gate, `decisions.md` for what was tried and replaced |
 | `Makefile` | The project's gate commands; it includes `skeleton.mk` |
 | `skeleton.mk` | `make all` is the gate; `make harness` runs the guard suites, and `make harness-linux` runs them under Linux, as `make all` does; `make doctor` checks the clone is set up; `make skeleton-render` regenerates the lane's workflows |
-| `.skeleton/` | `sync` ports the skeleton into a project; `manifest` says who owns each file; `render` and `templates/` generate the lane's workflows from `project.json`, the project's toolchain and grants; `settings-merge` and `codex-block` merge the Claude settings and Codex rules |
+| `.skeleton/` | `sync` ports the skeleton into a project; `manifest` says who owns each file; `render` and `templates/` generate the lane's workflows from `project.json`, the project's toolchain and grants; `settings-merge` and `codex-block` merge the Claude settings, the Codex rules and the `.gitignore` block `required-gitignore` holds |
 | `.github/workflows/gate.yml` | CI — calls those two targets, plus an `action pins` job that resolves every action's tag comment; rendered, its toolchain from `project.json` |
 | `.github/scripts/` | The repository checks: relative markdown links (`make check-docs`) and action pins (`make check-actions`), and `harness-linux` with its Dockerfile |
 | `.github/workflows/agent-*.yml` | The agent lane: one labelled issue becomes one pull request — reviewed by two model families, refereed, fixed and gated before it exists, then opened with the lane's GitHub App so its CI runs, with one synthesis comment saying who found what, `verify-ci` checking its CI started; a bug to reproduce is built on the review model; resync keeps open lane pull requests merged with the default branch |

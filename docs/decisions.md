@@ -2356,3 +2356,92 @@ the pull request ready and ungated — or a `chosen_sha=$implementer_sha`
 inserted before the output block passed. The structural suite here pins them
 as one run of lines ending the step, each assigned once, with a mutant for
 each insertion.
+
+## An existing project imported: three defects the template copy never hit
+
+An end-to-end import — a real repository with its own `Makefile` holding a
+`test:` target alone, a README, a `.gitignore`, `src/` and a
+`.claude/settings.json`, synced with `.skeleton/sync .` — found three things a
+template copy never exercises, because a template copy starts from the
+skeleton's own `Makefile` and `.gitignore`.
+
+**An empty `PARALLEL` was a gate.** `make all` hands `PARALLEL` to a
+recursive `$(MAKE)` as its goals, at recipe time, so where the `Makefile`
+defines it relative to the `include` does not matter — the shipped one
+includes first. What mattered was a `PARALLEL` empty or never defined: the
+recursive make had no goal and ran the default goal. That is `all` itself
+when the `include` comes first, which recursed until killed; otherwise it is
+the project's first target, which ran alone, after which `all` printed that
+every step passed — the worse case, a false green. `make gate-ready` exited 0
+over an empty list, and `make gate-targets` printed nothing, so the lane's
+final gate would have gated `harness` alone and passed with no project gate
+run at all, and `route` would have accepted the run. Every target reading
+`PARALLEL` now refuses it empty with one line naming the fix; `make doctor`
+reports it; and `.github/agent-gate-units` refuses an empty list too, so the
+lane is closed twice. `.github/scripts/skeleton-mk.test.sh` runs each target
+against fixture Makefiles under a watchdog that kills the process group,
+since the defect is a recursion and a test of it must not hang.
+
+The review of that fix found the check literal: `PARALLEL = X=1` or `-k`
+leaves the recursive make with no goal just the same, and `PARALLEL = ci`
+with `ci: all` reaches `all` again inside it — each recursed, and `gate-ready`
+passed. So every word of `PARALLEL` must now be a plain target name, the rule
+`.github/agent-gate-units` already applied, and `all` and `gate-unit` start
+their recursive make with `SKELETON_IN_GATE` set, which `all` refuses to run
+under. skeleton.mk `unexport`s it, so no target's recipe sees it, and both
+set it the same way, so the probe that holds a leg equal to `make all` still
+does. A project target that runs `$(MAKE) all` itself is outside that guard:
+the sentinel is not handed on to it, by the same unexport.
+
+The sync stopped listing a `Makefile` that carries the include and a
+`PARALLEL` for a hand diff, since it differs from the skeleton's on every
+sync. Its next review found that silence also hid the skeleton's own changes
+to the `Makefile` — a `PARALLEL` renamed upstream would never have reached a
+project set up correctly — so the listing is quiet only while the skeleton's
+`Makefile` is unchanged since the commit the lock names, and otherwise shows
+that change rather than the whole file.
+
+**The `.gitignore` was seeded**, so a project that had one got none of the
+skeleton's required lines, only a listing for a hand diff — no `worktrees/`,
+where `make lot` copies env files with credentials, no `.env.*`, no Terraform
+state or plans, no `.codex-runs/` or `.claude/settings.local.json`. It is now
+a merged kind, through the Codex rules' helper rather than a second one: the
+block's lines live in an owned `.skeleton/required-gitignore`, and
+`codex-block --append` puts them in. A copy of the skeleton's own
+`.gitignore` kept as the reference, as the Codex rules keep theirs under
+`.skeleton/upstream/`, was rejected: a file named `.gitignore` there is a
+live ignore file for that directory. The conversion differs from the Codex
+rules' on one point, because git reads a `.gitignore` top to bottom and the
+last matching line wins: no line of the project's is moved into the block,
+since moving a line above a negation the project wrote after it flips what
+the two decide, and the block is appended after the project's lines rather
+than set above them, so a negation the project wrote earlier cannot un-ignore
+a credential the block exists to ignore. A project that means to un-ignore
+one writes the negation below the end marker, and the sync lists each
+negation it left above. The review found the block sharing the Codex rules'
+generic `# skeleton:begin` / `# skeleton:end` markers, so a project
+`.gitignore` already bracketing a section of its own with them would have
+had that section taken for the block and replaced, its lines dropped; the
+block now has markers of its own, `# oss-skeleton:gitignore:begin` and
+`…:end`, and the Codex rules keep theirs, which synced projects carry. And
+the sync now lists each tracked file the merged block matches that nothing
+matched before, since git keeps tracking it silently.
+
+**PR #60's two residuals, left at its review cap.** The final gate read `make
+gate-targets` and `make gate-flags` off make's stdout, so a project
+`Makefile` printing while it is parsed — a `$(info …)` — added its words to
+the units and the flags: every lane pull request would have opened as a
+**Gate failed** draft while `gate.yml`'s `make all` was green. And a leg ran
+its target from the top-level `make` with the flags `all` uses, not through
+`all`'s recursive `$(MAKE)`, so the target saw `MAKELEVEL` one lower than
+under `make all`, and a project overriding `MAKE` saw its override unused.
+`make gate-targets` now writes into the file `SKELETON_GATE_OUT` names, on
+that invocation only, and the units step and `route`'s readiness read that
+file. `gate-flags` is gone: `make gate-unit` runs the one target through the
+same `$(MAKE) $(OUTPUT_SYNC) -j$(JOBS)` as `all`, named in the environment
+variable `SKELETON_GATE_UNIT`, which skeleton.mk `unexport`s — the command
+line, the entry above found, hands a variable on to the target through
+`MAKEFLAGS`, and an exported one through its environment. The structural
+suite's probe target, run under `make all` and under a leg's step, now
+compares `MAKELEVEL` and `MAKEFLAGS` as well as every variable the skeleton
+has used to name a unit.

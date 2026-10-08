@@ -24,8 +24,9 @@ units() {
 
 echo "agent-gate-units"
 units $'harness-linux\nlint\ntypes\ncoverage\niac\n' '["harness","harness-linux","lint","types","coverage","iac"]'
-units $'\n' '["harness"]'
-units '' '["harness"]'
+units $'\n' REFUSED
+units '' REFUSED
+units $'harness\n' '["harness"]'
 units $'lint\nharness\nlint\nbuild.web_2\n' '["harness","lint","build.web_2"]'
 units 'lint types' '["harness","lint","types"]'
 units $'lint\n-x\n' REFUSED

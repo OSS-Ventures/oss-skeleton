@@ -1247,15 +1247,22 @@ membership.
 
 **The units are `gate.yml`'s `make harness` and every target its `make all`
 runs.** `make all` is `$(PARALLEL)` run with `-j` (`AGENTS.md` § Gate), and
-`make gate-targets` prints that same `PARALLEL`, one target a line; the select
-job checks the parent out and asks it, with no toolchain and nothing
-model-written on disk. The `Makefile` and `skeleton.mk` are in the write
+`make gate-targets` writes that same `PARALLEL`, one target a line, into the
+file `SKELETON_GATE_OUT` names; the select job checks the parent out and asks
+it, with no toolchain and nothing model-written on disk. The list is read
+from that file, never from make's stdout: a project `Makefile` that prints
+while it is parsed — a `$(info …)` — would otherwise add its words to the
+units, and every lane pull request would open as a **Gate failed** draft while
+`gate.yml`'s `make all` stayed green. `make gate-targets` refuses an empty
+`PARALLEL`, and `.github/agent-gate-units` refuses an empty list too, so a
+project gate with no target in it is never reduced to `harness` alone and
+called passed. The `Makefile` and `skeleton.mk` are in the write
 boundary's deny core, so the published tree's are the parent's byte for byte,
 and the units are exactly what `make all` would have run there. `harness`
 comes first and each target once. The list comes out of
 `.github/agent-gate-units`, which refuses a name that is not a plain make
 target — `web/lint`, say — and `route`'s readiness runs the same script on the
-same `make gate-targets` before any model, so such a name is refused on the
+same `make gate-targets` file before any model, so such a name is refused on the
 issue at no model cost rather than failing this job after it. A project's
 `PARALLEL` therefore decides the fan-out; a target outside it is no unit, as
 `make all` does not run it either.
@@ -1277,12 +1284,19 @@ the published tree's; runs the project toolchain — `project.json`'s `base` and
 `gate` profiles, the steps `.skeleton/render` writes into `gate.yml`'s `gate`
 job too, so the two cannot differ (§ Bootstrap, per repository) — and PyYAML,
 as `gate.yml` installs it; then applies the candidate and runs its unit: `make
-harness`, or `make -s gate-ready` and the target, run with the flags `all`
-runs its targets with — skeleton.mk's `make gate-flags` prints them, the same
-`-j$(JOBS)` and output sync — and with nothing of the skeleton's set for it: a
-first version passed the target as `UNIT=` on the command line, which make
-hands on to the target as a make and an environment variable that `make all`
-never sets. The target is one of select's units, so it is one `all` runs.
+harness`, or `make -s gate-ready` and `make gate-unit`, which runs the target
+as `all` runs it: through the same recursive `$(MAKE)`, with the same
+`-j$(JOBS)` and output sync, so the target sees the `MAKELEVEL` and
+`MAKEFLAGS` `make all` gives it — run from the top-level `make`, it would see
+`MAKELEVEL` one lower, and a target reading it, or a project overriding
+`MAKE`, would behave as it does nowhere else. The target is named in the
+`SKELETON_GATE_UNIT` environment variable, which skeleton.mk `unexport`s, so
+it never reaches the target: a first version passed it as `UNIT=` on the
+command line, which make hands on to the target as a make and an environment
+variable that `make all` never sets. `gate-unit` refuses a name `PARALLEL`
+does not list, and the structural suite runs a probe target both ways and
+holds what it sees equal. The target is one of select's units, so it is one
+`all` runs.
 `make -s gate-ready` here **fails rather than
 skips**: `route` refused the run unless the gate was filled in, so an
 unfilled one means the default branch emptied it since. The matrix does not

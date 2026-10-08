@@ -92,7 +92,7 @@ Once per clone, before anything else:
 
 ```bash
 git config core.hooksPath .githooks
-make doctor                       # says what is still missing, and exits 1
+make doctor                       # says what is still missing, and fails (make exits 2)
 ```
 
 This activates the protected-branch guard (`.githooks/`), which is what actually
@@ -125,7 +125,7 @@ guards in `.claude/hooks` silently; the secret-dump guard, unregistered in
 `.claude/settings.json`, never runs at all; a `core.hooksPath` nobody set leaves
 `main` unprotected while every rule in this file still says it is guarded. A guard that
 fails open needs something that notices, or its failure mode is
-indistinguishable from working. `✗` lines are blocking and exit 1; `·` lines are
+indistinguishable from working. `✗` lines are blocking and fail it, make exiting 2; `·` lines are
 informational.
 
 It asks `codex-run check` rather than `command -v codex`, so the answer is the
@@ -209,7 +209,8 @@ Nothing is merged by hand, because every file has one owner, and
 | **rendered** — `gate.yml` and `agent-implement.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
 | **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is removed or reordered | the project's, beside the skeleton's required entries |
 | **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced | everything below the block |
-| **seeded** — `Makefile`, `CLAUDE.md`, `.gitignore`, `.codex/config.toml`, `.skeleton/project.json`, the lane's data files under `.github/`, `agent-warmup.yml` | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
+| **merged-gitignore** — `.gitignore` | the block of `.skeleton/required-gitignore`, between `# oss-skeleton:gitignore:begin` and `# oss-skeleton:gitignore:end` — markers of its own, so a section of the project's between generic `skeleton:` markers stays its own — is replaced where it is; a file without one gets it appended after its last line, every line of its own left in place; an absent file becomes the block alone | every line outside the block |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, the lane's data files under `.github/`, `agent-warmup.yml` | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
 **A project changes its workflows in one file, `.skeleton/project.json`.**
@@ -230,8 +231,8 @@ from.
 Everything is read from the skeleton's commit, never its working tree, so the
 commit the lock records is the one whose bytes and modes were copied; the
 checkout must still be clean, since only the commit travels. **Every file is
-generated before the first write**: each rendered output, the merged settings
-and the Codex rules are produced in a preflight, so an invalid `project.json`
+generated before the first write**: each rendered output, the merged settings,
+the Codex rules and the `.gitignore` are produced in a preflight, so an invalid `project.json`
 or a helper's refusal writes nothing. Each file is then staged inside the
 target and moved into place, and a move that fails puts back every file moved
 before it. **Every write stays inside the target, or nothing is
@@ -255,7 +256,8 @@ changed here — the edit the next sync would silently revert: an owned file or
 the block edited; a rendered output that is not what `project.json` renders,
 or whose mode changed; `.claude/settings.json` missing or altering a required
 entry, or setting `disableAllHooks`; the Codex block differing from the
-upstream copy. A template copy carries no lock, so its first sync is what turns
+upstream copy; the `.gitignore` block missing, or differing from
+`.skeleton/required-gitignore`. A template copy carries no lock, so its first sync is what turns
 the owned-file check on; the generated files are checked from the first copy.
 
 The bounds, stated rather than discovered:
@@ -291,11 +293,29 @@ The bounds, stated rather than discovered:
   job renders the same two profiles, so it does not cache either.
 - **The `Makefile` and the seeded data stay the project's**, so a skeleton
   change to one arrives as a hand diff: the `PARALLEL` naming `harness-linux`
-  in place of `harness` (§ Gate) is one. Changes to the lane's job graph do
+  in place of `harness` (§ Gate) is one. What the skeleton needs of the
+  `Makefile` is two lines, `include skeleton.mk` and a `PARALLEL`: the sync
+  says which is missing. A `Makefile` carrying both differs from the
+  skeleton's on every sync by design, so it is listed only when the
+  skeleton's own `Makefile` changed since the commit `.skeleton/lock` names,
+  and then as that change, `git diff <old>..<new> -- Makefile` in the
+  skeleton; a project with no lock yet gets the whole-file comparison. Changes to the lane's job graph do
   not: they arrive in the templates, and the sync renders them with the
   project's config (`docs/agent-loop.md` § Upgrading a synced project). The
   lane's GitHub App and its environment are still set up once, by a human
   (`docs/agent-loop.md` § The GitHub App).
+- **The `.gitignore` block is what every clone must ignore**: `worktrees/`,
+  where `make lot` copies the env files with their credentials; `.env` and
+  `.env.*` but `.env.example`; Terraform state, variables and saved plans;
+  the per-clone `.claude/settings.local.json`, `.codegraph/` and
+  `.codex-runs/`; bytecode and `.DS_Store`. Git reads a `.gitignore` top to
+  bottom and the last matching line wins, so the block, appended after a
+  project's own lines, wins over every one of them, and the sync lists each
+  negation it left above the block, and each tracked file the block now
+  matches — git keeps tracking it, but a new file like it would be ignored.
+  A project line that must win over the block — a negation un-ignoring a file
+  it ignores — goes below the end marker, where it is the project's call and
+  `--check` stays green.
 - **An `AGENTS.md` without markers gets § Project and the block appended**,
   since the block points at § Project. A project that hand-merged the skeleton
   before moves its own values into § Project and deletes its old copy once,
@@ -792,7 +812,7 @@ repo cares most about preventing.
 **Two files, two owners.** The `Makefile` is the project's: `PARALLEL` and the
 step targets below, each a placeholder until filled in. It includes
 `skeleton.mk`, which is the skeleton's and holds the machinery — `all`,
-`gate-ready`, `gate-targets`, `doctor`, `harness`, `harness-linux`,
+`gate-ready`, `gate-targets`, `gate-unit`, `doctor`, `harness`, `harness-linux`,
 `skeleton-render`, the `lot` targets of step 1 and the two repository checks
 below — so a sync updates it without touching a project command.
 
@@ -859,6 +879,21 @@ Move a target out of `PARALLEL` in the `Makefile` the moment it contends for a
 real resource — a fixed port, a test database, a shared build directory, a
 lockfile. Two targets writing the same path do not fail cleanly; they fail
 intermittently, and an intermittent gate is worse than a slow one.
+
+**`PARALLEL` lists plain target names, at least one, and never `all`.**
+`make all` hands `PARALLEL` to a recursive `$(MAKE)` as its goals, so where
+the `Makefile` defines it does not matter, but a `PARALLEL` naming no goal —
+empty, undefined, or only `X=1` or `-k` — leaves that make running the
+default goal: `all` again, a recursion, when the `include` comes first, or
+else the project's first target, after which `all` reported every step
+passed. And `make gate-ready` would call a gate with nothing in it ready. So
+every target that reads `PARALLEL` — `all`, `gate-ready`, `gate-targets`,
+`gate-unit` — refuses an empty one, or a word that is not a plain target
+name, with one line naming the fix; `all` refuses being reached again inside
+its own recursive make, as through a target depending on it; and `make
+doctor` reports an unusable `PARALLEL` as a `✗`.
+`gate.yml` then skips `make all` as it does an unfilled gate, and the agent
+lane refuses before any model.
 
 **`PARALLEL` is the project's whole say over `make all`.** The agent lane's
 final gate runs one runner per target `PARALLEL` lists (`docs/agent-loop.md`
