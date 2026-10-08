@@ -3156,9 +3156,10 @@ SALVAGE_MARGIN = 10
 HARNESS_MINUTES = 45
 ALL_MINUTES = 60
 # A leg's unit is gate.yml's `make harness`, or one target of its `make all`.
-# The one target, with the flags `all` runs its targets with, read off
-# skeleton.mk's `gate-flags`, and no variable of the skeleton's set for it.
-GATE_TARGET_CMD = 'flags=$(make -s --no-print-directory gate-flags)\nmake $flags "$TARGET"'
+# The one target, through skeleton.mk's `gate-unit`, which runs it as `all`
+# does, named in an environment variable skeleton.mk unexports.
+GATE_TARGET_CMD = "make gate-unit"
+GATE_UNIT_VAR = "SKELETON_GATE_UNIT"
 GATE_STEP_TIMEOUTS = {n: [("gate-harness", "make harness", HARNESS_MINUTES), ("gate", GATE_TARGET_CMD, ALL_MINUTES)]
                       for n in GATE_LEG_JOBS}
 # The epic implementer: agent's grant entry for entry, plus the two sub-agents
@@ -4006,42 +4007,62 @@ def make_recipe(text, target):
     return None
 
 _skel_mk = SKELETON_MK.read_text() if SKELETON_MK.exists() else ""
-ALL_RUN = "@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)"
-check(make_recipe(_skel_mk, "all") == [ALL_RUN, "@printf '\\033[32mgate: all steps passed\\033[0m\\n'"]
-      and make_recipe(_skel_mk, "gate-targets") == ["@printf '%s\\n' $(PARALLEL)"],
+ALL_RUN = "@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)"
+# Each opens on the refusal of an empty PARALLEL, or one naming `all`
+# (.github/scripts/skeleton-mk.test.sh runs them).
+NEED_PARALLEL = "$(need_parallel)"
+# `all` also refuses being reached again inside the gate (need_fresh).
+NEED_FRESH = "$(need_fresh)"
+check(make_recipe(_skel_mk, "all") == [NEED_PARALLEL, NEED_FRESH, ALL_RUN, "@printf '\\033[32mgate: all steps passed\\033[0m\\n'"]
+      and make_recipe(_skel_mk, "gate-targets")
+      == [NEED_PARALLEL, "@printf '%s\\n' $(PARALLEL) $(if $(SKELETON_GATE_OUT),> '$(SKELETON_GATE_OUT)')"],
       "skeleton.mk's `make gate-targets` lists exactly the PARALLEL that `make all` runs, so the final gate's "
       "units are `make all` taken apart")
-# A unit runs as `all` runs it — the same output sync and -j$(JOBS), never an
-# unbounded -j: `gate-flags` prints exactly the flags `all`'s recipe passes.
-_flags = make_recipe(_skel_mk, "gate-flags") or [""]
-_flags_text = _flags[0][len("@printf '%s\\n' '"):-1] if len(_flags) == 1 else ""
-check(_flags == ["@printf '%s\\n' '$(OUTPUT_SYNC) -j$(JOBS)'"]
-      and (make_recipe(_skel_mk, "all") or [""])[0] == "@$(MAKE) " + _flags_text + " $(PARALLEL)",
-      "skeleton.mk's `make gate-flags` prints the flags `all` runs its targets with, -j$(JOBS) and output sync")
+# A unit runs as `all` runs it — through the same recursive $(MAKE), with the
+# same output sync and -j$(JOBS), never an unbounded -j — the target named in
+# a variable skeleton.mk unexports, so it never reaches the target.
+_all_run = (make_recipe(_skel_mk, "all") or ["", "", ""])[2:3]
+check(_all_run and make_recipe(_skel_mk, "gate-unit")
+      == [NEED_PARALLEL, "$(need_unit)", _all_run[0].replace(" $(PARALLEL)", " $(%s)" % GATE_UNIT_VAR)]
+      and "\nunexport %s\n" % GATE_UNIT_VAR in _skel_mk,
+      "skeleton.mk's `make gate-unit` runs its one target through the recursive $(MAKE) `all` runs, with "
+      "-j$(JOBS) and output sync, and unexports the variable naming it")
+
+# What a target sees, as `echo` prints it in its recipe: MAKELEVEL, the
+# variables the skeleton has used to name a unit or the list's file — UNIT,
+# the first version's, then SKELETON_GATE_UNIT and SKELETON_GATE_OUT — as
+# make and as environment variables, the re-entry sentinel SKELETON_IN_GATE as
+# an environment variable, and MAKEFLAGS less its jobserver.
+PROBE_RECIPE = ("\t@echo \"probe [$(MAKELEVEL)] [$(origin UNIT)] [$${UNIT-unset}] [$(SKELETON_GATE_UNIT)] "
+                "[$${SKELETON_GATE_UNIT-unset}] [$(SKELETON_GATE_OUT)] [$${SKELETON_GATE_OUT-unset}] "
+                "[$${SKELETON_IN_GATE-unset}] "
+                "[$(filter-out --jobserver%,$(MAKEFLAGS))]\"\n")
+PROBE_SEEN = "probe [1] [undefined] [unset] [] [unset] [] [unset] [unset] ["
 
 def _unit_env_probe():
-    """What a PARALLEL target sees of UNIT, as a make and an env variable,
-    under `make all` and under a leg's unit step, with the real skeleton.mk."""
+    """What a PARALLEL target sees under `make all` and under a leg's unit
+    step, with the real skeleton.mk."""
     import os, subprocess, tempfile
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
         (t / "skeleton.mk").write_text(_skel_mk)
-        (t / "Makefile").write_text("PARALLEL = probe other\ninclude skeleton.mk\nprobe:\n"
-                                    "\t@echo \"probe [$(origin UNIT)] [$(UNIT)] [$${UNIT-unset}]\"\nother:\n\t@true\n")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("MAKE") and k != "UNIT"}
+        (t / "Makefile").write_text("PARALLEL = probe other\ninclude skeleton.mk\nprobe:\n" + PROBE_RECIPE
+                                    + "other:\n\t@true\n")
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("MAKE") and not k.startswith("SKELETON_") and k != "UNIT"}
         def run(argv, extra=None):
             r = subprocess.run(argv, cwd=tmp, env=dict(env, **(extra or {})), capture_output=True, text=True,
                                timeout=HANG_TIMEOUT)
             return r.returncode, [l for l in r.stdout.splitlines() if l.startswith("probe ")]
-        return run(["make", "all"]), run(["bash", "-e", "-c", GATE_TARGET_CMD], {"TARGET": "probe"})
+        return run(["make", "all"]), run(["bash", "-e", "-c", GATE_TARGET_CMD], {GATE_UNIT_VAR: "probe"})
 try:
     _probe_all, _probe_leg = _unit_env_probe()
 except Exception as _exc:
     _probe_all, _probe_leg = (None, str(_exc)), (None, [])
 check(_probe_all[0] == 0 and _probe_leg[0] == 0 and _probe_all[1] == _probe_leg[1]
-      == ["probe [undefined] [] [unset]"],
-      "a leg's unit step hands its target what `make all` would: no UNIT, as a make or an env variable "
-      "(all %s, leg %s)" % (_probe_all, _probe_leg))
+      and len(_probe_all[1]) == 1 and _probe_all[1][0].startswith(PROBE_SEEN),
+      "a leg's unit step hands its target what `make all` would: the same MAKELEVEL and MAKEFLAGS, and no "
+      "variable of the skeleton's, as a make or an env variable (all %s, leg %s)" % (_probe_all, _probe_leg))
 
 _gate_doc_jobs = (_gate_doc.get("jobs") or {}) if isinstance(_gate_doc, dict) else {}
 
@@ -4078,7 +4099,7 @@ GATE_UNIT_STEPS = [
      "run": "make harness"},
     {"id": "gate-ready", "if": "matrix.target != 'harness'", "run": "make -s gate-ready"},
     {"id": "gate", "if": "matrix.target != 'harness'", "timeout-minutes": ALL_MINUTES,
-     "env": {"TARGET": "${{ matrix.target }}"}, "run": GATE_TARGET_CMD}]
+     "env": {GATE_UNIT_VAR: "${{ matrix.target }}"}, "run": GATE_TARGET_CMD}]
 GATE_LEG_KEYS = {"name", "needs", "if", "runs-on", "timeout-minutes", "permissions", "strategy", "env", "steps"}
 
 def run_lines(st):
@@ -4135,7 +4156,7 @@ for name in GATE_LEG_JOBS:
     _post = [{k: v for k, v in st.items() if k != "name"} for st in js[point + 1:]] if point is not None else []
     check([dict(st, run=str(st.get("run", "")).strip()) for st in _post] == GATE_UNIT_STEPS,
           "job `%s` runs its unit after the apply and nothing else: `make harness`, or `make -s gate-ready` then "
-          "`make gate-unit`, each bounded on its own" % name)
+          "`make gate-unit` with the unit in %s, each bounded on its own" % (name, GATE_UNIT_VAR))
     # gate.yml's commands, each where the final gate runs it: the action pins
     # in final-verify-pins; `make all` as the unit's target; every other one
     # in each leg, as gate.yml runs it — the PyYAML install before the apply,
@@ -4330,21 +4351,32 @@ check(_fs_at.get("units") == len(_fss) - 1 and _fs_at.get("select", 99) < _fs_at
 # One implementation of the name check, route's and select's: the parent's
 # agent-gate-units, never a second copy of its rule.
 UNITS_RUN = ['git checkout --quiet --detach "$MAIN"',
-             "targets=$(make -s --no-print-directory gate-targets)",
-             "units=$(printf '%s\\n' \"$targets\" | bash .github/agent-gate-units)",
+             'make -s gate-targets SKELETON_GATE_OUT="$RUNNER_TEMP/gate-targets"',
+             'units=$(bash .github/agent-gate-units < "$RUNNER_TEMP/gate-targets")',
              'echo "units=$units" >> "$GITHUB_OUTPUT"']
 _gr = (ROOT / ".github/agent-gate-ready").read_text() if (ROOT / ".github/agent-gate-ready").exists() else ""
 check(run_lines(_units) == UNITS_RUN and "shell" not in _units
-      and "make -s --no-print-directory gate-targets | bash .github/agent-gate-units" in _gr
+      and 'make -s gate-targets SKELETON_GATE_OUT="$targets" 2>&1 >/dev/null' in _gr
+      and 'bash .github/agent-gate-units < "$targets"' in _gr
       and "set -uo pipefail" in _gr,
       "final-verify-select and route's readiness list the units with the one agent-gate-units")
 _UNITS_FAKES = {"git": "exit 0\n",
-                "make": ('[ "$*" = "-s --no-print-directory gate-targets" ] || exit 2\n'
-                         '[ -z "${MAKE_FAILS:-}" ] || exit 2\nprintf "%s" "$TARGETS"\n')}
+                # As a project Makefile with a parse-time `$(info …)` does:
+                # noise on stdout, the list in the file it was named.
+                # Asked without a file, it lists on stdout, beside the noise.
+                "make": ('case "$*" in\n'
+                         '  "-s gate-targets SKELETON_GATE_OUT=$RUNNER_TEMP/gate-targets") out=$RUNNER_TEMP/gate-targets ;;\n'
+                         '  "-s gate-targets"|"-s --no-print-directory gate-targets") out=/dev/stdout ;;\n'
+                         '  *) exit 2 ;;\n'
+                         'esac\n'
+                         'echo "noise from a parse-time info"\n'
+                         'printf "%s" "$TARGETS" > "$out"\n'
+                         '[ -z "${MAKE_FAILS:-}" ] || exit 2\n')}
 _units_cases = [
     ({"TARGETS": "harness-linux\nlint\ntypes\ncoverage\niac\n"},
      '["harness","harness-linux","lint","types","coverage","iac"]'),
-    ({"TARGETS": "\n"}, '["harness"]'),
+    ({"TARGETS": "\n"}, None),
+    ({"TARGETS": "harness\n"}, '["harness"]'),
     ({"TARGETS": "lint\nharness\nlint\nbuild.web_2\n"}, '["harness","lint","build.web_2"]'),
     ({"TARGETS": "lint\n-x\n"}, None),
     ({"TARGETS": "lint\n*\n"}, None),
@@ -4366,7 +4398,8 @@ for (_case, _want), (_rc, _out, _) in zip(_units_cases, _ran):
             _units_wrong.append("%r: not JSON %s" % (_case["TARGETS"], _got))
 # As a run step runs, with no pipefail: GitHub's default shell for `run` is
 # `bash -e {0}`. A `make gate-targets` that fails — a Makefile that does not
-# parse — must fail the step, never leave `harness` alone to be gated.
+# parse, after printing what it printed — must fail the step, never leave
+# what it printed to be gated.
 def _run_without_pipefail(run, env, fakes, setup):
     import os, subprocess, tempfile
     with tempfile.TemporaryDirectory() as tmp:

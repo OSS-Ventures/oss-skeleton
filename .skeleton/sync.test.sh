@@ -847,6 +847,123 @@ check "and a normal update writes it" '[ $rc -eq 0 ] && grep -q "hook v9" "$TMP/
 # is owned, seeded, AGENTS.md or README.md. A file added to the skeleton without
 # a manifest line would otherwise never reach a project, silently.
 #
+# --- merged-gitignore: the required block, the project's lines untouched ------
+# The real helper, since the block's placement is the point: appended after
+# the project's lines, replaced where it is on every later sync.
+make_gi_skeleton() {
+    make_skeleton
+    local s=$TMP/skel
+    cp "$ROOT/.skeleton/codex-block" "$s/.skeleton/codex-block"
+    printf '%s\n' '# outside: not copied' '# oss-skeleton:gitignore:begin' 'worktrees/' '.env.*' '!.env.example' '# oss-skeleton:gitignore:end' \
+        > "$s/.skeleton/required-gitignore"
+    printf '%s\n' '# oss-skeleton:gitignore:begin' 'worktrees/' '.env.*' '!.env.example' '# oss-skeleton:gitignore:end' > "$s/.gitignore"
+    printf 'merged-gitignore .gitignore\n' >> "$s/.skeleton/manifest"
+    commit_all "$s"
+}
+GI_WANT=$'# oss-skeleton:gitignore:begin\nworktrees/\n.env.*\n!.env.example\n# oss-skeleton:gitignore:end'
+make_gi_skeleton; make_project
+printf '%s\n' 'node_modules/' '!.env.local' '.env.*' > "$TMP/proj/.gitignore" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an existing .gitignore gets the required block appended after its own lines, every one kept in place" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.gitignore")" = "node_modules/
+!.env.local
+.env.*
+
+$GI_WANT" ]'
+check "the sync names the negation it left above the block" 'grep -q "!.env.local" "$TMP/out" && grep -q "below the end marker" "$TMP/out"'
+check "lines outside required-gitignore's markers are not copied" '! grep -q "outside: not copied" "$TMP/proj/.gitignore"'
+CHECK; rc=$?
+check "--check is green right after it" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a second sync changes nothing in it" '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+printf '!.env.development\n' >> "$TMP/proj/.gitignore"
+CHECK; rc=$?
+check "a project line below the end marker is the project's, and --check stays green (must remain allowed)" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+sed -i.bak 's|^worktrees/$|# worktrees/|' "$TMP/proj/.gitignore" && rm "$TMP/proj/.gitignore.bak"
+CHECK; rc=$?
+check "--check fails when a line of the block was edited here, naming the file" '[ $rc -ne 0 ] && grep -q "\.gitignore: the skeleton block" "$TMP/out"'
+git -C "$TMP/proj" checkout -q -- .gitignore
+printf '%s\n' 'node_modules/' > "$TMP/proj/.gitignore"
+CHECK; rc=$?
+check "--check fails when the block is missing" '[ $rc -ne 0 ] && grep -q "\.gitignore" "$TMP/out"'
+git -C "$TMP/proj" checkout -q -- .gitignore
+sed -i.bak 's|^worktrees/$|worktrees/\n.codex-runs/|' "$TMP/skel/.skeleton/required-gitignore" && rm "$TMP/skel/.skeleton/required-gitignore.bak"
+commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a block grown upstream is replaced in place, the project's lines above and below it untouched" \
+    '[ $rc -eq 0 ] && [ "$(head -3 "$TMP/proj/.gitignore")" = "node_modules/
+!.env.local
+.env.*" ] && grep -qx ".codex-runs/" "$TMP/proj/.gitignore" && [ "$(tail -1 "$TMP/proj/.gitignore")" = "!.env.development" ]'
+make_gi_skeleton; make_project
+SYNC "$TMP/proj"; rc=$?
+check "an absent .gitignore becomes the block alone" '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.gitignore")" = "$GI_WANT" ]'
+CHECK; rc=$?
+check "and --check is green on it" '[ $rc -eq 0 ]'
+
+# A project section between the generic Codex markers is the project's own.
+make_gi_skeleton; make_project
+printf '%s\n' '# skeleton:begin' 'node_modules/' '# skeleton:end' > "$TMP/proj/.gitignore" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a .gitignore section between generic skeleton markers is kept, the block appended after it" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/.gitignore")" = "# skeleton:begin
+node_modules/
+# skeleton:end
+
+$GI_WANT" ]'
+
+# Tracked files the merged block now matches are listed; one the project's own
+# rules already matched is not, and neither is one the block leaves alone.
+make_gi_skeleton; make_project
+printf 'x\n' > "$TMP/proj/.env.development"; printf 'x\n' > "$TMP/proj/old.log"; printf 'x\n' > "$TMP/proj/app.py"
+printf '%s\n' '*.log' > "$TMP/proj/.gitignore"
+git_q "$TMP/proj" add -f .env.development old.log app.py .gitignore && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the sync lists a tracked file the merged block now matches" \
+    '[ $rc -eq 0 ] && grep -q "now matches these tracked files" "$TMP/out" && grep -qx "      .env.development" "$TMP/out"'
+check "but not one the project's own rules matched before, nor one nothing matches (must remain allowed)" \
+    '! grep -qx "      old.log" "$TMP/out" && ! grep -qx "      app.py" "$TMP/out"'
+commit_all "$TMP/proj"; SYNC "$TMP/proj"
+check "a sync with no new match lists none" '! grep -q "now matches these tracked files" "$TMP/out"'
+
+# The Makefile: what the skeleton needs of it is the include and a PARALLEL.
+make_skeleton; make_project
+printf 'include skeleton.mk\n\ntest:\n\t@true\n' > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a Makefile with the include and no PARALLEL is told it needs one" \
+    '[ $rc -eq 0 ] && grep -qF "no \`PARALLEL =\` line was found" "$TMP/out"'
+commit_all "$TMP/proj"
+printf 'all:\n\t@true\n' > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a Makefile without the include is told it needs a PARALLEL too" \
+    'grep -q "include skeleton.mk" "$TMP/out" && grep -q "define PARALLEL" "$TMP/out"'
+printf 'include skeleton.mk\nPARALLEL = lint test\n\ntest:\n\t@true\n' > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a Makefile with both is neither flagged nor listed for a hand diff" \
+    '! grep -q "PARALLEL" "$TMP/out" && ! grep -q "Makefile" "$TMP/out"'
+printf '{"project": true}\n' > "$TMP/proj/tools/config.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "another edited seeded file is still listed beside it (must remain allowed)" 'grep -q "tools/config.json" "$TMP/out"'
+for form in 'override PARALLEL = lint' 'export PARALLEL := lint' 'PARALLEL ::= lint'; do
+    printf 'include skeleton.mk\n%s\n' "$form" > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
+    SYNC "$TMP/proj"
+    check "'$form' counts as a PARALLEL line" '! grep -q "PARALLEL" "$TMP/out" && ! grep -q "Makefile" "$TMP/out"'
+done
+# The skeleton's own Makefile changing upstream still reaches a set-up
+# project, as the change itself; an unchanged one stays quiet.
+commit_all "$TMP/proj"; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+old_src=$(git -C "$TMP/skel" rev-parse HEAD)
+printf 'include skeleton.mk\nPARALLEL = harness-linux\n' > "$TMP/skel/Makefile" && commit_all "$TMP/skel"
+new_src=$(git -C "$TMP/skel" rev-parse HEAD)
+SYNC "$TMP/proj"
+check "a set-up Makefile is listed when the skeleton's Makefile changed since the last sync, with that change" \
+    'grep -qF "diff $old_src..$new_src -- Makefile" "$TMP/out" && ! grep -qF "show $new_src:'"'"'Makefile'"'"'" "$TMP/out"'
+commit_all "$TMP/proj"
+printf 'tweak\n' >> "$TMP/skel/tools/hook.sh" && commit_all "$TMP/skel"
+SYNC "$TMP/proj"
+check "and not listed again once the skeleton's Makefile has not changed since (must remain allowed)" '! grep -q "Makefile" "$TMP/out"'
+
 # Which repository is the skeleton is read off its remote, never off a missing
 # lock: a template copy has no lock either, and its own files would fail this.
 is_skeleton() {
@@ -866,7 +983,7 @@ audit_manifest() {  # <root> → sets bad (entries matching nothing) and stray (
     local covered=$TMP/covered kind path hits
     : > "$covered"; bad=""
     while read -r kind path; do
-        case "$kind" in owned|seeded|rendered|merged-settings|merged-codex) ;; *) continue ;; esac
+        case "$kind" in owned|seeded|rendered|merged-settings|merged-codex|merged-gitignore) ;; *) continue ;; esac
         hits=$(git -C "$1" ls-files -- "$path")
         [ -n "$hits" ] || bad="$bad $path"
         printf '%s\n' "$hits" >> "$covered"
@@ -885,6 +1002,8 @@ if is_skeleton "$ROOT"; then
     audit_manifest "$ROOT"
     check "every real manifest entry matches a tracked file" '[ -z "$bad" ]'
     check "every tracked skeleton file is in the manifest${stray:+ (missing: $stray)}" '[ -z "$stray" ]'
+    check "the skeleton's .gitignore, its required block included, ignores none of its tracked files" \
+        '[ -z "$(git -C "$ROOT" ls-files -ci --exclude-standard)" ]'
 fi
 
 echo "skeleton sync: $pass passed, $fail failed"

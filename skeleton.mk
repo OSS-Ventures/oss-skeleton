@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all doctor gate-ready gate-targets gate-flags harness harness-linux skeleton-render lot lot-list lot-remove check-docs check-actions
+.PHONY: all doctor gate-ready gate-targets gate-unit harness harness-linux skeleton-render lot lot-list lot-remove check-docs check-actions
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -23,37 +23,83 @@ UNFILLED_IN_GATE = $(filter $(PARALLEL),$(UNFILLED))
 # rather than assumed; `brew install make && gmake all` is the way to get it.
 OUTPUT_SYNC := $(shell $(MAKE) --help 2>/dev/null | grep -q output-sync && echo --output-sync=target)
 
+# Every target that reads PARALLEL refuses it empty, undefined, holding a word
+# that is not a plain target name, or naming `all`. `all` hands PARALLEL to a
+# recursive $(MAKE) as its goals: with none — empty, or only a variable
+# assignment or a flag like `X=1` or `-k` — that make runs the default goal,
+# which is `all` again (a recursion) when the include comes first, or else the
+# project's first target, after which `all` printed that every step passed.
+# And `gate-ready` and `gate-targets` would call a gate with no target in it
+# ready, which the agent lane's final gate and route's readiness both read
+# (AGENTS.md § Gate).
+PARALLEL_EMPTY = PARALLEL is empty: list your gate targets in the Makefile — AGENTS.md § Gate
+PARALLEL_NOT_PLAIN = PARALLEL holds a word that is not a plain target name — a letter or digit, then letters, digits, dots, underscores or dashes — so make all would not run what it lists: list your gate targets alone — AGENTS.md § Gate
+PARALLEL_SELF = PARALLEL names all, so make all would run itself: list your gate targets instead — AGENTS.md § Gate
+# A plain target name, as .github/agent-gate-units reads one: nothing left of
+# the word once every NAME_CHARS character is dropped, and no leading . _ -.
+NAME_CHARS = a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 0 1 2 3 4 5 6 7 8 9 . _ -
+drop_chars = $(if $(2),$(call drop_chars,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,$(words $(2)),$(2))),$(1))
+not_plain = $(strip $(foreach w,$(1),$(if $(call drop_chars,$(w),$(NAME_CHARS))$(filter .% _% -%,$(w)),$(w))))
+PARALLEL_PROBLEM = $(if $(strip $(PARALLEL)),$(if $(call not_plain,$(PARALLEL)),$(PARALLEL_NOT_PLAIN),$(if $(filter all,$(PARALLEL)),$(PARALLEL_SELF))),$(PARALLEL_EMPTY))
+need_parallel = $(if $(PARALLEL_PROBLEM),@printf '%s\n' '$(PARALLEL_PROBLEM)' >&2; exit 1)
+
+# Set on the recursive make `all` and `gate-unit` start, and so seen again
+# only when that make reaches `all` once more — a target in PARALLEL that
+# depends on `all`. Unexported, so it never reaches a target's recipes, and
+# set the same way by both, so a target sees the same under each.
+unexport SKELETON_IN_GATE
+REENTRY = make all was reached again from inside the gate — a target PARALLEL lists depends on all: list your gate targets instead — AGENTS.md § Gate
+need_fresh = $(if $(SKELETON_IN_GATE),@printf '%s\n' '$(REENTRY)' >&2; exit 1)
+
 ## all: the gate — every step, in parallel where possible
 all:
-	@$(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)
+	$(need_parallel)
+	$(need_fresh)
+	@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)
 	@printf '\033[32mgate: all steps passed\033[0m\n'
 
 ## gate-ready: exit 0 when every target `all` runs is filled in. CI asks this
 ## before running the gate, so a skeleton's placeholders do not read as a failure
 ## and a configured project's gate cannot be skipped by an unrelated placeholder.
 gate-ready:
+	$(need_parallel)
 	@test -z "$(UNFILLED_IN_GATE)" || { \
 		printf 'gate not ready — still placeholders: %s\n' "$(UNFILLED_IN_GATE)" >&2; exit 1; }
 
 ## gate-targets: the targets `all` runs, one per line, read off PARALLEL as
 ## `all` reads it — the units the agent lane's final gate runs a runner each
-## (docs/agent-loop.md, the final gate's section).
+## (docs/agent-loop.md, the final gate's section). Into the file
+## SKELETON_GATE_OUT names, when it names one: what a project Makefile prints
+## while it is parsed, a `$(info …)`, goes to stdout, never into the list.
 gate-targets:
-	@printf '%s\n' $(PARALLEL)
+	$(need_parallel)
+	@printf '%s\n' $(PARALLEL) $(if $(SKELETON_GATE_OUT),> '$(SKELETON_GATE_OUT)')
 
-## gate-flags: the flags `all` runs its targets with — output sync where make
-## has it, and -j$(JOBS) — so a leg of the agent lane's final gate runs its
-## one target as `all` would, with nothing of the skeleton's in its variables.
-gate-flags:
-	@printf '%s\n' '$(OUTPUT_SYNC) -j$(JOBS)'
+# The one target `gate-unit` runs, from the environment and never passed on:
+# a command-line variable would reach the target through MAKEFLAGS, and an
+# exported one through its environment, where `make all` sets neither.
+unexport SKELETON_GATE_UNIT
+UNIT_PROBLEM = $(if $(filter-out 1,$(words $(SKELETON_GATE_UNIT)))$(findstring %,$(SKELETON_GATE_UNIT)),SKELETON_GATE_UNIT must name exactly one target PARALLEL lists,$(if $(filter $(SKELETON_GATE_UNIT),$(PARALLEL)),,SKELETON_GATE_UNIT names a target PARALLEL does not list))
+need_unit = $(if $(UNIT_PROBLEM),@printf '%s\n' '$(UNIT_PROBLEM)' >&2; exit 1)
 
-## doctor: is this clone set up? Exits 1 and prints the lines to run when not.
+## gate-unit: one target of `all`, named by the SKELETON_GATE_UNIT environment
+## variable, run as `all` runs it — through the same recursive $(MAKE), with
+## the same output sync and -j$(JOBS), so the target sees the MAKELEVEL and
+## MAKEFLAGS `all` gives it and no variable of the skeleton's. A leg of the
+## agent lane's final gate runs one this way.
+gate-unit:
+	$(need_parallel)
+	$(need_unit)
+	@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(SKELETON_GATE_UNIT)
+
+## doctor: is this clone set up? Fails when not — make exits 2 — printing the lines to run.
 ## Setup, not gate — deliberately outside `all` (AGENTS.md § Setup).
 doctor:
 	@fail=0; \
 	[ "$$(git config core.hooksPath)" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)"; fail=1; }; \
 	command -v jq >/dev/null 2>&1      || { echo "✗ jq missing: every .claude/hooks guard fails open"; fail=1; }; \
 	grep -q "block-secret-dump.py" .claude/settings.json 2>/dev/null || { echo "✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py — the secret-dump guard is installed and inert (docs/secret-dump-guard.md)"; fail=1; }; \
+	[ -z '$(PARALLEL_PROBLEM)' ] || { echo '✗ $(PARALLEL_PROBLEM)'; fail=1; }; \
 	command -v python3 >/dev/null 2>&1 || { echo "✗ python3 missing: dangerous-actions-blocker keeps only its false positives"; fail=1; }; \
 	(cd / && python3 -c 'import yaml') >/dev/null 2>&1 || { echo "✗ PyYAML missing (pip install pyyaml): make harness cannot check the agent workflows"; fail=1; }; \
 	.claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; }; \
@@ -112,6 +158,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/harness-linux.test.sh" \
 	"bash .github/scripts/run-parallel.test.sh" \
 	"bash .github/scripts/harness-shards.test.sh" \
+	"bash .github/scripts/skeleton-mk.test.sh" \
 	"bash .skeleton/sync.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
