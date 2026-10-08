@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# is-skeleton <dir>: exit 0 when <dir> is oss-skeleton itself, read off its
+# origin remote — never off a missing .skeleton/lock, since a template copy
+# has no lock either. The one test of it every suite shares, for the checks
+# that pin the skeleton's own shipped files and must not run in a project.
+case "$(git -C "${1:?usage: is-skeleton <dir>}" remote get-url origin 2>/dev/null)" in
+    *[/:]OSS-Ventures/oss-skeleton|*[/:]OSS-Ventures/oss-skeleton.git) exit 0 ;;
+esac
+exit 1

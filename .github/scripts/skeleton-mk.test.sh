@@ -3,7 +3,8 @@
 # that is empty, undefined or names `all` is refused by every target that
 # reads it — `all` without recursing into its own default goal, `gate-ready`
 # and `gate-targets` without calling an empty gate ready — and `doctor`
-# reports it; a filled PARALLEL, and the shipped Makefile, still work.
+# reports it; a filled PARALLEL, a Makefile with placeholders and the
+# project's own Makefile, whatever it holds, still work.
 # `gate-targets` writes the list into the file SKELETON_GATE_OUT names, apart
 # from what the Makefile prints while it is parsed; `gate-unit` runs the one
 # target SKELETON_GATE_UNIT names, and refuses any other.
@@ -29,6 +30,8 @@ EMPTY_MSG='PARALLEL is empty: list your gate targets in the Makefile — AGENTS.
 fixture() {
     mkdir -p "$TMP/$1"
     cp "$ROOT/skeleton.mk" "$TMP/$1/skeleton.mk"
+    mkdir -p "$TMP/$1/.github/scripts"
+    cp "$ROOT/.github/scripts/claude-md-imports" "$TMP/$1/.github/scripts/"
     printf '%s' "$2" > "$TMP/$1/Makefile"
 }
 
@@ -146,6 +149,65 @@ b" ]'
 inner "$TMP/filled" doctor
 check "filled PARALLEL: make doctor says nothing about it" '! grep -q "PARALLEL" <<<"$out"'
 
+# doctor and CLAUDE.md: Claude Code reads AGENTS.md only through its
+# @AGENTS.md import, so a CLAUDE.md without it — or none — is a ✗ line.
+CLAUDE_MSG='CLAUDE.md is missing or does not import @AGENTS.md'
+printf '# Our notes\n\nUse pnpm.\n' > "$TMP/filled/CLAUDE.md"
+inner "$TMP/filled" doctor
+check "make doctor fails on a CLAUDE.md that does not import @AGENTS.md" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "✗ $CLAUDE_MSG" <<<"$out"'
+rm "$TMP/filled/CLAUDE.md"
+inner "$TMP/filled" doctor
+check "…and on no CLAUDE.md at all" 'grep -qF "✗ $CLAUDE_MSG" <<<"$out"'
+printf '# Our notes\n\n@AGENTS.md\n\nUse pnpm.\n' > "$TMP/filled/CLAUDE.md"
+inner "$TMP/filled" doctor
+check "a CLAUDE.md importing @AGENTS.md among its own lines passes it (must remain allowed)" \
+    '! grep -q "CLAUDE.md" <<<"$out"'
+printf '# Our notes\n\n@./AGENTS.md\n' > "$TMP/filled/CLAUDE.md"
+inner "$TMP/filled" doctor
+check "…and so does one importing it as @./AGENTS.md" '! grep -q "CLAUDE.md" <<<"$out"'
+rm "$TMP/filled/CLAUDE.md"
+printf '# Rules\n' > "$TMP/filled/AGENTS.md"
+ln -s AGENTS.md "$TMP/filled/CLAUDE.md"
+inner "$TMP/filled" doctor
+check "…and a CLAUDE.md that is a symlink to AGENTS.md" '! grep -q "CLAUDE.md" <<<"$out"'
+rm "$TMP/filled/CLAUDE.md"
+printf '# Notes\n' > "$TMP/filled/OTHER.md"
+ln -s OTHER.md "$TMP/filled/CLAUDE.md"
+inner "$TMP/filled" doctor
+check "but not a symlink to another file without the import" 'grep -qF "✗ $CLAUDE_MSG" <<<"$out"'
+rm "$TMP/filled/CLAUDE.md" "$TMP/filled/OTHER.md" "$TMP/filled/AGENTS.md"
+
+# doctor and the gate's toolchain: a filled gate whose project.json installs
+# nothing on CI's runner is a · line; a profile with a step, or a gate still
+# unfilled, says nothing about it.
+TOOLCHAIN_MSG="base and gate profiles are empty"
+fixture unfilled "include skeleton.mk
+PARALLEL = a
+a:
+	\$(call todo,<a cmd>)
+"
+mkdir -p "$TMP/filled/.skeleton" "$TMP/unfilled/.skeleton"
+EMPTY_CONFIG='{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {}}'
+printf '%s\n' "$EMPTY_CONFIG" > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "make doctor notes a filled gate with empty base and gate profiles, as a · line" \
+    'grep -q "^· .*$TOOLCHAIN_MSG" <<<"$out"'
+printf '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"name": "x", "run": ["true"]}]}}}\n' \
+    > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…and says nothing once a profile holds a step (must remain allowed)" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
+for bad in '' '{' '{"version": 1}' '[]'; do
+    if [ -n "$bad" ]; then printf '%s\n' "$bad" > "$TMP/filled/.skeleton/project.json"; else rm -f "$TMP/filled/.skeleton/project.json"; fi
+    inner "$TMP/filled" doctor
+    check "…nor for a project.json that is ${bad:-missing}, which make harness reports instead" \
+        '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
+done
+printf '%s\n' "$EMPTY_CONFIG" > "$TMP/unfilled/.skeleton/project.json"
+inner "$TMP/unfilled" doctor
+check "…nor while the gate is still unfilled" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
+rm -rf "$TMP/filled/.skeleton"
+
 # A project Makefile printing while it is parsed: its words stay on stdout,
 # and the list in the file is PARALLEL alone.
 fixture noisy "include skeleton.mk
@@ -181,14 +243,54 @@ seen_unit=$(grep "^probe " <<<"$out")
 check "a target run by gate-unit sees what make all shows it: MAKELEVEL 1, no SKELETON_GATE_UNIT" \
     '[ "$seen_all" = "probe [1] [] [unset]" ] && [ "$seen_unit" = "$seen_all" ]'
 
-# The shipped Makefile: its PARALLEL is listed, and its gate is unready on the
-# placeholders, not on PARALLEL.
+# A Makefile still holding placeholders: gate-targets lists its PARALLEL,
+# and its gate is unready on the placeholders it runs, never on PARALLEL —
+# the shape the skeleton seeds, as a fixture, so a project that filled its
+# own Makefile in does not turn this suite red.
+fixture placeholder "include skeleton.mk
+PARALLEL = a b
+a:
+	@echo ran-a
+b:
+	\$(call todo,<b cmd>)
+c:
+	\$(call todo,<c cmd>)
+"
+inner "$TMP/placeholder" -s gate-targets
+check "a Makefile with placeholders: make gate-targets lists its PARALLEL" \
+    '[ "$rc" = 0 ] && [ "$(tr "\n" " " <<<"$out")" = "a b " ]'
+inner "$TMP/placeholder" -s gate-ready
+check "a Makefile with placeholders: make gate-ready is unready on the one PARALLEL runs, not on PARALLEL" \
+    '[ "$rc" != 0 ] && grep -q "still placeholders: b$" <<<"$out" && ! grep -q "PARALLEL" <<<"$out"'
+
+# The project's own Makefile, whatever it holds: gate-targets lists exactly
+# what make reads PARALLEL as, and gate-ready either passes silently or names
+# its placeholders. A property of any valid Makefile, never the skeleton's
+# shipped values — a project fills those in (docs/decisions.md).
+printf 'skeleton-mk-print-parallel:\n\t@printf "%%s\\n" $(PARALLEL)\n' > "$TMP/print.mk"
+inner "$ROOT" -s -f Makefile -f "$TMP/print.mk" skeleton-mk-print-parallel
+parallel=$out
 inner "$ROOT" -s gate-targets
-check "the shipped Makefile: make gate-targets lists its PARALLEL" \
-    '[ "$rc" = 0 ] && [ "$(tr "\n" " " <<<"$out")" = "harness-linux lint types coverage iac " ]'
+check "the project's Makefile: make gate-targets lists its PARALLEL" \
+    '[ "$rc" = 0 ] && [ -n "$out" ] && [ "$out" = "$parallel" ]'
 inner "$ROOT" -s gate-ready
-check "the shipped Makefile: make gate-ready is unready on its placeholders, not on PARALLEL" \
-    '[ "$rc" != 0 ] && grep -q "still placeholders" <<<"$out" && ! grep -q "PARALLEL" <<<"$out"'
+check "the project's Makefile: make gate-ready passes silently or names its placeholders, never PARALLEL" \
+    '{ [ "$rc" = 0 ] && [ -z "$out" ]; } || { [ "$rc" != 0 ] && grep -q "still placeholders" <<<"$out" && ! grep -q "PARALLEL" <<<"$out"; }'
+
+# The skeleton itself: the Makefile it seeds lists the Linux harness and the
+# gate steps, and its gate is unready on its placeholders, not on PARALLEL —
+# so a fresh clone runs the guards under Linux and never ships a green
+# unfilled gate. Only here: a project fills both in (docs/decisions.md).
+if bash "$HERE/is-skeleton" "$ROOT"; then
+    inner "$ROOT" -s gate-targets
+    check "the shipped Makefile: make gate-targets lists its PARALLEL" \
+        '[ "$rc" = 0 ] && [ "$(tr "\n" " " <<<"$out")" = "harness-linux lint types coverage iac " ]'
+    inner "$ROOT" -s gate-ready
+    check "the shipped Makefile: make gate-ready is unready on its placeholders, not on PARALLEL" \
+        '[ "$rc" != 0 ] && grep -q "still placeholders: lint types coverage iac$" <<<"$out" && ! grep -q "PARALLEL" <<<"$out"'
+else
+    echo "  skip the shipped Makefile's pins: not the skeleton's own checkout"
+fi
 
 echo "skeleton-mk: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

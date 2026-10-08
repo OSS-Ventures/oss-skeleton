@@ -72,6 +72,8 @@ check "every lock stamp is a full sha256" \
 check "the sync output lists new files too, not only a diff" 'grep -q "?? " "$TMP/out"'
 check "the lock names the source commit" \
     'grep -q "^source $(git -C "$TMP/skel" rev-parse HEAD)$" "$TMP/proj/.skeleton/lock"'
+check "a first sync ends with the steps it cannot take" \
+    'grep -q "first sync — next" "$TMP/out" && grep -q "git config core.hooksPath .githooks" "$TMP/out" && grep -q "§ Project in AGENTS.md" "$TMP/out" && grep -q "make doctor" "$TMP/out"'
 (cd "$TMP/proj" && .skeleton/sync --check >/dev/null 2>&1); rc=$?
 check "--check is green right after a sync" '[ $rc -eq 0 ]'
 
@@ -92,6 +94,7 @@ chmod 644 "$TMP/proj/AGENTS.md"
 SYNC "$TMP/proj"; rc=$?
 check "replacing the block keeps AGENTS.md's mode" '[ "$(ls -l "$TMP/proj/AGENTS.md" | cut -c1-10)" = "-rw-r--r--" ]'
 check "update succeeds" '[ $rc -eq 0 ]'
+check "a later sync does not repeat the first sync's steps (must remain allowed)" '! grep -q "first sync" "$TMP/out"'
 check "the listing of changed paths never shows the staging directory" '! grep -q "skeleton-sync" "$TMP/out"'
 check "but still lists the paths the update changed" 'grep -q "tools/hook.sh" "$TMP/out"'
 outside "$TMP/proj/AGENTS.md" > "$TMP/outside.after"
@@ -937,7 +940,7 @@ commit_all "$TMP/proj"
 printf 'all:\n\t@true\n' > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"
 check "a Makefile without the include is told it needs a PARALLEL too" \
-    'grep -q "include skeleton.mk" "$TMP/out" && grep -q "define PARALLEL" "$TMP/out"'
+    'grep -q "include skeleton.mk" "$TMP/out" && grep -q "set PARALLEL = " "$TMP/out"'
 printf 'include skeleton.mk\nPARALLEL = lint test\n\ntest:\n\t@true\n' > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"
 check "a Makefile with both is neither flagged nor listed for a hand diff" \
@@ -964,14 +967,62 @@ printf 'tweak\n' >> "$TMP/skel/tools/hook.sh" && commit_all "$TMP/skel"
 SYNC "$TMP/proj"
 check "and not listed again once the skeleton's Makefile has not changed since (must remain allowed)" '! grep -q "Makefile" "$TMP/out"'
 
+# The first-run Makefile message names only what is there: the targets
+# skeleton.mk defines that this Makefile defines too, and the PARALLEL its
+# own gate steps make, never test, coverage asked for when it is missing.
+make_skeleton; make_project
+printf '.PHONY: all doctor harness gate-ready\n' > "$TMP/skel/skeleton.mk" && commit_all "$TMP/skel"
+printf 'all: lint test\ndoctor:\n\t@true\nlint:\n\t@true\ntest:\n\t@true\nHARNESS := x\n' > "$TMP/proj/Makefile"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a Makefile without the include is told to delete only the clashing targets it has" \
+    'grep -qx "      delete its targets skeleton.mk now defines: all doctor" "$TMP/out"'
+check "…and which PARALLEL to set: its gate steps, coverage asked for, never test" \
+    'grep -qF "set PARALLEL = harness-linux lint, plus a coverage target" "$TMP/out" && grep -qF "never test" "$TMP/out"'
+commit_all "$TMP/proj"
+printf 'lint:\n\t@true\ncoverage:\n\t@true\n' > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a Makefile with no clashing target is told nothing to delete, and coverage is not asked for (must remain allowed)" \
+    '! grep -q "delete its targets" "$TMP/out" && grep -qF "set PARALLEL = harness-linux lint coverage — never test" "$TMP/out"'
+commit_all "$TMP/proj"
+printf 'LINT := ruff\nlint := ruff\nall ::= x\ntypes += mypy\ncoverage:\n\t@true\n' > "$TMP/proj/Makefile" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a variable assigned with :=, ::= or += is no target: neither hinted nor told to delete" \
+    'grep -qF "set PARALLEL = harness-linux coverage — never test" "$TMP/out" && ! grep -q "delete its targets" "$TMP/out"'
+
+# CLAUDE.md: the project's, but Claude Code reads AGENTS.md only through its
+# @AGENTS.md import — said so when it is missing, quiet when it is there.
+make_skeleton; make_project
+printf 'seeded CLAUDE.md\n' >> "$TMP/skel/.skeleton/manifest"
+mkdir -p "$TMP/skel/.github/scripts" && cp "$ROOT/.github/scripts/claude-md-imports" "$TMP/skel/.github/scripts/"
+printf '@AGENTS.md\n' > "$TMP/skel/CLAUDE.md" && commit_all "$TMP/skel"
+printf '# Our notes\n\nUse pnpm.\n' > "$TMP/proj/CLAUDE.md" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a project CLAUDE.md without @AGENTS.md is named for that, not for a hand diff" \
+    'grep -q "CLAUDE.md does not import @AGENTS.md" "$TMP/out" && ! grep -qF "CLAUDE.md'"'"' | diff" "$TMP/out"'
+commit_all "$TMP/proj"
+printf '# Our notes\n\n@AGENTS.md\n' > "$TMP/proj/CLAUDE.md" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "one that imports it is neither flagged nor listed (must remain allowed)" \
+    '! grep -q "CLAUDE.md" "$TMP/out"'
+commit_all "$TMP/proj"
+printf '# Our notes\n\n@./AGENTS.md\n' > "$TMP/proj/CLAUDE.md" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "nor one importing it as @./AGENTS.md (must remain allowed)" '! grep -q "CLAUDE.md does not import" "$TMP/out"'
+commit_all "$TMP/proj"
+rm "$TMP/proj/CLAUDE.md" && ln -s AGENTS.md "$TMP/proj/CLAUDE.md" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "nor a CLAUDE.md that is a symlink to AGENTS.md (must remain allowed)" '! grep -q "CLAUDE.md does not import" "$TMP/out"'
+commit_all "$TMP/proj"
+printf '# Notes\n' > "$TMP/proj/notes.md"
+rm "$TMP/proj/CLAUDE.md" && ln -s notes.md "$TMP/proj/CLAUDE.md" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "but a symlink to another file without the import is named, as doctor names it" \
+    'grep -q "CLAUDE.md does not import @AGENTS.md" "$TMP/out"'
+
 # Which repository is the skeleton is read off its remote, never off a missing
 # lock: a template copy has no lock either, and its own files would fail this.
-is_skeleton() {
-    case "$(git -C "$1" remote get-url origin 2>/dev/null)" in
-        *[/:]OSS-Ventures/oss-skeleton|*[/:]OSS-Ventures/oss-skeleton.git) return 0 ;;
-    esac
-    return 1
-}
+is_skeleton() { bash "$ROOT/.github/scripts/is-skeleton" "$1"; }
 make_project; git -C "$TMP/proj" remote add origin git@github.com:OSS-Ventures/my-app.git
 check "a template copy is not taken for the skeleton" '! is_skeleton "$TMP/proj"'
 git -C "$TMP/proj" remote set-url origin https://github.com/OSS-Ventures/oss-skeleton

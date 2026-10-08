@@ -92,6 +92,17 @@ gate-unit:
 	$(need_unit)
 	@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(SKELETON_GATE_UNIT)
 
+# Claude Code reads AGENTS.md only through CLAUDE.md's `@AGENTS.md` import: a
+# project's own CLAUDE.md without it leaves every rule unloaded, silently.
+# The rule, a symlink to AGENTS.md included, is .github/scripts/claude-md-imports.
+CLAUDE_MD_PROBLEM = CLAUDE.md is missing or does not import @AGENTS.md — Claude Code never loads this repo's rules: add a line holding @AGENTS.md to it (AGENTS.md § Which agents this supports)
+# A filled gate whose CI runner installs nothing: gate.yml's gate job and the
+# lane's final gate run `make all` after project.json's base and gate profiles
+# alone. Exit 3 when both are empty; a project.json missing or not the
+# schema raises, exits 1 and says nothing here — make harness reports it.
+NO_GATE_TOOLCHAIN = { python3 -c 'import json, sys; p = json.load(open(".skeleton/project.json"))["toolchain"]["profiles"]; sys.exit(0 if p.get("base") or p.get("gate") else 3)' 2>/dev/null; [ $$? -ne 3 ]; }
+NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json's base and gate profiles are empty: CI runs make all on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (AGENTS.md § Port the skeleton into a project)
+
 ## doctor: is this clone set up? Fails when not — make exits 2 — printing the lines to run.
 ## Setup, not gate — deliberately outside `all` (AGENTS.md § Setup).
 doctor:
@@ -100,11 +111,13 @@ doctor:
 	command -v jq >/dev/null 2>&1      || { echo "✗ jq missing: every .claude/hooks guard fails open"; fail=1; }; \
 	grep -q "block-secret-dump.py" .claude/settings.json 2>/dev/null || { echo "✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py — the secret-dump guard is installed and inert (docs/secret-dump-guard.md)"; fail=1; }; \
 	[ -z '$(PARALLEL_PROBLEM)' ] || { echo '✗ $(PARALLEL_PROBLEM)'; fail=1; }; \
+	bash .github/scripts/claude-md-imports . || { echo "✗ $(CLAUDE_MD_PROBLEM)"; fail=1; }; \
 	command -v python3 >/dev/null 2>&1 || { echo "✗ python3 missing: dangerous-actions-blocker keeps only its false positives"; fail=1; }; \
 	(cd / && python3 -c 'import yaml') >/dev/null 2>&1 || { echo "✗ PyYAML missing (pip install pyyaml): make harness cannot check the agent workflows"; fail=1; }; \
 	.claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; }; \
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
 	[ -z "$(filter-out $(PARALLEL),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL),$(UNFILLED))"; \
+	[ -n "$(UNFILLED_IN_GATE)$(PARALLEL_PROBLEM)" ] || $(NO_GATE_TOOLCHAIN) || echo "· $(NO_GATE_TOOLCHAIN_MSG)"; \
 	[ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep"; \
 	.claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here"; \
 	[ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC"; \
@@ -166,6 +179,8 @@ HARNESS_SUITES = \
 	".skeleton/sync --check" \
 	"bash .github/scripts/check-doc-links.test.sh" \
 	"bash .github/scripts/verify-action-pins.test.sh" \
+	"bash .github/scripts/ruff-check.test.sh" \
+	"bash .github/scripts/ruff-check" \
 	"python3 -I .github/scripts/check-doc-links.py" \
 	"bash .claude/bin/docs-check"
 
