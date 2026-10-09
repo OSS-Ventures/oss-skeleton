@@ -345,3 +345,23 @@ pull request's root would otherwise run there), the workflow suite runs from
 The suite asserts each of these, so a future fix has to update a test rather
 than discover the gap. Run it and read the count off its last line:
 `bash .claude/hooks/dangerous-actions-blocker.test.sh`.
+
+## Why the hooks are few and tokenised
+
+`AGENTS.md` § Hooks caps the Claude Code hooks at three, each one blocking or
+deciding something, because a hook runs a subprocess on every matching tool
+call and one that only prints is a tax on every call. The third earned its
+place by that test: `block-secret-dump.py` refuses a command that could print a
+credential file, because whatever a command prints lands in the transcript. Two
+were removed for failing it: a nudge that docs precede review, and a formatter
+resolving `prettier` and friends from `PATH` — a globally-installed formatter
+disagreeing with the version a project pins is diff churn, which is why
+formatting belongs in `make lint` or `.githooks/pre-commit`, where the pinned
+tool runs.
+
+**A guard that fires on prose fires hardest on whoever is documenting the rule,
+and what it teaches is rewording rather than compliance.** That is why the Bash
+checks are tokenised: each reads the **command word and its operands**, so a
+pattern quoted in a message or a heredoc is not a match, and `rm -rf /tmp/x` is
+not `rm -rf /`. The completeness target those checks are held to is
+§ The bounded completeness target, above.

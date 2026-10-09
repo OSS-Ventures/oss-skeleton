@@ -177,7 +177,8 @@ bash_case block 'git -c core.gitProxy=/tmp/evil fetch origin'
 # branch, copying one, reusing a message. Scanning every token for `-c` refused
 # `git switch -c <branch>`, which is pipeline step 1's own first instruction
 # ("Always branch"), and taught the agent to reach for `git checkout -b`.
-# AGENTS.md § Hooks: what a guard like that teaches is rewording, not compliance.
+# docs/guards.md § Why the hooks are few and tokenised: what a guard like that
+# teaches is rewording, not compliance.
 #
 # Two inputs, per § Review cycle. The ones that must STILL be blocked first —
 # including the command carrying BOTH a global `-c` and a subcommand `-c`, which

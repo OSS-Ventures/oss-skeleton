@@ -30,8 +30,10 @@ pull request body the lane posts, the only text that closes an issue.
 
     python3 -I .github/agent-plan-epic single <agent-dir> <out-dir>
         In `body`, after a single-issue implementer. Env: ISSUE_NUMBER, FINISHED, MODEL_OUTCOME,
-        STOP_REASON, REPRODUCTION; no token, no network. Writes <out-dir>/pr-body.md: the lane's block closing
-        the event's issue — the only `Closes` the pull request carries — then the implementer's body.
+        STOP_REASON, REPRODUCTION, ISSUE_BODY; no token, no network. Writes <out-dir>/pr-body.md: the lane's
+        block closing the event's issue — the only `Closes` the pull request carries — then the implementer's
+        body. When ISSUE_BODY lists `### Owns`, the block also names the paths <agent-dir>/agent.patch writes
+        beyond it, read with git against the checkout's HEAD (owns_note); it refuses nothing.
 
     python3 -I .github/agent-plan-epic attribution <patch> <plan>
         After every referee, on each candidate patch, with no token: `lots`' attribution and nothing
@@ -1376,6 +1378,94 @@ def attribution(argv):
     return 0
 
 
+# A test beside the file it tests: owning the file owns its test, as an issue's "their colocated tests"
+# bullet says in prose this cannot parse. The common shapes, not every language's.
+COLOCATED_TEST = re.compile(r"^(?P<stem>.+?)(?:_test\.go|\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)|_test\.py)$")
+COLOCATED_SOURCE_EXT = {".go": (".go",), ".py": (".py",)}
+OUTSIDE_SHOWN = 20
+
+
+def colocated_owner(path):
+    """The files a colocated test may test: `x_test.go` → `x.go`, `x_test.py` → `x.py`, `x.test.ts` or
+    `x.spec.ts` → `x.ts`, `x.tsx`, `x.js`, `x.jsx`, `x.mjs` and `x.cjs`. Empty for any other path."""
+    m = COLOCATED_TEST.match(path)
+    if not m:
+        return ()
+    stem = m.group("stem")
+    ext = os.path.splitext(path)[1]
+    return tuple(stem + e for e in COLOCATED_SOURCE_EXT.get(ext, (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")))
+
+
+def outside_owns(issue_body, changes):
+    """(the paths the patch writes that no `### Owns` entry of the issue covers, nor names as the file of a
+    colocated test; how many entries were outside the grammar and not compared). None when the issue lists
+    no Owns entry in the grammar, which leaves nothing to compare against; an entry outside it is said on
+    stderr, so an Owns ignored whole does not drop the note in silence."""
+    owns, ignored = [], 0
+    for entry in owned_paths(issue_body):
+        problem = owns_problem(entry, ())
+        if problem:
+            sys.stderr.write("owns note: an entry is ignored: %s\n" % problem)
+            ignored += 1
+        else:
+            owns.append(entry)
+    if not owns:
+        return None
+
+    def covered(path):
+        return any(owns_path(e, path) for e in owns)
+
+    return (sorted({path for _status, path in changes
+                    if not covered(path) and not any(covered(f) for f in colocated_owner(path))}), ignored)
+
+
+def owns_note(issue_body, agent_dir):
+    """The lane's note naming where the patch wrote beyond the issue's `### Owns`, for the reader of the diff.
+    It refuses nothing: the write boundary already held every path to what the lane may write, and an issue's
+    Owns is a brief, not a boundary. Read off the patch as publish enumerates it, never off the model's text;
+    paths are the model's, so only ones made of path characters are shown. No Owns, or a patch that cannot be
+    read here, leaves no note — the latter said on stderr, since publish refuses such a patch anyway."""
+    if not owned_paths(issue_body):
+        return []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            changes = assembled_changes(agent_dir / "agent.patch", os.path.join(tmp, "single.idx"))
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        sys.stderr.write("owns note: the patch could not be read (%s), so no note\n" % type(exc).__name__)
+        return []
+    if changes is None:
+        sys.stderr.write("owns note: the patch does not apply to the base, so no note\n")
+        return []
+    compared = outside_owns(issue_body, changes)
+    if not compared or not compared[0]:
+        return []
+    outside, ignored = compared
+    shown = ["`%s`" % p if SHOWN_PATH.fullmatch(p) else UNSHOWN_PATH for p in outside[:OUTSIDE_SHOWN]]
+    more = len(outside) - len(shown)
+    listed = ", ".join(shown)
+    tail, tail_fr = ((" and %d more" % more, " et %d de plus" % more) if more > 0 else ("", ""))
+    # Entries the grammar could not read were not compared, so a path here may be one of them: the note
+    # then says so, rather than that the issue did not list it.
+    if ignored:
+        why = ("%d `### Owns` %s not in the grammar and %s not compared, so a path here may be one the issue "
+               "meant; read them against its Owns" % (ignored, "entry was" if ignored == 1 else "entries were",
+                                                       "was" if ignored == 1 else "were"))
+        why_fr = ("%d %s du `### Owns` hors de la grammaire n'%s pas été %s, donc un chemin ici est peut-être "
+                  "l'un de ceux que l'issue visait : à lire avec son Owns"
+                  % (ignored, "entrée" if ignored == 1 else "entrées", "a" if ignored == 1 else "ont",
+                     "comparée" if ignored == 1 else "comparées"))
+    else:
+        why = "the issue did not list them, so read them as a change it did not ask for"
+        why_fr = "l'issue ne les listait pas : à lire comme un changement qu'elle ne demandait pas"
+    return ["", "> [!NOTE]",
+            "> **Written outside the issue's `### Owns`** (read off the patch by the lane, not by the model): "
+            "%s%s. Nothing refused them — each is inside what the lane may write — but %s." % (listed, tail, why),
+            ">",
+            "> **Écrit hors du `### Owns` de l'issue** (lu sur le patch par le lane, pas par le modèle) : "
+            "%s%s. Rien ne les a refusés — chacun est dans ce que le lane peut écrire — mais %s."
+            % (listed, tail_fr, why_fr)]
+
+
 def single(argv):
     """One issue, one pull request that closes it: the number is the event's, never the model's, and the
     model's own keywords close nothing. Reads only <agent-dir>/pr-body.md; no token, no network."""
@@ -1392,6 +1482,7 @@ def single(argv):
     lane += [ATTRIBUTION % ("Issue", number), "",
              "Refs #%d — %s, so it is not closed by this pull request" % (number, NOT_FINISHED)
              if state else "Closes #%d" % number]
+    lane += owns_note(os.environ.get("ISSUE_BODY", ""), agent_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "pr-body.md").write_text(pr_body(lane, model), encoding="utf-8")
     return 0
