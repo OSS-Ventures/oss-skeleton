@@ -162,12 +162,12 @@ def has_content(lines):
 
 def duplicate_reproduction(body):
     """More than one exact `## Reproduction`, refused by route: its awk adds them up, section() reads one."""
-    return sum(bool(EXACT_REPRODUCTION.match(l)) for l in (body or "").replace("\r", "").split("\n")) > 1
+    return sum(bool(EXACT_REPRODUCTION.match(ln)) for ln in (body or "").replace("\r", "").split("\n")) > 1
 
 
 def empty_reproduction(body):
     """An exact `## Reproduction` with nothing under it, which route refuses."""
-    return (any(EXACT_REPRODUCTION.match(l) for l in (body or "").replace("\r", "").split("\n"))
+    return (any(EXACT_REPRODUCTION.match(ln) for ln in (body or "").replace("\r", "").split("\n"))
             and not has_content(section(body, "Reproduction", 2)))
 
 
@@ -530,7 +530,8 @@ def decide(epic_number, epic_body, children, issues, outside, labeled_at, heads,
     hints = task_hints(epic_body)
     # The checklist's order is the plan's: the cap and a clash keep the earlier line.
     rank = {n: i for i, n in enumerate(hints)}
-    in_order = lambda numbers: sorted(numbers, key=lambda n: (rank.get(n, len(rank)), n))
+    def in_order(numbers):
+        return sorted(numbers, key=lambda n: (rank.get(n, len(rank)), n))
     skipped, candidates = [], {}
     integrator = pattern_lines(INTEGRATOR_PATHS)
 
@@ -741,8 +742,8 @@ def ref(skipped):
 
 def plan_summary(epic, lots, skipped):
     rows = ["### Epic #%d" % epic, "", "| lot | wave | RED run owed | owns |", "|---|---|---|---|"]
-    rows += ["| #%d | %d | %s | %s |" % (l["issue"], l["wave"], "yes" if l["reproduction"] else "no",
-                                          ", ".join("`%s`" % p for p in l["owns"])[:200]) for l in lots]
+    rows += ["| #%d | %d | %s | %s |" % (ln["issue"], ln["wave"], "yes" if ln["reproduction"] else "no",
+                                          ", ".join("`%s`" % p for p in ln["owns"])[:200]) for ln in lots]
     if skipped:
         rows += ["", "**Skipped:**", ""] + ["- %s — %s" % (ref(s), s["reason"]) for s in skipped]
     return "\n".join(rows) + "\n"
@@ -850,12 +851,12 @@ def route(argv):
                       for kind, path in reserved(entries)]}, indent=2) + "\n", encoding="utf-8")
     write_output({
         "epic": "true",
-        "lots": " ".join(str(l["issue"]) for l in lots),
-        "red_lots": " ".join(str(l["issue"]) for l in lots if l["reproduction"]),
-        "lot_shas": " ".join("%d:%s" % (l["issue"], l["body_sha256"]) for l in lots),
+        "lots": " ".join(str(ln["issue"]) for ln in lots),
+        "red_lots": " ".join(str(ln["issue"]) for ln in lots if ln["reproduction"]),
+        "lot_shas": " ".join("%d:%s" % (ln["issue"], ln["body_sha256"]) for ln in lots),
     })
     write_summary(plan_summary(number, lots, skipped))
-    print("epic #%d: building %s" % (number, ", ".join("#%d" % l["issue"] for l in lots)))
+    print("epic #%d: building %s" % (number, ", ".join("#%d" % ln["issue"] for ln in lots)))
     return 0
 
 
@@ -1057,7 +1058,7 @@ def epic_left_open(plan, epic_dir, closes):
         return unreadable_reason("current", unreadable)
     if foreign:
         return FOREIGN_SUB
-    planned = [l["issue"] for l in plan.get("lots") or []] + [s["issue"] for s in plan.get("skipped") or []]
+    planned = [ln["issue"] for ln in plan.get("lots") or []] + [s["issue"] for s in plan.get("skipped") or []]
     listed = sorted((set(labelled) | set(planned) | set(current) | set(subs)) - {plan["epic"]})
     if not listed:
         return "it lists no issue"
@@ -1172,7 +1173,7 @@ def reserving_lot(path, deny):
 
 def claim_problem(lot, path, plan, integrator, deny):
     """Why a well-formed claim is not one this lane honours, or None."""
-    built = {l["issue"] for l in plan["lots"]}
+    built = {ln["issue"] for ln in plan["lots"]}
     known = built | {s["issue"] for s in plan.get("skipped") or [] if not s.get("repo")}
     if lot not in known:
         return "names an issue that is not a lot of this epic"
@@ -1184,7 +1185,7 @@ def claim_problem(lot, path, plan, integrator, deny):
         return "claims an integrator path (.github/agent-integrator-paths)"
     if owns_problem(path, integrator):
         return "claims a path outside the `### Owns` grammar"
-    if any(covers(o, path) for l in plan["lots"] for o in l["owns"]):
+    if any(covers(o, path) for ln in plan["lots"] for o in ln["owns"]):
         return "claims a path a lot's `### Owns` already covers"
     if reserving_lot(path, deny) is not None:
         return "claims a path a lot not built in this run owns"
@@ -1289,7 +1290,7 @@ def lots(argv):
     skipped = plan.get("skipped") or []
     missing = [(ref(s), s["reason"]) for s in skipped if s["reason"] != "closed"]
     missing += [("#%d" % n, why) for n, why in untouched]
-    lane = unfinished_note(state, any(l.get("reproduction") for l in plan["lots"]), True) if state else []
+    lane = unfinished_note(state, any(ln.get("reproduction") for ln in plan["lots"]), True) if state else []
     lane += partial_caution(missing)
     lane += [ATTRIBUTION % ("Epic", plan["epic"]), ""]
     lane += ["Closes #%d" % n for n in closes]

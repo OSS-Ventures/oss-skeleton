@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# claude-md-imports <dir>: exit 0 when <dir>/CLAUDE.md makes Claude Code load
+# AGENTS.md — a symlink to AGENTS.md, or a file (a symlink elsewhere
+# included) holding an `@AGENTS.md` or `@./AGENTS.md` import. The one rule
+# make doctor and .skeleton/sync both apply.
+f="${1:?usage: claude-md-imports <dir>}/CLAUDE.md"
+if [ -L "$f" ]; then
+    case "$(readlink "$f")" in AGENTS.md|./AGENTS.md) exit 0 ;; esac
+fi
+grep -qsE '(^|[[:space:]])@(\./)?AGENTS\.md([[:space:]]|$)' "$f"
