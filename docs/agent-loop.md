@@ -175,8 +175,8 @@ fresh clone ships the workflow inert, on purpose, and needs:
    longer opens a pull request with it.
 5. **The toolchain, in `.skeleton/project.json`.** Every job that runs the
    project's code gets its setup from one file, rendered into the workflows by
-   `make skeleton-render` (`AGENTS.md` § Port the skeleton into a project;
-   schema v1 is the header of `.skeleton/render`). Its `toolchain.profiles`
+   `make skeleton-render` (`docs/sync.md` § `project.json`; schema v1 is the
+   header of `.skeleton/render`). Its `toolchain.profiles`
    hold lists of steps — `{"run": ["line", …], "cwd": "rel/path"}` or
    `{"uses": "owner/action", "sha": "<40 hex>", "tag": "vX", "with": {…}}` —
    per role, and each job renders `base` followed by its role's profile:
@@ -439,7 +439,7 @@ write token for it to find.
 | `body` | nothing — a checkout with no persisted credential | one `python3 -I .github/agent-plan-epic single` over a checkout of the parent the synthesis decided, the candidate it chose and the event's issue number | `contents: read` |
 | `publish` | `AGENT_APP_PRIVATE_KEY`, through the `agent-lane` environment; the App token it mints, handed to the push and `gh pr create` only; its own token for the rest | the git subcommands `GIT_ALLOWED` names in the structural suite plus the exact fetch and guard extraction it pins (`MAIN_FETCH`, `GUARD_EXTRACT`), the `gh` ones `GH_ALLOWED` names — the synthesis posted with `gh pr comment` —, `agent-neutralise`, the guards copied from `PARENT`, and the token action | `contents: read`, `pull-requests: write`; the App token: contents and pull requests write |
 | `verify-ci` | its own token | `gh run list` on `gate.yml`, polled; no checkout, no action | `actions: read` |
-| `report` | nothing else | `gh issue comment` and `gh issue edit --remove-label`; `GH_REPO` because it has no checkout | `issues: write` |
+| `report` | nothing else | `gh issue edit --remove-label`, then `gh issue comment`, on every outcome (§ Caps); `GH_REPO` because it has no checkout | `issues: write` |
 | `agent-warmup.yml` | the four token slots | the picker in `--probe-only` | `contents: read` |
 | `close-done-issues.yml` `close` | its own token | a sparse checkout of the default branch's `agent-close-done-issues`, `agent-plan-epic` and `agent-neutralise`, with no persisted credential; one `python3 -I` call per mode, the pull request body on stdin; no model | `contents: read`, `issues: write` |
 | `agent-resync.yml` `lanes` | its own token | `gh repo view` and `gh pr list`; no checkout, no action | `pull-requests: read` |
@@ -553,11 +553,14 @@ implementer).
   recognises in Bash — reading outside the checkout. Without it `Read` reaches
   `/proc/self/environ`, the model's own credential. It fences the model's
   tools, **not** code a granted test command runs.
-- **`--max-turns 150`.** It was 40 until a live run finished its work in 43
+- **`--max-turns 300`.** It was 40 until a live run finished its work in 43
   turns and the action failed it for exceeding the cap, throwing a complete
   patch away; then 80 until a live run, on the review model with a
   RED run owed, stopped at 81 of 80 with its patch complete but no RED run and
-  no body. The model step's own 30-minute limit still bounds it. A run past its
+  no body; then 150, until features grew past it and a downstream-project referee ended
+  at 151 of 150 — every cap of 150 went to 300 together, the read-only
+  readers to 150, the orchestrator keeping 400 (§ Caps).
+  The model step's own 70-minute limit still bounds it. A run past its
   cap with no RED run still opens as an unfinished draft: no body is composed
   for it, since the RED run is the only proof the bug was reproduced. The action
   still fails a run that ends normally past the cap, so such a run — a failed
@@ -878,11 +881,12 @@ before the model runs, since the model may write anywhere in it, and run only
 from those copies.
 
 - **The grant is `--restricted --strict-mcp-config`**, read-only, with one
-  read-only sub-agent it may hand parts of a large patch to, 150 turns and a
-  50-minute model step in a 60-minute job — § The review grant has all of it,
-  and what a review that did not finish leaves. The 150 turns are sized for an
-  epic's assembled diff, after a live review of a five-lot diff finished in 67
-  turns against a cap of 60 and the action threw the finished review away.
+  read-only sub-agent it may hand parts of a large patch to, 300 turns and a
+  100-minute model step in a 210-minute job — § The review grant has all of it,
+  and what a review that did not finish leaves. The cap went to 150 after a
+  live review of a five-lot diff finished in 67 turns against a cap of 60 and
+  the action threw the finished review away, and to 300 with every other cap
+  of the lane (§ Caps).
 - **It authenticates on the slot `route` picked**, or the key, like every
   Claude job of the run (§ Subscription token rotation). No review job holds a
   write token.
@@ -995,7 +999,7 @@ reviewer reading the whole of a large patch runs out of turns. So each review
 delegates the way `agent-epic` does:
 
 - **`--agents` defines exactly one sub-agent, `patch-reader`**: the review
-  model at `high`, at most 80 turns, tools exactly `Read`, `Glob` and `Grep`,
+  model at `high`, at most 150 turns, tools exactly `Read`, `Glob` and `Grep`,
   and a prompt that reports its findings to the reviewer as its reply and
   writes and changes nothing. The reviewer stays the only writer of
   `envelope.json` and `review.md`; the suite pins the definition whole.
@@ -1022,16 +1026,17 @@ delegates the way `agent-epic` does:
   the downstream-project's — the threshold sized from its single-reviewer runs, the cap
   from the run above — not measured here. The cap is a trade: a part's size
   is no longer bounded, so a very large patch hands each of the six readers a
-  larger range within the same 80 turns. A reader is told to name any part of
+  larger range within the same 150 turns. A reader is told to name any part of
   its range it did not read, and the reviewer reads itself any part whose
   reader failed.
 
 **A review that did not finish says so.** The model step carries
-`continue-on-error` and a 50-minute limit of its own — up from 45, since a
-delegated review is two passes in series, the readers and then the reviewer's
-check of their findings — in a 110-minute job that holds it, the one retry on
-the alternate slot at the same limit (§ Subscription token rotation), and the
-salvage margin, so the steps after it still run.
+`continue-on-error` and a 100-minute limit of its own — more than its own 300
+turns need at the rate § Caps measures, since a delegated review is two passes
+in series, the readers and then the reviewer's check of their findings, and
+the readers' turns run in its wall time — in a 210-minute job that holds it,
+the one retry on the alternate slot at the same limit (§ Subscription token
+rotation), and the salvage margin, so the steps after it still run.
 The implementer's `finished` step follows, byte for byte: `true` for the
 runner's `success`, or for a `failure` whose own result is exactly `success`,
 which is how the action reports a run that ended past `--max-turns`
@@ -1056,7 +1061,7 @@ tools; the model credential is in the environment, which no file tool reaches.
 **`referee-c<n>` gives the main agent's role to a sandboxed run of the review
 model.** It copies `agent`'s sandbox: `contents: read`, the project's toolchain
 block, `agent`'s grant entry for entry and its read fence, on the review model,
-with no git command, 150 turns, and a 35-minute model step in a 50-minute job.
+with no git command, 300 turns, and a 70-minute model step in an 85-minute job.
 It applies the previous candidate — the
 implementer's patch in cycle 1 — to the base, reads every finding of the cycle
 (both envelopes and the verdicts in cycle 1, the one review-model envelope
@@ -1078,14 +1083,15 @@ for a finished run; one that did not finish fails the job at its last step, its
 candidate unassembled, and `final-verify` takes the last good one. The cap was
 100 until a live run where `referee-c1` finished its work
 in 104 turns, the action failed the step, and with no salvage the candidate was
-never assembled.
+never assembled; then 150, until a downstream-project `referee-c1` ended at 151 of 150
+with its candidate unassembled (§ Caps).
 
 **A referee may delegate its reading, to one reader and nothing else.** A
 downstream-project referee ended at 151 turns of 150 on a nine-lot epic, its candidate
 unassembled. So past eight findings, or a candidate over 3000 lines, it groups
 the findings by the files they name, at most six groups, and hands each to a
 `finding-reader` in one message: a sub-agent defined in `--agents` on the
-review model at `high`, 80 turns, with the file tools alone, which checks each
+review model at `high`, 150 turns, with the file tools alone, which checks each
 finding against the code and reports a verdict with its evidence, and writes,
 runs and changes nothing. The referee checks every verdict before it acts — a
 reader's verdict is a claim like the finding — settles itself any finding whose
@@ -1098,6 +1104,36 @@ grant are set both in its `settings`, beside the read fence — a referee runs
 without `--restricted`, so the file loads — and on its model step, as the
 reviews carry them. `conflict-resolve` spawns none: the same Agent list, with
 no reader defined. The suite pins all of it as equalities.
+
+**The shell returns to the checkout root after every command.**
+`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`, `agent-epic`'s fourth variable,
+is set on each referee and on `conflict-resolve`, in `settings` and on the
+model step alike, so a `cd` one command made never leaks into the next: a
+downstream-project `referee-c1` had 11 commands denied, issued from the directory an
+earlier `cd` had left it in, and a grant's prefix matches the command as
+typed, not where it runs. The harness pins it in both places.
+
+**A referee runs only the tests it touched, then the checks tests do not
+make.** A downstream-project referee ran the whole front-end suite twice, its typecheck
+three times, the build and the lint, and another ran its whole test suites
+repeatedly — turns and minutes spent re-proving what comes later anyway:
+`final-verify` runs every suite and the whole gate on the whole tree before
+publish (§ The final gate, on the default branch being published), after any
+further review cycle and, for `conflict-resolve`, after `review-conflict`. So
+each referee's and `conflict-resolve`'s prompt says, while fixing, to run
+only the tests of the files and packages changed — the granted test command,
+given those files or packages — never a whole suite where the command can be
+scoped, and never a lint over the whole tree; and, before finishing, the
+checks a targeted test does not make: each granted build command, and each
+granted lint command on the files changed. A targeted test checks no type and
+compiles none of the code that imports what changed, and a candidate red at
+`final-verify` costs every fix of its cycle — the fallback gates the
+implementer's patch, and the conflict path has no fallback at all. Which
+commands those are is the project's, in `.skeleton/project.json`'s
+`command_permissions`; with none granted, the referee has nothing to run. The
+implementers keep the plain "run the build and the lint before you finish",
+since their candidate is reviewed before any gate runs. The harness pins the
+sentence in all four prompts.
 
 **No command beyond `agent`'s grant — not even `make check-docs`.** Every
 command a referee or `conflict-resolve` may run comes from
@@ -1583,6 +1619,9 @@ What a sync cannot bring:
 `agent-resync.yml` and `close-done-issues.yml` carry no toolchain and are
 owned, so they arrive whole. The seeded data files — the allowlists, the class
 map — still arrive as a hand diff when the skeleton's copy moves on.
+What else a sync prints — an edit to an owned file it put back, and the
+fields the skeleton's § Project gained that the project's lacks — is
+`docs/sync.md` § What a sync says.
 
 ## Posted content
 
@@ -1631,6 +1670,28 @@ several pull requests is an epic**, one issue per lot, which is what
 `/specify` writes. `AGENTS.md` step 9's `Refs` rule is for pull requests a
 human opens. A run that did not finish writes `Refs #<n>` instead (§ Salvaging
 an unfinished run).
+
+**A write beyond the issue's `### Owns` is named, never refused.** When the
+issue lists `### Owns`, `single` compares the paths the patch writes — read off
+the patch against the checkout, as `publish` enumerates them, never off the
+model's text — with it, and a patch that strays beyond it gets a `> [!NOTE]`
+in the lane's block, in English and French, naming each such path: twenty at
+most, the rest counted, and a path outside the safe character set replaced by
+a placeholder. A directory entry covers what is under it, and an owned file
+covers its colocated test (`x_test.go`, `x_test.py`, `x.test.ts`, `x.spec.ts`
+and their JavaScript siblings), which is what a "their colocated tests" bullet
+means; an entry outside the `### Owns` grammar (§ Epic mode) — that bullet
+included — is ignored rather than guessed at, with a line on the job's stderr
+naming why, so an Owns ignored whole does not drop the note in silence. When
+some were ignored, the note says how many entries were not compared instead
+of saying the issue did not list the paths, since a path it names may be one
+an ignored entry meant. **It refuses nothing**: the
+write boundary has already held every path to what the lane may write, and an
+issue's Owns is a brief, not a boundary — the note is for the human reading
+the diff, who on a downstream-project pull request met eight unlisted files with nothing
+pointing at them. The issue body reaches the `body` job from the event
+(`ISSUE_BODY`), like the issue number; a patch `single` cannot read leaves no
+note and says so on stderr, since `publish` refuses that patch itself.
 
 **An epic** gets its lines from `lots` (§ Epic mode):
 
@@ -1777,9 +1838,9 @@ carries a `timeout-minutes` of its own, below its job's, and
 
 | Job | Model step | Job |
 | --- | ---------- | --- |
-| `agent` | 30 minutes | 45 minutes |
+| `agent` | 70 minutes | 85 minutes |
 | `agent-opencode` | 30 minutes | 45 minutes |
-| `agent-epic` | 270 minutes | 300 minutes, under the hosted runner's 360 |
+| `agent-epic` | 330 minutes | 360 minutes, the hosted runner's own ceiling |
 
 A step stopped at its own limit is a failed step, not a cancelled one
 (actions/runner, `StepsRunner.cs`), and `continue-on-error` lets the job carry
@@ -1825,8 +1886,8 @@ was owed — that it was not held to one. Every line then writes `Refs`, never
 `Closes`: the labelled issue, or every lot and the epic, each "this run did not
 finish". `publish` opens it with `--draft`. It gets the cycle-1 reviews and
 the synthesis, and no referee and no gate (§ Degraded, not lost). `report`
-comments "Not finished" on the issue with the draft's link,
-says it closes nothing, and removes `agent:go`; a re-label builds from the
+removes `agent:go`, then comments "Not finished" on the issue with the draft's
+link and says it closes nothing; a re-label builds from the
 start only once the draft is closed, since `route` refuses an issue whose own
 agent pull request is still open.
 
@@ -2005,6 +2066,29 @@ the deny core.
 - **It is read from beside the boundary script**, never from the cwd or the
   allowlist's directory, so neither the caller nor the patch can point it at a
   decoy.
+
+**Every writer is told the boundary before it writes.** `agent-write-boundary
+--print <allowlist>` renders it as Markdown — the allowlist's entries, the
+root-only deny core, then every name refused at any depth, the deny core's
+and `agent-denied-names`' — from the same arrays the check reads, so the page
+and the check cannot disagree; `agent-write-boundary.test.sh` feeds every
+printed entry back to the check and expects a refusal, and checks every
+declared entry is printed. The implementers (`agent`, `agent-opencode`,
+`agent-epic`) render it after the snapshot and before the model, to
+`.agent/write-boundary.md`, from the script, allowlist and names file `aside`
+copied out of the default branch's checkout before the project's toolchain
+ran — never from the checkout, which a toolchain step could change, so the
+model is told the policy the boundary enforces — and each referee and the
+conflict resolution render it from the trusted copy of the base to
+`.agent-referee/write-boundary.md`. Every prompt points at it and says what to
+do instead of writing a forbidden file: name the change in the pull request
+body (an implementer), in its report (the epic's orchestrator, which also puts
+the rule in every brief it hands a lot-builder), or as a `needs_human` finding
+naming it (a referee); the conflict resolution only resolves, so it is told to
+stay inside it. Before this, a writer learnt the boundary only when `publish`
+refused the whole patch — a downstream-project run wrote `AGENTS.md` and lost the
+implementer's twenty minutes. The page tells; it guards nothing — the check at
+`publish` is still the boundary.
 
 ## Append-only migration directories
 
@@ -2267,7 +2351,7 @@ Owns`, `### Blocked by`, `## Tests to land`, and a `## Reproduction` when a RED
 run is owed. Parallelism is Claude Code sub-agents inside one run, one per lot
 of a wave, spawned together — not a job matrix. It reuses the lane: what epic
 mode adds is the plan step in `route`, the `agent-epic` implementer, and the
-`lots` job between it and `publish`. `agent`'s grant, prompt and 30-minute
+`lots` job between it and `publish`. `agent`'s grant, prompt and 70-minute
 model step are unchanged, and the suite pins them apart from the epic's.
 
 ### Detection and the plan
@@ -2357,7 +2441,7 @@ lot owning a path inside one is skipped, and a claim on one is refused.
 ### The run
 
 `agent-epic` holds what `agent` holds, `contents: read`, on the slot `route`
-picked, for 300 minutes, of which the model step has 270 so that a build its
+picked, for 360 minutes, of which the model step has 330 so that a build its
 limit stops is salvaged rather than lost (§ Salvaging an unfinished run). The
 project's toolchain installs the checkout's dependencies once. No step makes a
 worktree, a branch or a git identity: nothing in the job commits.
@@ -2413,9 +2497,9 @@ the docs do not say. What bounds the build, each pinned by the structural suite:
   install. An `Agent(<name>)` allow rule gates nothing — the Agent tool needs no
   permission.
 - **`--agents`** defines the three sub-agents, each on its role's model and
-  effort (§ Which model runs where): the two builders with 150 turns each —
+  effort (§ Which model runs where): the two builders with 300 turns each —
   `lot-builder-opus` is `lot-builder`'s prompt and budget on the review model
-  — and the reviewer with 30 and only Read, Glob and Grep.
+  — and the reviewer with 150 and only Read, Glob and Grep.
 - **`--disallowedTools`** refuses an Agent call setting a model, an isolation
   (a worktree branched from the default branch, outside the fence) or the
   background; every built-in type; and every project agent under
@@ -2426,7 +2510,7 @@ the docs do not say. What bounds the build, each pinned by the structural suite:
   into the next call. No sub-agent model variable: each definition carries its
   own.
 - **`--max-turns 400`** for the orchestrator, and `AGENT_MAX_LOTS` lots,
-  `DEFAULT_MAX_LOTS` when unset; the model step's 270 minutes bound everything
+  `DEFAULT_MAX_LOTS` when unset; the model step's 330 minutes bound everything
   together.
 
 **The git grant writes no history, but it is not read-only, and what is left is
@@ -2497,10 +2581,12 @@ commit message, and opens the pull request — titled after the epic, a draft
 when the run did not finish or the synthesis decided one — with the body `lots`
 composed and the synthesis comment. `verify-ci` then
 watches for its gate to start (§ CI on the lane's pull request), and `report`
-comments on the epic.
+removes the epic's `agent:go` and comments on it, whatever the outcome; a
+re-label builds what is left once the epic's pull request is finished and not
+a draft, and is refused while it is a draft (§ Caps).
 
 **Weaker than one issue, stated rather than implied equal**: every lot shares
-one runner, one model credential, one 270-minute budget and one working tree;
+one runner, one model credential, one 330-minute budget and one working tree;
 ownership says whose a path is, not which builder wrote it; and each lot's
 review is one model in one pass. **A composition defect needs the assembled
 diff read by a human-driven review**: on a downstream-project epic two lots were each
@@ -2728,6 +2814,29 @@ open is building:
   human editing the pull request body can still forge the line, which is that
   human's call.
 
+**Every run that reaches `report` removes `agent:go`**, a published pull
+request's included, so that a re-label is a fresh `labeled` event. A label
+still on the issue would make that re-label start nothing, silently — which
+is what a published run used to leave: a downstream-project epic kept the label after a
+published run, and its re-label started no run until the label was removed
+and applied again. Re-applying it starts a run; whether that run builds is
+the rule above, and `report`'s comment answers it for the outcome at hand:
+after a failure it retries; while the run's pull request is open, a re-label
+of a single issue is refused, so that pull request is merged or closed first;
+an epic's re-label builds the lots it left once its pull request is finished
+and not a draft — settled and marked ready with `gh pr ready`, or merged —
+and is refused while it is a draft. `report` removes the label **before** it
+comments, so a comment that fails cannot keep it. A removal that itself fails
+— a 5xx, a rate limit — is not fatal at once: the comment is still posted,
+saying the label could not be removed and must be removed by hand, and only
+then does `report` fail. What keeps the label is that failed removal, and a
+run `report` never sees — it runs when
+`route` said it was ready or named a problem, so a clone with no Claude
+credential, where `route` exits quietly, leaves the label on the issue, as
+does a `route` that dies before saying either. `agent-workflows.test.sh`
+holds every way out of `report` to the removal, then the comment, then the
+failure a kept label owes.
+
 **The cap can be exceeded, and is a budget rather than a lock.** Neither count
 is atomic with the push, and two *different* issues labelled at the same moment
 can both observe one open pull request and both proceed: `concurrency` keys on
@@ -2740,23 +2849,36 @@ and, sharing the issue's group, it would cancel a pending `agent:go` run.
 
 | Job | Turns | Time |
 | --- | ----- | ---- |
-| `agent` | 150 | 30 of 45 minutes |
+| `agent` | 300 | 70 of 85 minutes |
 | `agent-opencode` | 80 steps | 30 of 45 minutes |
-| `agent-epic` | 400 for the orchestrator; 150 per builder, either one, 30 per reviewer | 270 of 300 minutes |
-| `review-c1`, `review-c2`, `review-c3`, `review-conflict` | 150; 80 per `patch-reader` | 50 of 110 minutes, and 50 more for the one retry on the alternate slot (§ Subscription token rotation) |
+| `agent-epic` | 400 for the orchestrator; 300 per builder, either one, 150 per reviewer | 330 of 360 minutes |
+| `review-c1`, `review-c2`, `review-c3`, `review-conflict` | 300; 150 per `patch-reader` | 100 of 210 minutes, and 100 more for the one retry on the alternate slot (§ Subscription token rotation) |
 | `openrouter-c1`, `openrouter-refute-c1` | one request, `TIMEOUT_S` | 25 minutes |
-| `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | 150; 80 per `finding-reader`, a referee's alone | 35 of 50 minutes |
+| `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | 300; 150 per `finding-reader`, a referee's alone | 70 of 85 minutes |
 | `classify-c1`, `classify-c2`, `synthesis` | no model | 10 minutes |
 | `final-verify-select`, `final-verify-conflict-select`, `final-verify-pins` | no model | 10 minutes |
 | `final-verify-gate`, `final-verify-fallback`, `final-verify-conflict-gate` | no model; one unit a leg, `make harness` 45 or a target 60 | 75 minutes a leg |
 | `final-verify`, `final-verify-conflict` | no model; the verdict | 5 minutes |
 | `close-done-issues.yml` | no model | 5 minutes |
 
-Three of the turn caps rest on live runs that met them: the single-issue cap
-was raised after a complete patch was discarded at 43 turns of 40 (§ What the
+The turn caps rest on live runs that met them: the single-issue cap was
+raised after a complete patch was discarded at 43 turns of 40 (§ What the
 model may do), the review's to 150 after a finished five-lot review was
 discarded at 67 turns of a cap of 60 (§ Cycle 1: two reviewers, two families),
 and the referee's to 150 after one finished in 104 of 100 (§ The referee).
+Every 150 then went to 300 together, since features grew past it — a downstream-project
+`referee-c1` ended at 151 turns of 150 with its candidate unassembled — and
+the read-only readers (`patch-reader`, `finding-reader`, `lot-reviewer`) to
+150; the orchestrator keeps 400. Each model step's limit follows its cap: the
+harness holds every Claude step's own limit to at least 13 seconds a turn of
+its `--max-turns`, the slowest rate the downstream-project measured (a referee's 151
+turns in 29.3 minutes, another's 103 in 21.2), rounded up, so a raised cap
+cannot outrun the step that bounds it. That counts the caller's own turns
+only: a delegating step's readers run inside its wall time and outside its
+cap, which is why a review's step has 100 minutes rather than the 65 its own
+300 turns need at that rate. Each job keeps the room it had around its step;
+an epic's job is at 360 minutes, the hosted runner's own ceiling, so the
+builders' doubled caps buy an epic 60 more minutes and no more.
 `--max-turns` bounds turns, not tokens or spend. Whether it counts a
 sub-agent's turns the docs do not say; one live run suggests it does not
 (§ Epic mode).
@@ -2933,11 +3055,11 @@ leaves the salvage rule reading the retry as finished — a `failure` whose
 result is `success` — so the job then fails at the stamp, which finds no
 envelope, unless the retry wrote both its files first; the run is degraded as
 any failed review is (§ Degraded, not lost). A retried review's usage total
-counts the retry alone. The job's limit went from 60 to 110 minutes to hold
-both 50-minute steps and the salvage margin. The implementers, the referees and
+counts the retry alone. The job's limit holds both 100-minute steps and the
+salvage margin, 210 minutes. The implementers, the referees and
 the conflict resolution do not retry: a slot that runs out there fails that
 run, and re-applying `agent:go` picks again. An epic is the likeliest to meet
-this: it holds one slot for up to its 270 minutes, the orchestrator and every
+this: it holds one slot for up to its 330 minutes, the orchestrator and every
 sub-agent billing that one account, then the loop.
 
 **The warm-up.** A 5-hour window opens on the first request after the previous
@@ -2968,6 +3090,113 @@ a configuration change:
 | Subscription auth | yes, and wired up here | no, API key only |
 | Interactive `@claude` | yes | none |
 | Reads `.claude/skills` | yes | no |
+
+## What the workflow enforces, and what it leaves to the reviewer
+
+`AGENTS.md` § Autonomous agent is the contract. Only part of it is
+machine-checked, and the split is stated rather than blurred: `AGENTS.md` is
+copied unread into every project, and a sentence claiming an absent guarantee
+is the failure its § Conventions names first.
+
+| Enforced by the workflow | Left to the human reviewing the pull request |
+| ------------------------ | -------------------------------------------- |
+| a `## Tests to land` section with content — on the issue, or on each lot of an epic — checked **before** the model is invoked | that the tests named are the tests landed |
+| a `## Reproduction` owes a RED run: its near misses, an empty one and a duplicate are refused before any spend, and so is one on an epic's body; the run is refused before the model when the implementer grants no test command (`AGENT_CAN_RUN_TESTS`), and after it when a model step that finished left the RED record empty — an unfinished one is published as a draft that says no RED run was held | that the RED run fails at the pre-fix commit, and whether the input that must remain allowed is there |
+| `.agent/commit-type`, when present, is exactly one of the eight types — read before the reviews are paid for, and again in `publish` | that the type is the right one, and what the diff does to production code, test contents and coverage |
+| a pull request opens ready only when review before publish completed — every step succeeded, the final gate passed on what is published, and no `must` or `should` is left unresolved, deferred, unverified, contested at the cap or to a human; whether another cycle is owed is read off the diff by `.github/agent-review-cycle` and the class map, never off the referee; provenance in every envelope, ledger and manifest is stamped by a step that runs no model | whether a referee's fix or refutation is right — a refuted `should` ends on the referee's word, and the reviewers are models; under `AGENT_REVIEW_MAX_CYCLES=0` the cycle-1 findings are reported and not acted on, and do not draft the pull request |
+| a non-empty pull request body from a model step that finished; an unfinished one gets a fixed stand-in line | that the body carries both languages and the three sections |
+| the write boundary (§ The write boundary, and why the patch is never applied to the worktree), and in a directory `.github/agent-migrations` lists, added migrations only; for an epic, every path owned by exactly one built lot, listed in `.github/agent-integrator-paths`, or claimed for one lot under the rules of `docs/agent-loop.md` § Epic mode | whether each lot is complete — the lane closes one whose owned paths the patch touches, however much of its brief that is |
+| a write beyond the issue's `### Owns` is named in the lane's block, read off the patch, never refused (§ Closing the issue) | whether a path outside the issue's Owns belongs in the change |
+| only the lane's own lines close an issue from a lane pull request's body: the model's closing keywords are neutralised in its text and in every field the lane quotes; the epic closes only when nothing it lists is open as the body is composed, or later through `close-done-issues.yml` once everything it lists is closed as completed | whether anything it lists was reopened before the merge, and every closing form GitHub accepts that the rewrite does not know |
+| the push and the pull request are the App's, its token minted after every guard has passed, with contents and pull-requests write only; its key is a secret of the `agent-lane` environment, which only `publish` and resync name; resync pushes no merge whose `.github/` differs from the default branch's | that the App, its permissions and the environment are set up as `docs/agent-loop.md` § The GitHub App says |
+| no Anthropic or OpenRouter key shape, verbatim, under `.agent/` or in the patch | anything encoded or split; what the model's grant exposes (`docs/agent-loop.md` § What the model may do) |
+| every model-written body posted on the pull request is neutralised — no image fetched, no raw HTML, no mention that pings | what the text says |
+| that the project gate is **filled in** (`make gate-ready`), the allowlist non-empty, and the implementer's and the review loop's toolchains configured — checked before the model, because `gate.yml` skips `make all` and reports success while the gate is not | that the gate, once it runs, is testing anything |
+| the gate's **verdict** decides draft or ready, and nothing else: the final gate runs `gate.yml`'s commands before publish, and `final-verify` reads its verdict, and a failure opens a draft whose synthesis says **Gate failed** | **a green gate on a bot pull request is not evidence.** The agent writes the tests, and a test runner's configuration lives in the test root it is allowed to write — a three-line `conftest.py` makes a failing suite exit 0. This is true of any contributor's pull request, human or not; it is why review exists. Read the test and configuration files the diff adds |
+
+The unenforced half needs the project's own path layout and coverage tooling,
+neither of which a skeleton has; § What ships, and what does not carries it as
+work not yet built rather than as a guarantee.
+
+### What a bot pull request carries
+
+Pipeline step 9 in full — English then French, the three mandatory sections —
+as the prompt asks and nothing checks; for an issue owing one, the RED run with
+its command and exit status; and one comment, the synthesis of review before
+publish (§ The synthesis comment). The RED run is kept in the `agent-patch`
+workflow **artefact** with 90-day retention — an artefact rather than a log
+reference, because retention policy can be shortened org-wide and an artefact is
+downloadable rather than something to scroll. Every lane pull request opens with
+a block the lane composes, not the model: its closing lines, and for an epic the
+lots not built with their reasons, under a caution when the epic is only partly
+built.
+
+A pull request is opened as a **draft** when the OpenCode implementer built it,
+since that path has not run live; when the run did not finish; when review
+before publish did not complete; and when `publish` built it on a default branch
+no gate ran on — re-parented there because that branch changed a workflow while
+the run was in flight, or because it gained a migration the patch's own number
+collided with, the patch's migrations renumbered above it (§ The final gate, on
+the default branch being published, and § Append-only migration directories).
+The draft is the human's to promote with `gh pr ready` once they have read why.
+
+**The gate runs twice, once before the pull request exists.** The final gate
+runs `gate.yml`'s commands on the exact tree and parent `publish` will push,
+with no model and no write token on any of its runners, and a failure there
+makes the pull request a draft, not a refusal. Then `gate.yml`'s own
+`pull_request` run starts on the opened pull request as on a human's, and that
+run is the run of record — the one branch protection reads (§ CI on the lane's
+pull request). `agent-resync.yml` keeps every open lane pull request merged with
+the default branch, so the gate keeps testing it against what it would merge
+into (§ Keeping lane pull requests current).
+
+### Which pipeline steps a bot pull request skips
+
+Named in full, because a rule that says every plan is challenged while a whole
+class of pull requests is not is worse than a rule with a stated bound. Nothing
+about step 10 is skipped: merging is the human's.
+
+| Skipped | Why, and what replaces it |
+| ------- | ------------------------- |
+| step 1's Codex plan challenge | the issue is the plan — for an epic, the epic and its lot briefs — and a human wrote or promoted it |
+| step 2's lot machinery, for an epic | the lots are built by sub-agents inside one run, on one runner, one credential, one time budget and one shared working tree, each reviewed once by a read-only Claude sub-agent with no cross-challenge. **The assembled diff is built in lots, so the standing `full-review` of it in `AGENTS.md` § Review cycle applies before it merges**, driven by a human |
+| step 3's fast loop | there is no author at a terminal; the referees run the tests their fixes touch, the final gate runs the gate's commands before the PR exists, and `gate.yml`'s `pull_request` run follows once it is open |
+| step 4's review cycle, driven by the agent holding the plan | review before publish runs it in CI: two reviewers of two families and a cross-challenge in cycle 1, a referee on the review model that settles every finding, and the re-review rule of `AGENTS.md` § Review cycle mechanised by `.github/agent-review-cycle` over the diff and the project's class map, within `AGENT_REVIEW_MAX_CYCLES` — at most three cycles, as `AGENTS.md` § Review cycle allows |
+| step 7's single hand-written commit | the bot lands one machine-written commit, typed from `.agent/commit-type` (`feat` when absent); the message names the issue, the SHA of the body the workflow validated and handed to the model, and for an epic the SHA-256 of each lot's brief |
+| The standing threshold in `AGENTS.md` § full-review | a routine refactor trips it, and review before publish approximates `full-review` rather than equals it: cycles 2 and 3 are one model, the OpenRouter reviewer reads only what the script sends it, and no human referees the referee. **A bot PR over that threshold gets a `full-review` before it merges**, driven by a human; review before publish does not count as one, though its synthesis comment is where that review starts |
+
+## The structural suite
+
+`.github/workflows/agent-workflows.test.sh` asserts the invariants that would
+otherwise break silently, and `make harness` runs it. Its assertions are
+structural rather than textual: credentials are computed per job across
+workflow, job and step scope, and checked for **identity** rather than presence;
+the label and author guards are resolved on the specific job that carries a
+credential; step **order** is checked, and so is what may touch the index after
+the boundary has read it.
+
+**What the write job may do is an allowlist, not a list of routes somebody
+remembered.** Its `run:` blocks are read as commands, not as text: lexed, split
+on the shell operators, and the **command word** of each segment allowlisted —
+plus the actions it may use, the `git` subcommands `GIT_ALLOWED` names, the `gh`
+ones `GH_ALLOWED` names, no container, no service, and no shell the suite cannot
+read. `contents: write` grants the Contents API, the merges API, tags, releases
+and GraphQL, so enumerating the dangerous ones is the completeness problem the
+write boundary itself refuses to take on.
+
+**One parse feeds every check**, a rule about the suite rather than the
+workflow: two readers of one line that disagree are a hole on their own. And
+the `git` subcommand allowlist is what makes the ordering check finite: of the
+subcommands it allows, only `apply` and `read-tree` write an index, so "every
+index write precedes the boundary read" is a claim over a closed set.
+
+The write boundary's own suite, `.github/agent-write-boundary.test.sh`, tests
+**every deny-core entry against an allowlist that grants it** — the only form
+of that test that can fail — and the paths that must remain **allowed**, since a
+boundary that refuses legitimate work is how the lane ends up unused rather than
+safe. The escapes that gave both suites their shape — the denylist that came
+first, the wrapper list the command word replaced, the three readers one parse
+replaced, `git send-pack` — are in `docs/decisions.md`.
 
 ## Limitations
 

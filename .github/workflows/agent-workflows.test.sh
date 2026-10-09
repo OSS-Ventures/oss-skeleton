@@ -2044,13 +2044,14 @@ for name in IMPLEMENTERS:
           and (js[0].get("with") or {}) == {"fetch-depth": 0, "persist-credentials": False},
           "job `%s` opens with a full checkout of the default branch, persisting no credential"
           % name)
+    # Every implementer sets the write boundary aside with the diagnostics,
+    # before any toolchain step: agent and agent-epic run their early
+    # boundary from it, and all three render the model's copy of it from it.
     check(js[1:2] and js[1].get("id") == "aside"
-          and str(js[1].get("run", "")).strip() == (EARLY_BOUNDARY_ASIDE if name in EARLY_BOUNDARY_JOBS
-                                                    else TRUSTED_COPY)
+          and str(js[1].get("run", "")).strip() == EARLY_BOUNDARY_ASIDE
           and "if" not in js[1],
-          "job `%s` sets the diagnostics script aside straight after the checkout%s"
-          % (name, ", and the default branch's write boundary, allowlist and names file beside it"
-             if name in EARLY_BOUNDARY_JOBS else ""))
+          "job `%s` sets the diagnostics script aside straight after the checkout, and the default "
+          "branch's write boundary, allowlist and names file beside it" % name)
     # The model gets the body the event carried, and gets it AFTER the
     # checkout: `actions/checkout` defaults to `clean: true`, so a snapshot
     # written before it is deleted and the model silently falls back on the
@@ -2224,6 +2225,29 @@ for name in ("agent", "agent-epic"):
         check(interpolations(prompt) == ["${{ github.event.issue.number }}"],
               "the prompt in `%s` interpolates the issue number and nothing else (%s)"
               % (name, interpolations(prompt)))
+
+# Every implementer is told the write boundary before it writes: rendered as
+# publish reads it, by the default branch's script, allowlist and names file
+# as `aside` copied them before the project's toolchain ran — never from the
+# checkout, which a toolchain step could have changed — after the snapshot and
+# before the model, where its prompt points (a downstream-project run wrote AGENTS.md and
+# lost the implementer's twenty minutes at publish).
+IMPLEMENTER_WRITE_BOUNDARY = {
+    "id": "write-boundary", "name": "Hand the model the write boundary, as publish reads it",
+    "run": 'bash "$RUNNER_TEMP/boundary/agent-write-boundary" --print "$RUNNER_TEMP/boundary/agent-allowed-paths" '
+           "> .agent/write-boundary.md"}
+for name in ("agent", "agent-opencode", "agent-epic"):
+    js = steps(job(name))
+    mi = next((i for i, st in enumerate(js) if is_model_step(st)), None)
+    _wb = [i for i, st in enumerate(js) if st.get("id") == "write-boundary"]
+    _snap = [i for i, st in enumerate(js) if st.get("id") == "snapshot"]
+    # OpenCode's prompt is written by a step of its own before the model.
+    _said = [st for st in js if (mi is not None and st is js[mi]) or st.get("id") == "prompt"]
+    check(mi is not None and len(_wb) == 1 and {k: (v.strip() if isinstance(v, str) else v) for k, v in js[_wb[0]].items()} == IMPLEMENTER_WRITE_BOUNDARY
+          and len(_snap) == 1 and _snap[0] < _wb[0] < mi
+          and ".agent/write-boundary.md" in yaml.safe_dump(_said, width=10**9),
+          "job `%s` hands the model the write boundary by the default branch's script set aside before the "
+          "toolchain, after the snapshot and before the model, and its prompt points at it" % name)
 
 # --- the epic implementer's own pre-model steps -------------------------------
 # The briefs come from route's artefact, never the API; and every lot builds
@@ -2834,8 +2858,16 @@ REVIEW_FAIL_STEP = {
 # the alternate slot, each at its own limit, and the salvage margin after
 # them, so the diagnostics, `finished` and the refusal still run after a step
 # stopped at its limit (docs/agent-loop.md § The review grant).
-REVIEW_MODEL_MINUTES = 50
+REVIEW_MODEL_MINUTES = 100
 REVIEW_JOB_MINUTES = 2 * REVIEW_MODEL_MINUTES + 10
+# The slowest measured Claude turn rate, rounded up: a downstream-project referee took
+# 151 turns in 29.3 minutes (11.6 s a turn), another 103 in 21.2 (12.4 s).
+# Every model step carrying --max-turns gets at least its cap's worth of turns
+# at this rate inside its own limit, so a raised cap cannot outrun the step
+# that bounds it. It counts the caller's own turns only: a delegating step's
+# readers run in its wall time and outside its cap, which is why a review's
+# step has more than this.
+TURN_SECONDS = 13
 # agent-epic's three sub-agent variables, the ones that bound a sub-agent: in
 # the foreground (a background one is a notification a headless run may end
 # before — a downstream-project review spawned eight and ended in 144 s with
@@ -3119,37 +3151,44 @@ REVIEW_READER_EFFORT = "high"
 JOB_EFFORT = dict({"agent": "IMPLEMENTER_EFFORT"}, **{n: REVIEW_EFFORT for n in REVIEW_JOBS + SANDBOX_JOBS})
 # The orchestrator's 400: a downstream-project run ended at 132 of them across
 # 456 tool calls, which suggests the CLI does not count a sub-agent's turns
-# against it. A review's 150: one review finished in 67 turns against a cap
-# of 60 and was thrown away. A referee's 150: it reads every finding's code
-# and runs its tests, and a downstream-project run had one finish in
-# 104 turns of 100. The implementer's 150, and each lot builder's: a live
-# run (Opus, a RED run owed) stopped on error_max_turns at
-# 81 of 80 with its patch complete but no RED run recorded and no body
-# written; 80 had replaced 40 after a run was failed at 43. One number for
-# all three, read by TURNS here and by EPIC_AGENT_MAX_TURNS below.
-SANDBOX_MAX_TURNS = 150
-IMPLEMENTER_MAX_TURNS = 150
-TURNS = dict({"agent": IMPLEMENTER_MAX_TURNS, "agent-epic": 400}, **{n: 150 for n in REVIEW_JOBS},
+# against it. Every other cap is 300, since features grew: a downstream-project
+# referee-c1 ended at 151 turns of 150 with its candidate unassembled. Before
+# that, a review's went to 150 after one finished in 67 turns against a cap
+# of 60 and was thrown away; a referee's after one finished in 104 turns of
+# 100; and the implementer's, and each lot builder's, after a live run (Opus,
+# a RED run owed) stopped on error_max_turns at 81 of 80 with its patch
+# complete but no RED run recorded and no body written — 80 had replaced 40
+# after a run was failed at 43. One number for all of them, read by TURNS
+# here and by EPIC_AGENT_MAX_TURNS below.
+SANDBOX_MAX_TURNS = 300
+IMPLEMENTER_MAX_TURNS = 300
+REVIEW_MAX_TURNS = 300
+TURNS = dict({"agent": IMPLEMENTER_MAX_TURNS, "agent-epic": 400}, **{n: REVIEW_MAX_TURNS for n in REVIEW_JOBS},
              **{n: SANDBOX_MAX_TURNS for n in SANDBOX_JOBS})
 # Each job's limit, and each implementer's model step's own, at least
 # SALVAGE_MARGIN below it: a job stopped at its limit runs no later step, so
 # Collect would never see the tree (a downstream-project run lost 46 minutes of
-# lots that way). 300 for an epic, under the hosted runner's 360. The review
-# loop's: the OpenRouter jobs 25 (a request may take 900 s); a referee 50, its
-# model step 35, so the stamp still runs after a model stopped at its own
-# limit; a review 60, its model step 50; a leg of the final gate 75, its one
+# lots that way). Sized for the 300-turn caps at TURN_SECONDS a turn, each
+# job keeping the room it had around its step: an implementer 85, its model
+# step 70; 360 for an epic, the hosted runner's own ceiling, its step 330.
+# The review loop's: the OpenRouter jobs 25 (a request may take 900 s); a
+# referee 85, its model step 70, so the stamp still runs after a model
+# stopped at its own limit; a review REVIEW_JOB_MINUTES, its model step
+# REVIEW_MODEL_MINUTES; a leg of the final gate 75, its one
 # unit's step at most 60 with 15 to spare for the setup around it, and the
 # verdicts 5, since they read job results and run nothing; the select jobs and
 # the pin check 10. A harness at 45: `make harness` took 25m39s on a
 # GitHub runner (PR #52's gate run), where 30 had replaced 15 after it took
 # 20m22s (PR #47's) and 15 timed out the first live run.
-JOB_TIMEOUTS = dict({"agent": 45, "agent-opencode": 45, "agent-epic": 300},
+SANDBOX_MODEL_MINUTES = 70
+SANDBOX_JOB_MINUTES = 85
+JOB_TIMEOUTS = dict({"agent": 85, "agent-opencode": 45, "agent-epic": 360},
                     **{n: REVIEW_JOB_MINUTES for n in REVIEW_JOBS}, **{n: 25 for n in OPENROUTER_JOBS},
-                    **{n: 50 for n in SANDBOX_JOBS}, **{n: 10 for n in CLASSIFY_JOBS},
+                    **{n: SANDBOX_JOB_MINUTES for n in SANDBOX_JOBS}, **{n: 10 for n in CLASSIFY_JOBS},
                     **{n: 75 for n in GATE_LEG_JOBS}, **{n: 10 for n in GATE_SELECT_JOBS + (GATE_PINS_JOB,)},
                     **{"final-verify": 5, "final-verify-conflict": 5, "synthesis": 10})
-MODEL_TIMEOUTS = dict({"agent": 30, "agent-opencode": 30, "agent-epic": 270},
-                      **{n: 35 for n in SANDBOX_JOBS})
+MODEL_TIMEOUTS = dict({"agent": 70, "agent-opencode": 30, "agent-epic": 330},
+                      **{n: SANDBOX_MODEL_MINUTES for n in SANDBOX_JOBS})
 SALVAGE_MARGIN = 10
 # Each gate step's own limit, so the job's verdict outlives a step stopped at
 # it: the step id, its command, its minutes, in order.
@@ -3203,7 +3242,7 @@ EPIC_AGENT_KEYS = {"lot-builder": {"description", "prompt", "effort", "model", "
                    "lot-reviewer": {"description", "prompt", "effort", "model", "maxTurns", "tools"}}
 EPIC_AGENT_EFFORT = {"lot-builder": DEV_EFFORT, "lot-builder-opus": REVIEW_EFFORT, "lot-reviewer": REVIEW_EFFORT}
 EPIC_AGENT_MAX_TURNS = {"lot-builder": IMPLEMENTER_MAX_TURNS, "lot-builder-opus": IMPLEMENTER_MAX_TURNS,
-                        "lot-reviewer": 30}
+                        "lot-reviewer": 150}
 # The orchestrator's rule for picking a builder, read off the fact route
 # already computed per lot (plan.json's `reproduction`), never re-parsed.
 EPIC_BUILDER_CHOICE = ('lot-builder-opus for a lot whose entry in .agent/plan.json has '
@@ -3216,15 +3255,20 @@ EPIC_SETTINGS = {"permissions": {"blockReadsOutsideWorkingDirectories": True},
 # A referee and the conflict resolution hold a Bash grant a general-purpose
 # sub-agent would inherit: agent's read fence plus SUBAGENT_ENV, in settings,
 # which load there (no --restricted). A review keeps the read fence alone, its
-# variables on the model step (SUBAGENT_ENV's comment says why).
-SANDBOX_SETTINGS = {"permissions": {"blockReadsOutsideWorkingDirectories": True}, "env": SUBAGENT_ENV}
+# variables on the model step (SUBAGENT_ENV's comment says why). Plus
+# agent-epic's fourth variable, the shell back at the root after each command
+# (a downstream-project referee-c1 had 11 commands denied, issued from the directory an
+# earlier `cd` left it in) — in settings and on the model step.
+SANDBOX_CWD_ENV = {"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}
+SANDBOX_SETTINGS = {"permissions": {"blockReadsOutsideWorkingDirectories": True},
+                    "env": dict(SUBAGENT_ENV, **SANDBOX_CWD_ENV)}
 SETTINGS_BY_JOB = dict({"agent": READ_FENCE, "agent-epic": EPIC_SETTINGS},
                        **{n: READ_FENCE for n in REVIEW_JOBS}, **{n: SANDBOX_SETTINGS for n in SANDBOX_JOBS})
 # A review may delegate, to one read-only reader and nothing else: the file
 # tools and Agent(patch-reader) granted; Bash and every escaping Agent call
 # and other agent type denied, as agent-epic's are; the reader defined exactly.
 REVIEW_TOOLS = {"Read", "Glob", "Grep", "Agent(patch-reader)"}
-REVIEW_READER_MAX_TURNS = 80
+REVIEW_READER_MAX_TURNS = 150
 REVIEW_READER_WRITES_NOTHING = "Write and change nothing: your reply is your report."
 REVIEW_AGENTS = {"patch-reader": {
     "description": "Reads one part of a patch under review and reports its findings to the reviewer, read-only.",
@@ -3349,7 +3393,8 @@ for jname, st in _claude_steps:
     check(parsed == SETTINGS_BY_JOB.get(jname, "a job not meant to run Claude"),
           "the model step's inline settings in `%s` are exactly %s (%r)"
           % (jname, "the read fence and its four variables" if jname == "agent-epic"
-             else "the read fence and the three sub-agent variables" if jname in SANDBOX_JOBS
+             else "the read fence, the three sub-agent variables and the shell's return to the root"
+             if jname in SANDBOX_JOBS
              else json.dumps(READ_FENCE), str(settings)[:60]))
     # FORCE would put both sub-agents on one model whatever their definitions
     # say; SUBAGENT_MODEL alone would be a third answer beside them.
@@ -3740,6 +3785,22 @@ SANDBOX_BASE = dict({n: "${{ github.sha }}" for n in REFEREE_JOBS},
 # cycle's own (the previous classifier's carry), so the ledger may settle them.
 REFEREE_CARRIED = {"referee-c2": "$RUNNER_TEMP/in/delta/carried.json",
                    "referee-c3": "$RUNNER_TEMP/in/delta/carried.json"}
+# What a referee and the conflict resolution run while they fix: only the
+# tests they touched (a downstream-project referee ran the whole front-end suite twice,
+# its typecheck three times, the build and the lint, re-proving what
+# final-verify runs on the whole tree anyway) — then, before finishing, the
+# granted build and lint: a targeted test checks no type and compiles none of
+# the code that imports what changed, and a candidate red at final-verify
+# loses every fix of its cycle.
+SANDBOX_TARGETED_TESTS = (
+    "While you fix, run only the tests of the files and packages you changed — the test command this "
+    "lane grants you, given those files or packages — never a whole suite where the command can be "
+    "scoped, and never a lint over the whole tree. Before you finish, run the checks a targeted test "
+    "does not make: each build command this lane grants you, and each lint command it grants you on "
+    "the files you changed, and fix what they report. final-verify runs every suite and the whole gate "
+    "on the whole tree later, before publish.")
+SANDBOX_WRITE_BOUNDARY = ('bash "$RUNNER_TEMP/trusted/tree/.github/agent-write-boundary" --print '
+                          '"$RUNNER_TEMP/trusted/tree/.github/agent-allowed-paths" > .agent-referee/write-boundary.md')
 for name in SANDBOX_JOBS:
     j = job(name)
     js = steps(j)
@@ -3753,15 +3814,26 @@ for name in SANDBOX_JOBS:
     # candidate was lost): continue-on-error, and `finished` decides below.
     # A referee's env is the three sub-agent variables, as a review's is: its
     # finding-reader is a sub-agent like the reviews' patch-reader. The
-    # conflict resolution spawns none, and is handed no env.
-    _want_env = SUBAGENT_ENV if name in REFEREE_JOBS else {}
+    # conflict resolution spawns none. Both get the shell's return to the
+    # root (SANDBOX_CWD_ENV), and nothing else.
+    _want_env = dict(SANDBOX_CWD_ENV, **(SUBAGENT_ENV if name in REFEREE_JOBS else {}))
     check(model_i is not None and js[model_i].get("id") == "model"
           and (js[model_i].get("env") or {}) == _want_env
-          and "if" not in js[model_i] and js[model_i].get("continue-on-error") is True
-          and js[model_i].get("timeout-minutes") == MODEL_TIMEOUTS[name],
-          "the model step in `%s` is `model`, on the implicit success(), handed %s, and carries "
-          "continue-on-error, so a run past its cap is judged by `finished`, not lost"
-          % (name, "the three sub-agent variables" if name in REFEREE_JOBS else "no env"))
+          and "if" not in js[model_i] and js[model_i].get("continue-on-error") is True,
+          "the model step in `%s` is `model`, on the implicit success(), handed %sthe shell's return to "
+          "the root and nothing else, and carries continue-on-error, so a run past its cap is judged by "
+          "`finished`, not lost" % (name, "the three sub-agent variables, " if name in REFEREE_JOBS else ""))
+    check(model_i is not None and js[model_i].get("timeout-minutes") == MODEL_TIMEOUTS[name]
+          and j.get("timeout-minutes") == JOB_TIMEOUTS[name],
+          "the model step in `%s` has %d minutes of its own, in a %d-minute job (%s, %s)"
+          % (name, MODEL_TIMEOUTS[name], JOB_TIMEOUTS[name],
+             js[model_i].get("timeout-minutes") if model_i is not None else None, j.get("timeout-minutes")))
+    # While it fixes, only the tests it touched; before it finishes, the
+    # checks a targeted test does not make (SANDBOX_TARGETED_TESTS).
+    check(model_i is not None and SANDBOX_TARGETED_TESTS
+          in " ".join(str((js[model_i].get("with") or {}).get("prompt", "")).split()),
+          "the prompt in `%s` runs only the tests a fix touched, then the granted build and lint before it "
+          "finishes, and leaves the whole suites to final-verify" % name)
     _ji = {st.get("id"): i for i, st in enumerate(js) if st.get("id")}
     check("finished" in _ji and finished_step_ok(js[_ji["finished"]])
           and _ji.get("diagnose", 1e9) < _ji["finished"] < _ji.get("assemble", -1),
@@ -3878,6 +3950,14 @@ for name in SANDBOX_JOBS:
         check(st.get("continue-on-error") is not True
               or norm(st.get("if", "")) == DIAG_IF or is_model_step(st),
               "no step of `%s` but the model and its diagnostics can fail without failing the job" % name)
+    # The write boundary, rendered from the trusted copy of the default
+    # branch's script and allowlist before the model, and the prompt pointing
+    # at it: a path it forbids is named, never learnt at publish.
+    _wbi = [i for i, st in enumerate(js) if SANDBOX_WRITE_BOUNDARY in str(st.get("run", "")).split("\n")]
+    check(model_i is not None and len(_wbi) == 1 and _wbi[0] < model_i
+          and ".agent-referee/write-boundary.md" in str((js[model_i].get("with") or {}).get("prompt", "")),
+          "job `%s` hands its model the write boundary by the default branch's trusted script before the "
+          "model, and its prompt points at it" % name)
     if name not in REFEREE_JOBS:
         continue
     inputs = script_runs(j, render, "inputs") if render else []
@@ -4818,6 +4898,9 @@ BODY_IF = ("${{ !cancelled() && needs.route.outputs.ready == 'true' && needs.rou
 # The event's number, the implementers' job outputs and route's: nothing the
 # model wrote decides whether the body closes the issue.
 BODY_ENV = {"ISSUE_NUMBER": "${{ github.event.issue.number }}",
+            # The issue's `### Owns`, from the event, for the note naming what
+            # the patch wrote beyond it (agent-plan-epic owns_note).
+            "ISSUE_BODY": "${{ github.event.issue.body }}",
             "FINISHED": "${{ needs.agent.outputs.finished || needs.agent-opencode.outputs.finished }}",
             "MODEL_OUTCOME": "${{ needs.agent.outputs.model_outcome || needs.agent-opencode.outputs.model_outcome }}",
             "STOP_REASON": "${{ needs.agent.outputs.stop_reason || needs.agent-opencode.outputs.stop_reason }}",
@@ -5004,7 +5087,8 @@ for name, j in write_jobs.items():
                 # closed `env`, `sh -c` and `xargs` and left `$G` open, and
                 # testing every token rather than the command word refused
                 # `echo Built ... in record time` for containing `time` — the
-                # guard-fires-on-prose failure AGENTS.md § Hooks names.
+                # guard-fires-on-prose failure named in docs/guards.md
+                # (§ Why the hooks are few and tokenised).
                 check(word in CMD_ALLOWED or (word == "grep" and segment in TRIPWIRE_GREPS)
                       or (word == "<" and segment in (COMMIT_TYPE_READERS[1], REPARENT_NOTE_READ))
                       or (word == "python3" and (is_neutraliser(segment) or segment in (MIGRATION_CHECK, RENUMBER_RUN))),
@@ -5749,6 +5833,51 @@ check('if [ -n "$PR_URL" ] && [ "$FINISHED" != "true" ]; then' in _report_run
       and any(l.startswith('past_cap_note=" Its model step ended') for l in _report_run),
       "report words a run unfinished exactly when `finished` is not true, and says when a finished run's "
       "step failed")
+# Every way out of report removes `agent:go`, a published run's included, and
+# before it comments, so a comment that fails under `bash -e` cannot keep it:
+# a label left on the issue makes a re-label emit no `labeled` event, so a
+# retry or an epic's remaining lots start nothing, silently (a downstream-project epic
+# kept it after a published run, and its re-label started no run). The
+# removal is REPORT_UNLABEL, never fatal on its own, so a removal that fails
+# still lets the comment through, worded by label_note as what happened; then
+# REPORT_LABEL_KEPT fails the job. Each way out — every `exit`, and the
+# script's end — runs exactly the removal, the comment and that guard since
+# the previous one; any other `exit` that does not open its line (`|| exit`,
+# a `case` arm) is refused, since the walk could not see it.
+REPORT_UNLABEL = [
+    'unlabel() {',
+    'if gh issue edit "$ISSUE_NUMBER" --remove-label \'agent:go\'; then',
+    'label_note="The \\`agent:go\\` label has been removed."',
+    'else',
+    'label_kept=true',
+    'label_note="The \\`agent:go\\` label could NOT be removed — the call failed — so remove it by hand: '
+    'while it stays on the issue, re-applying it starts nothing."',
+    'fi',
+    '}',
+]
+REPORT_LABEL_KEPT = '[ -z "$label_kept" ] || exit 1'
+_report_code = [l for l in _report_run if l and not l.startswith("#")]
+_fn_at = _report_code.index(REPORT_UNLABEL[0]) if REPORT_UNLABEL[0] in _report_code else None
+_report_fn = _report_code[_fn_at:_fn_at + len(REPORT_UNLABEL)] if _fn_at is not None else []
+_report_body = (_report_code[:_fn_at] + _report_code[_fn_at + len(REPORT_UNLABEL):]) if _fn_at is not None else []
+_report_segments, _segment = [], []
+for _l in _report_body:
+    if _l == "unlabel":
+        _segment.append("unlabel")
+    elif _l == REPORT_LABEL_KEPT:
+        _segment.append("kept")
+    elif _l.startswith("gh "):
+        _segment.append("comment" if _l.startswith('gh issue comment "$ISSUE_NUMBER" --body') else _l)
+    if _l.startswith("exit"):
+        _report_segments.append((_l, _segment))
+        _segment = []
+_report_segments.append(("end", _segment))
+check(_report_fn == REPORT_UNLABEL and _report_code[:1] == ['label_kept=""']
+      and not [l for l in _report_body if re.search(r"\bexit\b", l) and not l.startswith("exit")
+               and l != REPORT_LABEL_KEPT]
+      and all(way in ("exit 0", "end") and seg == ["unlabel", "comment", "kept"] for way, seg in _report_segments),
+      "report removes `agent:go` on every way out, before it comments, a published run's included, and "
+      "comments and then fails when the removal failed")
 
 # --- salvaging an unfinished run --------------------------------------------------
 # A job stopped at its own timeout runs no later step, so Collect never sees
@@ -6038,6 +6167,15 @@ check(bool(_suites) and all("bash .github/%s" % n in _mk_harness for n in _suite
 turns = [w for j in jobs.values() for s in steps(j)
          for w in [str((s.get("with") or {}).get("claude_args", ""))] if "--max-turns" in w]
 check(len(turns) == len(CLAUDE_JOBS), "`--max-turns` is set on every Claude step")
+# A turn cap is only a bound if the step's own limit lets the run reach it:
+# every Claude step carrying --max-turns has room for its cap at TURN_SECONDS.
+_short = ["%s/%s (%s turns, %s min)" % (n, st.get("id"), m.group(1), st.get("timeout-minutes"))
+          for n, j in jobs.items() for st in steps(j) if "claude-code-action" in str(st.get("uses") or "")
+          for m in [re.search(r"--max-turns\s+(\d+)", str((st.get("with") or {}).get("claude_args", "")))] if m
+          and not (isinstance(st.get("timeout-minutes"), int)
+                   and st["timeout-minutes"] * 60 >= int(m.group(1)) * TURN_SECONDS)]
+check(not _short, "every Claude step's own limit holds its --max-turns at %d s a turn (%s)"
+      % (TURN_SECONDS, ", ".join(_short)))
 
 # --- the warm-up lane --------------------------------------------------------
 # It holds all four subscription tokens and runs on a clock, with no human in

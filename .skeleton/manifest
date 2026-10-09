@@ -35,6 +35,8 @@ owned docs/maestro.md
 owned docs/guards.md
 owned docs/decisions.md
 owned docs/secret-dump-guard.md
+owned docs/sync.md
+owned docs/terraform.md
 
 # Project files the skeleton only starts: their placeholders, allowlists and
 # toolchain blocks are filled in per project. When the skeleton's copy moves

@@ -3146,7 +3146,7 @@ class PublishBase(GitFixtures, Checker):
         cases = [
             (args(c1, tools, '"tools":["Read","Glob","Grep","Bash"]', "reader_with_bash"), reader % c1),
             (args(c2, tools, '"tools":["Read","Glob","Grep","Write"]', "reader_with_write"), reader % c2),
-            (args(c3, '"maxTurns":80', '"maxTurns":400', "reader_unbounded"), reader % c3),
+            (args(c3, '"maxTurns":150', '"maxTurns":400', "reader_unbounded"), reader % c3),
             (args(c1, "Agent(model:*),", "", "model_override_allowed"), "refuse every agent type"),
             (args(c2, "Agent(general-purpose),", "", "general_purpose_allowed"), "refuse every agent type"),
             (drop_env(c3, "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"),
@@ -3276,7 +3276,7 @@ class PublishBase(GitFixtures, Checker):
 class Report(Checker):
     """The real report step, with a fake gh."""
 
-    def run_report(self, **env_values):
+    def run_report(self, expect_status=0, gh=FAKE_GH, **env_values):
         report = BASE["jobs"]["report"]["steps"][0]
         # The step's literal values (the models by role); every expression is
         # the test's to set.
@@ -3297,8 +3297,8 @@ class Report(Checker):
                    # owing no RED run: the dev model.
                    "IMPLEMENTER_MODEL": str(BASE["jobs"]["route"]["env"]["AGENT_DEV_MODEL"]),
                    **env_values}
-            result = run_bash(report["run"], tmp, env, prefix=FAKE_GH)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            result = run_bash(report["run"], tmp, env, prefix=gh)
+            self.assertEqual(result.returncode, expect_status, result.stderr)
             return calls.read_text().replace("\0", " ")
 
     def test_report_names_each_role_and_its_model(self):
@@ -3409,7 +3409,7 @@ class Report(Checker):
         self.assertIn("Implemented: https://pr/7", calls)
         self.assertIn("Its model step ended `failure` although the run's own result read `success`", calls)
         self.assertNotIn("Not finished", calls)
-        self.assertNotIn("--remove-label", calls)
+        self.assertIn("--remove-label agent:go", calls)
         calls = self.run_report(PR_URL="https://pr/7")
         self.assertIn("Implemented: https://pr/7", calls)
         self.assertNotIn("although the run's own result", calls)
@@ -3421,7 +3421,19 @@ class Report(Checker):
         calls = self.run_report(PR_URL="https://pr/7")
         self.assertIn("Implemented: https://pr/7", calls)
         self.assertIn("Its checks started on the pull request", calls)
-        self.assertNotIn("--remove-label", calls)
+        # Removed on a published run too, or a re-label starts nothing (a
+        # downstream-project epic kept it after a published run), and before the
+        # comment, so a comment that fails cannot keep it.
+        self.assertIn("--remove-label agent:go", calls)
+        self.assertLess(calls.index("--remove-label agent:go"), calls.index("issue comment"))
+        # route refuses a re-label while the pull request is open, so the
+        # comment never promises that re-applying alone starts a run.
+        self.assertIn("refuses a re-label of this issue, so merge or close it before re-applying it", calls)
+        self.assertNotIn("starts a new run", calls)
+        calls = self.run_report(PR_URL="https://pr/7", EPIC="true", LOTS="2")
+        self.assertIn("builds the lots this run left once this pull request is finished and not a draft", calls)
+        self.assertIn("so first settle it and mark it ready (`gh pr ready`), or merge or close it", calls)
+        self.assertLess(calls.index("--remove-label agent:go"), calls.index("issue comment"))
         # verify-ci's three answers, and none at all when it did not run.
         for ci, said in (("held", "Its checks are held for approval"),
                          ("unobserved", "no `pull_request` run of gate.yml was observed"),
@@ -3486,6 +3498,82 @@ class Report(Checker):
         self.assertIn("Not implemented: the implementer wrote no pull request body, so none is composed. "
                       "The model had already run", calls)
         self.assertIn("--remove-label agent:go", calls)
+
+    UNLABEL = "unlabel\n"
+    # A gh whose label removal fails (a 5xx, a rate limit), every other call
+    # recorded and succeeding as FAKE_GH's do.
+    FAILING_EDIT_GH = """gh() { printf '%s\\0' "$@" >> "$GH_CALLS"; printf '\\n' >> "$GH_CALLS"; [ "$1 $2" != "issue edit" ]; }
+export -f gh
+"""
+
+    def test_report_comments_when_the_label_removal_fails_then_fails(self):
+        """Under `bash -e` a failed removal aborted before the comment, so a
+        refusal's only explanation was lost: the comment still goes out,
+        saying the label was kept, and the job then fails. The allow case: a
+        removal that succeeds says it was removed and exits 0."""
+        for extra in ({"PR_URL": "https://pr/7"}, {"PR_URL": "https://pr/7", "FINISHED": "false",
+                                                    "MODEL_OUTCOME": "failure"},
+                      {"CONTRACT_PROBLEM": "the issue has no `## Tests to land` section"}):
+            with self.subTest(**extra):
+                calls = self.run_report(expect_status=1, gh=self.FAILING_EDIT_GH, **extra)
+                self.assertIn("issue comment", calls)
+                self.assertIn("label could NOT be removed", calls)
+                self.assertNotIn("label has been removed", calls)
+                self.assertLess(calls.index("--remove-label agent:go"), calls.index("issue comment"))
+                calls = self.run_report(**extra)
+                self.assertIn("label has been removed", calls)
+                self.assertNotIn("could NOT be removed", calls)
+
+    def test_report_refuses_a_failed_removal_that_passes_or_aborts(self):
+        def unguarded(w):
+            st = w["jobs"]["report"]["steps"][0]
+            self.assertIn('[ -z "$label_kept" ] || exit 1\n', st["run"])
+            st["run"] = st["run"].replace('[ -z "$label_kept" ] || exit 1\n', "", 1)
+
+        def fatal_removal(w):
+            st = w["jobs"]["report"]["steps"][0]
+            old = "if gh issue edit \"$ISSUE_NUMBER\" --remove-label 'agent:go'; then"
+            self.assertIn(old, st["run"])
+            st["run"] = st["run"].replace(old, "gh issue edit \"$ISSUE_NUMBER\" --remove-label 'agent:go'\n"
+                                                    "if true; then")
+
+        def removal_always_said(w):
+            st = w["jobs"]["report"]["steps"][0]
+            st["run"] = st["run"].replace("label_kept=true\n", "label_kept=true\nlabel_note=removed\n", 1)
+
+        self.cases(((unguarded, "report removes `agent:go` on every way out"),
+                    (fatal_removal, "report removes `agent:go` on every way out"),
+                    (removal_always_said, "report removes `agent:go` on every way out")))
+
+    def report_mutant(self, old, new):
+        workflow = copy.deepcopy(BASE)
+        report = workflow["jobs"]["report"]["steps"][0]
+        self.assertEqual(report["run"].count(old), 1, old)
+        report["run"] = report["run"].replace(old, new)
+        return workflow
+
+    def test_report_refuses_a_published_run_that_keeps_the_label(self):
+        """A downstream-project epic kept `agent:go` after a published run, and its
+        re-label started nothing: the Implemented branch commented and exited
+        without removing it."""
+        published = "  " + self.UNLABEL + '  gh issue comment "$ISSUE_NUMBER" --body \\\n    "Implemented:'
+        workflow = self.report_mutant(published, '  gh issue comment "$ISSUE_NUMBER" --body \\\n    "Implemented:')
+        self.assert_fails_with(workflow, "report removes `agent:go` on every way out")
+
+    def test_report_refuses_a_removal_after_the_comment(self):
+        """Under `bash -e` a comment that fails (a 5xx, a rate limit) would
+        abort before a removal written after it."""
+        last = self.UNLABEL + 'gh issue comment "$ISSUE_NUMBER" --body "$body'
+        workflow = self.report_mutant(last, 'gh issue comment "$ISSUE_NUMBER" --body "$body')
+        workflow["jobs"]["report"]["steps"][0]["run"] += self.UNLABEL
+        self.assert_fails_with(workflow, "report removes `agent:go` on every way out")
+
+    def test_report_refuses_an_exit_the_walk_cannot_see(self):
+        for inline in ('[ -n "$RUN_URL" ] || exit 0\n',
+                       'case "$CI" in skip) exit 0 ;; esac\n'):
+            with self.subTest(inline=inline):
+                workflow = self.report_mutant('unfinished_note=""\n', 'unfinished_note=""\n' + inline)
+                self.assert_fails_with(workflow, "report removes `agent:go` on every way out")
 
     def test_report_mutants_are_rejected(self):
         def no_pick(wf):
@@ -3625,7 +3713,7 @@ class Pick(Checker):
             st["with"]["claude_args"] = st["with"]["claude_args"].replace(old, new)
 
         def drop_model_arg(wf):
-            claude_step(wf, "agent")["with"]["claude_args"] = "--max-turns 150"
+            claude_step(wf, "agent")["with"]["claude_args"] = "--max-turns 300"
 
         def second_model_arg(wf):
             claude_step(wf, "review-c2")["with"]["claude_args"] += " --model claude-haiku-4-5"
@@ -3812,11 +3900,11 @@ class GrantRegressions(Checker):
                              (base + ' --allowedTools "Write"', "grants a write tool"),
                              (base + " --allowed-tools edit", "grants a write tool"),
                              (base + " --fallback-model x", "passes no `--fallback-model`"),
-                             (base.replace("--max-turns 150", "--max-turns 400"), "`--max-turns` in `agent` is 150"),
-                             # The implementer back at 80, where a downstream-project run
-                             # stopped at 81 with no RED run, or one past 150.
-                             (base.replace("--max-turns 150", "--max-turns 80"), "`--max-turns` in `agent` is 150"),
-                             (base.replace("--max-turns 150", "--max-turns 151"), "`--max-turns` in `agent` is 150"),
+                             (base.replace("--max-turns 300", "--max-turns 400"), "`--max-turns` in `agent` is 300"),
+                             # The implementer back at 150, where a downstream-project
+                             # referee ended at 151, or one past 300.
+                             (base.replace("--max-turns 300", "--max-turns 150"), "`--max-turns` in `agent` is 300"),
+                             (base.replace("--max-turns 300", "--max-turns 301"), "`--max-turns` in `agent` is 300"),
                              (base + " --allowedTools Bash", "not on the exact list"),
                              (base + ' --allowedTools "Bash(*)"', "not on the exact list"),
                              (base + ' --allowedTools "Bash(:*)"', "not on the exact list"),
@@ -4456,9 +4544,9 @@ class ReviewJob(Checker):
                          "the review in `%s` is granted exactly Read, Glob, Grep and its one reader" % job),
                         (set_review_args(replace=('--disallowedTools "Bash,', '--disallowedTools "'), job=job),
                          "the review in `%s` denies Bash outright" % job),
-                        (set_review_args(replace=("--max-turns 150", "--max-turns 30"), job=job),
+                        (set_review_args(replace=("--max-turns 300", "--max-turns 30"), job=job),
                          "`--max-turns` in `%s`" % job),
-                        (set_review_args(replace=("--max-turns 150", "--max-turns 1500"), job=job),
+                        (set_review_args(replace=("--max-turns 300", "--max-turns 1500"), job=job),
                          "`--max-turns` in `%s`" % job),
                         (set_review_args(replace=("--model ${{ env.AGENT_REVIEW_MODEL }}", "--model claude-haiku-4-5"),
                                          job=job), "the Claude step in `%s` runs its role's model" % job)))
@@ -5890,14 +5978,14 @@ class ReviewLoop(Checker):
                  (effort("agent-epic", '"effort":"high","model"', '"effort":"xhigh","model"'),
                   "sub-agent `lot-builder` runs at effort high"),
                  (effort("agent-epic", '"effort":"high",', ""), "sub-agent `lot-builder` has exactly its keys"),
-                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
-                         '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30'),
+                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150,',
+                         '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150,'),
                   "sub-agent `lot-reviewer` runs at effort xhigh"),
-                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
-                         '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30'),
+                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150,',
+                         '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150,'),
                   "sub-agent `lot-reviewer` has exactly its keys"),
-                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150',
-                         '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150'),
+                 (effort("agent-epic", '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":300',
+                         '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":300'),
                   "sub-agent `lot-builder-opus` runs at effort xhigh"))
         self.cases(cases)
 
@@ -5922,17 +6010,18 @@ class ReviewLoop(Checker):
             mutate.__name__ = "%s model %d minutes" % (job, minutes)
             return mutate
 
-        self.cases(((turns("referee-c2", 40), "`--max-turns` in `referee-c2` is 150"),
-                    (turns("referee-c1", 100), "`--max-turns` in `referee-c1` is 150"),
-                    (turns("conflict-resolve", 400), "`--max-turns` in `conflict-resolve` is 150"),
-                    (turns("review-c3", 60), "`--max-turns` in `review-c3` is 150"),
+        self.cases(((turns("referee-c2", 40), "`--max-turns` in `referee-c2` is 300"),
+                    (turns("referee-c1", 150), "`--max-turns` in `referee-c1` is 300"),
+                    (turns("conflict-resolve", 400), "`--max-turns` in `conflict-resolve` is 300"),
+                    (turns("review-c3", 150), "`--max-turns` in `review-c3` is 300"),
                     (job_timeout("openrouter-c1", 10), "job `openrouter-c1` is bounded at 25"),
                     (job_timeout("openrouter-refute-c1", 10), "job `openrouter-refute-c1` is bounded at 25"),
-                    (job_timeout("referee-c1", 45), "job `referee-c1` is bounded at 50"),
+                    (job_timeout("referee-c1", 50), "job `referee-c1` is bounded at 85"),
                     (job_timeout("classify-c2", 60), "job `classify-c2` is bounded at 10"),
                     (job_timeout("synthesis", 30), "job `synthesis` is bounded at 10"),
-                    (model_timeout("referee-c3", 45), "the model step in `referee-c3` is `model`"),
-                    (model_timeout("conflict-resolve", 50), "the model step in `conflict-resolve` is `model`")))
+                    (model_timeout("referee-c3", 35), "the model step in `referee-c3` has 70 minutes of its own"),
+                    (model_timeout("conflict-resolve", 50),
+                     "the model step in `conflict-resolve` has 70 minutes of its own")))
 
     # --- secrets: Claude's in Claude's jobs, the App's in publish's ---------
     def test_an_app_secret_beside_the_loop_is_rejected(self):
@@ -6054,7 +6143,7 @@ class ReviewLoop(Checker):
 
         def other_args(w, job):
             st = self.retry_step(w, job, "model-retry")
-            st["with"]["claude_args"] = st["with"]["claude_args"].replace("--max-turns 150", "--max-turns 400")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace("--max-turns 300", "--max-turns 400")
 
         def tools_back(w, job):
             st = self.retry_step(w, job, "model-retry")
@@ -6401,7 +6490,7 @@ class ReviewLoop(Checker):
         def sixty(w, job):
             w["jobs"][job]["timeout-minutes"] = 60
 
-        self.run_mutants(((sixty, "job `%(job)s` is bounded at 110 minutes"),), REVIEW_JOBS)
+        self.run_mutants(((sixty, "job `%(job)s` is bounded at 210 minutes"),), REVIEW_JOBS)
 
 class OpenCode(Checker):
     """OpenCode has no sandbox: its policy is read out of the workflow."""
@@ -6795,8 +6884,8 @@ class SalvageWiring(Checker):
         def harness_step(w):
             step(w, "final-verify-fallback", "gate-harness")["timeout-minutes"] = 30
 
-        self.cases(((epic_job, "job `agent-epic` is bounded at 300 minutes"),
-                    (review_job, "job `review-c2` is bounded at 110 minutes"),
+        self.cases(((epic_job, "job `agent-epic` is bounded at 360 minutes"),
+                    (review_job, "job `review-c2` is bounded at 210 minutes"),
                     (gate_job, "job `final-verify-conflict-gate` is bounded at 75 minutes"),
                     (harness_step, "job `final-verify-fallback` bounds each gate step on its own")))
 
@@ -7847,17 +7936,17 @@ class EpicMode(GitFixtures, Checker):
                      "exactly agent's grant plus the lot tools"),
                     (args('"Agent(model:*),', '"'), "refuses exactly the sub-agent calls"),
                     (args("Agent(oss-reviewer)", "Agent(Explore)"), "refuses exactly the sub-agent calls"),
-                    (args('"maxTurns":150', '"maxTurns":1500'), "sub-agent `lot-builder` has exactly its keys"),
-                    # Each builder's 150 is pinned exactly: back at 80, or one
+                    (args('"maxTurns":300', '"maxTurns":3000'), "sub-agent `lot-builder` has exactly its keys"),
+                    # Each builder's 300 is pinned exactly: back at 150, or one
                     # past it, is a regression either way.
-                    (args('"maxTurns":150}', '"maxTurns":80}'), "sub-agent `lot-builder` has exactly its keys and 150"),
-                    (args('"maxTurns":150}', '"maxTurns":151}'), "sub-agent `lot-builder` has exactly its keys and 150"),
-                    (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150}',
-                          '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80}'),
-                     "sub-agent `lot-builder-opus` has exactly its keys and 150"),
+                    (args('"maxTurns":300}', '"maxTurns":150}'), "sub-agent `lot-builder` has exactly its keys and 300"),
+                    (args('"maxTurns":300}', '"maxTurns":301}'), "sub-agent `lot-builder` has exactly its keys and 300"),
+                    (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":300}',
+                          '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150}'),
+                     "sub-agent `lot-builder-opus` has exactly its keys and 300"),
                     (args('"tools":["Read","Glob","Grep"]', '"tools":["Read","Glob","Grep","Bash"]'),
                      "the lot reviewer is given the file tools"),
-                    (args('"maxTurns":150}', '"maxTurns":150,"permissionMode":"bypassPermissions"}'),
+                    (args('"maxTurns":300}', '"maxTurns":300,"permissionMode":"bypassPermissions"}'),
                      "sub-agent `lot-builder` has exactly its keys"),
                     (args("--max-turns 400", "--max-turns 4000"), "`--max-turns` in `agent-epic` is 400"),
                     (args("--max-turns 400", "--max-turns 150"), "`--max-turns` in `agent-epic` is 400"),
@@ -7885,16 +7974,16 @@ class EpicMode(GitFixtures, Checker):
                      "no CLAUDE_CODE_SUBAGENT_MODEL variable"),
                     # Each sub-agent on the other role's model, or on a
                     # literal or alias the pick never probed.
-                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":150',
-                          '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150'),
+                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":300',
+                          '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":300'),
                      "sub-agent `lot-builder` runs its role's model"),
-                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":150', '"model":"sonnet","maxTurns":150'),
+                    (args('"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":300', '"model":"sonnet","maxTurns":300'),
                      "sub-agent `lot-builder` runs its role's model"),
-                    (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
-                          '"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":30'),
+                    (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150,"tools"',
+                          '"model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":150,"tools"'),
                      "sub-agent `lot-reviewer` runs its role's model"),
-                    (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":30',
-                          '"model":"claude-opus-5-5","maxTurns":30'),
+                    (args('"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150,"tools"',
+                          '"model":"claude-opus-5-5","maxTurns":150,"tools"'),
                      "sub-agent `lot-reviewer` runs its role's model")))
 
     def test_single_issue_grant_is_not_widened_by_epic_mode(self):
@@ -9473,11 +9562,11 @@ class ReviewDelegation(Checker):
             args(w, job, '"model":"${{ env.AGENT_REVIEW_MODEL }}"', '"model":"${{ env.AGENT_DEV_MODEL }}"')
 
         def reader_xhigh(w, job):
-            args(w, job, '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80',
-                 '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":80')
+            args(w, job, '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150',
+                 '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150')
 
         def reader_unbounded(w, job):
-            args(w, job, '"maxTurns":80', '"maxTurns":500')
+            args(w, job, '"maxTurns":150', '"maxTurns":500')
 
         def reader_writes_by_prompt(w, job):
             args(w, job, "Write and change nothing: your reply is your report.",
@@ -9615,9 +9704,9 @@ class ReviewDelegation(Checker):
 
         self.run_mutants((
             (no_salvage, "the model step in `%(job)s` carries continue-on-error"),
-            (no_limit_of_its_own, "the model step in `%(job)s` carries continue-on-error and 50 minutes"),
-            (old_job_limit, "the model step in `%(job)s` carries continue-on-error and 50 minutes"),
-            (old_job_limit, "job `%(job)s` is bounded at 110"),
+            (no_limit_of_its_own, "the model step in `%(job)s` carries continue-on-error and 100 minutes"),
+            (old_job_limit, "the model step in `%(job)s` carries continue-on-error and 100 minutes"),
+            (old_job_limit, "job `%(job)s` is bounded at 210"),
             (no_finished, "job `%(job)s` decides `finished` by the implementer's exact step"),
             (finished_on_any_failure, "job `%(job)s` decides `finished` by the implementer's exact step"),
             (finished_before_diagnose, "job `%(job)s` decides `finished` by the implementer's exact step"),
@@ -9647,6 +9736,148 @@ class ReviewDelegation(Checker):
                                                     "MODEL_OUTCOME": "failure", "STOP_REASON": "success"})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(out.read_text(), "finished=true\n")
+
+
+class WriteBoundaryHandoff(Checker):
+    """Every writer is told the write boundary before it writes (a downstream-project run
+    wrote AGENTS.md and lost the implementer's twenty minutes learning it at
+    publish), and the body names writes beyond the issue's `### Owns`."""
+
+    def test_write_boundary_handoff_weakened_is_rejected(self):
+        def unrendered(w):
+            w["jobs"]["agent"]["steps"].remove(step(w, "agent", "write-boundary"))
+
+        def after_the_model(w):
+            js = w["jobs"]["agent-epic"]["steps"]
+            wb = step(w, "agent-epic", "write-boundary")
+            js.remove(wb)
+            js.append(wb)
+
+        def unpointed(w):
+            st = step(w, "agent", "model")
+            st["with"]["prompt"] = st["with"]["prompt"].replace(".agent/write-boundary.md", ".agent/issue-body.md")
+
+        def opencode_unpointed(w):
+            st = step(w, "agent-opencode", "prompt")
+            st["env"]["PROMPT"] = st["env"]["PROMPT"].replace(".agent/write-boundary.md", ".agent/issue-body.md")
+            st = step(w, "agent", "model")
+            st["with"]["prompt"] = st["with"]["prompt"].replace(".agent/write-boundary.md", ".agent/issue-body.md")
+
+        def from_the_checkout(w):
+            st = step(w, "agent", "write-boundary")
+            st["run"] = ("bash .github/agent-write-boundary --print .github/agent-allowed-paths "
+                         "> .agent/write-boundary.md")
+
+        def opencode_not_set_aside(w):
+            st = step(w, "agent-opencode", "aside")
+            st["run"] = 'cp .github/agent-diagnose "$RUNNER_TEMP/agent-diagnose"'
+
+        def from_the_candidate(w):
+            st = step(w, "agent-opencode", "write-boundary")
+            st["run"] = st["run"].replace('--print "$RUNNER_TEMP/boundary/agent-allowed-paths"',
+                                          "--print src/allowed")
+
+        def referee_unrendered(w):
+            st = step(w, "referee-c2", "prepare")
+            st["run"] = "\n".join(l for l in st["run"].split("\n") if "write-boundary.md" not in l)
+
+        def referee_from_the_checkout(w):
+            st = step(w, "referee-c1", "prepare")
+            st["run"] = st["run"].replace('bash "$RUNNER_TEMP/trusted/tree/.github/agent-write-boundary"',
+                                          "bash .github/agent-write-boundary")
+
+        def resolver_unpointed(w):
+            st = step(w, "conflict-resolve", "model")
+            st["with"]["prompt"] = st["with"]["prompt"].replace(".agent-referee/write-boundary.md",
+                                                                ".agent-referee/conflicts.txt")
+
+        def unread_owns(w):
+            del step(w, "body", "compose")["env"]["ISSUE_BODY"]
+
+        self.cases(((unrendered, "job `agent` hands the model the write boundary"),
+                    (after_the_model, "job `agent-epic` hands the model the write boundary"),
+                    (unpointed, "job `agent` hands the model the write boundary"),
+                    (opencode_unpointed, "job `agent-opencode` hands the model the write boundary"),
+                    (from_the_candidate, "job `agent-opencode` hands the model the write boundary"),
+                    (from_the_checkout, "job `agent` hands the model the write boundary"),
+                    (opencode_not_set_aside, "job `agent-opencode` sets the diagnostics script aside"),
+                    (referee_unrendered, "job `referee-c2` hands its model the write boundary"),
+                    (referee_from_the_checkout, "job `referee-c1` hands its model the write boundary"),
+                    (resolver_unpointed, "job `conflict-resolve` hands its model the write boundary"),
+                    (unread_owns, "job `body` runs the tested script")))
+
+
+class TurnCaps(Checker):
+    """Every Claude cap went to 300 turns since features grew (a downstream-project
+    referee-c1 ended at 151 turns of 150, its candidate unassembled), each
+    model step's limit sized to reach it; the referees' shell returns to the
+    root after each command (a downstream-project referee had 11 commands denied from the
+    directory a `cd` left it in), and they run only the tests a fix touched,
+    then the granted build and lint before finishing."""
+
+    def test_turn_caps_and_their_time_and_tool_bounds_weakened_are_rejected(self):
+        def implementer_old_cap(w):
+            st = step(w, "agent", "model")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace("--max-turns 300", "--max-turns 150")
+
+        def builder_old_cap(w):
+            st = step(w, "agent-epic", "model")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace('"maxTurns":300', '"maxTurns":150', 1)
+
+        def review_old_cap(w):
+            st = step(w, "review-c2", "model")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace("--max-turns 300", "--max-turns 150")
+
+        def reader_old_cap(w):
+            st = step(w, "referee-c1", "model")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace('"maxTurns":150', '"maxTurns":80')
+
+        def referee_old_limit(w):
+            step(w, "referee-c1", "model")["timeout-minutes"] = 35
+
+        def implementer_old_limit(w):
+            step(w, "agent", "model")["timeout-minutes"] = 30
+
+        def review_old_limit(w):
+            step(w, "review-c3", "model")["timeout-minutes"] = 50
+
+        def cwd_off_the_step(w):
+            del step(w, "conflict-resolve", "model")["env"]["CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"]
+
+        def cwd_off_the_settings(w):
+            st = step(w, "referee-c2", "model")
+            settings = json.loads(st["with"]["settings"])
+            del settings["env"]["CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"]
+            st["with"]["settings"] = json.dumps(settings)
+
+        def whole_suites(w):
+            st = step(w, "referee-c3", "model")
+            st["with"]["prompt"] = st["with"]["prompt"].replace("While you fix, run only the tests", "Run the tests", 1)
+
+        def no_build_before_finishing(w):
+            st = step(w, "conflict-resolve", "model")
+            st["with"]["prompt"] = st["with"]["prompt"].replace("each build command this lane grants you",
+                                                                "each test command this lane grants you", 1)
+
+        def whole_tree_lint(w):
+            st = step(w, "referee-c1", "model")
+            st["with"]["prompt"] = st["with"]["prompt"].replace(", and never a lint over the whole tree", "", 1)
+
+        self.cases(((implementer_old_cap, "`--max-turns` in `agent` is 300"),
+                    (builder_old_cap, "sub-agent `lot-builder` has exactly its keys and 300"),
+                    (review_old_cap, "`--max-turns` in `review-c2` is 300"),
+                    (reader_old_cap, "the referee in `referee-c1` defines exactly finding-reader"),
+                    (referee_old_limit, "the model step in `referee-c1` has 70 minutes of its own"),
+                    (referee_old_limit, "holds its --max-turns at 13 s a turn"),
+                    (implementer_old_limit, "holds its --max-turns at 13 s a turn"),
+                    (review_old_limit, "holds its --max-turns at 13 s a turn"),
+                    (cwd_off_the_step, "the model step in `conflict-resolve` is `model`, on the implicit success(), "
+                                       "handed the shell's return to the root"),
+                    (cwd_off_the_settings, "the model step's inline settings in `referee-c2` are exactly the read "
+                                           "fence, the three sub-agent variables and the shell's return to the root"),
+                    (whole_suites, "the prompt in `referee-c3` runs only the tests a fix touched"),
+                    (no_build_before_finishing, "the prompt in `conflict-resolve` runs only the tests a fix touched"),
+                    (whole_tree_lint, "the prompt in `referee-c1` runs only the tests a fix touched")))
 
 
 class SandboxSalvage(Checker):
@@ -9683,7 +9914,7 @@ class SandboxSalvage(Checker):
 
         def old_cap(w, job):
             st = step(w, job, "model")
-            st["with"]["claude_args"] = st["with"]["claude_args"].replace("--max-turns 150", "--max-turns 100")
+            st["with"]["claude_args"] = st["with"]["claude_args"].replace("--max-turns 300", "--max-turns 100")
 
         def no_finished(w, job):
             w["jobs"][job]["steps"] = [st for st in w["jobs"][job]["steps"] if st.get("id") != "finished"]
@@ -9715,7 +9946,7 @@ class SandboxSalvage(Checker):
 
         self.run_mutants((
             (no_continue, "the model step in `%(job)s` is `model`, on the implicit success(), handed"),
-            (old_cap, "`--max-turns` in `%(job)s` is 150"),
+            (old_cap, "`--max-turns` in `%(job)s` is 300"),
             (no_finished, "job `%(job)s` decides `finished` by the implementer's exact step"),
             (loose_finished, "job `%(job)s` decides `finished` by the implementer's exact step"),
             (ungated_assemble, "job `%(job)s` assembles, normalises, stamps and refuses only a run that finished"),
@@ -9767,14 +9998,14 @@ class SandboxSalvage(Checker):
             (no_denials, "`%(job)s`'s --disallowedTools refuse every agent type"),
             (no_denials, "the model step in `%(job)s` passes each of its flags"),
             (env_dropped("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"),
-             "the model step's inline settings in `%(job)s` are exactly the read fence and the three sub-agent"),
+             "the model step's inline settings in `%(job)s` are exactly the read fence, the three sub-agent"),
             (env_dropped("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"),
-             "the model step's inline settings in `%(job)s` are exactly the read fence and the three sub-agent"),
+             "the model step's inline settings in `%(job)s` are exactly the read fence, the three sub-agent"),
             (env_dropped("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS"),
-             "the model step's inline settings in `%(job)s` are exactly the read fence and the three sub-agent"),
+             "the model step's inline settings in `%(job)s` are exactly the read fence, the three sub-agent"),
             # A referee carries the three variables on its step as well, so
             # moving them there is refused by the settings pin alone.
-            (env_on_the_step, "the model step's inline settings in `%(job)s` are exactly the read fence and the")),
+            (env_on_the_step, "the model step's inline settings in `%(job)s` are exactly the read fence, the")),
             SANDBOX_JOBS)
 
 
@@ -9789,13 +10020,13 @@ class EpicReproduction(Checker):
             self.assertIn(old, st["with"]["claude_args"])
             st["with"]["claude_args"] = st["with"]["claude_args"].replace(old, new, 1)
 
-        opus_spec = '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150'
+        opus_spec = '"effort":"xhigh","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":300'
 
         def repro_builder_on_dev(w):
-            args(w, opus_spec, '"effort":"xhigh","model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":150')
+            args(w, opus_spec, '"effort":"xhigh","model":"${{ env.AGENT_DEV_MODEL }}","maxTurns":300')
 
         def repro_builder_high(w):
-            args(w, opus_spec, '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150')
+            args(w, opus_spec, '"effort":"high","model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":300')
 
         def repro_builder_tools(w):
             args(w, opus_spec + "}", opus_spec + ',"tools":["Read"]}')
@@ -9815,7 +10046,7 @@ class EpicReproduction(Checker):
 
         def fourth_builder(w):
             args(w, ',"lot-reviewer":', ',"lot-builder-max":{"description":"x","prompt":"x","effort":"max",'
-                 '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":150},"lot-reviewer":')
+                 '"model":"${{ env.AGENT_REVIEW_MODEL }}","maxTurns":300},"lot-reviewer":')
 
         def repro_builder_ungranted(w):
             args(w, "Agent(lot-builder-opus),", "")

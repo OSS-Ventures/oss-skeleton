@@ -1777,6 +1777,97 @@ check "the always-finished mutant runs" grep -qx 0 "$TMP/alwaysdone.rc"
 if unfinished_ok alwaysdone; then echo "  FAIL a mutant that reads every run as finished still passes"; FAIL=$((FAIL + 1))
 else echo "  ok   a mutant that reads every run as finished fails the verdict"; PASS=$((PASS + 1)); fi
 
+# --- writes outside the issue's `### Owns`: named, never refused ---------------
+# The write boundary already held the patch to what the lane may write; an
+# issue's Owns is a brief, so a path beyond it is named in the lane's block,
+# read off the patch against the checkout (git, from $REPO), and the run goes on.
+# newfiles <file>…: a patch adding those files to the base.
+newfiles() {
+    local f
+    for f in "$@"; do mkdir -p "$REPO/$(dirname "$f")"; printf 'new\n' > "$REPO/$f"; done
+    git -C "$REPO" add -N -- "$@"
+    git -C "$REPO" diff --binary -- "$@"
+    git -C "$REPO" rm -q --cached -- "$@" >/dev/null
+    for f in "$@"; do rm -f "$REPO/$f"; done
+}
+# ownscase <name> <issue body> <patch> [script]: `single` from $REPO with git on PATH.
+ownscase() {
+    local name=$1 script=${4:-$SCRIPT}
+    mkdir -p "$TMP/$name/agent"
+    printf '%s' "$SINGLE_BODY" > "$TMP/$name/agent/pr-body.md"
+    printf '%s\n' "$3" > "$TMP/$name/agent/agent.patch"
+    : > "$TMP/$name.out"
+    (cd "$REPO" && env -i PATH="$PATH" GITHUB_OUTPUT="$TMP/$name.out" ISSUE_NUMBER=29 ISSUE_BODY="$2" \
+        FINISHED=true MODEL_OUTCOME=success python3 -I "$script" single "$TMP/$name/agent" "$TMP/$name/body" \
+        >/dev/null 2>"$TMP/$name.err")
+    echo $? > "$TMP/$name.rc"
+}
+OWNS_A=$'Fix it.\n\n### Owns\n- `src/a.ts`\n- their colocated tests\n\n## Tests to land\n- a case\n'
+OUTSIDE="> **Written outside the issue's \`### Owns\`**"
+owns_has() { grep -qx 0 "$TMP/$1.rc" && grep -qF -- "$OUTSIDE" "$TMP/$1/body/pr-body.md"; }
+owns_none() { grep -qx 0 "$TMP/$1.rc" && ! grep -qF -- "$OUTSIDE" "$TMP/$1/body/pr-body.md"; }
+owns_line() { grep -F -- "$OUTSIDE" "$TMP/$1/body/pr-body.md"; }
+ownscase ownsout "$OWNS_A" "$(patch src/a.ts src/b.ts)"
+check "a patch writing beyond the issue's Owns names the path in the body, and still succeeds" owns_has ownsout
+check "…naming the path outside" bash -c 'grep -qF "\`src/b.ts\`" <<<"$1"' _ "$(owns_line ownsout)"
+check "…not the path it owns" bash -c '! grep -qF "src/a.ts" <<<"$1"' _ "$(owns_line ownsout)"
+check "…in French too" grep -qF "Écrit hors du \`### Owns\` de l'issue" "$TMP/ownsout/body/pr-body.md"
+check "…inside the lane's block, before the model's text" \
+    python3 -I -c 'import sys; t=open(sys.argv[1]).read(); sys.exit(0 if 0 <= t.find("Written outside") < t.find("\n---\n") else 1)' \
+    "$TMP/ownsout/body/pr-body.md"
+check "…and still closes the issue, and only it" bash -c "[ \"\$(grep -cxF 'Closes #29' '$TMP/ownsout/body/pr-body.md')\" = 1 ]"
+ownscase ownsdir $'Fix it.\n\n### Owns\n- src/\n' "$(patch src/a.ts src/b.ts)"
+check "a directory in Owns covers every file under it: no note" owns_none ownsdir
+ownscase ownsnone $'Fix it.\n\n## Tests to land\n- a case\n' "$(patch src/a.ts src/b.ts)"
+check "an issue with no Owns gets no note" owns_none ownsnone
+ownscase ownstest "$OWNS_A" "$(patch src/a.ts; newfiles src/a.test.ts)"
+check "a colocated test of an owned file is covered by it: no note" owns_none ownstest
+ownscase ownsgo $'Fix it.\n\n### Owns\n- `src/x.go`\n' "$(newfiles src/x.go src/x_test.go)"
+check "…a Go test beside an owned Go file too" owns_none ownsgo
+# A path is the model's text: one that would read as markup or a closing
+# keyword is shown as the placeholder, never raw.
+ODD='src/a` Fixes #12 `b.ts'
+ownscase ownsodd "$OWNS_A" "$(patch src/a.ts; newfiles "$ODD")"
+check "a path outside the safe character set is named by the placeholder" \
+    bash -c 'grep -qx 0 "$1.rc" && grep -qF "a path outside the safe character set" "$1/body/pr-body.md"' _ "$TMP/ownsodd"
+check "…never raw" bash -c '! grep -qF "Fixes #12" "$1/body/pr-body.md"' _ "$TMP/ownsodd"
+# Twenty paths at most, and the rest counted, in both languages.
+MANY=(); for i in $(seq 1 21); do MANY+=("src/m$i.ts"); done
+ownscase ownsmany "$OWNS_A" "$(patch src/a.ts; newfiles "${MANY[@]}")"
+check "twenty-one paths outside: twenty named, and one more counted, in English and French" \
+    bash -c 'f="$1/body/pr-body.md"; grep -qx 0 "$1.rc" && grep -qF " and 1 more." "$f" && grep -qF " et 1 de plus." "$f" && [ "$(grep -F "Written outside" "$f" | grep -o "\`src/m[0-9]*\.ts\`" | wc -l | tr -d " ")" = 20 ]' _ "$TMP/ownsmany"
+# An Owns the grammar ignores whole leaves no note, and says why on stderr.
+ownscase ownsbad $'Fix it.\n\n### Owns\n- the front-end files\n' "$(patch src/a.ts)"
+check "an Owns entry outside the grammar is ignored, and stderr says so" \
+    bash -c 'grep -qx 0 "$1.rc" && grep -qF "owns note: an entry is ignored" "$1.err"' _ "$TMP/ownsbad"
+# Some entries outside the grammar, one inside: the paths are still named, but
+# the note says those entries were not compared rather than that the issue did
+# not list the paths — `src/b.ts (the parser)` may be what the issue meant.
+ownscase ownspartial $'Fix it.\n\n### Owns\n- `src/a.ts`\n- src/b.ts (the parser)\n' "$(patch src/a.ts src/b.ts)"
+check "an Owns with an entry outside the grammar still names the path outside" owns_has ownspartial
+check "…saying the entry was not compared" grep -qF '1 `### Owns` entry was not in the grammar and was not compared' "$TMP/ownspartial/body/pr-body.md"
+check "…in French too" grep -qF "1 entrée du \`### Owns\` hors de la grammaire n'a pas été comparée" "$TMP/ownspartial/body/pr-body.md"
+check "…and never that the issue did not list it" bash -c '! grep -qF "the issue did not list them" "$1"' _ "$TMP/ownspartial/body/pr-body.md"
+ownscase ownsclean $'Fix it.\n\n### Owns\n- `src/a.ts`\n' "$(patch src/a.ts src/b.ts)"
+check "…while an Owns read whole still says the issue did not list them" \
+    bash -c 'grep -qF "the issue did not list them" "$1" && ! grep -qF "not compared" "$1"' _ "$TMP/ownsclean/body/pr-body.md"
+# A patch that does not apply leaves no note, says so, and refuses nothing:
+# publish refuses such a patch itself.
+ownscase ownsnoapply "$OWNS_A" $'diff --git a/src/zz.ts b/src/zz.ts\n--- a/src/zz.ts\n+++ b/src/zz.ts\n@@ -1 +1 @@\n-x\n+y'
+check "a patch that does not apply gets no note, and the body is still composed" owns_none ownsnoapply
+check "…and stderr says why" grep -qF "owns note: the patch does not apply" "$TMP/ownsnoapply.err"
+# The note read wholesale away, and every path shown raw: the cases above are
+# what must notice.
+mutant noowns '    lane += owns_note(os.environ.get("ISSUE_BODY", ""), agent_dir)' '    lane += []'
+ownscase noowns "$OWNS_A" "$(patch src/a.ts src/b.ts)" "$MUT/noowns"
+check "the no-Owns-note mutant runs" grep -qx 0 "$TMP/noowns.rc"
+if owns_has noowns; then echo "  FAIL a mutant that drops the Owns note still names the path"; FAIL=$((FAIL + 1))
+else echo "  ok   a mutant that drops the Owns note fails the verdict"; PASS=$((PASS + 1)); fi
+mutant rawpath '"`%s`" % p if SHOWN_PATH.fullmatch(p) else UNSHOWN_PATH' '"`%s`" % p'
+ownscase rawpath "$OWNS_A" "$(patch src/a.ts; newfiles "$ODD")" "$MUT/rawpath"
+check "a mutant that shows every path raw prints the model's closing keyword" \
+    bash -c 'grep -qx 0 "$1.rc" && grep -qF "Fixes #12" "$1/body/pr-body.md"' _ "$TMP/rawpath"
+
 # --- the checked-in integrator list ------------------------------------------
 echo "agent-integrator-paths:"
 
