@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The skeleton's own Python under ruff's default rules (E4, E7, E9, F), so a
+# project's whole-repo `ruff check .` finds nothing in files it may not edit.
+# Only the files the skeleton owns — the lock's list once a sync wrote one,
+# else the manifest's owned entries as git tracks them, its seeded and
+# generated entries left out — never a project's own Python beside them,
+# whose ignores are the project's: `*.py` files and scripts whose first line
+# is a python shebang. Selected explicitly and --isolated: a ruff release
+# that widens its defaults, or the project's ruff config, changes nothing
+# here. Without ruff on PATH it says so on a skip line and passes — make
+# harness runs hermetic, so it never fetches one. RUFF names another binary,
+# for the suite's fakes.
+set -u
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+RUFF=${RUFF:-ruff}
+if ! command -v "$RUFF" >/dev/null 2>&1; then
+    echo "  skip ruff: not on PATH — the skeleton's Python was not linted"
+    exit 0
+fi
+cd "$ROOT" || exit 1
+
+# Every path the skeleton owns here, one per line.
+owned_paths() {
+    if [ -f .skeleton/lock ]; then
+        grep -v -e '^#' -e '^source ' .skeleton/lock | cut -d' ' -f2- | grep -v '#skeleton$'
+        return 0
+    fi
+    [ -f .skeleton/manifest ] || { echo "ruff-check: neither .skeleton/lock nor .skeleton/manifest" >&2; return 1; }
+    local kind path owned=() other=()
+    while read -r kind path; do
+        case "$kind" in
+            owned) owned+=("$path") ;;
+            seeded|rendered|merged-*) other+=("$path") ;;
+        esac
+    done < .skeleton/manifest
+    [ ${#owned[@]} -gt 0 ] || return 0
+    git ls-files -- "${owned[@]}" | sort -u > "$TMP_LIST.owned" || return 1
+    if [ ${#other[@]} -gt 0 ]; then
+        git ls-files -- "${other[@]}" | sort -u > "$TMP_LIST.other" || return 1
+    else
+        : > "$TMP_LIST.other"
+    fi
+    comm -23 "$TMP_LIST.owned" "$TMP_LIST.other"
+}
+is_python() {
+    case "$1" in *.py) return 0 ;; esac
+    head -n 1 -- "$1" 2>/dev/null | grep -q '^#!.*python'
+}
+
+TMP_LIST=$(mktemp) || exit 1
+trap 'rm -f "$TMP_LIST" "$TMP_LIST.owned" "$TMP_LIST.other"' EXIT
+owned_paths > "$TMP_LIST" || { echo "ruff-check: could not list the skeleton's owned files" >&2; exit 1; }
+files=()
+while IFS= read -r f; do
+    [ -f "$f" ] && [ ! -L "$f" ] && is_python "$f" && files+=("$f")
+done < "$TMP_LIST"
+[ ${#files[@]} -gt 0 ] || { echo "ruff-check: no Python file among the skeleton's owned files" >&2; exit 1; }
+"$RUFF" check --isolated --select E4,E7,E9,F --no-cache -- "${files[@]}"

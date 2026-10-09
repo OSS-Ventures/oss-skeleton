@@ -28,7 +28,43 @@ from unittest.mock import patch
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+# The checkout this suite was run from: a project's, once the skeleton is in
+# it, with its own toolchain, flags and grants rendered into the workflows.
+REPO = Path(__file__).resolve().parents[2]
+# What .skeleton/project.json ships as: no toolchain, no grant. Every mutant
+# below is a change to the workflows this renders — "both sides configured
+# together", "the shipped mirrors refuse every implementer" — so the suite
+# runs on a fixture copy rendered from this, never on the project's live
+# configuration, which a project fills in (docs/decisions.md). The live
+# workflows are agent-workflows.test.sh's to hold to project.json.
+SHIPPED_CONFIG = '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {}}\n'
+# What the checker and the scripts under test read: the lane's files, the
+# hooks and settings, the renderer and skeleton.mk. Nothing else is copied.
+SHIPPED_PARTS = (".github", ".claude", ".skeleton")
+
+
+def shipped_root(repo=REPO):
+    """A temporary copy of the skeleton's files in `repo`, its project.json the
+    shipped one and its rendered workflows rendered from it, removed at exit."""
+    import atexit
+    root = Path(tempfile.mkdtemp(prefix="agent-regressions-shipped-"))
+    atexit.register(shutil.rmtree, str(root), True)
+    ignore = shutil.ignore_patterns("__pycache__")
+    for part in SHIPPED_PARTS:
+        shutil.copytree(repo / part, root / part, symlinks=True, ignore=ignore)
+    shutil.copy2(repo / "skeleton.mk", root / "skeleton.mk")
+    (root / ".skeleton/project.json").write_text(SHIPPED_CONFIG)
+    rendered = subprocess.run([sys.executable, str(root / ".skeleton/render"),
+                               "--template-dir", str(root / ".skeleton/templates"),
+                               "--config", str(root / ".skeleton/project.json"), "--output-dir", str(root)],
+                              capture_output=True, text=True)
+    if rendered.returncode != 0:
+        sys.exit("agent-regressions: the shipped project.json does not render: %s"
+                 % (rendered.stderr or rendered.stdout).strip())
+    return root
+
+
+ROOT = shipped_root()
 WORKFLOW = ROOT / ".github/workflows/agent-implement.yml"
 WARMUP = ROOT / ".github/workflows/agent-warmup.yml"
 SUITE = ROOT / ".github/workflows/agent-workflows.test.sh"
@@ -207,6 +243,54 @@ class Baseline(Checker):
 
     def test_current_warmup_remains_allowed(self):
         self.assert_allowed(BASE, warmup=copy.deepcopy(WARM))
+
+
+class ShippedFixture(unittest.TestCase):
+    """The suite runs on the skeleton's shipped configuration whatever the
+    checkout's own project.json says: a project that filled its toolchain
+    and grants in, as AGENTS.md tells it to, keeps this suite green."""
+
+    def test_the_suite_runs_on_the_shipped_project_json_not_the_live_one(self):
+        self.assertNotEqual(ROOT, REPO)
+        self.assertEqual((ROOT / ".skeleton/project.json").read_text(), SHIPPED_CONFIG)
+        mirrors = {k: v for k, v in BASE["jobs"]["route"]["env"].items()
+                   if k.startswith(("AGENT_TOOLCHAIN_", "AGENT_CAN_RUN_TESTS_"))}
+        self.assertTrue(mirrors)
+        self.assertTrue(set(mirrors.values()) <= {"placeholder", "false"}, mirrors)
+
+    @unittest.skipUnless(subprocess.run(["bash", str(REPO / ".github/scripts/is-skeleton"), str(REPO)],
+                                        capture_output=True).returncode == 0,
+                         "only in the skeleton's own checkout: a project's project.json is its own")
+    def test_shipped_config_is_the_skeletons_project_json(self):
+        """SHIPPED_CONFIG is a copy of the seeded file, so the skeleton holds the
+        two equal — the working tree's, so a change to one without the other
+        fails the gate before it is committed, and before any project
+        receives the suite."""
+        self.assertEqual(SHIPPED_CONFIG, READ_TEXT(REPO / ".skeleton/project.json"))
+
+    def test_a_configured_checkout_yields_the_same_fixture(self):
+        configured = Path(tempfile.mkdtemp(prefix="agent-regressions-configured-"))
+        self.addCleanup(shutil.rmtree, str(configured), True)
+        for part in SHIPPED_PARTS:
+            shutil.copytree(REPO / part, configured / part, symlinks=True,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy2(REPO / "skeleton.mk", configured / "skeleton.mk")
+        node = {"name": "Set up Node", "uses": "actions/setup-node",
+                "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4.4.0", "with": {"node-version": "22"}}
+        (configured / ".skeleton/project.json").write_text(json.dumps({
+            "version": 1,
+            "toolchain": {"profiles": {"base": [node, {"name": "Install dependencies", "run": ["npm ci"]}]}},
+            "command_permissions": {"test": ["npm test"], "lint": ["npm run lint"]}}))
+        subprocess.run([sys.executable, str(configured / ".skeleton/render"),
+                        "--template-dir", str(configured / ".skeleton/templates"),
+                        "--config", str(configured / ".skeleton/project.json"), "--output-dir", str(configured)],
+                       check=True, capture_output=True)
+        live = yaml.safe_load(READ_TEXT(configured / ".github/workflows/agent-implement.yml"))
+        self.assertEqual(live["jobs"]["route"]["env"]["AGENT_CAN_RUN_TESTS_AGENT"], "true")
+        fixture = shipped_root(configured)
+        for rel in (".github/workflows/agent-implement.yml", ".github/workflows/gate.yml"):
+            with self.subTest(rel=rel):
+                self.assertEqual(READ_TEXT(fixture / rel), READ_TEXT(ROOT / rel))
 
 
 class ProbeVersion(Checker):
@@ -588,7 +672,7 @@ class Readiness(Checker):
             with self.subTest(present=sorted(present)):
                 lines, summary = self.run_configured(present)
                 self.assertIn("ready=" + ready, lines)
-                problems = [l for l in lines if l.startswith("problem=")]
+                problems = [ln for ln in lines if ln.startswith("problem=")]
                 self.assertEqual(bool(problems), has_problem, lines)
                 if has_problem:
                     self.assertIn("ANTHROPIC_API_KEY", problems[0])
@@ -604,10 +688,10 @@ class Readiness(Checker):
             with self.subTest(beside_the_key=slot):
                 lines, _ = self.run_configured({"MODEL_KEY": "k", slot: "t"})
                 self.assertIn("ready=false", lines)
-                self.assertFalse([l for l in lines if l.startswith("auth=")])
-                self.assertTrue(any(l.startswith("problem=") and "silently ignored" in l for l in lines))
+                self.assertFalse([ln for ln in lines if ln.startswith("auth=")])
+                self.assertTrue(any(ln.startswith("problem=") and "silently ignored" in ln for ln in lines))
         lines, _ = self.run_configured({"MODEL_KEY": "k"})
-        self.assertEqual([l for l in lines if l.startswith("auth=")], ["auth=key"])
+        self.assertEqual([ln for ln in lines if ln.startswith("auth=")], ["auth=key"])
 
     def test_readiness_for_the_openrouter_runtime_needs_both_credentials(self):
         cases = (({"ROUTER_KEY": "r", "MODEL_KEY": "k"}, "true", None),
@@ -620,7 +704,7 @@ class Readiness(Checker):
             with self.subTest(present=sorted(present)):
                 lines, _ = self.run_configured(present, runtime="openrouter")
                 self.assertIn("ready=" + ready, lines)
-                problems = [l for l in lines if l.startswith("problem=")]
+                problems = [ln for ln in lines if ln.startswith("problem=")]
                 if problem is None:
                     self.assertFalse(problems)
                 else:
@@ -729,7 +813,7 @@ class Route(Checker):
 
         def the_alias_form(wf):
             st = step(wf, "route", "review-config")
-            st["run"] = "".join(l for l in st["run"].splitlines(True) if '"${model%%[!~]*}"' not in l)
+            st["run"] = "".join(ln for ln in st["run"].splitlines(True) if '"${model%%[!~]*}"' not in ln)
 
         def case_sensitive(wf):
             st = step(wf, "route", "review-config")
@@ -2182,7 +2266,7 @@ class PublishTripwire(GitFixtures, Checker):
         rglob = Path.rglob
         with patch.object(Path, "rglob", lambda self_, pattern: iter(list(rglob(self_, pattern)))):
             status, output = evaluate_files({WORKFLOW: yaml.safe_dump(BASE)})
-        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+        self.assertEqual(status, 0, "\n".join(ln for ln in output.splitlines() if "FAIL" in ln))
 
 
 class PublishBase(GitFixtures, Checker):
@@ -2250,7 +2334,7 @@ class PublishBase(GitFixtures, Checker):
         Path(env["GITHUB_OUTPUT"]).write_text("")
         base = step(BASE, "publish", "base")
         result = run_bash(run or base["run"], str(work), dict(env, GATED=gated, RENUMBER=base["env"]["RENUMBER"]))
-        outputs = dict(l.split("=", 1) for l in Path(env["GITHUB_OUTPUT"]).read_text().splitlines() if "=" in l)
+        outputs = dict(ln.split("=", 1) for ln in Path(env["GITHUB_OUTPUT"]).read_text().splitlines() if "=" in ln)
         expr = " ".join(str(named(BASE, "publish", self.VERIFY)["env"]["PARENT"]).split())
         self.assertEqual(expr, "${{ steps.base.outputs.parent }}")
         return result, outputs, dict(env, PARENT=outputs.get("parent", ""))
@@ -2259,8 +2343,9 @@ class PublishBase(GitFixtures, Checker):
     def side_commit(work, env):
         """A commit the default branch does not hold: what a parent that never
         was the default branch's looks like to publish."""
-        git = lambda *a: subprocess.run(["git", "-C", str(work)] + list(a), env=env, check=True,
-                                        capture_output=True, text=True).stdout.strip()
+        def git(*a):
+            return subprocess.run(["git", "-C", str(work)] + list(a), env=env, check=True,
+                                  capture_output=True, text=True).stdout.strip()
         return git("commit-tree", git("write-tree"), "-p", "HEAD", "-m", "not on main")
 
     def build(self, work, env):
@@ -2765,7 +2850,7 @@ class PublishBase(GitFixtures, Checker):
         base_pin = "publish takes the synthesis' parent by the exact step"
 
         def note_written_later(w):
-            note = next(l.strip() for l in step(w, "publish", "base")["run"].splitlines() if "[!WARNING]" in l)
+            note = next(ln.strip() for ln in step(w, "publish", "base")["run"].splitlines() if "[!WARNING]" in ln)
             build = step(w, "publish", "build")
             build["run"] = "body=$(< .agent-pr/pr-body.md)\n" + note + "\n" + build["run"]
 
@@ -3432,8 +3517,8 @@ class Report(Checker):
 
         def past_cap_unsaid(wf):
             st = wf["jobs"]["report"]["steps"][0]
-            st["run"] = "\n".join(l for l in st["run"].split("\n")
-                                  if not l.strip().startswith('past_cap_note=" Its model step'))
+            st["run"] = "\n".join(ln for ln in st["run"].split("\n")
+                                  if not ln.strip().startswith('past_cap_note=" Its model step'))
 
         def checks_assumed(wf):
             wf["jobs"]["report"]["steps"][0]["env"]["CI"] = "observed"
@@ -4332,7 +4417,7 @@ class ReviewJob(Checker):
 
         def unvalidated(wf, job):
             st = step(wf, job, "stamp")
-            st["run"] = "".join(l for l in st["run"].splitlines(True) if "agent-review-validate" not in l)
+            st["run"] = "".join(ln for ln in st["run"].splitlines(True) if "agent-review-validate" not in ln)
 
         stamped = "job `%(job)s` stamps its envelope after the model"
         self.each(((flag("--reviewer opus-", "--reviewer openrouter-"), stamped),
@@ -4548,7 +4633,7 @@ class SynthesisComment(Checker):
                                  ISSUE_TITLE="t", _composed=composed)
         self.assertNotIn("--draft", calls[0])
         posted = calls[0][-1]
-        live = [l for l in posted.splitlines() if l.startswith(("Closes", "Fixes", "Resolves"))]
+        live = [ln for ln in posted.splitlines() if ln.startswith(("Closes", "Fixes", "Resolves"))]
         self.assertEqual(live, ["Closes #29"], posted)
         self.assertIn("refs #99", posted)
 
@@ -4596,7 +4681,7 @@ class SynthesisComment(Checker):
 
         def synthesis_unneutralised(wf):
             st = step(wf, "publish", "neutralise")
-            st["run"] = "".join(l for l in st["run"].splitlines(True) if "synthesis" not in l)
+            st["run"] = "".join(ln for ln in st["run"].splitlines(True) if "synthesis" not in ln)
 
         def no_body_verdict(wf):
             wf["jobs"]["publish"]["if"] = wf["jobs"]["publish"]["if"].replace(
@@ -5499,9 +5584,9 @@ class ReviewLoop(Checker):
                         exec(CHECKER, {"__name__": "__main__"})
                     except SystemExit as exc:
                         status = exc.code
-                fails = [l for l in output.getvalue().splitlines() if "FAIL" in l]
+                fails = [ln for ln in output.getvalue().splitlines() if "FAIL" in ln]
                 self.assertNotEqual(status, 0)
-                self.assertTrue(any(want in l for l in fails), fails)
+                self.assertTrue(any(want in ln for ln in fails), fails)
 
     def test_final_verify_select_run_vouches_newest_first_and_names_the_refused(self):
         """The checked-in select step, run with a stand-in git and stamp: a
@@ -5533,7 +5618,7 @@ class ReviewLoop(Checker):
                        "R3": results[2]}
                 result = run_bash(sel["run"], tmp, env)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                out = dict(l.split("=", 1) for l in (t / "out").read_text().splitlines())
+                out = dict(ln.split("=", 1) for ln in (t / "out").read_text().splitlines())
                 self.assertEqual((out["candidate"], out["refused"], out["gated"]), (want, refused, "true"))
                 self.assertEqual(out["patch_sha256"], hashlib.sha256((want + "\n").encode()).hexdigest())
                 self.assertEqual((t / "rt/aside/chosen.patch").read_text(), want + "\n")
@@ -6595,8 +6680,8 @@ class OpenRouterReview(Checker):
 
     def test_openrouter_review_mutants_are_rejected(self):
         for job in OPENROUTER_JOBS:
-            line = next(l.strip() for l in self.openrouter_step(BASE, job)["run"].splitlines()
-                        if "agent-openrouter-review" in l)
+            line = next(ln.strip() for ln in self.openrouter_step(BASE, job)["run"].splitlines()
+                        if "agent-openrouter-review" in ln)
 
             def append(command, job=job):
                 def mutate(wf):
@@ -6792,7 +6877,7 @@ class RenderedWorkflows(Checker):
         for argv in ((), ("--configured",)):
             with self.subTest(argv=argv):
                 status, output = self.run_program(extra_argv=argv)
-                self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+                self.assertEqual(status, 0, "\n".join(ln for ln in output.splitlines() if "FAIL" in ln))
 
     def test_a_project_granting_build_and_lint_but_no_test_remains_allowed(self):
         """A build or a lint command is no test command: it sets no
@@ -7045,7 +7130,7 @@ class RenderedWorkflows(Checker):
         self.assertIn('"enable-cache": "false"', PROGRAM)
         self.assertIn('"tag": "v4.4.0"', PROGRAM)
         status, output = self.run_program(extra_argv=("--configured",))
-        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+        self.assertEqual(status, 0, "\n".join(ln for ln in output.splitlines() if "FAIL" in ln))
 
     def test_a_cache_turned_off_in_a_gate_job_or_on_outside_one_remains_allowed(self):
         """The configured fixture's base sets `cache: "false"`, which reaches
@@ -7054,7 +7139,7 @@ class RenderedWorkflows(Checker):
         self.assertIn('"cache": "false"', PROGRAM)
         self.assertIn('"cache": "pip"', PROGRAM)
         status, output = self.run_program(extra_argv=("--configured",))
-        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+        self.assertEqual(status, 0, "\n".join(ln for ln in output.splitlines() if "FAIL" in ln))
 
 
 class OpenCodeBinary(Checker):
@@ -7545,7 +7630,7 @@ sys.stdout.write(subprocess.run(["jq", "-r", args[args.index("--jq") + 1]], inpu
                 env["FAKE_RUNS_FAIL"] = "1"
             result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run or st["run"]],
                                     cwd=tmp, env=env, capture_output=True, text=True, timeout=HANG_TIMEOUT)
-            outputs = dict(l.split("=", 1) for l in out.read_text().splitlines() if "=" in l)
+            outputs = dict(ln.split("=", 1) for ln in out.read_text().splitlines() if "=" in ln)
             log = Path(tmp) / "gh.log"
             calls = log.read_text() if log.exists() else ""
         return result, outputs.get("ci"), calls
@@ -7625,7 +7710,7 @@ class Gate(Checker):
 
     def test_the_gate_as_checked_in_passes(self):
         status, output = evaluate_with_gate(lambda t: t)
-        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+        self.assertEqual(status, 0, "\n".join(ln for ln in output.splitlines() if "FAIL" in ln))
 
     def test_gate_dispatchable_or_widened_is_rejected(self):
         status_job = ("  dispatched-status:\n    name: gate (dispatched) verdict\n    runs-on: ubuntu-latest\n"
@@ -7723,7 +7808,7 @@ class FormatterGrant(Checker):
         declared = PROGRAM.replace("EPIC_FORMATTER_GRANTS = set()", 'EPIC_FORMATTER_GRANTS = {"Bash(gofmt:*)"}', 1)
         self.assertNotEqual(declared, PROGRAM)
         status, output = self.evaluate_with_program(declared, workflow)
-        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+        self.assertEqual(status, 0, "\n".join(ln for ln in output.splitlines() if "FAIL" in ln))
         # Declared and not granted is a drift too.
         status, output = self.evaluate_with_program(declared, BASE)
         self.assertNotEqual(status, 0)
@@ -8183,7 +8268,7 @@ class Resync(unittest.TestCase):
 
     def test_current_resync_remains_allowed(self):
         status, output = evaluate_files({RESYNC: RESYNC.read_text()})
-        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+        self.assertEqual(status, 0, "\n".join(ln for ln in output.splitlines() if "FAIL" in ln))
 
     def test_resync_weakened_is_rejected(self):
         def run_of(doc, job="resync"):
@@ -8619,7 +8704,7 @@ class Resync(unittest.TestCase):
                        "jobs": {"eval": {"runs-on": "ubuntu-latest", "permissions": grant,
                                          "steps": [{"run": "true"}]}}}
                 status, output = evaluate_with_workflow("llm-eval.yml", yaml.safe_dump(doc))
-                self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+                self.assertEqual(status, 0, "\n".join(ln for ln in output.splitlines() if "FAIL" in ln))
 
     def test_a_project_workflow_writing_actions_is_rejected(self):
         """…whichever extension it has: GitHub runs a `.yaml` workflow too."""
@@ -8630,8 +8715,8 @@ class Resync(unittest.TestCase):
             with self.subTest(name=name):
                 status, output = evaluate_with_workflow(name, yaml.safe_dump(doc))
                 self.assertNotEqual(status, 0)
-                self.assertTrue(any("no workflow writes the actions scope" in l
-                                    for l in output.splitlines() if "FAIL" in l), output.splitlines()[-1])
+                self.assertTrue(any("no workflow writes the actions scope" in ln
+                                    for ln in output.splitlines() if "FAIL" in ln), output.splitlines()[-1])
 
     def test_a_third_workflow_naming_the_app_key_is_rejected(self):
         doc = yaml.safe_load(GATE.read_text())
@@ -8762,7 +8847,7 @@ else:
         full.update(env)
         result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run or st["run"]],
                                 cwd=env.get("CWD", tmp), env=full, capture_output=True, text=True, timeout=HANG_TIMEOUT)
-        outputs = dict(l.split("=", 1) for l in output.read_text().splitlines() if "=" in l)
+        outputs = dict(ln.split("=", 1) for ln in output.read_text().splitlines() if "=" in ln)
         return result, outputs
 
     def test_the_merge_step_follows_the_default_branch_by_name(self):
@@ -9041,7 +9126,7 @@ class ImplementerChoice(Checker):
             env = {**route_env, "PATH": os.defpath, "GITHUB_OUTPUT": str(output), "REPRODUCTION": reproduction}
             result = run_bash(st["run"], tmp, env)
             self.assertEqual(result.returncode, 0, result.stderr)
-            return dict(l.split("=", 1) for l in output.read_text().splitlines())
+            return dict(ln.split("=", 1) for ln in output.read_text().splitlines())
 
     def test_the_implementer_is_the_review_model_exactly_when_a_red_run_is_owed(self):
         """A testbed issue: the dev model never wrote the RED run,
@@ -9813,7 +9898,7 @@ class Shards(unittest.TestCase):
         self.assertIn(entry, text)
         self.assertIn(expand, text)
         status, output = self.evaluate_with_makefile(text)
-        self.assertEqual(status, 0, "\n".join(l for l in output.splitlines() if "FAIL" in l))
+        self.assertEqual(status, 0, "\n".join(ln for ln in output.splitlines() if "FAIL" in ln))
         for label, mutated in (("a commented entry", text.replace(entry, "\t# " + entry.lstrip("\t"), 1)),
                                ("the expansion only in a comment",
                                 text.replace(expand, "\t@# $(HARNESS_SUITES)\n\tset -- ;", 1))):

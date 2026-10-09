@@ -92,7 +92,7 @@ Once per clone, before anything else:
 
 ```bash
 git config core.hooksPath .githooks
-make doctor                       # says what is still missing, and fails (make exits 2)
+make doctor                       # says what is still missing; fails (make exits 2) on a ✗ line
 ```
 
 This activates the protected-branch guard (`.githooks/`), which is what actually
@@ -125,8 +125,12 @@ guards in `.claude/hooks` silently; the secret-dump guard, unregistered in
 `.claude/settings.json`, never runs at all; a `core.hooksPath` nobody set leaves
 `main` unprotected while every rule in this file still says it is guarded. A guard that
 fails open needs something that notices, or its failure mode is
-indistinguishable from working. `✗` lines are blocking and fail it, make exiting 2; `·` lines are
-informational.
+indistinguishable from working. So is a project's own `CLAUDE.md` that neither
+imports `@AGENTS.md` nor links to it: Claude Code then loads none of these rules, and
+nothing else says so. `✗` lines are blocking and fail it, make exiting 2; `·`
+lines are informational and leave it passing — among them a filled gate whose
+`.skeleton/project.json` `base` and `gate` profiles install nothing, so CI
+would run `make all` on a bare runner (§ Port the skeleton into a project).
 
 It asks `codex-run check` rather than `command -v codex`, so the answer is the
 launcher's own version floor and cannot drift from it — a CLI that is present
@@ -264,7 +268,12 @@ The bounds, stated rather than discovered:
 
 - **The first sync of an older project is not hands-free.** Its `Makefile`
   predates `skeleton.mk` and carries the gate machinery itself: the sync says
-  so, and the fix is once — delete those targets, add `include skeleton.mk`.
+  so, naming the targets of its own that `skeleton.mk` now defines and the
+  `PARALLEL` its gate steps make (never `test`, which `coverage` runs); the
+  fix is once — delete those targets, add `include skeleton.mk`. A first
+  sync ends with the steps no sync can take: `core.hooksPath`, the `Makefile`,
+  § Project, `make doctor`. A project `CLAUDE.md` is named only when it does
+  not import `@AGENTS.md`, never listed for a hand diff.
   Its own entries in `docs/decisions.md`, now skeleton-owned, move to the
   decisions doc § Project names.
 - **The first sync to render a hand-kept workflow refuses.** A `gate.yml` or
@@ -823,7 +832,7 @@ below — so a sync updates it without touching a project command.
 | Tests    | `make test`                    |
 | Coverage | `make coverage`                |
 | IaC      | `make iac` — `fmt -check` + `validate` |
-| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the regression suite as `HARNESS_SHARDS` shards (default 4; a whole number from 1 to 999 or refused, and no more than the suite has tests, or the surplus shards fail); native, and the target CI's `harness` job runs |
+| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the regression suite as `HARNESS_SHARDS` shards (default 4; a whole number from 1 to 999 or refused, and no more than the suite has tests, or the surplus shards fail), the Python the skeleton owns — `.py` files and python-shebang scripts, by its lock or manifest, never the project's own — under ruff's default rules when `ruff` is on `PATH`, a skip line when it is not; native, and the target CI's `harness` job runs |
 | Harness under Linux | `make harness-linux` — `make harness` natively on a Linux host, and elsewhere in a digest-pinned `ubuntu:24.04` container: Docker required on a Mac, a refusal without it |
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |

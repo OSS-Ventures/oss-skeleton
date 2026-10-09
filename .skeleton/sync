@@ -455,6 +455,8 @@ done <<< "$(lock_entries "$DST/$LOCK")"
 
 # --- preflight: generate everything, still writing nothing -------------------
 OLD_LOCK=$(lock_entries "$DST/$LOCK")
+# No lock yet: a first sync, which ends by naming the steps a sync cannot take.
+FIRST_SYNC=""; [ -f "$DST/$LOCK" ] || FIRST_SYNC=1
 # The skeleton commit the project last synced from: the lock is the project's
 # text, so only a full hex sha is believed.
 OLD_SOURCE=$( { grep -m1 '^source ' "$DST/$LOCK" 2>/dev/null || true; } | cut -d' ' -f2)
@@ -793,13 +795,61 @@ skeleton_makefile_moved() {  # since the last sync: true when unknown
     [ -n "$OLD_SOURCE" ] || return 0
     ! git -C "$SRC" diff --quiet "$OLD_SOURCE" "$SOURCE_SHA" -- Makefile 2>/dev/null
 }
+# Whether the project's Makefile has a rule for target $1: a line opening
+# with the name and a colon, never a variable of that name assigned with any
+# of make's operators (`:=`, `::=`, `:::=`, `+=`, `?=`, `!=`, `=`).
+defines_target() {
+    awk -v t="$1" '
+        index($0, t) != 1 { next }
+        { rest = substr($0, length(t) + 1); sub(/^[ \t]+/, "", rest) }
+        rest ~ /^(:=|::=|:::=|[+?!]?=)/ { next }
+        rest ~ /^:/ { found = 1 }
+        END { exit !found }' "$DST/Makefile" 2>/dev/null
+}
+# The targets skeleton.mk defines that the project's Makefile defines too:
+# with the include, make would warn and run whichever came last.
+clashing_targets() {
+    local t clash=()
+    for t in $(sed -n 's/^\.PHONY:[[:space:]]*//p' "$TREE/skeleton.mk" 2>/dev/null); do
+        defines_target "$t" && clash+=("$t")
+    done
+    echo ${clash[@]+"${clash[@]}"}
+}
+# What PARALLEL should list: the guard suites and the gate steps the Makefile
+# already has, never `test`, which `coverage` runs with its floor.
+parallel_hint() {
+    local t want=(harness-linux)
+    for t in lint types typecheck coverage iac; do
+        defines_target "$t" && want+=("$t")
+    done
+    printf 'PARALLEL = %s' "${want[*]}"
+    case " ${want[*]} " in *" coverage "*) ;; *) printf ', plus a coverage target running the suite with its 80%% floor' ;; esac
+    printf ' — never test, which coverage runs (AGENTS.md § Gate)'
+}
 if ! has_include; then
-    echo "sync: the Makefile does not 'include skeleton.mk', so make harness, make all and the drift check are not the skeleton's."
-    echo "      Once: delete its all/gate-ready/doctor/harness targets, put 'include skeleton.mk' on its first line, and"
-    echo "      define PARALLEL, the targets make all runs (AGENTS.md § Gate)."
+    echo "sync: the Makefile does not 'include skeleton.mk', so make harness, make all and the drift check are not the skeleton's. Once:"
+    clash=$(clashing_targets)
+    [ -z "$clash" ] || echo "      delete its targets skeleton.mk now defines: $clash"
+    echo "      put 'include skeleton.mk' on its first line"
+    echo "      set $(parallel_hint)"
 elif ! has_parallel; then
-    echo "sync: the Makefile includes skeleton.mk, but no \`PARALLEL =\` line was found in it: list the targets make all runs (AGENTS.md § Gate) — make all refuses until it does."
+    echo "sync: the Makefile includes skeleton.mk, but no \`PARALLEL =\` line was found in it — make all refuses until it has one:"
+    echo "      set $(parallel_hint)"
 fi
+# CLAUDE.md is the project's, but Claude Code reads AGENTS.md only through its
+# `@AGENTS.md` import or a symlink to it — make doctor's rule, one script
+# (.github/scripts/claude-md-imports): one without either is said so, one
+# with it is not a diff worth reading on every sync.
+claude_md_imports() { bash "$TREE/.github/scripts/claude-md-imports" "$DST"; }
+claude_md_unlinked=""
+if [ -L "$DST/CLAUDE.md" ] || [ -f "$DST/CLAUDE.md" ]; then
+    rest=()
+    for f in ${review[@]+"${review[@]}"}; do [ "$f" = CLAUDE.md ] || rest+=("$f"); done
+    [ ${#rest[@]} -eq ${#review[@]} ] || claude_md_imports || claude_md_unlinked=1
+    review=(${rest[@]+"${rest[@]}"})
+fi
+[ -z "$claude_md_unlinked" ] || \
+    echo "sync: CLAUDE.md does not import @AGENTS.md, so Claude Code never loads this repo's rules — add a line holding @AGENTS.md to it."
 makefile_delta=""
 if has_include && has_parallel; then
     if ! skeleton_makefile_moved; then
@@ -841,4 +891,12 @@ fi
 if [ ${#kept[@]} -gt 0 ]; then
     echo "sync: the skeleton no longer ships these, but they were edited here, so they were kept — delete or adopt them:"
     for f in "${kept[@]}"; do echo "      $f"; done
+fi
+if [ -n "$FIRST_SYNC" ]; then
+    echo "sync: first sync — next, once:"
+    [ "$(git -C "$DST" config core.hooksPath 2>/dev/null)" = ".githooks" ] || \
+        echo "      git config core.hooksPath .githooks      # main is unprotected until this runs"
+    { has_include && has_parallel; } || echo "      the Makefile: 'include skeleton.mk' and a PARALLEL line, as above"
+    echo "      fill in § Project in AGENTS.md"
+    echo "      make doctor                               # says what is still missing"
 fi
