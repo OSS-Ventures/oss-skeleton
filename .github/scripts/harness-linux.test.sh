@@ -204,7 +204,7 @@ fake_docker 0 0
 for name in 'repo.' 'repo_' 'a..b' 'foo_ bar' 'repo..copy' '...' ; do
     tag=$(image_for "$name")
     stem=${tag%-harness-linux}
-    [ "$tag" != "$stem" ] && printf '%s\n' "$stem" | grep -qE "$DOCKER_NAME"
+    [ "$tag" != "$stem" ] && grep -qE "$DOCKER_NAME" <<<"$stem"
     check $? "the directory name '$name' folds to a tag Docker accepts ($tag)"
 done
 [ "$(image_for '...')" = repo-harness-linux ]
