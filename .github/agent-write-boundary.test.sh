@@ -92,6 +92,9 @@ deny_case "skeleton.mk"                  "skeleton.mk"
 deny_case "Skeleton.MK"                  "Skeleton.MK"
 deny_case ".skeleton/sync"               ".skeleton/"
 deny_case ".skeleton/lock"               ".skeleton/lock"
+# The external publisher's config: its lists and checks, read from the root.
+deny_case ".maestro.yml"                 ".maestro.yml"
+deny_case ".Maestro.YML"                 "*"
 deny_case ".gitattributes"               ".gitattributes"
 deny_case "src/.gitattributes"           "src/"
 deny_case "AGENTS.md"                    "AGENTS.md"
@@ -119,6 +122,7 @@ printf 'src/\n' > "$ALLOW"
 run_paths 0 "a nested Makefile is allowed under a granting allowlist" "src/Makefile"
 run_paths 0 "a nested skeleton.mk is allowed under a granting allowlist" "src/skeleton.mk"
 run_paths 0 "a nested .skeleton/ is allowed under a granting allowlist" "src/.skeleton/x"
+run_paths 0 "a nested .maestro.yml is allowed under a granting allowlist" "src/.maestro.yml"
 printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
 
 # A nested control file DEFEATS the root one rather than duplicating it, so an

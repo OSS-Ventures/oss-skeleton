@@ -181,6 +181,8 @@ HARNESS_SUITES = \
 	"bash .github/scripts/verify-action-pins.test.sh" \
 	"bash .github/scripts/ruff-check.test.sh" \
 	"bash .github/scripts/ruff-check" \
+	"bash .github/scripts/maestro-config-check.test.sh" \
+	"python3 .github/scripts/maestro-config-check" \
 	"python3 -I .github/scripts/check-doc-links.py" \
 	"bash .claude/bin/docs-check"
 
