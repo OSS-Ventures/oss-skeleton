@@ -214,7 +214,7 @@ Nothing is merged by hand, because every file has one owner, and
 | **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is removed or reordered | the project's, beside the skeleton's required entries |
 | **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced | everything below the block |
 | **merged-gitignore** — `.gitignore` | the block of `.skeleton/required-gitignore`, between `# oss-skeleton:gitignore:begin` and `# oss-skeleton:gitignore:end` — markers of its own, so a section of the project's between generic `skeleton:` markers stays its own — is replaced where it is; a file without one gets it appended after its last line, every line of its own left in place; an absent file becomes the block alone | every line outside the block |
-| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, the lane's data files under `.github/`, `agent-warmup.yml` | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, the lane's data files under `.github/`, `agent-warmup.yml`, `.maestro.yml` (`docs/agent-loop.md` § An external publisher: `.maestro.yml`) | copied only when absent; listed for a hand diff when the skeleton's copy differs | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
 **A project changes its workflows in one file, `.skeleton/project.json`.**
@@ -1915,7 +1915,8 @@ fills in its own source and test roots. On top of it sits a deny core the
 allowlist cannot grant, whatever it says, in **two tiers**:
 
 - **Root only, case-folded** — `Makefile` and its `GNUmakefile` and `makefile`
-  shadows, plus `skeleton.mk` and `.skeleton/`, the other half of the same
+  shadows, `.maestro.yml`, the external publisher's config, plus
+  `skeleton.mk` and `.skeleton/`, the other half of the same
   gate: the Makefile includes `skeleton.mk`, which holds `all` and the harness
   list, and the harness runs `.skeleton/`'s drift check — and
   `.skeleton/project.json` is what the lane's own workflows, their toolchain
