@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""Hold .maestro.yml's path lists equal to the agent lane's own lists.
+
+    python3 .github/scripts/maestro-config-check
+
+Maestro, the external publisher a project may adopt in place of the lane
+(docs/agent-loop.md, the section on `.maestro.yml`), reads its write, deny and
+add-only paths and its publish checks from .maestro.yml. The lane reads the
+same facts from .github/agent-allowed-paths, the deny core of
+.github/agent-write-boundary, .github/agent-denied-names and
+.github/agent-migrations. Two copies drift, so this check derives what
+.maestro.yml must hold from the lane's files on disk and reports every
+mismatch at once, each with the expected value. Exits 0 on a match, and on a
+skip: no .maestro.yml (the project does not use Maestro), or the unfilled
+template, whose `project` is still a `<…>` placeholder — the file is seeded
+into every synced project, whose own lists are filled, and checking the
+template there would turn a fresh sync's harness red. Exits 1 otherwise, and
+fails closed when a lane file cannot be read.
+
+What is derived, and the bounds of each translation:
+
+  * write_paths: each allowlist line, read as the boundary reads it (an
+    inline `#` starts a comment, whitespace is dropped); `dir/` becomes
+    `dir/**`, any other line is kept verbatim. Set equality. The boundary's
+    bash `case` lets `*` cross `/` while Maestro's stays inside one segment,
+    so a glob line grants less under Maestro — safe. A line Maestro would read
+    as granting more is refused, naming it: a directory line holding a glob
+    character (a literal prefix in the lane), and a glob line using anything
+    beyond the syntax both read alike (see SEGMENT and translates) — bash's
+    `[!…]`, `[[:class:]]`, `[[=a=]]`, a non-ASCII character in a class, a
+    `**` segment before the last, a last `**` after a glob segment — and a
+    line holding non-ASCII whitespace, which the lane keeps as a literal.
+    Residue: after a literal prefix, `dir/**` also matches a file at the bare
+    path `dir`, which the lane's prefix refuses.
+  * any `<…>` placeholder left once `project` is filled is reported: Maestro
+    refuses only some at load, and the rest would fail on the first run.
+  * deny_paths: must CONTAIN, as slash-free names compared lowercased, every
+    DENY_CORE and DENY_ANYWHERE entry, every agent-denied-names name, and
+    `.maestro.yml`. A project may deny more, globs included, but a glob never
+    stands in for a literal. DENY_CORE is root-only in the lane and becomes an
+    any-depth name under Maestro, which has no root-only name form — it denies
+    more, which is safe. A required name holding `*?[]\\` is refused: the lane
+    compares it literally and Maestro would read it as a glob, matching a
+    different set. Maestro folds with ToLower where the lane folds NFKC then
+    casefold, so an exotic Unicode spelling the lane refuses is not denied by
+    Maestro: a known gap this check cannot close.
+  * add_only_paths: exactly `<dir>*<suffix>` per directory agent-migrations
+    configures, parsed by agent-migration-check's own parser; the checksum
+    and append files covered by none; each entry covered by a write_paths
+    entry under Maestro's MatchPath.
+  * publish_checks: the renumber, then the migration check, first and in that
+    order, at most four in all. Both are no-ops while agent-migrations
+    configures nothing, provided the refs Maestro passes are consistent: the
+    renumber refuses missing or inconsistent ones whatever is configured.
+"""
+import importlib.machinery
+import importlib.util
+import os
+import re
+import shlex
+import sys
+import unicodedata
+
+try:
+    import yaml
+except ImportError:
+    sys.exit("maestro-config-check needs PyYAML (pip install pyyaml); refusing to report green with no checks run")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CONFIG = ".maestro.yml"
+ALLOWLIST = ".github/agent-allowed-paths"
+BOUNDARY = ".github/agent-write-boundary"
+DENIED_NAMES = ".github/agent-denied-names"
+MIGRATION_CHECK = ".github/agent-migration-check"
+BOUNDARY_ARRAYS = ("DENY_CORE", "DENY_ANYWHERE")
+REQUIRED_CHECKS = (".github/agent-migration-renumber --worktree",
+                   ".github/agent-migration-check ${MAESTRO_MERGE_BASE} ${MAESTRO_BASE_SHA}")
+MAX_PUBLISH_CHECKS = 4
+GLOB_CHARS = set("*?[]\\")
+PLACEHOLDER = re.compile(r"^<.*>$", re.S)
+SKIP = "  skip maestro-config-check: "
+
+
+class Unreadable(Exception):
+    """A lane file this check derives from cannot be read: fail closed."""
+
+
+def at(rel):
+    return os.path.join(ROOT, rel)
+
+
+# --- Maestro's MatchPath ----------------------------------------------------
+
+def segment_regex(pattern):
+    """A regex for one path.Match segment pattern: `*`, `?` and `[...]` stay
+    in the segment, `\\` escapes, `[^...]` negates. Raises ValueError on a
+    pattern path.Match calls bad."""
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "*":
+            out.append("[^/]*")
+        elif c == "?":
+            out.append("[^/]")
+        elif c == "\\":
+            if i + 1 >= n:
+                raise ValueError("trailing backslash")
+            i += 1
+            out.append(re.escape(pattern[i]))
+        elif c == "[":
+            i, cls = char_class(pattern, i + 1)
+            out.append(cls)
+            continue
+        else:
+            out.append(re.escape(c))
+        i += 1
+    return re.compile("".join(out) + r"\Z", re.S)
+
+
+def class_char(pattern, i):
+    """One class member as path.Match's getEsc reads it: (char, next index)."""
+    if i >= len(pattern) or pattern[i] in "-]":
+        raise ValueError("bad character class")
+    if pattern[i] == "\\":
+        i += 1
+        if i >= len(pattern):
+            raise ValueError("bad character class")
+    return pattern[i], i + 1
+
+
+def char_class(pattern, i):
+    negated = i < len(pattern) and pattern[i] == "^"
+    i += negated
+    ranges = []
+    while True:
+        if i < len(pattern) and pattern[i] == "]" and ranges:
+            i += 1
+            break
+        lo, i = class_char(pattern, i)
+        hi = lo
+        if i < len(pattern) and pattern[i] == "-":
+            hi, i = class_char(pattern, i + 1)
+        ranges.append((lo, hi))
+    members = "".join("%s-%s" % (re.escape(lo), re.escape(hi)) for lo, hi in ranges if lo <= hi)
+    if negated:
+        return i, "[^/%s]" % members
+    return i, "[%s]" % members if members else "(?!)"
+
+
+def segment_match(pattern, name):
+    try:
+        return bool(segment_regex(pattern).match(name))
+    except ValueError:
+        return False
+
+
+def match_path(pattern, name):
+    """Maestro's MatchPath: segment-wise, `**` spanning any number of segments."""
+    segs = name.split("/")
+    if any(s in ("", ".", "..") for s in segs):
+        return False
+    return match_segments(pattern.split("/"), segs)
+
+
+def match_segments(pat, name):
+    while pat:
+        if pat[0] == "**":
+            return any(match_segments(pat[1:], name[i:]) for i in range(len(name) + 1))
+        if not name or not segment_match(pat[0], name[0]):
+            return False
+        pat, name = pat[1:], name[1:]
+    return not name
+
+
+# --- the lane's lists -------------------------------------------------------
+
+def read_text(rel):
+    try:
+        with open(at(rel), encoding="utf-8") as fh:
+            return fh.read()
+    except (OSError, UnicodeDecodeError) as error:
+        raise Unreadable("%s cannot be read (%s)" % (rel, error)) from None
+
+
+def expected_write_paths():
+    """The allowlist, as agent-write-boundary reads it, translated, or
+    Unreadable for a line Maestro would read as granting more than the lane."""
+    paths = []
+    for n, raw in enumerate(read_text(ALLOWLIST).split("\n"), 1):
+        # ASCII whitespace only, as the boundary's `tr -d '[:space:]'` strips
+        # bytes; other whitespace stays in the line, a literal, and is refused
+        # below rather than read as the line without it.
+        line = re.sub(r"\s", "", raw.split("#", 1)[0], flags=re.ASCII)
+        if not line:
+            continue
+        if any(c.isspace() for c in line):
+            untranslatable(n, line, "it holds non-ASCII whitespace, which the lane keeps as a literal character")
+        if line.endswith("/") and GLOB_CHARS & set(line):
+            # The lane matches a directory line as a literal prefix; under
+            # Maestro `<line>**` would be a glob.
+            untranslatable(n, line, "a directory line is a literal prefix in the lane, a glob under Maestro")
+        if not line.endswith("/") and not translates(line):
+            untranslatable(n, line, "it uses glob syntax bash `case` and Maestro's MatchPath read differently")
+        paths.append(line + "**" if line.endswith("/") else line)
+    return paths
+
+
+# One segment of a glob both readers agree on: literal characters, `*`, `?`,
+# a `\` escape, and a class `[…]` or `[^…]` holding no `[` and not opening with
+# `!` or `]`. Anything else — bash's `[!…]`, `[[:alpha:]]`, `[[=a=]]` — is read
+# differently by Go's path.Match, so it is refused rather than guessed at.
+# A class holds ASCII only: Go's `*` backtracks byte by byte, so a class can
+# match half of a multibyte character that bash reads whole.
+SEGMENT = re.compile(r"^(?:[^*?\[\]\\]|\*|\?|\\.|\[\^?[\x20\x22-\x5a\x5e-\x7e][\x20-\x5a\x5e-\x7e]*\])+$")
+
+
+def translates(line):
+    """Whether a glob line grants no more under Maestro than in the lane. Its
+    `*` stays in a segment there, which grants less; a `**` segment matches no
+    segment there and at least one in bash, so only a last one is taken, whose
+    residue, the bare directory path, is documented."""
+    segs = line.split("/")
+    if segs[-1] == "**" and GLOB_CHARS & set("".join(segs[:-1])):
+        # Maestro's `X/**` also matches every file X matches: one bare path
+        # after a literal prefix, a whole set after a glob one.
+        return False
+    return all(i == len(segs) - 1 if seg == "**" else bool(SEGMENT.match(seg)) for i, seg in enumerate(segs))
+
+
+def untranslatable(n, line, why):
+    raise Unreadable("%s line %d, %s, cannot be translated for Maestro: %s, so Maestro would grant paths the "
+                     "lane refuses — rewrite it (a [^…] class, or a plain directory)" % (ALLOWLIST, n, quote(line), why))
+
+
+def boundary_array(text, name):
+    """The entries of one bash array of the boundary, with its line, or Unreadable.
+    Exactly one `NAME=(` definition, no `NAME+=`, every entry a plain word."""
+    unreadable = Unreadable("%s in %s cannot be read: it must be one `%s=(` definition, never appended to, "
+                            "each entry a quoted word with no expansion" % (name, BOUNDARY, name))
+    starts = [m.end() for m in re.finditer(r"^[ \t]*%s=\(" % name, text, re.M)]
+    if len(starts) != 1 or re.search(r"\b%s\+=" % name, text):
+        raise unreadable
+    first = text.count("\n", 0, starts[0]) + 1
+    lines = text[starts[0]:].split("\n")
+    entries = []
+    # One line at a time, so each entry names its own line; a quote spanning
+    # lines is a ValueError, and so unreadable.
+    for offset, line in enumerate(lines):
+        # bash starts a comment only at a word's start, the lexer at any `#`:
+        # a whole-line comment is the one form both read alike.
+        if "#" in line and not line.lstrip().startswith("#"):
+            raise unreadable
+        try:
+            tokens = tokens_of(line)
+        except ValueError:
+            raise unreadable from None
+        for token in tokens:
+            if token == ")":
+                break
+            if token == "(" or re.search(r"[$`=;|&<>]", token):
+                raise unreadable
+            entries.append((token, "%s %s line %d" % (BOUNDARY, name, first + offset)))
+        else:
+            continue
+        break
+    else:
+        raise unreadable
+    if not entries:
+        raise unreadable
+    return entries
+
+
+def tokens_of(line):
+    """A line's shell words, `(` and `)` apart, a `#` comment dropped."""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars="()")
+    lexer.commenters = "#"
+    lexer.whitespace_split = True
+    return list(lexer)
+
+
+def denied_names():
+    """agent-denied-names under the boundary's own grammar (PARSE_DENIED_PY):
+    malformed is Unreadable, as the boundary refuses it."""
+    text = read_text(DENIED_NAMES)
+    text = text[1:] if text.startswith("﻿") else text
+    names = []
+    for n, raw in enumerate(text.split("\n"), 1):
+        line = raw.strip(" \t\r\v\f")
+        if not line or line.startswith("#"):
+            continue
+        folded = unicodedata.normalize("NFKC", line).casefold()
+        if ("/" in folded or "#" in folded or folded in (".", "..")
+                or any(c.isspace() or unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp") for c in folded)):
+            raise Unreadable("%s line %d is malformed: %r — the boundary refuses every patch until it is fixed"
+                             % (DENIED_NAMES, n, line))
+        names.append((line, "%s line %d" % (DENIED_NAMES, n)))
+    return names
+
+
+def required_deny_names():
+    """(name, where it comes from) for every name deny_paths must hold."""
+    text = read_text(BOUNDARY)
+    required = [entry for array in BOUNDARY_ARRAYS for entry in boundary_array(text, array)]
+    required += denied_names()
+    required.append((CONFIG, "this file"))
+    return [(name.rstrip("/"), where) for name, where in required]
+
+
+def load_migration_check():
+    """agent-migration-check as a module, as agent-migration-renumber loads it,
+    so the agent-migrations grammar is never re-implemented here."""
+    path = at(MIGRATION_CHECK)
+    if not os.path.isfile(path):
+        raise Unreadable("%s is missing" % MIGRATION_CHECK)
+    loader = importlib.machinery.SourceFileLoader("agent_migration_check", path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def migration_specs():
+    mc = load_migration_check()
+    try:
+        return mc.load_config(mc.CONFIG)
+    except mc.Refusal as refusal:
+        raise Unreadable(str(refusal)) from None
+
+
+# --- the comparisons --------------------------------------------------------
+
+def string_list(config, key, problems):
+    value = config.get(key, [])
+    if value is None:
+        value = []
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        problems.append("%s must be a list of strings" % key)
+        return []
+    return value
+
+
+def compare_set(key, have, want, problems):
+    for entry in sorted(set(want) - set(have)):
+        problems.append("%s is missing %s — add it" % (key, quote(entry)))
+    for entry in sorted(set(have) - set(want)):
+        problems.append("%s has %s, which the lane's list does not — remove it, or add it to the lane's list first"
+                        % (key, quote(entry)))
+
+
+def quote(value):
+    return '"%s"' % value
+
+
+def check_version(config, problems):
+    version = config.get("version")
+    if type(version) is not int or version != 1:
+        problems.append("version is %r — want 1" % (version,))
+
+
+def check_deny(deny, problems):
+    names = {d.lower() for d in deny if "/" not in d}
+    slashed = {d.rstrip("/").rsplit("/", 1)[-1].lower() for d in deny if "/" in d}
+    for name, where in required_deny_names():
+        if GLOB_CHARS & set(name):
+            problems.append("%s (%s) holds one of * ? [ ] \\: the lane compares it literally, Maestro would read "
+                            "it as a glob and match a different set — remove the character from that name"
+                            % (quote(name), where))
+        elif name.lower() in names:
+            continue
+        elif name.lower() in slashed:
+            problems.append("deny_paths: %s is given only with a slash, which Maestro reads as a root-anchored "
+                            "glob — add it as the bare name %s (%s)" % (quote(name), quote(name), where))
+        else:
+            problems.append("deny_paths is missing %s — add it (%s)" % (quote(name), where))
+
+
+def check_add_only(add_only, write, problems):
+    specs = migration_specs()
+    compare_set("add_only_paths", add_only, ["%s*%s" % (s["dir"], s["suffix"]) for s in specs], problems)
+    for spec in specs:
+        for key in ("checksums", "append"):
+            if key not in spec:
+                continue
+            path = spec["dir"] + spec[key]
+            for entry in add_only:
+                if match_path(entry, path):
+                    problems.append("add_only_paths: %s covers %s, the %s file, which is appended to and never "
+                                    "add-only — rename it so the migration suffix does not match it"
+                                    % (quote(entry), path, key))
+        probe = "%s%s_probe%s" % (spec["dir"], "0" * spec["width"], spec["suffix"])
+        for entry in add_only:
+            if not match_path(entry, probe):
+                continue
+            # The entry read as a literal path, and a migration-shaped path: a
+            # write glob matching both covers the entry's migrations.
+            if not any(match_path(w, entry) and match_path(w, probe) for w in write):
+                problems.append("add_only_paths: %s is not covered by any write_paths entry, so nothing under it "
+                                "can be written — grant %s in %s" % (quote(entry), spec["dir"], ALLOWLIST))
+
+
+def check_publish(checks, problems):
+    words = [" ".join(c.split()) for c in checks]
+    if tuple(words[:len(REQUIRED_CHECKS)]) != REQUIRED_CHECKS:
+        problems.append("publish_checks must start with these two, in this order: %s"
+                        % ", then ".join(quote(c) for c in REQUIRED_CHECKS))
+    if len(checks) > MAX_PUBLISH_CHECKS:
+        problems.append("publish_checks has %d entries — Maestro takes at most %d"
+                        % (len(checks), MAX_PUBLISH_CHECKS))
+
+
+def placeholders(node, where=""):
+    """Every `<…>` string left in the config, by its dotted key."""
+    if isinstance(node, dict):
+        return [p for k, v in node.items() for p in placeholders(v, "%s.%s" % (where, k) if where else str(k))]
+    if isinstance(node, list):
+        return [p for i, v in enumerate(node) for p in placeholders(v, "%s[%d]" % (where, i))]
+    return [where] if isinstance(node, str) and PLACEHOLDER.match(node) else []
+
+
+def problems_of(config):
+    # Maestro refuses only some placeholders at load (project, repo, the CLI
+    # version, workdir, image family); a setup line or a machine left as one
+    # loads, and fails on the first run.
+    problems = ["%s is still a <…> placeholder" % where for where in placeholders(config)]
+    check_version(config, problems)
+    write = string_list(config, "write_paths", problems)
+    compare_set("write_paths", write, expected_write_paths(), problems)
+    check_deny(string_list(config, "deny_paths", problems), problems)
+    check_add_only(string_list(config, "add_only_paths", problems), write, problems)
+    check_publish(string_list(config, "publish_checks", problems), problems)
+    return problems
+
+
+def main():
+    path = at(CONFIG)
+    if not os.path.isfile(path):
+        print(SKIP + "no .maestro.yml at the root, so this project does not use Maestro")
+        return 0
+    try:
+        config = yaml.safe_load(read_text(CONFIG))
+    except yaml.YAMLError as error:
+        print("maestro-config-check: .maestro.yml is not YAML: %s" % error)
+        return 1
+    if not isinstance(config, dict):
+        print("maestro-config-check: .maestro.yml is not a mapping")
+        return 1
+    project = config.get("project")
+    if isinstance(project, str) and PLACEHOLDER.match(project):
+        print(SKIP + ".maestro.yml is the unfilled template (`project` is a placeholder), so its lists are not "
+              "checked until it is filled in")
+        return 0
+    try:
+        problems = problems_of(config)
+    except Unreadable as error:
+        print("maestro-config-check: refused — %s; nothing was compared" % error)
+        return 1
+    if problems:
+        print("maestro-config-check: .maestro.yml does not mirror the lane's lists:")
+        print("\n".join("  - " + p for p in problems))
+        return 1
+    print("maestro-config-check: .maestro.yml matches the lane's lists")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
