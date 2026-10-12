@@ -232,7 +232,7 @@ GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace",
 # The version that listed the exempt side instead refused twelve ordinary
 # commands, three of them (`git log -c`, `git show -c`, `git diff -c`) under
 # prefixes .claude/settings.json auto-approves, which is the rewording-not-
-# compliance failure AGENTS.md § Hooks names. The command that produces that
+# compliance failure docs/guards.md § Why the hooks are few and tokenised names. The command that produces that
 # figure is in docs/decisions.md — pointed at rather than repeated,
 # because this comment lives in a single-quoted shell string and the command
 # contains apostrophes, and because a figure copied into three files was
@@ -253,7 +253,8 @@ RG_CMD_OPTS = {"--pre", "--hostname-bin"}
 # operand and not the executable option. The ripgrep manual names `rg -e -foo`
 # and `rg -- -foo` as THE two ways to search for a dash-leading pattern, and
 # this guard refused both: an ordinary literal search, blocked, which is the
-# guard-fires-on-prose failure AGENTS.md § Hooks names. Measured on ripgrep
+# guard-fires-on-prose failure named in docs/guards.md
+# (§ Why the hooks are few and tokenised). Measured on ripgrep
 # 14.1.1 over every line of its own help that declares a value:
 #
 #   rg --help | grep -oE "^    (-[A-Za-z] [A-Z_]+, )?--[a-z-]+=[A-Z]"

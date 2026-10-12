@@ -1020,6 +1020,181 @@ SYNC "$TMP/proj"
 check "but a symlink to another file without the import is named, as doctor names it" \
     'grep -q "CLAUDE.md does not import @AGENTS.md" "$TMP/out"'
 
+# --- project.json: filled in per project, so not a hand diff ---------------
+# A filled project.json differs from the skeleton's on every sync by design:
+# listed only when the skeleton's renderer refuses it.
+review_lists() { grep -q "show [0-9a-f]*:'$1' | diff" "$TMP/out"; }
+make_gen_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"
+printf 'all:\n\tour gate\n' > "$TMP/proj/Makefile"; RERENDER; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a filled, valid project.json is not listed for a hand diff" '[ $rc -eq 0 ] && ! review_lists .skeleton/project.json'
+check "while an edited seeded file still is (must remain allowed)" 'review_lists Makefile'
+# Without a rendered output the preflight never validates it: an invalid one
+# is still listed, a valid one still is not.
+make_gen_skeleton
+sed -i.bak '/^rendered wf\/a.yml$/d' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"; commit_all "$TMP/skel"
+make_project; mkdir -p "$TMP/proj/.skeleton"
+printf '{"version": 2}\n' > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an invalid project.json is still listed for a hand diff" '[ $rc -eq 0 ] && review_lists .skeleton/project.json'
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "and a valid one is not, with no rendered output either" '[ $rc -eq 0 ] && ! review_lists .skeleton/project.json'
+
+# --- a local edit the sync reverts is named, never discarded silently --------
+# --check names the restore, both ways: an uncommitted edit and a committed one.
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf 'echo local hack\n' > "$TMP/proj/tools/hook.sh"
+CHECK; rc=$?
+check "--check on an edited owned file names the restore, path quoted" \
+    '[ $rc -ne 0 ] && grep -qF "git checkout -- '"'"'tools/hook.sh'"'"'" "$TMP/out" && grep -q "/.skeleton/sync ." "$TMP/out"'
+# The project adds a line to an owned file and to the block, commits them; the
+# skeleton moves both on, and one file the project left alone.
+printf 'echo hook v1\nlocal line\n' > "$TMP/proj/tools/hook.sh"
+sed -i.bak 's/^rule v1$/rule v1\
+local rule/' "$TMP/proj/AGENTS.md" && rm "$TMP/proj/AGENTS.md.bak"
+printf 'guide v2\n' > "$TMP/proj/docs/guide.md"
+commit_all "$TMP/proj"
+printf 'echo hook v2\n' > "$TMP/skel/tools/hook.sh"
+printf 'guide v2\n' > "$TMP/skel/docs/guide.md"
+sed -i.bak 's/rule v1/rule v2/' "$TMP/skel/AGENTS.md" && rm "$TMP/skel/AGENTS.md.bak"
+printf 'old v2\n' > "$TMP/skel/tools/retired.sh"
+commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+lost_cmd() { sed -n "s/^sync: discarded a local edit to $1.*What was lost[^:]*: //p" "$TMP/out"; }
+check "a sync over a committed local edit to an owned file names it" \
+    '[ $rc -eq 0 ] && grep -q "^sync: discarded a local edit to tools/hook.sh " "$TMP/out"'
+cmd=$(lost_cmd "tools\/hook.sh"); bash -c "$cmd" > "$TMP/lost" 2>&1
+check "and its diff command shows the local edit alone" \
+    '[ -n "$cmd" ] && grep -qx -- "+local line" "$TMP/lost" && ! grep -qE "^[-+]echo hook v" "$TMP/lost"'
+check "a sync over a local edit to the block names it" \
+    'grep -q "^sync: discarded a local edit to the AGENTS.md block" "$TMP/out"'
+cmd=$(lost_cmd "the AGENTS.md block"); bash -c "$cmd" > "$TMP/lost" 2>&1
+check "and its diff command shows the local edit alone" \
+    '[ -n "$cmd" ] && grep -qx -- "+local rule" "$TMP/lost" && ! grep -qE "^[-+]rule v" "$TMP/lost"'
+check "an owned file the project left alone is not named (must remain allowed)" \
+    '! grep -q "local edit to tools/retired.sh" "$TMP/out"'
+check "nor one whose local edit is what the skeleton now ships (must remain allowed)" \
+    '! grep -q "local edit to docs/guide.md" "$TMP/out"'
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the next sync names nothing again" '[ $rc -eq 0 ] && ! grep -q "discarded" "$TMP/out"'
+# A committed deletion of an owned file is restored, and said so.
+git -C "$TMP/proj" rm -q tools/retired.sh && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a sync restoring an owned file deleted here names it" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/retired.sh" ] && grep -q "^sync: restored a file deleted here: tools/retired.sh" "$TMP/out"'
+check "while an untouched owned file stays quiet (must remain allowed)" '! grep -q "discarded" "$TMP/out" && [ "$(grep -c "^sync: restored" "$TMP/out")" = 1 ]'
+commit_all "$TMP/proj"
+# Line endings alone are not an edit (core.autocrlf checks a file out CRLF);
+# a changed line under CRLF still is.
+printf 'echo hook v2\r\n' > "$TMP/proj/tools/hook.sh"; commit_all "$TMP/proj"
+printf 'echo hook v3\n' > "$TMP/skel/tools/hook.sh"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a file differing from the lock by CRLF alone is not named" '[ $rc -eq 0 ] && ! grep -q "discarded" "$TMP/out"'
+commit_all "$TMP/proj"
+printf 'echo ours\r\n' > "$TMP/proj/tools/hook.sh"; commit_all "$TMP/proj"
+printf 'echo hook v4\n' > "$TMP/skel/tools/hook.sh"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "while a changed line under CRLF still is (must remain allowed)" '[ $rc -eq 0 ] && grep -q "discarded a local edit to tools/hook.sh" "$TMP/out"'
+# No lock stamp — a template copy's first sync: an owned file holding no
+# skeleton commit's bytes is named; one holding an older skeleton's is not.
+make_skeleton; make_project
+mkdir -p "$TMP/proj/tools" "$TMP/proj/docs"
+printf 'echo ours\n' > "$TMP/proj/tools/hook.sh"; cp "$TMP/skel/docs/guide.md" "$TMP/proj/docs/guide.md"
+commit_all "$TMP/proj"
+printf 'guide v2\n' > "$TMP/skel/docs/guide.md"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a first sync over an owned file edited here names it" '[ $rc -eq 0 ] && grep -q "^sync: discarded a local edit to tools/hook.sh " "$TMP/out"'
+cmd=$(lost_cmd "tools\/hook.sh"); bash -c "$cmd" > "$TMP/lost" 2>&1
+check "and with no commit to compare against, says its diff is mixed" \
+    'grep -q "mixed" "$TMP/out" && grep -qx -- "-echo ours" "$TMP/lost"'
+check "while a template copy holding an older skeleton's bytes stays quiet (must remain allowed)" '! grep -q "local edit to docs/guide.md" "$TMP/out"'
+
+# --- the notices' edges: CRLF without a lock, a mode, a rendered output ------
+# No lock, CRLF: line endings alone are no edit; a changed line still is.
+make_skeleton; make_project
+mkdir -p "$TMP/proj/tools" "$TMP/proj/docs"
+printf 'guide v1\r\n' > "$TMP/proj/docs/guide.md"; printf 'echo ours\r\n' > "$TMP/proj/tools/hook.sh"
+commit_all "$TMP/proj"
+printf 'guide v2\n' > "$TMP/skel/docs/guide.md"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a first sync over a CRLF-only copy of an older skeleton file stays quiet" '[ $rc -eq 0 ] && ! grep -q "local edit to docs/guide.md" "$TMP/out"'
+check "while a changed line under CRLF is named (must remain allowed)" 'grep -q "^sync: discarded a local edit to tools/hook.sh " "$TMP/out"'
+# A mode changed alone: the printed command shows it.
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+chmod -x "$TMP/proj/tools/hook.sh"; commit_all "$TMP/proj"
+printf 'echo hook v2\n' > "$TMP/skel/tools/hook.sh"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+cmd=$(lost_cmd "tools\/hook.sh"); bash -c "$cmd" > "$TMP/lost" 2>&1
+check "a mode-only local change is named, and its command shows the mode" \
+    '[ $rc -eq 0 ] && [ -n "$cmd" ] && grep -q 100755 "$TMP/lost" && grep -q 100644 "$TMP/lost"'
+# The first sync's steps name project.json when the skeleton renders outputs.
+make_gen_skeleton; make_project
+SYNC "$TMP/proj"; rc=$?
+check "a first sync with rendered outputs names filling project.json in" \
+    '[ $rc -eq 0 ] && grep -q "fill in .skeleton/project.json, then make skeleton-render" "$TMP/out"'
+commit_all "$TMP/proj"
+# A hand edit of a rendered output is put back with no notice, and nothing in
+# the project's tree is run to tell — not even its own renderer.
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; RERENDER
+printf '# by hand\n' >> "$TMP/proj/wf/a.yml"
+printf '#!/bin/sh\ntouch "%s/ran"\nexit 0\n' "$TMP" > "$TMP/proj/.skeleton/render"; commit_all "$TMP/proj"
+rm -f "$TMP/ran"
+printf 'name: a v3\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a sync never runs the project's own renderer" '[ $rc -eq 0 ] && [ ! -e "$TMP/ran" ]'
+check "and a hand edit of a rendered output is put back" '! grep -q "by hand" "$TMP/proj/wf/a.yml" && grep -q "name: a v3" "$TMP/proj/wf/a.yml"'
+# A first sync through --adopt-rendered rendered the project's own project.json.
+make_gen_skeleton; make_project
+mkdir -p "$TMP/proj/wf" "$TMP/proj/.skeleton" && printf 'name: our own\n' > "$TMP/proj/wf/a.yml"
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+SYNC --adopt-rendered "$TMP/proj"; rc=$?
+check "a first sync through --adopt-rendered does not ask for project.json again" \
+    '[ $rc -eq 0 ] && grep -q "first sync — next" "$TMP/out" && ! grep -q "skeleton-render" "$TMP/out"'
+make_skeleton; make_project
+SYNC "$TMP/proj"
+check "a first sync without rendered outputs does not name project.json (must remain allowed)" '! grep -q "skeleton-render" "$TMP/out"'
+
+# --- § Project fields the skeleton added: listed, never written ---------------
+fields_skeleton() {
+    make_skeleton
+    mkdir -p "$TMP/skel/.github/scripts" && cp "$ROOT/.github/scripts/project-fields" "$TMP/skel/.github/scripts/"
+    sed -i.bak 's/^<stack>$/- **Stack**: <stack>/' "$TMP/skel/AGENTS.md" && rm "$TMP/skel/AGENTS.md.bak"
+    commit_all "$TMP/skel"
+}
+FIELDS_NOTICE="sync: the skeleton's § Project has fields"
+fields_skeleton; make_project
+SYNC "$TMP/proj"; rc=$?
+check "a first sync copying the whole AGENTS.md lists no field" '[ $rc -eq 0 ] && ! grep -q "$FIELDS_NOTICE" "$TMP/out"'
+commit_all "$TMP/proj"
+sed -i.bak 's/^- \*\*Stack\*\*: <stack>$/- **Stack**: Go 1.24/' "$TMP/proj/AGENTS.md" && rm "$TMP/proj/AGENTS.md.bak"
+commit_all "$TMP/proj"
+sed -i.bak 's/^- \*\*Stack\*\*: <stack>$/&\
+- **Registry**: <npm | PyPI>/' "$TMP/skel/AGENTS.md" && rm "$TMP/skel/AGENTS.md.bak"
+commit_all "$TMP/skel"
+outside "$TMP/proj/AGENTS.md" > "$TMP/outside.before"
+SYNC "$TMP/proj"; rc=$?
+check "a field the skeleton added to § Project is listed with its line" \
+    '[ $rc -eq 0 ] && grep -q "$FIELDS_NOTICE" "$TMP/out" && grep -qxF "      - **Registry**: <npm | PyPI>" "$TMP/out"'
+check "a field the project filled in is not (must remain allowed)" '! grep -q "Stack" "$TMP/out"'
+outside "$TMP/proj/AGENTS.md" > "$TMP/outside.after"
+check "and § Project itself is never written" 'cmp -s "$TMP/outside.before" "$TMP/outside.after"'
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the next sync does not raise it again" '[ $rc -eq 0 ] && ! grep -q "$FIELDS_NOTICE" "$TMP/out"'
+# No lock to say what is new — a template copy's first sync: every missing
+# field is listed.
+make_project
+sed '/Registry/d; /Stack/d' "$TMP/skel/AGENTS.md" > "$TMP/proj/AGENTS.md" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "with no lock, every field the project lacks is listed" \
+    '[ $rc -eq 0 ] && grep -qxF "      - **Registry**: <npm | PyPI>" "$TMP/out" && grep -qxF "      - **Stack**: <stack>" "$TMP/out"'
+
 # Which repository is the skeleton is read off its remote, never off a missing
 # lock: a template copy has no lock either, and its own files would fail this.
 is_skeleton() { bash "$ROOT/.github/scripts/is-skeleton" "$1"; }

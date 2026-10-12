@@ -2,6 +2,14 @@
 # The write boundary for the autonomous agent lane (AGENTS.md § Autonomous agent).
 #
 #   <NUL-separated paths on stdin> | agent-write-boundary <allowlist-file> [--problem <file>]
+#   agent-write-boundary --print <allowlist-file>
+#
+# --print renders this boundary as Markdown — what the allowlist grants and
+# what nothing may grant — for the implementers, the referees and the conflict
+# resolution to read before they write, so a patch is not refused at publish
+# for a path its author was never told about (a testbed run wrote AGENTS.md and
+# lost the implementer's twenty minutes). It prints from the same arrays the
+# check reads, agent-denied-names included, so the two cannot disagree.
 #
 # Exits non-zero if any path is one the project has not explicitly allowed the
 # agent to write. With --problem, a refusal of paths also appends one
@@ -43,7 +51,13 @@
 # judges it.
 set -uo pipefail
 
-USAGE="usage: agent-write-boundary <allowlist-file> [--problem <file>]"
+USAGE="usage: agent-write-boundary <allowlist-file> [--problem <file>] | --print <allowlist-file>"
+PRINT=""
+if [ "${1:-}" = "--print" ]; then
+    PRINT=yes
+    shift
+    [ $# -eq 1 ] && [ -n "$1" ] || { echo "$USAGE" >&2; exit 2; }
+fi
 ALLOWLIST=${1:-}
 [ -n "$ALLOWLIST" ] || { echo "$USAGE" >&2; exit 2; }
 PROBLEM_FILE=""
@@ -246,6 +260,28 @@ while IFS= read -r line || [ -n "$line" ]; do
     line=$(printf '%s' "$line" | tr -d '[:space:]')
     [ -n "$line" ] && patterns+=("$line")
 done < "$ALLOWLIST"
+
+# --print: the boundary as a writer reads it, from the arrays above.
+if [ -n "$PRINT" ]; then
+    echo "# Where this lane may write"
+    echo
+    echo "Publish refuses the whole patch if it touches a path below that may never be written, or a path"
+    echo "the allowed list does not grant. When such a file would need a change, do not make it: name the"
+    echo "file and the change where your instructions tell you to report, for a human to make."
+    echo
+    echo "## Allowed: a path under one of these prefixes, or matching one of these patterns"
+    echo
+    if [ ${#patterns[@]} -eq 0 ]; then echo "- nothing: the allowlist is empty"; else printf -- '- `%s`\n' "${patterns[@]}"; fi
+    echo
+    echo "## Never written, at the repository root (in any letter case)"
+    echo
+    printf -- '- `%s`\n' "${DENY_CORE[@]}"
+    echo
+    echo "## Never written, at any depth: a file or directory of this name (in any letter case)"
+    echo
+    printf -- '- `%s`\n' "${DENY_ANYWHERE[@]}" ${DENIED_NAMES[@]+"${DENIED_NAMES[@]}"}
+    exit 0
+fi
 
 # One `problem=` line naming the refused paths, appended to $1. See --problem
 # in the header for why a path is shown only when it is plain path characters.

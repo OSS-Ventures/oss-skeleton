@@ -463,6 +463,56 @@ usage_case "an unknown flag is a usage error" --problems "$TMP/problem"
 usage_case "an argument after the problem file is a usage error" --problem "$TMP/problem" extra
 
 echo
+echo "agent-write-boundary — --print"
+# The boundary as the implementers, referees and conflict resolution read it
+# before they write. Every entry it names as never written must be one the
+# check refuses, and every entry of the deny arrays and agent-denied-names
+# must be named: the rendering and the check share their arrays, and this is
+# what holds them to it, both ways.
+printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
+printed=$("$BOUNDARY" --print "$ALLOW"); prc=$?
+expect_true() {
+    if "$@"; then echo "  ok   $label"; pass=$((pass + 1)); else echo "  FAIL $label"; fail=$((fail + 1)); fi
+}
+label="--print exits 0";                   expect_true [ "$prc" -eq 0 ]
+for entry in src/ tests/ docs/; do
+    label="--print names the allowlist entry $entry"; expect_true grep -qF -- "- \`$entry\`" <<<"$printed"
+done
+label="--print names agents.md as never written"; expect_true grep -qF -- '- `agents.md`' <<<"$printed"
+section() { awk -v h="$1" '/^## /{on=index($0,h)==4} on && /^- `/{sub(/^- `/,""); sub(/`$/,""); print}' <<<"$printed"; }
+roots=$(section "Never written, at the repository root"); anywhere=$(section "Never written, at any depth")
+label="--print lists root and any-depth entries"; expect_true [ -n "$roots" ] && [ -n "$anywhere" ]
+while IFS= read -r core; do
+    [ -n "$core" ] || continue
+    run_paths 1 "printed root entry $core is refused" "$core"
+done <<<"$roots"
+while IFS= read -r core; do
+    [ -n "$core" ] || continue
+    run_paths 1 "printed any-depth entry $core is refused under an allowed dir" "src/$core"
+done <<<"$anywhere"
+# …and the other way: every entry of both arrays, read off the script's own
+# source, and every name agent-denied-names lists, so a new entry is covered
+# without editing this test.
+declared=$(awk '/^DENY_(CORE|ANYWHERE)=\(/{on=1; next} on && /^\)/{on=0} on' "$BOUNDARY" | grep -oE '^[[:space:]]*"[^"]+"' | tr -d ' "')
+declared="$declared"$'\n'$(grep -vE '^[[:space:]]*(#|$)' "$ROOT/.github/agent-denied-names" | tr -d ' \t\r')
+label="the deny arrays parse to entries"; expect_true [ -n "$declared" ]
+while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    label="--print names the declared deny entry $entry"; expect_true grep -qF -- "- \`$entry\`" <<<"$printed"
+done <<<"$declared"
+printf '' > "$ALLOW"
+label="--print says an empty allowlist grants nothing"
+expect_true grep -qF -- '- nothing: the allowlist is empty' <<<"$("$BOUNDARY" --print "$ALLOW")"
+printf 'src/\ntests/\ndocs/\n' > "$ALLOW"
+"$BOUNDARY" --print >/dev/null 2>&1; urc=$?
+label="--print with no allowlist is a usage error"; expect_true [ "$urc" -eq 2 ]
+"$BOUNDARY" --print "$ALLOW" extra >/dev/null 2>&1; urc=$?
+label="--print with a second argument is a usage error"; expect_true [ "$urc" -eq 2 ]
+# The allow case: --print is a reading, never a check — an ordinary path
+# piped to the check is still allowed beside it.
+run_paths 0 "an ordinary path is still allowed beside --print" "src/app.py"
+
+echo
 echo "agent-write-boundary — python3 runs isolated"
 # The boundary's cwd is the trusted checkout today, but a merged agent pull
 # request could put a unicodedata.py at its root; run from there it would be

@@ -1040,7 +1040,8 @@ check at the property's granularity closes the class and is no bigger:
 It also fixed a false positive the enumeration had introduced. Testing *every
 token* rather than the command word refused `echo Built from the verified tree
 in record time` for containing `time`, and `command -v gh` for containing
-`command` — the guard-fires-on-prose failure AGENTS.md § Hooks names, in the
+`command` — the guard-fires-on-prose failure `docs/guards.md` § Why the hooks are
+few and tokenised names, in the
 suite written to enforce it.
 
 Two smaller things came from the same pass. `container:`, `services:` and a
@@ -1217,8 +1218,8 @@ rg -e --pre file.txt
 Both are literal searches that execute nothing, and the ripgrep manual names
 these two as *the* way to search for a pattern beginning with a dash. Verified
 matching on ripgrep 14.1.1. The guard then blocked the command written to
-verify it, mid-review — the guard-fires-on-prose failure AGENTS.md § Hooks
-describes, arrived at from the inside.
+verify it, mid-review — the guard-fires-on-prose failure `docs/guards.md` § Why
+the hooks are few and tokenised describes, arrived at from the inside.
 
 The fix reads operands: stop at `--`, and skip what an option consumes. The
 value-taking set is measured rather than remembered, because over-listing it
@@ -1517,8 +1518,9 @@ review, the write boundary and its fold, gate readiness, the token pick, the
 blocker's `git -c` handling, `gate.yml` without a concurrency group, and no
 database in the implementers.
 
-**Not ported: the testbed's auto-format hook.** `AGENTS.md` § Hooks removed a
-formatter hook for resolving the formatter from `PATH`, and the rule that a hook
+**Not ported: the testbed's auto-format hook.** A formatter hook was removed
+for resolving the formatter from `PATH` (`docs/guards.md` § Why the hooks are
+few and tokenised), and the rule that a hook
 earns its place by blocking or deciding something has not changed.
 
 Codex challenged the plan. Rejected, with why:
@@ -1899,9 +1901,9 @@ before publish (#47) gave `final-verify`'s `make harness` steps 15 minutes; the
 `make harness` job of #47's own gate run took 20m22s on a GitHub runner (run
 37200912191), and #49's took 16m19s (run 37312428088). The first live run would
 have timed out its gate and opened its pull request as a **Gate failed** draft.
-The Codex challenge of this port's plan found it, not the testbed. The steps now have
-30, and the jobs 195 and 105 minutes, so the verdict still records after a
-timed-out gate.
+The Codex challenge of this port's plan found it, not the testbed. That port
+gave the steps 30, and the jobs 195 and 105 minutes, so the verdict still
+recorded after a timed-out gate; later entries may have moved them since.
 
 **The issue closer's composition defect, found by the assembled review.**
 `close-done-issues` strips code spans before reading closing keywords, as
@@ -2491,3 +2493,116 @@ dropped from `PARALLEL`, `project.json` given a pinned `actions/setup-node`,
 `src/` and `test/`, then `make skeleton-render` and `make harness`. A suite
 that reads a project-owned file is checked that way before it lands.
 
+## `AGENTS.md` cut to the rules: the reasoning that left it
+
+`AGENTS.md` is read by every agent at every session and copied into every
+project, and it had grown to carry the reasoning behind its rules beside the
+rules. The reference moved to `docs/sync.md`, `docs/terraform.md`,
+`docs/agent-loop.md` and `docs/guards.md`; the reasoning that is history moved
+here. No rule was dropped: each stays in `AGENTS.md`, stated once, with a
+pointer to its detail.
+
+**ECC.** Its own documentation says *"Do not stack install methods"* — the
+plugin path and `./install.sh` place files in different locations, and stacking
+them leaves two copies that drift — and warns that *"third-party re-uploads and
+unofficial mirrors are not maintained or reviewed by the project and may contain
+malware"*. Its rule packs in `~/.claude/rules/ecc/` are a second place
+project-shaped instructions live, and two copies of one rule file were observed
+contradicting each other on a checkable fact, hence one rules directory and
+`AGENTS.md` winning. This repo's reviewer was renamed `oss-reviewer` after it
+collided with ECC's `code-reviewer`. A clone's first agent file needs
+`/reload-skills` because the sub-agents file watcher covers only directories
+that existed at session start; edits to a file it already covers are live in
+seconds.
+
+**Why `make all` runs the suites under Linux.** Linux caps a single argv string
+(`MAX_ARG_STRLEN`) where macOS caps only the argv as a whole, so a suite can
+pass on a Mac and fail on CI's Ubuntu runner, and the gate that authorises a
+commit would have run it on the wrong kernel. On a Linux host — CI, the lane's
+final gate — `harness-linux` runs `make harness` directly. Elsewhere it builds
+the image `.github/scripts/harness-linux.Dockerfile` describes, layer-cached,
+and runs the suites in it by the image ID the build printed, never by the tag
+every worktree of the clone shares. The measurement is in the entry above on porting
+the testbed's lane after its first live runs.
+
+**Why every reader of `PARALLEL` refuses an empty or odd one.** `make all` hands
+`PARALLEL` to a recursive `$(MAKE)` as its goals, so where the `Makefile`
+defines it does not matter, but a `PARALLEL` naming no goal — empty, undefined,
+or only `X=1` or `-k` — leaves that make running the default goal: `all` again,
+a recursion, when the `include` comes first, or else the project's first
+target, after which `all` reported every step passed. And `make gate-ready`
+would call a gate with nothing in it ready. So every target that reads
+`PARALLEL` — `all`, `gate-ready`, `gate-targets`, `gate-unit` — refuses an empty
+one, or a word that is not a plain target name, with one line naming the fix;
+`all` refuses being reached again inside its own recursive make, as through a
+target depending on it; and `make doctor` reports an unusable `PARALLEL` as a
+`✗`. `gate.yml` then skips `make all` as it does an unfilled gate, and the agent
+lane refuses before any model. A parallel failure prints every broken target
+rather than stopping at the first; `--output-sync`, which keeps that output
+readable, arrived in GNU make 4.0 and macOS ships 3.81, so `skeleton.mk` uses it
+only when present.
+
+**`gate.yml`'s jobs.** It names no gate step of its own beyond installing the
+one Python library `make harness` imports and a runner image cannot be assumed
+to ship; a CI config that re-lists the steps disagrees with the `Makefile`
+eventually, silently, in the direction of CI being greener than your machine.
+Its `action pins` job is the one exception, because it needs a token a make
+target cannot assume: it runs the pin verifier with `--require-resolution` and
+`GITHUB_TOKEN` on that step alone, so a tag comment that does not resolve fails
+in CI where a local run only says it could not check. On a human pull request
+it runs that pull request's own copy of the script, trusted through review; the
+lane cannot write it. The `make all` job skips itself while the gate is
+unfilled because a permanently red check is not a stricter gate — it is a check
+people learn to scroll past, the same failure as an unrun gate reported green.
+
+**Why the gate is not a Git hook.** It could be — `pre-commit` would make it
+unskippable — and that is the trap: a full CI replay on every commit makes
+committing slow, and a slow guard is the one people reach past, with exactly the
+flag `dangerous-actions-blocker.sh` spends its effort refusing. Gating each lot
+commit or each wave was refused on the same ground: a lot's tree is missing the
+other lots, so the suite fails for reasons no lot can fix, and a run per wave on
+an unfinished feature is a gate people start skipping.
+
+**Why the lane's write boundary is an allowlist.** The first version was a
+denylist of protected paths, and three escapes were demonstrated against it: a
+rename moved the CI gate out of `.github/` and showed only its destination, a
+non-ASCII filename was quoted past the prefix match, and `.claude/bin/docs-check`
+was writable while `make harness` executes it. A denylist has to stay complete
+for ever; an allowlist refuses what nobody thought of.
+
+**Why a lot gets `full-review`, not a single pass.** A lot review used to be a
+single `oss-reviewer` pass, and its weakness was never the model — nothing
+argued against what came back, so a hallucinated guard and a real defect arrived
+in one table wearing the same confidence. The cross-challenge separates them,
+and earns more on a lot than a second pass would.
+
+## An update says what it reverts and what it cannot write
+
+An adoption run took a newer skeleton into a synced project and found three
+things the sync did silently. A field the skeleton added to its own § Project
+never reached the project, since § Project is the project's and the sync
+writes only the block; nothing said it existed. A local edit to an owned file
+or inside the block was overwritten, and the listing showed only an `M`, the
+same letter as an upstream change. And `.skeleton/project.json` was listed for
+a hand diff on every sync, though a filled one always differs from the
+skeleton's placeholder — a line that is always there is a line nobody reads.
+
+The sync now names each. § Project is still never written: the fields it
+lacks are listed with the skeleton's line (`.github/scripts/project-fields`),
+matched by name so a filled value counts as present. Only a field new since
+the commit the lock names is listed — listing every missing one was rejected,
+because a field the project removed on purpose would then be raised on every
+sync, which is the `project.json` noise again. Without that commit (no lock,
+or a skeleton clone that lacks it) every missing field is listed. A reverted
+edit is named — its stamp no longer the lock's, and not the copy replacing it,
+so an edit the skeleton now ships itself is not — and so is a locked file
+deleted here, and, with no stamp to go by, a file holding no skeleton commit's
+bytes. The diff it prints is the skeleton's copy at the lock's commit against
+the project's before the sync: the diff from the commit the sync started on
+was the first version, and it showed the skeleton's own change since mixed in
+with the edit, every upstream line reading as something lost. It is kept only
+as the fallback when the skeleton clone lacks the lock's commit, and says so.
+CRs are ignored for these notices, so a `core.autocrlf` checkout does not name
+every owned file; `--check` still compares bytes. `--check` names the
+restore. `project.json` is listed only while the skeleton's renderer refuses
+it.
