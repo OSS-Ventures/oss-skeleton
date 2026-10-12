@@ -34,12 +34,15 @@ Each step depends on the one before it. Do them in this order.
 
 - **Fill in `.maestro.yml` at the repository root, on the default branch.**
   The skeleton seeds the template. Every `<…>` value is a placeholder:
-  - `project`: lowercase, **at most 19 characters**. Maestro's own validation
-    accepts longer names, but the sandbox service account is
-    `maestro-sb-<project>`, and that name has to fit.
+  - `project`: must match `^[a-z]([a-z0-9-]{0,17}[a-z0-9])?$` — lowercase
+    letters, digits and dashes, starting with a letter, ending with a letter
+    or a digit, at most 19 characters — and must not be `ubuntu`. Maestro's
+    loader enforces it; the length keeps the sandbox service account,
+    `maestro-sb-<project>`, within its name limit.
   - `repo`: `owner/name` on GitHub.
-  - `image_family`: **exactly `maestro-sandbox-<project>`**. The bake trigger
-    in step 5 builds that family, and admission pins its newest image.
+  - `image_family`: **exactly `maestro-sandbox-<project>`**, which Maestro's
+    loader also enforces. The bake trigger in step 5 builds that family, and
+    admission pins its newest image.
   - `claude_code_version`, `workdir`, the gate's `setup` and its machine.
   - `write_paths`, `deny_paths` (which keeps `.maestro.yml` itself),
     `add_only_paths` and `publish_checks`. The first three mirror the lane's
