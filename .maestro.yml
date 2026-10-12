@@ -18,7 +18,7 @@
 # .github/scripts/maestro-config-check, run by `make harness`, holds them equal
 # once `project` is filled in. Change the lane's list first, then this file.
 version: 1
-project: "<project name: lowercase letters, digits and dashes, at most 19 characters — docs/maestro.md>"
+project: "<matches ^[a-z]([a-z0-9-]{0,17}[a-z0-9])?$ and is not ubuntu — docs/maestro.md>"
 repo: "<owner/name on GitHub>"
 claude_code_version: "<exact Claude Code version, x.y.z>"
 workdir: "<clean absolute path the repo is checked out at in the sandbox, e.g. /opt/work/name>"
