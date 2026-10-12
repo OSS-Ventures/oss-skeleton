@@ -259,6 +259,38 @@ case_ dup "$MAIN" 'migration 000003_mine.up.sql; table c'
 check "a list entry the default branch already holds is refused on the renumbered tree" rc dup 1
 check "…by the default branch's migration check" said dup "does not pass the migration check against the default branch"
 
+# The default branch's own migration, brought into the patch with no merge in
+# the history — against a default branch that moved only that migration, so
+# the rest applies cleanly and nothing but this rule stops it landing a second
+# time under the next number.
+case_ cherry "$MONLY" 'git cherry-pick -n "$MONLY" >/dev/null'
+check "the default branch's migration cherry-picked into the patch is refused, not renumbered beside itself" rc cherry 1
+check "…naming why" said cherry "adds a migration the default branch already holds"
+check "…the path in the log only" bash -c "grep -q '000003_landed' '$TMP/cherry.err' && [ ! -s '$TMP/cherry.log' ]"
+check "…and writes no patch" no_patch cherry
+case_ squash "$MONLY" 'git merge --squash "$MONLY" >/dev/null 2>&1'
+check "the default branch squash-merged into the patch is refused" rc squash 1
+check "…by this rule, not by a patch that failed to build" said squash "adds a migration the default branch already holds"
+check "…and writes no patch" no_patch squash
+case_ copied "$MONLY" 'migration 000003_landed.up.sql "CREATE TABLE c ();"'
+check "the default branch's migration copied by hand is refused" rc copied 1
+check "…naming why" said copied "adds a migration the default branch already holds"
+case_ copiedname "$MONLY" 'migration 000003_again.up.sql "CREATE TABLE c ();"'
+check "…under another name too: its content is refused whatever the file is called" rc copiedname 1
+check "…naming the default branch's file" said copiedname "holds the content of the default branch's $M/000003_landed.up.sql"
+case_ samename "$MONLY" 'migration 000003_landed.up.sql "SELECT 30;"'
+check "…and its filename is refused whatever it holds" rc samename 1
+check "…saying it is the filename, not the content" said samename "is a filename the default branch already has"
+case_ fresh "$MONLY" 'migration 000003_mine.up.sql "SELECT 33;"'
+check "a migration of the patch's own against that default branch is still renumbered" rc fresh 0
+check "…and lands" lands fresh "$MONLY"
+case_ seedcopy "$MAIN" 'add "$S/0002_landed.sql" "INSERT 2;"'
+check "the rule holds in every configured directory: a seed the default branch holds is refused" rc seedcopy 1
+check "…naming that directory's file" said seedcopy "holds the content of the default branch's $S/0002_landed.sql"
+case_ crossdir "$MAIN" 'add "$S/0002_mine.sql" "CREATE TABLE c ();"'
+check "…per directory: a seed holding another directory's migration content is renumbered" rc crossdir 0
+check "…and lands" lands crossdir "$MAIN"
+
 echo "agent-migration-renumber — failing closed"
 
 (cd "$REPO" && python3 -I "$SUT" "$GATED" "$MAIN" "$TMP/one.patch" >/dev/null 2>&1); echo $? > "$TMP/usage.rc"
@@ -319,6 +351,230 @@ mutant "with the default branch's number read off the gated commit, nothing is r
 mutant "with one width for every directory, the seed lands at six digits — the seed case catches it" \
     'number = "%0*d" % (width, top + 1 + i)' 'number = "%06d" % (top + 1 + i)' m_width "$MAIN" 1 \
     'add "$S/0002_mine.sql" "INSERT 3;"'
+mutant "with the default branch's migrations unread, a cherry-picked one is renumbered beside itself — the cherry-pick case catches it" \
+    'if name in landed or sha in by_blob:' 'if False:' m_cherry "$MONLY" 0 'git cherry-pick -n "$MONLY" >/dev/null'
+mutant "with filenames unread, the default branch's filename holding other content is renumbered — the filename case catches it" \
+    'if name in landed or sha in by_blob:' 'if sha in by_blob:' m_samename "$MONLY" 0 \
+    'migration 000003_landed.up.sql "SELECT 30;"'
+mutant "with content unread, the default branch's migration under another name is renumbered — the content case catches it" \
+    'if name in landed or sha in by_blob:' 'if name in landed:' m_copiedname "$MONLY" 0 \
+    'migration 000003_again.up.sql "CREATE TABLE c ();"'
+
+echo "agent-migration-renumber --worktree — an external publisher's check"
+
+# wt_case <name> <main> <edit…>: a throwaway clone checked out at a candidate
+# head — the edit committed on the gated commit — and the script run there as
+# the publisher runs it, its refs in the environment.
+wt_case() {
+    local name=$1 main=$2; shift 2
+    local clone="$TMP/wt-$name"
+    rm -rf "$clone"; git clone -q "$REPO" "$clone" && git -C "$clone" checkout -q -b cand "$GATED"
+    git -C "$clone" config user.name implementer; git -C "$clone" config user.email impl@t
+    (cd "$clone" && REPO="$clone" && eval "$*" && git add -A && git commit -qm "feat: the candidate")
+    git -C "$clone" config user.name publisher; git -C "$clone" config user.email publisher@t
+    git -C "$clone" rev-parse HEAD > "$TMP/wt-$name.before"
+    [ -z "${WT_PREP:-}" ] || (cd "$clone" && eval "$WT_PREP")
+    (cd "$clone" && MAESTRO_BASE_SHA="$main" MAESTRO_MERGE_BASE="$GATED" MAESTRO_HEAD="$(cat "$TMP/wt-$name.before")" \
+        python3 -I "$SUT" --worktree >"$TMP/wt-$name.log" 2>"$TMP/wt-$name.err")
+    echo $? > "$TMP/wt-$name.rc"
+}
+unmoved() { [ "$(git -C "$TMP/wt-$1" rev-parse HEAD)" = "$(cat "$TMP/wt-$1.before")" ]; }
+parent_is() { [ "$(git -C "$TMP/wt-$1" rev-parse HEAD^)" = "$2" ] && ! git -C "$TMP/wt-$1" rev-parse -q --verify HEAD^2; }
+# The renumbered head held to the default branch's migration check by its
+# trusted copy, exactly as publish holds a patch: HEAD's tree in a throwaway
+# index, the default branch as both base and main.
+wt_lands() {  # <name> <main>
+    local idx="$TMP/wt-$1.idx"; rm -f "$idx"
+    (cd "$TMP/wt-$1" && export GIT_INDEX_FILE="$idx" && git read-tree HEAD && python3 -I "$CHECK" "$2" "$2")
+}
+# The patch mode's output for the same edit, as a tree: what the commit must
+# hold. Reads the index `lands` left for that case.
+same_tree() {  # <name> <patch-mode case>
+    [ "$(git -C "$TMP/wt-$1" rev-parse HEAD^{tree})" = "$(GIT_INDEX_FILE="$TMP/$2.idx" git -C "$REPO" write-tree)" ]
+}
+
+wt_case none "$MAIN" 'add src/a.txt y'
+check "a candidate that adds no migration passes" rc wt-none 0
+check "…with HEAD where it was" unmoved none
+wt_case above "$QUIET" 'migration 000003_mine.up.sql'
+check "a candidate numbered above the default branch's newest already passes" rc wt-above 0
+check "…with HEAD where it was" unmoved above
+
+wt_case one "$MAIN" 'migration 000003_mine.up.sql "CREATE TABLE d ();"; table d; add src/a.txt y'
+check "the default branch gained a migration: the candidate is renumbered and passes" rc wt-one 0
+check "…stdout names the old and the new number" grep -q "000003:000004" "$TMP/wt-one.log"
+check "…HEAD is one commit whose only parent is MAESTRO_BASE_SHA" parent_is one "$MAIN"
+check "…holding exactly the tree the patch mode builds" same_tree one one
+check "…which passes the default branch's migration check" wt_lands one "$MAIN"
+check "…authored as the candidate was, its message kept and the renumbering stated" \
+    bash -c "[ \"\$(git -C '$TMP/wt-one' log -1 --format=%an)\" = implementer ] \
+        && git -C '$TMP/wt-one' log -1 --format=%B | head -1 | grep -qx 'feat: the candidate' \
+        && git -C '$TMP/wt-one' log -1 --format=%B | grep -q '000003:000004'"
+check "…and the clone is left clean" test -z "$(git -C "$TMP/wt-one" status --porcelain)"
+check "…its author email and date the candidate's, its committer the candidate's" \
+    bash -c "[ \"\$(git -C '$TMP/wt-one' log -1 --format='%ae %ad %cn %ce' --date=raw)\" \
+        = \"\$(git -C '$TMP/wt-one' log -1 --format='%ae %ad %cn %ce' --date=raw \$(cat '$TMP/wt-one.before'))\" ]"
+
+# The publisher's sandbox may configure no identity: the commit carries the
+# candidate's, so nothing is read from the clone's config or the user's.
+( unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL
+  WT_PREP='git config --unset user.name; git config --unset user.email; git config user.useConfigOnly true' \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    wt_case noid "$MAIN" 'migration 000003_mine.up.sql "CREATE TABLE d ();"; table d; add src/a.txt y' )
+check "a clone with no committer identity configured is still renumbered" rc wt-noid 0
+check "…onto MAESTRO_BASE_SHA" parent_is noid "$MAIN"
+
+# Only HEAD's tree is committed: a staged edit and an untracked file in the
+# clone stay out of it.
+WT_PREP='printf "staged\n" > src/staged.txt; git add src/staged.txt; printf "loose\n" > src/loose.txt' \
+    wt_case dirty "$MAIN" 'migration 000003_mine.up.sql "CREATE TABLE d ();"; table d; add src/a.txt y'
+check "a dirty clone is renumbered from HEAD's tree alone" same_tree dirty one
+
+wt_case two "$MAIN2" 'migration 000003_a.up.sql; git add -A; git commit -qm first; migration 000004_b.up.sql'
+check "a candidate of two commits, the default branch two ahead, is renumbered into one commit on it" parent_is two "$MAIN2"
+check "…holding the patch mode's tree" same_tree two two
+check "…which passes the default branch's migration check" wt_lands two "$MAIN2"
+wt_case both "$MAIN" 'migration 000003_mine.up.sql; add "$S/0002_mine.sql" "INSERT 3;"'
+check "both directories behind at once are both renumbered" grep -qx "renumbered onto MAESTRO_BASE_SHA: 000003:000004 0002:0003" "$TMP/wt-both.log"
+check "…into the patch mode's tree" same_tree both both
+check "…which passes the default branch's migration check" wt_lands both "$MAIN"
+
+wt_case cited "$MAIN" 'migration 000003_mine.up.sql; add src/x.test.txt "load 000003_mine.up.sql"'
+check "a candidate that cannot be renumbered refuses the publish" rc wt-cited 1
+check "…naming why" grep -qF "names a migration number renumbering would change" "$TMP/wt-cited.err"
+check "…with HEAD where it was" unmoved cited
+wt_case conflict "$MAIN" 'migration 000003_mine.up.sql; printf "patch\n" > docs/main.md'
+check "a candidate whose rest does not apply onto the default branch refuses" rc wt-conflict 1
+check "…with HEAD where it was" unmoved conflict
+wt_case edit "$MAIN" 'migration 000003_mine.up.sql; printf "more\n" >> "$M/000001_first.up.sql"'
+check "a candidate editing an existing migration refuses" rc wt-edit 1
+check "…with HEAD where it was" unmoved edit
+
+# The default branch's own migration brought into the candidate with no merge
+# in its history: the merge base is the true one, so only the landed rule
+# stops it.
+wt_case cherry "$MONLY" 'git cherry-pick "$MONLY" >/dev/null; add docs/later.md later'
+check "a candidate that cherry-picked the default branch's migration refuses the publish" rc wt-cherry 1
+check "…naming why" grep -qF "adds a migration the default branch already holds" "$TMP/wt-cherry.err"
+check "…with HEAD where it was" unmoved cherry
+wt_case squash "$MONLY" 'git merge --squash "$MONLY" >/dev/null 2>&1'
+check "a candidate that squash-merged the default branch refuses" rc wt-squash 1
+check "…with HEAD where it was" unmoved squash
+wt_case copied "$MONLY" 'migration 000003_landed.up.sql "CREATE TABLE c ();"'
+check "a candidate that copied the default branch's migration by hand refuses" rc wt-copied 1
+check "…with HEAD where it was" unmoved copied
+wt_case fresh "$MONLY" 'migration 000003_mine.up.sql "SELECT 33;"'
+check "…while one of its own against that default branch is renumbered" rc wt-fresh 0
+check "…onto it" parent_is fresh "$MONLY"
+
+(cd "$TMP/wt-none" && MAESTRO_BASE_SHA="$MAIN" MAESTRO_HEAD="$(git rev-parse HEAD)" python3 -I "$SUT" --worktree \
+    >/dev/null 2>&1); echo $? > "$TMP/wt-noenv.rc"
+check "a missing MAESTRO_MERGE_BASE is a usage error" rc wt-noenv 2
+(cd "$TMP/wt-none" && MAESTRO_BASE_SHA="$MAIN" MAESTRO_MERGE_BASE="$GATED" MAESTRO_HEAD="$GATED" \
+    python3 -I "$SUT" --worktree >/dev/null 2>&1); echo $? > "$TMP/wt-stale.rc"
+check "a HEAD that is not MAESTRO_HEAD is a usage error" rc wt-stale 2
+(cd "$TMP/wt-none" && MAESTRO_BASE_SHA="$MAIN" MAESTRO_MERGE_BASE="$QUIET" MAESTRO_HEAD="$(git rev-parse HEAD)" \
+    python3 -I "$SUT" --worktree >/dev/null 2>&1); echo $? > "$TMP/wt-notbase.rc"
+check "a MAESTRO_MERGE_BASE that is not an ancestor of HEAD is a usage error" rc wt-notbase 2
+(cd "$TMP/wt-none" && MAESTRO_BASE_SHA="$MAIN" MAESTRO_MERGE_BASE="$GATED" MAESTRO_HEAD="$(git rev-parse HEAD)" \
+    python3 -I "$SUT" --worktree "$TMP/byname.json" >/dev/null 2>&1); echo $? > "$TMP/wt-extra.rc"
+check "--worktree takes no plan nor any other argument" rc wt-extra 2
+
+# A merge base that is an ancestor of HEAD but not THE merge base: the
+# candidate merged the default branch (000003 landed) after forking, and the
+# fork point is passed. Read as gated..HEAD, the default branch's 000003 would
+# be renumbered beside itself.
+old_case() {  # <name> <main>
+    local name=$1 main=$2 clone="$TMP/wt-$1"
+    git clone -q "$REPO" "$clone" && git -C "$clone" checkout -q -b cand "$GATED"
+    git -C "$clone" config user.name t; git -C "$clone" config user.email t@t
+    git -C "$clone" merge -q --no-edit "$main" >/dev/null 2>&1
+    (cd "$clone" && printf 'later\n' > docs/later.md && git add -A && git commit -qm later)
+    git -C "$clone" rev-parse HEAD > "$TMP/wt-$name.before"
+    (cd "$clone" && MAESTRO_BASE_SHA="$main" MAESTRO_MERGE_BASE="$GATED" MAESTRO_HEAD="$(git rev-parse HEAD)" \
+        python3 -I "$SUT" --worktree >/dev/null 2>"$TMP/wt-$name.err"); echo $? > "$TMP/wt-$name.rc"
+}
+old_case old "$MAIN"
+check "a MAESTRO_MERGE_BASE older than the real merge base is a usage error" rc wt-old 2
+check "…naming why" grep -qF "is not the one merge base" "$TMP/wt-old.err"
+check "…with HEAD where it was" unmoved old
+# The same against a default branch that moved only its migration: nothing
+# else conflicts there, so the landed rule would refuse it with 1; the usage
+# refusal is demanded, which pins the merge-base rule itself.
+old_case oldmig "$MONLY"
+check "…and so it is when the default branch moved only a migration, where no other file conflicts" rc wt-oldmig 2
+check "…with HEAD where it was" unmoved oldmig
+
+# A merge base off the default branch's history: a side commit the candidate
+# builds on, which renumbering onto that branch would silently drop.
+git clone -q "$REPO" "$TMP/wt-side" && git -C "$TMP/wt-side" checkout -q -b side "$GATED"
+git -C "$TMP/wt-side" config user.name t; git -C "$TMP/wt-side" config user.email t@t
+(cd "$TMP/wt-side" && printf 's\n' > docs/s.md && git add -A && git commit -qm side)
+SIDE=$(git -C "$TMP/wt-side" rev-parse HEAD)
+(cd "$TMP/wt-side" && REPO="$TMP/wt-side" && migration 000003_mine.up.sql && git add -A && git commit -qm mine)
+git -C "$TMP/wt-side" rev-parse HEAD > "$TMP/wt-side.before"
+(cd "$TMP/wt-side" && MAESTRO_BASE_SHA="$MAIN" MAESTRO_MERGE_BASE="$SIDE" MAESTRO_HEAD="$(git rev-parse HEAD)" \
+    python3 -I "$SUT" --worktree >/dev/null 2>&1); echo $? > "$TMP/wt-side.rc"
+check "a MAESTRO_MERGE_BASE off the default branch's history is a usage error" rc wt-side 2
+check "…with HEAD where it was" unmoved side
+
+# A criss-cross: the candidate commits A1, the default branch (000003 landed)
+# merges A1 and lands 000004, the candidate merges the default branch's 000003
+# and commits again. HEAD and that branch then have two merge bases, A1 and
+# the branch's own; passing A1 would renumber 000003 a second time, so
+# neither is accepted.
+cross_case() {  # <name> <main>
+    local name=$1 main=$2 X="$TMP/wt-$1" a1 xmain base
+    rm -f "$TMP/wt-$name.rcs"
+    git clone -q "$REPO" "$X" && git -C "$X" checkout -q -b cand "$GATED"
+    git -C "$X" config user.name t; git -C "$X" config user.email t@t
+    (cd "$X" && printf 'a1\n' > docs/a1.md && git add -A && git commit -qm a1)
+    a1=$(git -C "$X" rev-parse HEAD)
+    git -C "$X" checkout -q -b crossmain "$main" && git -C "$X" merge -q --no-edit "$a1" >/dev/null 2>&1
+    (cd "$X" && REPO="$X" && migration 000004_other.up.sql && git add -A && git commit -qm other)
+    xmain=$(git -C "$X" rev-parse HEAD)
+    git -C "$X" checkout -q cand && git -C "$X" merge -q --no-edit "$main" >/dev/null 2>&1
+    (cd "$X" && printf 'later\n' > docs/later.md && git add -A && git commit -qm later)
+    git -C "$X" rev-parse HEAD > "$TMP/wt-$name.before"
+    for base in "$a1" "$main"; do
+        (cd "$X" && MAESTRO_BASE_SHA="$xmain" MAESTRO_MERGE_BASE="$base" MAESTRO_HEAD="$(git rev-parse HEAD)" \
+            python3 -I "$SUT" --worktree >/dev/null 2>"$TMP/wt-$name.err"); echo $? >> "$TMP/wt-$name.rcs"
+    done
+    git -C "$X" merge-base --all HEAD "$xmain" | wc -l | tr -d ' ' > "$TMP/wt-$name.bases"
+}
+crossed() { [ "$(sort -u "$TMP/wt-$1.rcs")" = 2 ] && [ "$(cat "$TMP/wt-$1.bases")" = 2 ]; }
+cross_case cross "$MAIN"
+check "a criss-cross history is a usage error, whichever merge base is passed" crossed cross
+check "…naming why" grep -qF "(they have 2)" "$TMP/wt-cross.err"
+check "…with HEAD where it was" unmoved cross
+cross_case crossmig "$MONLY"
+check "…and so it is when the default branch moved only a migration, where no other file conflicts" crossed crossmig
+check "…with HEAD where it was" unmoved crossmig
+
+# wt_mutant <label> <old> <new> <check…>: the worktree mode with one rule
+# dropped; the check must then pass, which proves the case above tests it.
+wt_mutant() {
+    local label=$1 old=$2 new=$3; shift 3
+    python3 -I - "$HERE/agent-migration-renumber" "$TMP/trusted/mutant" "$old" "$new" <<'PY'
+import sys
+src = open(sys.argv[1]).read()
+assert src.count(sys.argv[3]) == 1, "the mutation changed nothing"
+open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
+PY
+    local keep=$SUT; SUT="$TMP/trusted/mutant"
+    if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
+    else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
+    SUT=$keep
+}
+m_parent() { wt_case m_parent "$MAIN" 'migration 000003_mine.up.sql' && rc wt-m_parent 0 && ! parent_is m_parent "$MAIN"; }
+wt_mutant "with the commit parented on HEAD, the parent case above catches it" \
+    '"commit-tree", tree, "-p", main]' '"commit-tree", tree, "-p", head]' m_parent
+m_cross() { cross_case m_cross "$MAIN" && ! crossed m_cross; }
+wt_mutant "with any one of several merge bases accepted, the criss-cross case catches it" \
+    'if merge_base.returncode != 0 or bases != [gated]:' 'if merge_base.returncode != 0 or gated not in bases:' m_cross
+m_old() { old_case m_old "$MAIN" && ! rc wt-m_old 2; }
+wt_mutant "with the merge base unchecked, the older-merge-base case catches it" \
+    'if merge_base.returncode != 0 or bases != [gated]:' 'if False:' m_old
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
