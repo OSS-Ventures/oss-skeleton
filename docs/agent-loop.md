@@ -2062,8 +2062,9 @@ artefact's patch applies to.
 It renumbers nothing else, and refuses — leaving the gated parent, and the
 migration check to refuse the stale number as before — whatever the migration
 check refuses on the gated parent as if the default branch had not moved (an
-edit, a delete, a stray file, a checksum line that is not the file's hash), a
-line the patch adds anywhere that names an old number (a test reading a
+edit, a delete, a stray file, a checksum line that is not the file's hash), an
+added migration the default branch already holds in a directory being
+renumbered (below), a line the patch adds anywhere that names an old number (a test reading a
 migration by name, a doc, the migration's own comment: rewriting those is
 guessing at prose), the rest of the patch not applying onto the default
 branch, a renumbered tree the migration check refuses against the default
@@ -2075,6 +2076,61 @@ checksum files and lists of every listed directory are never read as prose:
 another directory's own checksum line can carry the same digits. Each manifest
 the script rebuilds keeps the mode it has on the default branch, which the
 migration check holds unchanged.
+
+**A migration the default branch already holds is refused, by filename or by
+content.** The default branch's own migration brought in by a cherry-pick, a
+squash merge or a copy leaves no merge in the history to give it away; the
+rest of the patch may apply cleanly, and the renumbered tree would pass the
+default branch's check while holding that migration twice, the second time
+under the next number, its SQL replayed. So in every directory being
+renumbered, an added migration whose file name the default branch has there,
+or whose blob equals one of that directory's migrations on the default
+branch, is refused. A file name the default branch has is refused whatever it
+holds — a copy edited after the fact, or the rare run that picked the same
+number and slug independently, which a human renumbers by hand — and a blob
+the default branch has is refused under any name, a stock empty or no-op
+migration included, which the stale number then leaves refused. Content is
+compared within one directory, never across two, and only in a directory
+being renumbered: one brought in under its own name is numbered at or below
+the default branch's highest, which is what puts its directory under
+renumbering, while a copy renamed above that highest renumbers nothing and is
+left to the human reading the diff.
+
+**The same rebuild has a second caller: an external publisher.** The Maestro
+publisher runs `agent-migration-renumber --worktree` as a publish check — the
+default branch's copy, beside that branch's migration check and config, in a
+throwaway clone checked out at the candidate head. Its refs come from the
+environment, whose names are its interface: `MAESTRO_MERGE_BASE` stands for
+the gated parent, `MAESTRO_BASE_SHA` for the default branch, and
+`MAESTRO_HEAD` must be what `HEAD` is, the patch being
+`MAESTRO_MERGE_BASE..HEAD`. It takes no plan — lots and their `### Owns` are
+the lane's — so the rule about a lot owning a migration by name does not run;
+every other rule above holds unchanged, since both modes share one rebuild.
+Where `publish` gets a patch to apply, this mode writes one commit whose only
+parent is `MAESTRO_BASE_SHA`, holding exactly the tree the patch would build
+— the candidate's commits folded into it, its author and message kept with
+the `old:new` pairs stated after them, committed under the candidate's
+committer name and email so the clone needs no identity of its own — and moves `HEAD` there with a hard
+reset, the clone being the publisher's to throw away. It exits 0 on a
+renumber and also when there is nothing to renumber, `HEAD` untouched, so the
+publisher re-runs its own checks on whatever `HEAD` is, and compares it
+before and after when it must know which; 1 on a refusal, `HEAD` untouched and
+why on stderr, which refuses the publish; and 2, `HEAD` untouched, on an
+argument after `--worktree`, a variable missing or naming no commit, a `HEAD`
+that is not `MAESTRO_HEAD`, or a `MAESTRO_MERGE_BASE` that is not the one
+merge base `git merge-base --all` gives for `MAESTRO_HEAD` and
+`MAESTRO_BASE_SHA`. An older merge base, or a criss-cross history with
+several, reads the default branch's own commits as the candidate's: a
+migration among them would be refused by the rule above and the rest mostly
+fails to apply, exit 1 either way, but a change that branch has since reverted
+applies cleanly and is silently restored at exit 0; one off that branch's
+history would drop the commits between, also at exit 0. The merge-base check refuses all
+three before anything is read. The
+patch mode's arguments, output and exit codes are unchanged.
+`.github/agent-migration-renumber.test.sh` holds both modes against a scratch
+repository, the worktree mode's commit compared tree for tree with the patch
+mode's output and held to the default branch's migration check, with mutants
+for the rules that make each safe.
 
 **What the citation scan does not see.** It looks for the number as the file
 name writes it, zero-padded to its directory's width. An unpadded integer — a
