@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""project-fields <skeleton AGENTS.md> <project AGENTS.md> [<previous skeleton AGENTS.md>]
+
+Print, one per line, the fields of the skeleton's § Project that the
+project's § Project lacks — the skeleton's own line for each, so .skeleton/sync
+can list what to add. § Project is the project's, so nothing here writes it.
+
+A field is a `- **Name**` bullet, a `### ` subsection, or a table (its header
+row). Each is matched by its name, never by its value, so a field the project
+filled in is present. A field under a subsection the project lacks is not
+listed apart: adding the subsection brings it, and a subsection removed here
+on purpose takes its fields with it.
+
+With the previous skeleton's AGENTS.md (the commit the project last synced
+from), only a field that is new since then is listed: one the skeleton
+already had, which the project no longer carries, was removed here on
+purpose and is not raised again on every sync.
+
+§ Project runs from a `## Project` line to the next `## ` heading or the
+skeleton's begin marker, a line inside a ``` fence never ending it; every
+such section outside the block counts, since a project whose AGENTS.md had
+no markers gets the skeleton's appended after its own. Exit 0 with or without output, 2 on a file that cannot be read or is
+not UTF-8.
+"""
+import re
+import sys
+
+BEGIN = "<!-- skeleton:begin"
+END = "<!-- skeleton:end"
+BULLET = re.compile(r"^\s*[-*]\s+\*\*(.+?)\*\*")
+
+
+def project_lines(text):
+    """The lines of every § Project outside the skeleton block."""
+    out, in_project, in_block, fenced = [], False, False, False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif fenced:
+            pass
+        elif line.startswith(BEGIN):
+            in_block, in_project = True, False
+            continue
+        elif line.startswith(END):
+            in_block = False
+            continue
+        elif in_block:
+            continue
+        elif line.startswith("## "):
+            in_project = line.rstrip() == "## Project"
+            continue
+        if in_project and not in_block:
+            out.append(line)
+    return out
+
+
+def fields(text):
+    """[(key, parent key, line)] in order, fenced code skipped."""
+    found, parent, fenced, prev_table = [], None, False, False
+    for line in project_lines(text):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        is_table = line.lstrip().startswith("|")
+        if line.startswith("### "):
+            key = ("h", " ".join(line[4:].split()))
+            found.append((key, None, line))
+            parent = key
+        elif BULLET.match(line):
+            found.append((("b", BULLET.match(line).group(1).strip()), parent, line))
+        elif is_table and not prev_table:
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            found.append((("t", "|".join(cells)), parent, line))
+        prev_table = is_table
+    return found
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+    except OSError as err:
+        print(f"project-fields: {path}: {err.strerror}", file=sys.stderr)
+    except UnicodeDecodeError:
+        print(f"project-fields: {path}: not UTF-8 text", file=sys.stderr)
+    sys.exit(2)
+
+
+def missing(skeleton, project, previous=None):
+    """The skeleton's lines for the fields to add, in the skeleton's order."""
+    have = {key for key, _, _ in fields(project)}
+    old = {key for key, _, _ in fields(previous)} if previous is not None else set()
+    return [
+        line
+        for key, parent, line in fields(skeleton)
+        if key not in have and key not in old and (parent is None or parent in have)
+    ]
+
+
+def main(argv):
+    if len(argv) not in (3, 4):
+        print(__doc__.splitlines()[0], file=sys.stderr)
+        return 2
+    previous = read(argv[3]) if len(argv) == 4 else None
+    for line in missing(read(argv[1]), read(argv[2]), previous):
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

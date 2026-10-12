@@ -5,70 +5,77 @@ what it carries is the agent pipeline (`AGENTS.md`), the guards that hold it
 (`.githooks/`, `.claude/hooks/`), the Codex launcher, and a gate (`make all`)
 that stays red until the project fills it in.
 
-## Start a project from it
+`AGENTS.md` is the source of truth for everything below; this page is the
+checklist that gets a clone to the point where those rules hold.
 
-```bash
-gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone
-cd <name>
-git config core.hooksPath .githooks   # protected-branch guard — inert until this runs
-make doctor                           # what is still missing, and why it matters
-```
+## Prerequisites, once per machine
 
-`make doctor` is worth running first and again later: every guard here fails
-open, so a missing `jq` or an unset `core.hooksPath` leaves the rules true on
-paper and unenforced in fact.
+1. **git** and **GNU make** — the macOS `make` works; `brew install make` gives
+   readable parallel output as `gmake`.
+2. **`jq`** — without it the shell guards in `.claude/hooks` fail open.
+3. **`python3`** with **PyYAML** (`pip install pyyaml`) — the guards need
+   `python3`, and `make harness`'s suites need PyYAML.
+4. **Docker**, on a Mac — `make all` runs the guard suites in a Linux container,
+   and refuses without it.
+5. **The Codex CLI**, at least the version `.claude/bin/codex-run` enforces
+   (`CODEX_MIN_VERSION`), then `codex login` — needed for the plan challenge and
+   `full-review`.
+6. **`gh`**, logged in — issues, pull requests, and resolving action pins.
 
-Then fill in `AGENTS.md` § Project and the `Makefile`'s targets, and — when the
-agent lane is wanted — the files that carry project values: the lane's
-allowlists under `.github/`, and `.skeleton/project.json`, the toolchain steps
-per role and the commands the lane's models may run. `make skeleton-render`
-writes it into `gate.yml` and `agent-implement.yml`, which are generated and
-never edited by hand (`docs/agent-loop.md` § Bootstrap, per repository). The
-lane also needs a GitHub App of the project's own and an `agent-lane`
-environment holding its key (`docs/agent-loop.md` § The GitHub App); it refuses
-to run until both exist, and until `project.json` configures the toolchains of
-its review-before-publish jobs too — the final gate's always, the referees'
-unless the review cycles are turned off (`docs/agent-loop.md` § Review before
-publish). An issue written English then French, as `AGENTS.md` step 9 asks, can
-carry its bug reproduction in both languages.
-`codegraph install` is once per machine; `codegraph init` once per clone, worth
-running when the clone has real code in it. `AGENTS.md` § Setup is the source of
-truth for all of this — this list is a pointer, not a second copy.
+Recommended: [ECC](https://github.com/affaan-m/ECC) (`npx ecc-universal setup`,
+from the official package only — `AGENTS.md` § Install ECC has the rules, and
+`docs/decisions.md` why),
+CodeGraph (`codegraph install`), `ruff`, and for a project with UI the
+[Figma MCP](https://developers.figma.com/docs/figma-mcp-server/):
+`claude mcp add --transport http figma https://mcp.figma.com/mcp --scope user`
+(`oss-reviewer` § The design source says why a clone names its tools itself).
 
-## Port it into an existing project, or update one
+## A new project, in five minutes
 
-```bash
-../oss-skeleton/.skeleton/sync .   # from a skeleton checkout, on a clean tree
-git diff                           # review, commit on a branch
-```
+1. Create it from the template — a copy, not a clone, so it starts with one commit:
+   `gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone`
+2. `cd <name> && git config core.hooksPath .githooks` — the protected-branch
+   guard is inert until this runs.
+3. `make doctor` — fix every `✗` line it prints, and run it again.
+4. Fill in `AGENTS.md` § Project, and the `Makefile`'s gate targets.
+5. Fill in `.skeleton/project.json` (the toolchain CI installs), then
+   `make skeleton-render`.
+6. `codegraph init` once the clone has real code in it.
 
-Nothing is merged by hand: `AGENTS.md` keeps the skeleton's rules between two
-markers and the project's values above them, and `.skeleton/manifest` says who
-owns every other file. The skeleton overwrites what it owns; it regenerates the
-lane's workflows from its templates and the project's `.skeleton/project.json`;
-it adds its required hooks and permissions to `.claude/settings.json` without
-removing the project's; it replaces only its own block of
-`.codex/rules/default.rules`, and of `.gitignore`, appending it after the
-project's own lines the first time; and it seeds the rest once. `make harness` fails
-when what it owns, renders or requires was changed here.
+`make all` is **red until step 4 is done, on purpose** (`AGENTS.md` § Gate);
+`make harness` is green from the first copy.
 
-A project whose workflows were filled in by hand is refused on the first sync
-that would render them, with nothing written: move their toolchain steps and
-grants into `.skeleton/project.json`, then run the sync again with
-`--adopt-rendered`. After that, change the workflows only through
-`project.json` and `make skeleton-render`. A seeded file the skeleton changed —
-the `Makefile`, the lane's data files — still arrives as a hand diff.
-`AGENTS.md` § Port the skeleton into a project has the detail and the bounds.
+## An existing project, in five minutes
 
-`make all` is **red on a fresh clone, on purpose** (`AGENTS.md` § Gate): a gate
-that passes because nobody wrote it yet is the failure this repo cares most
-about. `make harness` is the part that is green from day one; `make all` runs
-it under Linux, in a pinned container on a Mac, so Docker is needed there.
+From a checkout of this skeleton beside the project, on a clean tree:
+
+1. `../oss-skeleton/.skeleton/sync .`, then review `git diff` and commit it on a
+   branch.
+2. In the `Makefile`, delete the targets the sync names, and add
+   `include skeleton.mk` and a `PARALLEL` listing the gate targets.
+3. Fill in `AGENTS.md` § Project.
+4. Fill in `.skeleton/project.json`, then `make skeleton-render`. A sync that
+   refuses to render over a hand-kept workflow says how to adopt it.
+5. `git config core.hooksPath .githooks`.
+6. `make doctor`, until it prints no `✗` line.
+
+The same sync updates a project later. Read what it prints as well as the
+diff: an edit of yours to a skeleton-owned file that it put back, and any field
+the skeleton's § Project gained that yours lacks, to add by hand. `AGENTS.md`
+§ Port the skeleton into a project is the rule, and `docs/sync.md` the detail.
+
+## The agent lane, when it is wanted
+
+One `agent:go` issue becomes one reviewed, gated pull request. It refuses to
+run until the gate is filled in, the lane's allowlists under `.github/` and
+`.skeleton/project.json` are filled in, and the project's own GitHub App and
+`agent-lane` environment exist: `docs/agent-loop.md` § Bootstrap, per
+repository, and § The GitHub App.
 
 ## Which agents it supports
 
-The rules in `AGENTS.md` are a cross-tool convention that ~23 agents read
-natively. The guards are not portable, and the difference matters:
+The rules in `AGENTS.md` are a cross-tool convention, read natively by the
+agents [agents.md](https://agents.md) lists. The guards are not portable:
 
 | Agent | Gets |
 | ----- | ---- |
@@ -77,39 +84,23 @@ natively. The guards are not portable, and the difference matters:
 | Any other `AGENTS.md` reader | Rules and Git hooks |
 | Anything else, Grok included | Git hooks, which Git enforces itself |
 
-`AGENTS.md` § Which agents this supports has the detail, and marks the sections
-that only apply to one tool.
+`AGENTS.md` § Which agents this supports has the detail.
 
 ## What is here
 
 | Path | Holds |
 | ---- | ----- |
-| `AGENTS.md` | The rules — single source of truth. Codex reads it natively; `CLAUDE.md` is a one-line pointer to it |
-| `docs/` | Reference behind the rules: `agent-loop.md` for the agent lane, `codex.md` for the CLI and the plan gate, `decisions.md` for what was tried and replaced |
+| `AGENTS.md` | The rules — single source of truth. `CLAUDE.md` imports it |
+| `docs/` | Reference behind the rules — `AGENTS.md` § Docs map lists each doc |
 | `Makefile` | The project's gate commands; it includes `skeleton.mk` |
-| `skeleton.mk` | `make all` is the gate; `make harness` runs the guard suites, and `make harness-linux` runs them under Linux, as `make all` does; `make doctor` checks the clone is set up; `make skeleton-render` regenerates the lane's workflows |
-| `.skeleton/` | `sync` ports the skeleton into a project; `manifest` says who owns each file; `render` and `templates/` generate the lane's workflows from `project.json`, the project's toolchain and grants; `settings-merge` and `codex-block` merge the Claude settings, the Codex rules and the `.gitignore` block `required-gitignore` holds |
-| `.github/workflows/gate.yml` | CI — calls those two targets, plus an `action pins` job that resolves every action's tag comment; rendered, its toolchain from `project.json` |
-| `.github/scripts/` | The repository checks: relative markdown links (`make check-docs`) and action pins (`make check-actions`), and `harness-linux` with its Dockerfile |
-| `.github/workflows/agent-*.yml` | The agent lane: one labelled issue becomes one pull request — reviewed by two model families, refereed, fixed and gated before it exists, then opened with the lane's GitHub App so its CI runs, with one synthesis comment saying who found what, `verify-ci` checking its CI started; a bug to reproduce is built on the review model; resync keeps open lane pull requests merged with the default branch |
-| `.github/workflows/close-done-issues.yml` | After any merge, closes every issue a `Closes #a, #b` list names and an epic whose listed issues are all done — the cases GitHub's own keywords miss |
-| `.github/agent-*` | The lane's scripts and data — the write boundary, the migration check that holds listed directories to added files only, and review before publish's classifier, stamp, synthesis and the class map a project tunes |
+| `skeleton.mk` | The gate machinery: `make all`, `make harness`, `make harness-linux`, `make doctor`, `make skeleton-render`, the `lot` targets and the repository checks |
+| `.skeleton/` | The sync, its manifest of who owns each file, and the renderer and templates that generate the lane's workflows from `project.json` |
+| `.github/workflows/gate.yml` | CI — `make harness`, `make all` and the action-pin check; rendered |
+| `.github/workflows/agent-*.yml`, `close-done-issues.yml` | The agent lane, and the closer that runs after any merge |
+| `.github/agent-*` | The lane's scripts, suites and the data files a project fills in |
+| `.github/scripts/` | The repository checks, the parallel runner `make harness` uses, the Linux harness and its Dockerfile, the ruff check, and the helpers the sync runs |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
-| `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge; `.claude/settings.json` also denies `Read` on credential paths |
-| `docs/guards.md`, `docs/secret-dump-guard.md` | How those guards work, and what they deliberately do not cover |
-| `.claude/bin/lot` | `make lot`, `make lot-list`, `make lot-remove`: a worktree per lot, with its own env files and port offset |
-| `.claude/bin/codex-run` | The only way this repo calls Codex |
-| `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` agent, and the `full-review` and `specify` skills |
+| `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge |
+| `.claude/bin/` | Launchers: `codex-run`, `tf-apply`, `lot`, and the `docs-check` and `allowlist-reach` checks |
+| `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` agent, and the `full-review`, `specify` and `artifact-port` skills |
 | `.codex/` | Codex model, sandbox and permission defaults |
-
-## Recommended, once per machine
-
-[ECC](https://github.com/affaan-m/ECC) — `npx ecc-universal setup`, from the
-official package only. `AGENTS.md` § Install ECC says what it adds and what it
-costs.
-
-[Figma MCP](https://developers.figma.com/docs/figma-mcp-server/) — for a project
-with UI:
-`claude mcp add --transport http figma https://mcp.figma.com/mcp --scope user`.
-`oss-reviewer` § The design source says what it adds, and why a clone names its
-tools itself.
