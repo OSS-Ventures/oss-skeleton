@@ -1,6 +1,7 @@
 # Maestro project config — the external orchestrator and publisher that
 # replaces the agent lane for a project that adopts it (docs/agent-loop.md
-# § An external publisher: `.maestro.yml`).
+# § An external publisher: `.maestro.yml`). Onboarding a project, the steps
+# in oss-maestro and on GitHub included, is docs/maestro.md.
 #
 # Schema: OSS-Ventures/oss-maestro internal/config, version 1. Unknown keys are
 # an error there, so a typo cannot fall back to a default. The schema may still
@@ -17,11 +18,11 @@
 # .github/scripts/maestro-config-check, run by `make harness`, holds them equal
 # once `project` is filled in. Change the lane's list first, then this file.
 version: 1
-project: "<project name: lowercase letters, digits and dashes>"
+project: "<project name: lowercase letters, digits and dashes, at most 19 characters — docs/maestro.md>"
 repo: "<owner/name on GitHub>"
 claude_code_version: "<exact Claude Code version, x.y.z>"
 workdir: "<clean absolute path the repo is checked out at in the sandbox, e.g. /opt/work/name>"
-image_family: "<sandbox image family, e.g. maestro-sandbox-name>"
+image_family: "<exactly maestro-sandbox-<project> — docs/maestro.md>"
 
 # The gate is `make all`, as everywhere in this skeleton (AGENTS.md § Gate).
 # setup runs once before it, from the workdir: install the toolchain, start

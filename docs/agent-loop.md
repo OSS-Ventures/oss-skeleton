@@ -2172,7 +2172,9 @@ template in place: deleting it buys nothing, since a seeded file is copied again
 by every sync it is absent from, and the unfilled template is read by nothing
 and skipped by the check.
 **The schema may still change until the first Maestro runs land**, and the
-template follows it when it does.
+template follows it when it does. Bringing a project onto Maestro — the
+repository, the GitHub App, Cloud Build, the Terraform in oss-maestro, the
+first bake and a smoke test — is `docs/maestro.md`.
 
 **Its four path lists mirror the lane's, and `make harness` holds them equal
 once the file is filled in.** `.github/scripts/maestro-config-check` derives

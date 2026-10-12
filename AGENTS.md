@@ -341,6 +341,7 @@ section of this file is growing into reference material, it belongs in a doc.
 | `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
+| `docs/maestro.md` | Onboarding a project onto Maestro, the external publisher: what is shared, and the six steps per project |
 | `docs/agent-loop.md` | The autonomous agent loop: bootstrap, the lane's GitHub App, which job holds which credential, which model runs where, the implementers, epic mode, review before publish, the migration check, keeping lane pull requests current, caps, token rotation, what is deliberately not guarded |
 
 The project's own docs are listed in § Project docs.

@@ -1,0 +1,98 @@
+# Onboarding a project onto Maestro
+
+Maestro is the external orchestrator and publisher that replaces the agent
+lane for a project that adopts it. Its source and its infrastructure live in
+`OSS-Ventures/oss-maestro`. This doc is the procedure for bringing **one new
+project** onto it. What the project's `.maestro.yml` holds, and how the
+harness keeps it equal to the lane's lists, is `docs/agent-loop.md` § An
+external publisher: `.maestro.yml`.
+
+**The schema and this procedure may still change until the first Maestro runs
+land.** When they do, this doc follows oss-maestro, never the other way round.
+
+## What is set up once, for every project
+
+None of this is repeated for a new project, and a project's onboarding never
+touches it:
+
+- Temporal Cloud;
+- Cloud SQL, its bootstrap and its migrations;
+- the Cloud Run services;
+- the GitHub App `oss-agent-lane`: its key, webhook, permissions and events;
+- the seat tokens;
+- the image build.
+
+Seats, Temporal and the database are shared and never change per project.
+**Caps and concurrency are per project**, read from that project's
+`.maestro.yml`.
+
+## Per new project, in order
+
+Each step depends on the one before it. Do them in this order.
+
+### 1. The repository — the project owner
+
+- **Fill in `.maestro.yml` at the repository root, on the default branch.**
+  The skeleton seeds the template. Every `<…>` value is a placeholder:
+  - `project`: lowercase, **at most 19 characters**. Maestro's own validation
+    accepts longer names, but the sandbox service account is
+    `maestro-sb-<project>`, and that name has to fit.
+  - `repo`: `owner/name` on GitHub.
+  - `image_family`: **exactly `maestro-sandbox-<project>`**. The bake trigger
+    in step 5 builds that family, and admission pins its newest image.
+  - `claude_code_version`, `workdir`, the gate's `setup` and its machine.
+  - `write_paths`, `deny_paths` (which keeps `.maestro.yml` itself),
+    `add_only_paths` and `publish_checks`. The first three mirror the lane's
+    lists, and `make harness` fails until they match
+    (`docs/agent-loop.md` § An external publisher: `.maestro.yml`).
+- **Validate it with Maestro's own loader**, from an oss-maestro checkout:
+
+  ```bash
+  go run ./cmd/maestro-config validate <path-to-project>/.maestro.yml
+  ```
+
+  `make harness` checks the lists against the lane's lists; only this
+  command checks the file against the schema Maestro will actually load.
+- **Create the `maestro:go` label.** It is Maestro's equivalent of the lane's
+  `agent:go`.
+
+### 2. The GitHub App
+
+Add the repository to the `oss-agent-lane` installation: organisation
+settings → Installations → `oss-agent-lane` → Configure → select the
+repository. **Maestro receives no webhook and mints no token for a repository
+until it is selected there.**
+
+### 3. Cloud Build
+
+Add the repository to the Google Cloud Build GitHub App installation. Then
+connect it in Cloud Build → Repositories → 1st gen, region `europe-west1`.
+**Never create a trigger by hand**: step 4 declares them, and a hand-made
+trigger is a resource Terraform does not know about (`AGENTS.md`
+§ Infrastructure — Terraform, no exceptions).
+
+### 4. Terraform, in oss-maestro
+
+One pull request to oss-maestro, with the plan shown in it, then the apply:
+
+- `terraform/sandbox`, `var.projects`: the sandbox service account
+  `maestro-sb-<project>` and its template.
+- `terraform/platform`, `var.bakes`: the bake triggers and their scheduler,
+  the checkpoint bucket and its KMS key, and `MAESTRO_REPOS`, the list that
+  lets the publisher serve the repository.
+
+**Apply `sandbox` first, then `platform`.** The platform resources refer to
+what the sandbox apply creates.
+
+### 5. The first bake
+
+Run the bake of `maestro-sandbox-<project>` through its trigger before the
+first run. Admission pins the newest image of the family, so a project with
+no baked image has nothing to run on.
+
+### 6. A smoke test
+
+Open a throwaway issue and write it **in full before** adding `maestro:go`.
+The body is frozen when the label lands, so an edit made afterwards is never
+read. The issue follows the same brief as a lane issue (`AGENTS.md` § An
+`agent:go` issue is a lot brief, plus its tests).
