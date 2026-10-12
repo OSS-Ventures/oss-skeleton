@@ -31,6 +31,7 @@ owned .github/workflows/agent-resync.yml
 owned .github/workflows/close-done-issues.yml
 owned docs/agent-loop.md
 owned docs/codex.md
+owned docs/maestro.md
 owned docs/guards.md
 owned docs/decisions.md
 owned docs/secret-dump-guard.md
