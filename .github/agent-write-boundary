@@ -154,12 +154,19 @@ done <<< "$denied_out"
 # includes skeleton.mk, which holds the `all` recipe and the harness list, and
 # harness runs .skeleton/sync --check and its suite. Root-only for the same
 # reason as Makefile — nothing reads a nested copy.
+#
+# .maestro.yml is the external publisher's config (docs/agent-loop.md § An
+# external publisher: `.maestro.yml`): its write and deny lists, add-only paths
+# and publish checks. The publisher reads the root copy only, and refuses a
+# change to it itself; refused here too, so a lane allowlist that grants the
+# repository root cannot hand it over either.
 DENY_CORE=(
     "Makefile"
     "GNUmakefile"
     "makefile"
     "skeleton.mk"
     ".skeleton/"
+    ".maestro.yml"
 )
 
 # Control files whose mechanism is scoped to the directory holding them, so a

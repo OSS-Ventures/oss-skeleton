@@ -54,3 +54,6 @@ seeded .skeleton/project.json
 rendered .github/workflows/gate.yml
 rendered .github/workflows/agent-implement.yml
 seeded .github/workflows/agent-warmup.yml
+# The Maestro config: its lists mirror the lane's, which the project fills in,
+# and .github/scripts/maestro-config-check holds them equal once it is filled.
+seeded .maestro.yml

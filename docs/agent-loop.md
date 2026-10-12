@@ -1972,7 +1972,7 @@ without `python3`, are in `docs/guards.md` § The fold.
 
 | Tier | Paths | Why that tier |
 | ---- | ----- | ------------- |
-| Root only | `Makefile`, `GNUmakefile`, `makefile`, `skeleton.mk`, `.skeleton/` | the gate is the root one, and `skeleton.mk` and `.skeleton/` are its other half — the `all` recipe, the harness list, the drift check it runs, and the `project.json` the lane's own workflows are rendered from; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
+| Root only | `Makefile`, `GNUmakefile`, `makefile`, `skeleton.mk`, `.skeleton/`, `.maestro.yml` | the gate is the root one, and `skeleton.mk` and `.skeleton/` are its other half — the `all` recipe, the harness list, the drift check it runs, and the `project.json` the lane's own workflows are rendered from; `.maestro.yml` is the external publisher's config, read from the root; a nested Makefile is an ordinary build file, and refusing it would refuse legitimate work |
 | Every depth | `.gitattributes`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/`, `opencode.json`, `opencode.jsonc`, `.opencode/` | a nested copy **defeats** the root one rather than duplicating it, or a sibling **outranks** one already on the list — `AGENTS.override.md` and `CLAUDE.local.md` are read ahead of `AGENTS.md`/`CLAUDE.md`, `.agents/` is Codex's repo-scoped plugin marketplace path, and OpenCode reads the nearest config walking up to the git root, merging it over the policy this lane passes and running `.opencode/` plugins at startup |
 
 The second tier is the one that cost something to learn. An exact-name deny core
@@ -2152,6 +2152,109 @@ second to merge conflicts on it, since both append at its end; without one,
 only the human merging catches it. The packages the migration tests import
 stay writable under the allowlist alone — this check holds the migration
 directory, not what judges it.
+
+## An external publisher: `.maestro.yml`
+
+**Maestro is an external orchestrator and publisher that replaces this lane
+for a project that adopts it.** It reads one file at the repository root,
+`.maestro.yml`, schema version 1 of OSS-Ventures/oss-maestro's
+`internal/config`; unknown keys are an error there. The skeleton seeds a
+template of it: every value only the project knows — `project`, `repo`,
+`claude_code_version`, `workdir`, `image_family`, the gate's `setup`, the gate
+machine — is a `<…>` placeholder. Maestro refuses the first five when it loads
+the file; a setup line or a machine left as one would load and fail on the
+first run, so the check below reports any `<…>` left once `project` is
+filled in. The gate is `make all`, as
+everywhere here. The QA step ships commented out, `qa` and `steps.qa`
+together, because Maestro requires both or neither and absent is the one
+unambiguous "no QA". A project that does not use Maestro leaves the unfilled
+template in place: deleting it buys nothing, since a seeded file is copied again
+by every sync it is absent from, and the unfilled template is read by nothing
+and skipped by the check.
+**The schema may still change until the first Maestro runs land**, and the
+template follows it when it does.
+
+**Its four path lists mirror the lane's, and `make harness` holds them equal
+once the file is filled in.** `.github/scripts/maestro-config-check` derives
+what each must hold from the lane's own files on disk and prints every
+mismatch at once, with the expected value:
+
+- `write_paths` equals `.github/agent-allowed-paths`, read as the write
+  boundary reads it, a `dir/` line becoming `dir/**` and any other line kept
+  verbatim. That file ships empty, so the list does too, and Maestro refuses
+  an empty one — the same "refuses everything until filled in" stance.
+- `deny_paths` contains, as slash-free names compared lowercased, every
+  `DENY_CORE` and `DENY_ANYWHERE` entry of `.github/agent-write-boundary`,
+  every name in `.github/agent-denied-names`, and `.maestro.yml` itself, which
+  Maestro's publisher refuses to change anyway. A project may deny more, a
+  glob such as `eslint.config.*` included, but a glob never stands in for a
+  literal name the lane requires, and a required name given only in slash
+  form is refused: Maestro reads an entry with a slash as a root-anchored
+  glob.
+- `add_only_paths` equals one `<dir>*<suffix>` glob per directory
+  `.github/agent-migrations` configures, read through
+  `agent-migration-check`'s own parser; the checksum and append files are
+  covered by none, since they are appended to; and each entry is inside a
+  `write_paths` entry under Maestro's segment-wise matching.
+- `publish_checks` starts with `.github/agent-migration-renumber --worktree`
+  and then `.github/agent-migration-check ${MAESTRO_MERGE_BASE}
+  ${MAESTRO_BASE_SHA}`, in that order, and holds at most four. Maestro runs
+  them from the default branch's tree, so a candidate cannot edit its own
+  check; both exit 0 while `agent-migrations` configures nothing, provided
+  the refs Maestro passes are consistent — the renumber refuses missing or
+  inconsistent ones with exit 2 whatever is configured (§ Append-only migration
+  directories says what each does once a directory is configured).
+  `add_only_paths` covers only the migrations themselves; any other file
+  added to or changed in a configured directory — a `.down.sql` beside
+  `.up.sql` migrations, a README — is held to the lane's rule by the
+  migration check alone. With a directory
+  configured, the migration check also needs `GIT_INDEX_FILE` to name a
+  throwaway index holding the candidate, as `publish` gives it: that is the
+  publisher's side of the contract, and nothing here checks it.
+
+The check skips, with one line, when there is no `.maestro.yml`, and when
+`project` is still a placeholder: the file is seeded into every synced
+project, whose own lane lists are filled, so checking the unfilled template
+would turn a fresh sync's harness red. A lane file it cannot read — a boundary
+array that is not one plain definition, a malformed `agent-denied-names` or
+`agent-migrations` — refuses rather than compares.
+
+**Where the two readings differ, stated as bounds:**
+
+- **`*` in `write_paths`.** The boundary's bash `case` lets `*` cross `/`;
+  Maestro's stays inside one segment. A glob line grants less under Maestro —
+  safe.
+- **Allowlist lines Maestro would read as granting more** are refused by the
+  check, which names the line: a directory line holding a glob character,
+  which the lane matches as a literal prefix and Maestro would read as a glob,
+  and a glob line using more than the syntax both read alike — `*`, `?`, a
+  `\` escape outside a class, a `[…]` or `[^…]` class of ASCII characters
+  holding no `[`, `]` or `\`, and a `**`
+  segment only as the last, after literal segments. So bash's `[!…]`,
+  `[[:class:]]` and `[[=a=]]` are refused; so is an inner `**` segment, which
+  needs at least one directory in bash and matches none under Maestro; so is a
+  last `**` after a glob segment, such as `packages/*/**` or
+  `packages/*/src/**`, since Maestro's `X/**` also matches every file `X`
+  matches; so is a non-ASCII character in a class, which Go can match halfway
+  through a multibyte character; and so is a line holding non-ASCII
+  whitespace, a literal the lane keeps. One residue stays: after a literal
+  prefix, Maestro's `dir/**` also matches a file at the bare path `dir`, which
+  the lane's prefix test refuses. The agreement assumes the lane's bash runs
+  in a UTF-8 locale, where `?` matches a character rather than a byte.
+- **Root-only names.** `DENY_CORE` — `Makefile`, `GNUmakefile`, `makefile`,
+  `skeleton.mk`, `.skeleton/`, `.maestro.yml` — is root-only in the lane. Maestro has no
+  root-only name form, so they deny at every depth there — it denies more,
+  safe.
+- **Globs in a deny name.** The lane compares every deny name literally;
+  Maestro reads `*`, `?` and `[...]` in one as a glob, which matches a
+  different set and can deny less. So the check refuses a required name
+  holding any of `*?[]\`, naming its line. None ships with one; the guard is
+  for the project-edited `agent-denied-names`.
+- **The fold — a known gap.** Maestro lowercases a name with ToLower; the lane
+  folds NFKC then Unicode casefold (`docs/guards.md` § The fold). An exotic
+  Unicode spelling the lane refuses — `ſ` for `s`, a fullwidth letter — is not
+  denied by Maestro. Nothing in this repository can close that; it is
+  Maestro's to fix.
 
 ## Epic mode
 
