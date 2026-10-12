@@ -1330,7 +1330,7 @@ PY
 epic_line() {  # <name> <text>
     local f="$TMP/$1/lots/pr-body.md"
     grep -qx 0 "$TMP/$1.rc" && [ "$(grep -cE '^(Closes|Refs|Fixes|Resolves) #1( |$)' "$f")" = 1 ] \
-        && grep -E '^(Closes|Refs) #1( |$)' "$f" | grep -qF -- "$2"
+        && grep -qF -- "$2" <<<"$(grep -E '^(Closes|Refs) #1( |$)' "$f")"
 }
 CLOSES1="Closes #1 — every issue it lists is closed, or closed by this pull request"
 open_line() {  # <name> <numbers>

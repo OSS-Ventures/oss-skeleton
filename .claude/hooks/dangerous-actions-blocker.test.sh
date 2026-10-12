@@ -22,7 +22,7 @@ bash_case() {
     out=$(jq -n --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}' | bash "$HOOK" 2>&1)
     rc=$?
     if [ "$rc" -eq 2 ]; then got="block"
-    elif printf '%s' "$out" | grep -q 'systemMessage'; then got="warn"
+    elif grep -q 'systemMessage' <<<"$out"; then got="warn"
     else got="allow"; fi
 
     if [ "$got" = "$want" ]; then

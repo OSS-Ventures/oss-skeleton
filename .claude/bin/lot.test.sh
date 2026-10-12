@@ -61,10 +61,10 @@ check "the copy keeps the source's mode" '[ "$(ls -l "$W/.env" | cut -c1-10)" = 
 check ".env.local copied" 'grep -qx "API_KEY=k" "$W/.env.local"'
 check "the lot env file names the lot" 'grep -qx "LOT_NAME=alpha" "$W/.env.lot" && grep -qx "LOT_N=3" "$W/.env.lot" && grep -qx "LOT_PORT_OFFSET=3" "$W/.env.lot"'
 check "the source .env is untouched" 'grep -qx "PORT=8080" "$REPO/.env"'
-check "output names the absolute path" 'printf "%s" "$OUT" | grep -qF "$W"'
+check "output names the absolute path" 'grep -qF "$W" <<<"$OUT"'
 
 run create alpha 4
-check "an existing name is refused" '[ "$RC" -ne 0 ] && printf "%s" "$OUT" | grep -q "lot remove alpha"'
+check "an existing name is refused" '[ "$RC" -ne 0 ] && grep -q "lot remove alpha" <<<"$OUT"'
 git -C "$REPO" branch lot/beta
 run create beta 4
 check "an existing branch is refused before a worktree is made" '[ "$RC" -ne 0 ] && [ ! -e "$REPO/worktrees/beta" ]'
@@ -76,7 +76,7 @@ check "an invalid key in LOT_ENV_STRIP is refused before acting" '[ "$RC" -ne 0 
 
 # --- list ------------------------------------------------------------------
 run list
-check "list shows the lot with its n" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -E "alpha" | grep -q "n=3"'
+check "list shows the lot with its n" '[ "$RC" -eq 0 ] && grep -qE "alpha.*n=3|n=3.*alpha" <<<"$OUT"'
 
 # --- hooks -----------------------------------------------------------------
 new_repo hooks
@@ -85,7 +85,7 @@ LOT_HOOK_CREATE='echo "create $LOT_NAME $LOT_N $LOT_DIR" >>'"$LOG" run create h1
 check "create hook ran with LOT_NAME, LOT_N, LOT_DIR" '[ "$RC" -eq 0 ] && grep -qx "create h1 2 $REPO/worktrees/h1" "$LOG"'
 LOT_HOOK_CREATE='exit 7' run create h2 3
 check "a failing create hook fails create" '[ "$RC" -ne 0 ]'
-check "and prints the exact cleanup command" 'printf "%s" "$OUT" | grep -qF ".claude/bin/lot remove h2"'
+check "and prints the exact cleanup command" 'grep -qF ".claude/bin/lot remove h2" <<<"$OUT"'
 check "and leaves the worktree for that command to remove" '[ -d "$REPO/worktrees/h2" ]'
 
 LOT_HOOK_REMOVE='echo "remove $LOT_NAME $LOT_N $LOT_DIR" >>'"$LOG" run remove h1
@@ -93,7 +93,7 @@ check "remove succeeds on a merged lot" '[ "$RC" -eq 0 ]'
 check "remove hook ran with LOT_NAME, LOT_N, LOT_DIR" 'grep -qx "remove h1 2 $REPO/worktrees/h1" "$LOG"'
 check "remove deleted the worktree" '[ ! -e "$REPO/worktrees/h1" ]'
 check "remove deleted the branch" '! git -C "$REPO" rev-parse -q --verify refs/heads/lot/h1 >/dev/null'
-check "git no longer lists the worktree" '! git -C "$REPO" worktree list | grep -q "worktrees/h1"'
+check "git no longer lists the worktree" '! grep -q "worktrees/h1" <<<"$(git -C "$REPO" worktree list)"'
 
 LOT_HOOK_REMOVE='exit 3' run remove h2
 check "a failing remove hook stops before the worktree goes" '[ "$RC" -ne 0 ] && [ -d "$REPO/worktrees/h2" ]'
@@ -103,7 +103,7 @@ new_repo guard
 run create u1 1
 ( cd "$REPO/worktrees/u1" && echo x >new.txt && git add new.txt && git commit -qm wip )
 LOT_HOOK_REMOVE="echo ran >>$TMPROOT/unmerged.log" run remove u1
-check "an unmerged branch is refused" '[ "$RC" -ne 0 ] && [ -d "$REPO/worktrees/u1" ] && printf "%s" "$OUT" | grep -q "git branch -D"'
+check "an unmerged branch is refused" '[ "$RC" -ne 0 ] && [ -d "$REPO/worktrees/u1" ] && grep -q "git branch -D" <<<"$OUT"'
 check "and its remove hook did not run" '[ ! -e "$TMPROOT/unmerged.log" ]'
 
 run create u2 2
@@ -121,10 +121,10 @@ check "removing an unknown lot is refused" '[ "$RC" -ne 0 ]'
 # --- list flags two live lots sharing an n -----------------------------------
 new_repo dup
 run list
-check "list with no lots succeeds and says so" '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -q "no lots"'
+check "list with no lots succeeds and says so" '[ "$RC" -eq 0 ] && grep -q "no lots" <<<"$OUT"'
 run create d1 4; run create d2 4
 run list
-check "list warns when two live lots share an n" 'printf "%s" "$OUT" | grep -q "n=4 is used by two live lots"'
+check "list warns when two live lots share an n" 'grep -q "n=4 is used by two live lots" <<<"$OUT"'
 
 # --- must remain allowed ----------------------------------------------------
 new_repo plain
@@ -136,7 +136,7 @@ check "create from inside a lot places the new lot under the main repo root" '[ 
 run create p3 7 main
 check "an explicit base is accepted" '[ "$RC" -eq 0 ]'
 run list
-check "list shows several lots" 'printf "%s" "$OUT" | grep -q p1 && printf "%s" "$OUT" | grep -q p3'
+check "list shows several lots" 'grep -q p1 <<<"$OUT" && grep -q p3 <<<"$OUT"'
 run remove p1
 check "a clean, merged lot with no hooks removes" '[ "$RC" -eq 0 ] && [ ! -e "$REPO/worktrees/p1" ]'
 
@@ -164,7 +164,7 @@ printf 'worktrees/\n.env\n' > "$REPO/.gitignore"
 git -C "$REPO" add .gitignore && git -C "$REPO" commit -q -m "ignore less"
 run create n1 1
 check "an unignored .env.lot is refused before a worktree is made" \
-    '[ "$RC" -ne 0 ] && [ ! -e "$REPO/worktrees/n1" ] && printf "%s" "$OUT" | grep -q ".env.lot"'
+    '[ "$RC" -ne 0 ] && [ ! -e "$REPO/worktrees/n1" ] && grep -q ".env.lot" <<<"$OUT"'
 
 # An env file that cannot be copied fails create, never "env copied".
 new_repo unreadable with-env
@@ -173,14 +173,14 @@ run create u1 1
 chmod 600 "$REPO/.env"
 if [ "$(id -u)" -ne 0 ]; then   # root reads a mode-000 file
     check "an env file that cannot be copied fails create" \
-        '[ "$RC" -ne 0 ] && ! printf "%s" "$OUT" | grep -q "env copied"'
+        '[ "$RC" -ne 0 ] && ! grep -q "env copied" <<<"$OUT"'
 fi
 
 # Keys stripped with no create hook to put them back: said, not implied.
 new_repo nohook with-env
 run create h1 1
 check "stripping with no create hook warns that the defaults apply" \
-    '[ "$RC" -eq 0 ] && printf "%s" "$OUT" | grep -qi "no LOT_HOOK_CREATE"'
+    '[ "$RC" -eq 0 ] && grep -qi "no LOT_HOOK_CREATE" <<<"$OUT"'
 
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
