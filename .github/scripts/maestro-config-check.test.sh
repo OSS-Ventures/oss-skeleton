@@ -31,8 +31,10 @@ fixture() {
     mkdir -p "$d/.github/scripts"
     cp "$ROOT/.github/scripts/maestro-config-check" "$d/.github/scripts/"
     cp "$ROOT/.github/agent-write-boundary" "$ROOT/.github/agent-migration-check" "$d/.github/"
+    cp "$ROOT/.github/agent-plan-epic" "$ROOT/.github/agent-neutralise" "$d/.github/"
     cp "$ROOT/.maestro.yml" "$d/.maestro.yml"
     printf '# the roots\nsrc/\ntests/*.py   # a glob line, kept verbatim\n\ndb/migrations/\n' > "$d/.github/agent-allowed-paths"
+    printf '# the integrator\nsrc/registry.ts\nsrc/routes/   # a directory\n' > "$d/.github/agent-integrator-paths"
     cp "$SHIPPED_DENIED" "$d/.github/agent-denied-names"
     printf '# one directory\ndb/migrations/  width=4  suffix=.up.sql  checksums=checksums.txt\n' > "$d/.github/agent-migrations"
     echo "$d"
@@ -50,6 +52,8 @@ c["gate"]["setup"] = ["make setup"]
 c["steps"]["gate"]["machine"] = "c3d-standard-16"
 c["write_paths"] = ["src/**", "tests/*.py", "db/migrations/**"]
 c["add_only_paths"] = ["db/migrations/*.up.sql"]
+c["epic"] = {"enabled": True, "max_lots": 16, "concurrency": 5,
+             "integrator_paths": ["src/registry.ts", "src/routes/"]}
 exec(stmts)
 yaml.safe_dump(c, open(path, "w"), sort_keys=False)
 PY
@@ -74,7 +78,7 @@ cat > "$TMP/shape.py" <<'PY'
 import sys, yaml
 c = yaml.safe_load(open(sys.argv[1]))
 known = {"version", "project", "repo", "claude_code_version", "workdir", "image_family", "gate", "qa",
-         "steps", "write_paths", "deny_paths", "add_only_paths", "publish_checks", "caps", "cross_family_review"}
+         "steps", "epic", "write_paths", "deny_paths", "add_only_paths", "publish_checks", "caps", "cross_family_review"}
 problems = []
 if type(c.get("version")) is not int or c["version"] != 1:
     problems.append("version is not 1")
@@ -97,6 +101,8 @@ if steps.get("implement", {}).get("if_reproduction") != {"model": "claude-opus-5
     problems.append("implement.if_reproduction")
 if c.get("caps") != {"open_prs": 15, "concurrent_runs": 5, "review_cycles": 3}:
     problems.append("caps are not the maxima")
+if c.get("epic") != {"enabled": True, "max_lots": 16, "concurrency": 5, "integrator_paths": []}:
+    problems.append("epic is not enabled at Maestro's maxima with no integrator paths")
 if c.get("cross_family_review") != {"enabled": False}:
     problems.append("cross_family_review is not disabled")
 for k in ("write_paths", "deny_paths", "add_only_paths", "publish_checks"):
@@ -110,7 +116,7 @@ check "the shipped template parses, pins version 1, and carries every key Maestr
     '[ $rc = 0 ] || { echo "$out"; false; }'
 
 d=$(fixture shipped)
-cp "$ROOT/.github/agent-allowed-paths" "$ROOT/.github/agent-migrations" "$d/.github/"
+cp "$ROOT/.github/agent-allowed-paths" "$ROOT/.github/agent-migrations" "$ROOT/.github/agent-integrator-paths" "$d/.github/"
 py -c '
 import sys, yaml
 p = sys.argv[1]; c = yaml.safe_load(open(p))
@@ -348,6 +354,75 @@ printf 'src/*[^\xc3\xa9]\n' >> "$d/.github/agent-allowed-paths"
 out=$(run "$d"); rc=$?
 check "a class holding a non-ASCII character fails closed: Go can match it mid-character" \
     '[ $rc = 1 ] && grep -q "cannot be translated" <<<"$out"'
+
+# --- epic ----------------------------------------------------------------
+d=$(fixture epic-missing); fill "$d" 'del c["epic"]'
+out=$(run "$d"); rc=$?
+check "a missing epic block fails: epics filed by /specify would be built as one issue" \
+    '[ $rc = 1 ] && grep -q "epic" <<<"$out" && grep -q "built as one issue" <<<"$out"'
+
+d=$(fixture epic-disabled); fill "$d" 'c["epic"]["enabled"] = False'
+out=$(run "$d"); rc=$?
+check "epic.enabled false fails" '[ $rc = 1 ] && grep -q "epic.enabled" <<<"$out"'
+
+d=$(fixture epic-string-true); fill "$d" 'c["epic"]["enabled"] = "true"'
+out=$(run "$d"); rc=$?
+check "epic.enabled must be an exact boolean true, not the string" '[ $rc = 1 ] && grep -q "epic.enabled" <<<"$out"'
+
+d=$(fixture epic-not-mapping); fill "$d" 'c["epic"] = True'
+out=$(run "$d"); rc=$?
+check "an epic that is not a mapping fails" '[ $rc = 1 ] && grep -q "epic must be a mapping" <<<"$out"'
+
+d=$(fixture epic-missing-entry); fill "$d" 'c["epic"]["integrator_paths"] = ["src/routes/"]'
+out=$(run "$d"); rc=$?
+check "an integrator_paths missing a lane entry fails, naming it" \
+    '[ $rc = 1 ] && grep -q "epic.integrator_paths is missing \"src/registry.ts\"" <<<"$out"'
+
+d=$(fixture epic-extra); fill "$d" 'c["epic"]["integrator_paths"].append("lib/extra.ts")'
+out=$(run "$d"); rc=$?
+check "an extra integrator_paths entry fails, naming it" \
+    '[ $rc = 1 ] && grep -q "epic.integrator_paths has \"lib/extra.ts\"" <<<"$out"'
+
+d=$(fixture epic-glob); fill "$d" 'c["epic"]["integrator_paths"].append("src/*.ts")'
+printf 'src/*.ts\n' >> "$d/.github/agent-integrator-paths"
+out=$(run "$d"); rc=$?
+check "a glob entry fails even when the lane file holds it: Maestro would refuse to load the file" \
+    '[ $rc = 1 ] && grep -q "\"src/\*.ts\"" <<<"$out" && grep -q "Maestro" <<<"$out"'
+
+d=$(fixture epic-bad-segment); fill "$d" 'c["epic"]["integrator_paths"].append("src/../x")'
+printf 'src/../x\n' >> "$d/.github/agent-integrator-paths"
+out=$(run "$d"); rc=$?
+check "an entry with a .. segment fails" '[ $rc = 1 ] && grep -q "src/../x" <<<"$out"'
+
+# Each of Maestro's refusals, isolated: the entry in both files, so only the
+# grammar check can fail it.
+for bad in 'src/{a}.ts' '/src/abs.ts' 'src/a`b.ts'; do
+    d=$(fixture "epic-bad-$RANDOM")
+    BAD="$bad" fill "$d" 'import os; c["epic"]["integrator_paths"].append(os.environ["BAD"])'
+    printf '%s\n' "$bad" >> "$d/.github/agent-integrator-paths"
+    out=$(run "$d"); rc=$?
+    check "an integrator entry $bad fails even when the lane file holds it: Maestro would refuse it" \
+        '[ $rc = 1 ] && grep -qF "$bad" <<<"$out" && grep -q "Maestro" <<<"$out"'
+done
+d=$(fixture epic-bom); fill "$d"
+printf '\xef\xbb\xbf# shared registries\nsrc/registry.ts\nsrc/routes/\n' > "$d/.github/agent-integrator-paths"
+out=$(run "$d"); rc=$?
+check "a lane file starting with a byte-order mark is refused with that reason, not an invisible entry" \
+    '[ $rc = 1 ] && grep -q "byte-order mark" <<<"$out"'
+
+d=$(fixture epic-lane-file-missing); fill "$d"; rm "$d/.github/agent-integrator-paths"
+out=$(run "$d"); rc=$?
+check "an unreadable lane file refuses rather than compares" \
+    '[ $rc = 1 ] && grep -q "refused" <<<"$out" && grep -q "agent-integrator-paths" <<<"$out"'
+
+d=$(fixture epic-reader-missing); fill "$d"; rm "$d/.github/agent-plan-epic"
+out=$(run "$d"); rc=$?
+check "a lane reader that cannot be loaded refuses rather than compares" \
+    '[ $rc = 1 ] && grep -q "refused" <<<"$out" && grep -q "agent-plan-epic" <<<"$out"'
+
+d=$(fixture epic-lowered); fill "$d" 'c["epic"].update(max_lots=8, concurrency=2)'
+out=$(run "$d"); rc=$?
+check "lowering max_lots and concurrency still passes: Maestro allows only lowering" '[ $rc = 0 ] || { echo "$out"; false; }'
 
 echo "maestro-config-check: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
