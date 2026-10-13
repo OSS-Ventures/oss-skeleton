@@ -82,10 +82,9 @@ write_paths: []
 #   - DENY_CORE is root-only in the lane; Maestro has no root-only name form,
 #     so Makefile, skeleton.mk and .skeleton deny at every depth here — safe,
 #     it denies more.
-#   - Maestro folds a name with ToLower, the lane with NFKC then Unicode
-#     casefold, so an exotic Unicode spelling of a name (ſ for s, a fullwidth
-#     letter) the lane refuses is NOT denied by Maestro. A known gap, not a
-#     safe divergence.
+#   - Both fold a name NFKC then Unicode casefold, so an exotic Unicode
+#     spelling the lane refuses (ſ for s, a fullwidth letter) Maestro denies
+#     too.
 deny_paths:
   # DENY_CORE (root-only in the lane)
   - "Makefile"

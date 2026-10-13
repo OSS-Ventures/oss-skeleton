@@ -2295,8 +2295,8 @@ mismatch at once, with the expected value:
   `.up.sql` migrations, a README — is held to the lane's rule by the
   migration check alone. With a directory
   configured, the migration check also needs `GIT_INDEX_FILE` to name a
-  throwaway index holding the candidate, as `publish` gives it: that is the
-  publisher's side of the contract, and nothing here checks it.
+  throwaway index holding the candidate: Maestro gives every check one of its
+  own, read from the candidate head, as `publish` does here.
 
 The check skips, with one line, when there is no `.maestro.yml`, and when
 `project` is still a placeholder: the file is seeded into every synced
@@ -2336,11 +2336,10 @@ array that is not one plain definition, a malformed `agent-denied-names` or
   different set and can deny less. So the check refuses a required name
   holding any of `*?[]\`, naming its line. None ships with one; the guard is
   for the project-edited `agent-denied-names`.
-- **The fold — a known gap.** Maestro lowercases a name with ToLower; the lane
-  folds NFKC then Unicode casefold (`docs/guards.md` § The fold). An exotic
-  Unicode spelling the lane refuses — `ſ` for `s`, a fullwidth letter — is not
-  denied by Maestro. Nothing in this repository can close that; it is
-  Maestro's to fix.
+- **The fold agrees.** Maestro folds a deny name and every path segment NFKC
+  then Unicode casefold, as the lane does (`docs/guards.md` § The fold), so an
+  exotic Unicode spelling — `ſ` for `s`, a fullwidth letter — is denied by
+  both.
 
 ## Epic mode
 
