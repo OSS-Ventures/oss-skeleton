@@ -8,12 +8,13 @@
 # is a python shebang. Selected explicitly and --isolated: a ruff release
 # that widens its defaults, or the project's ruff config, changes nothing
 # here. Without ruff on PATH it says so on a skip line and passes — make
-# harness runs hermetic, so it never fetches one. RUFF names another binary,
-# for the suite's fakes.
+# harness runs hermetic, so it never fetches one. HARNESS_RUFF names another
+# binary: the pinned one gate.yml and the harness-linux image install, or the
+# suite's fakes.
 set -u
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-RUFF=${RUFF:-ruff}
-if ! command -v "$RUFF" >/dev/null 2>&1; then
+HARNESS_RUFF=${HARNESS_RUFF:-ruff}
+if ! command -v "$HARNESS_RUFF" >/dev/null 2>&1; then
     echo "  skip ruff: not on PATH — the skeleton's Python was not linted"
     exit 0
 fi
@@ -55,4 +56,4 @@ while IFS= read -r f; do
     [ -f "$f" ] && [ ! -L "$f" ] && is_python "$f" && files+=("$f")
 done < "$TMP_LIST"
 [ ${#files[@]} -gt 0 ] || { echo "ruff-check: no Python file among the skeleton's owned files" >&2; exit 1; }
-"$RUFF" check --isolated --select E4,E7,E9,F --no-cache -- "${files[@]}"
+"$HARNESS_RUFF" check --isolated --select E4,E7,E9,F --no-cache -- "${files[@]}"
