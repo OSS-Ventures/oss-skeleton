@@ -45,8 +45,9 @@ Each step depends on the one before it. Do them in this order.
     admission pins its newest image.
   - `claude_code_version`, `workdir`, the gate's `setup` and its machine.
   - `write_paths`, `deny_paths` (which keeps `.maestro.yml` itself),
-    `add_only_paths` and `publish_checks`. The first three mirror the lane's
-    lists, and `make harness` fails until they match
+    `add_only_paths`, `publish_checks` and `epic` (`enabled: true`, with
+    `integrator_paths` mirroring `.github/agent-integrator-paths`). The path
+    lists mirror the lane's lists, and `make harness` fails until they match
     (`docs/agent-loop.md` § An external publisher: `.maestro.yml`).
 - **Validate it with Maestro's own loader**, from an oss-maestro checkout:
 

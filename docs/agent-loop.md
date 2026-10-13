@@ -2282,6 +2282,16 @@ mismatch at once, with the expected value:
   `agent-migration-check`'s own parser; the checksum and append files are
   covered by none, since they are appended to; and each entry is inside a
   `write_paths` entry under Maestro's segment-wise matching.
+- `epic` is a mapping with `enabled: true`, because Maestro builds an epic
+  only when it is set and `/specify` files epics: left off, one would be built
+  as a single issue. `max_lots` and `concurrency`, when set, are whole numbers
+  within Maestro's maxima (16 and 5), which a project may only lower.
+  `integrator_paths` equals `.github/agent-integrator-paths`, read by
+  `agent-plan-epic`'s own reader, loaded as a module, so the grammar is the
+  lane's; that file ships empty, so the list does too. Each entry must also be
+  a literal file or a directory ending in `/` — none of `*?[]{}`, a backtick
+  or `\` anywhere, no whitespace, no empty, `.` or `..` segment, no leading
+  `/` — or Maestro refuses the whole file.
 - `publish_checks` starts with `.github/agent-migration-renumber --worktree`
   and then `.github/agent-migration-check ${MAESTRO_MERGE_BASE}
   ${MAESTRO_BASE_SHA}`, in that order, and holds at most four. Maestro runs

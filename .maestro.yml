@@ -161,3 +161,16 @@ caps:
 
 cross_family_review:
   enabled: false
+
+# Epics are what `/specify` files, and Maestro builds one only when this is
+# enabled; otherwise it would be built as a single issue. max_lots and
+# concurrency are at Maestro's maxima (16 and 5); a project may only lower them.
+# integrator_paths mirrors .github/agent-integrator-paths, which ships empty,
+# so this list does too: maestro-config-check holds the two equal once
+# `project` is filled in. An entry is a literal file or a directory ending in
+# `/`, never a glob. Change the lane's list first, then this file.
+epic:
+  enabled: true
+  max_lots: 16
+  concurrency: 5
+  integrator_paths: []

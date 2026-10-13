@@ -32,6 +32,14 @@ What is derived, and the bounds of each translation:
     line holding non-ASCII whitespace, which the lane keeps as a literal.
     Residue: after a literal prefix, `dir/**` also matches a file at the bare
     path `dir`, which the lane's prefix refuses.
+  * epic: a mapping with `enabled: true` (a `/specify` epic would otherwise be
+    built as one issue), `max_lots` and `concurrency`, when set, whole numbers
+    within Maestro's maxima, and `integrator_paths` equal as a set to
+    .github/agent-integrator-paths, read by agent-plan-epic's own reader —
+    loaded as a module, as agent-migration-check is, so the grammar is never
+    re-implemented. Each entry must also be a literal file or a directory
+    ending in `/` as Maestro's loader reads it (see INTEGRATOR_REFUSED and
+    integrator_entry_problem), or Maestro refuses the whole file.
   * any `<…>` placeholder left once `project` is filled is reported: Maestro
     refuses only some at load, and the rest would fail on the first run.
   * deny_paths: must CONTAIN, as slash-free names compared lowercased, every
@@ -72,6 +80,9 @@ ALLOWLIST = ".github/agent-allowed-paths"
 BOUNDARY = ".github/agent-write-boundary"
 DENIED_NAMES = ".github/agent-denied-names"
 MIGRATION_CHECK = ".github/agent-migration-check"
+PLAN_EPIC = ".github/agent-plan-epic"
+INTEGRATOR_PATHS = ".github/agent-integrator-paths"
+EPIC_MAX_LOTS, EPIC_MAX_CONCURRENCY = 16, 5
 BOUNDARY_ARRAYS = ("DENY_CORE", "DENY_ANYWHERE")
 REQUIRED_CHECKS = (".github/agent-migration-renumber --worktree",
                    ".github/agent-migration-check ${MAESTRO_MERGE_BASE} ${MAESTRO_BASE_SHA}")
@@ -319,6 +330,36 @@ def load_migration_check():
     return module
 
 
+def load_plan_epic():
+    """agent-plan-epic as a module (it runs nothing on import; it loads
+    agent-neutralise from its own directory), so its reader of
+    agent-integrator-paths is the lane's own."""
+    path = at(PLAN_EPIC)
+    if not os.path.isfile(path):
+        raise Unreadable("%s is missing" % PLAN_EPIC)
+    loader = importlib.machinery.SourceFileLoader("agent_plan_epic", path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        loader.exec_module(module)
+    except Exception as error:
+        raise Unreadable("%s cannot be loaded (%s)" % (PLAN_EPIC, error)) from None
+    return module
+
+
+def integrator_paths():
+    """The lane's integrator entries, as agent-plan-epic reads them."""
+    module = load_plan_epic()
+    try:
+        entries = module.pattern_lines(at(INTEGRATOR_PATHS))
+    except (OSError, UnicodeDecodeError) as error:
+        raise Unreadable("%s cannot be read (%s)" % (INTEGRATOR_PATHS, error)) from None
+    if any("\ufeff" in e for e in entries):
+        # The lane's reader keeps a byte-order mark as part of an entry.
+        raise Unreadable("%s holds a byte-order mark; save it as plain UTF-8" % INTEGRATOR_PATHS)
+    return entries
+
+
 def migration_specs():
     mc = load_migration_check()
     try:
@@ -408,6 +449,48 @@ def check_publish(checks, problems):
                         % (len(checks), MAX_PUBLISH_CHECKS))
 
 
+# What Maestro's OwnedPathProblem refuses in an epic path, braces included —
+# wider than GLOB_CHARS, which the deny and allowlist checks keep as is.
+INTEGRATOR_REFUSED = set("*?[]{}`\\")
+
+
+def integrator_entry_problem(entry):
+    """Why Maestro's loader would refuse this integrator_paths entry, or None."""
+    if entry.startswith("/"):
+        return "it starts with /"
+    if INTEGRATOR_REFUSED & set(entry):
+        return "it holds one of *?[]{}`\\, and an entry is a literal file or a directory ending in /"
+    if any(c.isspace() for c in entry):
+        return "it holds whitespace"
+    if any(seg in ("", ".", "..") for seg in entry.removesuffix("/").split("/")):
+        return "it has an empty, . or .. segment"
+    return None
+
+
+def whole_number(value, maximum):
+    return type(value) is int and 1 <= value <= maximum
+
+
+def check_epic(epic, problems):
+    if not isinstance(epic, dict):
+        problems.append("epic must be a mapping with `enabled: true` — without it an epic filed by "
+                        "/specify would be built as one issue")
+        return
+    if epic.get("enabled") is not True:
+        problems.append("epic.enabled must be true — without it an epic filed by /specify "
+                        "would be built as one issue")
+    for key, maximum in (("max_lots", EPIC_MAX_LOTS), ("concurrency", EPIC_MAX_CONCURRENCY)):
+        if key in epic and not whole_number(epic[key], maximum):
+            problems.append("epic.%s must be a whole number from 1 to %d, which Maestro may only lower"
+                            % (key, maximum))
+    paths = string_list(epic, "integrator_paths", problems)
+    for entry in paths:
+        why = integrator_entry_problem(entry)
+        if why:
+            problems.append("epic.integrator_paths: %s is refused by Maestro's loader: %s" % (quote(entry), why))
+    compare_set("epic.integrator_paths", paths, integrator_paths(), problems)
+
+
 def placeholders(node, where=""):
     """Every `<…>` string left in the config, by its dotted key."""
     if isinstance(node, dict):
@@ -428,6 +511,7 @@ def problems_of(config):
     check_deny(string_list(config, "deny_paths", problems), problems)
     check_add_only(string_list(config, "add_only_paths", problems), write, problems)
     check_publish(string_list(config, "publish_checks", problems), problems)
+    check_epic(config.get("epic"), problems)
     return problems
 
 
