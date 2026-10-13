@@ -746,7 +746,14 @@ Rules:
   pass. That is the fix inverted.
 - Tests are hermetic: no real network, no real model calls, no shared mutable
   state between tests. A test that *can* reach a live service is non-hermetic
-  even if today's fixture happens to keep it unreachable.
+  even if today's fixture happens to keep it unreachable. A local or per-lot
+  test database the suite owns is not a live service.
+- **A skipped integration suite never reads as green.** The test command, when
+  integration tests need a database refuses an empty database URL, rather than
+  skipping the tests and reporting a passing gate over code that never ran.
+- **Integration tests seed their own rows and never borrow existing ones.** A
+  test that depends on whatever the database already holds passes on one
+  machine and fails on the next.
 - Coverage is a floor, not a target. 80% of meaningless assertions is 0%.
 - **Code and tests behave identically on arm64 and amd64.** Every runner in
   `gate.yml` and the lane is `ubuntu-latest`, amd64; an Apple-silicon Mac runs
@@ -768,6 +775,10 @@ Rules:
 
 - Immutability by default: return new values, do not mutate inputs.
 - Files stay focused (~400 lines, 800 hard max); organize by feature, not by type.
+  **A feature never reaches into another's internals** — it uses what that
+  feature exports — and **an entry point (a route, a command handler, a shared UI
+  component) holds
+  no business logic**: it calls into the feature that owns it.
 - Functions stay small — roughly 50 lines is the signal to split, not a hard cap
   the way file size is. Nesting past four levels gets restructured with early
   returns or a guard clause rather than another `if`.
@@ -780,6 +791,29 @@ Rules:
 - Validate at system boundaries (user input, API responses, file content).
 - No secrets in source. Config through one typed module, never scattered
   `process.env` / `os.environ` reads.
+- **All outbound HTTP goes through one boundary client per outbound service**,
+  the sibling of that config module: base URL, auth, timeout, retry and error
+  mapping live in it, never in a call site's own `fetch` / `requests` call. A
+  vendor's own SDK can be that client.
+- **A comment says a non-obvious why, or points to the rule's owner, and never
+  refers to the conversation that produced it** ("as discussed", "per the
+  review", "the new approach"). What the
+  code does is the code's to say; a comment that needs the session to make sense
+  is noise once the session is gone.
+- **Generated code is never hand-edited**: change its source and regenerate. A
+  hand edit is reverted by the next generation, silently.
+- **Dead code is deleted, not commented out.** Git holds the old version.
+- **One derivation owns a rule, and its named mirrors move with it.** A
+  predicate, a mapping or a comparison that more than one place needs is
+  written once and called; where a mirror cannot be a call (another language,
+  a doc, a schema), name it next to the owner so a change finds it. Never
+  re-spell the comparison inline.
+- **A surface that opens another hands over what it resolved** — the id, the
+  row, the decision — and never makes the target re-derive it from a label or a
+  query that can resolve differently the second time.
+- **Rows are found by a stable handle, never by the label shown to a user.**
+  Labels are edited, translated and duplicated; a lookup that matches more than
+  one row is a refusal, not a pick of the first.
 - Naming: `camelCase` for variables and functions, `PascalCase` for types,
   interfaces and components, `UPPER_SNAKE_CASE` for constants, a boolean
   prefixed `is`/`has`/`should`/`can`, a custom hook prefixed `use`. The
@@ -810,10 +844,10 @@ Rules:
   figure only where the number *is* the finding, such as a review's counts or a
   version floor, and write it in the past tense tied to the run that produced it,
   where it stays true.
-- **A refactor changes no behaviour, and lands in its own commit.** A structural
-  change mixed into a behavioural one hides the behaviour change from the
-  reviewer. Refactor what blocks the task at hand, not everything you see, and
-  stop once the task is easy to do.
+- **A refactor changes no behaviour, and lands in its own commit; a commit is
+  one logical change.** A structural change mixed into a behavioural one hides
+  the behaviour change from the reviewer. Refactor what blocks the task at
+  hand, not everything you see, and stop once the task is easy to do.
 - Conventional commit types: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
   `chore:`, `perf:`, `ci:`. Git rules live in pipeline step 7.
 
@@ -821,9 +855,10 @@ Rules:
 
 Checked at review time by `oss-reviewer`'s context-loading table
 (§ Review cycle) — auth/tokens/crypto, an HTTP route's middleware chain, a
-database query — not by a second, separately-run checklist that nobody
-actually re-reads before committing. The substance of that table, so a human
-skimming a diff has it without opening the agent file:
+database query — and by its Security checklist, not by a second,
+separately-run checklist that nobody actually re-reads before committing. The
+substance of both, so a human skimming a diff has it without opening the agent
+file:
 
 - No secret, key, or credential in source, a fixture, or a log line — through
   the one typed config module (above), never inline.
@@ -837,6 +872,16 @@ skimming a diff has it without opening the agent file:
   sibling route that happens to have one.
 - An error surfaced to a caller never repeats a secret, a stack trace, or an
   internal path; log the detail server-side and return a generic message.
+- **Where the project ships a client bundle, it is public.** No secret, key or
+  tenant's data is compiled into it: assume every chunk is fetchable by anyone
+  who can load the app, so what is in the bundle is published, whatever the
+  route guards say.
+- **One authorisation predicate, never re-spelled inline.** The check lives in
+  one function every entry point calls (§ Conventions, one derivation owns a
+  rule); a copy at a call site drifts from it unnoticed.
+- **Role comes from the verified token, never a request parameter** the caller
+  can set; in a multi-tenant project, so does the tenant. A missing grant,
+  claim or role fails closed — denied, not defaulted.
 
 **Found one anyway?** Stop before shipping anything else. Fix it, rotate
 whatever secret was exposed, and check the rest of the diff — and adjacent
@@ -1451,6 +1496,14 @@ Reference detail belongs in `docs/*`; conventions belong here.
 **In a project, that means § Project.** This block is the skeleton's, and a
 change to it is made in oss-skeleton and arrives through `.skeleton/sync` — an
 edit here is reverted by the next sync and fails `make harness` until then.
+
+**A convention change is mirrored where it is enforced.** In the skeleton, into
+`.claude/agents/` (the reviewer's checklist) and into any guard that already
+enforces it, in the same commit, so the reviewer and the guard never enforce an
+older rule than this file states — never a new hook for it (§ Hooks' ceiling).
+In a project, a convention of its own lives in § Project; a mirror into the
+skeleton's agents goes upstream, since `.claude/agents/` and `.claude/hooks/`
+are skeleton-owned.
 
 <!-- skeleton:end -->
 

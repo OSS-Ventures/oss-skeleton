@@ -317,6 +317,10 @@ behavioural change with no test that fails before it.
 **Security** — untrusted input reaching a query, a shell, a path, or a template;
 secrets in source or in a command line; authz checked on every entry point, not
 just the first; error messages that leak internals.
+Also the `AGENTS.md` § Security rules a diff shows: **Where the project ships a
+client bundle, it is public**; **One authorisation predicate, never re-spelled
+inline**; **Role comes from the verified token** (and the tenant too, in a
+multi-tenant project), failing closed.
 
 **Silent failure** — the class this repo cares about most. An empty catch; a
 `catch` that logs and continues as if nothing happened; a fallback that masks
@@ -327,6 +331,14 @@ for an error.
 hard max), functions small, nesting under four levels, no mutation of inputs, no
 scattered environment reads; and a colour that is not a theme token
 (§ Design tokens).
+
+**Conventions** — `AGENTS.md` § Conventions, the ones a diff shows: a rule
+re-spelled inline instead of calling its owner (**One derivation owns a rule**);
+a surface that does not **hand over what it resolved**; **Rows are found by a
+stable handle**; **All outbound HTTP goes through one boundary client per
+outbound service**; **A feature never reaches into another's internals** and
+**an entry point holds no business logic**; commented-out code; a hand edit of
+generated code; a comment that refers to the conversation.
 
 **Reuse** — new code doing what something in the repo already does; a new
 dependency, or hand-rolled code, where the stdlib or a dependency already in the
@@ -365,7 +377,9 @@ three owning-org kinds: where the template lives, a statement of whose skeleton
 this is, and attribution of adapted work. Nor is a test fixture (Skip these).
 
 **Tests** — is the new behaviour covered; would the test have failed before the
-fix; and did an existing assertion get weakened. A pinned float, a golden or a digest whose
+fix; and did an existing assertion get weakened. **A skipped integration suite
+never reads as green** and **Integration tests seed their own rows** (`AGENTS.md`
+§ TDD). A pinned float, a golden or a digest whose
 exact bits were only ever computed on one architecture is a finding: arm64 and
 amd64 can round the same expression differently (`AGENTS.md` § TDD).
 
