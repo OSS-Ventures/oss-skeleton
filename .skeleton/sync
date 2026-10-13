@@ -2,7 +2,7 @@
 # Port oss-skeleton into a project, or update a project already on it, without
 # hand-merging anything (AGENTS.md § Port the skeleton into a project).
 #
-#   <skeleton>/.skeleton/sync [--adopt-rendered] <project-root>
+#   <skeleton>/.skeleton/sync [--adopt-rendered] [--retire <group>]... <project-root>
 #                                              copy the skeleton in
 #   .skeleton/sync --check                     in a project: did anyone edit
 #                                              what the skeleton owns?
@@ -52,6 +52,12 @@
 #           absent file becomes the block alone. `--check` asks the helper's
 #           check mode against the project's owned copy of required-gitignore.
 #   The generated kinds win over an owned pattern; one also seeded is refused.
+#
+# .skeleton/retired is the retirement ledger: files the skeleton used to ship,
+# owned, rendered or seeded, each as `<group> <kind> <path>`. A file of it still
+# in the project needs `--retire <group>`; the sync deletes an owned or rendered
+# one only when the lock proves it unchanged, never a seeded one, and `--check`
+# fails while any ledger path is still there (see docs/sync.md).
 #
 # AGENTS.md is the one file with two owners. Everything between the
 # `<!-- skeleton:begin` and `<!-- skeleton:end` lines is the skeleton's and is
@@ -191,6 +197,50 @@ collect_templates() {  # <root> <dest>
     done
 }
 
+# `present` is the one test of "already there" — the preflight and the copy
+# both ask it, so no path is judged absent by one and present by the other. A
+# symlink, dangling or not, is present: cp would follow it to wherever it points.
+present() { [ -e "$DST/$1" ] || [ -L "$DST/$1" ]; }
+
+# A ledger entry names a file: a directory (a symlink to one is still a link, and
+# present) is never "still here", so a leftover empty directory demands no
+# --retire and --check never tells anyone to delete one.
+ledger_present() { present "$1" && { [ -L "$DST/$1" ] || [ ! -d "$DST/$1" ]; }; }
+
+# The retirement ledger: RET_G, RET_K and RET_P, one entry per line of <file>.
+# A malformed line or a duplicate path refuses the whole read.
+read_retired() {  # <file>
+    RET_G=() RET_K=() RET_P=() RET_LOW=()
+    [ -f "$1" ] || return 0
+    local line g k p extra bad low
+    while IFS= read -r line || [ -n "$line" ]; do
+        g="" k="" p="" extra=""
+        read -r g k p extra <<< "$line"
+        case "$g" in ''|'#'*) continue ;; esac
+        bad=""
+        case "$g" in *[!a-z0-9-]*) bad=1 ;; esac
+        case "$k" in owned|rendered|seeded) ;; *) bad=1 ;; esac
+        { [ -n "$p" ] && [ -z "$extra" ] && safe_rel "$p"; } || bad=1
+        case "$p" in /*|*//*|*[*?[]*|*/) bad=1 ;; esac
+        [ -z "$bad" ] || die "retired: malformed line '$line' — want '<group> <kind> <path>', group a-z0-9-, kind owned|rendered|seeded, path plain and relative"
+        low=$(printf '%s' "$p" | LC_ALL=C tr 'A-Z' 'a-z')
+        ! in_list "$low" ${RET_LOW[@]+"${RET_LOW[@]}"} || die "retired: $p is listed twice (paths are compared case-folded)"
+        RET_G+=("$g") RET_K+=("$k") RET_P+=("$p") RET_LOW+=("$low")
+    done < "$1"
+}
+
+# A path the ledger retires as seeded: the project's file, never the sync's to delete.
+# Compared case-folded, as the ledger's own paths are (the fold is ASCII only).
+# On a match, LEDGER_HIT is the entry's index.
+ledger_seeded() {  # <path>
+    local i low
+    low=$(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z')
+    for i in ${!RET_P[@]}; do
+        [ "${RET_LOW[$i]}" = "$low" ] && [ "${RET_K[$i]}" = seeded ] && { LEDGER_HIT=$i; return 0; }
+    done
+    return 1
+}
+
 # --- check mode: run inside a project ---------------------------------------
 # Re-render every rendered output from the project's own (owned) renderer,
 # templates and project.json, and compare.
@@ -275,6 +325,14 @@ if [ "${1:-}" = "--check" ]; then
             drift=1
         fi
     done < <(lock_entries "$LOCK")
+    # A path the skeleton retired and the project still holds, kept for whatever
+    # reason the sync gave: the lockless copy and the seeded file land here.
+    read_retired .skeleton/retired
+    for i in ${!RET_P[@]}; do
+        ledger_present "${RET_P[$i]}" || continue
+        echo "sync --check: ${RET_P[$i]} was retired by the skeleton (group ${RET_G[$i]}, ${RET_K[$i]}) but is still here — delete it, or rename it if the project wants to keep its own copy" >&2
+        drift=1
+    done
     SCRATCH=$(mktemp -d)
     trap 'rm -rf "$SCRATCH"' EXIT
     if [ ${#RENDERED[@]} -gt 0 ]; then check_rendered "$SCRATCH" || drift=1; fi
@@ -290,11 +348,19 @@ if [ "${1:-}" = "--check" ]; then
 fi
 
 # --- sync mode: run from a skeleton checkout --------------------------------
-ADOPT=0
-if [ "${1:-}" = "--adopt-rendered" ]; then ADOPT=1; shift; fi
-[ $# -eq 1 ] || die "usage: <skeleton>/.skeleton/sync [--adopt-rendered] <project-root>   |   .skeleton/sync --check"
+USAGE="usage: <skeleton>/.skeleton/sync [--adopt-rendered] [--retire <group>]... <project-root>   |   .skeleton/sync --check"
+ADOPT=0 RETIRE=() TARGET=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --adopt-rendered) ADOPT=1; shift ;;
+        --retire) [ $# -ge 2 ] || die "$USAGE"; RETIRE+=("$2"); shift 2 ;;
+        -*) die "$USAGE" ;;
+        *) [ -z "$TARGET" ] || die "$USAGE"; TARGET=$1; shift ;;
+    esac
+done
+[ -n "$TARGET" ] || die "$USAGE"
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-DST=$(cd "$1" 2>/dev/null && pwd -P) || die "$1: no such directory"
+DST=$(cd "$TARGET" 2>/dev/null && pwd -P) || die "$TARGET: no such directory"
 [ "$SRC" != "$DST" ] || die "the target is the skeleton itself"
 top=$(git -C "$DST" rev-parse --show-toplevel 2>/dev/null) || die "$DST is not a git repository"
 [ "$(cd "$top" && pwd -P)" = "$DST" ] || die "$DST is inside a repository but is not its root ($top) — the skeleton's files belong at the root"
@@ -374,6 +440,41 @@ if [ ${#RENDERED[@]} -gt 0 ]; then
     is_seeded "$PROJECT_JSON" \
         || die "manifest: rendered outputs read $PROJECT_JSON, so it must be seeded (seeded $PROJECT_JSON)"
 fi
+# The retirement ledger, held to the manifest, and the opt-in: a group with a
+# path still in the project is the human's to accept, by name, before any write.
+read_retired "$TREE/.skeleton/retired"
+# Paths are compared case-folded: presence is tested on a filesystem that may
+# not tell `Foo/bar` from `foo/bar`. The lock and the upstream copies are
+# written by the sync itself, so a ledger path naming one is refused too. The
+# fold is ASCII only (LC_ALL=C tr); see the case-rename check's comment below.
+SHIPPED=(${OWNED[@]+"${OWNED[@]}"} ${SEEDED[@]+"${SEEDED[@]}"} AGENTS.md "$LOCK" ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX $GITIGNORE)
+for f in $CODEX; do SHIPPED+=("$UPSTREAM/$f"); done
+SHIPPED_LOWER=$(printf '%s\n' "${SHIPPED[@]}" | LC_ALL=C tr 'A-Z' 'a-z')
+for f in ${RET_LOW[@]+"${RET_LOW[@]}"}; do
+    if grep -qxF -- "$f" <<< "$SHIPPED_LOWER"; then
+        die "retired: $f is still listed in the manifest (or is a path the sync writes) — a path is shipped or retired, never both"
+    fi
+    # An entry names a file: a directory holding a shipped path is not one.
+    while IFS= read -r shipped; do
+        case "$shipped" in "$f"/*) die "retired: $f is a directory holding shipped paths ($shipped) — ledger entries name files, never directories" ;; esac
+    done <<< "$SHIPPED_LOWER"
+done
+for f in ${RETIRE[@]+"${RETIRE[@]}"}; do
+    in_list "$f" ${RET_G[@]+"${RET_G[@]}"} || die "--retire $f: no group of that name in .skeleton/retired"
+done
+HELD="" HELD_GROUPS=()
+for i in ${!RET_P[@]}; do
+    ledger_present "${RET_P[$i]}" || continue
+    in_list "${RET_G[$i]}" ${RETIRE[@]+"${RETIRE[@]}"} && continue
+    HELD="$HELD
+      ${RET_G[$i]}: ${RET_P[$i]}"
+    in_list "${RET_G[$i]}" ${HELD_GROUPS[@]+"${HELD_GROUPS[@]}"} || HELD_GROUPS+=("${RET_G[$i]}")
+done
+if [ -n "$HELD" ]; then
+    flags=""; for f in "${HELD_GROUPS[@]}"; do flags="$flags --retire $f"; done
+    die "the skeleton retires files this project still holds, and each group needs your say — nothing was written:$HELD
+    sync again with:$flags"
+fi
 # The skeleton's rules file, kept for --check.
 UPSTREAM_COPIES=()
 for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
@@ -386,10 +487,6 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 # them has shown they are written (refuse_writes below), and a symlink on
 # either path is refused there whether or not it is written.
 #
-# `present` is the one test of "already there" — the preflight and the copy
-# both ask it, so no path is judged absent by one and present by the other. A
-# symlink, dangling or not, is present: cp would follow it to wherever it points.
-present() { [ -e "$DST/$1" ] || [ -L "$DST/$1" ]; }
 WRITES=(AGENTS.md "$LOCK")
 for f in ${OWNED[@]+"${OWNED[@]}"}; do
     is_seeded "$f" || WRITES+=("$f")
@@ -789,6 +886,16 @@ while read -r was path; do
     # Seeded or merged now: the project's, not retired.
     is_seeded "$path" && continue
     is_generated "$path" && continue
+    # A ledger entry of kind seeded is never deleted, whatever a stale lock says.
+    # RET_LEFT reports it under the ledger's spelling; where that spelling does
+    # not resolve (a case-sensitive filesystem, a lock spelled another way), the
+    # lock's spelling is reported here instead, so it is never kept silently.
+    if ledger_seeded "$path"; then
+        if [ -e "$DST/$path" ] && ! ledger_present "${RET_P[$LEDGER_HIT]}"; then
+            kept+=("$path (retired as seeded by group ${RET_G[$LEDGER_HIT]}, under the spelling ${RET_P[$LEDGER_HIT]} — the project's to delete or rename)")
+        fi
+        continue
+    fi
     # Only a tracked file is git's to restore, so only one is ever deleted:
     # that alone excludes .git/, untracked files, and paths leaving the tree.
     if ! safe_rel "$path" || through_symlink "$path" \
@@ -804,6 +911,11 @@ while read -r was path; do
         kept+=("$path")
     fi
 done <<< "$OLD_LOCK"
+# A ledger path that survived the loop: never locked, or edited, or seeded.
+RET_LEFT=()
+for i in ${!RET_P[@]}; do
+    ledger_present "${RET_P[$i]}" && RET_LEFT+=("${RET_P[$i]} (group ${RET_G[$i]}, ${RET_K[$i]})")
+done
 
 if [ ! -f "$DST/AGENTS.md" ]; then
     cp "$TREE/AGENTS.md" "$DST/AGENTS.md"
@@ -956,6 +1068,10 @@ fi
 if [ ${#kept[@]} -gt 0 ]; then
     echo "sync: the skeleton no longer ships these, but they were edited here, so they were kept — delete or adopt them:"
     for f in "${kept[@]}"; do echo "      $f"; done
+fi
+if [ ${#RET_LEFT[@]} -gt 0 ]; then
+    echo "sync: the skeleton retired these and the sync cannot delete them for you (a seeded file, an edit, or nothing in the lock to prove it unchanged) — delete each, or rename it if the project wants its own copy; sync --check fails until then:"
+    for f in "${RET_LEFT[@]}"; do echo "      $f"; done
 fi
 # What was lost: the skeleton's copy as of the commit the lock names against
 # the project's own before the sync, so the diff is the local edit alone.

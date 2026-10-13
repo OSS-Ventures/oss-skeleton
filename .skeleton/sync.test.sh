@@ -1195,6 +1195,219 @@ SYNC "$TMP/proj"; rc=$?
 check "with no lock, every field the project lacks is listed" \
     '[ $rc -eq 0 ] && grep -qxF "      - **Registry**: <npm | PyPI>" "$TMP/out" && grep -qxF "      - **Stack**: <stack>" "$TMP/out"'
 
+# --- the retirement ledger: .skeleton/retired, and the opt-in ----------------
+# v1 ships three files the ledger will retire (two owned, one seeded) and one
+# the skeleton drops without a ledger entry; v2 drops them all. The project is
+# synced at v1, then each case rewrites the v2 ledger and syncs a fresh copy.
+ledger_world() {
+    make_skeleton
+    printf 'seeded legacy.cfg\n' >> "$TMP/skel/.skeleton/manifest"
+    printf 'a\n' > "$TMP/skel/tools/old.sh"; printf 'b\n' > "$TMP/skel/tools/oldr.yml"
+    printf 'c\n' > "$TMP/skel/tools/plain.sh"; printf 'd\n' > "$TMP/skel/legacy.cfg"
+    commit_all "$TMP/skel"
+    make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+    rm -rf "$TMP/proj.v1"; cp -R "$TMP/proj" "$TMP/proj.v1"
+    git -C "$TMP/skel" rm -q tools/old.sh tools/oldr.yml tools/plain.sh legacy.cfg
+    sed -i.bak '/legacy.cfg/d' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"
+}
+ledger() {  # <entry>... — the v2 ledger, committed
+    { echo '# header'; echo; printf '%s\n' "$@"; } > "$TMP/skel/.skeleton/retired"
+    commit_all "$TMP/skel"
+}
+fresh_proj() { rm -rf "$TMP/proj"; cp -R "$TMP/proj.v1" "$TMP/proj"; }
+proj_check() { (cd "$TMP/proj" && .skeleton/sync --check >"$TMP/check" 2>&1); }
+untouched() { [ -z "$(git -C "$TMP/proj" status --porcelain)" ]; }
+
+ledger_world; ledger 'g owned tools/old.sh' 'g rendered tools/oldr.yml'
+fresh_proj
+SYNC "$TMP/proj"; rc=$?
+check "a ledger group still present without --retire is refused, naming group, paths and flag" \
+    '[ $rc -ne 0 ] && grep -q "g: tools/old.sh" "$TMP/out" && grep -q "g: tools/oldr.yml" "$TMP/out" && grep -q -- "--retire g" "$TMP/out"'
+check "and nothing was written" 'untouched && [ -f "$TMP/proj/tools/old.sh" ]'
+SYNC --retire nope "$TMP/proj"; rc=$?
+check "--retire naming no ledger group is refused" '[ $rc -ne 0 ] && grep -q "no group of that name" "$TMP/out" && untouched'
+SYNC --retire g "$TMP/proj"; rc=$?
+check "--retire deletes an unchanged owned file the lock records" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/old.sh" ]'
+check "and an unchanged rendered-kind one" '[ ! -e "$TMP/proj/tools/oldr.yml" ]'
+check "a dropped file with no ledger entry follows the old rule (must remain allowed)" '[ ! -e "$TMP/proj/tools/plain.sh" ]'
+check "a seeded file off the manifest and off the ledger is left alone (must remain allowed)" '[ -f "$TMP/proj/legacy.cfg" ]'
+proj_check; rc=$?
+check "--check is green once the ledger paths are gone" '[ $rc -eq 0 ]'
+
+fresh_proj; printf 'local\n' >> "$TMP/proj/tools/old.sh"; commit_all "$TMP/proj"
+SYNC --retire g "$TMP/proj"; rc=$?
+check "an edited owned ledger file is kept" '[ $rc -eq 0 ] && grep -q local "$TMP/proj/tools/old.sh"'
+check "and reported" 'grep -q "tools/old.sh (group g, owned)" "$TMP/out"'
+proj_check; rc=$?
+check "--check fails naming it and the fix" '[ $rc -ne 0 ] && grep -q "tools/old.sh was retired" "$TMP/check" && grep -q "delete it, or rename it" "$TMP/check"'
+
+ledger 's seeded legacy.cfg'
+fresh_proj
+SYNC "$TMP/proj"; rc=$?
+check "a seeded ledger file needs its group too" '[ $rc -ne 0 ] && grep -q "s: legacy.cfg" "$TMP/out"'
+SYNC --retire s "$TMP/proj"; rc=$?
+check "a seeded ledger file is never deleted, only reported" '[ $rc -eq 0 ] && [ -f "$TMP/proj/legacy.cfg" ] && grep -q "legacy.cfg (group s, seeded)" "$TMP/out"'
+proj_check; rc=$?
+check "--check fails while it is there" '[ $rc -ne 0 ] && grep -q "legacy.cfg was retired" "$TMP/check"'
+rm "$TMP/proj/legacy.cfg"
+proj_check; rc=$?
+check "and passes once the human deleted it" '[ $rc -eq 0 ]'
+
+ledger 'g owned tools/old.sh'
+make_project; mkdir -p "$TMP/proj/tools"; printf 'a\n' > "$TMP/proj/tools/old.sh"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a lockless template copy still needs the flag" '[ $rc -ne 0 ] && grep -q -- "--retire g" "$TMP/out"'
+SYNC --retire g "$TMP/proj"; rc=$?
+check "a lockless template copy keeps a ledger file it cannot prove unchanged" '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/old.sh" ] && grep -q "tools/old.sh (group g, owned)" "$TMP/out"'
+proj_check; rc=$?
+check "and --check fails on it" '[ $rc -ne 0 ] && grep -q "tools/old.sh was retired" "$TMP/check"'
+
+fresh_proj; git -C "$TMP/proj" rm -q tools/old.sh && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a group with no path present needs no flag (must remain allowed)" '[ $rc -eq 0 ]'
+proj_check; rc=$?
+check "and --check is green" '[ $rc -eq 0 ]'
+
+ledger
+fresh_proj
+SYNC "$TMP/proj"; rc=$?
+check "an empty ledger syncs exactly as before (must remain allowed)" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/old.sh" ]'
+
+refused() {  # <name> <entry>... — the ledger refuses the whole sync, nothing written
+    ledger "${@:2}"; fresh_proj
+    SYNC --retire g "$TMP/proj"; rc=$?
+    check "$1 refuses the sync before it writes" '[ $rc -ne 0 ] && grep -q "retired" "$TMP/out" && untouched'
+}
+refused "a line missing its path" 'g owned'
+refused "an unknown kind" 'g edited tools/old.sh'
+refused "an uppercase group" 'G owned tools/old.sh'
+refused "a path with .." 'g owned ../x'
+refused "an absolute path" 'g owned /etc/x'
+refused "a glob" 'g owned tools/*.sh'
+refused "an extra field" 'g owned tools/old.sh surplus'
+refused "a path still in the manifest" 'g owned tools/hook.sh'
+refused "a duplicate path" 'g owned tools/old.sh' 'h seeded tools/old.sh'
+refused "a path with an empty component" 'g owned tools//old.sh'
+refused "a path with a . component" 'g owned tools/./old.sh'
+refused "two entries differing only by case" 'g owned tools/old.sh' 'h owned Tools/Old.sh'
+refused "a path equal to the manifest's, case-folded" 'g owned Tools/Hook.sh'
+refused "a path naming the lock file" 'g owned .skeleton/lock'
+refused "a path naming the lock file under another case" 'g owned .Skeleton/Lock'
+ledger 'g owned tools/old.sh' 'g owned tools/other.sh'; fresh_proj
+SYNC --retire g "$TMP/proj"; rc=$?
+check "two distinct ledger paths are accepted (must remain allowed)" '[ $rc -eq 0 ]'
+
+# A stale lock still lists a path the ledger now retires as seeded: the sync
+# must not delete the unchanged file, only report it.
+ledger 's seeded legacy.cfg'; fresh_proj
+printf '%s:- legacy.cfg\n' "$(shasum -a 256 < "$TMP/proj/legacy.cfg" | cut -d' ' -f1)" >> "$TMP/proj/.skeleton/lock"
+commit_all "$TMP/proj"
+SYNC --retire s "$TMP/proj"; rc=$?
+check "a seeded ledger path a stale lock lists as owned is not deleted, and is reported" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/legacy.cfg" ] && grep -q "legacy.cfg (group s, seeded)" "$TMP/out"'
+ledger 'g owned tools/old.sh'; fresh_proj
+printf '%s:- legacy.cfg\n' "$(shasum -a 256 < "$TMP/proj/legacy.cfg" | cut -d' ' -f1)" >> "$TMP/proj/.skeleton/lock"
+commit_all "$TMP/proj"
+SYNC --retire g "$TMP/proj"; rc=$?
+check "an owned ledger path with an unchanged locked file is still deleted (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/old.sh" ]'
+
+# The seeded kind is matched case-folded, as the ledger's own paths are: a stale
+# lock spelling the path another way must not turn it into a deletion. The file
+# is renamed to the lock's spelling so the test bites on a case-sensitive
+# filesystem too, where only that spelling exists.
+ledger 's seeded legacy.cfg'; fresh_proj
+git -C "$TMP/proj" mv -f legacy.cfg Legacy.cfg
+printf '%s:- Legacy.cfg\n' "$(shasum -a 256 < "$TMP/proj/Legacy.cfg" | cut -d' ' -f1)" >> "$TMP/proj/.skeleton/lock"
+commit_all "$TMP/proj"
+SYNC --retire s "$TMP/proj"; rc=$?
+check "a seeded ledger path a stale lock spells in another case is not deleted" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/Legacy.cfg" ]'
+check "and is reported wherever the filesystem resolves the ledger's spelling" \
+    '[ ! -e "$TMP/proj/legacy.cfg" ] || grep -q "legacy.cfg (group s, seeded)" "$TMP/out"'
+check "and is reported on any filesystem, under the ledger's spelling or the lock's" \
+    'grep -Eq "legacy.cfg \(group s, seeded\)|Legacy.cfg \(retired as seeded by group s" "$TMP/out"'
+ledger 's seeded docs/legacy.md'; fresh_proj
+mkdir -p "$TMP/proj/docs"; printf 'mine\n' > "$TMP/proj/docs/Legacy.md"
+printf '%s:- docs/Legacy.md\n' "$(shasum -a 256 < "$TMP/proj/docs/Legacy.md" | cut -d' ' -f1)" >> "$TMP/proj/.skeleton/lock"
+commit_all "$TMP/proj"
+SYNC --retire s "$TMP/proj"; rc=$?
+check "the same holds under a folded directory component" '[ $rc -eq 0 ] && [ -f "$TMP/proj/docs/Legacy.md" ]'
+check "and that one is reported too" \
+    'grep -Eq "docs/legacy.md \(group s, seeded\)|docs/Legacy.md \(retired as seeded by group s" "$TMP/out"'
+# Pinned: only the seeded kind is folded. An owned entry differing by case from
+# the lock's spelling still follows the ordinary rule, which walks the lock's own
+# spelling: the unchanged locked file is deleted.
+ledger 'g owned Tools/Old.sh'; fresh_proj
+SYNC --retire g "$TMP/proj"; rc=$?
+check "an owned ledger entry differing from the lock by case follows the ordinary deletion rule (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/old.sh" ]'
+
+# The overlap check covers every path the sync writes, not only the owned ones:
+# rendered outputs, the three merged paths and the upstream copy of the rules
+# file. Each entry here fails if its term is dropped from SHIPPED in the sync.
+overlap_refused() {  # <name> <entry>
+    make_gen_skeleton
+    printf 'merged-gitignore .gitignore\n' >> "$TMP/skel/.skeleton/manifest"
+    printf '# skel\n' > "$TMP/skel/.gitignore"; printf 'node_modules\n' > "$TMP/skel/.skeleton/required-gitignore"
+    commit_all "$TMP/skel"; make_project
+    ledger "$2"
+    SYNC --retire g "$TMP/proj"; rc=$?
+    check "$1 is refused before anything is written" \
+        '[ $rc -ne 0 ] && grep -q "retired: .* is still listed in the manifest" "$TMP/out" && untouched'
+}
+overlap_refused "a rendered output" 'g owned wf/a.yml'
+overlap_refused "a rendered output under another case" 'g seeded Wf/A.yml'
+overlap_refused "the merged settings file" 'g owned .claude/settings.json'
+overlap_refused "the merged rules file" 'g owned .codex/rules/default.rules'
+overlap_refused "the merged gitignore" 'g owned .gitignore'
+overlap_refused "the upstream copy of the rules file" 'g owned .skeleton/upstream/.codex/rules/default.rules'
+overlap_refused "the upstream copy under another case" 'g owned .Skeleton/Upstream/.Codex/Rules/Default.Rules'
+make_gen_skeleton; make_project; ledger 'g owned wf/gone.yml'
+SYNC --retire g "$TMP/proj"; rc=$?
+check "a ledger path beside the rendered and merged ones is accepted (must remain allowed)" '[ $rc -eq 0 ]'
+
+# A ledger entry names a file. A directory entry that still holds shipped files
+# is refused; an empty or leftover directory is never "present", so it demands
+# no --retire and --check does not tell the human to delete it.
+ledger_world; mkdir -p "$TMP/skel/docs"; printf 'x\n' > "$TMP/skel/docs/x.md"
+printf 'owned docs/x.md\n' >> "$TMP/skel/.skeleton/manifest"
+refused "a directory entry holding a shipped file" 'g owned docs'
+refused "a directory entry under another case" 'g owned Docs'
+ledger 'g owned olddir'; fresh_proj; mkdir -p "$TMP/proj/olddir"
+SYNC "$TMP/proj"; rc=$?
+check "a ledger entry naming an empty directory demands no --retire" '[ $rc -eq 0 ] && ! grep -q "olddir" "$TMP/out"'
+proj_check; rc=$?
+check "and --check passes with that directory still there" '[ $rc -eq 0 ]'
+ledger 'g owned tools/old.sh'; fresh_proj; printf 'mine\n' > "$TMP/proj/tools/mine.txt"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a ledger file in a directory that also holds project files is still detected (must remain allowed)" \
+    '[ $rc -ne 0 ] && grep -q "g: tools/old.sh" "$TMP/out" && ! grep -q "g: tools/mine.txt" "$TMP/out"'
+ledger 'g owned lnk'; fresh_proj; ln -s tools "$TMP/proj/lnk"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a symlink to a directory is still present (must remain allowed)" '[ $rc -ne 0 ] && grep -q "g: lnk" "$TMP/out"'
+
+# The argument loop.
+ledger; fresh_proj
+SYNC --bogus "$TMP/proj"; rc=$?
+check "an unknown flag is refused with the usage" '[ $rc -ne 0 ] && grep -q "usage:" "$TMP/out"'
+SYNC "$TMP/proj" --retire; rc=$?
+check "--retire with no value is refused with the usage" '[ $rc -ne 0 ] && grep -q "usage:" "$TMP/out"'
+SYNC "$TMP/proj" "$TMP/proj"; rc=$?
+check "a second positional target is refused with the usage" '[ $rc -ne 0 ] && grep -q "usage:" "$TMP/out"'
+ledger 'g owned tools/old.sh'
+with_project_json() { mkdir -p "$TMP/proj/.skeleton"; printf '{}\n' > "$TMP/proj/$PROJECT_JSON_PATH"; commit_all "$TMP/proj"; }
+PROJECT_JSON_PATH=.skeleton/project.json
+fresh_proj; with_project_json
+SYNC --adopt-rendered --retire g "$TMP/proj"; rc=$?
+check "--adopt-rendered then --retire <group> are accepted together" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/old.sh" ]'
+fresh_proj; with_project_json
+SYNC --retire g --adopt-rendered "$TMP/proj"; rc=$?
+check "--retire <group> then --adopt-rendered are accepted together" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/old.sh" ]'
+fresh_proj
+SYNC "$TMP/proj" --retire g; rc=$?
+check "a flag after the target is accepted today (pinned)" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/old.sh" ]'
+
 # Which repository is the skeleton is read off its remote, never off a missing
 # lock: a template copy has no lock either, and its own files would fail this.
 is_skeleton() { bash "$ROOT/.github/scripts/is-skeleton" "$1"; }
