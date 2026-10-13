@@ -748,6 +748,18 @@ Rules:
   state between tests. A test that *can* reach a live service is non-hermetic
   even if today's fixture happens to keep it unreachable.
 - Coverage is a floor, not a target. 80% of meaningless assertions is 0%.
+- **Code and tests behave identically on arm64 and amd64.** Every runner in
+  `gate.yml` and the lane is `ubuntu-latest`, amd64; an Apple-silicon Mac runs
+  arm64, and so does `make harness-linux` there, since its container is
+  native. A test green on one has not run on the other. Floating point is
+  where they part: a compiler may fuse `x*y + z` into one FMA instruction on
+  one architecture and not the other, and the last bits differ. Where exact
+  bits matter — a digest, a golden file, generated data, a float equality —
+  force the rounding (in Go, `float64(x*y) + z`: the spec forbids fusing
+  across an explicit conversion; other languages have their own equivalent).
+  Before reporting a test that pins numbers as passing, run it on the other
+  architecture too: `GOARCH=amd64 go test …` under Rosetta, or the suite in a
+  `docker run --platform linux/amd64` container.
 - Structure a test Arrange-Act-Assert, and name it for the behavior it pins
   (`returns empty array when no rows match`), never for the function under test
   (`test getRows`) — the name is what a failure report shows first.
