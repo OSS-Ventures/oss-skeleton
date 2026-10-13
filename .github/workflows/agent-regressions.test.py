@@ -9779,7 +9779,7 @@ class WriteBoundaryHandoff(Checker):
 
         def referee_unrendered(w):
             st = step(w, "referee-c2", "prepare")
-            st["run"] = "\n".join(l for l in st["run"].split("\n") if "write-boundary.md" not in l)
+            st["run"] = "\n".join(ln for ln in st["run"].split("\n") if "write-boundary.md" not in ln)
 
         def referee_from_the_checkout(w):
             st = step(w, "referee-c1", "prepare")

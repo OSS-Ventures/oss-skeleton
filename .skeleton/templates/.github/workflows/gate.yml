@@ -55,7 +55,12 @@ jobs:
       # Run from runner.temp, never from the checkout: `python3 -m` puts the cwd
       # first on sys.path, so a pip.py at the root of a pull request would run
       # here and could rewrite the Makefile this job then trusts.
-      - run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+      - run: |
+          python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          # ruff in a directory of its own: the project's toolchain may have installed
+          # another ruff version, and the project's make targets must still find that one.
+          python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
+          echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
         working-directory: ${{ runner.temp }}
       - run: make harness
 
@@ -92,7 +97,12 @@ jobs:
       # up Python, PyYAML lands in the interpreter setup-python just
       # replaced and `import yaml` fails again under the one that replaced it.
       - if: steps.targets.outputs.filled == 'true'
-        run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          # ruff in a directory of its own: the project's toolchain may have installed
+          # another ruff version, and the project's make targets must still find that one.
+          python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
+          echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
         working-directory: ${{ runner.temp }}
       - if: steps.targets.outputs.filled == 'true'
         run: make all
