@@ -295,10 +295,11 @@ names refused at any depth. Its grammar, its fail-closed parsing and why it is
 read from beside the script are in `docs/agent-loop.md` § The write boundary,
 and why the patch is never applied to the worktree.
 
-The lane's epic planner, `.github/agent-plan-epic`, compares under the same
-fold when it decides that two lots' `### Owns` entries overlap and that an
-entry names an integrator path, so two spellings of one file on a
-case-insensitive clone are one claim. What the boundary would refuse it does
+The lane's epic planner, `.github/agent-plan-epic`, through the brief parser
+`.github/agent-issue-brief` it loads, compares under the same fold when it
+decides that two lots' `### Owns` entries overlap and that an entry names an
+integrator path, so two spellings of one file on a case-insensitive clone
+are one claim. What the boundary would refuse it does
 not re-derive: it runs the boundary itself over each lot's declared paths
 (`docs/agent-loop.md` § Epic mode). It folds a claim the same way before
 comparing it with any lot's `### Owns`, the integrator paths and the reserved

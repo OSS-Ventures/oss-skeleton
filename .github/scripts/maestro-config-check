@@ -35,7 +35,7 @@ What is derived, and the bounds of each translation:
   * epic: a mapping with `enabled: true` (a `/specify` epic would otherwise be
     built as one issue), `max_lots` and `concurrency`, when set, whole numbers
     within Maestro's maxima, and `integrator_paths` equal as a set to
-    .github/agent-integrator-paths, read by agent-plan-epic's own reader —
+    .github/agent-integrator-paths, read by agent-issue-brief's own reader —
     loaded as a module, as agent-migration-check is, so the grammar is never
     re-implemented. Each entry must also be a literal file or a directory
     ending in `/` as Maestro's loader reads it (see INTEGRATOR_REFUSED and
@@ -79,7 +79,7 @@ ALLOWLIST = ".github/agent-allowed-paths"
 BOUNDARY = ".github/agent-write-boundary"
 DENIED_NAMES = ".github/agent-denied-names"
 MIGRATION_CHECK = ".github/agent-migration-check"
-PLAN_EPIC = ".github/agent-plan-epic"
+ISSUE_BRIEF = ".github/agent-issue-brief"
 INTEGRATOR_PATHS = ".github/agent-integrator-paths"
 EPIC_MAX_LOTS, EPIC_MAX_CONCURRENCY = 16, 5
 BOUNDARY_ARRAYS = ("DENY_CORE", "DENY_ANYWHERE")
@@ -329,26 +329,26 @@ def load_migration_check():
     return module
 
 
-def load_plan_epic():
-    """agent-plan-epic as a module (it runs nothing on import; it loads
-    agent-neutralise from its own directory), so its reader of
+def load_issue_brief():
+    """agent-issue-brief as a module (it runs nothing on import and loads
+    nothing), so its reader of
     agent-integrator-paths is the lane's own."""
-    path = at(PLAN_EPIC)
+    path = at(ISSUE_BRIEF)
     if not os.path.isfile(path):
-        raise Unreadable("%s is missing" % PLAN_EPIC)
-    loader = importlib.machinery.SourceFileLoader("agent_plan_epic", path)
+        raise Unreadable("%s is missing" % ISSUE_BRIEF)
+    loader = importlib.machinery.SourceFileLoader("agent_issue_brief", path)
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
     try:
         loader.exec_module(module)
     except Exception as error:
-        raise Unreadable("%s cannot be loaded (%s)" % (PLAN_EPIC, error)) from None
+        raise Unreadable("%s cannot be loaded (%s)" % (ISSUE_BRIEF, error)) from None
     return module
 
 
 def integrator_paths():
-    """The lane's integrator entries, as agent-plan-epic reads them."""
-    module = load_plan_epic()
+    """The lane's integrator entries, as agent-issue-brief reads them."""
+    module = load_issue_brief()
     try:
         entries = module.pattern_lines(at(INTEGRATOR_PATHS))
     except (OSError, UnicodeDecodeError) as error:

@@ -441,7 +441,7 @@ write token for it to find.
 | `verify-ci` | its own token | `gh run list` on `gate.yml`, polled; no checkout, no action | `actions: read` |
 | `report` | nothing else | `gh issue edit --remove-label`, then `gh issue comment`, on every outcome (§ Caps); `GH_REPO` because it has no checkout | `issues: write` |
 | `agent-warmup.yml` | the four token slots | the picker in `--probe-only` | `contents: read` |
-| `close-done-issues.yml` `close` | its own token | a sparse checkout of the default branch's `agent-close-done-issues`, `agent-plan-epic` and `agent-neutralise`, with no persisted credential; one `python3 -I` call per mode, the pull request body on stdin; no model | `contents: read`, `issues: write` |
+| `close-done-issues.yml` `close` | its own token | a sparse checkout of the default branch's `agent-close-done-issues` and `agent-issue-brief`, with no persisted credential; one `python3 -I` call per mode, the pull request body on stdin; no model | `contents: read`, `issues: write` |
 | `agent-resync.yml` `lanes` | its own token | `gh repo view` and `gh pr list`; no checkout, no action | `pull-requests: read` |
 | `agent-resync.yml` `resync` | `AGENT_APP_PRIVATE_KEY`, through `agent-lane`; the App token it mints, for its fetches and pushes; its own token for the reads | git and `gh` only — never a program from the tree | `actions: read`, `contents: read`, `pull-requests: read`; the App token: contents and workflows write |
 | `agent-resync.yml` `conflicts` | its own token | `gh api` and `gh pr comment`; no checkout | `pull-requests: write` |
@@ -1793,9 +1793,10 @@ close, and:
   Tasks entry that is a pull request counts once merged. A lot closed as not
   planned or a duplicate, a pull request closed unmerged, or a Tasks line it
   cannot read as this repository's issue keeps the epic open, as the lane
-  writes `Refs` for each; the Tasks reader is `agent-plan-epic`'s own
-  `listed_refs`, so the two cannot read one line two ways. It runs whether the
-  last lot closed by a merge, by a `Refs` pull request and a human, or by hand.
+  writes `Refs` for each; the Tasks reader is `agent-issue-brief`'s
+  `listed_refs`, the one `agent-plan-epic` uses too, so the two cannot read
+  one line two ways. It runs whether the last lot closed by a merge, by a
+  `Refs` pull request and a human, or by hand.
 
 **It reads only what GitHub reads.** Code spans, HTML comments, every line
 indented four columns or more, and everything from the body's first fence
@@ -1812,8 +1813,8 @@ own lines come before the model's text, so they are unaffected
 
 **It holds the job token alone**, `issues: write` and `contents: read`, and no
 model, secret or App. A sparse checkout of the default branch — never the pull
-request's — fetches the script and the two it loads by path,
-`agent-plan-epic` and `agent-neutralise`, with no persisted credential; the
+request's — fetches the script and the one it loads by path,
+`agent-issue-brief`, with no persisted credential; the
 body reaches the script on stdin through `env:`, never the command. One
 concurrency group per pull request or issue, never cancelling, so no pending
 run is dropped; the script reads state before it closes, so two runs racing on
@@ -2287,10 +2288,10 @@ mismatch at once, with the expected value:
   as a single issue. `max_lots` and `concurrency`, when set, are whole numbers
   within Maestro's maxima (16 and 5), which a project may only lower.
   `integrator_paths` equals `.github/agent-integrator-paths`, read by
-  `agent-plan-epic`'s own reader, loaded as a module, so the grammar is the
-  lane's; that file ships empty, so the list does too. Each entry must also be
-  a literal file or a directory ending in `/` — none of `*?[]{}`, a backtick
-  or `\` anywhere, no whitespace, no empty, `.` or `..` segment, no leading
+  `agent-issue-brief`'s reader, loaded as a module and shared with
+  `agent-plan-epic`, so the grammar is the lane's; that file ships empty, so
+  the list does too. Each entry must also be a literal file or a directory
+  ending in `/` — none of `*?[]{}`, a backtick or `\` anywhere, no whitespace, no empty, `.` or `..` segment, no leading
   `/` — or Maestro refuses the whole file.
 - `publish_checks` starts with `.github/agent-migration-renumber --worktree`
   and then `.github/agent-migration-check ${MAESTRO_MERGE_BASE}
