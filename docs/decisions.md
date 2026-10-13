@@ -2606,3 +2606,25 @@ CRs are ignored for these notices, so a `core.autocrlf` checkout does not name
 every owned file; `--check` still compares bytes. `--check` names the
 restore. `project.json` is listed only while the skeleton's renderer refuses
 it.
+
+## full-review: size rows offer, risk rows run
+
+An automatic dual review on size alone (five production files, two hundred
+lines) cost more wall-clock than it found: those diffs are large, not risky, and
+the ordinary single-reviewer cycle already reads them. The testbed measured the
+cost, and the human decided: the size rows of the threshold table in `AGENTS.md`
+§ full-review now **offer** a full review in a sentence and run nothing; the rows
+for a new module or interface, the guarded directories and the paths a project
+cannot get wrong still **run** it, since a miss there is expensive.
+
+The agent's own judgement stays a door. It is the one that reaches a small diff
+in the wrong place, and it costs nothing to keep because it must name its ground
+in one line, which keeps it auditable. § `.github/` joins the rows where full-review runs, which kept all three doors
+running on every row, is superseded for the size rows only. A bot pull request
+is the exception: the agent wrote its own tests, so on a bot's change the size
+rows still run it (`AGENTS.md` § Before a bot pull request merges).
+
+The same pass fixed two sentences that contradicted the rest of the file: the
+sub-agents table listed both reviewers as the default, and a sentence claimed the
+guards catch bulk staging. The Claude hook refuses the `--no-verify` spellings;
+nothing refuses `git add -A`, so only step 7's rule holds it.
