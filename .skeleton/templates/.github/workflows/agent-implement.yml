@@ -4980,8 +4980,13 @@ jobs:
       # runner.temp, never from the checkout: `make harness` parses the agent
       # workflows with PyYAML, and `python3 -m` puts the cwd first on
       # sys.path. Still the parent's code, nothing model-written yet.
-      - name: Install PyYAML, as gate.yml does
-        run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+      - name: Install PyYAML and ruff, as gate.yml does
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          # ruff in a directory of its own: the project's toolchain may have installed
+          # another ruff version, and the project's make targets must still find that one.
+          python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
+          echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
         working-directory: ${{ runner.temp }}
 
       # The candidate onto the parent, in the worktree: from here on this
@@ -5103,8 +5108,13 @@ jobs:
       # runner.temp, never from the checkout: `make harness` parses the agent
       # workflows with PyYAML, and `python3 -m` puts the cwd first on
       # sys.path. Still the parent's code, nothing model-written yet.
-      - name: Install PyYAML, as gate.yml does
-        run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+      - name: Install PyYAML and ruff, as gate.yml does
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          # ruff in a directory of its own: the project's toolchain may have installed
+          # another ruff version, and the project's make targets must still find that one.
+          python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
+          echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
         working-directory: ${{ runner.temp }}
 
       # The candidate onto the parent, in the worktree: from here on this
@@ -6099,8 +6109,13 @@ jobs:
       # runner.temp, never from the checkout: `make harness` parses the agent
       # workflows with PyYAML, and `python3 -m` puts the cwd first on
       # sys.path. Still the parent's code, nothing model-written yet.
-      - name: Install PyYAML, as gate.yml does
-        run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+      - name: Install PyYAML and ruff, as gate.yml does
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          # ruff in a directory of its own: the project's toolchain may have installed
+          # another ruff version, and the project's make targets must still find that one.
+          python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
+          echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
         working-directory: ${{ runner.temp }}
 
       # The candidate onto the parent, in the worktree: from here on this

@@ -21,7 +21,7 @@ printf '%s\n' "$@" > "$FAKE_ARGS"
 exit "${FAKE_RC:-0}"
 SH
 chmod +x "$TMP/bin/fake-ruff"
-fake() { RUFF="$TMP/bin/fake-ruff" FAKE_ARGS="$TMP/args" FAKE_RC=${FAKE_RC:-0} bash "$1/.github/scripts/ruff-check" 2>&1; }
+fake() { HARNESS_RUFF="$TMP/bin/fake-ruff" FAKE_ARGS="$TMP/args" FAKE_RC=${FAKE_RC:-0} bash "$1/.github/scripts/ruff-check" 2>&1; }
 linted() { grep -qx -- "$1" "$TMP/args"; }
 
 # This checkout.
@@ -33,7 +33,7 @@ check "…over the skeleton's own Python: .py files and python-shebang scripts a
 check "…and no shell script" '! linted .github/scripts/ruff-check && ! linted .github/scripts/is-skeleton'
 out=$(FAKE_RC=1 fake "$HERE/../.."); rc=$?
 check "a finding fails it" '[ $rc != 0 ]'
-out=$(RUFF="$TMP/bin/no-such-ruff" bash "$HERE/ruff-check" 2>&1); rc=$?
+out=$(HARNESS_RUFF="$TMP/bin/no-such-ruff" bash "$HERE/ruff-check" 2>&1); rc=$?
 check "no ruff on PATH is a skip line that passes, never a silent green" \
     '[ $rc = 0 ] && grep -q "^  skip ruff: not on PATH" <<<"$out"'
 
@@ -59,9 +59,9 @@ out=$(fake "$P"); rc=$?
 check "with a lock, only the files it lists are linted, a project file in an owned directory not among them" \
     '[ $rc = 0 ] && linted .github/scripts/owned.py && ! linted .github/scripts/mine.py && ! linted .github/agent-x'
 
-# The real thing, when ruff is here: a project file's finding never fails it,
-# an owned file's does.
-if command -v ruff >/dev/null 2>&1; then
+# The real thing, when ruff is here — HARNESS_RUFF's, as ruff-check finds it,
+# or one on PATH: a project file's finding never fails it, an owned file's does.
+if command -v "${HARNESS_RUFF:-ruff}" >/dev/null 2>&1; then
     rm "$P/.skeleton/lock" "$P/.github/scripts/mine.py"
     printf 'X = 1\n' > "$P/.github/scripts/owned.py"
     printf '#!/usr/bin/env python3\nX = 1\n' > "$P/.github/agent-x"
@@ -71,7 +71,7 @@ if command -v ruff >/dev/null 2>&1; then
     out=$(bash "$P/.github/scripts/ruff-check" 2>&1); rc=$?
     check "ruff: an unused import in an owned file does" '[ $rc != 0 ] && grep -q "F401" <<<"$out"'
 else
-    echo "  skip ruff: not on PATH — the real-ruff cases did not run"
+    echo "  skip ruff: neither HARNESS_RUFF nor PATH has one — the real-ruff cases did not run"
 fi
 
 echo "ruff-check: $passed passed, $failed failed"
