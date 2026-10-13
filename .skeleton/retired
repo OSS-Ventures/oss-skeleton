@@ -1,0 +1,18 @@
+# The retirement ledger: files the skeleton used to ship and no longer does.
+# `.skeleton/sync` reads it from the skeleton's commit (see docs/sync.md).
+# One entry a line:
+#
+#   <group> <kind> <path>
+#
+# group  a lowercase slug (a-z, 0-9, -) naming one retirement. A project that
+#        still holds a path of the group must pass `--retire <group>`.
+# kind   owned, rendered or seeded — what the path was.
+# path   repo-relative: no `..`, no leading `/`, no glob, no trailing `/`.
+#        It names a file, never a directory: a directory entry that holds a
+#        shipped path is refused, and a directory is never "still here".
+#
+# Policy: an owned or rendered path is deleted when the project's lock records
+# it and the file still matches; otherwise it is kept and reported. A seeded
+# path is never deleted, only reported. `.skeleton/sync --check` fails while any
+# path of the ledger is still present. A malformed line, a duplicate, or a path
+# the manifest still lists refuses the whole sync before it writes.

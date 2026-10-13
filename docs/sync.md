@@ -143,6 +143,48 @@ ignored. A project line that must win over the block — a negation un-ignoring 
 file it ignores — goes below the end marker, where it is the project's call and
 `--check` stays green.
 
+## Retiring a file the skeleton used to ship
+
+A file dropped from the manifest is deleted by the next sync only when the
+project's lock records it and it still matches (the owned row of § Who owns
+each file). That leaves three cases uncovered: a seeded file, never in a lock; a project with no
+lock yet, a template copy that never synced; and a deletion the human should
+accept by name. `.skeleton/retired`, the retirement ledger, covers them. It is
+owned, read from the skeleton's commit, and ships with only a header comment
+until a release retires something.
+
+One entry a line, `#` comments and blank lines ignored:
+
+```
+<group> <kind> <path>
+```
+
+`group` is a lowercase slug (`a-z`, `0-9`, `-`) naming one retirement; `kind`
+is `owned`, `rendered` or `seeded`, what the path was; `path` is repo-relative,
+with no `..`, no leading `/`, no empty component, no glob and no trailing `/`,
+and names a file: a directory entry holding a shipped path is refused, and a
+directory is never "still here". A malformed line, a duplicate path, a path the
+manifest still lists, or one the sync writes itself (the lock, the upstream copy
+of the rules file) refuses the whole sync before it writes. Paths are compared
+case-folded (ASCII), so `a/X` and `a/x` are one path.
+
+- **The flag.** A project that still holds a path of a group must pass
+  `--retire <group>` (repeatable); without it the sync refuses before writing,
+  naming the group, the paths and the flag. A group with no path present needs
+  none, and a `--retire` naming no group of the ledger is refused. `--check` takes
+  no flag: it only reports presence.
+- **Owned and rendered paths** are deleted by that same walk, so by the same
+  rule: the lock records the path and the file still matches. With no lock, no
+  entry for it, or an edit, it is kept and reported.
+- **Seeded paths** are never deleted, only reported — a stale lock that still
+  lists one, under any case, included.
+- **`--check` fails** while any ledger path is still present, naming it and the
+  fix: delete it, or rename it if the project wants to keep its own copy. That
+  is what catches a lockless template copy and a leftover seeded file, which the
+  sync itself cannot remove. It tests the ledger's own spelling: on a
+  case-sensitive filesystem, a seeded file kept under another spelling is
+  reported by the sync that kept it, and not by `--check` afterwards.
+
 ## The bounds
 
 - **The first sync of an older project is not hands-free.** Its `Makefile`
