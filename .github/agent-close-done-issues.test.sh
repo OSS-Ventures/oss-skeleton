@@ -276,10 +276,8 @@ GATE_IF = ("github.event_name == 'issues' || (github.event_name == 'pull_request
            "&& github.event.pull_request.merged == true "
            "&& github.event.pull_request.base.ref == github.event.repository.default_branch)")
 GROUP = "close-done-issues-${{ github.event.pull_request.number || github.event.issue.number }}"
-# The script and what it loads by path: agent-plan-epic's `## Tasks` reader,
-# and the neutraliser that module loads in turn.
-SPARSE = (".github/agent-close-done-issues\n.github/agent-plan-epic\n"
-          ".github/agent-neutralise\n")
+# The script and what it loads by path: agent-issue-brief's `## Tasks` reader.
+SPARSE = ".github/agent-close-done-issues\n.github/agent-issue-brief\n"
 CHECKOUT_WITH = {"ref": "${{ github.event.repository.default_branch }}",
                  "sparse-checkout": SPARSE,
                  "sparse-checkout-cone-mode": False, "persist-credentials": False}
@@ -366,8 +364,8 @@ mutant "an extra scope" $'\n      issues: write' $'\n      issues: write\n      
 mutant "no deny-all at the top" "permissions: {}" "permissions: read-all"
 mutant "a credential left in the checkout" "persist-credentials: false" "persist-credentials: true"
 mutant "the event's ref checked out" "ref: \${{ github.event.repository.default_branch }}" "ref: \${{ github.sha }}"
-mutant "a full checkout" $'          sparse-checkout: |\n            .github/agent-close-done-issues\n            .github/agent-plan-epic\n            .github/agent-neutralise\n' ''
-mutant "a sparse checkout missing the Tasks reader" $'            .github/agent-plan-epic\n' ''
+mutant "a full checkout" $'          sparse-checkout: |\n            .github/agent-close-done-issues\n            .github/agent-issue-brief\n' ''
+mutant "a sparse checkout missing the Tasks reader" $'            .github/agent-issue-brief\n' ''
 mutant "a checkout pin not the skeleton's" "d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0" "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7"
 mutant "the skeleton's SHA under another tag comment" "# v6.1.0" "# v6"
 mutant "the pull request body in the run text" 'printf '"'"'%s'"'"' "$PR_BODY"' 'printf '"'"'%s'"'"' "${{ github.event.pull_request.body }}"'

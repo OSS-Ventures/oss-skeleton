@@ -143,12 +143,12 @@ Every body goes through a file and `--body-file`, never an inline `--body`, with
    `## Tests to land` must be a level-2 heading with at least one line under it, before the next level-2 heading: that is the section the agent:go lane refuses an issue without. `### ` sub-headings above it are fine. `## Reproduction` is spelled exactly so, once — a near miss or a duplicate is refused before any spend.
 3. **Fill the epic's checklist** with `gh issue edit <epic> --body-file`: one `- [ ] #<n> <what merges> — agent-ready | human | blocked on <x>` line per lot issue, in wave order. It is the § Spec task checklist — each line is a PR that merges on its own, ticked when it merges — not a list of lots: here a lot and a task coincide only because each lot issue ships as its own PR.
    **A task line names only this epic's own lot issues.** The lane reads every reference on a `## Tasks` line, so a blocker in another epic (`#77`) goes in that lot's `### Blocked by`, never on its task line.
-4. **Check every body with the lane's own parser before `agent:go` is applied** — a format slip caught here costs a re-edit; caught by the lane it costs a refused run. Load `.github/agent-plan-epic` as a module and run it on the body files you wrote:
+4. **Check every body with the lane's own parser before `agent:go` is applied** — a format slip caught here costs a re-edit; caught by the lane it costs a refused run. Load `.github/agent-issue-brief` as a module and run it on the body files you wrote:
 
    ```python
    import importlib.machinery, importlib.util
-   loader = importlib.machinery.SourceFileLoader("plan_epic", ".github/agent-plan-epic")
-   spec = importlib.util.spec_from_loader("plan_epic", loader)
+   loader = importlib.machinery.SourceFileLoader("issue_brief", ".github/agent-issue-brief")
+   spec = importlib.util.spec_from_loader("issue_brief", loader)
    pe = importlib.util.module_from_spec(spec); loader.exec_module(pe)
 
    for lot in lot_bodies:                      # each lot issue's body file

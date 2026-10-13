@@ -1413,10 +1413,10 @@ check "every lot built here: no caution" bash -c "grep -qx 0 '$TMP/epicallbuilt.
 check "…and the epic closes" epic_line epicallbuilt "$CLOSES1"
 
 # Mutants: each drops one half of the rule, and a case above must lose it.
-# A mutant sits beside a copy of agent-neutralise, which the script loads from its own directory.
+# A mutant sits beside copies of agent-neutralise and agent-issue-brief, which the script loads from its own directory.
 MUT="$TMP/mutants"
 mkdir -p "$MUT"
-cp "$HERE/agent-neutralise" "$MUT/"
+cp "$HERE/agent-neutralise" "$HERE/agent-issue-brief" "$MUT/"
 mutant() {  # <name> <old> <new>: $MUT/<name>, the script with <old>, found exactly once, replaced
     python3 -I - "$SCRIPT" "$MUT/$1" "$2" "$3" <<'PY'
 import sys

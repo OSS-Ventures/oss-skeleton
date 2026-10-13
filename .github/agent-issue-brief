@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Readers of a lane-shaped issue body: the pure parsers that outlive the lane.
+
+`.github/agent-plan-epic` (the lane), `.github/agent-close-done-issues`, the `specify` skill and
+`.github/scripts/maestro-config-check` all read an issue the same way, so they load this module
+rather than each other. Stdlib only, no I/O beyond pattern_lines() reading the file it is given,
+and nothing runs on import; loaded by path, as python3 -I leaves a script's directory off sys.path.
+
+  section(body, heading, level)   the lines under the first anchored heading
+  owned_paths(body)               the `### Owns` bullets
+  owns_problem(entry, integrator) why an Owns entry is outside the grammar, or None
+  overlap(a, b)                   two owned entries claim a common file
+  task_hints(epic_body)           {issue: hint} from the epic's `## Tasks`
+  listed_refs(body, repo)         every same-repository number a `## Tasks` item references
+  pattern_lines(path)             an allowlist-shaped file's entries
+"""
+import os
+from pathlib import Path
+import re
+import unicodedata
+
+GLOB_CHARS = set("*?[]")
+# A task line of the epic's checklist: `- [ ] #12 what merges — agent-ready`.
+TASK_LINE = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*#(\d+)\b(.*)$")
+ISSUE_REF = re.compile(r"(?<![\w/])#(\d+)\b")
+# An owned path, as a lot brief writes it: `- path` or `- \`path\``.
+BULLET = re.compile(r"^\s*[-*]\s+(.*?)\s*$")
+
+
+def section(body, heading, level):
+    """The lines under the FIRST anchored `<level> heading`, up to the next heading of that level or above.
+    route's awk adds up every matching section, so the two agree only on one; a second `## Reproduction` is
+    refused by both (duplicate_reproduction). Its bound is route's: fence-unaware, column-0 only, blind to
+    setext and block-quoted headings — an accident-grade guard on a human-written body."""
+    marks = "#" * level
+    start = re.compile(r"^%s %s[ \t]*$" % (marks, re.escape(heading)))
+    stop = re.compile(r"^#{1,%d}[ \t]" % level)
+    lines, inside = [], False
+    for line in (body or "").replace("\r", "").split("\n"):
+        if inside and stop.match(line):
+            break
+        if inside:
+            lines.append(line)
+        elif start.match(line):
+            inside = True
+    return lines
+
+
+def has_content(lines):
+    """ASCII blanks only, as awk's NF reads them: an NBSP line is content to both."""
+    return any(line.strip(" \t\n") for line in lines)
+
+
+def owned_paths(body):
+    """Each `### Owns` bullet, one backtick pair around it removed and nothing else: an annotation after the
+    path stays in the entry, where owns_problem refuses it rather than a guess trimming it off."""
+    paths = []
+    for line in section(body, "Owns", 3):
+        match = BULLET.match(line)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        if len(value) > 1 and value.startswith("`") and value.endswith("`"):
+            value = value[1:-1]
+        if value:
+            paths.append(value)
+    return paths
+
+
+def owns_problem(entry, integrator):
+    """Why an `### Owns` entry is not in the grammar, or None. An entry is a literal file path, or a directory
+    ending in `/` — nothing else — so that exclusivity between lots and ownership of a path are both exact. An
+    entry without a trailing `/` is always a file. A directory may cover a registry file — `lots` gives those
+    to the integrator, whatever a lot owns — but an entry that IS one names a lot that could never close."""
+    if not safe_path(entry):
+        return "an owned path is absolute, climbs out with `..`, or is malformed"
+    parts = (entry[:-1] if entry.endswith("/") else entry).split("/")
+    if not entry.rstrip("/") or any(part in ("", ".") for part in parts):
+        return "an owned path has an empty or `.` component (`%s`)" % entry[:80]
+    if any(c.isspace() for c in entry) or "`" in entry:
+        return "an owned path carries whitespace or an annotation (`%s`)" % entry[:80]
+    if GLOB_CHARS & set(entry):
+        return "an owned path is a glob; own a file, or a directory ending in `/` (`%s`)" % entry[:80]
+    if not entry.endswith("/") and os.path.isdir(entry):
+        return "an owned path names a directory without its trailing `/` (`%s`)" % entry[:80]
+    if fold(entry) in {fold(i) for i in integrator}:
+        return "an owned path names a registry file, which is the integrator's (`%s`)" % entry[:80]
+    if any(i.endswith("/") and fold(entry).startswith(fold(i)) for i in integrator):
+        return "an owned path is inside an integrator directory, which is the integrator's (`%s`)" % entry[:80]
+    return None
+
+
+def safe_path(path):
+    return (path and not path.startswith("/") and "\\" not in path
+            and ".." not in path.split("/") and "\n" not in path)
+
+
+def fold(path):
+    """The write boundary's comparison key (docs/guards.md § The fold)."""
+    return unicodedata.normalize("NFKC", path).casefold()
+
+
+def overlap(a, b):
+    """Two owned entries claim a common file: equal, or one a directory prefix of the other, compared by
+    fold() as a case-insensitive clone would. A file and a directory at one path clash: git holds one."""
+    a, b = fold(a).rstrip("/"), fold(b).rstrip("/")
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def pattern_lines(path):
+    """An allowlist-shaped file: one entry a line, `#` comments, blanks ignored."""
+    text = Path(path).read_text(encoding="utf-8")
+    lines = ("".join(line.split("#", 1)[0].split()) for line in text.splitlines())
+    return [line for line in lines if line]
+
+
+def task_hints(epic_body):
+    """{issue: hint} from the epic's `## Tasks` checklist, in order."""
+    hints = {}
+    for match in filter(None, map(TASK_LINE.match, section(epic_body, "Tasks", 2))):
+        hints.setdefault(int(match.group(1)), match.group(2))
+    return hints
+
+
+# Any list item or checkbox line: what a `## Tasks` entry may look like to a human, whether or not
+# TASK_LINE can read an issue number off it.
+LIST_LINE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+|^\s*\[[ xX]\]")
+TICKED = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?\[[xX]\]")
+QUOTE = re.compile(r"^\s*(?:>\s?)+")
+# An issue-shaped reference to some repository: `owner/name#n`, an issue or pull request URL, `GH-n`.
+QUALIFIED_REF = re.compile(r"(?<![\w.-])([\w.-]+/[\w.-]+)#(\d+)\b")
+URL_REF = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(issues|pull)/(\d+)", re.IGNORECASE)
+GH_REF = re.compile(r"(?<![\w-])GH-(\d+)\b", re.IGNORECASE)
+
+
+def line_refs(line, repo):
+    """(the same-repository numbers a line references, in every form read here — `#n`, `owner/name#n`, an
+    issue or pull URL, `GH-n` — and whether it also references another repository, or a github.com link
+    that is not an issue or pull URL)."""
+    own = repo.lower()
+    numbers = [int(n) for n in ISSUE_REF.findall(line)] + [int(n) for n in GH_REF.findall(line)]
+    qualified = QUALIFIED_REF.findall(line) + [(where, n) for where, _kind, n in URL_REF.findall(line)]
+    numbers += [int(n) for where, n in qualified if where.lower() == own]
+    foreign = any(where.lower() != own for where, _n in qualified)
+    if len(re.findall(r"github\.com/", line, re.IGNORECASE)) > len(URL_REF.findall(line)):
+        foreign = True
+    return numbers, foreign
+
+
+def listed_refs(body, repo):
+    """(every same-repository number a `## Tasks` item references, the first item naming work this lane
+    cannot read, or None). An item is a list or checkbox line, blockquoted or not, and every reference on it
+    joins the set, ticked or not. An item that references another repository, or that TASK_LINE rejects — a
+    URL, `(#14)` after text, a numbered item, a task never filed — is work left open; a tick excuses only
+    the second, since it is the human's own mark and the numbers on the line are read anyway."""
+    refs, unreadable = [], None
+    for raw in section(body, "Tasks", 2):
+        line = QUOTE.sub("", raw)
+        if not LIST_LINE.match(line):
+            continue
+        numbers, foreign = line_refs(line, repo)
+        refs += [n for n in numbers if n not in refs]
+        if unreadable is None and (foreign or not (TASK_LINE.match(line) or TICKED.match(line))):
+            unreadable = raw.strip()
+    return refs, unreadable
