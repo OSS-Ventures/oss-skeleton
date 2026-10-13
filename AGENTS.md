@@ -737,6 +737,9 @@ Rules:
 
 - Any behavioral change ships with a test that fails before the fix and passes
   after. A fix with no failing test first is a guess.
+- Code with no tests gets a characterization test before it is changed: one
+  that pins what the code does today, right or wrong, and passes. Without it,
+  nothing tells you what your change broke beyond the case you meant to change.
 - Coverage floor is **80%** (lines and branches), configured in the test runner
   so CI enforces it — § Project names where.
 - Never weaken a test, delete an assertion, or soften a guard to make the gate
@@ -795,6 +798,10 @@ Rules:
   figure only where the number *is* the finding, such as a review's counts or a
   version floor, and write it in the past tense tied to the run that produced it,
   where it stays true.
+- **A refactor changes no behaviour, and lands in its own commit.** A structural
+  change mixed into a behavioural one hides the behaviour change from the
+  reviewer. Refactor what blocks the task at hand, not everything you see, and
+  stop once the task is easy to do.
 - Conventional commit types: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
   `chore:`, `perf:`, `ci:`. Git rules live in pipeline step 7.
 
