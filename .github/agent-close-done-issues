@@ -37,13 +37,13 @@ import re
 import subprocess
 import sys
 
-# agent-plan-epic's `## Tasks` reader, loaded by path from this script's own
-# directory, which python3 -I leaves off sys.path; it loads agent-neutralise
-# beside it in turn, so the workflow's sparse checkout lists all three.
+# The `## Tasks` reader, loaded by path from this script's own directory,
+# which python3 -I leaves off sys.path; it loads nothing in turn, so the
+# workflow's sparse checkout lists the two files.
 sys.dont_write_bytecode = True  # no __pycache__ left under .github/
-_LOADER = SourceFileLoader("agent_plan_epic", str(Path(__file__).resolve().with_name("agent-plan-epic")))
-plan_epic = importlib.util.module_from_spec(importlib.util.spec_from_loader(_LOADER.name, _LOADER))
-_LOADER.exec_module(plan_epic)
+_LOADER = SourceFileLoader("agent_issue_brief", str(Path(__file__).resolve().with_name("agent-issue-brief")))
+issue_brief = importlib.util.module_from_spec(importlib.util.spec_from_loader(_LOADER.name, _LOADER))
+_LOADER.exec_module(issue_brief)
 
 KEYWORD = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+"
@@ -141,7 +141,7 @@ def epic_done(repo, epic):
     if not subs or not all(completed(s) for s in subs):
         return False
     body = gh("repos/%s/issues/%d" % (repo, epic)).get("body") or ""
-    tasks, unreadable = plan_epic.listed_refs(body, repo)
+    tasks, unreadable = issue_brief.listed_refs(body, repo)
     if unreadable:
         return False
     known = {s.get("number") for s in subs} | {epic}

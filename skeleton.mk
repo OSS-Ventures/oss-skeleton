@@ -157,6 +157,7 @@ HARNESS_SUITES = \
 	"bash .github/agent-diagnose.test.sh" \
 	"bash .github/agent-select-runtime.test.sh" \
 	"bash .github/agent-openrouter-review.test.sh" \
+	"bash .github/agent-issue-brief.test.sh" \
 	"bash .github/agent-plan-epic.test.sh" \
 	"bash .github/agent-neutralise.test.sh" \
 	"bash .github/agent-migration-check.test.sh" \

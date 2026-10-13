@@ -8282,7 +8282,7 @@ class EpicMode(GitFixtures, Checker):
                     # store of whatever checkout it runs in — never this one's.
                     repo = t / "repo"
                     (repo / ".github").mkdir(parents=True)
-                    for name in ("agent-plan-epic", "agent-neutralise", "agent-integrator-paths"):
+                    for name in ("agent-plan-epic", "agent-neutralise", "agent-issue-brief", "agent-integrator-paths"):
                         shutil.copy2(ROOT / ".github" / name, repo / ".github" / name)
                     for args in (["init", "-q"], ["add", "-A"],
                                  ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):

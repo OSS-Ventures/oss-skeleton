@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Tests for .github/agent-issue-brief: the readers of a lane-shaped issue body,
+# each called directly as a module. Hermetic: no network, no gh.
+# Run: bash .github/agent-issue-brief.test.sh
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+BRIEF=${BRIEF:-$HERE/agent-issue-brief}
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAIL=0
+check() {  # <label> <command...>
+    local label=$1; shift
+    if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
+    else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
+}
+eq() { [ "$1" = "$2" ]; }
+
+# call <python expression over `b`, the module>: prints its value; the module is
+# loaded by path under python3 -I, as the lane's scripts load it.
+call() {
+    (cd "$TMP" && python3 -I -c '
+import sys
+from importlib.machinery import SourceFileLoader
+sys.dont_write_bytecode = True
+loader = SourceFileLoader("b", sys.argv[1])
+b = type(sys)("b")
+loader.exec_module(b)
+print(eval(sys.argv[2]))' "$BRIEF" "$1")
+}
+
+echo "agent-issue-brief section / owned_paths"
+check "section reads the first anchored heading only, to the next one of its level" \
+    eq "$(call 'b.section("## A\nx\n## B\ny\n## A\nz", "A", 2)')" "['x']"
+check "…and a deeper heading does not end a level-2 section" \
+    eq "$(call 'b.section("## A\nx\n### s\ny\n## B", "A", 2)')" "['x', '### s', 'y']"
+check "owned_paths strips one backtick pair and nothing else" \
+    eq "$(call 'b.owned_paths("### Owns\n- `src/a.py`\n* src/b/\n- src/c.py (note)\n")')" "['src/a.py', 'src/b/', 'src/c.py (note)']"
+check "owned_paths ignores bullets outside ### Owns" \
+    eq "$(call 'b.owned_paths("### Reads\n- src/a.py\n")')" "[]"
+
+echo "agent-issue-brief owns_problem / overlap"
+check "a literal file is in the grammar" eq "$(call 'b.owns_problem("src/a.py", set())')" "None"
+check "a directory ending in / is in the grammar" eq "$(call 'b.owns_problem("src/api/", set())')" "None"
+check "an annotation is refused" eq "$(call 'b.owns_problem("src/a.py (one line)", set())' | grep -c whitespace)" "1"
+check "a glob is refused" eq "$(call 'b.owns_problem("src/*.py", set())' | grep -c glob)" "1"
+check "a climbing path is refused" eq "$(call 'b.owns_problem("../x", set())' | grep -c absolute)" "1"
+check "a registry file is the integrator's, even case-folded" \
+    eq "$(call 'b.owns_problem("SRC/Registry.ts", {"src/registry.ts"})' | grep -c registry)" "1"
+check "a path inside an integrator directory is refused" \
+    eq "$(call 'b.owns_problem("src/routes/a.ts", {"src/routes/"})' | grep -c integrator)" "1"
+check "overlap: a file inside an owned directory clashes" eq "$(call 'b.overlap("src/", "src/a.py")')" "True"
+check "overlap: compared case-folded" eq "$(call 'b.overlap("SRC/A.py", "src/a.py")')" "True"
+check "overlap: siblings sharing a name prefix do not clash" eq "$(call 'b.overlap("src/a", "src/ab")')" "False"
+
+echo "agent-issue-brief task_hints / listed_refs"
+check "task_hints maps each epic task line to its hint, in order" \
+    eq "$(call 'b.task_hints("## Tasks\n- [ ] #4 a — human\n- [x] #5 b\n")')" "{4: ' a — human', 5: ' b'}"
+check "task_hints ignores lines outside ## Tasks" eq "$(call 'b.task_hints("## Notes\n- [ ] #4 a\n")')" "{}"
+check "listed_refs reads every checklist number, ticked or not" \
+    eq "$(call 'b.listed_refs("## Tasks\n- [ ] #4 a\n- [x] #5 b\n", "o/r")')" "([4, 5], None)"
+check "listed_refs counts a same-repository qualified reference, but it is not a task line it can read" \
+    eq "$(call 'b.listed_refs("## Tasks\n- [ ] o/r#6 c\n", "o/r")')" "([6], '- [ ] o/r#6 c')"
+check "listed_refs flags another repository as unreadable work" \
+    eq "$(call 'b.listed_refs("## Tasks\n- [ ] x/y#9 a\n", "o/r")[1]')" "- [ ] x/y#9 a"
+check "listed_refs flags a numbered item with no checkbox, but still reads its number" \
+    eq "$(call 'b.listed_refs("## Tasks\n1. #7 later\n", "o/r")')" "([7], '1. #7 later')"
+check "listed_refs excuses a ticked line it cannot parse" \
+    eq "$(call 'b.listed_refs("## Tasks\n[x] done (#8)\n", "o/r")')" "([8], None)"
+check "line_refs reads an issue URL of this repository" \
+    eq "$(call 'b.line_refs("see https://github.com/o/r/issues/12", "o/r")')" "([12], False)"
+
+echo "agent-issue-brief has_content"
+check "an empty section has no content" eq "$(call 'b.has_content([])')" "False"
+check "blank and whitespace-only lines are no content" eq "$(call 'b.has_content(["", "  ", "\t"])')" "False"
+check "a line with text is content" eq "$(call 'b.has_content(["", "x"])')" "True"
+check "an NBSP-only line is content, as awk's NF reads it" eq "$(call 'b.has_content([" "])')" "True"
+
+echo "agent-issue-brief safe_path / owns_problem grammar"
+mkdir -p "$TMP/realdir"
+check "an absolute path is refused" eq "$(call 'b.owns_problem("/etc/x", set())' | grep -c absolute)" "1"
+check "a backslash path is refused" eq "$(call 'b.owns_problem("a\\\\b", set())' | grep -c absolute)" "1"
+check "a . component is refused" eq "$(call 'b.owns_problem("a/./b", set())' | grep -c "empty or")" "1"
+check "an empty component (a//b) is refused" eq "$(call 'b.owns_problem("a//b", set())' | grep -c "empty or")" "1"
+check "an existing directory named without its trailing / is refused" \
+    eq "$(call 'b.owns_problem("realdir", set())' | grep -c "trailing")" "1"
+check "…while the same directory with its trailing / is in the grammar" eq "$(call 'b.owns_problem("realdir/", set())')" "None"
+check "a name merely sharing an integrator directory's prefix is allowed" \
+    eq "$(call 'b.owns_problem("src/routesx/a.ts", {"src/routes/"})')" "None"
+check "…beside the refusal of a path inside that directory" \
+    eq "$(call 'b.owns_problem("src/routes/a.ts", {"src/routes/"})' | grep -c integrator)" "1"
+
+echo "agent-issue-brief line_refs / listed_refs forms"
+check "line_refs reads a GH-n reference" eq "$(call 'b.line_refs("fixes GH-12", "o/r")')" "([12], False)"
+check "listed_refs reads a blockquoted Tasks line" \
+    eq "$(call 'b.listed_refs("## Tasks\n> - [ ] #4 a\n", "o/r")')" "([4], None)"
+check "a github.com link that is not an issue or pull URL sets foreign" \
+    eq "$(call 'b.line_refs("see https://github.com/o/r/tree/main", "o/r")')" "([], True)"
+
+echo "agent-issue-brief pattern_lines"
+printf '# a\nsrc/a.py  # tail\n\n  db/ \n' > "$TMP/list"
+check "pattern_lines drops comments and blanks and squeezes whitespace" \
+    eq "$(call 'b.pattern_lines("list")')" "['src/a.py', 'db/']"
+
+echo
+echo "agent-issue-brief: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

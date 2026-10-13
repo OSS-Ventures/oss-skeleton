@@ -31,7 +31,7 @@ fixture() {
     mkdir -p "$d/.github/scripts"
     cp "$ROOT/.github/scripts/maestro-config-check" "$d/.github/scripts/"
     cp "$ROOT/.github/agent-write-boundary" "$ROOT/.github/agent-migration-check" "$d/.github/"
-    cp "$ROOT/.github/agent-plan-epic" "$ROOT/.github/agent-neutralise" "$d/.github/"
+    cp "$ROOT/.github/agent-issue-brief" "$d/.github/"
     cp "$ROOT/.maestro.yml" "$d/.maestro.yml"
     printf '# the roots\nsrc/\ntests/*.py   # a glob line, kept verbatim\n\ndb/migrations/\n' > "$d/.github/agent-allowed-paths"
     printf '# the integrator\nsrc/registry.ts\nsrc/routes/   # a directory\n' > "$d/.github/agent-integrator-paths"
@@ -415,10 +415,10 @@ out=$(run "$d"); rc=$?
 check "an unreadable lane file refuses rather than compares" \
     '[ $rc = 1 ] && grep -q "refused" <<<"$out" && grep -q "agent-integrator-paths" <<<"$out"'
 
-d=$(fixture epic-reader-missing); fill "$d"; rm "$d/.github/agent-plan-epic"
+d=$(fixture epic-reader-missing); fill "$d"; rm "$d/.github/agent-issue-brief"
 out=$(run "$d"); rc=$?
 check "a lane reader that cannot be loaded refuses rather than compares" \
-    '[ $rc = 1 ] && grep -q "refused" <<<"$out" && grep -q "agent-plan-epic" <<<"$out"'
+    '[ $rc = 1 ] && grep -q "refused" <<<"$out" && grep -q "agent-issue-brief" <<<"$out"'
 
 d=$(fixture epic-lowered); fill "$d" 'c["epic"].update(max_lots=8, concurrency=2)'
 out=$(run "$d"); rc=$?
