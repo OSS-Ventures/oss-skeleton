@@ -320,7 +320,7 @@ check 'and nothing landed in the working tree' \
     [ -z "$(find "$WORKDIR" -name '*.tfplan' 2>/dev/null)" ]
 # A relative `.claude/bin/tf-apply` does not resolve from the nested terraform/
 # root this repo requires, so the printed command must be absolute.
-if printf '%s' "$out" | grep -qE '^ +/.+ run sha256:[0-9a-f]{64}$'; then
+if grep -qE '^ +/.+ run sha256:[0-9a-f]{64}$' <<<"$out"; then
     check 'the printed run command is absolute, so it resolves from a nested root' true
 else
     check 'the printed run command is absolute, so it resolves from a nested root' false
