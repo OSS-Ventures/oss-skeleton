@@ -366,8 +366,8 @@ mutant "a credential left in the checkout" "persist-credentials: false" "persist
 mutant "the event's ref checked out" "ref: \${{ github.event.repository.default_branch }}" "ref: \${{ github.sha }}"
 mutant "a full checkout" $'          sparse-checkout: |\n            .github/agent-close-done-issues\n            .github/agent-issue-brief\n' ''
 mutant "a sparse checkout missing the Tasks reader" $'            .github/agent-issue-brief\n' ''
-mutant "a checkout pin not the skeleton's" "d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0" "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7"
-mutant "the skeleton's SHA under another tag comment" "# v6.1.0" "# v6"
+mutant "a checkout pin not the skeleton's" "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1" "d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0"
+mutant "the skeleton's SHA under another tag comment" "# v7.0.1" "# v6"
 mutant "the pull request body in the run text" 'printf '"'"'%s'"'"' "$PR_BODY"' 'printf '"'"'%s'"'"' "${{ github.event.pull_request.body }}"'
 mutant "a secret in the step" "GH_TOKEN: \${{ github.token }}" "GH_TOKEN: \${{ secrets.PAT }}"
 mutant "the script run without -I" "python3 -I .github/agent-close-done-issues close" "python3 .github/agent-close-done-issues close"
