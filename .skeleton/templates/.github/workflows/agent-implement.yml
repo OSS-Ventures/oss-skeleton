@@ -168,7 +168,7 @@ jobs:
     steps:
       # For the tested scripts and their data files only: nothing from this
       # tree is built or installed here, and no model runs.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -558,7 +558,7 @@ jobs:
       model_outcome: ${{ steps.model.outcome }}
       stop_reason: ${{ steps.diagnose.outputs.subtype }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           # This job runs the project's toolchain, i.e. third-party install
@@ -1024,7 +1024,7 @@ jobs:
       model_outcome: ${{ steps.model.outcome }}
       stop_reason: ${{ steps.diagnose.outputs.subtype }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -1495,7 +1495,7 @@ jobs:
       model_outcome: ${{ steps.model.outcome }}
       stop_reason: ${{ steps.diagnose.outputs.subtype }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -1914,7 +1914,7 @@ jobs:
     env:
       AGENT_REVIEW_MODEL: claude-opus-5-5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -2302,7 +2302,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -2369,7 +2369,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -2438,7 +2438,7 @@ jobs:
       AGENT_REVIEW_MODEL: claude-opus-5-5
       # oss-skeleton:insert flag-toolchain-referee
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           # As in `agent`: the project's toolchain runs here, and nothing needs
@@ -2869,7 +2869,7 @@ jobs:
       reason: ${{ steps.classify.outputs.reason }}
       contested: ${{ steps.classify.outputs.contested }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -2975,7 +2975,7 @@ jobs:
     env:
       AGENT_REVIEW_MODEL: claude-opus-5-5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -3379,7 +3379,7 @@ jobs:
       AGENT_REVIEW_MODEL: claude-opus-5-5
       # oss-skeleton:insert flag-toolchain-referee
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           # As in `agent`: the project's toolchain runs here, and nothing needs
@@ -3806,7 +3806,7 @@ jobs:
       reason: ${{ steps.classify.outputs.reason }}
       contested: ${{ steps.classify.outputs.contested }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -3913,7 +3913,7 @@ jobs:
     env:
       AGENT_REVIEW_MODEL: claude-opus-5-5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -4317,7 +4317,7 @@ jobs:
       AGENT_REVIEW_MODEL: claude-opus-5-5
       # oss-skeleton:insert flag-toolchain-referee
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           # As in `agent`: the project's toolchain runs here, and nothing needs
@@ -4764,7 +4764,7 @@ jobs:
       implementer_sha256: ${{ steps.select.outputs.implementer_sha256 }}
       units: ${{ steps.units.outputs.units }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -4883,7 +4883,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -4933,7 +4933,7 @@ jobs:
     env:
       # oss-skeleton:insert flag-toolchain-final
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -5061,7 +5061,7 @@ jobs:
     env:
       # oss-skeleton:insert flag-toolchain-final
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -5231,7 +5231,7 @@ jobs:
       AGENT_REVIEW_MODEL: claude-opus-5-5
       # oss-skeleton:insert flag-toolchain-referee
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.final-verify.outputs.parent }}
           fetch-depth: 0
@@ -5598,7 +5598,7 @@ jobs:
     env:
       AGENT_REVIEW_MODEL: claude-opus-5-5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.final-verify.outputs.parent }}
           fetch-depth: 0
@@ -6012,7 +6012,7 @@ jobs:
     outputs:
       patch_sha256: ${{ steps.select.outputs.patch_sha256 }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -6061,7 +6061,7 @@ jobs:
     env:
       # oss-skeleton:insert flag-toolchain-final
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -6210,7 +6210,7 @@ jobs:
       refereed: ${{ steps.decide.outputs.refereed }}
       gated: ${{ steps.decide.outputs.gated }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -6370,7 +6370,7 @@ jobs:
     outputs:
       problem: ${{ steps.check.outputs.problem }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.synthesis.outputs.parent }}
           persist-credentials: false
@@ -6433,7 +6433,7 @@ jobs:
     outputs:
       problem: ${{ steps.compose.outputs.problem }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.synthesis.outputs.parent }}
           persist-credentials: false
@@ -6527,7 +6527,7 @@ jobs:
     steps:
       # No credential persists: a token left in .git/config would be sent on
       # the push ahead of the App's, and git would push as GITHUB_TOKEN.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false

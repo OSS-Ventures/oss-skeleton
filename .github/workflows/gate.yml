@@ -45,7 +45,7 @@ jobs:
     name: make harness
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # `make harness` parses the agent workflows with PyYAML, which is not in
@@ -68,7 +68,7 @@ jobs:
     name: make all
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: targets
@@ -108,7 +108,7 @@ jobs:
 
   # Every third-party action is pinned to a commit SHA, and the `# <tag>`
   # comment beside it must resolve to that SHA — a comment nobody checks is
-  # decoration, and an attacker SHA beside a reassuring `# v6.1.0` reads as
+  # decoration, and an attacker SHA beside a reassuring `# v7.0.1` reads as
   # compliant. This is the leg that needs CI: --require-resolution makes a
   # missing token a failure, where a local run degrades to checking the pin
   # format and says so. It runs the script rather than a make target because
@@ -123,7 +123,7 @@ jobs:
     name: action pins
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: bash .github/scripts/verify-action-pins.test.sh
