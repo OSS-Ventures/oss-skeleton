@@ -565,6 +565,11 @@ ambiguous between "nothing to say" and "forgot". `## Limitations` is the one to
 keep honest: anything not covered, and anything claimed but not verified, belongs
 there rather than in a sentence phrased to survive a skim.
 
+**A PR that changes behaviour may add an optional `## How to test`** (`## Comment
+tester`, in the French half): numbered steps a reviewer can replay, each with what
+you saw when you ran it. Not required, and the three sections above stay as they
+are; it is the claim a reviewer can re-run instead of taking on trust.
+
 **A PR that has an issue links it**, in its body — and a fix or small feature
 that never needed one (step 1) links nothing and says so in a line:
 
@@ -939,7 +944,7 @@ tiers). Names date fast — these are the current instantiation, not the rule:
 | Research & fan-out (step 0) | cheapest that can search and summarise | **Sonnet**, `medium` effort — `Agent` tool `model: "sonnet"` |
 | Spec & plan (step 1) | most capable | **Fable** — `claude-fable-5-1` |
 | Build (step 2) | most capable, and **delegated** | an **Opus** sub-agent **per lot**, in parallel, not done inline |
-| Code review (step 4) | matched to the diff, **and not the agent that built it** | `oss-reviewer` **and** the Codex reviewer, cross-challenged; the Claude side is Opus by default, Sonnet where § Reviewer tiers says so, driven by the main agent |
+| Code review (step 4) | matched to the diff, **and not the agent that built it** | `oss-reviewer` alone by default; both it and the Codex reviewer, cross-challenged, under `full-review` (§ full-review says when). The Claude side is Opus by default, Sonnet where § Reviewer tiers says so, driven by the main agent |
 
 Fan-out is cheap by cost policy, not by a measured claim about what a dearer
 model would return.
@@ -983,8 +988,10 @@ both:
   the *message*, and the message needs why-this-change, what-was-rejected, and
   what the gate printed. Handing that context to a sub-agent costs more than
   writing the message with it. Worse, an agent that commits is an agent that no
-  longer knows what it landed. The guards catch bulk staging and hook bypasses
-  (§ Hooks); nothing catches a hollow message. **A lot commit is outside this**
+  longer knows what it landed. The Claude hook refuses the `--no-verify` spellings
+  and the Git hooks refuse a commit or push on `main` (§ Hooks); no guard
+  catches bulk staging, which only step 7's "explicit paths" holds, and nothing
+  catches a hollow message. **A lot commit is outside this**
   (step 2) — a ref with no narrative in it, like the bulk git below, and the
   commit that lands is still written here.
 - **Tests.** *Writing* them is the build — RED before GREEN — so they are already
@@ -1027,6 +1034,10 @@ the assembled loop, and a lot review is never a reason to shorten that loop.
 what tells a hallucinated finding from a real defect, and a lot's single pass is
 the only reading that code gets before the next wave builds on it
 (`docs/decisions.md`).
+
+**The integrator fixes what a review finds; the builder is not re-briefed to.**
+A builder fixing its own findings is the self-classification the re-review rule
+below refuses, one step earlier: it decides what its own work needed.
 
 **The two cycles after the assembled review are conditional, not budgeted.** The
 re-review rule below decides whether either is owed, and a tests-and-docs-only
@@ -1076,6 +1087,10 @@ that died, hit a rate limit, or fell back to a different model is a **retry**,
 not a cycle — a degraded reviewer returning nothing is indistinguishable from
 convergence, and treating it as a cycle spends the cap on a review that never
 happened. Say which model actually ran.
+
+**A third cycle whose findings all sit in the first cycle's own scaffolding is
+the sign the change was over-built.** Say so in the PR and cut the scaffolding
+rather than patch it a third time.
 
 Stop earlier the moment a finished cycle produces no surviving finding. Say
 which branch you took and why — "fixes were tests only, no re-review" is a
@@ -1238,8 +1253,9 @@ default. **Three doors:**
 
 - **The user asked** — `/full-review`, or "double review this", "have Codex and
   Opus both look at it" in their own words.
-- **The diff crosses the threshold below** — a standing authorisation, written
-  here, so no per-change permission is needed.
+- **The diff is on a run row of the threshold below** — a standing
+  authorisation, written here, so no per-change permission is needed. A size
+  row only **offers** one (below).
 - **Your judgement** — a key feature, a critical debug, a change whose failure
   would be expensive to discover later. No authorisation needed for this either.
   **Say which door you came through, and for this one say why, in one line.** A
@@ -1248,15 +1264,21 @@ default. **Three doors:**
 
 Read the threshold off `git diff --stat main...HEAD` rather than off how much
 work the change felt like — a number you can check beats a feeling you cannot.
-Any one trigger is enough; tune per project:
+Any one run row is enough to run it, any one size row to offer it; tune per
+project:
 
 | Trigger | Default |
 | ------- | ------- |
-| Production source files changed | ≥ 5 |
-| Lines changed in production source | ≥ 200 |
-| A new module, subsystem, or public interface | any |
-| A change under `.github/`, `terraform/`, `.githooks/`, `.claude/hooks/`, or a migration directory `.github/agent-migrations` lists | any |
-| The paths § Project lists under "Cannot get wrong" | any |
+| Production source files changed | ≥ 5 (offer) |
+| Lines changed in production source | ≥ 200 (offer) |
+| A new module, subsystem, or public interface | any (**run**) |
+| A change under `.github/`, `terraform/`, `.githooks/`, `.claude/hooks/`, or a migration directory `.github/agent-migrations` lists | any (**run**) |
+| The paths § Project lists under "Cannot get wrong" | any (**run**) |
+
+A **run** row opens the door: run `full-review` and say which row opened it. An
+**offer** row is size alone, where an automatic dual review cost more wall-clock
+than it found (`docs/decisions.md`): say in one sentence that a full review is
+available, then carry on with the ordinary cycle without waiting for an answer.
 
 Tests, fixtures and docs do not count toward the counts: a large test file is not
 a large risk, and counting it would make the threshold trip on exactly the diffs
@@ -1267,9 +1289,9 @@ skill runs at all** — § Reviewer tiers answers the first, the doors the secon
 `full-review` at Sonnet is still a full review: two reviewers and a
 cross-challenge, which is the whole of what a door buys.
 
-Below every trigger, the ordinary review cycle is the default — but door three
-is open, and a small diff in the wrong place is exactly what it is for, as long
-as the report names it: "full review, door three — this is the auth path".
+Below every **run** row, the ordinary review cycle is the default — but door
+three is open, and a small diff in the wrong place is exactly what it is for, as
+long as the report names it: "full review, door three — this is the auth path".
 
 ## Hooks
 
@@ -1397,8 +1419,10 @@ its lots share one checkout).
   tests, and a test runner's configuration lives in the test root it may write
   — a three-line `conftest.py` makes a failing suite exit 0. Read the test and
   configuration files the diff adds.
-- **A bot pull request over the § full-review threshold, and every epic's
-  assembled diff, gets a `full-review` before it merges**, driven by a human.
+- **A bot pull request on any row of the § full-review threshold, size rows
+  included, and every epic's assembled diff, gets a `full-review` before it
+  merges**, driven by a human: the agent wrote its own tests, so a size row
+  that only offers on a human's change runs on a bot's.
   Review before publish approximates one and does not count as one, though its
   synthesis comment is where that review starts.
 

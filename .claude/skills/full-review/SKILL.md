@@ -1,6 +1,6 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Standing for anything built in lots: once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff crosses the size and sensitivity threshold in AGENTS.md § full-review, or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which door in the report. Not the default review for a small change.
+description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Standing for anything built in lots: once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold table in AGENTS.md § full-review (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which door in the report. Not the default review for a small change.
 ---
 
 # Full review
@@ -16,12 +16,12 @@ Two reviewers on one diff, each one's findings handed to the other to refute, an
 For that change, an agent may invoke it through **three doors** (`AGENTS.md` § full-review holds the authoritative version):
 
 1. **The user asked** — `/full-review`, or "give this a full review", "double review this", "have Codex and Opus both look at it" in their own words.
-2. **The diff crosses the threshold in `AGENTS.md` § full-review** — a file count, a line count, and a short list of paths this project cannot get wrong. A standing authorisation, so no per-change permission is needed.
+2. **The diff is on a run row of the threshold in `AGENTS.md` § full-review** — a new module or public interface, the guarded directories, the paths this project cannot get wrong. A standing authorisation, so no per-change permission is needed. The size rows (a file count, a line count) only **offer** one: say in a sentence that a full review is available, then carry on with the ordinary cycle.
 3. **Your judgement** — a key feature, a critical debug, a change whose failure would be expensive to discover later. No authorisation needed here either.
 
 **Open the report by naming the door, and for door three name the reason in one line.** That is the whole of what replaces the old lock. A discretion that has to state its ground stays auditable and can be overruled next time; a silent one is a blank cheque, and the two full reviews land on the human's budget either way.
 
-Below every trigger and with no reason to reach for door three, the ordinary review cycle (pipeline step 4) is the default. It is a small diff in the wrong place that door three exists for — not a large diff you feel good about reviewing twice.
+Below every run row and with no reason to reach for door three, the ordinary review cycle (pipeline step 4) is the default. It is a small diff in the wrong place that door three exists for — not a large diff you feel good about reviewing twice.
 
 There is no longer a `disable-model-invocation` lock. That flag made the rule unbreakable and also unusable — a user asking an agent for a full review could not get one. The rule is prose now, which means it binds as far as it is read.
 
