@@ -41,9 +41,8 @@ What is derived, and the bounds of each translation:
     any-depth name under Maestro, which has no root-only name form — it denies
     more, which is safe. A required name holding `*?[]\\` is refused: the lane
     compares it literally and Maestro would read it as a glob, matching a
-    different set. Maestro folds with ToLower where the lane folds NFKC then
-    casefold, so an exotic Unicode spelling the lane refuses is not denied by
-    Maestro: a known gap this check cannot close.
+    different set. Both fold a name NFKC then casefold, so the two deny the
+    same spellings.
   * add_only_paths: exactly `<dir>*<suffix>` per directory agent-migrations
     configures, parsed by agent-migration-check's own parser; the checksum
     and append files covered by none; each entry covered by a write_paths

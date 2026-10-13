@@ -1394,7 +1394,8 @@ workflow enforces, and what it leaves to the reviewer.
 file ships empty: a fresh clone's agent can write nothing until the project
 fills in its own source and test roots. On top of it sits a deny core no
 allowlist can grant — at the root, the gate (`Makefile` and its shadows,
-`skeleton.mk`, `.skeleton/`); at every depth, what steers git, CI or an agent
+`skeleton.mk`, `.skeleton/`) and the external publisher's `.maestro.yml`; at
+every depth, what steers git, CI or an agent
 (`.gitattributes`, `AGENTS.md`, `CLAUDE.md` and their override siblings,
 `.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/`, OpenCode's
 config) — the leading dot required, so an ordinary `src/claude/` package is
