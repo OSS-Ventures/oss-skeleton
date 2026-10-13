@@ -167,7 +167,7 @@ cmd_list() {
     [ $# -eq 0 ] || usage
     local root line dir n branch seen=" " dup=""
     root=$(repo_root)
-    if ! git -C "$root" worktree list --porcelain | grep -qF "worktree $root/worktrees/"; then
+    if ! grep -qF "worktree $root/worktrees/" <<<"$(git -C "$root" worktree list --porcelain)"; then
         printf 'no lots checked out under %s/worktrees\n' "$root"
         return 0
     fi
@@ -203,7 +203,7 @@ cmd_remove() {
     # branch: prune it before anything reads the registration.
     git -C "$root" worktree prune
     [ -d "$dir" ] && has_dir=1
-    if [ "$has_dir" -eq 1 ] && ! git -C "$root" worktree list --porcelain | grep -qxF "worktree $dir"; then
+    if [ "$has_dir" -eq 1 ] && ! grep -qxF "worktree $dir" <<<"$(git -C "$root" worktree list --porcelain)"; then
         die "$dir is not a registered worktree — it was not made by '$SELF create'; look at it and remove it yourself"
     fi
     git -C "$root" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null && has_branch=1

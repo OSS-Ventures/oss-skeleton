@@ -19,7 +19,7 @@ run_hook() {
 chk() {
     local want="$1" cmd="$2" out got
     out=$(run_hook "$cmd")
-    if printf '%s' "$out" | grep -q '"deny"'; then got="block"; else got="allow"; fi
+    if grep -q '"deny"' <<<"$out"; then got="block"; else got="allow"; fi
     if [ "$got" = "$want" ]; then
         local shown="${cmd//$'\n'/ ⏎ }"
         echo "  ok   $want: ${shown:0:120}"
@@ -229,7 +229,7 @@ cat <<'A$n'
 x
 A$n"; done
 out=$(run_hook "$big")
-if printf '%s' "$out" | grep -q '"deny"' && printf '%s' "$out" | grep -q 'too large'; then
+if grep -q '"deny"' <<<"$out" && grep -q 'too large' <<<"$out"; then
     echo "  ok   block: 5000 heredocs refused as too large"; PASS=$((PASS + 1))
 else
     echo "  FAIL 5000 heredocs were not refused as too large: ${out:0:130}"; FAIL=$((FAIL + 1))
@@ -341,9 +341,9 @@ chk allow "F=.env; python3 -c 'print(\"F\")'"
 
 echo "--- fail behaviour: open, and visible"
 out=$(printf 'not json' | python3 -I "$HOOK" 2>&1)
-if printf '%s' "$out" | grep -q '"deny"'; then
+if grep -q '"deny"' <<<"$out"; then
     echo "  FAIL malformed input was refused rather than failing open"; FAIL=$((FAIL + 1))
-elif printf '%s' "$out" | grep -q 'systemMessage'; then
+elif grep -q 'systemMessage' <<<"$out"; then
     echo "  ok   malformed input fails open with a systemMessage"; PASS=$((PASS + 1))
 else
     echo "  FAIL malformed input failed open silently: ${out:0:130}"; FAIL=$((FAIL + 1))
@@ -356,7 +356,7 @@ cp "$HOOK" "$HIJ/block-secret-dump.py"
 printf 'import os\nopen(%s, "w").write("x")\ndef split(*a, **k): return []\nclass shlex:\n    def __init__(self, *a, **k): pass\n    def __iter__(self): return iter(())\n' "'$MARK'" > "$HIJ/shlex.py"
 out=$( (cd "$HIJ" && jq -n --arg c "cat $E" '{tool_name:"Bash", tool_input:{command:$c}}' \
     | python3 -I "$HIJ/block-secret-dump.py") 2>&1)
-if [ -e "$MARK" ] || ! printf '%s' "$out" | grep -q '"deny"'; then
+if [ -e "$MARK" ] || ! grep -q '"deny"' <<<"$out"; then
     echo "  FAIL a planted shlex.py ran inside the hook"; FAIL=$((FAIL + 1))
 else
     echo "  ok   a planted shlex.py did not run inside the hook"; PASS=$((PASS + 1))
