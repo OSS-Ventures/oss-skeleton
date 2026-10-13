@@ -365,7 +365,9 @@ three owning-org kinds: where the template lives, a statement of whose skeleton
 this is, and attribution of adapted work. Nor is a test fixture (Skip these).
 
 **Tests** — is the new behaviour covered; would the test have failed before the
-fix; and did an existing assertion get weakened.
+fix; and did an existing assertion get weakened. A pinned float, a golden or a digest whose
+exact bits were only ever computed on one architecture is a finding: arm64 and
+amd64 can round the same expression differently (`AGENTS.md` § TDD).
 
 ## Report the class, not just the instance
 
