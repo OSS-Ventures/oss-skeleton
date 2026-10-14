@@ -2,7 +2,10 @@
 # Runs every argument as a shell command, all at once, each into its own log;
 # prints one `ok`/`FAIL` line per command with its wall time, and the whole
 # log of each that failed. Exits 1 if any failed, 130 if interrupted (INT,
-# TERM or HUP — a closed terminal must not orphan the suites). A passing
+# TERM or HUP — a closed terminal must not orphan the suites; the logs are
+# kept and their directory named, so a killed run can be read). Every
+# RUN_PARALLEL_PROGRESS seconds (default 60, 0 for none) one line on stderr
+# says how many commands finished and which still run. A passing
 # command's log stays hidden except its skip lines, so a check that did not
 # run is never hidden behind an `ok`.
 # `make harness` runs its suites through it (skeleton.mk). The caller keeps
@@ -13,16 +16,25 @@ set -u
 # `ok   (…: skipped)`, and unittest's `… skipped 'reason'`.
 SKIP_PATTERN='^[[:space:]]*skip([^[:alnum:]]|$)|: skipped\)$|\.\.\. skipped'
 [ $# -gt 0 ] || { echo "run-parallel: no command given" >&2; exit 2; }
-logs=$(mktemp -d) || exit 1
+# An explicit template: macOS's mktemp -d alone prefers the per-user temp
+# dir over TMPDIR, and the caller's TMPDIR is where the logs belong.
+logs=$(mktemp -d "${TMPDIR:-/tmp}/run-parallel.XXXXXX") || exit 1
 pids=()
+progress_secs=${RUN_PARALLEL_PROGRESS:-60}
+case "$progress_secs" in ''|*[!0-9]*) progress_secs=60 ;; esac
+ppid_=
 # Job control puts each command in its own process group, so an interrupt
 # reaches the suite and everything it started, not only its wrapper.
 set -m
+stop_progress() {
+    [ -z "$ppid_" ] || kill -TERM -- "-$ppid_" 2>/dev/null
+    ppid_=
+}
 interrupt() {
     local pid
+    stop_progress
     for pid in "${pids[@]}"; do kill -TERM -- "-$pid" 2>/dev/null; done
-    rm -rf "$logs"
-    echo "run-parallel: interrupted"
+    echo "run-parallel: interrupted; logs kept in $logs"
     exit 130
 }
 trap interrupt INT TERM HUP
@@ -35,7 +47,40 @@ for cmd in "$@"; do
     pids+=("$!")
     i=$((i + 1))
 done
+# A background subshell under job control is its own process group, so
+# stop_progress takes its sleep with it. It also ends itself within a second
+# of this script dying by any means, SIGKILL included, so it never outlives
+# the run nor holds the caller's stderr open. Commands still running are those
+# with no status file yet, shown up to their first `;`, `&` or `|`, cut to 40
+# characters.
+if [ "$progress_secs" -gt 0 ]; then
+    parent=$$
+    (
+        waited=0
+        while kill -0 "$parent" 2>/dev/null; do
+            sleep 1; waited=$((waited + 1))
+            [ "$waited" -ge "$progress_secs" ] || continue
+            waited=0
+            done_n=0; running=""; shown=0; j=0
+            for c in "$@"; do
+                if [ -e "$logs/$j.rc" ]; then
+                    done_n=$((done_n + 1))
+                else
+                    shown=$((shown + 1))
+                    [ "$shown" -gt 5 ] || { w=${c%%[;&|]*}; running="$running ${w:0:40}"; }
+                fi
+                j=$((j + 1))
+            done
+            [ "$done_n" -lt "$#" ] || exit 0
+            [ "$shown" -le 5 ] || running="$running (+$((shown - 5)) more)"
+            echo "run-parallel: progress $done_n/$# done, $SECONDS""s elapsed, running:$running" >&2
+        done
+    ) < /dev/null &
+    ppid_=$!
+    disown "$ppid_"   # no "Terminated" job notice when it is stopped
+fi
 wait "${pids[@]}"
+stop_progress
 failed=0
 i=0
 for cmd in "$@"; do

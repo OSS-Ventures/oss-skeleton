@@ -220,7 +220,9 @@ HARNESS_RUN = bash .github/scripts/run-parallel
 
 ## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher, the
 ## lane's scripts — plus the mechanical doc checks pipeline step 6 asks for, all
-## at once through run-parallel. Filled in already; green on a fresh clone, and
+## at once through run-parallel, which prints a progress line to stderr every
+## RUN_PARALLEL_PROGRESS seconds and, run natively, keeps its logs when
+## interrupted. Filled in already; green on a fresh clone, and
 ## the one target CI can trust here. HARNESS_SHARDS sets the shards: a whole
 ## number from 1 to 999, or refused — run as-is, a bad one launched no shard
 ## and reported green — and no more than the regression suite has tests, or
