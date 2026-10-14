@@ -4,8 +4,8 @@
 # in oss-maestro and on GitHub included, is docs/maestro.md.
 #
 # Schema: OSS-Ventures/oss-maestro internal/config, version 1. Unknown keys are
-# an error there, so a typo cannot fall back to a default. The schema may still
-# change until the first Maestro runs land; when it does, this template follows.
+# an error there, so a typo cannot fall back to a default. When the schema
+# changes, this template follows it (docs/maestro.md).
 #
 # Seeded: the project's file from its first sync on, copied again whenever it
 # is absent — so a project not using Maestro leaves this unfilled template in
@@ -25,8 +25,9 @@ workdir: "<clean absolute path the repo is checked out at in the sandbox, e.g. /
 image_family: "<exactly maestro-sandbox-<project> — docs/maestro.md>"
 
 # The gate is `make all`, as everywhere in this skeleton (AGENTS.md § Gate).
-# setup runs once before it, from the workdir: install the toolchain, start
-# services, migrate. env holds the gate's non-secret variables.
+# setup runs once before it, from the workdir, on a fresh clone: install the
+# toolchain and dependencies, start services, migrate, and run
+# `git config core.hooksPath .githooks` (docs/maestro.md, step 1). env holds the gate's non-secret variables.
 gate:
   setup:
     - "<install the toolchain and start the services make all needs>"

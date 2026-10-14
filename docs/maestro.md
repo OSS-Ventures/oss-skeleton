@@ -7,8 +7,9 @@ project** onto it. What the project's `.maestro.yml` holds, and how the
 harness keeps it equal to the lane's lists, is `docs/agent-loop.md` § An
 external publisher: `.maestro.yml`.
 
-**The schema and this procedure may still change until the first Maestro runs
-land.** When they do, this doc follows oss-maestro, never the other way round.
+**This doc follows oss-maestro, never the other way round**, and is updated as
+Maestro runs teach it things; what the first runs taught is collected in
+step 1.
 
 ## What is set up once, for every project
 
@@ -59,6 +60,32 @@ Each step depends on the one before it. Do them in this order.
   command checks the file against the schema Maestro will actually load.
 - **Create the `maestro:go` label.** It is Maestro's equivalent of the lane's
   `agent:go`.
+
+#### What the first runs taught
+
+Three things the first Maestro runs showed, each a setting the project owner
+makes in `.maestro.yml` or in the project:
+
+- **`gate.setup` installs what a fresh clone lacks.** Maestro runs on a fresh
+  clone of the repository, so `gate.setup` is all that stands between that
+  clone and `make all`. It installs the project's dependencies: without them,
+  every gate target fails for a reason unrelated to the change. It also runs
+  `git config core.hooksPath .githooks`, the line `AGENTS.md` § Setup asks of
+  every clone: Git ignores the repository's hooks until it is set, so any
+  commit made in that clone would skip them.
+- **The end-to-end suite Maestro's QA runs must be green on the default
+  branch.** If it is red there, every front-end lot comes back failing QA for
+  nothing. Run that suite in CI or nightly from the start, or keep a named
+  quarantine list of the cases known to fail, and name both in `AGENTS.md`
+  § Project.
+- **Size the machines against the project's quota.** Every VM a run holds at
+  once draws on the project's Compute Engine vCPU quota: the gate's
+  (`steps.gate.machine`), QA's once enabled (`steps.qa.machine`), and the
+  implement, review and referee machines beside them, times
+  `caps.concurrent_runs`. A total over the quota makes runs queue or fail to
+  start. On the first runs, as reported and not measured here, a 16-vCPU gate
+  took about 4 to 6 minutes; most of that is the project's own `make all`, so
+  time yours before sizing on it.
 
 ### 2. The GitHub App
 
