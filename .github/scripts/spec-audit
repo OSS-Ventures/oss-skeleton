@@ -16,9 +16,9 @@ Refuses, one line each on stderr (exit 1):
   - two lots whose Owns entries overlap
   - a seam tagged `exists: `<symbol>` in `<path>`` whose path is a directory, is not one of the lot's
     own Owns / Reads files, or does not hold the symbol as a whole word
-  - a seam opening with the `exists` tag that does not read as the line above
-The tag opens the bullet, in any case, through emphasis or backticks (`**Exists**:`); untagged seams and
-other tags are not read. Exit 2 on a usage error, or with no HEAD or no `.github/agent-integrator-paths`. Stdlib only."""
+  - a seam line opening with the `exists` tag, emphasis and backticks aside, that is not the plain form
+    above, and a seam line holding more than one `exists:` claim
+The tag opens the line, after any list marker or checkbox; untagged seams and other tags are not read. Exit 2 on a usage error, or with no HEAD or no `.github/agent-integrator-paths`. Stdlib only."""
 import importlib.machinery
 import importlib.util
 import os
@@ -29,9 +29,12 @@ import sys
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-MARKS = "[*_`]*"
-TAG = re.compile(r"^\s*[-*+]\s+%sexists\b" % MARKS, re.IGNORECASE)
-SEAM = re.compile(r"^\s*[-*+]\s+{0}exists{0}\s*:{0}\s*`([^`]+)`\s+in\s+`([^`]+)`".format(MARKS), re.IGNORECASE)
+LINE_START = r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?"
+SEAM = re.compile(LINE_START + r"exists:\s*`([^`]+)`\s+in\s+`([^`]+)`", re.IGNORECASE)
+# Read on the line with `*`, `_` and backticks removed, so an emphasised or code-spanned tag is still seen —
+# and refused, since only SEAM's plain form is checked.
+TAG = re.compile(LINE_START + r"exists\s*:", re.IGNORECASE)
+CLAIM = re.compile(r"(?<![a-z])exists\s*:", re.IGNORECASE)
 INTEGRATOR_PATHS = ".github/agent-integrator-paths"
 # A seam path is a file name, never pathspec magic: `:x.py` would otherwise grep `x.py`.
 LITERAL = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
@@ -108,10 +111,14 @@ def seam_problems(body, owns, reads, tracked):
     files = {e for e in owns + reads if not e.endswith("/")}
     problems = []
     for line in brief.section(body, "Seams", 3):
+        plain = re.sub(r"[*_`]", "", line)
         match = SEAM.match(line)
-        if match:
+        if len(CLAIM.findall(plain)) > 1:
+            problems.append("a seam line holds more than one `exists:` claim; give each its own (`%s`)"
+                            % line.strip()[:80])
+        elif match:
             problems.append(seam_problem(*match.groups(), files, tracked))
-        elif TAG.match(line):
+        elif TAG.match(plain):
             problems.append("a seam opens with `exists` but does not read "
                             "``exists: `<symbol>` in `<path>` `` (`%s`)" % line.strip()[:80])
     return [p for p in problems if p]

@@ -168,9 +168,9 @@ run "$BODIES/a.md"
 check "a capitalised Exists: tag is read" refused
 body a '- src/old.py' '- db/seed.sql' '' '- **exists:** `depends_on` in `db/seed.sql`'
 run "$BODIES/a.md"
-check "…and allowed when the symbol is there" eq "$RC" 0
+check "…and refused even when the symbol is there: only the plain form is checked" has "does not read"
 
-for tag in '**Exists**:' '_exists_:' '`exists:`'; do
+for tag in '**Exists**:' '_exists_:' '`exists:`' '_exists_: missing backticks'; do
     body a '- src/old.py' '- db/seed.sql' '' "- $tag \`nothere\` in \`db/seed.sql\`"
     run "$BODIES/a.md"
     check "the tag spelled $tag is read" refused
@@ -184,6 +184,21 @@ check "the tag inside a sentence is not read as a claim" eq "$RC" 0
 body a '- src/old.py' '- db/seed.sql' '' '- existsx: `nothere` in `db/seed.sql`'
 run "$BODIES/a.md"
 check "a word that only starts with exists is not the tag" eq "$RC" 0
+
+for prefix in '1.' '- [ ]' '*'; do
+    body a '- src/old.py' '- db/seed.sql' '' "$prefix exists: \`nothere\` in \`db/seed.sql\`"
+    run "$BODIES/a.md"
+    check "a claim after the list marker $prefix is checked" has nothere
+    body a '- src/old.py' '- db/seed.sql' '' "$prefix exists: \`depends_on\` in \`db/seed.sql\` — the seed column"
+    run "$BODIES/a.md"
+    check "…and allowed when the symbol is there, with prose after it" eq "$RC" 0
+done
+printf '## Brief\n\n### Owns\n- src/old.py\n\n### Reads\n- db/seed.sql\n\n### Seams\nexists: `nothere` in `db/seed.sql`\n' > "$BODIES/c.md"
+run "$BODIES/c.md"
+check "a bare claim line with no list marker is checked" has nothere
+body a '- src/old.py' '- db/seed.sql' '' '- exists: `depends_on` in `db/seed.sql`; exists: `nothere` in `db/seed.sql`'
+run "$BODIES/a.md"
+check "a second claim on one line is refused, not skipped" has "more than one"
 
 echo "spec-audit: directories read off HEAD"
 repo; put src/d/x.py x; put src/f x; put src/madex.py x; commit

@@ -8,7 +8,7 @@ and nothing runs on import; loaded by path, as python3 -I leaves a script's dire
 
   section(body, heading, level)   the lines under the first anchored heading
   owned_paths(body)               the `### Owns` bullets
-  owns_problem(entry, integrator) why an Owns entry is outside the grammar, or None
+  owns_problem(entry, integrator[, isdir]) why an Owns entry is outside the grammar, or None
   overlap(a, b)                   two owned entries claim a common file
   task_hints(epic_body)           {issue: hint} from the epic's `## Tasks`
   listed_refs(body, repo)         every same-repository number a `## Tasks` item references
