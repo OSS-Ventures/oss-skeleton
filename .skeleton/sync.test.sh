@@ -778,6 +778,7 @@ s=$TMP/skel
 sed -i.bak '/^seeded wf\/a.yml$/d' "$s/.skeleton/manifest" && rm "$s/.skeleton/manifest.bak"
 mkdir -p "$s/.skeleton/templates/wf" "$s/.claude" "$s/.codex/rules"
 cp "$ROOT/.skeleton/render" "$s/.skeleton/render"; write_helper_stubs "$s/.skeleton"
+printf '{"permissions": {"ask": ["Bash(terraform apply:*)"]}}\n' > "$s/.skeleton/required-settings.json"
 printf 'name: a\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
 printf '%s\n' "$PH_JSON" > "$s/.skeleton/project.json"
 printf 'seeded .skeleton/project.json\nrendered wf/a.yml\n' >> "$s/.skeleton/manifest"
