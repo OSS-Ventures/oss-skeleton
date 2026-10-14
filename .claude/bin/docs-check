@@ -3,12 +3,18 @@
 #
 # Pipeline step 6 gives docs one pass and no review cycle of their own. That is
 # only defensible if something checks them, or the rule is prose asking to be
-# believed. This is the something, and it checks exactly three things:
+# believed. This is the something, and it checks exactly four things:
 #
 #   1. every `§ Name` pointer resolves to a heading that exists, across every
 #      file that carries one — markdown, the Makefile, the hooks, the launcher
 #   2. every `docs/x.md` path referenced actually exists
 #   3. every self-test command named in the docs points at a real file
+#   4. AGENTS.md is under AGENTS_MAX bytes. It is loaded into every session, so
+#      its size is a tax on every task, and a harness that truncates an
+#      oversized file does it silently, the rules at the bottom going missing.
+#      Bytes, not characters: `wc -m` is locale-dependent, and bytes are always
+#      the larger, so the gate can ask for a trim just under the limit and never
+#      wave through a file over it.
 #
 # It does NOT check whether a sentence is true, whether a quoted figure matches
 # what its command prints, or whether a fenced command runs. Those stay
@@ -23,6 +29,8 @@
 # shortened a real pointer (`§ Review cycle` became `Review`, which then matched
 # by substring). There is no list to widen now.
 set -uo pipefail
+
+AGENTS_MAX=140000   # bytes; a hard limit, because a warning is scrolled past
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 FAIL=0
@@ -105,8 +113,17 @@ while IFS= read -r p; do
 done < <(grep -ohE 'bash (\.claude|\.githooks)/[A-Za-z0-9._/-]+' "${FILES[@]}" 2>/dev/null \
     | sed 's/^bash //' | sort -u)
 
+# --- 4. AGENTS.md fits the budget every session pays -----------------------
+AGENTS_LEN=$(wc -c < AGENTS.md | tr -d ' ')
+if [ "$AGENTS_LEN" -gt "$AGENTS_MAX" ]; then
+    echo "  FAIL AGENTS.md is $AGENTS_LEN bytes, over the $AGENTS_MAX budget."
+    echo "       Move reference detail into the docs/ page the section already links"
+    echo "       (§ Docs map): AGENTS.md is an index, and stays one."
+    FAIL=$((FAIL + 1))
+fi
+
 if [ "$FAIL" -eq 0 ]; then
-    echo "docs-check: pointers, paths and scripts all resolve"
+    echo "docs-check: pointers, paths and scripts all resolve; AGENTS.md $AGENTS_LEN/$AGENTS_MAX bytes"
 else
     echo "docs-check: $FAIL problem(s)"
     exit 1

@@ -413,13 +413,15 @@ write_helper_stubs() {  # <dir>
 #!/bin/bash
 echo "settings-merge $*" >> "${STUB_LOG:-/dev/null}"
 if [ "$1" = --check ]; then
+    grep -q 'terraform init:\*' "$3" && { echo "permissions.allow: retired"; exit 1; }
     grep -q NULLMATCHER "$3" && { echo "settings-merge: $3: matcher is null" >&2; exit 2; }
     grep -q disableAllHooks "$3" && { echo "hooks disabled"; exit 1; }
     grep -q '"required"' "$3" && exit 0
     echo "missing: required"; exit 1
 fi
 grep -q BROKEN "$2" && { echo "settings-merge: $2 is broken" >&2; exit 2; }
-cat "$2"; grep -q '"required"' "$2" || echo '"required"'
+grep -q 'terraform init:\*' "$2" && echo "settings-merge: removed retired permissions.allow entry Bash(terraform init:*)" >&2
+grep -v 'terraform init:\*' "$2"; grep -q '"required"' "$2" || echo '"required"'
 echo '// merged'
 EOF
     cat > "$1/codex-block" <<'EOF'
@@ -577,6 +579,16 @@ printf '{"own": 1}\n' > "$TMP/proj/.claude/settings.json" && commit_all "$TMP/pr
 SYNC "$TMP/proj"; rc=$?
 check "the project's own settings are merged, not replaced" \
     '[ $rc -eq 0 ] && grep -q own "$TMP/proj/.claude/settings.json" && grep -q required "$TMP/proj/.claude/settings.json"'
+# A retired entry the merge removes is named in the sync's output, never silent.
+make_project
+mkdir -p "$TMP/proj/.claude" && printf '{"own": "Bash(terraform init:*)", "required": 1}\n' > "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a retired entry is removed and the sync output names it" \
+    '[ $rc -eq 0 ] && ! grep -q "terraform init" "$TMP/proj/.claude/settings.json" && grep -q "removed retired permissions.allow entry Bash(terraform init:\*)" "$TMP/out"'
+make_project
+mkdir -p "$TMP/proj/.claude" && printf '{"own": 1, "required": 1}\n' > "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project holding no retired entry prints no removal line" '[ $rc -eq 0 ] && ! grep -q "removed retired" "$TMP/out"'
 # A check that stays 1 after the merge (the project disables every hook, and a
 # merge never changes the project's own keys): the merge is written, the sync
 # succeeds, and --check is what reports it.

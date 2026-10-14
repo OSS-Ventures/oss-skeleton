@@ -76,5 +76,22 @@ tree scriptmissing "$SCRIPT" "$HEADINGS" $'Run `bash .githooks/absent.test.sh` t
 check "a documented script that does not exist fails" \
     fails scriptmissing "documented script does not exist: .githooks/absent.test.sh"
 
+echo "docs-check AGENTS.md budget:"
+# 140 000 is AGENTS_MAX in the script; fixtures straddle it by one byte.
+fill() {  # <name> <total bytes>: pad the fixture AGENTS.md to exactly that size
+    local have; have=$(wc -c < "$TMP/$1/AGENTS.md" | tr -d ' ')
+    # Short lines: one 140 KB line makes the pointer scan crawl.
+    python3 -c 'import sys; n=int(sys.argv[1]); sys.stdout.write(("x"*79+"\n")*(n//80)+"x"*(n%80))' \
+        $(($2 - have)) >> "$TMP/$1/AGENTS.md"
+}
+tree underbudget "$SCRIPT" "$HEADINGS" 'short'
+fill underbudget 140000
+check "an AGENTS.md of exactly the budget passes" passes underbudget
+tree overbudget "$SCRIPT" "$HEADINGS" 'short'
+fill overbudget 140001
+check "an AGENTS.md one byte over the budget fails, naming size and budget" \
+    fails overbudget "AGENTS.md is 140001 bytes, over the 140000 budget"
+check "…and names the remedy" fails overbudget "Move reference detail into the docs/ page"
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

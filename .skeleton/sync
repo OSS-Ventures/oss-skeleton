@@ -30,7 +30,8 @@
 #           its bytes, which the renderer alone compares.
 #   merged-settings <path>
 #           .skeleton/settings-merge adds the entries .skeleton/required-settings.json
-#           lists to the project's file, never removing one of the project's.
+#           lists to the project's file, removing only an entry the required file
+#           names under `retired.allow` (printed when it happens).
 #           The file is rewritten only when its check mode says something is
 #           missing (a merge normalises formatting); an absent one starts as
 #           the skeleton's copy. `--check` asks the check mode against the
@@ -661,7 +662,7 @@ done
 
 # Settings: rewritten only when the check says an entry is missing, since a
 # merge normalises the formatting of a file that needed nothing.
-GEN_SETTINGS=""
+GEN_SETTINGS="" SETTINGS_REPORT=""
 if [ -n "$SETTINGS" ]; then
     [ -x "$TREE/.skeleton/settings-merge" ] || die "the skeleton has no executable .skeleton/settings-merge"
     base=$DST/$SETTINGS; present "$SETTINGS" || base=$TREE/$SETTINGS
@@ -672,7 +673,7 @@ if [ -n "$SETTINGS" ]; then
         1) "$TREE/.skeleton/settings-merge" "$TREE/$REQUIRED_SETTINGS" "$base" >"$GEN/settings" 2>"$GEN/err" \
                || die "$SETTINGS could not be merged with the skeleton's required settings — nothing was written:
 $(cat "$GEN/err")"
-           GEN_SETTINGS=$GEN/settings ;;
+           GEN_SETTINGS=$GEN/settings; SETTINGS_REPORT=$(cat "$GEN/err") ;;
         *) die "$SETTINGS could not be checked against the skeleton's required settings — nothing was written:
 $(cat "$GEN/settings.check")" ;;
     esac
@@ -1050,6 +1051,10 @@ fi
 for f in ${ADOPTED[@]+"${ADOPTED[@]}"}; do
     echo "sync: $f: hand-kept, replaced by what $PROJECT_JSON renders"
 done
+if [ -n "$SETTINGS_REPORT" ]; then
+    echo "sync: $SETTINGS — what .skeleton/settings-merge removed from the project's entries (retired.allow):"
+    printf '%s\n' "$SETTINGS_REPORT" | sed 's/^/      /'
+fi
 if [ -n "$CODEX_REPORT" ]; then
     echo "sync: $CODEX — what .skeleton/codex-block changed outside the project's own rules:"
     printf '%s\n' "$CODEX_REPORT" | sed 's/^/      /'
