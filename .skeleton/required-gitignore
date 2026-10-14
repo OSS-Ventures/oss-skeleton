@@ -18,6 +18,7 @@ worktrees/
 *.tfstate
 *.tfstate.*
 *.tfvars
+*.tfvars.json
 !*.tfvars.example
 crash.log
 # A saved plan carries the same plaintext values tfstate does (AGENTS.md

@@ -174,9 +174,11 @@ The project this guard was ported from left `.tfvars` off the list because its
 own variable files hold nothing sensitive. A skeleton cannot know that about the
 project it lands in. A `terraform.tfvars` holding a database password is common
 and is exactly the file a careless `cat` reaches for, so `.tfvars`,
-`.auto.tfvars` and `.tfvars.json` are credential paths here. A project that
-genuinely keeps nothing sensitive in them can narrow `SECRET` and the matching
-deny glob, and should say why where it does.
+`.auto.tfvars` and `.tfvars.json` are credential paths here. The guard and the
+`Read` deny entries are skeleton-owned and required, so a project cannot narrow
+them; a project that commits non-secret variable files does so below the
+`.gitignore` end marker (`docs/terraform.md` § Variable files), and whether it may
+carve a per-project exception out of the guard is an open upstream question.
 
 ## jq's program slot
 

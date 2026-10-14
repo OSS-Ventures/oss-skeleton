@@ -59,6 +59,8 @@ test:
 coverage:
 	$(call todo,<coverage cmd — configure the threshold in the runner, not here>)
 
-## iac: terraform fmt -check and validate
+## iac: terraform fmt -check -recursive, and nothing else — no validate, which needs init and the network
+## A filled one fails when the terraform CLI is absent, never warns: a warning exits 0, so CI's
+## job and the lane's per-target runner would report green over a check that never ran.
 iac:
-	$(call todo,<terraform fmt -check + validate, or delete this target>)
+	$(call todo,<terraform fmt -check -recursive, failing when the CLI is missing — or delete this target>)

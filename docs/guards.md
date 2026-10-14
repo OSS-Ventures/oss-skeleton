@@ -128,7 +128,7 @@ these four bound is a claim about `git fetch` and `rg`.
 a `data "external"` block runs one at plan time, and `init` fetches and runs
 provider binaries — but through the configuration and the working directory
 rather than through a flag anyone typed, and AGENTS.md § Infrastructure requires
-running `plan` and `validate`. A guard reading a command line cannot separate
+running `plan` (and `validate`, after `init -backend=false`). A guard reading a command line cannot separate
 that from the intended use. Naming it is the alternative to a guard that claims
 a surface it does not cover.
 
