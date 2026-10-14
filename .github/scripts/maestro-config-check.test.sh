@@ -468,7 +468,12 @@ check "doctor: a list held as a string counts as empty" \
 d=$(fixture doc-bad-yaml); printf 'a: [unclosed\n' > "$d/.maestro.yml"
 out=$(doctor "$d"); rc=$?
 check "doctor: invalid YAML prints a cross line, exit 1" \
-    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml is not a YAML mapping: " <<<"$out"'
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml cannot be read as YAML: " <<<"$out"'
+
+d=$(fixture doc-empty); : > "$d/.maestro.yml"
+out=$(doctor "$d"); rc=$?
+check "doctor: an empty .maestro.yml says it is empty, exit 1" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml is empty$" <<<"$out"'
 
 d=$(fixture doc-not-mapping); printf -- '- a\n- b\n' > "$d/.maestro.yml"
 out=$(doctor "$d"); rc=$?
