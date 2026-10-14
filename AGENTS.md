@@ -709,6 +709,14 @@ A suite can pass on a Mac and fail on CI's Ubuntu runner, so on a Mac
 never falls back to the native run, which would report green over the check that
 did not run (`docs/decisions.md`).
 
+**A silent harness is not a hung one.** One `make harness-linux` on
+2026-10-14 (Apple-silicon Mac, Docker) printed 195s for its slowest suite,
+`AGENT_REGRESSIONS_SHARD=0/4 python3 .github/workflows/agent-regressions.test.py`.
+While the suites run, `run-parallel` prints a progress line to stderr every
+`RUN_PARALLEL_PROGRESS` seconds (default 60, `0` for none). An interrupted
+`make harness` keeps its logs and prints their directory, except off Linux,
+where `harness-linux`'s container takes them with it.
+
 **`make all` runs once per commit, at step 7, on the tree being committed** —
 not at step 3, not after each review fix. That is the run of record: a gate that
 passed before docs, review fixes or a rebase verified a tree that no longer

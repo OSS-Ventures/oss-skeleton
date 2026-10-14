@@ -5,6 +5,19 @@
 set -u
 RUN="$(cd "$(dirname "$0")" && pwd)/run-parallel"
 passed=0; failed=0
+# An interrupt keeps its log directory: every run-parallel here makes it under
+# this suite's own TMPDIR, so nothing is left in the caller's.
+OWN_TMP=$(mktemp -d)
+export TMPDIR="$OWN_TMP"
+trap 'rm -rf "$OWN_TMP"' EXIT
+# stays_quiet <file> <seconds>: true when nothing more is written to <file>
+# over that long. It watches the symptom a leaked progress loop has — stderr
+# still being written — rather than listing processes by name.
+stays_quiet() {
+    local before; before=$(wc -c <"$1")
+    sleep "$2"
+    [ "$(wc -c <"$1")" = "$before" ]
+}
 check() {
     if eval "$2"; then echo "  ok   $1"; passed=$((passed + 1)); else echo "  FAIL $1"; failed=$((failed + 1)); fi
 }
@@ -73,6 +86,57 @@ kill -HUP "$runner"; wait "$runner"; rc=$?
 sleep 4
 check "a hang-up exits 130 and stops the commands" '[ $rc = 130 ] && [ ! -e "$tmp/late" ]'
 rm -rf "$tmp"
+
+# Progress: a silent run of minutes reads as a hang. A line on stderr every
+# RUN_PARALLEL_PROGRESS seconds (60 by default, 0 for none) names how many
+# have finished and what still runs; stdout keeps its ok/FAIL form. The held
+# command waits on a release file, so the line is read while it still runs,
+# whatever the host's load.
+t=$(mktemp -d); errf="$t/err"; outf="$t/out"
+RUN_PARALLEL_PROGRESS=1 bash "$RUN" "true" "touch '$t/started'; while [ ! -e '$t/release' ]; do sleep 0.1; done" >"$outf" 2>"$errf" &
+runner=$!
+for _ in $(seq 1 300); do grep -q "progress 1/2" "$errf" 2>/dev/null && break; sleep 0.1; done
+touch "$t/release"; wait "$runner"; rc=$?
+check "a long run prints a progress line on stderr naming what still runs" '[ $rc = 0 ] && grep "progress 1/2" "$errf" | grep -q "touch"'
+check "…and stdout holds only the ok lines, as before" '[ "$(wc -l <"$outf" | tr -d " ")" = 2 ] && [ "$(grep -c "^  ok " "$outf")" = 2 ]'
+check "…and no progress line follows a normal exit" 'stays_quiet "$errf" 2.5'
+RUN_PARALLEL_PROGRESS=0 bash "$RUN" "sleep 2" >"$outf" 2>"$errf"; rc=$?
+check "RUN_PARALLEL_PROGRESS=0 prints no progress line (must remain allowed)" '[ $rc = 0 ] && [ ! -s "$errf" ]'
+rm -rf "$t"
+
+# A normal exit leaves no log directory behind.
+tmpd=$(mktemp -d)
+TMPDIR="$tmpd" RUN_PARALLEL_PROGRESS=1 bash "$RUN" "sleep 2" >/dev/null 2>&1
+check "a normal exit removes its log directory" '[ -z "$(ls -A "$tmpd")" ]'
+rm -rf "$tmpd"
+
+# An interrupt keeps the logs and says where, so a killed run can be read, and
+# stops the progress line with the rest.
+tmpd=$(mktemp -d); outf="$tmpd/out"; errf="$tmpd/err"
+TMPDIR="$tmpd" RUN_PARALLEL_PROGRESS=1 bash "$RUN" "echo inlog; touch '$tmpd/a'; sleep 5" >"$outf" 2>"$errf" &
+runner=$!
+for _ in $(seq 1 600); do [ -e "$tmpd/a" ] && grep -q progress "$errf" 2>/dev/null && break; sleep 0.1; done
+kill -TERM "$runner"; wait "$runner"; rc=$?
+dir=$(grep 'interrupted' "$outf" | grep -o '/[^ ]*$' | head -1)
+check "an interrupt names its log directory, and it exists" '[ $rc = 130 ] && [ -n "$dir" ] && [ -d "$dir" ]'
+check "…holding the running command's log" '[ -n "$dir" ] && grep -qF inlog "$dir"/0.log'
+check "…and no progress line follows it" 'stays_quiet "$errf" 2.5'
+rm -rf "$tmpd"
+
+# SIGKILL runs no trap: the progress line must still stop on its own, or it
+# would loop forever and hold the caller's stderr pipe open.
+tmpd=$(mktemp -d); errf="$tmpd/err"
+# The held command is bounded, so no path through this case — a regression,
+# a host too slow to print a line — can leave it holding the suite open.
+RUN_PARALLEL_PROGRESS=1 bash "$RUN" "for _ in \$(seq 1 300); do [ -e '$tmpd/release' ] && break; sleep 0.1; done" >/dev/null 2>"$errf" &
+runner=$!
+for _ in $(seq 1 300); do grep -q progress "$errf" 2>/dev/null && break; sleep 0.1; done
+grep -q progress "$errf" && kill -KILL "$runner"; killed=$?
+[ "$killed" = 0 ] || touch "$tmpd/release"
+wait "$runner" 2>/dev/null
+sleep 1.5
+check "a SIGKILLed run's progress line stops within seconds" '[ $killed = 0 ] && stays_quiet "$errf" 2.5'
+touch "$tmpd/release"; sleep 0.5; rm -rf "$tmpd"
 
 echo "  $passed passed, $failed failed"
 [ "$failed" = 0 ]
