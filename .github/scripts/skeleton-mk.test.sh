@@ -40,7 +40,7 @@ fixture() {
 # watchdog. Sets rc (124 on a kill) and out (stdout and stderr).
 inner() {
     local dir=$1; shift
-    out=$(cd "$dir" && env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEOVERRIDES -u PARALLEL \
+    out=$(cd "$dir" && env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEOVERRIDES -u PARALLEL -u DOCTOR_HOOK \
         python3 -c '
 import os, signal, subprocess, sys
 p = subprocess.Popen(sys.argv[2:], start_new_session=True)
@@ -291,6 +291,89 @@ if bash "$HERE/is-skeleton" "$ROOT"; then
 else
     echo "  skip the shipped Makefile's pins: not the skeleton's own checkout"
 fi
+
+# make help: a target with a `## name: description` line is listed with it, one
+# without is not.
+fixture helped "include skeleton.mk
+PARALLEL = a
+## a: the documented one
+a:
+	@echo ran-a
+undocumented:
+	@echo ran-u
+## build.web_2: a dotted one
+build.web_2:
+	@echo ran-d
+"
+inner "$TMP/helped" help
+check "make help lists a target that has a ## line, with its description" \
+    '[ "$rc" = 0 ] && grep -qE "^a +the documented one" <<<"$out"'
+check "…and omits a target that has none (must remain allowed to exist)" '! grep -q "undocumented" <<<"$out"'
+check "…and lists skeleton.mk's own documented targets" 'grep -qE "^doctor " <<<"$out"'
+check "…and a dotted target name, which the gate accepts too" 'grep -qE "^build\.web_2 +a dotted one" <<<"$out"'
+
+# DOCTOR_HOOK is never exported: a project's failing hook must not reach any
+# other recipe — make harness runs this suite's own doctor fixtures.
+fixture unexported "include skeleton.mk
+PARALLEL = a
+DOCTOR_HOOK = exit 1
+probe:
+	@echo \"[\$\$DOCTOR_HOOK]\"
+"
+inner "$TMP/unexported" probe
+check "a project's DOCTOR_HOOK does not reach another recipe's environment" '[ "$rc" = 0 ] && grep -qx "\[\]" <<<"$out"'
+
+# doctor and DOCTOR_HOOK. A clean fixture passes every check doctor makes of its
+# own — a git repo with core.hooksPath set, a settings.json naming the
+# secret-dump guard, a CLAUDE.md importing @AGENTS.md, a codex-run that passes —
+# so the exit code is the hook's alone. It needs jq, as doctor does.
+fixture hooked "include skeleton.mk
+PARALLEL = a
+$TARGETS"
+(
+    cd "$TMP/hooked" || exit 1
+    git init -q . && git config core.hooksPath .githooks
+    mkdir -p .claude/bin
+    printf '{"hooks": "block-secret-dump.py"}\n' > .claude/settings.json
+    printf '#!/bin/sh\nexit 0\n' > .claude/bin/codex-run; chmod +x .claude/bin/codex-run
+    printf '@AGENTS.md\n' > CLAUDE.md
+)
+# PyYAML is the one dependency a host may lack; a shim answers its import check
+# and runs the real python3 for everything else, so this case needs only jq.
+mkdir -p "$TMP/shim"
+REAL_PY=$(command -v python3)
+printf '#!/bin/sh\ncase "$*" in *"import yaml"*) exit 0;; esac\nexec "%s" "$@"\n' "$REAL_PY" > "$TMP/shim/python3"
+chmod +x "$TMP/shim/python3"
+export PATH="$TMP/shim:$PATH"
+inner "$TMP/hooked" doctor
+if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
+    check "doctor with DOCTOR_HOOK unset passes a clean clone as before" 'true'
+    inner "$TMP/hooked" doctor DOCTOR_HOOK='echo "· hook ran"; exit 0'
+    check "a hook that exits 0 does not fail doctor, and its output is shown" \
+        '[ "$rc" = 0 ] && grep -q "· hook ran" <<<"$out" && grep -q "clone is set up" <<<"$out"'
+    inner "$TMP/hooked" doctor DOCTOR_HOOK='echo "✗ deps missing"; exit 1'
+    check "a hook that exits 1 fails doctor, and its output is shown" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "✗ deps missing" <<<"$out" && ! grep -q "clone is set up" <<<"$out"'
+    inner "$TMP/hooked" doctor DOCTOR_HOOK='[ -n "$$HOOK_TEST_UNSET" ] || { echo "✗ var unset"; exit 1; }'
+    check "a hook reading a shell variable written \$\$ sees it, and fails when it is unset" \
+        '[ "$rc" != 0 ] && grep -q "✗ var unset" <<<"$out"'
+    inner "$TMP/hooked" doctor HOOK_TEST_SET=yes DOCTOR_HOOK='[ -n "$$HOOK_TEST_SET" ] || { echo "✗ var unset"; exit 1; }'
+    check "…and passes when it is set (must remain allowed)" '[ "$rc" = 0 ] && ! grep -q "✗ var unset" <<<"$out"'
+    inner "$TMP/hooked" doctor DOCTOR_HOOK='set -e; false; echo continued'
+    check "a hook's own set -e holds: a failing command stops it and fails doctor" \
+        '[ "$rc" != 0 ] && ! grep -q continued <<<"$out" && grep -q "✗ DOCTOR_HOOK exited non-zero" <<<"$out"'
+    inner "$TMP/hooked" doctor DOCTOR_HOOK='echo "unterminated'
+    check "a hook that does not parse fails alone: doctor still reports it" \
+        '[ "$rc" != 0 ] && grep -q "✗ DOCTOR_HOOK exited non-zero" <<<"$out"'
+    inner "$TMP/hooked" doctor DOCTOR_HOOK="echo 'it''s a,b (c)'"
+    check "a hook with quotes, a comma and parentheses runs as written (must remain allowed)" \
+        '[ "$rc" = 0 ] && grep -q "its a,b (c)" <<<"$out"'
+else
+    check "doctor passes the clean fixture (needs jq here): $out" 'false'
+fi
+inner "$TMP/filled" doctor DOCTOR_HOOK='echo "· hook ran"; exit 0'
+check "a hook runs even when doctor's own checks fail, and does not change that outcome" \
+    '[ "$rc" != 0 ] && grep -q "· hook ran" <<<"$out"'
 
 echo "skeleton-mk: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

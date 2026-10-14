@@ -22,8 +22,12 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **What CI gates** (pipeline step 3): `<which workflow, which trigger, what it skips>`
 - **Coverage threshold** (§ TDD): `<vitest coverage.thresholds | pytest --cov-fail-under=80 | go test -coverprofile + threshold check | …>`
 - **Cannot get wrong** (§ full-review threshold): `<auth, payments, migrations — whatever this project cannot get wrong>`
-- **Decisions doc**: `<docs/project-decisions.md>` — this project's history, under the rule in § Docs map
+- **Decisions doc**: `<docs/history.md>` — this project's history, under the rule in § Docs map
 - **Infrastructure doc**: `<docs/infrastructure.md>` — what is managed where, the deploy contract, rollback, and every resource deliberately left out of Terraform
+- **Operational gotchas**: `<docs/operational-gotchas.md>` — states that look green while broken (a gate passing over skipped tests, a stale cache, a service that answers but is misconfigured), each with how to notice it and the remedy
+- **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>`
+
+The docs named here and in the table below are examples and do not exist in a fresh copy: create each doc the project needs, and delete the rows and fields it does not.
 
 ### Project docs
 
@@ -131,6 +135,7 @@ nothing else says so. `✗` lines are blocking and fail it, make exiting 2; `·`
 lines are informational and leave it passing — among them a filled gate whose
 `.skeleton/project.json` `base` and `gate` profiles install nothing, so CI
 would run `make all` on a bare runner (§ Port the skeleton into a project).
+A project adds its own checks with `DOCTOR_HOOK` in its Makefile: when non-empty, `doctor` runs it as its own `sh -c` program after its own checks — make reads it first, so a shell `$` is written `$$`, a `#` ends it, and it stays on one line, a longer check going in a script it names — the hook prints its own `✗` and `·` lines, and a non-zero exit fails `doctor` like any `✗`.
 
 It asks `codex-run check` rather than `command -v codex`, so the answer is the
 launcher's own version floor and cannot drift from it — a CLI that is present
@@ -665,7 +670,7 @@ repo cares most about preventing.
 **Two files, two owners.** The `Makefile` is the project's: `PARALLEL` and the
 step targets below, each a placeholder until filled in. It includes
 `skeleton.mk`, which is the skeleton's and holds the machinery — `all`,
-`gate-ready`, `gate-targets`, `gate-unit`, `doctor`, `harness`, `harness-linux`,
+`gate-ready`, `gate-targets`, `gate-unit`, `doctor`, `help`, `harness`, `harness-linux`,
 `skeleton-render`, the `lot` targets of step 1 and the two repository checks
 below — so a sync updates it without touching a project command.
 
@@ -681,6 +686,7 @@ below — so a sync updates it without touching a project command.
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
+| Help     | `make help` — not part of the gate: lists every target with a `## target: description` comment, in `skeleton.mk` and the `Makefile` |
 | Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` and `agent-implement.yml` from `.skeleton/project.json` (§ Port the skeleton into a project); `make harness` fails while they differ from what it renders |
 | **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness under Linux as shipped |
 
@@ -768,6 +774,12 @@ Rules:
 - **A skipped integration suite never reads as green.** The test command, when
   integration tests need a database refuses an empty database URL, rather than
   skipping the tests and reporting a passing gate over code that never ran.
+- **An end-to-end suite, if the project has one, runs outside `make all`, asserts
+  against data it seeds itself (no literal dates), and must be green on the
+  default branch.** An external orchestrator's QA step, or any reviewer, runs it
+  against every change, and a suite already red there fails every change for
+  nothing. Run it in CI or nightly from the start, or keep a named quarantine
+  list that § Project's E2E suite points to.
 - **Integration tests seed their own rows and never borrow existing ones.** A
   test that depends on whatever the database already holds passes on one
   machine and fails on the next.
