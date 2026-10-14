@@ -22,6 +22,7 @@ mkdir -p "$BODIES"
 repo() {  # fresh repo at $REPO
     rm -rf "$REPO"; mkdir -p "$REPO"
     git -C "$REPO" init -q
+    mkdir -p "$REPO/.github"; : > "$REPO/.github/agent-integrator-paths"
 }
 put() { mkdir -p "$(dirname "$REPO/$1")"; printf '%s\n' "$2" > "$REPO/$1"; }
 commit() {
@@ -126,7 +127,72 @@ body b '- src/ab/' '' '' ''
 run "$BODIES/a.md" "$BODIES/b.md"
 check "sibling names sharing a prefix are allowed" eq "$RC" 0
 
+echo "spec-audit: the committed tree, not the local disk"
+repo; put src/old.py "x"; put db/seed.sql "create table n (id int);"; commit
+body a '- Src/Old.py' '' '' ''
+run "$BODIES/a.md"
+check "an owned path differing from the tracked one only in case is refused" refused
+body a '- src/old.py' '- DB/SEED.sql' '' ''
+run "$BODIES/a.md"
+check "a read path differing only in case is refused" refused
+put src/untracked.py "x"
+body a '- src/untracked.py' '' '' ''
+run "$BODIES/a.md"
+check "an untracked file on disk does not exist for a lot" refused
+put db/seed.sql "depends_on"
+body a '- src/old.py' '- db/seed.sql' '' "$SEAM"
+run "$BODIES/a.md"
+check "a seam symbol only in an uncommitted edit is refused" refused
+commit; run "$BODIES/a.md"
+check "…and allowed once committed" eq "$RC" 0
+body a '- src/old.py' '- db/seed.sql' '' '- exists: `depends_on` in `DB/Seed.sql`'
+run "$BODIES/a.md"
+check "a seam path is matched against Owns and Reads by its exact spelling" has "not one of this lot"
+
+echo "spec-audit: lots and sections"
+body a '- src/old.py' '- src/made/' '' ''
+body b '- src/made/' '' '- src/made/x.py' ''
+run "$BODIES/a.md" "$BODIES/b.md"
+check "a read directory another lot creates a file in is allowed" eq "$RC" 0
+printf '## Brief\n\n### Owns:\n- src/nonexistent.py\n' > "$BODIES/c.md"
+run "$BODIES/c.md"
+check "a lot with no ### Owns section is refused, as the lane refuses it" refused
+check "…saying so" has "no \`### Owns\`"
+
+echo "spec-audit: seam tag spellings"
+body a '- src/old.py' '- db/seed.sql' '' '- **exists:** `nothere` in `db/seed.sql`'
+run "$BODIES/a.md"
+check "a bold exists: tag is read" refused
+body a '- src/old.py' '- db/seed.sql' '' '- Exists: `nothere` in `db/seed.sql`'
+run "$BODIES/a.md"
+check "a capitalised Exists: tag is read" refused
+body a '- src/old.py' '- db/seed.sql' '' '- **exists:** `depends_on` in `db/seed.sql`'
+run "$BODIES/a.md"
+check "…and allowed when the symbol is there" eq "$RC" 0
+
+echo "spec-audit: pathspec magic"
+repo; put src/old.py x; put ':x.py' "other"; put x.py "magicsym"; commit
+body a '- src/old.py' '- :x.py' '' '- exists: `magicsym` in `:x.py`'
+run "$BODIES/a.md"
+check "a leading : is a literal file name, not pathspec magic" refused
+repo; put src/old.py x; put ':x.py' "magicsym"; put x.py "other"; commit
+run "$BODIES/a.md"
+check "…so the symbol in the file named :x.py is found" eq "$RC" 0
+
+echo "spec-audit: integrator paths"
+repo; put src/routes/a.py x; put src/routesx.py x; put .github/agent-integrator-paths "src/routes/"; commit
+body a '- src/routes/a.py' '' '' ''
+run "$BODIES/a.md"
+check "an owned path inside an integrator directory is refused" refused
+body a '- src/routesx.py' '' '' ''
+run "$BODIES/a.md"
+check "…and a sibling sharing its prefix is allowed" eq "$RC" 0
+git -C "$REPO" rm -q .github/agent-integrator-paths; commit
+run "$BODIES/a.md"
+check "a missing integrator list is a usage error, as the lane fails on it" eq "$RC" 2
+
 echo "spec-audit: invocation"
+repo; put src/a/b.py x; commit
 body a '- src/a/b.py' '' '' ''
 OUT=$(cd "$REPO/src/a" && "$AUDIT" ../../../bodies/a.md 2>&1); RC=$?
 check "it runs from a subdirectory of the checkout, with a relative body path" eq "$RC" 0
