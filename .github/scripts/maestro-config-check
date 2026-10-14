@@ -71,7 +71,9 @@ import unicodedata
 try:
     import yaml
 except ImportError:
-    sys.exit("maestro-config-check needs PyYAML (pip install pyyaml); refusing to report green with no checks run")
+    # Left unset so --doctor can say PyYAML is missing; the default mode
+    # refuses in main().
+    yaml = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CONFIG = ".maestro.yml"
@@ -514,7 +516,57 @@ def problems_of(config):
     return problems
 
 
+def doctor_lines(config):
+    """(line, is_failure) for what a filled .maestro.yml leaves silent. A value
+    of the wrong type counts as missing: the default mode refuses it by name."""
+    def listed(value):
+        return isinstance(value, list) and bool(value)
+    epic = config.get("epic")
+    epic = epic if isinstance(epic, dict) else {}
+    lines = []
+    if not listed(config.get("write_paths")):
+        lines.append(("✗ .maestro.yml write_paths is empty — Maestro refuses it, and no run can write anything", True))
+    if not listed(epic.get("integrator_paths")):
+        lines.append(("· .maestro.yml epic.integrator_paths is empty — a registry file two lots add to fails the "
+                      "change (docs/maestro.md)", False))
+    if epic.get("enabled") is not True:
+        lines.append(("· .maestro.yml epic.enabled is off — an epic /specify files is built as one issue", False))
+    if not listed(config.get("ui_paths")):
+        lines.append(("· .maestro.yml ui_paths is empty — the mount gate is off (docs/maestro.md)", False))
+    return lines
+
+
+def doctor():
+    """The lines `make doctor` prints about .maestro.yml; exit 1 on a cross line."""
+    if not os.path.isfile(at(CONFIG)):
+        print("· no .maestro.yml — this project does not use Maestro (docs/maestro.md)")
+        return 0
+    if yaml is None:
+        print("· .maestro.yml not read: PyYAML missing")
+        return 0
+    try:
+        config = yaml.safe_load(read_text(CONFIG))
+    except (yaml.YAMLError, Unreadable) as error:
+        print("✗ .maestro.yml is not a YAML mapping: %s" % " ".join(str(error).split())[:120])
+        return 1
+    if not isinstance(config, dict):
+        print("✗ .maestro.yml is not a YAML mapping: it holds a %s" % type(config).__name__)
+        return 1
+    project = config.get("project")
+    if isinstance(project, str) and PLACEHOLDER.match(project):
+        print("· .maestro.yml is the unfilled template — the project is not onboarded onto Maestro (docs/maestro.md)")
+        return 0
+    lines = doctor_lines(config)
+    for line, _ in lines:
+        print(line)
+    return 1 if any(failure for _, failure in lines) else 0
+
+
 def main():
+    if "--doctor" in sys.argv[1:]:
+        return doctor()
+    if yaml is None:
+        sys.exit("maestro-config-check needs PyYAML (pip install pyyaml); refusing to report green with no checks run")
     path = at(CONFIG)
     if not os.path.isfile(path):
         print(SKIP + "no .maestro.yml at the root, so this project does not use Maestro")

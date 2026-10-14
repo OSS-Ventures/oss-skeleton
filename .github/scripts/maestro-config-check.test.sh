@@ -424,5 +424,69 @@ d=$(fixture epic-lowered); fill "$d" 'c["epic"].update(max_lots=8, concurrency=2
 out=$(run "$d"); rc=$?
 check "lowering max_lots and concurrency still passes: Maestro allows only lowering" '[ $rc = 0 ] || { echo "$out"; false; }'
 
+# --- --doctor: the lines `make doctor` prints ----------------------------
+doctor() { (cd / && python3 "$1/.github/scripts/maestro-config-check" --doctor) 2>&1; }
+# PyYAML made unimportable without touching the script: a runner that blocks
+# the module, then runs the script as __main__ (-I would ignore PYTHONPATH).
+cat > "$TMP/no-yaml.py" <<'PY'
+import runpy, sys
+sys.modules["yaml"] = None
+script = sys.argv[1]
+sys.argv = [script] + sys.argv[2:]
+runpy.run_path(script, run_name="__main__")
+PY
+
+d=$(fixture doc-absent); rm "$d/.maestro.yml"
+out=$(doctor "$d"); rc=$?
+check "doctor: no .maestro.yml is one dot line, exit 0" \
+    '[ $rc = 0 ] && [ "$out" = "· no .maestro.yml — this project does not use Maestro (docs/maestro.md)" ]'
+
+d=$(fixture doc-unfilled)
+out=$(doctor "$d"); rc=$?
+check "doctor: the unfilled template is one dot line, exit 0" \
+    '[ $rc = 0 ] && [ "$(wc -l <<<"$out")" -eq 1 ] && grep -q "^· .maestro.yml is the unfilled template" <<<"$out"'
+
+d=$(fixture doc-empty-write); fill "$d" 'c["write_paths"] = []'
+out=$(doctor "$d"); rc=$?
+check "doctor: a filled file with empty write_paths prints a cross line, exit 1" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml write_paths is empty — Maestro refuses it" <<<"$out"'
+
+d=$(fixture doc-quiet-gaps); fill "$d" 'c["epic"].update(enabled=False, integrator_paths=[])'
+out=$(doctor "$d"); rc=$?
+check "doctor: empty integrator_paths, epic off and no ui_paths are three dot lines, exit 0" \
+    '[ $rc = 0 ] && [ "$(wc -l <<<"$out")" -eq 3 ] && grep -q "^· .maestro.yml epic.integrator_paths is empty" <<<"$out" && grep -q "^· .maestro.yml epic.enabled is off" <<<"$out" && grep -q "^· .maestro.yml ui_paths is empty" <<<"$out" && ! grep -q "✗" <<<"$out"'
+
+d=$(fixture doc-full); fill "$d" 'c["ui_paths"] = ["src/ui/"]'
+out=$(doctor "$d"); rc=$?
+check "doctor: a fully set file prints nothing, exit 0" '[ $rc = 0 ] && [ -z "$out" ]'
+
+d=$(fixture doc-wrong-type); fill "$d" 'c["write_paths"] = "src/"; c["ui_paths"] = "src/ui/"'
+out=$(doctor "$d"); rc=$?
+check "doctor: a list held as a string counts as empty" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml write_paths is empty" <<<"$out" && grep -q "^· .maestro.yml ui_paths is empty" <<<"$out"'
+
+d=$(fixture doc-bad-yaml); printf 'a: [unclosed\n' > "$d/.maestro.yml"
+out=$(doctor "$d"); rc=$?
+check "doctor: invalid YAML prints a cross line, exit 1" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml is not a YAML mapping: " <<<"$out"'
+
+d=$(fixture doc-not-mapping); printf -- '- a\n- b\n' > "$d/.maestro.yml"
+out=$(doctor "$d"); rc=$?
+check "doctor: a YAML list is not a mapping, exit 1" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml is not a YAML mapping: " <<<"$out"'
+
+d=$(fixture doc-no-yaml); fill "$d"
+out=$(cd / && python3 "$TMP/no-yaml.py" "$d/.github/scripts/maestro-config-check" --doctor 2>&1); rc=$?
+check "doctor: without PyYAML is one dot line, exit 0" \
+    '[ $rc = 0 ] && [ "$out" = "· .maestro.yml not read: PyYAML missing" ]'
+out=$(cd / && python3 "$TMP/no-yaml.py" "$d/.github/scripts/maestro-config-check" 2>&1); rc=$?
+check "default mode without PyYAML still refuses with its own text, exit 1" \
+    '[ $rc = 1 ] && grep -q "^maestro-config-check needs PyYAML" <<<"$out"'
+
+d=$(fixture doc-default-unchanged)
+out=$(run "$d"); rc=$?
+check "default mode on the unfilled template is unchanged: the skip line" \
+    '[ $rc = 0 ] && [ "$out" = "  skip maestro-config-check: .maestro.yml is the unfilled template (\`project\` is a placeholder), so its lists are not checked until it is filled in" ]'
+
 echo "maestro-config-check: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
