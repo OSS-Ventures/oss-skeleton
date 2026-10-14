@@ -1020,6 +1020,13 @@ boundary: anyone who is the invoking user can run `terraform apply` directly,
 and no hook blocks that — `tf-apply` is the path worth taking, not a wall. It
 cannot establish that the human read the diff, and a destroy *plan* needs no
 dialog: the confirmation of § Commands bites on `run`, which always prompts.
+**A direct infrastructure write always prompts, whatever a project allows**:
+`apply`, `destroy`, `import`, `state rm|mv|push`, `tf-apply run` and the raw
+cloud CLIs are ask and prompt rules, and `make harness` checks they are there
+(`docs/guards.md` § Infrastructure writes prompt, with what they do not
+cover). **The real boundary is whoever holds the production credentials and
+the right to apply** — a human, or a CI job with its own approval — never the
+agent's permission rules.
 What it refuses and why, what Terraform itself covers — measured: the
 workspace, a second apply, a cold plan, the directory — and how it keeps and
 reaps cleartext plans: `docs/terraform.md`.
@@ -1286,7 +1293,7 @@ over. **Never a sub-agent that shells out to a generic Codex turn for a review**
 a free-form run used as a review loses the diff scope and the verdict, which is
 also why this repo does not drive Codex over MCP at all.
 
-`.codex/rules/default.rules` mirrors the allowlist in `.claude/settings.json`:
+`.codex/rules/default.rules` mirrors the allowlist and the ask rules in `.claude/settings.json`:
 the skeleton's rules between `# skeleton:begin` and `# skeleton:end`, which the
 sync replaces, and the project's own below the end marker. **Keep the project's
 half in step with its own `permissions.allow`** — a permission granted on one
