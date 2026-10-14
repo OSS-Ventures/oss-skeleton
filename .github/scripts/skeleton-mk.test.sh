@@ -32,6 +32,7 @@ fixture() {
     cp "$ROOT/skeleton.mk" "$TMP/$1/skeleton.mk"
     mkdir -p "$TMP/$1/.github/scripts"
     cp "$ROOT/.github/scripts/claude-md-imports" "$TMP/$1/.github/scripts/"
+    cp "$ROOT/.github/scripts/gate-rules.awk" "$TMP/$1/.github/scripts/"
     printf '%s' "$2" > "$TMP/$1/Makefile"
 }
 
@@ -74,8 +75,19 @@ fixture filled "include skeleton.mk
 PARALLEL = a b
 $TARGETS"
 
+# gate.yml reads every gate-ready refusal as "unfilled: skip make all", so
+# gate-ready refusing a broken PARALLEL would turn CI green over it. It answers
+# placeholders only, and leaves a broken PARALLEL to `all`: CI red, never green.
+ci_red_not_skipped() {
+    inner "$TMP/$1" -s gate-ready
+    check "$1: make gate-ready lets CI run make all (exit 0, no skip)" '[ "$rc" = 0 ]'
+    inner "$TMP/$1" -s all
+    check "$1: …and make all fails on it, so CI goes red" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+}
+
 for case in empty blank undefined; do
-    for target in all gate-ready gate-targets gate-unit; do
+    ci_red_not_skipped "$case"
+    for target in all gate-targets gate-unit; do
         inner "$TMP/$case" -s "$target"
         check "$case PARALLEL: make $target is refused, non-zero, and names the fix" \
             '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$EMPTY_MSG" <<<"$out"'
@@ -87,7 +99,8 @@ for case in empty blank undefined; do
         '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "✗ $EMPTY_MSG" <<<"$out"'
 done
 
-for target in all gate-ready gate-targets gate-unit; do
+ci_red_not_skipped self
+for target in all gate-targets gate-unit; do
     inner "$TMP/self" -s "$target"
     check "PARALLEL naming all: make $target is refused rather than run itself" \
         '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "PARALLEL names all" <<<"$out"'
@@ -105,7 +118,8 @@ fixture path "include skeleton.mk
 PARALLEL = web/lint
 $TARGETS"
 for case in assign flag path; do
-    for target in all gate-ready gate-targets; do
+    ci_red_not_skipped "$case"
+    for target in all gate-targets; do
         inner "$TMP/$case" -s "$target"
         check "PARALLEL holding $case: make $target is refused as not a plain target name" \
             '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "not a plain target name" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
@@ -262,6 +276,144 @@ check "a Makefile with placeholders: make gate-targets lists its PARALLEL" \
 inner "$TMP/placeholder" -s gate-ready
 check "a Makefile with placeholders: make gate-ready is unready on the one PARALLEL runs, not on PARALLEL" \
     '[ "$rc" != 0 ] && grep -q "still placeholders: b$" <<<"$out" && ! grep -q "PARALLEL" <<<"$out"'
+
+# A PARALLEL word make has no rule for at all: `make all` fails on it, so CI
+# goes red, and gate-ready, which answers placeholders only, never skips it.
+# A name still in .PHONY with no recipe is not caught: `make all` says "Nothing
+# to be done" and passes — a known bound, kept open for a later design.
+fixture ghost_plain "include skeleton.mk
+PARALLEL = a ghost
+$TARGETS"
+ci_red_not_skipped ghost_plain
+inner "$TMP/ghost_plain" -s all
+check "ghost_plain: make all fails on the name make has no rule for" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "No rule to make target" <<<"$out"'
+# Must remain allowed: a name whose only rule is in skeleton.mk, one in a
+# file the Makefile includes, and an aggregate with prerequisites and no recipe.
+fixture ruled_elsewhere "include skeleton.mk
+include more.mk
+PARALLEL = harness-linux fromfile agg
+agg: fromfile
+$TARGETS"
+printf 'fromfile:\n\t@echo ran-fromfile\n' > "$TMP/ruled_elsewhere/more.mk"
+inner "$TMP/ruled_elsewhere" -s gate-ready
+check "PARALLEL naming a skeleton.mk target, an included file's target and a recipe-less aggregate is ready (must remain allowed)" \
+    '[ "$rc" = 0 ] && [ -z "$out" ]'
+inner "$TMP/ruled_elsewhere" -s gate-targets
+check "…and gate-targets lists them" '[ "$rc" = 0 ] && [ "$(tr "\n" " " <<<"$out")" = "harness-linux fromfile agg " ]'
+
+# The placeholder scan reads rule headers as make does: `::`, `name:dep`,
+# `name :` and several targets on one header.
+fixture headers "include skeleton.mk
+PARALLEL = dc dep sp m1 m2 filled last
+dc::
+	\$(call todo,<dc cmd>)
+dep:filled
+	\$(call todo,<dep cmd>)
+sp :
+	@echo ran-sp
+m1 m2:
+	@echo ran-m
+filled:
+	@echo ran-filled
+last:
+	\$(call todo,<last cmd>)
+"
+inner "$TMP/headers" -s gate-ready
+check "gate-ready is unready on exactly the placeholders: a :: header, a name:dep header and the target after the filled ones" \
+    '[ "$rc" != 0 ] && grep -q "still placeholders: dc dep last$" <<<"$out"'
+check "…and does not charge a filled target (name :, a b:) with a placeholder" \
+    '! grep -qE "sp|m1|m2|filled" <<<"$out"'
+fixture headers_filled "include skeleton.mk
+PARALLEL = sp m1 m2
+sp :
+	@echo ran-sp
+m1 m2:
+	@echo ran-m
+"
+inner "$TMP/headers_filled" -s gate-ready
+check "a gate of filled name : and a b: targets is ready (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
+
+# A placeholder reached through prerequisites keeps the gate unready.
+fixture resolved_todo "include skeleton.mk
+PARALLEL = agg
+agg: half
+half:
+	\$(call todo,<cmd>)
+"
+inner "$TMP/resolved_todo" -s gate-ready
+check "an aggregate reaching a placeholder is unfilled, not ready" \
+    '[ "$rc" != 0 ] && grep -q "still placeholders: agg" <<<"$out"'
+fixture resolved_good "include skeleton.mk
+PARALLEL = agg py-lint
+agg: one two
+one:
+	@echo ran-one
+two:
+	@echo ran-two
+%-lint:
+	@echo ran-\$@
+"
+inner "$TMP/resolved_good" -s gate-ready
+check "an aggregate of filled targets and a pattern-rule target are ready (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
+inner "$TMP/resolved_good" -s all
+check "…and make all runs them" '[ "$rc" = 0 ] && grep -q "^ran-one" <<<"$out" && grep -q "^ran-py-lint" <<<"$out"'
+# A Makefile that reads the gate's answer while it is parsed: the probe's own
+# make sees SKELETON_RULE_SCAN under -q and does not scan again, so this ends.
+fixture parse_read "include skeleton.mk
+PARALLEL = a
+ifneq (\$(UNFILLED_IN_GATE),)
+endif
+a:
+	@echo ran-a
+"
+inner "$TMP/parse_read" -s gate-ready
+check "a Makefile reading UNFILLED_IN_GATE at parse time does not recurse (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
+# make 3.81 puts a long option first in MAKEFLAGS and the letters after it:
+# the guard must still see the scan's -q there.
+inner "$TMP/parse_read" --no-print-directory -s gate-ready
+check "…nor with a long option on the outer make, which make 3.81 lists first" '[ "$rc" = 0 ] && [ -z "$out" ]'
+# Only the placeholder's own form is one: a recipe that names it in passing is
+# a filled target.
+fixture todo_text "include skeleton.mk
+PARALLEL = a
+a:
+	@echo remember to call todo later
+"
+inner "$TMP/todo_text" -s gate-ready
+check "a recipe merely mentioning call todo is filled (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
+# A target make builds through an implicit rule is never resolved by the scan,
+# which runs no goal: it is left to make all, never refused.
+fixture implicit "include skeleton.mk
+PARALLEL = agg
+.PHONY: agg
+agg: gen.check
+%.check:
+	@echo ran-\$@
+"
+inner "$TMP/implicit" -s gate-targets
+check "an aggregate of a pattern-rule target is accepted (must remain allowed)" '[ "$rc" = 0 ] && grep -qx agg <<<"$out"'
+inner "$TMP/implicit" -s all
+check "…and make all runs it" '[ "$rc" = 0 ] && grep -q "^ran-gen.check" <<<"$out"'
+# The scan's recursion guard is honoured only under -q: one left in a caller's
+# environment must not empty the answer, or a placeholder would read as filled.
+fixture leaked "include skeleton.mk
+PARALLEL = b
+b:
+	\$(call todo,<cmd>)
+"
+SKELETON_RULE_SCAN=1 inner "$TMP/leaked" -s gate-ready
+check "SKELETON_RULE_SCAN in the environment does not hide a placeholder from gate-ready" \
+    '[ "$rc" != 0 ] && grep -q "still placeholders: b" <<<"$out"'
+# Reading the rule database runs no recipe: not even a `+` line, which `-n`
+# would have run.
+fixture sidefx "include skeleton.mk
+PARALLEL = s
+s:
+	+@touch side-effect
+"
+inner "$TMP/sidefx" -s gate-ready
+check "make gate-ready runs no recipe of the gate, a + line included" '[ "$rc" = 0 ] && [ ! -e "$TMP/sidefx/side-effect" ]'
 
 # The project's own Makefile, whatever it holds: gate-targets lists exactly
 # what make reads PARALLEL as, and gate-ready either passes silently or names

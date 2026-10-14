@@ -732,7 +732,11 @@ record stays the one on the integrated tree at step 7.
 **`PARALLEL` is the project's whole say over `make all`**, which runs the
 targets it lists at once. It lists plain target names, at least one, and never
 `all`: every target that reads it refuses anything else, naming the fix, and
-`make doctor` reports an unusable one as a `✗`. Put what the gate needs in
+`make doctor` reports an unusable one as a `✗` — every target but `gate-ready`,
+which answers only whether a gate target, or one it reaches, is still a
+placeholder, read off make's own rule database (`make -pq`, which runs no
+recipe). CI reads a `gate-ready` refusal as "unfilled, skip", so a broken
+`PARALLEL` is left to `make all`, and CI goes red on it, never green. Put what the gate needs in
 `PARALLEL`, never in an extension of `all` itself — the lane's final gate runs
 one runner per target `PARALLEL` lists (`docs/agent-loop.md` § The final gate,
 on the default branch being published) and would not run the extension. Move a
