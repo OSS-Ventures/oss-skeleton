@@ -13,6 +13,57 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 command -v jq >/dev/null 2>&1 || { echo "allowlist-reach: needs jq"; exit 0; }
 
+# --check: the ask half of the guard. Report mode above answers what the allowlist
+# reaches; this refuses a tree where an infra write could run without a prompt.
+# Each tool's own matcher does the work (permissions.ask outranks allow in Claude
+# Code, a prompt prefix rule outranks allow in Codex), so this only checks that the
+# rules are present and in force, and never re-implements either matcher.
+# A `terraform -chdir=x apply` is a known residual for Codex, so it is not probed.
+check_mode() {
+    local problems=() entry mode probe want got
+    local required=.skeleton/required-settings.json settings=.claude/settings.json rules=.codex/rules/default.rules
+    while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+        jq -e --arg e "$entry" '(.permissions.ask // []) | index($e)' "$settings" >/dev/null 2>&1 \
+            || problems+=("missing from $settings permissions.ask: $entry")
+    done < <(jq -r '.permissions.ask[]?' "$required" 2>/dev/null)
+    mode=$(jq -r '.permissions.defaultMode // ""' "$settings" 2>/dev/null)
+    [ "$mode" != bypassPermissions ] \
+        || problems+=("$settings defaultMode is bypassPermissions: ask rules do not apply there")
+
+    local codex_note="codex probes ok"
+    if command -v codex >/dev/null 2>&1; then
+        # <want> <probe>: the decision Codex's own policy engine must return.
+        while IFS='|' read -r want probe; do
+            got=$(codex execpolicy check --rules "$rules" $probe 2>/dev/null | jq -r '.decision // "none"' 2>/dev/null)
+            [ "$got" = "$want" ] || problems+=("codex: '$probe' is ${got:-unparsed}, want $want")
+        done <<'PROBES'
+prompt|terraform apply
+prompt|tofu destroy
+prompt|terraform import a b
+prompt|terraform state rm a
+prompt|.claude/bin/tf-apply run sha256:x
+prompt|../.claude/bin/tf-apply run sha256:x
+prompt|gcloud projects list
+prompt|aws s3 ls
+allow|terraform plan
+allow|terraform show
+PROBES
+    else
+        codex_note="skip codex probes: codex is not on PATH"
+    fi
+
+    if [ "${#problems[@]}" -gt 0 ]; then
+        printf 'allowlist-reach --check: %s\n' "${problems[@]}"
+        return 1
+    fi
+    echo "allowlist-reach --check: OK (ask rules present, not bypassed; $codex_note)"
+}
+if [ "${1:-}" = "--check" ]; then
+    check_mode
+    exit $?
+fi
+
 FORMS=(
     'git fetch --upload-pack=CMD ./repo'
     'git fetch --upl=CMD ./repo'

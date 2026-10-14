@@ -180,6 +180,7 @@ HARNESS_SUITES = \
 	"bash .claude/bin/codex-run.test.sh" \
 	"bash .claude/bin/tf-apply.test.sh" \
 	"bash .claude/bin/allowlist-reach.test.sh" \
+	"bash .claude/bin/allowlist-reach --check" \
 	"bash .claude/bin/docs-check.test.sh" \
 	"bash .claude/bin/lot.test.sh" \
 	"bash .github/workflows/agent-workflows.test.sh" \
