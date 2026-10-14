@@ -368,6 +368,19 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
     inner "$TMP/hooked" doctor DOCTOR_HOOK="echo 'it''s a,b (c)'"
     check "a hook with quotes, a comma and parentheses runs as written (must remain allowed)" \
         '[ "$rc" = 0 ] && grep -q "its a,b (c)" <<<"$out"'
+    # The last line must not read as "done" while a gate target is a placeholder.
+    cp -R "$TMP/hooked" "$TMP/hooked-unfilled"
+    printf 'include skeleton.mk\nPARALLEL = a\na:\n\t$(call todo,<cmd>)\n' > "$TMP/hooked-unfilled/Makefile"
+    inner "$TMP/hooked-unfilled" doctor
+    check "doctor with an unfilled gate target ends saying the gate is not set up, and still exits 0" \
+        '[ "$rc" = 0 ] && tail -n 1 <<<"$out" | grep -q "clone is set up — the gate is not"'
+    printf 'include skeleton.mk\nPARALLEL = build.Web_2\nbuild.Web_2:\n\t$(call todo,<cmd>)\n' > "$TMP/hooked-unfilled/Makefile"
+    inner "$TMP/hooked-unfilled" doctor
+    check "…for a dotted, capitalised placeholder too, the name grammar PARALLEL accepts" \
+        '[ "$rc" = 0 ] && tail -n 1 <<<"$out" | grep -q "clone is set up — the gate is not"'
+    inner "$TMP/hooked" doctor
+    check "…and a filled gate ends with the plain line (must remain allowed)" \
+        '[ "$rc" = 0 ] && [ "$(tail -n 1 <<<"$out")" = "✓ clone is set up" ]'
 else
     check "doctor passes the clean fixture (needs jq here): $out" 'false'
 fi
