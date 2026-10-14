@@ -17,6 +17,112 @@ a Terraform root at any other depth prompts rather than matching, which is the
 safe direction. The `run` line `plan` prints is absolute and works from
 anywhere; `run` is on neither allowlist regardless.
 
+## Layout
+
+A layout that has held up: one root per environment over a shared module, so an
+environment is a directory and a plan is scoped by where it runs.
+
+```text
+terraform/
+  modules/app/            # the shared resources
+  envs/staging/           # a root: backend, provider pins, module call, variables
+  envs/production/
+```
+
+- **A remote backend per environment**, never one state for all of them — a
+  plan in `staging` then cannot touch `production`'s state.
+- **Provider and Terraform versions pinned** in each root (`required_version`,
+  `required_providers` with a version constraint), with `.terraform.lock.hcl`
+  committed so every checkout resolves the same providers.
+- **`init` runs before `plan`.** `tf-apply` runs none, so a first plan in a
+  fresh checkout fails until someone has run `terraform init`.
+
+A root three levels below the repo root needs its own grant pair, since a prefix
+rule cannot hold a path it was not written with. For `terraform/envs/<env>`:
+
+```text
+Bash(../../../.claude/bin/tf-apply plan:*)
+Bash(../../../.claude/bin/tf-apply check:*)
+```
+
+**`plan` and `check` only, never `run`** — `run` always prompts, which is what
+makes the digest confirmation a dialog and not a formality. The skeleton ships
+neither line, because it cannot know a project's depth; add both to
+`.claude/settings.json` `permissions.allow`, and the matching `prefix_rule`
+pair to `.codex/rules/default.rules` below its end marker.
+
+An optional wrapper, for a project with several environments:
+
+```make
+unexport env
+tf-plan: export TF_ENV_NAME := $(or $(value env),staging)
+tf-plan: ## make tf-plan env=staging
+	@LC_ALL=C; case "$$TF_ENV_NAME" in ""|*[!a-z0-9_-]*) echo "env must be [a-z0-9_-] only"; exit 1;; esac; \
+	  test -d "terraform/envs/$$TF_ENV_NAME" || { echo "no such environment: $$TF_ENV_NAME"; exit 1; }; \
+	  terraform -chdir="terraform/envs/$$TF_ENV_NAME" init -input=false && \
+	  cd "terraform/envs/$$TF_ENV_NAME" && ../../../.claude/bin/tf-apply plan -input=false
+```
+
+`$(value env)` takes the value unexpanded and `unexport env` keeps make from
+expanding it on its way into the recipe's environment, so neither
+`env='x"; touch /tmp/pwn; #'` nor `env='$(shell …)'` runs anything: the value
+reaches the shell only as `$$TF_ENV_NAME`, and the first command refuses it. The
+target inits, then hands to `tf-apply plan`; apply stays
+`tf-apply run sha256:<…>` from `terraform/envs/<env>`, never a bare
+`terraform apply`.
+
+## Why the gate runs `fmt` and not `validate`
+
+`make iac` is `terraform fmt -check -recursive` and nothing else. `validate` needs
+`terraform init`, and `init` downloads providers; `init -backend=false` avoids
+the backend credential, so the honest reason is the network round-trip and the
+provider cache, not access. A gate that depends on the network fails for reasons
+unrelated to the change. `validate` stays a free command outside the gate:
+free of consequence, not of cost. `plan` changes nothing either, but needs an
+`init` that reaches the backend, and that prompts.
+
+A missing terraform CLI **fails** `make iac`: a warning exits 0, so CI's job
+and the lane's per-target `gate-unit` runner would report green over a check
+that never ran. `fmt` needs
+the binary and no deploy access, so the argument that a missing CLI should not
+turn the gate red for someone without access does not apply to it.
+
+## Variable files
+
+The skeleton ignores Terraform variable files in both forms, `*.tfvars` and
+`*.tfvars.json`, and treats them as credential paths
+(`docs/secret-dump-guard.md` § `*.tfvars` is guarded), because it cannot know
+what a project keeps in them. The rule underneath: secrets live in the secret
+manager and are read by id, never in a variable file.
+
+A project whose secrets **all** live there, and whose variable files hold only
+identifiers, domains and feature flags, can commit them. A project found that
+ignoring them hid an environment's configuration from the repository: a plan
+from a clean checkout proposed destroying resources, and switching a flag on
+was reviewable nowhere. What a project can do, and only this:
+
+1. Confirm no variable file holds a secret, and that no variable is a secret
+   value — the module reads each by id from the secret manager.
+2. Below the `.gitignore` block's end marker, negate the ignores:
+   `!*.tfvars` and `!*.tfvars.json`. The block itself is the skeleton's, so an
+   edit inside it fails `.skeleton/sync --check`.
+3. Below those, ignore again what must stay local: `*.auto.tfvars` and
+   `*.auto.tfvars.json`, which Terraform loads without being named and so make
+   a convenient place for a personal override. A later pattern wins, and
+   `!*.tfvars` alone would otherwise un-ignore them too.
+4. Record the decision in the project's decisions doc.
+
+**The guards stay in force.** The secret-dump hook
+(`.claude/hooks/block-secret-dump.py`) and the `Read` deny entries for variable
+files are skeleton-owned, and the deny entries are required by
+`.skeleton/required-settings.json`, so a project cannot narrow them. They refuse a Claude Code
+command or `Read` that names a variable file; they do not cover Codex, which runs
+no hooks, nor a repository-wide read such as `rg .`
+(`docs/secret-dump-guard.md` § What it cannot see). Commit only variable files
+that hold nothing secret, and review them as a human.
+Whether a project may carve a per-project exception out of those guards is an
+open upstream question, not a step here.
+
 ## The digest
 
 At the moment a command runs, the only channel to the human is a permission

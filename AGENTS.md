@@ -675,7 +675,7 @@ below — so a sync updates it without touching a project command.
 | Types    | `make types`                   |
 | Tests    | `make test`                    |
 | Coverage | `make coverage`                |
-| IaC      | `make iac` — `fmt -check` + `validate` |
+| IaC      | `make iac` — `terraform fmt -check -recursive` only, and a missing terraform CLI fails it: a warning exits 0, so CI's job and the lane's per-target runner report green over a check that never ran. `validate` needs `init`, which downloads providers, so it stays out of the gate (§ Infrastructure) |
 | Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the regression suite as `HARNESS_SHARDS` shards (default 4; a whole number from 1 to 999 or refused, and no more than the suite has tests, or the surplus shards fail), the Python the skeleton owns — `.py` files and python-shebang scripts, by its lock or manifest, never the project's own — under ruff's default rules when `ruff` is on `PATH` or `HARNESS_RUFF` names one — CI and the `harness-linux` image install a pinned one there — a skip line when neither; native, and the target CI's `harness` job runs |
 | Harness under Linux | `make harness-linux` — `make harness` natively on a Linux host, and elsewhere in a digest-pinned `ubuntu:24.04` container: Docker required on a Mac, a refusal without it |
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
@@ -939,12 +939,18 @@ own.
 
 | Command | Rule |
 | ------- | ---- |
-| `plan`, `validate`, `fmt` | Free — run them, and run `plan` before proposing any change |
+| `fmt` | Free and offline — `terraform fmt -check -recursive`, the one Terraform check in the gate, as `make iac` |
+| `init` | The allowlist grants only the exact `terraform init -backend=false`, and Codex no `init` at all; a bare `init`, which reaches the backend, and every other flag prompt. `-migrate-state`, `-reconfigure` and `-force-copy` re-point or copy state — confirm the exact target with the human first, like `state rm/mv/push`. Terraform's own error text on a changed backend tells you to run two of them |
+| `validate` | Free of consequence, not of cost: needs `terraform init -backend=false`, which downloads providers but needs no backend |
+| `plan` | Needs `init` with the backend, so it reaches the backend and its credentials. Run it before proposing any change |
 | `apply` | **Only through `.claude/bin/tf-apply`** — you plan, the human confirms the digest, you run it. § Applying |
 | `destroy`, `state rm/mv/push` | Confirm the exact target with the human first, then run |
 
-`fmt` and `validate` belong in the gate. State files are never committed and
-never hand-edited — the `state` subcommands exist for that.
+Only `fmt` belongs in the gate: a gate that needs the network fails for reasons
+unrelated to the change, which is how § Gate says a gate becomes one people
+skip. State files are never committed and never hand-edited — the `state`
+subcommands exist for that. Secrets live in the secret manager and are read by
+id, never in a variable file (`docs/terraform.md` § Variable files).
 
 ### Applying
 
@@ -957,6 +963,10 @@ cd terraform
 ../.claude/bin/tf-apply plan            # prints the diff, and a sha256 of the plan
 ../.claude/bin/tf-apply run sha256:<…>  # applies exactly that plan, once
 ```
+
+**Before asking for the confirmation, report what is added, changed, destroyed
+or replaced, naming every destroy and every replace individually** — a count
+("2 to destroy") is not what the human is agreeing to.
 
 **The digest is the whole mechanism**: the human confirms the `run` command
 carrying the digest of the plan whose diff they read, and `run` applies exactly
