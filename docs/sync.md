@@ -35,6 +35,81 @@ next sync would overwrite it anyway. `.skeleton/` is in the lane's write
 boundary, so the model never edits the config its own workflows are rendered
 from.
 
+## `project.json`, field by field
+
+`.skeleton/render` refuses every key this table does not list, at every level
+(`_refuse_unknown`), so it is the whole schema. Keys are JSON paths; a step is
+described in its own rows below the profiles.
+
+| Key | Type | Required | Renders into | Meaning |
+| --- | ---- | -------- | ------------ | ------- |
+| `version` | integer, `1` | yes | nothing | `SCHEMA_VERSION`; any other value is refused |
+| `toolchain` | object | yes | — | holds `profiles` and nothing else |
+| `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES`, and `final` or `fallback` is refused by name (`RETIRED_PROFILES`) |
+| `toolchain.profiles.base` | list of steps | yes (may be `[]`) | the toolchain of every role: `gate.yml`'s `gate` job and each `agent-implement.yml` job below | installs what every job needs, ahead of its role's own profile. In `gate.yml`'s `gate` job its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
+| `toolchain.profiles.gate` | list of steps | no | `gate.yml`'s `gate` job, and the final-gate jobs of `agent-implement.yml` (`final-verify-gate`, `final-verify-fallback`, `final-verify-conflict-gate`) | what `make all` needs beyond `base`. In `gate.yml` its steps are skipped until the gate is filled (`ROLE_IF`); the final-gate jobs carry no such condition, and the lane's `route` never starts them on an unfilled gate. `base` and `gate` may cache nothing (`NO_CACHE_PROFILES`). A database for the tests goes here: § A database for the gate |
+| `toolchain.profiles.implementer` | list of steps | no | `agent-implement.yml`: `agent`, `agent-epic` | what the Claude implementers need beyond `base` |
+| `toolchain.profiles.opencode` | list of steps | no | `agent-implement.yml`: `agent-opencode` | what the OpenCode implementer needs beyond `base` |
+| `toolchain.profiles.referee` | list of steps | no | `agent-implement.yml`: `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | what the referees and the conflict resolution need beyond `base` |
+| `command_permissions` | object | no | `agent-implement.yml` | the command prefixes the lane's models may run |
+| `command_permissions.test` | list of prefixes | no | `Bash(<prefix>:*)` in the Claude jobs' `claude_args`, `"<prefix> *": "allow"` in `agent-opencode`; a non-empty list sets `AGENT_CAN_RUN_TESTS` to `"true"` | commands that run the tests |
+| `command_permissions.build` | list of prefixes | no | the same grants | commands that build |
+| `command_permissions.lint` | list of prefixes | no | the same grants | commands that lint |
+| a prefix | string | — | — | words of `[A-Za-z0-9._/@+:=-]` separated by single spaces, at most `MAX_PREFIX_LENGTH` characters, not starting with `-`, not repeated within a kind (`prefix_problem`) |
+| a run step: `run` | list of strings | yes | a `run: \|` block scalar | the shell lines, one per element; the first is non-empty and does not start with a space |
+| a run step: `cwd` | relative path | no | `working-directory:` | segments of `[A-Za-z0-9._-]`, never `.` or `..` |
+| a uses step: `uses` | `owner/repo[/path]` | yes | `uses: <uses>@<sha> # <tag>` | a repository action; never `./` or `docker://` |
+| a uses step: `sha` | 40 lowercase hex | yes | the pin after `@` | the commit the action is pinned to (`SHA_RE`); how to get one is below |
+| a uses step: `tag` | string | yes | the `# <tag>` comment | the tag that `sha` is, for `make check-actions` to resolve (`TAG_RE`) |
+| a uses step: `with` | object of strings | no | `with:`, keys sorted | the action's inputs; keys match `WITH_KEY_RE`, no two differing only by letter case |
+| a step: `name` | non-empty string | no | `name:` | either kind of step |
+
+A step is a run step or a uses step, never both, and `RUN_STEP_KEYS` and
+`USES_STEP_KEYS` are the only keys either accepts. `FORBIDDEN_STEP_KEYS` (`env`,
+`if`, `permissions`, `continue-on-error`, `shell`, `working-directory`) are
+refused by name. Every string goes through `check_text`: no `${{`, no
+`oss-skeleton:insert`, no control character (a tab included), no line or
+paragraph separator, byte-order mark, lone surrogate or other character YAML
+cannot print. In `base` and `gate`, an action that caches by default
+(`CACHE_ON_BY_DEFAULT`: `actions/setup-go`, `astral-sh/setup-uv`, and
+`actions/setup-node` from v5) is refused unless the step sets its cache input
+to `"false"`.
+
+A role's toolchain flag (`AGENT_TOOLCHAIN`) is `"configured"` when `base` plus
+its profile render at least one step, and `"placeholder"` otherwise (§
+`project.json`).
+
+### Getting a `uses` SHA
+
+`sha` is the commit the tag points at. Either command prints it:
+
+```bash
+gh api repos/<owner>/<repo>/commits/<tag> --jq .sha
+git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>' 'refs/tags/<tag>^{}'
+```
+
+`ls-remote` prints one line for a lightweight tag, and that is the commit. For
+an annotated tag it prints two: the tag object, then a `^{}` line, and the
+`^{}` line is the commit. Pinning the first of the two is the usual mistake.
+`gh api` peels the tag itself and prints the commit in both cases. Both were
+run against a lightweight tag (`actions/checkout`'s `v4`) and an annotated one
+(`git/git`'s `v2.45.0`), and each answered as described.
+
+Once rendered, `make check-actions` (`.github/scripts/verify-action-pins.sh`)
+checks the pin against its `# <tag>` comment: the `uses` must end in a full
+SHA, and the tag is looked up as a tag, peeled to its commit, and compared with
+the SHA. The lookup needs `gh` logged in; without it the script says it skipped
+the tag check, and CI passes `--require-resolution` so that is a failure there.
+
+### What `make skeleton-render` writes
+
+It rewrites `.github/workflows/gate.yml` and
+`.github/workflows/agent-implement.yml` in full, from the templates in
+`.skeleton/templates/` and this file. A hand edit of either is lost the next
+time it runs, and fails `make harness` until then. The change goes in
+`project.json`, followed by `make skeleton-render`, and the two files are
+committed with it.
+
 ## A database for the gate
 
 Tests that need a database have no `services:` block to lean on: the schema
