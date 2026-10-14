@@ -35,6 +35,62 @@ next sync would overwrite it anyway. `.skeleton/` is in the lane's write
 boundary, so the model never edits the config its own workflows are rendered
 from.
 
+## A database for the gate
+
+Tests that need a database have no `services:` block to lean on: the schema
+(`.skeleton/render`'s header) holds `toolchain.profiles` and
+`command_permissions` and refuses every other key, and a step is a `run` or a
+pinned `uses` and nothing else, so a job-level `services:` cannot be rendered.
+The supported way is a `run` step in the `gate` profile that starts the
+database in a container. `gate.yml`'s gate job renders `base` then `gate`, and
+so does every leg of the lane's final gate (`ROLE_PROFILES["final"]` in the
+renderer), so the database exists in both without a second copy.
+
+The step starts the container on a pinned image, waits for it with a bounded
+retry loop that fails the step on timeout, and exports the URL the tests read
+through `$GITHUB_ENV`. Postgres here; the project picks its own database,
+image and exact version:
+
+```json
+{"name": "Start Postgres", "run": [
+  "docker run -d --name gate-db -e POSTGRES_PASSWORD=throwaway -e POSTGRES_DB=app_test -p 127.0.0.1:5432:5432 postgres:16.4@sha256:<digest>",
+  "for attempt in $(seq 1 30); do",
+  "  if docker exec gate-db pg_isready -h 127.0.0.1 -U postgres -d app_test; then",
+  "    echo \"DATABASE_URL=postgres://postgres:throwaway@127.0.0.1:5432/app_test\" >> \"$GITHUB_ENV\"",
+  "    exit 0",
+  "  fi",
+  "  sleep 2",
+  "done",
+  "docker logs gate-db",
+  "echo \"Postgres did not accept connections within 60 seconds\" >&2",
+  "exit 1"
+]}
+```
+
+- **Pin the image by digest**, `docker buildx imagetools inspect <image>:<tag>`
+  printing it: a tag, even an exact version, is whatever the registry serves
+  next, and a rebuilt image changes the gate under a project that touched
+  nothing. The tag stays beside the digest for the reader.
+- **Probe over TCP** (`-h 127.0.0.1`): the image's entrypoint first runs a
+  temporary server on the unix socket only while it creates the database, so a
+  socket probe can answer before the real server is up.
+- **The password is a throwaway**: the container lives for one job and listens
+  on loopback only, so it protects nothing. A real secret never goes in
+  `project.json`, which is committed and rendered into the workflow.
+- **The loop is bounded** (30 attempts of 2 seconds here) and ends in a
+  non-zero exit; an unbounded wait turns a database that never starts into a
+  job that hangs until the runner's timeout.
+- **Name the variable your config module reads** (`AGENTS.md` § Conventions:
+  one typed config module) instead of `DATABASE_URL` where it differs.
+- In `gate.yml`'s gate job the renderer puts the readiness `if:` on the step,
+  so it runs only once the gate is filled (`make gate-ready`). The final
+  gate's legs carry no such `if:`; the lane's `route` refuses to start on an
+  unfilled gate, so they never meet one.
+- **If the implementers' tests need the database too**, put the step in `base`
+  instead of `gate`, never in both: both render into the gate job, and the
+  second `docker run` fails on the container name and the port
+  (`docs/agent-loop.md` § No database in the implementers).
+
 ## What a sync writes, and what it refuses
 
 Everything is read from the skeleton's commit, never its working tree, so the
