@@ -338,7 +338,9 @@ a surface that does not **hand over what it resolved**; **Rows are found by a
 stable handle**; **All outbound HTTP goes through one boundary client per
 outbound service**; **A feature never reaches into another's internals** and
 **an entry point holds no business logic**; commented-out code; a hand edit of
-generated code; a comment that refers to the conversation.
+generated code; a comment that refers to the conversation; a deploy workflow
+that cancels a deploy in flight (`cancel-in-progress: true`) instead of queuing
+(`AGENTS.md` § Ownership split).
 
 **Reuse** — new code doing what something in the repo already does; a new
 dependency, or hand-rolled code, where the stdlib or a dependency already in the
