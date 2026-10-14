@@ -138,6 +138,7 @@ nothing else says so. `✗` lines are blocking and fail it, make exiting 2; `·`
 lines are informational and leave it passing — among them a filled gate whose
 `.skeleton/project.json` `base` and `gate` profiles install nothing, so CI
 would run `make all` on a bare runner (§ Port the skeleton into a project). While a gate target is unfilled its last line says the gate is not set up, still passing when nothing else fails.
+It also reads `.maestro.yml` once its `project` is filled in: an empty `write_paths`, which Maestro refuses, is a `✗`; an empty `epic.integrator_paths` or `ui_paths`, or epics off, a `·` (`docs/maestro.md`).
 A project adds its own checks with `DOCTOR_HOOK` in its Makefile: when non-empty, `doctor` runs it as its own `sh -c` program after its own checks — make reads it first, so a shell `$` is written `$$`, a `#` ends it, and it stays on one line, a longer check going in a script it names — the hook prints its own `✗` and `·` lines, and a non-zero exit fails `doctor` like any `✗`.
 
 It asks `codex-run check` rather than `command -v codex`, so the answer is the
