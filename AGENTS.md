@@ -309,7 +309,8 @@ non-trivial code.
 challenge, then a fresh sub-agent auditing that nothing the human asked for was
 dropped, then the epic and one issue per lot in the brief the agent lane
 accepts, labelled `epic` and `lot` — refused before the first is filed when two
-lots own a common file, which the lane would refuse too — then a second fresh
+lots own a common file, which the lane would refuse too, or when a brief names a
+file or an `exists:` symbol the default branch lacks (`.github/scripts/spec-audit`) — then a second fresh
 sub-agent, the built-in read-only `Plan` on Sonnet, auditing the issues as
 filed against the human's own words, and a question whether to apply
 `agent:go`, which it never applies unasked. Every decision in the plan was already the
