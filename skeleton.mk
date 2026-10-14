@@ -15,7 +15,11 @@ JOBS ?= $(shell (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu
 # — and CI must not skip a configured `make all` because of it.
 # No parenthesis in the awk pattern: make counts raw parens inside $(shell ...)
 # to find the closing one, escaped or not, so `\(call` breaks the expansion.
-UNFILLED = $(shell awk '/^[a-z][a-z-]*:/ { t = $$1; sub(":", "", t) } /^\t.*call todo/ { print t }' Makefile)
+# The target pattern is PARALLEL's plain-name grammar (not_plain below), so a
+# dotted or capitalised placeholder is found too. It reads one target per
+# `name:` header line; a `::` rule, `name:dep` with no space, `name :` or
+# several targets on one line are misread, a known bound.
+UNFILLED = $(shell awk '/^[A-Za-z0-9][A-Za-z0-9_.-]*:/ { t = $$1; sub(":", "", t) } /^\t.*call todo/ { print t }' Makefile)
 UNFILLED_IN_GATE = $(filter $(PARALLEL),$(UNFILLED))
 
 # --output-sync arrived in GNU make 4.0. macOS ships 3.81, where parallel output
@@ -136,7 +140,8 @@ doctor:
 	.claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here"; \
 	[ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC"; \
 	$(if $(strip $(DOCTOR_HOOK)),sh -c $(DOCTOR_HOOK_QUOTED) || { echo "✗ DOCTOR_HOOK exited non-zero"; fail=1; };) \
-	if [ "$$fail" -eq 0 ]; then echo "✓ clone is set up"; else exit 1; fi
+	if [ "$$fail" -ne 0 ]; then exit 1; fi; \
+	if [ -n "$(UNFILLED_IN_GATE)" ]; then echo "✓ clone is set up — the gate is not: make all stays red until the targets above are filled in"; else echo "✓ clone is set up"; fi
 
 ## skeleton-render: regenerate the rendered workflows from .skeleton/templates and
 ## .skeleton/project.json — the only way to change them; a hand edit fails make harness.
