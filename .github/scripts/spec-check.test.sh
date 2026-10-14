@@ -173,6 +173,12 @@ epic 10 yes $'- [ ] #11 first (see #10)\n- [ ] #12 second'; run 10
 check "a line mentioning the epic's own number is refused" eq "$RC" 1
 epic 10 yes $'- [ ] #11 first lot\n- [ ] #12 second lot'; run 10
 check "plain task lines stay allowed" eq "$RC" 0
+epic 10 yes $'- [ ] #11 first lot\n- [ ] #12 second lot\n- [x] shipped in #14'; run 10
+check "a ticked prose line referencing a non-task is refused" has "references #14, which is not a task"
+epic 10 yes $'- [ ] #11 first lot\n- [ ] #12 second lot\n> - [ ] #14 quoted'; run 10
+check "a quoted task line task_hints cannot see is refused" has "references #14, which is not a task"
+epic 10 yes $'- [ ] #11 first lot\n- [ ] #12 second lot\n- [x] delivered in (#99)'; run 10
+check "a ticked noncanonical item is refused" has "references #99, which is not a task"
 
 echo "spec-check: the allowlist is HEAD's"
 reset; lot 20 'src/a.py' ''

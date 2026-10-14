@@ -89,6 +89,10 @@ def epic_problems(slug, number, body, tasks, subs, foreign):
     if unreadable:
         problems.append("a `## Tasks` item names work the lane cannot read (`%s`)" % unreadable[:80])
     problems += line_problems(slug, body)
+    # listed_refs reads lines task_hints never sees (a ticked prose line, a quoted task line), and the
+    # lane counts them as listed work, so any reference that is not a task is refused here too.
+    problems += ["a `## Tasks` item references #%d, which is not a task" % n
+                 for n in dict.fromkeys(brief.listed_refs(body, slug)[0]) if n not in tasks and n != number]
     problems += ["sub-issue %s is in another repository; the lane never builds it" % f for f in foreign]
     if subs or foreign:
         problems += ["task #%d is not a sub-issue of the epic" % n for n in tasks if n not in subs]
