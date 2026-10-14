@@ -328,8 +328,8 @@ check "a 100-deep array is accepted and kept" '[ "$rc" -eq 0 ] && py "isinstance
 # --- the owned required file against the real settings ----------------------
 REQ=$ROOT/.skeleton/required-settings.json
 REAL=$ROOT/.claude/settings.json
-check "the required file carries only permissions.allow, permissions.deny and hooks" \
-    'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if set(d)=={\"permissions\",\"hooks\"} and set(d[\"permissions\"])=={\"allow\",\"deny\"} else 1)" "$REQ"'
+check "the required file carries only permissions.allow, permissions.deny, hooks and retired" \
+    'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if set(d)=={\"permissions\",\"hooks\",\"retired\"} and set(d[\"permissions\"])=={\"allow\",\"deny\"} else 1)" "$REQ"'
 run --check "$REQ" "$REAL"
 check "the real .claude/settings.json passes --check against the required file" '[ "$rc" -eq 0 ]'
 run "$REQ" "$REAL"
@@ -363,6 +363,42 @@ check "removing an allow entry fails --check, naming it" \
 run --check "$REQ" "$TMP/sparse.json"
 check "a project without the real hooks fails --check against the required file" \
     '[ "$rc" -eq 1 ] && grep -qF "block-secret-dump.py" "$TMP/out"'
+
+# --- retired entries ---------------------------------------------------------
+cat >"$TMP/retired-req.json" <<'JSON'
+{"permissions": {"allow": ["Bash(git status:*)"]},
+ "retired": {"allow": ["Bash(terraform init:*)", "Bash(terraform init -backend=false:*)"]}}
+JSON
+cat >"$TMP/retired-proj.json" <<'JSON'
+{"permissions": {"allow": ["Bash(terraform init:*)", "Bash(my-tool:*)", "Bash(terraform init -backend=false:*)", "Bash(terraform init -backend=false)"]}}
+JSON
+run "$TMP/retired-req.json" "$TMP/retired-proj.json"
+check "a retired entry the project holds is removed, with one notice per removal" \
+    '[ "$rc" -eq 0 ] && py "\"Bash(terraform init:*)\" not in m[\"permissions\"][\"allow\"] and \"Bash(terraform init -backend=false:*)\" not in m[\"permissions\"][\"allow\"]" \
+        && [ "$(grep -c "removed retired" "$TMP/err")" -eq 2 ] && grep -qF "Bash(terraform init:*)" "$TMP/err"'
+check "a project's own entries, a similar entry that is not an exact match and the required ones are kept" \
+    'py "m[\"permissions\"][\"allow\"] == [\"Bash(my-tool:*)\", \"Bash(terraform init -backend=false)\", \"Bash(git status:*)\"]"'
+run --check "$TMP/retired-req.json" "$TMP/retired-proj.json"
+check "--check reports each retired entry the project holds, and exits 1" \
+    '[ "$rc" -eq 1 ] && grep -qF "permissions.allow: Bash(terraform init:*) — retired" "$TMP/out"'
+cat >"$TMP/clean-proj.json" <<'JSON'
+{"permissions": {"allow": ["Bash(git status:*)", "Bash(my-tool:*)"]}}
+JSON
+run --check "$TMP/retired-req.json" "$TMP/clean-proj.json"
+check "--check is clean when the project holds no retired entry" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+run "$TMP/retired-req.json" "$TMP/clean-proj.json"
+check "merging a project with no retired entry prints no removal notice" '[ "$rc" -eq 0 ] && ! grep -q "removed retired" "$TMP/err"'
+echo '{"retired": {"allow": [1]}}' >"$TMP/badretired.json"
+run "$TMP/badretired.json" "$TMP/clean-proj.json"
+check "a malformed retired list is refused (exit 2, nothing on stdout)" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
+echo '{"permissions": {"allow": ["Bash(x:*)"]}, "retired": {"allow": ["Bash(x:*)"]}}' >"$TMP/overlap.json"
+run "$TMP/overlap.json" "$TMP/clean-proj.json"
+check "an entry both retired and required is refused (exit 2, named, nothing on stdout)" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "Bash(x:*)" "$TMP/err"'
+echo '{"permissions": {"allow": ["Bash(x:*)"]}, "retired": {"allow": ["Bash(x:*)"]}}' >"$TMP/overlap-proj.json"
+run "$TMP/retired-req.json" "$TMP/overlap-proj.json"
+check "a project file with its own retired.allow and the same permission merges fine" \
+    '[ "$rc" -eq 0 ] && grep -qF "Bash(x:*)" "$TMP/out"'
 
 echo "  $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

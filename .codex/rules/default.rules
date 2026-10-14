@@ -39,7 +39,6 @@ prefix_rule(pattern = [".claude/bin/codex-run"], decision = "allow", justificati
 prefix_rule(pattern = ["terraform", "plan"], decision = "allow", justification = "IaC planning is read-only")
 prefix_rule(pattern = ["terraform", "validate"], decision = "allow", justification = "IaC validation is read-only")
 prefix_rule(pattern = ["terraform", "fmt"], decision = "allow", justification = "IaC formatting is safe")
-prefix_rule(pattern = ["terraform", "init"], decision = "allow", justification = "IaC init is required before plan")
 prefix_rule(pattern = ["terraform", "output"], decision = "allow", justification = "IaC output is read-only")
 prefix_rule(pattern = ["terraform", "show"], decision = "allow", justification = "IaC show is read-only")
 # tf-apply plan is read-only and produces the diff a human confirms; `run` is

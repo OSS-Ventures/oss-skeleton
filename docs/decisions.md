@@ -1998,7 +1998,7 @@ the other two are merged rather than rendered.
 **Settings are merged additively.** `.claude/settings.json` stays the
 project's; the sync adds what `.skeleton/required-settings.json` lists —
 the three hook registrations, the `Read` deny rules, the base `allow` entries —
-and never removes or reorders an entry. A registration copied but changed —
+and never removes or reorders an entry (the rule later gained one exception, `retired.allow`). A registration copied but changed —
 made async, given an `if`, another timeout — counts as altered, not present, so
 a project copy that runs differently never stands in for the required one.
 Before this, the secret-dump guard reached a synced
