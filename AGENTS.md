@@ -472,7 +472,10 @@ in sequence, in one tree, and reviews the assembled diff — no worktree per lot
 no brief, no lot review.
 
 A lot brief carries five things — the goal, the files it owns, the files it may
-read, the seams it must honour, and the tests it must land. **A lot that finds a
+read, the seams it must honour, and the tests it must land — and names its
+entry points as `file:function`, where the builder starts, since a brief that
+lists only files sends it exploring; a lot spanning three or more layers is split
+at a layer boundary unless it cannot be (`.claude/skills/specify/`). **A lot that finds a
 seam wrong stops and says so**; it never changes the seam itself. The integrator
 changes it and re-briefs, because a seam quietly adapted in one lot is a break in
 another, discovered later and further away. A lot runs the step 3 targets that
