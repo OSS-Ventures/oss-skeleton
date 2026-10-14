@@ -32,6 +32,9 @@ CodeGraph (`codegraph install`), `ruff`, and for a project with UI the
 
 ## A new project, in five minutes
 
+This is the path for a new project made from the template; an existing project
+goes through `AGENTS.md` § Port the skeleton into a project instead.
+
 1. Create it from the template — a copy, not a clone, so it starts with one commit:
    `gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone`
 2. `cd <name> && git config core.hooksPath .githooks` — the protected-branch
@@ -40,12 +43,17 @@ CodeGraph (`codegraph install`), `ruff`, and for a project with UI the
 4. Fill in `AGENTS.md` § Project, and the `Makefile`'s gate targets.
 5. Fill in `.skeleton/project.json` (the toolchain CI installs), then
    `make skeleton-render`.
-6. `codegraph init` once the clone has real code in it.
+6. From a checkout of this skeleton beside it, `../oss-skeleton/.skeleton/sync .`
+   once, and commit what it writes: a copy has no `.skeleton/lock` until then,
+   and `make harness` cannot tell an edited skeleton-owned file without it.
+7. `codegraph init` once the clone has real code in it.
 
 `make all` is **red until step 4 is done, on purpose** (`AGENTS.md` § Gate);
 `make harness` is green from the first copy.
 
 ## An existing project, in five minutes
+
+A project made from the template copy skips this first import ("A new project" above); the sync below is still how it updates later.
 
 From a checkout of this skeleton beside the project, on a clean tree:
 
