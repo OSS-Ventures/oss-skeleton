@@ -11,34 +11,19 @@
 # stripped before matching.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
-command -v jq >/dev/null 2>&1 || { echo "allowlist-reach: needs jq"; exit 0; }
+# A guard that cannot run must not read as a pass: --check fails without jq,
+# the report only informs.
+command -v jq >/dev/null 2>&1 || {
+    echo "allowlist-reach: needs jq"
+    [ "${1:-}" = "--check" ] && exit 1
+    exit 0
+}
 
-# --check: the ask half of the guard. Report mode above answers what the allowlist
+# --check: the ask half of the guard. Report mode answers what the allowlist
 # reaches; this refuses a tree where an infra write could run without a prompt.
-# Each tool's own matcher does the work (permissions.ask outranks allow in Claude
-# Code, a prompt prefix rule outranks allow in Codex), so this only checks that the
-# rules are present and in force, and never re-implements either matcher.
-# A `terraform -chdir=x apply` is a known residual for Codex, so it is not probed.
-check_mode() {
-    local problems=() entry mode probe want got
-    local required=.skeleton/required-settings.json settings=.claude/settings.json rules=.codex/rules/default.rules
-    while IFS= read -r entry; do
-        [ -n "$entry" ] || continue
-        jq -e --arg e "$entry" '(.permissions.ask // []) | index($e)' "$settings" >/dev/null 2>&1 \
-            || problems+=("missing from $settings permissions.ask: $entry")
-    done < <(jq -r '.permissions.ask[]?' "$required" 2>/dev/null)
-    mode=$(jq -r '.permissions.defaultMode // ""' "$settings" 2>/dev/null)
-    [ "$mode" != bypassPermissions ] \
-        || problems+=("$settings defaultMode is bypassPermissions: ask rules do not apply there")
 
-    local codex_note="codex probes ok"
-    if command -v codex >/dev/null 2>&1; then
-        # <want> <probe>: the decision Codex's own policy engine must return.
-        while IFS='|' read -r want probe; do
-            got=$(codex execpolicy check --rules "$rules" $probe 2>/dev/null | jq -r '.decision // "none"' 2>/dev/null)
-            [ "$got" = "$want" ] || problems+=("codex: '$probe' is ${got:-unparsed}, want $want")
-        done <<'PROBES'
-prompt|terraform apply
+# <want> <argv>, one per line, shared by both evaluators below.
+CODEX_PROBES='prompt|terraform apply
 prompt|tofu destroy
 prompt|terraform import a b
 prompt|terraform state rm a
@@ -48,16 +33,76 @@ prompt|gcloud projects list
 prompt|aws s3 ls
 allow|terraform plan
 allow|terraform show
-PROBES
+allow|.claude/bin/tf-apply plan
+allow|.claude/bin/tf-apply check
+allow|../.claude/bin/tf-apply plan
+allow|../.claude/bin/tf-apply check'
+
+# Codex is not on CI's PATH, so the probes also run through this evaluator of the
+# rules file: every prefix_rule(), a pattern element a token or a list of
+# alternatives, the most restrictive match winning. Prints one line per probe
+# that disagrees; a rules file it cannot parse exits non-zero.
+EVAL_RULES='
+import ast, sys
+RANK = {"allow": 0, "prompt": 1, "forbidden": 2}
+rules = []
+for node in ast.walk(ast.parse(open(sys.argv[1], encoding="utf-8").read())):
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "prefix_rule":
+        kw = {k.arg: ast.literal_eval(k.value) for k in node.keywords}
+        rules.append((kw["pattern"], kw.get("decision", "allow")))
+for line in sys.stdin:
+    want, _, probe = line.rstrip("\n").partition("|")
+    argv, got = probe.split(), "none"
+    for pattern, decision in rules:
+        if len(argv) >= len(pattern) and all(
+                a == e if isinstance(e, str) else a in e for a, e in zip(argv, pattern)):
+            if got == "none" or RANK[decision] > RANK[got]:
+                got = decision
+    if got != want:
+        print("rules: %r is %s, want %s" % (probe, got, want))
+'
+
+# Each tool's own matcher decides the Claude half (permissions.ask outranks allow)
+# and, when present, the Codex half; this checks the rules are present and in force.
+# A `terraform -chdir=x apply` is a known residual for Codex, so it is not probed.
+check_mode() {
+    local problems=() entry mode probe want got out required_entries
+    local required=.skeleton/required-settings.json settings=.claude/settings.json rules=.codex/rules/default.rules
+    if ! jq -e . "$settings" >/dev/null 2>&1; then
+        problems+=("$settings is missing or not valid JSON")
+    elif ! required_entries=$(jq -er '.permissions.ask | select(length > 0) | .[]' "$required" 2>/dev/null); then
+        problems+=("$required is missing, not valid JSON, or has no permissions.ask entries")
     else
-        codex_note="skip codex probes: codex is not on PATH"
+        while IFS= read -r entry; do
+            jq -e --arg e "$entry" '(.permissions.ask // []) | index($e)' "$settings" >/dev/null 2>&1 \
+                || problems+=("missing from $settings permissions.ask: $entry")
+        done <<< "$required_entries"
+        mode=$(jq -r '.permissions.defaultMode // ""' "$settings")
+        [ "$mode" != bypassPermissions ] \
+            || problems+=("$settings defaultMode is bypassPermissions: ask rules do not apply there")
+    fi
+
+    local codex_note="codex execpolicy skipped: codex is not on PATH"
+    if ! command -v python3 >/dev/null 2>&1; then
+        problems+=("python3 is required to evaluate $rules")
+    elif ! out=$(printf '%s\n' "$CODEX_PROBES" | python3 -I -c "$EVAL_RULES" "$rules" 2>&1); then
+        problems+=("cannot evaluate $rules: ${out##*$'\n'}")
+    elif [ -n "$out" ]; then
+        while IFS= read -r entry; do problems+=("$entry"); done <<< "$out"
+    fi
+    if command -v codex >/dev/null 2>&1; then
+        codex_note="codex execpolicy agrees"
+        while IFS='|' read -r want probe; do
+            got=$(codex execpolicy check --rules "$rules" $probe 2>/dev/null | jq -r '.decision // "none"' 2>/dev/null)
+            [ "$got" = "$want" ] || problems+=("codex: '$probe' is ${got:-unparsed}, want $want")
+        done <<< "$CODEX_PROBES"
     fi
 
     if [ "${#problems[@]}" -gt 0 ]; then
         printf 'allowlist-reach --check: %s\n' "${problems[@]}"
         return 1
     fi
-    echo "allowlist-reach --check: OK (ask rules present, not bypassed; $codex_note)"
+    echo "allowlist-reach --check: OK (ask rules present, not bypassed; rules evaluated, $codex_note)"
 }
 if [ "${1:-}" = "--check" ]; then
     check_mode

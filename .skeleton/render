@@ -530,15 +530,55 @@ def _validate_prefix(prefix, path, where):
     return prefix
 
 
+REQUIRED_SETTINGS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "required-settings.json")
+
+
+def _ask_patterns():
+    """Token patterns of the `permissions.ask` entries the skeleton requires. The lane
+    runs headless on the checked-in settings, where an ask outranks a granted allow
+    and a headless run denies it, so a grant an ask covers never runs."""
+    try:
+        with open(REQUIRED_SETTINGS, encoding="utf-8") as handle:
+            asks = json.load(handle)["permissions"]["ask"]
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise RenderError("%s: cannot read permissions.ask to check command_permissions: %s"
+                          % (REQUIRED_SETTINGS, err))
+    patterns = []
+    for entry in asks if isinstance(asks, list) else []:
+        if isinstance(entry, str) and entry.startswith("Bash(") and entry.endswith(")"):
+            body = re.sub(r"( \*|:\*)$", "", entry[len("Bash("):-1])
+            patterns.append(tuple(body.split()))
+    if not patterns:
+        raise RenderError("%s: permissions.ask holds no Bash entries" % REQUIRED_SETTINGS)
+    return patterns
+
+
+def _covering_ask(prefix, patterns):
+    """The first ask pattern whose tokens (`*` is one any token) open `prefix`, or None."""
+    words = prefix.split()
+    for pattern in patterns:
+        if len(pattern) <= len(words) and all(p in ("*", w) for p, w in zip(pattern, words)):
+            return " ".join(pattern)
+    return None
+
+
 def _validate_permissions(permissions, path):
     _require_object(permissions, path, "command_permissions")
     _refuse_unknown(permissions, PERMISSION_KINDS, path, "command_permissions")
     result = {}
+    ask_patterns = _ask_patterns()
     for kind in PERMISSION_KINDS:
         where = "command_permissions." + kind
         prefixes = permissions.get(kind, [])
         _require_list(prefixes, path, where)
         checked = tuple(_validate_prefix(p, path, "%s[%d]" % (where, i)) for i, p in enumerate(prefixes))
+        for i, prefix in enumerate(checked):
+            ask = _covering_ask(prefix, ask_patterns)
+            if ask:
+                _fail(path, "%s[%d]" % (where, i),
+                      "%r is covered by the permissions.ask entry %r in "
+                      ".skeleton/required-settings.json, which the headless lane cannot answer: "
+                      "call it through a project script instead" % (prefix, ask))
         for i, prefix in enumerate(checked):
             if prefix in checked[:i]:
                 _fail(path, "%s[%d]" % (where, i), "duplicate prefix %r" % prefix)

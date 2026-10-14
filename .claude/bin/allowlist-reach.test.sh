@@ -64,6 +64,8 @@ REAL_RULES="$HERE/../../.codex/rules/default.rules"
 ALLOW_ONLY_RULES='prefix_rule(pattern = ["terraform", "plan"], decision = "allow")
 prefix_rule(pattern = ["terraform", "show"], decision = "allow")'
 
+printf '%s\n' "$ALLOW_ONLY_RULES" > "$TMP/allow-only.rules"
+
 # ctree <name> <required ask json> <settings ask json> <defaultMode or ""> <rules file or "">
 ctree() {
     local name=$1 mode=$4
@@ -93,7 +95,7 @@ verdict() {
 # are linked into a scratch bin so `command -v codex` fails whatever the host has.
 NOCODEX="$TMP/nocodex-bin"
 mkdir -p "$NOCODEX"
-for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir; do
+for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
     p=$(command -v "$t" 2>/dev/null) && [ -n "$p" ] && ln -sf "$p" "$NOCODEX/$t"
 done
 
@@ -104,7 +106,7 @@ ctree miss "$REQ" '["Bash(gcloud:*)"]' "" ""
 chk miss --check
 verdict "a required ask entry missing from settings is refused, named" 1 "Bash(terraform apply:*)"
 
-ctree ok "$REQ" '["Bash(gcloud:*)","Bash(terraform apply:*)","Bash(own:*)"]' "" ""
+ctree ok "$REQ" '["Bash(gcloud:*)","Bash(terraform apply:*)","Bash(own:*)"]' "" "$REAL_RULES"
 PATH="$NOCODEX" chk ok --check
 verdict "every required ask entry present passes with a one-line OK" 0 "OK"
 
@@ -112,12 +114,56 @@ ctree bypass "$REQ" "$REQ" bypassPermissions ""
 chk bypass --check
 verdict "defaultMode bypassPermissions is refused" 1 "bypassPermissions"
 
-ctree accept "$REQ" "$REQ" acceptEdits ""
+ctree accept "$REQ" "$REQ" acceptEdits "$REAL_RULES"
 PATH="$NOCODEX" chk accept --check
 verdict "defaultMode acceptEdits is allowed" 0 "OK"
 
 PATH="$NOCODEX" chk ok --check
-verdict "the codex part is skipped, not failed, when codex is not on PATH" 0 "skip"
+verdict "only codex's own execpolicy is skipped when codex is not on PATH" 0 "skipped"
+
+# The Codex half must be enforced where codex is absent (CI, the harness image).
+ctree norules0 "$REQ" "$REQ" "" "$TMP/allow-only.rules"
+PATH="$NOCODEX" chk norules0 --check
+verdict "without codex, a rules file lacking the prompt rules is refused" 1 "terraform apply"
+
+ctree real0 "$REQ" "$REQ" "" "$REAL_RULES"
+PATH="$NOCODEX" chk real0 --check
+verdict "without codex, the skeleton's rules file passes" 0 "OK"
+
+printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = [".claude/bin/tf-apply"], decision = "prompt")' > "$TMP/broad.rules"
+ctree broad0 "$REQ" "$REQ" "" "$TMP/broad.rules"
+PATH="$NOCODEX" chk broad0 --check
+verdict "without codex, an over-broad tf-apply prompt rule is refused" 1 "tf-apply plan"
+
+ctree gone0 "$REQ" "$REQ" "" ""
+PATH="$NOCODEX" chk gone0 --check
+verdict "without codex, a missing rules file is refused" 1 "cannot evaluate"
+
+# --check never fails open: every unreadable input is a problem.
+NOJQ="$TMP/nojq-bin"; mkdir -p "$NOJQ"
+for t in bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
+    p=$(command -v "$t" 2>/dev/null) && [ -n "$p" ] && ln -sf "$p" "$NOJQ/$t"
+done
+PATH="$NOJQ" chk real0 --check
+verdict "--check without jq fails" 1 "needs jq"
+PATH="$NOJQ" chk real0
+verdict "report mode without jq still exits 0" 0 "needs jq"
+
+ctree noreq "$REQ" "$REQ" "" "$REAL_RULES"; rm "$TMP/noreq/.skeleton/required-settings.json"
+PATH="$NOCODEX" chk noreq --check
+verdict "a missing required-settings.json is refused" 1 "required-settings.json"
+
+ctree emptyreq '[]' "$REQ" "" "$REAL_RULES"
+PATH="$NOCODEX" chk emptyreq --check
+verdict "a required-settings.json with no ask entries is refused" 1 "no permissions.ask"
+
+ctree badreq "$REQ" "$REQ" "" "$REAL_RULES"; echo '{' > "$TMP/badreq/.skeleton/required-settings.json"
+PATH="$NOCODEX" chk badreq --check
+verdict "an unparseable required-settings.json is refused" 1 "required-settings.json"
+
+ctree badset "$REQ" "$REQ" "" "$REAL_RULES"; echo '{' > "$TMP/badset/.claude/settings.json"
+PATH="$NOCODEX" chk badset --check
+verdict "an unparseable settings.json is refused" 1 "settings.json"
 
 if command -v codex >/dev/null 2>&1; then
     printf '%s\n' "$ALLOW_ONLY_RULES" > "$TMP/allow-only.rules"
