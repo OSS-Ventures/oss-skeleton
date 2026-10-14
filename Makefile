@@ -10,9 +10,9 @@
 # `harness` is the exception and needs nothing filled in: it runs this repo's own
 # guard suites, which travel into every copy, so it is green from day one.
 #
-# Replace each `$(call todo,…)` with the real command. Delete a target only if
-# the project genuinely has no such step, and remove it from PARALLEL in the same
-# edit.
+# Replace each `$(call todo,…)` with the real command; the commented lines under
+# each target are examples, one per stack. Delete a target only if the project
+# genuinely has no such step — see the note above PARALLEL.
 #
 # This file is the project's: oss-skeleton seeds it once and never touches it
 # again. The machinery — `all`, `gate-ready`, `doctor`, `harness` — lives in
@@ -28,6 +28,12 @@ include skeleton.mk
 # installed:
 # DOCTOR_HOOK = [ -d node_modules ] || { echo "✗ deps not installed: run <install deps>"; exit 1; }
 
+# Deleting a target (a project with no Terraform deletes `iac`) takes three
+# edits: the target, its name in `.PHONY` below, and its name in PARALLEL. A
+# name left in PARALLEL and in `.PHONY` with no target behind it is silently
+# green: `make all` reports "Nothing to be done" for it and passes. Left in
+# PARALLEL alone, it makes `make all` fail with "No rule to make target". In
+# both cases `make gate-ready` still reports ready.
 .PHONY: lint types test coverage iac
 
 # --- parallelism ------------------------------------------------------------
@@ -53,22 +59,36 @@ PARALLEL = harness-linux lint types coverage iac
 
 ## lint: style and static checks
 lint:
+# Python: ruff check .
+# TypeScript: pnpm exec eslint .   (make does not put node_modules/.bin on PATH)
+# Go: go vet ./...
 	$(call todo,<lint cmd>)
 
 ## types: type checking
 types:
+# Python: mypy .
+# TypeScript: pnpm exec tsc --noEmit
+# Go: go build ./...
 	$(call todo,<typecheck cmd>)
 
 ## test: the full suite, hermetic — no real network, no real model calls
 test:
+# Python: pytest
+# TypeScript: pnpm exec vitest run
+# Go: go test ./...
 	$(call todo,<test cmd>)
 
 ## coverage: the suite plus the 80% floor, enforced by the runner itself
 coverage:
+# Python (pytest-cov): pytest --cov=<package> --cov-branch --cov-fail-under=80   (a bare --cov counts the tests too)
+# TypeScript: pnpm exec vitest run --coverage   (enforces only coverage.thresholds in the vitest config)
+# Go (statements only: Go has no branch coverage, so § TDD's branch floor is not met — say so in § Project): go test -coverprofile=c.out ./... && go tool cover -func=c.out | awk '/^total:/ { sub("%", "", $$3); exit ($$3+0 < 80) }'
 	$(call todo,<coverage cmd — configure the threshold in the runner, not here>)
 
 ## iac: terraform fmt -check -recursive, and nothing else — no validate, which needs init and the network
 ## A filled one fails when the terraform CLI is absent, never warns: a warning exits 0, so CI's
 ## job and the lane's per-target runner would report green over a check that never ran.
 iac:
+# command -v terraform >/dev/null || { echo "terraform missing" >&2; exit 1; }; terraform fmt -check -recursive terraform
+#   (name the config directory: from the root, -recursive also walks worktrees/)
 	$(call todo,<terraform fmt -check -recursive, failing when the CLI is missing — or delete this target>)
