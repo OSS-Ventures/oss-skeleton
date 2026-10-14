@@ -211,7 +211,7 @@ those deny rules both live in `.claude/settings.json`.
 § Port the skeleton into a project). `.skeleton/required-settings.json` lists
 this hook's registration, the two others and the `Read` deny rules, and a sync
 adds every one that is missing, never removing or reordering an entry of the
-project's. A registration counts as present only under the same event and an
+project's, except an entry the required file names in `retired.allow`. A registration counts as present only under the same event and an
 equal matcher, with every key the required one defines equal and none of
 `async`, `if`, `args`, `shell`, `timeout` or `type` changed or added
 (`BEHAVIOUR_KEYS` in `.skeleton/settings-merge`), so a copy that runs

@@ -6,8 +6,8 @@
 
 The first argument is the skeleton-owned .skeleton/required-settings.json; the
 second is the project's .claude/settings.json, which is seeded, so it is the
-project's: this helper only ADDS what is required and never removes, reorders
-or rewrites a project entry. Required entries, taken from the first file:
+project's: this helper only ADDS what is required and never reorders or rewrites
+a project entry; the one removal is an entry named in `retired.allow` (below). Required entries, taken from the first file:
 
   * each hook of every hooks.<Event>[].hooks[] entry. It is present only when a
     registration under the same event, with an equal matcher, carries a CLEAN
@@ -20,6 +20,13 @@ or rewrites a project entry. Required entries, taken from the first file:
     A matcher is absent or a string; an explicit `"matcher": null` is refused
     rather than read as either, and an absent matcher equals only an absent one.
   * each permissions.deny entry, and each permissions.allow entry, by string.
+
+The required file may also carry `retired.allow`: allow entries the skeleton once
+required and now withdraws because they were unsafe. A project that synced earlier
+still holds them, and a merge that only adds would keep them for ever. Merge removes
+one when it is present EXACTLY (string equality, so a project entry that merely
+resembles it is untouched) and prints one `removed retired ...` line per removal on
+stderr; --check reports each as an entry to remove.
 
 --check also reports a project `disableAllHooks` set to anything but false,
 which turns every hook off; merge leaves that key alone, since it is the
@@ -119,6 +126,7 @@ def load(path, is_skeleton=False):
     validate(path, data)
     if is_skeleton:
         validate_skeleton_hooks(path, data)
+        validate_no_overlap(path, data)
     return data
 
 
@@ -126,6 +134,14 @@ def _expect(path, where, value, kind):
     if not isinstance(value, kind):
         name = {dict: "an object", list: "a list", str: "a string"}[kind]
         raise SettingsError(f"{path}: {where} must be {name}")
+
+
+def validate_no_overlap(path, data):
+    """Skeleton file only: an entry cannot be both required and retired."""
+    allow = data.get("permissions", {}).get("allow", [])
+    for entry in data.get("retired", {}).get("allow", []):
+        if entry in allow:
+            raise SettingsError(f"{path}: {entry!r} is both retired.allow and a required permissions.allow entry")
 
 
 def validate(path, data):
@@ -137,6 +153,12 @@ def validate(path, data):
         _expect(path, f"permissions.{kind}", entries, list)
         for index, entry in enumerate(entries):
             _expect(path, f"permissions.{kind}[{index}]", entry, str)
+    retired = data.get("retired", {})
+    _expect(path, "retired", retired, dict)
+    retired_allow = retired.get("allow", [])
+    _expect(path, "retired.allow", retired_allow, list)
+    for index, entry in enumerate(retired_allow):
+        _expect(path, f"retired.allow[{index}]", entry, str)
     hooks = data.get("hooks", {})
     _expect(path, "hooks", hooks, dict)
     for event, registrations in hooks.items():
@@ -221,11 +243,20 @@ def missing_permissions(required, project):
     return found
 
 
+def retired_permissions(required, project):
+    """Retired allow entries the project still holds, exact matches only."""
+    retired = required.get("retired", {}).get("allow", [])
+    held = project.get("permissions", {}).get("allow", [])
+    return [entry for entry in retired if entry in held]
+
+
 def describe(required, project):
     lines = []
     if project.get("disableAllHooks", False) is not False:
         lines.append(f"disableAllHooks: {json.dumps(project['disableAllHooks'])} — every hook is off")
     lines.extend(f"permissions.{kind}: {entry}" for kind, entry in missing_permissions(required, project))
+    lines.extend(f"permissions.allow: {entry} — retired, remove it"
+                 for entry in retired_permissions(required, project))
     for event, _, matcher, hook in _required_hooks(required):
         status, _, keys = hook_status(project, event, matcher, hook)
         if status == "present":
@@ -249,6 +280,12 @@ def _merge_permissions(required, merged):
         permissions.setdefault(kind, []).append(entry)
 
 
+def _drop_retired(required, merged):
+    for entry in retired_permissions(required, merged):
+        merged["permissions"]["allow"] = [e for e in merged["permissions"]["allow"] if e != entry]
+        print(f"settings-merge: removed retired permissions.allow entry {entry}", file=sys.stderr)
+
+
 def _merge_hooks(required, merged):
     for event, registration, matcher, hook in _required_hooks(required):
         status, target, _ = hook_status(merged, event, matcher, hook)
@@ -270,6 +307,7 @@ def merge(required, project):
     when both are absent from the project.
     """
     merged = copy.deepcopy(project)
+    _drop_retired(required, merged)
     steps = {"permissions": _merge_permissions, "hooks": _merge_hooks}
     order = [key for key in required if key in steps] + [k for k in steps if k not in required]
     for key in order:

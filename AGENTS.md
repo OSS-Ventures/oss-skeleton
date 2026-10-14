@@ -187,7 +187,7 @@ says which.
 | ---- | --------- | -------------- |
 | **owned** — hooks, launchers, agents, skills, the lane's scripts and suites, `.github/scripts/`, `agent-resync.yml`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/`, the skeleton's docs | overwritten | never edited — a fix goes upstream |
 | **rendered** — `gate.yml`, `agent-implement.yml` | regenerated from `.skeleton/templates/` and `.skeleton/project.json` | never edited — see below |
-| **merged** — `.claude/settings.json`, `.codex/rules/default.rules`, `.gitignore` | the skeleton's required entries added, or its marked block replaced; nothing of the project's removed | the project's, around the skeleton's part |
+| **merged** — `.claude/settings.json`, `.codex/rules/default.rules`, `.gitignore` | the skeleton's required entries added, or its marked block replaced; nothing of the project's removed but an entry the skeleton names in `retired.allow`, printed when it goes | the project's, around the skeleton's part |
 | **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, the lane's data files, `agent-warmup.yml`, `.maestro.yml` (`docs/agent-loop.md` § An external publisher: `.maestro.yml`) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
@@ -515,8 +515,8 @@ the code.
 
 Docs get **one pass and no review cycle of their own**, and `make harness` runs
 `docs-check` to earn that: every `§` pointer resolves to a heading that exists,
-every referenced `docs/*.md` exists, every documented self-test script exists.
-A dangling pointer fails CI.
+every referenced `docs/*.md` exists, every documented self-test script exists,
+and this file stays under its byte budget. A dangling pointer fails CI.
 
 **What no script checks is whether a sentence is true**, and that is the failure
 this repo suffers from most. It stays yours, under the two prose rules in

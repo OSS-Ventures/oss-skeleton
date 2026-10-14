@@ -14,7 +14,7 @@
       "Bash(terraform plan:*)",
       "Bash(terraform validate:*)",
       "Bash(terraform fmt:*)",
-      "Bash(terraform init:*)",
+      "Bash(terraform init -backend=false)",
       "Bash(terraform output:*)",
       "Bash(terraform show:*)",
       "Bash(.claude/bin/tf-apply plan:*)",

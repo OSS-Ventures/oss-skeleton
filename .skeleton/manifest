@@ -4,7 +4,8 @@
 # `rendered <path>`: generated from .skeleton/templates/<path> and the project's
 #   .skeleton/project.json on every sync; `make skeleton-render` regenerates it.
 # `merged-settings <path>`: the project's; the sync adds the entries
-#   .skeleton/required-settings.json requires, never removing one.
+#   .skeleton/required-settings.json requires; it removes only an entry that file
+#   names under `retired.allow`, and says so.
 # `merged-codex <path>`: the project's, around a skeleton block the sync replaces.
 # `merged-gitignore <path>`: the project's, around the block of
 #   .skeleton/required-gitignore, appended after the project's lines when the

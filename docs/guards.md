@@ -139,6 +139,20 @@ the figure above — writing the count by hand gave "one of thirteen" here, beca
 an option and its abbreviation were counted as one form and the script counts
 them as two.
 
+The allowlist grants `terraform init` only as the exact settings rule
+`Bash(terraform init -backend=false)`: Terraform flags are last-wins, so a prefix
+rule would let a later `-backend=true -migrate-state` override it, and any other
+init (a bare `terraform init` reaches the backend) prompts. Codex grants no `init`
+at all, because a `prefix_rule` cannot be exact. The skeleton retires the earlier
+prefix entries in `.skeleton/required-settings.json` (`retired.allow`), which
+`settings-merge` removes from a project when present exactly.
+
+**`docs-check` fails when `AGENTS.md` outgrows its byte budget**
+(`AGENTS_MAX` in `.claude/bin/docs-check`). The file is loaded into every
+session, and a harness truncates an oversized one silently, the rules at the
+bottom going first. It is a failure, not a warning, and the message names the
+size, the budget and the remedy: move reference detail into `docs/`.
+
 So when the guard does not cover something, the honest move is to say so and
 leave it to the prompt, not to grow the guard. **A guard that claims a surface it
 does not cover is worse than one with a stated bound**, because the claim is what

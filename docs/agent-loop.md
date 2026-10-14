@@ -572,8 +572,8 @@ setting sources are user, project and local — so its allowlist and its hooks
 apply to `agent` and `agent-epic`. That is an accepted surface, decided by a
 human rather than closed: `gh issue` is auto-approved, so the model can read an
 issue body edited after the label landed (the prompt forbids it; nothing
-prevents it); `git fetch`, `terraform init` and `.claude/bin/codex-run` are
-auto-approved; the job has no egress restriction. **Whether a Bash subprocess
+prevents it); `git fetch`, `terraform init -backend=false` (that exact command only) and
+`.claude/bin/codex-run` are auto-approved; the job has no egress restriction. **Whether a Bash subprocess
 inherits the model credential has not been verified.** A project that widens
 that allowlist widens these jobs with it.
 
