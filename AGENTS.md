@@ -88,6 +88,9 @@ commit, a clone carries this skeleton's own history into every project:
 gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone
 ```
 
+A template copy: the steps below. An existing project, or one updating to the
+skeleton's latest: § Port the skeleton into a project.
+
 Once per clone, before anything else:
 
 ```bash
@@ -199,7 +202,13 @@ render over a hand-kept `gate.yml` or `agent-implement.yml` refuses**, writing
 nothing: move the file's toolchain steps and grants into `project.json`, diff a
 render against the file, then sync again with `--adopt-rendered`.
 
-**Importing into an existing project**, in order:
+**Importing into an existing project**, in order. A template copy skips steps
+2, 5 and 6: its `Makefile` already includes `skeleton.mk` and defines
+`PARALLEL`, and § Setup's two lines are steps 5 and 6. It still owes steps 3
+and 4 (§ Project, `.skeleton/project.json`), the `Makefile`'s gate targets, and
+step 1 once: a copy carries no `.skeleton/lock`, so until its first sync writes
+one, `make harness` checks only the rendered files and an edit to a
+skeleton-owned file goes unnoticed (`docs/sync.md` § The lock and `--check`).
 
 1. Run the sync above and review its diff.
 2. In the `Makefile`, delete the targets the sync says `skeleton.mk` now
