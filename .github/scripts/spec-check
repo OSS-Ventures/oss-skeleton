@@ -50,27 +50,47 @@ def fetch(number):
 
 
 def sub_issues(slug, number):
-    """Same-repository sub-issue numbers, as agent-plan-epic's sub_issues reads them; a foreign one is the
-    lane's to skip and never a lot here."""
+    """(same-repository numbers, ["owner/name#n"] elsewhere), as agent-plan-epic's sub_issues reads them."""
     pages = json.loads(gh("api", "--paginate", "--slurp", "repos/%s/issues/%d/sub_issues" % (slug, number)))
     items = [item for page in pages for item in (page if isinstance(page, list) else [page])]
-    suffix = "/repos/" + slug.lower()
-    return [item["number"] for item in items if isinstance(item, dict) and isinstance(item.get("number"), int)
-            and str(item.get("repository_url") or "").rstrip("/").lower().endswith(suffix)]
+    here, elsewhere = [], []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("number"), int):
+            continue
+        match = re.search(r"/repos/([\w.-]+/[\w.-]+)$", str(item.get("repository_url") or "").rstrip("/"))
+        if match and match.group(1).lower() == slug.lower():
+            here.append(item["number"])
+        else:
+            elsewhere.append("%s#%d" % (match.group(1) if match else "?", item["number"]))
+    return here, elsewhere
 
 
-def epic_problems(slug, number, body, tasks, subs):
+def line_problems(slug, body):
+    """close-done-issues closes every issue a task line references, so a line names its own task and nothing
+    else; line_refs is agent-issue-brief's reader of a line's references."""
+    found = []
+    for raw in brief.section(body, "Tasks", 2):
+        line = brief.QUOTE.sub("", raw)
+        match = brief.TASK_LINE.match(line)
+        if match:
+            task = int(match.group(1))
+            found += ["task line #%d also references #%d" % (task, n)
+                      for n in dict.fromkeys(brief.line_refs(line, slug)[0]) if n != task]
+    return found
+
+
+def epic_problems(slug, number, body, tasks, subs, foreign):
     problems = [] if tasks else ["the epic has no readable task line"]
     if number in tasks:
         problems.append("a `## Tasks` item names the epic itself")
     if not brief.has_content(brief.section(body, "Completeness check", 2)):
         problems.append("the epic has no non-empty `## Completeness check`")
-    refs, unreadable = brief.listed_refs(body, slug)
+    unreadable = brief.listed_refs(body, slug)[1]
     if unreadable:
         problems.append("a `## Tasks` item names work the lane cannot read (`%s`)" % unreadable[:80])
-    problems += ["a `## Tasks` line references #%d, which is not a task; a task line names only its own lot" % n
-                 for n in refs if n not in tasks and n != number]
-    if subs:
+    problems += line_problems(slug, body)
+    problems += ["sub-issue %s is in another repository; the lane never builds it" % f for f in foreign]
+    if subs or foreign:
         problems += ["task #%d is not a sub-issue of the epic" % n for n in tasks if n not in subs]
         problems += ["sub-issue #%d is not listed in the epic's Tasks" % n for n in subs if n not in tasks]
     return problems
@@ -78,15 +98,15 @@ def epic_problems(slug, number, body, tasks, subs):
 
 def classify(slug, number, title, body):
     """(the lots to audit as {number: body}, refusals). The predicate is agent-plan-epic's route, its owner:
-    an issue is an epic when it has sub-issues, or is titled `epic:` with a readable task line. Any other
-    issue is one lot, its own, whatever its Tasks list says; an `epic:` title with no task line is refused,
-    where the lane would quietly build it as a single issue."""
-    subs = sub_issues(slug, number)
+    an issue is an epic when it has sub-issues, foreign ones included, or is titled `epic:` with a readable
+    task line. Any other issue is one lot, its own, whatever its Tasks list says; an `epic:` title with no
+    task line is refused, where the lane would quietly build it as a single issue."""
+    subs, foreign = sub_issues(slug, number)
     tasks = list(brief.task_hints(body))
-    if not (subs or title.lower().startswith("epic:")):
+    if not (subs or foreign or title.lower().startswith("epic:")):
         return {number: body}, []
-    problems = ["#%d: %s" % (number, p) for p in epic_problems(slug, number, body, tasks, subs)]
-    lots = [n for n in tasks if n != number and (not subs or n in subs)]
+    problems = ["#%d: %s" % (number, p) for p in epic_problems(slug, number, body, tasks, subs, foreign)]
+    lots = [n for n in tasks if n != number and (not (subs or foreign) or n in subs)]
     return {n: fetch(n)[1] for n in lots}, problems
 
 

@@ -14,6 +14,7 @@ check() {  # <label> <command...>
     else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
 }
 eq() { [ "$1" = "$2" ]; }
+lacks() { ! has "$1"; }
 has() { printf '%s' "$OUT" | grep -q -- "$1"; }
 
 REPO=$TMP/repo; FIX=$TMP/fix; BIN=$TMP/bin
@@ -148,6 +149,44 @@ reset; lot 11 'src/a.py' ''; epic 10 yes; run 10
 check "an epic whose lot fetch fails is an error, not a refusal" eq "$RC" 2
 reset; lot 21 'src/a.py' ''; touch "$FIX/21.null"; run 21
 check "a null body is refused as a lot with no Owns, not a crash" eq "$RC" 1
+
+echo "spec-check: foreign sub-issues, as the lane counts them"
+FOREIGN='{"number":3,"repository_url":"https://api.github.com/repos/other/repo"}'
+HERE_SUBS='{"number":11,"repository_url":"https://api.github.com/repos/acme/widgets"},{"number":12,"repository_url":"https://api.github.com/repos/acme/widgets"}'
+reset; lot 20 'src/a.py' ''; printf '[%s]' "$FOREIGN" > "$FIX/20.subs"; run 20
+check "an ordinary issue whose only sub-issue is foreign is refused, not audited as one lot" eq "$RC" 1
+check "…naming the foreign item" has "other/repo#3 is in another repository"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; printf '[%s]' "$FOREIGN" > "$FIX/10.subs"; run 10
+check "with only foreign sub-issues, both tasks are refused as not sub-issues" has "task #11 is not a sub-issue"
+check "…and the other task too" has "task #12 is not a sub-issue"
+check "…and the foreign item" has "other/repo#3"
+printf '[%s,%s]' "$HERE_SUBS" "$FOREIGN" > "$FIX/10.subs"; run 10
+check "a mixed epic is refused" eq "$RC" 1
+check "…for the foreign item" has "other/repo#3"
+check "…and for nothing else" lacks "is not a sub-issue"
+
+echo "spec-check: references per task line"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes $'- [ ] #11 first, depends on #12\n- [ ] #12 second'; run 10
+check "a line referencing another task is refused" eq "$RC" 1
+check "…naming the line's task and the extra reference" has "task line #11 also references #12"
+epic 10 yes $'- [ ] #11 first (see #10)\n- [ ] #12 second'; run 10
+check "a line mentioning the epic's own number is refused" eq "$RC" 1
+epic 10 yes $'- [ ] #11 first lot\n- [ ] #12 second lot'; run 10
+check "plain task lines stay allowed" eq "$RC" 0
+
+echo "spec-check: the allowlist is HEAD's"
+reset; lot 20 'src/a.py' ''
+RUNREPO=$TMP/repo3; rm -rf "$RUNREPO"; cp -R "$REPO" "$RUNREPO"
+git -C "$RUNREPO" rm -q .github/agent-allowed-paths
+git -C "$RUNREPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m noallow
+run 20
+check "an allowlist missing at HEAD is exit 2" eq "$RC" 2
+unset RUNREPO
+printf 'docs/\n' > "$REPO/.github/agent-allowed-paths"; run 20
+check "an uncommitted allowlist edit does not change the verdict" eq "$RC" 0
+lot 20 'docs/x.md' ''; run 20
+check "…and a path only the edit grants is still refused" eq "$RC" 1
+git -C "$REPO" checkout -q -- .github/agent-allowed-paths
 
 echo "spec-check: single issue"
 reset; lot 20 'src/missing.py' ''; run 20
