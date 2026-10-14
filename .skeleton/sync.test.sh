@@ -447,7 +447,7 @@ make_gen_skeleton() {
     printf 'name: a\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
     printf '%s\n' "$PH_JSON" > "$s/.skeleton/project.json"
     printf '{"skeleton": "settings"}\n' > "$s/.claude/settings.json"
-    printf '{"required": true}\n' > "$s/.skeleton/required-settings.json"
+    printf '{"permissions": {"ask": ["Bash(terraform apply:*)"]}}\n' > "$s/.skeleton/required-settings.json"
     printf '# skeleton:begin\n# skeleton rules\n# skeleton:end\n' > "$s/.codex/rules/default.rules"
     printf 'seeded .skeleton/project.json\nrendered wf/a.yml\nmerged-settings .claude/settings.json\nmerged-codex .codex/rules/default.rules\n' \
         >> "$s/.skeleton/manifest"
@@ -466,7 +466,7 @@ mkdir -p "$TMP/skel/.claude" && printf '{"required": 1}\n' > "$TMP/skel/.claude/
 printf 'owned .claude/Settings.json\n' >> "$TMP/skel/.skeleton/manifest" && commit_all "$TMP/skel"
 SYNC "$TMP/proj"; commit_all "$TMP/proj"
 git -C "$TMP/skel" mv .claude/Settings.json .claude/tmp-name && git -C "$TMP/skel" mv .claude/tmp-name .claude/settings.json
-write_helper_stubs "$TMP/skel/.skeleton" && printf '{"required": true}\n' > "$TMP/skel/.skeleton/required-settings.json"
+write_helper_stubs "$TMP/skel/.skeleton" && printf '{"permissions": {"ask": ["Bash(terraform apply:*)"]}}\n' > "$TMP/skel/.skeleton/required-settings.json"
 sed -i.bak 's|^owned .claude/Settings.json$|merged-settings .claude/settings.json|' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"
 commit_all "$TMP/skel"
 SYNC "$TMP/proj"; rc=$?
@@ -778,6 +778,7 @@ s=$TMP/skel
 sed -i.bak '/^seeded wf\/a.yml$/d' "$s/.skeleton/manifest" && rm "$s/.skeleton/manifest.bak"
 mkdir -p "$s/.skeleton/templates/wf" "$s/.claude" "$s/.codex/rules"
 cp "$ROOT/.skeleton/render" "$s/.skeleton/render"; write_helper_stubs "$s/.skeleton"
+printf '{"permissions": {"ask": ["Bash(terraform apply:*)"]}}\n' > "$s/.skeleton/required-settings.json"
 printf 'name: a\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
 printf '%s\n' "$PH_JSON" > "$s/.skeleton/project.json"
 printf 'seeded .skeleton/project.json\nrendered wf/a.yml\n' >> "$s/.skeleton/manifest"

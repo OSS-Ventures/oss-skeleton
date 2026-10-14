@@ -157,7 +157,9 @@ command local Claude Code still prompts for — the very drift the mirror exists
 to prevent. On the Claude side, the merge adds the required entries to
 `settings.json` without touching the project's (`docs/secret-dump-guard.md`).
 
-It mirrors the `allow` list only: the `Read` deny rules
+It mirrors the `allow` and `ask` lists: the skeleton's block carries, as
+`decision = "prompt"` rules, the infrastructure writes `permissions.ask` lists
+(`docs/guards.md` § Infrastructure writes prompt). The `Read` deny rules
 on credential paths and the secret-dump hook (`docs/secret-dump-guard.md`) are
 Claude Code's, and nothing in `.codex/` stands in for them. `codex exec` itself is deliberately **not** allowed on
 either side: `.codex/config.toml` sets `sandbox_mode = "workspace-write"`, so a

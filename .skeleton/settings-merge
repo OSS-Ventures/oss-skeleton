@@ -19,7 +19,7 @@ a project entry; the one removal is an entry named in `retired.allow` (below). R
     under another event or another matcher is missing, wherever else it sits.
     A matcher is absent or a string; an explicit `"matcher": null` is refused
     rather than read as either, and an absent matcher equals only an absent one.
-  * each permissions.deny entry, and each permissions.allow entry, by string.
+  * each permissions.deny, permissions.ask and permissions.allow entry, by string.
 
 The required file may also carry `retired.allow`: allow entries the skeleton once
 required and now withdraws because they were unsafe. A project that synced earlier
@@ -58,7 +58,7 @@ import math
 import sys
 
 USAGE = "usage: settings-merge [--check] <required-settings.json> <project-settings.json>"
-PERMISSION_KINDS = ("allow", "deny")
+PERMISSION_KINDS = ("allow", "ask", "deny")
 # A project hook carrying one of these where the required hook does not, or
 # with a different value, runs differently: not async, not conditional, not
 # with extra arguments or another shell, not with another timeout or type.

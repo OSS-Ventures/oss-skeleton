@@ -56,6 +56,14 @@ prefix_rule(pattern = ["../.claude/bin/tf-apply", "check"], decision = "allow", 
 # applies — but it is worth knowing that the plan half of the deferred destroy
 # question (docs/decisions.md) is already auto-approved.
 
+# Infrastructure writes prompt, and a prompt rule outranks any allow a project
+# adds below the end marker. Mirrors settings.json permissions.ask; a
+# `terraform -chdir=x apply` (an option before the verb) is not matched here.
+prefix_rule(pattern = [["terraform", "tofu"], ["apply", "destroy", "import"]], decision = "prompt", justification = "Changes real infrastructure; a human confirms")
+prefix_rule(pattern = [["terraform", "tofu"], "state", ["rm", "mv", "push"]], decision = "prompt", justification = "Rewrites Terraform state; a human confirms")
+prefix_rule(pattern = [[".claude/bin/tf-apply", "../.claude/bin/tf-apply", "./.claude/bin/tf-apply"], "run"], decision = "prompt", justification = "Applies a plan; a human confirms the digest")
+prefix_rule(pattern = [["gcloud", "firebase", "aws", "az", "kubectl", "helm", "pulumi"]], decision = "prompt", justification = "Cloud CLIs change real infrastructure; a human confirms")
+
 # skeleton:end
 # Add this project's own command rules here, kept in step with
 # .claude/settings.json's permissions.allow (AGENTS.md § Codex). The CI lane's

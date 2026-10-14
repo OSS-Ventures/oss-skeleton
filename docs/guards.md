@@ -188,6 +188,61 @@ leave it to the prompt, not to grow the guard. **A guard that claims a surface i
 does not cover is worse than one with a stated bound**, because the claim is what
 stops the next person checking.
 
+## Infrastructure writes prompt
+
+**A direct call to an infrastructure-writing command, in its usual spelling,
+never runs without a human prompt in a session that is not in bypass mode,
+whatever a project adds to its allowlists.** The commands are `terraform` and
+`tofu` `apply`, `destroy`, `import` and `state rm|mv|push`, `tf-apply run`, and
+every raw cloud CLI: `gcloud`, `firebase`, `aws`, `az`, `kubectl`, `helm`,
+`pulumi`.
+
+Each tool's own matcher enforces it, so nothing here re-implements one:
+
+- **Claude Code**: `.skeleton/required-settings.json` lists them under
+  `permissions.ask`, which outranks `allow` (deny, then ask, then allow), and
+  the matcher strips its own wrappers and assignments before matching an ask
+  rule. A project's `Bash(*)` cannot auto-approve `terraform apply`. The sync
+  adds a missing ask entry like any required one, and `sync --check` holds it.
+  The rules are spelled to spare the reads the allowlist grants:
+  `Bash(terraform * apply:*)` catches an option before the verb, and needs a
+  space before `apply`, so `terraform plan -out=apply.tfplan` still runs.
+- **Codex**: the skeleton's block of `.codex/rules/default.rules` carries the
+  same commands as `decision = "prompt"` rules, and Codex takes the most
+  restrictive rule that matches, so an allow below the end marker cannot
+  outrank them.
+
+`.claude/bin/allowlist-reach --check`, in `make harness`, refuses a tree where a
+required ask entry is missing from `.claude/settings.json`, where `defaultMode`
+is `bypassPermissions` (ask rules do not apply there), or where the Codex rules
+give the wrong decision on its probes. It evaluates the rules file itself, so the
+check runs where `codex` is not installed, CI included, and also asks
+`codex execpolicy check` when it is; the two must agree. It reads every
+argument of a rule as a literal, so a rule with a computed argument is refused,
+whether or not Codex would accept it: a file Codex cannot load must not pass. **The lane's grants
+cannot collide with them**: the renderer refuses a `command_permissions` prefix
+an ask entry covers, since an unattended session denies an ask and the command
+would be granted and never runnable.
+
+**What it does not cover**, by design, because no permission rule can:
+
+- **another spelling of the executable** — `/usr/bin/terraform apply`, the
+  absolute `tf-apply run` line `plan` prints (`docs/terraform.md` § The
+  allowlisted forms): matched by no ask rule, it prompts unless the project
+  allows that exact path;
+- **an option order the rules do not spell** — `terraform state -lock=false rm`
+  on the Claude side, and on the Codex side any option before the verb, since
+  its rules are exact argv prefixes;
+- **wrappers the matcher does not strip** — `env`, `sudo`, `exec`, `.`;
+- **indirect execution** — an interpreter, `make`, a git alias, `bash -c`, a
+  Terraform `data "external"` source;
+- **user- or local-level settings**, and a session started in bypass mode.
+
+**The real boundary is whoever holds the production credentials and the right
+to apply** — a human, or a CI job with its own approval step — not the agent's
+permission rules. These rules stop a rushed agent from applying by accident; an
+agent shell holding production credentials is the exposure to remove.
+
 ## What each hook does, and what fails open
 
 | Hook | Event | Blocks |
