@@ -63,8 +63,8 @@ Each step depends on the one before it. Do them in this order.
 
 #### What the first runs taught
 
-Three things the first Maestro runs showed, each a setting the project owner
-makes in `.maestro.yml` or in the project:
+What the first Maestro runs showed, each a setting the project owner makes in
+`.maestro.yml` or in the project:
 
 - **`gate.setup` installs what a fresh clone lacks.** Maestro runs on a fresh
   clone of the repository, so `gate.setup` is all that stands between that
@@ -85,7 +85,73 @@ makes in `.maestro.yml` or in the project:
   `caps.concurrent_runs`. A total over the quota makes runs queue or fail to
   start. On the first runs, as reported and not measured here, a 16-vCPU gate
   took about 4 to 6 minutes; most of that is the project's own `make all`, so
-  time yours before sizing on it.
+  time yours before sizing on it. The quota is per machine family and region: a
+  family whose quota fits one 16-vCPU machine stalls the second step that asks
+  for one while the first is still being deleted. Pick a family with headroom
+  for a whole wave, and say why in a comment beside the machine type.
+- **Registry files go in `epic.integrator_paths`.** A file several lots each
+  add a line to — a list of converted screens, an API specification, a docs
+  index — belongs to no lot: Maestro attributes every path to one lot per epic
+  run, and a second lot claiming it fails the whole change. Listed there, the
+  lots name the line they need and the integration step writes it once per
+  wave. The list is read at admission, so a change applies from the next epic
+  label (`.github/agent-integrator-paths` first, which the check holds equal).
+- **Feed QA its counts.** When `MAESTRO_OUTPUT` is set, have the browser
+  suite's command write `{"htt":{"pass":N,"fail":N,"skip":N}}` to that file
+  from the suite's own report, counting the human-test-tagged cases. Maestro
+  then drafts a pull request whose QA skipped every one of them, rather than
+  reading a skipped suite as green. Unset, write nothing.
+- **Run the end-to-end suite on the default branch, off every critical path.**
+  A workflow on push to the default branch, never a pull-request check and
+  never a step the deploy waits on, with a concurrency group per ref that
+  cancels in progress, so a burst of merges costs one run. A small script
+  keeps one "end-to-end red on the default branch" issue open while it is
+  red, commenting the commit and the failing cases, and closes it on green.
+- **Shard slow test jobs by package, with one owner for the split.** One
+  script lists each shard's packages, and a check run in CI fails when a
+  package is in no shard or in two. A build cache keyed per shard on the
+  sources speeds a pull request's later pushes; **never on a job that runs
+  model-written code**, where a poisoned cache would outlive the run.
+
+#### What Maestro refuses, drafts and waits on
+
+Read against the version of Maestro the project runs on; each line is a
+behaviour, not a setting to copy:
+
+- **Every issue carries a non-empty `## Tests to land`**, a single issue as
+  much as an epic's lot, or Maestro refuses it before any spend. An epic body
+  with an exact `## Reproduction` that has content is refused too: it belongs
+  on the lot that fixes the bug.
+- **A lot of an open epic labelled on its own is refused**, with a comment
+  pointing at the epic; `epic.allow_lone_lot: true` admits it.
+- **`gate.ready`, optional**: one command run before the first step, on the
+  gate's machine and with the gate's environment, without `gate.setup`. A
+  failure ends the run `not_ready` with the end of its output, before anything
+  is built, and a retry never reruns it. `make gate-ready` is the command this
+  skeleton has for it: a gate still made of placeholders stops there.
+  Maestro's parser refuses keys it does not know, so add it only once the
+  Maestro the project runs on knows the key.
+- **`steps.referee.handle`**, optional: the severities the referee settles,
+  from `must`, `should` and `consider`; the rest are listed as deferred in the
+  pull request's synthesis. Unset, the referee gets every finding.
+- **`ui_paths`, optional**: when set, a pull request that adds a non-test UI
+  file matching it that no other code imports opens as a draft, `unmounted`.
+  File-based routing, `import.meta.glob` and a computed lazy import read as
+  unmounted: leave such directories out of `ui_paths`. Empty, the check is off.
+- **Command steps hold no Claude seat and no Claude token**: `gate`, `qa` and
+  `gate.ready` run shell only, so nothing in them may call a model.
+- **After the last wave, a path no lot owns is the epic's own**, so the final
+  integration may write the docs and registry lines it owes. Before it, an
+  unowned path is still refused.
+- **A publish refusal waits for `/maestro retry`**, a comment on the issue:
+  a path outside `write_paths`, a bad config or credential. The retry
+  publishes the same result again, with no machine and no seat, so it lifts
+  only what changed outside the work — `write_paths` widened on the default
+  branch, a repaired config, a deployed fix. To change the work, close the
+  pull request and label the issue again.
+- **Integration runs targeted checks only** — build, types and lint on what
+  it touched, and the named tests — because the final gate runs `make all`
+  once on the integrated head.
 
 ### 2. The GitHub App
 
