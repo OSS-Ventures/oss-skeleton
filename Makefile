@@ -20,6 +20,14 @@
 
 include skeleton.mk
 
+# A project check `make doctor` runs after its own, as its own `sh -c` program:
+# it prints its own ✗ / · lines and a non-zero exit fails doctor. make reads it
+# first, so a shell `$` is written `$$` and a `#` ends it. One line only — a
+# multi-line `define` breaks doctor itself; anything longer goes in a script
+# the hook names. For example, a fresh clone whose dependencies are not
+# installed:
+# DOCTOR_HOOK = [ -d node_modules ] || { echo "✗ deps not installed: run <install deps>"; exit 1; }
+
 .PHONY: lint types test coverage iac
 
 # --- parallelism ------------------------------------------------------------

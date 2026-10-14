@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all doctor gate-ready gate-targets gate-unit harness harness-linux skeleton-render lot lot-list lot-remove check-docs check-actions
+.PHONY: all help doctor gate-ready gate-targets gate-unit harness harness-linux skeleton-render lot lot-list lot-remove check-docs check-actions
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -103,7 +103,21 @@ CLAUDE_MD_PROBLEM = CLAUDE.md is missing or does not import @AGENTS.md — Claud
 NO_GATE_TOOLCHAIN = { python3 -c 'import json, sys; p = json.load(open(".skeleton/project.json"))["toolchain"]["profiles"]; sys.exit(0 if p.get("base") or p.get("gate") else 3)' 2>/dev/null; [ $$? -ne 3 ]; }
 NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json's base and gate profiles are empty: CI runs make all on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (AGENTS.md § Port the skeleton into a project)
 
+# DOCTOR_HOOK runs as its own `sh -c` program, single-quoted here, so a
+# one-line hook that does not parse fails alone and a `set -e` in it holds. A
+# value with a newline in it (a multi-line `define`) is split by make into
+# recipe lines and breaks doctor itself: one line, or a script the hook names. Never exported:
+# an exported value would reach every recipe, the harness's own doctor
+# fixtures among them.
+DOCTOR_HOOK ?=
+DOCTOR_HOOK_QUOTED = '$(subst ','\'',$(DOCTOR_HOOK))'
+
+## help: every documented target, one per line
+help:
+	@awk '/^## [A-Za-z0-9_.-]+: / { name = $$2; sub(/:$$/, "", name); desc = $$0; sub(/^## [^:]*: /, "", desc); printf "%-18s %s\n", name, desc }' $(MAKEFILE_LIST)
+
 ## doctor: is this clone set up? Fails when not — make exits 2 — printing the lines to run.
+## A project's own checks go in DOCTOR_HOOK, set in its Makefile (empty here).
 ## Setup, not gate — deliberately outside `all` (AGENTS.md § Setup).
 doctor:
 	@fail=0; \
@@ -121,6 +135,7 @@ doctor:
 	[ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep"; \
 	.claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here"; \
 	[ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC"; \
+	$(if $(strip $(DOCTOR_HOOK)),sh -c $(DOCTOR_HOOK_QUOTED) || { echo "✗ DOCTOR_HOOK exited non-zero"; fail=1; };) \
 	if [ "$$fail" -eq 0 ]; then echo "✓ clone is set up"; else exit 1; fi
 
 ## skeleton-render: regenerate the rendered workflows from .skeleton/templates and
