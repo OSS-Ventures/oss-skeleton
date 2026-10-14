@@ -951,6 +951,13 @@ databases, secret *containers*, networking, IAM, DNS, and alerting.
 Nothing else. A pipeline that *creates* or *reconfigures* a resource has taken
 over Terraform's job.
 
+**A deploy workflow queues; it never cancels a deploy in flight.** Give it
+`concurrency: { group: deploy-<env>, cancel-in-progress: false }`: one deploy
+runs, the newest waits, and GitHub drops the pending runs in between. With
+`cancel-in-progress: true`, a project merging faster than a deploy takes
+cancels every deploy before it finishes, and nothing reaches the environment.
+This skeleton ships no deploy workflow, so the rule is the project's to apply.
+
 ### Never mutate a managed resource imperatively
 
 No console clicks, and no imperative CLI call that changes configuration —
