@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Tests for .github/scripts/spec-audit: the filing-time check of lot bodies against the repo.
+# Hermetic: each case builds a throwaway git repo; no network, no gh.
+# Run: bash .github/scripts/spec-audit.test.sh
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+AUDIT=${AUDIT:-$HERE/spec-audit}
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAIL=0
+check() {  # <label> <command...>
+    local label=$1; shift
+    if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
+    else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
+}
+eq() { [ "$1" = "$2" ]; }
+has() { printf '%s' "$OUT" | grep -q -- "$1"; }
+lacks() { ! has "$1"; }
+
+REPO=$TMP/repo; BODIES=$TMP/bodies
+mkdir -p "$BODIES"
+repo() {  # fresh repo at $REPO
+    rm -rf "$REPO"; mkdir -p "$REPO"
+    git -C "$REPO" init -q
+}
+put() { mkdir -p "$(dirname "$REPO/$1")"; printf '%s\n' "$2" > "$REPO/$1"; }
+commit() {
+    git -C "$REPO" add -A
+    git -C "$REPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m base
+}
+body() {  # <name> <owns> <reads> <creates> <seams>: each a newline-separated list of bullet lines
+    printf '## Brief\n\n### Owns\n%s\n\n### Reads\n%s\n\n### Creates\n%s\n\n### Seams\n%s\n' \
+        "$2" "$3" "$4" "$5" > "$BODIES/$1.md"
+}
+run() { OUT=$(cd "$REPO" && "$AUDIT" "$@" 2>&1); RC=$?; }
+refused() { [ "$RC" = 1 ]; }
+SEAM='- exists: `depends_on` in `db/seed.sql`'
+
+echo "spec-audit: the motivating case"
+repo; put src/plan/graph.py "x"; put db/seed.sql "create table nodes (id int);"; commit
+body a '- src/plan/graph.py' '- db/seed.sql' '' "$SEAM"
+run "$BODIES/a.md"
+check "a seam symbol the file lacks is refused" refused
+check "…naming the symbol" has depends_on
+
+repo; put src/plan/graph.py "x"; put db/seed.sql "alter table n add depends_on int;"; commit
+run "$BODIES/a.md"
+check "the same seam is allowed once the file holds the symbol as a word" eq "$RC" 0
+check "…and success is reported" has "1 lot(s), no refusal"
+
+put db/seed.sql "depends_on_x"; commit
+run "$BODIES/a.md"
+check "a symbol only as part of a longer word is refused (-w)" refused
+
+repo; put src/plan/graph.py "x"; put db/seed.sql "axb"; commit
+body a '- src/plan/graph.py' '- db/seed.sql' '' '- exists: `a.b` in `db/seed.sql`'
+run "$BODIES/a.md"
+check "a regex metacharacter is matched literally (-F)" refused
+
+echo "spec-audit: seams"
+repo; put src/plan/graph.py "x"; put db/seed.sql "depends_on"; commit
+body a '- src/plan/graph.py' '- db/' '' "$SEAM"
+run "$BODIES/a.md"
+check "a seam path covered only by a read directory is refused" refused
+body a '- src/plan/graph.py' '- db/seed.sql' '' '- exists: `x` in `db/`'
+run "$BODIES/a.md"
+check "a seam naming a directory is refused" refused
+check "…saying to name the file" has "name the file"
+body a '- src/plan/' '' '' '- exists: `x` in `src/plan/graph.py`'
+run "$BODIES/a.md"
+check "a seam path inside an owned directory but not listed is refused" refused
+body a '- src/plan/graph.py' '' '' '- the graph is acyclic'
+run "$BODIES/a.md"
+check "an untagged seam is ignored" eq "$RC" 0
+check "…without a word about it" lacks acyclic
+body a '- src/plan/graph.py' '' '' '- creates (`Node`) in `src/new.py`'
+run "$BODIES/a.md"
+check "another tag is ignored" eq "$RC" 0
+body a '- `src/plan/graph.py`' '' '' '- exists: `x` in `../etc/passwd`'
+run "$BODIES/a.md"
+check "an unsafe seam path is refused" refused
+
+echo "spec-audit: owns, reads, creates"
+repo; put src/old.py "x"; commit
+body a '- src/new.py' '' '' ''
+run "$BODIES/a.md"
+check "an owned file that does not exist and is not created is refused" refused
+body a '- src/new.py' '' '- src/other.py' ''
+run "$BODIES/a.md"
+check "a created file not owned is refused" refused
+body a '- src/new/' '' '- src/new/x.py' ''
+run "$BODIES/a.md"
+check "a new owned directory with a created file inside it is allowed" eq "$RC" 0
+body a '- src/new/x.py' '' '- src/new/' ''
+run "$BODIES/a.md"
+check "an owned file inside a created directory does not cover the create" refused
+body a '- src/new.py' '' '- src/new.py' ''
+run "$BODIES/a.md"
+check "an owned new file listed in Creates is allowed" eq "$RC" 0
+body a '- src/old.py (note)' '' '' ''
+run "$BODIES/a.md"
+check "an annotated owns entry is refused" refused
+body a '- src/old.py' '- src/gone.py' '' ''
+run "$BODIES/a.md"
+check "a read that exists nowhere is refused" refused
+body a '- src/old.py' '- src/a b.py' '' ''
+run "$BODIES/a.md"
+check "a read outside the grammar is refused" refused
+body a '- src/old.py' '- src/made.py' '' ''
+body b '- src/made.py' '' '- src/made.py' ''
+run "$BODIES/a.md" "$BODIES/b.md"
+check "a read created by another lot is allowed" eq "$RC" 0
+check "…and both lots are counted" has "2 lot(s)"
+run "$BODIES/a.md"
+check "…and refused when that lot is not passed" refused
+
+echo "spec-audit: overlap between lots"
+repo; put src/a/b.py x; put src/ab/c.py x; put src/a.py x; commit
+body a '- src/a/' '' '' ''
+body b '- src/a/b.py' '' '' ''
+run "$BODIES/a.md" "$BODIES/b.md"
+check "a directory and a file inside it are refused" refused
+check "…as one overlap line for the pair" eq "$(printf '%s' "$OUT" | grep -c overlap)" 1
+body a '- src/a.py' '' '' ''
+body b '- src/ab/' '' '' ''
+run "$BODIES/a.md" "$BODIES/b.md"
+check "sibling names sharing a prefix are allowed" eq "$RC" 0
+
+echo "spec-audit: invocation"
+body a '- src/a/b.py' '' '' ''
+OUT=$(cd "$REPO/src/a" && "$AUDIT" ../../../bodies/a.md 2>&1); RC=$?
+check "it runs from a subdirectory of the checkout, with a relative body path" eq "$RC" 0
+OUT=$(cd "$REPO" && "$AUDIT" 2>&1); RC=$?
+check "no argument is a usage error" eq "$RC" 2
+OUT=$(cd "$REPO" && "$AUDIT" "$BODIES/none.md" 2>&1); RC=$?
+check "an unreadable body is a usage error" eq "$RC" 2
+
+echo "spec-audit: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
