@@ -109,3 +109,6 @@ cache-default-node5	toolchain.profiles.base[2].uses: `actions/setup-node` turns 
 cache-default-node-untagged	toolchain.profiles.gate[0].uses: `actions/setup-node` turns on a cache by default, refused in a profile final-verify runs unless the step sets `package-manager-cache: "false"`
 cache-default-case-duplicate	toolchain.profiles.gate[0].with: `with` keys 'PACKAGE-MANAGER-CACHE' and 'package-manager-cache' differ only by case: an action reads its inputs case-insensitively
 cache-default-uv	toolchain.profiles.base[2].uses: `astral-sh/setup-uv` turns on a cache by default, refused in a profile final-verify runs unless the step sets `enable-cache: "false"`
+perm-ask-firebase	command_permissions.test[0]: 'firebase emulators:exec' is covered by the permissions.ask entry
+perm-ask-terraform	command_permissions.build[0]: 'terraform apply' is covered by the permissions.ask entry
+perm-ask-terraform-options	command_permissions.build[0]: 'terraform -chdir=infra -lock=false apply' is covered by the permissions.ask entry

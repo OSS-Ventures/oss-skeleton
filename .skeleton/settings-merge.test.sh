@@ -325,11 +325,41 @@ python3 -c 'import sys; n=100; sys.stdout.write("{\"zeta\": " + "["*n + "]"*n + 
 run "$TMP/skel.json" "$TMP/nested.json"
 check "a 100-deep array is accepted and kept" '[ "$rc" -eq 0 ] && py "isinstance(m[\"zeta\"], list)"'
 
+# --- permissions.ask is a full kind ------------------------------------------
+cat >"$TMP/ask-skel.json" <<'JSON'
+{"permissions": {"allow": ["Bash(a:*)"], "ask": ["Bash(terraform apply:*)", "Bash(gcloud:*)"]}}
+JSON
+cat >"$TMP/ask-proj.json" <<'JSON'
+{"permissions": {"allow": ["Bash(a:*)"], "ask": ["Bash(npm publish:*)", "Bash(gcloud:*)"]}}
+JSON
+run "$TMP/ask-skel.json" "$TMP/ask-proj.json"
+check "a required ask entry missing from the project is added after the project's own" \
+    'py "m[\"permissions\"][\"ask\"] == [\"Bash(npm publish:*)\", \"Bash(gcloud:*)\", \"Bash(terraform apply:*)\"]"'
+check "an ask entry the project already holds is not duplicated" \
+    'py "m[\"permissions\"][\"ask\"].count(\"Bash(gcloud:*)\") == 1"'
+check "the project's own ask entry is kept" 'py "\"Bash(npm publish:*)\" in m[\"permissions\"][\"ask\"]"'
+run --check "$TMP/ask-skel.json" "$TMP/ask-proj.json"
+check "--check reports a missing ask entry, and only it" \
+    '[ "$rc" -eq 1 ] && [ "$(cat "$TMP/out")" = "permissions.ask: Bash(terraform apply:*)" ]'
+printf '{"permissions": {"allow": ["Bash(a:*)"]}}\n' >"$TMP/ask-none.json"
+run "$TMP/ask-skel.json" "$TMP/ask-none.json"
+check "a project with no ask list gains the required one" \
+    'py "m[\"permissions\"][\"ask\"] == [\"Bash(terraform apply:*)\", \"Bash(gcloud:*)\"]"'
+cp "$TMP/out" "$TMP/ask-merged.json"
+run --check "$TMP/ask-skel.json" "$TMP/ask-merged.json"
+check "the merged ask list passes --check" '[ "$rc" -eq 0 ]'
+echo '{"permissions": {"ask": [1]}}' >"$TMP/ask-bad.json"
+run "$TMP/ask-skel.json" "$TMP/ask-bad.json"
+check "a non-string permissions.ask entry is refused (exit 2)" '[ "$rc" -eq 2 ]'
+echo '{"permissions": {"ask": "Bash(x)"}}' >"$TMP/ask-bad2.json"
+run "$TMP/ask-skel.json" "$TMP/ask-bad2.json"
+check "a non-list permissions.ask is refused (exit 2)" '[ "$rc" -eq 2 ]'
+
 # --- the owned required file against the real settings ----------------------
 REQ=$ROOT/.skeleton/required-settings.json
 REAL=$ROOT/.claude/settings.json
-check "the required file carries only permissions.allow, permissions.deny, hooks and retired" \
-    'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if set(d)=={\"permissions\",\"hooks\",\"retired\"} and set(d[\"permissions\"])=={\"allow\",\"deny\"} else 1)" "$REQ"'
+check "the required file carries only permissions.allow, permissions.ask, permissions.deny, hooks and retired" \
+    'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if set(d)=={\"permissions\",\"hooks\",\"retired\"} and set(d[\"permissions\"])=={\"allow\",\"ask\",\"deny\"} else 1)" "$REQ"'
 run --check "$REQ" "$REAL"
 check "the real .claude/settings.json passes --check against the required file" '[ "$rc" -eq 0 ]'
 run "$REQ" "$REAL"

@@ -59,5 +59,139 @@ expect "a bare-star prefix rule reaches it, without a word boundary" bare "$FETC
 tree boundary 'Bash(git fetc:*)'
 expect "a :* prefix rule does not reach past its word boundary" boundary "$FETCH" "no"
 
+# --- --check: the ask half of the infrastructure guard -----------------------
+REAL_RULES="$HERE/../../.codex/rules/default.rules"
+ALLOW_ONLY_RULES='prefix_rule(pattern = ["terraform", "plan"], decision = "allow")
+prefix_rule(pattern = ["terraform", "show"], decision = "allow")'
+
+printf '%s\n' "$ALLOW_ONLY_RULES" > "$TMP/allow-only.rules"
+
+# ctree <name> <required ask json> <settings ask json> <defaultMode or ""> <rules file or "">
+ctree() {
+    local name=$1 mode=$4
+    tree "$name"
+    mkdir -p "$TMP/$name/.skeleton" "$TMP/$name/.codex/rules"
+    jq -n --argjson a "$2" '{permissions: {ask: $a}}' > "$TMP/$name/.skeleton/required-settings.json"
+    jq -n --argjson a "$3" --arg m "$mode" \
+        '{permissions: ({allow: [], ask: $a} + (if $m == "" then {} else {defaultMode: $m} end))}' \
+        > "$TMP/$name/.claude/settings.json"
+    [ -z "$5" ] || cp "$5" "$TMP/$name/.codex/rules/default.rules"
+}
+
+# chk <name> <args...>: output in $TMP/chk.out, status in $rc.
+chk() {
+    local name=$1; shift
+    bash "$TMP/$name/.claude/bin/allowlist-reach" "$@" > "$TMP/chk.out" 2>&1; rc=$?
+}
+
+# verdict <label> <want rc> <grep pattern or "">
+verdict() {
+    if [ "$rc" -eq "$2" ] && { [ -z "$3" ] || grep -qF -- "$3" "$TMP/chk.out"; }; then
+        echo "  ok   $1"; PASS=$((PASS + 1))
+    else echo "  FAIL $1 (rc=$rc: $(tr '\n' '|' < "$TMP/chk.out"))"; FAIL=$((FAIL + 1)); fi
+}
+
+# A PATH with the tools the script needs and no codex: jq, bash and coreutils
+# are linked into a scratch bin so `command -v codex` fails whatever the host has.
+NOCODEX="$TMP/nocodex-bin"
+mkdir -p "$NOCODEX"
+for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
+    p=$(command -v "$t" 2>/dev/null) && [ -n "$p" ] && ln -sf "$p" "$NOCODEX/$t"
+done
+
+REQ='["Bash(terraform apply:*)","Bash(gcloud:*)"]'
+echo "allowlist-reach --check:"
+
+ctree miss "$REQ" '["Bash(gcloud:*)"]' "" ""
+chk miss --check
+verdict "a required ask entry missing from settings is refused, named" 1 "Bash(terraform apply:*)"
+
+ctree ok "$REQ" '["Bash(gcloud:*)","Bash(terraform apply:*)","Bash(own:*)"]' "" "$REAL_RULES"
+PATH="$NOCODEX" chk ok --check
+verdict "every required ask entry present passes with a one-line OK" 0 "OK"
+
+ctree bypass "$REQ" "$REQ" bypassPermissions ""
+chk bypass --check
+verdict "defaultMode bypassPermissions is refused" 1 "bypassPermissions"
+
+ctree accept "$REQ" "$REQ" acceptEdits "$REAL_RULES"
+PATH="$NOCODEX" chk accept --check
+verdict "defaultMode acceptEdits is allowed" 0 "OK"
+
+PATH="$NOCODEX" chk ok --check
+verdict "only codex's own execpolicy is skipped when codex is not on PATH" 0 "skipped"
+
+# The Codex half must be enforced where codex is absent (CI, the harness image).
+ctree norules0 "$REQ" "$REQ" "" "$TMP/allow-only.rules"
+PATH="$NOCODEX" chk norules0 --check
+verdict "without codex, a rules file lacking the prompt rules is refused" 1 "terraform apply"
+
+ctree real0 "$REQ" "$REQ" "" "$REAL_RULES"
+PATH="$NOCODEX" chk real0 --check
+verdict "without codex, the skeleton's rules file passes" 0 "OK"
+
+printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = [".claude/bin/tf-apply"], decision = "prompt")' > "$TMP/broad.rules"
+ctree broad0 "$REQ" "$REQ" "" "$TMP/broad.rules"
+PATH="$NOCODEX" chk broad0 --check
+verdict "without codex, an over-broad tf-apply prompt rule is refused" 1 "tf-apply plan"
+
+printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = ["npm", "test"], decision = "allow", justification = "runs the " + "suite")' > "$TMP/computed.rules"
+ctree computed0 "$REQ" "$REQ" "" "$TMP/computed.rules"
+PATH="$NOCODEX" chk computed0 --check
+verdict "without codex, a computed justification cannot be evaluated and is refused" 1 "cannot evaluate"
+
+printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = ["npm"] + ["test"], decision = "allow")' > "$TMP/computed-pattern.rules"
+ctree computedp0 "$REQ" "$REQ" "" "$TMP/computed-pattern.rules"
+PATH="$NOCODEX" chk computedp0 --check
+verdict "without codex, a computed pattern cannot be evaluated and is refused" 1 "cannot evaluate"
+
+ctree gone0 "$REQ" "$REQ" "" ""
+PATH="$NOCODEX" chk gone0 --check
+verdict "without codex, a missing rules file is refused" 1 "cannot evaluate"
+
+# --check never fails open: every unreadable input is a problem.
+NOJQ="$TMP/nojq-bin"; mkdir -p "$NOJQ"
+for t in bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
+    p=$(command -v "$t" 2>/dev/null) && [ -n "$p" ] && ln -sf "$p" "$NOJQ/$t"
+done
+PATH="$NOJQ" chk real0 --check
+verdict "--check without jq fails" 1 "needs jq"
+PATH="$NOJQ" chk real0
+verdict "report mode without jq still exits 0" 0 "needs jq"
+
+ctree noreq "$REQ" "$REQ" "" "$REAL_RULES"; rm "$TMP/noreq/.skeleton/required-settings.json"
+PATH="$NOCODEX" chk noreq --check
+verdict "a missing required-settings.json is refused" 1 "required-settings.json"
+
+ctree emptyreq '[]' "$REQ" "" "$REAL_RULES"
+PATH="$NOCODEX" chk emptyreq --check
+verdict "a required-settings.json with no ask entries is refused" 1 "no permissions.ask"
+
+ctree badreq "$REQ" "$REQ" "" "$REAL_RULES"; echo '{' > "$TMP/badreq/.skeleton/required-settings.json"
+PATH="$NOCODEX" chk badreq --check
+verdict "an unparseable required-settings.json is refused" 1 "required-settings.json"
+
+ctree badset "$REQ" "$REQ" "" "$REAL_RULES"; echo '{' > "$TMP/badset/.claude/settings.json"
+PATH="$NOCODEX" chk badset --check
+verdict "an unparseable settings.json is refused" 1 "settings.json"
+
+if command -v codex >/dev/null 2>&1; then
+    printf '%s\n' "$ALLOW_ONLY_RULES" > "$TMP/allow-only.rules"
+    ctree norules "$REQ" "$REQ" "" "$TMP/allow-only.rules"
+    chk norules --check
+    verdict "a rules file without the prompt rules is refused" 1 "terraform apply"
+
+    ctree rules "$REQ" "$REQ" "" "$REAL_RULES"
+    chk rules --check
+    verdict "the skeleton's rules file passes the codex probes" 0 "OK"
+
+    printf '%s\n' "$ALLOW_ONLY_RULES" 'prefix_rule(pattern = ["terraform"], decision = "prompt")' > "$TMP/over.rules"
+    ctree overprompt "$REQ" "$REQ" "" "$TMP/over.rules"
+    chk overprompt --check
+    verdict "a read-only command that no longer comes back allow is refused" 1 "terraform plan"
+else
+    echo "  skip codex-backed --check tests: codex is not on PATH"
+fi
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -15,7 +15,10 @@ root-relative `.claude/bin/tf-apply` a project keeping its config at the top
 level would use. A prefix rule cannot hold a machine-specific absolute path, so
 a Terraform root at any other depth prompts rather than matching, which is the
 safe direction. The `run` line `plan` prints is absolute and works from
-anywhere; `run` is on neither allowlist regardless.
+anywhere; `run` is on neither allowlist regardless, and its relative spellings
+are ask and prompt rules, which no allow outranks. The absolute line matches no
+rule, so it prompts unless a project allows that exact path
+(`docs/guards.md` § Infrastructure writes prompt).
 
 ## Layout
 
