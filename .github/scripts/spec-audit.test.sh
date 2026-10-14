@@ -170,6 +170,35 @@ body a '- src/old.py' '- db/seed.sql' '' '- **exists:** `depends_on` in `db/seed
 run "$BODIES/a.md"
 check "…and allowed when the symbol is there" eq "$RC" 0
 
+for tag in '**Exists**:' '_exists_:' '`exists:`'; do
+    body a '- src/old.py' '- db/seed.sql' '' "- $tag \`nothere\` in \`db/seed.sql\`"
+    run "$BODIES/a.md"
+    check "the tag spelled $tag is read" refused
+done
+body a '- src/old.py' '- db/seed.sql' '' '- exists: depends_on in db/seed.sql'
+run "$BODIES/a.md"
+check "a seam opening with the tag that does not parse is refused, not skipped" has "does not read"
+body a '- src/old.py' '- db/seed.sql' '' '- Removed, it no longer exists: `gone_fn` in `db/seed.sql`'
+run "$BODIES/a.md"
+check "the tag inside a sentence is not read as a claim" eq "$RC" 0
+body a '- src/old.py' '- db/seed.sql' '' '- existsx: `nothere` in `db/seed.sql`'
+run "$BODIES/a.md"
+check "a word that only starts with exists is not the tag" eq "$RC" 0
+
+echo "spec-audit: directories read off HEAD"
+repo; put src/d/x.py x; put src/f x; put src/madex.py x; commit
+body a '- src/d' '' '' ''
+run "$BODIES/a.md"
+check "a tracked directory owned without its / is refused" has "trailing"
+rm "$REPO/src/f"; mkdir "$REPO/src/f"
+body a '- src/f' '' '' ''
+run "$BODIES/a.md"
+check "a tracked file replaced on disk by a directory is still a file" eq "$RC" 0
+body a '- src/d/x.py' '- src/made/' '' ''
+body b '- src/madex.py' '' '- src/madex.py' ''
+run "$BODIES/a.md" "$BODIES/b.md"
+check "a read directory is not created by a sibling sharing its prefix" refused
+
 echo "spec-audit: pathspec magic"
 repo; put src/old.py x; put ':x.py' "other"; put x.py "magicsym"; commit
 body a '- src/old.py' '- :x.py' '' '- exists: `magicsym` in `:x.py`'
@@ -190,6 +219,17 @@ check "…and a sibling sharing its prefix is allowed" eq "$RC" 0
 git -C "$REPO" rm -q .github/agent-integrator-paths; commit
 run "$BODIES/a.md"
 check "a missing integrator list is a usage error, as the lane fails on it" eq "$RC" 2
+put .github/agent-integrator-paths "src/routes/"
+run "$BODIES/a.md"
+check "…and an untracked copy on disk does not stand in for it" eq "$RC" 2
+repo; put src/routes/a.py x; put .github/agent-integrator-paths "src/routes/"; commit
+put .github/agent-integrator-paths ""
+body a '- src/routes/a.py' '' '' ''
+run "$BODIES/a.md"
+check "the committed integrator list wins over an uncommitted edit" refused
+repo
+OUT=$(cd "$REPO" && "$AUDIT" "$BODIES/a.md" 2>&1); RC=$?
+check "a repository with no commit is a usage error" eq "$RC" 2
 
 echo "spec-audit: invocation"
 repo; put src/a/b.py x; commit

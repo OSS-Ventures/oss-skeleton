@@ -4,8 +4,8 @@ symbol that does not exist is refused before any agent builds it. Run by the `sp
 
   spec-audit <lot-body.md>...     from anywhere inside a git checkout
 
-Existence and content are read from the commit HEAD names, case-sensitively, as a clean checkout of it
-holds them: an untracked file, an uncommitted edit or a case-folding disk does not count.
+Existence, content and the integrator list are read from the commit HEAD names, case-sensitively, as a
+clean checkout of it holds them: an untracked file, an uncommitted edit or a case-folding disk does not count.
 
 Refuses, one line each on stderr (exit 1):
   - a lot with no `### Owns` entry, as the lane refuses it
@@ -15,9 +15,10 @@ Refuses, one line each on stderr (exit 1):
   - a Reads entry that is absent from the tree and that no listed lot creates
   - two lots whose Owns entries overlap
   - a seam tagged `exists: `<symbol>` in `<path>`` whose path is a directory, is not one of the lot's
-    own Owns / Reads files, or does not hold the symbol as a whole word in tracked content
-The tag is read in any case and through markdown emphasis (`**exists:**`); untagged seams and other tags are
-not read. Exit 2 on a usage error, or with no HEAD or no `.github/agent-integrator-paths`. Stdlib only."""
+    own Owns / Reads files, or does not hold the symbol as a whole word
+  - a seam opening with the `exists` tag that does not read as the line above
+The tag opens the bullet, in any case, through emphasis or backticks (`**Exists**:`); untagged seams and
+other tags are not read. Exit 2 on a usage error, or with no HEAD or no `.github/agent-integrator-paths`. Stdlib only."""
 import importlib.machinery
 import importlib.util
 import os
@@ -28,7 +29,9 @@ import sys
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-SEAM = re.compile(r"exists:[*_]*\s*`([^`]+)`\s+in\s+`([^`]+)`", re.IGNORECASE)
+MARKS = "[*_`]*"
+TAG = re.compile(r"^\s*[-*+]\s+%sexists\b" % MARKS, re.IGNORECASE)
+SEAM = re.compile(r"^\s*[-*+]\s+{0}exists{0}\s*:{0}\s*`([^`]+)`\s+in\s+`([^`]+)`".format(MARKS), re.IGNORECASE)
 INTEGRATOR_PATHS = ".github/agent-integrator-paths"
 # A seam path is a file name, never pathspec magic: `:x.py` would otherwise grep `x.py`.
 LITERAL = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
@@ -88,27 +91,39 @@ def symbol_found(symbol, path):
     return found.returncode == 0
 
 
+def seam_problem(symbol, path, files, tracked):
+    if not brief.safe_path(path):
+        return "a seam path is absolute, climbs out with `..`, or is malformed (`%s`)" % path[:80]
+    if path.endswith("/") or exists(path + "/", tracked):
+        return "a seam names a directory; name the file (`%s`)" % path[:80]
+    if path not in files:
+        return "a seam path is not one of this lot's Owns or Reads files (`%s`)" % path[:80]
+    if not symbol_found(symbol, path):
+        return "seam symbol `%s` is not in `%s`" % (symbol[:80], path[:80])
+    return None
+
+
 def seam_problems(body, owns, reads, tracked):
+    """A line opening with the tag and not parsing is refused: read as untagged, it would pass unchecked."""
     files = {e for e in owns + reads if not e.endswith("/")}
     problems = []
     for line in brief.section(body, "Seams", 3):
-        for symbol, path in SEAM.findall(line):
-            if not brief.safe_path(path):
-                problems.append("a seam path is absolute, climbs out with `..`, or is malformed (`%s`)" % path[:80])
-            elif path.endswith("/") or exists(path + "/", tracked):
-                problems.append("a seam names a directory; name the file (`%s`)" % path[:80])
-            elif path not in files:
-                problems.append("a seam path is not one of this lot's Owns or Reads files (`%s`)" % path[:80])
-            elif not symbol_found(symbol, path):
-                problems.append("seam symbol `%s` is not in `%s`" % (symbol[:80], path[:80]))
-    return problems
+        match = SEAM.match(line)
+        if match:
+            problems.append(seam_problem(*match.groups(), files, tracked))
+        elif TAG.match(line):
+            problems.append("a seam opens with `exists` but does not read "
+                            "``exists: `<symbol>` in `<path>` `` (`%s`)" % line.strip()[:80])
+    return [p for p in problems if p]
 
 
 def lot_problems(body, integrator, all_creates, tracked):
     owns, reads, creates = bullets(body, "Owns"), bullets(body, "Reads"), bullets(body, "Creates")
     problems = [] if owns else ["the brief declares no `### Owns` paths"]
-    problems += [p for e in owns if (p := brief.owns_problem(e, integrator))]
-    problems += [p for e in reads + creates if (p := brief.owns_problem(e, set()))]
+    def isdir(entry):
+        return exists(entry + "/", tracked)
+    problems += [p for e in owns if (p := brief.owns_problem(e, integrator, isdir))]
+    problems += [p for e in reads + creates if (p := brief.owns_problem(e, set(), isdir))]
     problems += ["a Creates entry is not covered by this lot's Owns (`%s`)" % c[:80]
                  for c in creates if not covered(c, owns)]
     problems += ["an Owns entry does not exist and no Creates brings it in (`%s`)" % e[:80]
@@ -138,8 +153,9 @@ def main(args):
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True)
         os.chdir(top.stdout.strip())
         tracked = tracked_files()
-        integrator = set(brief.pattern_lines(INTEGRATOR_PATHS))
-    except (OSError, subprocess.CalledProcessError) as error:
+        listed = subprocess.run(["git", "show", "HEAD:" + INTEGRATOR_PATHS], capture_output=True, check=True)
+        integrator = set(brief.pattern_entries(listed.stdout.decode("utf-8")))
+    except (OSError, UnicodeDecodeError, subprocess.CalledProcessError) as error:
         print("spec-audit: %s" % error, file=sys.stderr)
         return 2
     all_creates = [c for _, body in lots for c in bullets(body, "Creates")]

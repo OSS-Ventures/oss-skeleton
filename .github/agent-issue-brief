@@ -13,6 +13,7 @@ and nothing runs on import; loaded by path, as python3 -I leaves a script's dire
   task_hints(epic_body)           {issue: hint} from the epic's `## Tasks`
   listed_refs(body, repo)         every same-repository number a `## Tasks` item references
   pattern_lines(path)             an allowlist-shaped file's entries
+  pattern_entries(text)           the same, from text already read (a blob at a commit)
 """
 import os
 from pathlib import Path
@@ -67,11 +68,12 @@ def owned_paths(body):
     return paths
 
 
-def owns_problem(entry, integrator):
+def owns_problem(entry, integrator, isdir=os.path.isdir):
     """Why an `### Owns` entry is not in the grammar, or None. An entry is a literal file path, or a directory
     ending in `/` — nothing else — so that exclusivity between lots and ownership of a path are both exact. An
     entry without a trailing `/` is always a file. A directory may cover a registry file — `lots` gives those
-    to the integrator, whatever a lot owns — but an entry that IS one names a lot that could never close."""
+    to the integrator, whatever a lot owns — but an entry that IS one names a lot that could never close.
+    `isdir` answers for the tree being judged: the checkout by default, a commit's tree for a caller reading one."""
     if not safe_path(entry):
         return "an owned path is absolute, climbs out with `..`, or is malformed"
     parts = (entry[:-1] if entry.endswith("/") else entry).split("/")
@@ -81,7 +83,7 @@ def owns_problem(entry, integrator):
         return "an owned path carries whitespace or an annotation (`%s`)" % entry[:80]
     if GLOB_CHARS & set(entry):
         return "an owned path is a glob; own a file, or a directory ending in `/` (`%s`)" % entry[:80]
-    if not entry.endswith("/") and os.path.isdir(entry):
+    if not entry.endswith("/") and isdir(entry):
         return "an owned path names a directory without its trailing `/` (`%s`)" % entry[:80]
     if fold(entry) in {fold(i) for i in integrator}:
         return "an owned path names a registry file, which is the integrator's (`%s`)" % entry[:80]
@@ -109,7 +111,10 @@ def overlap(a, b):
 
 def pattern_lines(path):
     """An allowlist-shaped file: one entry a line, `#` comments, blanks ignored."""
-    text = Path(path).read_text(encoding="utf-8")
+    return pattern_entries(Path(path).read_text(encoding="utf-8"))
+
+
+def pattern_entries(text):
     lines = ("".join(line.split("#", 1)[0].split()) for line in text.splitlines())
     return [line for line in lines if line]
 
