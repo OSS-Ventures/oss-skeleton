@@ -231,6 +231,7 @@ section of this file is growing into reference material, it belongs in a doc.
 | `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
+| `docs/lots.md` | The `make lot` hook contract, the lot env file, which env keys are stripped and why, a worked Postgres-per-lot example |
 | `docs/maestro.md` | Onboarding a project onto Maestro, the external publisher: what is shared, and the six steps per project |
 | `docs/agent-loop.md` | The autonomous agent loop: bootstrap, the lane's GitHub App, which job holds which credential, which model runs where, the implementers, epic mode, review before publish, the migration check, keeping lane pull requests current, caps, token rotation, what is deliberately not guarded |
 | `docs/sync.md` | What `.skeleton/sync` writes and refuses, the lock, what `--check` holds, the `.gitignore` block, the bounds of `project.json` |
@@ -360,9 +361,13 @@ what makes them independent at plan time, where saying it is cheap:
   seams do not compose, and integration is where you find that out.
 - **A lot owns its files exclusively.** No two lots running at once write the
   same file. **The shared registry files stay the integrator's** — the barrel
-  export, the router table, the schema index, the lockfile, the migration list.
-  That is what stops "they both touch one file" collapsing a whole feature into
-  a single lot: overlap on a registry is not architectural dependence.
+  export, the router table, the schema index, the lockfile, the migration
+  list. **Migrations with no list file** — a directory read by glob or
+  embedded — are the same hazard unseen: two lots each add number `0042` under
+  different names, git reports no conflict, and the integrator numbers them at
+  merge. Keeping all of these the integrator's is what stops "they both touch
+  one file" collapsing a whole feature into a single lot: overlap on a
+  registry is not architectural dependence.
 - **Lots run in waves.** Everything in a wave runs at once, and the next wave
   starts when the previous one is integrated. A wave ends at its slowest lot, so
   the lot after the slowest one is free and widening past it is not. Cap the
@@ -413,10 +418,17 @@ database**, or the second lot to run its tests collides with the first —
 intermittently. So the copy drops the keys in `LOT_ENV_STRIP` — by default the
 port and the database URL, `DEFAULT_STRIP` in `.claude/bin/lot`; an appended
 override would be dead under a first-wins env loader — and writes `.env.lot`
-with `LOT_NAME`, `LOT_N` and `LOT_PORT_OFFSET`. The project's own isolation — a
-database per lot, ports from the offset — goes in `LOT_HOOK_CREATE` and
+with `LOT_NAME`, `LOT_N` and `LOT_PORT_OFFSET`; **the project's env loader must
+read `.env.lot`**, or the lot's values never reach the app. The project's own
+isolation — a database per lot, ports from the offset — goes in `LOT_HOOK_CREATE` and
 `LOT_HOOK_REMOVE`, run with `LOT_NAME`, `LOT_N`, `LOT_PORT_OFFSET` and `LOT_DIR`
-exported; § Project lists the per-lot overrides. Without a create hook the
+exported; § Project lists the per-lot overrides, and `docs/lots.md` has the hook
+contract and a worked Postgres example. **Isolation axes that must move
+together** — a dev-server port and the proxy target it points at, a database and
+the URL that names it — are derived from the one offset in one hook, never set
+separately. **A fresh worktree has no installed dependencies**, so a pre-commit
+hook that runs project tooling makes it uncommittable: install them in
+`LOT_HOOK_CREATE` or by hand, never bypass the hook. Without a create hook the
 stripped keys are absent, and `make lot` says so. Give each live lot its own
 `n`: `make lot-list` warns when two share one. Lots that cannot be made disjoint
 **do not run their tests at once** — build in parallel, test in sequence, and
