@@ -1363,7 +1363,7 @@ long as the report names it: "full review, door three — this is the auth path"
 ## Hooks
 
 Three layers, deliberately. **The lower a guard sits, the more clients it covers**
-— which is why branch protection lives in Git and not in an agent hook, and why
+— which is why the protected-branch guard lives in Git and not in an agent hook, and why
 an agent that is neither Claude Code nor Codex still cannot commit to `main`.
 
 **Git — `.githooks/`** (needs `core.hooksPath`, see § Setup). Protected-branch
@@ -1372,6 +1372,9 @@ covers Claude Code, Codex, a plain terminal and an IDE alike. `pre-merge-commit`
 is not redundant: Git runs it *instead of* `pre-commit` for a merge and never
 falls back, so without it a merge commit onto `main` walks straight through.
 Self-test: `bash .githooks/protected-branches.test.sh`.
+
+Its server-side counterpart, which holds whatever the client, is `docs/guards.md`
+§ Branch protection.
 
 Known gaps, accepted: cherry-pick, rebase, fast-forward merge, and `--no-verify`
 are not caught. A `reference-transaction` hook would catch them, and would also
