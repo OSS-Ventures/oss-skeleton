@@ -20,12 +20,24 @@ REPO=$TMP/repo; FIX=$TMP/fix; BIN=$TMP/bin
 mkdir -p "$FIX" "$BIN"
 cat > "$BIN/gh" <<'GH'
 #!/usr/bin/env bash
-# Fake gh: `issue view N` prints $FIX/N.md as JSON, `repo view` prints a slug; $FIX/fail makes it fail.
+# Fake gh, keyed on its arguments: `issue view N` prints $FIX/N.md as JSON (title from N.title, a null
+# body when N.null exists), `api .../issues/N/sub_issues` prints N.subs (default []), wrapped as
+# --slurp wraps pages; $FIX/fail makes every call fail.
 [ -e "$FIX/fail" ] && { echo "gh: boom" >&2; exit 1; }
 case "$1 $2" in
   "repo view") echo "acme/widgets" ;;
   "issue view") [ -f "$FIX/$3.md" ] || { echo "gh: no issue $3" >&2; exit 1; }
-    python3 -c 'import json,sys; print(json.dumps({"number": int(sys.argv[1]), "title": "t", "body": open(sys.argv[2]).read()}))' "$3" "$FIX/$3.md" ;;
+    python3 -c 'import json,os,sys
+n, fix = sys.argv[1], sys.argv[2]
+def read(name, default):
+    try: return open(os.path.join(fix, name)).read().strip()
+    except OSError: return default
+body = None if os.path.exists(os.path.join(fix, n + ".null")) else open(os.path.join(fix, n + ".md")).read()
+print(json.dumps({"number": int(n), "title": read(n + ".title", "t"), "body": body}))' "$3" "$FIX" ;;
+  "api "*) n=$(printf '%s' "${!#}" | sed -n 's#.*/issues/\([0-9]*\)/sub_issues.*#\1#p')
+    [ -n "$n" ] || exit 1
+    subs=$( [ -f "$FIX/$n.subs" ] && cat "$FIX/$n.subs" || echo '[]')
+    printf '[%s]\n' "$subs" ;;
   *) exit 1 ;;
 esac
 GH
@@ -34,6 +46,8 @@ chmod +x "$BIN/gh"
 rm -rf "$REPO"; mkdir -p "$REPO/.github" "$REPO/src"
 : > "$REPO/.github/agent-integrator-paths"
 printf 'depends_on\n' > "$REPO/src/a.py"; printf 'x\n' > "$REPO/src/b.py"
+mkdir -p "$REPO/docs"; printf 'x\n' > "$REPO/docs/x.md"
+printf 'src/\n' > "$REPO/.github/agent-allowed-paths"
 git -C "$REPO" init -q
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m base
@@ -41,14 +55,17 @@ git -C "$REPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c c
 lot() {  # <n> <owns> <seams>
     printf '## Brief\n\n### Owns\n- %s\n\n### Reads\n\n### Creates\n\n### Seams\n%s\n' "$2" "$3" > "$FIX/$1.md"
 }
-epic() {  # <n> <completeness: yes|no>
-    { printf '## Plan\n\n## Tasks\n- [ ] #11 first\n- [ ] #12 second\n\n'
+epic() {  # <n> <completeness: yes|no> [tasks, default two plain lines]; titled `epic:` as the lane reads it
+    local tasks=${3-$'- [ ] #11 first\n- [ ] #12 second'}
+    { printf '## Plan\n\n## Tasks\n%s\n\n' "$tasks"
       [ "$2" = yes ] && printf '## Completeness check\n\nEvery ask maps to a lot.\n'; } > "$FIX/$1.md"
+    echo "Epic: the plan" > "$FIX/$1.title"
 }
-run() { OUT=$(cd "$REPO" && PATH="$BIN:$PATH" FIX=$FIX "$CHECK" "$@" 2>&1); RC=$?; }
+reset() { rm -f "$FIX"/*; }
+run() { OUT=$(cd "${RUNREPO:-$REPO}" && PATH="$BIN:$PATH" FIX=$FIX "${SCRIPT:-$CHECK}" "$@" 2>&1); RC=$?; }
 
 echo "spec-check: epics"
-rm -f "$FIX"/*.md; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
 run 10
 check "a sound epic passes" eq "$RC" 0
 check "…and reports its lots" has "#10: no refusal (2 lot(s))"
@@ -61,8 +78,79 @@ check "…with that lot's issue number on the line" has "#12:"
 lot 12 'src/a.py' ''; run 10
 check "two lots owning one file are refused" eq "$RC" 1
 
+echo "spec-check: what makes an epic (the lane's predicate, agent-plan-epic route)"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''
+lot 30 'src/missing.py' ''; printf '\n## Tasks\n- [ ] #11 first\n\n## Completeness check\n\nAll.\n' >> "$FIX/30.md"; run 30
+check "a titled-ordinary issue with a Tasks list is audited itself, not its task" eq "$RC" 1
+check "…naming its own missing path under its own number" has "#30: .*src/missing.py"
+lot 30 'src/a.py' ''; printf '\n## Tasks\n- [ ] #11 first\n' >> "$FIX/30.md"; lot 11 'src/b.py' ''; run 30
+check "the same shape with sound own paths is allowed, as one lot" has "#30: no refusal (1 lot(s))"
+reset; epic 10 yes ''; run 10
+check "an epic-titled issue with no readable task line is refused" eq "$RC" 1
+check "…saying so" has "no readable task line"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; echo "plan" > "$FIX/10.title"
+printf '[{"number":11,"repository_url":"https://api.github.com/repos/acme/widgets"},{"number":12,"repository_url":"https://api.github.com/repos/acme/widgets"}]' > "$FIX/10.subs"; run 10
+check "an epic by sub-issues, tasks matching them, is allowed" eq "$RC" 0
+printf '[{"number":11,"repository_url":"https://api.github.com/repos/acme/widgets"},{"number":12,"repository_url":"https://api.github.com/repos/acme/widgets"},{"number":13,"repository_url":"https://api.github.com/repos/acme/widgets"}]' > "$FIX/10.subs"; run 10
+check "a sub-issue the Tasks list omits is refused" eq "$RC" 1
+check "…naming it" has "#13"
+printf '[{"number":11,"repository_url":"https://api.github.com/repos/acme/widgets"}]' > "$FIX/10.subs"; run 10
+check "a task that is not a sub-issue is refused" eq "$RC" 1
+check "…naming it" has "#12"
+
+echo "spec-check: every reference on a task line"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes $'- [ ] #11 first; related #12'; run 10
+check "a second reference on a task line is refused" eq "$RC" 1
+check "…naming it" has "#12"
+reset; lot 11 'src/a.py' ''; epic 10 yes $'- [ ] https://github.com/other/repo/issues/5'; run 10
+check "a foreign issue URL on a task line is refused" eq "$RC" 1
+reset; lot 11 'src/a.py' ''; epic 10 yes $'- [ ] #10 itself\n- [ ] #11 first'; run 10
+check "a task naming the epic itself is refused" eq "$RC" 1
+check "…saying so" has "the epic itself"
+
+echo "spec-check: the write boundary"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; run 10
+check "paths inside the allowlist pass the boundary" eq "$RC" 0
+lot 12 'docs/x.md' ''; run 10
+check "an owned path outside the allowlist is refused" eq "$RC" 1
+check "…under that lot's number" has "#12:"
+
+echo "spec-check: spec-audit's exit code decides"
+STUB=$TMP/stub; mkdir -p "$STUB/.github/scripts"
+cp "$CHECK" "$STUB/.github/scripts/spec-check"
+cp "$HERE/../agent-issue-brief" "$HERE/../agent-write-boundary" "$HERE/../agent-denied-names" "$STUB/.github/"
+stub() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$STUB/.github/scripts/spec-audit"; chmod +x "$STUB/.github/scripts/spec-audit"; }
+reset; lot 20 'src/a.py' ''; SCRIPT=$STUB/.github/scripts/spec-check
+stub 'echo "noise" >&2; exit 0'; run 20
+check "exit 0 passes whatever is on stderr" eq "$RC" 0
+stub 'exit 1'; run 20
+check "exit 1 with no line is an error, not a pass" eq "$RC" 2
+check "…saying it refused without saying why" has "without saying why"
+stub 'echo "Traceback: boom" >&2; exit 1'; run 20
+check "exit 1 with a traceback and no spec-audit line is an error" eq "$RC" 2
+stub 'echo "spec-audit: x: no" >&2; exit 1'; run 20
+check "exit 1 with a spec-audit line is a refusal" eq "$RC" 1
+stub 'echo "bad usage" >&2; exit 2'; run 20
+check "exit 2 is an error" eq "$RC" 2
+check "…carrying its stderr" has "bad usage"
+stub 'kill -9 $$'; run 20
+check "a signal death is an error" eq "$RC" 2
+unset SCRIPT
+
+echo "spec-check: unpinned paths"
+RUNREPO=$TMP/repo2; rm -rf "$RUNREPO"; cp -R "$REPO" "$RUNREPO"
+git -C "$RUNREPO" rm -q .github/agent-integrator-paths
+git -C "$RUNREPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m nolist
+reset; lot 20 'src/a.py' ''; run 20
+check "spec-audit's own usage error (no integrator list) is exit 2" eq "$RC" 2
+unset RUNREPO
+reset; lot 11 'src/a.py' ''; epic 10 yes; run 10
+check "an epic whose lot fetch fails is an error, not a refusal" eq "$RC" 2
+reset; lot 21 'src/a.py' ''; touch "$FIX/21.null"; run 21
+check "a null body is refused as a lot with no Owns, not a crash" eq "$RC" 1
+
 echo "spec-check: single issue"
-rm -f "$FIX"/*.md; lot 20 'src/missing.py' ''; run 20
+reset; lot 20 'src/missing.py' ''; run 20
 check "a missing owned path is refused" eq "$RC" 1
 lot 20 'src/a.py' ''; run 20
 check "the same issue fixed passes" eq "$RC" 0
