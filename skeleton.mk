@@ -10,17 +10,25 @@ todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nS
 
 JOBS ?= $(shell (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
-# Which targets still carry a placeholder, and which of those `all` would run.
-# `test` is not in PARALLEL, so an unfilled `test` does not make the gate unready
-# — and CI must not skip a configured `make all` because of it.
-# No parenthesis in the awk pattern: make counts raw parens inside $(shell ...)
-# to find the closing one, escaped or not, so `\(call` breaks the expansion.
-# The target pattern is PARALLEL's plain-name grammar (not_plain below), so a
-# dotted or capitalised placeholder is found too. It reads one target per
-# `name:` header line; a `::` rule, `name:dep` with no space, `name :` or
-# several targets on one line are misread, a known bound.
-UNFILLED = $(shell awk '/^[A-Za-z0-9][A-Za-z0-9_.-]*:/ { t = $$1; sub(":", "", t) } /^\t.*call todo/ { print t }' Makefile)
-UNFILLED_IN_GATE = $(filter $(PARALLEL),$(UNFILLED))
+# What make itself knows of the rules, never a guess at the Makefile's text:
+# `make -pq :` prints its rule database without running a recipe (a remake of
+# an included makefile still runs, as on any make invocation), and
+# .github/scripts/gate-rules.awk reads it — the format, and what each answer
+# line means, are in that script. LC_ALL=C keeps the database's headings in
+# English. SKELETON_RULE_SCAN stops the scan's own make, which parses the same
+# Makefile, from scanning again; it is honoured only when that make's goal is
+# exactly `:`, which no real run asks for, so one left in a caller's
+# environment cannot empty the answer of a real run. Recursively expanded, so
+# only a target that reads it pays for it, and `eval` keeps the answer for the
+# rest of this make.
+RULE_SCANNING = $(and $(SKELETON_RULE_SCAN),$(filter :,$(MAKECMDGOALS)))
+RULE_SCAN = $(eval RULE_SCAN := $(if $(RULE_SCANNING),,$(shell LC_ALL=C SKELETON_RULE_SCAN=1 $(MAKE) -pq : 2>/dev/null | awk -v want='$(PARALLEL)' -f .github/scripts/gate-rules.awk)))$(RULE_SCAN)
+# Which targets still carry a placeholder, and which of those `all` would run —
+# a gate target whose own recipe, or one it reaches, is still `todo`. `test` is
+# not in PARALLEL, so an unfilled `test` does not make the gate unready — and CI
+# must not skip a configured `make all` because of it.
+UNFILLED = $(sort $(patsubst U:%,%,$(filter U:%,$(RULE_SCAN))))
+UNFILLED_IN_GATE = $(strip $(foreach w,$(PARALLEL),$(filter $(w),$(patsubst T:%,%,$(filter T:%,$(RULE_SCAN))))))
 
 # --output-sync arrived in GNU make 4.0. macOS ships 3.81, where parallel output
 # interleaves line by line and a failure is genuinely hard to read. Detected
@@ -28,7 +36,8 @@ UNFILLED_IN_GATE = $(filter $(PARALLEL),$(UNFILLED))
 OUTPUT_SYNC := $(shell $(MAKE) --help 2>/dev/null | grep -q output-sync && echo --output-sync=target)
 
 # Every target that reads PARALLEL refuses it empty, undefined, holding a word
-# that is not a plain target name, or naming `all`. `all` hands PARALLEL to a
+# that is not a plain target name, or naming `all` — all but gate-ready, below.
+# `all` hands PARALLEL to a
 # recursive $(MAKE) as its goals: with none — empty, or only a variable
 # assignment or a flag like `X=1` or `-k` — that make runs the default goal,
 # which is `all` again (a recursion) when the include comes first, or else the
@@ -65,8 +74,10 @@ all:
 ## gate-ready: exit 0 when every target `all` runs is filled in. CI asks this
 ## before running the gate, so a skeleton's placeholders do not read as a failure
 ## and a configured project's gate cannot be skipped by an unrelated placeholder.
+## It answers that question only: a PARALLEL that is broken is `all`'s to refuse,
+## and gate-targets', so CI runs `make all` and goes red on it — gate.yml reads
+## every gate-ready refusal as "unfilled, skip", which would turn it green.
 gate-ready:
-	$(need_parallel)
 	@test -z "$(UNFILLED_IN_GATE)" || { \
 		printf 'gate not ready — still placeholders: %s\n' "$(UNFILLED_IN_GATE)" >&2; exit 1; }
 
