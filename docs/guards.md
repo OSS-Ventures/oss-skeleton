@@ -13,8 +13,38 @@ these cost to learn.
 | `.claude/hooks/` | Claude Code | Claude Code sessions only |
 | Permission rules | Claude Code | Which commands run without asking a human (`allow`), and which credential paths `Read` refuses (`deny`, `docs/secret-dump-guard.md`) |
 
-The lower a guard sits, the more clients it covers. That is why branch
-protection lives in Git and not in an agent hook.
+The lower a guard sits, the more clients it covers. That is why the
+branch guard lives in Git and not in an agent hook. Outside all three, on the
+host, sits branch protection (§ Branch protection), which no client can skip.
+
+## Branch protection
+
+The remote layer, on the host: the server refuses what a client was
+never made to check. The local `.githooks/` guard stops a commit or push to
+`main` only on a clone where `core.hooksPath` is set (AGENTS.md § Setup), and
+`--no-verify` skips it. Branch protection is what holds on the server side
+whatever the client, so every project sets it, with or without the autonomous
+lane. It is configured on the host, not in this repo, so no suite here checks it.
+
+Required, and it must be configured rather than merely switched on:
+
+- require a pull request before merging, **at least one approval**;
+- **dismiss stale approvals** when new commits are pushed, and require approval
+  of the most recent push;
+- require the `make harness`, `make all` and `action pins` checks, the job names
+  `.github/workflows/gate.yml` reports;
+- **no bypass for apps or administrators** — the box most often left ticked;
+  any app whose token can write contents is one of those apps;
+- block force pushes.
+
+Requiring `make all` costs nothing on an unfilled gate: the job still runs and
+reports success, skipping the install and `make all` steps while `make
+gate-ready` says the gate is unfilled (AGENTS.md § Gate), so it is not a permanently red required check. It
+starts gating the moment the project fills its targets in, with no change to the
+protection rule.
+
+The lane adds a few lane-specific points: `docs/agent-loop.md` § Branch
+protection.
 
 ## The permission matcher
 

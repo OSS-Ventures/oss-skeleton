@@ -2768,24 +2768,18 @@ commit that adds it. An epic gets one database for all its lots.
 
 ## Branch protection
 
-Required, and it must be configured rather than merely switched on:
+The rule itself, for every project, lane or not, is `docs/guards.md` § Branch
+protection. What the lane adds:
 
-- require a pull request before merging, **at least one approval**;
-- **dismiss stale approvals** when new commits are pushed, and require approval
-  of the most recent push;
-- require the `make harness`, `make all` and `action pins` checks — a lane
-  pull request reports them from its ordinary `pull_request` run, as a human's
-  does (§ CI on the lane's pull request);
-- **no bypass for apps or administrators** — the box most often left ticked,
-  and the lane's own App is one of those apps: its token can write contents,
-  and only `publish`'s literal `agent/` ref and resync's lane-branch filter
-  keep it off the default branch until protection does;
-- block force pushes.
-
-A resync push is a new commit on the pull request, so with stale approvals
-dismissed, every merge of the default branch into a lane branch asks for the
-approval again. That is the rule working: what was approved is no longer what
-would merge.
+- **The lane's own App is one of the apps that must not bypass.** Its token can
+  write contents, and only `publish`'s literal `agent/` ref and resync's
+  lane-branch filter keep it off the default branch until protection does.
+- **A lane pull request reports the required checks** from its ordinary
+  `pull_request` run, as a human's does (§ CI on the lane's pull request).
+- **A resync push is a new commit on the pull request**, so with stale approvals
+  dismissed, every merge of the default branch into a lane branch asks for the
+  approval again. That is the rule working: what was approved is no longer what
+  would merge.
 
 Until it is in place, the only thing between this lane and the default branch is
 that `.github/` is in the boundary's deny core: a pull request that could edit a
