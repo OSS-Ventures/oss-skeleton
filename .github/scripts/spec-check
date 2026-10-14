@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Runs the filing audit of the `specify` skill (step 7.4) on issues already filed, for a human or a
+session about to label an issue `agent:go`, or after a hand edit. Read-only: it never edits, labels or comments.
+
+  spec-check <issue-number>       via `make spec-check issue=<n>`
+
+An epic (its `## Tasks` checklist names issues) has every named lot fetched and audited in one
+spec-audit call, so cross-lot overlap and Creates coverage are seen, and its own body must carry a
+non-empty `## Completeness check` and a `## Tasks` list the lane can read in full. Any other issue is
+audited as a single lot. spec-audit reads HEAD of the current checkout, so run this from the default
+branch as the lane will build it. Exit 0 no refusal, 1 refused, 2 usage or gh error. Stdlib only."""
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+
+
+def load_brief():
+    loader = importlib.machinery.SourceFileLoader("agent_issue_brief", str(HERE.parent / "agent-issue-brief"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+brief = load_brief()
+
+
+class GhError(Exception):
+    pass
+
+
+def gh(*args):
+    done = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise GhError(done.stderr.strip() or "gh %s failed" % " ".join(args[:2]))
+    return done.stdout
+
+
+def fetch(number):
+    return json.loads(gh("issue", "view", str(number), "--json", "number,title,body"))["body"] or ""
+
+
+def epic_problems(body):
+    problems = []
+    if not brief.has_content(brief.section(body, "Completeness check", 2)):
+        problems.append("the epic has no non-empty `## Completeness check`")
+    if hasattr(brief, "listed_refs"):
+        slug = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+        unreadable = brief.listed_refs(body, slug)[1]
+        if unreadable:
+            problems.append("a `## Tasks` item names work the lane cannot read (`%s`)" % unreadable.strip()[:80])
+    return problems
+
+
+def audit(lots, workdir):
+    """spec-audit's refusals with each temp file name mapped back to its issue number."""
+    files = []
+    for number, body in lots.items():
+        path = Path(workdir) / ("lot-%d.md" % number)
+        path.write_text(body, encoding="utf-8")
+        files.append(str(path))
+    done = subprocess.run([str(HERE / "spec-audit"), *files], capture_output=True, text=True)
+    if done.returncode == 2:
+        raise GhError(done.stderr.strip())
+    named = re.sub(re.escape(str(workdir)) + r"/lot-(\d+)\.md", r"#\1", done.stderr)
+    return [line.replace("spec-audit: ", "", 1) for line in named.splitlines() if line.strip()]
+
+
+def main(args):
+    if len(args) != 1 or not re.fullmatch(r"[1-9]\d*", args[0]):
+        print("usage: spec-check <issue-number>", file=sys.stderr)
+        return 2
+    number = int(args[0])
+    try:
+        body = fetch(number)
+        hints = brief.task_hints(body)
+        problems = epic_problems(body) if hints else []
+        lots = {n: fetch(n) for n in hints} if hints else {number: body}
+        with tempfile.TemporaryDirectory() as workdir:
+            lot_refusals = audit(lots, workdir)
+    except (GhError, OSError, ValueError, KeyError) as error:
+        print("spec-check: %s" % error, file=sys.stderr)
+        return 2
+    refusals = ["#%d: %s" % (number, p) for p in problems] + lot_refusals
+    for line in refusals:
+        print("spec-check: %s" % line, file=sys.stderr)
+    if refusals:
+        return 1
+    print("spec-check: #%d: no refusal (%d lot(s))" % (number, len(lots)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

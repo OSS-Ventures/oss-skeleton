@@ -207,6 +207,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/skeleton-mk.test.sh" \
 	"bash .github/scripts/project-fields.test.sh" \
 	"bash .github/scripts/spec-audit.test.sh" \
+	"bash .github/scripts/spec-check.test.sh" \
 	"bash .skeleton/sync.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
@@ -264,6 +265,11 @@ lot-list:
 ## lot-remove: a merged lot's worktree and branch — name=<slug>
 lot-remove:
 	@.claude/bin/lot remove "$(name)"
+
+## spec-check: the filing audit on an issue already filed — issue=<n>; read-only,
+## audits HEAD of this checkout (.github/scripts/spec-check)
+spec-check:
+	@.github/scripts/spec-check "$(issue)"
 
 ## check-docs: fail on a relative markdown link to a file that does not exist
 check-docs:
