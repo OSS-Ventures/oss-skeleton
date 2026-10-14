@@ -48,8 +48,9 @@ RANK = {"allow": 0, "prompt": 1, "forbidden": 2}
 rules = []
 for node in ast.walk(ast.parse(open(sys.argv[1], encoding="utf-8").read())):
     if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "prefix_rule":
-        kw = {k.arg: ast.literal_eval(k.value) for k in node.keywords}
-        rules.append((kw["pattern"], kw.get("decision", "allow")))
+        kw = {k.arg: k.value for k in node.keywords}
+        decision = ast.literal_eval(kw["decision"]) if "decision" in kw else "allow"
+        rules.append((ast.literal_eval(kw["pattern"]), decision))
 for line in sys.stdin:
     want, _, probe = line.rstrip("\n").partition("|")
     argv, got = probe.split(), "none"

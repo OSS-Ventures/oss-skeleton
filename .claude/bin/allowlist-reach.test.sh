@@ -135,6 +135,16 @@ ctree broad0 "$REQ" "$REQ" "" "$TMP/broad.rules"
 PATH="$NOCODEX" chk broad0 --check
 verdict "without codex, an over-broad tf-apply prompt rule is refused" 1 "tf-apply plan"
 
+printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = ["npm", "test"], decision = "allow", justification = "runs the " + "suite")' > "$TMP/computed.rules"
+ctree computed0 "$REQ" "$REQ" "" "$TMP/computed.rules"
+PATH="$NOCODEX" chk computed0 --check
+verdict "without codex, a project rule with a computed justification is still read" 0 "OK"
+
+printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = ["npm"] + ["test"], decision = "allow")' > "$TMP/computed-pattern.rules"
+ctree computedp0 "$REQ" "$REQ" "" "$TMP/computed-pattern.rules"
+PATH="$NOCODEX" chk computedp0 --check
+verdict "without codex, a computed pattern cannot be evaluated and is refused" 1 "cannot evaluate"
+
 ctree gone0 "$REQ" "$REQ" "" ""
 PATH="$NOCODEX" chk gone0 --check
 verdict "without codex, a missing rules file is refused" 1 "cannot evaluate"
