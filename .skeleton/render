@@ -34,6 +34,8 @@ unless it is a marker.
 
 Schema v1 — .skeleton/project.json
 ----------------------------------
+The reader's reference is docs/sync.md § `project.json`, field by field.
+
 Strict JSON, UTF-8, no byte-order mark, no duplicate key, no NaN/Infinity, and
 no key anywhere that this header does not list:
 
