@@ -205,6 +205,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/harness-shards.test.sh" \
 	"bash .github/scripts/skeleton-mk.test.sh" \
 	"bash .github/scripts/project-fields.test.sh" \
+	"bash .github/scripts/spec-audit.test.sh" \
 	"bash .skeleton/sync.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
