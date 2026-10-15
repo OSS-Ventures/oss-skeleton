@@ -6,5 +6,5 @@
   "verdict": "refused",
   "code": "task_names_epic",
   "reason": "**Not ready:** `epic #100: no lot can be built now: #100 the epic's own number in its own '## Tasks'`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "45979fc"
+  "maestro": "ec17887"
 }
