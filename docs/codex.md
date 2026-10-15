@@ -93,7 +93,7 @@ Three legs, because none is enough alone:
    wrong, so a hand-written receipt cannot pass by omitting the line, and the
    comparison is exact rather than a prefix — `challenger` and `CHALLENGE` are
    both refused. This leg is newer than the other two and the reason is in
-   `docs/decisions.md`: the receipt always carried the mode, nothing read it, and
+   the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md): the receipt always carried the mode, nothing read it, and
    a `codex-run review` therefore satisfied the plan gate. `ask` is refused as
    well, because `AGENTS.md` § Codex spends it on refuting review findings and on
    second opinions.
@@ -131,7 +131,7 @@ The ones that carry the design: an empty marker, a receipt from another checkout
 a receipt outside the age window, and a perfectly shaped receipt with no rollout
 behind it. The two failures that shaped this design — an empty marker anyone
 could `touch`, and a probe through a `node` that hooks cannot find — are in
-`docs/decisions.md`.
+the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md).
 
 ## Permissions
 

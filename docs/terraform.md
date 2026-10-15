@@ -4,8 +4,8 @@
 `terraform/`, and an apply goes through `.claude/bin/tf-apply` — you plan, the
 human confirms the digest, you run it. This is how the launcher works, what it
 refuses, what Terraform covers on its own, and what neither covers.
-`docs/decisions.md` carries the history: the layers an earlier version pinned,
-and the defects each produced.
+The layers an earlier version pinned, and the defects each produced, are in
+the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md).
 
 ## The allowlisted forms
 

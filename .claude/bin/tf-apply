@@ -22,7 +22,7 @@
 # environment variables and a plan age, and every one of those layers produced
 # defects of its own — the identity probe alone caused three, including widening
 # the very race it sat inside. They were deleted rather than fixed;
-# docs/decisions.md carries the count. What Terraform covers instead is in
+# the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) carries the count. What Terraform covers instead is in
 # docs/terraform.md § What Terraform covers, measured — do not restate it here, because a first draft
 # of that paragraph got all three mechanisms wrong and the wrong version outlived
 # its own correction in this comment.

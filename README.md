@@ -24,7 +24,7 @@ checklist that gets a clone to the point where those rules hold.
 
 Recommended: [ECC](https://github.com/affaan-m/ECC) (`npx ecc-universal setup`,
 from the official package only — `AGENTS.md` § Install ECC has the rules, and
-`docs/decisions.md` why),
+the skeleton's decision history why),
 CodeGraph (`codegraph install`), `ruff`, and for a project with UI the
 [Figma MCP](https://developers.figma.com/docs/figma-mcp-server/):
 `claude mcp add --transport http figma https://mcp.figma.com/mcp --scope user`

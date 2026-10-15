@@ -1534,13 +1534,125 @@ check "a template copy is not taken for the skeleton" '! is_skeleton "$TMP/proj"
 git -C "$TMP/proj" remote set-url origin https://github.com/OSS-Ventures/oss-skeleton
 check "the skeleton is recognised by its remote" 'is_skeleton "$TMP/proj"'
 
+# --- skeleton-only: tracked upstream, never shipped ---------------------------
+# The skeleton's own history shares a conventional path (docs/decisions/) with
+# a project's: a sync must neither create it nor touch the project's own files,
+# and must delete a copy an earlier sync shipped when the lock proves it unchanged.
+make_skeleton
+printf 'owned docs/hist.md\nowned docs/log/\n' >> "$TMP/skel/.skeleton/manifest"
+mkdir -p "$TMP/skel/docs/log"; printf 'h\n' > "$TMP/skel/docs/hist.md"; printf 'l\n' > "$TMP/skel/docs/log/a.md"
+commit_all "$TMP/skel"
+make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+rm -rf "$TMP/proj.old"; cp -R "$TMP/proj" "$TMP/proj.old"
+sed -i.bak 's|^owned docs/hist.md$|skeleton-only docs/hist.md|; s|^owned docs/log/$|skeleton-only docs/log/|' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"
+commit_all "$TMP/skel"
+make_project; mkdir -p "$TMP/proj/docs/log"; printf 'mine\n' > "$TMP/proj/docs/log/0001-x.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a skeleton-only line is accepted" '[ $rc -eq 0 ]'
+check "a skeleton-only file is not shipped to a fresh project" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
+check "and a project's own file on a skeleton-only path survives (must remain allowed)" 'grep -qx mine "$TMP/proj/docs/log/0001-x.md"'
+check "the lock does not record it" '! grep -q "docs/hist.md\|docs/log" "$TMP/proj/.skeleton/lock"'
+check "and with nothing to remove, no reference warning is printed (must remain allowed)" '! grep -q "references to the removed paths" "$TMP/out"'
+rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"
+mkdir -p "$TMP/proj/docs/log"; printf 'mine\n' > "$TMP/proj/docs/log/0002-y.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project that was shipped it before: the sync succeeds" '[ $rc -eq 0 ]'
+check "an unchanged copy the lock records is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
+check "and the project's own file beside it stays" 'grep -qx mine "$TMP/proj/docs/log/0002-y.md"'
+check "and the sync tells the project to check its own references to removed paths" 'grep -q "check this project.s own files for references to the removed paths" "$TMP/out"'
+rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"; printf 'edited\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "an edited copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
+
+# A template copy has no lock, but carries the skeleton's own history: byte-equal
+# to the source it goes, an edited copy stays and is said, a project's own file
+# on a skeleton-only path is untouched.
+make_skeleton
+printf 'skeleton-only docs/hist.md\nskeleton-only docs/log/\n' >> "$TMP/skel/.skeleton/manifest"
+mkdir -p "$TMP/skel/docs/log"; printf 'h\n' > "$TMP/skel/docs/hist.md"; printf 'l\n' > "$TMP/skel/docs/log/a.md"
+commit_all "$TMP/skel"
+template_copy() {  # a lockless project already holding the skeleton's history
+    make_project; mkdir -p "$TMP/proj/docs/log"
+    printf 'h\n' > "$TMP/proj/docs/hist.md"; printf 'l\n' > "$TMP/proj/docs/log/a.md"
+    printf 'mine\n' > "$TMP/proj/docs/log/0001-x.md"; commit_all "$TMP/proj"
+}
+template_copy; SYNC "$TMP/proj"; rc=$?
+check "a lockless template copy syncs" '[ $rc -eq 0 ]'
+check "its byte-identical copy of the skeleton's history is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
+check "and the sync says which it removed" 'grep -q "docs/hist.md" "$TMP/out"'
+check "a project's own file on a skeleton-only path stays (must remain allowed)" 'grep -qx mine "$TMP/proj/docs/log/0001-x.md"'
+template_copy; printf 'edited\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "an edited copy on a template copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
+check "and is printed as matching no version the skeleton shipped" 'grep -q "kept docs/hist.md: matches no version the skeleton shipped" "$TMP/out"'
+
+# A template copy made at an older skeleton commit holds bytes the source has
+# since moved past: any version the skeleton shipped goes, a project's own edit
+# matching none stays.
+make_skeleton
+printf 'skeleton-only docs/hist.md\n' >> "$TMP/skel/.skeleton/manifest"
+printf 'h\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
+printf 'h2\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
+make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an older-version template copy syncs" '[ $rc -eq 0 ]'
+check "its copy from an earlier skeleton commit is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ]'
+check "and the sync tells the project to check its own references to removed paths" 'grep -q "check this project.s own files for references to the removed paths" "$TMP/out"'
+make_project; mkdir -p "$TMP/proj/docs"; printf 'my own notes\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a project's own edit matching no skeleton version stays (must remain allowed)" 'grep -qx "my own notes" "$TMP/proj/docs/hist.md"'
+check "and is said to match no version the skeleton shipped" 'grep -q "kept docs/hist.md: matches no version the skeleton shipped" "$TMP/out"'
+
+# A shallow skeleton checkout cannot see older commits: a kept copy is unverified, not "matches no version".
+git clone -q --depth 1 "file://$TMP/skel" "$TMP/shallow" 2>/dev/null
+make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+"$TMP/shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1
+check "a shallow checkout keeps a copy it cannot place" '[ -f "$TMP/proj/docs/hist.md" ]'
+check "and says the history scan was incomplete, not that no version matched" 'grep -q "kept docs/hist.md: .*shallow.*history scan was incomplete.*clone the skeleton fully and sync again" "$TMP/out" && ! grep -q "matches no version" "$TMP/out"'
+rm -rf "$TMP/shallow"
+make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a full checkout deletes that same copy (must remain allowed)" '[ ! -e "$TMP/proj/docs/hist.md" ]'
+
+# The seeded half of the filter: a skeleton-only path a seeded pattern covers is not shipped.
+make_skeleton
+printf 'seeded docs/\nskeleton-only docs/hist.md\n' >> "$TMP/skel/.skeleton/manifest"
+printf 'h\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
+make_project; SYNC "$TMP/proj"; rc=$?
+check "a seeded pattern covering a skeleton-only path: the sync succeeds" '[ $rc -eq 0 ]'
+check "the skeleton-only file is not seeded, its seeded neighbour is" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ -f "$TMP/proj/docs/guide.md" ]'
+
+# A path both skeleton-only and covered by an owned pattern must not ship.
+make_skeleton
+printf 'owned docs/\nskeleton-only docs/hist.md\n' >> "$TMP/skel/.skeleton/manifest"
+printf 'h\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
+make_project; SYNC "$TMP/proj"; rc=$?
+check "an owned pattern covering a skeleton-only path: the sync succeeds" '[ $rc -eq 0 ]'
+check "the skeleton-only file is not shipped, its owned neighbour is" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ -f "$TMP/proj/docs/guide.md" ]'
+check "and the lock does not record it" '! grep -q "docs/hist.md" "$TMP/proj/.skeleton/lock"'
+
+# The real skeleton synced into a project with no decisions of its own: its
+# docs must still pass the project's docs-check (a backticked docs/<dir>/ must exist).
+if is_skeleton "$ROOT"; then
+    rm -rf "$TMP/real"; mkdir -p "$TMP/real"
+    git -C "$ROOT" ls-files -z | while IFS= read -r -d '' f; do
+        [ -f "$ROOT/$f" ] || continue
+        mkdir -p "$TMP/real/$(dirname "$f")"; cp -p "$ROOT/$f" "$TMP/real/$f"
+    done
+    git_q "$TMP/real" init -q && git_q "$TMP/real" add -A && git_q "$TMP/real" commit -qm real
+    make_project; "$TMP/real/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+    check "the real skeleton syncs into a fresh project" '[ $rc -eq 0 ]'
+    check "with no docs/decisions.md and no docs/decisions/ shipped" '[ ! -e "$TMP/proj/docs/decisions.md" ] && [ ! -e "$TMP/proj/docs/decisions" ]'
+    check "and that project's docs-check passes" '(cd "$TMP/proj" && bash .claude/bin/docs-check >"$TMP/dc" 2>&1)'
+fi
+
 # Every kind a manifest line can carry covers its paths: a rendered output and
 # a merged file are delivered as surely as an owned one.
 audit_manifest() {  # <root> → sets bad (entries matching nothing) and stray (files no entry covers)
     local covered=$TMP/covered kind path hits
     : > "$covered"; bad=""
     while read -r kind path; do
-        case "$kind" in owned|seeded|rendered|merged-settings|merged-codex|merged-gitignore) ;; *) continue ;; esac
+        case "$kind" in owned|seeded|rendered|merged-settings|merged-codex|merged-gitignore|skeleton-only) ;; *) continue ;; esac
         hits=$(git -C "$1" ls-files -- "$path")
         [ -n "$hits" ] || bad="$bad $path"
         printf '%s\n' "$hits" >> "$covered"

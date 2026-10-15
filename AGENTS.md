@@ -173,7 +173,7 @@ packs into `~/.claude/rules/ecc/`: **keep one rules directory, delete the
 other**, and when ECC and this file disagree, **this file wins**. This repo's
 reviewer is **`oss-reviewer`** — never ECC's `code-reviewer` in its place. A
 clone's first agent file needs `/reload-skills` or a new session before it can
-be spawned. `docs/decisions.md` has why each of these is a rule.
+be spawned. the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) has why each of these is a rule.
 
 ### The project itself
 
@@ -220,8 +220,8 @@ skeleton-owned file goes unnoticed (`docs/sync.md` § The lock and `--check`).
 2. In the `Makefile`, delete the targets the sync says `skeleton.mk` now
    defines, and add `include skeleton.mk` and a `PARALLEL` (§ Gate).
 3. Fill in § Project. A project that hand-merged these rules before moves its
-   own values there and deletes the old copy; its own entries in
-   `docs/decisions.md` move to the decisions doc § Project names.
+   own values there and deletes the old copy; its own decision entries
+   stay in the decisions doc § Project names.
 4. Fill in `.skeleton/project.json`, then `make skeleton-render`.
 5. `git config core.hooksPath .githooks`.
 6. `make doctor`, until it prints no `✗` line.
@@ -251,8 +251,6 @@ section of this file is growing into reference material, it belongs in a doc.
 | Doc | Covers |
 | --- | ------ |
 | `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
-| `docs/decisions/` | What was tried, what replaced it, why — one file per decision, the history this file does not carry |
-| `docs/decisions.md` | The closed archive of the decisions recorded before that directory existed |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
 | `docs/lots.md` | The `make lot` hook contract, the lot env file, which env keys are stripped and why, a worked Postgres-per-lot example |
@@ -261,11 +259,14 @@ section of this file is growing into reference material, it belongs in a doc.
 | `docs/sync.md` | What `.skeleton/sync` writes and refuses, the lock, what `--check` holds, the `.gitignore` block, the bounds of `project.json` |
 | `docs/terraform.md` | How `tf-apply` works, what it refuses, what Terraform covers on its own, and the cleartext plans it keeps and reaps |
 
+The skeleton's own decision history — what was tried, what replaced it, why —
+lives in the skeleton repository and is never synced; a project's own
+decisions directory stays its own.
 The project's own docs are listed in § Project docs.
 
 **A decision that cost something to learn goes in a decisions doc**, not into
 a paragraph here explaining what an earlier version got wrong — a skeleton rule's
-in `docs/decisions/`, upstream, a project's in the decisions doc § Project
+in the oss-skeleton decision history, upstream, a project's in the decisions doc § Project
 names. This file tells an
 agent what to do; a reader who wants to know why a rule has its shape goes there.
 That split is what keeps this file readable as it accumulates rules.
@@ -533,7 +534,7 @@ what CI gates here; state what actually gates this change.
 § Review cycle, on the source alone. **Docs come after, at step 6** — writing
 them before the review means every surviving finding invalidates a paragraph,
 and the next cycle then finds the stale paragraph rather than a defect. That is
-the prose treadmill `docs/decisions.md` records, and its cause is the order of
+the prose treadmill the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) records, and its cause is the order of
 these two steps, not the reviewer.
 
 ### 5. Freeze the source
@@ -728,7 +729,7 @@ are for the tight loop while writing; `make all` is what authorises a commit.
 A suite can pass on a Mac and fail on CI's Ubuntu runner, so on a Mac
 `harness-linux` needs Docker, and without it refuses, naming `make harness` — it
 never falls back to the native run, which would report green over the check that
-did not run (`docs/decisions.md`).
+did not run (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)).
 
 **A silent harness is not a hung one.** One `make harness-linux` on
 2026-10-15 (Apple-silicon Mac, Docker) printed 92s for its slowest suite,
@@ -786,7 +787,7 @@ from `.skeleton/project.json`'s `base` and `gate` profiles.
 **`make all` does not live in a Git hook.** The hooks stay fast and mechanical;
 the gate is a discipline the pipeline states. If that discipline fails in
 practice, the fix is a CI job that blocks the merge, not a slower commit
-(`docs/decisions.md` has the reasoning behind this section's rules).
+(the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) has the reasoning behind this section's rules).
 
 ## TDD — 80% coverage, enforced
 
@@ -1167,7 +1168,7 @@ the assembled loop, and a lot review is never a reason to shorten that loop.
 **Both reviewers once beats one reviewer three times**: the cross-challenge is
 what tells a hallucinated finding from a real defect, and a lot's single pass is
 the only reading that code gets before the next wave builds on it
-(`docs/decisions.md`).
+(the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)).
 
 **The integrator fixes what a review finds; the builder is not re-briefed to.**
 A builder fixing its own findings is the self-classification the re-review rule
@@ -1234,13 +1235,13 @@ reportable decision, not a silent skip.
 `## Limitations`: which findings are unresolved, and what completeness was not
 established. The cap is a budget, not evidence of correctness, and a change that
 hits it with an unresolved finding on a security boundary does not land — it
-goes to a human or to a redesign. `docs/decisions.md` carries the run where a
+goes to a human or to a redesign. the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) carries the run where a
 cap-out shipped silently and the residual was found the next day by an unrelated
 review.
 
 The stop is deliberate, and its price — a false sentence in a comment or a doc
 ships — is paid upstream, by the two prose rules in § Conventions, not by extra
-cycles (`docs/decisions.md`).
+cycles (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)).
 
 Every finding is a claim to verify, not an instruction to execute. Read the cited
 code before accepting anything. Never accept a finding whose fix is to weaken a
@@ -1407,7 +1408,7 @@ project:
 
 A **run** row opens the door: run `full-review` and say which row opened it. An
 **offer** row is size alone, where an automatic dual review cost more wall-clock
-than it found (`docs/decisions.md`): say in one sentence that a full review is
+than it found (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)): say in one sentence that a full review is
 available, then carry on with the ordinary cycle without waiting for an answer.
 
 Tests, fixtures and docs do not count toward the counts: a large test file is not
@@ -1554,7 +1555,7 @@ closed: a config it cannot read, or a missing PyYAML, is exit 2, never a pass.
 `.github/scripts/maestro-config-check`, run by `make harness`, requires every core
 name there. The migration checks are `publish_checks`, which Maestro runs from the
 default branch's tree, never the candidate's (`docs/agent-loop.md` § Append-only
-migration directories). The escapes that shaped these: `docs/decisions.md`.
+migration directories). The escapes that shaped these: the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md).
 
 ## Keeping this file current
 
