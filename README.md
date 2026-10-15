@@ -72,13 +72,12 @@ diff: an edit of yours to a skeleton-owned file that it put back, and any field
 the skeleton's § Project gained that yours lacks, to add by hand. `AGENTS.md`
 § Port the skeleton into a project is the rule, and `docs/sync.md` the detail.
 
-## The agent lane, when it is wanted
+## Maestro, when it is wanted
 
-One `agent:go` issue becomes one reviewed, gated pull request. It refuses to
-run until the gate is filled in, the lane's allowlists under `.github/` and
-`.skeleton/project.json` are filled in, and the project's own GitHub App and
-`agent-lane` environment exist: `docs/agent-loop.md` § Bootstrap, per
-repository, and § The GitHub App.
+One `maestro:go` issue becomes one pull request, built and opened by Maestro, an
+external publisher configured by `.maestro.yml`, and never merged by it. The
+file ships as an unfilled template: `spec-audit` reads its `epic.integrator_paths` at `HEAD` and `spec-check` runs the write boundary over its `write_paths`; `docs/maestro.md` is the
+onboarding, and `docs/agent-loop.md` says what the skeleton checks about it.
 
 ## Which agents it supports
 
@@ -102,10 +101,11 @@ agents [agents.md](https://agents.md) lists. The guards are not portable:
 | `docs/` | Reference behind the rules — `AGENTS.md` § Docs map lists each doc |
 | `Makefile` | The project's gate commands; it includes `skeleton.mk` |
 | `skeleton.mk` | The gate machinery: `make all`, `make harness`, `make harness-linux`, `make doctor`, `make skeleton-render`, the `lot` targets and the repository checks |
-| `.skeleton/` | The sync, its manifest of who owns each file, and the renderer and templates that generate the lane's workflows from `project.json` |
+| `.skeleton/` | The sync, its manifest of who owns each file, and the renderer and template that generate `gate.yml` from `project.json` |
 | `.github/workflows/gate.yml` | CI — `make harness`, `make all` and the action-pin check; rendered |
-| `.github/workflows/agent-*.yml`, `close-done-issues.yml` | The agent lane, and the closer that runs after any merge |
-| `.github/agent-*` | The lane's scripts, suites and the data files a project fills in |
+| `.github/workflows/close-done-issues.yml` | The closer that runs after any merge |
+| `.github/agent-*` | The write boundary, the brief parser, the migration checks Maestro runs, the issue closer, their suites, and the migration config a project fills in |
+| `.maestro.yml` | The Maestro config, an unfilled template until a project adopts Maestro; the one source of the write boundary's lists |
 | `.github/scripts/` | The repository checks, the parallel runner `make harness` uses, the Linux harness and its Dockerfile, the ruff check, and the helpers the sync runs |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge |

@@ -14,9 +14,7 @@ it. Nothing is ever written; .skeleton/sync writes stdout to the file.
 
 The block holds the skeleton's rules and nothing generated: a project's own
 command rules go below the end marker, kept in step with its
-.claude/settings.json by hand (AGENTS.md § Codex). project.json's
-command_permissions is the CI lane's grant source only; mirroring it here would
-let local Codex auto-allow what local Claude Code still prompts for.
+.claude/settings.json by hand (AGENTS.md § Codex).
 
 Replacing a block drops every line of the project's old block that the new one
 does not carry. Each dropped line is listed on stderr, and when one is a guard

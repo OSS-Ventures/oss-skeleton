@@ -1,381 +1,384 @@
-#!/bin/bash
-# The write boundary for the autonomous agent lane (AGENTS.md § Autonomous agent).
-#
-#   <NUL-separated paths on stdin> | agent-write-boundary <allowlist-file> [--problem <file>]
-#   agent-write-boundary --print <allowlist-file>
-#
-# --print renders this boundary as Markdown — what the allowlist grants and
-# what nothing may grant — for the implementers, the referees and the conflict
-# resolution to read before they write, so a patch is not refused at publish
-# for a path its author was never told about (a testbed run wrote AGENTS.md and
-# lost the implementer's twenty minutes). It prints from the same arrays the
-# check reads, agent-denied-names included, so the two cannot disagree.
-#
-# Exits non-zero if any path is one the project has not explicitly allowed the
-# agent to write. With --problem, a refusal of paths also appends one
-# `problem=` line to <file> ($GITHUB_OUTPUT), naming the refused paths for
-# `report` to put on the issue: at most five, each kept only when it is made of
-# path characters alone (see PROBLEM_PATH_RE, PROBLEM_PATH_MAX) and replaced by
-# a placeholder otherwise, since a path is the implementer's text and the line
-# reaches a comment. stderr keeps the full list. The other refusals — no
-# python3, a broken fold, a missing or malformed agent-denied-names, no paths
-# at all — write no problem line: the caller's own failure path reports them.
-#
-# Paths arrive on stdin rather than being read from the index here, because the
-# caller must enumerate them from a THROWAWAY index — see agent-implement.yml.
-# `git apply --numstat` was the obvious alternative and is wrong twice: it
-# rejects --no-renames outright ("unknown option"), and without it a patch that
-# renames a file lists only the destination, so `git mv
-# .github/workflows/gate.yml docs/old-gate.yml` reads as a new file under docs/
-# and the CI gate is deleted by a patch that passed.
-#
-# Why an allowlist and not a list of protected paths: a denylist is an
-# enumeration that has to stay complete for ever, and it was not complete. The
-# first version prefix-matched `git diff --cached --name-only` against four
-# paths, and three separate escapes were demonstrated against it:
-#
-#   * `git mv .github/workflows/gate.yml docs/old-gate.yml` deleted the whole CI
-#     gate and passed, because --name-only prints only the DESTINATION of a
-#     detected rename. Hence --no-renames, which decomposes a rename into its
-#     delete and its add so both sides are seen.
-#   * `.github/workflows/gaté.yml` passed, because --name-only quotes a
-#     non-ASCII path and the quoted form starts with `"`, matching no prefix.
-#     Hence -z, which emits raw NUL-separated paths and never quotes.
-#   * `.claude/bin/docs-check` was writable while `make harness` executes it.
-#     An allowlist has no equivalent of that gap: a path nobody allowed is
-#     refused whether or not anyone thought of it.
-#
-# DENY_CORE is the second net, not the mechanism. It holds the files that make
-# this repo's own guards work, and the allowlist cannot grant them — so a project
-# that writes a careless allowlist still cannot let the agent edit the gate that
-# judges it.
-set -uo pipefail
+#!/usr/bin/env python3
+"""Will Maestro refuse these paths? The write boundary `/specify` and `make spec-check` hold a lot's
+owned paths to, before an issue is labelled `maestro:go`. It guards nothing at publish time: Maestro,
+the external publisher, enforces its own boundary on a run; this answers the same question earlier,
+where a refusal is a line in a review rather than a failed run.
 
-USAGE="usage: agent-write-boundary <allowlist-file> [--problem <file>] | --print <allowlist-file>"
-PRINT=""
-if [ "${1:-}" = "--print" ]; then
-    PRINT=yes
-    shift
-    [ $# -eq 1 ] && [ -n "$1" ] || { echo "$USAGE" >&2; exit 2; }
-fi
-ALLOWLIST=${1:-}
-[ -n "$ALLOWLIST" ] || { echo "$USAGE" >&2; exit 2; }
-PROBLEM_FILE=""
-case $# in
-    1) ;;
-    3) [ "$2" = "--problem" ] && [ -n "$3" ] || { echo "$USAGE" >&2; exit 2; }
-       PROBLEM_FILE=$3 ;;
-    *) echo "$USAGE" >&2; exit 2 ;;
-esac
-PROBLEM_PATHS_SHOWN=5
-PROBLEM_PATH_MAX=120
-PROBLEM_PATH_RE='^[A-Za-z0-9._/@+-]+$'
-[ -f "$ALLOWLIST" ] || { echo "boundary: no allowlist at $ALLOWLIST" >&2; exit 2; }
+  <NUL-separated paths on stdin> | agent-write-boundary <.maestro.yml>
+  agent-write-boundary --print <.maestro.yml>
 
-# Every deny comparison below runs on the path after fold_path: NFKC, then
-# Unicode casefold. Not "the APFS fold" — APFS folds case the Unicode way (ſ
-# opens as s, the Kelvin sign as k, the ﬆ ligature as st), and NFKC also
-# merges compatibility forms APFS keeps apart, fullwidth letters among them.
-# That surplus is an over-block, on purpose: the direction a guard should err.
-# An ASCII `tr` was one filesystem's fold short, and `src/AGENTſ.md` was
-# agents.md to a macOS clone and nothing to this script.
-#
-# There is no ASCII fallback, unlike .claude/hooks/dangerous-actions-blocker.sh:
-# that hook fails open so a broken guard cannot brick a session, while this is
-# the lane's write boundary in CI, where a fallback would let every Unicode
-# spelling of the deny core through. So without python3 the whole patch is
-# refused. The ubuntu runner ships python3.
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "boundary: refused — python3 is not on PATH, so paths cannot be folded (NFKC + casefold); failing closed rather than comparing ASCII-only" >&2
-    exit 1
-fi
+The config's `write_paths` are the grants and its `deny_paths` are refused, by Maestro's matching
+rules: an entry with a slash is a root-anchored glob (`*`, `?`, `[...]` and `[^...]` stay inside one
+segment, `**` spans zero or more segments); an entry without one is a name matched, case- and
+Unicode-folded, against every segment at any depth. A denied path is refused whatever write_paths
+grants. An owned directory `x/` is judged through one representative child (`x/x`), so exit 0 on a
+directory does not prove every path beneath it is writable: a deny glob on a subdirectory (`x/sub/*`)
+still bites at run time. The built-in deny core below is ALWAYS unioned with `deny_paths`, never replaced by it, so a
+config that forgot an entry cannot widen what /specify calls agent-ready: it is a second net under
+the config, not the mechanism. Exit 0 means Maestro will not refuse the paths.
 
-# surrogateescape so a path that is not UTF-8 folds to its own bytes rather
-# than crashing the fold; a crash would refuse the patch, which is safe but
-# would name the wrong cause.
-FOLD_PY='import sys, unicodedata
-s = unicodedata.normalize("NFKC", sys.argv[1]).casefold()
-sys.stdout.buffer.write(s.encode("utf-8", "surrogateescape"))'
-# The whole path is folded in one call, which matches folding each component:
-# `/` is its own fold. A fullwidth solidus folds to `/` and so can only ADD a
-# component to compare, never hide one — an over-block again.
-# `-I` on every python3 here: plain `-c` puts the cwd first on sys.path, so a
-# unicodedata.py at the checkout root would be imported and could fold every
-# path to a harmless name. The suite plants one and pins that it never runs.
-fold_path() { python3 -I -c "$FOLD_PY" "$1" 2>/dev/null; }
+Exit 0: every path allowed. Exit 1: at least one refused, or no paths at all. Exit 2: usage, a config
+that is missing, unreadable, not YAML or not a mapping, a `write_paths` or `deny_paths` that is not a
+list of non-empty strings or holds a malformed glob, or no PyYAML. stderr names each refused path
+and why, one line each.
 
-# Project-owned names refused at any depth — the grammar and the reasons are in
-# the file itself. Found beside THIS SCRIPT, never beside the allowlist and
-# never in the cwd: the allowlist is an argument the caller chooses, and the
-# names file must travel with the guard code it configures, from the same
-# clean checkout. The workflow runs `bash .github/agent-write-boundary …` from
-# the repo root, so BASH_SOURCE is repo-relative and resolves to the checked-out
-# .github/. No environment variable or argument can point it elsewhere.
-case "${BASH_SOURCE[0]}" in
-    */*) SELF_DIR=${BASH_SOURCE[0]%/*} ;;
-    *)   SELF_DIR=. ;;
-esac
-DENIED_NAMES_FILE="$SELF_DIR/agent-denied-names"
+Paths arrive on stdin, NUL-separated, never as arguments and never read from an index here: a path
+is arbitrary bytes, so a newline in a name must not read as two paths, and a path named `--list`
+must only ever be a path. Without NUL separation, `git diff --name-only` quoting (a non-ASCII name
+printed as `"gat\\303\\251.yml"`) once hid a `.github/workflows` file from a prefix check.
 
-# Missing or malformed fails closed: a names file that silently read as empty
-# would be the opt-out nobody chose. Names cannot hold a control character, so
-# the parser's newline-separated output is unambiguous.
-PARSE_DENIED_PY='import sys, unicodedata
-path = sys.argv[1]
-try:
-    text = open(path, "rb").read().decode("utf-8")
-    # A BOM at the start of the file is what Windows editors write. Anywhere
-    # else it is an invisible character in a name, refused below.
-    text = text[1:] if text.startswith("\ufeff") else text
-except OSError as e:
-    sys.exit("boundary: refused — cannot read %s (%s)" % (path, e.strerror))
-except UnicodeDecodeError:
-    sys.exit("boundary: refused — %s is malformed: not UTF-8" % path)
-for n, raw in enumerate(text.split("\n"), 1):
-    line = raw.strip(" \t\r\v\f")
-    if not line or line.startswith("#"):
-        continue
-    name = unicodedata.normalize("NFKC", line).casefold()
-    # A line accepted here but matching no real path component would leave
-    # that name writable with no error, so anything that cannot be a literal
-    # basename is malformed: no inline `#` comment (unlike the allowlist,
-    # which strips one), no whitespace, and no control, format (zero-width,
-    # BOM) or separator character.
-    if ("/" in name or "#" in name or name in (".", "..")
-            or any(c.isspace() or unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp")
-                   for c in name)):
-        sys.exit("boundary: refused — %s line %d is malformed: %r (one literal basename per line: no /, no inline #, no whitespace, not . or .., no control or invisible characters)" % (path, n, line))
-    print(name)'
-if [ ! -f "$DENIED_NAMES_FILE" ]; then
-    echo "boundary: refused — no agent-denied-names at $DENIED_NAMES_FILE; it must sit beside this script (an empty one, comments only, is the opt-out)" >&2
-    exit 1
-fi
-denied_out=$(python3 -I -c "$PARSE_DENIED_PY" "$DENIED_NAMES_FILE") || exit 1
-DENIED_NAMES=()
-while IFS= read -r name; do
-    [ -n "$name" ] && DENIED_NAMES+=("$name")
-done <<< "$denied_out"
+--print renders this boundary as Markdown, from the same data the check reads, so a builder is told
+what it may not write before it writes.
 
-# Paths the allowlist may never grant, anchored at the repo root. The gate is
-# the root Makefile, so a nested one is an ordinary build file: refusing it at
-# every depth would refuse legitimate work in any project whose build recurses.
-# Compared case-folded, same reasoning as DENY_ANYWHERE below: on a
-# case-insensitive macOS or Windows clone, GNU Make's own lookup for
-# `GNUmakefile` resolves a root `GNUMakefile` just as well, so a spelling this
-# list does not fold past is a shadow gate the real one never sees run.
-#
-# skeleton.mk and .skeleton/ are the other half of that gate: the root Makefile
-# includes skeleton.mk, which holds the `all` recipe and the harness list, and
-# harness runs .skeleton/sync --check and its suite. Root-only for the same
-# reason as Makefile — nothing reads a nested copy.
-#
-# .maestro.yml is the external publisher's config (docs/agent-loop.md § An
-# external publisher: `.maestro.yml`): its write and deny lists, add-only paths
-# and publish checks. The publisher reads the root copy only, and refuses a
-# change to it itself; refused here too, so a lane allowlist that grants the
-# repository root cannot hand it over either.
-DENY_CORE=(
-    "Makefile"
-    "GNUmakefile"
-    "makefile"
-    "skeleton.mk"
-    ".skeleton/"
-    ".maestro.yml"
+Python 3 with PyYAML, which is imported only by load_config so importing this file by path
+(importlib.machinery.SourceFileLoader) has no side effect and needs no PyYAML. Run as a script it
+drops its own directory from sys.path first: nothing beside it can shadow `yaml` or `unicodedata`.
+"""
+import sys
+
+if __name__ == "__main__":
+    # Before any import that is not already loaded: the script's own directory is on sys.path first, so
+    # a unicodedata.py or yaml.py beside it would otherwise run. Importing this file by path leaves
+    # sys.path alone.
+    import os
+    sys.dont_write_bytecode = True
+    _here = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [p for p in sys.path if p and os.path.realpath(p) != _here]
+
+import re
+import unicodedata
+
+USAGE = "usage: agent-write-boundary <.maestro.yml> | --print <.maestro.yml>"
+
+# Root-anchored names no config may grant: the gate and the config that configures it. Compared
+# folded. The gate is the root Makefile, so a nested one is an ordinary build file; GNU Make reads
+# GNUmakefile, then makefile, then Makefile, so each shadow decides what `make all` runs. skeleton.mk
+# and .skeleton/ are the other half of the gate: the Makefile includes skeleton.mk and the harness runs
+# .skeleton/sync --check. Root-only because nothing reads a nested copy. .maestro.yml is the publisher's
+# own config; it reads the root copy only, and a config whose deny_paths dropped its own name must
+# not let a lot own the file that says what a lot may own.
+DENY_CORE = (
+    "Makefile",
+    "GNUmakefile",
+    "makefile",
+    "skeleton.mk",
+    ".skeleton/",
+    ".maestro.yml",
 )
 
-# Control files whose mechanism is scoped to the directory holding them, so a
-# nested copy defeats the root one rather than duplicating it: git reads the
-# nearest .gitattributes for a subtree, the agents.md convention reads the
-# nearest instructions file, and directory-scoped agent and skill definitions
-# are read out of a nested .claude/. Refused at every depth.
-#
-# .gitattributes is the one with a demonstrated escape: `* -diff` in
-# src/.gitattributes renders every file under src/ as "Binary files differ" in
-# the pull request, and this lane leaves half its contract to the human reading
-# that diff.
-#
-# agents.override.md is agents.md's own precedence sibling, not a separate
-# mechanism: Codex reads root and scoped instruction files in the order
-# AGENTS.override.md, AGENTS.md, then a configured fallback list — so a scoped
-# override the deny core does not also catch outranks the agents.md entry
-# right above it for every later Codex run touching that directory, including
-# the reviews this lane depends on. Not a general chase of every agent tool's
-# instruction filename, which AGENTS.md itself says is unenumerable — this one
-# earns its place by outranking a name already on the list.
-#
-# claude.local.md is claude.md's own sibling, same reasoning: Claude Code's own
-# text names the local file (./CLAUDE.local.md) alongside the project file
-# (./CLAUDE.md) and the alternate project file (./.claude/CLAUDE.md) as loaded
-# instructions. Five names load this way in this repo's own tools — AGENTS.md,
-# AGENTS.override.md, CLAUDE.md, the nested .claude/CLAUDE.md (already caught
-# by the .claude entry below), and CLAUDE.local.md — and this list now holds
-# all five, still without chasing any other tool's filename.
-#
-# .agents joins .claude and .codex for the same reason those two are there: a
-# repo-root-relative directory the tool itself reads for more than prose.
-# `<repo-root>/.agents/plugins/marketplace.json` is Codex's own "repo/team
-# plugin" marketplace path (`codex --marketplace-path`), so an agent patch
-# planting one under an allowlisted directory registers a plugin for every
-# later Codex run touching that tree — the reviews this lane depends on
-# included, and a plugin is a livelier payload than a scoped instruction file.
-#
-# opencode.json, opencode.jsonc and .opencode are OpenCode's own
-# configuration, for the lane's OpenCode implementer. In the words of the
-# commit that added them in a downstream port: "a project opencode.json, or
-# anything under .opencode/ — plugins there are executed at startup — merges
-# over the permission policy the workflow passes it. A patch adding one would
-# arm it for the next OpenCode run on a branch built from this one." Every
-# depth, not only the root, because OpenCode "first looks for a config file in
-# the current directory, then traverses up to the nearest Git directory"
-# (opencode.ai/docs/config): a nested copy is the one read by any run started
-# beneath it.
-#
-# Lowercase, because the comparison below folds case: the mechanisms these
-# protect are case-insensitive on a macOS or Windows clone, where
-# `open(".gitattributes")` finds `.GITATTRIBUTES`.
-DENY_ANYWHERE=(
-    ".gitattributes"
-    "agents.md"
-    "agents.override.md"
-    "claude.md"
-    "claude.local.md"
-    ".agents"
-    ".github"
-    ".githooks"
-    ".claude"
-    ".codex"
-    "opencode.json"
-    "opencode.jsonc"
-    ".opencode"
+# Names whose mechanism is scoped to the directory holding them, so a nested copy defeats the root
+# one: git reads the nearest .gitattributes (`* -diff` in src/ renders every file below it binary in
+# the pull request diff), the agents.md convention the nearest instructions file (AGENTS.override.md
+# outranks AGENTS.md, CLAUDE.local.md sits beside CLAUDE.md), and .claude, .codex, .agents and
+# .opencode are directories the agent tools read for more than prose (plugins there run at startup).
+# .github and .githooks steer CI and git. Refused at every depth; lowercase, because the comparison
+# folds case, as a macOS or Windows clone does.
+DENY_ANYWHERE = (
+    ".gitattributes",
+    "agents.md",
+    "agents.override.md",
+    "claude.md",
+    "claude.local.md",
+    ".agents",
+    ".github",
+    ".githooks",
+    ".claude",
+    ".codex",
+    "opencode.json",
+    "opencode.jsonc",
+    ".opencode",
 )
 
-patterns=()
-# `|| [ -n "$line" ]` because read returns non-zero on a final line with no
-# terminating newline while still having read it. Without it the last entry of a
-# hand-edited allowlist is dropped, and the diagnostic below then reports an
-# empty allowlist for a file that is not empty — a boundary refusing legitimate
-# work and pointing at the wrong cause.
-while IFS= read -r line || [ -n "$line" ]; do
-    line=${line%%#*}
-    line=$(printf '%s' "$line" | tr -d '[:space:]')
-    [ -n "$line" ] && patterns+=("$line")
-done < "$ALLOWLIST"
+# Default_Ignorable_Code_Point (Unicode DerivedCoreProperties), hardcoded so the fold does not depend
+# on this interpreter's Unicode version. Maestro drops Cf, the variation selectors and
+# Other_Default_Ignorable; this is the whole property plus Cf (see ignorable), so it drops at least that.
+DEFAULT_IGNORABLE = (
+    (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+    (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+    (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
+)
 
-# --print: the boundary as a writer reads it, from the arrays above.
-if [ -n "$PRINT" ]; then
-    echo "# Where this lane may write"
-    echo
-    echo "Publish refuses the whole patch if it touches a path below that may never be written, or a path"
-    echo "the allowed list does not grant. When such a file would need a change, do not make it: name the"
-    echo "file and the change where your instructions tell you to report, for a human to make."
-    echo
-    echo "## Allowed: a path under one of these prefixes, or matching one of these patterns"
-    echo
-    if [ ${#patterns[@]} -eq 0 ]; then echo "- nothing: the allowlist is empty"; else printf -- '- `%s`\n' "${patterns[@]}"; fi
-    echo
-    echo "## Never written, at the repository root (in any letter case)"
-    echo
-    printf -- '- `%s`\n' "${DENY_CORE[@]}"
-    echo
-    echo "## Never written, at any depth: a file or directory of this name (in any letter case)"
-    echo
-    printf -- '- `%s`\n' "${DENY_ANYWHERE[@]}" ${DENIED_NAMES[@]+"${DENIED_NAMES[@]}"}
-    exit 0
-fi
 
-# One `problem=` line naming the refused paths, appended to $1. See --problem
-# in the header for why a path is shown only when it is plain path characters.
-write_problem() {
-    local named=() path list more
-    for path in "${refused_paths[@]:0:$PROBLEM_PATHS_SHOWN}"; do
-        if [[ ${#path} -le $PROBLEM_PATH_MAX && "$path" =~ $PROBLEM_PATH_RE ]]; then
-            named+=("\`$path\`")
-        else
-            named+=("(a path with other characters)")
-        fi
-    done
-    list=$(printf '%s, ' "${named[@]}")
-    list=${list%, }
-    more=$(( ${#refused_paths[@]} - ${#named[@]} ))
-    [ "$more" -le 0 ] || list="$list and $more more"
-    printf 'problem=the patch writes outside .github/agent-allowed-paths: %s\n' "$list" >> "$1"
-}
+def ignorable(char):
+    code = ord(char)
+    return unicodedata.category(char) == "Cf" or any(low <= code <= high for low, high in DEFAULT_IGNORABLE)
 
-refused=()
-refused_paths=()
-allowed=0
 
-while IFS= read -r -d '' path; do
-    [ -n "$path" ] || continue
+def drop(text):
+    return "".join(c for c in text if not ignorable(c))
 
-    # See fold_path. A fold that printed nothing is a broken fold, not a clean
-    # path: refuse the patch rather than compare an empty string.
-    lower=$(fold_path "$path") || lower=""
-    if [ -z "$lower" ]; then
-        echo "boundary: refused — could not fold $path (NFKC + casefold); failing closed" >&2
-        exit 1
-    fi
-    denied=""
-    for core in "${DENY_CORE[@]}"; do
-        # The entries are ASCII, where the fold is plain lowercasing.
-        core_lower=$(printf '%s' "$core" | LC_ALL=C tr 'A-Z' 'a-z')
-        case "$core_lower" in
-            */) [ "${lower##"$core_lower"}" != "$lower" ] && denied="$core" ;;
-            *)  [ "$lower" = "$core_lower" ] && denied="$core" ;;
-        esac
-    done
-    # Leading slash so the root copy matches the same pattern as a nested one,
-    # and folded (see fold_path) because the mechanisms these protect are case-insensitive
-    # on a macOS or Windows clone: `open(".gitattributes")` there finds
-    # `.GITATTRIBUTES`. The dot is still required, so an ordinary `src/claude/`
-    # package is untouched — only `src/.claude/` is refused.
-    for core in "${DENY_ANYWHERE[@]}"; do
-        case "/$lower" in
-            */"$core"|*/"$core"/*) denied="$core, at any depth" ;;
-        esac
-    done
-    for name in ${DENIED_NAMES[@]+"${DENIED_NAMES[@]}"}; do
-        case "/$lower" in
-            */"$name"|*/"$name"/*) denied="$name, at any depth, from agent-denied-names" ;;
-        esac
-    done
-    if [ -n "$denied" ]; then
-        refused+=("$path  (deny core: $denied)")
-        refused_paths+=("$path")
-        continue
-    fi
 
-    ok=""
-    for p in ${patterns[@]+"${patterns[@]}"}; do
-        case "$p" in
-            */) [ "${path##"$p"}" != "$path" ] && ok=yes ;;
-            *)  case "$path" in $p) ok=yes ;; esac ;;
-        esac
-    done
-    if [ -n "$ok" ]; then
-        allowed=$((allowed + 1))
-    else
-        refused+=("$path  (not in $ALLOWLIST)")
-        refused_paths+=("$path")
-    fi
-done < <(cat)
+def fold(text):
+    """Maestro's comparison key: invisible code points dropped, NFKC, Unicode casefold, dropped again.
+    Not "the APFS fold": APFS folds case the Unicode way (ſ opens as s, the Kelvin sign as k) and NFKC
+    also merges compatibility forms it keeps apart, fullwidth letters among them. The surplus is an
+    over-block, on purpose: the direction a guard errs. The second drop catches what casefold or NFKC
+    expands into an invisible character."""
+    return drop(unicodedata.normalize("NFKC", drop(text)).casefold())
 
-# The workflow guarantees a non-empty patch, so zero paths means the caller broke
-# rather than that the patch was clean. AGENTS.md § Setup: a guard that fails
-# open needs something that notices.
-if [ "$allowed" -eq 0 ] && [ ${#refused[@]} -eq 0 ]; then
-    echo "boundary: refused — no paths on stdin; the caller enumerated nothing" >&2
-    exit 1
-fi
 
-if [ ${#refused[@]} -gt 0 ]; then
-    echo "boundary: refused — the patch touches paths the agent may not write:" >&2
-    printf '  %s\n' "${refused[@]}" >&2
-    if [ ${#patterns[@]} -eq 0 ]; then
-        echo "  (the allowlist is empty, so every path is refused — see AGENTS.md § Autonomous agent)" >&2
-    fi
-    [ -z "$PROBLEM_FILE" ] || write_problem "$PROBLEM_FILE"
-    exit 1
-fi
+# --- path.Match, one segment -------------------------------------------------
 
-echo "boundary: ok — $allowed path(s), all inside $ALLOWLIST"
+def _class_char(pattern, i):
+    """One class member as Go's getEsc reads it: (char, next index)."""
+    if i >= len(pattern) or pattern[i] in "-]":
+        raise ValueError("bad character class")
+    if pattern[i] == "\\":
+        i += 1
+        if i >= len(pattern):
+            raise ValueError("bad character class")
+    return pattern[i], i + 1
+
+
+def _char_class(pattern, i):
+    negated = i < len(pattern) and pattern[i] == "^"
+    i += negated
+    ranges = []
+    while True:
+        if i < len(pattern) and pattern[i] == "]" and ranges:
+            i += 1
+            break
+        lo, i = _class_char(pattern, i)
+        hi = lo
+        if i < len(pattern) and pattern[i] == "-":
+            hi, i = _class_char(pattern, i + 1)
+        ranges.append((lo, hi))
+    members = "".join("%s-%s" % (re.escape(lo), re.escape(hi)) for lo, hi in ranges if lo <= hi)
+    if negated:
+        return i, "[^/%s]" % members
+    return i, "[%s]" % members if members else "(?!)"
+
+
+def _segment_regex(pattern):
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "*":
+            out.append("[^/]*")
+        elif c == "?":
+            out.append("[^/]")
+        elif c == "\\":
+            if i + 1 >= n:
+                raise ValueError("trailing backslash")
+            i += 1
+            out.append(re.escape(pattern[i]))
+        elif c == "[":
+            i, cls = _char_class(pattern, i + 1)
+            out.append(cls)
+            continue
+        else:
+            out.append(re.escape(c))
+        i += 1
+    return re.compile("".join(out) + r"\Z", re.S)
+
+
+def segment_match(pattern, name):
+    """Go's path.Match on one segment: `*` and `?` stay inside it, `[...]` and `[^...]` are classes,
+    `\\` escapes. A pattern path.Match calls bad raises ValueError."""
+    return bool(_segment_regex(pattern).match(name))
+
+
+# --- paths -------------------------------------------------------------------
+
+def _judged(path):
+    """A directory `x/` is judged as `x/x`: a glob such as `src/**` or a deny entry such as
+    `.github/workflows/*` speaks of the files below it."""
+    return path + "x" if path.endswith("/") else path
+
+
+def _walk(pat, segs):
+    while pat:
+        if pat[0] == "**":
+            return any(_walk(pat[1:], segs[i:]) for i in range(len(segs) + 1))
+        if not segs or not segment_match(pat[0], segs[0]):
+            return False
+        pat, segs = pat[1:], segs[1:]
+    return not segs
+
+
+def _anchored(pattern, path):
+    segs = _judged(path).split("/")
+    if any(s in ("", ".", "..") for s in segs):
+        return False
+    return _walk(pattern.split("/"), segs)
+
+
+def match_write(pattern, path):
+    """Maestro's MatchPath for a write_paths glob: always root-anchored, a slashless pattern too
+    (`*.sql` matches only a root file). match_path is the deny-side matcher."""
+    return _anchored(pattern, path)
+
+
+def match_path(pattern, path):
+    """A pattern with a slash is root-anchored and matched segment by segment, `**` spanning zero or more
+    segments; one without is a name matched against every segment. A path with an empty, `.` or `..`
+    segment matches nothing."""
+    if "/" in pattern:
+        return _anchored(pattern, path)
+    segs = _judged(path).split("/")
+    if any(s in ("", ".", "..") for s in segs):
+        return False
+    return any(segment_match(pattern, s) for s in segs)
+
+
+def _glob_problem(entry):
+    """Why Maestro's validGlob would refuse `entry`, or None: a brace (path.Match takes it literally, so
+    it would match nothing), a leading slash, an empty, `.` or `..` segment, or a segment path.Match
+    calls bad. `**` as a whole segment is fine."""
+    if "{" in entry or "}" in entry:
+        return "a brace matches nothing"
+    if entry.startswith("/"):
+        return "a leading slash"
+    for part in entry.split("/"):
+        if part in ("", ".", ".."):
+            return "an empty, . or .. segment"
+        if part == "**":
+            continue
+        try:
+            segment_match(part, "")
+        except ValueError as error:
+            return str(error)
+    return None
+
+
+def _string_list(config, key):
+    entries = config.get(key, ())
+    if not isinstance(entries, (list, tuple)) or not all(isinstance(e, str) and e for e in entries):
+        raise ValueError("%s is not a list of non-empty strings" % key)
+    for entry in entries:
+        problem = _glob_problem(entry)
+        if problem:
+            raise ValueError("%s: %r is a malformed glob (%s)" % (key, entry, problem))
+    return tuple(entries)
+
+
+def load_config(path):
+    """(write_paths, deny_paths) of a Maestro config, each a tuple, an absent key an empty one. Raises
+    ValueError, naming the key, on a bad shape, and RuntimeError when PyYAML is missing. PyYAML is
+    imported here and nowhere else, so importing this file needs none."""
+    try:
+        import yaml
+    except ImportError:
+        raise RuntimeError("PyYAML is required to read a Maestro config") from None
+    with open(path, encoding="utf-8") as handle:
+        try:
+            config = yaml.safe_load(handle)
+        except yaml.YAMLError as error:
+            raise ValueError("not YAML: %s" % str(error).splitlines()[0]) from None
+    if not isinstance(config, dict):
+        raise ValueError("not a mapping")
+    return _string_list(config, "write_paths"), _string_list(config, "deny_paths")
+
+
+def _quiet_match(pattern, name):
+    """segment_match, a pattern that only became malformed by folding matching nothing: Go's path.Match
+    returns an error the caller ignores, so the entry is inert, never a crash."""
+    try:
+        return segment_match(pattern, name)
+    except ValueError:
+        return False
+
+
+def refusal(path, write_paths, deny_paths, config=".maestro.yml"):
+    """None when Maestro will not refuse `path`, else the parenthesised reason printed on stderr. The
+    core first, then deny_paths (deny beats write), then write_paths. `config` only names the file in
+    the last reason."""
+    judged = _judged(path)
+    folded = [fold(part) for part in judged.split("/")]
+    if any("/" in part for part in folded):
+        return "(deny core: a segment folding to a slash)"
+    whole = "/".join(folded)
+    for entry in DENY_CORE:
+        key = fold(entry)
+        if whole.startswith(key) if key.endswith("/") else whole == key:
+            return "(deny core: %s)" % entry
+    for entry in DENY_ANYWHERE:
+        if fold(entry) in folded:
+            return "(deny core: %s)" % entry
+    for entry in deny_paths:
+        if "/" in entry:
+            hit = _anchored(entry, path)
+        else:
+            key = fold(entry)
+            hit = any(_quiet_match(key, part) for part in folded)
+        if hit:
+            return "(deny_paths: %s)" % entry
+    if any(_anchored(entry, path) for entry in write_paths):
+        return None
+    return "(not in %s write_paths)" % config
+
+
+# --- the CLI -----------------------------------------------------------------
+
+def render(config, write_paths, deny_paths):
+    def bullets(entries):
+        return ["- `%s`" % e for e in entries] or ["- nothing"]
+
+    lines = ["# Where a Maestro run may write", "",
+             "Maestro refuses a run that touches a path below that may never be written, or a path the",
+             "write list does not grant. When such a file would need a change, do not make it: name the",
+             "file and the change where your instructions tell you to report, for a human to make.", "",
+             "## Allowed: a path matching one of these globs of %s write_paths" % config, ""]
+    lines += bullets(write_paths) if write_paths else ["- nothing: write_paths is empty"]
+    lines += ["", "## Never written: deny_paths of %s (a slash: a root-anchored glob; none: a name at any depth,"
+              " any letter case)" % config, ""]
+    lines += bullets(deny_paths)
+    lines += ["", "## Never written, at the repository root (in any letter case; the built-in core, whatever the"
+              " config says)", ""]
+    lines += bullets(DENY_CORE)
+    lines += ["", "## Never written, at any depth: a file or directory of this name (in any letter case; the"
+              " built-in core, whatever the config says)", ""]
+    lines += bullets(DENY_ANYWHERE)
+    return "\n".join(lines) + "\n"
+
+
+def _stderr(text):
+    sys.stderr.buffer.write(text.encode("utf-8", "surrogateescape"))
+    sys.stderr.buffer.flush()
+
+
+def main(args):
+    printing = args[:1] == ["--print"]
+    rest = args[1:] if printing else args
+    if len(rest) != 1 or not rest[0]:
+        print(USAGE, file=sys.stderr)
+        return 2
+    config = rest[0]
+    try:
+        write_paths, deny_paths = load_config(config)
+    except (OSError, ValueError, RuntimeError) as error:
+        print("boundary: %s: %s" % (config, error), file=sys.stderr)
+        return 2
+    if printing:
+        sys.stdout.write(render(config, write_paths, deny_paths))
+        return 0
+    paths = [p.decode("utf-8", "surrogateescape") for p in sys.stdin.buffer.read().split(b"\0") if p]
+    if not paths:
+        print("boundary: refused: no paths on stdin; the caller enumerated nothing", file=sys.stderr)
+        return 1
+    refused = []
+    for path in paths:
+        reason = refusal(path, write_paths, deny_paths, config)
+        if reason:
+            refused.append("%s  %s" % (path, reason))
+    if refused:
+        _stderr("boundary: refused: Maestro would refuse these paths:\n" + "".join("  %s\n" % r for r in refused))
+        return 1
+    print("boundary: ok: %d path(s), all inside %s write_paths" % (len(paths), config))
+    return 0
+
+
+def run(args):
+    """main, with any unexpected exception turned into exit 2 and one line: an exit 1 means "refused"
+    to spec-check, and a crash is the environment, not a refusal."""
+    try:
+        return main(args)
+    except Exception as error:  # noqa: BLE001 - the point is that nothing escapes as exit 1
+        print("boundary: internal error: %s: %s" % (type(error).__name__, str(error).splitlines()[0] if str(error) else ""),
+              file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1:]))

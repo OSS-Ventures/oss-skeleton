@@ -1,11 +1,11 @@
 # Onboarding a project onto Maestro
 
-Maestro is the external orchestrator and publisher that replaces the agent
-lane for a project that adopts it. Its source and its infrastructure live in
-`OSS-Ventures/oss-maestro`. This doc is the procedure for bringing **one new
-project** onto it. What the project's `.maestro.yml` holds, and how the
-harness keeps it equal to the lane's lists, is `docs/agent-loop.md` § An
-external publisher: `.maestro.yml`.
+Maestro is the external orchestrator and publisher that builds a project's
+`maestro:go` issues and opens their pull requests. Its source and its
+infrastructure live in `OSS-Ventures/oss-maestro`. This doc is the procedure for
+bringing **one new project** onto it. What the project's `.maestro.yml` holds,
+and what the harness checks about it, is `docs/agent-loop.md`
+§ `.maestro.yml` is the one source of the path lists.
 
 **This doc follows oss-maestro, never the other way round**, and is updated as
 Maestro runs teach it things; what the first runs taught is collected in
@@ -47,9 +47,9 @@ Each step depends on the one before it. Do them in this order.
   - `claude_code_version`, `workdir`, the gate's `setup` and its machine.
   - `write_paths`, `deny_paths` (which keeps `.maestro.yml` itself),
     `add_only_paths`, `publish_checks` and `epic` (`enabled: true`, with
-    `integrator_paths` mirroring `.github/agent-integrator-paths`). The path
-    lists mirror the lane's lists, and `make harness` fails until they match
-    (`docs/agent-loop.md` § An external publisher: `.maestro.yml`).
+    `integrator_paths`). The path lists are the one copy: `make harness` holds
+    the filled file to what Maestro and the write boundary need
+    (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists).
 - **Run `make doctor`.** Once `project` is filled in, it fails on an empty
   `write_paths`, which Maestro refuses, and names an empty
   `epic.integrator_paths` or `ui_paths` and epics left off — the settings that
@@ -60,10 +60,11 @@ Each step depends on the one before it. Do them in this order.
   go run ./cmd/maestro-config validate <path-to-project>/.maestro.yml
   ```
 
-  `make harness` checks the lists against the lane's lists; only this
-  command checks the file against the schema Maestro will actually load.
-- **Create the `maestro:go` label.** It is Maestro's equivalent of the lane's
-  `agent:go`.
+  `make harness` runs a schema-and-consistency check of its own
+  (`maestro-config-check`); only this command checks the file against the schema
+  Maestro will actually load.
+- **Create the `maestro:go` label.** It is the one authorisation to build an
+  issue.
 
 #### What the first runs taught
 
@@ -99,7 +100,7 @@ What the first Maestro runs showed, each a setting the project owner makes in
   run, and a second lot claiming it fails the whole change. Listed there, the
   lots name the line they need and the integration step writes it once per
   wave. The list is read at admission, so a change applies from the next epic
-  label (`.github/agent-integrator-paths` first, which the check holds equal).
+  label.
 - **Feed QA its counts.** When `MAESTRO_OUTPUT` is set, have the browser
   suite's command write `{"htt":{"pass":N,"fail":N,"skip":N}}` to that file
   from the suite's own report, counting the human-test-tagged cases. Maestro
@@ -199,5 +200,5 @@ no baked image has nothing to run on.
 
 Open a throwaway issue and write it **in full before** adding `maestro:go`.
 The body is frozen when the label lands, so an edit made afterwards is never
-read. The issue follows the same brief as a lane issue (`AGENTS.md` § An
-`agent:go` issue is a lot brief, plus its tests).
+read. The issue follows the brief `AGENTS.md` § A `maestro:go` issue is a lot
+brief, plus its tests describes.

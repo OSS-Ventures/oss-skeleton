@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "toolchain": {
     "profiles": {
       "base": [
@@ -30,12 +30,5 @@
         }
       ]
     }
-  },
-  "command_permissions": {
-    "test": [
-      "npm test"
-    ],
-    "build": [],
-    "lint": []
   }
 }

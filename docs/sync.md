@@ -11,29 +11,46 @@ bounds it states rather than leaves to be discovered.
 
 | Kind | On a sync | In the project |
 | ---- | --------- | -------------- |
-| **owned** — hooks, launchers, agents, skills, the lane's scripts and suites, the repository checks in `.github/scripts/`, `agent-resync.yml` and `close-done-issues.yml`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs, `docs/decisions.md` included | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream |
-| **rendered** — `gate.yml` and `agent-implement.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
+| **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, the repository checks in `.github/scripts/`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs, `docs/decisions.md` included | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream |
+| **rendered** — `gate.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
 | **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is reordered or removed, except an entry named in `retired.allow`, which the sync prints when it removes it | the project's, beside the skeleton's required entries |
 | **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced — the Codex form of the `Bash` entries the skeleton requires in `settings.json` — and the sync refuses when that would drop a forbidden or prompt rule put inside it | everything below the block |
 | **merged-gitignore** — `.gitignore` | the block of `.skeleton/required-gitignore`, between `# oss-skeleton:gitignore:begin` and `# oss-skeleton:gitignore:end` — markers of its own, so a section of the project's between generic `skeleton:` markers stays its own — is replaced where it is; a file without one gets it appended after its last line, every line of its own left in place; an absent file becomes the block alone | every line outside the block |
-| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, the lane's data files under `.github/`, `agent-warmup.yml`, `.maestro.yml` (`docs/agent-loop.md` § An external publisher: `.maestro.yml`) | copied only when absent; listed for a hand diff when the skeleton's copy differs — `.skeleton/project.json` only while the skeleton's renderer refuses it, since a filled one differs from the skeleton's by design, and the `Makefile` as § The bounds says | the project's |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.github/agent-migrations`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; listed for a hand diff when the skeleton's copy differs — `.skeleton/project.json` only while the skeleton's renderer refuses it, since a filled one differs from the skeleton's by design, and the `Makefile` as § The bounds says | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
 ## `project.json`
 
-Schema v1 is the header of `.skeleton/render`: a `toolchain.profiles` object —
-`base`, required, and `gate`, `implementer`, `opencode`, `referee`, each
-optional, each a list of typed steps, a `run` list of shell lines or a `uses`
-action pinned by SHA with its tag — and `command_permissions`, the `test`,
-`build` and `lint` command prefixes the lane's models are granted.
+Schema v2 is the header of `.skeleton/render`: a `toolchain.profiles` object —
+`base`, required, and `gate`, optional, each a list of typed steps, a `run` list
+of shell lines or a `uses` action pinned by SHA with its tag. Nothing else is a
+key of the file. A hand edit of the rendered workflow fails `make harness`,
+which re-renders and compares, and the next sync would overwrite it anyway.
+`.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
+the config the workflow is rendered from.
 
-Every role's readiness flag is derived from it — a role is `configured` when it
-renders a step, the test flag is true when `test` lists a prefix — never set by
-hand (`docs/agent-loop.md` § Bootstrap, per repository). A hand edit of a
-rendered workflow fails `make harness`, which re-renders and compares, and the
-next sync would overwrite it anyway. `.skeleton/` is in the lane's write
-boundary, so the model never edits the config its own workflows are rendered
-from.
+### Schema v1, migrated
+
+Schema v1 also carried the retired agent lane's keys: the `implementer`,
+`opencode` and `referee` profiles and `command_permissions`. The renderer
+refuses a v1 file (`version` 1 is the retired lane's schema), and the sync
+migrates it instead of leaving that to the project:
+
+- **What it strips** is exactly those four keys, whatever they hold, and it sets
+  `version` to 2. `base` and `gate` stay as they were; the remainder must
+  validate as v2, so a malformed `base` or `gate` is refused, and a v1 `final`
+  or `fallback` profile or an unknown key still is.
+- **It is shown, never silent.** The rewrite is a generated write like the
+  merged settings: it is made before the first write, refused through a symlink,
+  rolled back on a failed move, and appears in the `git status` the sync prints
+  and in a report line naming each removed key. The file is re-serialised with
+  two-space indent, so a hand-formatted one shows a whole-file diff. The file is
+  seeded, so it is never in the lock.
+- **A v2 file comes back byte for byte** and prints nothing, so the migration
+  runs on every sync as a no-op once the project is on v2.
+- **By hand**: `.skeleton/render migrate --config .skeleton/project.json` prints
+  the migrated file on stdout and the removed keys on stderr, one `removed
+  <json path>` line each, and exits 2 on a file it cannot migrate.
 
 ## `project.json`, field by field
 
@@ -43,19 +60,11 @@ described in its own rows below the profiles.
 
 | Key | Type | Required | Renders into | Meaning |
 | --- | ---- | -------- | ------------ | ------- |
-| `version` | integer, `1` | yes | nothing | `SCHEMA_VERSION`; any other value is refused |
+| `version` | integer, `2` | yes | nothing | `SCHEMA_VERSION`; a v1 file is migrated by the sync (§ Schema v1, migrated), any other value is refused |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
-| `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES`, and `final` or `fallback` is refused by name (`RETIRED_PROFILES`) |
-| `toolchain.profiles.base` | list of steps | yes (may be `[]`) | the toolchain of every role: `gate.yml`'s `gate` job and each `agent-implement.yml` job below | installs what every job needs, ahead of its role's own profile. In `gate.yml`'s `gate` job its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
-| `toolchain.profiles.gate` | list of steps | no | `gate.yml`'s `gate` job, and the final-gate jobs of `agent-implement.yml` (`final-verify-gate`, `final-verify-fallback`, `final-verify-conflict-gate`) | what `make all` needs beyond `base`. In `gate.yml` its steps are skipped until the gate is filled (`ROLE_IF`); the final-gate jobs carry no such condition, and the lane's `route` never starts them on an unfilled gate. `base` and `gate` may cache nothing (`NO_CACHE_PROFILES`). A database for the tests goes here: § A database for the gate |
-| `toolchain.profiles.implementer` | list of steps | no | `agent-implement.yml`: `agent`, `agent-epic` | what the Claude implementers need beyond `base` |
-| `toolchain.profiles.opencode` | list of steps | no | `agent-implement.yml`: `agent-opencode` | what the OpenCode implementer needs beyond `base` |
-| `toolchain.profiles.referee` | list of steps | no | `agent-implement.yml`: `referee-c1`, `referee-c2`, `referee-c3`, `conflict-resolve` | what the referees and the conflict resolution need beyond `base` |
-| `command_permissions` | object | no | `agent-implement.yml` | the command prefixes the lane's models may run |
-| `command_permissions.test` | list of prefixes | no | `Bash(<prefix>:*)` in the Claude jobs' `claude_args`, `"<prefix> *": "allow"` in `agent-opencode`; a non-empty list sets `AGENT_CAN_RUN_TESTS` to `"true"` | commands that run the tests |
-| `command_permissions.build` | list of prefixes | no | the same grants | commands that build |
-| `command_permissions.lint` | list of prefixes | no | the same grants | commands that lint |
-| a prefix | string | — | — | words of `[A-Za-z0-9._/@+:=-]` separated by single spaces, at most `MAX_PREFIX_LENGTH` characters, not starting with `-`, not repeated within a kind (`prefix_problem`) |
+| `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES`, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
+| `toolchain.profiles.base` | list of steps | yes (may be `[]`) | `gate.yml`'s `gate` job | installs what the gate needs, ahead of `gate`'s own steps. Its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
+| `toolchain.profiles.gate` | list of steps | no | `gate.yml`'s `gate` job | what `make all` needs beyond `base`; its steps are skipped until the gate is filled (`ROLE_IF`). `base` and `gate` may cache nothing (`NO_CACHE_PROFILES`). A database for the tests goes here: § A database for the gate |
 | a run step: `run` | list of strings | yes | a `run: \|` block scalar | the shell lines, one per element; the first is non-empty and does not start with a space |
 | a run step: `cwd` | relative path | no | `working-directory:` | segments of `[A-Za-z0-9._-]`, never `.` or `..` |
 | a uses step: `uses` | `owner/repo[/path]` | yes | `uses: <uses>@<sha> # <tag>` | a repository action; never `./` or `docker://` |
@@ -74,10 +83,6 @@ cannot print. In `base` and `gate`, an action that caches by default
 (`CACHE_ON_BY_DEFAULT`: `actions/setup-go`, `astral-sh/setup-uv`, and
 `actions/setup-node` from v5) is refused unless the step sets its cache input
 to `"false"`.
-
-A role's toolchain flag (`AGENT_TOOLCHAIN`) is `"configured"` when `base` plus
-its profile render at least one step, and `"placeholder"` otherwise (§
-`project.json`).
 
 ### Getting a `uses` SHA
 
@@ -103,23 +108,21 @@ the tag check, and CI passes `--require-resolution` so that is a failure there.
 
 ### What `make skeleton-render` writes
 
-It rewrites `.github/workflows/gate.yml` and
-`.github/workflows/agent-implement.yml` in full, from the templates in
-`.skeleton/templates/` and this file. A hand edit of either is lost the next
-time it runs, and fails `make harness` until then. The change goes in
-`project.json`, followed by `make skeleton-render`, and the two files are
-committed with it.
+It rewrites `.github/workflows/gate.yml` in full, from the template in
+`.skeleton/templates/` and this file. A hand edit of it is lost the next time it
+runs, and fails `make harness` until then. The change goes in `project.json`,
+followed by `make skeleton-render`, and the two files are committed together.
 
 ## A database for the gate
 
 Tests that need a database have no `services:` block to lean on: the schema
-(`.skeleton/render`'s header) holds `toolchain.profiles` and
-`command_permissions` and refuses every other key, and a step is a `run` or a
+(`.skeleton/render`'s header) holds `toolchain.profiles` and refuses every
+other key, and a step is a `run` or a
 pinned `uses` and nothing else, so a job-level `services:` cannot be rendered.
 The supported way is a `run` step in the `gate` profile that starts the
-database in a container. `gate.yml`'s gate job renders `base` then `gate`, and
-so does every leg of the lane's final gate (`ROLE_PROFILES["final"]` in the
-renderer), so the database exists in both without a second copy.
+database in a container. `gate.yml`'s gate job renders `base` then `gate`
+(`ROLE_PROFILES["gate"]` in the renderer), so the database is there when
+`make all` runs.
 
 The step starts the container on a pinned image, waits for it with a bounded
 retry loop that fails the step on timeout, and exports the URL the tests read
@@ -158,13 +161,9 @@ image and exact version:
 - **Name the variable your config module reads** (`AGENTS.md` § Conventions:
   one typed config module) instead of `DATABASE_URL` where it differs.
 - In `gate.yml`'s gate job the renderer puts the readiness `if:` on the step,
-  so it runs only once the gate is filled (`make gate-ready`). The final
-  gate's legs carry no such `if:`; the lane's `route` refuses to start on an
-  unfilled gate, so they never meet one.
-- **If the implementers' tests need the database too**, put the step in `base`
-  instead of `gate`, never in both: both render into the gate job, and the
-  second `docker run` fails on the container name and the port
-  (`docs/agent-loop.md` § No database in the implementers).
+  so it runs only once the gate is filled (`make gate-ready`).
+- **Put it in `gate`, not in both profiles**: both render into the gate job, and
+  a second `docker run` fails on the container name and the port.
 
 ## What a sync writes, and what it refuses
 
@@ -281,8 +280,12 @@ project's lock records it and it still matches (the owned row of § Who owns
 each file). That leaves three cases uncovered: a seeded file, never in a lock; a project with no
 lock yet, a template copy that never synced; and a deletion the human should
 accept by name. `.skeleton/retired`, the retirement ledger, covers them. It is
-owned, read from the skeleton's commit, and ships with only a header comment
-until a release retires something.
+owned and read from the skeleton's commit. **This release's group is
+`agent-lane`**: the autonomous lane's scripts, suites, workflows and seeded
+files, which Maestro replaced. A project holding any of them meets the refusal
+below, and `docs/agent-loop.md` § Upgrading a synced project is the procedure,
+including what to port into `.maestro.yml` before deleting a seeded list. The
+same sync migrates `project.json` to schema v2 (§ Schema v1, migrated).
 
 One entry a line, `#` comments and blank lines ignored:
 
@@ -304,13 +307,20 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   naming the group, the paths and the flag. A group with no path present needs
   none, and a `--retire` naming no group of the ledger is refused. `--check` takes
   no flag: it only reports presence.
-- **Owned and rendered paths** are deleted by that same walk, so by the same
-  rule: the lock records the path and the file still matches. With no lock, no
-  entry for it, or an edit, it is kept and reported.
+- **Owned paths** are deleted by that same walk, so by the same rule: the lock
+  records the path and the file still matches. With no lock, no entry for it,
+  or an edit, it is kept and reported.
+- **Rendered paths** are machine output by contract, and a project re-renders
+  them after every `project.json` edit, so the lock's stamp is often stale. A
+  rendered ledger path is deleted when it is a tracked plain file whose first
+  line is the render banner (`# Generated by .skeleton/render`), locked or not;
+  one without the banner was edited by hand, and is kept and reported.
 - **Seeded paths** are never deleted, only reported — a stale lock that still
   lists one, under any case, included.
 - **`--check` fails** while any ledger path is still present, naming it and the
-  fix: delete it, or rename it if the project wants to keep its own copy. That
+  fix by kind: an owned or rendered file, delete it, or rename it if the project
+  wants its own copy; a seeded file is the project's, so port whatever it holds
+  that the project still needs, then delete it. That
   is what catches a lockless template copy and a leftover seeded file, which the
   sync itself cannot remove. It tests the ledger's own spelling: on a
   case-sensitive filesystem, a seeded file kept under another spelling is
@@ -329,30 +339,29 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   not import `@AGENTS.md`, never listed for a hand diff. Its own entries in
   `docs/decisions.md`, now skeleton-owned, move to the decisions doc § Project
   names.
-- **The first sync to render a hand-kept workflow refuses.** A `gate.yml` or
-  `agent-implement.yml` the project filled in by hand would be replaced by
-  whatever `project.json` renders, so the sync refuses — writing nothing —
-  unless the file already renders the same, was rendered before, or still holds
-  the bytes of a skeleton commit. The way through is once: write the file's
-  toolchain steps and grants into `.skeleton/project.json` (an empty profile
-  for a project that installs nothing), diff a render against the file, then
-  sync again with `--adopt-rendered`, which needs the project's own
-  `project.json` and names each file it adopted. A shallow skeleton clone
+- **The first sync to render a hand-kept workflow refuses.** A `gate.yml` the
+  project filled in by hand would be replaced by whatever `project.json`
+  renders, so the sync refuses — writing nothing — unless the file already
+  renders the same, was rendered before, or still holds the bytes of a skeleton
+  commit. The way through is once: write the file's toolchain steps into
+  `.skeleton/project.json` (an empty profile for a project that installs
+  nothing), diff a render against the file, then sync again with
+  `--adopt-rendered`, which needs the project's own `project.json` and names the
+  file it adopted. A shallow skeleton clone
   cannot prove a file is a skeleton copy, and says so.
-- **Schema v1 is one runner, one root, no matrix.** Each role is one list of
+- **Schema v2 is one runner, one root, no matrix.** The gate is one list of
   steps on `ubuntu-latest`; a project needing a build matrix, several runners
   or a toolchain per subdirectory beyond a step's `cwd` is outside it, and the
   schema is versioned to grow. No step may set `env`, `if`, `permissions`,
   `continue-on-error`, `shell` or `working-directory`, or carry a `${{`
   expression: the renderer writes every condition itself.
-- **The gate jobs cache nothing.** `base` and `gate` are what every leg of the
-  final gate runs around model-written code, and a cache saved in a leg would
-  be restored by later runs, so those profiles refuse `actions/cache`, a
-  `cache` or `cache-dependency-path` input, and an action known to cache by
-  default unless the step turns it off. That last list (`CACHE_ON_BY_DEFAULT`
-  in `.skeleton/render`) is the defaults the renderer knows, a bound and not
-  proof that no other action caches. `gate.yml`'s gate job renders the same two
-  profiles, so it does not cache either.
+- **The gate job caches nothing.** `base` and `gate` are what `gate.yml`'s gate
+  job runs, on a pull request's branch, which may be model-written code: a cache
+  saved by one run would be restored by later runs, so those profiles refuse
+  `actions/cache`, a `cache` or `cache-dependency-path` input, and an action
+  known to cache by default unless the step turns it off. That last list
+  (`CACHE_ON_BY_DEFAULT` in `.skeleton/render`) is the defaults the renderer
+  knows, a bound and not proof that no other action caches.
 - **The `Makefile` and the seeded data stay the project's**, so a skeleton
   change to one arrives as a hand diff: the `PARALLEL` naming `harness-linux`
   in place of `harness` (`AGENTS.md` § Gate) is one. What the skeleton needs of
@@ -361,11 +370,9 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   on every sync by design, so it is listed only when the skeleton's own
   `Makefile` changed since the commit `.skeleton/lock` names, and then as that
   change, `git diff <old>..<new> -- Makefile` in the skeleton; a project with
-  no lock yet gets the whole-file comparison. Changes to the lane's job graph
-  do not: they arrive in the templates, and the sync renders them with the
-  project's config (`docs/agent-loop.md` § Upgrading a synced project). The
-  lane's GitHub App and its environment are still set up once, by a human
-  (`docs/agent-loop.md` § The GitHub App).
+  no lock yet gets the whole-file comparison. A change to the rendered
+  workflow does not: it arrives in the template, and the sync renders it with
+  the project's config.
 - **A CRLF checkout of owned files is red under `--check`.** The notices of
   § What a sync says ignore line endings; `--check` compares bytes, so a
   `core.autocrlf` checkout that rewrote an owned text file fails it.

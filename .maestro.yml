@@ -1,7 +1,7 @@
 # Maestro project config — the external orchestrator and publisher that
-# replaces the agent lane for a project that adopts it (docs/agent-loop.md
-# § An external publisher: `.maestro.yml`). Onboarding a project, the steps
-# in oss-maestro and on GitHub included, is docs/maestro.md.
+# builds and publishes a project's issues once it adopts it (docs/agent-loop.md
+# § `.maestro.yml` is the one source of the path lists). Onboarding a project,
+# the steps in oss-maestro and on GitHub included, is docs/maestro.md.
 #
 # Schema: OSS-Ventures/oss-maestro internal/config, version 1. Unknown keys are
 # an error there, so a typo cannot fall back to a default. When the schema
@@ -14,9 +14,9 @@
 # when it loads the file; the others would load and fail on the first run, so
 # maestro-config-check reports any `<…>` left once `project` is filled in.
 #
-# The four path lists mirror the lane's own lists, and
-# .github/scripts/maestro-config-check, run by `make harness`, holds them equal
-# once `project` is filled in. Change the lane's list first, then this file.
+# The path lists below are the one source: the write boundary and /specify read
+# them from here, and .github/scripts/maestro-config-check, run by `make
+# harness`, holds the filled file to what Maestro and the boundary need.
 version: 1
 project: "<matches ^[a-z]([a-z0-9-]{0,17}[a-z0-9])?$ and is not ubuntu — docs/maestro.md>"
 repo: "<owner/name on GitHub>"
@@ -56,8 +56,7 @@ steps:
     effort: high
     max_turns: 300
     # An issue with a `## Reproduction` section owes a RED run, and runs on
-    # the review model, as in the lane (docs/agent-loop.md § Which model runs
-    # where).
+    # the review model.
     if_reproduction: { model: claude-opus-5-5, effort: xhigh }
   review:  { machine: e2-standard-4, model: claude-opus-5-5, effort: xhigh, max_turns: 150 }
   referee: { machine: e2-standard-4, model: claude-opus-5-5, effort: xhigh, max_turns: 300 }
@@ -66,34 +65,25 @@ steps:
   gate:    { machine: "<machine type for make all, e.g. c3d-standard-16>" }
   # qa:    { machine: "<machine type for the browser suites>" }
 
-# Mirrors .github/agent-allowed-paths: a line ending in `/` becomes `<dir>**`,
-# any other line is kept verbatim. That file ships empty, so this list does
-# too, and Maestro refuses an empty one — the same "refuses everything until
-# filled in" stance. Bound: the boundary's bash `case` lets `*` cross `/`,
-# Maestro's `*` stays inside one segment, so a glob line grants less here —
-# safe. An allowlist line Maestro would read as granting MORE is refused by the
-# check: a directory line holding a glob character (a literal prefix in the
-# lane), and a glob line using more than `*`, `?`, a `\` escape, a `[…]` or
-# `[^…]` class of ASCII characters with no `[`, `]` or `\` in it, and a last `**` after literal segments —
-# bash's `[!…]`, `[[:class:]]`, an inner `**`, `packages/*/**`. One residue:
-# `dir/**` also matches a file at the bare path `dir`, which the lane's prefix
-# refuses.
+# The one list of what a run may write; the write boundary and /specify read it,
+# and the boundary's built-in core is unioned with deny_paths below. Maestro
+# refuses an empty one, so a fresh template refuses everything until it is
+# filled in. A line ending in `/` is not a directory here: write `dir/**`.
+# `*`, `?` and `[…]` stay inside one path segment; `**` spans any number.
 write_paths: []
 
-# Wins over write_paths. Every name the lane refuses, each a slash-free name
-# Maestro matches against every path segment at any depth, case-folded: the
-# deny core of .github/agent-write-boundary (DENY_CORE, DENY_ANYWHERE), every
-# name in .github/agent-denied-names, and this file. A project may add more;
-# an extra glob such as `eslint.config.*` never stands in for a literal name.
-# Bounds:
-#   - DENY_CORE is root-only in the lane; Maestro has no root-only name form,
-#     so Makefile, skeleton.mk and .skeleton deny at every depth here — safe,
-#     it denies more.
-#   - Both fold a name NFKC then Unicode casefold, so an exotic Unicode
-#     spelling the lane refuses (ſ for s, a fullwidth letter) Maestro denies
-#     too.
+# Wins over write_paths. The one list; the write boundary and /specify read it,
+# and the boundary's built-in core is unioned with it. Maestro's publisher knows
+# only this list, so maestro-config-check requires every core name here,
+# `.maestro.yml` among them (last entry): each
+# a slash-free name Maestro matches against every path segment at any depth,
+# case- and Unicode-folded. A project may add more; an extra glob such as
+# `eslint.config.*` never stands in for a literal name.
+#   - DENY_CORE is root-only in the boundary; Maestro has no root-only name
+#     form, so Makefile, skeleton.mk and .skeleton deny at every depth here —
+#     safe, it denies more.
 deny_paths:
-  # DENY_CORE (root-only in the lane)
+  # DENY_CORE (root-only in the boundary)
   - "Makefile"
   - "GNUmakefile"
   - "makefile"
@@ -113,7 +103,7 @@ deny_paths:
   - "opencode.json"
   - "opencode.jsonc"
   - ".opencode"
-  # .github/agent-denied-names
+  # The project's own names
   - "eslint.config.js"
   - "eslint.config.mjs"
   - "eslint.config.cjs"
@@ -136,15 +126,15 @@ deny_paths:
   - "go.work"
   - ".gitignore"
   - "node_modules"
-  # This file. Maestro's publisher refuses any change to it anyway; listed for
-  # the record.
+  # DENY_CORE too: this file. Maestro's publisher refuses any change to it
+  # anyway, but the boundary's core names it, so it is required here.
   - ".maestro.yml"
 
-# Mirrors .github/agent-migrations: one `<dir>*<suffix>` glob per configured
-# directory, e.g. `db/migrations/*.up.sql`, each also inside write_paths. The
-# checksum and append files stay out of it — they are appended to, and
-# agent-migration-check holds them to appends. That file configures nothing as
-# shipped, so this list is empty.
+# One `<dir>*<suffix>` glob per directory .github/agent-migrations configures,
+# e.g. `db/migrations/*.up.sql`, each also inside write_paths. The checksum and
+# append files stay out of it — they are appended to, and agent-migration-check
+# holds them to appends. That file configures nothing as shipped, so this list
+# is empty.
 add_only_paths: []
 
 # Run by the publisher, in order, from the default branch's tree, never the
@@ -177,10 +167,9 @@ cross_family_review:
 # Epics are what `/specify` files, and Maestro builds one only when this is
 # enabled; otherwise it would be built as a single issue. max_lots and
 # concurrency are at Maestro's maxima (16 and 5); a project may only lower them.
-# integrator_paths mirrors .github/agent-integrator-paths, which ships empty,
-# so this list does too: maestro-config-check holds the two equal once
-# `project` is filled in. An entry is a literal file or a directory ending in
-# `/`, never a glob. Change the lane's list first, then this file.
+# integrator_paths is the one list of registry files two lots may both add to;
+# spec-audit reads it at HEAD, and it ships empty. An entry is a literal file or
+# a directory ending in `/`, never a glob.
 epic:
   enabled: true
   max_lots: 16

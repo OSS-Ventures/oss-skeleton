@@ -52,22 +52,13 @@ check "…nor a span after a span" eq "$(refs 'see `x` Closes `y` #15')" ""
 check "a span before the keyword does not make it one" eq "$(refs 'pre`x`Closes #16')" ""
 check "…while a human list beside nothing stripped still reads whole" eq "$(refs 'Closes #5, #6')" "5 6"
 check "…and a keyword on the line after a code span still reads" eq "$(refs $'Quoting `x` here\nFixes #7')" "7"
-# The lane's own pr_body, through the same refs the workflow runs: the model's
-# "Fixes `the bug` #42" is not rewritten by neutralised(), as GitHub does not
-# close on it, so refs must not read it either.
-composed() {
-    (cd / && python3 -I -c '
-import importlib.util, sys
-from importlib.machinery import SourceFileLoader
-sys.dont_write_bytecode = True
-loader = SourceFileLoader("pe", sys.argv[1])
-pe = importlib.util.module_from_spec(importlib.util.spec_from_loader("pe", loader))
-loader.exec_module(pe)
-sys.stdout.write(pe.pr_body(["**Issue #1**", "Closes #1"], sys.argv[2]))' "$HERE/agent-plan-epic" "$1") |
-        python3 -I "$SCRIPT" refs | tr '\n' ' ' | sed 's/ $//'
-}
-check "a lane body whose model text says Fixes \`the bug\` #42 closes only the lane's #1" eq "$(composed 'Done. Fixes `the bug` #42')" "1"
-check "…while a model closer the lane rewrites is not read either" eq "$(composed 'Done. Fixes #42')" "1"
+# An epic pull request's footer, in the shape the Maestro publisher writes: a
+# `Closes` line per lot the change finishes, a `Refs` line for a lot it leaves
+# open, and `Refs` on the epic itself, which only the epic's own closing-state
+# check may close. Prose of the change's own comes before it.
+FOOTER=$'Implements the export lots. Fixes `the bug` #42\n\nCloses #11\nCloses #12\nRefs #13 \xe2\x80\x94 the change leaves the paths it owns untouched, so it is not closed by this pull request\nRefs #10 \xe2\x80\x94 lots it lists are left open, so the epic is not closed by this pull request'
+check "an epic pull request's footer names every lot it closes and neither a Refs lot nor the epic" eq "$(refs "$FOOTER")" "11 12"
+check "…and when every lot is closed, its Closes line on the epic is read too" eq "$(refs "$FOOTER"$'\nCloses #10 \xe2\x80\x94 every lot it lists is closed')" "11 12 10"
 # A line indented four columns or more is never read: an indented code block
 # is code to GitHub, and telling it from a list continuation needs a Markdown
 # parser — doubt goes to closing less: a missed closer leaves an issue open, as before.
@@ -211,7 +202,7 @@ run 85 86
 check "two issues closed in one run are both closed" closed "85 86"
 check "…and the run is green" rc 0
 
-# The epic's `## Tasks` counts beside its sub-issues, as the lane counts them.
+# The epic's `## Tasks` counts beside its sub-issues, as a person counts them.
 # Epic 90: sub-issue 91, and a Tasks-only #94 still open.
 for n in 90 91 94; do echo open > "$TMP/state/$n"; done
 echo 90 > "$TMP/parent/91"; echo "91" > "$TMP/subs/90"
@@ -232,14 +223,14 @@ run 101
 check "an epic whose Tasks list an issue closed as not planned stays open" closed "101"
 # Epic 105: a Tasks line this script cannot read as this repository's issue
 # (another repository, a task never filed) is a doubt, and a doubt keeps the
-# epic open, as the lane writes `Refs` for it.
+# epic open: doubt closes nothing.
 for n in 105 106; do echo open > "$TMP/state/$n"; done
 echo 105 > "$TMP/parent/106"; echo "106" > "$TMP/subs/105"
 printf '## Tasks\n- [ ] #106 the lot\n- [ ] x/other#9 upstream\n' > "$TMP/body/105"
 run 106
 check "a Tasks line in another repository keeps the epic open" closed "106"
-# A Tasks entry that is a pull request is done once merged, as the lane counts
-# it, and not done while open or closed unmerged.
+# A Tasks entry that is a pull request is done once merged
+# and not done while open or closed unmerged.
 for n in 110 111; do echo open > "$TMP/state/$n"; done; echo pr:merged > "$TMP/state/112"
 echo 110 > "$TMP/parent/111"; echo "111" > "$TMP/subs/110"
 printf '## Tasks\n- [ ] #111 the lot\n- [x] #112 a merged pull request\n' > "$TMP/body/110"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-check for .github/agent-migration-check: what the agent lane may do in a
+# Self-check for .github/agent-migration-check: what a Maestro run may do in a
 # migration directory configured in .github/agent-migrations — add a
 # migration, its checksum line and its list entries, never edit what is there.
 # No network: `git` runs on a scratch repository whose `main` has gained a
@@ -189,7 +189,7 @@ echo "agent-migration-check — numbering"
 
 case_ belowmain 'migration 000003_mine.up.sql'
 check "a number above the base but not above main is refused" refused belowmain "main gained a migration"
-check "…telling the human to re-apply agent:go" refused belowmain "re-apply agent:go"
+check "…telling the human to re-apply maestro:go" refused belowmain "re-apply maestro:go"
 case_ belowbase 'migration 000002_again.up.sql'
 check "a number the base already holds is refused" refused belowbase "highest on the commit it was built on"
 case_ gap 'migration 000004_a.up.sql; migration 000006_b.up.sql'
