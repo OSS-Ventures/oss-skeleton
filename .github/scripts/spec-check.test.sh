@@ -11,11 +11,13 @@ PASS=0; FAIL=0
 check() {  # <label> <command...>
     local label=$1; shift
     if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
-    else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
+    else echo "  FAIL $label"; FAIL=$((FAIL + 1))
+         # an intermittent failure must explain itself: the exit code and the head of what was read
+         printf '       rc=%s output: %s\n' "${RC-}" "$(printf '%s' "${OUT-}" | head -c 400 | tr '\n' '|')"; fi
 }
 eq() { [ "$1" = "$2" ]; }
 lacks() { ! has "$1"; }
-has() { printf '%s' "$OUT" | grep -q -- "$1"; }
+has() { grep -q -- "$1" <<<"$OUT"; }
 
 REPO=$TMP/repo; FIX=$TMP/fix; BIN=$TMP/bin
 mkdir -p "$FIX" "$BIN"
