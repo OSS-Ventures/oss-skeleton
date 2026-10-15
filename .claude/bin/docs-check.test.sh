@@ -76,6 +76,34 @@ tree scriptmissing "$SCRIPT" "$HEADINGS" $'Run `bash .githooks/absent.test.sh` t
 check "a documented script that does not exist fails" \
     fails scriptmissing "documented script does not exist: .githooks/absent.test.sh"
 
+echo "docs-check nested docs:"
+tree nesteddangling "$SCRIPT" "$HEADINGS" 'plain'
+mkdir -p "$TMP/nesteddangling/docs/x" && printf 'See § Nowhere nested.\n' > "$TMP/nesteddangling/docs/x/y.md"
+check "a dangling § pointer inside docs/x/y.md fails" \
+    fails nesteddangling "dangling pointer: § Nowhere nested"
+tree nestedheading "$SCRIPT" "$HEADINGS" $'See § Only in a nested doc.'
+mkdir -p "$TMP/nestedheading/docs/x" && printf '## Only in a nested doc\n' > "$TMP/nestedheading/docs/x/y.md"
+check "a § pointer resolving to a heading in docs/x/y.md passes" passes nestedheading
+
+echo "docs-check directory references:"
+tree dirpresent "$SCRIPT" "$HEADINGS" $'Entries in `docs/things/`.'
+mkdir -p "$TMP/dirpresent/docs/things"
+check "a backticked docs/ directory that exists passes" passes dirpresent
+tree dirmissing "$SCRIPT" "$HEADINGS" $'Entries in `docs/things/`.'
+check "a backticked docs/ directory that does not exist fails" \
+    fails dirmissing "referenced directory does not exist: docs/things/"
+tree dirisfile "$SCRIPT" "$HEADINGS" $'Entries in `docs/things/`.'
+mkdir -p "$TMP/dirisfile/docs" && printf 'x\n' > "$TMP/dirisfile/docs/things"
+check "a path that is a file, not a directory, fails" \
+    fails dirisfile "referenced directory does not exist: docs/things/"
+tree dirplaceholder "$SCRIPT" "$HEADINGS" $'Entries in `docs/<name>/`.'
+check "a docs/<placeholder>/ directory reference is skipped" passes dirplaceholder
+
+echo "docs-check a project's own decisions records:"
+tree ownrecord "$SCRIPT" "$HEADINGS" 'plain'
+mkdir -p "$TMP/ownrecord/docs/decisions" && printf '# Notes\n\nNo pointers here.\n' > "$TMP/ownrecord/docs/decisions/notes.md"
+check "an undated, arbitrarily named docs/decisions/notes.md passes" passes ownrecord
+
 echo "docs-check AGENTS.md budget:"
 # 140 000 is AGENTS_MAX in the script; fixtures straddle it by one byte.
 fill() {  # <name> <total bytes>: pad the fixture AGENTS.md to exactly that size

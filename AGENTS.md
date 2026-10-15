@@ -22,7 +22,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **What CI gates** (pipeline step 3): `<which workflow, which trigger, what it skips>`
 - **Coverage threshold** (§ TDD): `<vitest coverage.thresholds | pytest --cov-fail-under=80 | go test -coverprofile + threshold check | …>`
 - **Cannot get wrong** (§ full-review threshold): `<auth, payments, migrations — whatever this project cannot get wrong>`
-- **Decisions doc**: `<docs/history.md>` — this project's history, under the rule in § Docs map
+- **Decisions doc**: `<docs/history/>` — this project's history, one file per decision with the directory listing as the index, under the rule in § Docs map
 - **Infrastructure doc**: `<docs/infrastructure.md>` — what is managed where, the deploy contract, rollback, and every resource deliberately left out of Terraform
 - **Operational gotchas**: `<docs/operational-gotchas.md>` — states that look green while broken (a gate passing over skipped tests, a stale cache, a service that answers but is misconfigured), each with how to notice it and the remedy
 - **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>`
@@ -251,7 +251,8 @@ section of this file is growing into reference material, it belongs in a doc.
 | Doc | Covers |
 | --- | ------ |
 | `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
-| `docs/decisions.md` | What was tried, what replaced it, why — the history this file does not carry |
+| `docs/decisions/` | What was tried, what replaced it, why — one file per decision, the history this file does not carry |
+| `docs/decisions.md` | The closed archive of the decisions recorded before that directory existed |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
 | `docs/lots.md` | The `make lot` hook contract, the lot env file, which env keys are stripped and why, a worked Postgres-per-lot example |
@@ -264,10 +265,14 @@ The project's own docs are listed in § Project docs.
 
 **A decision that cost something to learn goes in a decisions doc**, not into
 a paragraph here explaining what an earlier version got wrong — a skeleton rule's
-in `docs/decisions.md`, upstream, a project's in the decisions doc § Project
+in `docs/decisions/`, upstream, a project's in the decisions doc § Project
 names. This file tells an
 agent what to do; a reader who wants to know why a rule has its shape goes there.
 That split is what keeps this file readable as it accumulates rules.
+
+**A log every pull request appends to is one file per entry**, in a directory
+whose listing is the index: one shared file conflicts on every pair of
+concurrent pull requests, and GitHub's server-side merge ignores `merge=union`.
 
 ## LLM Docs
 
