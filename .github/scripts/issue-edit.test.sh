@@ -124,6 +124,14 @@ for ref in 'https://ghe.example.com/acme/widgets/issues/13' '#x' 'https://github
 done
 reset; echo '[{"number":10,"body":""}]' > "$FIX/running.json"; run 12 --body-file notes/issues/b.md --title 'fix #9 later'
 check "a body path and a title naming no running issue: the edit goes through" edited "12 --body-file notes/issues/b.md --title fix #9 later"
+for args in '+13' '--add-sub-issue +13' '--add-sub-issue=#+13'; do
+    reset; echo '[{"number":13,"body":""}]' > "$FIX/running.json"; run 12 $args
+    check "running #13 written signed ($args): refused" [ "$CODE" = 1 ]
+done
+reset; echo '[{"number":13,"body":""}]' > "$FIX/running.json"; run 12 --title v+13
+check "a title holding v+13: the edit goes through" edited "12 --title v+13"
+reset; python3 -c 'import json; print(json.dumps([{"number":n,"body":""} for n in range(100, 1100)]))' > "$FIX/running.json"; run 12 --add-label x
+check "the running list reaches its cap: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
 reset; echo '[{"number":10,"body":""}]' > "$FIX/running.json"; run 12 --milestone 3
 check "a flag's numeric value naming no running issue: the edit goes through" edited "12 --milestone 3"
 

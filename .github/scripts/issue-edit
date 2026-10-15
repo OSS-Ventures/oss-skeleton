@@ -25,6 +25,7 @@ import urllib.parse
 sys.dont_write_bytecode = True
 
 LABEL = "maestro:go"
+LIST_CAP = 1000
 PROCEDURE = ("wait for the run to end (Maestro takes the label off once its pull request exists), or stop it "
              "with a `/maestro stop` comment; a run refused as not ready keeps the label: take it off, edit, "
              "then put it back")
@@ -54,8 +55,10 @@ def gh(*args):
 
 def running():
     """{number: body} of every open issue carrying the label."""
-    rows = json.loads(gh("issue", "list", "--state", "open", "--label", LABEL, "--limit", "1000",
+    rows = json.loads(gh("issue", "list", "--state", "open", "--label", LABEL, "--limit", str(LIST_CAP),
                          "--json", "number,body"))
+    if len(rows) >= LIST_CAP:
+        raise ValueError("%d or more open issues carry %s, past what one listing reads" % (LIST_CAP, LABEL))
     return {row["number"]: row.get("body") or "" for row in rows}
 
 
@@ -101,14 +104,15 @@ def reference(piece):
     """(repository or None, number) for an issue reference gh would act on, None for a piece that is not
     one; raises ValueError for one this check cannot read, so it is refused rather than passed unchecked —
     gh reads more forms than these (a path prefix, any host)."""
-    if piece.isdigit() or re.fullmatch(r"#\d+", piece):
+    if re.fullmatch(r"#?[+-]?\d+", piece):  # gh reads the number as Go's Atoi does, a sign included
         return None, int(piece.lstrip("#"))
     if not (piece.startswith("#") or "://" in piece or "github.com/" in piece.lower()):
         return None
     url = urllib.parse.urlsplit(piece if "://" in piece else "https://" + piece)
     match = ISSUE_PATH.match(url.path)
     if url.hostname not in ("github.com", "www.github.com") or not match:
-        raise ValueError("%s is an issue reference this check cannot read" % piece)
+        raise ValueError("%s reads as an issue reference this check cannot resolve (in a free-text value, "
+                         "move it to --body-file)" % piece)
     return match.group(1), int(match.group(2))
 
 
