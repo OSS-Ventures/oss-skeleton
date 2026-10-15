@@ -468,5 +468,21 @@ while IFS= read -r line; do
     case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
 done < "$TMP/slots.out"
 
+# One rule, two places: the schema's CPU/memory table and the deploy workflow's
+# `memok` table (.skeleton/render_preview.py names the other as its mirror).
+python3 -I - "$ROOT" > "$TMP/mirror.out" <<'PY'
+import json, re, sys
+root = sys.argv[1]
+src = open(root + "/.skeleton/render_preview.py", encoding="utf-8").read()
+schema = eval(re.search(r"^CPU_MEMORY_MIB = (\{.*\})$", src, re.M).group(1))
+wf = open(root + "/.github/workflows/preview-deploy.yml", encoding="utf-8").read()
+deploy = json.loads(re.search(r"def memok\(\$cpu; \$mem\): \((\{.*?\})\[\$cpu\]\)", wf).group(1))
+same = {k: list(v) for k, v in schema.items()} == deploy
+print(("ok   " if same else "FAIL ") + "the schema's cpu/memory table equals preview-deploy.yml's memok table")
+PY
+while IFS= read -r line; do
+    case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
+done < "$TMP/mirror.out"
+
 echo "skeleton render: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -48,6 +48,7 @@ no key anywhere that this header does not list:
       }},
       "runs_on": "<label>",                    optional
       "shards": [{"name": "<name>", "targets": ["<target>", ...]}, ...]   optional
+      "preview": {...}                         optional
     }
 
 `runs_on` is the runner label of every job of gate.yml, one of RUNS_ON_LABELS
@@ -60,6 +61,9 @@ appears twice, in a shard or across shards. Whether the shards partition
 PARALLEL exactly is the Makefile's to say, and `.github/scripts/gate-partition`
 checks it. Absent, the one `gate` job runs `make all`; the profiles `base` and
 `gate` are installed on every leg either way.
+
+`preview` is validated and never rendered: no template reads it. Its schema
+lives in render_preview.py, loaded beside this file like render_gate.py.
 
 ROLES names the roles a template can place, ROLE_PROFILES the profiles each
 renders, in order: the one role, `gate`, renders `base` followed by `gate` —
@@ -115,7 +119,7 @@ line per dropped key on stderr, exit 0. It is an envelope migration: from v1
 the top-level `command_permissions` and the profiles `implementer`, `opencode`
 and `referee` are dropped whatever they hold, `version` becomes 3, and the
 remainder must then validate as v3 — so a malformed `base` or `gate`, an
-unknown key, a cache in `base` or `gate`, `runs_on` or `shards` in a file that
+unknown key, a cache in `base` or `gate`, `runs_on`, `shards` or `preview` in a file that
 predates them, NaN, a duplicate key or any other version exits 2 naming the
 JSON path and the rule, with nothing on stdout. A v3 file that validates comes
 back byte for byte with an empty stderr; one that does not exits 2.
@@ -196,7 +200,7 @@ ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
 
-TOP_KEYS = ("version", "toolchain", "runs_on", "shards")
+TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "preview")
 RUN_STEP_KEYS = ("run", "cwd", "name")
 USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
 FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
@@ -444,7 +448,9 @@ def _check_version(data, path):
 
 
 def validate_config(data, path):
-    """Schema v3, as the header states it; returns the read-only profiles, runner and shards."""
+    """Schema v3, as the header states it; returns the read-only profiles, runner and shards.
+
+    An optional `preview` block is validated by render_preview.py and never rendered."""
     if not isinstance(data, dict):
         _fail(path, "(top level)", "must be an object")
     _check_version(data, path)
@@ -454,6 +460,8 @@ def validate_config(data, path):
     profiles = _validate_profiles(data["toolchain"], path)
     runs_on = GATE.validate_runs_on(data["runs_on"], path) if "runs_on" in data else GATE.DEFAULT_RUNS_ON
     shards = GATE.validate_shards(data["shards"], path) if "shards" in data else ()
+    if "preview" in data:
+        PREVIEW.validate_preview(data["preview"], path)
     return types.MappingProxyType({"profiles": profiles, "runs_on": runs_on, "shards": shards})
 
 
@@ -491,6 +499,9 @@ def _load_sibling(name):
 
 GATE = _load_sibling("render_gate")
 CACHE = _load_sibling("render_cache")
+PREVIEW = _load_sibling("render_preview")
+# The top-level keys a v1 or v2 file predates: refused there, so a migration never invents them.
+V3_TOP_KEYS = GATE.V3_TOP_KEYS + ("preview",)
 
 
 def role_steps(config, role):
@@ -625,14 +636,14 @@ def migrate_config(path):
 
     A v1 file loses LANE_TOP_LEVEL and LANE_PROFILES whatever they hold; a v1
     or v2 file becomes version 3 and must then validate, and one that holds a
-    key only v3 has (GATE.V3_TOP_KEYS) is refused; a v3 file must validate and is
+    key only v3 has (V3_TOP_KEYS) is refused; a v3 file must validate and is
     returned byte for byte. Anything else raises RenderError naming the JSON path."""
     raw, data = read_config(path)
     version = _file_version(data)
     if version not in (RETIRED_SCHEMA_VERSION, PREVIOUS_SCHEMA_VERSION):
         validate_config(data, path)
         return raw, []
-    for key in GATE.V3_TOP_KEYS:
+    for key in V3_TOP_KEYS:
         if key in data:
             _fail(path, "(top level)", "unknown key `%s`: a version %d file predates it — set `version` to %d "
                                        "to use it" % (key, version, SCHEMA_VERSION))

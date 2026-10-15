@@ -31,9 +31,16 @@ owned .githooks/
 owned .github/agent-*
 owned .github/scripts/
 owned .github/workflows/close-done-issues.yml
+owned .github/workflows/preview-build.yml
+owned .github/workflows/preview-deploy.yml
+owned .github/workflows/preview-lifecycle.yml
+# The preview deploy path: the module a project instantiates; its worked example stays in the skeleton.
+owned terraform/modules/preview/
+skeleton-only terraform/examples/preview/
 owned docs/agent-loop.md
 owned docs/codex.md
 owned docs/maestro.md
+owned docs/previews.md
 owned docs/guards.md
 owned docs/lots.md
 owned docs/secret-dump-guard.md
