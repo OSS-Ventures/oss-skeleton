@@ -180,6 +180,19 @@ check "a symlink on the way to an owned path is refused" '[ $rc -ne 0 ] && grep 
 check "and nothing was written through it" '[ -z "$(ls -A "$TMP/outside")" ]'
 check "and nothing was written in the target" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
 
+# A project's own file inside an owned directory is the project's: the manifest
+# expands to skeleton-tracked files only, so a sync neither writes, deletes nor
+# flags it (.githooks/pre-commit.local is the real case).
+make_project
+SYNC "$TMP/proj"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/proj/tools/pre-commit.local" && chmod +x "$TMP/proj/tools/pre-commit.local"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project file added under an owned directory survives a sync untouched" \
+    '[ $rc -eq 0 ] && [ "$(cat "$TMP/proj/tools/pre-commit.local")" = "$(printf "#!/bin/sh\nexit 0")" ] && [ -x "$TMP/proj/tools/pre-commit.local" ]'
+(cd "$TMP/proj" && .skeleton/sync --check >/dev/null 2>&1); rc=$?
+check "and --check stays green with it there" '[ $rc -eq 0 ]'
+
 # An owned path the project ignores would be copied and then never committed.
 make_project
 printf 'tools/\n' > "$TMP/proj/.gitignore" && commit_all "$TMP/proj"

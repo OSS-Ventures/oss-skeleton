@@ -1,4 +1,6 @@
 #!/bin/sh
 # Git runs pre-merge-commit instead of pre-commit for a merge, and never falls
-# back to pre-commit. Without this file, a merge commit onto main slips through.
+# back to pre-commit. Without this file, a merge commit onto main slips through,
+# and a project's pre-commit.local would be skipped on merges.
 "$(dirname "$0")/protected-branches" commit || exit 1
+"$(dirname "$0")/run-local" "$@" || exit $?

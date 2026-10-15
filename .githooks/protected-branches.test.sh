@@ -57,6 +57,16 @@ non_executable_hooks() {
         [ -x "$h" ] || echo "${h##*/}"
     done
 }
+# Copies only the skeleton's own hook files into $1: never a project's own
+# pre-commit.local (it would run in a scratch repo, or dangle) and never a suite.
+copy_skeleton_hooks() {
+    local h
+    for h in "$ROOT"/.githooks/*; do
+        case "${h##*/}" in *.test.sh | pre-commit.local) continue ;; esac
+        [ -f "$h" ] || continue
+        cp -p "$h" "$1/"
+    done
+}
 NOT_EXEC=$(non_executable_hooks "$ROOT/.githooks")
 for h in "$ROOT"/.githooks/*; do
     case "$h" in *.test.sh) continue ;; esac
@@ -73,7 +83,9 @@ done
 # The check itself must be able to fail: a scratch copy with one hook's x bit
 # removed has to be reported, or the loop above passes vacuously.
 MODES="$TMP_ROOT/modes"
-mkdir -p "$MODES" && cp -p "$ROOT"/.githooks/* "$MODES"/ && chmod -x "$MODES/pre-push"
+mkdir -p "$MODES"
+copy_skeleton_hooks "$MODES"
+chmod -x "$MODES/pre-push"
 if [ "$(non_executable_hooks "$MODES")" = "pre-push" ]; then
     echo "  ok   a hook copied without its x bit is reported, and only that one"
     pass=$((pass + 1))
@@ -97,6 +109,7 @@ echo "commit guard (current branch):"
 REPO="$TMP_ROOT/repo"
 git init -q "$REPO" 2>/dev/null
 cd "$REPO" || exit 1
+git config commit.gpgsign false
 git config user.email t@t.t && git config user.name t
 git commit -q --allow-empty -m init 2>/dev/null
 
@@ -104,6 +117,101 @@ git checkout -q -B main 2>/dev/null
 check 1 "commit on main blocked" "$GUARD" commit
 git checkout -q -B feat/thing 2>/dev/null
 check 0 "commit on feature branch allowed" "$GUARD" commit
+
+echo "project hook (.githooks/pre-commit.local):"
+# A project's commit-time checks live in a project-owned file the skeleton never
+# ships, so a sync cannot overwrite them. A scratch repo wired to a copy of the
+# hooks makes the real `git commit` path the thing under test.
+HOOKED="$TMP_ROOT/hooked"
+git init -q "$HOOKED" 2>/dev/null
+mkdir -p "$HOOKED/.githooks"
+copy_skeleton_hooks "$HOOKED/.githooks"
+cd "$HOOKED" || exit 1
+git config commit.gpgsign false
+git config user.email t@t.t && git config user.name t
+git commit -q --allow-empty -m init 2>/dev/null
+git config core.hooksPath .githooks
+LOCAL="$HOOKED/.githooks/pre-commit.local"
+try_commit() { git commit -q --allow-empty -m probe >"$TMP_ROOT/commit.out" 2>&1; }
+
+git checkout -q -B feat/local 2>/dev/null
+check 0 "no pre-commit.local: commit allowed" try_commit
+printf '#!/bin/sh\ntouch "%s/ran"\nexit 0\n' "$TMP_ROOT" > "$LOCAL" && chmod +x "$LOCAL"
+check 0 "pre-commit.local exiting 0: commit allowed" try_commit
+if [ -f "$TMP_ROOT/ran" ]; then
+    echo "  ok   and the local hook actually ran"; pass=$((pass + 1))
+else
+    echo "  FAIL the local hook did not run"; fail=$((fail + 1))
+fi
+printf '#!/bin/sh\nexit 1\n' > "$LOCAL"
+check 1 "pre-commit.local exiting 1: commit refused" try_commit
+printf '#!/bin/sh\nexit 0\n' > "$LOCAL" && chmod -x "$LOCAL"
+check 1 "non-executable pre-commit.local: commit refused" try_commit
+if grep -q "chmod +x .githooks/pre-commit.local" "$TMP_ROOT/commit.out"; then
+    echo "  ok   and the refusal says to chmod +x it"; pass=$((pass + 1))
+else
+    echo "  FAIL the refusal does not name chmod +x"; fail=$((fail + 1))
+fi
+printf '#!/bin/sh\ntouch "%s/ran2"\nexit 0\n' "$TMP_ROOT" > "$LOCAL" && chmod +x "$LOCAL"
+git checkout -q -B main 2>/dev/null
+check 1 "on main the branch guard still refuses" try_commit
+if [ ! -f "$TMP_ROOT/ran2" ]; then
+    echo "  ok   and it comes before the local hook"; pass=$((pass + 1))
+else
+    echo "  FAIL the local hook ran on a protected branch"; fail=$((fail + 1))
+fi
+
+# A dangling link is present, not absent: `-e` follows it, so a link into a
+# node_modules a fresh worktree has not installed would pass the commit silently.
+rm -f "$LOCAL" && ln -s "$HOOKED/missing-target" "$LOCAL"
+git checkout -q -B feat/local 2>/dev/null
+check 1 "dangling pre-commit.local symlink: commit refused" try_commit
+if grep -q "dangling" "$TMP_ROOT/commit.out" && ! grep -q "chmod" "$TMP_ROOT/commit.out"; then
+    echo "  ok   and the refusal says the link is dangling"; pass=$((pass + 1))
+else
+    echo "  FAIL the refusal does not say the link is dangling"; fail=$((fail + 1))
+fi
+rm -f "$LOCAL"
+check 0 "absent pre-commit.local after a dangling one: commit allowed" try_commit
+
+echo "project hook on merge commits (pre-merge-commit runs instead of pre-commit):"
+git checkout -q -B feat/base 2>/dev/null
+git checkout -q -b feat/side 2>/dev/null
+echo side > side.txt && git add side.txt && git commit -q -m side
+git checkout -q feat/base 2>/dev/null
+echo base > base.txt && git add base.txt && git commit -q -m base
+try_merge() { git merge --no-ff -q -m merge feat/side >"$TMP_ROOT/merge.out" 2>&1; }
+printf '#!/bin/sh\nexit 1\n' > "$LOCAL" && chmod +x "$LOCAL"
+check 1 "merge commit with a failing pre-commit.local is refused" try_merge
+git merge --abort 2>/dev/null; git reset -q --hard 2>/dev/null
+rm -f "$TMP_ROOT/ran3"
+printf '#!/bin/sh\ntouch "%s/ran3"\nexit 0\n' "$TMP_ROOT" > "$LOCAL"
+check 0 "merge commit with a passing pre-commit.local succeeds" try_merge
+if [ -f "$TMP_ROOT/ran3" ]; then
+    echo "  ok   and the local hook ran for the merge"; pass=$((pass + 1))
+else
+    echo "  FAIL the local hook did not run for the merge"; fail=$((fail + 1))
+fi
+git reset -q --hard HEAD~1 2>/dev/null
+rm -f "$TMP_ROOT/ran4"
+printf '#!/bin/sh\ntouch "%s/ran4"\nexit 0\n' "$TMP_ROOT" > "$LOCAL"
+git checkout -q -B main 2>/dev/null
+check 1 "merge commit on main: the branch guard refuses" try_merge
+git merge --abort 2>/dev/null; git reset -q --hard 2>/dev/null
+if [ ! -f "$TMP_ROOT/ran4" ]; then
+    echo "  ok   and it comes before the local hook"; pass=$((pass + 1))
+else
+    echo "  FAIL the local hook ran for a merge on a protected branch"; fail=$((fail + 1))
+fi
+
+echo "skeleton tree:"
+if ! bash "$ROOT/.github/scripts/is-skeleton" "$ROOT"; then
+    echo "  skip a project may track its own .githooks/pre-commit.local"
+elif [ -z "$(git -C "$ROOT" ls-files -- '.githooks/pre-commit.local' ':(glob)**/.githooks/pre-commit.local')" ]; then
+    echo "  ok   the skeleton tracks no .githooks/pre-commit.local (a sync would overwrite a project's)"; pass=$((pass + 1))
+else
+    echo "  FAIL the skeleton tracks a .githooks/pre-commit.local"; fail=$((fail + 1))
+fi
 
 echo
 echo "$pass passed, $fail failed"
