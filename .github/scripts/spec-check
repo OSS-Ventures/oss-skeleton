@@ -4,8 +4,8 @@ session about to label an issue `maestro:go`, or after a hand edit. Read-only: i
 
   spec-check [--ref <commit>] <issue-number>       via `make spec-check issue=<n> [ref=<commit>]`
 
-An epic (its `## Tasks` checklist names issues) has every named lot fetched and audited in one
-spec-audit call, so cross-lot overlap and Creates coverage are seen, and its own body must carry a
+An epic (its `## Tasks` checklist names issues) has its open lots fetched and audited in one
+spec-audit call (closed ones are skipped, as Maestro skips them), so cross-lot overlap and Creates coverage are seen, and its own body must carry a
 non-empty `## Completeness check` and a `## Tasks` list Maestro can read in full, naming at most Maestro's
 maxChildren lots. Any other issue is audited as a single lot. spec-audit reads the commit --ref names
 (default HEAD) of the current checkout, so run this from the default branch as Maestro will build it.
@@ -128,7 +128,10 @@ def classify(slug, number, title, body):
     problems = [(number, code, message) for code, message in epic_problems(slug, number, body, tasks, subs, foreign)]
     lots = [n for n in tasks if n != number and (not (subs or foreign) or n in subs)]
     fetched = {n: fetch(n) for n in lots}
-    return {n: got[1] for n, got in fetched.items() if got[2] != "CLOSED"}, problems, brief.task_hints(body)
+    open_lots = {n: got[1] for n, got in fetched.items() if got[2] != "CLOSED"}
+    if fetched and not open_lots:
+        problems.append((number, *brief.problem("epic-no-open-lots", "every lot the epic names is closed; Maestro has nothing to build")))
+    return open_lots, problems, brief.task_hints(body)
 
 
 ENV_LINE = re.compile(r"^spec-audit: ([a-z0-9-]+): (.*)$")

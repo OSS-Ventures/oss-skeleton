@@ -257,6 +257,11 @@ check "…under that lot" has "^spec-check: #11: seam-symbol-missing"
 reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; echo CLOSED > "$FIX/11.state"
 printf '[{"number":12,"repository_url":"https://api.github.com/repos/acme/widgets"}]' > "$FIX/10.subs"; run 10
 check "a closed task that is not a sub-issue is still refused" has "^spec-check: #10: task-not-sub-issue: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; echo CLOSED > "$FIX/11.state"; echo CLOSED > "$FIX/12.state"; run 10
+check "an epic whose lots are all closed is refused" eq "$RC" 1
+check "…against the epic's number" has "^spec-check: #10: epic-no-open-lots: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; echo CLOSED > "$FIX/11.state"; run 10
+check "an epic with one closed and one open lot is not refused" eq "$RC" 0
 
 echo "spec-check: every refusal carries a stable code"
 reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 no; run 10

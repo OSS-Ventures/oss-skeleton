@@ -163,6 +163,7 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `epic-self-task` | semantic | Remove the item |
 | `foreign-sub-issue` | semantic | Remove the sub-issue or move the lot |
 | `epic-no-tasks` | human | The plan is missing; go back to step 7 |
+| `epic-no-open-lots` | human | Close the epic, or file the lots still to build: the human's call |
 | `epic-no-completeness` | human | Step 5 was not recorded; go back to it |
 | `max-children` | human | Split the plan into epics |
 | `boundary-refuses` | human | The lot is human, or `write_paths` must widen: the human's call |

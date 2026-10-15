@@ -67,6 +67,7 @@ CODES = {
     "blocked-by-cycle": ("semantic", "numbered lots block one another in a `### Blocked by` cycle"),
     "epic-no-tasks": ("human", "the epic has no readable task line"),
     "epic-self-task": ("semantic", "a `## Tasks` item names the epic itself"),
+    "epic-no-open-lots": ("human", "every lot the epic names is closed; Maestro has nothing to build"),
     "epic-no-completeness": ("human", "the epic has no non-empty `## Completeness check`"),
     "tasks-unreadable": ("mechanical", "a `## Tasks` item names work Maestro cannot read"),
     "task-line-refs": ("semantic", "a task line references another issue besides its own"),
