@@ -81,10 +81,11 @@ while IFS= read -r rest; do
     # quote closing the pointer (`'§ Gate'`) or a possessive (`§ Gate's`) is
     # already read by the `"$h'"*` arm below.
     lower=$(printf '%s' "$rest" | tr '[:upper:]' '[:lower:]' | tr -d '`*"')
+    # A pointer written as a markdown link, `[§ Heading](#anchor)`, ends at `]`.
     matched=""
     while IFS= read -r h; do
         case "$lower" in
-            "$h"|"$h "*|"$h,"*|"$h."*|"$h;"*|"$h:"*|"$h)"*|"$h'"*)
+            "$h"|"$h "*|"$h,"*|"$h."*|"$h;"*|"$h:"*|"$h)"*|"$h]"*|"$h'"*)
                 if [ "${#h}" -gt "${#matched}" ]; then matched="$h"; fi ;;
         esac
     done < "$HEADINGS"

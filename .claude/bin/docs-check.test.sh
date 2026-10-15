@@ -61,6 +61,12 @@ tree dangling "$SCRIPT" "$HEADINGS" $'See § Nowhere at all.'
 check "a pointer to no heading is still reported dangling" \
     fails dangling "dangling pointer: § Nowhere"
 
+tree linkform "$SCRIPT" "$HEADINGS" $'See [§ Gate](#gate) and [§ CI on the lane\'s pull request](#ci).'
+check "a pointer written as a markdown link to an existing heading resolves" passes linkform
+tree linkdangling "$SCRIPT" "$HEADINGS" $'See [§ Nowhere](#nowhere) for why.'
+check "a link-form pointer to a missing heading is still reported dangling" \
+    fails linkdangling "dangling pointer: § Nowhere"
+
 echo "docs-check referenced docs:"
 tree docpath "$SCRIPT" "$HEADINGS" $'Detail in `docs/present.md`.'
 mkdir -p "$TMP/docpath/docs" && printf '# Present\n' > "$TMP/docpath/docs/present.md"
