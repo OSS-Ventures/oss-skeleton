@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Runs the filing audit of the `specify` skill (step 7.4) on issues already filed, for a human or a
+session about to label an issue `agent:go`, or after a hand edit. Read-only: it never edits, labels or comments.
+
+  spec-check <issue-number>       via `make spec-check issue=<n>`
+
+An epic (its `## Tasks` checklist names issues) has every named lot fetched and audited in one
+spec-audit call, so cross-lot overlap and Creates coverage are seen, and its own body must carry a
+non-empty `## Completeness check` and a `## Tasks` list the lane can read in full. Any other issue is
+audited as a single lot. spec-audit reads HEAD of the current checkout, so run this from the default
+branch as the lane will build it. Exit 0 no refusal, 1 refused, 2 usage or gh error. Stdlib only."""
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+
+
+def load_brief():
+    loader = importlib.machinery.SourceFileLoader("agent_issue_brief", str(HERE.parent / "agent-issue-brief"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+brief = load_brief()
+
+
+class GhError(Exception):
+    pass
+
+
+def gh(*args):
+    done = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise GhError(done.stderr.strip() or "gh %s failed" % " ".join(args[:2]))
+    return done.stdout
+
+
+def fetch(number):
+    """(title, body); a `null` body reads as empty, which the audit then refuses as a lot with no Owns."""
+    issue = json.loads(gh("issue", "view", str(number), "--json", "number,title,body"))
+    return issue.get("title") or "", issue.get("body") or ""
+
+
+def sub_issues(slug, number):
+    """(same-repository numbers, ["owner/name#n"] elsewhere), as agent-plan-epic's sub_issues reads them."""
+    pages = json.loads(gh("api", "--paginate", "--slurp", "repos/%s/issues/%d/sub_issues" % (slug, number)))
+    items = [item for page in pages for item in (page if isinstance(page, list) else [page])]
+    here, elsewhere = [], []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("number"), int):
+            continue
+        match = re.search(r"/repos/([\w.-]+/[\w.-]+)$", str(item.get("repository_url") or "").rstrip("/"))
+        if match and match.group(1).lower() == slug.lower():
+            here.append(item["number"])
+        else:
+            elsewhere.append("%s#%d" % (match.group(1) if match else "?", item["number"]))
+    return here, elsewhere
+
+
+def line_problems(slug, body):
+    """close-done-issues closes every issue a task line references, so a line names its own task and nothing
+    else; line_refs is agent-issue-brief's reader of a line's references."""
+    found = []
+    for raw in brief.section(body, "Tasks", 2):
+        line = brief.QUOTE.sub("", raw)
+        match = brief.TASK_LINE.match(line)
+        if match:
+            task = int(match.group(1))
+            found += ["task line #%d also references #%d" % (task, n)
+                      for n in dict.fromkeys(brief.line_refs(line, slug)[0]) if n != task]
+    return found
+
+
+def epic_problems(slug, number, body, tasks, subs, foreign):
+    problems = [] if tasks else ["the epic has no readable task line"]
+    if number in tasks:
+        problems.append("a `## Tasks` item names the epic itself")
+    if not brief.has_content(brief.section(body, "Completeness check", 2)):
+        problems.append("the epic has no non-empty `## Completeness check`")
+    unreadable = brief.listed_refs(body, slug)[1]
+    if unreadable:
+        problems.append("a `## Tasks` item names work the lane cannot read (`%s`)" % unreadable[:80])
+    problems += line_problems(slug, body)
+    # listed_refs reads lines task_hints never sees (a ticked prose line, a quoted task line), and the
+    # lane counts them as listed work, so any reference that is not a task is refused here too.
+    problems += ["a `## Tasks` item references #%d, which is not a task" % n
+                 for n in dict.fromkeys(brief.listed_refs(body, slug)[0]) if n not in tasks and n != number]
+    problems += ["sub-issue %s is in another repository; the lane never builds it" % f for f in foreign]
+    if subs or foreign:
+        problems += ["task #%d is not a sub-issue of the epic" % n for n in tasks if n not in subs]
+        problems += ["sub-issue #%d is not listed in the epic's Tasks" % n for n in subs if n not in tasks]
+    return problems
+
+
+def classify(slug, number, title, body):
+    """(the lots to audit as {number: body}, refusals). The predicate is agent-plan-epic's route, its owner:
+    an issue is an epic when it has sub-issues, foreign ones included, or is titled `epic:` with a readable
+    task line. Any other issue is one lot, its own, whatever its Tasks list says; an `epic:` title with no
+    task line is refused, where the lane would quietly build it as a single issue."""
+    subs, foreign = sub_issues(slug, number)
+    tasks = list(brief.task_hints(body))
+    if not (subs or foreign or title.lower().startswith("epic:")):
+        return {number: body}, []
+    problems = ["#%d: %s" % (number, p) for p in epic_problems(slug, number, body, tasks, subs, foreign)]
+    lots = [n for n in tasks if n != number and (not (subs or foreign) or n in subs)]
+    return {n: fetch(n)[1] for n in lots}, problems
+
+
+def run_audit(lots, workdir):
+    """spec-audit's refusals with each temp file name mapped back to its issue number; its exit code decides,
+    never whether stderr is empty."""
+    files = []
+    for number, body in lots.items():
+        path = Path(workdir) / ("lot-%d.md" % number)
+        path.write_text(body, encoding="utf-8")
+        files.append(str(path))
+    done = subprocess.run([str(HERE / "spec-audit"), *files], capture_output=True, text=True)
+    if done.returncode == 0:
+        return []
+    named = re.sub(re.escape(str(workdir)) + r"/lot-(\d+)\.md", r"#\1", done.stderr)
+    lines = [line.replace("spec-audit: ", "", 1) for line in named.splitlines() if line.startswith("spec-audit: ")]
+    if done.returncode == 1 and lines:
+        return lines
+    what = "refused without saying why" if done.returncode == 1 else "failed (exit %d)" % done.returncode
+    raise GhError("spec-audit %s: %s" % (what, done.stderr.strip()[:300]))
+
+
+def boundary_problems(lots, workdir):
+    """/specify 7.4's check on a hand-written issue: each lot's owned paths through agent-write-boundary,
+    against the allowlist as HEAD holds it, as the lane reads it."""
+    shown = subprocess.run(["git", "show", "HEAD:.github/agent-allowed-paths"], capture_output=True, text=True)
+    if shown.returncode != 0:
+        raise GhError("no committed .github/agent-allowed-paths: %s" % shown.stderr.strip())
+    allowlist = Path(workdir) / "allowed-paths"
+    allowlist.write_text(shown.stdout, encoding="utf-8")
+    found = []
+    for number, body in lots.items():
+        owned = brief.owned_paths(body)
+        done = subprocess.run([str(HERE.parent / "agent-write-boundary"), str(allowlist)], capture_output=True,
+                              input="".join(path + "\0" for path in owned).encode("utf-8"))
+        if owned and done.returncode != 0:
+            found.append("#%d: the write boundary refuses its owned paths: %s"
+                         % (number, done.stderr.decode("utf-8", "replace").strip()[:300]))
+    return found
+
+
+def main(args):
+    if len(args) != 1 or not re.fullmatch(r"[1-9]\d*", args[0]):
+        print("usage: spec-check <issue-number>", file=sys.stderr)
+        return 2
+    number = int(args[0])
+    try:
+        slug = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+        title, body = fetch(number)
+        lots, refusals = classify(slug, number, title, body)
+        if lots:
+            with tempfile.TemporaryDirectory() as workdir:
+                refusals += run_audit(lots, workdir) + boundary_problems(lots, workdir)
+    except (GhError, OSError, ValueError, KeyError, AttributeError, TypeError) as error:
+        print("spec-check: %s" % error, file=sys.stderr)
+        return 2
+    for line in refusals:
+        print("spec-check: %s" % line, file=sys.stderr)
+    if refusals:
+        return 1
+    print("spec-check: #%d: no refusal (%d lot(s))" % (number, len(lots)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
