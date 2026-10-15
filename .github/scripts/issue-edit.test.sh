@@ -114,6 +114,16 @@ for args in '--add-sub-issue 9,13' '--add-sub-issue=13' '--parent https://github
     reset; echo '[{"number":13,"body":""}]' > "$FIX/running.json"; run 12 $args
     check "a link change naming running #13 ($args): refused" [ "$CODE" = 1 ]
 done
+for ref in '#13' '--add-sub-issue=#13' 'https://github.com/acme/widgets/issues/13/' 'https://github.com/acme/widgets/issues/13?x=1' 'https://github.com/acme/widgets/pull/13' 'github.com/acme/widgets/issues/13'; do
+    reset; echo '[{"number":13,"body":""}]' > "$FIX/running.json"; run 12 "$ref"
+    check "running #13 referenced as '$ref': refused" [ "$CODE" = 1 ]
+done
+for ref in 'https://ghe.example.com/acme/widgets/issues/13' '#x' 'https://github.com/acme/widgets/projects/1'; do
+    reset; run 12 "$ref"
+    check "an issue-like reference this check cannot read, '$ref': refused, nothing edited" bash -c "[ $CODE = 1 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+done
+reset; echo '[{"number":10,"body":""}]' > "$FIX/running.json"; run 12 --body-file notes/issues/b.md --title 'fix #9 later'
+check "a body path and a title naming no running issue: the edit goes through" edited "12 --body-file notes/issues/b.md --title fix #9 later"
 reset; echo '[{"number":10,"body":""}]' > "$FIX/running.json"; run 12 --milestone 3
 check "a flag's numeric value naming no running issue: the edit goes through" edited "12 --milestone 3"
 

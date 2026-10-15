@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import urllib.parse
 
 sys.dont_write_bytecode = True
 
@@ -93,7 +94,22 @@ def refusals(numbers):
             for n, h in found if h is not None]
 
 
-ISSUE_URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)", re.IGNORECASE)
+ISSUE_PATH = re.compile(r"/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:[/?#]|$)")
+
+
+def reference(piece):
+    """(repository or None, number) for an issue reference gh would act on, None for a piece that is not
+    one; raises ValueError for one this check cannot read, so it is refused rather than passed unchecked —
+    gh reads more forms than these (a path prefix, any host)."""
+    if piece.isdigit() or re.fullmatch(r"#\d+", piece):
+        return None, int(piece.lstrip("#"))
+    if not (piece.startswith("#") or "://" in piece or "github.com/" in piece.lower()):
+        return None
+    url = urllib.parse.urlsplit(piece if "://" in piece else "https://" + piece)
+    match = ISSUE_PATH.match(url.path)
+    if url.hostname not in ("github.com", "www.github.com") or not match:
+        raise ValueError("%s is an issue reference this check cannot read" % piece)
+    return match.group(1), int(match.group(2))
 
 
 def passed_through(args):
@@ -104,12 +120,13 @@ def passed_through(args):
     for arg in args:
         if arg in ("-R", "--repo") or arg.startswith(("--repo=", "-R")):
             return [], "-R/--repo selects a repository these lookups do not read"
-        for piece in arg.split("=")[-1].split(","):
-            url = ISSUE_URL.fullmatch(piece.strip())
-            if url:
-                numbers.append((url.group(1), int(url.group(2))))
-            elif piece.strip().isdigit():
-                numbers.append((None, int(piece)))
+        value = arg.split("=", 1)[-1] if arg.startswith("--") else arg
+        for piece in value.split(","):
+            try:
+                found = reference(piece.strip())
+            except ValueError as exc:
+                return [], str(exc)
+            numbers += [found] if found else []
     return numbers, None
 
 
