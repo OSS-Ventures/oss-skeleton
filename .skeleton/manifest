@@ -35,6 +35,7 @@ owned docs/maestro.md
 owned docs/guards.md
 owned docs/lots.md
 owned docs/decisions.md
+owned docs/decisions/
 owned docs/secret-dump-guard.md
 owned docs/sync.md
 owned docs/terraform.md

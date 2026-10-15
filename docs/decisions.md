@@ -1,12 +1,13 @@
-# Decisions — what was tried, what replaced it, and why
+# Decisions — the archive: what was tried, what replaced it, and why
 
 `AGENTS.md` states rules and stays lean. This file holds the history behind
-them: the version that failed, the measurement that showed it, and what was put
-in its place. A reader who wants to know *why* a rule is shaped the way it is
-comes here; a reader who wants the rule does not need to.
+them up to the change that closed it: the version that failed, the
+measurement that showed it, and what was put in its place.
 
-One entry per decision. Newest at the bottom. An entry is never edited into
-agreement with a later change — add a new entry that supersedes it.
+**This file is closed.** No entry is added to it any more; new decisions go one
+file each in [`decisions/`](decisions/README.md). An entry here is still never
+edited into agreement with a later change — a new file in that directory
+supersedes it.
 
 ## Plan gate: an empty marker proved nothing
 
