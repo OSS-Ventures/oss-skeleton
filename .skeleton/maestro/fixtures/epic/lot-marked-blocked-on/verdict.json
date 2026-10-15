@@ -8,5 +8,5 @@
   "verdict": "refused",
   "code": "lot_marked_blocked_on",
   "reason": "**Not ready:** `epic #100: no lot can be built now: #101 marked 'blocked on the pricing' on the epic`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "d16ce65"
+  "maestro": "45979fc"
 }
