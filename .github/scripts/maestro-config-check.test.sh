@@ -23,6 +23,10 @@ if ! py -c 'import yaml' 2>/dev/null; then
     exit 1
 fi
 
+# The skeleton's seeded template, an owned copy: the repository's own .maestro.yml is
+# the project's once seeded, so nothing here reads it as "the template".
+TEMPLATE=$ROOT/.skeleton/seeded/maestro.yml
+
 # A scratch repository: the real script, boundary, migration check and
 # template, with a fixture migrations config. No lane list file: .maestro.yml
 # is the one source of the path lists.
@@ -31,7 +35,8 @@ fixture() {
     mkdir -p "$d/.github/scripts"
     cp "$ROOT/.github/scripts/maestro-config-check" "$d/.github/scripts/"
     cp "$ROOT/.github/agent-write-boundary" "$ROOT/.github/agent-migration-check" "$d/.github/"
-    cp "$ROOT/.maestro.yml" "$d/.maestro.yml"
+    cp "$TEMPLATE" "$d/.maestro.yml"
+    mkdir -p "$d/.skeleton/maestro"; cp "$ROOT/.skeleton/maestro/schema.json" "$d/.skeleton/maestro/"
     printf '# one directory\ndb/migrations/  width=4  suffix=.up.sql  checksums=checksums.txt\n' > "$d/.github/agent-migrations"
     echo "$d"
 }
@@ -107,9 +112,16 @@ for k in ("write_paths", "deny_paths", "add_only_paths", "publish_checks"):
 print("\n".join(problems))
 sys.exit(1 if problems else 0)
 PY
-out=$(py "$TMP/shape.py" "$ROOT/.maestro.yml" 2>&1); rc=$?
+out=$(py "$TMP/shape.py" "$TEMPLATE" 2>&1); rc=$?
 check "the shipped template parses, pins version 1, and carries every key Maestro requires and no other" \
     '[ $rc = 0 ] || { echo "$out"; false; }'
+
+# In the skeleton itself .maestro.yml is still the template, so it must equal its owned copy;
+# a project's file is its own and is never compared.
+if bash "$HERE/is-skeleton" "$ROOT"; then
+    check "the skeleton's own .maestro.yml is identical to the owned seeded template" \
+        'cmp -s "$ROOT/.maestro.yml" "$TEMPLATE"'
+fi
 
 d=$(fixture shipped)
 cp "$ROOT/.github/agent-migrations" "$d/.github/agent-migrations"
@@ -308,9 +320,36 @@ d=$(fixture epic-max-lots); fill "$d" 'c["epic"]["max_lots"] = 17'
 out=$(run "$d"); rc=$?
 check "epic.max_lots above Maestro's maximum fails" '[ $rc = 1 ] && grep -q "epic.max_lots" <<<"$out"'
 
-d=$(fixture epic-concurrency); fill "$d" 'c["epic"]["concurrency"] = 6'
+d=$(fixture epic-concurrency); fill "$d" 'c["epic"]["concurrency"] = 10'
 out=$(run "$d"); rc=$?
-check "epic.concurrency above Maestro's maximum fails" '[ $rc = 1 ] && grep -q "epic.concurrency" <<<"$out"'
+check "epic.concurrency above Maestro's maximum (9) fails" '[ $rc = 1 ] && grep -q "epic.concurrency" <<<"$out"'
+for n in 8 9; do
+    d=$(fixture "epic-concurrency-$n"); fill "$d" "c[\"epic\"][\"concurrency\"] = $n"
+    out=$(run "$d"); rc=$?
+    check "epic.concurrency $n is accepted" '[ $rc = 0 ] || { echo "$out"; false; }'
+done
+d=$(fixture epic-max-lots-16); fill "$d" 'c["epic"]["max_lots"] = 16'
+out=$(run "$d"); rc=$?
+check "epic.max_lots 16 is accepted" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture epic-no-schema); fill "$d" 'c["epic"].update(max_lots=17, concurrency=9)'; rm -r "$d/.skeleton/maestro"
+out=$(run "$d"); rc=$?
+check "without the schema the built-in maxima apply: max_lots 17 fails, concurrency 9 does not" \
+    '[ $rc = 1 ] && grep -q "epic.max_lots" <<<"$out" && ! grep -q "epic.concurrency" <<<"$out"'
+d=$(fixture epic-schema-lower); fill "$d" 'c["epic"].update(concurrency=6)'
+sed -i.bak 's/"maximum": 9/"maximum": 5/' "$d/.skeleton/maestro/schema.json"
+out=$(run "$d"); rc=$?
+check "the maxima follow the schema: a schema capping concurrency at 5 refuses 6" '[ $rc = 1 ] && grep -q "epic.concurrency must be a whole number from 1 to 5" <<<"$out"'
+
+d=$(fixture epic-bad-schema); fill "$d" 'c["epic"].update(max_lots=17, concurrency=9)'
+printf '{ not json' > "$d/.skeleton/maestro/schema.json"
+out=$(run "$d"); rc=$?
+check "a malformed schema falls back to the built-in maxima and says so with a · line" \
+    '[ $rc = 1 ] && grep -q "^· .skeleton/maestro/schema.json is unreadable" <<<"$out" && grep -q "epic.max_lots" <<<"$out" && ! grep -q "epic.concurrency" <<<"$out"'
+d=$(fixture epic-schema-str-max); fill "$d" 'c["epic"].update(concurrency=6)'
+sed -i.bak 's/"maximum": 9/"maximum": "5"/' "$d/.skeleton/maestro/schema.json"
+out=$(run "$d"); rc=$?
+check "a non-int schema maximum falls back to the built-in maxima and says so" \
+    '[ $rc = 0 ] && grep -q "^· .skeleton/maestro/schema.json is unreadable" <<<"$out"'
 
 d=$(fixture epic-glob); fill "$d" 'c["epic"]["integrator_paths"].append("src/*.ts")'
 out=$(run "$d"); rc=$?

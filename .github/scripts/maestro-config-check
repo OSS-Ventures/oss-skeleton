@@ -57,6 +57,7 @@ is loaded by path only when a check needs it.
 """
 import importlib.machinery
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -76,7 +77,9 @@ MIGRATION_CHECK = ".github/agent-migration-check"
 # ships with entries, so it never blocks: it is only reported.
 LANE_LISTS = (".github/agent-allowed-paths", ".github/agent-integrator-paths")
 LANE_DENIED_NAMES = ".github/agent-denied-names"
-EPIC_MAX_LOTS, EPIC_MAX_CONCURRENCY = 16, 5
+SCHEMA = ".skeleton/maestro/schema.json"
+# The fallback only when the schema, which owns these maxima, cannot be read.
+FALLBACK_EPIC_MAXIMA = {"max_lots": 16, "concurrency": 9}
 REQUIRED_CHECKS = (".github/agent-migration-renumber --worktree",
                    ".github/agent-migration-check ${MAESTRO_MERGE_BASE} ${MAESTRO_BASE_SHA}")
 MAX_PUBLISH_CHECKS = 4
@@ -91,6 +94,20 @@ class Unreadable(Exception):
 
 def at(rel):
     return os.path.join(ROOT, rel)
+
+
+def epic_maxima():
+    """epic.max_lots and epic.concurrency maxima, read from Maestro's schema (SCHEMA)."""
+    try:
+        with open(at(SCHEMA), encoding="utf-8") as fh:
+            props = json.load(fh)["properties"]["epic"]["properties"]
+        found = {key: props[key]["maximum"] for key in FALLBACK_EPIC_MAXIMA}
+        if not all(type(v) is int and v >= 1 for v in found.values()):
+            raise ValueError("a maximum is not a whole number of at least 1")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print("· %s is unreadable (%s) — built-in epic maxima used" % (SCHEMA, " ".join(str(error).split())[:80]))
+        return dict(FALLBACK_EPIC_MAXIMA)
+    return found
 
 
 def read_text(rel):
@@ -265,7 +282,7 @@ def check_epic(epic, problems):
     if epic.get("enabled") is not True:
         problems.append("epic.enabled must be true — without it an epic filed by /specify "
                         "would be built as one issue")
-    for key, maximum in (("max_lots", EPIC_MAX_LOTS), ("concurrency", EPIC_MAX_CONCURRENCY)):
+    for key, maximum in epic_maxima().items():
         if key in epic and not whole_number(epic[key], maximum):
             problems.append("epic.%s must be a whole number from 1 to %d, which Maestro may only lower"
                             % (key, maximum))
