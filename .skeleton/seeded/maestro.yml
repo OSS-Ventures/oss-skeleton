@@ -1,0 +1,179 @@
+# Maestro project config — the external orchestrator and publisher that
+# builds and publishes a project's issues once it adopts it (docs/agent-loop.md
+# § `.maestro.yml` is the one source of the path lists). Onboarding a project,
+# the steps in oss-maestro and on GitHub included, is docs/maestro.md.
+#
+# Schema: OSS-Ventures/oss-maestro internal/config, version 1. Unknown keys are
+# an error there, so a typo cannot fall back to a default. When the schema
+# changes, this template follows it (docs/maestro.md).
+#
+# Seeded: the project's file from its first sync on, copied again whenever it
+# is absent — so a project not using Maestro leaves this unfilled template in
+# place, which nothing reads and the check skips. Maestro refuses the
+# placeholders in project, repo, claude_code_version, workdir and image_family
+# when it loads the file; the others would load and fail on the first run, so
+# maestro-config-check reports any `<…>` left once `project` is filled in.
+#
+# The path lists below are the one source: the write boundary and /specify read
+# them from here, and .github/scripts/maestro-config-check, run by `make
+# harness`, holds the filled file to what Maestro and the boundary need.
+version: 1
+project: "<matches ^[a-z]([a-z0-9-]{0,17}[a-z0-9])?$ and is not ubuntu — docs/maestro.md>"
+repo: "<owner/name on GitHub>"
+claude_code_version: "<exact Claude Code version, x.y.z>"
+workdir: "<clean absolute path the repo is checked out at in the sandbox, e.g. /opt/work/name>"
+image_family: "<exactly maestro-sandbox-<project> — docs/maestro.md>"
+
+# The gate is `make all`, as everywhere in this skeleton (AGENTS.md § Gate).
+# setup runs once before it, from the workdir, on a fresh clone: install the
+# toolchain and dependencies, start services, migrate, and run
+# `git config core.hooksPath .githooks` (docs/maestro.md, step 1). env holds the gate's non-secret variables.
+gate:
+  setup:
+    - "<install the toolchain and start the services make all needs>"
+  command: make all
+  # Optional, and only once the Maestro this project runs on knows the key (its
+  # parser refuses unknown keys): run before the first step, without setup; a
+  # failure ends the run not_ready before anything is built (docs/maestro.md).
+  # ready: make gate-ready
+  env: {}
+
+# A browser QA step, run after the gate. Maestro holds qa.command and steps.qa
+# together — both or neither — so both ship commented out: absent is a valid,
+# unambiguous "no QA step", where a placeholder pair would read as a QA step
+# configured to run a placeholder. Uncomment both, or neither.
+# qa:
+#   setup:
+#     - "<start what the browser suites need>"
+#   command: "<the browser suites' command; its exit status is the verdict>"
+#   env: {}
+
+steps:
+  implement:
+    machine: e2-standard-4
+    retry_machine: e2-standard-8
+    model: claude-sonnet-5-5
+    effort: high
+    max_turns: 300
+    # An issue with a `## Reproduction` section owes a RED run, and runs on
+    # the review model.
+    if_reproduction: { model: claude-opus-5-5, effort: xhigh }
+  review:  { machine: e2-standard-4, model: claude-opus-5-5, effort: xhigh, max_turns: 150 }
+  referee: { machine: e2-standard-4, model: claude-opus-5-5, effort: xhigh, max_turns: 300 }
+  # Optional: the finding severities the referee settles, the rest deferred in
+  # the synthesis; unset, it gets them all. E.g. handle: [must, should]
+  gate:    { machine: "<machine type for make all, e.g. c3d-standard-16>" }
+  # qa:    { machine: "<machine type for the browser suites>" }
+
+# The one list of what a run may write; the write boundary and /specify read it,
+# and the boundary's built-in core is unioned with deny_paths below. Maestro
+# refuses an empty one, so a fresh template refuses everything until it is
+# filled in. A line ending in `/` is not a directory here: write `dir/**`.
+# `*`, `?` and `[…]` stay inside one path segment; `**` spans any number.
+write_paths: []
+
+# Wins over write_paths. The one list; the write boundary and /specify read it,
+# and the boundary's built-in core is unioned with it. Maestro's publisher knows
+# only this list, so maestro-config-check requires every core name here,
+# `.maestro.yml` among them (last entry): each
+# a slash-free name Maestro matches against every path segment at any depth,
+# case- and Unicode-folded. A project may add more; an extra glob such as
+# `eslint.config.*` never stands in for a literal name.
+#   - DENY_CORE is root-only in the boundary; Maestro has no root-only name
+#     form, so Makefile, skeleton.mk and .skeleton deny at every depth here —
+#     safe, it denies more.
+deny_paths:
+  # DENY_CORE (root-only in the boundary)
+  - "Makefile"
+  - "GNUmakefile"
+  - "makefile"
+  - "skeleton.mk"
+  - ".skeleton"
+  # DENY_ANYWHERE
+  - ".gitattributes"
+  - "agents.md"
+  - "agents.override.md"
+  - "claude.md"
+  - "claude.local.md"
+  - ".agents"
+  - ".github"
+  - ".githooks"
+  - ".claude"
+  - ".codex"
+  - "opencode.json"
+  - "opencode.jsonc"
+  - ".opencode"
+  # The project's own names
+  - "eslint.config.js"
+  - "eslint.config.mjs"
+  - "eslint.config.cjs"
+  - "eslint.config.ts"
+  - "eslint.config.mts"
+  - "eslint.config.cts"
+  - "go.mod"
+  - "vite.config.ts"
+  - "vite.config.mts"
+  - "vite.config.cts"
+  - "vite.config.js"
+  - "vite.config.mjs"
+  - "vite.config.cjs"
+  - "vitest.config.ts"
+  - "vitest.config.mts"
+  - "vitest.config.cts"
+  - "vitest.config.js"
+  - "vitest.config.mjs"
+  - "vitest.config.cjs"
+  - "go.work"
+  - ".gitignore"
+  - "node_modules"
+  # DENY_CORE too: this file. Maestro's publisher refuses any change to it
+  # anyway, but the boundary's core names it, so it is required here.
+  - ".maestro.yml"
+
+# One `<dir>*<suffix>` glob per directory .github/agent-migrations configures,
+# e.g. `db/migrations/*.up.sql`, each also inside write_paths. The checksum and
+# append files stay out of it — they are appended to, and agent-migration-check
+# holds them to appends. That file configures nothing as shipped, so this list
+# is empty.
+add_only_paths: []
+
+# Run by the publisher, in order, from the default branch's tree, never the
+# candidate's. The first two are required, in this order, and are no-ops while
+# .github/agent-migrations configures nothing, though the renumber refuses
+# (exit 2) missing or inconsistent refs whatever is configured. Once a
+# directory is configured, the renumber moves HEAD onto
+# ${MAESTRO_BASE_SHA} when the default branch took the candidate's migration
+# numbers, and the check then holds the migrations to added, next-numbered
+# files. At most four entries; a project may add two of its own after these.
+publish_checks:
+  - ".github/agent-migration-renumber --worktree"
+  - ".github/agent-migration-check ${MAESTRO_MERGE_BASE} ${MAESTRO_BASE_SHA}"
+
+# At Maestro's maxima; a project may only lower them.
+caps:
+  open_prs: 15
+  concurrent_runs: 5
+  review_cycles: 3
+
+cross_family_review:
+  enabled: false
+
+# Optional mount gate: a pull request adding a non-test UI file that matches
+# these globs and that no code imports opens as a draft (docs/maestro.md).
+# Empty or absent, the check is off.
+# ui_paths:
+#   - "<src/components/**>"
+
+# Epics are what `/specify` files, and Maestro builds one only when this is
+# enabled; otherwise it would be built as a single issue. max_lots and
+# concurrency are at Maestro's maxima (16 and 5); a project may only lower them.
+# integrator_paths is the one list of registry files two lots may both add to;
+# spec-audit reads it at HEAD, and it ships empty. An entry is a literal file or
+# a directory ending in `/`, never a glob.
+epic:
+  enabled: true
+  max_lots: 16
+  concurrency: 5
+  # A lot of an open epic labelled alone is refused; true admits it.
+  # allow_lone_lot: false
+  integrator_paths: []
