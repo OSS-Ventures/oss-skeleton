@@ -6,14 +6,22 @@ landed, so an edit made during the run is never read and only makes the issue di
   issue-edit --check <n>...                exit 0 when no run holds any of them; gate a sub-issue add or
                                            remove on it, epic and lot both
 
-A run holds #n when an open issue carrying `maestro:go` is #n itself, #n's parent (sub-issues API), or an
-epic whose task line names #n. Exit 1 refused, 2 usage or gh error: a lookup that fails refuses, never
-reads as "no run". Stdlib only."""
+A run holds #n when an open issue carrying `maestro:go` is #n itself, #n's parent in this repository
+(sub-issues API), or an epic whose `## Tasks` references #n (agent-issue-brief's listed_refs or task_hints). Every bare
+number or this repository's issue URL among the gh arguments is checked too, since `gh issue edit` takes
+several; `-R`/`--repo` and another repository's URL are refused, the lookups reading this repository
+only. Exit 1 refused, 2 usage or gh error: a lookup that fails refuses, never reads as "no run". Stdlib
+only."""
+import importlib.machinery
+import importlib.util
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True
 
 LABEL = "maestro:go"
 PROCEDURE = ("wait for the run to end (Maestro takes the label off once its pull request exists), or stop it "
@@ -23,6 +31,17 @@ PROCEDURE = ("wait for the run to end (Maestro takes the label off once its pull
 
 class GhError(Exception):
     pass
+
+
+def load_brief():
+    path = str(Path(__file__).resolve().parent.parent / "agent-issue-brief")
+    loader = importlib.machinery.SourceFileLoader("agent_issue_brief", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+brief = load_brief()
 
 
 def gh(*args):
@@ -39,25 +58,28 @@ def running():
     return {row["number"]: row.get("body") or "" for row in rows}
 
 
-def parent(number):
-    """The issue #number is a sub-issue of, or None. Only a 404 means none."""
+def parent(number, repo):
+    """The issue of this repository #number is a sub-issue of, or None. Only a 404 means none; a parent in
+    another repository is no run of this one's."""
     try:
-        return json.loads(gh("api", "repos/{owner}/{repo}/issues/%d/parent" % number))["number"]
+        data = json.loads(gh("api", "repos/%s/issues/%d/parent" % (repo, number)))
     except GhError as exc:
         if "HTTP 404" in str(exc):
             return None
         raise
+    where = str(data["repository_url"]).rstrip("/").rsplit("/", 2)[-2:]
+    return data["number"] if "/".join(where).lower() == repo.lower() else None
 
 
-def holder(number, runs):
+def holder(number, runs, repo):
     """The running issue that holds #number, or None."""
     if number in runs:
         return number
-    task = re.compile(r"^\s*[-*] \[[ xX]\] .*#%d(?!\d)" % number, re.MULTILINE)
-    named = next((n for n, body in runs.items() if task.search(body)), None)
+    named = next((n for n, body in runs.items()
+                  if number in brief.listed_refs(body, repo)[0] or number in brief.task_hints(body)), None)
     if named is not None:
         return named
-    up = parent(number)
+    up = parent(number, repo)
     return up if up in runs else None
 
 
@@ -65,9 +87,30 @@ def refusals(numbers):
     runs = running()
     if not runs:
         return []
-    found = [(n, holder(n, runs)) for n in numbers]
+    repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+    found = [(n, holder(n, runs, repo)) for n in numbers]
     return ["issue-edit: refused: #%d carries %s, so a Maestro run holds #%d; %s" % (h, LABEL, n, PROCEDURE)
             for n, h in found if h is not None]
+
+
+ISSUE_URL = re.compile(r"https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)", re.IGNORECASE)
+
+
+def passed_through(args):
+    """(the issue numbers among the gh arguments, or why they cannot be checked): issues to edit, and the
+    comma lists of `--add-sub-issue`, `--parent` and the rest. A bare number may be another flag's value
+    (`--milestone 3`): checking it as an issue too only ever refuses more."""
+    numbers = []
+    for arg in args:
+        if arg in ("-R", "--repo") or arg.startswith(("--repo=", "-R")):
+            return [], "-R/--repo selects a repository these lookups do not read"
+        for piece in arg.split("=")[-1].split(","):
+            url = ISSUE_URL.fullmatch(piece.strip())
+            if url:
+                numbers.append((url.group(1), int(url.group(2))))
+            elif piece.strip().isdigit():
+                numbers.append((None, int(piece)))
+    return numbers, None
 
 
 def main(argv):
@@ -76,9 +119,19 @@ def main(argv):
     if not numbers or not all(a.isdigit() for a in numbers):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
+    extra, why = ([], None) if check else passed_through(argv[1:])
+    if why:
+        print("issue-edit: refused: %s; edit one issue of this repository per call" % why, file=sys.stderr)
+        return 1
     try:
-        refused = refusals([int(n) for n in numbers])
-    except (GhError, ValueError, KeyError, TypeError) as exc:
+        if any(where for where, _n in extra):
+            repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip().lower()
+            if any(where and where.lower() != repo for where, _n in extra):
+                print("issue-edit: refused: an issue URL of another repository; edit one issue of this "
+                      "repository per call", file=sys.stderr)
+                return 1
+        refused = refusals([int(n) for n in numbers] + [n for _where, n in extra])
+    except (GhError, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
         print("issue-edit: could not tell whether a Maestro run holds the issue, so nothing was edited: %s"
               % exc, file=sys.stderr)
         return 2
