@@ -100,6 +100,7 @@ PROJECT_JSON=.skeleton/project.json
 TEMPLATES=.skeleton/templates
 UPSTREAM=.skeleton/upstream
 REQUIRED_SETTINGS=.skeleton/required-settings.json
+SETTINGS_LIFT=.skeleton/settings-lift   # the project's own: required denies it lifts
 REQUIRED_GITIGNORE=.skeleton/required-gitignore
 RENDER_HINT="edit $PROJECT_JSON and run \`make skeleton-render\`, never the file itself"
 
@@ -369,7 +370,17 @@ if [ "${1:-}" = "--check" ]; then
     SCRATCH=$(mktemp -d)
     trap 'rm -rf "$SCRATCH"' EXIT
     if [ ${#RENDERED[@]} -gt 0 ]; then check_rendered "$SCRATCH" || drift=1; fi
-    if [ -n "$SETTINGS" ]; then check_merged settings-merge "$REQUIRED_SETTINGS" "$SETTINGS" || drift=1; fi
+    if [ -n "$SETTINGS" ]; then
+        if [ -e "$SETTINGS_LIFT" ] || [ -L "$SETTINGS_LIFT" ]; then
+            if through_symlink "$SETTINGS_LIFT"; then
+                echo "sync --check: a symlink sits on the path of $SETTINGS_LIFT — a lift file is read as a regular file in the repository only; replace the link with the file" >&2
+                drift=1
+            fi
+            check_merged settings-merge "$REQUIRED_SETTINGS" "$SETTINGS" --lift "$SETTINGS_LIFT" || drift=1
+        else
+            check_merged settings-merge "$REQUIRED_SETTINGS" "$SETTINGS" || drift=1
+        fi
+    fi
     if [ -n "$CODEX" ]; then
         # The skeleton's rules the last sync kept; the file itself where none
         # was kept (the skeleton, or a project synced before the copy existed).
@@ -726,15 +737,32 @@ done
 
 # Settings: rewritten only when the check says an entry is missing, since a
 # merge normalises the formatting of a file that needed nothing.
-GEN_SETTINGS="" SETTINGS_REPORT=""
+GEN_SETTINGS="" SETTINGS_REPORT="" LIFTED_REPORT=""
 if [ -n "$SETTINGS" ]; then
     [ -x "$TREE/.skeleton/settings-merge" ] || die "the skeleton has no executable .skeleton/settings-merge"
     base=$DST/$SETTINGS; present "$SETTINGS" || base=$TREE/$SETTINGS
+    # The project's lift list; the skeleton's own copy lifts nothing, so an absent one is no lift.
+    # The helper walks a RELATIVE lift path only, so each call runs from inside the target.
+    lift=(); present "$SETTINGS_LIFT" && lift=(--lift "$SETTINGS_LIFT")
+    if [ ${#lift[@]} -gt 0 ]; then
+        through_symlink "$SETTINGS_LIFT" && die "$SETTINGS_LIFT: a symlink sits on its path in the target — a lift file is read as a regular file in the repository only; replace the link with the file. Nothing was written."
+        held=(); present "$SETTINGS" && held=("$SETTINGS")
+        lrc=0
+        (cd "$DST" && "$TREE/.skeleton/settings-merge" --lifted "$TREE/$REQUIRED_SETTINGS" "$SETTINGS_LIFT" ${held[@]+"${held[@]}"}) >"$GEN/lifted" 2>"$GEN/lifted.err" || lrc=$?
+        case "$lrc" in
+            0) ;;
+            3) die "$SETTINGS could not be read to compare with the lift list — nothing was written:
+$(cat "$GEN/lifted.err")" ;;
+            *) die "$SETTINGS_LIFT is not a valid lift list — nothing was written:
+$(cat "$GEN/lifted.err")" ;;
+        esac
+        LIFTED_REPORT=$(awk -F'\t' -v f="$SETTINGS_LIFT" -v s="$SETTINGS" '{ printf "sync: lifted by %s: %s (applies to every matching path on this machine)", f, $1; if ($2 == "held") printf " — lifted, but still held in %s — delete it by hand to take effect", s; printf "\n" }' "$GEN/lifted")
+    fi
     rc=0
-    "$TREE/.skeleton/settings-merge" --check "$TREE/$REQUIRED_SETTINGS" "$base" >"$GEN/settings.check" 2>&1 || rc=$?
+    (cd "$DST" && "$TREE/.skeleton/settings-merge" --check ${lift[@]+"${lift[@]}"} "$TREE/$REQUIRED_SETTINGS" "$base") >"$GEN/settings.check" 2>&1 || rc=$?
     case "$rc" in
         0) present "$SETTINGS" || GEN_SETTINGS=$TREE/$SETTINGS ;;
-        1) "$TREE/.skeleton/settings-merge" "$TREE/$REQUIRED_SETTINGS" "$base" >"$GEN/settings" 2>"$GEN/err" \
+        1) (cd "$DST" && "$TREE/.skeleton/settings-merge" ${lift[@]+"${lift[@]}"} "$TREE/$REQUIRED_SETTINGS" "$base") >"$GEN/settings" 2>"$GEN/err" \
                || die "$SETTINGS could not be merged with the skeleton's required settings — nothing was written:
 $(cat "$GEN/err")"
            GEN_SETTINGS=$GEN/settings; SETTINGS_REPORT=$(cat "$GEN/err") ;;
@@ -1158,6 +1186,7 @@ if [ -n "$SETTINGS_REPORT" ]; then
     echo "sync: $SETTINGS — what .skeleton/settings-merge removed from the project's entries (retired.allow):"
     printf '%s\n' "$SETTINGS_REPORT" | sed 's/^/      /'
 fi
+[ -z "$LIFTED_REPORT" ] || printf '%s\n' "$LIFTED_REPORT"
 if [ -n "$CODEX_REPORT" ]; then
     echo "sync: $CODEX — what .skeleton/codex-block changed outside the project's own rules:"
     printf '%s\n' "$CODEX_REPORT" | sed 's/^/      /'

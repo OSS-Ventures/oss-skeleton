@@ -208,6 +208,38 @@ inner "$TMP/unfilled" doctor
 check "…nor while the gate is still unfilled" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
 rm -rf "$TMP/filled/.skeleton"
 
+# doctor and .skeleton/settings-lift: nothing, one · line, a ✗ line, a refused link.
+mkdir -p "$TMP/filled/.skeleton" "$TMP/filled/.claude"
+cp "$ROOT/.skeleton/settings-merge" "$TMP/filled/.skeleton/settings-merge"
+LIFT_ENTRY='Read(//**/*.tfvars)'
+printf '{"permissions": {"deny": ["%s", "Read(//**/*.tfstate)"]}}\n' "$LIFT_ENTRY" > "$TMP/filled/.skeleton/required-settings.json"
+printf '# lifts nothing\n' > "$TMP/filled/.skeleton/settings-lift"
+inner "$TMP/filled" doctor
+check "make doctor prints nothing for a comment-only settings-lift" '! grep -q "settings-lift" <<<"$out"'
+printf '# safe\n%s\n' "$LIFT_ENTRY" > "$TMP/filled/.skeleton/settings-lift"
+inner "$TMP/filled" doctor
+check "…one · line for a valid lift, naming how wide it is, and no ✗ for it" \
+    '[ "$(grep -c "^· lifted by .skeleton/settings-lift" <<<"$out")" = 1 ] && grep -qF "applies to every matching path on this machine): $LIFT_ENTRY" <<<"$out" && ! grep -q "✗ .skeleton/settings-lift" <<<"$out"'
+printf '{"permissions": {"deny": ["%s"]}}\n' "$LIFT_ENTRY" > "$TMP/filled/.claude/settings.json"
+inner "$TMP/filled" doctor
+check "…saying so when .claude/settings.json still holds the lifted entry" \
+    'grep -qF "lifted, but still held in .claude/settings.json — delete it by hand to take effect" <<<"$out"'
+rm -f "$TMP/filled/.claude/settings.json"
+printf 'Read(//**/*.tfvar)\n' > "$TMP/filled/.skeleton/settings-lift"
+inner "$TMP/filled" doctor
+check "an invalid lift line prints ✗ and doctor exits non-zero" '[ "$rc" != 0 ] && grep -q "✗ .skeleton/settings-lift" <<<"$out"'
+printf '# safe\n%s\n' "$LIFT_ENTRY" > "$TMP/filled/real-lift"
+rm "$TMP/filled/.skeleton/settings-lift"; ln -s ../real-lift "$TMP/filled/.skeleton/settings-lift"
+inner "$TMP/filled" doctor
+check "a symlinked lift file prints ✗ naming the link, and lifts nothing" \
+    '[ "$rc" != 0 ] && grep -q "✗ .skeleton/settings-lift.*symlink" <<<"$out" && ! grep -q "^· lifted by" <<<"$out"'
+rm "$TMP/filled/.skeleton/settings-lift"; printf '# safe\n%s\n' "$LIFT_ENTRY" > "$TMP/filled/.skeleton/settings-lift"
+mkdir -p "$TMP/filled/.claude"; printf '{not json' > "$TMP/filled/.claude/settings.json"
+inner "$TMP/filled" doctor
+check "an unparseable .claude/settings.json is named, not blamed on the lift list" \
+    '[ "$rc" != 0 ] && grep -q "✗ .claude/settings.json could not be read" <<<"$out" && ! grep -q "✗ .skeleton/settings-lift" <<<"$out"'
+rm -rf "$TMP/filled/.skeleton" "$TMP/filled/.claude" "$TMP/filled/real-lift"
+
 # A Makefile still holding placeholders: its gate is unready on the
 # placeholders it runs, never on PARALLEL —
 # the shape the skeleton seeds, as a fixture, so a project that filled its

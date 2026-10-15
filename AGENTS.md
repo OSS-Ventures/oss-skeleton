@@ -197,8 +197,8 @@ says which.
 | ---- | --------- | -------------- |
 | **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, `.github/scripts/`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/`, the skeleton's docs | overwritten | never edited — a fix goes upstream |
 | **rendered** — `gate.yml` | regenerated from `.skeleton/templates/` and `.skeleton/project.json` | never edited — see below |
-| **merged** — `.claude/settings.json`, `.codex/rules/default.rules`, `.gitignore` | the skeleton's required entries added, or its marked block replaced; nothing of the project's removed but an entry the skeleton names in `retired.allow`, printed when it goes | the project's, around the skeleton's part |
-| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.github/agent-migrations`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate | the project's |
+| **merged** — `.claude/settings.json`, `.codex/rules/default.rules`, `.gitignore` | the skeleton's required entries added, or its marked block replaced; nothing of the project's removed but an entry the skeleton names in `retired.allow`, printed when it goes; a required `Read` deny the project lists in `.skeleton/settings-lift` is not added, and every sync prints it | the project's, around the skeleton's part |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/settings-lift`, `.github/agent-migrations`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
 **A project changes its workflows in one file, `.skeleton/project.json`**: edit

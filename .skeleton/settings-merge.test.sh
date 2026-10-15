@@ -25,6 +25,8 @@ check() { if eval "$2"; then ok "$1"; else nok "$1"; fi; }
 
 # run [args…] — stdout in $TMP/out, stderr in $TMP/err, status in $rc.
 run() { "$MERGE" "$@" >"$TMP/out" 2>"$TMP/err"; rc=$?; }
+# runt [args…] — the same, from inside $TMP, so a lift path is relative as the helper requires.
+runt() { (cd "$TMP" && "$MERGE" "$@") >"$TMP/out" 2>"$TMP/err"; rc=$?; }
 
 # py <python expression over m (the merged JSON in $TMP/out)> — true/false.
 py() { python3 -c "import json,sys; m=json.load(open('$TMP/out')); sys.exit(0 if ($1) else 1)"; }
@@ -429,6 +431,99 @@ echo '{"permissions": {"allow": ["Bash(x:*)"]}, "retired": {"allow": ["Bash(x:*)
 run "$TMP/retired-req.json" "$TMP/overlap-proj.json"
 check "a project file with its own retired.allow and the same permission merges fine" \
     '[ "$rc" -eq 0 ] && grep -qF "Bash(x:*)" "$TMP/out"'
+
+# --- lifting a required deny (.skeleton/settings-lift) ------------------------
+LIFTED='Read(//**/*.pem)'
+printf '# nothing lifted\n\n   \n' >"$TMP/lift-empty"
+printf '# tracked, non-secret\n%s\n' "$LIFTED" >"$TMP/lift-one"
+printf '%s\nRead(//**/*.nope)\n' "$LIFTED" >"$TMP/lift-typo"
+printf 'Bash(git status:*)\n' >"$TMP/lift-allow"
+runt skel.json empty.json; cp "$TMP/out" "$TMP/nolift.out"
+runt --lift lift-empty skel.json empty.json
+check "a comment-only lift file changes nothing" 'cmp -s "$TMP/out" "$TMP/nolift.out"'
+runt --lift lift-one skel.json empty.json
+check "a lifted deny is not added, the other required deny still is" \
+    '[ "$rc" -eq 0 ] && py "m[\"permissions\"][\"deny\"] == [\"Read(//**/.ssh/**)\"]"'
+cp "$TMP/out" "$TMP/lifted.json"
+runt --lift lift-one skel.json lifted.json
+check "the lift survives a second merge unchanged" 'cmp -s "$TMP/out" "$TMP/lifted.json"'
+runt --check --lift lift-one skel.json lifted.json
+check "--check treats a lifted entry as satisfied" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+runt --check skel.json lifted.json
+check "--check without the lift still reports it missing" 'grep -qF "permissions.deny: $LIFTED" "$TMP/out"'
+printf '{"permissions":{"deny":["Read(//**/mine)"]}}' >"$TMP/own-deny.json"
+runt --lift lift-one skel.json own-deny.json
+check "an unrelated project deny stays, first" '[ "$rc" -eq 0 ] && py "m[\"permissions\"][\"deny\"][0] == \"Read(//**/mine)\""'
+runt --lift lift-typo skel.json empty.json
+check "a line that is not a required deny is refused, named, nothing on stdout" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "nope" "$TMP/err"'
+runt --lift lift-allow skel.json empty.json
+check "a required allow entry cannot be lifted" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
+runt --lift nope skel.json empty.json
+check "an unreadable lift file is refused" '[ "$rc" -eq 2 ]'
+runt --lifted skel.json lift-one
+check "--lifted prints the lifted entries" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$LIFTED" ]'
+runt --lifted skel.json lift-typo
+check "--lifted refuses a bad line too" '[ "$rc" -eq 2 ]'
+
+# A lift file is a regular file with no link on its path; a refusal never repeats content.
+printf 'API_KEY=hunter2-credential\n' >"$TMP/stray.txt"
+ln -s "$TMP/stray.txt" "$TMP/lift-link"
+runt --lifted skel.json lift-link
+check "a symlinked lift file is refused before it is read, naming the path and none of its content" \
+    '[ "$rc" -eq 2 ] && grep -qF "lift-link" "$TMP/err" && ! grep -qF "hunter2" "$TMP/err" && [ ! -s "$TMP/out" ]'
+runt --lift lift-link skel.json empty.json
+check "…in merge mode too, writing nothing" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
+mkdir -p "$TMP/real-dir" && cp "$TMP/lift-one" "$TMP/real-dir/lift" && ln -s real-dir "$TMP/linked-dir"
+(cd "$TMP" && "$MERGE" --lifted skel.json linked-dir/lift >"$TMP/out" 2>"$TMP/err"); rc=$?
+check "a lift file under a symlinked parent is refused (relative path)" '[ "$rc" -eq 2 ] && grep -qF "linked-dir" "$TMP/err"'
+(cd "$TMP" && "$MERGE" --lifted skel.json real-dir/lift >"$TMP/out" 2>"$TMP/err"); rc=$?
+check "…while the same file through no link is read (must remain allowed)" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$LIFTED" ]'
+runt --lifted skel.json .
+check "a lift path that is not a regular file is refused" '[ "$rc" -eq 2 ]'
+mkfifo "$TMP/lift-fifo"
+# A FIFO must be refused without blocking in open(): a 5s timeout kills a hung helper (exit 124).
+(cd "$TMP" && python3 -c 'import subprocess, sys
+try: sys.exit(subprocess.run(sys.argv[1:], timeout=5).returncode)
+except subprocess.TimeoutExpired: sys.exit(124)' "$MERGE" --lifted skel.json lift-fifo >"$TMP/out" 2>"$TMP/err"); rc=$?
+check "a FIFO lift path is refused as not a regular file, without blocking" \
+    '[ "$rc" -eq 2 ] && grep -qF "not a regular file" "$TMP/err"'
+runt --lifted skel.json stray.txt
+check "a line that is not a permission entry is named by number, not repeated" \
+    '[ "$rc" -eq 2 ] && grep -qF ":1:" "$TMP/err" && ! grep -qF "hunter2" "$TMP/err"'
+printf '%s\xe2\x80\xa8%s\n' "$LIFTED" "$LIFTED" >"$TMP/lift-2028"
+runt --lifted skel.json lift-2028
+check "a line holding U+2028 is refused, not split into two entries" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
+printf '%s\x0b\n' "$LIFTED" >"$TMP/lift-vt"
+runt --lifted skel.json lift-vt
+check "a line holding a control character is refused" '[ "$rc" -eq 2 ]'
+printf '# kept\r\n%s\r\n' "$LIFTED" >"$TMP/lift-crlf"
+runt --lifted skel.json lift-crlf
+check "CRLF line endings are accepted (must remain allowed)" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$LIFTED" ]'
+printf '# a comment with U+2028 \xe2\x80\xa8 and an em dash \xe2\x80\x94\n%s\n' "$LIFTED" >"$TMP/lift-ucomment"
+runt --lifted skel.json lift-ucomment
+check "a comment may hold any character (must remain allowed)" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$LIFTED" ]'
+runt --lifted skel.json lift-one nolift.out
+check "--lifted with the project's settings marks an entry the file still holds" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "%s\theld" "$LIFTED")" ]'
+runt --lifted skel.json lift-one empty.json
+check "…and leaves one it does not hold unmarked (must remain allowed)" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$LIFTED" ]'
+
+# An absolute lift path would leave its parents unchecked, so it is refused (a usage error).
+run --lifted "$TMP/skel.json" "$TMP/real-dir/lift"
+check "an absolute lift path is refused, naming the rule, nothing on stdout" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "relative" "$TMP/err"'
+run --lift "$TMP/real-dir/lift" "$TMP/skel.json" "$TMP/empty.json"
+check "…in merge mode too" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
+run --lifted "$TMP/skel.json" "$TMP/linked-dir/lift"
+check "an absolute path through a symlinked parent is refused, not accepted" '[ "$rc" -eq 2 ]'
+# --lifted with a project settings file that does not parse: exit 3, naming that file, not the lift.
+printf '{not json' >"$TMP/bad-settings.json"
+runt --lifted skel.json lift-one bad-settings.json
+check "an unparseable project settings file is exit 3 naming it, apart from a lift fault" \
+    '[ "$rc" -eq 3 ] && grep -qF "bad-settings.json" "$TMP/err" && [ ! -s "$TMP/out" ]'
+runt --lifted skel.json lift-typo bad-settings.json
+check "…while a bad lift line stays exit 2 (must remain distinct)" '[ "$rc" -eq 2 ]'
 
 echo "  $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

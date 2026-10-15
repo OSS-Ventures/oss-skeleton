@@ -3,6 +3,11 @@
 
     settings-merge <required-settings.json> <project-settings.json>
     settings-merge --check <required-settings.json> <project-settings.json>
+    settings-merge [--lift <settings-lift>] ...   (either form above)
+    settings-merge --lifted <required-settings.json> <settings-lift> [<project-settings.json>]
+
+A lift path is RELATIVE to the working directory, which is the repository root: every
+component of it, leaf included, is checked for a symlink, and an absolute path is refused.
 
 The first argument is the skeleton-owned .skeleton/required-settings.json; the
 second is the project's .claude/settings.json, which is seeded, so it is the
@@ -28,6 +33,20 @@ one when it is present EXACTLY (string equality, so a project entry that merely
 resembles it is untouched) and prints one `removed retired ...` line per removal on
 stderr; --check reports each as an entry to remove.
 
+The project may lift required `permissions.deny` entries it knows are safe, in
+the file it passes as `--lift` (the project's .skeleton/settings-lift): one exact
+entry per line, blank lines and lines starting with `#` ignored. A lifted entry is
+simply not added, and --check does not report it missing; one the project already
+holds is left alone — removing it is the project's. Only a required
+`permissions.deny` entry can be lifted: never an ask or allow entry, never a hook.
+A line that is not exactly one of them is refused (exit 2, nothing written on
+stdout), so a typo cannot lift nothing quietly. `--lifted` prints the entries a
+lift file lifts, one per line, after the same validation; given a project settings
+file too, an entry that file still holds is followed by a tab and `held`. The lift
+file is read only as a regular file with no symlink on its relative path (the leaf is also opened with O_NOFOLLOW and checked regular on that descriptor), split on "\n"
+alone, and a line outside printable ASCII is refused; a refusal names the path and
+line, and repeats a line only when it is shaped like a permission entry.
+
 --check also reports a project `disableAllHooks` set to anything but false,
 which turns every hook off; merge leaves that key alone, since it is the
 project's. Only this file is checked: .claude/settings.local.json, user and
@@ -44,7 +63,7 @@ is kept. The output is normalised formatting — json.dumps(indent=2,
 ensure_ascii=False) plus one newline — whether or not anything was added, so a
 caller writes it back only when --check exits 1; merging twice changes nothing.
 
-Exit codes: 0 merged, or (--check) nothing missing; 1 (--check only) entries
+Exit codes: 3 (--lifted only) the project settings file given third could not be read; 0 merged, or (--check) nothing missing; 1 (--check only) entries
 missing or altered, or hooks disabled, one per line on stdout; 2 usage error,
 unreadable file, invalid JSON (duplicate keys, NaN/Infinity, a non-finite
 number, a lone surrogate, not UTF-8, nesting too deep to parse) or a settings
@@ -55,9 +74,15 @@ exit 2. Neither input file is ever written.
 import copy
 import json
 import math
+import os
+import re
+import stat
 import sys
 
-USAGE = "usage: settings-merge [--check] <required-settings.json> <project-settings.json>"
+USAGE = ("usage: settings-merge [--check] [--lift <settings-lift>] <required-settings.json> <project-settings.json>\n"
+         "       settings-merge --lifted <required-settings.json> <settings-lift> [<project-settings.json>]\n"
+         "       <settings-lift> is a path relative to the working directory (the repository root), with no\n"
+         "       symlink on it, leaf included; an absolute one is refused")
 PERMISSION_KINDS = ("allow", "ask", "deny")
 # A project hook carrying one of these where the required hook does not, or
 # with a different value, runs differently: not async, not conditional, not
@@ -68,6 +93,10 @@ ABSENT = object()
 
 class SettingsError(Exception):
     """An input this helper refuses; the message names the file and the rule."""
+
+
+class HeldSettingsError(SettingsError):
+    """The settings file given third to --lifted is unreadable: exit 3, not the lift file's fault."""
 
 
 # --- reading -----------------------------------------------------------------
@@ -228,7 +257,77 @@ def _required_hooks(required):
                 yield event, registration, matcher, hook
 
 
-def missing_permissions(required, project):
+def _refuse_linked(path):
+    """A lift file is read only as a regular file with no link on its way. The walk is over a
+    RELATIVE path only — every component from the first one on, the leaf included — so a caller
+    runs from the repository root; an absolute path is refused, since its parents would go
+    unchecked. A refusal names the path, never what it holds."""
+    if os.path.isabs(path):
+        raise SettingsError(f"{path}: a lift path is relative to the working directory — run from the "
+                            "repository root and pass .skeleton/settings-lift")
+    names = [n for n in path.split("/") if n]
+    for count in range(1, len(names) + 1):
+        part = os.path.join(*names[:count])
+        if os.path.islink(part):
+            raise SettingsError(f"{path}: a symlink sits on its path ({part}) — a lift file is read as a "
+                                "regular file in the repository only; replace the link with the file")
+
+
+def _read_regular(path):
+    """The bytes of a file opened without following a link at its leaf, and checked regular on
+    the descriptor it was opened as — never on a second look at the path."""
+    try:
+        # O_NONBLOCK: opening a FIFO read-only would otherwise wait for a writer before the
+        # fstat below can refuse it; it changes nothing for a regular file.
+        flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags)
+    except OSError as err:
+        raise SettingsError(f"{path}: cannot read: {err.strerror}") from err
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SettingsError(f"{path}: not a regular file — a lift file is read as one only")
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _excerpt(line):
+    """Enough of a refused line to find it, never enough to leak one that is not an entry."""
+    if not re.fullmatch(r"[A-Za-z]+\(.*\)", line):
+        return ""
+    return " " + repr("".join(c if " " <= c <= "~" else "?" for c in line)[:80])
+
+
+def load_lift(path, required):
+    """The entries a lift file lifts: exact required permissions.deny entries only."""
+    _refuse_linked(path)
+    try:
+        text = _read_regular(path).decode("utf-8")
+    except UnicodeDecodeError as err:
+        raise SettingsError(f"{path}: not UTF-8: {err.reason} at byte {err.start}") from err
+    deny = required.get("permissions", {}).get("deny", [])
+    lifted = []
+    # Split on "\n" only: str.splitlines() also breaks on U+2028, \x0b, \x0c, \x1c-\x1e and \x85.
+    for number, raw in enumerate(text.split("\n"), 1):
+        line = raw.rstrip("\r").strip(" ")
+        if not line or line.startswith("#"):
+            continue
+        if any(not " " <= c <= "~" for c in line):
+            raise SettingsError(f"{path}:{number}: a lift line is printable ASCII only — "
+                                "a control or non-ASCII character is refused")
+        if line not in deny:
+            raise SettingsError(f"{path}:{number}:{_excerpt(line)} is not an entry of the skeleton's required "
+                                "permissions.deny — a lift names one exactly, spelled as in "
+                                ".skeleton/required-settings.json")
+        if line not in lifted:
+            lifted.append(line)
+    return lifted
+
+
+def missing_permissions(required, project, lifted=()):
     """[(kind, entry)] in the required file's order, each entry once."""
     found = []
     have = project.get("permissions", {})
@@ -237,6 +336,8 @@ def missing_permissions(required, project):
             continue
         present = set(have.get(kind, []))
         for entry in entries:
+            if kind == "deny" and entry in lifted:
+                continue
             if entry not in present:
                 found.append((kind, entry))
                 present.add(entry)
@@ -250,11 +351,11 @@ def retired_permissions(required, project):
     return [entry for entry in retired if entry in held]
 
 
-def describe(required, project):
+def describe(required, project, lifted=()):
     lines = []
     if project.get("disableAllHooks", False) is not False:
         lines.append(f"disableAllHooks: {json.dumps(project['disableAllHooks'])} — every hook is off")
-    lines.extend(f"permissions.{kind}: {entry}" for kind, entry in missing_permissions(required, project))
+    lines.extend(f"permissions.{kind}: {entry}" for kind, entry in missing_permissions(required, project, lifted))
     lines.extend(f"permissions.allow: {entry} — retired, remove it"
                  for entry in retired_permissions(required, project))
     for event, _, matcher, hook in _required_hooks(required):
@@ -271,8 +372,8 @@ def describe(required, project):
 # Both steps edit `merged`, which merge() deep-copied from the project: the
 # inputs themselves are never touched.
 
-def _merge_permissions(required, merged):
-    additions = missing_permissions(required, merged)
+def _merge_permissions(required, merged, lifted):
+    additions = missing_permissions(required, merged, lifted)
     if not additions:
         return
     permissions = merged.setdefault("permissions", {})
@@ -280,13 +381,13 @@ def _merge_permissions(required, merged):
         permissions.setdefault(kind, []).append(entry)
 
 
-def _drop_retired(required, merged):
+def _drop_retired(required, merged, lifted=()):
     for entry in retired_permissions(required, merged):
         merged["permissions"]["allow"] = [e for e in merged["permissions"]["allow"] if e != entry]
         print(f"settings-merge: removed retired permissions.allow entry {entry}", file=sys.stderr)
 
 
-def _merge_hooks(required, merged):
+def _merge_hooks(required, merged, lifted=()):
     for event, registration, matcher, hook in _required_hooks(required):
         status, target, _ = hook_status(merged, event, matcher, hook)
         if status == "present":
@@ -299,7 +400,7 @@ def _merge_hooks(required, merged):
         merged.setdefault("hooks", {}).setdefault(event, []).append(new_registration)
 
 
-def merge(required, project):
+def merge(required, project, lifted=()):
     """A new settings object: the project's, plus what is required.
 
     Permissions are merged before hooks only to fix the order new top-level
@@ -311,7 +412,7 @@ def merge(required, project):
     steps = {"permissions": _merge_permissions, "hooks": _merge_hooks}
     order = [key for key in required if key in steps] + [k for k in steps if k not in required]
     for key in order:
-        steps[key](required, merged)
+        steps[key](required, merged, lifted)
     return merged
 
 
@@ -321,30 +422,62 @@ def render(data):
 
 # --- entry point -------------------------------------------------------------
 
+def _parse(args):
+    """(mode, lift path or None, positionals); mode is merge, check or lifted."""
+    mode, lift, rest = "merge", None, []
+    queue = list(args)
+    while queue:
+        arg = queue.pop(0)
+        if arg == "--check" and mode == "merge":
+            mode = "check"
+        elif arg == "--lifted" and mode == "merge":
+            mode = "lifted"
+        elif arg == "--lift" and lift is None and queue:
+            lift = queue.pop(0)
+        elif arg.startswith("-"):
+            return None
+        else:
+            rest.append(arg)
+    if mode == "lifted" and len(rest) == 3 and lift is None:
+        return mode, lift, rest
+    if len(rest) != 2 or (mode == "lifted" and lift is not None):
+        return None
+    return mode, lift, rest
+
+
 def main(argv):
-    args = argv[1:]
-    is_check = bool(args) and args[0] == "--check"
-    if is_check:
-        args = args[1:]
-    if len(args) != 2 or any(arg.startswith("-") for arg in args):
+    parsed = _parse(argv[1:])
+    if parsed is None:
         print(USAGE, file=sys.stderr)
         return 2
+    mode, lift, (first, second, *extra) = parsed
     try:
-        required, project = load(args[0], is_skeleton=True), load(args[1])
-        output = (describe(required, project) if is_check
-                  else render(merge(required, project)))
+        required = load(first, is_skeleton=True)
+        if mode == "lifted":
+            output = load_lift(second, required)
+            if extra:  # entries the project's settings still hold are marked: a lift does not remove them
+                try:
+                    held = set(load(extra[0]).get("permissions", {}).get("deny", []))
+                except SettingsError as err:
+                    raise HeldSettingsError(str(err)) from err
+                output = [f"{entry}\theld" if entry in held else entry for entry in output]
+        else:
+            project = load(second)
+            lifted = load_lift(lift, required) if lift else []
+            output = (describe(required, project, lifted) if mode == "check"
+                      else render(merge(required, project, lifted)))
     except SettingsError as err:
         print(f"settings-merge: {err}", file=sys.stderr)
-        return 2
+        return 3 if isinstance(err, HeldSettingsError) else 2
     except RecursionError:
         print("settings-merge: a settings file is nested too deeply to merge", file=sys.stderr)
         return 2
-    if is_check:
-        for line in output:
-            print(line)
-        return 1 if output else 0
-    sys.stdout.write(output)
-    return 0
+    if mode == "merge":
+        sys.stdout.write(output)
+        return 0
+    for line in output:
+        print(line)
+    return 1 if mode == "check" and output else 0
 
 
 if __name__ == "__main__":

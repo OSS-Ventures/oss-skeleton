@@ -176,9 +176,12 @@ project it lands in. A `terraform.tfvars` holding a database password is common
 and is exactly the file a careless `cat` reaches for, so `.tfvars`,
 `.auto.tfvars` and `.tfvars.json` are credential paths here. The guard and the
 `Read` deny entries are skeleton-owned and required, so a project cannot narrow
-them; a project that commits non-secret variable files does so below the
-`.gitignore` end marker (`docs/terraform.md` § Variable files), and whether it may
-carve a per-project exception out of the guard is an open upstream question.
+the guard; a project that commits non-secret variable files does so below the
+`.gitignore` end marker (`docs/terraform.md` § Variable files). It may lift the
+`Read` deny entry for `*.tfvars` through `.skeleton/settings-lift`
+(`docs/sync.md` § Lifting a required deny); that does not touch this hook. The
+entry is filesystem-absolute and glob-wide, so the lift opens `Read` of every
+`*.tfvars` on the machine, `*.auto.tfvars` included.
 
 ## jq's program slot
 
@@ -223,6 +226,11 @@ missing or altered, or while the file sets `disableAllHooks`. `make doctor`
 still greps for the hook's name, the quicker signal on a clone. Only this file
 is checked: `.claude/settings.local.json`, user and managed settings can still
 turn hooks off, outside any repository check.
+
+A project that knows one of those paths is safe lifts its deny entry through
+`.skeleton/settings-lift`: its own decision, printed on every sync and listed by
+`make doctor`; the sync then no longer adds the entry (`docs/sync.md` § Lifting a
+required deny). This hook is not affected.
 
 Deny patterns have no negation, and the list carries `.env.*`, so a committed
 template such as `.env.example` is refused to `Read` as well — an accepted cost.

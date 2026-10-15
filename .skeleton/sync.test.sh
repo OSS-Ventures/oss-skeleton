@@ -1667,6 +1667,78 @@ check "and still names a tracked file no manifest line covers" '[ "$stray" = unl
 printf 'rendered wf/gone.yml\n' >> "$TMP/skel/.skeleton/manifest" && commit_all "$TMP/skel"; audit_manifest "$TMP/skel"
 check "and a generated entry matching nothing" '[ "$bad" = " wf/gone.yml" ]'
 
+# --- the project's settings-lift: the real helper, a required deny it lifts -----
+make_lift_skeleton() {
+    make_skeleton
+    local s=$TMP/skel
+    cp "$ROOT/.skeleton/settings-merge" "$s/.skeleton/settings-merge"
+    cp "$ROOT/.skeleton/codex-block" "$s/.skeleton/codex-block"
+    printf '{"permissions": {"deny": ["Read(//**/*.tfvars)", "Read(//**/*.tfstate)"]}}\n' > "$s/.skeleton/required-settings.json"
+    printf '# lifts nothing\n' > "$s/.skeleton/settings-lift"
+    mkdir -p "$s/.claude" && printf '{}\n' > "$s/.claude/settings.json"
+    printf 'merged-settings .claude/settings.json\nseeded .skeleton/settings-lift\n' >> "$s/.skeleton/manifest"
+    commit_all "$s"
+}
+LIFT_ENTRY='Read(//**/*.tfvars)'
+make_lift_skeleton; make_project
+SYNC "$TMP/proj"; rc=$?
+check "no lift: the first sync adds every required deny" \
+    '[ $rc -eq 0 ] && grep -qF "$LIFT_ENTRY" "$TMP/proj/.claude/settings.json" && grep -qF "*.tfstate" "$TMP/proj/.claude/settings.json" && ! grep -q "lifted by" "$TMP/out"'
+check "the seeded lift file lands as the project's, lifting nothing" 'grep -q "lifts nothing" "$TMP/proj/.skeleton/settings-lift"'
+commit_all "$TMP/proj"
+make_lift_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton" "$TMP/proj/.claude"
+printf '# safe: tracked, non-secret\n%s\n' "$LIFT_ENTRY" > "$TMP/proj/.skeleton/settings-lift"
+printf '{"permissions": {"deny": ["Read(//**/mine)"]}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a lifted deny is left out of the merged settings; the other required deny and the project's own deny stay" \
+    '[ $rc -eq 0 ] && ! grep -qF "$LIFT_ENTRY" "$TMP/proj/.claude/settings.json" && grep -qF "*.tfstate" "$TMP/proj/.claude/settings.json" && grep -qF "Read(//**/mine)" "$TMP/proj/.claude/settings.json"'
+check "the sync prints each lifted entry" 'grep -qF "lifted by .skeleton/settings-lift: $LIFT_ENTRY" "$TMP/out"'
+check "the project's lift file is not overwritten by the sync" 'grep -q "safe: tracked" "$TMP/proj/.skeleton/settings-lift"'
+CHECK; rc=$?
+check "--check treats the lifted entry as satisfied" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the lift survives a second sync, which still prints it and changes nothing" \
+    '[ $rc -eq 0 ] && grep -qF "lifted by .skeleton/settings-lift: $LIFT_ENTRY" "$TMP/out" && ! grep -qF "$LIFT_ENTRY" "$TMP/proj/.claude/settings.json" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+printf '# typo\nRead(//**/*.tfvar)\n' > "$TMP/proj/.skeleton/settings-lift"; commit_all "$TMP/proj"
+printf '{"permissions": {"deny": []}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a lift line that is not a required deny refuses the sync, naming it" '[ $rc -ne 0 ] && grep -qF "*.tfvar)" "$TMP/out"'
+check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && ! grep -q tfstate "$TMP/proj/.claude/settings.json"'
+printf '{"permissions": {"deny": ["Read(//**/*.tfstate)"]}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+printf '# ok\n%s\n' "$LIFT_ENTRY" > "$TMP/proj/.skeleton/settings-lift"; commit_all "$TMP/proj"
+CHECK; rc=$?
+check "--check passes on a settings file holding every non-lifted required entry, beside a valid lift (must remain allowed)" '[ $rc -eq 0 ]'
+printf '# typo\nRead(//**/*.tfvar)\n' > "$TMP/proj/.skeleton/settings-lift"; commit_all "$TMP/proj"
+CHECK; rc=$?
+check "--check fails on the invalid lift alone, the settings holding every non-lifted entry" '[ $rc -ne 0 ] && grep -qF "*.tfvar)" "$TMP/out"'
+
+# A lift file reached through a link is refused by the sync and --check, and nothing is written.
+printf '# lifts it\n%s\n' "$LIFT_ENTRY" > "$TMP/proj/.skeleton/real-lift"
+rm "$TMP/proj/.skeleton/settings-lift"; ln -s real-lift "$TMP/proj/.skeleton/settings-lift"
+printf '{"permissions": {"deny": []}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a symlinked lift file refuses the sync, naming the path" '[ $rc -ne 0 ] && grep -qF ".skeleton/settings-lift" "$TMP/out" && grep -qi "symlink" "$TMP/out"'
+check "…and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && ! grep -q tfstate "$TMP/proj/.claude/settings.json"'
+CHECK; rc=$?
+check "--check fails on a symlinked lift file, naming it" '[ $rc -ne 0 ] && grep -qF "settings-lift" "$TMP/out" && grep -qi "symlink" "$TMP/out"'
+rm "$TMP/proj/.skeleton/settings-lift"; mv "$TMP/proj/.skeleton/real-lift" "$TMP/proj/.skeleton/settings-lift"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the same file as a regular file works (must remain allowed)" '[ $rc -eq 0 ] && grep -qF "lifted by .skeleton/settings-lift: $LIFT_ENTRY (applies to every matching path on this machine)" "$TMP/out"'
+
+# An entry an earlier sync put in settings.json is lifted in name only.
+printf '{"permissions": {"deny": ["Read(//**/*.tfvars)", "Read(//**/*.tfstate)"]}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an entry still held in settings.json is reported as lifted but still held, to delete by hand" \
+    '[ $rc -eq 0 ] && grep -qF "still held in .claude/settings.json — delete it by hand to take effect" "$TMP/out"'
+
+# A settings.json that does not parse is its own fault, never reported as a bad lift list.
+printf '{not json' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an unparseable settings.json under a valid lift names settings.json, not the lift list" \
+    '[ $rc -ne 0 ] && grep -qF ".claude/settings.json could not be read" "$TMP/out" && ! grep -qF "is not a valid lift list" "$TMP/out"'
+
 if is_skeleton "$ROOT"; then
     audit_manifest "$ROOT"
     check "every real manifest entry matches a tracked file" '[ -z "$bad" ]'

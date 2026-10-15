@@ -248,7 +248,9 @@ agent shell holding production credentials is the exposure to remove.
 fail open, so the registrations are held by the sync rather than by hand. All
 three live in `.claude/settings.json`, which is the project's; a sync adds each
 registration and `Read` deny rule `.skeleton/required-settings.json` lists that
-is missing or altered, and `make harness`, through `.skeleton/sync --check`,
+is missing or altered, except a `Read` deny the project lifted in
+`.skeleton/settings-lift` — its own decision that the path is safe, printed on
+every sync (`docs/sync.md` § Lifting a required deny) — and `make harness`, through `.skeleton/sync --check`,
 fails while one is, or while `disableAllHooks` is set
 (`docs/secret-dump-guard.md` § `Read`, `Grep` and `Glob` are closed elsewhere
 says what counts as present). Settings outside the repository —
