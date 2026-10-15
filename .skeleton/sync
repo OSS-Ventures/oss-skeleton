@@ -19,6 +19,12 @@
 #   seeded  copied when absent, never overwritten. A seeded file that differs
 #           from the skeleton is listed so the human can diff it by hand.
 #           Seeded wins over an owned pattern that also matches.
+#   skeleton-only
+#           tracked in the skeleton and never shipped: the skeleton's own
+#           history, which shares a conventional path with a project's. It is
+#           not in the lock, so a path an earlier sync shipped is deleted by the
+#           rule for an owned file the skeleton dropped (unchanged only). Takes
+#           a path, a trailing-slash directory or a glob like owned.
 #   rendered <out>
 #           generated: .skeleton/render renders .skeleton/templates/<out> with
 #           the target's .skeleton/project.json (which must be seeded), on
@@ -419,11 +425,16 @@ fi
 # Expand the manifest into two file lists, git-tracked files only, so a
 # skeleton's own scratch (receipts, .DS_Store) never travels.
 read_generated "$TREE/.skeleton/manifest"
-OWNED=() SEEDED=()
+OWNED=() SEEDED=() SKONLY=()
 while read -r kind path; do
     case "$kind" in
         '#'*|'') continue ;;
         owned|seeded) ;;
+        skeleton-only)
+            files=$(git -C "$SRC" -c core.quotePath=false ls-files -- "$path")
+            [ -n "$files" ] || die "manifest: $path matches no tracked file in the skeleton"
+            while IFS= read -r f; do SKONLY+=("$f"); done <<< "$files"
+            continue ;;
         rendered|merged-settings|merged-codex|merged-gitignore) continue ;;
         *) die "manifest: unknown kind '$kind'" ;;
     esac
@@ -448,6 +459,14 @@ OWNED=(${UNIQ[@]+"${UNIQ[@]}"})
 UNIQ=()
 while IFS= read -r f; do UNIQ+=("$f"); done < <(uniq_paths ${SEEDED[@]+"${SEEDED[@]}"})
 SEEDED=(${UNIQ[@]+"${UNIQ[@]}"})
+# A skeleton-only path never ships, whatever an owned or seeded pattern also
+# matches: the broader pattern would otherwise put the skeleton's history back.
+FILTERED=()
+for f in ${OWNED[@]+"${OWNED[@]}"}; do in_list "$f" ${SKONLY[@]+"${SKONLY[@]}"} || FILTERED+=("$f"); done
+OWNED=(${FILTERED[@]+"${FILTERED[@]}"})
+FILTERED=()
+for f in ${SEEDED[@]+"${SEEDED[@]}"}; do in_list "$f" ${SKONLY[@]+"${SKONLY[@]}"} || FILTERED+=("$f"); done
+SEEDED=(${FILTERED[@]+"${FILTERED[@]}"})
 
 is_seeded() { in_list "$1" ${SEEDED[@]+"${SEEDED[@]}"}; }
 
@@ -927,6 +946,7 @@ done
 # Owned last time, owned no more: the skeleton deleted it. Delete it here only
 # if it is still the bytes the skeleton put there; an edit may be the only copy.
 kept=()
+SKONLY_REMOVED=0
 while read -r was path; do
     [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
     in_list "$path" ${NEW_OWNED[@]+"${NEW_OWNED[@]}"} && continue
@@ -958,10 +978,33 @@ while read -r was path; do
     now=$(stamp "$DST/$path")
     if [ "$now" = "$was" ]; then
         rm "$DST/$path"
+        in_list "$path" ${SKONLY[@]+"${SKONLY[@]}"} && SKONLY_REMOVED=1
     else
         kept+=("$path")
     fi
 done <<< "$OLD_LOCK"
+# A skeleton-only path a template copy carries: no lock records it, so the
+# lock loop above never saw it. Bytes any skeleton commit shipped (the synced
+# one, an earlier one touching the path, the lock's) are the skeleton's own
+# history and go; anything else matches no version it shipped and stays, said once.
+for path in ${SKONLY[@]+"${SKONLY[@]}"}; do
+    safe_rel "$path" && ! through_symlink "$path" || continue
+    [ -f "$DST/$path" ] || continue
+    git -C "$DST" --literal-pathspecs ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || continue
+    in_list "$path" ${kept[@]+"${kept[@]}"} && continue
+    if skeleton_bytes "$path"; then
+        rm "$DST/$path"
+        SKONLY_REMOVED=1
+        echo "sync: removed the skeleton's own history, not shipped to projects: $path"
+    else
+        if [ "$SHALLOW" = true ]; then
+            echo "sync: kept $path: the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again"
+        else
+            echo "sync: kept $path: matches no version the skeleton shipped"
+        fi
+    fi
+done
+[ "$SKONLY_REMOVED" -eq 0 ] || echo "sync: check this project's own files for references to the removed paths (an old README linking the removed decisions file, say)"
 # A retired rendered path the lock never recorded (a template copy): the banner
 # alone says it is machine output.
 for i in ${!RET_P[@]}; do

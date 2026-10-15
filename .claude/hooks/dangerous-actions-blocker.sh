@@ -223,7 +223,7 @@ GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace",
 # where its inverse was thirteen and was wrong. Thirteen git subcommands take a
 # `-c` of their own on git 2.50.1, and `log`/`show`/`diff` take it for combined
 # diffs without documenting it; the command that enumerates them is in
-# docs/decisions.md, because it contains apostrophes and this comment lives in
+# the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md), because it contains apostrophes and this comment lives in
 # a single-quoted shell string. Of all of them only `clone` means config
 # (`-c, --config <key=value>`), applied per git-clone(1) "immediately after the
 # repository is initialized, but before the remote history is fetched" — early
@@ -233,7 +233,7 @@ GIT_OPTS_WITH_VALUE = {"-c", "-C", "--git-dir", "--work-tree", "--namespace",
 # commands, three of them (`git log -c`, `git show -c`, `git diff -c`) under
 # prefixes .claude/settings.json auto-approves, which is the rewording-not-
 # compliance failure docs/guards.md § Why the hooks are few and tokenised names. The command that produces that
-# figure is in docs/decisions.md — pointed at rather than repeated,
+# figure is in the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) — pointed at rather than repeated,
 # because this comment lives in a single-quoted shell string and the command
 # contains apostrophes, and because a figure copied into three files was
 # already wrong in two of them. It also failed OPEN, because a

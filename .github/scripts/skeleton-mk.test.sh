@@ -363,7 +363,7 @@ check "make gate-ready runs no recipe of the gate, a + line included" '[ "$rc" =
 
 # The project's own Makefile, whatever it holds: gate-ready either passes
 # silently or names its placeholders. A property of any valid Makefile, never the skeleton's
-# shipped values — a project fills those in (docs/decisions.md).
+# shipped values — a project fills those in (why: the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/decisions.md).
 printf 'skeleton-mk-print-parallel:\n\t@printf "%%s\\n" $(PARALLEL)\n' > "$TMP/print.mk"
 inner "$ROOT" -s gate-ready
 check "the project's Makefile: make gate-ready passes silently or names its placeholders, never PARALLEL" \
@@ -372,7 +372,7 @@ check "the project's Makefile: make gate-ready passes silently or names its plac
 # The skeleton itself: the Makefile it seeds lists the Linux harness and the
 # gate steps, and its gate is unready on its placeholders, not on PARALLEL —
 # so a fresh clone runs the guards under Linux and never ships a green
-# unfilled gate. Only here: a project fills both in (docs/decisions.md).
+# unfilled gate. Only here: a project fills both in (why: the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/decisions.md).
 if bash "$HERE/is-skeleton" "$ROOT"; then
     inner "$ROOT" -s -f Makefile -f "$TMP/print.mk" skeleton-mk-print-parallel
     check "the shipped Makefile: PARALLEL lists the Linux harness and the gate steps" \

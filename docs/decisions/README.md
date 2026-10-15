@@ -1,5 +1,8 @@
 # Decisions — what was tried, what replaced it, and why
 
+This directory is the skeleton's own and is never synced into a project: a
+project keeps its own decisions doc (its § Project names it).
+
 `AGENTS.md` states rules and stays lean. This directory holds the history
 behind them: the version that failed, the measurement that showed it, and what
 was put in its place. A reader who wants the rule does not need to come here.

@@ -2,7 +2,7 @@
 
 The rules are in `AGENTS.md` § Hooks. This is the detail behind them: how the
 permission matcher actually decides, what that means for the guard's completeness
-target, and where each layer stops. `docs/decisions.md` carries what each of
+target, and where each layer stops. the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) carries what each of
 these cost to learn.
 
 ## Three layers, and what each covers

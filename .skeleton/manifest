@@ -12,6 +12,8 @@
 #   file has none yet and replaced where it is after that.
 # A trailing slash or a glob expands to every tracked file it matches; seeded
 # and the generated kinds win over an owned pattern that also matches.
+# `skeleton-only <path>`: tracked in the skeleton, never shipped, never locked:
+#   the skeleton's own decision history, which a project keeps its own of.
 # AGENTS.md is handled apart: only its marked block is the skeleton's.
 
 owned .skeleton/
@@ -34,8 +36,6 @@ owned docs/codex.md
 owned docs/maestro.md
 owned docs/guards.md
 owned docs/lots.md
-owned docs/decisions.md
-owned docs/decisions/
 owned docs/secret-dump-guard.md
 owned docs/sync.md
 owned docs/terraform.md
@@ -56,3 +56,5 @@ rendered .github/workflows/gate.yml
 # .github/scripts/maestro-config-check holds to the boundary's core once it is
 # filled in.
 seeded .maestro.yml
+skeleton-only docs/decisions.md
+skeleton-only docs/decisions/
