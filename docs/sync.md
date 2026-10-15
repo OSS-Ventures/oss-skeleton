@@ -124,7 +124,7 @@ writes its words to the file `SKELETON_GATE_OUT` names. An aggregate target is
 not expanded. `make gate-shard` itself refuses a selector that is empty, holds
 `all` or a word that is not a plain target name, names a target `PARALLEL` does
 not list, or repeats one, and refuses one that did not come from the
-environment (`docs/decisions/2026-10-15-gate-shards-as-a-matrix.md`).
+environment (the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/decisions/2026-10-15-gate-shards-as-a-matrix.md).
 
 ### Getting a `uses` SHA
 
