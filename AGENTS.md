@@ -1434,6 +1434,11 @@ guard on `pre-commit`, `pre-merge-commit` and `pre-push`. Git enforces it, so it
 covers Claude Code, Codex, a plain terminal and an IDE alike. `pre-merge-commit`
 is not redundant: Git runs it *instead of* `pre-commit` for a merge and never
 falls back, so without it a merge commit onto `main` walks straight through.
+A project's own commit-time checks go in `.githooks/pre-commit.local`:
+project-owned, never shipped or touched by a sync, run after the branch guard by
+`pre-commit` and by `pre-merge-commit` (via `.githooks/run-local`), so for commits
+and merge commits alike; a non-executable or dangling-symlink one refuses. Fast
+checks only.
 Self-test: `bash .githooks/protected-branches.test.sh`.
 
 Its server-side counterpart, which holds whatever the client, is `docs/guards.md`
@@ -1455,7 +1460,7 @@ secret-dump guard's.
 **Three hooks, and that is the ceiling. Add one only if it blocks something or
 decides something** — a hook runs a subprocess on every matching tool call, so
 one that only prints is a tax on every call. Formatting belongs in `make lint`
-or `.githooks/pre-commit`, where the pinned tool runs. The Bash checks read the
+or `.githooks/pre-commit.local`, where the pinned tool runs. The Bash checks read the
 **command word and its operands**, never the raw text, so a pattern quoted in a
 message or a heredoc is not a match and `rm -rf /tmp/x` is not `rm -rf /`
 (`docs/guards.md` § Why the hooks are few and tokenised).

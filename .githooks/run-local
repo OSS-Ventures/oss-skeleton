@@ -1,0 +1,20 @@
+#!/bin/sh
+# Runs a project's own commit-time checks, .githooks/pre-commit.local:
+# project-owned, never shipped or touched by a sync. Called by pre-commit and by
+# pre-merge-commit (Git runs the latter instead of the former for a merge), so
+# the rule has one owner. Fast checks only — anything slow belongs in the gate
+# (AGENTS.md § Gate).
+LOCAL="$(dirname "$0")/pre-commit.local"
+# -L as well as -e: -e follows a link, so one into a not-yet-installed
+# node_modules would read as absent and pass the commit silently.
+if [ -L "$LOCAL" ] || [ -e "$LOCAL" ]; then
+    if [ ! -e "$LOCAL" ]; then
+        echo "pre-commit: .githooks/pre-commit.local is a dangling symlink — its target does not exist (dependencies not installed in this worktree?)" >&2
+        exit 1
+    fi
+    if [ ! -x "$LOCAL" ]; then
+        echo "pre-commit: .githooks/pre-commit.local is not executable — run: chmod +x .githooks/pre-commit.local" >&2
+        exit 1
+    fi
+    "$LOCAL" "$@" || exit $?
+fi
