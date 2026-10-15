@@ -1,0 +1,27 @@
+{
+  "kind": "epic",
+  "title": "Epic: widgets",
+  "sub_issues": [
+    101,
+    102
+  ],
+  "open_parent": false,
+  "verdict": "accepted",
+  "code": "accepted",
+  "reason": "",
+  "advisories": [
+    {
+      "lot": 101,
+      "code": "inferred_dependency_cycle",
+      "before": "Reads src/b.go",
+      "after": "not built after #102 (creates it): it would form a cycle"
+    },
+    {
+      "lot": 102,
+      "code": "inferred_dependency_cycle",
+      "before": "Reads src/a.go",
+      "after": "not built after #101 (creates it): it would form a cycle"
+    }
+  ],
+  "maestro": "45979fc"
+}
