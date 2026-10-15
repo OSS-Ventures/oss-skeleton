@@ -126,6 +126,10 @@ behaviour, not a setting to copy:
   much as an epic's lot, or Maestro refuses it before any spend. An epic body
   with an exact `## Reproduction` that has content is refused too: it belongs
   on the lot that fixes the bug.
+- **The body is frozen when `maestro:go` lands**, so an edit during the run is
+  never read. `/specify` edits through `.github/scripts/issue-edit`, which
+  refuses while the issue, its parent or an epic listing it carries the label,
+  and says how to proceed: wait for the run, or `/maestro stop`.
 - **A lot of an open epic labelled on its own is refused**, with a comment
   pointing at the epic; `epic.allow_lone_lot: true` admits it.
 - **`gate.ready`, optional**: one command run before the first step, on the

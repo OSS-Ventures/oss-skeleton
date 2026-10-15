@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Tests for .github/scripts/issue-edit: `gh issue edit`, refused while a Maestro run holds the issue.
+# Hermetic: a fake gh answers from fixture files and logs every call.
+# Run: bash .github/scripts/issue-edit.test.sh
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+EDIT=${EDIT:-$HERE/issue-edit}
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAIL=0
+check() {  # <label> <command...>
+    local label=$1; shift
+    if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
+    else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
+}
+has() { printf '%s' "$OUT" | grep -q -- "$1"; }
+edited() { grep -qx "issue edit $1" "$FIX/calls.log"; }
+not_edited() { ! grep -q '^issue edit' "$FIX/calls.log"; }
+
+FIX=$TMP/fix; BIN=$TMP/bin
+mkdir -p "$BIN"
+cat > "$BIN/gh" <<'GH'
+#!/usr/bin/env bash
+# Fake gh: `issue list` prints $FIX/running.json (default []); `api .../issues/N/parent` prints
+# $FIX/N.parent, a 404 without it, and fails on $FIX/N.parent-err; $FIX/list-err fails the list;
+# `issue edit` succeeds. Every call goes to $FIX/calls.log.
+echo "$*" >> "$FIX/calls.log"
+case "$1 $2" in
+  "issue list") [ -e "$FIX/list-err" ] && { echo "gh: boom" >&2; exit 1; }
+    cat "$FIX/running.json" 2>/dev/null || echo '[]' ;;
+  "issue edit") exit 0 ;;
+  "api "*) n=$(printf '%s' "$2" | sed -n 's#.*/issues/\([0-9]*\)/parent$#\1#p')
+    [ -e "$FIX/$n.parent-err" ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+    [ -f "$FIX/$n.parent" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$FIX/$n.parent" ;;
+  *) exit 1 ;;
+esac
+GH
+chmod +x "$BIN/gh"
+export PATH="$BIN:$PATH" FIX
+reset() { rm -rf "$FIX"; mkdir -p "$FIX"; }
+run() { OUT=$("$EDIT" "$@" 2>&1); CODE=$?; }
+
+echo "issue-edit"
+
+reset; run 12 --body-file b.md
+check "no run anywhere: the edit goes through with its arguments" edited "12 --body-file b.md"
+check "  …and exits 0" [ "$CODE" = 0 ]
+check "  …without asking for the parent" bash -c "! grep -q parent '$FIX/calls.log'"
+
+reset; echo '[{"number":12,"body":""}]' > "$FIX/running.json"; run 12 --body-file b.md
+check "the issue itself carries maestro:go: refused" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+check "  …naming the procedure" has "/maestro stop"
+
+reset; echo '[{"number":10,"body":""}]' > "$FIX/running.json"; echo '{"number":10}' > "$FIX/12.parent"; run 12 --add-label x
+check "the parent epic carries maestro:go, its body naming no task: refused" [ "$CODE" = 1 ]
+check "  …naming the epic" has "#10"
+check "  …and nothing edited" not_edited
+
+reset; printf '[{"number":10,"body":"## Tasks\\n- [x] #12 first\\n- [ ] #13\\n"}]' > "$FIX/running.json"; run 12 --add-label x
+check "a running epic lists it as a task, with no sub-issue link: refused" [ "$CODE" = 1 ]
+
+reset; printf '[{"number":10,"body":"## Tasks\\n- [ ] #120 first\\n- [ ] #13\\n"}]' > "$FIX/running.json"; run 12 --add-label x
+check "another running epic naming #120, not #12: the edit goes through" edited "12 --add-label x"
+
+reset; printf '[{"number":10,"body":"see #12 for context\\n"}]' > "$FIX/running.json"; run 12 --add-label x
+check "a running issue naming #12 outside a task line: the edit goes through" edited "12 --add-label x"
+
+reset; echo '[{"number":10,"body":""}]' > "$FIX/running.json"; echo '{"number":11}' > "$FIX/12.parent"; run 12 --add-label x
+check "a run elsewhere, a parent that is not running: the edit goes through" edited "12 --add-label x"
+
+reset; echo '[{"number":10,"body":""}]' > "$FIX/running.json"; : > "$FIX/12.parent-err"; run 12 --add-label x
+check "the parent cannot be read: refused, exit 2" [ "$CODE" = 2 ]
+check "  …and nothing edited" not_edited
+
+reset; : > "$FIX/list-err"; run 12 --add-label x
+check "the running list cannot be read: exit 2" [ "$CODE" = 2 ]
+check "  …and nothing edited" not_edited
+
+reset; echo '[{"number":10,"body":""}]' > "$FIX/running.json"; run --check 9 10
+check "--check, one of them running: exit 1" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+reset; run --check 9 10
+check "--check, none running: exit 0" [ "$CODE" = 0 ]
+
+reset; run; check "no argument: usage, exit 2" [ "$CODE" = 2 ]
+reset; run abc; check "a non-number: usage, exit 2" [ "$CODE" = 2 ]
+reset; run --check; check "--check with no number: usage, exit 2" [ "$CODE" = 2 ]
+
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
