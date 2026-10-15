@@ -6,5 +6,5 @@
   "verdict": "refused",
   "code": "lone_lot_open_epic",
   "reason": "Maestro did not start: this lot belongs to epic #99: label the epic instead (`maestro:go` on #99), or set `epic.allow_lone_lot: true` in .maestro.yml.",
-  "maestro": "d16ce65"
+  "maestro": "45979fc"
 }

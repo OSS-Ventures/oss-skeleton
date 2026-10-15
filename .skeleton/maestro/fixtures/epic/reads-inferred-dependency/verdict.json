@@ -1,0 +1,21 @@
+{
+  "kind": "epic",
+  "title": "Epic: widgets",
+  "sub_issues": [
+    101,
+    102
+  ],
+  "open_parent": false,
+  "verdict": "repaired",
+  "code": "reads_inferred_dependency",
+  "reason": "",
+  "repairs": [
+    {
+      "lot": 101,
+      "code": "reads_inferred_dependency",
+      "before": "Reads src/model.go",
+      "after": "after #102 (creates it)"
+    }
+  ],
+  "maestro": "45979fc"
+}
