@@ -29,7 +29,7 @@ out=$(FAKE_RC=0 fake "$HERE/../.."); rc=$?
 check "a clean ruff passes, linted under exactly E4, E7, E9 and F, isolated from any project config" \
     '[ $rc = 0 ] && linted --isolated && linted E4,E7,E9,F'
 check "…over the skeleton's own Python: .py files and python-shebang scripts alike" \
-    'linted .github/workflows/agent-regressions.test.py && linted .claude/hooks/block-secret-dump.py && linted .github/agent-plan-epic'
+    'linted .github/scripts/check-doc-links.py && linted .claude/hooks/block-secret-dump.py && linted .github/agent-write-boundary && linted .github/agent-issue-brief'
 check "…and no shell script" '! linted .github/scripts/ruff-check && ! linted .github/scripts/is-skeleton'
 out=$(FAKE_RC=1 fake "$HERE/../.."); rc=$?
 check "a finding fails it" '[ $rc != 0 ]'

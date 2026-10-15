@@ -1,13 +1,16 @@
-# Migration directories the autonomous agent lane may only ADD to, read by
-# .github/agent-migration-check after the write boundary.
+# Migration directories a Maestro run may only ADD to, read by
+# .github/agent-migration-check and .github/agent-migration-renumber, which
+# .maestro.yml `publish_checks` runs (docs/agent-loop.md § Append-only
+# migration directories).
 #
-# Why this file exists: .github/agent-allowed-paths grants a directory, and a
-# directory grant cannot say "new files only". A migration that has run is
-# never edited, and a run built on a stale main picks a number main already
-# took. A directory named here gets that half: within it, the patch may add
-# migrations numbered exactly next, append their checksum lines, and append
-# to one list file — nothing else. A directory not named here is judged by the
-# write boundary alone.
+# Why this file exists: `write_paths` grants a directory, and a directory grant
+# cannot say "new files only". A migration that has run is never edited, and a
+# run built on a stale main picks a number main already took. A directory named
+# here gets that half: within it, the patch may add migrations numbered exactly
+# next, append their checksum lines, and append to one list file — nothing
+# else. A directory not named here is judged by `write_paths` and `deny_paths`
+# alone. Each directory named here is also one `<dir>*<suffix>` glob in
+# `add_only_paths`, and maestro-config-check holds the two equal.
 #
 # The number is checked against main as fetched when the run publishes, and
 # that is the whole bound: two runs started on one main that both publish
@@ -15,12 +18,11 @@
 # a checksum file configured, the second to merge conflicts on it, since both
 # append at its end; without one, nothing catches it but the human merging.
 #
-# Project-owned and editable by a human commit. The agent cannot edit this
-# file: `.github/` is in the write boundary's deny core at every depth, and
-# the check reads this copy from beside its own script — publish places
-# PARENT's copies of both side by side in $RUNNER_TEMP/guards, so they come
-# from the commit the patch is built on, never from the patch. A file holding only comments and blank lines — as
-# shipped — configures nothing, and the check then passes every patch.
+# Project-owned and editable by a human commit. A run cannot edit this file:
+# `.github/` is in `deny_paths`, and the publisher runs both checks from the
+# default branch's tree, so they read this copy from beside their own scripts
+# and never from the candidate. A file holding only comments and blank lines —
+# as shipped — configures nothing, and the checks then pass every patch.
 #
 # Grammar, checked by the check, which refuses the whole patch — fails closed
 # — if this file is missing or any line is malformed:

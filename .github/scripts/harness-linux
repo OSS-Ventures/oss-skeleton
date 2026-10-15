@@ -7,7 +7,7 @@
 # and fails in CI with `Argument list too long`.
 #
 # On a Linux host the native run already is that kernel, so it runs `make
-# harness` in the checkout directly: CI and the lane's final gate are Linux,
+# harness` in the checkout directly: CI and Maestro's gate are Linux,
 # where Docker would only add minutes. Anywhere else it runs the same recipe
 # in the image harness-linux.Dockerfile describes. No Docker there is a
 # refusal, never a fallback to the native run: a gate that quietly ran the

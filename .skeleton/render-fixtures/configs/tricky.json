@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "toolchain": {
     "profiles": {
       "base": [
@@ -45,17 +45,5 @@
         }
       ]
     }
-  },
-  "command_permissions": {
-    "test": [
-      "npm run test:unit",
-      "go test ./...",
-      "pnpm --filter=@scope/web test",
-      "make a+b"
-    ],
-    "build": [],
-    "lint": [
-      "golangci-lint run"
-    ]
   }
 }

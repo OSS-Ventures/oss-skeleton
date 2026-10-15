@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "toolchain": {
     "profiles": {
       "base": [
@@ -20,23 +20,16 @@
           "cwd": "web"
         }
       ],
-      "referee": [
+      "gate": [
         {
           "uses": "actions/setup-node",
           "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
           "tag": "v4.4.0",
           "with": {
-            "cache-dependency-path": "web/package-lock.json"
+            "cache": "false"
           }
         }
       ]
     }
-  },
-  "command_permissions": {
-    "test": [
-      "npm test"
-    ],
-    "build": [],
-    "lint": []
   }
 }

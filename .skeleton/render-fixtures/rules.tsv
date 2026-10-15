@@ -3,10 +3,10 @@ not-json	invalid JSON: Expecting property name
 nan-constant	invalid JSON: `NaN` is not JSON
 duplicate-key	invalid JSON: duplicate key `version`
 top-not-object	(top level): must be an object
-version-missing	version: `version` must be the integer 1
-version-wrong	version: `version` must be the integer 1
-version-bool	version: `version` must be the integer 1
-version-string	version: `version` must be the integer 1
+version-missing	version: `version` must be the integer 2
+version-wrong	version: `version` must be the integer 2
+version-bool	version: `version` must be the integer 2
+version-string	version: `version` must be the integer 2
 unknown-top-key	(top level): unknown key `extra`
 unknown-profile	toolchain.profiles: unknown key `deploy`
 unknown-toolchain-key	toolchain: unknown key `extra`
@@ -70,45 +70,21 @@ with-bad-key	toolchain.profiles.base[2].with: `with` key 'a b' must match [A-Za-
 with-key-case-duplicate	toolchain.profiles.base[2].with: `with` keys 'Node-Version' and 'node-version' differ only by case: an action reads its inputs case-insensitively
 with-on-run-step	toolchain.profiles.base[2]: unknown key `with`
 run-step-sha	toolchain.profiles.base[2]: unknown key `sha`
-perm-not-object	command_permissions: must be an object
-perm-unknown-kind	command_permissions: unknown key `deploy`
-perm-not-list	command_permissions.test: must be a list
-perm-not-string	command_permissions.test[0]: 1 does not match the grammar
-perm-paren	command_permissions.test[0]: 'npm test)' does not match the grammar
-perm-comma	command_permissions.test[0]: 'npm test,Bash' does not match the grammar
-perm-star	command_permissions.test[0]: 'npm *' does not match the grammar
-perm-dollar	command_permissions.test[0]: 'npm $X' does not match the grammar
-perm-backtick	command_permissions.test[0]: 'npm `x`' does not match the grammar
-perm-semicolon	command_permissions.test[0]: 'npm test;rm' does not match the grammar
-perm-pipe	command_permissions.test[0]: 'npm test|sh' does not match the grammar
-perm-amp	command_permissions.test[0]: 'npm test&' does not match the grammar
-perm-redirect	command_permissions.test[0]: 'npm test>x' does not match the grammar
-perm-quote	command_permissions.test[0]: 'npm "test"' does not match the grammar
-perm-single-quote	command_permissions.test[0]: "npm 'test'" does not match the grammar
-perm-backslash	command_permissions.test[0]: 'npm \\test' does not match the grammar
-perm-double-space	command_permissions.test[0]: 'npm  test' does not match the grammar
-perm-trailing-space	command_permissions.test[0]: 'npm test ' does not match the grammar
-perm-empty	command_permissions.test[0]: '' does not match the grammar
-perm-hash	command_permissions.test[0]: 'npm test #x' does not match the grammar
-perm-unicode	command_permissions.test[0]: 'npm tést' does not match the grammar
-perm-newline	command_permissions.test[0]: 'npm test\nrm -rf /' does not match the grammar
-perm-leading-dash	command_permissions.test[0]: '-rf' is refused: a prefix never opens with a leading `-`
-perm-too-long	command_permissions.test[0]: longer than 200 characters
-perm-duplicate	command_permissions.test[1]: duplicate prefix 'npm test'
-profile-final	toolchain.profiles: unknown key `final`: final-verify reuses `gate`
-profile-fallback	toolchain.profiles: unknown key `fallback`: the final gate's fallback runs on fresh runners
-cache-in-base	toolchain.profiles.base[0].with.cache: `cache` turns on a cache, refused in a profile final-verify runs
-cache-path-in-gate	toolchain.profiles.gate[0].with.cache-dependency-path: `cache-dependency-path` turns on a cache, refused in a profile final-verify runs
-cache-key-case	toolchain.profiles.base[2].with.Cache: `Cache` turns on a cache, refused in a profile final-verify runs
-cache-action-in-gate	toolchain.profiles.gate[0].uses: `actions/cache` turns on a cache, refused in a profile final-verify runs
-cache-action-subpath	toolchain.profiles.base[2].uses: `Actions/Cache/restore` turns on a cache, refused in a profile final-verify runs
-cache-default-go	toolchain.profiles.base[2].uses: `actions/setup-go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
-cache-default-go-case	toolchain.profiles.gate[0].uses: `Actions/Setup-Go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
-cache-default-go-elsewhere	toolchain.profiles.gate[0].uses: `actions/setup-go` turns on a cache by default, refused in a profile final-verify runs unless the step sets `cache: "false"`
-cache-default-node5	toolchain.profiles.base[2].uses: `actions/setup-node` turns on a cache by default, refused in a profile final-verify runs unless the step sets `package-manager-cache: "false"`
-cache-default-node-untagged	toolchain.profiles.gate[0].uses: `actions/setup-node` turns on a cache by default, refused in a profile final-verify runs unless the step sets `package-manager-cache: "false"`
+version-1	version: `version` 1 is the retired lane's schema: run the skeleton's `.skeleton/sync`, or `.skeleton/render migrate --config P`
+command-permissions-top	(top level): unknown key `command_permissions`
+profile-implementer	toolchain.profiles: unknown key `implementer`: the retired lane's profile
+profile-opencode	toolchain.profiles: unknown key `opencode`: the retired lane's profile
+profile-referee	toolchain.profiles: unknown key `referee`: the retired lane's profile
+profile-final	toolchain.profiles: unknown key `final`: the gate job renders `base` then `gate`
+profile-fallback	toolchain.profiles: unknown key `fallback`: a fallback gate runs on fresh runners
+cache-in-base	toolchain.profiles.base[0].with.cache: `cache` turns on a cache, refused in a profile the gate job runs
+cache-path-in-gate	toolchain.profiles.gate[0].with.cache-dependency-path: `cache-dependency-path` turns on a cache, refused in a profile the gate job runs
+cache-key-case	toolchain.profiles.base[2].with.Cache: `Cache` turns on a cache, refused in a profile the gate job runs
+cache-action-in-gate	toolchain.profiles.gate[0].uses: `actions/cache` turns on a cache, refused in a profile the gate job runs
+cache-action-subpath	toolchain.profiles.base[2].uses: `Actions/Cache/restore` turns on a cache, refused in a profile the gate job runs
+cache-default-go	toolchain.profiles.base[2].uses: `actions/setup-go` turns on a cache by default, refused in a profile the gate job runs unless the step sets `cache: "false"`
+cache-default-go-case	toolchain.profiles.gate[0].uses: `Actions/Setup-Go` turns on a cache by default, refused in a profile the gate job runs unless the step sets `cache: "false"`
+cache-default-node5	toolchain.profiles.base[2].uses: `actions/setup-node` turns on a cache by default, refused in a profile the gate job runs unless the step sets `package-manager-cache: "false"`
+cache-default-node-untagged	toolchain.profiles.gate[0].uses: `actions/setup-node` turns on a cache by default, refused in a profile the gate job runs unless the step sets `package-manager-cache: "false"`
 cache-default-case-duplicate	toolchain.profiles.gate[0].with: `with` keys 'PACKAGE-MANAGER-CACHE' and 'package-manager-cache' differ only by case: an action reads its inputs case-insensitively
-cache-default-uv	toolchain.profiles.base[2].uses: `astral-sh/setup-uv` turns on a cache by default, refused in a profile final-verify runs unless the step sets `enable-cache: "false"`
-perm-ask-firebase	command_permissions.test[0]: 'firebase emulators:exec' is covered by the permissions.ask entry
-perm-ask-terraform	command_permissions.build[0]: 'terraform apply' is covered by the permissions.ask entry
-perm-ask-terraform-options	command_permissions.build[0]: 'terraform -chdir=infra -lock=false apply' is covered by the permissions.ask entry
+cache-default-uv	toolchain.profiles.base[2].uses: `astral-sh/setup-uv` turns on a cache by default, refused in a profile the gate job runs unless the step sets `enable-cache: "false"`

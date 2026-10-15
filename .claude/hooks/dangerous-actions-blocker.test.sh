@@ -700,7 +700,7 @@ else
 fi
 
 # --- python3 runs isolated: nothing on the working directory is imported ---
-# `python3 -c` puts the cwd first on sys.path, and in the agent lane the cwd is
+# `python3 -c` puts the cwd first on sys.path, and in a Maestro run the cwd is
 # a checkout the model can write under acceptEdits. A planted shlex.py or
 # unicodedata.py would then run inside this hook, with the model credential in
 # its environment, and could also return a verdict of its choosing. Each

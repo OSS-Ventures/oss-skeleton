@@ -45,10 +45,9 @@ GH
 chmod +x "$BIN/gh"
 
 rm -rf "$REPO"; mkdir -p "$REPO/.github" "$REPO/src"
-: > "$REPO/.github/agent-integrator-paths"
 printf 'depends_on\n' > "$REPO/src/a.py"; printf 'x\n' > "$REPO/src/b.py"
 mkdir -p "$REPO/docs"; printf 'x\n' > "$REPO/docs/x.md"
-printf 'src/\n' > "$REPO/.github/agent-allowed-paths"
+printf 'write_paths: ["src/**"]\ndeny_paths: []\nepic:\n  integrator_paths: []\n' > "$REPO/.maestro.yml"
 git -C "$REPO" init -q
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m base
@@ -79,7 +78,7 @@ check "…with that lot's issue number on the line" has "#12:"
 lot 12 'src/a.py' ''; run 10
 check "two lots owning one file are refused" eq "$RC" 1
 
-echo "spec-check: what makes an epic (the lane's predicate, agent-plan-epic route)"
+echo "spec-check: what makes an epic (Maestro's epic route)"
 reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''
 lot 30 'src/missing.py' ''; printf '\n## Tasks\n- [ ] #11 first\n\n## Completeness check\n\nAll.\n' >> "$FIX/30.md"; run 30
 check "a titled-ordinary issue with a Tasks list is audited itself, not its task" eq "$RC" 1
@@ -111,15 +110,15 @@ check "…saying so" has "the epic itself"
 
 echo "spec-check: the write boundary"
 reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; run 10
-check "paths inside the allowlist pass the boundary" eq "$RC" 0
+check "paths inside write_paths pass the boundary" eq "$RC" 0
 lot 12 'docs/x.md' ''; run 10
-check "an owned path outside the allowlist is refused" eq "$RC" 1
+check "an owned path outside write_paths is refused" eq "$RC" 1
 check "…under that lot's number" has "#12:"
 
 echo "spec-check: spec-audit's exit code decides"
 STUB=$TMP/stub; mkdir -p "$STUB/.github/scripts"
 cp "$CHECK" "$STUB/.github/scripts/spec-check"
-cp "$HERE/../agent-issue-brief" "$HERE/../agent-write-boundary" "$HERE/../agent-denied-names" "$STUB/.github/"
+cp "$HERE/../agent-issue-brief" "$HERE/../agent-write-boundary" "$STUB/.github/"
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$STUB/.github/scripts/spec-audit"; chmod +x "$STUB/.github/scripts/spec-audit"; }
 reset; lot 20 'src/a.py' ''; SCRIPT=$STUB/.github/scripts/spec-check
 stub 'echo "noise" >&2; exit 0'; run 20
@@ -140,7 +139,7 @@ unset SCRIPT
 
 echo "spec-check: unpinned paths"
 RUNREPO=$TMP/repo2; rm -rf "$RUNREPO"; cp -R "$REPO" "$RUNREPO"
-git -C "$RUNREPO" rm -q .github/agent-integrator-paths
+printf 'write_paths: ["src/**"]\ndeny_paths: []\n' > "$RUNREPO/.maestro.yml"; git -C "$RUNREPO" add .maestro.yml
 git -C "$RUNREPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m nolist
 reset; lot 20 'src/a.py' ''; run 20
 check "spec-audit's own usage error (no integrator list) is exit 2" eq "$RC" 2
@@ -150,7 +149,7 @@ check "an epic whose lot fetch fails is an error, not a refusal" eq "$RC" 2
 reset; lot 21 'src/a.py' ''; touch "$FIX/21.null"; run 21
 check "a null body is refused as a lot with no Owns, not a crash" eq "$RC" 1
 
-echo "spec-check: foreign sub-issues, as the lane counts them"
+echo "spec-check: foreign sub-issues, as Maestro counts them"
 FOREIGN='{"number":3,"repository_url":"https://api.github.com/repos/other/repo"}'
 HERE_SUBS='{"number":11,"repository_url":"https://api.github.com/repos/acme/widgets"},{"number":12,"repository_url":"https://api.github.com/repos/acme/widgets"}'
 reset; lot 20 'src/a.py' ''; printf '[%s]' "$FOREIGN" > "$FIX/20.subs"; run 20
@@ -180,19 +179,39 @@ check "a quoted task line task_hints cannot see is refused" has "references #14,
 epic 10 yes $'- [ ] #11 first lot\n- [ ] #12 second lot\n- [x] delivered in (#99)'; run 10
 check "a ticked noncanonical item is refused" has "references #99, which is not a task"
 
-echo "spec-check: the allowlist is HEAD's"
+echo "spec-check: the write_paths are HEAD's .maestro.yml"
 reset; lot 20 'src/a.py' ''
 RUNREPO=$TMP/repo3; rm -rf "$RUNREPO"; cp -R "$REPO" "$RUNREPO"
-git -C "$RUNREPO" rm -q .github/agent-allowed-paths
-git -C "$RUNREPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m noallow
+git -C "$RUNREPO" rm -q .maestro.yml
+git -C "$RUNREPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m noconfig
 run 20
-check "an allowlist missing at HEAD is exit 2" eq "$RC" 2
+check "a .maestro.yml missing at HEAD is exit 2" eq "$RC" 2
+check "…naming the file" has ".maestro.yml is not committed at HEAD\\|no committed .maestro.yml"
 unset RUNREPO
-printf 'docs/\n' > "$REPO/.github/agent-allowed-paths"; run 20
-check "an uncommitted allowlist edit does not change the verdict" eq "$RC" 0
+printf 'write_paths: ["docs/**"]\ndeny_paths: []\nepic:\n  integrator_paths: []\n' > "$REPO/.maestro.yml"; run 20
+check "an uncommitted .maestro.yml edit does not change the verdict" eq "$RC" 0
 lot 20 'docs/x.md' ''; run 20
 check "…and a path only the edit grants is still refused" eq "$RC" 1
-git -C "$REPO" checkout -q -- .github/agent-allowed-paths
+git -C "$REPO" checkout -q -- .maestro.yml
+lot 20 'src/a.py' ''; run 20
+check "a lot within write_paths still passes" eq "$RC" 0
+lot 20 'src/AGENTS.md' ''; run 20
+check "a lot owning a deny-core file inside write_paths is refused" eq "$RC" 1
+check "…naming the deny core" has "deny core"
+
+echo "spec-check: a boundary that fails is the environment, not a refusal"
+reset; lot 20 'src/a.py' ''; SCRIPT=$STUB/.github/scripts/spec-check
+stub 'exit 0'
+printf '#!/usr/bin/env bash\necho "boundary: PyYAML is required" >&2; exit 2\n' > "$STUB/.github/agent-write-boundary"; chmod +x "$STUB/.github/agent-write-boundary"
+run 20
+check "a boundary exiting 2 makes spec-check exit 2, not 1" eq "$RC" 2
+check "…saying it is not a refusal" has "not a refusal"
+printf '#!/usr/bin/env bash\necho "boundary: refused" >&2; exit 1\n' > "$STUB/.github/agent-write-boundary"
+run 20
+check "a boundary exiting 1 is a refusal" eq "$RC" 1
+check "…under that lot's number" has "#20: the write boundary refuses"
+cp "$HERE/../agent-write-boundary" "$STUB/.github/"
+unset SCRIPT
 
 echo "spec-check: single issue"
 reset; lot 20 'src/missing.py' ''; run 20

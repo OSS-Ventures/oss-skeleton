@@ -194,19 +194,18 @@ says which.
 
 | Kind | On a sync | In the project |
 | ---- | --------- | -------------- |
-| **owned** — hooks, launchers, agents, skills, the lane's scripts and suites, `.github/scripts/`, `agent-resync.yml`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/`, the skeleton's docs | overwritten | never edited — a fix goes upstream |
-| **rendered** — `gate.yml`, `agent-implement.yml` | regenerated from `.skeleton/templates/` and `.skeleton/project.json` | never edited — see below |
+| **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, `.github/scripts/`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/`, the skeleton's docs | overwritten | never edited — a fix goes upstream |
+| **rendered** — `gate.yml` | regenerated from `.skeleton/templates/` and `.skeleton/project.json` | never edited — see below |
 | **merged** — `.claude/settings.json`, `.codex/rules/default.rules`, `.gitignore` | the skeleton's required entries added, or its marked block replaced; nothing of the project's removed but an entry the skeleton names in `retired.allow`, printed when it goes | the project's, around the skeleton's part |
-| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, the lane's data files, `agent-warmup.yml`, `.maestro.yml` (`docs/agent-loop.md` § An external publisher: `.maestro.yml`) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate | the project's |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.github/agent-migrations`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
 **A project changes its workflows in one file, `.skeleton/project.json`**: edit
-it, run `make skeleton-render`, and commit the file with what it renders. Every
-role's readiness flag is derived from it, never set by hand. A hand edit of a
-rendered workflow fails `make harness`. **A sync that would
-render over a hand-kept `gate.yml` or `agent-implement.yml` refuses**, writing
-nothing: move the file's toolchain steps and grants into `project.json`, diff a
-render against the file, then sync again with `--adopt-rendered`.
+it, run `make skeleton-render`, and commit the file with what it renders. A hand
+edit of the rendered workflow fails `make harness`. **A sync that would render
+over a hand-kept `gate.yml` refuses**, writing nothing: move the file's
+toolchain steps into `project.json`, diff a render against the file, then sync
+again with `--adopt-rendered`.
 
 **Importing into an existing project**, in order. A template copy skips steps
 2, 5 and 6: its `Makefile` already includes `skeleton.mk` and defines
@@ -235,6 +234,14 @@ gained that yours lacks — the sync never writes § Project, so those are yours
 to add. What the sync refuses, what it writes and says, the lock, everything
 `--check` holds and the bounds of `project.json`'s schema: `docs/sync.md`.
 
+**A release that retires files names a group**: the sync refuses until
+`--retire <group>`, deletes the owned files it can prove unchanged, and lists the
+seeded ones for you to delete (`docs/sync.md` § Retiring a file the skeleton used
+to ship). This release's group is `agent-lane`, and `project.json` is migrated to
+schema v2 in the same sync; `docs/agent-loop.md` § Upgrading a synced project is
+the procedure, and ports the lane's lists into `.maestro.yml` before deleting
+them.
+
 ## Docs map
 
 Reference detail lives in `docs/`. `AGENTS.md` stays lean and points here — if a
@@ -248,7 +255,7 @@ section of this file is growing into reference material, it belongs in a doc.
 | `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
 | `docs/lots.md` | The `make lot` hook contract, the lot env file, which env keys are stripped and why, a worked Postgres-per-lot example |
 | `docs/maestro.md` | Onboarding a project onto Maestro, the external publisher: what is shared, and the six steps per project |
-| `docs/agent-loop.md` | The autonomous agent loop: bootstrap, the lane's GitHub App, which job holds which credential, which model runs where, the implementers, epic mode, review before publish, the migration check, keeping lane pull requests current, caps, token rotation, what is deliberately not guarded |
+| `docs/agent-loop.md` | Maestro and `.maestro.yml`: the one source of the path lists, the write boundary `/specify` runs, append-only migration directories, epic mode's integrator files, closing issues after a merge, upgrading a project off the retired `agent:go` lane and what that gave up |
 | `docs/sync.md` | What `.skeleton/sync` writes and refuses, the lock, what `--check` holds, the `.gitignore` block, the bounds of `project.json` |
 | `docs/terraform.md` | How `tf-apply` works, what it refuses, what Terraform covers on its own, and the cleartext plans it keeps and reaps |
 
@@ -308,13 +315,13 @@ non-trivial code.
 **A feature that will be built in lots goes through the `specify` skill**
 (`/specify`, `.claude/skills/specify/`): brainstorm, the plan in lots, the Codex
 challenge, then a fresh sub-agent auditing that nothing the human asked for was
-dropped, then the epic and one issue per lot in the brief the agent lane
-accepts, labelled `epic` and `lot` — refused before the first is filed when two
-lots own a common file, which the lane would refuse too, or when a brief names a
+dropped, then the epic and one issue per lot in the brief Maestro accepts,
+labelled `epic` and `lot` — refused before the first is filed when two
+lots own a common file, which Maestro would refuse too, or when a brief names a
 file or an `exists:` symbol the default branch lacks (`.github/scripts/spec-audit`) — then a second fresh
 sub-agent, the built-in read-only `Plan` on Sonnet, auditing the issues as
 filed against the human's own words, and a question whether to apply
-`agent:go`, which it never applies unasked. Every decision in the plan was already the
+`maestro:go`, which it never applies unasked. Every decision in the plan was already the
 human's while brainstorming, so filing it needs no second sign-off; the label
 does, because it spends model time on the body as it stands. The audit is not
 the challenge: the challenge attacks the design, the audit checks the plan
@@ -641,7 +648,7 @@ happen to every issue the merge touched, and only the first by itself:
   Read the issue against what actually shipped, not how done the work feels —
   fully delivered → close it; work remaining → leave it open. A `Closes` that
   should have been a `Refs` shuts a live plan with no warning: reopening it is
-  part of this step. On a lane pull request the keyword is the lane's
+  part of this step. On a Maestro pull request the closing lines are Maestro's
   (`docs/agent-loop.md` § Closing the issue); reopening one it got wrong is
   still yours.
 - **Its checklist.** Tick the tasks the PR's body named (step 9), and only those.
@@ -684,7 +691,7 @@ repo cares most about preventing.
 **Two files, two owners.** The `Makefile` is the project's: `PARALLEL` and the
 step targets below, each a placeholder until filled in. It includes
 `skeleton.mk`, which is the skeleton's and holds the machinery — `all`,
-`gate-ready`, `gate-targets`, `gate-unit`, `doctor`, `help`, `harness`, `harness-linux`,
+`gate-ready`, `doctor`, `help`, `harness`, `harness-linux`,
 `skeleton-render`, the `lot` targets of step 1 and the two repository checks
 below — so a sync updates it without touching a project command.
 
@@ -694,14 +701,14 @@ below — so a sync updates it without touching a project command.
 | Types    | `make types`                   |
 | Tests    | `make test`                    |
 | Coverage | `make coverage`                |
-| IaC      | `make iac` — `terraform fmt -check -recursive` only, and a missing terraform CLI fails it: a warning exits 0, so CI's job and the lane's per-target runner report green over a check that never ran. `validate` needs `init`, which downloads providers, so it stays out of the gate (§ Infrastructure) |
-| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the regression suite as `HARNESS_SHARDS` shards (default 4; a whole number from 1 to 999 or refused, and no more than the suite has tests, or the surplus shards fail), the Python the skeleton owns — `.py` files and python-shebang scripts, by its lock or manifest, never the project's own — under ruff's default rules when `ruff` is on `PATH` or `HARNESS_RUFF` names one — CI and the `harness-linux` image install a pinned one there — a skip line when neither; native, and the target CI's `harness` job runs |
+| IaC      | `make iac` — `terraform fmt -check -recursive` only, and a missing terraform CLI fails it: a warning exits 0, so CI's job reports green over a check that never ran. `validate` needs `init`, which downloads providers, so it stays out of the gate (§ Infrastructure) |
+| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the Python the skeleton owns — `.py` files and python-shebang scripts, by its lock or manifest, never the project's own — under ruff's default rules when `ruff` is on `PATH` or `HARNESS_RUFF` names one — CI and the `harness-linux` image install a pinned one there — a skip line when neither; native, and the target CI's `harness` job runs |
 | Harness under Linux | `make harness-linux` — `make harness` natively on a Linux host, and elsewhere in a digest-pinned `ubuntu:24.04` container: Docker required on a Mac, a refusal without it |
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
 | Help     | `make help` — not part of the gate: lists every target with a `## target: description` comment, in `skeleton.mk` and the `Makefile` |
-| Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` and `agent-implement.yml` from `.skeleton/project.json` (§ Port the skeleton into a project); `make harness` fails while they differ from what it renders |
+| Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` from `.skeleton/project.json` (§ Port the skeleton into a project); `make harness` fails while it differs from what it renders |
 | **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness under Linux as shipped |
 
 `Tests` is absent from `make all` on purpose: `Coverage` runs the same suite with
@@ -715,8 +722,8 @@ never falls back to the native run, which would report green over the check that
 did not run (`docs/decisions.md`).
 
 **A silent harness is not a hung one.** One `make harness-linux` on
-2026-10-14 (Apple-silicon Mac, Docker) printed 195s for its slowest suite,
-`AGENT_REGRESSIONS_SHARD=0/4 python3 .github/workflows/agent-regressions.test.py`.
+2026-10-15 (Apple-silicon Mac, Docker) printed 92s for its slowest suite,
+`bash .skeleton/sync.test.sh`.
 While the suites run, `run-parallel` prints a progress line to stderr every
 `RUN_PARALLEL_PROGRESS` seconds (default 60, `0` for none). An interrupted
 `make harness` keeps its logs and prints their directory, except off Linux,
@@ -742,9 +749,8 @@ which answers only whether a gate target, or one it reaches, is still a
 placeholder, read off make's own rule database (`make -pq`, which runs no
 recipe). CI reads a `gate-ready` refusal as "unfilled, skip", so a broken
 `PARALLEL` is left to `make all`, and CI goes red on it, never green. Put what the gate needs in
-`PARALLEL`, never in an extension of `all` itself — the lane's final gate runs
-one runner per target `PARALLEL` lists (`docs/agent-loop.md` § The final gate,
-on the default branch being published) and would not run the extension. Move a
+`PARALLEL`, never in an extension of `all` itself — `gate-ready` reads
+`PARALLEL`, so an extension runs unchecked for placeholders. Move a
 target out of `PARALLEL` the moment it contends for a real resource — a fixed
 port, a test database, a shared build directory, a lockfile: an intermittent
 gate is worse than a slow one. A parallel failure reports every broken target
@@ -811,7 +817,7 @@ Rules:
   machine and fails on the next.
 - Coverage is a floor, not a target. 80% of meaningless assertions is 0%.
 - **Code and tests behave identically on arm64 and amd64.** Every runner in
-  `gate.yml` and the lane is `ubuntu-latest`, amd64; an Apple-silicon Mac runs
+  `gate.yml` is `ubuntu-latest`, amd64; an Apple-silicon Mac runs
   arm64, and so does `make harness-linux` there, since its container is
   native. A test green on one has not run on the other. Floating point is
   where they part: a compiler may fuse `x*y + z` into one FMA instruction on
@@ -1301,11 +1307,7 @@ also why this repo does not drive Codex over MCP at all.
 the skeleton's rules between `# skeleton:begin` and `# skeleton:end`, which the
 sync replaces, and the project's own below the end marker. **Keep the project's
 half in step with its own `permissions.allow`** — a permission granted on one
-side and not the other is a mystery stall for whichever agent lacks it. The CI
-lane's grants are a different list, `.skeleton/project.json`'s
-`command_permissions`, rendered into the lane's workflows only: a grant given to
-the lane never widens what a local session auto-approves until it is added to
-both files by hand. `.codex/` carries **no hooks**: a project-level
+side and not the other is a mystery stall for whichever agent lacks it. `.codex/` carries **no hooks**: a project-level
 `.codex/hooks.json` is silently inert.
 
 ### Plan challenge — automatic, every plan
@@ -1466,77 +1468,49 @@ not by editing the script.
 
 ## Autonomous agent
 
-One labelled issue becomes one pull request, opened in CI, never merged. The
-mechanism is `.github/workflows/agent-implement.yml`; `docs/agent-loop.md` is
-the operational detail — bootstrap, credentials, models, implementers, epic
-mode, review before publish, caps, token rotation. This section is the contract.
+`maestro:go` on an issue has Maestro (`OSS-Ventures/oss-maestro`) build it and
+open a pull request, which it never merges; onboarding a project is
+`docs/maestro.md`. `.maestro.yml` is the only source of what a run may write
+(`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists). This
+section is the contract this repo holds a brief and a run to.
 
-**`agent:go` is the only authorisation to write code.** The workflow requires
-three things together: the label, `issue.user.type == 'User'` so a bot-authored
-issue must be re-authored by a human to run, and `sender.type == 'User'` so an
-automation with `issues: write` cannot apply the label on a human's issue. That
-is what stops repository content — a fixture, a vendored doc, a merged outside
-contribution — being laundered into an issue body and executed.
+**`maestro:go` is the human's authorisation of an issue body as it stands.**
+Maestro freezes the body when the label lands, so `/specify` asks before applying
+it and edits through `.github/scripts/issue-edit`, which refuses while a run
+holds the issue.
 
-**Everything is decided before any model runs**, by a first job, `route`, that
-runs no model and no project code; a refusal there is reported on the issue as
-costing no model time. **The lane refuses to start until the project gate is
-filled in** (`make gate-ready`), so this skeleton, whose gate is placeholders by
-design, cannot run its own lane. The lane pushes as a GitHub App of the
-project's own, so its pull requests get CI like a human's: `route` refuses
-before any model while the `AGENT_APP_CLIENT_ID` variable is empty or the
-`agent-lane` environment is missing or misshapen, but a missing installation or
-key fails only at the mint, after the model (`docs/agent-loop.md` § The GitHub
-App).
-
-**Nothing is published before it is reviewed, refereed and gated**: two
-reviewers of two model families, a referee that settles every finding, a script
-— never the referee — deciding whether another cycle is owed, and a final gate
-running `gate.yml`'s commands on the exact tree and parent to be published
-(`docs/agent-loop.md` § Review before publish). **The pull request opens ready
-only when all of that completed**; otherwise it opens as a draft that says why,
-and promoting it is the human's.
-
-### An `agent:go` issue is a lot brief, plus its tests
+### A `maestro:go` issue is a lot brief, plus its tests
 
 The five fields of step 2's lot brief — the goal, the files it owns, the files
-it may read, the seams it must honour, the tests it must land — plus:
+it may read, the seams it must honour, the tests it must land — plus, as
+`/specify` writes them and Maestro checks at admission (`docs/maestro.md`):
 
 - **`## Tests to land`, naming actual cases.** No section, or one with nothing
-  under it, and the workflow stops and comments. It does not guess.
+  under it, and Maestro refuses the issue before any spend.
 - **`## Reproduction`, exactly, when the change fixes a bug.** That heading with
-  content under it owes a RED run: the bug reproduced as a failing test first,
-  the run written to `.agent/red-run.txt` with its command and exit status. A
+  content under it owes a RED run: the bug reproduced as a failing test first. A
   heading that only resembles it (`## Repro`, `### Reproduction`, `## Steps to
-  reproduce`), an empty section, or more than one is refused before any spend.
-  The one exception is step 9's French block, whose `### Reproduction` mirrors
-  an English `## Reproduction` that has content (`docs/agent-loop.md` § The
-  issue contract). Whether a RED run is owed is the human's: nothing the model
+  reproduce`), or a second one, is refused. The one exception is step 9's
+  French block, whose `### Reproduction` mirrors an English `## Reproduction`
+  that has content. Whether a RED run is owed is the human's: nothing the model
   writes switches it off.
-
-The model picks the commit type, in `.agent/commit-type`, and the type grants
-nothing. No change-class label is read any more: what a class once obliged —
-production code untouched, test contents unchanged, coverage risen, the input
-that must remain allowed — is the reviewer's to check.
 
 **An epic is built by the same label.** An issue with GitHub sub-issues, or
 titled `epic:` with a `## Tasks` checklist of `#n` lines, builds every ready lot
 it names, in waves, as one pull request; each lot is its own issue carrying the
-brief above plus `### Owns`, and the epic's body carries no `## Reproduction`.
-**One `agent:go` issue is one pull request; a plan spanning several pull
-requests is an epic** (`docs/agent-loop.md` § Epic mode, which also says why
-its lots share one checkout).
+brief above plus `### Owns`, and the epic's body carries no `## Reproduction`
+(`docs/agent-loop.md` § Epic mode). **One `maestro:go` issue is one pull
+request; a plan spanning several pull requests is an epic.**
 
-**In a lane pull request, only the lane's own lines close an issue**
-(`docs/agent-loop.md` § Closing the issue); after any merge,
-`close-done-issues.yml` closes what GitHub's own keywords miss
-(`docs/agent-loop.md` § After the merge).
+**On a Maestro pull request the closing lines are Maestro's**, and after any
+merge `close-done-issues.yml` closes what GitHub's own keywords miss
+(`docs/agent-loop.md` § Closing the issue).
 
 ### Before a bot pull request merges
 
-- **Merging is the human's**, as for any pull request (step 10). The lane's
-  `Closes` lines take effect only through that merge, so reading them is part of
-  deciding it.
+- **Merging is the human's**, as for any pull request (step 10). The pull
+  request's `Closes` lines take effect only through that merge, so reading them
+  is part of deciding it.
 - **A green gate on a bot pull request is not evidence.** The agent writes the
   tests, and a test runner's configuration lives in the test root it may write
   — a three-line `conftest.py` makes a failing suite exit 0. Read the test and
@@ -1544,48 +1518,29 @@ its lots share one checkout).
 - **A bot pull request on any row of the § full-review threshold, size rows
   included, and every epic's assembled diff, gets a `full-review` before it
   merges**, driven by a human: the agent wrote its own tests, so a size row
-  that only offers on a human's change runs on a bot's.
-  Review before publish approximates one and does not count as one, though its
-  synthesis comment is where that review starts.
-
-Which half of the contract the workflow enforces and which it leaves to the
-reviewer, what a bot pull request carries, when it opens as a draft, and which
-pipeline steps it skips and what replaces each: `docs/agent-loop.md` § What the
-workflow enforces, and what it leaves to the reviewer.
+  that only offers on a human's change runs on a bot's. The review Maestro runs
+  before it publishes is where that review starts, and does not count as one.
 
 ### The write boundary
 
-**The lane may write only what `.github/agent-allowed-paths` grants**, and that
-file ships empty: a fresh clone's agent can write nothing until the project
-fills in its own source and test roots. On top of it sits a deny core no
-allowlist can grant — at the root, the gate (`Makefile` and its shadows,
-`skeleton.mk`, `.skeleton/`) and the external publisher's `.maestro.yml`; at
-every depth, what steers git, CI or an agent
-(`.gitattributes`, `AGENTS.md`, `CLAUDE.md` and their override siblings,
-`.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/`, OpenCode's
-config) — the leading dot required, so an ordinary `src/claude/` package is
-untouched. Both tiers compare NFKC-then-casefolded, and without `python3` the
-boundary refuses every patch. **`.github/agent-denied-names` is the project's
-own list** of names refused at any depth, edited by a human, and fail-closed if
-missing or malformed. **Every writer is told the boundary before it writes**:
-the implementers, the referees and the conflict resolution read it as
-`agent-write-boundary --print` renders it, and a change a forbidden file needs
-is named, never made. That page guards nothing; the check at `publish` is the
-boundary.
+**A run may write only what `.maestro.yml`'s `write_paths` grants**, and
+`deny_paths` wins over it, by Maestro's matching rules; `write_paths` ships unfilled and
+`deny_paths` ships filled with the core names, so a fresh clone's run can write
+nothing until the project fills in its source and test roots. `.github/agent-write-boundary` answers "will Maestro refuse these
+paths?" for `/specify` and `make spec-check`, with a built-in core unioned with
+`deny_paths` that no config can grant: at the root, the gate (`Makefile` and its
+shadows, `skeleton.mk`, `.skeleton/`) and `.maestro.yml`; at every depth, what
+steers git, CI or an agent (`.gitattributes`, `AGENTS.md`, `CLAUDE.md` and their
+override siblings, `.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/`,
+OpenCode's config) — the leading dot required, so an ordinary `src/claude/`
+package is untouched. Names compare NFKC-then-casefolded, and the boundary fails
+closed: a config it cannot read, or a missing PyYAML, is exit 2, never a pass.
 
-**Every guard is read from `PARENT`, the commit the patch is built on — never
-from the event's checkout.** `PARENT` is the parent the review gated on: the
-default branch as `final-verify` fetched it after the model ran, or, in a
-degraded run whose synthesis says so, the event's own commit. `publish` moves it
-to the default branch as `publish` fetched it only when the gated parent's
-`.github/workflows/` differs there, or the patch's migrations were renumbered
-onto it — and the pull request is then a draft saying no gate ran on that tree.
-So the default branch must carry the boundary, `agent-allowed-paths`,
-`agent-denied-names`, `agent-migration-check` and `agent-migrations`, or every
-publish refuses. The exact tiers and why each entry is on them:
-`docs/agent-loop.md` § The write boundary, and why the patch is never applied
-to the worktree. The suite holding the workflows to this: `docs/agent-loop.md`
-§ The structural suite; the escapes that shaped both: `docs/decisions.md`.
+**Maestro's publisher knows only `deny_paths`**, so
+`.github/scripts/maestro-config-check`, run by `make harness`, requires every core
+name there. The migration checks are `publish_checks`, which Maestro runs from the
+default branch's tree, never the candidate's (`docs/agent-loop.md` § Append-only
+migration directories). The escapes that shaped these: `docs/decisions.md`.
 
 ## Keeping this file current
 

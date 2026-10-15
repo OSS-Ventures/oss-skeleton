@@ -403,9 +403,9 @@ check "no target at all is refused" '[ $rc -ne 0 ]'
 # A skeleton whose manifest carries the three generated kinds. The renderer is
 # the real one (frozen, stdlib only); the two merge helpers are stubs keeping
 # the frozen CLIs and logging every call, since their own lots test them.
-PH_JSON='{"version": 1, "toolchain": {"profiles": {"base": []}}}'
-FILLED_JSON='{"version": 1, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
-GATE_ONLY_JSON='{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"name": "Fixtures", "run": ["make fx"]}]}}}'
+PH_JSON='{"version": 2, "toolchain": {"profiles": {"base": []}}}'
+FILLED_JSON='{"version": 2, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}]}}}'
+GATE_ONLY_JSON='{"version": 2, "toolchain": {"profiles": {"base": [], "gate": [{"name": "Fixtures", "run": ["make fx"]}]}}}'
 STUB_LOG=$TMP/helpers.log; export STUB_LOG
 
 write_helper_stubs() {  # <dir>
@@ -444,7 +444,7 @@ make_gen_skeleton() {
     mkdir -p "$s/.skeleton/templates/wf" "$s/.claude" "$s/.codex/rules"
     cp "$ROOT/.skeleton/render" "$s/.skeleton/render"
     write_helper_stubs "$s/.skeleton"
-    printf 'name: a\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
+    printf 'name: a\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
     printf '%s\n' "$PH_JSON" > "$s/.skeleton/project.json"
     printf '{"skeleton": "settings"}\n' > "$s/.claude/settings.json"
     printf '{"permissions": {"ask": ["Bash(terraform apply:*)"]}}\n' > "$s/.skeleton/required-settings.json"
@@ -479,7 +479,7 @@ check "after that git mv, the merged file syncs" '[ $rc -eq 0 ] && git -C "$TMP/
 make_gen_skeleton; make_project; : > "$STUB_LOG"
 SYNC "$TMP/proj"; rc=$?
 check "a rendered output is written on a first sync" \
-    '[ $rc -eq 0 ] && grep -q "AGENT_TOOLCHAIN: \"placeholder\"" "$TMP/proj/wf/a.yml"'
+    '[ $rc -eq 0 ] && grep -qx "name: a" "$TMP/proj/wf/a.yml" && ! grep -q "make " "$TMP/proj/wf/a.yml"'
 check "and project.json is seeded from the skeleton" 'cmp -s "$TMP/skel/.skeleton/project.json" "$TMP/proj/.skeleton/project.json"'
 check "the lock records the rendered output" 'grep -q " wf/a.yml$" "$TMP/proj/.skeleton/lock"'
 check "an absent settings file is created through the merge helper" \
@@ -510,12 +510,12 @@ check "--check passes after a re-render, before any new sync" '[ $rc -eq 0 ]'
 git -C "$TMP/proj" checkout -q -- wf/a.yml
 SYNC "$TMP/proj"; rc=$?
 check "a sync regenerates the rendered output from the project's config" \
-    '[ $rc -eq 0 ] && grep -q "AGENT_TOOLCHAIN: \"configured\"" "$TMP/proj/wf/a.yml"'
+    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/wf/a.yml"'
 commit_all "$TMP/proj"
-printf 'name: a v2\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+printf 'name: a v2\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
 SYNC "$TMP/proj"; rc=$?
 check "a template change upstream is regenerated, keeping the project's values" \
-    '[ $rc -eq 0 ] && grep -q "name: a v2" "$TMP/proj/wf/a.yml" && grep -q configured "$TMP/proj/wf/a.yml"'
+    '[ $rc -eq 0 ] && grep -q "name: a v2" "$TMP/proj/wf/a.yml" && grep -q "make deps" "$TMP/proj/wf/a.yml"'
 commit_all "$TMP/proj"
 
 # A hand edit of a rendered file is drift, named with the way out.
@@ -561,13 +561,13 @@ git -C "$TMP/proj" checkout -q -- .
 
 # A project.json that is not valid schema v1: refused, naming it, nothing written.
 make_gen_skeleton; make_project
-mkdir -p "$TMP/proj/.skeleton" && printf '{"version": 2}\n' > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+mkdir -p "$TMP/proj/.skeleton" && printf '{"version": 3}\n' > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "an invalid project.json is refused, naming it" '[ $rc -ne 0 ] && grep -q ".skeleton/project.json" "$TMP/out" && grep -q "version" "$TMP/out"'
 check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/wf" ]'
 printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
-check "a valid one goes through" '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
+check "a valid one goes through" '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/wf/a.yml"'
 
 # A helper refusing the project's file refuses the sync, before any write.
 make_project
@@ -688,8 +688,8 @@ rm -rf "$TMP/shallow" && git clone -q --depth 1 "file://$TMP/skel" "$TMP/shallow
 "$TMP/shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "from a shallow skeleton checkout the refusal says the history scan was incomplete" \
     '[ $rc -ne 0 ] && grep -q "shallow" "$TMP/out" && grep -q -- "--adopt-rendered" "$TMP/out" && ! grep -q "was edited here" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
-check "and it still warns that adopting would drop the file's toolchain steps and grants" \
-    'grep -q "toolchain steps or grants" "$TMP/out"'
+check "and it still warns that adopting would drop the file's toolchain steps it carries" \
+    'grep -q "toolchain steps it carries" "$TMP/out"'
 rm -rf "$TMP/shallow"
 mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$PH_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
@@ -699,7 +699,7 @@ check "a placeholder project.json is refused too" '[ $rc -ne 0 ] && grep -q "our
 git -C "$TMP/proj" branch -q nothing-installed
 "$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "--adopt-rendered with a project.json that installs nothing regenerates it" \
-    '[ $rc -eq 0 ] && grep -q "AGENT_TOOLCHAIN: \"placeholder\"" "$TMP/proj/wf/a.yml"'
+    '[ $rc -eq 0 ] && grep -qx "name: a" "$TMP/proj/wf/a.yml" && ! grep -q "make " "$TMP/proj/wf/a.yml"'
 git -C "$TMP/proj" reset -q --hard nothing-installed && git -C "$TMP/proj" clean -qfd
 printf '%s\n' "$GATE_ONLY_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
@@ -708,7 +708,7 @@ check "a project.json filling only the gate profile counts as filled in the refu
 git -C "$TMP/proj" branch -q gate-only
 "$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "--adopt-rendered with a gate-only project.json regenerates it" \
-    '[ $rc -eq 0 ] && grep -q "AGENT_TOOLCHAIN: \"configured\"" "$TMP/proj/wf/a.yml"'
+    '[ $rc -eq 0 ] && grep -q "make fx" "$TMP/proj/wf/a.yml"'
 git -C "$TMP/proj" reset -q --hard gate-only && git -C "$TMP/proj" clean -qfd
 # Without a project.json of the project's own, the flag has nothing to consent to.
 git -C "$TMP/proj" rm -q .skeleton/project.json && commit_all "$TMP/proj"
@@ -726,7 +726,7 @@ check "and the hand-kept file and the tree are untouched" \
     '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "our own" "$TMP/proj/wf/a.yml"'
 check "and the refusal does not call project.json absent" '! grep -q "absent or a placeholder" "$TMP/out"'
 "$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
-check "--adopt-rendered with a filled project.json regenerates it" '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
+check "--adopt-rendered with a filled project.json regenerates it" '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/wf/a.yml"'
 check "and it names the file it adopted" \
     'grep -qxF "sync: wf/a.yml: hand-kept, replaced by what .skeleton/project.json renders" "$TMP/out"'
 # A rendered file the lock knows is regenerated without the flag, hand edit and all.
@@ -734,14 +734,14 @@ commit_all "$TMP/proj"
 printf '# local\n' >> "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "a locked rendered file is regenerated without the flag" \
-    '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml" && ! grep -q "# local" "$TMP/proj/wf/a.yml"'
+    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/wf/a.yml" && ! grep -q "# local" "$TMP/proj/wf/a.yml"'
 # …and so is one still holding the skeleton's bytes, with a filled project.json.
 make_project
 mkdir -p "$TMP/proj/wf" "$TMP/proj/.skeleton" && cp "$TMP/skel/wf/a.yml" "$TMP/proj/wf/a.yml"
 printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "skeleton bytes are regenerated from a filled project.json without the flag" \
-    '[ $rc -eq 0 ] && grep -q configured "$TMP/proj/wf/a.yml"'
+    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/wf/a.yml"'
 # Allowed without project.json: the file is still the skeleton's own bytes.
 make_project
 mkdir -p "$TMP/proj/wf" && cp "$TMP/skel/wf/a.yml" "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
@@ -752,10 +752,10 @@ check "a file still holding the skeleton's bytes is not refused" '[ $rc -eq 0 ]'
 # regenerated without the flag. One edited byte, and it is the project's.
 make_gen_skeleton; make_project
 mkdir -p "$TMP/proj/wf" && cp "$TMP/skel/wf/a.yml" "$TMP/proj/wf/a.yml" && commit_all "$TMP/proj"
-printf 'name: a later\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"
+printf 'name: a later\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"
 "$TMP/skel/.skeleton/render" --template-dir "$TMP/skel/.skeleton/templates" --config "$TMP/skel/.skeleton/project.json" --output-dir "$TMP/skel"
 commit_all "$TMP/skel"
-printf 'name: a latest\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"
+printf 'name: a latest\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"
 "$TMP/skel/.skeleton/render" --template-dir "$TMP/skel/.skeleton/templates" --config "$TMP/skel/.skeleton/project.json" --output-dir "$TMP/skel"
 commit_all "$TMP/skel"
 git -C "$TMP/proj" branch -q pristine
@@ -779,13 +779,13 @@ sed -i.bak '/^seeded wf\/a.yml$/d' "$s/.skeleton/manifest" && rm "$s/.skeleton/m
 mkdir -p "$s/.skeleton/templates/wf" "$s/.claude" "$s/.codex/rules"
 cp "$ROOT/.skeleton/render" "$s/.skeleton/render"; write_helper_stubs "$s/.skeleton"
 printf '{"permissions": {"ask": ["Bash(terraform apply:*)"]}}\n' > "$s/.skeleton/required-settings.json"
-printf 'name: a\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
+printf 'name: a\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$s/.skeleton/templates/wf/a.yml"
 printf '%s\n' "$PH_JSON" > "$s/.skeleton/project.json"
 printf 'seeded .skeleton/project.json\nrendered wf/a.yml\n' >> "$s/.skeleton/manifest"
 "$s/.skeleton/render" --template-dir "$s/.skeleton/templates" --config "$s/.skeleton/project.json" --output-dir "$s"
 commit_all "$s"
 SYNC "$TMP/proj"; rc=$?
-check "a file holding the last synced skeleton's seeded bytes is regenerated" '[ $rc -eq 0 ] && grep -q placeholder "$TMP/proj/wf/a.yml"'
+check "a file holding the last synced skeleton's seeded bytes is regenerated" '[ $rc -eq 0 ] && grep -qx "name: a" "$TMP/proj/wf/a.yml" && ! grep -q "make " "$TMP/proj/wf/a.yml"'
 
 # Manifest consistency: a rendered output with no seeded project.json would be
 # rendered from a config the project never gets.
@@ -797,11 +797,74 @@ make_gen_skeleton; printf 'rendered wf/none.yml\n' >> "$TMP/skel/.skeleton/manif
 SYNC "$TMP/proj"; rc=$?
 check "a rendered output with no template is refused" '[ $rc -ne 0 ] && grep -q "wf/none.yml" "$TMP/out"'
 
+# --- project.json schema v1 is migrated to v2, as a generated write ----------
+# The lane's keys go, the rest is the project's. The migration is the
+# renderer's (`render migrate`), generated before any write and staged like the
+# other generated files.
+V1_LANE='{"version": 1, "toolchain": {"profiles": {"base": [{"name": "Install", "run": ["make deps"]}], "implementer": [{"run": ["x"]}], "opencode": [], "referee": []}}, "command_permissions": {"test": ["make test"]}}'
+make_gen_skeleton; make_project
+printf '%s\n' "$FILLED_JSON" > "$TMP/v2-equivalent.json"
+mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' "$V1_LANE" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a v1 project.json with the lane's keys is migrated by a sync" \
+    '[ $rc -eq 0 ] && grep -q "\"version\": 2" "$TMP/proj/.skeleton/project.json" && ! grep -q "command_permissions\|implementer\|opencode\|referee" "$TMP/proj/.skeleton/project.json"'
+check "git status shows the rewritten file as modified" \
+    'git -C "$TMP/proj" status --short | grep -q "^ M .skeleton/project.json$"'
+check "the report names the rewrite and each of the four removed keys" \
+    'grep -q "sync: .skeleton/project.json: schema v1 rewritten to v2" "$TMP/out" && grep -q "removed command_permissions" "$TMP/out" && grep -q "removed toolchain.profiles.implementer" "$TMP/out" && grep -q "removed toolchain.profiles.opencode" "$TMP/out" && grep -q "removed toolchain.profiles.referee" "$TMP/out"'
+rm -rf "$TMP/eq-out"; mkdir -p "$TMP/eq-out"
+"$TMP/skel/.skeleton/render" --template-dir "$TMP/skel/.skeleton/templates" --config "$TMP/v2-equivalent.json" --output-dir "$TMP/eq-out"
+check "the rendered output is what the v2 equivalent renders" 'cmp -s "$TMP/eq-out/wf/a.yml" "$TMP/proj/wf/a.yml"'
+CHECK; rc=$?
+check "--check is green after the migration" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a second sync prints no migration line and changes nothing" \
+    '[ $rc -eq 0 ] && ! grep -q "schema v1 rewritten" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+printf '%s\n' "$V1_LANE" > "$TMP/proj/.skeleton/project.json"
+CHECK; rc=$?
+check "a v1 file restored by hand makes --check fail, naming project.json" \
+    '[ $rc -ne 0 ] && grep -q "project.json" "$TMP/out"'
+git -C "$TMP/proj" checkout -q -- .skeleton/project.json
+
+make_gen_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton" && printf '%s\n' '{"version": 1, "toolchain": {"profiles": {"base": []}}, "extra": 1}' > "$TMP/proj/.skeleton/project.json"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a v1 file with an unknown top-level key is refused, naming it" \
+    '[ $rc -ne 0 ] && grep -q "not valid schema v1 or v2" "$TMP/out" && grep -q "extra" "$TMP/out"'
+check "and nothing was written, the file untouched" \
+    '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/wf" ] && grep -q "\"version\": 1" "$TMP/proj/.skeleton/project.json"'
+
+make_gen_skeleton; make_project
+mkdir -p "$TMP/proj/wf" "$TMP/proj/.skeleton" && printf 'name: a\nsteps: our own toolchain\n' > "$TMP/proj/wf/a.yml"
+printf '%s\n' "$V1_LANE" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --adopt-rendered "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "--adopt-rendered with a v1 file migrates it, then adopts what the migrated file renders" \
+    '[ $rc -eq 0 ] && grep -q "make deps" "$TMP/proj/wf/a.yml" && grep -q "\"version\": 2" "$TMP/proj/.skeleton/project.json" && grep -q "schema v1 rewritten" "$TMP/out" && grep -qxF "sync: wf/a.yml: hand-kept, replaced by what .skeleton/project.json renders" "$TMP/out"'
+
+make_gen_skeleton; make_project
+SYNC "$TMP/proj"; rc=$?
+check "an absent project.json is seeded as v2, with no migration line" \
+    '[ $rc -eq 0 ] && grep -q "\"version\": 2" "$TMP/proj/.skeleton/project.json" && ! grep -q "schema v1 rewritten" "$TMP/out"'
+commit_all "$TMP/proj"
+printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && RERENDER && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a v2 project syncs with no project.json line and no change to it" \
+    '[ $rc -eq 0 ] && ! grep -q "schema v1 rewritten" "$TMP/out" && ! grep -q "project.json" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain -- .skeleton/project.json)" ]'
+
+make_gen_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton" "$TMP/elsewhere-pj" && printf '%s\n' "$V1_LANE" > "$TMP/elsewhere-pj/project.json"
+ln -s ../../elsewhere-pj/project.json "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a symlinked v1 project.json is refused before the migration writes, the target untouched" \
+    '[ $rc -ne 0 ] && grep -q symlink "$TMP/out" && grep -q "\"version\": 1" "$TMP/elsewhere-pj/project.json"'
+
 # A move failing half-way: the moves already made are undone, nothing is left.
 make_gen_skeleton; make_project
 SYNC "$TMP/proj"; commit_all "$TMP/proj"
 printf 'echo hook v9\n' > "$TMP/skel/tools/hook.sh"
-printf 'name: a v9\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+printf 'name: a v9\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
 FAILMV=$TMP/failmv; mkdir -p "$FAILMV"
 printf '#!/bin/sh\nfor a in "$@"; do case "$a" in */new/wf/a.yml) exit 1 ;; esac; done\nexec /bin/mv "$@"\n' > "$FAILMV/mv" && chmod +x "$FAILMV/mv"
 PATH=$FAILMV:$PATH "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
@@ -818,7 +881,7 @@ check "the same sync goes through once moves work" '[ $rc -eq 0 ] && grep -q "ho
 make_gen_skeleton; make_project
 SYNC "$TMP/proj"; commit_all "$TMP/proj"
 printf 'echo hook v9\n' > "$TMP/skel/tools/hook.sh"
-printf 'name: a v9\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+printf 'name: a v9\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
 FAILRST=$TMP/failrst; mkdir -p "$FAILRST"
 printf '#!/bin/sh\n[ "$1" = -f ] && shift\ncase "$1" in */new/wf/a.yml|*/old/tools/hook.sh) exit 1 ;; esac\nexec /bin/mv -f "$@"\n' > "$FAILRST/mv" && chmod +x "$FAILRST/mv"
 PATH=$FAILRST:$PATH "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
@@ -851,7 +914,7 @@ check "a path two owned patterns match is synced" '[ $rc -eq 0 ] && grep -q "hoo
 check "and locked once" '[ "$(grep -c " tools/hook.sh$" "$TMP/proj/.skeleton/lock")" -eq 1 ]'
 commit_all "$TMP/proj"
 printf 'echo hook v9\n' > "$TMP/skel/tools/hook.sh"
-printf 'name: a v9\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+printf 'name: a v9\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
 PATH=$FAILMV:$PATH "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "a later failed move restores a path two patterns match" \
     '[ $rc -ne 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "hook v1" "$TMP/proj/tools/hook.sh"'
@@ -1049,7 +1112,7 @@ check "while an edited seeded file still is (must remain allowed)" 'review_lists
 make_gen_skeleton
 sed -i.bak '/^rendered wf\/a.yml$/d' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"; commit_all "$TMP/skel"
 make_project; mkdir -p "$TMP/proj/.skeleton"
-printf '{"version": 2}\n' > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
+printf '{"version": 3}\n' > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
 check "an invalid project.json is still listed for a hand diff" '[ $rc -eq 0 ] && review_lists .skeleton/project.json'
 printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json" && commit_all "$TMP/proj"
@@ -1158,7 +1221,7 @@ printf '%s\n' "$FILLED_JSON" > "$TMP/proj/.skeleton/project.json"; RERENDER
 printf '# by hand\n' >> "$TMP/proj/wf/a.yml"
 printf '#!/bin/sh\ntouch "%s/ran"\nexit 0\n' "$TMP" > "$TMP/proj/.skeleton/render"; commit_all "$TMP/proj"
 rm -f "$TMP/ran"
-printf 'name: a v3\nenv:\n  # oss-skeleton:insert flag-toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
+printf 'name: a v3\nenv:\n  # oss-skeleton:insert toolchain-gate\n' > "$TMP/skel/.skeleton/templates/wf/a.yml"; commit_all "$TMP/skel"
 SYNC "$TMP/proj"; rc=$?
 check "a sync never runs the project's own renderer" '[ $rc -eq 0 ] && [ ! -e "$TMP/ran" ]'
 check "and a hand edit of a rendered output is put back" '! grep -q "by hand" "$TMP/proj/wf/a.yml" && grep -q "name: a v3" "$TMP/proj/wf/a.yml"'
@@ -1251,8 +1314,33 @@ fresh_proj; printf 'local\n' >> "$TMP/proj/tools/old.sh"; commit_all "$TMP/proj"
 SYNC --retire g "$TMP/proj"; rc=$?
 check "an edited owned ledger file is kept" '[ $rc -eq 0 ] && grep -q local "$TMP/proj/tools/old.sh"'
 check "and reported" 'grep -q "tools/old.sh (group g, owned)" "$TMP/out"'
+check "an owned leftover keeps the delete-or-rename wording in the report (must remain allowed)" \
+    'grep -q "delete each, or rename it" "$TMP/out" && ! grep -q "port whatever it holds" "$TMP/out"'
 proj_check; rc=$?
 check "--check fails naming it and the fix" '[ $rc -ne 0 ] && grep -q "tools/old.sh was retired" "$TMP/check" && grep -q "delete it, or rename it" "$TMP/check"'
+
+# A retired rendered file is machine output: re-rendered by the project (so the
+# lock's stamp no longer matches) it still goes, while one whose banner line was
+# removed by hand is an edit and stays.
+BANNER='# Generated by .skeleton/render from x — edit those, then run make skeleton-render.'
+ledger 'g owned tools/old.sh' 'g rendered tools/oldr.yml'
+fresh_proj; { echo "$BANNER"; echo rerendered; } > "$TMP/proj/tools/oldr.yml"; commit_all "$TMP/proj"
+SYNC --retire g "$TMP/proj"; rc=$?
+check "a re-rendered retired rendered file (banner present, stamp differs) is deleted" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/oldr.yml" ]'
+fresh_proj; printf 'hand written\n' > "$TMP/proj/tools/oldr.yml"; commit_all "$TMP/proj"
+SYNC --retire g "$TMP/proj"; rc=$?
+check "a retired rendered file whose banner was removed is kept" '[ $rc -eq 0 ] && grep -q "hand written" "$TMP/proj/tools/oldr.yml"'
+check "and reported" 'grep -q "tools/oldr.yml" "$TMP/out"'
+fresh_proj; { echo "$BANNER"; echo local; } > "$TMP/proj/tools/old.sh"; commit_all "$TMP/proj"
+SYNC --retire g "$TMP/proj"; rc=$?
+check "a banner on an owned (not rendered) ledger file buys nothing (must remain allowed)" '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/old.sh" ]'
+ledger 'g rendered tools/oldr.yml'
+make_project; mkdir -p "$TMP/proj/tools"; { echo "$BANNER"; echo x; } > "$TMP/proj/tools/oldr.yml"; commit_all "$TMP/proj"
+SYNC --retire g "$TMP/proj"; rc=$?
+check "a lockless template copy deletes a bannered retired rendered file" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/oldr.yml" ]'
+make_project; mkdir -p "$TMP/proj/tools"; printf 'mine\n' > "$TMP/proj/tools/oldr.yml"; commit_all "$TMP/proj"
+SYNC --retire g "$TMP/proj"; rc=$?
+check "a lockless one without the banner is kept and reported (must remain allowed)" '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/oldr.yml" ] && grep -q "tools/oldr.yml (group g, rendered)" "$TMP/out"'
 
 ledger 's seeded legacy.cfg'
 fresh_proj
@@ -1260,8 +1348,12 @@ SYNC "$TMP/proj"; rc=$?
 check "a seeded ledger file needs its group too" '[ $rc -ne 0 ] && grep -q "s: legacy.cfg" "$TMP/out"'
 SYNC --retire s "$TMP/proj"; rc=$?
 check "a seeded ledger file is never deleted, only reported" '[ $rc -eq 0 ] && [ -f "$TMP/proj/legacy.cfg" ] && grep -q "legacy.cfg (group s, seeded)" "$TMP/out"'
+check "the report says a seeded leftover is the project's: port what it needs, then delete it, and points at the doc" \
+    'grep -q "port whatever it holds" "$TMP/out" && grep -q "Retiring a file the skeleton used to ship" "$TMP/out" && ! grep -q "delete each, or rename it" "$TMP/out"'
 proj_check; rc=$?
 check "--check fails while it is there" '[ $rc -ne 0 ] && grep -q "legacy.cfg was retired" "$TMP/check"'
+check "--check says a seeded leftover is the project's: port what it needs, then delete it, and points at the doc" \
+    'grep -q "legacy.cfg was retired" "$TMP/check" && grep -q "port whatever it holds" "$TMP/check" && grep -q "Retiring a file the skeleton used to ship" "$TMP/check" && ! grep -q "delete it, or rename it" "$TMP/check"'
 rm "$TMP/proj/legacy.cfg"
 proj_check; rc=$?
 check "and passes once the human deleted it" '[ $rc -eq 0 ]'

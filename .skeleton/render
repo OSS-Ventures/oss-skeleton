@@ -3,6 +3,7 @@
 
     render --template-dir T --config P --output-dir D [--check]
     render validate --config P
+    render migrate --config P
 
 Every file under T (any relative path) is rendered to the same relative path
 under D. Files under D that no template produces are never read or touched.
@@ -32,7 +33,7 @@ unknown slot, and so is any rendered line still shaped like a marker. A
 template comment must therefore never open a line with `# oss-skeleton:insert`
 unless it is a marker.
 
-Schema v1 — .skeleton/project.json
+Schema v2 — .skeleton/project.json
 ----------------------------------
 The reader's reference is docs/sync.md § `project.json`, field by field.
 
@@ -40,38 +41,34 @@ Strict JSON, UTF-8, no byte-order mark, no duplicate key, no NaN/Infinity, and
 no key anywhere that this header does not list:
 
     {
-      "version": 1,
+      "version": 2,
       "toolchain": {"profiles": {
         "base": [<step>, ...],                 required
-        "gate" | "implementer" | "opencode" |
-        "referee": [<step>, ...]               each optional
-      }},
-      "command_permissions": {                 optional, each kind optional
-        "test": [<prefix>, ...], "build": [...], "lint": [...]
-      }
+        "gate": [<step>, ...]                  optional
+      }}
     }
 
 ROLES names the roles a template can place, ROLE_PROFILES the profiles each
-renders, in order. Most roles render `base` followed by their own profile: it
-adds to base and replaces nothing, and an absent one means base alone. One
-does not. `final` — every leg of the final gate, the fallback's and the
-conflict path's included — renders `base` then `gate`, exactly what gate.yml's
-gate job runs, so there is no `final` profile to drift from it: a config
-holding one is refused (RETIRED_PROFILES). A `fallback` profile is refused the
-same way: the fallback gates on fresh runners, each set up by `base` and
-`gate`, so nothing is left for one to reinstall. ROLE_IF is the `if:` the
-renderer puts on every step of a role (the config can never set one).
+renders, in order: the one role, `gate`, renders `base` followed by `gate` —
+exactly what gate.yml's gate job runs. `gate` adds to `base` and replaces
+nothing, and an absent one means `base` alone. The profiles of the retired
+agent lane (`implementer`, `opencode`, `referee`) and of its final gate
+(`final`, `fallback`) are refused by name (RETIRED_PROFILES). ROLE_IF is the
+`if:` the renderer puts on every step of a role (the config can never set one).
 
-The profiles `final` renders run on the runners that gate the candidate, so
-NO_CACHE_PROFILES (`base`, `gate`) turn on no cache — no
-`uses` of `actions/cache` or a sub-action of it, in any letter case, and no
-`with` key in CACHE_WITH_KEYS (`cache`, `cache-dependency-path`, matched
-case-insensitively) — since a cache saved after the candidate's code ran would
-be restored by later runs. `cache: "false"`, which turns a default cache off,
-passes. An action that caches with no input asking for it is refused there
-too unless the step turns it off: CACHE_ON_BY_DEFAULT names each, the input
-that turns it off (`"false"`, the key matched case-insensitively) and the
-first major, read off `tag`, whose default is on. It is a list of known
+A schema v1 file is refused, naming its migration: `.skeleton/sync` rewrites
+it as part of a sync, and `render migrate --config P` writes the v2 file to
+stdout (see Migrating below).
+
+The profiles the gate job renders (NO_CACHE_PROFILES, `base` and `gate`) turn
+on no cache — no `uses` of `actions/cache` or a sub-action of it, in any letter
+case, and no `with` key in CACHE_WITH_KEYS (`cache`, `cache-dependency-path`,
+matched case-insensitively) — since a cache saved after the candidate's code
+ran would be restored by later runs. `cache: "false"`, which turns a default
+cache off, passes. An action that caches with no input asking for it is
+refused there too unless the step turns it off: CACHE_ON_BY_DEFAULT names each,
+the input that turns it off (`"false"`, the key matched case-insensitively) and
+the first major, read off `tag`, whose default is on. It is a list of known
 defaults, a bound and not proof that no other action caches.
 
 A <step> is exactly one of:
@@ -81,8 +78,7 @@ A <step> is exactly one of:
      "with": {"key": "string", ...}?, "name": "text"?}
 
 `run` lines are free shell, one line each: setup code from the project's
-maintainers, trusted as any workflow line they would write by hand, and run
-before the model on runners that later hold the lane's credentials. Its first
+maintainers, trusted as any workflow line they would write by hand. Its first
 line must be non-empty and must not start with a space (a YAML block scalar
 reads its indentation off that line). `cwd` is relative, segments of
 [A-Za-z0-9._-], never `.` or `..`. `uses` is a repository action — never `./`
@@ -97,29 +93,28 @@ no U+2028/U+2029 line separator, no byte-order mark, no lone surrogate, no
 character outside YAML's printable set (YAML_PRINTABLE — U+FFFE and U+FFFF
 among them), and no `oss-skeleton:insert`.
 
-A <prefix> in command_permissions becomes a `Bash(<prefix>:*)` grant and an
-OpenCode `"<prefix> *": "allow"` rule; prefix_problem is the one grammar both
-are written from, and agent-workflows.test.sh reads them back by it.
-OpenCode's wildcard turns a trailing ` *` into `( .*)?`, so `"make test *"`
-matches `make test` and `make test -x` alone, where `"make test*"` would also
-match `make test-release`. So the prefix is held to PREFIX_RE —
-words of [A-Za-z0-9._/@+:=-] separated by single spaces — at most
-MAX_PREFIX_LENGTH characters, not starting with `-`, and not repeated within a
-kind. Nothing in it can close the `Bash(...)` pattern or a quoted string:
-no parenthesis, comma, quote, backslash, `*`, `$`, backtick, `;|&<>`, `#`.
+Migrating
+---------
+`render migrate --config P` reads a v1 file and writes its v2 form to stdout
+(json.dumps, indent 2, one trailing newline), one `removed <json path>` line
+per dropped key on stderr, exit 0. It is an envelope migration: the top-level
+`command_permissions` and the profiles `implementer`, `opencode` and `referee`
+are dropped whatever they hold, `version` becomes 2, and the remainder must
+then validate as v2 — so a malformed `base` or `gate`, an unknown key, a cache
+in `base` or `gate`, NaN, a duplicate key or any other version exits 2 naming
+the JSON path and the rule, with nothing on stdout. A v2 file that validates
+comes back byte for byte with an empty stderr; one that does not exits 2.
 
 Slots — the frozen seam the templates are written against
 ---------------------------------------------------------
 Every scalar the renderer emits goes through yaml_quote (a YAML double-quoted
 string) except a `run` body, emitted as a `|` block scalar, and the `uses`
-value, whose parts USES_RE, SHA_RE and TAG_RE already confine. Shapes, shown
-at a marker indented by zero:
+value, whose parts USES_RE, SHA_RE and TAG_RE already confine. The one slot is
 
-`toolchain-<role>`, one per role in ROLES (`toolchain-gate`,
-`toolchain-implementer`, `toolchain-opencode`, `toolchain-referee`,
-`toolchain-final`): the role's steps — its
-ROLE_PROFILES, in order — as YAML sequence items, put the marker where a step
-would go. Per step, keys in this order, each present only when it applies:
+`toolchain-gate`: the gate role's steps — its ROLE_PROFILES, in order — as
+YAML sequence items, put the marker where a step would go, shown at a marker
+indented by zero. Per step, keys in this order, each present only when it
+applies:
 
     - name: "<name>"
       if: "<ROLE_IF[role]>"
@@ -132,56 +127,6 @@ would go. Per step, keys in this order, each present only when it applies:
       working-directory: "<cwd>"
 
 No line at all when the role has no step.
-
-`flag-toolchain-<role>`, one per role (`flag-toolchain-gate`,
-`flag-toolchain-implementer`, `flag-toolchain-opencode`,
-`flag-toolchain-referee`, `flag-toolchain-final`):
-one line, the job env entry the slot owns, key included —
-
-    AGENT_TOOLCHAIN: "configured"     the role's steps non-empty
-    AGENT_TOOLCHAIN: "placeholder"    otherwise
-
-`flag-can-run-tests`: one line —
-
-    AGENT_CAN_RUN_TESTS: "true"       command_permissions.test non-empty
-    AGENT_CAN_RUN_TESTS: "false"      otherwise
-
-`route-flag-toolchain-<mirror>`: route's mirror of a job's flag, one line,
-`AGENT_TOOLCHAIN_<MIRROR>: "configured" | "placeholder"`, valued from the role
-ROUTE_TOOLCHAIN_MIRRORS maps it to: `route-flag-toolchain-agent` and
-`route-flag-toolchain-epic` (implementer), `route-flag-toolchain-opencode`
-(opencode), `route-flag-toolchain-referee` (referee),
-`route-flag-toolchain-final` (final).
-
-`route-flag-can-run-tests-<mirror>`, for `route-flag-can-run-tests-agent`,
-`route-flag-can-run-tests-opencode` and `route-flag-can-run-tests-epic`: one
-line, `AGENT_CAN_RUN_TESTS_<MIRROR>: "true" | "false"`, as
-`flag-can-run-tests`.
-
-`grants-claude-<kind>` (`grants-claude-test`, `grants-claude-build`,
-`grants-claude-lint`): one line holding one double-quoted shell word, the
-kind's prefixes as comma-joined `Bash(<prefix>:*)` entries —
-
-    "Bash(npm test:*),Bash(npx vitest run:*)"
-
-— or no line when the kind is empty. Put the marker inside the `claude_args`
-folded scalar, on its own line at the indentation of the lines around it,
-directly after the `--allowedTools "<base list>"` line (or after another grant
-marker): the fold joins it with a space, and claude-code-action's parser takes
-every word after `--allowedTools` up to the next `--` flag and splits each on
-commas, so the grants join the base list.
-
-`grants-opencode-<kind>` (`grants-opencode-test`, `grants-opencode-build`,
-`grants-opencode-lint`): one line per prefix, an OpenCode bash rule that
-carries its own leading comma —
-
-    , "npm test *": "allow"
-
-— or none. Put the markers on the lines after `"*": "deny"` (written with no
-trailing comma) inside the `bash` object of OPENCODE_CONFIG_CONTENT, so the
-JSON stays valid for any number of rules. Their order in the JSON is
-irrelevant: OpenCode sorts the patterns by key length, then by key, and the
-last match wins, so `"*"`, the shortest key, loses to every allow it overlaps.
 """
 
 import argparse
@@ -194,28 +139,25 @@ import tempfile
 import types
 import unicodedata
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+RETIRED_SCHEMA_VERSION = 1
 BASE_PROFILE = "base"
-ROLES = ("gate", "implementer", "opencode", "referee", "final")
-# The profiles each role renders, in order. `final` is the final gate's legs':
-# they run what gate.yml's gate job runs, so it has no profile of its own.
-ROLE_PROFILES = types.MappingProxyType({
-    "gate": (BASE_PROFILE, "gate"), "implementer": (BASE_PROFILE, "implementer"),
-    "opencode": (BASE_PROFILE, "opencode"), "referee": (BASE_PROFILE, "referee"),
-    "final": (BASE_PROFILE, "gate"),
+ROLES = ("gate",)
+# The profiles each role renders, in order.
+ROLE_PROFILES = types.MappingProxyType({"gate": (BASE_PROFILE, "gate")})
+PROFILES = (BASE_PROFILE, "gate")
+LANE_PROFILES = ("implementer", "opencode", "referee")
+LANE_PROFILE_MESSAGE = "the retired lane's profile; `.skeleton/sync` migrates v1 away — delete it"
+LANE_TOP_LEVEL = ("command_permissions",)
+RETIRED_PROFILES = types.MappingProxyType(dict.fromkeys(LANE_PROFILES, LANE_PROFILE_MESSAGE) | {
+    "final": "the gate job renders `base` then `gate`, so there is no `final` profile to drift from it; delete it",
+    "fallback": "a fallback gate runs on fresh runners, each set up by `base` then `gate`, so there is "
+                "nothing for one to reinstall; delete it, and move a step it still needs into `gate`",
 })
-PROFILES = (BASE_PROFILE, "gate", "implementer", "opencode", "referee")
-RETIRED_PROFILES = types.MappingProxyType({
-    "final": "final-verify reuses `gate`: it must run what gate.yml's gate job runs, "
-             "so `toolchain-final` renders `base` then `gate`",
-    "fallback": "the final gate's fallback runs on fresh runners, each set up by `base` then `gate` "
-                "as every leg of the gate is, so there is no clean for it to reinstall after; "
-                "delete it, and move a step it still needs into `gate`",
-})
-# The roles rendered into the final gate's legs, and so the profiles that may
+# The roles rendered into gate.yml's gate job, and so the profiles that may
 # hold no cache: a cache saved after the candidate's code ran would be
 # restored by later runs, on trees nobody reviewed.
-GATE_JOB_ROLES = ("final",)
+GATE_JOB_ROLES = ("gate",)
 NO_CACHE_PROFILES = tuple(p for p in PROFILES if any(p in ROLE_PROFILES[r] for r in GATE_JOB_ROLES))
 CACHE_WITH_KEYS = ("cache", "cache-dependency-path")
 CACHE_OFF = "false"
@@ -231,17 +173,11 @@ CACHE_ON_BY_DEFAULT = types.MappingProxyType({
     "astral-sh/setup-uv": ("enable-cache", None),
 })
 TAG_MAJOR_RE = re.compile(r"v?(\d+)")
-PERMISSION_KINDS = ("test", "build", "lint")
 ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
-ROUTE_TOOLCHAIN_MIRRORS = types.MappingProxyType({
-    "agent": "implementer", "opencode": "opencode", "epic": "implementer",
-    "referee": "referee", "final": "final",
-})
-ROUTE_TEST_MIRRORS = ("agent", "opencode", "epic")
 
-TOP_KEYS = ("version", "toolchain", "command_permissions")
+TOP_KEYS = ("version", "toolchain")
 RUN_STEP_KEYS = ("run", "cwd", "name")
 USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
 FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
@@ -255,8 +191,6 @@ INVISIBLE_BREAKS = frozenset("  ﻿")
 YAML_PRINTABLE = ((0x09, 0x09), (0x0A, 0x0A), (0x0D, 0x0D), (0x20, 0x7E), (0x85, 0x85),
                   (0xA0, 0xD7FF), (0xE000, 0xFFFD), (0x10000, 0x10FFFF))
 
-PREFIX_RE = re.compile(r"[A-Za-z0-9._/@+:=-]+( [A-Za-z0-9._/@+:=-]+)*")
-MAX_PREFIX_LENGTH = 200
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 USES_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*")
@@ -291,8 +225,8 @@ def _refuse_constant(name):
     raise ValueError("`%s` is not JSON" % name)
 
 
-def load_config(path):
-    """Read, parse and validate project.json; return the validated config."""
+def read_config(path):
+    """Read and parse project.json, strictly; return (raw bytes, parsed value)."""
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
@@ -311,7 +245,12 @@ def load_config(path):
         raise RenderError("%s:%d: invalid JSON: %s" % (path, err.lineno, err.msg))
     except ValueError as err:
         raise RenderError("%s: invalid JSON: %s" % (path, err))
-    return validate_config(data, path)
+    return raw, data
+
+
+def load_config(path):
+    """Read, parse and validate project.json; return the validated config."""
+    return validate_config(read_config(path)[1], path)
 
 
 def _fail(path, where, rule):
@@ -473,12 +412,12 @@ def _check_profile_rules(name, step, path, where):
     problem = cache_problem(step) if name in NO_CACHE_PROFILES else None
     if problem:
         _fail(path, "%s.%s" % (where, problem[0]),
-              "`%s` turns on a cache, refused in a profile final-verify runs: a cache saved after the "
+              "`%s` turns on a cache, refused in a profile the gate job runs: a cache saved after the "
               "candidate's code ran would be restored by later runs (only `cache: \"false\"` passes)" % problem[1])
     default = default_cache_problem(step) if name in NO_CACHE_PROFILES else None
     if default:
         _fail(path, "%s.%s" % (where, default[0]),
-              "`%s` turns on a cache by default, refused in a profile final-verify runs unless the step sets "
+              "`%s` turns on a cache by default, refused in a profile the gate job runs unless the step sets "
               "`%s: \"false\"` (CACHE_ON_BY_DEFAULT)" % (step["uses"], default[1]))
 
 
@@ -510,106 +449,24 @@ def _validate_profiles(toolchain, path):
     return types.MappingProxyType(result)
 
 
-def prefix_problem(prefix):
-    """Why `prefix` is not a command prefix, or None: the one grammar a grant and
-    an OpenCode rule are written from, and agent-workflows.test.sh reads them back by."""
-    if not isinstance(prefix, str) or not PREFIX_RE.fullmatch(prefix):
-        return ("%r does not match the grammar: words of [A-Za-z0-9._/@+:=-] "
-                "separated by single spaces" % (prefix,))
-    if prefix.startswith("-"):
-        return "%r is refused: a prefix never opens with a leading `-`" % prefix
-    if len(prefix) > MAX_PREFIX_LENGTH:
-        return "longer than %d characters" % MAX_PREFIX_LENGTH
-    return None
-
-
-def _validate_prefix(prefix, path, where):
-    problem = prefix_problem(prefix)
-    if problem:
-        _fail(path, where, problem)
-    return prefix
-
-
-REQUIRED_SETTINGS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "required-settings.json")
-
-
-def _ask_patterns():
-    """Token patterns of the `permissions.ask` entries the skeleton requires. The lane
-    runs headless on the checked-in settings, where an ask outranks a granted allow
-    and a headless run denies it, so a grant an ask covers never runs."""
-    try:
-        with open(REQUIRED_SETTINGS, encoding="utf-8") as handle:
-            asks = json.load(handle)["permissions"]["ask"]
-    except (OSError, ValueError, KeyError, TypeError) as err:
-        raise RenderError("%s: cannot read permissions.ask to check command_permissions: %s"
-                          % (REQUIRED_SETTINGS, err))
-    patterns = []
-    for entry in asks if isinstance(asks, list) else []:
-        if isinstance(entry, str) and entry.startswith("Bash(") and entry.endswith(")"):
-            body = re.sub(r"( \*|:\*)$", "", entry[len("Bash("):-1])
-            patterns.append(tuple(body.split()))
-    if not patterns:
-        raise RenderError("%s: permissions.ask holds no Bash entries" % REQUIRED_SETTINGS)
-    return patterns
-
-
-def _opens(pattern, words):
-    """`pattern` opens `words`, a `*` standing for one or more whole tokens, as the matcher's mid-rule
-    `*` spans every option between two words."""
-    if not pattern:
-        return True
-    if pattern[0] == "*":
-        return any(_opens(pattern[1:], words[i:]) for i in range(1, len(words) + 1))
-    return bool(words) and pattern[0] == words[0] and _opens(pattern[1:], words[1:])
-
-
-def _covering_ask(prefix, patterns):
-    """The first ask pattern that opens `prefix`, or None."""
-    words = prefix.split()
-    for pattern in patterns:
-        if _opens(pattern, words):
-            return " ".join(pattern)
-    return None
-
-
-def _validate_permissions(permissions, path):
-    _require_object(permissions, path, "command_permissions")
-    _refuse_unknown(permissions, PERMISSION_KINDS, path, "command_permissions")
-    result = {}
-    ask_patterns = _ask_patterns()
-    for kind in PERMISSION_KINDS:
-        where = "command_permissions." + kind
-        prefixes = permissions.get(kind, [])
-        _require_list(prefixes, path, where)
-        checked = tuple(_validate_prefix(p, path, "%s[%d]" % (where, i)) for i, p in enumerate(prefixes))
-        for i, prefix in enumerate(checked):
-            ask = _covering_ask(prefix, ask_patterns)
-            if ask:
-                _fail(path, "%s[%d]" % (where, i),
-                      "%r is covered by the permissions.ask entry %r in "
-                      ".skeleton/required-settings.json, which the headless lane cannot answer: "
-                      "call it through a project script instead" % (prefix, ask))
-        for i, prefix in enumerate(checked):
-            if prefix in checked[:i]:
-                _fail(path, "%s[%d]" % (where, i), "duplicate prefix %r" % prefix)
-        result[kind] = checked
-    return types.MappingProxyType(result)
+def _check_version(data, path):
+    version = data.get("version")
+    if type(version) is int and version == RETIRED_SCHEMA_VERSION:
+        _fail(path, "version", "`version` %d is the retired lane's schema: run the skeleton's `.skeleton/sync`, "
+                               "or `.skeleton/render migrate --config P`" % RETIRED_SCHEMA_VERSION)
+    if type(version) is not int or version != SCHEMA_VERSION:
+        _fail(path, "version", "`version` must be the integer %d" % SCHEMA_VERSION)
 
 
 def validate_config(data, path):
-    """Schema v1, as the header states it; returns read-only profiles and permissions."""
+    """Schema v2, as the header states it; returns the read-only profiles."""
     if not isinstance(data, dict):
         _fail(path, "(top level)", "must be an object")
+    _check_version(data, path)
     _refuse_unknown(data, TOP_KEYS, path, "(top level)")
-    version = data.get("version")
-    if type(version) is not int or version != SCHEMA_VERSION:
-        _fail(path, "version", "`version` must be the integer %d" % SCHEMA_VERSION)
     if "toolchain" not in data:
         _fail(path, "(top level)", "`toolchain` is required")
-    return types.MappingProxyType({
-        "profiles": _validate_profiles(data["toolchain"], path),
-        "permissions": _validate_permissions(data.get("command_permissions", {}), path),
-    })
+    return types.MappingProxyType({"profiles": _validate_profiles(data["toolchain"], path)})
 
 
 # --- generators ---------------------------------------------------------------
@@ -663,41 +520,8 @@ def toolchain_lines(config, role):
     return tuple(lines)
 
 
-def toolchain_state(config, role):
-    return "configured" if role_steps(config, role) else "placeholder"
-
-
-def can_run_tests(config):
-    return "true" if config["permissions"]["test"] else "false"
-
-
-def claude_grant_lines(config, kind):
-    prefixes = config["permissions"][kind]
-    if not prefixes:
-        return ()
-    return ('"%s"' % ",".join("Bash(%s:*)" % p for p in prefixes),)
-
-
-def opencode_rule_lines(config, kind):
-    return tuple(', %s: "allow"' % json.dumps(p + " *") for p in config["permissions"][kind])
-
-
 def _build_slots():
-    slots = {}
-    for role in ROLES:
-        slots["toolchain-" + role] = (lambda r: lambda c: toolchain_lines(c, r))(role)
-        slots["flag-toolchain-" + role] = (
-            lambda r: lambda c: ("AGENT_TOOLCHAIN: " + yaml_quote(toolchain_state(c, r)),))(role)
-    slots["flag-can-run-tests"] = lambda c: ("AGENT_CAN_RUN_TESTS: " + yaml_quote(can_run_tests(c)),)
-    for mirror, role in ROUTE_TOOLCHAIN_MIRRORS.items():
-        slots["route-flag-toolchain-" + mirror] = (lambda m, r: lambda c: (
-            "AGENT_TOOLCHAIN_%s: %s" % (m.upper(), yaml_quote(toolchain_state(c, r))),))(mirror, role)
-    for mirror in ROUTE_TEST_MIRRORS:
-        slots["route-flag-can-run-tests-" + mirror] = (lambda m: lambda c: (
-            "AGENT_CAN_RUN_TESTS_%s: %s" % (m.upper(), yaml_quote(can_run_tests(c))),))(mirror)
-    for kind in PERMISSION_KINDS:
-        slots["grants-claude-" + kind] = (lambda k: lambda c: claude_grant_lines(c, k))(kind)
-        slots["grants-opencode-" + kind] = (lambda k: lambda c: opencode_rule_lines(c, k))(kind)
+    slots = {"toolchain-" + role: (lambda r: lambda c: toolchain_lines(c, r))(role) for role in ROLES}
     return types.MappingProxyType(dict(sorted(slots.items())))
 
 
@@ -771,6 +595,39 @@ def render_all(template_dir, config):
     return tuple(rendered)
 
 
+# --- migration ----------------------------------------------------------------
+
+def _dropped_paths(data):
+    """The JSON paths of the retired lane's keys present in a v1 object, in file order."""
+    paths = [key for key in data if key in LANE_TOP_LEVEL]
+    toolchain = data.get("toolchain")
+    profiles = toolchain.get("profiles") if isinstance(toolchain, dict) else None
+    if isinstance(profiles, dict):
+        paths.extend("toolchain.profiles." + key for key in profiles if key in LANE_PROFILES)
+    return paths
+
+
+def migrate_config(path):
+    """(stdout bytes, removed JSON paths) for project.json at `path`.
+
+    A v1 file loses LANE_TOP_LEVEL and LANE_PROFILES whatever they hold, becomes
+    version 2, and must then validate; a v2 file must validate and is returned
+    byte for byte. Anything else raises RenderError naming the JSON path."""
+    raw, data = read_config(path)
+    if not (isinstance(data, dict) and type(data.get("version")) is int and data["version"] == RETIRED_SCHEMA_VERSION):
+        validate_config(data, path)
+        return raw, []
+    removed = _dropped_paths(data)
+    migrated = {key: value for key, value in data.items() if key not in LANE_TOP_LEVEL}
+    migrated["version"] = SCHEMA_VERSION
+    toolchain = migrated.get("toolchain")
+    if isinstance(toolchain, dict) and isinstance(toolchain.get("profiles"), dict):
+        profiles = {k: v for k, v in toolchain["profiles"].items() if k not in LANE_PROFILES}
+        migrated["toolchain"] = dict(toolchain, profiles=profiles)
+    validate_config(migrated, path)
+    return (json.dumps(migrated, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), removed
+
+
 # --- output -----------------------------------------------------------------------
 
 def _require_output_dir(output_dir):
@@ -830,9 +687,13 @@ def differing_outputs(output_dir, rendered):
 
 def parse_args(argv):
     if argv and argv[0] == "validate":
-        parser = argparse.ArgumentParser(prog="render validate", description="Check project.json against schema v1.")
+        parser = argparse.ArgumentParser(prog="render validate", description="Check project.json against schema v2.")
         parser.add_argument("--config", required=True)
         return "validate", parser.parse_args(argv[1:])
+    if argv and argv[0] == "migrate":
+        parser = argparse.ArgumentParser(prog="render migrate", description="Write project.json as schema v2 to stdout.")
+        parser.add_argument("--config", required=True)
+        return "migrate", parser.parse_args(argv[1:])
     parser = argparse.ArgumentParser(prog="render", description="Render the skeleton's templates (see the header).")
     parser.add_argument("--template-dir", required=True)
     parser.add_argument("--config", required=True)
@@ -843,6 +704,12 @@ def parse_args(argv):
 
 def run(argv):
     mode, args = parse_args(argv)
+    if mode == "migrate":
+        data, removed = migrate_config(args.config)
+        for key in removed:
+            print("removed %s" % key, file=sys.stderr)
+        sys.stdout.buffer.write(data)
+        return EXIT_OK
     config = load_config(args.config)
     if mode == "validate":
         return EXIT_OK

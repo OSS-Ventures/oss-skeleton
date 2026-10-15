@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
 # Tests for skeleton.mk's gate targets against a project Makefile: a PARALLEL
 # that is empty, undefined or names `all` is refused by every target that
-# reads it — `all` without recursing into its own default goal, `gate-ready`
-# and `gate-targets` without calling an empty gate ready — and `doctor`
+# reads it — `all` without recursing into its own default goal — and `doctor`
 # reports it; a filled PARALLEL, a Makefile with placeholders and the
-# project's own Makefile, whatever it holds, still work.
-# `gate-targets` writes the list into the file SKELETON_GATE_OUT names, apart
-# from what the Makefile prints while it is parsed; `gate-unit` runs the one
-# target SKELETON_GATE_UNIT names, and refuses any other.
+# project's own Makefile, whatever it holds, still work. The last cases pin
+# `make harness`: its suite list and what it launches.
 #
 # Each case is a scratch directory holding a copy of skeleton.mk and a
 # fixture Makefile, run under a watchdog that kills the whole process group,
@@ -88,11 +85,9 @@ ci_red_not_skipped() {
 
 for case in empty blank undefined; do
     ci_red_not_skipped "$case"
-    for target in all gate-targets gate-unit; do
-        inner "$TMP/$case" -s "$target"
-        check "$case PARALLEL: make $target is refused, non-zero, and names the fix" \
-            '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$EMPTY_MSG" <<<"$out"'
-    done
+    inner "$TMP/$case" -s all
+    check "$case PARALLEL: make all is refused, non-zero, and names the fix" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "$EMPTY_MSG" <<<"$out"'
     inner "$TMP/$case" -s all
     check "$case PARALLEL: make all runs no target at all" '! grep -q "^ran-" <<<"$out"'
     inner "$TMP/$case" doctor
@@ -101,11 +96,9 @@ for case in empty blank undefined; do
 done
 
 ci_red_not_skipped self
-for target in all gate-targets gate-unit; do
-    inner "$TMP/self" -s "$target"
-    check "PARALLEL naming all: make $target is refused rather than run itself" \
-        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "PARALLEL names all" <<<"$out"'
-done
+inner "$TMP/self" -s all
+check "PARALLEL naming all: make all is refused rather than run itself" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "PARALLEL names all" <<<"$out"'
 
 # A PARALLEL that names no target make all would run as listed: a variable
 # assignment or a flag left $(MAKE) with no goal, which ran the default goal.
@@ -120,11 +113,9 @@ PARALLEL = web/lint
 $TARGETS"
 for case in assign flag path; do
     ci_red_not_skipped "$case"
-    for target in all gate-targets; do
-        inner "$TMP/$case" -s "$target"
-        check "PARALLEL holding $case: make $target is refused as not a plain target name" \
-            '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "not a plain target name" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
-    done
+    inner "$TMP/$case" -s all
+    check "PARALLEL holding $case: make all is refused as not a plain target name" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "not a plain target name" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
 done
 # A target in PARALLEL that depends on all: the recursive make reaches all
 # again, and refuses there.
@@ -136,9 +127,6 @@ $TARGETS"
 inner "$TMP/reenter" -s all
 check "a PARALLEL target depending on all: make all refuses the re-entry, in bounded time" \
     '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "reached again from inside the gate" <<<"$out" && ! grep -q "^ran-ci" <<<"$out"'
-SKELETON_GATE_UNIT=ci inner "$TMP/reenter" -s gate-unit
-check "…and so does make gate-unit on it" \
-    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "reached again from inside the gate" <<<"$out"'
 fixture dotted "include skeleton.mk
 PARALLEL = build.web_2 lint-all
 build.web_2:
@@ -158,9 +146,6 @@ check "filled PARALLEL: make all runs every target and passes" \
     '[ "$rc" = 0 ] && grep -qx ran-a <<<"$out" && grep -qx ran-b <<<"$out" && grep -q "gate: all steps passed" <<<"$out"'
 inner "$TMP/filled" -s gate-ready
 check "filled PARALLEL: make gate-ready says ready" '[ "$rc" = 0 ] && [ -z "$out" ]'
-inner "$TMP/filled" -s gate-targets
-check "filled PARALLEL: make gate-targets lists it, one per line" '[ "$rc" = 0 ] && [ "$out" = "a
-b" ]'
 inner "$TMP/filled" doctor
 check "filled PARALLEL: make doctor says nothing about it" '! grep -q "PARALLEL" <<<"$out"'
 
@@ -203,16 +188,16 @@ a:
 	\$(call todo,<a cmd>)
 "
 mkdir -p "$TMP/filled/.skeleton" "$TMP/unfilled/.skeleton"
-EMPTY_CONFIG='{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {}}'
+EMPTY_CONFIG='{"version": 2, "toolchain": {"profiles": {"base": []}}}'
 printf '%s\n' "$EMPTY_CONFIG" > "$TMP/filled/.skeleton/project.json"
 inner "$TMP/filled" doctor
 check "make doctor notes a filled gate with empty base and gate profiles, as a · line" \
     'grep -q "^· .*$TOOLCHAIN_MSG" <<<"$out"'
-printf '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"name": "x", "run": ["true"]}]}}}\n' \
+printf '{"version": 2, "toolchain": {"profiles": {"base": [], "gate": [{"name": "x", "run": ["true"]}]}}}\n' \
     > "$TMP/filled/.skeleton/project.json"
 inner "$TMP/filled" doctor
 check "…and says nothing once a profile holds a step (must remain allowed)" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
-for bad in '' '{' '{"version": 1}' '[]'; do
+for bad in '' '{' '{"version": 2}' '[]'; do
     if [ -n "$bad" ]; then printf '%s\n' "$bad" > "$TMP/filled/.skeleton/project.json"; else rm -f "$TMP/filled/.skeleton/project.json"; fi
     inner "$TMP/filled" doctor
     check "…nor for a project.json that is ${bad:-missing}, which make harness reports instead" \
@@ -223,43 +208,8 @@ inner "$TMP/unfilled" doctor
 check "…nor while the gate is still unfilled" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
 rm -rf "$TMP/filled/.skeleton"
 
-# A project Makefile printing while it is parsed: its words stay on stdout,
-# and the list in the file is PARALLEL alone.
-fixture noisy "include skeleton.mk
-PARALLEL = a b
-\$(info noise from the project)
-$TARGETS"
-inner "$TMP/noisy" -s gate-targets SKELETON_GATE_OUT="$TMP/listed"
-check "make gate-targets writes PARALLEL alone into SKELETON_GATE_OUT's file, the parse-time noise left on stdout" \
-    '[ "$rc" = 0 ] && [ "$(cat "$TMP/listed" 2>/dev/null)" = "a
-b" ] && grep -q "noise from the project" <<<"$out" && ! grep -qx a <<<"$out"'
-
-# gate-unit: one target of PARALLEL, from the environment, and nothing else.
-unit() { SKELETON_GATE_UNIT=$1 inner "$TMP/filled" -s gate-unit; }
-unit a
-check "SKELETON_GATE_UNIT=a make gate-unit runs a, and only a" '[ "$rc" = 0 ] && [ "$out" = ran-a ]'
-for bad in c "a b" "" "%" "a%"; do
-    unit "$bad"
-    check "SKELETON_GATE_UNIT='$bad' is refused, running nothing" \
-        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "SKELETON_GATE_UNIT" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
-done
-
-# What a target sees under `make all` and under `gate-unit`: the same
-# MAKELEVEL, and SKELETON_GATE_UNIT neither as a make nor an env variable.
-fixture probe "include skeleton.mk
-PARALLEL = probe
-probe:
-	@echo \"probe [\$(MAKELEVEL)] [\$(SKELETON_GATE_UNIT)] [\$\${SKELETON_GATE_UNIT-unset}]\"
-"
-inner "$TMP/probe" -s all
-seen_all=$(grep "^probe " <<<"$out")
-SKELETON_GATE_UNIT=probe inner "$TMP/probe" -s gate-unit
-seen_unit=$(grep "^probe " <<<"$out")
-check "a target run by gate-unit sees what make all shows it: MAKELEVEL 1, no SKELETON_GATE_UNIT" \
-    '[ "$seen_all" = "probe [1] [] [unset]" ] && [ "$seen_unit" = "$seen_all" ]'
-
-# A Makefile still holding placeholders: gate-targets lists its PARALLEL,
-# and its gate is unready on the placeholders it runs, never on PARALLEL —
+# A Makefile still holding placeholders: its gate is unready on the
+# placeholders it runs, never on PARALLEL —
 # the shape the skeleton seeds, as a fixture, so a project that filled its
 # own Makefile in does not turn this suite red.
 fixture placeholder "include skeleton.mk
@@ -271,9 +221,6 @@ b:
 c:
 	\$(call todo,<c cmd>)
 "
-inner "$TMP/placeholder" -s gate-targets
-check "a Makefile with placeholders: make gate-targets lists its PARALLEL" \
-    '[ "$rc" = 0 ] && [ "$(tr "\n" " " <<<"$out")" = "a b " ]'
 inner "$TMP/placeholder" -s gate-ready
 check "a Makefile with placeholders: make gate-ready is unready on the one PARALLEL runs, not on PARALLEL" \
     '[ "$rc" != 0 ] && grep -q "still placeholders: b$" <<<"$out" && ! grep -q "PARALLEL" <<<"$out"'
@@ -300,8 +247,6 @@ printf 'fromfile:\n\t@echo ran-fromfile\n' > "$TMP/ruled_elsewhere/more.mk"
 inner "$TMP/ruled_elsewhere" -s gate-ready
 check "PARALLEL naming a skeleton.mk target, an included file's target and a recipe-less aggregate is ready (must remain allowed)" \
     '[ "$rc" = 0 ] && [ -z "$out" ]'
-inner "$TMP/ruled_elsewhere" -s gate-targets
-check "…and gate-targets lists them" '[ "$rc" = 0 ] && [ "$(tr "\n" " " <<<"$out")" = "harness-linux fromfile agg " ]'
 
 # The placeholder scan reads rule headers as make does: `::`, `name:dep`,
 # `name :` and several targets on one header.
@@ -392,8 +337,8 @@ agg: gen.check
 %.check:
 	@echo ran-\$@
 "
-inner "$TMP/implicit" -s gate-targets
-check "an aggregate of a pattern-rule target is accepted (must remain allowed)" '[ "$rc" = 0 ] && grep -qx agg <<<"$out"'
+inner "$TMP/implicit" -s gate-ready
+check "an aggregate of a pattern-rule target is accepted (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
 inner "$TMP/implicit" -s all
 check "…and make all runs it" '[ "$rc" = 0 ] && grep -q "^ran-gen.check" <<<"$out"'
 # The scan's recursion guard is honoured only under -q: one left in a caller's
@@ -416,16 +361,10 @@ s:
 inner "$TMP/sidefx" -s gate-ready
 check "make gate-ready runs no recipe of the gate, a + line included" '[ "$rc" = 0 ] && [ ! -e "$TMP/sidefx/side-effect" ]'
 
-# The project's own Makefile, whatever it holds: gate-targets lists exactly
-# what make reads PARALLEL as, and gate-ready either passes silently or names
-# its placeholders. A property of any valid Makefile, never the skeleton's
+# The project's own Makefile, whatever it holds: gate-ready either passes
+# silently or names its placeholders. A property of any valid Makefile, never the skeleton's
 # shipped values — a project fills those in (docs/decisions.md).
 printf 'skeleton-mk-print-parallel:\n\t@printf "%%s\\n" $(PARALLEL)\n' > "$TMP/print.mk"
-inner "$ROOT" -s -f Makefile -f "$TMP/print.mk" skeleton-mk-print-parallel
-parallel=$out
-inner "$ROOT" -s gate-targets
-check "the project's Makefile: make gate-targets lists its PARALLEL" \
-    '[ "$rc" = 0 ] && [ -n "$out" ] && [ "$out" = "$parallel" ]'
 inner "$ROOT" -s gate-ready
 check "the project's Makefile: make gate-ready passes silently or names its placeholders, never PARALLEL" \
     '{ [ "$rc" = 0 ] && [ -z "$out" ]; } || { [ "$rc" != 0 ] && grep -q "still placeholders" <<<"$out" && ! grep -q "PARALLEL" <<<"$out"; }'
@@ -435,8 +374,8 @@ check "the project's Makefile: make gate-ready passes silently or names its plac
 # so a fresh clone runs the guards under Linux and never ships a green
 # unfilled gate. Only here: a project fills both in (docs/decisions.md).
 if bash "$HERE/is-skeleton" "$ROOT"; then
-    inner "$ROOT" -s gate-targets
-    check "the shipped Makefile: make gate-targets lists its PARALLEL" \
+    inner "$ROOT" -s -f Makefile -f "$TMP/print.mk" skeleton-mk-print-parallel
+    check "the shipped Makefile: PARALLEL lists the Linux harness and the gate steps" \
         '[ "$rc" = 0 ] && [ "$(tr "\n" " " <<<"$out")" = "harness-linux lint types coverage iac " ]'
     inner "$ROOT" -s gate-ready
     check "the shipped Makefile: make gate-ready is unready on its placeholders, not on PARALLEL" \
@@ -540,6 +479,29 @@ fi
 inner "$TMP/filled" doctor DOCTOR_HOOK='echo "· hook ran"; exit 0'
 check "a hook runs even when doctor's own checks fail, and does not change that outcome" \
     '[ "$rc" != 0 ] && grep -q "· hook ran" <<<"$out"'
+
+# make harness: the suite list, and what the recipe launches.
+SUITES_BLOCK=$(awk '/^HARNESS_SUITES =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$ROOT/skeleton.mk")
+check "HARNESS_SUITES holds no #: make carries a comment across a continuation, dropping every entry after it" \
+    '[ -n "$SUITES_BLOCK" ] && ! grep -q "#" <<<"$SUITES_BLOCK"'
+# The tree itself, globbed as the files lie, never asked of git: a tree git cannot read
+# (no .git, a dubious owner) would list nothing and pass.
+on_disk=$(cd "$ROOT" && for suite in .github/agent-*.test.sh .github/scripts/*.test.sh; do
+    [ -f "$suite" ] && echo "$suite"; done)
+missing=$(while read -r suite; do [ -z "$suite" ] || grep -qF "bash $suite\"" <<<"$SUITES_BLOCK" || echo "$suite"; done <<<"$on_disk")
+check "HARNESS_SUITES lists every agent-*.test.sh and scripts/*.test.sh on disk (missing: ${missing:-none})" \
+    '[ -n "$on_disk" ] && [ -z "$missing" ]'
+# The launcher is stood in for by a counter: it prints each argument it is given.
+mkdir -p "$TMP/launch"
+printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done\n' > "$TMP/launch/count"
+chmod +x "$TMP/launch/count"
+listed=$(grep -c '^	"' <<<"$SUITES_BLOCK")
+inner "$ROOT" -s harness HARNESS_RUN="$TMP/launch/count"
+check "make harness launches exactly the $listed suites HARNESS_SUITES lists, and nothing else" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ] && ! grep -q "REGRESSIONS" <<<"$out"'
+inner "$ROOT" -s gate-targets
+check "the lane's gate-targets and gate-unit targets are gone: make has no rule for gate-targets" \
+    '[ "$rc" != 0 ] && grep -q "No rule to make target" <<<"$out"'
 
 echo "skeleton-mk: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

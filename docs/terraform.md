@@ -85,8 +85,7 @@ free of consequence, not of cost. `plan` changes nothing either, but needs an
 `init` that reaches the backend, and that prompts.
 
 A missing terraform CLI **fails** `make iac`: a warning exits 0, so CI's job
-and the lane's per-target `gate-unit` runner would report green over a check
-that never ran. `fmt` needs
+would report green over a check that never ran. `fmt` needs
 the binary and no deploy access, so the argument that a missing CLI should not
 turn the gate red for someone without access does not apply to it.
 

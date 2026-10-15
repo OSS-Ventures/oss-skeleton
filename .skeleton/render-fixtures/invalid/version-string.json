@@ -21,12 +21,5 @@
         }
       ]
     }
-  },
-  "command_permissions": {
-    "test": [
-      "npm test"
-    ],
-    "build": [],
-    "lint": []
   }
 }

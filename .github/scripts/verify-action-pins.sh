@@ -53,7 +53,7 @@
 #   - Its own integrity on a human pull request. The gate job runs the pull
 #     request's own copy of this script, so a change to `.github/scripts/` can
 #     weaken the check in the same pull request it lets through; such a change is
-#     trusted only through review. (A lane branch cannot write it — `.github/` is in
+#     trusted only through review. (A Maestro run cannot write it — `.github/` is in
 #     the write boundary's deny core.)
 set -uo pipefail
 
