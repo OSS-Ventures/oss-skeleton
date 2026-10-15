@@ -11,12 +11,13 @@ bounds it states rather than leaves to be discovered.
 
 | Kind | On a sync | In the project |
 | ---- | --------- | -------------- |
-| **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, the repository checks in `.github/scripts/`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs, `docs/decisions.md` included | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream. An owned directory's files overwrite a project's files of the same path (a project's own `docs/decisions/README.md`); the project's other files there are left alone |
+| **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, the repository checks in `.github/scripts/`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream. An owned directory's files overwrite a project's files of the same path; the project's other files there are left alone |
 | **rendered** — `gate.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
 | **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is reordered or removed, except an entry named in `retired.allow`, which the sync prints when it removes it | the project's, beside the skeleton's required entries |
 | **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced — the Codex form of the `Bash` entries the skeleton requires in `settings.json` — and the sync refuses when that would drop a forbidden or prompt rule put inside it | everything below the block |
 | **merged-gitignore** — `.gitignore` | the block of `.skeleton/required-gitignore`, between `# oss-skeleton:gitignore:begin` and `# oss-skeleton:gitignore:end` — markers of its own, so a section of the project's between generic `skeleton:` markers stays its own — is replaced where it is; a file without one gets it appended after its last line, every line of its own left in place; an absent file becomes the block alone | every line outside the block |
 | **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.github/agent-migrations`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; listed for a hand diff when the skeleton's copy differs — `.skeleton/project.json` only while the skeleton's renderer refuses it, since a filled one differs from the skeleton's by design, and the `Makefile` as § The bounds says | the project's |
+| **skeleton-only** — the skeleton's own decision history (its decisions archive file and the one-file-per-decision directory beside it) | never shipped, never locked, and it wins over an owned or seeded pattern that also matches. A copy the project already holds goes when its bytes match any version the skeleton shipped — the synced commit, an earlier commit touching the path, or the lock's — so a template copy made at an older commit, which has no lock, goes too; a file matching none stays and is printed as matching no version the skeleton shipped. After the removals the sync prints one line telling the project to check its own files for references to the removed paths (an old README linking the removed decisions file, say) | the project's own history under those paths, untouched |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
 ## `project.json`
@@ -336,9 +337,9 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   with the steps no sync can take: `core.hooksPath`, the `Makefile`,
   § Project, `.skeleton/project.json` then `make skeleton-render` (when the
   skeleton renders outputs, and not after `--adopt-rendered`), `make doctor`. A project `CLAUDE.md` is named only when it does
-  not import `@AGENTS.md`, never listed for a hand diff. Its own entries in
-  `docs/decisions.md`, now skeleton-owned, move to the decisions doc § Project
-  names.
+  not import `@AGENTS.md`, never listed for a hand diff. Its own decision entries
+  stay in the decisions doc § Project names; the skeleton's history is never
+  synced: see the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md).
 - **The first sync to render a hand-kept workflow refuses.** A `gate.yml` the
   project filled in by hand would be replaced by whatever `project.json`
   renders, so the sync refuses — writing nothing — unless the file already

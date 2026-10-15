@@ -210,6 +210,6 @@ repository.
 The three parity gaps the lane had over Maestro — a single issue without
 `## Tests to land`, an optional `gate.ready` command, and an epic body carrying
 `## Reproduction` — are closed on OSS-Ventures/oss-maestro `main`
-(`d16ce6583650`, read on 2026-10-15; its `docs/decisions.md` entry of 2026-10-14).
+(`d16ce6583650`, read on 2026-10-15; its decisions.md entry of 2026-10-14).
 Nothing here checks `.github/agent-issue-brief` against Maestro's own reading of
 a brief.

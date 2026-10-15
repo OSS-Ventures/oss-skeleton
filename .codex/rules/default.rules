@@ -54,7 +54,7 @@ prefix_rule(pattern = ["../.claude/bin/tf-apply", "check"], decision = "allow", 
 # `plan:*` does auto-approve `tf-apply plan -destroy`. That is deliberate — a
 # destroy plan still has to be read and its digest confirmed before anything
 # applies — but it is worth knowing that the plan half of the deferred destroy
-# question (docs/decisions.md) is already auto-approved.
+# question (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)) is already auto-approved.
 
 # Infrastructure writes prompt, and a prompt rule outranks any allow a project
 # adds below the end marker. Mirrors settings.json permissions.ask; a

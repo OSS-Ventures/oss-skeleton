@@ -6,7 +6,7 @@
 # `apply `, which was true of the source path, of a copy, and of an empty string
 # — so a version that hashed one file and applied another passed all 67 of its
 # cases. Every check below was confirmed by mutating the launcher and watching
-# this suite fail; the list is in docs/decisions.md.
+# this suite fail; the list is in the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md).
 set -uo pipefail
 
 RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tf-apply"
