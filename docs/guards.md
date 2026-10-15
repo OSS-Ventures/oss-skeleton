@@ -31,7 +31,10 @@ Required, and it must be configured rather than merely switched on:
 - **dismiss stale approvals** when new commits are pushed, and require approval
   of the most recent push;
 - require the `make harness`, `make all` and `action pins` checks, the job names
-  `.github/workflows/gate.yml` reports;
+  `.github/workflows/gate.yml` reports. With `shards` in `.skeleton/project.json`
+  the `make all` job is the aggregator over the `gate-shard` legs and keeps its
+  name, so the legs themselves are never required checks (`docs/sync.md`
+  § Runners and shards);
 - **no bypass for apps or administrators** — the box most often left ticked;
   any app whose token can write contents is one of those apps;
 - block force pushes.

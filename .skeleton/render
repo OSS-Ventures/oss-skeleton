@@ -33,7 +33,7 @@ unknown slot, and so is any rendered line still shaped like a marker. A
 template comment must therefore never open a line with `# oss-skeleton:insert`
 unless it is a marker.
 
-Schema v2 — .skeleton/project.json
+Schema v3 — .skeleton/project.json
 ----------------------------------
 The reader's reference is docs/sync.md § `project.json`, field by field.
 
@@ -41,12 +41,25 @@ Strict JSON, UTF-8, no byte-order mark, no duplicate key, no NaN/Infinity, and
 no key anywhere that this header does not list:
 
     {
-      "version": 2,
+      "version": 3,
       "toolchain": {"profiles": {
         "base": [<step>, ...],                 required
         "gate": [<step>, ...]                  optional
-      }}
+      }},
+      "runs_on": "<label>",                    optional
+      "shards": [{"name": "<name>", "targets": ["<target>", ...]}, ...]   optional
     }
+
+`runs_on` is the runner label of every job of gate.yml, one of RUNS_ON_LABELS
+and nothing else — GitHub-hosted labels only, so a pull request's code never
+reaches a self-hosted host; absent means DEFAULT_RUNS_ON. `shards` splits the
+`make all` job into a matrix of legs, one per shard (at most MAX_SHARDS), each running its own
+`targets`: a shard `name` matches SHARD_NAME_RE and is unique; `targets` are
+plain make target names (TARGET_RE), at least one, never `all`, and no target
+appears twice, in a shard or across shards. Whether the shards partition
+PARALLEL exactly is the Makefile's to say, and `.github/scripts/gate-partition`
+checks it. Absent, the one `gate` job runs `make all`; the profiles `base` and
+`gate` are installed on every leg either way.
 
 ROLES names the roles a template can place, ROLE_PROFILES the profiles each
 renders, in order: the one role, `gate`, renders `base` followed by `gate` —
@@ -56,9 +69,9 @@ agent lane (`implementer`, `opencode`, `referee`) and of its final gate
 (`final`, `fallback`) are refused by name (RETIRED_PROFILES). ROLE_IF is the
 `if:` the renderer puts on every step of a role (the config can never set one).
 
-A schema v1 file is refused, naming its migration: `.skeleton/sync` rewrites
-it as part of a sync, and `render migrate --config P` writes the v2 file to
-stdout (see Migrating below).
+A schema v1 or v2 file is refused, naming its migration: `.skeleton/sync`
+rewrites it as part of a sync, and `render migrate --config P` writes the v3
+file to stdout (see Migrating below).
 
 The profiles the gate job renders (NO_CACHE_PROFILES, `base` and `gate`) turn
 on no cache — no `uses` of `actions/cache` or a sub-action of it, in any letter
@@ -69,7 +82,8 @@ cache off, passes. An action that caches with no input asking for it is
 refused there too unless the step turns it off: CACHE_ON_BY_DEFAULT names each,
 the input that turns it off (`"false"`, the key matched case-insensitively) and
 the first major, read off `tag`, whose default is on. It is a list of known
-defaults, a bound and not proof that no other action caches.
+defaults, a bound and not proof that no other action caches. Both lists live in
+render_cache.py.
 
 A <step> is exactly one of:
 
@@ -95,21 +109,22 @@ among them), and no `oss-skeleton:insert`.
 
 Migrating
 ---------
-`render migrate --config P` reads a v1 file and writes its v2 form to stdout
-(json.dumps, indent 2, one trailing newline), one `removed <json path>` line
-per dropped key on stderr, exit 0. It is an envelope migration: the top-level
-`command_permissions` and the profiles `implementer`, `opencode` and `referee`
-are dropped whatever they hold, `version` becomes 2, and the remainder must
-then validate as v2 — so a malformed `base` or `gate`, an unknown key, a cache
-in `base` or `gate`, NaN, a duplicate key or any other version exits 2 naming
-the JSON path and the rule, with nothing on stdout. A v2 file that validates
-comes back byte for byte with an empty stderr; one that does not exits 2.
+`render migrate --config P` reads a v1 or v2 file and writes its v3 form to
+stdout (json.dumps, indent 2, one trailing newline), one `removed <json path>`
+line per dropped key on stderr, exit 0. It is an envelope migration: from v1
+the top-level `command_permissions` and the profiles `implementer`, `opencode`
+and `referee` are dropped whatever they hold, `version` becomes 3, and the
+remainder must then validate as v3 — so a malformed `base` or `gate`, an
+unknown key, a cache in `base` or `gate`, `runs_on` or `shards` in a file that
+predates them, NaN, a duplicate key or any other version exits 2 naming the
+JSON path and the rule, with nothing on stdout. A v3 file that validates comes
+back byte for byte with an empty stderr; one that does not exits 2.
 
 Slots — the frozen seam the templates are written against
 ---------------------------------------------------------
 Every scalar the renderer emits goes through yaml_quote (a YAML double-quoted
 string) except a `run` body, emitted as a `|` block scalar, and the `uses`
-value, whose parts USES_RE, SHA_RE and TAG_RE already confine. The one slot is
+value, whose parts USES_RE, SHA_RE and TAG_RE already confine. The slots are
 
 `toolchain-gate`: the gate role's steps — its ROLE_PROFILES, in order — as
 YAML sequence items, put the marker where a step would go, shown at a marker
@@ -127,9 +142,26 @@ applies:
       working-directory: "<cwd>"
 
 No line at all when the role has no step.
+
+The other four place the gate job's shape (render_gate.py). Without `shards`
+they render exactly today's single job, so a project that sets none keeps its bytes.
+
+`runs-on`: `runs-on: <label>`, one line, in every job of gate.yml.
+`gate-head`: the gate job's id and name — `gate:` named `make all`, or with
+shards the `gate-shard` job, its `name`, and its `strategy` (fail-fast off, a
+matrix `include` carrying each shard's name and its targets, space-joined,
+written literally). The template's `runs-on` and `steps` follow it.
+`gate-run`: the job's last step, `make all` under the readiness condition —
+with shards `make gate-shard`, the leg's targets handed over in the step's
+`env` (`SKELETON_GATE_TARGETS`), never interpolated into `run`.
+`gate-aggregate`: nothing without shards; with them the `gate` job, still
+named `make all`, which fails unless every leg succeeded — the one check a
+branch protection names.
 """
 
 import argparse
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -139,8 +171,9 @@ import tempfile
 import types
 import unicodedata
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 RETIRED_SCHEMA_VERSION = 1
+PREVIOUS_SCHEMA_VERSION = 2
 BASE_PROFILE = "base"
 ROLES = ("gate",)
 # The profiles each role renders, in order.
@@ -159,25 +192,11 @@ RETIRED_PROFILES = types.MappingProxyType(dict.fromkeys(LANE_PROFILES, LANE_PROF
 # restored by later runs, on trees nobody reviewed.
 GATE_JOB_ROLES = ("gate",)
 NO_CACHE_PROFILES = tuple(p for p in PROFILES if any(p in ROLE_PROFILES[r] for r in GATE_JOB_ROLES))
-CACHE_WITH_KEYS = ("cache", "cache-dependency-path")
-CACHE_OFF = "false"
-CACHE_ACTION = "actions/cache"
-# Actions known to turn a cache on with no input asking for it, each with the
-# input that turns it off and the first major whose default is on (None: every
-# major — setup-go's default is on from v4, and earlier majors are held too as
-# a fail-safe). A known-defaults list: a bound, not proof that no other action
-# caches. A tag whose major cannot be read is held to the newest default.
-CACHE_ON_BY_DEFAULT = types.MappingProxyType({
-    "actions/setup-go": ("cache", None),
-    "actions/setup-node": ("package-manager-cache", 5),
-    "astral-sh/setup-uv": ("enable-cache", None),
-})
-TAG_MAJOR_RE = re.compile(r"v?(\d+)")
 ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
 
-TOP_KEYS = ("version", "toolchain")
+TOP_KEYS = ("version", "toolchain", "runs_on", "shards")
 RUN_STEP_KEYS = ("run", "cwd", "name")
 USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
 FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
@@ -371,50 +390,13 @@ def validate_step(step, path, where):
     return types.MappingProxyType(result)
 
 
-def is_cache_action(uses):
-    """`actions/cache` or one of its sub-actions, as GitHub resolves it: case-insensitively."""
-    folded = uses.lower()
-    return folded == CACHE_ACTION or folded.startswith(CACHE_ACTION + "/")
-
-
-def cache_problem(step):
-    """(field, value) of what turns a cache on in a validated step, or None.
-    A `with` key is matched case-insensitively, as an action reads its inputs;
-    `cache: "false"` turns a default cache off and is not one."""
-    if "uses" not in step:
-        return None
-    if is_cache_action(step["uses"]):
-        return ("uses", step["uses"])
-    for key, value in step["with"]:
-        if key.lower() in CACHE_WITH_KEYS and not (key.lower() == "cache" and value == CACHE_OFF):
-            return ("with." + key, key)
-    return None
-
-
-def default_cache_problem(step):
-    """(field, input) when a validated step uses an action of CACHE_ON_BY_DEFAULT
-    at a major whose cache is on, and does not set that input to `"false"`."""
-    if "uses" not in step:
-        return None
-    known = CACHE_ON_BY_DEFAULT.get(step["uses"].lower())
-    if known is None:
-        return None
-    off_input, first_major = known
-    major = TAG_MAJOR_RE.match(step["tag"])
-    if first_major is not None and major and int(major.group(1)) < first_major:
-        return None
-    if any(key.lower() == off_input and value == CACHE_OFF for key, value in step["with"]):
-        return None
-    return ("uses", off_input)
-
-
 def _check_profile_rules(name, step, path, where):
-    problem = cache_problem(step) if name in NO_CACHE_PROFILES else None
+    problem = CACHE.cache_problem(step) if name in NO_CACHE_PROFILES else None
     if problem:
         _fail(path, "%s.%s" % (where, problem[0]),
               "`%s` turns on a cache, refused in a profile the gate job runs: a cache saved after the "
               "candidate's code ran would be restored by later runs (only `cache: \"false\"` passes)" % problem[1])
-    default = default_cache_problem(step) if name in NO_CACHE_PROFILES else None
+    default = CACHE.default_cache_problem(step) if name in NO_CACHE_PROFILES else None
     if default:
         _fail(path, "%s.%s" % (where, default[0]),
               "`%s` turns on a cache by default, refused in a profile the gate job runs unless the step sets "
@@ -454,19 +436,25 @@ def _check_version(data, path):
     if type(version) is int and version == RETIRED_SCHEMA_VERSION:
         _fail(path, "version", "`version` %d is the retired lane's schema: run the skeleton's `.skeleton/sync`, "
                                "or `.skeleton/render migrate --config P`" % RETIRED_SCHEMA_VERSION)
+    if type(version) is int and version == PREVIOUS_SCHEMA_VERSION:
+        _fail(path, "version", "`version` %d is the previous schema: run the skeleton's `.skeleton/sync`, "
+                               "or `.skeleton/render migrate --config P`" % PREVIOUS_SCHEMA_VERSION)
     if type(version) is not int or version != SCHEMA_VERSION:
         _fail(path, "version", "`version` must be the integer %d" % SCHEMA_VERSION)
 
 
 def validate_config(data, path):
-    """Schema v2, as the header states it; returns the read-only profiles."""
+    """Schema v3, as the header states it; returns the read-only profiles, runner and shards."""
     if not isinstance(data, dict):
         _fail(path, "(top level)", "must be an object")
     _check_version(data, path)
     _refuse_unknown(data, TOP_KEYS, path, "(top level)")
     if "toolchain" not in data:
         _fail(path, "(top level)", "`toolchain` is required")
-    return types.MappingProxyType({"profiles": _validate_profiles(data["toolchain"], path)})
+    profiles = _validate_profiles(data["toolchain"], path)
+    runs_on = GATE.validate_runs_on(data["runs_on"], path) if "runs_on" in data else GATE.DEFAULT_RUNS_ON
+    shards = GATE.validate_shards(data["shards"], path) if "shards" in data else ()
+    return types.MappingProxyType({"profiles": profiles, "runs_on": runs_on, "shards": shards})
 
 
 # --- generators ---------------------------------------------------------------
@@ -485,6 +473,24 @@ def yaml_quote(value):
             out.append(char)
     out.append('"')
     return "".join(out)
+
+
+def _load_sibling(name):
+    """<name>.py beside this file, loaded by path (no sys.path, no cwd, no bytecode); it takes the shared helpers if it asks."""
+    loader = importlib.machinery.SourceFileLoader(name, os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    if hasattr(module, "bind"):
+        module.bind(globals())
+    return module
+
+
+GATE = _load_sibling("render_gate")
+CACHE = _load_sibling("render_cache")
 
 
 def role_steps(config, role):
@@ -522,6 +528,8 @@ def toolchain_lines(config, role):
 
 def _build_slots():
     slots = {"toolchain-" + role: (lambda r: lambda c: toolchain_lines(c, r))(role) for role in ROLES}
+    slots.update({"runs-on": GATE.runs_on_lines, "gate-head": GATE.gate_head_lines,
+                  "gate-run": GATE.gate_run_lines, "gate-aggregate": GATE.gate_aggregate_lines})
     return types.MappingProxyType(dict(sorted(slots.items())))
 
 
@@ -607,21 +615,33 @@ def _dropped_paths(data):
     return paths
 
 
+def _file_version(data):
+    version = data.get("version") if isinstance(data, dict) else None
+    return version if type(version) is int else None
+
+
 def migrate_config(path):
     """(stdout bytes, removed JSON paths) for project.json at `path`.
 
-    A v1 file loses LANE_TOP_LEVEL and LANE_PROFILES whatever they hold, becomes
-    version 2, and must then validate; a v2 file must validate and is returned
-    byte for byte. Anything else raises RenderError naming the JSON path."""
+    A v1 file loses LANE_TOP_LEVEL and LANE_PROFILES whatever they hold; a v1
+    or v2 file becomes version 3 and must then validate, and one that holds a
+    key only v3 has (GATE.V3_TOP_KEYS) is refused; a v3 file must validate and is
+    returned byte for byte. Anything else raises RenderError naming the JSON path."""
     raw, data = read_config(path)
-    if not (isinstance(data, dict) and type(data.get("version")) is int and data["version"] == RETIRED_SCHEMA_VERSION):
+    version = _file_version(data)
+    if version not in (RETIRED_SCHEMA_VERSION, PREVIOUS_SCHEMA_VERSION):
         validate_config(data, path)
         return raw, []
-    removed = _dropped_paths(data)
-    migrated = {key: value for key, value in data.items() if key not in LANE_TOP_LEVEL}
+    for key in GATE.V3_TOP_KEYS:
+        if key in data:
+            _fail(path, "(top level)", "unknown key `%s`: a version %d file predates it — set `version` to %d "
+                                       "to use it" % (key, version, SCHEMA_VERSION))
+    lane = version == RETIRED_SCHEMA_VERSION
+    removed = _dropped_paths(data) if lane else []
+    migrated = {key: value for key, value in data.items() if not (lane and key in LANE_TOP_LEVEL)}
     migrated["version"] = SCHEMA_VERSION
     toolchain = migrated.get("toolchain")
-    if isinstance(toolchain, dict) and isinstance(toolchain.get("profiles"), dict):
+    if lane and isinstance(toolchain, dict) and isinstance(toolchain.get("profiles"), dict):
         profiles = {k: v for k, v in toolchain["profiles"].items() if k not in LANE_PROFILES}
         migrated["toolchain"] = dict(toolchain, profiles=profiles)
     validate_config(migrated, path)
@@ -687,11 +707,11 @@ def differing_outputs(output_dir, rendered):
 
 def parse_args(argv):
     if argv and argv[0] == "validate":
-        parser = argparse.ArgumentParser(prog="render validate", description="Check project.json against schema v2.")
+        parser = argparse.ArgumentParser(prog="render validate", description="Check project.json against schema v3.")
         parser.add_argument("--config", required=True)
         return "validate", parser.parse_args(argv[1:])
     if argv and argv[0] == "migrate":
-        parser = argparse.ArgumentParser(prog="render migrate", description="Write project.json as schema v2 to stdout.")
+        parser = argparse.ArgumentParser(prog="render migrate", description="Write project.json as schema v3 to stdout.")
         parser.add_argument("--config", required=True)
         return "migrate", parser.parse_args(argv[1:])
     parser = argparse.ArgumentParser(prog="render", description="Render the skeleton's templates (see the header).")

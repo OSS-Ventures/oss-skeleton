@@ -239,7 +239,7 @@ to add. What the sync refuses, what it writes and says, the lock, everything
 `--retire <group>`, deletes the owned files it can prove unchanged, and lists the
 seeded ones for you to delete (`docs/sync.md` § Retiring a file the skeleton used
 to ship). This release's group is `agent-lane`, and `project.json` is migrated to
-schema v2 in the same sync; `docs/agent-loop.md` § Upgrading a synced project is
+schema v3 in the same sync; `docs/agent-loop.md` § Upgrading a synced project is
 the procedure, and ports the lane's lists into `.maestro.yml` before deleting
 them.
 
@@ -783,6 +783,18 @@ people learn to scroll past, the same failure as an unrun gate reported green �
 so a project that fills its targets in starts being gated with no edit to the
 workflow. Its toolchain is rendered
 from `.skeleton/project.json`'s `base` and `gate` profiles.
+
+**A slow gate splits into shards, declared in `.skeleton/project.json`**
+(`shards`, schema v3; `docs/sync.md` § Runners and shards). Each shard is a
+named list of `PARALLEL`'s targets, and `gate.yml` runs one matrix leg per
+shard with `make gate-shard`. The shards must be an exact partition of
+`PARALLEL`'s literal words — a target in none stops running, one in two runs
+twice — which `make harness` checks (`.github/scripts/gate-partition`). The
+required check stays one: the `make all` job becomes the aggregator over the
+legs and passes only when every leg did, so branch protection names the same
+three jobs with or without shards. A leg's targets reach `make gate-shard`
+**through the environment only** (`SKELETON_GATE_TARGETS`), never as a
+command-line value, which it refuses.
 
 **`make all` does not live in a Git hook.** The hooks stay fast and mechanical;
 the gate is a discipline the pipeline states. If that discipline fails in

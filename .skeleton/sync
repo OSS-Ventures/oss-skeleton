@@ -545,24 +545,25 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 # either path is refused there whether or not it is written.
 #
 # The project's project.json, migrated to the schema this skeleton renders from:
-# a v1 file loses the retired lane's keys. Generated here, before WRITES is
-# assembled, so that the file joins the writes the symlink, type, ignore and
-# case-collision checks below look at. A v2 file comes back unchanged, so the
-# common sync names it nowhere. Every later read of the config goes through
+# a v1 file loses the retired lane's keys, a v1 or v2 file becomes v3. Generated
+# here, before WRITES is assembled, so that the file joins the writes the
+# symlink, type, ignore and case-collision checks below look at. A v3 file comes
+# back unchanged, so the common sync names it nowhere. Every later read of the config goes through
 # $CONFIG, which is the migrated copy while one is pending.
 CONFIG=$DST/$PROJECT_JSON
 present "$PROJECT_JSON" || CONFIG=$TREE/$PROJECT_JSON
-GEN_PROJECT_JSON="" MIGRATE_REPORT=""
+GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM=""
 if [ ${#RENDERED[@]} -gt 0 ] && present "$PROJECT_JSON"; then
     through_symlink "$PROJECT_JSON" && die "$PROJECT_JSON: a symlink sits on its path in the target — the config is read from the repository only; replace the link first"
     [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to migrate $PROJECT_JSON with"
     [ -f "$CONFIG" ] || die "$PROJECT_JSON is not a regular file — move what is there, then sync again"
     "$TREE/.skeleton/render" migrate --config "$CONFIG" >"$GEN/project.json" 2>"$GEN/migrate" \
-        || die "$PROJECT_JSON is not valid schema v1 or v2 — fix it and sync again; nothing was written:
+        || die "$PROJECT_JSON is not valid schema v1, v2 or v3 — fix it and sync again; nothing was written:
 $(cat "$GEN/migrate")"
     if ! cmp -s "$GEN/project.json" "$CONFIG"; then
         GEN_PROJECT_JSON=$GEN/project.json
         MIGRATE_REPORT=$(cat "$GEN/migrate")
+        MIGRATED_FROM=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$CONFIG" 2>/dev/null)
         CONFIG=$GEN_PROJECT_JSON
     fi
 fi
@@ -689,7 +690,7 @@ TARGET_FILLED=0
 if [ ${#RENDERED[@]} -gt 0 ]; then
     [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to validate $PROJECT_JSON with"
     "$TREE/.skeleton/render" validate --config "$CONFIG" >/dev/null 2>"$GEN/err" \
-        || die "$PROJECT_JSON is not valid schema v2 — fix it and sync again; nothing was written:
+        || die "$PROJECT_JSON is not valid schema v3 — fix it and sync again; nothing was written:
 $(cat "$GEN/err")"
     if present "$PROJECT_JSON" && is_configured "$CONFIG"; then TARGET_FILLED=1; fi
 fi
@@ -697,7 +698,7 @@ fi
 # renders — a placeholder included, for a project that installs nothing — so
 # it needs one; the skeleton's placeholder is not a project's answer.
 if [ "$ADOPT" -eq 1 ] && ! present "$PROJECT_JSON"; then
-    die "--adopt-rendered overwrites with what $PROJECT_JSON renders, so it needs the project's own (schema v2, empty profiles allowed) — create it first; nothing was written"
+    die "--adopt-rendered overwrites with what $PROJECT_JSON renders, so it needs the project's own (schema v3, empty profiles allowed) — create it first; nothing was written"
 fi
 
 if [ ${#RENDERED[@]} -gt 0 ]; then
@@ -731,8 +732,8 @@ for p in ${RENDERED[@]+"${RENDERED[@]}"}; do
     if [ "$TARGET_FILLED" -eq 1 ]; then
         die "$shallow$p is this project's own file and is about to become rendered by the skeleton, which would replace it with what $PROJECT_JSON renders. Check that $PROJECT_JSON carries this file's toolchain steps (diff it against a render), then sync again with --adopt-rendered to overwrite it. Nothing was written."
     fi
-    [ -n "$shallow" ] && die "$shallow$p matches no skeleton commit this checkout holds and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or renders no toolchain step, so rendering would replace it with the placeholder, and any toolchain steps it carries with it. Put them in $PROJECT_JSON (schema v2 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
-    die "$p was edited here — it matches no skeleton commit — and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or renders no toolchain step, so rendering would replace it with the placeholder, and any toolchain steps it carries with it. Put them in $PROJECT_JSON (schema v2 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
+    [ -n "$shallow" ] && die "$shallow$p matches no skeleton commit this checkout holds and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or renders no toolchain step, so rendering would replace it with the placeholder, and any toolchain steps it carries with it. Put them in $PROJECT_JSON (schema v3 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
+    die "$p was edited here — it matches no skeleton commit — and is about to become rendered by the skeleton, but $PROJECT_JSON is absent or renders no toolchain step, so rendering would replace it with the placeholder, and any toolchain steps it carries with it. Put them in $PROJECT_JSON (schema v3 is the header of .skeleton/render in the skeleton), or keep it empty if the project installs nothing, then sync again with --adopt-rendered to overwrite it. Nothing was written."
 done
 
 # Settings: rewritten only when the check says an entry is missing, since a
@@ -1176,8 +1177,12 @@ if [ ${#review[@]} -gt 0 ]; then
     done
 fi
 if [ -n "$GEN_PROJECT_JSON" ]; then
-    echo "sync: $PROJECT_JSON: schema v1 rewritten to v2 — removed the retired lane's keys:"
-    if [ -n "$MIGRATE_REPORT" ]; then printf '%s\n' "$MIGRATE_REPORT" | sed 's/^/      /'; else echo "      (none was present: only the version changed)"; fi
+    if [ "$MIGRATED_FROM" = 1 ]; then
+        echo "sync: $PROJECT_JSON: schema v1 rewritten to v3 — removed the retired lane's keys:"
+        if [ -n "$MIGRATE_REPORT" ]; then printf '%s\n' "$MIGRATE_REPORT" | sed 's/^/      /'; else echo "      (none was present: only the version changed)"; fi
+    else
+        echo "sync: $PROJECT_JSON: schema v${MIGRATED_FROM:-2} rewritten to v3 — only the version changed; runs_on and shards are new and optional (the header of .skeleton/render)"
+    fi
 fi
 for f in ${ADOPTED[@]+"${ADOPTED[@]}"}; do
     echo "sync: $f: hand-kept, replaced by what $PROJECT_JSON renders"

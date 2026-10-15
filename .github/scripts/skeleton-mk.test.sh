@@ -188,16 +188,16 @@ a:
 	\$(call todo,<a cmd>)
 "
 mkdir -p "$TMP/filled/.skeleton" "$TMP/unfilled/.skeleton"
-EMPTY_CONFIG='{"version": 2, "toolchain": {"profiles": {"base": []}}}'
+EMPTY_CONFIG='{"version": 3, "toolchain": {"profiles": {"base": []}}}'
 printf '%s\n' "$EMPTY_CONFIG" > "$TMP/filled/.skeleton/project.json"
 inner "$TMP/filled" doctor
 check "make doctor notes a filled gate with empty base and gate profiles, as a · line" \
     'grep -q "^· .*$TOOLCHAIN_MSG" <<<"$out"'
-printf '{"version": 2, "toolchain": {"profiles": {"base": [], "gate": [{"name": "x", "run": ["true"]}]}}}\n' \
+printf '{"version": 3, "toolchain": {"profiles": {"base": [], "gate": [{"name": "x", "run": ["true"]}]}}}\n' \
     > "$TMP/filled/.skeleton/project.json"
 inner "$TMP/filled" doctor
 check "…and says nothing once a profile holds a step (must remain allowed)" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
-for bad in '' '{' '{"version": 2}' '[]'; do
+for bad in '' '{' '{"version": 3}' '[]'; do
     if [ -n "$bad" ]; then printf '%s\n' "$bad" > "$TMP/filled/.skeleton/project.json"; else rm -f "$TMP/filled/.skeleton/project.json"; fi
     inner "$TMP/filled" doctor
     check "…nor for a project.json that is ${bad:-missing}, which make harness reports instead" \
@@ -531,9 +531,211 @@ listed=$(grep -c '^	"' <<<"$SUITES_BLOCK")
 inner "$ROOT" -s harness HARNESS_RUN="$TMP/launch/count"
 check "make harness launches exactly the $listed suites HARNESS_SUITES lists, and nothing else" \
     '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ] && ! grep -q "REGRESSIONS" <<<"$out"'
+
+# --- gate-shard: a slice of PARALLEL, handed over in the environment ----------
+# shard <dir> <targets> [make args…]: gate-shard with SKELETON_GATE_TARGETS in
+# the environment, under inner's clean make environment.
+shard() {
+    local dir=$1 targets=$2; shift 2
+    SKELETON_GATE_TARGETS=$targets inner "$dir" -s gate-shard "$@"
+}
+fixture shards "include skeleton.mk
+PARALLEL = a b c
+\$(info parsed)
+$TARGETS
+c:
+	@echo ran-c
+"
+shard "$TMP/shards" "a b"
+check "gate-shard runs exactly the targets the environment names, and says the shard passed" \
+    '[ "$rc" = 0 ] && grep -qx ran-a <<<"$out" && grep -qx ran-b <<<"$out" && ! grep -q "^ran-c" <<<"$out" && grep -q "the shard passed" <<<"$out"'
+shard "$TMP/shards" "c"
+check "…and a shard of one target runs that target alone" '[ "$rc" = 0 ] && grep -qx ran-c <<<"$out" && ! grep -q "^ran-[ab]" <<<"$out"'
+fixture shardprobe "include skeleton.mk
+PARALLEL = probe
+probe:
+	@echo probe-env=\$\$(env | grep -c SKELETON_GATE_TARGETS)
+	@echo probe-flags=[\$(MAKEFLAGS)]
+	@echo probe-level=\$(MAKELEVEL)
+"
+shard "$TMP/shardprobe" "probe"
+check "a shard's target sees no SKELETON_GATE_TARGETS in its environment or in MAKEFLAGS" \
+    '[ "$rc" = 0 ] && grep -qx "probe-env=0" <<<"$out" && ! grep -q "SKELETON_GATE_TARGETS" <<<"$out"'
+inner "$TMP/shardprobe" -s all
+level_all=$(grep -o "probe-level=.*" <<<"$out")
+shard "$TMP/shardprobe" "probe"
+check "…and runs at the make level make all runs it at (the same recursive make)" \
+    '[ -n "$level_all" ] && grep -qxF "$level_all" <<<"$out"'
+for bad in "" "d" "a d" "a a" "all" "a all" "web/a" "X=1" "-k"; do
+    shard "$TMP/shards" "$bad"
+    check "gate-shard refuses SKELETON_GATE_TARGETS='$bad' and runs no target" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "SKELETON_GATE_TARGETS" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
+done
+inner "$TMP/shards" -s gate-shard
+check "gate-shard refuses an unset SKELETON_GATE_TARGETS as empty" '[ "$rc" != 0 ] && grep -q "SKELETON_GATE_TARGETS is empty" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
+inner "$TMP/shards" -s gate-shard SKELETON_GATE_TARGETS="a b"
+check "gate-shard refuses SKELETON_GATE_TARGETS set on the command line, which would reach every target" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "command line" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
+for spec in "file|SKELETON_GATE_TARGETS = a" "file-simple|SKELETON_GATE_TARGETS := a" "override|override SKELETON_GATE_TARGETS = a"; do
+    case=${spec%%|*}
+    fixture "shardorigin_$case" "${spec#*|}
+include skeleton.mk
+PARALLEL = a b
+$TARGETS"
+    SKELETON_GATE_TARGETS="a b" inner "$TMP/shardorigin_$case" -s gate-shard
+    check "gate-shard refuses a Makefile $case assignment of SKELETON_GATE_TARGETS over the environment's, naming its origin, running nothing" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "came from \(file\|override\)" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
+done
+fixture shardenvwins "SKELETON_GATE_TARGETS = c
+include skeleton.mk
+PARALLEL = a b c
+$TARGETS
+c:
+	@echo ran-c
+"
+SKELETON_GATE_TARGETS="a b" inner "$TMP/shardenvwins" -s -e gate-shard
+check "gate-shard under make -e runs the environment's targets, not the Makefile assignment's" \
+    '[ "$rc" = 0 ] && grep -qx ran-a <<<"$out" && grep -qx ran-b <<<"$out" && ! grep -q "^ran-c" <<<"$out" && grep -q "the shard passed" <<<"$out"'
+fixture shardenvoverride "override SKELETON_GATE_TARGETS = c
+include skeleton.mk
+PARALLEL = a b c
+$TARGETS
+c:
+	@echo ran-c
+"
+SKELETON_GATE_TARGETS="a b" inner "$TMP/shardenvoverride" -s -e gate-shard
+check "gate-shard under make -e still refuses an override assignment" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "came from override" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
+fixture shardreexport "include skeleton.mk
+export SKELETON_GATE_TARGETS
+PARALLEL = a b
+a:
+	@echo ran-a value=[\$\${SKELETON_GATE_TARGETS-unset}]
+b:
+	@echo ran-b
+"
+SKELETON_GATE_TARGETS="a b" inner "$TMP/shardreexport" -s -e gate-shard
+check "gate-shard under make -e never hands a re-exported selector to the shard's targets" \
+    '[ "$rc" = 0 ] && grep -q "^ran-a value=" <<<"$out" && ! grep -q "^ran-a value=\\[a b\\]" <<<"$out" && grep -qx ran-b <<<"$out"'
+SKELETON_GATE_TARGETS="a b" inner "$TMP/shardreexport" -s gate-shard
+check "…nor without make -e" \
+    '[ "$rc" = 0 ] && grep -q "^ran-a value=" <<<"$out" && ! grep -q "^ran-a value=\\[a b\\]" <<<"$out" && grep -qx ran-b <<<"$out"'
+fixture shardplain "include skeleton.mk
+PARALLEL = a b
+$TARGETS"
+shard "$TMP/shardplain" "a b"
+check "gate-shard still runs both targets of a plain environment value (must remain allowed)" \
+    '[ "$rc" = 0 ] && grep -qx ran-a <<<"$out" && grep -qx ran-b <<<"$out" && grep -q "the shard passed" <<<"$out"'
+for spec in "empty|PARALLEL =" "undefined|" "self|PARALLEL = a all" "assign|PARALLEL = X=1"; do
+    case=${spec%%|*}
+    fixture "shard_$case" "include skeleton.mk
+${spec#*|}
+$TARGETS"
+    shard "$TMP/shard_$case" "a"
+    check "gate-shard refuses a $case PARALLEL like make all does, running nothing" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "PARALLEL" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
+done
+fixture shardreenter "include skeleton.mk
+PARALLEL = ci a
+ci: all
+	@echo ran-ci
+$TARGETS"
+shard "$TMP/shardreenter" "ci"
+check "a shard target depending on all refuses the re-entry, in bounded time" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "reached again from inside the gate" <<<"$out" && ! grep -q "^ran-ci" <<<"$out"'
+fixture shardfail "include skeleton.mk
+PARALLEL = a bad
+a:
+	@echo ran-a
+bad:
+	@echo ran-bad; exit 1
+"
+shard "$TMP/shardfail" "a bad"
+check "a failing target in a shard fails the shard, as it fails make all" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qx ran-bad <<<"$out" && ! grep -q "the shard passed" <<<"$out"'
+inner "$TMP/shardfail" -s all
+check "…the same failure make all reports" '[ "$rc" != 0 ] && grep -qx ran-bad <<<"$out" && ! grep -q "all steps passed" <<<"$out"'
+
+# --- gate-targets: PARALLEL's words in a file, never on stdout -----------------
+targets_file=$TMP/targets.out
+SKELETON_GATE_OUT=$targets_file inner "$TMP/shards" -s gate-targets
+check "gate-targets writes PARALLEL's words to the file SKELETON_GATE_OUT names, one per line" \
+    '[ "$rc" = 0 ] && [ "$(cat "$targets_file")" = "$(printf "a\nb\nc")" ]'
+check "…and the Makefile printing while it is parsed puts nothing of its own in that file" '! grep -q "parsed" "$targets_file"'
+inner "$TMP/shards" -s gate-targets
+check "gate-targets refuses to run with no SKELETON_GATE_OUT, naming it" '[ "$rc" != 0 ] && grep -q "SKELETON_GATE_OUT is not set" <<<"$out"'
+rm -f "$targets_file"
+for case in empty self assign; do
+    SKELETON_GATE_OUT=$targets_file inner "$TMP/shard_$case" -s gate-targets
+    check "gate-targets refuses a $case PARALLEL and writes no file" '[ "$rc" != 0 ] && [ ! -e "$targets_file" ]'
+done
+fixture dupwords "include skeleton.mk
+PARALLEL = a a b
+$TARGETS"
+SKELETON_GATE_OUT=$targets_file inner "$TMP/dupwords" -s gate-targets
+check "gate-targets lists PARALLEL's literal words, a repeated one included" '[ "$rc" = 0 ] && [ "$(cat "$targets_file")" = "$(printf "a\na\nb")" ]'
+
+# --- gate-partition: project.json's shards against PARALLEL --------------------
+# partition_fixture <name> <PARALLEL words> <project.json text>: a copy of the
+# renderer, the script and skeleton.mk beside a Makefile listing the words.
+partition_fixture() {
+    fixture "$1" "include skeleton.mk
+PARALLEL = $2
+$TARGETS"
+    mkdir -p "$TMP/$1/.skeleton"
+    cp "$ROOT"/.skeleton/render "$ROOT"/.skeleton/render_*.py "$TMP/$1/.skeleton/"
+    cp "$ROOT/.github/scripts/gate-partition" "$TMP/$1/.github/scripts/gate-partition"
+    printf '%s\n' "$3" > "$TMP/$1/.skeleton/project.json"
+}
+partition() {  # <dir> — runs the script copy in <dir> from another directory
+    out=$(cd "$TMP" && env -u MAKEFLAGS python3 -I "$TMP/$1/.github/scripts/gate-partition" 2>&1); rc=$?
+}
+BASE='"toolchain": {"profiles": {"base": []}}'
+partition_fixture p_none "a b" "{\"version\": 3, $BASE}"
+partition p_none
+check "gate-partition: a project.json with no shards is trivially a partition, and runs no make" \
+    '[ "$rc" = 0 ] && grep -q "no shards" <<<"$out"'
+partition_fixture p_ok "a b c" "{\"version\": 3, $BASE, \"shards\": [{\"name\": \"x\", \"targets\": [\"a\", \"c\"]}, {\"name\": \"y\", \"targets\": [\"b\"]}]}"
+partition p_ok
+check "gate-partition: shards that hold every word of PARALLEL exactly once pass, whatever the order (must remain allowed)" \
+    '[ "$rc" = 0 ] && grep -q "2 shards partition PARALLEL exactly" <<<"$out"'
+partition_fixture p_one "a" "{\"version\": 3, $BASE, \"shards\": [{\"name\": \"x\", \"targets\": [\"a\"]}]}"
+partition p_one
+check "gate-partition: a single shard holding all of PARALLEL passes" '[ "$rc" = 0 ]'
+partition_fixture p_missing "a b c" "{\"version\": 3, $BASE, \"shards\": [{\"name\": \"x\", \"targets\": [\"a\"]}, {\"name\": \"y\", \"targets\": [\"b\"]}]}"
+partition p_missing
+check "gate-partition: a PARALLEL target in no shard fails, naming it" \
+    '[ "$rc" = 1 ] && grep -qF "\`c\` is in PARALLEL but in no shard" <<<"$out"'
+partition_fixture p_extra "a b" "{\"version\": 3, $BASE, \"shards\": [{\"name\": \"x\", \"targets\": [\"a\", \"b\", \"z\"]}]}"
+partition p_extra
+check "gate-partition: a shard target PARALLEL does not list fails, naming it" \
+    '[ "$rc" = 1 ] && grep -qF "\`z\` is in a shard but not in PARALLEL" <<<"$out"'
+partition_fixture p_dupes "a b" "{\"version\": 3, $BASE, \"shards\": [{\"name\": \"x\", \"targets\": [\"a\", \"b\"]}]}"
+printf 'include skeleton.mk\nPARALLEL = a b b\n%s\n' "$TARGETS" > "$TMP/p_dupes/Makefile"
+partition p_dupes
+check "gate-partition: a PARALLEL that lists a word twice cannot be partitioned" \
+    '[ "$rc" = 1 ] && grep -qF "lists \`b\` 2 times" <<<"$out"'
+partition_fixture p_twice "a b" "{\"version\": 3, $BASE, \"shards\": [{\"name\": \"x\", \"targets\": [\"a\", \"b\"]}, {\"name\": \"y\", \"targets\": [\"b\"]}]}"
+partition p_twice
+check "gate-partition: a target in two shards is refused (by the schema, before make runs)" '[ "$rc" = 2 ] && grep -q "already listed" <<<"$out"'
+partition_fixture p_empty "a b" "{\"version\": 3, $BASE, \"shards\": [{\"name\": \"x\", \"targets\": [\"a\", \"b\"]}, {\"name\": \"y\", \"targets\": []}]}"
+partition p_empty
+check "gate-partition: an empty shard is refused" '[ "$rc" = 2 ] && grep -q "at least one target" <<<"$out"'
+partition_fixture p_bad "a" '{"version": 3'
+partition p_bad
+check "gate-partition: a project.json it cannot read exits 2 naming the file" '[ "$rc" = 2 ] && grep -q "project.json" <<<"$out"'
+partition_fixture p_noparallel "" "{\"version\": 3, $BASE, \"shards\": [{\"name\": \"x\", \"targets\": [\"a\"]}]}"
+partition p_noparallel
+check "gate-partition: shards over a Makefile with no PARALLEL fail, with make's refusal shown" \
+    '[ "$rc" = 2 ] && grep -q "PARALLEL is empty" <<<"$out"'
+partition_fixture p_printing "a b" "{\"version\": 3, $BASE, \"shards\": [{\"name\": \"x\", \"targets\": [\"a\", \"b\"]}]}"
+printf 'include skeleton.mk\n$(info noise a)\nPARALLEL = a b\n%s\n' "$TARGETS" > "$TMP/p_printing/Makefile"
+partition p_printing
+check "gate-partition: a Makefile printing while it is parsed does not change the answer (must remain allowed)" '[ "$rc" = 0 ]'
 inner "$ROOT" -s gate-targets
-check "the lane's gate-targets and gate-unit targets are gone: make has no rule for gate-targets" \
-    '[ "$rc" != 0 ] && grep -q "No rule to make target" <<<"$out"'
+check "gate-targets with no SKELETON_GATE_OUT is refused on this repository too" '[ "$rc" != 0 ] && grep -q "SKELETON_GATE_OUT is not set" <<<"$out"'
+check "make harness runs gate-partition against this repository's own project.json and Makefile" \
+    'grep -qF "python3 -I .github/scripts/gate-partition" <<<"$SUITES_BLOCK"'
 
 echo "skeleton-mk: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

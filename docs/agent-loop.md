@@ -170,7 +170,7 @@ this release's group is `agent-lane`.
    **`… sync --retire agent-lane .`** then deletes the owned and rendered files it
    can prove unchanged (the lane's scripts and suites, `agent-resync.yml`, the
    rendered `agent-implement.yml`), migrates `.skeleton/project.json` from schema
-   v1 to v2 (`docs/sync.md` § Schema v1, migrated), re-renders `gate.yml`, and
+   v1 to v3 (`docs/sync.md` § Earlier schemas, migrated), re-renders `gate.yml`, and
    lists the seeded leftovers: the three list files above, `agent-openrouter-models`,
    `agent-review-classes` and `agent-warmup.yml`.
 3. **Delete the seeded leftovers by hand.** `make harness` stays red

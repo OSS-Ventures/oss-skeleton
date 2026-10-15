@@ -1,0 +1,411 @@
+{
+  "version": 3,
+  "toolchain": {
+    "profiles": {
+      "base": [
+        {
+          "name": "Set up Node",
+          "uses": "actions/setup-node",
+          "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "tag": "v4.4.0",
+          "with": {
+            "node-version": "22"
+          }
+        },
+        {
+          "name": "Install",
+          "run": [
+            "npm ci"
+          ],
+          "cwd": "web"
+        }
+      ]
+    }
+  },
+  "shards": [
+    {
+      "name": "s0",
+      "targets": [
+        "t0"
+      ]
+    },
+    {
+      "name": "s1",
+      "targets": [
+        "t1"
+      ]
+    },
+    {
+      "name": "s2",
+      "targets": [
+        "t2"
+      ]
+    },
+    {
+      "name": "s3",
+      "targets": [
+        "t3"
+      ]
+    },
+    {
+      "name": "s4",
+      "targets": [
+        "t4"
+      ]
+    },
+    {
+      "name": "s5",
+      "targets": [
+        "t5"
+      ]
+    },
+    {
+      "name": "s6",
+      "targets": [
+        "t6"
+      ]
+    },
+    {
+      "name": "s7",
+      "targets": [
+        "t7"
+      ]
+    },
+    {
+      "name": "s8",
+      "targets": [
+        "t8"
+      ]
+    },
+    {
+      "name": "s9",
+      "targets": [
+        "t9"
+      ]
+    },
+    {
+      "name": "s10",
+      "targets": [
+        "t10"
+      ]
+    },
+    {
+      "name": "s11",
+      "targets": [
+        "t11"
+      ]
+    },
+    {
+      "name": "s12",
+      "targets": [
+        "t12"
+      ]
+    },
+    {
+      "name": "s13",
+      "targets": [
+        "t13"
+      ]
+    },
+    {
+      "name": "s14",
+      "targets": [
+        "t14"
+      ]
+    },
+    {
+      "name": "s15",
+      "targets": [
+        "t15"
+      ]
+    },
+    {
+      "name": "s16",
+      "targets": [
+        "t16"
+      ]
+    },
+    {
+      "name": "s17",
+      "targets": [
+        "t17"
+      ]
+    },
+    {
+      "name": "s18",
+      "targets": [
+        "t18"
+      ]
+    },
+    {
+      "name": "s19",
+      "targets": [
+        "t19"
+      ]
+    },
+    {
+      "name": "s20",
+      "targets": [
+        "t20"
+      ]
+    },
+    {
+      "name": "s21",
+      "targets": [
+        "t21"
+      ]
+    },
+    {
+      "name": "s22",
+      "targets": [
+        "t22"
+      ]
+    },
+    {
+      "name": "s23",
+      "targets": [
+        "t23"
+      ]
+    },
+    {
+      "name": "s24",
+      "targets": [
+        "t24"
+      ]
+    },
+    {
+      "name": "s25",
+      "targets": [
+        "t25"
+      ]
+    },
+    {
+      "name": "s26",
+      "targets": [
+        "t26"
+      ]
+    },
+    {
+      "name": "s27",
+      "targets": [
+        "t27"
+      ]
+    },
+    {
+      "name": "s28",
+      "targets": [
+        "t28"
+      ]
+    },
+    {
+      "name": "s29",
+      "targets": [
+        "t29"
+      ]
+    },
+    {
+      "name": "s30",
+      "targets": [
+        "t30"
+      ]
+    },
+    {
+      "name": "s31",
+      "targets": [
+        "t31"
+      ]
+    },
+    {
+      "name": "s32",
+      "targets": [
+        "t32"
+      ]
+    },
+    {
+      "name": "s33",
+      "targets": [
+        "t33"
+      ]
+    },
+    {
+      "name": "s34",
+      "targets": [
+        "t34"
+      ]
+    },
+    {
+      "name": "s35",
+      "targets": [
+        "t35"
+      ]
+    },
+    {
+      "name": "s36",
+      "targets": [
+        "t36"
+      ]
+    },
+    {
+      "name": "s37",
+      "targets": [
+        "t37"
+      ]
+    },
+    {
+      "name": "s38",
+      "targets": [
+        "t38"
+      ]
+    },
+    {
+      "name": "s39",
+      "targets": [
+        "t39"
+      ]
+    },
+    {
+      "name": "s40",
+      "targets": [
+        "t40"
+      ]
+    },
+    {
+      "name": "s41",
+      "targets": [
+        "t41"
+      ]
+    },
+    {
+      "name": "s42",
+      "targets": [
+        "t42"
+      ]
+    },
+    {
+      "name": "s43",
+      "targets": [
+        "t43"
+      ]
+    },
+    {
+      "name": "s44",
+      "targets": [
+        "t44"
+      ]
+    },
+    {
+      "name": "s45",
+      "targets": [
+        "t45"
+      ]
+    },
+    {
+      "name": "s46",
+      "targets": [
+        "t46"
+      ]
+    },
+    {
+      "name": "s47",
+      "targets": [
+        "t47"
+      ]
+    },
+    {
+      "name": "s48",
+      "targets": [
+        "t48"
+      ]
+    },
+    {
+      "name": "s49",
+      "targets": [
+        "t49"
+      ]
+    },
+    {
+      "name": "s50",
+      "targets": [
+        "t50"
+      ]
+    },
+    {
+      "name": "s51",
+      "targets": [
+        "t51"
+      ]
+    },
+    {
+      "name": "s52",
+      "targets": [
+        "t52"
+      ]
+    },
+    {
+      "name": "s53",
+      "targets": [
+        "t53"
+      ]
+    },
+    {
+      "name": "s54",
+      "targets": [
+        "t54"
+      ]
+    },
+    {
+      "name": "s55",
+      "targets": [
+        "t55"
+      ]
+    },
+    {
+      "name": "s56",
+      "targets": [
+        "t56"
+      ]
+    },
+    {
+      "name": "s57",
+      "targets": [
+        "t57"
+      ]
+    },
+    {
+      "name": "s58",
+      "targets": [
+        "t58"
+      ]
+    },
+    {
+      "name": "s59",
+      "targets": [
+        "t59"
+      ]
+    },
+    {
+      "name": "s60",
+      "targets": [
+        "t60"
+      ]
+    },
+    {
+      "name": "s61",
+      "targets": [
+        "t61"
+      ]
+    },
+    {
+      "name": "s62",
+      "targets": [
+        "t62"
+      ]
+    },
+    {
+      "name": "s63",
+      "targets": [
+        "t63"
+      ]
+    }
+  ]
+}

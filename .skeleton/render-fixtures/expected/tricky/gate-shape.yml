@@ -1,0 +1,53 @@
+# Render fixture: the gate job's shape slots, in a workflow's shape.
+name: render fixture gate shape
+on: workflow_dispatch
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo setup
+
+  gate:
+    name: make all
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build
+        with:
+          "empty": ""
+          "multi-key_2": "- [ ] *&anchor !!str |"
+          "value": "value: with # hash and \"quotes\" and \\ backslash"
+      - name: "key: value"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          - not: a list item
+          key: value
+            indented: later
+          |
+          >
+          "quoted"
+          'single'
+          # not a comment
+          EOF
+          ---
+          ...
+
+          echo "}" ']' \ done
+          run: |
+            - name: injected
+          echo ${HOME} $((1+1)) {{ not an expression }} $ {{ spaced }}
+        working-directory: "pkg..old/src"
+      - if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          echo gate only
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+
+  last:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo last
