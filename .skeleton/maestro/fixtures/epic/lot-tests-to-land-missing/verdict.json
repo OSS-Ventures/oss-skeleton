@@ -1,0 +1,12 @@
+{
+  "kind": "epic",
+  "title": "Epic: widgets",
+  "sub_issues": [
+    101
+  ],
+  "open_parent": false,
+  "verdict": "refused",
+  "code": "tests_to_land_missing",
+  "reason": "**Not ready:** `epic #100: no lot can be built now: #101 no '## Tests to land' section naming the cases to land`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
+  "maestro": "d16ce65"
+}

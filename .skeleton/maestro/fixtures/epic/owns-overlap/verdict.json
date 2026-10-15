@@ -1,0 +1,13 @@
+{
+  "kind": "epic",
+  "title": "Epic: widgets",
+  "sub_issues": [
+    101,
+    102
+  ],
+  "open_parent": false,
+  "verdict": "refused",
+  "code": "owns_overlap",
+  "reason": "**Not ready:** `epic #100: lot #102 owns 'src/model.go', which lot #101 also owns; give the file one owner in their '### Owns' and label the epic again`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
+  "maestro": "d16ce65"
+}

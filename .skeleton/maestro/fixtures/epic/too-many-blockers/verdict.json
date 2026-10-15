@@ -1,0 +1,12 @@
+{
+  "kind": "epic",
+  "title": "Epic: widgets",
+  "sub_issues": [
+    101
+  ],
+  "open_parent": false,
+  "verdict": "refused",
+  "code": "epic_too_many_blockers",
+  "reason": "**Not ready:** `epic #100: its lots are blocked by 51 issues outside it, at most 50`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
+  "maestro": "d16ce65"
+}
