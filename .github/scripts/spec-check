@@ -2,13 +2,19 @@
 """Runs the filing audit of the `specify` skill (step 7.4) on issues already filed, for a human or a
 session about to label an issue `maestro:go`, or after a hand edit. Read-only: it never edits, labels or comments.
 
-  spec-check <issue-number>       via `make spec-check issue=<n>`
+  spec-check [--ref <commit>] <issue-number>       via `make spec-check issue=<n> [ref=<commit>]`
 
-An epic (its `## Tasks` checklist names issues) has every named lot fetched and audited in one
-spec-audit call, so cross-lot overlap and Creates coverage are seen, and its own body must carry a
-non-empty `## Completeness check` and a `## Tasks` list Maestro can read in full. Any other issue is
-audited as a single lot. spec-audit reads HEAD of the current checkout, so run this from the default
-branch as Maestro will build it. Exit 0 no refusal, 1 refused, 2 usage or gh error. Stdlib only."""
+An epic (its `## Tasks` checklist names issues) has its open lots fetched and audited in one
+spec-audit call (closed ones are skipped, as Maestro skips them), so cross-lot overlap and Creates coverage are seen, and its own body must carry a
+non-empty `## Completeness check` and a `## Tasks` list Maestro can read in full, naming at most Maestro's
+maxChildren lots. Any other issue is audited as a single lot. spec-audit reads the commit --ref names
+(default HEAD) of the current checkout, so run this from the default branch as Maestro will build it.
+
+One line per refusal on stderr, `spec-check: #<n>: <code>: <message>`, the codes being CODES in
+agent-issue-brief; a warning is `spec-check: #<n>: warning <code>: <message>` and never changes the exit
+code: spec-audit's, a lot that overlaps another open `lot` issue, a human or blocked lot whose
+`### Blocked by` is free text. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
+<environment code>: <message>`). Stdlib only."""
 import importlib.machinery
 import importlib.util
 import json
@@ -30,23 +36,25 @@ def load_brief():
 
 
 brief = load_brief()
+# Maestro's per-epic ceiling on children (maxChildren); `epic.max_lots` is a per-run batch cap, not a refusal.
+MAX_CHILDREN = 50
+OPEN_LOT_LIMIT = 1000
+HUMAN_OR_BLOCKED = re.compile(r"\bhuman\b|blocked on", re.IGNORECASE)
 
 
-class GhError(Exception):
-    pass
 
 
 def gh(*args):
     done = subprocess.run(["gh", *args], capture_output=True, text=True)
     if done.returncode != 0:
-        raise GhError(done.stderr.strip() or "gh %s failed" % " ".join(args[:2]))
+        raise brief.EnvError("gh-failed", done.stderr.strip() or "gh %s failed" % " ".join(args[:2]))
     return done.stdout
 
 
 def fetch(number):
-    """(title, body); a `null` body reads as empty, which the audit then refuses as a lot with no Owns."""
-    issue = json.loads(gh("issue", "view", str(number), "--json", "number,title,body"))
-    return issue.get("title") or "", issue.get("body") or ""
+    """(title, body, state); a `null` body reads as empty, which the audit then refuses as a lot with no Owns."""
+    issue = json.loads(gh("issue", "view", str(number), "--json", "number,title,body,state"))
+    return issue.get("title") or "", issue.get("body") or "", str(issue.get("state") or "").upper()
 
 
 def sub_issues(slug, number):
@@ -74,72 +82,108 @@ def line_problems(slug, body):
         match = brief.TASK_LINE.match(line)
         if match:
             task = int(match.group(1))
-            found += ["task line #%d also references #%d" % (task, n)
+            found += [brief.problem("task-line-refs", "task line #%d also references #%d" % (task, n))
                       for n in dict.fromkeys(brief.line_refs(line, slug)[0]) if n != task]
     return found
 
 
 def epic_problems(slug, number, body, tasks, subs, foreign):
-    problems = [] if tasks else ["the epic has no readable task line"]
+    """The epic's own refusals as (code, message)."""
+    problems = [] if tasks else [brief.problem("epic-no-tasks", "the epic has no readable task line")]
     if number in tasks:
-        problems.append("a `## Tasks` item names the epic itself")
+        problems.append(brief.problem("epic-self-task", "a `## Tasks` item names the epic itself"))
+    if max(len(set(tasks)), len(subs)) > MAX_CHILDREN:
+        problems.append(brief.problem("max-children", "the epic names %d lots; Maestro builds at most %d children per epic"
+                                      % (max(len(set(tasks)), len(subs)), MAX_CHILDREN)))
     if not brief.has_content(brief.section(body, "Completeness check", 2)):
-        problems.append("the epic has no non-empty `## Completeness check`")
+        problems.append(brief.problem("epic-no-completeness", "the epic has no non-empty `## Completeness check`"))
     unreadable = brief.listed_refs(body, slug)[1]
     if unreadable:
-        problems.append("a `## Tasks` item names work Maestro cannot read (`%s`)" % unreadable[:80])
+        problems.append(brief.problem("tasks-unreadable", "a `## Tasks` item names work Maestro cannot read (`%s`)" % unreadable[:80]))
     problems += line_problems(slug, body)
     # listed_refs reads lines task_hints never sees (a ticked prose line, a quoted task line), and the
     # Maestro counts them as listed work, so any reference that is not a task is refused here too.
-    problems += ["a `## Tasks` item references #%d, which is not a task" % n
+    problems += [brief.problem("task-not-task", "a `## Tasks` item references #%d, which is not a task" % n)
                  for n in dict.fromkeys(brief.listed_refs(body, slug)[0]) if n not in tasks and n != number]
-    problems += ["sub-issue %s is in another repository; Maestro never builds it" % f for f in foreign]
+    problems += [brief.problem("foreign-sub-issue", "sub-issue %s is in another repository; Maestro never builds it" % f)
+                 for f in foreign]
     if subs or foreign:
-        problems += ["task #%d is not a sub-issue of the epic" % n for n in tasks if n not in subs]
-        problems += ["sub-issue #%d is not listed in the epic's Tasks" % n for n in subs if n not in tasks]
+        problems += [brief.problem("task-not-sub-issue", "task #%d is not a sub-issue of the epic" % n) for n in tasks if n not in subs]
+        problems += [brief.problem("sub-issue-not-task", "sub-issue #%d is not listed in the epic's Tasks" % n)
+                     for n in subs if n not in tasks]
     return problems
 
 
 def classify(slug, number, title, body):
-    """(the lots to audit as {number: body}, refusals). The predicate is Maestro's epic route, its owner:
-    an issue is an epic when it has sub-issues, foreign ones included, or is titled `epic:` with a readable
-    task line. Any other issue is one lot, its own, whatever its Tasks list says; an `epic:` title with no
-    task line is refused, where Maestro would quietly build it as a single issue."""
+    """(the open lots to audit as {number: body}, refusals as (number, code, message), the epic's task hints).
+    The predicate is Maestro's epic route, its owner: an issue is an epic when it has sub-issues, foreign
+    ones included, or is titled `epic:` with a readable task line. Any other issue is one lot, its own,
+    whatever its Tasks list says; an `epic:` title with no task line is refused, where Maestro would
+    quietly build it as a single issue. Only an epic's open lots are audited, since Maestro skips closed ones;
+    the structural refusals cover every task, closed included."""
     subs, foreign = sub_issues(slug, number)
     tasks = list(brief.task_hints(body))
     if not (subs or foreign or title.lower().startswith("epic:")):
-        return {number: body}, []
-    problems = ["#%d: %s" % (number, p) for p in epic_problems(slug, number, body, tasks, subs, foreign)]
+        return {number: body}, [], {}
+    problems = [(number, code, message) for code, message in epic_problems(slug, number, body, tasks, subs, foreign)]
     lots = [n for n in tasks if n != number and (not (subs or foreign) or n in subs)]
-    return {n: fetch(n)[1] for n in lots}, problems
+    fetched = {n: fetch(n) for n in lots}
+    open_lots = {n: got[1] for n, got in fetched.items() if got[2] != "CLOSED"}
+    if fetched and not open_lots:
+        problems.append((number, *brief.problem("epic-no-open-lots", "every lot the epic names is closed; Maestro has nothing to build")))
+    return open_lots, problems, brief.task_hints(body)
 
 
-def run_audit(lots, workdir):
-    """spec-audit's refusals with each temp file name mapped back to its issue number; its exit code decides,
-    never whether stderr is empty."""
+ENV_LINE = re.compile(r"^spec-audit: ([a-z0-9-]+): (.*)$")
+AUDIT_LINE = re.compile(r"^spec-audit: (\S+): (warning )?([a-z0-9-]+): (.*)$")
+
+
+def run_audit(lots, workdir, ref):
+    """spec-audit's output with each temp file name mapped back to its issue number: (refusals, warnings),
+    each (number, code, message). Its exit code decides, never whether stderr is empty; a line with no
+    code, or a code outside the tables, is the check failing, not a refusal."""
     files = []
     for number, body in lots.items():
         path = Path(workdir) / ("lot-%d.md" % number)
         path.write_text(body, encoding="utf-8")
         files.append(str(path))
-    done = subprocess.run([str(HERE / "spec-audit"), *files], capture_output=True, text=True)
-    if done.returncode == 0:
-        return []
+    pin = [] if ref == "HEAD" else ["--ref", ref]
+    done = subprocess.run([str(HERE / "spec-audit"), *pin, *files], capture_output=True, text=True)
     named = re.sub(re.escape(str(workdir)) + r"/lot-(\d+)\.md", r"#\1", done.stderr)
-    lines = [line.replace("spec-audit: ", "", 1) for line in named.splitlines() if line.startswith("spec-audit: ")]
-    if done.returncode == 1 and lines:
-        return lines
+    refusals, warnings, unreadable = [], [], False
+    for line in named.splitlines():
+        if not line.startswith("spec-audit: "):
+            continue
+        match = AUDIT_LINE.match(line)
+        table = brief.WARNINGS if match and match.group(2) else brief.CODES
+        if not match or match.group(3) not in table or not re.fullmatch(r"#\d+", match.group(1)):
+            unreadable = True
+            continue
+        found = (int(match.group(1)[1:]), match.group(3), match.group(4))
+        (warnings if match.group(2) else refusals).append(found)
+    if done.returncode == 0:
+        return [], warnings
+    if done.returncode == 1 and refusals and not unreadable:
+        return refusals, warnings
+    if done.returncode == 2:
+        # spec-audit's own environment fault keeps its code: ENV_LINE names it, CODES says it is one.
+        lines = [line.strip() for line in done.stderr.splitlines() if line.strip()]
+        env = next(filter(None, map(ENV_LINE.match, lines)), None)
+        if env and brief.CODES.get(env.group(1), ("",))[0] == "environment":
+            detail = [line for line in lines if line != env.group(0)]
+            text = "; ".join([env.group(2), *detail])
+            raise brief.EnvError(env.group(1), text[:500])
     what = "refused without saying why" if done.returncode == 1 else "failed (exit %d)" % done.returncode
-    raise GhError("spec-audit %s: %s" % (what, done.stderr.strip()[:300]))
+    raise brief.EnvError("audit-failed", "spec-audit %s: %s" % (what, done.stderr.strip()[:300]))
 
 
-def boundary_problems(lots, workdir):
+def boundary_problems(lots, workdir, ref):
     """/specify 7.4's check on a hand-written issue: each lot's owned paths through agent-write-boundary,
-    against the `.maestro.yml` HEAD holds, as Maestro will read it. Exit 1 of the boundary is a refusal;
-    any other non-zero is the environment (no PyYAML, a broken config), never a refusal."""
-    shown = subprocess.run(["git", "show", "HEAD:.maestro.yml"], capture_output=True, text=True)
+    against the `.maestro.yml` the commit holds, as Maestro will read it. Exit 1 of the boundary is a
+    refusal; any other non-zero is the environment (no PyYAML, a broken config), never a refusal."""
+    shown = subprocess.run(["git", "show", "%s:.maestro.yml" % ref], capture_output=True, text=True)
     if shown.returncode != 0:
-        raise GhError("no committed .maestro.yml: %s" % shown.stderr.strip())
+        raise brief.EnvError("config-invalid", "no committed .maestro.yml: %s" % shown.stderr.strip())
     config = Path(workdir) / "maestro.yml"
     config.write_text(shown.stdout, encoding="utf-8")
     found = []
@@ -151,29 +195,101 @@ def boundary_problems(lots, workdir):
                               input="".join(path + "\0" for path in owned).encode("utf-8"))
         text = done.stderr.decode("utf-8", "replace").strip()[:300]
         if done.returncode == 1:
-            found.append("#%d: the write boundary refuses its owned paths: %s" % (number, text))
+            found.append((number, *brief.problem("boundary-refuses", "the write boundary refuses its owned paths: %s" % text)))
         elif done.returncode != 0:
-            raise GhError("agent-write-boundary failed (exit %d), not a refusal: %s" % (done.returncode, text))
+            raise brief.EnvError("boundary-failed", "agent-write-boundary failed (exit %d), not a refusal: %s" % (done.returncode, text))
     return found
 
 
-def main(args):
-    if len(args) != 1 or not re.fullmatch(r"[1-9]\d*", args[0]):
-        print("usage: spec-check <issue-number>", file=sys.stderr)
-        return 2
-    number = int(args[0])
+def open_lot_warnings(lots):
+    """Warnings, (number, code, message): an audited lot owning what another open `lot` issue owns. Maestro
+    checks clashes within one epic only, so this is where two epics meet; best effort, never a refusal."""
     try:
+        listed = json.loads(gh("issue", "list", "--label", "lot", "--state", "open", "--json", "number,body",
+                               "--limit", str(OPEN_LOT_LIMIT)))
+    except (brief.EnvError, ValueError) as error:
+        return [(min(lots), *brief.warning("open-lots-unread", "the open-lot list could not be read (%s)" % str(error)[:80]))]
+    found = []
+    if len(listed) >= OPEN_LOT_LIMIT:
+        found.append((min(lots), *brief.warning("open-lots-truncated",
+                      "gh returned %d open lot issues, its limit; the list may be truncated" % len(listed))))
+    for number, body in lots.items():
+        for other in listed:
+            if not isinstance(other, dict) or other.get("number") in lots:
+                continue
+            pair = next(((a, b) for a in brief.owned_paths(body) for b in brief.owned_paths(other.get("body") or "")
+                         if brief.overlap(a, b)), None)
+            if pair:
+                found.append((number, *brief.warning("open-lot-overlap", "owns `%s`, which overlaps open lot #%s owning `%s`; list "
+                              "the owner under `### Blocked by` if it builds first"
+                              % (pair[0][:80], other.get("number"), pair[1][:80]))))
+    return found
+
+
+def blocker_warnings(lots, hints):
+    """Warnings: a lot the epic marks human or blocked whose `### Blocked by` is free text and names no `#N`.
+    Maestro reads the free text itself, so this is advice: a decision issue is a real blocker."""
+    found = []
+    for number, body in lots.items():
+        numbers, free = brief.blocked_by(body)
+        if HUMAN_OR_BLOCKED.search(hints.get(number, "")) and free and not numbers:
+            found.append((number, *brief.warning("blocker-free-text", "the lot is marked human or blocked but `### Blocked by` is free "
+                          "text (`%s`); when a value is to be invented, file a decision issue and name its #N" % free[0][:80])))
+    return found
+
+
+def resolve_ref(ref):
+    found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], capture_output=True, text=True)
+    if ref.startswith("-") or found.returncode:
+        raise brief.EnvError("ref-invalid", "--ref `%s` is not a commit" % ref[:80])
+    return found.stdout.strip()
+
+
+def parse_args(args):
+    """(ref or None, the issue number); ValueError on a usage fault."""
+    ref, rest, i = None, [], 0
+    while i < len(args):
+        if args[i] == "--ref" and i + 1 < len(args):
+            ref, i = args[i + 1], i + 2
+        elif args[i].startswith("--ref="):
+            ref, i = args[i][len("--ref="):], i + 1
+        else:
+            rest.append(args[i])
+            i += 1
+    if len(rest) != 1 or not re.fullmatch(r"[1-9]\d*", rest[0]):
+        raise ValueError("usage: spec-check [--ref <commit>] <issue-number>")
+    return ref, int(rest[0])
+
+
+def main(args):
+    try:
+        ref, number = parse_args(args)
+    except ValueError as error:
+        usage = brief.EnvError("usage", str(error))
+        print("spec-check: %s: %s" % (usage.code, usage), file=sys.stderr)
+        return 2
+    try:
+        sha = resolve_ref(ref) if ref is not None else "HEAD"
         slug = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
-        title, body = fetch(number)
-        lots, refusals = classify(slug, number, title, body)
+        title, body, _state = fetch(number)
+        lots, refusals, hints = classify(slug, number, title, body)
+        warnings = []
         if lots:
             with tempfile.TemporaryDirectory() as workdir:
-                refusals += run_audit(lots, workdir) + boundary_problems(lots, workdir)
-    except (GhError, OSError, ValueError, KeyError, AttributeError, TypeError) as error:
-        print("spec-check: %s" % error, file=sys.stderr)
+                audited, audit_warnings = run_audit(lots, workdir, sha)
+                refusals += audited + boundary_problems(lots, workdir, sha)
+                warnings += audit_warnings
+            warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints)
+    except brief.EnvError as error:
+        print("spec-check: %s: %s" % (error.code, error), file=sys.stderr)
         return 2
-    for line in refusals:
-        print("spec-check: %s" % line, file=sys.stderr)
+    except (OSError, ValueError, KeyError, AttributeError, TypeError) as error:
+        print("spec-check: audit-failed: %s" % error, file=sys.stderr)
+        return 2
+    for where, code, message in refusals:
+        print("spec-check: #%d: %s: %s" % (where, code, message), file=sys.stderr)
+    for where, code, message in warnings:
+        print("spec-check: #%d: warning %s: %s" % (where, code, message), file=sys.stderr)
     if refusals:
         return 1
     print("spec-check: #%d: no refusal (%d lot(s))" % (number, len(lots)))

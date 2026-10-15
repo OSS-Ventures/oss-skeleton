@@ -10,6 +10,11 @@ and nothing runs on import; loaded by path, as python3 -I leaves a script's dire
   section(body, heading, level)   the lines under the first anchored heading
   owned_paths(body)               the `### Owns` bullets
   owns_problem(entry, integrator[, isdir]) why an Owns entry is outside the grammar, or None
+  owns_problem_coded(...)         the same as a (code, message) pair
+  blocked_by(body)                the `### Blocked by` entries: (issue numbers, free-text entries)
+  CODES, WARNINGS                 the one table of refusal and warning codes both audits print
+  problem(code, message)          a refusal as (code, message); an unknown code is a KeyError
+  warning(code, message)          a warning as (code, message); an unknown code is a KeyError
   overlap(a, b)                   two owned entries claim a common file
   task_hints(epic_body)           {issue: hint} from the epic's `## Tasks`
   listed_refs(body, repo)         every same-repository number a `## Tasks` item references
@@ -28,6 +33,90 @@ TASK_LINE = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*#(\d+)\b(.*)$")
 ISSUE_REF = re.compile(r"(?<![\w/])#(\d+)\b")
 # An owned path, as a lot brief writes it: `- path` or `- \`path\``.
 BULLET = re.compile(r"^\s*[-*]\s+(.*?)\s*$")
+
+
+# The one table of refusal codes `spec-audit` and `spec-check` print, as
+# `<tool>: <where>: <code>: <message>`. A code never changes meaning once shipped: the `specify` skill
+# routes a refusal by its code's kind and never by its message.
+#   mechanical   the fix preserves the plan's meaning (a format, a line the plan already implies)
+#   semantic     the fix changes ownership, Blocked by / waves, classification, scope or the issue set
+#   human        the fix is a decision (the boundary must widen, the plan must be cut)
+#   environment  the check could not run, exit 2; never a refusal of the plan
+CODES = {
+    "no-owns": ("semantic", "a lot declares no `### Owns` path"),
+    "owns-path-unsafe": ("semantic", "an owned path is absolute, climbs out with `..` or is malformed"),
+    "owns-path-component": ("mechanical", "an owned path has an empty or `.` component"),
+    "owns-annotation": ("mechanical", "an owned path carries whitespace or an annotation"),
+    "owns-glob": ("semantic", "an owned path is a glob"),
+    "owns-dir-slash": ("mechanical", "an owned directory lacks its trailing `/`"),
+    "owns-registry": ("semantic", "an owned path is a registry file, the integrator's"),
+    "owns-integrator-dir": ("semantic", "an owned path is inside an integrator directory"),
+    "creates-not-owned": ("semantic", "a Creates entry is not covered by the lot's Owns"),
+    "owns-missing-creates": ("mechanical", "an Owns entry is absent and no Creates brings it in"),
+    "reads-missing": ("semantic", "a Reads entry is absent and no lot creates it"),
+    "seam-path-unsafe": ("semantic", "a seam path is absolute, climbs out or is malformed"),
+    "seam-directory": ("mechanical", "a seam names a directory, not a file"),
+    "seam-not-listed": ("mechanical", "a seam path is not one of the lot's Owns or Reads files"),
+    "seam-symbol-missing": ("semantic", "an `exists:` seam symbol is not in its file"),
+    "seam-malformed": ("mechanical", "a seam opens with the `exists` tag but is not the plain form"),
+    "seam-multiple": ("mechanical", "a seam line holds more than one `exists:` claim"),
+    "owns-overlap": ("semantic", "two lots own a common file"),
+    "reads-needs-blocked-by": ("semantic", "a lot reads what another lot creates without being Blocked by it"),
+    "migration-dir-foreign-file": ("semantic", "a lot owns a file in a migration directory that is not a migration"),
+    "migration-dir-spelling": ("semantic", "a lot names a migration directory in a spelling other than the configured one"),
+    "blocked-by-cycle": ("semantic", "numbered lots block one another in a `### Blocked by` cycle"),
+    "epic-no-tasks": ("human", "the epic has no readable task line"),
+    "epic-self-task": ("semantic", "a `## Tasks` item names the epic itself"),
+    "epic-no-open-lots": ("human", "every lot the epic names is closed; Maestro has nothing to build"),
+    "epic-no-completeness": ("human", "the epic has no non-empty `## Completeness check`"),
+    "tasks-unreadable": ("mechanical", "a `## Tasks` item names work Maestro cannot read"),
+    "task-line-refs": ("semantic", "a task line references another issue besides its own"),
+    "task-not-task": ("mechanical", "a `## Tasks` item references an issue that is not a task"),
+    "foreign-sub-issue": ("semantic", "a sub-issue is in another repository"),
+    "task-not-sub-issue": ("semantic", "a task is not a sub-issue of the epic"),
+    "sub-issue-not-task": ("semantic", "a sub-issue is not listed in the epic's Tasks"),
+    "max-children": ("human", "the epic names more lots than Maestro's maxChildren"),
+    "boundary-refuses": ("human", "the write boundary refuses a lot's owned paths"),
+    "usage": ("environment", "the tool was called wrongly or a body could not be read"),
+    "config-invalid": ("environment", ".maestro.yml or .github/agent-migrations is missing or malformed"),
+    "pyyaml-missing": ("environment", "PyYAML is not installed"),
+    "ref-invalid": ("environment", "--ref does not name a commit"),
+    "git-failed": ("environment", "git could not read the tree"),
+    "gh-failed": ("environment", "gh failed"),
+    "audit-failed": ("environment", "spec-audit failed or printed what spec-check cannot read"),
+    "boundary-failed": ("environment", "agent-write-boundary failed for a reason that is not a refusal"),
+}
+# Warnings never change an exit code: `<tool>: <where>: warning <code>: <message>`.
+WARNINGS = {
+    "entry-points-absent": "a lot has no `### Entry points` line",
+    "entry-points-malformed": "an entry point is not `path:<symbol or section>`",
+    "open-lot-overlap": "a lot owns what another open `lot` issue owns",
+    "open-lots-truncated": "the open-lot list hit its limit and may be incomplete",
+    "open-lots-unread": "the open-lot list could not be read, so cross-epic overlap was not checked",
+    "blocker-free-text": "a human or blocked lot's `### Blocked by` is free text, not `#N`",
+}
+
+
+def problem(code, message):
+    """A refusal as (code, message); a code outside CODES is a programming error."""
+    CODES[code]
+    return code, message
+
+
+def warning(code, message):
+    """A warning as (code, message); a code outside WARNINGS is a programming error."""
+    WARNINGS[code]
+    return code, message
+
+
+class EnvError(Exception):
+    """The check could not run: exit 2, with an environment code, never a refusal of the plan."""
+
+    def __init__(self, code, message):
+        if CODES[code][0] != "environment":
+            raise KeyError(code)
+        super().__init__(message)
+        self.code = code
 
 
 def section(body, heading, level):
@@ -71,26 +160,32 @@ def owned_paths(body):
 
 
 def owns_problem(entry, integrator, isdir=os.path.isdir):
+    """Why an `### Owns` entry is not in the grammar, or None; owns_problem_coded has the code too."""
+    found = owns_problem_coded(entry, integrator, isdir)
+    return found[1] if found else None
+
+
+def owns_problem_coded(entry, integrator, isdir=os.path.isdir):
     """Why an `### Owns` entry is not in the grammar, or None. An entry is a literal file path, or a directory
     ending in `/` — nothing else — so that exclusivity between lots and ownership of a path are both exact. An
     entry without a trailing `/` is always a file. A directory may cover a registry file — `lots` gives those
     to the integrator, whatever a lot owns — but an entry that IS one names a lot that could never close.
     `isdir` answers for the tree being judged: the checkout by default, a commit's tree for a caller reading one."""
     if not safe_path(entry):
-        return "an owned path is absolute, climbs out with `..`, or is malformed"
+        return problem("owns-path-unsafe", "an owned path is absolute, climbs out with `..`, or is malformed")
     parts = (entry[:-1] if entry.endswith("/") else entry).split("/")
     if not entry.rstrip("/") or any(part in ("", ".") for part in parts):
-        return "an owned path has an empty or `.` component (`%s`)" % entry[:80]
+        return problem("owns-path-component", "an owned path has an empty or `.` component (`%s`)" % entry[:80])
     if any(c.isspace() for c in entry) or "`" in entry:
-        return "an owned path carries whitespace or an annotation (`%s`)" % entry[:80]
+        return problem("owns-annotation", "an owned path carries whitespace or an annotation (`%s`)" % entry[:80])
     if GLOB_CHARS & set(entry):
-        return "an owned path is a glob; own a file, or a directory ending in `/` (`%s`)" % entry[:80]
+        return problem("owns-glob", "an owned path is a glob; own a file, or a directory ending in `/` (`%s`)" % entry[:80])
     if not entry.endswith("/") and isdir(entry):
-        return "an owned path names a directory without its trailing `/` (`%s`)" % entry[:80]
+        return problem("owns-dir-slash", "an owned path names a directory without its trailing `/` (`%s`)" % entry[:80])
     if fold(entry) in {fold(i) for i in integrator}:
-        return "an owned path names a registry file, which is the integrator's (`%s`)" % entry[:80]
+        return problem("owns-registry", "an owned path names a registry file, which is the integrator's (`%s`)" % entry[:80])
     if any(i.endswith("/") and fold(entry).startswith(fold(i)) for i in integrator):
-        return "an owned path is inside an integrator directory, which is the integrator's (`%s`)" % entry[:80]
+        return problem("owns-integrator-dir", "an owned path is inside an integrator directory, which is the integrator's (`%s`)" % entry[:80])
     return None
 
 
@@ -122,6 +217,22 @@ def overlap(a, b):
     fold() as a case-insensitive clone would. A file and a directory at one path clash: git holds one."""
     a, b = fold(a).rstrip("/"), fold(b).rstrip("/")
     return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def blocked_by(body):
+    """(the issue numbers under `### Blocked by`, its other entries as free text); `none` is no entry."""
+    numbers, other = [], []
+    for line in section(body, "Blocked by", 3):
+        match = BULLET.match(line)
+        value = match.group(1).strip().strip("`").strip() if match else ""
+        if not value or value.lower() == "none":
+            continue
+        refs = ISSUE_REF.findall(value)
+        if refs:
+            numbers += [int(n) for n in refs if int(n) not in numbers]
+        else:
+            other.append(value)
+    return numbers, other
 
 
 def task_hints(epic_body):

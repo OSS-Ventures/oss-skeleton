@@ -14,6 +14,7 @@ check() {  # <label> <command...>
     else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
 }
 eq() { [ "$1" = "$2" ]; }
+fails() { ! "$@"; }
 
 # call <python expression over `b`, the module>: prints its value; the module is
 # loaded by path under python3 -I, as the lane's scripts load it.
@@ -115,6 +116,43 @@ check "listed_refs reads a blockquoted Tasks line" \
     eq "$(call 'b.listed_refs("## Tasks\n> - [ ] #4 a\n", "o/r")')" "([4], None)"
 check "a github.com link that is not an issue or pull URL sets foreign" \
     eq "$(call 'b.line_refs("see https://github.com/o/r/tree/main", "o/r")')" "([], True)"
+
+echo "agent-issue-brief blocked_by"
+check "blocked_by reads #N entries and ignores none" \
+    eq "$(call 'b.blocked_by("### Blocked by\n- #12\n- none\n")')" "([12], [])"
+check "blocked_by keeps free text apart from the numbers" \
+    eq "$(call 'b.blocked_by("### Blocked by\n- #3 the schema\n- the owner decides the rate\n")')" "([3], ['the owner decides the rate'])"
+check "blocked_by of a body with no section is empty" eq "$(call 'b.blocked_by("## Brief\n")')" "([], [])"
+
+echo "agent-issue-brief the code tables"
+check "every code names a known kind and a summary" eq "$(call 'all(k in ("mechanical","semantic","human","environment") and s for k, s in b.CODES.values())')" "True"
+check "problem() returns the (code, message) pair for a known code" eq "$(call 'b.problem("no-owns", "m")')" "('no-owns', 'm')"
+check "problem() refuses a code outside the table, as a programming error" fails call 'b.problem("not-a-code", "m")'
+check "warning() refuses a code outside its table" fails call 'b.warning("not-a-code", "m")'
+check "EnvError refuses a code that is not an environment code" fails call 'b.EnvError("no-owns", "m")'
+check "owns_problem_coded names the code of each grammar failure" \
+    eq "$(call '[b.owns_problem_coded(e, set())[0] for e in ("../x", "a/./b", "a.py (n)", "a/*.py")]')" "['owns-path-unsafe', 'owns-path-component', 'owns-annotation', 'owns-glob']"
+check "…and none for an entry in the grammar" eq "$(call 'b.owns_problem_coded("src/a.py", set())')" "None"
+check "a warning code is in WARNINGS, apart from CODES" eq "$(call '"entry-points-absent" in b.WARNINGS and "entry-points-absent" not in b.CODES')" "True"
+check "warning() returns the pair for a known warning code and refuses an unknown one" \
+    eq "$(call 'b.warning("entry-points-absent", "m")')" "('entry-points-absent', 'm')"
+
+# Every code a script spells is in its table, and every code in a table is spelled somewhere.
+SRC_CODES=$(cd "$HERE" && python3 -I - <<'PY'
+import re, sys
+files = ["agent-issue-brief", "scripts/spec-audit", "scripts/spec-check"]
+text = "".join(open(f, encoding="utf-8").read() for f in files)
+out = {"problem": set(), "warning": set(), "EnvError": set()}
+for kind, code in re.findall(r'\b(problem|warning|EnvError)\(\s*"([a-z0-9-]+)"', text):
+    out[kind].add(code)
+print(" ".join(sorted("%s=%s" % (k, c) for k, v in out.items() for c in v)))
+PY
+)
+check "the scripts spell at least one code" test -n "$SRC_CODES"
+unknown=$(call "[c for c in '$SRC_CODES'.split() if c.split('=')[1] not in (b.WARNINGS if c.startswith('warning=') else b.CODES) or (c.startswith('EnvError=') and b.CODES[c.split('=')[1]][0] != 'environment')]")
+check "every code the scripts spell is in its table (unknown: $unknown)" eq "$unknown" "[]"
+unused=$(call "[c for c in list(b.CODES) + list(b.WARNINGS) if not any(t.endswith('=' + c) for t in '$SRC_CODES'.split())]")
+check "every code in a table is spelled by a script (unused: $unused)" eq "$unused" "[]"
 
 echo
 echo "agent-issue-brief: $PASS passed, $FAIL failed"

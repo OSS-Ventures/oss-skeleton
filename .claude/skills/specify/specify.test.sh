@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Tests for the specify skill's own files: the three oss-spec-* agents and SKILL.md.
+# Hermetic: reads files only. Run: bash .claude/skills/specify/specify.test.sh
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/../../.." && pwd)
+SKILL=$HERE/SKILL.md
+AGENTS=$ROOT/.claude/agents
+BRIEF=$ROOT/.github/agent-issue-brief
+PASS=0; FAIL=0
+check() {  # <label> <command...>
+    local label=$1; shift
+    if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
+    else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
+}
+eq() { [ "$1" = "$2" ]; }
+none() { [ -z "$1" ]; }
+
+# The requested model and effort of each agent (frontmatter values are requested defaults, never proof of
+# what ran). None of them may hold Bash, Edit, Write, NotebookEdit or Agent.
+EXPECTED="oss-spec-planner opus max
+oss-spec-auditor opus max
+oss-spec-filed-auditor sonnet high"
+
+# fm <file> <key>: one frontmatter value.
+fm() {
+    python3 -I - "$1" "$2" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+match = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+if not match:
+    sys.exit(1)
+for line in match.group(1).splitlines():
+    key, _, value = line.partition(":")
+    if key.strip() == sys.argv[2]:
+        print(value.strip())
+        break
+else:
+    sys.exit(1)
+PY
+}
+
+echo "specify: the agent files"
+listed=$(cd "$AGENTS" && ls oss-spec-*.md 2>/dev/null | sed 's/\.md$//' | tr '\n' ' ')
+check "exactly the three agents exist (found: $listed)" eq "$listed" "oss-spec-auditor oss-spec-filed-auditor oss-spec-planner "
+while read -r name model effort; do
+    file=$AGENTS/$name.md
+    check "$name parses, with a name equal to its file stem" eq "$(fm "$file" name)" "$name"
+    check "$name requests model $model" eq "$(fm "$file" model)" "$model"
+    check "$name requests effort $effort" eq "$(fm "$file" effort)" "$effort"
+    tools=$(fm "$file" tools)
+    check "$name has a tools allowlist" test -n "$tools"
+    check "$name's tools hold none of Edit, Write, NotebookEdit, Agent, Bash (tools: $tools)" \
+        none "$(printf '%s' "$tools" | tr ',' '\n' | tr -d ' ' | grep -xE 'Edit|Write|NotebookEdit|Agent|Bash')"
+    check "$name's description is narrow: it names the specify skill" \
+        grep -qi "specify skill" <<<"$(fm "$file" description)"
+    check "$name has an owned line in .skeleton/manifest" \
+        grep -qxF "owned .claude/agents/$name.md" "$ROOT/.skeleton/manifest"
+done <<<"$EXPECTED"
+
+echo "specify: SKILL.md pins nothing"
+check "the skill has no model: or effort: token, in its frontmatter or its prose" \
+    none "$(grep -nE '(^|[^A-Za-z_])(model|effort)[[:space:]]*:' "$SKILL")"
+types=$(grep -oE 'subagent_type: *"[a-zA-Z0-9_-]+"' "$SKILL" | grep -oE '"[^"]+"' | tr -d '"' | sort -u)
+check "the skill spawns at least one agent by subagent_type" test -n "$types"
+for type in $types; do
+    check "the spawned type $type has an agent file" test -f "$AGENTS/$type.md"
+done
+check "every one of the three agents is spawned by the skill" \
+    eq "$(printf '%s\n' $types | grep -c '^oss-spec-')" 3
+
+echo "specify: no issue number in the skill or its agents"
+check "no #<digits> in SKILL.md or the agent files" \
+    none "$(grep -nE '#[0-9]+' "$SKILL" "$AGENTS"/oss-spec-*.md)"
+check "no other project's name or path in them" \
+    none "$(grep -niE 'v[e]la|st[e]ero|worktrees/' "$SKILL" "$AGENTS"/oss-spec-*.md)"
+
+echo "specify: the routing table matches CODES"
+# SKILL.md's routing rows read: | `code` | kind | action |
+ROUTING=$(python3 -I - "$SKILL" "$BRIEF" <<'PY'
+import re, sys
+from importlib.machinery import SourceFileLoader
+sys.dont_write_bytecode = True
+brief = type(sys)("b")
+SourceFileLoader("b", sys.argv[2]).exec_module(brief)
+rows = {}
+for line in open(sys.argv[1], encoding="utf-8"):
+    m = re.match(r"^\| `([a-z0-9-]+)` \| (mechanical|semantic|human|environment) \|", line)
+    if m:
+        rows[m.group(1)] = m.group(2)
+print("rows", len(rows))
+print("unknown", " ".join(sorted(c for c in rows if c not in brief.CODES)))
+print("wrongkind", " ".join(sorted(c for c, k in rows.items() if c in brief.CODES and brief.CODES[c][0] != k)))
+print("missing", " ".join(sorted(c for c, (k, _s) in brief.CODES.items() if k != "environment" and c not in rows)))
+PY
+)
+check "the routing table has rows" test "$(printf '%s\n' "$ROUTING" | sed -n 's/^rows //p')" -gt 0
+check "every code the routing table names is in CODES" none "$(printf '%s\n' "$ROUTING" | sed -n 's/^unknown *//p')"
+check "every row states its code's kind as CODES has it" none "$(printf '%s\n' "$ROUTING" | sed -n 's/^wrongkind *//p')"
+check "every non-environment code in CODES has a row" none "$(printf '%s\n' "$ROUTING" | sed -n 's/^missing *//p')"
+
+echo
+echo "specify: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

@@ -309,6 +309,193 @@ repo
 OUT=$(cd "$REPO" && "$AUDIT" "$BODIES/a.md" 2>&1); RC=$?
 check "a repository with no commit is a usage error" eq "$RC" 2
 
+echo "spec-audit: every refusal carries a stable code"
+repo; put src/old.py "x"; put db/seed.sql "depends_on"; commit
+printf '## Brief\n\n### Owns:\n- src/nonexistent.py\n' > "$BODIES/c.md"
+run "$BODIES/c.md"
+check "a line reads spec-audit: <lot>: <code>: <message>" has "^spec-audit: $BODIES/c.md: no-owns: the brief declares no"
+body a '- src/old.py (note)' '' '' ''; run "$BODIES/a.md"
+check "an annotated Owns entry is owns-annotation" has ": owns-annotation: "
+body a '- src/*.py' '' '' ''; run "$BODIES/a.md"
+check "a glob is owns-glob" has ": owns-glob: "
+body a '- src/old.py' '- src/gone.py' '' ''; run "$BODIES/a.md"
+check "a missing read is reads-missing" has ": reads-missing: "
+body a '- src/new.py' '' '' ''; run "$BODIES/a.md"
+check "an owned file nothing creates is owns-missing-creates" has ": owns-missing-creates: "
+body a '- src/old.py' '' '- src/other.py' ''; run "$BODIES/a.md"
+check "a created file not owned is creates-not-owned" has ": creates-not-owned: "
+body a '- src/old.py' '- db/seed.sql' '' '- exists: `nothere` in `db/seed.sql`'; run "$BODIES/a.md"
+check "a missing seam symbol is seam-symbol-missing" has ": seam-symbol-missing: "
+body a '- src/old.py' '' '' '- exists: `x` in `db/seed.sql`'; run "$BODIES/a.md"
+check "a seam path outside Owns and Reads is seam-not-listed" has ": seam-not-listed: "
+body a '- src/old.py' '- db/seed.sql' '' '- exists: depends_on in db/seed.sql'; run "$BODIES/a.md"
+check "a malformed tagged seam is seam-malformed" has ": seam-malformed: "
+body a '- src/old.py' '' '' ''; body b '- src/old.py' '' '' ''; run "$BODIES/a.md" "$BODIES/b.md"
+check "two lots on one file are owns-overlap" has ": owns-overlap: "
+body a '- src/old.py' '' '' ''; run --ref nosuchref "$BODIES/a.md"
+check "an unresolvable --ref is exit 2" eq "$RC" 2
+check "…with the environment code ref-invalid" has "^spec-audit: ref-invalid: "
+run
+check "no argument is exit 2 with the code usage" has "^spec-audit: usage: "
+
+echo "spec-audit: warnings never change the exit code"
+repo; put src/old.py "x"; commit
+body a '- src/old.py' '' '' ''; run "$BODIES/a.md"
+check "a lot with no ### Entry points passes" eq "$RC" 0
+check "…with a warning line: spec-audit: <lot>: warning <code>: <message>" has "^spec-audit: $BODIES/a.md: warning entry-points-absent: "
+check "…and the success line still printed" has "1 lot(s), no refusal"
+printf '## Brief\n\n### Owns\n- src/old.py\n\n### Entry points\n- src/old.py:handler — changes\n- `src/old.py:Section name` — starts here\n' > "$BODIES/c.md"
+run "$BODIES/c.md"
+check "entry points as path:<symbol or section> pass" eq "$RC" 0
+check "…with no warning" lacks "warning"
+printf '## Brief\n\n### Owns\n- src/old.py\n\n### Entry points\n- src/old.py handler\n- src/old.py: handler\n' > "$BODIES/c.md"
+run "$BODIES/c.md"
+check "a line that is not path:<symbol> still passes" eq "$RC" 0
+check "…with a warning naming it" has "warning entry-points-malformed: .*src/old.py handler"
+body a '- src/new.py' '' '' ''; run "$BODIES/a.md"
+check "a refused lot keeps exit 1 whatever warnings accompany it" eq "$RC" 1
+check "…and prints both the refusal and the warning" has "warning entry-points-absent"
+
+echo "spec-audit: a Reads entry another lot creates needs that lot under Blocked by"
+repo; put src/old.py "x"; commit
+printf '## Brief\n\n### Owns\n- src/old.py\n\n### Reads\n- src/made.py\n\n### Blocked by\n%s\n' '- none' > "$BODIES/lot-11.md"
+printf '## Brief\n\n### Owns\n- src/made.py\n\n### Creates\n- src/made.py\n' > "$BODIES/lot-12.md"
+run "$BODIES/lot-11.md" "$BODIES/lot-12.md"
+check "a read of another numbered lot's Creates with no Blocked by is refused" eq "$RC" 1
+check "…as reads-needs-blocked-by naming the lot" has "lot-11.md: reads-needs-blocked-by: .*#12"
+printf '## Brief\n\n### Owns\n- src/old.py\n\n### Reads\n- src/made.py\n\n### Blocked by\n- #12 the made file\n' > "$BODIES/lot-11.md"
+run "$BODIES/lot-11.md" "$BODIES/lot-12.md"
+check "the same pair is allowed once Blocked by lists that lot" eq "$RC" 0
+printf '## Brief\n\n### Owns\n- src/old.py\n\n### Reads\n- src/dir/\n\n### Blocked by\n- #13\n' > "$BODIES/lot-11.md"
+printf '## Brief\n\n### Owns\n- src/dir/\n\n### Creates\n- src/dir/\n' > "$BODIES/lot-12.md"
+run "$BODIES/lot-11.md" "$BODIES/lot-12.md"
+check "a Blocked by naming a different lot does not excuse the read of a created directory" eq "$RC" 1
+body a '- src/old.py' '- src/made.py' '' ''
+body b '- src/made.py' '' '- src/made.py' ''
+run "$BODIES/a.md" "$BODIES/b.md"
+check "drafts without numbers skip the check" eq "$RC" 0
+
+echo "spec-audit: a migration directory holds only migrations and its checksum or append file"
+repo; put src/old.py "x"; put .github/agent-migrations $'# one directory\ndb/migrations/  width=6  suffix=.up.sql  checksums=checksums.txt  append=tables.txt'
+put db/migrations/000001_init.up.sql x; put db/migrations/checksums.txt x; put db/migrations/tables.txt x; commit
+body a '- db/migrations/000002_add_x.up.sql' '' '- db/migrations/000002_add_x.up.sql' ''
+run "$BODIES/a.md"
+check "a migration file of the directory's grammar is allowed" eq "$RC" 0
+body a '- db/migrations/000002_add_x.up.sql
+- db/migrations/checksums.txt
+- db/migrations/tables.txt' '' '- db/migrations/000002_add_x.up.sql' ''
+run "$BODIES/a.md"
+check "…and so are its checksum and append files" eq "$RC" 0
+body a '- db/migrations/000002_add_x_test.go' '' '- db/migrations/000002_add_x_test.go' ''
+run "$BODIES/a.md"
+check "a test file in the directory is refused" eq "$RC" 1
+check "…as migration-dir-foreign-file" has ": migration-dir-foreign-file: "
+body a '- db/migrations/0002_add_x.up.sql' '' '- db/migrations/0002_add_x.up.sql' ''
+run "$BODIES/a.md"
+check "a migration of the wrong width is refused" eq "$RC" 1
+body a '- db/' '' '' ''
+run "$BODIES/a.md"
+check "an Owns directory containing the migration directory is refused" has "migration-dir-foreign-file"
+body a '- src/old.py' '' '- src/old.py' ''
+run "$BODIES/a.md"
+check "a path elsewhere is untouched" eq "$RC" 0
+repo; put src/old.py "x"; put .maestro.yml $'epic:\n  integrator_paths: []\nadd_only_paths: ["db/other/*.sql"]'; put db/other/a_test.go x; commit
+body a '- db/other/a_test.go' '' '' ''
+run "$BODIES/a.md"
+check "an add_only_paths glob that agent-migrations does not configure is not judged" eq "$RC" 0
+
+echo "spec-audit: --ref reads the tree, .maestro.yml and the migration config from that commit"
+repo; put src/old.py "x"; commit
+FIRST=$(git -C "$REPO" rev-parse HEAD)
+put src/new.py "x"; put .maestro.yml $'epic:\n  integrator_paths: [src/new.py]'; commit
+body a '- src/new.py' '' '' ''
+run "$BODIES/a.md"
+check "at HEAD the registry file is refused" eq "$RC" 1
+run --ref "$FIRST" "$BODIES/a.md"
+check "at the earlier commit the file does not exist and nothing creates it" eq "$RC" 1
+check "…as owns-missing-creates, not the registry refusal" has "owns-missing-creates"
+body a '- src/old.py' '' '' ''
+run --ref "$FIRST" "$BODIES/a.md"
+check "a lot valid at the earlier commit passes there" eq "$RC" 0
+run --ref=HEAD "$BODIES/a.md"
+check "--ref=<commit> is read too" eq "$RC" 0
+run --ref -x "$BODIES/a.md"
+check "a ref that opens with - is refused" eq "$RC" 2
+
+echo "spec-audit: a Blocked by cycle among numbered lots is refused"
+numbered() {  # <n> <owns+creates path> <reads path or empty> <blocked-by lines>
+    printf '## Brief\n\n### Owns\n- %s\n\n### Reads\n%s\n\n### Creates\n- %s\n\n### Blocked by\n%s\n' \
+        "$2" "${3:+- $3}" "$2" "$4" > "$BODIES/lot-$1.md"
+}
+repo; commit
+numbered 11 src/a.py src/b.py '- #12'; numbered 12 src/b.py src/a.py '- #11'
+run "$BODIES/lot-11.md" "$BODIES/lot-12.md"
+check "two lots each blocked by the other are refused" eq "$RC" 1
+check "…as blocked-by-cycle naming each lot" has "lot-11.md: blocked-by-cycle: lot #11 .* #12"
+check "…and the other one" has "lot-12.md: blocked-by-cycle: lot #12 .* #11"
+check "…saying to merge the lots or cut the seam" has "merge the lots or cut the seam"
+numbered 21 src/x.py src/z.py '- #23'; numbered 22 src/y.py src/x.py '- #21'; numbered 23 src/z.py src/y.py '- #22'
+run "$BODIES/lot-21.md" "$BODIES/lot-22.md" "$BODIES/lot-23.md"
+check "a three-lot cycle A to B to C to A is refused" eq "$RC" 1
+check "…naming all three lots" eq "$(printf '%s' "$OUT" | grep -c blocked-by-cycle)" 3
+numbered 31 src/a.py '' '- #31'
+run "$BODIES/lot-31.md"
+check "a lot blocked by itself is refused" has "blocked-by-cycle: lot #31 is in a .* cycle with itself"
+numbered 11 src/a.py src/b.py '- #12'; numbered 12 src/b.py '' '- none'
+run "$BODIES/lot-11.md" "$BODIES/lot-12.md"
+check "a chain A blocked by B with no cycle is allowed" eq "$RC" 0
+numbered 11 src/a.py src/b.py '- #12'; numbered 12 src/b.py src/c.py '- #13'; numbered 13 src/c.py '' '- #99'
+run "$BODIES/lot-11.md" "$BODIES/lot-12.md" "$BODIES/lot-13.md"
+check "a longer chain, one blocker outside the passed lots, is allowed" eq "$RC" 0
+
+echo "spec-audit: migration directory messages fit the fault"
+repo; put src/old.py "x"; put .github/agent-migrations $'db/migrations/  width=6  suffix=.up.sql  checksums=checksums.txt'
+put db/migrations/000001_init.up.sql x; put db/migrations/checksums.txt x; commit
+body a '- DB/migrations/000002_add_x.up.sql' '' '- DB/migrations/000002_add_x.up.sql' ''
+run "$BODIES/a.md"
+check "a migration directory spelled with another case is refused" eq "$RC" 1
+check "…as migration-dir-spelling, naming the configured spelling" has "migration-dir-spelling: .*spells the migration directory db/migrations/ another way"
+body a '- db/migrations/000002_add_x.up.sql' '' '- db/migrations/000002_add_x.up.sql' ''
+run "$BODIES/a.md"
+check "the exact spelling of a migration is allowed" eq "$RC" 0
+body a '- db/migrations/0002_add_x.up.sql' '' '- db/migrations/0002_add_x.up.sql' ''
+run "$BODIES/a.md"
+check "a wrong-width name says what the directory holds" has "not a migration (6 digits, \`_\`, a lowercase slug, then \`.up.sql\`) nor its checksum or append file (\`checksums.txt\`)"
+check "…and not the parent-directory advice" lacks "names the migration files"
+body a '- db/' '' '' ''
+run "$BODIES/a.md"
+check "a parent directory of the migration directory says to name files" has "or a parent of it; a lot names the migration files, never the directory"
+body a '- db/migrations/' '' '' ''
+run "$BODIES/a.md"
+check "the migration directory itself says the same" has "or a parent of it; a lot names the migration files"
+check "…and not the wrong-width advice" lacks "6 digits"
+
+echo "spec-audit: --ref decides the seam symbol, the migration config and the tree"
+repo; put src/old.py "x"; put db/seed.sql "depends_on"; commit
+FIRST=$(git -C "$REPO" rev-parse HEAD)
+put db/seed.sql "other"; commit
+body a '- src/old.py' '- db/seed.sql' '' "$SEAM"
+run "$BODIES/a.md"
+check "a seam symbol that only the first commit holds is refused at HEAD" has "seam-symbol-missing"
+run --ref "$FIRST" "$BODIES/a.md"
+check "…and allowed with --ref naming that commit" eq "$RC" 0
+repo; put src/old.py "x"; put .github/agent-migrations $'db/migrations/  width=6  suffix=.up.sql'; put db/migrations/000001_init.up.sql x; commit
+FIRST=$(git -C "$REPO" rev-parse HEAD)
+git -C "$REPO" rm -q .github/agent-migrations; commit
+body a '- db/migrations/000002_add_x_test.go' '' '- db/migrations/000002_add_x_test.go' ''
+run "$BODIES/a.md"
+check "a test file in a directory the HEAD config no longer lists is allowed" eq "$RC" 0
+run --ref "$FIRST" "$BODIES/a.md"
+check "…and refused with --ref naming the commit whose config lists it" has "migration-dir-foreign-file"
+repo; put src/old.py "x"; commit
+FIRST=$(git -C "$REPO" rev-parse HEAD)
+put src/new.py "x"; commit
+body a '- src/new.py' '' '' ''
+run "$BODIES/a.md"
+check "an owned file only HEAD tracks is allowed at HEAD" eq "$RC" 0
+run --ref "$FIRST" "$BODIES/a.md"
+check "…and refused with --ref naming the commit before it existed" has "owns-missing-creates"
+
 echo "spec-audit: invocation"
 repo; put src/a/b.py x; commit
 body a '- src/a/b.py' '' '' ''
