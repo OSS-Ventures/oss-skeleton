@@ -33,6 +33,7 @@ fixture() {
     mkdir -p "$TMP/$1/.github/scripts"
     cp "$ROOT/.github/scripts/claude-md-imports" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/gate-rules.awk" "$TMP/$1/.github/scripts/"
+    cp "$ROOT/.github/scripts/maestro-config-check" "$TMP/$1/.github/scripts/"
     printf '%s' "$2" > "$TMP/$1/Makefile"
 }
 

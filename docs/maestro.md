@@ -50,6 +50,10 @@ Each step depends on the one before it. Do them in this order.
     `integrator_paths` mirroring `.github/agent-integrator-paths`). The path
     lists mirror the lane's lists, and `make harness` fails until they match
     (`docs/agent-loop.md` § An external publisher: `.maestro.yml`).
+- **Run `make doctor`.** Once `project` is filled in, it fails on an empty
+  `write_paths`, which Maestro refuses, and names an empty
+  `epic.integrator_paths` or `ui_paths` and epics left off — the settings that
+  load fine and stay silent until a run needs them.
 - **Validate it with Maestro's own loader**, from an oss-maestro checkout:
 
   ```bash
