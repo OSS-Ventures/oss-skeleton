@@ -1,27 +1,41 @@
 #!/usr/bin/env python3
-"""Filing-time check of lot issue bodies against the repository, so a brief that points at a file or
+"""Filing-time check of lot bodies against the repository, so a brief that points at a file or
 symbol that does not exist is refused before any agent builds it. Run by the `specify` skill.
 
-  spec-audit <lot-body.md>...     from anywhere inside a git checkout
+  spec-audit [--ref <commit>] <lot-body.md>...     from anywhere inside a git checkout
 
-Existence, content and the integrator list are read from the commit HEAD names, case-sensitively, as a
-clean checkout of it holds them: an untracked file, an uncommitted edit or a case-folding disk does not count.
+Existence, content, the integrator list and the migration directories are read from the commit --ref
+names (default HEAD), case-sensitively, as a clean checkout of it holds them: an untracked file, an
+uncommitted edit or a case-folding disk does not count.
 
-Refuses, one line each on stderr (exit 1):
+One line per refusal on stderr, `spec-audit: <lot>: <code>: <message>`, exit 1; the codes are CODES in
+agent-issue-brief, and each is the code's whole identity (the skill routes by it). Refuses:
   - a lot with no `### Owns` entry, as Maestro refuses it
   - an Owns entry outside agent-issue-brief's grammar, or a Reads / Creates entry outside it
   - a Creates entry no Owns entry of the same lot covers
   - an Owns entry that is absent from the tree and that no Creates of the lot brings in
   - a Reads entry that is absent from the tree and that no listed lot creates
+  - a Reads entry another lot creates, when the lots are files named `lot-<n>.md` (as spec-check writes
+    them), without that lot's `#<n>` under `### Blocked by`; unnumbered drafts skip this
+  - an Owns or Creates entry in a directory .github/agent-migrations configures that is neither a
+    migration of its grammar nor its checksum or append file, one that spells the directory another way,
+    and one that names the directory or a parent of it
   - two lots whose Owns entries overlap
+  - a cycle in the numbered lots' `### Blocked by` graph, of any length (a lot blocked by itself included)
   - a seam tagged `exists: `<symbol>` in `<path>`` whose path is a directory, is not one of the lot's
     own Owns / Reads files, or does not hold the symbol as a whole word
   - a seam line opening with the `exists` tag, emphasis and backticks aside, that is not the plain form
     above, and a seam line holding more than one `exists:` claim
-The tag opens the line, after any list marker or checkbox; untagged seams and other tags are not read. Exit 2 on a usage error, or with no HEAD, no `.maestro.yml` at HEAD (or one that is a symlink or a
-directory, too deeply nested, or not YAML), no `epic.integrator_paths` list in it (the registry files of
-AGENTS.md § Spec, which are never a lot's) or one holding an entry Maestro's loader refuses
-(maestro-config-check's integrator_entry_problem), or no PyYAML. Stdlib and PyYAML only."""
+The tag opens the line, after any list marker or checkbox; untagged seams and other tags are not read.
+
+Warnings, `spec-audit: <lot>: warning <code>: <message>`, never change the exit code: a lot with no
+`### Entry points`, or one whose line is not `path:<symbol or section>`.
+
+Exit 2 on a usage error, or with no commit, a --ref that is not one, no `.maestro.yml` there (or one that
+is a symlink or a directory, too deeply nested, or not YAML), no `epic.integrator_paths` list in it (the
+registry files of AGENTS.md § Spec, which are never a lot's) or one holding an entry Maestro's loader
+refuses (maestro-config-check's integrator_entry_problem), a malformed .github/agent-migrations, or no
+PyYAML; the line is `spec-audit: <environment code>: <message>`. Stdlib and PyYAML only."""
 import importlib.machinery
 import importlib.util
 import os
@@ -29,6 +43,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -39,6 +54,11 @@ SEAM = re.compile(LINE_START + r"exists:\s*`([^`]+)`\s+in\s+`([^`]+)`", re.IGNOR
 TAG = re.compile(LINE_START + r"exists\s*:", re.IGNORECASE)
 CLAIM = re.compile(r"(?<![a-z])exists\s*:", re.IGNORECASE)
 MAESTRO_CONFIG = ".maestro.yml"
+MIGRATIONS_CONFIG = ".github/agent-migrations"
+# `path:<symbol or section>`, the path with no whitespace; backticks around the entry are dropped first.
+ENTRY_POINT = re.compile(r"^[\w.@+/-]+:\S")
+# What the commit to read is, set once by main(): every read of the tree goes through it.
+REF = "HEAD"
 FIX = "add epic.integrator_paths to .maestro.yml (the template carries the block)"
 # A seam path is a file name, never pathspec magic: `:x.py` would otherwise grep `x.py`.
 LITERAL = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
@@ -89,59 +109,89 @@ def load_config_check():
 
 
 def integrator_paths(text):
-    """`epic.integrator_paths` of a .maestro.yml's text, as a set. Raises ValueError, naming the actual fault,
+    """`epic.integrator_paths` of a .maestro.yml's text, as a set. Raises brief.EnvError, naming the actual fault,
     when the file is not YAML or too deeply nested, the block is absent, the list is not a list of non-empty
     strings, or an entry is one Maestro's loader refuses."""
     try:
         import yaml
     except ImportError:
-        raise ValueError("PyYAML is not installed (pip install pyyaml)") from None
+        raise brief.EnvError("pyyaml-missing", "PyYAML is not installed (pip install pyyaml)") from None
     try:
         config = yaml.safe_load(text)
     except yaml.YAMLError as error:
-        raise ValueError("%s is not YAML: %s" % (MAESTRO_CONFIG, str(error).splitlines()[0])) from None
+        raise brief.EnvError("config-invalid", "%s is not YAML: %s" % (MAESTRO_CONFIG, str(error).splitlines()[0])) from None
     except RecursionError:
-        raise ValueError("%s is too deeply nested to read" % MAESTRO_CONFIG) from None
+        raise brief.EnvError("config-invalid", "%s is too deeply nested to read" % MAESTRO_CONFIG) from None
     if not isinstance(config, dict):
-        raise ValueError("%s is not a mapping; %s" % (MAESTRO_CONFIG, FIX))
+        raise brief.EnvError("config-invalid", "%s is not a mapping; %s" % (MAESTRO_CONFIG, FIX))
     epic = config.get("epic")
     if not isinstance(epic, dict):
-        raise ValueError("epic is absent or not a mapping in %s; %s" % (MAESTRO_CONFIG, FIX))
+        raise brief.EnvError("config-invalid", "epic is absent or not a mapping in %s; %s" % (MAESTRO_CONFIG, FIX))
     if "integrator_paths" not in epic:
-        raise ValueError(FIX)
+        raise brief.EnvError("config-invalid", FIX)
     paths = epic["integrator_paths"]
     if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
-        raise ValueError("epic.integrator_paths must be a list of non-empty strings in %s (found %s)"
+        raise brief.EnvError("config-invalid", "epic.integrator_paths must be a list of non-empty strings in %s (found %s)"
                          % (MAESTRO_CONFIG, "null" if paths is None else type(paths).__name__))
     problem = load_config_check().integrator_entry_problem
     for entry in paths:
         if why := problem(entry):
-            raise ValueError("epic.integrator_paths entry `%s` is refused by Maestro's loader: %s" % (entry[:80], why))
+            raise brief.EnvError("config-invalid", "epic.integrator_paths entry `%s` is refused by Maestro's loader: %s" % (entry[:80], why))
     return set(paths)
 
 
 def committed_config():
-    """HEAD's .maestro.yml text; ValueError names it when it is missing or not a regular file."""
-    listing = subprocess.run(["git", "ls-tree", "-z", "HEAD", "--", MAESTRO_CONFIG],
+    """The commit's .maestro.yml text; EnvError names it when it is missing or not a regular file."""
+    listing = subprocess.run(["git", "ls-tree", "-z", REF, "--", MAESTRO_CONFIG],
                              capture_output=True, env=LITERAL).stdout
     if listing:
         mode, kind = os.fsdecode(listing).split(None, 2)[:2]
         if kind == "tree":
-            raise ValueError("%s at HEAD is a directory, not a file" % MAESTRO_CONFIG)
+            raise brief.EnvError("config-invalid", "%s at %s is a directory, not a file" % (MAESTRO_CONFIG, REF))
         if mode == "120000":
-            raise ValueError("%s at HEAD is a symlink, not a regular file" % MAESTRO_CONFIG)
+            raise brief.EnvError("config-invalid", "%s at %s is a symlink, not a regular file" % (MAESTRO_CONFIG, REF))
         if mode not in ("100644", "100755"):
-            raise ValueError("%s at HEAD is not a regular file" % MAESTRO_CONFIG)
-    shown = subprocess.run(["git", "show", "HEAD:" + MAESTRO_CONFIG], capture_output=True)
+            raise brief.EnvError("config-invalid", "%s at %s is not a regular file" % (MAESTRO_CONFIG, REF))
+    shown = subprocess.run(["git", "show", "%s:%s" % (REF, MAESTRO_CONFIG)], capture_output=True)
     if shown.returncode:
-        raise ValueError("%s is not committed at HEAD; %s" % (MAESTRO_CONFIG, FIX))
+        raise brief.EnvError("config-invalid", "%s is not committed at %s; %s" % (MAESTRO_CONFIG, REF, FIX))
     return shown.stdout.decode("utf-8")
 
 
+def resolve_ref(ref):
+    """The commit `ref` names, as a full hash; EnvError when it names none. A leading `-` is never a ref."""
+    if ref.startswith("-"):
+        raise brief.EnvError("ref-invalid", "--ref `%s` is not a commit" % ref[:80])
+    found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+                           capture_output=True, text=True)
+    if found.returncode:
+        raise brief.EnvError("ref-invalid", "--ref `%s` is not a commit" % ref[:80])
+    return found.stdout.strip()
+
+
 def tracked_files():
-    listing = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", "HEAD"],
+    listing = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", REF],
                              capture_output=True, check=True).stdout
     return set(os.fsdecode(listing).split("\0")) - {""}
+
+
+def migration_dirs():
+    """The directories .github/agent-migrations configures at REF, parsed by agent-migration-check's own
+    parser, as [{dir, width, suffix, checksums?, append?}]; none when the file is absent there."""
+    shown = subprocess.run(["git", "show", "%s:%s" % (REF, MIGRATIONS_CONFIG)], capture_output=True, env=LITERAL)
+    if shown.returncode:
+        return []
+    loader = importlib.machinery.SourceFileLoader("agent_migration_check", str(HERE.parent / "agent-migration-check"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    with tempfile.TemporaryDirectory() as workdir:
+        path = Path(workdir) / "agent-migrations"
+        path.write_bytes(shown.stdout)
+        try:
+            specs = module.load_config(str(path))
+        except module.Refusal as refusal:
+            raise brief.EnvError("config-invalid", "%s at %s: %s" % (MIGRATIONS_CONFIG, REF, refusal)) from None
+    return [dict(spec, slug=module.SLUG) for spec in specs]
 
 
 def exists(entry, tracked):
@@ -151,21 +201,21 @@ def exists(entry, tracked):
 
 
 def symbol_found(symbol, path):
-    """Whole word, literal, in HEAD's copy of the file; an argv list, so no shell ever sees the symbol."""
-    found = subprocess.run(["git", "grep", "-q", "-w", "-F", "-e", symbol, "HEAD", "--", path],
+    """Whole word, literal, in the commit's copy of the file; an argv list, so no shell ever sees the symbol."""
+    found = subprocess.run(["git", "grep", "-q", "-w", "-F", "-e", symbol, REF, "--", path],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=LITERAL)
     return found.returncode == 0
 
 
 def seam_problem(symbol, path, files, tracked):
     if not brief.safe_path(path):
-        return "a seam path is absolute, climbs out with `..`, or is malformed (`%s`)" % path[:80]
+        return brief.problem("seam-path-unsafe", "a seam path is absolute, climbs out with `..`, or is malformed (`%s`)" % path[:80])
     if path.endswith("/") or exists(path + "/", tracked):
-        return "a seam names a directory; name the file (`%s`)" % path[:80]
+        return brief.problem("seam-directory", "a seam names a directory; name the file (`%s`)" % path[:80])
     if path not in files:
-        return "a seam path is not one of this lot's Owns or Reads files (`%s`)" % path[:80]
+        return brief.problem("seam-not-listed", "a seam path is not one of this lot's Owns or Reads files (`%s`)" % path[:80])
     if not symbol_found(symbol, path):
-        return "seam symbol `%s` is not in `%s`" % (symbol[:80], path[:80])
+        return brief.problem("seam-symbol-missing", "seam symbol `%s` is not in `%s`" % (symbol[:80], path[:80]))
     return None
 
 
@@ -177,30 +227,66 @@ def seam_problems(body, owns, reads, tracked):
         plain = re.sub(r"[*_`]", "", line)
         match = SEAM.match(line)
         if len(CLAIM.findall(plain)) > 1:
-            problems.append("a seam line holds more than one `exists:` claim; give each its own (`%s`)"
-                            % line.strip()[:80])
+            problems.append(brief.problem("seam-multiple", "a seam line holds more than one `exists:` claim; give each its own (`%s`)"
+                                          % line.strip()[:80]))
         elif match:
             problems.append(seam_problem(*match.groups(), files, tracked))
         elif TAG.match(plain):
-            problems.append("a seam opens with `exists` but does not read "
-                            "``exists: `<symbol>` in `<path>` `` (`%s`)" % line.strip()[:80])
+            problems.append(brief.problem("seam-malformed", "a seam opens with `exists` but does not read "
+                                          "``exists: `<symbol>` in `<path>` `` (`%s`)" % line.strip()[:80]))
     return [p for p in problems if p]
 
 
-def lot_problems(body, integrator, all_creates, tracked):
+def migration_problem(entry, spec):
+    """The refusal for one Owns or Creates entry against one configured migration directory, or None. Three
+    faults read differently: the entry spells the directory another way (a case-insensitive clone writes it
+    into the directory itself, as agent-migration-check's check_spellings refuses), it is the directory or a
+    parent of it (a lot names files there), or it is a name the directory does not hold."""
+    folded, directory = brief.fold(entry), brief.fold(spec["dir"])
+    if directory.startswith(folded.rstrip("/") + "/"):
+        return brief.problem("migration-dir-foreign-file",
+                             "`%s` is the migration directory %s or a parent of it; a lot names the migration files, "
+                             "never the directory" % (entry[:80], spec["dir"]))
+    if not entry.startswith(spec["dir"]):
+        return brief.problem("migration-dir-spelling", "`%s` spells the migration directory %s another way; write it exactly "
+                             "as .github/agent-migrations does" % (entry[:80], spec["dir"]))
+    name = entry[len(spec["dir"]):]
+    allowed = {spec.get("checksums"), spec.get("append")} - {None}
+    if re.fullmatch(r"\d{%d}_%s%s" % (spec["width"], spec["slug"], re.escape(spec["suffix"])), name) or name in allowed:
+        return None
+    return brief.problem("migration-dir-foreign-file",
+                         "`%s` is in the migration directory %s but is not a migration (%d digits, `_`, a lowercase slug, "
+                         "then `%s`) nor its checksum or append file%s; the migration's test belongs to the package "
+                         "that reads it" % (entry[:80], spec["dir"], spec["width"], spec["suffix"],
+                                            " (" + ", ".join("`%s`" % n for n in sorted(allowed)) + ")" if allowed else ""))
+
+
+def migration_problems(owns, creates, specs):
+    """An Owns or Creates entry that overlaps a configured migration directory must be a migration of that
+    directory's grammar, directly in it, or its checksum or append file: agent-migration-check refuses anything
+    else added there, a test included, and a lot that owns one could never publish."""
+    found = []
+    for entry in dict.fromkeys(owns + creates):
+        for spec in specs:
+            if brief.overlap(entry, spec["dir"]) and (problem := migration_problem(entry, spec)):
+                found.append(problem)
+    return found
+
+
+def lot_problems(body, integrator, all_creates, tracked, migrations):
     owns, reads, creates = bullets(body, "Owns"), bullets(body, "Reads"), bullets(body, "Creates")
-    problems = [] if owns else ["the brief declares no `### Owns` paths"]
+    problems = [] if owns else [brief.problem("no-owns", "the brief declares no `### Owns` paths")]
     def isdir(entry):
         return exists(entry + "/", tracked)
-    problems += [p for e in owns if (p := brief.owns_problem(e, integrator, isdir))]
-    problems += [p for e in reads + creates if (p := brief.owns_problem(e, set(), isdir))]
-    problems += ["a Creates entry is not covered by this lot's Owns (`%s`)" % c[:80]
+    problems += [p for e in owns if (p := brief.owns_problem_coded(e, integrator, isdir))]
+    problems += [p for e in reads + creates if (p := brief.owns_problem_coded(e, set(), isdir))]
+    problems += [brief.problem("creates-not-owned", "a Creates entry is not covered by this lot's Owns (`%s`)" % c[:80])
                  for c in creates if not covered(c, owns)]
-    problems += ["an Owns entry does not exist and no Creates brings it in (`%s`)" % e[:80]
+    problems += [brief.problem("owns-missing-creates", "an Owns entry does not exist and no Creates brings it in (`%s`)" % e[:80])
                  for e in owns if not exists(e, tracked) and not covered(e, creates, owned_dir=e.endswith("/"))]
-    problems += ["a Reads entry does not exist and no lot creates it (`%s`)" % e[:80]
+    problems += [brief.problem("reads-missing", "a Reads entry does not exist and no lot creates it (`%s`)" % e[:80])
                  for e in reads if not exists(e, tracked) and not covered(e, all_creates, owned_dir=e.endswith("/"))]
-    return problems + seam_problems(body, owns, reads, tracked)
+    return problems + seam_problems(body, owns, reads, tracked) + migration_problems(owns, creates, migrations)
 
 
 def overlaps(lots):
@@ -210,28 +296,117 @@ def overlaps(lots):
             pair = next(((a, b) for a in bullets(body_a, "Owns") for b in bullets(body_b, "Owns")
                          if brief.overlap(a, b)), None)
             if pair:
-                found.append((name_a, "owns `%s`, which overlaps %s owning `%s`" % (pair[0][:80], name_b, pair[1][:80])))
+                found.append((name_a, brief.problem("owns-overlap", "owns `%s`, which overlaps %s owning `%s`"
+                                                    % (pair[0][:80], name_b, pair[1][:80]))))
     return found
 
 
+def lot_number(name):
+    """The issue number of a lot body file named `lot-<n>.md`, as spec-check writes them; None for a draft."""
+    match = re.fullmatch(r"lot-(\d+)\.md", Path(name).name)
+    return int(match.group(1)) if match else None
+
+
+def blocking_problems(lots):
+    """A Reads entry another numbered lot creates needs that lot's number under `### Blocked by`: the wave
+    order comes from Blocked by alone. Drafts without a number skip."""
+    numbered = [(lot_number(name), name, body) for name, body in lots if lot_number(name) is not None]
+    found = []
+    for mine, name, body in numbered:
+        blocked = set(brief.blocked_by(body)[0])
+        for entry in bullets(body, "Reads"):
+            for other, _other_name, other_body in numbered:
+                if other != mine and other not in blocked and covered(entry, bullets(other_body, "Creates"),
+                                                                       owned_dir=entry.endswith("/")):
+                    found.append((name, brief.problem("reads-needs-blocked-by",
+                                  "reads `%s`, which lot #%d creates; list #%d under `### Blocked by`"
+                                  % (entry[:80], other, other))))
+    return found
+
+
+def reachable(graph, start):
+    """Every node a walk along `graph`'s edges reaches from `start`, `start` itself only when a cycle returns to it."""
+    seen, todo = set(), list(graph.get(start, ()))
+    while todo:
+        node = todo.pop()
+        if node not in seen:
+            seen.add(node)
+            todo.extend(graph.get(node, ()))
+    return seen
+
+
+def cycle_problems(lots):
+    """A `### Blocked by` cycle among numbered lots, of any length: no wave order satisfies it, so Maestro could
+    never start any lot in it. Each lot on a cycle is named with the others it cycles with."""
+    numbered = {lot_number(name): (name, body) for name, body in lots if lot_number(name) is not None}
+    graph = {n: {b for b in brief.blocked_by(body)[0] if b in numbered} for n, (_name, body) in numbered.items()}
+    found = []
+    for n, (name, _body) in numbered.items():
+        if n in reachable(graph, n):
+            peers = sorted(m for m in reachable(graph, n) if m != n and n in reachable(graph, m))
+            found.append((name, brief.problem("blocked-by-cycle", "lot #%d is in a `### Blocked by` cycle%s; merge the lots or cut the seam"
+                                              % (n, " with " + ", ".join("#%d" % m for m in peers) if peers else " with itself"))))
+    return found
+
+
+def entry_point_warnings(body):
+    """The lot's `### Entry points`, each `path:<symbol or section>`; absent or malformed is a warning only."""
+    lines = [m.group(1).strip() for m in map(brief.BULLET.match, brief.section(body, "Entry points", 3)) if m]
+    lines = [line for line in lines if line]
+    if not lines:
+        return [brief.warning("entry-points-absent", "the brief has no `### Entry points`; name where the builder starts, as `path:<symbol or section>`")]
+    return [brief.warning("entry-points-malformed", "an entry point is not `path:<symbol or section>` (`%s`)" % line[:80])
+            for line in lines if not ENTRY_POINT.match(line.replace("`", ""))]
+
+
+def parse_args(args):
+    """(ref or None, the lot body files); ValueError on a usage fault."""
+    ref, files, i = None, [], 0
+    while i < len(args):
+        if args[i] == "--ref":
+            if i + 1 >= len(args):
+                raise ValueError("--ref needs a commit")
+            ref, i = args[i + 1], i + 2
+        elif args[i].startswith("--ref="):
+            ref, i = args[i][len("--ref="):], i + 1
+        else:
+            files.append(args[i])
+            i += 1
+    if not files:
+        raise ValueError("usage: spec-audit [--ref <commit>] <lot-body.md>...")
+    return ref, files
+
+
 def main(args):
-    if not args:
-        print("usage: spec-audit <lot-body.md>...", file=sys.stderr)
-        return 2
+    global REF
     try:
-        lots = [(arg, Path(arg).resolve().read_text(encoding="utf-8")) for arg in args]
+        ref, files = parse_args(args)
+        lots = [(arg, Path(arg).resolve().read_text(encoding="utf-8")) for arg in files]
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True)
         os.chdir(top.stdout.strip())
+        REF = resolve_ref(ref) if ref is not None else "HEAD"
         tracked = tracked_files()
         integrator = integrator_paths(committed_config())
-    except (OSError, UnicodeDecodeError, ValueError, subprocess.CalledProcessError) as error:
-        print("spec-audit: %s" % error, file=sys.stderr)
+        migrations = migration_dirs()
+    except brief.EnvError as error:
+        print("spec-audit: %s: %s" % (error.code, error), file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as error:
+        git = brief.EnvError("git-failed", str(error))
+        print("spec-audit: %s: %s" % (git.code, git), file=sys.stderr)
+        return 2
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        usage = brief.EnvError("usage", str(error))
+        print("spec-audit: %s: %s" % (usage.code, usage), file=sys.stderr)
         return 2
     all_creates = [c for _, body in lots for c in bullets(body, "Creates")]
-    refusals = [(name, p) for name, body in lots for p in lot_problems(body, integrator, all_creates, tracked)]
-    refusals += overlaps(lots)
-    for name, reason in refusals:
-        print("spec-audit: %s: %s" % (name, reason), file=sys.stderr)
+    refusals = [(name, p) for name, body in lots for p in lot_problems(body, integrator, all_creates, tracked, migrations)]
+    refusals += overlaps(lots) + blocking_problems(lots) + cycle_problems(lots)
+    for name, (code, reason) in refusals:
+        print("spec-audit: %s: %s: %s" % (name, code, reason), file=sys.stderr)
+    for name, body in lots:
+        for code, reason in entry_point_warnings(body):
+            print("spec-audit: %s: warning %s: %s" % (name, code, reason), file=sys.stderr)
     if refusals:
         return 1
     print("spec-audit: %d lot(s), no refusal" % len(lots))

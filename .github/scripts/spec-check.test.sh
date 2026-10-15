@@ -23,10 +23,13 @@ cat > "$BIN/gh" <<'GH'
 #!/usr/bin/env bash
 # Fake gh, keyed on its arguments: `issue view N` prints $FIX/N.md as JSON (title from N.title, a null
 # body when N.null exists), `api .../issues/N/sub_issues` prints N.subs (default []), wrapped as
-# --slurp wraps pages; $FIX/fail makes every call fail.
+# --slurp wraps pages; `issue list` prints $FIX/open-lots.json (default []), and fails when list.fail exists;
+# $FIX/fail makes every call fail.
 [ -e "$FIX/fail" ] && { echo "gh: boom" >&2; exit 1; }
 case "$1 $2" in
   "repo view") echo "acme/widgets" ;;
+  "issue list") [ -e "$FIX/list.fail" ] && { echo "gh: list boom" >&2; exit 1; }
+    if [ -f "$FIX/open-lots.json" ]; then cat "$FIX/open-lots.json"; else echo '[]'; fi ;;
   "issue view") [ -f "$FIX/$3.md" ] || { echo "gh: no issue $3" >&2; exit 1; }
     python3 -c 'import json,os,sys
 n, fix = sys.argv[1], sys.argv[2]
@@ -128,14 +131,44 @@ check "exit 1 with no line is an error, not a pass" eq "$RC" 2
 check "…saying it refused without saying why" has "without saying why"
 stub 'echo "Traceback: boom" >&2; exit 1'; run 20
 check "exit 1 with a traceback and no spec-audit line is an error" eq "$RC" 2
-stub 'echo "spec-audit: x: no" >&2; exit 1'; run 20
+stub 'echo "spec-audit: #20: no-owns: no" >&2; exit 1'; run 20
 check "exit 1 with a spec-audit line is a refusal" eq "$RC" 1
+stub 'echo "spec-audit: x: no" >&2; exit 1'; run 20
+check "exit 1 with a line that carries no code is an error, not a refusal" eq "$RC" 2
+stub 'echo "spec-audit: x: not-a-code: no" >&2; exit 1'; run 20
+check "exit 1 with a code outside the table is an error, not a refusal" eq "$RC" 2
+check "…the environment code audit-failed" has "audit-failed"
 stub 'echo "bad usage" >&2; exit 2'; run 20
 check "exit 2 is an error" eq "$RC" 2
 check "…carrying its stderr" has "bad usage"
+stub 'echo "spec-audit: config-invalid: .maestro.yml is not YAML" >&2; exit 2'; run 20
+check "exit 2 with an environment code keeps that code" has "^spec-check: config-invalid: .maestro.yml is not YAML"
+check "…and not audit-failed" lacks "audit-failed"
+stub 'echo "bad directory: db/migrations width=6" >&2; echo "spec-audit: config-invalid: migration config refused" >&2; exit 2'; run 20
+check "exit 2 with a detail line keeps the code" has "^spec-check: config-invalid: migration config refused"
+check "…and the detail line before it" has "bad directory: db/migrations width=6"
+stub 'echo "spec-audit: no-owns: a refusal code is not an environment fault" >&2; exit 2'; run 20
+check "exit 2 naming a refusal code stays audit-failed" has "^spec-check: audit-failed: "
+stub 'echo "spec-audit: made-up-code: x" >&2; exit 2'; run 20
+check "exit 2 naming an unknown code stays audit-failed" has "^spec-check: audit-failed: "
 stub 'kill -9 $$'; run 20
 check "a signal death is an error" eq "$RC" 2
 unset SCRIPT
+
+echo "spec-check: --ref pins the audit to that commit"
+RUNREPO=$TMP/repo4; rm -rf "$RUNREPO"; cp -R "$REPO" "$RUNREPO"
+FIRST=$(git -C "$RUNREPO" rev-parse HEAD)
+git -C "$RUNREPO" rm -q src/b.py
+git -C "$RUNREPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m dropb
+reset; lot 20 'src/b.py' ''
+run 20
+check "a lot owning a file HEAD no longer tracks is refused at HEAD" has "^spec-check: #20: owns-missing-creates: "
+run --ref "$FIRST" 20
+check "…and passes with --ref naming the commit that tracked it" eq "$RC" 0
+lot 20 'src/a.py' ''
+run --ref "$FIRST" 20
+check "a lot valid at both commits passes with --ref" eq "$RC" 0
+unset RUNREPO
 
 echo "spec-check: unpinned paths"
 RUNREPO=$TMP/repo2; rm -rf "$RUNREPO"; cp -R "$REPO" "$RUNREPO"
@@ -209,9 +242,86 @@ check "…saying it is not a refusal" has "not a refusal"
 printf '#!/usr/bin/env bash\necho "boundary: refused" >&2; exit 1\n' > "$STUB/.github/agent-write-boundary"
 run 20
 check "a boundary exiting 1 is a refusal" eq "$RC" 1
-check "…under that lot's number" has "#20: the write boundary refuses"
+check "…under that lot's number" has "#20: boundary-refuses: the write boundary refuses"
 cp "$HERE/../agent-write-boundary" "$STUB/.github/"
 unset SCRIPT
+
+echo "spec-check: every refusal carries a stable code"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 no; run 10
+check "a line reads spec-check: #<n>: <code>: <message>" has "^spec-check: #10: epic-no-completeness: "
+epic 10 yes; lot 12 'src/a.py' ''; run 10
+check "spec-audit's refusal keeps its code, under the lot's number" has "^spec-check: #1[12]: owns-overlap: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes $'- [ ] #11 first, depends on #12\n- [ ] #12 second'; run 10
+check "a task line naming another issue is task-line-refs" has "^spec-check: #10: task-line-refs: "
+reset; lot 11 'src/a.py' ''; lot 12 'docs/x.md' ''; epic 10 yes; run 10
+check "a boundary refusal is boundary-refuses" has "^spec-check: #12: boundary-refuses: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+printf '[{"number":11,"repository_url":"https://api.github.com/repos/acme/widgets"}]' > "$FIX/10.subs"; run 10
+check "a task that is not a sub-issue is task-not-sub-issue" has "^spec-check: #10: task-not-sub-issue: "
+touch "$FIX/fail"; run 10
+check "a failing gh is exit 2 with the environment code gh-failed" has "^spec-check: gh-failed: "
+rm -f "$FIX/fail"
+run abc
+check "a usage fault is exit 2 with the code usage" has "^spec-check: usage: "
+
+echo "spec-check: Maestro's maxChildren"
+reset; epic 10 yes "$(for i in $(seq 11 60); do printf -- '- [ ] #%d lot\n' "$i"; done)"
+for i in $(seq 11 60); do printf '## Brief\n\n### Owns\n- src/n%d.py\n\n### Creates\n- src/n%d.py\n' "$i" "$i" > "$FIX/$i.md"; done
+run 10
+check "an epic naming exactly 50 lots is allowed" eq "$RC" 0
+check "…reporting all fifty" has "50 lot(s)"
+epic 10 yes "$(for i in $(seq 11 61); do printf -- '- [ ] #%d lot\n' "$i"; done)"
+printf '## Brief\n\n### Owns\n- src/n61.py\n\n### Creates\n- src/n61.py\n' > "$FIX/61.md"
+run 10
+check "an epic naming 51 is refused" eq "$RC" 1
+check "…as max-children" has "^spec-check: #10: max-children: "
+
+echo "spec-check: warnings never change the exit code"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; run 10
+check "a clean epic still passes with entry-point warnings on its lots" eq "$RC" 0
+check "…relayed as spec-check: #<n>: warning <code>: <message>" has "^spec-check: #11: warning entry-points-absent: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+printf '[{"number":40,"body":"### Owns\\n- src/a.py\\n"},{"number":11,"body":"### Owns\\n- src/a.py\\n"}]' > "$FIX/open-lots.json"; run 10
+check "a lot overlapping another open lot issue is a warning, exit 0" eq "$RC" 0
+check "…naming both" has "^spec-check: #11: warning open-lot-overlap: .*#40"
+check "…and the epic's own lots are not another epic's" lacks "overlap: .*#11"
+printf '[{"number":40,"body":"### Owns\\n- src/zzz.py\\n"}]' > "$FIX/open-lots.json"; run 10
+check "an open lot owning something else raises no overlap warning" lacks "open-lot-overlap"
+python3 -c 'import json; print(json.dumps([{"number": 1000 + i, "body": "### Owns\n- zz/%d.py\n" % i} for i in range(1000)]))' > "$FIX/open-lots.json"; run 10
+check "exactly 1000 open lots warns the list may be truncated" has "warning open-lots-truncated: "
+check "…and still passes" eq "$RC" 0
+rm -f "$FIX/open-lots.json"; touch "$FIX/list.fail"; run 10
+check "an unreadable open-lot list is a warning, not an error" has "warning open-lots-unread: "
+check "…and does not change the verdict" eq "$RC" 0
+rm -f "$FIX/list.fail"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''
+printf '\n### Blocked by\n- the owner decides the rate\n' >> "$FIX/12.md"
+epic 10 yes $'- [ ] #11 first\n- [ ] #12 second — human'; run 10
+check "a human lot whose Blocked by is free text warns" has "^spec-check: #12: warning blocker-free-text: "
+check "…and the epic still passes" eq "$RC" 0
+lot 12 'src/b.py' ''; printf '\n### Blocked by\n- #11\n' >> "$FIX/12.md"; run 10
+check "a human lot with a real #N blocker has no such warning" lacks "blocker-free-text"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''
+printf '\n### Blocked by\n- the owner decides the rate\n' >> "$FIX/12.md"
+epic 10 yes $'- [ ] #11 first\n- [ ] #12 second — agent-ready'; run 10
+check "free text on a lot not marked human or blocked is not warned" lacks "blocker-free-text"
+
+echo "spec-check: --ref reads the commit named, not HEAD"
+reset; lot 20 'src/a.py' ''
+FIRST=$(git -C "$REPO" rev-parse HEAD)
+printf 'write_paths: ["docs/**"]\ndeny_paths: []\nepic:\n  integrator_paths: []\n' > "$REPO/.maestro.yml"
+git -C "$REPO" add .maestro.yml
+git -C "$REPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m narrow
+run 20
+check "at HEAD the narrower write_paths refuses the lot" eq "$RC" 1
+run --ref "$FIRST" 20
+check "--ref names the commit whose .maestro.yml the boundary reads" eq "$RC" 0
+run --ref nosuchref 20
+check "a --ref that is no commit is exit 2" eq "$RC" 2
+check "…with the code ref-invalid" has "^spec-check: ref-invalid: "
+run --ref "$FIRST"
+check "--ref with no issue number is a usage error" eq "$RC" 2
+git -C "$REPO" reset -q --hard "$FIRST"
 
 echo "spec-check: single issue"
 reset; lot 20 'src/missing.py' ''; run 20

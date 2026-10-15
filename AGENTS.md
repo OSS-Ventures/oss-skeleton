@@ -26,6 +26,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Infrastructure doc**: `<docs/infrastructure.md>` — what is managed where, the deploy contract, rollback, and every resource deliberately left out of Terraform
 - **Operational gotchas**: `<docs/operational-gotchas.md>` — states that look green while broken (a gate passing over skipped tests, a stale cache, a service that answers but is misconfigured), each with how to notice it and the remedy
 - **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>`
+- **Demo data**: `<the seed command and the data How-to-test steps run against>`
 
 The docs named here and in the table below are examples and do not exist in a fresh copy: create each doc the project needs, and delete the rows and fields it does not.
 
@@ -313,19 +314,22 @@ Brainstorm, then plan mode. The plan is challenged by Codex before it reaches yo
 non-trivial code.
 
 **A feature that will be built in lots goes through the `specify` skill**
-(`/specify`, `.claude/skills/specify/`): brainstorm, the plan in lots, the Codex
-challenge, then a fresh sub-agent auditing that nothing the human asked for was
-dropped, then the epic and one issue per lot in the brief Maestro accepts,
+(`/specify`, `.claude/skills/specify/`): brainstorm, the plan in lots written by
+`oss-spec-planner`, the Codex challenge, then one fresh `oss-spec-auditor` pass
+checking that nothing the human asked for was dropped and that every file has
+one owner, then the epic and one issue per lot in the brief Maestro accepts,
 labelled `epic` and `lot` — refused before the first is filed when two
 lots own a common file, which Maestro would refuse too, or when a brief names a
-file or an `exists:` symbol the default branch lacks (`.github/scripts/spec-audit`) — then a second fresh
-sub-agent, the built-in read-only `Plan` on Sonnet, auditing the issues as
-filed against the human's own words, and a question whether to apply
-`maestro:go`, which it never applies unasked. Every decision in the plan was already the
-human's while brainstorming, so filing it needs no second sign-off; the label
-does, because it spends model time on the body as it stands. The audit is not
-the challenge: the challenge attacks the design, the audit checks the plan
-covers every ask, file, seam and unhappy path.
+file or an `exists:` symbol the default branch lacks (`.github/scripts/spec-audit`) — then
+`oss-spec-filed-auditor` auditing the issues as filed against the human's own
+words, then `make spec-check` on the epic, repaired automatically only where the
+fix preserves the plan's meaning and otherwise proposed to the human in one
+batch, and a question whether to apply `maestro:go`, which it never applies
+unasked. Every decision in the plan was already the human's while
+brainstorming, so filing it needs no second sign-off; the label does, because it
+spends model time on the body as it stands. The audit is not the challenge: the
+challenge attacks the design, the audit checks the plan covers every ask, file,
+seam and unhappy path.
 
 **A medium or large feature gets a GitHub issue once its plan is settled —
 signed off, or under `/specify` decided with the human while brainstorming —
@@ -1067,7 +1071,7 @@ tiers). Names date fast — these are the current instantiation, not the rule:
 | Phase | Tier | This project's pick |
 | ----- | ---- | ------------------- |
 | Research & fan-out (step 0) | cheapest that can search and summarise | **Sonnet**, `medium` effort — `Agent` tool `model: "sonnet"` |
-| Spec & plan (step 1) | most capable | **Fable** — `claude-fable-5-1` |
+| Spec & plan (step 1) | most capable | `.claude/agents/oss-spec-planner.md` — Opus, requested effort `max`; the skill passes neither a model nor an effort, so the file is the one place they live |
 | Build (step 2) | most capable, and **delegated** | an **Opus** sub-agent **per lot**, in parallel, not done inline |
 | Code review (step 4) | matched to the diff, **and not the agent that built it** | `oss-reviewer` alone by default; both it and the Codex reviewer, cross-challenged, under `full-review` (§ full-review says when). The Claude side is Opus by default, Sonnet where § Reviewer tiers says so, driven by the main agent |
 
