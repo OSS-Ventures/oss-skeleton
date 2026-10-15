@@ -1,0 +1,32 @@
+# Render fixture: the gate job's shape slots, in a workflow's shape.
+name: render fixture gate shape
+on: workflow_dispatch
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo setup
+
+  gate:
+    name: make all
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+
+  last:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo last

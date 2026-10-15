@@ -22,33 +22,40 @@ bounds it states rather than leaves to be discovered.
 
 ## `project.json`
 
-Schema v2 is the header of `.skeleton/render`: a `toolchain.profiles` object —
+Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 `base`, required, and `gate`, optional, each a list of typed steps, a `run` list
-of shell lines or a `uses` action pinned by SHA with its tag. Nothing else is a
-key of the file. A hand edit of the rendered workflow fails `make harness`,
+of shell lines or a `uses` action pinned by SHA with its tag — and two optional
+keys, `runs_on` and `shards` (§ Runners and shards). Nothing else is a key of
+the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
 the config the workflow is rendered from.
 
-### Schema v1, migrated
+### Earlier schemas, migrated
 
 Schema v1 also carried the retired agent lane's keys: the `implementer`,
 `opencode` and `referee` profiles and `command_permissions`. The renderer
-refuses a v1 file (`version` 1 is the retired lane's schema), and the sync
-migrates it instead of leaving that to the project:
+refuses a v1 file (`version` 1 is the retired lane's schema) and a v2 file
+(`version` 2 predates `runs_on` and `shards`), and the sync migrates both
+instead of leaving that to the project:
 
 - **What it strips** is exactly those four keys, whatever they hold, and it sets
   `version` to 2. `base` and `gate` stay as they were; the remainder must
-  validate as v2, so a malformed `base` or `gate` is refused, and a v1 `final`
-  or `fallback` profile or an unknown key still is.
+  validate as v3, so a malformed `base` or `gate` is refused, and a v1 `final`
+  or `fallback` profile or an unknown key still is. A v2 file loses nothing:
+  only `version` becomes 3.
+- **A v1 or v2 file that holds `runs_on` or `shards` is refused**, since those
+  keys exist only from v3: set `version` to 3 by hand to use them.
 - **It is shown, never silent.** The rewrite is a generated write like the
   merged settings: it is made before the first write, refused through a symlink,
   rolled back on a failed move, and appears in the `git status` the sync prints
-  and in a report line naming each removed key. The file is re-serialised with
+  and in a report line naming each removed key (a v2 file's line says only
+  the version changed). The file is re-serialised with
   two-space indent, so a hand-formatted one shows a whole-file diff. The file is
   seeded, so it is never in the lock.
-- **A v2 file comes back byte for byte** and prints nothing, so the migration
-  runs on every sync as a no-op once the project is on v2.
+- **A v3 file comes back byte for byte** and prints nothing, so the migration
+  runs on every sync as a no-op once the project is on v3; a v3 file that does
+  not validate is refused.
 - **By hand**: `.skeleton/render migrate --config .skeleton/project.json` prints
   the migrated file on stdout and the removed keys on stderr, one `removed
   <json path>` line each, and exits 2 on a file it cannot migrate.
@@ -61,7 +68,11 @@ described in its own rows below the profiles.
 
 | Key | Type | Required | Renders into | Meaning |
 | --- | ---- | -------- | ------------ | ------- |
-| `version` | integer, `2` | yes | nothing | `SCHEMA_VERSION`; a v1 file is migrated by the sync (§ Schema v1, migrated), any other value is refused |
+| `version` | integer, `3` | yes | nothing | `SCHEMA_VERSION`; a v1 or v2 file is migrated by the sync (§ Earlier schemas, migrated), any other value is refused |
+| `runs_on` | string | no | every job's `runs-on:` of `gate.yml` | one of `RUNS_ON_LABELS` (`ubuntu-latest`, `ubuntu-24.04`, `ubuntu-22.04`, `ubuntu-24.04-arm`) and nothing else: GitHub-hosted labels only, so a pull request's code never reaches a self-hosted host. Absent, `DEFAULT_RUNS_ON` (`ubuntu-latest`) |
+| `shards` | list of objects | no | `gate.yml`'s `gate-shard` matrix | one matrix leg per shard, at least one and at most `MAX_SHARDS`; absent, the one `gate` job runs `make all`. § Runners and shards |
+| `shards[].name` | string | yes | the leg's name and `matrix.shard` | matches `SHARD_NAME_RE`, unique among the shards |
+| `shards[].targets` | list of strings | yes | the leg's `SKELETON_GATE_TARGETS` | at least one plain make target name (`TARGET_RE`), never `all`, and no target in two places, within a shard or across them |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
 | `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES`, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
 | `toolchain.profiles.base` | list of steps | yes (may be `[]`) | `gate.yml`'s `gate` job | installs what the gate needs, ahead of `gate`'s own steps. Its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
@@ -84,6 +95,36 @@ cannot print. In `base` and `gate`, an action that caches by default
 (`CACHE_ON_BY_DEFAULT`: `actions/setup-go`, `astral-sh/setup-uv`, and
 `actions/setup-node` from v5) is refused unless the step sets its cache input
 to `"false"`.
+
+### Runners and shards
+
+`shards` splits the `make all` job into a matrix, so the targets `PARALLEL`
+lists run on several runners at once. Without `shards`, `gate.yml` is what it
+was before the key existed, byte for byte. With them it has:
+
+- a `gate-shard` job, one leg per shard with `fail-fast` off, each running
+  `make gate-shard` with the leg's targets in `SKELETON_GATE_TARGETS`, set
+  through the step's `env` and never interpolated into the script;
+- the `gate` job, still named `make all`, which `needs` `gate-shard`, runs
+  under `always()` and fails unless every leg's result is `success`. It is the
+  one required check (`docs/guards.md` § Branch protection), so a project
+  turning shards on or off changes no protection rule.
+
+An unfilled gate's legs skip their install and run steps and succeed, as the
+single job does. Every leg installs both `base` and `gate`: a shard has no
+toolchain of its own, because nothing yet says in what order a shard's
+profile would install against the shared one.
+
+The shards must be an exact partition of `PARALLEL`'s literal words: every word
+in exactly one shard, and no shard holding a word `PARALLEL` lacks. The schema
+checks what it can read alone (names, bounds, no repeated target); the rest is
+the Makefile's, and `.github/scripts/gate-partition`, run by `make harness`,
+holds the two together — it reads `PARALLEL` through `make gate-targets`, which
+writes its words to the file `SKELETON_GATE_OUT` names. An aggregate target is
+not expanded. `make gate-shard` itself refuses a selector that is empty, holds
+`all` or a word that is not a plain target name, names a target `PARALLEL` does
+not list, or repeats one, and refuses one that did not come from the
+environment (the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/decisions/2026-10-15-gate-shards-as-a-matrix.md).
 
 ### Getting a `uses` SHA
 
@@ -326,7 +367,7 @@ owned and read from the skeleton's commit. **This release's group is
 files, which Maestro replaced. A project holding any of them meets the refusal
 below, and `docs/agent-loop.md` § Upgrading a synced project is the procedure,
 including what to port into `.maestro.yml` before deleting a seeded list. The
-same sync migrates `project.json` to schema v2 (§ Schema v1, migrated).
+same sync migrates `project.json` to schema v3 (§ Earlier schemas, migrated).
 
 One entry a line, `#` comments and blank lines ignored:
 
@@ -390,10 +431,12 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   `--adopt-rendered`, which needs the project's own `project.json` and names the
   file it adopted. A shallow skeleton clone
   cannot prove a file is a skeleton copy, and says so.
-- **Schema v2 is one runner, one root, no matrix.** The gate is one list of
-  steps on `ubuntu-latest`; a project needing a build matrix, several runners
-  or a toolchain per subdirectory beyond a step's `cwd` is outside it, and the
-  schema is versioned to grow. No step may set `env`, `if`, `permissions`,
+- **Schema v3 is one root, one runner label, one toolchain.** The gate is one
+  list of steps on one GitHub-hosted label (`runs_on`); the only matrix is the
+  shard split of `make all`, and every leg installs the same profiles. A project
+  needing another matrix, a self-hosted runner, a toolchain per shard or per
+  subdirectory beyond a step's `cwd` is outside it, and the schema is versioned
+  to grow. No step may set `env`, `if`, `permissions`,
   `continue-on-error`, `shell` or `working-directory`, or carry a `${{`
   expression: the renderer writes every condition itself.
 - **The gate job caches nothing.** `base` and `gate` are what `gate.yml`'s gate
@@ -401,7 +444,7 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   saved by one run would be restored by later runs, so those profiles refuse
   `actions/cache`, a `cache` or `cache-dependency-path` input, and an action
   known to cache by default unless the step turns it off. That last list
-  (`CACHE_ON_BY_DEFAULT` in `.skeleton/render`) is the defaults the renderer
+  (`CACHE_ON_BY_DEFAULT` in `.skeleton/render_cache.py`) is the defaults the renderer
   knows, a bound and not proof that no other action caches.
 - **The `Makefile` and the seeded data stay the project's**, so a skeleton
   change to one arrives as a hand diff: the `PARALLEL` naming `harness-linux`

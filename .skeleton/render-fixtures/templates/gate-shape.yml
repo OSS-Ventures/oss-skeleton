@@ -1,0 +1,23 @@
+# Render fixture: the gate job's shape slots, in a workflow's shape.
+name: render fixture gate shape
+on: workflow_dispatch
+jobs:
+  setup:
+    # oss-skeleton:insert runs-on
+    steps:
+      - run: echo setup
+
+  # oss-skeleton:insert gate-head
+    # oss-skeleton:insert runs-on
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      # oss-skeleton:insert toolchain-gate
+      # oss-skeleton:insert gate-run
+  # oss-skeleton:insert gate-aggregate
+
+  last:
+    # oss-skeleton:insert runs-on
+    steps:
+      - run: echo last

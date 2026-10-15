@@ -40,7 +40,7 @@ on:
 jobs:
   harness:
     name: make harness
-    runs-on: ubuntu-latest
+    # oss-skeleton:insert runs-on
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,9 +61,8 @@ jobs:
         working-directory: ${{ runner.temp }}
       - run: make harness
 
-  gate:
-    name: make all
-    runs-on: ubuntu-latest
+  # oss-skeleton:insert gate-head
+    # oss-skeleton:insert runs-on
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,8 +100,8 @@ jobs:
           python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
           echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
         working-directory: ${{ runner.temp }}
-      - if: steps.targets.outputs.filled == 'true'
-        run: make all
+      # oss-skeleton:insert gate-run
+  # oss-skeleton:insert gate-aggregate
 
   # Every third-party action is pinned to a commit SHA, and the `# <tag>`
   # comment beside it must resolve to that SHA — a comment nobody checks is
@@ -119,7 +118,7 @@ jobs:
   # so a change to .github/scripts/ is trusted only through review.
   action-pins:
     name: action pins
-    runs-on: ubuntu-latest
+    # oss-skeleton:insert runs-on
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

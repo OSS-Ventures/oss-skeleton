@@ -48,7 +48,7 @@ echo "skeleton render"
 check "the renderer exists and is executable" '[ -x "$RENDER" ]'
 
 # --- golden outputs ----------------------------------------------------------
-for name in placeholder node multi tricky; do
+for name in placeholder node multi tricky shards-two runs-on; do
     render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config" '[ "$rc" -eq 0 ]'
     check "the $name render is byte-equal to its golden output" \
@@ -108,7 +108,7 @@ render_to "$FX/configs/node.json" "$TMP/check-extra" --check
 check "--check ignores a file no template produces" '[ "$rc" -eq 0 ]'
 
 # --- validate ------------------------------------------------------------------
-for name in placeholder node multi tricky node-reordered; do
+for name in placeholder node multi tricky node-reordered shards-two runs-on; do
     "$RENDER" validate --config "$FX/configs/$name.json" >/dev/null 2>&1; rc=$?
     check "validate accepts the $name config" '[ "$rc" -eq 0 ]'
 done
@@ -132,13 +132,13 @@ check "every invalid fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[
 orphans=$(cd "$FX/allowed" && ls | LC_ALL=C sort | comm -23 - <(LC_ALL=C sort "$listed"))
 check "every allowed fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[ -z "$orphans" ]'
 
-printf '\xef\xbb\xbf{"version": 2, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/bom.json"
+printf '\xef\xbb\xbf{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/bom.json"
 "$RENDER" validate --config "$TMP/bom.json" >/dev/null 2>"$TMP/err"; rc=$?
 check "refuses a config that opens with a byte-order mark" '[ "$rc" -eq 2 ] && grep -qF "UTF-8" "$TMP/err"'
-printf '{"version": 2, "toolchain": {"profiles": {"base": [{"run": ["echo \xff"]}]}}}\n' > "$TMP/latin1.json"
+printf '{"version": 3, "toolchain": {"profiles": {"base": [{"run": ["echo \xff"]}]}}}\n' > "$TMP/latin1.json"
 "$RENDER" validate --config "$TMP/latin1.json" >/dev/null 2>"$TMP/err"; rc=$?
 check "refuses a config that is not UTF-8" '[ "$rc" -eq 2 ] && grep -qF "UTF-8" "$TMP/err"'
-printf '{"version": 2,\r\n "toolchain": {"profiles": {"base": []}}}\r\n' > "$TMP/crlf.json"
+printf '{"version": 3,\r\n "toolchain": {"profiles": {"base": []}}}\r\n' > "$TMP/crlf.json"
 "$RENDER" validate --config "$TMP/crlf.json" >/dev/null 2>&1; rc=$?
 check "still accepts CRLF between JSON tokens (whitespace, not a value)" '[ "$rc" -eq 0 ]'
 "$RENDER" validate --config "$TMP/absent.json" >/dev/null 2>"$TMP/err"; rc=$?
@@ -248,18 +248,18 @@ check "refuses the retired flag-can-run-tests slot, naming the file and line" \
 template_case flagtc '      # oss-skeleton:insert flag-toolchain-gate'
 check "refuses the retired flag-toolchain-gate slot" '[ "$rc" -eq 2 ]'
 
-# --- a v2 base whose actions/setup-go turns its default cache off still renders --
-printf '{"version": 2, "toolchain": {"profiles": {"base": [{"uses": "actions/setup-go", "sha": "%s", "tag": "v5.5.0", "with": {"go-version": "1.24", "cache": "false"}}]}}}\n' \
+# --- a v3 base whose actions/setup-go turns its default cache off still renders --
+printf '{"version": 3, "toolchain": {"profiles": {"base": [{"uses": "actions/setup-go", "sha": "%s", "tag": "v5.5.0", "with": {"go-version": "1.24", "cache": "false"}}]}}}\n' \
     49933ea5288caeca8642d1e84afbd3f7d6820020 > "$TMP/go-off.json"
 render_to "$TMP/go-off.json" "$TMP/go-off-out"
-check "a v2 base with actions/setup-go and cache \"false\" renders" '[ "$rc" -eq 0 ] && grep -qF "\"cache\": \"false\"" "$TMP/go-off-out/workflow.yml"'
-printf '{"version": 2, "toolchain": {"profiles": {"base": [{"uses": "actions/setup-go", "sha": "%s", "tag": "v5.5.0", "with": {"go-version": "1.24"}}]}}}\n' \
+check "a v3 base with actions/setup-go and cache \"false\" renders" '[ "$rc" -eq 0 ] && grep -qF "\"cache\": \"false\"" "$TMP/go-off-out/workflow.yml"'
+printf '{"version": 3, "toolchain": {"profiles": {"base": [{"uses": "actions/setup-go", "sha": "%s", "tag": "v5.5.0", "with": {"go-version": "1.24"}}]}}}\n' \
     49933ea5288caeca8642d1e84afbd3f7d6820020 > "$TMP/go-on.json"
 "$RENDER" validate --config "$TMP/go-on.json" >/dev/null 2>"$TMP/err"; rc=$?
 check "…and the same step without it is refused: the gate job's no-cache rule survives" \
     '[ "$rc" -eq 2 ] && grep -qF "turns on a cache by default" "$TMP/err"'
 
-# --- migrate: v1 to v2, an envelope migration ----------------------------------
+# --- migrate: v1 and v2 to v3, an envelope migration --------------------------------
 # migrate_case <name> <json> — writes $TMP/m-<name>.json and runs `render migrate`;
 # stdout in $TMP/mout, stderr in $TMP/merr, status in $rc.
 migrate_case() {
@@ -280,20 +280,40 @@ import json, sys
 out = open(sys.argv[1], encoding="utf-8").read()
 src = json.load(open(sys.argv[2], encoding="utf-8"))
 got = json.loads(out)
-want = {"version": 2, "toolchain": {"profiles": {"base": src["toolchain"]["profiles"]["base"], "gate": src["toolchain"]["profiles"]["gate"]}}}
+want = {"version": 3, "toolchain": {"profiles": {"base": src["toolchain"]["profiles"]["base"], "gate": src["toolchain"]["profiles"]["gate"]}}}
 sys.exit(0 if got == want and out == json.dumps(got, indent=2, ensure_ascii=False) + "\n" else 1)
 PY
 rc=$?
-check "migrate: stdout is version 2 with base and gate unchanged, indent 2, one trailing newline, malformed removed fields dropped" '[ "$rc" -eq 0 ]'
+check "migrate: stdout is version 3 with base and gate unchanged, indent 2, one trailing newline, malformed removed fields dropped" '[ "$rc" -eq 0 ]'
 cp "$TMP/mout" "$TMP/m-all-out.json"; "$RENDER" validate --config "$TMP/m-all-out.json" >/dev/null 2>&1; rc=$?
-check "migrate: the output validates as v2" '[ "$rc" -eq 0 ]'
+check "migrate: the output validates as v3" '[ "$rc" -eq 0 ]'
 migrate_case none '{"version": 1, "toolchain": {"profiles": {"base": []}}}'
 check "migrate: a v1 file with none of the keys only bumps the version (exit 0, empty stderr)" \
-    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && grep -qx "  \"version\": 2," "$TMP/mout"'
-V2_RAW='{ "toolchain":{"profiles":{"base":[]}},   "version" : 2 }'
-migrate_case v2 "$V2_RAW"
-check "migrate: a v2 input comes back byte for byte with an empty stderr" \
-    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v2.json"'
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && grep -qx "  \"version\": 3," "$TMP/mout"'
+V3_RAW='{ "toolchain":{"profiles":{"base":[]}},   "version" : 3 }'
+migrate_case v3raw "$V3_RAW"
+check "migrate: a v3 input comes back byte for byte with an empty stderr" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3raw.json"'
+V3_SHARDS='{"version":3,"runs_on":"ubuntu-24.04","toolchain":{"profiles":{"base":[]}},"shards":[{"name":"a","targets":["lint"]}]}'
+migrate_case v3shards "$V3_SHARDS"
+check "migrate: a v3 file holding runs_on and shards comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3shards.json"'
+migrate_case v2 '{"version": 2, "toolchain": {"profiles": {"base": ['"$STEP"'], "gate": [{"run": ["make deps"]}]}}}'
+check "migrate: a v2 file becomes version 3 with base and gate unchanged, nothing removed (exit 0, empty stderr)" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && grep -qx "  \"version\": 3," "$TMP/mout" && ! grep -q "\"version\": 2" "$TMP/mout"'
+cp "$TMP/mout" "$TMP/m-v2-out.json"; "$RENDER" validate --config "$TMP/m-v2-out.json" >/dev/null 2>&1; rc=$?
+check "migrate: the v2 output validates as v3" '[ "$rc" -eq 0 ]'
+migrate_case v2golden '{"version": 2, "toolchain": {"profiles": {"base": []}}}'
+check "migrate: a v2 file migrates to its golden, byte for byte" 'cmp -s "$TMP/mout" "$FX/migrate/v2-to-v3.json"'
+migrate_case v1golden '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {}}'
+check "migrate: a v1 file migrates directly to its v3 golden, byte for byte" 'cmp -s "$TMP/mout" "$FX/migrate/v1-to-v3.json"'
+migrate_case v2shards '{"version": 2, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["lint"]}]}'
+check "migrate: a v2 file holding shards exits 2, naming the key and the version (it predates it)" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`shards\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v1runs '{"version": 1, "toolchain": {"profiles": {"base": []}}, "runs_on": "ubuntu-latest"}'
+check "migrate: a v1 file holding runs_on exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`runs_on\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v3badshard '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}'
+check "migrate: a v3 file that does not validate exits 2, nothing passed through" '[ "$rc" -eq 2 ] && grep -qF "shards[0].targets[0]" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case cache '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'
 check "migrate: a v1 gate profile with actions/cache exits 2, naming the JSON path: the migration never lets a cache through" \
     '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles.gate[0].uses" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
@@ -311,8 +331,8 @@ migrate_case dup '{"version": 1, "version": 1, "toolchain": {"profiles": {"base"
 check "migrate: a duplicate key exits 2" '[ "$rc" -eq 2 ] && grep -qF "duplicate key" "$TMP/merr"'
 migrate_case notjson '{"version": 1,'
 check "migrate: not JSON exits 2" '[ "$rc" -eq 2 ]'
-migrate_case v3 '{"version": 3, "toolchain": {"profiles": {"base": []}}}'
-check "migrate: version 3 exits 2, naming version" '[ "$rc" -eq 2 ] && grep -qF "version" "$TMP/merr"'
+migrate_case v4 '{"version": 4, "toolchain": {"profiles": {"base": []}}}'
+check "migrate: version 4 exits 2, naming version" '[ "$rc" -eq 2 ] && grep -qF "version" "$TMP/merr"'
 migrate_case v2bad '{"version": 2, "toolchain": {"profiles": {"base": [], "referee": []}}}'
 check "migrate: a v2 file that does not validate exits 2 (nothing is passed through)" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/mout" ]'
 "$RENDER" migrate --config "$TMP/absent.json" >/dev/null 2>&1; rc=$?
@@ -322,6 +342,11 @@ check "validate refuses a v1 file, naming .skeleton/sync and migrate" \
     '[ "$rc" -eq 2 ] && grep -qF ".skeleton/sync" "$TMP/err" && grep -qF "render migrate --config" "$TMP/err"'
 render_to "$TMP/m-none.json" "$TMP/v1-out"
 check "render refuses a v1 file and writes nothing" '[ "$rc" -eq 2 ] && [ -z "$(ls -A "$TMP/v1-out")" ]'
+"$RENDER" validate --config "$TMP/m-v2golden.json" >/dev/null 2>"$TMP/err"; rc=$?
+check "validate refuses a v2 file, naming .skeleton/sync and migrate" \
+    '[ "$rc" -eq 2 ] && grep -qF "version\` 2 is the previous schema" "$TMP/err" && grep -qF ".skeleton/sync" "$TMP/err" && grep -qF "render migrate --config" "$TMP/err"'
+render_to "$TMP/m-v2golden.json" "$TMP/v2-out"
+check "render refuses a v2 file and writes nothing" '[ "$rc" -eq 2 ] && [ -z "$(ls -A "$TMP/v2-out")" ]'
 
 # --- hostile values render as inert data, judged by a YAML parser --------------
 if python3 -c 'import yaml' 2>/dev/null; then
@@ -366,6 +391,57 @@ PY
     done < "$TMP/yaml.out"
 else
     nok "the YAML round-trip needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
+fi
+
+# --- the gate job's shape: one job without shards, a matrix and an aggregator with them
+if python3 -c 'import yaml' 2>/dev/null; then
+    python3 - "$TMP" <<'PY' > "$TMP/shape.out" 2>&1
+import sys, yaml
+tmp = sys.argv[1]
+def expect(cond, what):
+    print(("ok   " if cond else "FAIL ") + what)
+def jobs(name):
+    with open("%s/golden-%s/gate-shape.yml" % (tmp, name), encoding="utf-8") as f:
+        return yaml.safe_load(f)["jobs"]
+
+plain = jobs("node")
+expect(list(plain) == ["setup", "gate", "last"], "no shards: the jobs are setup, gate, last — one gate job, no gate-shard")
+expect(plain["gate"]["name"] == "make all" and "strategy" not in plain["gate"] and "needs" not in plain["gate"],
+       "no shards: the gate job is named make all and has no strategy or needs")
+expect(plain["gate"]["steps"][-1] == {"if": "steps.targets.outputs.filled == 'true'", "run": "make all"},
+       "no shards: its last step is make all under the readiness condition")
+expect({j["runs-on"] for j in plain.values()} == {"ubuntu-latest"}, "no runs_on: every job runs on ubuntu-latest")
+
+arm = jobs("runs-on")
+expect({j["runs-on"] for j in arm.values()} == {"ubuntu-24.04-arm"} and list(arm) == list(plain), "runs_on alone: every job takes the label, the shape is unchanged")
+
+two = jobs("shards-two")
+expect(list(two) == ["setup", "gate-shard", "gate", "last"], "shards: the jobs are setup, gate-shard, gate, last in that order")
+expect({j["runs-on"] for j in two.values()} == {"ubuntu-24.04"}, "shards with runs_on: every job, the aggregator included, takes the label")
+shard = two["gate-shard"]
+expect(shard["strategy"] == {"fail-fast": False, "matrix": {"include": [
+    {"shard": "web", "targets": "lint types"}, {"shard": "api", "targets": "coverage"}]}},
+       "shards: fail-fast is off and the matrix include carries each shard's name and its literal targets, in order")
+leg = shard["steps"][-1]
+expect(leg == {"if": "steps.targets.outputs.filled == 'true'", "run": "make gate-shard",
+               "env": {"SKELETON_GATE_TARGETS": "${{ matrix.targets }}"}},
+       "shards: a leg ends with make gate-shard under the readiness condition, its targets handed over in env")
+expect(not any("matrix" in str(s.get("run", "")) for s in shard["steps"]), "shards: no matrix value is interpolated into a run script")
+expect(shard["steps"][1].get("id") == "targets" and shard["steps"][2]["name"] == "Set up Node",
+       "shards: a leg opens like the single job does — checkout, the readiness step, then the toolchain")
+agg = two["gate"]
+expect(agg["name"] == "make all" and agg["needs"] == "gate-shard" and agg["if"] == "${{ always() }}",
+       "shards: the aggregator keeps the name make all, needs gate-shard and runs always()")
+(step,) = agg["steps"]
+expect(step["env"] == {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"} and "${{" not in step["run"],
+       "shards: the aggregator reads the legs' result through env, never interpolated into run")
+expect('!= success' in step["run"] and "exit 1" in step["run"], "shards: the aggregator fails unless the legs' result is success")
+PY
+    while IFS= read -r line; do
+        case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; esac
+    done < "$TMP/shape.out"
+else
+    nok "the gate shape check needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
 fi
 
 # --- every slot is exercised and documented ------------------------------------
