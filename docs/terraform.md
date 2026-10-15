@@ -114,16 +114,17 @@ was reviewable nowhere. What a project can do, and only this:
    `!*.tfvars` alone would otherwise un-ignore them too.
 4. Record the decision in the project's decisions doc.
 
-**The guards stay in force.** The secret-dump hook
-(`.claude/hooks/block-secret-dump.py`) and the `Read` deny entries for variable
-files are skeleton-owned, and the deny entries are required by
-`.skeleton/required-settings.json`, so a project cannot narrow them. They refuse a Claude Code
-command or `Read` that names a variable file; they do not cover Codex, which runs
-no hooks, nor a repository-wide read such as `rg .`
-(`docs/secret-dump-guard.md` § What it cannot see). Commit only variable files
-that hold nothing secret, and review them as a human.
-Whether a project may carve a per-project exception out of those guards is an
-open upstream question, not a step here.
+**The guards stay in force, with one lift.** The secret-dump hook
+(`.claude/hooks/block-secret-dump.py`) is skeleton-owned and still blocks a shell
+command that reads a variable file, whatever the project decides; it does not
+cover Codex, which runs no hooks, nor a repository-wide read such as `rg .`
+(`docs/secret-dump-guard.md` § What it cannot see). The `Read` deny entry for
+variable files is required, and a project that commits non-secret ones may lift
+it in `.skeleton/settings-lift` (`docs/sync.md` § Lifting a required deny). That
+lift is as wide as the entry: filesystem-absolute and glob-wide, it opens `Read`
+of every `*.tfvars` on the machine, `*.auto.tfvars` included, so the files kept
+local by step 3 become readable too. Commit only variable files that hold
+nothing secret, and review them as a human.
 
 ## The digest
 
