@@ -169,6 +169,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/spec-audit.test.sh" \
 	"bash .github/scripts/spec-check.test.sh" \
 	"bash .github/scripts/issue-edit.test.sh" \
+	"bash .claude/skills/specify/specify.test.sh" \
 	"bash .skeleton/sync.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
@@ -209,10 +210,10 @@ lot-list:
 lot-remove:
 	@.claude/bin/lot remove "$(name)"
 
-## spec-check: the filing audit on an issue already filed — issue=<n>; read-only,
-## audits HEAD of this checkout (.github/scripts/spec-check)
+## spec-check: the filing audit on an issue already filed — issue=<n> [ref=<commit>];
+## read-only, audits HEAD of this checkout, or the commit ref names (.github/scripts/spec-check)
 spec-check:
-	@.github/scripts/spec-check "$(issue)"
+	@.github/scripts/spec-check $(if $(ref),--ref "$(ref)") "$(issue)"
 
 ## check-docs: fail on a relative markdown link to a file that does not exist
 check-docs:
