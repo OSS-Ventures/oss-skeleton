@@ -1,51 +1,38 @@
 #!/usr/bin/env python3
-"""Renumber the migrations a patch adds above the default branch's, when that is
-all that stands between the patch and the default branch.
+"""Renumber the migrations a candidate adds above the default branch's, when that
+is all that stands between the candidate and the default branch.
 
-    python3 -I agent-migration-renumber <gated> <main> <patch> <out> [<plan>]
     python3 -I agent-migration-renumber --worktree
 
-Two callers, one rebuild. Both run the default branch's own copy, beside that
-branch's copies of agent-migration-check and agent-migrations: the directories,
-their width, suffix, checksum file and append-only list are that file's, read
-through agent-migration-check's own parser, so the two can never disagree on
-what a migration is.
+It is a publish check of the external publisher (Maestro), listed under
+`.maestro.yml` `publish_checks`; the variable names below are its interface.
+It runs the default branch's own copy, beside that branch's copies of
+agent-migration-check and agent-migrations: the directories, their width,
+suffix, checksum file and append-only list are that file's, read through
+agent-migration-check's own parser, so the two can never disagree on what a
+migration is.
 
-The patch mode is run by publish's `base` step. <gated> is the commit the
-review gated the patch on, <main> the default branch as publish fetched it.
-<plan>, given on an epic run and empty otherwise, is route's plan.json, whose
-lots' `### Owns` decide which lot a path belongs to. Exit codes:
+It runs in a throwaway clone checked out at the candidate head and reads its
+refs from the environment: MAESTRO_MERGE_BASE is the commit the candidate was
+gated on, MAESTRO_BASE_SHA the default branch, MAESTRO_HEAD must be what HEAD
+is, and the patch is MAESTRO_MERGE_BASE..HEAD. It rebuilds that patch onto
+MAESTRO_BASE_SHA with its migrations renumbered, as one commit whose only
+parent is MAESTRO_BASE_SHA, keeping HEAD's author and message with the
+renumbering stated after it, and moves HEAD there (reset --hard: the clone is
+the publisher's to throw away). Exit codes:
 
-  0  <out> is written: a patch onto <main> whose added migrations are
-     renumbered above the default branch's highest, in their order, and stdout
-     is one line of `OLD:NEW` pairs, each number at its directory's width,
-     space-separated. A checksum file or list it rebuilds keeps the mode it
-     has on <main>, which the migration check holds unchanged.
-  3  nothing to renumber: no directory is configured, the patch adds no
-     migration, or it numbers them above the default branch's highest already.
-     Publish carries on as it would without this.
-  1  renumbering refused; why goes to stderr. Publish carries on as it would
-     without this, and the migration check then refuses a stale number.
-  2  usage.
-
-The --worktree mode is an external publisher's publish check (the Maestro
-publisher; the variable names are its interface). It runs in a throwaway
-clone checked out at the candidate head and reads its refs from the
-environment: MAESTRO_MERGE_BASE is <gated>, MAESTRO_BASE_SHA is <main>,
-MAESTRO_HEAD must be what HEAD is, and the patch is MAESTRO_MERGE_BASE..HEAD.
-It takes no <plan>: lots and their `### Owns` are the lane's, and that rule
-does not run. It rebuilds exactly the tree the patch mode would write to
-<out>, but as one commit whose only parent is MAESTRO_BASE_SHA, keeping HEAD's
-author and message with the renumbering stated after it, and moves HEAD there
-(reset --hard: the clone is the publisher's to throw away). Exit codes:
-
-  0  HEAD is that commit, and stdout says which numbers moved; or there was
-     nothing to renumber and HEAD has not moved. The publisher re-runs its
-     own checks on whatever HEAD is now, and compares HEAD before and after
-     when it must know which.
+  0  HEAD is that commit, and stdout says which numbers moved, each at its
+     directory's width; or there was nothing to renumber (no directory is
+     configured, the candidate adds no migration, or numbers them above the
+     default branch's highest already) and HEAD has not moved. The publisher
+     re-runs its own checks on whatever HEAD is now, and compares HEAD before
+     and after when it must know which. A checksum file or list it rebuilds
+     keeps the mode it has on the default branch, which the migration check
+     holds unchanged.
   1  renumbering refused, HEAD untouched; why goes to stderr. The publisher
-     refuses the publish with it, as the lane's migration check would.
-  2  usage, HEAD untouched: an argument after --worktree, a variable missing
+     refuses the publish with it, and agent-migration-check would refuse a
+     stale number anyway.
+  2  usage, HEAD untouched: any argument after --worktree, a variable missing
      or not naming a commit, HEAD not MAESTRO_HEAD, or MAESTRO_MERGE_BASE not
      the one merge base of MAESTRO_HEAD and MAESTRO_BASE_SHA. An older one,
      or a criss-cross history with several, reads the default branch's own
@@ -63,8 +50,8 @@ mechanically.
 
 What it refuses, and why each:
 
-  * Anything agent-migration-check refuses on <gated> as if the default branch
-    had not moved (it is run with <gated> as both base and main): an edited,
+  * Anything agent-migration-check refuses on the gated commit as if the default branch
+    had not moved (it is run with the gated commit as both base and main): an edited,
     deleted or renamed migration, a file that is not one, a checksum line that
     is not the file's hash, a gap. Renumbering rewrites the checksum lines from
     scratch, so a patch that edited them otherwise would have that edit
@@ -87,14 +74,13 @@ What it refuses, and why each:
     The bound: only the number as written in the file name, zero-padded to its
     width, is looked for. An unpadded integer (`migration 3`, a version
     constant) is not, since refusing every small integer would refuse most
-    patches; the pull request is a draft whose banner says to wait for its CI.
-  * On an epic run, a migration a lot's `### Owns` lists by its exact old
-    file name: renamed, it would be a path no lot owns, which `lots` refused
-    on the candidate it attributed. A lot owning the directory still owns the
-    renamed file.
-  * The rest of the patch not applying onto <main>: renumbering is the only
+    patches. Nothing after this script looks for it either: the publisher runs
+    its path, link and credential checks and the remaining publish_checks on the
+    renumbered head, none of which reads migration numbers, so the pull request
+    reaches the repository's own CI like any other.
+  * The rest of the patch not applying onto MAESTRO_BASE_SHA: renumbering is the only
     edit made, never a merge.
-  * The renumbered tree failing agent-migration-check against <main>: it must
+  * The renumbered tree failing agent-migration-check against MAESTRO_BASE_SHA: it must
     pass exactly what a patch built fresh on the default branch would.
 
 Paths go to stderr only: they are the implementer's text.
@@ -102,7 +88,6 @@ Paths go to stderr only: they are the implementer's text.
 import hashlib
 import importlib.machinery
 import importlib.util
-import json
 import os
 import re
 import subprocess
@@ -111,7 +96,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECK_SCRIPT = os.path.join(HERE, "agent-migration-check")
-NOTHING, REFUSED, USAGE = 3, 1, 2
+REFUSED, USAGE = 1, 2
 
 
 class Refusal(Exception):
@@ -148,8 +133,8 @@ def git(args, index=None, stdin=None, extra_env=None):
 
 
 def check(index, base, main):
-    """agent-migration-check on `index`, its refusal kept off GITHUB_OUTPUT."""
-    env = {k: v for k, v in os.environ.items() if k != "GITHUB_OUTPUT"}
+    """agent-migration-check on `index`."""
+    env = dict(os.environ)
     env["GIT_INDEX_FILE"] = index
     result = subprocess.run([sys.executable, "-I", CHECK_SCRIPT, base, main], capture_output=True, env=env,
                             timeout=120)
@@ -308,23 +293,6 @@ def move(on_gated, on_main, gated, main, spec, added, top):
     return pairs
 
 
-def refuse_owned_by_name(plan_path, moves):
-    """On an epic run, refuses a migration a lot owns by its exact old path."""
-    if not plan_path:
-        return
-    try:
-        with open(plan_path, encoding="utf-8") as fh:
-            owned = {entry for lot in json.load(fh)["lots"] for entry in lot["owns"]}
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise Refusal("the epic's plan could not be read (%s)" % type(exc).__name__) from None
-    for spec, added, _ in moves:
-        for name in added:
-            if spec["dir"] + name in owned:
-                sys.stderr.write("a lot owns %s%s by name\n" % (spec["dir"], name))
-                raise Refusal("a lot owns a migration renumbering would rename by its exact path, so the renamed "
-                              "file would be a path no lot owns")
-
-
 def configured():
     """(agent-migration-check as a module, its configured directories)."""
     mc = load_check()
@@ -337,22 +305,8 @@ def configured():
     return mc, specs
 
 
-def renumber(gated, main, patch, out, workdir, plan_path=""):
-    mc, specs = configured()
-    for ref in (gated, main):
-        git(["rev-parse", "--quiet", "--verify", ref + "^{commit}"])
-    on_gated = os.path.join(workdir, "gated.idx")
-    git(["read-tree", gated], on_gated)
-    git(["apply", "--cached", "--whitespace=nowarn", patch], on_gated)
-    pairs, on_main = rebuild(mc, specs, gated, main, on_gated, workdir, plan_path)
-    with open(out, "wb") as fh:
-        fh.write(git(["diff-index", "--cached", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff",
-                      main], on_main))
-    return pairs
-
-
-def rebuild(mc, specs, gated, main, on_gated, workdir, plan_path):
-    """The patch staged in `on_gated` (over <gated>), rebuilt on <main> in a
+def rebuild(mc, specs, gated, main, on_gated, workdir):
+    """The patch staged in `on_gated` (over the gated commit), rebuilt on MAESTRO_BASE_SHA in a
     second index with its migrations renumbered: (the `OLD:NEW` pairs, that
     index's path). Raises Nothing or Refusal."""
     moves = plan(gated, main, on_gated, specs, mc)
@@ -360,7 +314,6 @@ def rebuild(mc, specs, gated, main, on_gated, workdir, plan_path):
     if not check(on_gated, gated, gated):
         raise Refusal("the patch's migrations do not pass the migration check on the commit it was built on")
     refuse_cited(on_gated, gated, moves, specs)
-    refuse_owned_by_name(plan_path, moves)
 
     on_main = os.path.join(workdir, "main.idx")
     git(["read-tree", main], on_main)
@@ -419,7 +372,7 @@ def renumber_worktree(workdir):
     mc, specs = configured()
     on_gated = os.path.join(workdir, "gated.idx")
     git(["read-tree", head], on_gated)
-    pairs, on_main = rebuild(mc, specs, gated, main, on_gated, workdir, "")
+    pairs, on_main = rebuild(mc, specs, gated, main, on_gated, workdir)
     tree = git(["write-tree"], on_main).decode().strip()
     # The candidate's author, and its committer's name and email, so the commit
     # needs no identity configured in the clone; the committer date is now.
@@ -453,24 +406,10 @@ def main_worktree():
 
 
 def main(argv):
-    if argv[1:2] == ["--worktree"]:
-        if len(argv) != 2:
-            sys.stderr.write("usage: agent-migration-renumber --worktree\n")
-            return USAGE
-        return main_worktree()
-    if len(argv) not in (5, 6):
-        sys.stderr.write("usage: agent-migration-renumber <gated> <main> <patch> <out> [<plan>]\n")
+    if argv[1:] != ["--worktree"]:
+        sys.stderr.write("usage: agent-migration-renumber --worktree\n")
         return USAGE
-    try:
-        with tempfile.TemporaryDirectory() as workdir:
-            print(renumber(argv[1], argv[2], argv[3], argv[4], workdir, argv[5] if len(argv) == 6 else ""))
-    except Nothing as nothing:
-        sys.stderr.write("not renumbered: %s\n" % nothing)
-        return NOTHING
-    except Refusal as refusal:
-        sys.stderr.write("renumbering refused: %s\n" % refusal)
-        return REFUSED
-    return 0
+    return main_worktree()
 
 
 if __name__ == "__main__":

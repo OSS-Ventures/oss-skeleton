@@ -150,11 +150,7 @@ and both lists are printed. `make harness`, through `.skeleton/sync --check`,
 fails while the block differs from the skeleton's copy the last sync kept at
 `.skeleton/upstream/.codex/rules/default.rules`.
 
-The block is not generated from `.skeleton/project.json`'s
-`command_permissions`. Those are the CI lane's grants, rendered into its
-workflows only; mirrored here, they would let local Codex auto-approve a
-command local Claude Code still prompts for — the very drift the mirror exists
-to prevent. On the Claude side, the merge adds the required entries to
+On the Claude side, the merge adds the required entries to
 `settings.json` without touching the project's (`docs/secret-dump-guard.md`).
 
 It mirrors the `allow` and `ask` lists: the skeleton's block carries, as

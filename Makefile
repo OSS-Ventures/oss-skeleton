@@ -87,7 +87,7 @@ coverage:
 
 ## iac: terraform fmt -check -recursive, and nothing else — no validate, which needs init and the network
 ## A filled one fails when the terraform CLI is absent, never warns: a warning exits 0, so CI's
-## job and the lane's per-target runner would report green over a check that never ran.
+## job and Maestro's gate would report green over a check that never ran.
 iac:
 # command -v terraform >/dev/null || { echo "terraform missing" >&2; exit 1; }; terraform fmt -check -recursive terraform
 #   (name the config directory: from the root, -recursive also walks worktrees/)

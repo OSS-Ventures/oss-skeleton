@@ -25,10 +25,6 @@ owned .claude/skills/artifact-port/
 owned .githooks/
 owned .github/agent-*
 owned .github/scripts/
-owned .github/workflows/agent-workflows.test.sh
-owned .github/workflows/agent-regressions.test.py
-# No project toolchain block in it, so it can be owned and overwritten.
-owned .github/workflows/agent-resync.yml
 owned .github/workflows/close-done-issues.yml
 owned docs/agent-loop.md
 owned docs/codex.md
@@ -49,16 +45,10 @@ merged-gitignore .gitignore
 merged-settings .claude/settings.json
 seeded .codex/config.toml
 merged-codex .codex/rules/default.rules
-seeded .github/agent-allowed-paths
-seeded .github/agent-denied-names
-seeded .github/agent-integrator-paths
-seeded .github/agent-openrouter-models
 seeded .github/agent-migrations
-seeded .github/agent-review-classes
 seeded .skeleton/project.json
 rendered .github/workflows/gate.yml
-rendered .github/workflows/agent-implement.yml
-seeded .github/workflows/agent-warmup.yml
-# The Maestro config: its lists mirror the lane's, which the project fills in,
-# and .github/scripts/maestro-config-check holds them equal once it is filled.
+# The Maestro config: the one source of the write boundary's lists, which
+# .github/scripts/maestro-config-check holds to the boundary's core once it is
+# filled in.
 seeded .maestro.yml

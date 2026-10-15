@@ -2,7 +2,10 @@
 # issue of a `Closes #1, #2` list (GitHub closes only the first), and an epic
 # once its last sub-issue is closed as completed, by a merge or by hand. The
 # logic and its tests are .github/agent-close-done-issues (its suite also holds
-# this file's structure); docs/agent-loop.md § Closing the issue.
+# this file's structure). Maestro closes the issues its own pull requests name
+# when they merge, so on those this is a second, idempotent closer. What it
+# adds is a human pull request's `Closes #1, #2` list, and an epic finished by
+# hand.
 #
 # No model, no secret, no App: the job token alone, holding issues: write and
 # contents: read. Nothing from the pull request is executed — the script is
@@ -10,7 +13,7 @@
 #
 # On a merged pull request from a fork, GitHub hands the job a read-only token
 # whatever `permissions:` asks, so every close fails and the run goes red: close
-# those issues by hand. Lane pull requests come from this repository and are
+# those issues by hand. A publisher's pull requests come from this repository and are
 # unaffected.
 name: Close done issues
 

@@ -1,26 +1,15 @@
-# Render fixture: every slot the renderer owns, in a workflow's shape.
+# Render fixture: the one slot the renderer owns, in a workflow's shape.
 # A marker inside a line is not a marker: echo "# oss-skeleton:insert toolchain-base"
 name: render fixture
 on: workflow_dispatch
 jobs:
-  route:
+  setup:
     runs-on: ubuntu-latest
-    env:
-      # oss-skeleton:insert route-flag-toolchain-agent
-      # oss-skeleton:insert route-flag-toolchain-opencode
-      # oss-skeleton:insert route-flag-toolchain-epic
-      # oss-skeleton:insert route-flag-can-run-tests-agent
-      # oss-skeleton:insert route-flag-can-run-tests-opencode
-      # oss-skeleton:insert route-flag-can-run-tests-epic
-      # oss-skeleton:insert route-flag-toolchain-referee
-      # oss-skeleton:insert route-flag-toolchain-final
     steps:
       - run: echo "${{ github.event_name }}"
 
   gate:
     runs-on: ubuntu-latest
-    env:
-      # oss-skeleton:insert flag-toolchain-gate
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: targets
@@ -28,43 +17,3 @@ jobs:
       # oss-skeleton:insert toolchain-gate
       - if: steps.targets.outputs.filled == 'true'
         run: make all
-
-  agent:
-    runs-on: ubuntu-latest
-    env:
-      # oss-skeleton:insert flag-toolchain-implementer
-      # oss-skeleton:insert flag-can-run-tests
-    steps:
-      # oss-skeleton:insert toolchain-implementer
-      - uses: anthropics/claude-code-action@8ce9314fa9a404564fa7e954cd84f25bcba2b829 # v1.0.236
-        with:
-          claude_args: >-
-            --max-turns 150
-            --allowedTools "Read,Glob,Grep"
-            # oss-skeleton:insert grants-claude-test
-            # oss-skeleton:insert grants-claude-build
-            # oss-skeleton:insert grants-claude-lint
-            --disallowedTools "Agent(model:*)"
-
-  agent-opencode:
-    runs-on: ubuntu-latest
-    env:
-      # oss-skeleton:insert flag-toolchain-opencode
-      # oss-skeleton:insert flag-can-run-tests
-    steps:
-      - run: echo "the pinned OpenCode install"
-      # oss-skeleton:insert toolchain-opencode
-      - env:
-          OPENCODE_CONFIG_CONTENT: |
-            {
-              "permission": {
-                "*": "deny",
-                "bash": {
-                  "*": "deny"
-                  # oss-skeleton:insert grants-opencode-test
-                  # oss-skeleton:insert grants-opencode-build
-                  # oss-skeleton:insert grants-opencode-lint
-                }
-              }
-            }
-        run: opencode run

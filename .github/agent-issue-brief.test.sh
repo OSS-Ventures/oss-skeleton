@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for .github/agent-issue-brief: the readers of a lane-shaped issue body,
+# Tests for .github/agent-issue-brief: the readers of a Maestro-shaped issue body,
 # each called directly as a module. Hermetic: no network, no gh.
 # Run: bash .github/agent-issue-brief.test.sh
 set -uo pipefail
@@ -39,6 +39,8 @@ check "owned_paths ignores bullets outside ### Owns" \
     eq "$(call 'b.owned_paths("### Reads\n- src/a.py\n")')" "[]"
 
 echo "agent-issue-brief owns_problem / overlap"
+check "a brace group is refused as a glob" eq "$(call 'b.owns_problem("src/{a,b}.py", set())' | grep -c glob)" "1"
+check "…while a plain file next to it is in the grammar" eq "$(call 'b.owns_problem("src/a.py", set())')" "None"
 check "a literal file is in the grammar" eq "$(call 'b.owns_problem("src/a.py", set())')" "None"
 check "a directory ending in / is in the grammar" eq "$(call 'b.owns_problem("src/api/", set())')" "None"
 check "an annotation is refused" eq "$(call 'b.owns_problem("src/a.py (one line)", set())' | grep -c whitespace)" "1"
@@ -69,6 +71,24 @@ check "listed_refs excuses a ticked line it cannot parse" \
 check "line_refs reads an issue URL of this repository" \
     eq "$(call 'b.line_refs("see https://github.com/o/r/issues/12", "o/r")')" "([12], False)"
 
+echo "agent-issue-brief fold matches the write boundary's"
+BOUNDARY=$HERE/agent-write-boundary
+bcall() {  # <python expression over `w`, the boundary module>
+    (cd "$TMP" && python3 -I -c '
+import sys
+from importlib.machinery import SourceFileLoader
+sys.dont_write_bytecode = True
+w = type(sys)("w")
+SourceFileLoader("w", sys.argv[1]).exec_module(w)
+print(eval(sys.argv[2]))' "$BOUNDARY" "$1")
+}
+for case in 'src/AGENT\u034fS.md' 'src/AGENT\U000E0100S.md' 'src/AGENT\u017f.md' 'SRC/Go.Mod' 'src/\uff21.md'; do
+    check "fold agrees with the boundary on $case" \
+        eq "$(call "b.fold(\"$case\")")" "$(bcall "w.fold(\"$case\")")"
+done
+check "fold drops an invisible character, so an owned AGENTS.md overlaps its spelling" \
+    eq "$(call 'b.overlap("src/AGENT\u034fS.md", "src/agents.md")')" "True"
+
 echo "agent-issue-brief has_content"
 check "an empty section has no content" eq "$(call 'b.has_content([])')" "False"
 check "blank and whitespace-only lines are no content" eq "$(call 'b.has_content(["", "  ", "\t"])')" "False"
@@ -95,11 +115,6 @@ check "listed_refs reads a blockquoted Tasks line" \
     eq "$(call 'b.listed_refs("## Tasks\n> - [ ] #4 a\n", "o/r")')" "([4], None)"
 check "a github.com link that is not an issue or pull URL sets foreign" \
     eq "$(call 'b.line_refs("see https://github.com/o/r/tree/main", "o/r")')" "([], True)"
-
-echo "agent-issue-brief pattern_lines"
-printf '# a\nsrc/a.py  # tail\n\n  db/ \n' > "$TMP/list"
-check "pattern_lines drops comments and blanks and squeezes whitespace" \
-    eq "$(call 'b.pattern_lines("list")')" "['src/a.py', 'db/']"
 
 echo
 echo "agent-issue-brief: $PASS passed, $FAIL failed"

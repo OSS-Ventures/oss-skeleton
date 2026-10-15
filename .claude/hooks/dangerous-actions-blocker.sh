@@ -71,7 +71,7 @@ if [[ "$TOOL_NAME" == "Bash" ]]; then
     fi
 
     # `-I` (isolated) on every python3 in this hook: plain `-c` puts the cwd
-    # first on sys.path, and in the agent lane the cwd is a checkout the model
+    # first on sys.path, and in a Maestro run the cwd is a checkout the model
     # can write, so a planted shlex.py or unicodedata.py would run here with the
     # model credential in the environment and pick the verdict. The suite
     # plants both and pins that neither runs.

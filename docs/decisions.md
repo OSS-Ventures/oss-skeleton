@@ -1799,7 +1799,7 @@ with its lint job failing. Now every finished run is reviewed by two model famil
 cross-challenged, refereed and fixed for up to `AGENT_REVIEW_MAX_CYCLES`
 cycles, and gated on the exact tree and parent `publish` will push; one push
 and one synthesis comment follow, and the pull request opens ready only when
-all of that completed (`docs/agent-loop.md` § Review before publish).
+all of that completed (that section left `docs/agent-loop.md` with the lane; the last entry of this file says why).
 
 **Why a dual review runs here with nobody asking.** Locally, `full-review` on
 a change not built in lots comes through a door (`AGENTS.md` § full-review),
@@ -2628,3 +2628,60 @@ The same pass fixed two sentences that contradicted the rest of the file: the
 sub-agents table listed both reviewers as the default, and a sentence claimed the
 guards catch bulk staging. The Claude hook refuses the `--no-verify` spellings;
 nothing refuses `git add -A`, so only step 7's rule holds it.
+
+## The agent lane retired: Maestro builds, `.maestro.yml` holds the lists
+
+**What was removed.** The CI lane behind the `agent:go` label: its workflow and
+the template that rendered it, the warm-up and resync workflows, the scripts for
+routing, review, referees, synthesis, token picking, diagnosis and the OpenRouter
+and OpenCode paths, their suites and the regression suite that held the
+workflows, and the seeded lists the lane read (`agent-allowed-paths`,
+`agent-denied-names`, `agent-integrator-paths`, the review classes, the model
+list). What stayed is what `/specify` and Maestro's publisher still run: the
+write boundary, the brief parser, the migration checks, the issue closer, and
+`agent-migrations`, which carries the checks' `width`, `suffix`, checksum and
+append settings that `.maestro.yml` cannot, since Maestro refuses unknown keys.
+
+**Why.** The skeleton carried two builders and two copies of every list. A
+project onboarded onto Maestro filled `write_paths`, `deny_paths` and
+`epic.integrator_paths` in `.maestro.yml` and the same lines again in the lane's
+files, and `maestro-config-check` existed to hold the two equal. Each list that
+could disagree did: bash `case` let `*` cross a slash where Maestro's matching
+does not, and the boundary's fold lagged Maestro's. Keeping the lane would have
+kept that comparison, and the lane's own job graph, App, environment and
+secrets, beside a second builder.
+
+**What was decided, and in what order.**
+
+- **The readers moved first.** The write boundary, `spec-audit` and `spec-check`
+  read `.maestro.yml` at `HEAD` before anything was deleted, so no step left the
+  tree unable to answer "will Maestro refuse these paths?".
+- **One owner for the matching.** The boundary became a Python script that owns
+  the core, the fold and Go's `path.Match`, and `maestro-config-check` loads it
+  by path rather than re-implementing it, so the two cannot disagree.
+- **`maestro-config-check` checks the file alone**: what Maestro loads and what
+  the boundary's core needs in `deny_paths`, with no second list to compare.
+- **`.github/agent-migrations` was kept**, seeded and unchanged in shape, as the
+  publish checks' own config. Moving its settings into `publish_checks`
+  arguments would have made every configured project's check pass every patch
+  until someone moved the config by hand, since a seeded file is reported and
+  never deleted.
+- **A project's populated lists are not lost.** `make doctor` fails while a lane
+  list file still holds entries and `.maestro.yml` is absent or the unfilled
+  template, and the upgrade procedure ports them before deleting them; nothing
+  converts them automatically.
+- **Schema v2 is migrated by the sync, not left to each project.** `project.json`
+  v1 carried the lane's profiles and `command_permissions`; `.skeleton/render
+  migrate` strips them, and the sync writes the result as a generated, visible
+  write. The no-cache rule for the gate's profiles was kept, since `gate.yml`
+  still runs a pull request's branch.
+- **A ledger group retires the files.** `.skeleton/retired` names the group
+  `agent-lane`; the sync refuses until `--retire agent-lane`, deletes the owned
+  files it can prove unchanged and lists the seeded ones.
+
+**What was given up**, listed in `docs/agent-loop.md` § What the retirement gave
+up: the OpenCode implementer, OpenRouter cross-family review, the warm-up, the
+resync of open lane pull requests, the final gate as a runner per target,
+salvage of an unfinished run, and the structural suite over the lane's job graph.
+The three contract gaps Maestro had against the lane were closed on Maestro's
+`main` before the retirement.

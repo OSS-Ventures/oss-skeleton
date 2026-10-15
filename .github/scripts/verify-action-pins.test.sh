@@ -112,8 +112,8 @@ run_case 'a comment naming no tag at all fails'  1 "uses: actions/checkout@$GOOD
 run_case 'a SHA with no comment fails'         1 "uses: actions/checkout@$GOOD_SHA" '' 'pinned with no'
 run_case 'quoting does not hide a mutable tag' 1 'uses: "actions/checkout@v7"' '' 'mutable ref'
 run_case 'trailing comment prose is tolerated' 0 "uses: actions/checkout@$GOOD_SHA # v7 (pinned 2026-08)"
-# The shape agent-implement.yml pins claude-code-action with, and which its own
-# suites assert verbatim: the version first, the CLI it installs after.
+# A tag followed by prose, as an action that installs a CLI is pinned: the
+# version first, the CLI it installs after.
 run_case 'a version with the installed CLI after it passes' 0 \
   "uses: anthropics/claude-code-action@$GOOD_SHA # v7 (installs Claude Code 2.1.284)"
 run_case 'the prose after the tag is never read as the tag' 1 \

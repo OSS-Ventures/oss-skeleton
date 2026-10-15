@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""What the agent lane may do in a configured migration directory: add, never edit.
+"""What a Maestro run may do in a configured migration directory: add, never edit.
 
     GIT_INDEX_FILE=<throwaway index> python3 -I .github/agent-migration-check <base> <main>
 
-Run by `publish` on the index the write boundary just read — the patch applied
-to <base>, the commit publish builds on — with <main> the default branch
-fetched at publish time. The directories and their rules come from
-.github/agent-migrations, read from beside this script: publish places
-PARENT's copies of the script and its config side by side in
-$RUNNER_TEMP/guards, so both come from the commit the patch is built on,
-which the patch cannot reach; that file's comments are the grammar and the
-rules. Exits 0 when no directory is configured, or when the patch leaves the
-configured ones alone or only adds to them as allowed; 1 with one fixed
-`problem=` line on $GITHUB_OUTPUT otherwise, a missing or malformed config
-included; 2 on a usage error.
+Run as one of .maestro.yml's publish_checks (the second of the two it ships), on the
+throwaway index Maestro sets in GIT_INDEX_FILE itself — the patch applied to <base>, the
+commit publish builds on — with <main> the default branch fetched at publish time. The
+directories and their rules come from .github/agent-migrations, read from beside this
+script, so they are the checked-out commit's, which the patch cannot reach; that file's
+comments are the grammar and the rules. Exits 0 when no directory is configured, or when
+the patch leaves the configured ones alone or only adds to them as allowed; 1 otherwise,
+a missing or malformed config included, with the reason on stderr and, when $GITHUB_OUTPUT
+is set, as one fixed `problem=` line there; 2 on a usage error.
 
 Why each rule:
 
@@ -81,7 +79,7 @@ P_BASE = ("a migration the patch adds is not numbered above the highest on the c
           "built on, so nothing is published")
 P_MAIN = ("a migration the patch adds is not numbered above the highest on main as it stands now: "
           "main gained a migration while this run was building and publish could not renumber the "
-          "patch's onto it (its log says why), so nothing is published — re-apply agent:go to rebuild "
+          "patch's onto it (its log says why), so nothing is published — re-apply maestro:go to rebuild "
           "the change on the new main")
 P_NEXT = ("the first migration the patch adds is not numbered exactly one above the highest on "
           "the base and on main, so nothing is published")

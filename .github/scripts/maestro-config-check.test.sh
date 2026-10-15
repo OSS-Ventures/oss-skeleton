@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests for maestro-config-check: an absent or unfilled .maestro.yml is a skip
-# line that passes; a filled one passes only when its write_paths, deny_paths,
-# add_only_paths and publish_checks mirror the lane's own lists, and every
-# mismatch is named at once with the fix. Each case runs in its own scratch
+# line that passes; a filled one passes only when it is a config Maestro will
+# load and its deny_paths carry the write boundary's built-in core, and every
+# problem is named at once with the fix. Each case runs in its own scratch
 # repository holding the real boundary, migration check and template, so a
 # drift between those and this check fails here.
 set -u
@@ -24,18 +24,14 @@ if ! py -c 'import yaml' 2>/dev/null; then
 fi
 
 # A scratch repository: the real script, boundary, migration check and
-# template, with a fixture allowlist, denied-names and migrations config.
-SHIPPED_DENIED=$ROOT/.github/agent-denied-names
+# template, with a fixture migrations config. No lane list file: .maestro.yml
+# is the one source of the path lists.
 fixture() {
     local d=$TMP/$1
     mkdir -p "$d/.github/scripts"
     cp "$ROOT/.github/scripts/maestro-config-check" "$d/.github/scripts/"
     cp "$ROOT/.github/agent-write-boundary" "$ROOT/.github/agent-migration-check" "$d/.github/"
-    cp "$ROOT/.github/agent-issue-brief" "$d/.github/"
     cp "$ROOT/.maestro.yml" "$d/.maestro.yml"
-    printf '# the roots\nsrc/\ntests/*.py   # a glob line, kept verbatim\n\ndb/migrations/\n' > "$d/.github/agent-allowed-paths"
-    printf '# the integrator\nsrc/registry.ts\nsrc/routes/   # a directory\n' > "$d/.github/agent-integrator-paths"
-    cp "$SHIPPED_DENIED" "$d/.github/agent-denied-names"
     printf '# one directory\ndb/migrations/  width=4  suffix=.up.sql  checksums=checksums.txt\n' > "$d/.github/agent-migrations"
     echo "$d"
 }
@@ -116,48 +112,49 @@ check "the shipped template parses, pins version 1, and carries every key Maestr
     '[ $rc = 0 ] || { echo "$out"; false; }'
 
 d=$(fixture shipped)
-cp "$ROOT/.github/agent-allowed-paths" "$ROOT/.github/agent-migrations" "$ROOT/.github/agent-integrator-paths" "$d/.github/"
+cp "$ROOT/.github/agent-migrations" "$d/.github/agent-migrations"
 py -c '
 import sys, yaml
 p = sys.argv[1]; c = yaml.safe_load(open(p))
 c.update(project="demo", repo="o/demo", claude_code_version="2.1.296",
          workdir="/opt/work/demo", image_family="maestro-sandbox-demo")
 c["gate"]["setup"] = ["make setup"]; c["steps"]["gate"]["machine"] = "c3d-standard-16"
+c["write_paths"] = ["src/**"]
+c["epic"]["integrator_paths"] = ["src/registry.ts"]
 yaml.safe_dump(c, open(p, "w"), sort_keys=False)' "$d/.maestro.yml"
 out=$(run "$d"); rc=$?
-check "the shipped template, filled in, matches the skeleton's own lane lists as shipped" \
+check "the shipped template, filled in with only its own lists, passes with no lane file beside it" \
     '[ $rc = 0 ] || { echo "$out"; false; }'
 
 # --- a filled file -------------------------------------------------------
 d=$(fixture ok); fill "$d"
 out=$(run "$d"); rc=$?
-check "a filled file mirroring every lane list passes" '[ $rc = 0 ] && grep -q "matches" <<<"$out" || { echo "$out"; false; }'
+check "a filled file passes with no lane list file in the tree" '[ $rc = 0 ] && grep -q "ok" <<<"$out" || { echo "$out"; false; }'
+check "…and its message does not speak of the lane" '! grep -qi "lane" <<<"$out"'
 
-d=$(fixture write-missing); fill "$d" 'c["write_paths"] = ["tests/*.py", "db/migrations/**", "lib/**"]'
+d=$(fixture write-empty); fill "$d" 'c["write_paths"] = []'
 out=$(run "$d"); rc=$?
-check "write_paths missing a translated directory line fails, naming it as dir/**" \
-    '[ $rc = 1 ] && grep -q "write_paths is missing \"src/\*\*\"" <<<"$out"'
-check "…and an entry the allowlist does not hold fails, naming it" \
-    'grep -q "write_paths has \"lib/\*\*\"" <<<"$out"'
+check "an empty write_paths fails: Maestro refuses it" '[ $rc = 1 ] && grep -q "write_paths is empty" <<<"$out"'
 
-d=$(fixture glob-line); fill "$d" 'c["write_paths"] = ["src/**", "tests/*.py/**", "db/migrations/**"]'
+d=$(fixture write-string); fill "$d" 'c["write_paths"] = "src/"'
 out=$(run "$d"); rc=$?
-check "a glob line of the allowlist is kept verbatim, never given a /** like a directory line" \
-    '[ $rc = 1 ] && grep -q "write_paths is missing \"tests/\*.py\"" <<<"$out"'
+check "a write_paths that is not a list of strings fails" '[ $rc = 1 ] && grep -q "write_paths must be a list of strings" <<<"$out"'
 
 d=$(fixture deny-core); fill "$d" 'c["deny_paths"] = [x for x in c["deny_paths"] if x not in (".github", "skeleton.mk")]'
 out=$(run "$d"); rc=$?
 check "deny_paths missing a DENY_ANYWHERE or DENY_CORE name fails, naming each" \
     '[ $rc = 1 ] && grep -q "deny_paths is missing \".github\"" <<<"$out" && grep -q "deny_paths is missing \"skeleton.mk\"" <<<"$out"'
+check "…and says why: Maestro's publisher knows only deny_paths" 'grep -q "Maestro" <<<"$out"'
 
-d=$(fixture deny-names); printf 'go.mod\nmy-walkup.cfg\n' > "$d/.github/agent-denied-names"; fill "$d"
+d=$(fixture deny-skeleton-dir); fill "$d" 'c["deny_paths"].remove(".skeleton")'
 out=$(run "$d"); rc=$?
-check "deny_paths missing a name agent-denied-names lists fails, naming it" \
-    '[ $rc = 1 ] && grep -q "deny_paths is missing \"my-walkup.cfg\"" <<<"$out"'
+check "the boundary's .skeleton/ core entry is required as the bare name .skeleton" \
+    '[ $rc = 1 ] && grep -q "deny_paths is missing \".skeleton\"" <<<"$out"'
 
 d=$(fixture deny-self); fill "$d" 'c["deny_paths"].remove(".maestro.yml")'
 out=$(run "$d"); rc=$?
-check "deny_paths missing .maestro.yml itself fails" '[ $rc = 1 ] && grep -q "deny_paths is missing \".maestro.yml\"" <<<"$out"'
+check "deny_paths missing .maestro.yml itself fails, reported once" \
+    '[ $rc = 1 ] && [ "$(grep -c "deny_paths is missing \".maestro.yml\"" <<<"$out")" -eq 1 ]'
 
 d=$(fixture deny-slash); fill "$d" 'c["deny_paths"] = [".github/" if x == ".github" else ("x/.claude" if x == ".claude" else x) for x in c["deny_paths"]]'
 out=$(run "$d"); rc=$?
@@ -166,50 +163,36 @@ check "a required name given only in slash form fails: Maestro reads it as a roo
 
 d=$(fixture deny-case); fill "$d" 'c["deny_paths"] = [x.upper() for x in c["deny_paths"]]'
 out=$(run "$d"); rc=$?
-check "deny_paths names compare case-folded, as Maestro matches them (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+check "deny_paths names compare folded, as Maestro matches them (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
 
 d=$(fixture deny-superset); fill "$d" 'c["deny_paths"] += ["secrets", "eslint.config.*", "docs/guards.md"]'
 out=$(run "$d"); rc=$?
-check "a superset deny_paths, an extra glob beside the literals included, passes (must remain allowed)" \
+check "extra deny_paths entries that are valid names and globs pass (must remain allowed)" \
     '[ $rc = 0 ] || { echo "$out"; false; }'
 
-d=$(fixture deny-glob-for-literal); fill "$d" 'c["deny_paths"] = [x for x in c["deny_paths"] if not x.startswith("eslint.config.")] + ["eslint.config.*"]'
+d=$(fixture deny-extra-bad-glob); fill "$d" 'c["deny_paths"] += ["x/[unclosed"]'
 out=$(run "$d"); rc=$?
-check "a glob never stands in for the literal names it would match" \
-    '[ $rc = 1 ] && grep -q "deny_paths is missing \"eslint.config.js\"" <<<"$out"'
+check "an extra deny_paths entry that is not a valid glob fails, naming key, entry and reason: Maestro refuses the whole file" \
+    '[ $rc = 1 ] && grep -q "deny_paths: \"x/\[unclosed\" is not a glob Maestro accepts" <<<"$out"'
 
-d=$(fixture denied-glob); printf 'go.mod\nfoo*.cfg\n' > "$d/.github/agent-denied-names"; fill "$d" 'c["deny_paths"].append("foo*.cfg")'
-out=$(run "$d"); rc=$?
-check "a required name holding a glob character fails closed, naming its line: the lane compares it literally" \
-    '[ $rc = 1 ] && grep -q "agent-denied-names line 2" <<<"$out" && grep -q "foo\*.cfg" <<<"$out"'
+# --- glob validity: Maestro's validGlob on every list -------------------------
+for case in 'write_paths|src/' 'write_paths|lib/{a,b}/**' 'write_paths|x/[bad' 'ui_paths|src/ui/' 'add_only_paths|db/{a}/*.sql'; do
+    key=${case%%|*}; entry=${case#*|}
+    d=$(fixture "glob-$RANDOM")
+    K=$key E=$entry fill "$d" 'import os; c[os.environ["K"]] = c[os.environ["K"]] + [os.environ["E"]] if os.environ["K"] != "ui_paths" else [os.environ["E"]]'
+    out=$(run "$d"); rc=$?
+    check "$key entry $entry fails, naming the key and the entry" \
+        '[ $rc = 1 ] && grep -qF "$key: \"$entry\" is not a glob Maestro accepts" <<<"$out"'
+done
 
-d=$(fixture denied-malformed); printf 'go.mod\nsrc/x\n' > "$d/.github/agent-denied-names"; fill "$d"
+d=$(fixture glob-ok); fill "$d" 'c["write_paths"] = ["src/**", "tests/*.py", "db/migrations/**"]; c["ui_paths"] = ["src/ui/**"]'
 out=$(run "$d"); rc=$?
-check "a malformed agent-denied-names fails closed, as the boundary refuses it" \
-    '[ $rc = 1 ] && grep -q "agent-denied-names line 2 is malformed" <<<"$out"'
+check "valid globs in write_paths and ui_paths pass (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
 
-d=$(fixture core-unclosed); fill "$d"
-py -c '
-import sys; p = sys.argv[1]; s = open(p).read()
-i = s.index("DENY_CORE=("); j = s.index("\n)\n", i)
-open(p, "w").write(s[:j] + "\n" + s[j + 3:])' "$d/.github/agent-write-boundary"
+d=$(fixture deny-project-names); fill "$d" 'c["deny_paths"] = [x for x in c["deny_paths"] if x != "go.mod"]'
 out=$(run "$d"); rc=$?
-check "a DENY_CORE array that cannot be read fails closed, naming it" \
-    '[ $rc = 1 ] && grep -q "DENY_CORE" <<<"$out" && grep -q "cannot be read" <<<"$out"'
-
-d=$(fixture core-expansion); fill "$d"
-py -c '
-import sys; p = sys.argv[1]; s = open(p).read()
-open(p, "w").write(s.replace("DENY_ANYWHERE=(\n", "DENY_ANYWHERE=(\n    \"$EXTRA\"\n", 1))' "$d/.github/agent-write-boundary"
-out=$(run "$d"); rc=$?
-check "a DENY_ANYWHERE entry holding an expansion fails closed" \
-    '[ $rc = 1 ] && grep -q "DENY_ANYWHERE" <<<"$out" && grep -q "cannot be read" <<<"$out"'
-
-d=$(fixture core-appended); fill "$d"
-printf '\nDENY_CORE+=("extra")\n' >> "$d/.github/agent-write-boundary"
-out=$(run "$d"); rc=$?
-check "a DENY_CORE appended to elsewhere fails closed: its names are not all in the one definition" \
-    '[ $rc = 1 ] && grep -q "DENY_CORE" <<<"$out" && grep -q "cannot be read" <<<"$out"'
+check "a deny name the lane list used to carry is no longer required (must remain allowed)" \
+    '[ $rc = 0 ] || { echo "$out"; false; }'
 
 # --- add_only_paths ------------------------------------------------------
 d=$(fixture addonly-wrong); fill "$d" 'c["add_only_paths"] = ["db/migrations/*.sql"]'
@@ -218,17 +201,29 @@ check "add_only_paths not equal to <dir>*<suffix> per configured directory fails
     '[ $rc = 1 ] && grep -q "add_only_paths is missing \"db/migrations/\*.up.sql\"" <<<"$out" && grep -q "add_only_paths has \"db/migrations/\*.sql\"" <<<"$out"'
 
 d=$(fixture addonly-uncovered)
-printf 'src/\ntests/*.py\n' > "$d/.github/agent-allowed-paths"
 fill "$d" 'c["write_paths"] = ["src/**", "tests/*.py"]'
 out=$(run "$d"); rc=$?
 check "an add_only_paths entry no write_paths entry covers fails" \
     '[ $rc = 1 ] && grep -q "\"db/migrations/\*.up.sql\" is not covered by any write_paths entry" <<<"$out"'
 
 d=$(fixture addonly-covered-wide)
-printf 'src/\ntests/*.py\ndb/\n' > "$d/.github/agent-allowed-paths"
 fill "$d" 'c["write_paths"] = ["src/**", "tests/*.py", "db/**"]'
 out=$(run "$d"); rc=$?
 check "an add_only_paths entry inside a wider ** write_paths entry is covered (must remain allowed)" \
+    '[ $rc = 0 ] || { echo "$out"; false; }'
+
+for wp in '"*.sql"' '"*"'; do
+    d=$(fixture "addonly-slashless-$RANDOM")
+    fill "$d" "c[\"write_paths\"] = [$wp]"
+    out=$(run "$d"); rc=$?
+    check "write_paths [$wp] does not cover db/migrations/ (Maestro root-anchors a slashless glob)" \
+        '[ $rc = 1 ] && grep -q "is not covered by any write_paths entry" <<<"$out"'
+done
+
+d=$(fixture addonly-covered-sql)
+fill "$d" 'c["write_paths"] = ["db/migrations/*.sql"]'
+out=$(run "$d"); rc=$?
+check "write_paths db/migrations/*.sql covers the migrations (must remain allowed)" \
     '[ $rc = 0 ] || { echo "$out"; false; }'
 
 d=$(fixture addonly-checksum)
@@ -272,94 +267,30 @@ out=$(run "$d"); rc=$?
 check "every problem is reported at once" \
     '[ $rc = 1 ] && grep -q "version" <<<"$out" && grep -q "write_paths" <<<"$out" && grep -q "publish_checks" <<<"$out" && grep -q "deny_paths" <<<"$out"'
 
-# --- allowlist lines Maestro would read differently ------------------------
-# The lane matches a `dir/` line as a literal prefix, and reads `[!x]` as a
-# negated class; Maestro reads both as path.Match globs, which would grant
-# paths the lane refuses. Refused rather than translated.
-d=$(fixture dir-glob); fill "$d"
-printf 'packages/*/\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "a directory line holding a glob character fails closed: the lane reads it literally" \
-    '[ $rc = 1 ] && grep -q "packages/\*/" <<<"$out" && grep -q "cannot be translated" <<<"$out"'
-d=$(fixture bang-class); fill "$d"
-printf 'src/[!_]*.py\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "a glob line with a [!…] class fails closed: Maestro reads ! literally and would grant more" \
-    '[ $rc = 1 ] && grep -q "\[!_\]" <<<"$out" && grep -q "cannot be translated" <<<"$out"'
-d=$(fixture posix-class); fill "$d"
-printf 'src/[[:alpha:]]*.py\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "a glob line with a POSIX [[:class:]] fails closed" '[ $rc = 1 ] && grep -q "cannot be translated" <<<"$out"'
-d=$(fixture caret-class); fill "$d" 'c["write_paths"].append("src/[^_]*.py")'
-printf 'src/[^_]*.py\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "a glob line with a [^…] class, negated in both, passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
-
 # --- placeholders left once the file is filled ------------------------------
 d=$(fixture setup-placeholder); fill "$d" 'c["gate"]["setup"] = ["<install deps>"]; c["steps"]["gate"]["machine"] = "<machine>"'
 out=$(run "$d"); rc=$?
 check "a <…> placeholder left in a filled file fails, naming where: Maestro would load it and fail at run time" \
     '[ $rc = 1 ] && grep -q "gate.setup" <<<"$out" && grep -q "steps.gate.machine" <<<"$out"'
 
-# --- a boundary array entry with an unquoted # ------------------------------
-d=$(fixture core-hash); fill "$d"
-py -c '
-import sys; p = sys.argv[1]; s = open(p).read()
-open(p, "w").write(s.replace("DENY_ANYWHERE=(\n", "DENY_ANYWHERE=(\n    foo#bar\n", 1))' "$d/.github/agent-write-boundary"
-out=$(run "$d"); rc=$?
-check "a boundary array line holding a # past its start fails closed: bash and the lexer would disagree" \
-    '[ $rc = 1 ] && grep -q "DENY_ANYWHERE" <<<"$out" && grep -q "cannot be read" <<<"$out"'
-
-# A `**` segment matches zero segments under Maestro and needs at least one
-# under bash `case`; bash's [[=a=]] and [[.a.]] are classes path.Match does not
-# know. Only the syntax both read alike translates; the rest fails closed.
-d=$(fixture starstar); fill "$d"
-printf 'src/**/test_*.py\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "a glob line with an inner ** segment fails closed: Maestro lets it match no directory at all" \
-    '[ $rc = 1 ] && grep -q "cannot be translated" <<<"$out"'
-d=$(fixture equiv-class); fill "$d"
-printf 'src/[[=a=]]*.py\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "a glob line with a [[=…=]] class fails closed" '[ $rc = 1 ] && grep -q "cannot be translated" <<<"$out"'
-d=$(fixture collating); fill "$d"
-printf 'src/[[.a.]].txt\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "a glob line with a [[.….]] collating symbol fails closed" '[ $rc = 1 ] && grep -q "cannot be translated" <<<"$out"'
-d=$(fixture star-seg); fill "$d" 'c["write_paths"] += ["src/*/test_*.py", "lib/**", "a/b?[^x]\\*.txt"]'
-printf 'src/*/test_*.py\nlib/**\na/b?[^x]\\*.txt\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "globs of *, ?, [^…], a \\ escape and a trailing ** segment pass (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
-
-# A last `**` also matches every FILE its prefix matches under Maestro: one
-# bare path after a literal prefix, a whole set after a glob one.
-d=$(fixture glob-then-starstar); fill "$d"
-printf 'packages/*/**\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "a last ** after a glob segment fails closed: Maestro would also grant every file the prefix matches" \
-    '[ $rc = 1 ] && grep -q "cannot be translated" <<<"$out"'
-d=$(fixture star-starstar); fill "$d"
-printf '*/**\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "*/** fails closed: Maestro would grant every root file" '[ $rc = 1 ] && grep -q "cannot be translated" <<<"$out"'
-# The lane strips ASCII whitespace only (tr -d [:space:] on bytes); a line
-# holding other whitespace is a literal the lane keeps and the check refuses.
-d=$(fixture nbsp); fill "$d"
-printf 'src\xc2\xa0/\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "an allowlist line holding a no-break space fails closed, never read as the line without it" \
-    '[ $rc = 1 ] && grep -q "cannot be translated" <<<"$out"'
-d=$(fixture nonascii-class); fill "$d"
-printf 'src/*[^\xc3\xa9]\n' >> "$d/.github/agent-allowed-paths"
-out=$(run "$d"); rc=$?
-check "a class holding a non-ASCII character fails closed: Go can match it mid-character" \
-    '[ $rc = 1 ] && grep -q "cannot be translated" <<<"$out"'
-
 # --- epic ----------------------------------------------------------------
+FIX='add epic.integrator_paths to .maestro.yml (the template carries the block)'
 d=$(fixture epic-missing); fill "$d" 'del c["epic"]'
 out=$(run "$d"); rc=$?
-check "a missing epic block fails: epics filed by /specify would be built as one issue" \
-    '[ $rc = 1 ] && grep -q "epic" <<<"$out" && grep -q "built as one issue" <<<"$out"'
+check "a missing epic block fails, with spec-audit's own fix sentence" \
+    '[ $rc = 1 ] && grep -qF "$FIX" <<<"$out" && grep -q "built as one issue" <<<"$out"'
+
+d=$(fixture epic-no-integrator); fill "$d" 'del c["epic"]["integrator_paths"]'
+out=$(run "$d"); rc=$?
+check "an epic with no integrator_paths key fails, with the same fix sentence" '[ $rc = 1 ] && grep -qF "$FIX" <<<"$out"'
+
+d=$(fixture epic-integrator-string); fill "$d" 'c["epic"]["integrator_paths"] = "src/registry.ts"'
+out=$(run "$d"); rc=$?
+check "an integrator_paths that is not a list of strings fails" '[ $rc = 1 ] && grep -q "epic.integrator_paths must be a list of strings" <<<"$out"'
+
+d=$(fixture epic-empty-list); fill "$d" 'c["epic"]["integrator_paths"] = []'
+out=$(run "$d"); rc=$?
+check "an empty integrator_paths list passes: the template ships one (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
 
 d=$(fixture epic-disabled); fill "$d" 'c["epic"]["enabled"] = False'
 out=$(run "$d"); rc=$?
@@ -373,56 +304,49 @@ d=$(fixture epic-not-mapping); fill "$d" 'c["epic"] = True'
 out=$(run "$d"); rc=$?
 check "an epic that is not a mapping fails" '[ $rc = 1 ] && grep -q "epic must be a mapping" <<<"$out"'
 
-d=$(fixture epic-missing-entry); fill "$d" 'c["epic"]["integrator_paths"] = ["src/routes/"]'
+d=$(fixture epic-max-lots); fill "$d" 'c["epic"]["max_lots"] = 17'
 out=$(run "$d"); rc=$?
-check "an integrator_paths missing a lane entry fails, naming it" \
-    '[ $rc = 1 ] && grep -q "epic.integrator_paths is missing \"src/registry.ts\"" <<<"$out"'
+check "epic.max_lots above Maestro's maximum fails" '[ $rc = 1 ] && grep -q "epic.max_lots" <<<"$out"'
 
-d=$(fixture epic-extra); fill "$d" 'c["epic"]["integrator_paths"].append("lib/extra.ts")'
+d=$(fixture epic-concurrency); fill "$d" 'c["epic"]["concurrency"] = 6'
 out=$(run "$d"); rc=$?
-check "an extra integrator_paths entry fails, naming it" \
-    '[ $rc = 1 ] && grep -q "epic.integrator_paths has \"lib/extra.ts\"" <<<"$out"'
+check "epic.concurrency above Maestro's maximum fails" '[ $rc = 1 ] && grep -q "epic.concurrency" <<<"$out"'
 
 d=$(fixture epic-glob); fill "$d" 'c["epic"]["integrator_paths"].append("src/*.ts")'
-printf 'src/*.ts\n' >> "$d/.github/agent-integrator-paths"
 out=$(run "$d"); rc=$?
-check "a glob entry fails even when the lane file holds it: Maestro would refuse to load the file" \
+check "a glob integrator entry fails: Maestro would refuse to load the file" \
     '[ $rc = 1 ] && grep -q "\"src/\*.ts\"" <<<"$out" && grep -q "Maestro" <<<"$out"'
 
 d=$(fixture epic-bad-segment); fill "$d" 'c["epic"]["integrator_paths"].append("src/../x")'
-printf 'src/../x\n' >> "$d/.github/agent-integrator-paths"
 out=$(run "$d"); rc=$?
 check "an entry with a .. segment fails" '[ $rc = 1 ] && grep -q "src/../x" <<<"$out"'
 
-# Each of Maestro's refusals, isolated: the entry in both files, so only the
-# grammar check can fail it.
 for bad in 'src/{a}.ts' '/src/abs.ts' 'src/a`b.ts'; do
     d=$(fixture "epic-bad-$RANDOM")
     BAD="$bad" fill "$d" 'import os; c["epic"]["integrator_paths"].append(os.environ["BAD"])'
-    printf '%s\n' "$bad" >> "$d/.github/agent-integrator-paths"
     out=$(run "$d"); rc=$?
-    check "an integrator entry $bad fails even when the lane file holds it: Maestro would refuse it" \
+    check "an integrator entry $bad fails: Maestro would refuse it" \
         '[ $rc = 1 ] && grep -qF "$bad" <<<"$out" && grep -q "Maestro" <<<"$out"'
 done
-d=$(fixture epic-bom); fill "$d"
-printf '\xef\xbb\xbf# shared registries\nsrc/registry.ts\nsrc/routes/\n' > "$d/.github/agent-integrator-paths"
-out=$(run "$d"); rc=$?
-check "a lane file starting with a byte-order mark is refused with that reason, not an invisible entry" \
-    '[ $rc = 1 ] && grep -q "byte-order mark" <<<"$out"'
-
-d=$(fixture epic-lane-file-missing); fill "$d"; rm "$d/.github/agent-integrator-paths"
-out=$(run "$d"); rc=$?
-check "an unreadable lane file refuses rather than compares" \
-    '[ $rc = 1 ] && grep -q "refused" <<<"$out" && grep -q "agent-integrator-paths" <<<"$out"'
-
-d=$(fixture epic-reader-missing); fill "$d"; rm "$d/.github/agent-issue-brief"
-out=$(run "$d"); rc=$?
-check "a lane reader that cannot be loaded refuses rather than compares" \
-    '[ $rc = 1 ] && grep -q "refused" <<<"$out" && grep -q "agent-issue-brief" <<<"$out"'
 
 d=$(fixture epic-lowered); fill "$d" 'c["epic"].update(max_lots=8, concurrency=2)'
 out=$(run "$d"); rc=$?
 check "lowering max_lots and concurrency still passes: Maestro allows only lowering" '[ $rc = 0 ] || { echo "$out"; false; }'
+
+# --- importing the module: spec-audit loads integrator_entry_problem by path --
+cat > "$TMP/import.py" <<PY
+import importlib.machinery, importlib.util, sys
+sys.modules["yaml"] = None
+loader = importlib.machinery.SourceFileLoader("mcc", "$ROOT/.github/scripts/maestro-config-check")
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(m)
+assert m.integrator_entry_problem("src/*.ts")
+assert m.integrator_entry_problem("src/registry.ts") is None
+assert m.INTEGRATOR_REFUSED
+PY
+out=$(cd / && python3 "$TMP/import.py" 2>&1); rc=$?
+check "importing the module by path needs no PyYAML and runs nothing (spec-audit's use)" \
+    '[ $rc = 0 ] && [ -z "$out" ] || { echo "$out"; false; }'
 
 # --- --doctor: the lines `make doctor` prints ----------------------------
 doctor() { (cd / && python3 "$1/.github/scripts/maestro-config-check" --doctor) 2>&1; }
@@ -456,7 +380,7 @@ out=$(doctor "$d"); rc=$?
 check "doctor: empty integrator_paths, epic off and no ui_paths are three dot lines, exit 0" \
     '[ $rc = 0 ] && [ "$(wc -l <<<"$out")" -eq 3 ] && grep -q "^· .maestro.yml epic.integrator_paths is empty" <<<"$out" && grep -q "^· .maestro.yml epic.enabled is off" <<<"$out" && grep -q "^· .maestro.yml ui_paths is empty" <<<"$out" && ! grep -q "✗" <<<"$out"'
 
-d=$(fixture doc-full); fill "$d" 'c["ui_paths"] = ["src/ui/"]'
+d=$(fixture doc-full); fill "$d" 'c["ui_paths"] = ["src/ui/**"]'
 out=$(doctor "$d"); rc=$?
 check "doctor: a fully set file prints nothing, exit 0" '[ $rc = 0 ] && [ -z "$out" ]'
 
@@ -487,6 +411,61 @@ check "doctor: without PyYAML is one dot line, exit 0" \
 out=$(cd / && python3 "$TMP/no-yaml.py" "$d/.github/scripts/maestro-config-check" 2>&1); rc=$?
 check "default mode without PyYAML still refuses with its own text, exit 1" \
     '[ $rc = 1 ] && grep -q "^maestro-config-check needs PyYAML" <<<"$out"'
+
+# --- doctor: a lane list file the project has not ported ----------------------
+LANE_FILES=".github/agent-allowed-paths .github/agent-denied-names .github/agent-integrator-paths"
+d=$(fixture doc-lane-unfilled)
+printf '# roots\nsrc/\n' > "$d/.github/agent-allowed-paths"
+out=$(doctor "$d"); rc=$?
+check "doctor: a lane list with entries beside the unfilled template is a cross line naming the file, exit 1" \
+    '[ $rc = 1 ] && grep -q "^✗ .github/agent-allowed-paths still holds the retired lane.s list and .maestro.yml is not filled in: port it into .maestro.yml (write_paths / deny_paths / epic.integrator_paths) before deleting it" <<<"$out"'
+
+d=$(fixture doc-lane-absent); rm "$d/.maestro.yml"
+printf 'src/registry.ts\n' > "$d/.github/agent-integrator-paths"
+out=$(doctor "$d"); rc=$?
+check "doctor: an integrator list with entries and no .maestro.yml at all is the same cross line, exit 1" \
+    '[ $rc = 1 ] && grep -q "^✗ .github/agent-integrator-paths still holds the retired lane.s list" <<<"$out"'
+
+d=$(fixture doc-denied-unfilled)
+printf 'go.mod\nvite.config.ts\n' > "$d/.github/agent-denied-names"
+out=$(doctor "$d"); rc=$?
+check "doctor: the shipped denied-names list beside the unfilled template is a dot line, never a cross, exit 0 (must remain allowed)" \
+    '[ $rc = 0 ] && ! grep -q "✗" <<<"$out" && grep -q "^· .github/agent-denied-names is retired: port any name you added into deny_paths, then delete it" <<<"$out"'
+
+d=$(fixture doc-denied-filled); fill "$d" 'c["ui_paths"] = ["src/ui/**"]'
+printf 'go.mod\n' > "$d/.github/agent-denied-names"
+out=$(doctor "$d"); rc=$?
+check "doctor: denied-names with .maestro.yml filled is the same dot line, exit 0" \
+    '[ $rc = 0 ] && grep -q "^· .github/agent-denied-names is retired: port any name you added into deny_paths, then delete it" <<<"$out"'
+
+d=$(fixture doc-lane-bom); rm "$d/.maestro.yml"
+printf '\xef\xbb\xbf# only a comment after a BOM\n' > "$d/.github/agent-allowed-paths"
+out=$(doctor "$d"); rc=$?
+check "doctor: a lane list whose only line is a comment after a UTF-8 BOM holds no entries, exit 0 (must remain allowed)" \
+    '[ $rc = 0 ] && ! grep -q "lane" <<<"$out"'
+
+d=$(fixture doc-lane-bom-entry); rm "$d/.maestro.yml"
+printf '\xef\xbb\xbfsrc/\n' > "$d/.github/agent-allowed-paths"
+out=$(doctor "$d"); rc=$?
+check "doctor: an entry after a UTF-8 BOM still counts, exit 1" \
+    '[ $rc = 1 ] && grep -q "^✗ .github/agent-allowed-paths" <<<"$out"'
+
+d=$(fixture doc-lane-comments); rm "$d/.maestro.yml"
+printf '# only comments\n\n   \n' > "$d/.github/agent-integrator-paths"
+out=$(doctor "$d"); rc=$?
+check "doctor: a lane list holding only comments and blanks is no line, exit 0 (must remain allowed)" \
+    '[ $rc = 0 ] && ! grep -q "lane" <<<"$out"'
+
+d=$(fixture doc-lane-ported); fill "$d" 'c["ui_paths"] = ["src/ui/**"]'
+printf 'src/\n' > "$d/.github/agent-allowed-paths"
+printf 'src/registry.ts\n' > "$d/.github/agent-integrator-paths"
+out=$(doctor "$d"); rc=$?
+check "doctor: with .maestro.yml filled, a lane list is a dot line saying to delete it, exit 0" \
+    '[ $rc = 0 ] && grep -q "^· .github/agent-allowed-paths is retired; delete it once ported" <<<"$out" && grep -q "^· .github/agent-integrator-paths is retired; delete it once ported" <<<"$out" && ! grep -q "✗" <<<"$out"'
+
+d=$(fixture doc-no-lane); fill "$d" 'c["ui_paths"] = ["src/ui/**"]'
+out=$(doctor "$d"); rc=$?
+check "doctor: no lane file means no lane line" '[ $rc = 0 ] && [ -z "$out" ]'
 
 d=$(fixture doc-default-unchanged)
 out=$(run "$d"); rc=$?

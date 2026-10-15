@@ -10,12 +10,10 @@
 # switch to flip: a permanent red X trains people to ignore red, which is the
 # same failure as an unrun gate reported as green (AGENTS.md § Gate).
 #
-# Pull requests and pushes to main only. The autonomous lane opens and
-# re-syncs its pull requests with a GitHub App installation token, so their
-# `pull_request` runs start like a human's: a pull request GITHUB_TOKEN opened
-# had them held for approval, and a push by GITHUB_TOKEN started none
-# (docs/agent-loop.md § CI on the lane's pull request). Nothing dispatches
-# this workflow, so it takes no `workflow_dispatch`.
+# Pull requests and pushes to main only: a human's pull request, or one
+# Maestro opens, whose own gate (.maestro.yml's gate.setup, then gate.command)
+# runs the same `make all`.
+# Nothing dispatches this workflow, so it takes no `workflow_dispatch`.
 name: gate
 
 # Least privilege, declared here rather than inherited: this file is copied into
@@ -34,12 +32,11 @@ on:
 # other pending one whatever `cancel-in-progress` says, so pushes landing on
 # main while a gate runs would lose their verdict. Every commit gets its gate.
 
-# Every checkout persists no credential: on a lane pull request this workflow
-# runs a branch the model wrote, with no approval click, and a test it wrote
-# could otherwise read this run's token out of .git/config while the job
-# runs. And every one pins the commit the lane's own checkouts pin: a moving tag is
-# code this run would execute holding the token, chosen by whoever moves the
-# tag.
+# Every checkout persists no credential: this workflow runs a pull request's
+# branch with no approval click, and a test on it could otherwise read this
+# run's token out of .git/config while the job runs. And every one pins a
+# commit: a moving tag is code this run would execute holding the token,
+# chosen by whoever moves the tag.
 jobs:
   harness:
     name: make harness
@@ -48,9 +45,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # `make harness` parses the agent workflows with PyYAML, which is not in
-      # the standard library and is not something this repo can assume a runner
-      # image ships. The suite fails closed without it, so the install is what
+      # `make harness` reads YAML (the write boundary, the workflow suites) with
+      # PyYAML, which is not in the standard library and is not something this
+      # repo can assume a runner image ships. The suite fails closed without it, so the install is what
       # keeps `harness` green from the first copy.
       # Run from runner.temp, never from the checkout: `python3 -m` puts the cwd
       # first on sys.path, so a pip.py at the root of a pull request would run
@@ -114,8 +111,8 @@ jobs:
   # format and says so. It runs the script rather than a make target because
   # the token is what a make target cannot assume.
   #
-  # The one step here holding a token, and it runs only the verifier: a lane
-  # branch cannot rewrite it (.github/ is in the write boundary's deny core),
+  # The one step here holding a token, and it runs only the verifier: a Maestro
+  # run cannot rewrite it (.github/ is in the write boundary's deny core),
   # and the token is this run's contents: read, used to read public tags. On a
   # human pull request the job runs that pull request's own copy of the script,
   # so a change to .github/scripts/ is trusted only through review.

@@ -22,7 +22,7 @@ mkdir -p "$BODIES"
 repo() {  # fresh repo at $REPO
     rm -rf "$REPO"; mkdir -p "$REPO"
     git -C "$REPO" init -q
-    mkdir -p "$REPO/.github"; : > "$REPO/.github/agent-integrator-paths"
+    put .maestro.yml $'epic:\n  integrator_paths: []'
 }
 put() { mkdir -p "$(dirname "$REPO/$1")"; printf '%s\n' "$2" > "$REPO/$1"; }
 commit() {
@@ -224,24 +224,87 @@ run "$BODIES/a.md"
 check "…so the symbol in the file named :x.py is found" eq "$RC" 0
 
 echo "spec-audit: integrator paths"
-repo; put src/routes/a.py x; put src/routesx.py x; put .github/agent-integrator-paths "src/routes/"; commit
+MAESTRO=$'epic:\n  integrator_paths:\n    - src/routes/'
+repo; put src/routes/a.py x; put src/routesx.py x; put .maestro.yml "$MAESTRO"; commit
 body a '- src/routes/a.py' '' '' ''
 run "$BODIES/a.md"
 check "an owned path inside an integrator directory is refused" refused
 body a '- src/routesx.py' '' '' ''
 run "$BODIES/a.md"
 check "…and a sibling sharing its prefix is allowed" eq "$RC" 0
-git -C "$REPO" rm -q .github/agent-integrator-paths; commit
+repo; put src/routes.py x; put src/routesx.py x; put .maestro.yml $'epic:\n  integrator_paths: [src/routes.py]'; commit
+body a '- src/routes.py' '' '' ''
 run "$BODIES/a.md"
-check "a missing integrator list is a usage error, as the lane fails on it" eq "$RC" 2
-put .github/agent-integrator-paths "src/routes/"
+check "a registry file listed as integrator is refused" refused
+body a '- src/routesx.py' '' '' ''
+run "$BODIES/a.md"
+check "…and src/routesx.py beside src/routes.py is allowed" eq "$RC" 0
+git -C "$REPO" rm -q .maestro.yml; commit
+body a '- src/routesx.py' '' '' ''
+run "$BODIES/a.md"
+check "no .maestro.yml at HEAD is a usage error" eq "$RC" 2
+check "…naming the fix" has "integrator_paths"
+put .maestro.yml "$MAESTRO"
 run "$BODIES/a.md"
 check "…and an untracked copy on disk does not stand in for it" eq "$RC" 2
-repo; put src/routes/a.py x; put .github/agent-integrator-paths "src/routes/"; commit
-put .github/agent-integrator-paths ""
+for cfg in $'epic: [a]' $'epic:\n  integrator_paths: src/routes/' $'epic:\n  integrator_paths: [1]' $'epic:\n  integrator_paths: [""]' $'epic: {' $'- a\n- b'; do
+    repo; put src/a.py x; put .maestro.yml "$cfg"; commit
+    body a '- src/a.py' '' '' ''
+    run "$BODIES/a.md"
+    check "a malformed .maestro.yml ($(printf '%s' "$cfg" | tr '\n' ' ')) is a usage error" eq "$RC" 2
+done
+echo "spec-audit: a bad integrator entry is refused, as Maestro's loader refuses it"
+for entry in '../registry' '/registry' 'src/*' 'src/rou tes.py'; do
+    repo; put src/a.py x; put .maestro.yml "$(printf 'epic:\n  integrator_paths:\n    - "%s"' "$entry")"; commit
+    body a '- src/a.py' '' '' ''
+    run "$BODIES/a.md"
+    check "the integrator entry '$entry' is a usage error" eq "$RC" 2
+    check "...naming the entry" has "$entry"
+done
+repo; put src/a.py x; put src/routes/a.py x; put .maestro.yml $'epic:\n  integrator_paths:\n    - src/registry.py\n    - src/routes/'; commit
+body a '- src/a.py' '' '' ''
+run "$BODIES/a.md"
+check "a file entry and a directory entry still work" eq "$RC" 0
+
+echo "spec-audit: the fault named is the actual one"
+for cfg in $'epic:\n  integrator_paths:' $'epic:\n  integrator_paths: true' $'epic:\n  integrator_paths: 3' $'epic:\n  integrator_paths: {a: b}' $'epic:\n  integrator_paths: [1]'; do
+    repo; put src/a.py x; put .maestro.yml "$cfg"; commit
+    body a '- src/a.py' '' '' ''
+    run "$BODIES/a.md"
+    check "a malformed integrator_paths ($(printf '%s' "$cfg" | tr '\n' ' ')) is a usage error" eq "$RC" 2
+    check "...saying it is malformed, not to add it" has "epic.integrator_paths must be a list of non-empty strings"
+    check "...without the add-it advice" lacks "add epic.integrator_paths"
+done
+repo; put src/a.py x; rm "$REPO/.maestro.yml"; ln -s other "$REPO/.maestro.yml"; commit
+body a '- src/a.py' '' '' ''
+run "$BODIES/a.md"
+check "a symlinked .maestro.yml at HEAD is a usage error" eq "$RC" 2
+check "...saying it is a symlink" has "symlink"
+repo; put src/a.py x; rm "$REPO/.maestro.yml"; put .maestro.yml/x "epic: {}"; commit
+run "$BODIES/a.md"
+check "a .maestro.yml directory at HEAD is a usage error" eq "$RC" 2
+check "...saying it is a directory" has "directory"
+repo; put src/a.py x; put .maestro.yml "epic: $(printf '[%.0s' $(seq 3000))"; commit
+run "$BODIES/a.md"
+check "a deeply nested .maestro.yml is a usage error, not a crash" eq "$RC" 2
+check "...saying it is too deeply nested" has "too deeply nested"
+
+repo; put src/a.py x; put .maestro.yml $'write_paths: [src/]'; commit
+run "$BODIES/a.md"
+check "an absent epic block is a usage error" eq "$RC" 2
+check "…saying to add epic.integrator_paths" has "add epic.integrator_paths to .maestro.yml"
+repo; put src/a.py x; put .maestro.yml $'epic:\n  enabled: true'; commit
+run "$BODIES/a.md"
+check "an epic block with no integrator_paths is a usage error" eq "$RC" 2
+repo; put src/routes/a.py x; put .maestro.yml "$MAESTRO"; commit
+put .maestro.yml $'epic:\n  integrator_paths: []'
 body a '- src/routes/a.py' '' '' ''
 run "$BODIES/a.md"
 check "the committed integrator list wins over an uncommitted edit" refused
+NOYAML=$TMP/noyaml; mkdir -p "$NOYAML"; printf 'raise ImportError("no yaml")\n' > "$NOYAML/yaml.py"
+OUT=$(cd "$REPO" && PYTHONPATH="$NOYAML" "$AUDIT" "$BODIES/a.md" 2>&1); RC=$?
+check "without PyYAML it is a usage error" eq "$RC" 2
+check "…saying PyYAML" has "PyYAML"
 repo
 OUT=$(cd "$REPO" && "$AUDIT" "$BODIES/a.md" 2>&1); RC=$?
 check "a repository with no commit is a usage error" eq "$RC" 2

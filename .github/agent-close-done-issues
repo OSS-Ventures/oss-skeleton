@@ -10,12 +10,12 @@
         Env: GH_REPO, PR (optional, named in the comment). Closes each open
         issue, then closes its parent epic once every sub-issue of that epic,
         and every same-repository issue its `## Tasks` lists, is closed as
-        completed — the union the lane counts (agent-plan-epic's
-        epic_left_open), read here through its own listed_refs. A lot closed
-        by hand or by a `Refs` pull request leaves its epic open otherwise. A
-        Tasks entry that is a pull request counts once merged. A Tasks line it
-        cannot read as this repository's issue — another repository's, a task
-        never filed — keeps the epic open, as the lane writes `Refs` for it. An
+        completed — the union of the two, the list read through
+        agent-issue-brief's listed_refs. A lot closed by hand or by a `Refs`
+        pull request leaves its epic open otherwise. A Tasks entry that is a
+        pull request counts once merged. A Tasks line it cannot read as this
+        repository's issue — another repository's, a task never filed — keeps
+        the epic open: doubt closes nothing. An
         issue whose state cannot be read is reported and left alone; the exit
         is non-zero so the run shows red.
 
@@ -25,8 +25,8 @@
     keyword to a number they stood between. Doubt drops: a missed closer leaves an issue open, as it would be
     without this workflow; a wrongly read one closes an issue nobody closed.
 
-Run by .github/workflows/close-done-issues.yml; docs/agent-loop.md § Closing
-the issue.
+Run by .github/workflows/close-done-issues.yml, after any merge into the
+default branch and after any issue is closed.
 """
 import importlib.util
 import json
@@ -74,8 +74,7 @@ def without_blocks(body):
     the container it sits in, and an indented line may be code or a list
     continuation: only a Markdown parser can tell either, and a guess read
     wrong reads code as a closer. So neither is read: a missed closer leaves an
-    issue open, as without this workflow, and the lane's own lines come before
-    the model's text."""
+    issue open, as without this workflow."""
     kept = []
     for line in body.split("\n"):
         if FENCE_MARK.search(line):
@@ -123,8 +122,8 @@ def close(repo, number, why):
 
 def completed(issue):
     """Delivered: an issue closed as completed, or a pull request that merged —
-    the issues endpoint carries `pull_request.merged_at` for one — as the lane's
-    epic_left_open counts it. Open, or closed unmerged, it is not."""
+    the issues endpoint carries `pull_request.merged_at` for one. Open, or
+    closed unmerged, it is not."""
     pr = issue.get("pull_request")
     if pr:
         return bool(pr.get("merged_at"))
@@ -133,10 +132,9 @@ def completed(issue):
 
 def epic_done(repo, epic):
     """Every sub-issue and every `## Tasks` issue of the epic is closed as
-    completed. Closed as not planned or a duplicate is not delivered, as
-    agent-plan-epic's settle() reads such a blocker, and a Tasks line it cannot
-    read as this repository's issue is a doubt that keeps the epic open, as the
-    lane writes `Refs` for it."""
+    completed. Closed as not planned or a duplicate is not delivered, and a
+    Tasks line it cannot read as this repository's issue is a doubt that keeps
+    the epic open."""
     subs = gh("repos/%s/issues/%d/sub_issues?per_page=100" % (repo, epic))
     if not subs or not all(completed(s) for s in subs):
         return False

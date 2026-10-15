@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Readers of a lane-shaped issue body: the pure parsers that outlive the lane.
+"""Readers of a Maestro-shaped issue body: the pure parsers.
 
-`.github/agent-plan-epic` (the lane), `.github/agent-close-done-issues`, the `specify` skill and
-`.github/scripts/maestro-config-check` all read an issue the same way, so they load this module
-rather than each other. Stdlib only, no I/O beyond pattern_lines() reading the file it is given,
+`.github/agent-close-done-issues`, `.github/scripts/issue-edit`, the `specify` skill and
+`.github/scripts/spec-audit` all read an issue the same way, so they load this module
+rather than each other. Stdlib only, no I/O beyond fold() loading
+`agent-write-boundary`,
 and nothing runs on import; loaded by path, as python3 -I leaves a script's directory off sys.path.
 
   section(body, heading, level)   the lines under the first anchored heading
@@ -12,15 +13,16 @@ and nothing runs on import; loaded by path, as python3 -I leaves a script's dire
   overlap(a, b)                   two owned entries claim a common file
   task_hints(epic_body)           {issue: hint} from the epic's `## Tasks`
   listed_refs(body, repo)         every same-repository number a `## Tasks` item references
-  pattern_lines(path)             an allowlist-shaped file's entries
-  pattern_entries(text)           the same, from text already read (a blob at a commit)
+  fold(path)                      the write boundary's comparison key, from agent-write-boundary
 """
+import importlib.machinery
+import importlib.util
 import os
 from pathlib import Path
 import re
-import unicodedata
 
-GLOB_CHARS = set("*?[]")
+# Maestro refuses a brace in an owned path as well as the glob characters path.Match reads.
+GLOB_CHARS = set("*?[]{}")
 # A task line of the epic's checklist: `- [ ] #12 what merges — agent-ready`.
 TASK_LINE = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*#(\d+)\b(.*)$")
 ISSUE_REF = re.compile(r"(?<![\w/])#(\d+)\b")
@@ -97,9 +99,22 @@ def safe_path(path):
             and ".." not in path.split("/") and "\n" not in path)
 
 
+_boundary = None
+
+
 def fold(path):
-    """The write boundary's comparison key (docs/guards.md § The fold)."""
-    return unicodedata.normalize("NFKC", path).casefold()
+    """The write boundary's comparison key: its own fold(), loaded by path on first use. The boundary
+    imports nothing from this module, so the two cannot form a load cycle."""
+    global _boundary
+    if _boundary is None:
+        # co_filename, not __file__: a module executed with loader.exec_module() on a bare module object
+        # has no __file__, and the code object always names the file SourceFileLoader compiled it from.
+        here = Path(fold.__code__.co_filename).resolve().parent
+        loader = importlib.machinery.SourceFileLoader("agent_write_boundary", str(here / "agent-write-boundary"))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        _boundary = module
+    return _boundary.fold(path)
 
 
 def overlap(a, b):
@@ -107,16 +122,6 @@ def overlap(a, b):
     fold() as a case-insensitive clone would. A file and a directory at one path clash: git holds one."""
     a, b = fold(a).rstrip("/"), fold(b).rstrip("/")
     return a == b or a.startswith(b + "/") or b.startswith(a + "/")
-
-
-def pattern_lines(path):
-    """An allowlist-shaped file: one entry a line, `#` comments, blanks ignored."""
-    return pattern_entries(Path(path).read_text(encoding="utf-8"))
-
-
-def pattern_entries(text):
-    lines = ("".join(line.split("#", 1)[0].split()) for line in text.splitlines())
-    return [line for line in lines if line]
 
 
 def task_hints(epic_body):
@@ -153,7 +158,7 @@ def line_refs(line, repo):
 
 
 def listed_refs(body, repo):
-    """(every same-repository number a `## Tasks` item references, the first item naming work this lane
+    """(every same-repository number a `## Tasks` item references, the first item naming work the agent
     cannot read, or None). An item is a list or checkbox line, blockquoted or not, and every reference on it
     joins the set, ticked or not. An item that references another repository, or that TASK_LINE rejects — a
     URL, `(#14)` after text, a numbered item, a task never filed — is work left open; a tick excuses only

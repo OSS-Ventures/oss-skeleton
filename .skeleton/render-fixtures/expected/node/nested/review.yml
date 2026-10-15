@@ -1,35 +1,21 @@
-# Render fixture: the review loop's roles, at a nested path, with bytes the
-# renderer must leave alone — non-ASCII (é, ≥), trailing spaces, ${{ }}.
+# Render fixture: the slot at a nested path, with bytes the renderer must
+# leave alone — non-ASCII (é, ≥) and ${{ }}.
 name: render fixture — review
 on: workflow_dispatch
 jobs:
-  referee:
-    runs-on: ubuntu-latest
-    env:
-      AGENT_TOOLCHAIN: "configured"
-    steps:
-      - name: "Set up Node"
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          "node-version": "22"
-      - name: "Install dependencies"
-        run: |
-          npm ci
-      - run: echo "${{ needs.route.outputs.model }}"
-
-  final-verify-gate:
+  second-gate:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        target: ${{ fromJSON(needs.final-verify-select.outputs.units) }}
-    env:
-      AGENT_TOOLCHAIN: "configured"
+        target: ${{ fromJSON(needs.select.outputs.units) }}
     steps:
       - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           "node-version": "22"
       - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
         run: |
           npm ci
       - id: apply

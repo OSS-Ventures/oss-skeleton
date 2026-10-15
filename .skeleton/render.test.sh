@@ -132,13 +132,13 @@ check "every invalid fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[
 orphans=$(cd "$FX/allowed" && ls | LC_ALL=C sort | comm -23 - <(LC_ALL=C sort "$listed"))
 check "every allowed fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[ -z "$orphans" ]'
 
-printf '\xef\xbb\xbf{"version": 1, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/bom.json"
+printf '\xef\xbb\xbf{"version": 2, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/bom.json"
 "$RENDER" validate --config "$TMP/bom.json" >/dev/null 2>"$TMP/err"; rc=$?
 check "refuses a config that opens with a byte-order mark" '[ "$rc" -eq 2 ] && grep -qF "UTF-8" "$TMP/err"'
-printf '{"version": 1, "toolchain": {"profiles": {"base": [{"run": ["echo \xff"]}]}}}\n' > "$TMP/latin1.json"
+printf '{"version": 2, "toolchain": {"profiles": {"base": [{"run": ["echo \xff"]}]}}}\n' > "$TMP/latin1.json"
 "$RENDER" validate --config "$TMP/latin1.json" >/dev/null 2>"$TMP/err"; rc=$?
 check "refuses a config that is not UTF-8" '[ "$rc" -eq 2 ] && grep -qF "UTF-8" "$TMP/err"'
-printf '{"version": 1,\r\n "toolchain": {"profiles": {"base": []}}}\r\n' > "$TMP/crlf.json"
+printf '{"version": 2,\r\n "toolchain": {"profiles": {"base": []}}}\r\n' > "$TMP/crlf.json"
 "$RENDER" validate --config "$TMP/crlf.json" >/dev/null 2>&1; rc=$?
 check "still accepts CRLF between JSON tokens (whitespace, not a value)" '[ "$rc" -eq 0 ]'
 "$RENDER" validate --config "$TMP/absent.json" >/dev/null 2>"$TMP/err"; rc=$?
@@ -167,7 +167,7 @@ check "refuses a marker with no slot" '[ "$rc" -eq 2 ]'
 template_case substring '      - run: echo "# oss-skeleton:insert toolchain-deploy"'
 check "still renders a marker-shaped substring inside a line, untouched" \
     '[ "$rc" -eq 0 ] && grep -qF "echo \"# oss-skeleton:insert toolchain-deploy\"" "$TMP/t-out-substring/w.yml"'
-template_case good '      # oss-skeleton:insert toolchain-implementer'
+template_case good '      # oss-skeleton:insert toolchain-gate'
 check "still renders a well-formed marker at any space indent" '[ "$rc" -eq 0 ]'
 
 mkdir -p "$TMP/t-cr" && printf 'a: 1\r\n' > "$TMP/t-cr/w.yml"
@@ -206,7 +206,7 @@ check "exits 2 on an output directory that does not exist" '[ "$rc" -eq 2 ] && [
 
 # --- nothing is written unless everything rendered -----------------------------
 mkdir -p "$TMP/partial-t/a" "$TMP/partial-out/a"
-printf 'ok: 1\n# oss-skeleton:insert flag-can-run-tests\n' > "$TMP/partial-t/a/first.yml"
+printf 'ok: 1\n# oss-skeleton:insert toolchain-gate\n' > "$TMP/partial-t/a/first.yml"
 printf 'bad: 1\n# oss-skeleton:insert no-such-slot\n' > "$TMP/partial-t/z-last.yml"
 printf 'previous\n' > "$TMP/partial-out/a/first.yml"
 printf 'unrelated\n' > "$TMP/partial-out/keep.txt"
@@ -220,7 +220,7 @@ check "a config error leaves the output directory exactly as it was" \
 rm "$TMP/partial-t/z-last.yml"
 TEMPLATES=$TMP/partial-t render_to "$FX/configs/node.json" "$TMP/partial-out"
 check "a good render replaces the file it produces" \
-    '[ "$rc" -eq 0 ] && grep -qx "AGENT_CAN_RUN_TESTS: \"true\"" "$TMP/partial-out/a/first.yml"'
+    '[ "$rc" -eq 0 ] && grep -qF "uses: actions/setup-node@" "$TMP/partial-out/a/first.yml"'
 check "…leaves every other file alone" 'grep -qx unrelated "$TMP/partial-out/keep.txt"'
 check "…and leaves no temporary directory behind" '[ "$(ls -A "$TMP/partial-out" | LC_ALL=C sort | tr "\n" " ")" = "a keep.txt " ]'
 
@@ -231,31 +231,97 @@ render_to "$FX/configs/node.json" "$TMP/link-out"
 check "refuses to write through a symlink in the output directory" \
     '[ "$rc" -eq 2 ] && [ "$(snapshot "$TMP/link-out")" = "$before" ] && [ -z "$(ls -A "$TMP/link-target")" ]'
 
-# --- the OpenCode rule form ---------------------------------------------------
-# OpenCode's wildcard (v1.18.33) turns a trailing " *" into "( .*)?", so
-# "make test *" matches `make test` and `make test -x` but not `make test-release`.
-mkdir -p "$TMP/oc-t"
-printf '{\n  "*": "deny"\n  # oss-skeleton:insert grants-opencode-test\n}\n' > "$TMP/oc-t/oc.json"
-printf '{"version": 1, "toolchain": {"profiles": {"base": []}}, "command_permissions": {"test": ["make test"]}}\n' > "$TMP/oc.json"
-TEMPLATES=$TMP/oc-t render_to "$TMP/oc.json" "$TMP/oc-out"
-check "the OpenCode rule for prefix \`make test\` is exactly \"make test *\"" \
-    '[ "$rc" -eq 0 ] && grep -qxF "  , \"make test *\": \"allow\"" "$TMP/oc-out/oc.json"'
-check "…and no rule without the space, which would also allow \`make test-release\`" \
-    '! grep -qF "\"make test*\"" "$TMP/oc-out/oc.json"'
-
-# --- the flags and grants, read off the placeholder and the node project -------
+# --- the slot, read off the placeholder and the node project -------------------
 P=$TMP/golden-placeholder/workflow.yml
 N=$TMP/golden-node/workflow.yml
-check "placeholder: every toolchain flag is placeholder" \
-    '[ "$(grep -c "TOOLCHAIN[A-Z_]*: \"placeholder\"" "$P")" -eq 8 ] && ! grep -q "configured" "$P"'
-check "placeholder: no implementer can run tests" \
-    '[ "$(grep -c "CAN_RUN_TESTS[A-Z_]*: \"false\"" "$P")" -eq 5 ] && ! grep -q "CAN_RUN_TESTS[A-Z_]*: \"true\"" "$P"'
-check "placeholder: no grant line and no toolchain step is rendered" \
-    '! grep -q "Bash(" "$P" && ! grep -q "\": \"allow\"" "$P" && ! grep -q "working-directory" "$P"'
-check "node: a base-only toolchain configures every role, the final gate's legs included" \
-    '[ "$(grep -c "TOOLCHAIN[A-Z_]*: \"configured\"" "$N")" -eq 8 ] && ! grep -q "placeholder" "$TMP/golden-node/nested/review.yml"'
-check "node: a test permission lets every implementer run tests" \
-    '[ "$(grep -c "CAN_RUN_TESTS[A-Z_]*: \"true\"" "$N")" -eq 5 ]'
+check "placeholder: no toolchain step is rendered, and the marker line is gone" \
+    '! grep -q "setup-node" "$P" && ! grep -q "working-directory" "$P" && ! grep -q "oss-skeleton:insert toolchain-gate" "$P"'
+check "node: the base steps are rendered into both templates" \
+    'grep -qF "name: \"Set up Node\"" "$N" && grep -qF "name: \"Set up Node\"" "$TMP/golden-node/nested/review.yml"'
+check "the gate role's steps carry the readiness condition, and nothing else carries one" \
+    '[ "$(grep -c "if: \"steps.targets.outputs.filled == '"'"'true'"'"'\"" "$N")" -eq 2 ]'
+check "no flag, grant or route slot exists any more" \
+    '! grep -rqE "AGENT_(TOOLCHAIN|CAN_RUN_TESTS)|Bash\(|OPENCODE" "$TMP"/golden-*'
+template_case flag '      # oss-skeleton:insert flag-can-run-tests'
+check "refuses the retired flag-can-run-tests slot, naming the file and line" \
+    '[ "$rc" -eq 2 ] && grep -qF "w.yml:4" "$TMP/err" && grep -qF "flag-can-run-tests" "$TMP/err"'
+template_case flagtc '      # oss-skeleton:insert flag-toolchain-gate'
+check "refuses the retired flag-toolchain-gate slot" '[ "$rc" -eq 2 ]'
+
+# --- a v2 base whose actions/setup-go turns its default cache off still renders --
+printf '{"version": 2, "toolchain": {"profiles": {"base": [{"uses": "actions/setup-go", "sha": "%s", "tag": "v5.5.0", "with": {"go-version": "1.24", "cache": "false"}}]}}}\n' \
+    49933ea5288caeca8642d1e84afbd3f7d6820020 > "$TMP/go-off.json"
+render_to "$TMP/go-off.json" "$TMP/go-off-out"
+check "a v2 base with actions/setup-go and cache \"false\" renders" '[ "$rc" -eq 0 ] && grep -qF "\"cache\": \"false\"" "$TMP/go-off-out/workflow.yml"'
+printf '{"version": 2, "toolchain": {"profiles": {"base": [{"uses": "actions/setup-go", "sha": "%s", "tag": "v5.5.0", "with": {"go-version": "1.24"}}]}}}\n' \
+    49933ea5288caeca8642d1e84afbd3f7d6820020 > "$TMP/go-on.json"
+"$RENDER" validate --config "$TMP/go-on.json" >/dev/null 2>"$TMP/err"; rc=$?
+check "…and the same step without it is refused: the gate job's no-cache rule survives" \
+    '[ "$rc" -eq 2 ] && grep -qF "turns on a cache by default" "$TMP/err"'
+
+# --- migrate: v1 to v2, an envelope migration ----------------------------------
+# migrate_case <name> <json> — writes $TMP/m-<name>.json and runs `render migrate`;
+# stdout in $TMP/mout, stderr in $TMP/merr, status in $rc.
+migrate_case() {
+    printf '%s' "$2" > "$TMP/m-$1.json"
+    "$RENDER" migrate --config "$TMP/m-$1.json" >"$TMP/mout" 2>"$TMP/merr"; rc=$?
+}
+STEP='{"name": "Set up Node", "uses": "actions/setup-node", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4.4.0", "with": {"node-version": "22"}}'
+V1_ALL='{"version": 1, "toolchain": {"profiles": {"base": ['"$STEP"'], "gate": [{"run": ["make deps"]}],
+  "implementer": [{"run": ["x"]}], "opencode": "malformed", "referee": 7}}, "command_permissions": {"test": [1]}}'
+migrate_case all "$V1_ALL"
+check "migrate: a v1 file with all four lane keys exits 0" '[ "$rc" -eq 0 ]'
+check "migrate: stderr lists exactly the four removed keys, one line each" \
+    '[ "$(wc -l < "$TMP/merr" | tr -d " ")" -eq 4 ] && grep -qx "removed command_permissions" "$TMP/merr" \
+     && grep -qx "removed toolchain.profiles.implementer" "$TMP/merr" && grep -qx "removed toolchain.profiles.opencode" "$TMP/merr" \
+     && grep -qx "removed toolchain.profiles.referee" "$TMP/merr"'
+python3 - "$TMP/mout" "$TMP/m-all.json" <<'PY'
+import json, sys
+out = open(sys.argv[1], encoding="utf-8").read()
+src = json.load(open(sys.argv[2], encoding="utf-8"))
+got = json.loads(out)
+want = {"version": 2, "toolchain": {"profiles": {"base": src["toolchain"]["profiles"]["base"], "gate": src["toolchain"]["profiles"]["gate"]}}}
+sys.exit(0 if got == want and out == json.dumps(got, indent=2, ensure_ascii=False) + "\n" else 1)
+PY
+rc=$?
+check "migrate: stdout is version 2 with base and gate unchanged, indent 2, one trailing newline, malformed removed fields dropped" '[ "$rc" -eq 0 ]'
+cp "$TMP/mout" "$TMP/m-all-out.json"; "$RENDER" validate --config "$TMP/m-all-out.json" >/dev/null 2>&1; rc=$?
+check "migrate: the output validates as v2" '[ "$rc" -eq 0 ]'
+migrate_case none '{"version": 1, "toolchain": {"profiles": {"base": []}}}'
+check "migrate: a v1 file with none of the keys only bumps the version (exit 0, empty stderr)" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && grep -qx "  \"version\": 2," "$TMP/mout"'
+V2_RAW='{ "toolchain":{"profiles":{"base":[]}},   "version" : 2 }'
+migrate_case v2 "$V2_RAW"
+check "migrate: a v2 input comes back byte for byte with an empty stderr" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v2.json"'
+migrate_case cache '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'
+check "migrate: a v1 gate profile with actions/cache exits 2, naming the JSON path: the migration never lets a cache through" \
+    '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles.gate[0].uses" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case final '{"version": 1, "toolchain": {"profiles": {"base": [], "final": []}}}'
+check "migrate: a v1 file with a final profile exits 2" '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles" "$TMP/merr" && grep -qF "final" "$TMP/merr"'
+migrate_case badbase '{"version": 1, "toolchain": {"profiles": {"base": {"run": ["x"]}}}}'
+check "migrate: a malformed base exits 2, naming toolchain.profiles.base" '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles.base" "$TMP/merr"'
+migrate_case badgate '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"run": []}]}}}'
+check "migrate: a malformed gate exits 2, naming toolchain.profiles.gate" '[ "$rc" -eq 2 ] && grep -qF "toolchain.profiles.gate[0]" "$TMP/merr"'
+migrate_case topkey '{"version": 1, "toolchain": {"profiles": {"base": []}}, "extra": 1}'
+check "migrate: an unknown top-level key exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`extra\`" "$TMP/merr"'
+migrate_case nan '{"version": NaN}'
+check "migrate: NaN exits 2" '[ "$rc" -eq 2 ]'
+migrate_case dup '{"version": 1, "version": 1, "toolchain": {"profiles": {"base": []}}}'
+check "migrate: a duplicate key exits 2" '[ "$rc" -eq 2 ] && grep -qF "duplicate key" "$TMP/merr"'
+migrate_case notjson '{"version": 1,'
+check "migrate: not JSON exits 2" '[ "$rc" -eq 2 ]'
+migrate_case v3 '{"version": 3, "toolchain": {"profiles": {"base": []}}}'
+check "migrate: version 3 exits 2, naming version" '[ "$rc" -eq 2 ] && grep -qF "version" "$TMP/merr"'
+migrate_case v2bad '{"version": 2, "toolchain": {"profiles": {"base": [], "referee": []}}}'
+check "migrate: a v2 file that does not validate exits 2 (nothing is passed through)" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/mout" ]'
+"$RENDER" migrate --config "$TMP/absent.json" >/dev/null 2>&1; rc=$?
+check "migrate: a config that does not exist exits 2" '[ "$rc" -eq 2 ]'
+"$RENDER" validate --config "$TMP/m-none.json" >/dev/null 2>"$TMP/err"; rc=$?
+check "validate refuses a v1 file, naming .skeleton/sync and migrate" \
+    '[ "$rc" -eq 2 ] && grep -qF ".skeleton/sync" "$TMP/err" && grep -qF "render migrate --config" "$TMP/err"'
+render_to "$TMP/m-none.json" "$TMP/v1-out"
+check "render refuses a v1 file and writes nothing" '[ "$rc" -eq 2 ] && [ -z "$(ls -A "$TMP/v1-out")" ]'
 
 # --- hostile values render as inert data, judged by a YAML parser --------------
 if python3 -c 'import yaml' 2>/dev/null; then
@@ -276,22 +342,14 @@ def steps(doc, job):
 for name in ("placeholder", "node", "multi", "tricky"):
     cfg = json.load(open("%s/configs/%s.json" % (fx, name), encoding="utf-8"))
     prof = cfg["toolchain"]["profiles"]
-    wf, rv = load(name, "workflow.yml"), load(name, "nested/review.yml")
-    # Which profiles each role renders, read apart from the renderer: every leg
-    # of the final gate runs gate.yml's toolchain.
-    role_profiles = {"final": ("base", "gate")}
-    def want(role):
-        return [s for p in role_profiles.get(role, ("base", role)) for s in prof.get(p, [])]
-    fv = steps(rv, "final-verify-gate")
-    ids = [s.get("id") for s in fv]
-    rendered = {"gate": steps(wf, "gate")[2:-1], "implementer": steps(wf, "agent")[:-1],
-                "opencode": steps(wf, "agent-opencode")[1:-1], "referee": steps(rv, "referee")[:-1],
-                "final": fv[:ids.index("apply")]}
-    role_if = {"gate": "steps.targets.outputs.filled == 'true'"}
-    for role, got in rendered.items():
-        exp = want(role)
-        good = len(got) == len(exp)
-        for g, e in zip(got, exp):
+    # The gate role renders `base` then `gate`, read apart from the renderer.
+    want = [s for p in ("base", "gate") for s in prof.get(p, [])]
+    for path, job in (("workflow.yml", "gate"), ("nested/review.yml", "second-gate")):
+        doc = load(name, path)
+        got = steps(doc, job)
+        got = got[2:-1] if path == "workflow.yml" else got[:-2]
+        good = len(got) == len(want)
+        for g, e in zip(got, want):
             if "run" in e:
                 good &= g.get("run") == "\n".join(e["run"]).rstrip("\n") + "\n"
                 good &= g.get("working-directory") == e.get("cwd")
@@ -299,25 +357,9 @@ for name in ("placeholder", "node", "multi", "tricky"):
                 good &= g.get("uses") == "%s@%s" % (e["uses"], e["sha"])
                 good &= g.get("with") == e.get("with")
             good &= g.get("name") == e.get("name")
-            good &= g.get("if") == role_if.get(role)
-            allowed = {"name", "if", "run", "working-directory", "uses", "with"}
-            good &= set(g) <= allowed
-        expect(good, "%s: the %s steps parse back to exactly the config's values" % (name, role))
-    args = steps(wf, "agent")[-1]["with"]["claude_args"]
-    toks = shlex.split(args)
-    i = toks.index("--allowedTools"); j = toks.index("--disallowedTools")
-    granted = [t for tok in toks[i + 1:j] for t in tok.split(",")]
-    perms = cfg["command_permissions"]
-    exp = ["Read", "Glob", "Grep"] + ["Bash(%s:*)" % p for k in ("test", "build", "lint") for p in perms.get(k, [])]
-    expect(granted == exp, "%s: --allowedTools reads back as the base list plus one Bash(<prefix>:*) per permission" % name)
-    oc = json.loads(steps(wf, "agent-opencode")[-1]["env"]["OPENCODE_CONFIG_CONTENT"])
-    bash = list(oc["permission"]["bash"].items())
-    exp = [("*", "deny")] + [("%s *" % p, "allow") for k in ("test", "build", "lint") for p in perms.get(k, [])]
-    expect(bash == exp, "%s: the OpenCode bash policy is valid JSON, `*` denied, one `<prefix> *` allow per permission" % name)
-    env = wf["jobs"]["agent"]["env"]
-    flag = "configured" if want("implementer") else "placeholder"
-    expect(env == {"AGENT_TOOLCHAIN": flag, "AGENT_CAN_RUN_TESTS": "true" if perms.get("test") else "false"},
-           "%s: the implementer's flags are derived, strings, and nothing else" % name)
+            good &= g.get("if") == "steps.targets.outputs.filled == 'true'"
+            good &= set(g) <= {"name", "if", "run", "working-directory", "uses", "with"}
+        expect(good, "%s: the gate steps in %s parse back to exactly the config's values" % (name, path))
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac

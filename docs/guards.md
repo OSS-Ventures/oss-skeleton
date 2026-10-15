@@ -23,8 +23,7 @@ The remote layer, on the host: the server refuses what a client was
 never made to check. The local `.githooks/` guard stops a commit or push to
 `main` only on a clone where `core.hooksPath` is set (AGENTS.md § Setup), and
 `--no-verify` skips it. Branch protection is what holds on the server side
-whatever the client, so every project sets it, with or without the autonomous
-lane. It is configured on the host, not in this repo, so no suite here checks it.
+whatever the client, so every project sets it, with or without Maestro. It is configured on the host, not in this repo, so no suite here checks it.
 
 Required, and it must be configured rather than merely switched on:
 
@@ -42,9 +41,6 @@ reports success, skipping the install and `make all` steps while `make
 gate-ready` says the gate is unfilled (AGENTS.md § Gate), so it is not a permanently red required check. It
 starts gating the moment the project fills its targets in, with no change to the
 protection rule.
-
-The lane adds a few lane-specific points: `docs/agent-loop.md` § Branch
-protection.
 
 ## The permission matcher
 
@@ -219,10 +215,7 @@ give the wrong decision on its probes. It evaluates the rules file itself, so th
 check runs where `codex` is not installed, CI included, and also asks
 `codex execpolicy check` when it is; the two must agree. It reads every
 argument of a rule as a literal, so a rule with a computed argument is refused,
-whether or not Codex would accept it: a file Codex cannot load must not pass. **The lane's grants
-cannot collide with them**: the renderer refuses a `command_permissions` prefix
-an ask entry covers, since an unattended session denies an ask and the command
-would be granted and never runnable.
+whether or not Codex would accept it: a file Codex cannot load must not pass.
 
 **What it does not cover**, by design, because no permission rule can:
 
@@ -371,7 +364,7 @@ and for a secret file it is the human's prompt.
 
 ## The fold
 
-The secret-file check and the agent lane's write boundary compare names after
+The secret-file check and the write boundary compare names after
 the same fold: **NFKC, then Unicode casefold**. An ASCII `tr` was one
 filesystem short — APFS folds case the Unicode way, opening a name spelled with
 `ſ` as if it were `s`, the Kelvin sign as `k` and the `ﬆ` ligature as `st`, so
@@ -380,36 +373,31 @@ keeps apart, fullwidth letters among them: an over-block, on purpose, in the
 direction a guard should err. Both suites pin the other half too — a name that
 merely resembles a protected one stays allowed.
 
-The two guards differ on what happens without `python3`, deliberately:
+The two guards differ on what happens when Python is unavailable, deliberately:
 
 - **The hook falls back to ASCII `tr`**, keeping its fail-open posture: ASCII
   case spellings stay blocked, **Unicode spellings are not**. A broken guard
   must not brick a session.
-- **The write boundary fails closed** and refuses the whole patch. It is the
-  lane's write boundary in CI, where a fallback would let every Unicode
-  spelling of the deny core through.
+- **The write boundary fails closed** (exit 2): it is a Python script, and with
+  no `python3`, or no PyYAML to read `.maestro.yml`, it answers with an error,
+  never a pass; it is `/specify`'s check of what Maestro would refuse, and a
+  fallback would let every Unicode spelling of the deny core through. Its fold
+  is Maestro's, which adds to the one above: default-ignorable code points are
+  dropped before and after the NFKC and casefold.
 
-The boundary also reads `.github/agent-denied-names`, a project-owned list of
-names refused at any depth. Its grammar, its fail-closed parsing and why it is
-read from beside the script are in `docs/agent-loop.md` § The write boundary,
-and why the patch is never applied to the worktree.
-
-The lane's epic planner, `.github/agent-plan-epic`, through the brief parser
-`.github/agent-issue-brief` it loads, compares under the same fold when it
-decides that two lots' `### Owns` entries overlap and that an entry names an
-integrator path, so two spellings of one file on a case-insensitive clone
-are one claim. What the boundary would refuse it does
-not re-derive: it runs the boundary itself over each lot's declared paths
-(`docs/agent-loop.md` § Epic mode). It folds a claim the same way before
-comparing it with any lot's `### Owns`, the integrator paths and the reserved
-paths of a lot still due. `.github/agent-migration-check` folds too: a patch
-path that spells a configured migration directory another way is refused
+The boundary reads `deny_paths` from `.maestro.yml`, the one list a project
+keeps (`docs/agent-loop.md` § The write boundary). `.github/scripts/spec-audit`,
+through the brief parser `.github/agent-issue-brief` it loads, compares under the
+same fold when it decides that two lots' `### Owns` entries overlap and that an
+entry names an integrator path, so two spellings of one file on a
+case-insensitive clone are one claim (`docs/agent-loop.md` § Epic mode). `.github/agent-migration-check` folds too: a
+patch path that spells a configured migration directory another way is refused
 (`docs/agent-loop.md` § Append-only migration directories).
 
 ## `python3` runs isolated
 
 **Every `python3` a guard runs is `python3 -I`.** Plain `-c` puts the working
-directory first on `sys.path`, and in the agent lane that directory is a
+directory first on `sys.path`, and in a Maestro run that directory is a
 checkout the model can write: a planted `shlex.py` or `unicodedata.py` ran
 inside the hook, with the model credential in its environment, and flipped
 `rm -rf /` to allowed. The hook suite plants both and pins that neither runs;
