@@ -210,14 +210,19 @@ run_pair "both providers are pinned with a version constraint" check_provider_pi
   '/source +=.*integrations\/github/{n;d;}'
 
 # `terraform test` with mock providers renders the real attribute_condition and
-# compares it to the expected string; it needs the providers installed, so it runs
-# only after the example's init succeeded (same network condition).
+# compares it to the expected string; it inits and tests the module copy itself, so
+# it needs the module directory and the provider registry, and no example root.
 tftest_in() { # dir : init + test the module copy in dir; 0 when the test passes
   terraform -chdir="$1" init -input=false -no-color >/dev/null 2>&1 &&
     terraform -chdir="$1" test -no-color >/dev/null 2>&1
 }
 run_tftest() {
-  local dir="$SCRATCH/$MODULE_REL" mut name expr
+  local dir="$SCRATCH/$MODULE_REL" mut name expr out
+  if ! out=$(terraform -chdir="$dir" init -input=false -no-color 2>&1) && is_transport_error <<<"$out"; then
+    SKIP=$((SKIP + 1))
+    echo "skip terraform init could not reach the provider registry: terraform test and its mutants did not run"
+    return
+  fi
   if tftest_in "$dir"; then ok "terraform test: the WIF condition renders exactly"; else bad "terraform test: the WIF condition"; fi
   for name in 'join by ||' 'parentheses removed' 'lifecycle ref dropped'; do
     case $name in
@@ -256,18 +261,21 @@ fi
 
 if ! command -v terraform >/dev/null 2>&1; then
   SKIP=$((SKIP + 1))
-  echo "skip terraform is not on PATH: fmt, init and validate did not run"
+  echo "skip terraform is not on PATH: fmt, init, validate and terraform test did not run"
 else
   if terraform fmt -check -recursive "$ROOT/terraform" >/dev/null; then ok "terraform fmt -check"; else bad "terraform fmt -check"; fi
 
+  SCRATCH="$TMPROOT/scratch"
+  mkdir -p "$SCRATCH/terraform/modules" "$SCRATCH/terraform/examples"
+  cp -R "$ROOT/$MODULE_REL" "$SCRATCH/terraform/modules/"
+  rm -rf "$SCRATCH/$MODULE_REL/.terraform" "$SCRATCH/$MODULE_REL/.terraform.lock.hcl"
+
+  # The example root is skeleton-only, absent in a project: only its init and
+  # validate depend on it. The module's own terraform test runs either way.
   if [ ! -d "$ROOT/$EXAMPLE_REL" ]; then
     SKIP=$((SKIP + 1))
-    echo "skip $EXAMPLE_REL is skeleton-only and absent here: init and validate did not run"
+    echo "skip $EXAMPLE_REL is skeleton-only and absent here: the example root's init and validate did not run"
   else
-    SCRATCH="$TMPROOT/scratch"
-    mkdir -p "$SCRATCH/terraform/modules" "$SCRATCH/terraform/examples"
-    cp -R "$ROOT/$MODULE_REL" "$SCRATCH/terraform/modules/"
-    rm -rf "$SCRATCH/$MODULE_REL/.terraform" "$SCRATCH/$MODULE_REL/.terraform.lock.hcl"
     cp -R "$ROOT/$EXAMPLE_REL" "$SCRATCH/terraform/examples/"
     rm -rf "$SCRATCH/$EXAMPLE_REL/.terraform"
     if out=$(terraform -chdir="$SCRATCH/$EXAMPLE_REL" init -backend=false -input=false -no-color 2>&1); then
@@ -276,15 +284,15 @@ else
       else
         bad "terraform validate"
       fi
-      run_tftest
     elif is_transport_error <<<"$out"; then
       SKIP=$((SKIP + 1))
-      echo "skip terraform init could not reach the provider registry: validate did not run"
+      echo "skip terraform init could not reach the provider registry: the example root's validate did not run"
     else
       bad "terraform init"
       echo "$out" | tail -10
     fi
   fi
+  run_tftest
 fi
 
 echo "preview-terraform: $PASS passed, $FAIL failed, $SKIP skipped"

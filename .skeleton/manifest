@@ -12,8 +12,9 @@
 #   file has none yet and replaced where it is after that.
 # A trailing slash or a glob expands to every tracked file it matches; seeded
 # and the generated kinds win over an owned pattern that also matches.
-# `skeleton-only <path>`: tracked in the skeleton, never shipped, never locked:
-#   the skeleton's own decision history, which a project keeps its own of.
+# `skeleton-only <path>`: tracked in the skeleton, never shipped, never locked,
+#   never shipped to a project. Members today: the decision history (a project
+#   keeps its own) and the preview example root.
 # AGENTS.md is handled apart: only its marked block is the skeleton's.
 
 owned .skeleton/
