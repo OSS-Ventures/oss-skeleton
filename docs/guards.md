@@ -444,8 +444,8 @@ credential file, because whatever a command prints lands in the transcript. Two
 were removed for failing it: a nudge that docs precede review, and a formatter
 resolving `prettier` and friends from `PATH` — a globally-installed formatter
 disagreeing with the version a project pins is diff churn, which is why
-formatting belongs in `make lint` or `.githooks/pre-commit`, where the pinned
-tool runs.
+formatting belongs in `make lint` or the project's `.githooks/pre-commit.local`,
+where the pinned tool runs.
 
 **A guard that fires on prose fires hardest on whoever is documenting the rule,
 and what it teaches is rewording rather than compliance.** That is why the Bash
