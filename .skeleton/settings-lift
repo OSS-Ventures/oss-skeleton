@@ -1,0 +1,23 @@
+# The required `permissions.deny` entries this project lifts: one exact entry
+# per line, spelled as in .skeleton/required-settings.json; blank lines and lines
+# starting with `#` are ignored. Nothing is lifted while this holds only comments.
+#
+# A lift is this project's decision that the path is safe to Read — say why in a
+# comment above the line. For example, a project that tracks non-secret
+# terraform/envs/*/terraform.tfvars lifts:
+#
+#   Read(//**/*.tfvars)
+#
+# A lift is as wide as its entry: `Read(//**/*.tfvars)` is filesystem-absolute and
+# glob-wide, so it opens Read of every *.tfvars on this machine, *.auto.tfvars
+# included — which docs/terraform.md tells projects to keep local, where a secret
+# is most likely to sit. Lift it only knowing that.
+#
+# The sync adds every required deny except these, prints each lifted entry on
+# every run, and refuses a line that is not exactly a required deny entry. This
+# file must be a regular file, never a symlink or under one, and an entry line
+# is printable ASCII only.
+# `sync --check` counts a lifted entry as satisfied and `make doctor` lists it.
+# An entry .claude/settings.json already holds stays until it is deleted by hand.
+# Only deny entries lift: never an ask rule, an allow rule or a hook, and the
+# secret-dump guard (docs/secret-dump-guard.md) is a separate layer this does not touch.

@@ -13,10 +13,10 @@ bounds it states rather than leaves to be discovered.
 | ---- | --------- | -------------- |
 | **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, the repository checks in `.github/scripts/`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream. An owned directory's files overwrite a project's files of the same path; the project's other files there are left alone |
 | **rendered** — `gate.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
-| **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is reordered or removed, except an entry named in `retired.allow`, which the sync prints when it removes it | the project's, beside the skeleton's required entries |
+| **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is reordered or removed, except an entry named in `retired.allow`, which the sync prints when it removes it; a required `permissions.deny` entry the project lists in `.skeleton/settings-lift` is not added (§ Lifting a required deny) | the project's, beside the skeleton's required entries |
 | **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced — the Codex form of the `Bash` entries the skeleton requires in `settings.json` — and the sync refuses when that would drop a forbidden or prompt rule put inside it | everything below the block |
 | **merged-gitignore** — `.gitignore` | the block of `.skeleton/required-gitignore`, between `# oss-skeleton:gitignore:begin` and `# oss-skeleton:gitignore:end` — markers of its own, so a section of the project's between generic `skeleton:` markers stays its own — is replaced where it is; a file without one gets it appended after its last line, every line of its own left in place; an absent file becomes the block alone | every line outside the block |
-| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.github/agent-migrations`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; listed for a hand diff when the skeleton's copy differs — `.skeleton/project.json` only while the skeleton's renderer refuses it, since a filled one differs from the skeleton's by design, and the `Makefile` as § The bounds says | the project's |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/settings-lift`, `.github/agent-migrations`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; listed for a hand diff when the skeleton's copy differs — `.skeleton/project.json` only while the skeleton's renderer refuses it, since a filled one differs from the skeleton's by design, and the `Makefile` as § The bounds says | the project's |
 | **skeleton-only** — the skeleton's own decision history (its decisions archive file and the one-file-per-decision directory beside it) | never shipped, never locked, and it wins over an owned or seeded pattern that also matches. A copy the project already holds goes when its bytes match any version the skeleton shipped — the synced commit, an earlier commit touching the path, or the lock's — so a template copy made at an older commit, which has no lock, goes too; a file matching none stays and is printed as matching no version the skeleton shipped. After the removals the sync prints one line telling the project to check its own files for references to the removed paths (an old README linking the removed decisions file, say) | the project's own history under those paths, untouched |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
@@ -198,6 +198,46 @@ because `--check` refuses to judge a file outside the repository. A
 skeleton-deleted file is removed only when it is tracked here and still holds
 the skeleton's bytes.
 
+## Lifting a required deny
+
+A project that knows a path is safe, such as tracked non-secret variable files,
+lifts the skeleton's `Read` deny for it in `.skeleton/settings-lift`, a seeded
+file: one exact entry per line, blank lines and `#` lines ignored, shipped
+holding only a header comment (which lifts nothing).
+
+```text
+# non-secret, tracked: the per-environment variable files
+Read(//**/*.tfvars)
+```
+
+- **Only a required `permissions.deny` entry lifts.** Never an ask or allow
+  entry, never a hook, so the hook registrations and the infrastructure ask rules
+  have no escape hatch. A line that is not exactly one of the required deny
+  entries refuses the sync (`make harness` fails on it through `--check`), writing
+  nothing, so a typo cannot silently lift nothing.
+- **A lift is as wide as its entry.** `Read(//**/*.tfvars)` is
+  filesystem-absolute and glob-wide: lifting it opens `Read` of every `*.tfvars`
+  on the machine, `*.auto.tfvars` included, which `docs/terraform.md` tells
+  projects to keep local and where a secret is most likely to sit. Each report
+  line says so: `(applies to every matching path on this machine)`.
+- **The lift file is read as a regular file only.** A symlink, a link on its
+  path or a non-regular file is refused by the sync, `sync --check` and `make
+  doctor` before it is read, naming the path and never its content. The file
+  splits on newlines only, an entry line outside printable ASCII is refused, and
+  a refused line is named by number, its text repeated only when it is shaped
+  like a permission entry.
+- **The lift is visible.** Every sync prints `lifted by .skeleton/settings-lift:
+  <entry>` for each, `sync --check` counts a lifted entry as satisfied, and
+  `make doctor` prints a `·` line for each.
+- **It only stops the entry being added.** One `.claude/settings.json` already
+  holds stays until the project deletes it by hand — the sync and `make doctor`
+  say `lifted, but still held in .claude/settings.json — delete it by hand to
+  take effect` — and the secret-dump guard
+  (`docs/secret-dump-guard.md`) is a separate layer that a lift does not touch.
+- **Codex has no counterpart.** The skeleton's block of
+  `.codex/rules/default.rules` carries `Bash` rules only, no `Read` deny, so
+  there is nothing to lift there.
+
 ## The lock and `--check`
 
 The sync writes `.skeleton/lock`: the skeleton commit, and per owned file and
@@ -211,8 +251,8 @@ changed here — the edit the next sync would silently revert:
 - an owned file or the `AGENTS.md` block edited;
 - a rendered output that is not what `project.json` renders, or whose mode
   changed;
-- `.claude/settings.json` missing or altering a required entry, or setting
-  `disableAllHooks`;
+- `.claude/settings.json` missing or altering a required entry the project has
+  not lifted (§ Lifting a required deny), or setting `disableAllHooks`;
 - the Codex block differing from the upstream copy;
 - the `.gitignore` block missing, or differing from
   `.skeleton/required-gitignore`.
