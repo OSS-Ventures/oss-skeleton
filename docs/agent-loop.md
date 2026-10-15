@@ -140,8 +140,9 @@ pull request's `Closes` list and an epic finished by hand.
 
 `make spec-check issue=<n>` runs the filing audit of the `specify` skill on an
 issue already filed, before labelling it or after a hand edit; it is read-only.
-An epic has every lot it names audited in one `spec-audit` call, so cross-lot
-overlap is seen; any other issue is audited as a single lot, and the boundary
+An epic has every open lot it names audited in one `spec-audit` call, so cross-lot
+overlap is seen (a closed lot is skipped, as Maestro skips it, though the epic's
+structural checks still read every task); any other issue is audited as a single lot, and the boundary
 above is run over its owned paths. It reads `.maestro.yml` at `HEAD`, so run it
 from the default branch as Maestro will build it, or pass `ref=<commit>` to read
 another commit's tree and `.maestro.yml`. Every refusal line is `spec-check: #<n>:

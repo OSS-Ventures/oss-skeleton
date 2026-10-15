@@ -52,9 +52,9 @@ def gh(*args):
 
 
 def fetch(number):
-    """(title, body); a `null` body reads as empty, which the audit then refuses as a lot with no Owns."""
-    issue = json.loads(gh("issue", "view", str(number), "--json", "number,title,body"))
-    return issue.get("title") or "", issue.get("body") or ""
+    """(title, body, state); a `null` body reads as empty, which the audit then refuses as a lot with no Owns."""
+    issue = json.loads(gh("issue", "view", str(number), "--json", "number,title,body,state"))
+    return issue.get("title") or "", issue.get("body") or "", str(issue.get("state") or "").upper()
 
 
 def sub_issues(slug, number):
@@ -115,18 +115,20 @@ def epic_problems(slug, number, body, tasks, subs, foreign):
 
 
 def classify(slug, number, title, body):
-    """(the lots to audit as {number: body}, refusals as (number, code, message), the epic's task hints).
+    """(the open lots to audit as {number: body}, refusals as (number, code, message), the epic's task hints).
     The predicate is Maestro's epic route, its owner: an issue is an epic when it has sub-issues, foreign
     ones included, or is titled `epic:` with a readable task line. Any other issue is one lot, its own,
     whatever its Tasks list says; an `epic:` title with no task line is refused, where Maestro would
-    quietly build it as a single issue."""
+    quietly build it as a single issue. Only an epic's open lots are audited, since Maestro skips closed ones;
+    the structural refusals cover every task, closed included."""
     subs, foreign = sub_issues(slug, number)
     tasks = list(brief.task_hints(body))
     if not (subs or foreign or title.lower().startswith("epic:")):
         return {number: body}, [], {}
     problems = [(number, code, message) for code, message in epic_problems(slug, number, body, tasks, subs, foreign)]
     lots = [n for n in tasks if n != number and (not (subs or foreign) or n in subs)]
-    return {n: fetch(n)[1] for n in lots}, problems, brief.task_hints(body)
+    fetched = {n: fetch(n) for n in lots}
+    return {n: got[1] for n, got in fetched.items() if got[2] != "CLOSED"}, problems, brief.task_hints(body)
 
 
 ENV_LINE = re.compile(r"^spec-audit: ([a-z0-9-]+): (.*)$")
@@ -266,7 +268,7 @@ def main(args):
     try:
         sha = resolve_ref(ref) if ref is not None else "HEAD"
         slug = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
-        title, body = fetch(number)
+        title, body, _state = fetch(number)
         lots, refusals, hints = classify(slug, number, title, body)
         warnings = []
         if lots:

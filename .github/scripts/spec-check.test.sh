@@ -24,6 +24,7 @@ cat > "$BIN/gh" <<'GH'
 # Fake gh, keyed on its arguments: `issue view N` prints $FIX/N.md as JSON (title from N.title, a null
 # body when N.null exists), `api .../issues/N/sub_issues` prints N.subs (default []), wrapped as
 # --slurp wraps pages; `issue list` prints $FIX/open-lots.json (default []), and fails when list.fail exists;
+# N.state sets the state (default OPEN);
 # $FIX/fail makes every call fail.
 [ -e "$FIX/fail" ] && { echo "gh: boom" >&2; exit 1; }
 case "$1 $2" in
@@ -37,7 +38,7 @@ def read(name, default):
     try: return open(os.path.join(fix, name)).read().strip()
     except OSError: return default
 body = None if os.path.exists(os.path.join(fix, n + ".null")) else open(os.path.join(fix, n + ".md")).read()
-print(json.dumps({"number": int(n), "title": read(n + ".title", "t"), "body": body}))' "$3" "$FIX" ;;
+print(json.dumps({"number": int(n), "title": read(n + ".title", "t"), "body": body, "state": read(n + ".state", "OPEN")}))' "$3" "$FIX" ;;
   "api "*) n=$(printf '%s' "${!#}" | sed -n 's#.*/issues/\([0-9]*\)/sub_issues.*#\1#p')
     [ -n "$n" ] || exit 1
     subs=$( [ -f "$FIX/$n.subs" ] && cat "$FIX/$n.subs" || echo '[]')
@@ -245,6 +246,17 @@ check "a boundary exiting 1 is a refusal" eq "$RC" 1
 check "…under that lot's number" has "#20: boundary-refuses: the write boundary refuses"
 cp "$HERE/../agent-write-boundary" "$STUB/.github/"
 unset SCRIPT
+
+echo "spec-check: only an epic's open lots are audited"
+reset; lot 11 'src/a.py' '- exists: `gone_symbol` in `src/a.py`'; lot 12 'src/b.py' ''; epic 10 yes; echo CLOSED > "$FIX/11.state"; run 10
+check "a closed lot with a stale exists seam is not audited" eq "$RC" 0
+check "…and no seam refusal is printed" lacks "seam-symbol-missing"
+echo OPEN > "$FIX/11.state"; run 10
+check "the same stale seam on an open lot is still refused" eq "$RC" 1
+check "…under that lot" has "^spec-check: #11: seam-symbol-missing"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; echo CLOSED > "$FIX/11.state"
+printf '[{"number":12,"repository_url":"https://api.github.com/repos/acme/widgets"}]' > "$FIX/10.subs"; run 10
+check "a closed task that is not a sub-issue is still refused" has "^spec-check: #10: task-not-sub-issue: "
 
 echo "spec-check: every refusal carries a stable code"
 reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 no; run 10
