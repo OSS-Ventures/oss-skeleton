@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all help doctor gate-ready harness harness-linux skeleton-render lot lot-list lot-remove check-docs check-actions
+.PHONY: all gate-shard gate-targets help doctor gate-ready harness harness-linux skeleton-render lot lot-list lot-remove check-docs check-actions
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -69,6 +69,43 @@ all:
 	@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)
 	@printf '\033[32mgate: all steps passed\033[0m\n'
 
+# One shard of the gate: gate.yml's gate-shard legs each run a slice of what
+# `all` runs. The slice arrives in the environment, never on the command line:
+# a command-line variable travels on to every recursive make through
+# MAKEFLAGS, where a target of the gate would see it, and `unexport` keeps the
+# environment copy from reaching them too. Every word must be one of PARALLEL's
+# own, so a leg can only run what `all` would, and each at most once.
+# GNU make (3.81 and 4.x) reports an unset variable `unexport` names as origin `file`, so an
+# empty one is the unset case and only a non-empty `file` value is a Makefile assignment.
+# Under `make -e` the environment's value wins over a Makefile assignment and the origin
+# is `environment override` (hence `firstword`), which is the matrix's value and is accepted.
+unexport SKELETON_GATE_TARGETS
+SHARD_EMPTY = SKELETON_GATE_TARGETS is empty: gate-shard runs the targets a shard of project.json lists — AGENTS.md § Gate
+SHARD_ORIGIN = SKELETON_GATE_TARGETS came from $(origin SKELETON_GATE_TARGETS), not the environment: a command-line value reaches every recursive make, and a Makefile or override assignment beats what the matrix handed over — set it in the environment only — AGENTS.md § Gate
+SHARD_NOT_PLAIN = SKELETON_GATE_TARGETS holds a word that is not a plain target name, or names all — AGENTS.md § Gate
+SHARD_UNKNOWN = SKELETON_GATE_TARGETS names targets PARALLEL does not list: $(filter-out $(PARALLEL),$(SKELETON_GATE_TARGETS)) — a shard runs only what make all would, AGENTS.md § Gate
+SHARD_REPEATED = SKELETON_GATE_TARGETS lists a target twice — AGENTS.md § Gate
+SHARD_PROBLEM = $(if $(or $(filter-out environment undefined file,$(firstword $(origin SKELETON_GATE_TARGETS))),$(and $(filter file,$(origin SKELETON_GATE_TARGETS)),$(strip $(SKELETON_GATE_TARGETS)))),$(SHARD_ORIGIN),$(if $(strip $(SKELETON_GATE_TARGETS)),$(if $(or $(call not_plain,$(SKELETON_GATE_TARGETS)),$(filter all,$(SKELETON_GATE_TARGETS))),$(SHARD_NOT_PLAIN),$(if $(filter-out $(PARALLEL),$(SKELETON_GATE_TARGETS)),$(SHARD_UNKNOWN),$(if $(filter-out $(words $(SKELETON_GATE_TARGETS)),$(words $(sort $(SKELETON_GATE_TARGETS)))),$(SHARD_REPEATED)))),$(SHARD_EMPTY)))
+need_shard = $(if $(SHARD_PROBLEM),@printf '%s\n' '$(subst ','\'',$(SHARD_PROBLEM))' >&2; exit 1)
+
+## gate-shard: one shard of the gate — the targets SKELETON_GATE_TARGETS names (a
+## subset of PARALLEL, set in the environment), run in parallel as `all` runs them
+gate-shard:
+	$(need_parallel)
+	$(need_fresh)
+	$(need_shard)
+	@# env -u: a project that re-exports the selector after including this file must not hand it to the targets
+	@SKELETON_IN_GATE=1 env -u SKELETON_GATE_TARGETS $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(SKELETON_GATE_TARGETS)
+	@printf '\033[32mgate: the shard passed\033[0m\n'
+
+## gate-targets: write PARALLEL's targets, one per line, to the file SKELETON_GATE_OUT
+## names — a file, never stdout, which a Makefile printing while it is parsed would
+## contaminate. gate-partition holds project.json's shards to it.
+gate-targets:
+	$(need_parallel)
+	@test -n "$$SKELETON_GATE_OUT" || { echo 'SKELETON_GATE_OUT is not set: name the file gate-targets writes — AGENTS.md § Gate' >&2; exit 1; }
+	@printf '%s\n' $(PARALLEL) > "$$SKELETON_GATE_OUT"
+
 ## gate-ready: exit 0 when every target `all` runs is filled in. CI asks this
 ## before running the gate, so a skeleton's placeholders do not read as a failure
 ## and a configured project's gate cannot be skipped by an unrelated placeholder.
@@ -83,12 +120,12 @@ gate-ready:
 # project's own CLAUDE.md without it leaves every rule unloaded, silently.
 # The rule, a symlink to AGENTS.md included, is .github/scripts/claude-md-imports.
 CLAUDE_MD_PROBLEM = CLAUDE.md is missing or does not import @AGENTS.md — Claude Code never loads this repo's rules: add a line holding @AGENTS.md to it (AGENTS.md § Which agents this supports)
-# A filled gate whose CI runner installs nothing: gate.yml's gate job runs
-# `make all` after project.json's base and gate profiles alone (Maestro's own
+# A filled gate whose CI runner installs nothing: each gate job of gate.yml (the
+# one `make all` job, or every shard's leg) runs after project.json's base and gate profiles alone (Maestro's own
 # gate runs .maestro.yml's gate.setup, then gate.command). Exit 3 when both are empty; a project.json missing or not the
 # schema raises, exits 1 and says nothing here — make harness reports it.
 NO_GATE_TOOLCHAIN = { python3 -c 'import json, sys; p = json.load(open(".skeleton/project.json"))["toolchain"]["profiles"]; sys.exit(0 if p.get("base") or p.get("gate") else 3)' 2>/dev/null; [ $$? -ne 3 ]; }
-NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json's base and gate profiles are empty: CI runs make all on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (AGENTS.md § Port the skeleton into a project)
+NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json's base and gate profiles are empty: CI runs the gate on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (AGENTS.md § Port the skeleton into a project)
 
 # DOCTOR_HOOK runs as its own `sh -c` program, single-quoted here, so a
 # one-line hook that does not parse fails alone and a `set -e` in it holds. A
@@ -183,6 +220,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/maestro-config-check.test.sh" \
 	"python3 .github/scripts/maestro-config-check" \
 	"python3 -I .github/scripts/check-doc-links.py" \
+	"python3 -I .github/scripts/gate-partition" \
 	"bash .claude/bin/docs-check"
 
 # What launches the entries: overridable so a test can count them without

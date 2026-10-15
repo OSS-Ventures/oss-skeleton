@@ -3,10 +3,10 @@ not-json	invalid JSON: Expecting property name
 nan-constant	invalid JSON: `NaN` is not JSON
 duplicate-key	invalid JSON: duplicate key `version`
 top-not-object	(top level): must be an object
-version-missing	version: `version` must be the integer 2
-version-wrong	version: `version` must be the integer 2
-version-bool	version: `version` must be the integer 2
-version-string	version: `version` must be the integer 2
+version-missing	version: `version` must be the integer 3
+version-wrong	version: `version` must be the integer 3
+version-bool	version: `version` must be the integer 3
+version-string	version: `version` must be the integer 3
 unknown-top-key	(top level): unknown key `extra`
 unknown-profile	toolchain.profiles: unknown key `deploy`
 unknown-toolchain-key	toolchain: unknown key `extra`
@@ -71,6 +71,7 @@ with-key-case-duplicate	toolchain.profiles.base[2].with: `with` keys 'Node-Versi
 with-on-run-step	toolchain.profiles.base[2]: unknown key `with`
 run-step-sha	toolchain.profiles.base[2]: unknown key `sha`
 version-1	version: `version` 1 is the retired lane's schema: run the skeleton's `.skeleton/sync`, or `.skeleton/render migrate --config P`
+version-2	version: `version` 2 is the previous schema: run the skeleton's `.skeleton/sync`, or `.skeleton/render migrate --config P`
 command-permissions-top	(top level): unknown key `command_permissions`
 profile-implementer	toolchain.profiles: unknown key `implementer`: the retired lane's profile
 profile-opencode	toolchain.profiles: unknown key `opencode`: the retired lane's profile
@@ -88,3 +89,30 @@ cache-default-node5	toolchain.profiles.base[2].uses: `actions/setup-node` turns 
 cache-default-node-untagged	toolchain.profiles.gate[0].uses: `actions/setup-node` turns on a cache by default, refused in a profile the gate job runs unless the step sets `package-manager-cache: "false"`
 cache-default-case-duplicate	toolchain.profiles.gate[0].with: `with` keys 'PACKAGE-MANAGER-CACHE' and 'package-manager-cache' differ only by case: an action reads its inputs case-insensitively
 cache-default-uv	toolchain.profiles.base[2].uses: `astral-sh/setup-uv` turns on a cache by default, refused in a profile the gate job runs unless the step sets `enable-cache: "false"`
+runs-on-not-allowed	runs_on: `ubuntu-20.04` is not an allowed runner label (ubuntu-latest, ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm)
+runs-on-self-hosted	runs_on: `self-hosted` is not an allowed runner label (ubuntu-latest, ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm)
+runs-on-case	runs_on: `Ubuntu-Latest` is not an allowed runner label (ubuntu-latest, ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm)
+runs-on-not-string	runs_on: must be a string
+shards-not-list	shards: must be a list
+shards-empty	shards: must hold at least one shard
+shards-too-many	shards: holds 65 shards, more than the 64 a gate may split into
+shard-not-object	shards[1]: must be an object
+shard-unknown-key	shards[0]: unknown key `profiles`
+shard-name-missing	shards[0]: `name` is required
+shard-targets-missing	shards[0]: `targets` is required
+shard-name-not-string	shards[0].name: must be a string
+shard-name-uppercase	shards[0].name: 'Web' must match [a-z0-9][a-z0-9-]{0,29}
+shard-name-leading-dash	shards[0].name: '-web' must match [a-z0-9][a-z0-9-]{0,29}
+shard-name-empty	shards[0].name: '' must match [a-z0-9][a-z0-9-]{0,29}
+shard-name-too-long	shards[0].name: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' must match [a-z0-9][a-z0-9-]{0,29}
+shard-name-duplicate	shards[1].name: `web` is already the name of shards[0]
+shard-targets-not-list	shards[0].targets: must be a list
+shard-targets-empty	shards[0].targets: must hold at least one target
+shard-target-not-string	shards[0].targets[1]: must be a string
+shard-target-path	shards[0].targets[0]: 'web/lint' is not a plain target name
+shard-target-flag	shards[0].targets[0]: '-k' is not a plain target name
+shard-target-assignment	shards[0].targets[0]: 'X=1' is not a plain target name
+shard-target-space	shards[0].targets[0]: 'lint types' is not a plain target name
+shard-target-all	shards[1].targets[0]: `all` is refused
+shard-target-duplicate-in-shard	shards[0].targets[1]: `lint` is already listed in shards[0].targets
+shard-target-duplicate-across	shards[1].targets[0]: `lint` is already listed in shards[0].targets

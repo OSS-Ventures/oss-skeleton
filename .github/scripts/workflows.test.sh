@@ -35,6 +35,16 @@ GITHUB_TOKEN_USE = re.compile(r"(?<![\w.-])github\b\s*(?:\.\s*token\b|\[\s*(['\"
 READY_IF = "steps.targets.outputs.filled == 'true'"
 GATE_READY_BRANCH = "if not_ready=$(make -s gate-ready 2>&1); then"
 READ_VERIFIER = "bash .github/scripts/verify-action-pins.sh --require-resolution"
+RUNNERS = {"ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04-arm"}
+UNSHARDED_JOBS = {"harness", "gate", "action-pins"}
+SHARDED_JOBS = {"harness", "gate-shard", "gate", "action-pins"}
+LEG_ENV = {"SKELETON_GATE_TARGETS": "${{ matrix.targets }}"}
+AGGREGATE_ENV = {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"}
+AGGREGATE_BRANCH = 'if [ "$SHARDS_RESULT" != success ]; then'
+# The names a branch protection can require: each is the name of gate.yml's job of that id (`gate` is the
+# one verdict job, the aggregator once sharded), and one job of one workflow, repo-wide.
+REQUIRED_JOBS = {"harness": "make harness", "gate": "make all", "action-pins": "action pins"}
+REQUIRED_NAMES = tuple(REQUIRED_JOBS.values())
 CACHE_INPUTS = ("cache", "cache-dependency-path")
 # action -> (input turning its default cache off, first major whose default is on; None: every one)
 DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("package-manager-cache", 5),
@@ -111,8 +121,12 @@ def gate_problems(path, pin_tags=None):
         bad.append("an action is not pinned to a commit SHA")
     if wf.get("permissions") != {"contents": "read"} or any("permissions" in (j or {}) for j in jobs.values()):
         bad.append("permissions are not contents: read, or a job widens them")
-    if set(jobs) != {"harness", "gate", "action-pins"}:
-        bad.append("jobs are not exactly harness, gate and action-pins")
+    if set(jobs) not in (UNSHARDED_JOBS, SHARDED_JOBS):
+        bad.append("jobs are not exactly harness, gate and action-pins, or harness, gate-shard, gate and action-pins")
+    sharded = "gate-shard" in jobs
+    labels = {str((j or {}).get("runs-on")) for j in jobs.values()}
+    if len(labels) != 1 or not labels <= RUNNERS:
+        bad.append("the jobs do not all run on one GitHub-hosted runner label of ubuntu-latest, ubuntu-24.04, ubuntu-22.04 and ubuntu-24.04-arm")
     if not secret_names(wf) <= {"GITHUB_TOKEN"}:
         bad.append("a secret other than GITHUB_TOKEN is referenced")
     holders = [(n, s) for n, j in jobs.items() for s in steps(j)
@@ -131,20 +145,67 @@ def gate_problems(path, pin_tags=None):
     if not any(norm(s.get("run", "")) == "make harness" and not {"if", "continue-on-error"} & set(s)
                for s in steps(jobs.get("harness"))):
         bad.append("the harness job has no step running exactly `make harness`")
-    gate_steps = steps(jobs.get("gate"))
+    leg = jobs.get("gate-shard" if sharded else "gate")
+    final = "make gate-shard" if sharded else "make all"
+    gate_steps = steps(leg)
     runs = [norm(s.get("run", "")) for s in gate_steps]
     targets = [i for i, s in enumerate(gate_steps) if s.get("id") == "targets"]
-    full = next((i for i, r in enumerate(runs) if r == "make all"), None)
+    full = next((i for i, r in enumerate(runs) if r == final), None)
     if len(targets) != 1 or GATE_READY_BRANCH not in runs[targets[0]]:
         bad.append("the `targets` step does not branch on the exit status of `make -s gate-ready`")
     elif full is None or targets[0] >= full:
-        bad.append("`make -s gate-ready` does not precede `make all`")
-    if not all(s.get("if") == READY_IF for s, r in zip(gate_steps, runs) if r == "make all"):
-        bad.append("`make all` does not run under the readiness condition")
-    for st in steps(jobs.get("gate")):
+        bad.append("`make -s gate-ready` does not precede `%s`" % final)
+    if not all(s.get("if") == READY_IF for s, r in zip(gate_steps, runs) if r == final):
+        bad.append("`%s` does not run under the readiness condition" % final)
+    for st in gate_steps:
         why = step_cache(st, pin_tags)
         if why:
             bad.append("the gate job caches (%s)" % why)
+    if sharded:
+        bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full))
+    return bad
+
+def shard_problems(leg, aggregate, leg_steps, runs, full):
+    """What the matrix of gate-shard legs and the `make all` aggregator owe beside the per-step rules."""
+    bad = []
+    strategy = (leg or {}).get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    include = matrix.get("include") if isinstance(matrix, dict) else None
+    names = [i.get("shard") for i in include] if isinstance(include, list) and all(isinstance(i, dict) for i in include) else None
+    if not (isinstance(strategy, dict) and set(strategy) == {"fail-fast", "matrix"} and strategy["fail-fast"] is False
+            and set(matrix) == {"include"} and include and names is not None
+            and all(set(i) == {"shard", "targets"} and isinstance(i["targets"], str) for i in include)
+            and len(set(names)) == len(names)):
+        bad.append("the gate-shard matrix is not fail-fast: false over an include of uniquely named shards, each with targets")
+    final = leg_steps[full] if full is not None else {}
+    if final.get("env") != LEG_ENV or set(final) != {"if", "run", "env"}:
+        bad.append("a gate-shard leg does not hand its targets over through env SKELETON_GATE_TARGETS alone")
+    if any("${{" in str(s.get("run", "")) for s in leg_steps):
+        bad.append("a gate-shard run script interpolates an expression")
+    if "make all" in runs:
+        bad.append("a gate-shard leg runs `make all`")
+    agg_steps = steps(aggregate)
+    if not (isinstance(aggregate, dict) and aggregate.get("name") == "make all" and aggregate.get("needs") == "gate-shard"
+            and aggregate.get("if") == "${{ always() }}"):
+        bad.append("the gate aggregator is not named make all, needing gate-shard, under if: ${{ always() }}")
+    if not (len(agg_steps) == 1 and agg_steps[0].get("env") == AGGREGATE_ENV and set(agg_steps[0]) <= {"name", "env", "run"}
+            and "${{" not in str(agg_steps[0].get("run", "")) and AGGREGATE_BRANCH in norm(agg_steps[0].get("run", ""))
+            and norm(agg_steps[0].get("run", "")).endswith("exit 1 fi")):
+        bad.append("the gate aggregator does not fail unless every shard succeeded, reading the result through env")
+    return bad
+
+def name_problems(directory):
+    """Repo-wide: each name a branch protection can require is one job's, in one workflow."""
+    seen = {}
+    for wf_path in sorted(Path(directory).glob("*.y*ml")):
+        for job_id, job in jobs_of(load(wf_path)).items():
+            seen.setdefault(str((job or {}).get("name", job_id)), []).append("%s:%s" % (wf_path.name, job_id))
+    bad = ["`%s` names %s" % (n, ", ".join(where)) for n, where in seen.items() if len(where) > 1]
+    bad += ["`%s` names no job" % n for n in REQUIRED_NAMES if n not in seen]
+    gate_jobs = jobs_of(load(Path(directory) / "gate.yml")) if (Path(directory) / "gate.yml").is_file() else {}
+    for job_id, required in REQUIRED_JOBS.items():
+        if str((gate_jobs.get(job_id) or {}).get("name")) != required:
+            bad.append("gate.yml's job `%s` is not named `%s`" % (job_id, required))
     return bad
 
 def workflow_perm_problems(directory):
@@ -177,7 +238,7 @@ P_CONCURRENCY = "declares a concurrency group"
 P_CHECKOUT = "a checkout persists credentials"
 P_PINNED = "an action is not pinned to a commit SHA"
 P_PERMISSIONS = "permissions are not contents: read, or a job widens them"
-P_JOBS = "jobs are not exactly harness, gate and action-pins"
+P_JOBS = "jobs are not exactly harness, gate and action-pins, or harness, gate-shard, gate and action-pins"
 P_SECRET = "a secret other than GITHUB_TOKEN is referenced"
 P_HOLDER = "the token is not held by exactly the action-pin verifier step"
 P_SCOPE = "the token is set at job or workflow scope"
@@ -186,6 +247,14 @@ P_ORDER = "`make -s gate-ready` does not precede `make all`"
 P_TARGETS = "the `targets` step does not branch on the exit status of `make -s gate-ready`"
 P_READY_IF = "`make all` does not run under the readiness condition"
 P_HARNESS = "the harness job has no step running exactly `make harness`"
+P_AGG = "the gate aggregator is not named make all, needing gate-shard, under if: ${{ always() }}"
+P_AGG_FAIL = "the gate aggregator does not fail unless every shard succeeded, reading the result through env"
+P_MATRIX = "the gate-shard matrix is not fail-fast: false over an include of uniquely named shards, each with targets"
+P_LEG_ENV = "a gate-shard leg does not hand its targets over through env SKELETON_GATE_TARGETS alone"
+P_LEG_ALL = "a gate-shard leg runs `make all`"
+P_READY_IF_SHARD = "`make gate-shard` does not run under the readiness condition"
+P_ORDER_SHARD = "`make -s gate-ready` does not precede `make gate-shard`"
+P_RUNS_ON = "the jobs do not all run on one GitHub-hosted runner label"
 
 HARNESS_RUN = "      - run: make harness\n"
 GATE_TAIL = "      - if: steps.targets.outputs.filled == 'true'\n        run: make all\n"
@@ -235,6 +304,8 @@ MUTANTS = {
     'secrets["SOME_PAT"]': foreign_env('${{ secrets["SOME_PAT"] }}') + (P_SECRET,),
     "SECRETS.SOME_PAT": foreign_env("${{ SECRETS.SOME_PAT }}") + (P_SECRET,),
     "toJSON(secrets)": foreign_env("${{ toJSON(secrets) }}") + (P_SECRET,),
+    "a self-hosted runner": ("  harness:\n    name: make harness\n    runs-on: ubuntu-latest", "  harness:\n    name: make harness\n    runs-on: self-hosted", P_RUNS_ON),
+    "one job on another label": ("  action-pins:\n    name: action pins\n    runs-on: ubuntu-latest", "  action-pins:\n    name: action pins\n    runs-on: ubuntu-24.04", P_RUNS_ON),
     "a pip step in the checkout dir": ("        working-directory: ${{ runner.temp }}\n", "", P_PIP),
     "the harness step deleted": (HARNESS_RUN, "", P_HARNESS),
     "the harness step replaced by run: true": (HARNESS_RUN, "      - run: 'true'\n", P_HARNESS),
@@ -367,10 +438,14 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-check([m for _, m in markers] == ["# oss-skeleton:insert toolchain-gate"], "the template holds exactly one slot, toolchain-gate")
+SLOT_ORDER = ["runs-on", "gate-head", "runs-on", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on"]
+check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
+      "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
-gate_at = tlines.index("  gate:")
-check(markers and markers[0][0] > gate_at and markers[0][0] < tlines.index("  action-pins:"), "the slot sits in the gate job")
+head_at = tlines.index("  # oss-skeleton:insert gate-head")
+toolchain_at = next(i for i, m in markers if m == "# oss-skeleton:insert toolchain-gate")
+check(head_at < toolchain_at < tlines.index("  action-pins:"), "the toolchain slot sits in the gate job, between its head and the action-pins job")
+check(tlines[head_at + 1] == "    # oss-skeleton:insert runs-on", "the gate job's runner slot follows its head slot")
 cfg = json.loads(NODE_FIXTURE.read_text())
 check_render("node fixture", cfg, rendered)
 
@@ -386,6 +461,120 @@ rich_path.write_text(json.dumps(rich))
 res, rendered = render("rich", rich_path)
 check(res.returncode == 0, "the renderer renders a config with a gate profile and a cache-off setup-go (%s)" % (res.stderr.strip() or "ok"))
 check_render("gate profile and setup-go", rich, rendered)
+
+# --- the sharded render: one gate-shard leg per shard behind the make all aggregator ----
+SHARDED = json.loads(NODE_FIXTURE.read_text())
+SHARDED["shards"] = [{"name": "web", "targets": ["lint", "types"]}, {"name": "api", "targets": ["coverage"]}]
+SHARDED["toolchain"]["profiles"]["gate"] = [{"name": "Install gate tools", "run": ["make tools"]}]
+sharded_path = TMP / "sharded.json"
+sharded_path.write_text(json.dumps(SHARDED))
+res, sharded_gate = render("sharded", sharded_path)
+check(res.returncode == 0, "the renderer renders the gate template with shards (%s)" % (res.stderr.strip() or "ok"))
+SHARDED_TEXT = sharded_gate.read_text() if sharded_gate.exists() else ""
+pins = {(str(s["uses"]).lower(), s["sha"]): str(s["tag"]) for s in SHARDED["toolchain"]["profiles"]["base"] if "uses" in s}
+check(not gate_problems(sharded_gate, pins), "the sharded render passes every structural check (%s)" % "; ".join(gate_problems(sharded_gate, pins)))
+sjobs = jobs_of(load(sharded_gate))
+check(set(sjobs) == SHARDED_JOBS, "the sharded render holds exactly harness, gate-shard, gate and action-pins")
+leg_steps = steps(sjobs["gate-shard"])
+tool = [s for s in leg_steps if s.get("name") in ("Set up Node", "Install dependencies", "Install gate tools")]
+check([s["name"] for s in tool] == ["Set up Node", "Install dependencies", "Install gate tools"]
+      and all(s.get("if") == READY_IF for s in tool),
+      "every leg installs the base then the gate profile, under the readiness condition, so an unfilled gate skips them")
+check(sjobs["gate-shard"]["strategy"]["matrix"]["include"] == [{"shard": "web", "targets": "lint types"}, {"shard": "api", "targets": "coverage"}],
+      "the matrix carries each shard's literal target string, in the project.json's order")
+check(not name_problems(wfdir), "the names make all, make harness and action pins each name one job in .github/workflows (%s)" % "; ".join(name_problems(wfdir)))
+dup = TMP / "names"
+dup.mkdir()
+(dup / "gate.yml").write_text(GATE_TEXT)
+(dup / "b.yml").write_text("on: pull_request\njobs:\n  other:\n    name: make all\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")
+check(any("`make all` names" in p for p in name_problems(dup)), "a second workflow naming a job make all is refused: a required check could be satisfied by it")
+(dup / "b.yml").write_text("on: pull_request\njobs:\n  other:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")
+check(not name_problems(dup), "…while a second workflow with other names stays allowed")
+(dup / "gate.yml").write_text(SHARDED_TEXT.replace("name: make harness", "name: make all", 1))
+check(any("`make all` names" in p for p in name_problems(dup)), "…and so is a harness job renamed make all inside gate.yml itself")
+check(any("job `harness` is not named" in p for p in name_problems(dup)), "…which also leaves gate.yml's harness job unnamed make harness")
+(dup / "gate.yml").write_text(GATE_TEXT.replace("    name: make all", "    name: make everything", 1))
+(dup / "b.yml").write_text("on: pull_request\njobs:\n  other:\n    name: make all\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")
+check(any("job `gate` is not named `make all`" in p for p in name_problems(dup)) and not any("names no job" in p for p in name_problems(dup)),
+      "a gate job renamed in gate.yml with make all supplied by another workflow is refused: the name is bound to the job")
+(dup / "b.yml").unlink()
+(dup / "gate.yml").write_text(SHARDED_TEXT)
+check(not name_problems(dup), "…while the sharded gate.yml, its aggregator named make all, binds every name (must remain allowed)")
+
+def smutant(name, old, new, count=1):
+    assert old in SHARDED_TEXT, name
+    path = TMP / ("s-" + re.sub(r"\W+", "-", name) + ".yml")
+    path.write_text(SHARDED_TEXT.replace(old, new, count))
+    return path
+
+AGG_RESULT = "SHARDS_RESULT: ${{ needs.gate-shard.result }}"
+LEG_RUN = "        run: make gate-shard\n        env:\n          SKELETON_GATE_TARGETS: ${{ matrix.targets }}\n"
+SHARD_MUTANTS = {
+    "the aggregator not needing gate-shard": ("    needs: gate-shard\n", "", P_AGG),
+    "the aggregator without always()": ("    if: ${{ always() }}\n", "", P_AGG),
+    "the aggregator renamed": ("  gate:\n    name: make all\n    needs", "  gate:\n    name: gate\n    needs", P_AGG),
+    "the aggregator accepting any result": ('if [ "$SHARDS_RESULT" != success ]; then', 'if [ "$SHARDS_RESULT" = failure ]; then', P_AGG_FAIL),
+    "the aggregator result interpolated into run": ('if [ "$SHARDS_RESULT" != success ]', 'if [ "${{ needs.gate-shard.result }}" != success ]', P_AGG_FAIL),
+    "the aggregator reading another result": (AGG_RESULT, "SHARDS_RESULT: ${{ needs.harness.result }}", P_AGG_FAIL),
+    "fail-fast true": ("fail-fast: false", "fail-fast: true", P_MATRIX),
+    "a matrix exclude": ("      matrix:\n", "      matrix:\n        exclude:\n          - shard: api\n", P_MATRIX),
+    "a repeated shard name": ('shard: "api"', 'shard: "web"', P_MATRIX),
+    "a leg running make all": (LEG_RUN, "        run: make all\n", P_LEG_ENV),
+    "a leg without its env": ("        env:\n          SKELETON_GATE_TARGETS: ${{ matrix.targets }}\n", "", P_LEG_ENV),
+    "a leg's targets interpolated into run": ("run: make gate-shard\n", "run: make gate-shard ${{ matrix.targets }}\n", P_LEG_ENV),
+    "a leg's extra env": ("          SKELETON_GATE_TARGETS: ${{ matrix.targets }}\n", "          SKELETON_GATE_TARGETS: ${{ matrix.targets }}\n          X: y\n", P_LEG_ENV),
+    "a leg running make all too": (LEG_RUN, LEG_RUN + "      - if: steps.targets.outputs.filled == 'true'\n        run: make all\n", P_LEG_ALL),
+    "a leg's final step without the readiness if": ("      - if: steps.targets.outputs.filled == 'true'\n        run: make gate-shard\n", "      - run: make gate-shard\n", P_READY_IF_SHARD),
+    "the readiness step renamed in a leg": ("      - id: targets\n        name: Is the gate filled in?\n", "      - id: readiness\n        name: Is the gate filled in?\n", P_TARGETS),
+    "make gate-shard before the readiness step": ("      - id: targets\n", "      - run: make gate-shard\n      - id: targets\n", P_ORDER_SHARD),
+    "a cache in a leg": ("      - if: steps.targets.outputs.filled == 'true'\n        run: make gate-shard\n",
+                         uses_step("actions/cache", "v4.0.0", "        with:\n          path: x\n          key: y\n") + "      - if: steps.targets.outputs.filled == 'true'\n        run: make gate-shard\n",
+                         "the gate job caches (uses actions/cache@"),
+    "a default cache in a leg": ("      - if: steps.targets.outputs.filled == 'true'\n        run: make gate-shard\n",
+                                 uses_step("astral-sh/setup-uv", "v6.0.0") + "      - if: steps.targets.outputs.filled == 'true'\n        run: make gate-shard\n",
+                                 'without enable-cache: "false"'),
+    "a leg checkout that persists credentials": ("persist-credentials: false", "persist-credentials: true", P_CHECKOUT),
+    "an unpinned action in a leg": ("      - id: targets\n", "      - uses: actions/setup-go@v5\n      - id: targets\n", P_PINNED),
+    "a runner label outside the allowed four": ("runs-on: ubuntu-latest", "runs-on: self-hosted", P_RUNS_ON),
+    "a job on another label": ("  gate:\n    name: make all\n    needs: gate-shard\n    if: ${{ always() }}\n    runs-on: ubuntu-latest", "  gate:\n    name: make all\n    needs: gate-shard\n    if: ${{ always() }}\n    runs-on: ubuntu-24.04", P_RUNS_ON),
+    "the token on a leg": ("      - id: targets\n", "      - run: echo\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n      - id: targets\n", P_HOLDER),
+    "a leg pip step in the checkout dir": ("        working-directory: ${{ runner.temp }}\n      - if: steps.targets", "      - if: steps.targets", P_PIP),
+}
+print("the sharded gate.yml, each mutant must produce its own problem")
+for name, (old, new, want, *tags) in SHARD_MUTANTS.items():
+    bad = gate_problems(smutant(name, old, new), *(tags or [pins]))
+    check(any(want in problem for problem in bad), "the sharded gate.yml with %s reports %r (%s)" % (name, want, "; ".join(bad) or "passed"))
+extra_job = TMP / "s-extra-job.yml"
+extra_job.write_text(SHARDED_TEXT + "  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n")
+check(any(P_JOBS in p for p in gate_problems(extra_job, pins)), "the sharded gate.yml with an extra job reports %r" % P_JOBS)
+lone = TMP / "s-lone.yml"
+lone.write_text(GATE_TEXT.replace("  action-pins:\n", "  gate-shard:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  action-pins:\n", 1))
+check(any(P_AGG in p for p in gate_problems(lone)) or any(P_MATRIX in p for p in gate_problems(lone)),
+      "a gate-shard job beside a gate that is no aggregator is refused")
+# runs_on reaches every job of gate.yml, the aggregator and the unsharded job alike.
+for label in sorted(RUNNERS):
+    for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
+        cfg = json.loads(NODE_FIXTURE.read_text())
+        cfg["runs_on"] = label
+        if shards:
+            cfg["shards"] = shards
+        path = TMP / ("runs-%s-%s.json" % (shape, label))
+        path.write_text(json.dumps(cfg))
+        res, rendered = render("runs-%s-%s" % (shape, label), path)
+        want_jobs = SHARDED_JOBS if shards else UNSHARDED_JOBS
+        check(res.returncode == 0 and set(jobs_of(load(rendered))) == want_jobs
+              and {j["runs-on"] for j in jobs_of(load(rendered)).values()} == {label}
+              and not gate_problems(rendered, {(str(s["uses"]).lower(), s["sha"]): str(s["tag"]) for s in cfg["toolchain"]["profiles"]["base"] if "uses" in s}),
+              "runs_on %s: every job of the %s gate.yml runs on it and the render passes the structural check" % (label, shape))
+cfg = json.loads(NODE_FIXTURE.read_text())
+res, plain = render("plain-default", NODE_FIXTURE)
+check(res.returncode == 0 and {j["runs-on"] for j in jobs_of(load(plain)).values()} == {"ubuntu-latest"},
+      "no runs_on: every job runs on ubuntu-latest")
+bad_runner = json.loads(NODE_FIXTURE.read_text())
+bad_runner["runs_on"] = "self-hosted"
+(TMP / "self-hosted.json").write_text(json.dumps(bad_runner))
+res, _ = render("self-hosted", TMP / "self-hosted.json")
+check(res.returncode == 2 and "runs_on" in res.stderr, "a self-hosted runner never reaches gate.yml: the renderer refuses it")
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

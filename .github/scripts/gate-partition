@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Hold .skeleton/project.json's shards to the Makefile's PARALLEL.
+
+    python3 -I .github/scripts/gate-partition
+
+gate.yml runs `make all` as one leg per shard, each running only its own
+targets (`make gate-shard`), so the shards must be an exact partition of the
+targets `make all` runs: every word of PARALLEL in exactly one shard, and no
+shard holding a word PARALLEL lacks. A target in no shard is a gate that
+silently stopped running it; a target in two runs twice. PARALLEL's literal
+words are the contract — an aggregate target is not expanded.
+
+PARALLEL is read through `make gate-targets`, which writes its validated words
+to the file SKELETON_GATE_OUT names (never stdout, which a Makefile printing
+while it is parsed would contaminate). A project.json with no `shards` is
+trivially a partition, and make is not run.
+
+Reads the files beside this script's repository, whichever directory it is
+started from. Exit 0 a partition (or no shards), 1 it is not, 2 project.json,
+the renderer or make could not be read.
+"""
+
+import collections
+import importlib.machinery
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+
+EXIT_OK, EXIT_NOT_PARTITION, EXIT_ERROR = 0, 1, 2
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+RENDER = os.path.join(ROOT, ".skeleton", "render")
+CONFIG = os.path.join(ROOT, ".skeleton", "project.json")
+MAKE_TIMEOUT_SECONDS = 60
+# What an outer make hands down: a run under `make harness` must not leak its
+# jobserver or goals into this one.
+OUTER_MAKE_VARIABLES = ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "SKELETON_GATE_TARGETS")
+
+
+def load_renderer():
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader("render", RENDER)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("render", loader))
+    loader.exec_module(module)
+    return module
+
+
+def read_shards():
+    """((name, targets), ...) of project.json, or () when it holds none."""
+    renderer = load_renderer()
+    try:
+        return renderer.load_config(CONFIG)["shards"]
+    except renderer.RenderError as err:
+        raise SystemExit("gate-partition: %s" % err)
+
+
+def read_parallel():
+    """PARALLEL's words in the order the Makefile lists them."""
+    env = {k: v for k, v in os.environ.items() if k not in OUTER_MAKE_VARIABLES}
+    with tempfile.TemporaryDirectory() as scratch:
+        out = os.path.join(scratch, "targets")
+        env["SKELETON_GATE_OUT"] = out
+        try:
+            done = subprocess.run(["make", "--no-print-directory", "-s", "gate-targets"], cwd=ROOT, env=env,
+                                  capture_output=True, text=True, timeout=MAKE_TIMEOUT_SECONDS)
+        except (OSError, subprocess.TimeoutExpired) as err:
+            raise SystemExit("gate-partition: make gate-targets did not run: %s" % err)
+        if done.returncode != 0:
+            raise SystemExit("gate-partition: make gate-targets failed:\n%s" % (done.stderr or done.stdout).rstrip())
+        with open(out, encoding="utf-8") as handle:
+            return handle.read().split()
+
+
+def problems(shards, parallel):
+    """Every way the shards fail to partition `parallel`; [] when they do."""
+    found = []
+    in_shards = collections.Counter(target for _, targets in shards for target in targets)
+    in_parallel = collections.Counter(parallel)
+    for name, targets in shards:
+        if not targets:
+            found.append("shard `%s` holds no target" % name)
+    for target in sorted(in_parallel):
+        if in_parallel[target] > 1:
+            found.append("PARALLEL lists `%s` %d times, which no partition can hold" % (target, in_parallel[target]))
+        if target not in in_shards:
+            found.append("`%s` is in PARALLEL but in no shard: make all would run it, the gate would not" % target)
+    for target in sorted(in_shards):
+        if target not in in_parallel:
+            found.append("`%s` is in a shard but not in PARALLEL: no shard may run what make all would not" % target)
+        elif in_shards[target] > 1:
+            found.append("`%s` is in %d shards: it would run more than once" % (target, in_shards[target]))
+    return found
+
+
+def main():
+    shards = read_shards()
+    if not shards:
+        print("gate-partition: no shards, nothing to partition")
+        return EXIT_OK
+    bad = problems(shards, read_parallel())
+    for line in bad:
+        print("gate-partition: " + line)
+    if bad:
+        print("gate-partition: .skeleton/project.json's shards are not an exact partition of PARALLEL "
+              "— fix one of them, then make skeleton-render (AGENTS.md § Gate)")
+        return EXIT_NOT_PARTITION
+    print("gate-partition: %d shards partition PARALLEL exactly" % len(shards))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except SystemExit as err:
+        if isinstance(err.code, str):
+            print(err.code, file=sys.stderr)
+            sys.exit(EXIT_ERROR)
+        raise

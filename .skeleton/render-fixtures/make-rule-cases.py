@@ -11,7 +11,7 @@ SHA = "49933ea5288caeca8642d1e84afbd3f7d6820020"
 # so a fixture refused at the wrong place or for the wrong reason fails.
 B2 = "toolchain.profiles.base[2]"   # the step with_base() appends
 def base():
-    return {"version": 2,
+    return {"version": 3,
             "toolchain": {"profiles": {"base": [
                 {"name": "Set up Node", "uses": "actions/setup-node", "sha": SHA, "tag": "v4.4.0",
                  "with": {"node-version": "22"}},
@@ -37,15 +37,15 @@ cases = []  # (rule, fragment, invalid, allowed) — str means raw text
 def add(rule, frag, bad, good):
     cases.append((rule, frag, bad, good))
 
-add("not-json", 'invalid JSON: Expecting property name', '{"version": 2,', base())
+add("not-json", 'invalid JSON: Expecting property name', '{"version": 3,', base())
 add("nan-constant", 'invalid JSON: `NaN` is not JSON', '{"version": NaN}', base())
-add("duplicate-key", 'invalid JSON: duplicate key `version`', '{"version": 2, "version": 2, "toolchain": {"profiles": {"base": []}}}',
-    '{"version": 2, "toolchain": {"profiles": {"base": []}}}')
+add("duplicate-key", 'invalid JSON: duplicate key `version`', '{"version": 3, "version": 3, "toolchain": {"profiles": {"base": []}}}',
+    '{"version": 3, "toolchain": {"profiles": {"base": []}}}')
 add("top-not-object", '(top level): must be an object', "[]", base())
-add("version-missing", 'version: `version` must be the integer 2', {"toolchain": {"profiles": {"base": []}}}, {"version": 2, "toolchain": {"profiles": {"base": []}}})
-add("version-wrong", 'version: `version` must be the integer 2', dict(base(), version=3), base())
-add("version-bool", 'version: `version` must be the integer 2', dict(base(), version=True), base())
-add("version-string", 'version: `version` must be the integer 2', dict(base(), version="1"), base())
+add("version-missing", 'version: `version` must be the integer 3', {"toolchain": {"profiles": {"base": []}}}, {"version": 3, "toolchain": {"profiles": {"base": []}}})
+add("version-wrong", 'version: `version` must be the integer 3', dict(base(), version=4), base())
+add("version-bool", 'version: `version` must be the integer 3', dict(base(), version=True), base())
+add("version-string", 'version: `version` must be the integer 3', dict(base(), version="1"), base())
 add("unknown-top-key", '(top level): unknown key `extra`', dict(base(), extra={}), base())
 c = base()
 c["toolchain"]["profiles"]["deploy"] = []
@@ -53,9 +53,9 @@ add("unknown-profile", 'toolchain.profiles: unknown key `deploy`', c, dict(base(
 c = base()
 c["toolchain"]["extra"] = 1
 add("unknown-toolchain-key", 'toolchain: unknown key `extra`', c, base())
-add("toolchain-missing", '(top level): `toolchain` is required', {"version": 2}, {"version": 2, "toolchain": {"profiles": {"base": []}}})
-add("base-missing", 'toolchain.profiles: `base` is required', {"version": 2, "toolchain": {"profiles": {"gate": []}}},
-    {"version": 2, "toolchain": {"profiles": {"base": [], "gate": []}}})
+add("toolchain-missing", '(top level): `toolchain` is required', {"version": 3}, {"version": 3, "toolchain": {"profiles": {"base": []}}})
+add("base-missing", 'toolchain.profiles: `base` is required', {"version": 3, "toolchain": {"profiles": {"gate": []}}},
+    {"version": 3, "toolchain": {"profiles": {"base": [], "gate": []}}})
 c = base()
 c["toolchain"]["profiles"]["base"] = {"run": ["x"]}
 add("profile-not-list", 'toolchain.profiles.base: must be a list', c, base())
@@ -126,10 +126,12 @@ add("with-on-run-step", 'toolchain.profiles.base[2]: unknown key `with`', with_b
 add("run-step-sha", 'toolchain.profiles.base[2]: unknown key `sha`', with_base(run_step(sha=SHA)), with_base(run_step()))
 add("version-1", "version: `version` 1 is the retired lane's schema: run the skeleton's `.skeleton/sync`, or `.skeleton/render migrate --config P`",
     dict(base(), version=1), base())
+add("version-2", "version: `version` 2 is the previous schema: run the skeleton's `.skeleton/sync`, or `.skeleton/render migrate --config P`",
+    dict(base(), version=2), base())
 c = base()
 c["command_permissions"] = {"test": ["npm test"]}
 add("command-permissions-top", "(top level): unknown key `command_permissions`", c, base())
-# The retired lane's profiles: `.skeleton/sync` migrates v1 away, so v2 refuses them.
+# The retired lane's profiles: `.skeleton/sync` migrates v1 away, so v3 refuses them.
 for retired in ("implementer", "opencode", "referee"):
     c = base()
     c["toolchain"]["profiles"][retired] = [run_step()]
@@ -185,6 +187,42 @@ UV = {"uses": "astral-sh/setup-uv", "tag": "v6.4.3"}
 add("cache-default-uv", "toolchain.profiles.base[2].uses: `astral-sh/setup-uv` " + DEFAULT_RULE % "enable-cache",
     with_base(uses_step(**dict(UV, **{"with": {"enable-cache": "true"}}))),
     with_base(uses_step(**dict(UV, **{"with": {"enable-cache": "false"}}))))
+
+# The gate job's runner: GitHub-hosted labels only.
+LABELS = "(ubuntu-latest, ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm)"
+for rule, label, near in (("runs-on-not-allowed", "ubuntu-20.04", "ubuntu-22.04"), ("runs-on-self-hosted", "self-hosted", "ubuntu-24.04-arm"),
+                          ("runs-on-case", "Ubuntu-Latest", "ubuntu-latest")):
+    add(rule, "runs_on: `%s` is not an allowed runner label %s" % (label, LABELS), dict(base(), runs_on=label), dict(base(), runs_on=near))
+add("runs-on-not-string", "runs_on: must be a string", dict(base(), runs_on=["ubuntu-latest"]), dict(base(), runs_on="ubuntu-24.04"))
+
+# Shards: the matrix legs of `make all`.
+def shards(*items):
+    return dict(base(), shards=list(items))
+def shard(name, *targets):
+    return {"name": name, "targets": list(targets)}
+NAME_RULE = "must match [a-z0-9][a-z0-9-]{0,29}"
+add("shards-not-list", "shards: must be a list", dict(base(), shards={"name": "a"}), shards(shard("a", "lint")))
+add("shards-empty", "shards: must hold at least one shard", dict(base(), shards=[]), shards(shard("a", "lint")))
+add("shards-too-many", "shards: holds 65 shards, more than the 64 a gate may split into", shards(*[shard("s%d" % i, "t%d" % i) for i in range(65)]), shards(*[shard("s%d" % i, "t%d" % i) for i in range(64)]))
+add("shard-not-object", "shards[1]: must be an object", shards(shard("a", "lint"), "b"), shards(shard("a", "lint"), shard("b", "types")))
+add("shard-unknown-key", "shards[0]: unknown key `profiles`", shards(dict(shard("a", "lint"), profiles=["gate"])), shards(shard("a", "lint")))
+add("shard-name-missing", "shards[0]: `name` is required", shards({"targets": ["lint"]}), shards(shard("a", "lint")))
+add("shard-targets-missing", "shards[0]: `targets` is required", shards({"name": "a"}), shards(shard("a", "lint")))
+add("shard-name-not-string", "shards[0].name: must be a string", shards(shard(1, "lint")), shards(shard("1", "lint")))
+add("shard-name-uppercase", "shards[0].name: 'Web' " + NAME_RULE, shards(shard("Web", "lint")), shards(shard("web", "lint")))
+add("shard-name-leading-dash", "shards[0].name: '-web' " + NAME_RULE, shards(shard("-web", "lint")), shards(shard("web-2", "lint")))
+add("shard-name-empty", "shards[0].name: '' " + NAME_RULE, shards(shard("", "lint")), shards(shard("a", "lint")))
+add("shard-name-too-long", "shards[0].name: '%s' %s" % ("a" * 31, NAME_RULE), shards(shard("a" * 31, "lint")), shards(shard("a" * 30, "lint")))
+add("shard-name-duplicate", "shards[1].name: `web` is already the name of shards[0]", shards(shard("web", "lint"), shard("web", "types")), shards(shard("web", "lint"), shard("web2", "types")))
+add("shard-targets-not-list", "shards[0].targets: must be a list", shards({"name": "a", "targets": "lint types"}), shards(shard("a", "lint", "types")))
+add("shard-targets-empty", "shards[0].targets: must hold at least one target", shards(shard("a")), shards(shard("a", "lint")))
+add("shard-target-not-string", "shards[0].targets[1]: must be a string", shards(shard("a", "lint", 2)), shards(shard("a", "lint", "2")))
+for rule, bad, near in (("shard-target-path", "web/lint", "web.lint"), ("shard-target-flag", "-k", "k-"),
+                        ("shard-target-assignment", "X=1", "X_1"), ("shard-target-space", "lint types", "lint-types")):
+    add(rule, "shards[0].targets[0]: %r is not a plain target name" % bad, shards(shard("a", bad)), shards(shard("a", near)))
+add("shard-target-all", "shards[1].targets[0]: `all` is refused", shards(shard("a", "lint"), shard("b", "all")), shards(shard("a", "lint"), shard("b", "all2")))
+add("shard-target-duplicate-in-shard", "shards[0].targets[1]: `lint` is already listed in shards[0].targets", shards(shard("a", "lint", "lint")), shards(shard("a", "lint", "Lint")))
+add("shard-target-duplicate-across", "shards[1].targets[0]: `lint` is already listed in shards[0].targets", shards(shard("a", "lint"), shard("b", "lint")), shards(shard("a", "lint"), shard("b", "lint2")))
 
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
