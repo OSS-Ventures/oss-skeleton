@@ -357,5 +357,221 @@ check "a non-numeric argument is a usage error" eq "$RC" 2
 touch "$FIX/fail"; run 20
 check "a failing gh is an error, not a refusal" eq "$RC" 2
 
+echo "spec-check: the project's checker (.skeleton/project-spec-check)"
+REC=$TMP/rec; CK=.skeleton/project-spec-check
+gc() { git -C "$RUNREPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
+newrc() { RUNREPO=$TMP/rc; rm -rf "${RUNREPO:?}" "${REC:?}"; cp -R "$REPO" "$RUNREPO"; mkdir -p "$REC"; }
+# <mode: x|plain|link> <body of the sh script>; commits it
+setchecker() {
+    mkdir -p "$RUNREPO/.skeleton"; rm -f "${RUNREPO:?}/${CK:?}"
+    case $1 in
+      link) ln -s /bin/true "$RUNREPO/$CK" ;;
+      *) printf '#!/bin/sh\n%s\n' "$2" > "$RUNREPO/$CK"
+         if [ "$1" = x ]; then chmod 755 "$RUNREPO/$CK"; else chmod 644 "$RUNREPO/$CK"; fi ;;
+    esac
+    gc add -f "$CK"
+    [ "$1" = x ] && gc update-index --chmod=+x "$CK"
+    [ "$1" = plain ] && gc update-index --chmod=-x "$CK"
+    gc commit -q -m "checker $1"
+}
+# a checker that records what it was given, per issue number, under $REC
+RECORD="cat > '$REC/stdin.'\$2; printf '%s\n' \"\$@\" > '$REC/argv.'\$2; env > '$REC/env.'\$2; pwd > '$REC/pwd.'\$2; ls -A . > '$REC/ls.'\$2; [ -x ./$CK ] && echo present > '$REC/self.'\$2"
+rv() { RC=0; OUT=$(cd "$RUNREPO" && PATH="$BIN:$PATH" FIX=$FIX GH_TOKEN=hunter2secret "$@" 2>&1) || RC=$?; }
+runck() { rv "$CHECK" "$@"; }
+alive() { for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$1" 2>/dev/null || return 1; sleep 0.3; done; return 0; }
+rcheck() { python3 -I -c "$1" "$OUT"; }
+nonexist() { ! "$@"; }
+
+newrc; reset; lot 20 'src/a.py' ''
+runck 20
+check "no checker committed: nothing changes" eq "$RC" 0
+newrc; setchecker x "$RECORD"; printf 'x\n' > "$RUNREPO/untracked.txt"
+runck 20
+check "a passing checker leaves the verdict at exit 0" eq "$RC" 0
+check "it is called with --issue <n> --ref <sha>, and no --epic for a single issue" \
+    eq "$(tr '\n' ' ' < "$REC/argv.20")" "--issue 20 --ref $(git -C "$RUNREPO" rev-parse HEAD) "
+check "it reads the body on stdin, byte for byte" cmp -s "$FIX/20.md" "$REC/stdin.20"
+check "it runs from an extraction of the ref, not the checkout" test "$(cat "$REC/pwd.20")" != "$RUNREPO" -a -f "$REC/self.20"
+check "…which holds tracked files only" eq "$(grep -c untracked "$REC/ls.20")" 0
+check "its environment carries no credential" eq "$(grep -c hunter2secret "$REC/env.20")" 0
+check "…and no variable beyond PATH, LANG, HOME, TMPDIR and the shell's own" \
+    eq "$(cut -d= -f1 "$REC/env.20" | grep -Evx 'PATH|LANG|HOME|TMPDIR|PWD|SHLVL|_|OLDPWD' | wc -l | tr -d ' ')" 0
+check "HOME and TMPDIR are a private directory, not the caller's" test "$(grep '^HOME=' "$REC/env.20")" != "HOME=$HOME"
+
+echo "spec-check: the checker is read at the ref"
+newrc; setchecker x 'exit 0'
+printf '#!/bin/sh\necho "no" >&2; exit 1\n' > "$RUNREPO/$CK"
+runck 20
+check "a working-tree edit of the checker does not change the verdict" eq "$RC" 0
+newrc; WITHOUT=$(git -C "$RUNREPO" rev-parse HEAD); setchecker x 'echo "stop" >&2; exit 1'
+runck 20
+check "a checker committed at HEAD refuses" eq "$RC" 1
+runck --ref "$WITHOUT" 20
+check "absent at --ref but present locally: no check" eq "$RC" 0
+WITHREF=$(git -C "$RUNREPO" rev-parse HEAD)
+gc rm -q "$CK"; gc commit -q -m drop
+mkdir -p "$RUNREPO/.skeleton"; printf '#!/bin/sh\nexit 1\n' > "$RUNREPO/$CK"; chmod 755 "$RUNREPO/$CK"
+runck 20
+check "absent at HEAD but present untracked: no check" eq "$RC" 0
+runck --ref "$WITHREF" 20
+check "present at --ref but absent at HEAD: the check runs" eq "$RC" 1
+
+echo "spec-check: the tree is the ref's, whatever its archive attributes, and fresh per lot"
+newrc; reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+setchecker x "$RECORD; [ -e state.txt ] && echo leaked > '$REC/leak.'\$2; echo x > state.txt; exit 0"
+printf '/.skeleton export-ignore\n' > "$RUNREPO/.gitattributes"; gc add .gitattributes; gc commit -q -m attrs
+runck 10
+check "an export-ignore on the checker's directory does not hide it" eq "$RC" 0
+check "…the checker ran for both lots" test -f "$REC/argv.11" -a -f "$REC/argv.12"
+check "a file one lot writes in its tree is absent from the next lot's" test ! -e "$REC/leak.11" -a ! -e "$REC/leak.12"
+newrc; reset; lot 20 'src/a.py' ''
+setchecker x "$RECORD; [ -L ./link ] && echo symlink > '$REC/link.'\$2; exit 0"
+ln -s /etc/hostname "$RUNREPO/link"; gc add link; gc commit -q -m link
+runck 20
+check "a tracked symlink pointing outside stays a symlink" test -f "$REC/link.20"
+git -C "$RUNREPO" config core.symlinks false
+rm -f "$REC/link.20"; runck 20
+check "…even when the caller's repository has core.symlinks=false" test -f "$REC/link.20"
+newrc; reset; lot 20 'src/a.py' ''
+setchecker x "cat src/a.py > '$REC/bytes.'\$2; exit 0"
+printf '* text eol=crlf\n' > "$RUNREPO/.gitattributes"
+runck 20
+check "a caller's uncommitted .gitattributes does not rewrite the ref's bytes" cmp -s "$REPO/src/a.py" "$REC/bytes.20"
+rm -f "$RUNREPO/.gitattributes"; rm -f "$REC/bytes.20"; runck 20
+check "…and without it the bytes are the same" cmp -s "$REPO/src/a.py" "$REC/bytes.20"
+newrc; reset; lot 20 'src/a.py' ''
+setchecker x "cat data.txt > '$REC/data.'\$2; [ -x ./run.sh ] && echo x > '$REC/exec.'\$2; exit 0"
+printf 'data.txt filter=x\n' > "$RUNREPO/.gitattributes"; printf 'raw\n' > "$RUNREPO/data.txt"
+printf '#!/bin/sh\n' > "$RUNREPO/run.sh"; chmod 755 "$RUNREPO/run.sh"
+gc add .gitattributes data.txt run.sh; gc commit -q -m filter
+git -C "$RUNREPO" config filter.x.smudge "touch '$REC/smudged'; cat"
+git -C "$RUNREPO" config core.eol crlf
+printf '* text eol=crlf\n' > "$RUNREPO/.git/info/attributes"
+runck 20
+check "a smudge filter named by the ref's attributes is never run" test ! -e "$REC/smudged"
+check "a caller's info/attributes and core.eol leave the committed bytes alone" cmp -s "$RUNREPO/data.txt" "$REC/data.20"
+check "…and the executable bit survives" test -f "$REC/exec.20"
+rm -f "$RUNREPO/.git/info/attributes"
+
+echo "spec-check: exit codes and messages"
+newrc; setchecker x 'printf "\033[31mred\033[0m \033]0;t\007 a\342\200\256b \001c\n" >&2; exit 1'
+runck 20
+check "exit 1 is a refusal" eq "$RC" 1
+check "…as project-check under the lot's number" has "^spec-check: #20: project-check: red"
+check "…with ANSI, OSC, controls and bidi controls stripped" rcheck 'import sys,unicodedata
+line=[l for l in sys.argv[1].splitlines() if "project-check" in l][0]
+assert "red" in line and "ab" in line and "c" in line
+assert "]0;" not in line and "[31m" not in line, repr(line)
+assert not any(unicodedata.category(c)=="Cc" or c in "\u202e" for c in line), repr(line)'
+newrc; setchecker x 'printf "%0300d\n" 0 >&2; exit 1'
+runck 20
+check "the message is cut to 200 characters" rcheck 'import sys
+line=[l for l in sys.argv[1].splitlines() if "project-check" in l][0]
+assert len(line.split("project-check: ",1)[1]) == 200, len(line)'
+newrc; setchecker x 'printf "\n  \nfirst\nsecond\n" >&2; exit 1'
+runck 20
+check "only the first non-empty stderr line is shown" has "project-check: first$"
+check "…and not the second" lacks "second"
+newrc; setchecker x 'exit 1'
+runck 20
+check "a refusal with no message still refuses" has "^spec-check: #20: project-check: "
+newrc; setchecker x 'echo "bad" >&2; exit 1'; reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; runck 10
+check "on an epic each refused lot is named on its own line" eq "$(grep -c 'project-check: bad' <<<"$OUT")" 2
+for how in 'exit 2' 'exit 127' 'kill -9 $$' 'kill -TERM $$' 'echo oops >&2; exit 3'; do
+    newrc; reset; lot 20 'src/a.py' ''; setchecker x "$how"; runck 20
+    check "'$how' is the check failing: exit 2, never a pass" eq "$RC" 2
+    check "…as project-check-failed" has "^spec-check: project-check-failed: "
+done
+newrc; reset; lot 20 'src/a.py' ''; setchecker x 'exit 0'
+printf '#!/nonexistent/interpreter\nexit 0\n' > "$RUNREPO/$CK"; gc add "$CK"; gc commit -q -m badshebang
+runck 20
+check "a checker that cannot start is project-check-failed" has "^spec-check: project-check-failed: "
+
+echo "spec-check: timeout, process group, bounded output"
+newrc; setchecker x "echo \$\$ > '$REC/pid'; sleep 300 & echo \$! > '$REC/pid2'; sleep 300"
+SPEC_CHECKER_TIMEOUT=3 rv "$CHECK" 20
+check "a checker running past the timeout is project-check-failed" eq "$RC" 2
+check "…saying it timed out" has "timed out"
+check "the checker recorded its pid before the deadline" test -s "$REC/pid2"
+check "the background child it left does not survive" nonexist alive "$(cat "$REC/pid2")"
+newrc; setchecker x "sleep 300 & echo \$! > '$REC/pid'; exit 0"
+SPEC_CHECKER_TIMEOUT=30 rv "$CHECK" 20
+check "a checker that exits leaving a child is still a pass" eq "$RC" 0
+check "the child it left was recorded" test -s "$REC/pid"
+check "…and the child is killed" nonexist alive "$(cat "$REC/pid")"
+newrc; setchecker x "exec >/dev/null 2>&1; sleep 1; exit 1"
+SPEC_CHECKER_TIMEOUT=30 rv "$CHECK" 20
+check "a checker that closes its pipes and then refuses is a refusal" eq "$RC" 1
+check "…as project-check, not a kill" has "project-check"
+check "…and not as a failed check" lacks "project-check-failed"
+newrc; setchecker x "exec >/dev/null 2>&1; sleep 1; exit 0"
+SPEC_CHECKER_TIMEOUT=30 rv "$CHECK" 20
+check "a checker that closes its pipes and then passes is a pass" eq "$RC" 0
+newrc; setchecker x "exec >/dev/null 2>&1; sleep 300"
+SPEC_CHECKER_TIMEOUT=2 rv "$CHECK" 20
+check "a checker that closes its pipes and outlives the deadline timed out" eq "$RC" 2
+check "…saying it timed out" has "timed out"
+newrc; setchecker x "python3 -c 'import os,time; os.setsid(); open(\"$REC/up\", \"w\").write(str(os.getpid())); time.sleep(300)' & until [ -s '$REC/up' ]; do sleep 0.1; done; exit 0"
+START=$(date +%s); SPEC_CHECKER_TIMEOUT=30 rv "$CHECK" 20; ELAPSED=$(( $(date +%s) - START ))
+kill "$(cat "$REC/up" 2>/dev/null)" 2>/dev/null
+check "a child that left the session holding the pipes does not stretch the run" test "$ELAPSED" -lt 20
+check "…and the leader's exit still decides the verdict" eq "$RC" 0
+echo "  (setsid escape run: ${ELAPSED}s)"
+check "SPEC_CHECKER_TIMEOUT only ever shortens the limit" python3 -I -c '
+import importlib.machinery, importlib.util, os, sys
+loader = importlib.machinery.SourceFileLoader("sc", sys.argv[1])
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("sc", loader)); loader.exec_module(mod)
+def asked(v):
+    os.environ["SPEC_CHECKER_TIMEOUT"] = v; return mod.checker_timeout()
+assert asked("2") == 2.0 and asked("999") == 60.0 and asked("abc") == 60.0 and asked("0") == 60.0 and asked("-1") == 60.0' "$CHECK"
+newrc; setchecker x 'head -c 5000000 /dev/zero | tr "\0" a; head -c 70000 /dev/zero | tr "\0" "\n" >&2; echo late >&2; exit 1'
+runck 20
+check "output past 64 KiB is dropped, not fatal" has "refused the lot without saying why"
+check "…the late line is never read" lacks "late"
+newrc; setchecker x 'head -c 5000000 /dev/zero | tr "\0" a >&2; exit 1'
+runck 20
+check "a 5 MB stderr line is a bounded message" rcheck 'import sys
+assert max(len(l) for l in sys.argv[1].splitlines()) < 400'
+
+echo "spec-check: a hostile body reaches stdin, never argv"
+newrc; reset; setchecker x "$RECORD"
+printf '## Brief\n\n### Owns\n- src/a.py\n\n$(touch %s/pwn1) `touch %s/pwn2` "q" '"'"'s'"'"' ; rm -rf x \033[31m \033]0;t\007 \342\200\256 %%s \\n\n' "$REC" "$REC" > "$FIX/20.md"
+runck 20
+check "the checker runs on a body full of shell syntax" has "no refusal"
+check "the body arrives byte for byte" cmp -s "$FIX/20.md" "$REC/stdin.20"
+check "nothing in the body was executed" test ! -e "$REC/pwn1" -a ! -e "$REC/pwn2"
+check "argv holds the fixed arguments and nothing of the body" eq "$(wc -l < "$REC/argv.20" | tr -d ' ')" 4
+
+echo "spec-check: epics"
+newrc; reset; setchecker x "$RECORD"; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; runck 10
+check "an epic's open lots are each checked" test -f "$REC/argv.11" -a -f "$REC/argv.12"
+check "…with --epic <m> for each" eq "$(sed -n 5,6p "$REC/argv.11" | tr '\n' ' ')" "--epic 10 "
+check "…and the epic itself is not run as a lot" test ! -e "$REC/argv.10"
+newrc; setchecker x "$RECORD"; echo CLOSED > "$FIX/11.state"; runck 10
+check "a closed lot is not checked" test ! -e "$REC/argv.11" -a -f "$REC/argv.12"
+newrc; setchecker x "$RECORD"; reset; epic 10 yes "$(for i in $(seq 11 61); do printf -- '- [ ] #%d lot\n' "$i"; done)"
+for i in $(seq 11 61); do printf '## Brief\n\n### Owns\n- src/n%d.py\n\n### Creates\n- src/n%d.py\n' "$i" "$i" > "$FIX/$i.md"; done
+runck 10
+check "an epic over 50 lots is refused for max-children" has "^spec-check: #10: max-children: "
+check "…and runs no checker" eq "$(ls "$REC" | grep -c '^argv')" 0
+
+echo "spec-check: a checker that is not a regular executable"
+for kind in link plain; do
+    newrc; reset; lot 20 'src/a.py' ''; setchecker $kind 'exit 0'; runck 20
+    check "a $kind checker is exit 2" eq "$RC" 2
+    check "…as project-check-config" has "^spec-check: project-check-config: "
+    rv "$CHECK" --doctor
+    check "--doctor agrees: a ✗ line" has "^✗ project spec checker: "
+    check "…and exit 1" eq "$RC" 1
+done
+newrc; setchecker x 'exit 0'; rv "$CHECK" --doctor
+check "--doctor prints a · line for a valid checker" has "^· project spec checker: .skeleton/project-spec-check$"
+check "…and exits 0" eq "$RC" 0
+newrc; rv "$CHECK" --doctor
+check "--doctor prints nothing when no checker is committed" eq "$OUT" ""
+check "…and exits 0" eq "$RC" 0
+check "the checker the skeleton ships passes any body" sh -c "printf x | sh '$HERE/../../.skeleton/project-spec-check' --issue 1 --ref abc"
+unset RUNREPO
+
 echo "spec-check: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

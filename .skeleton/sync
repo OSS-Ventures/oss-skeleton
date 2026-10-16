@@ -1159,6 +1159,8 @@ if in_list "$PROJECT_JSON" ${review[@]+"${review[@]}"} && [ ! -L "$DST/$PROJECT_
     && "$TREE/.skeleton/render" validate --config "$DST/$PROJECT_JSON" >/dev/null 2>&1; then
     review_drop "$PROJECT_JSON"
 fi
+# The project's spec checker is entirely the project's: it differs from the stub by design.
+review_drop .skeleton/project-spec-check
 makefile_delta=""
 if has_include && has_parallel; then
     if ! skeleton_makefile_moved; then

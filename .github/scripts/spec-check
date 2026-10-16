@@ -3,6 +3,7 @@
 session about to label an issue `maestro:go`, or after a hand edit. Read-only: it never edits, labels or comments.
 
   spec-check [--ref <commit>] <issue-number>       via `make spec-check issue=<n> [ref=<commit>]`
+  spec-check --doctor                              the project's checker at HEAD, as `make doctor` prints it
 
 An epic (its `## Tasks` checklist names issues) has its open lots fetched and audited in one
 spec-audit call (closed ones are skipped, as Maestro skips them), so cross-lot overlap and Creates coverage are seen, and its own body must carry a
@@ -14,15 +15,22 @@ One line per refusal on stderr, `spec-check: #<n>: <code>: <message>`, the codes
 agent-issue-brief; a warning is `spec-check: #<n>: warning <code>: <message>` and never changes the exit
 code: spec-audit's, a lot that overlaps another open `lot` issue, a human or blocked lot whose
 `### Blocked by` is free text. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
-<environment code>: <message>`). Stdlib only."""
+<environment code>: <message>`). When the commit holds `.skeleton/project-spec-check`, each open lot audited is also
+run through it (project_check). Stdlib only."""
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import selectors
+import shutil
+import time
+import unicodedata
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -40,6 +48,17 @@ brief = load_brief()
 MAX_CHILDREN = 50
 OPEN_LOT_LIMIT = 1000
 HUMAN_OR_BLOCKED = re.compile(r"\bhuman\b|blocked on", re.IGNORECASE)
+# The project's own checker: one fixed, seeded, project-owned program (docs/agent-loop.md § The project's spec checker).
+CHECKER = ".skeleton/project-spec-check"
+CHECKER_MODE = "100755"
+CHECKER_TIMEOUT = 60.0
+CHECKER_GRACE = 2.0
+CHECKER_OUTPUT_LIMIT = 64 * 1024
+CHECKER_MESSAGE_LIMIT = 200
+BIDI_CONTROLS = set("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+# OSC (ended by BEL or ST, or by the end of the line), then CSI, then any other two-byte escape; the 8-bit
+# C1 forms of the first two too. What is left of the controls is stripped by category.
+ESCAPES = re.compile(r"(?:\x1b\]|\x9d)[^\x07\x1b]*(?:\x07|\x1b\\)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?|\x1b[@-Z\\-_]?")
 
 
 
@@ -238,6 +257,227 @@ def blocker_warnings(lots, hints):
     return found
 
 
+def checker_present(sha):
+    """Whether the commit holds the project's checker: False when absent (no check), True when a regular
+    100755 blob; anything else present there (a symlink, a plain file) is project-check-config. The one
+    resolver, shared by the run and --doctor."""
+    done = subprocess.run(["git", "ls-tree", "-z", sha, "--", CHECKER], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise brief.EnvError("git-failed", "git ls-tree %s failed: %s" % (sha[:12], done.stderr.strip()[:200]))
+    entry = done.stdout.rstrip("\0")
+    if not entry:
+        return False
+    meta = entry.split("\t", 1)[0].split()
+    if meta[:2] != [CHECKER_MODE, "blob"]:
+        raise brief.EnvError("project-check-config", "%s at %s is not a regular executable file (mode %s, type %s); "
+                             "it must be a plain file with mode 100755" % (CHECKER, sha[:12], meta[0], meta[1]))
+    return True
+
+
+def clean_line(raw):
+    """One line of the checker's stderr as safe text: escape sequences, control characters and bidi
+    controls removed, cut to CHECKER_MESSAGE_LIMIT."""
+    text = ESCAPES.sub("", raw)
+    text = "".join(c for c in text if unicodedata.category(c) != "Cc" and c not in BIDI_CONTROLS)
+    return text.strip()[:CHECKER_MESSAGE_LIMIT]
+
+
+def first_message(stderr):
+    return next(filter(None, map(clean_line, stderr.decode("utf-8", "replace").splitlines())), "")
+
+
+def checker_timeout():
+    """CHECKER_TIMEOUT, or a smaller SPEC_CHECKER_TIMEOUT: the override can only shorten the limit."""
+    try:
+        asked = float(os.environ.get("SPEC_CHECKER_TIMEOUT", ""))
+    except ValueError:
+        return CHECKER_TIMEOUT
+    return asked if 0 < asked < CHECKER_TIMEOUT else CHECKER_TIMEOUT
+
+
+def kill_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def pump(proc, body, timeout):
+    """Feed the body and collect stdout and stderr (each bounded) under one deadline for the whole run. When
+    the leader exits or the deadline passes its group is killed and the pipes are read for CHECKER_GRACE
+    more seconds at most: a process that left the session holds them open and is abandoned, never waited for.
+    Returns (stdout, stderr, whether the deadline passed)."""
+    out_fd, err_fd, in_fd = proc.stdout.fileno(), proc.stderr.fileno(), proc.stdin.fileno()
+    streams = {out_fd: proc.stdout, err_fd: proc.stderr, in_fd: proc.stdin}
+    kept = {out_fd: bytearray(), err_fd: bytearray()}
+    sel = selectors.DefaultSelector()
+    for fd in (out_fd, err_fd):
+        os.set_blocking(fd, False)
+        sel.register(fd, selectors.EVENT_READ)
+    sent = 0
+    if body:
+        os.set_blocking(in_fd, False)
+        sel.register(in_fd, selectors.EVENT_WRITE)
+    else:
+        proc.stdin.close()
+    deadline, stop, timed_out = time.monotonic() + timeout, None, False
+    while sel.get_map():
+        now = time.monotonic()
+        if stop is None and proc.poll() is not None:
+            kill_group(proc)
+            stop = now + CHECKER_GRACE
+        elif stop is None and now >= deadline:
+            kill_group(proc)
+            timed_out, stop = True, now + CHECKER_GRACE
+        if stop is not None and now >= stop:
+            break
+        for key, _events in sel.select(max(0.0, min(0.1, (stop or deadline) - now))):
+            fd = key.fd
+            try:
+                if fd == in_fd:
+                    sent += os.write(fd, body[sent:sent + 65536])
+                    if sent >= len(body):
+                        raise EOFError
+                else:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        raise EOFError
+                    kept[fd].extend(chunk[:max(0, CHECKER_OUTPUT_LIMIT - len(kept[fd]))])
+            except BlockingIOError:
+                pass
+            except (OSError, EOFError):
+                sel.unregister(fd)
+                streams[fd].close()
+    sel.close()
+    if stop is None:
+        # Every pipe closed while the leader still runs (a checker that redirected its own output): its
+        # verdict is still owed, so wait for it under the same deadline.
+        try:
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            timed_out = True
+    return bytes(kept[out_fd]), bytes(kept[err_fd]), timed_out
+
+
+def run_isolated(root, argv, body):
+    """(exit code, stdout, stderr) of the checker run in `root/tree` with the body on stdin, the minimal
+    environment, its own process group and one deadline; the group is killed when the leader ends, however it ends."""
+    home = Path(root) / "home"
+    home.mkdir()
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "HOME": str(home), "TMPDIR": str(home)}
+    proc = subprocess.Popen(argv, cwd=str(Path(root) / "tree"), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=True, bufsize=0)
+    try:
+        out, err, timed_out = pump(proc, body, checker_timeout())
+    finally:
+        kill_group(proc)
+        proc.wait()
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
+    return (None if timed_out else proc.returncode), out, err
+
+
+def materialise(sha, dest):
+    """The commit's tree written into `dest` as raw blobs: no attribute, filter or eol conversion from the ref
+    or from the caller's git configuration applies. A symlink stays a symlink, a submodule is an empty
+    directory, and an LFS file is its pointer."""
+    def fail(why):
+        return brief.EnvError("git-failed", "could not extract %s: %s" % (sha[:12], why))
+    listing = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", sha], capture_output=True)
+    if listing.returncode != 0:
+        raise fail(listing.stderr.decode("utf-8", "replace").strip()[:200])
+    links = []
+    reader = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        for entry in filter(None, listing.stdout.split(b"\0")):
+            meta, raw = entry.split(b"\t", 1)
+            mode, _kind, oid = meta.decode().split()
+            path = os.fsdecode(raw)
+            if path.startswith("/") or {"", ".", ".."} & set(path.split("/")):
+                raise fail("unsafe path %r" % path)
+            target = Path(dest) / path
+            if mode == "160000":
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            if mode not in ("100644", "100755", "120000"):
+                raise fail("unsupported mode %s for %r" % (mode, path))
+            reader.stdin.write(oid.encode() + b"\n")
+            reader.stdin.flush()
+            _oid, _type, size = reader.stdout.readline().split()
+            data = reader.stdout.read(int(size) + 1)[:-1]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if mode == "120000":
+                links.append((target, os.fsdecode(data)))
+            else:
+                target.write_bytes(data)
+                target.chmod(0o755 if mode == "100755" else 0o644)
+        for target, to in links:  # last, so no file write can follow a link the tree created
+            os.symlink(to, target)
+    except (OSError, ValueError) as error:
+        raise fail(str(error)[:200])
+    finally:
+        reader.stdin.close()
+        reader.stdout.close()
+        reader.wait()
+
+
+def project_check(snapshot, sha, number, epic, body):
+    """The project's checker for one lot, or None when it passes: a refusal as (code, message). It is trusted
+    project code consuming untrusted issue text, so it runs in a fresh copy of the commit's tracked files
+    (nothing untracked, nothing left by an earlier lot), reads the body on stdin only, and sees no credential."""
+    argv_tail = ["--issue", str(number), "--ref", sha] + (["--epic", str(epic)] if epic else [])
+    with tempfile.TemporaryDirectory() as root:
+        shutil.copytree(snapshot, Path(root) / "tree", symlinks=True)
+        try:
+            code, _out, err = run_isolated(root, [str(Path(root) / "tree" / CHECKER), *argv_tail], body.encode("utf-8"))
+        except OSError as error:
+            raise brief.EnvError("project-check-failed", "#%d: %s could not start: %s" % (number, CHECKER, str(error)[:120]))
+    if code == 0:
+        return None
+    if code == 1:
+        return brief.problem("project-check", first_message(err) or "%s refused the lot without saying why" % CHECKER)
+    how = "timed out" if code is None else "was killed by signal %d" % -code if code < 0 else "exited %d" % code
+    raise brief.EnvError("project-check-failed", "#%d: %s %s, which is not a verdict: %s" % (number, CHECKER, how, first_message(err)))
+
+
+def project_checks(sha, lots, epic, refused):
+    """Refusals as (number, code, message) from the project's checker, one run per audited lot. Nothing runs
+    for an epic already refused for naming too many lots, which would fan the checker out."""
+    if any(code == "max-children" for _number, code, _message in refused):
+        return []
+    if not checker_present(sha):
+        return []
+    found = []
+    with tempfile.TemporaryDirectory() as root:
+        snapshot = Path(root) / "snapshot"
+        snapshot.mkdir()
+        materialise(sha, snapshot)
+        for number, body in lots.items():
+            refusal = project_check(snapshot, sha, number, epic, body)
+            if refusal:
+                found.append((number, *refusal))
+    return found
+
+
+def doctor():
+    """`make doctor`'s line: nothing when no checker is committed, a `·` when a valid one is, a `✗` (exit 1) on a config problem."""
+    try:
+        sha = resolve_ref("HEAD")
+        present = checker_present(sha)
+    except brief.EnvError as error:
+        if error.code == "project-check-config":
+            print("✗ project spec checker: %s" % error)
+            return 1
+        print("· project spec checker: not read (%s)" % error)
+        return 0
+    if present:
+        print("· project spec checker: %s" % CHECKER)
+    return 0
+
+
 def resolve_ref(ref):
     found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], capture_output=True, text=True)
     if ref.startswith("-") or found.returncode:
@@ -262,6 +502,8 @@ def parse_args(args):
 
 
 def main(args):
+    if args == ["--doctor"]:
+        return doctor()
     try:
         ref, number = parse_args(args)
     except ValueError as error:
@@ -278,6 +520,7 @@ def main(args):
             with tempfile.TemporaryDirectory() as workdir:
                 audited, audit_warnings = run_audit(lots, workdir, sha)
                 refusals += audited + boundary_problems(lots, workdir, sha)
+                refusals += project_checks(resolve_ref(sha), lots, None if number in lots else number, refusals)
                 warnings += audit_warnings
             warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints)
     except brief.EnvError as error:

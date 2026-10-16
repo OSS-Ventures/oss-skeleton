@@ -31,6 +31,8 @@ fixture() {
     cp "$ROOT/.github/scripts/claude-md-imports" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/gate-rules.awk" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/maestro-config-check" "$TMP/$1/.github/scripts/"
+    cp "$ROOT/.github/scripts/spec-check" "$TMP/$1/.github/scripts/"
+    cp "$ROOT/.github/agent-issue-brief" "$TMP/$1/.github/"
     printf '%s' "$2" > "$TMP/$1/Makefile"
 }
 
@@ -505,6 +507,18 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
     inner "$TMP/hooked" doctor
     check "…and a filled gate ends with the plain line (must remain allowed)" \
         '[ "$rc" = 0 ] && [ "$(tail -n 1 <<<"$out")" = "✓ clone is set up" ]'
+    # The project's spec checker: spec-check --doctor is the one validator, so doctor shows its line.
+    cp -R "$TMP/hooked" "$TMP/hooked-spec"
+    (cd "$TMP/hooked-spec" && mkdir -p .skeleton && printf '#!/bin/sh\nexit 0\n' > .skeleton/project-spec-check \
+        && chmod 755 .skeleton/project-spec-check && git add -A && git -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -qm c)
+    inner "$TMP/hooked-spec" doctor
+    check "doctor notes a committed project spec checker as a · line and still passes" \
+        '[ "$rc" = 0 ] && grep -q "^· project spec checker: .skeleton/project-spec-check$" <<<"$out"'
+    (cd "$TMP/hooked-spec" && rm .skeleton/project-spec-check && ln -s /bin/true .skeleton/project-spec-check \
+        && git add -A && git -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -qm link)
+    inner "$TMP/hooked-spec" doctor
+    check "doctor fails with a ✗ line on a symlinked project spec checker" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "^✗ project spec checker: " <<<"$out" && ! grep -q "clone is set up" <<<"$out"'
 else
     check "doctor passes the clean fixture (needs jq here): $out" 'false'
 fi
