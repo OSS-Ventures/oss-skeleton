@@ -32,12 +32,15 @@ skeleton's own can be added; the schema is oss-maestro's `internal/config`, whic
 the template follows.
 
 The classification table in `.github/scripts/maestro-fixtures.test.sh` is the
-map between the refusal codes Maestro's vendored fixtures carry and
+map between every code Maestro declares in the vendored `codes.json` and
 `spec-check`'s: each is `spec-check` (with its equivalent codes), `maestro-only`
 (admission or run state) or `stricter`. A contract sync that adds a code fails
-that suite until the code is classified. The `stricter` rows are skeleton
-policy, not drift: `owns_only_integrator_paths` and `owns_moved_to_integrator`,
-where `owns-registry` and `owns-integrator-dir` refuse any integrator path, and
+that suite until the code is classified, and the suite also fails a fixture
+code `codes.json` does not declare, a code it marks `admission_only` that a
+fixture shows, a declared code that is not `admission_only` and that no fixture shows, and a `codes.json` that is not
+a list of `{code, admission_only}` entries, each with an optional non-empty `summary`, with distinct codes. The `stricter` rows are skeleton
+policy, not drift: `owns_integrator_path`, `owns_only_integrator_paths` and
+`owns_moved_to_integrator`, where `owns-registry` and `owns-integrator-dir` refuse any integrator path, and
 the `owner/repo#n` task in an epic's `## Tasks`, which Maestro ignores and
 `spec-check` refuses as `tasks-unreadable`.
 
