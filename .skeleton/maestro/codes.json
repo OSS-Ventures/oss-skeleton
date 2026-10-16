@@ -1,198 +1,247 @@
 [
   {
     "code": "blocked_by_cycle",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "epic refusal: the lots' Blocked-by relations form a cycle inside the epic"
   },
   {
     "code": "blocked_cycle",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: its Blocked-by chain leaves the epic through an open issue and comes back"
   },
   {
     "code": "body_cut_changes_reproduction",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "refusal: the issue body is over what a prompt can quote and the cut part decides whether a reproduction is owed"
   },
   {
     "code": "config_invalid",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "refusal or strand: .maestro.yml is missing at the ref, invalid, or declares another repo"
   },
   {
     "code": "epic_blockers_unreadable",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "epic refusal: the blockers of the epic's lots could not be read from GitHub"
   },
   {
     "code": "epic_label_time_missing",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "epic refusal: the run was admitted before Maestro recorded when the epic was labelled"
   },
   {
     "code": "epic_lots_unreadable",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "epic refusal: the epic's lots could not be read from GitHub"
   },
   {
     "code": "epic_reproduction",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "epic refusal: the epic has a `## Reproduction` section; its lots own theirs"
   },
   {
     "code": "epic_reproduction_near_miss",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "epic refusal: a reproduction heading that is not exactly `## Reproduction`"
   },
   {
     "code": "epic_subissues_unreadable",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "epic refusal: the epic's sub-issues could not be read from GitHub"
   },
   {
     "code": "epic_too_many_blockers",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "epic refusal: the epic's lots are blocked by more issues outside it than the maximum"
   },
   {
     "code": "epic_too_many_lots",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "epic refusal: the epic lists more lots than the per-epic maximum"
   },
   {
     "code": "inferred_creator_cut",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: it reads a path whose creator lot is not built in this run"
   },
   {
     "code": "inferred_dependency_cycle",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "advisory: an inferred Reads dependency was dropped because it would form a cycle"
   },
   {
     "code": "inferred_dependency_too_deep",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "advisory: an inferred Reads edge was dropped because it would pass 16 waves"
   },
   {
     "code": "label_event_unrecorded",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "refusal: the label event was queued before Maestro recorded the issue as labelled"
   },
   {
     "code": "lone_lot_open_epic",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "refusal: the issue is a lot of an open epic and epic.allow_lone_lot is off; label the epic instead"
   },
   {
     "code": "lot_blocked",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: a blocker is neither done nor built in this run"
   },
   {
     "code": "lot_busy",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: a Maestro run or pull request for the lot is already open"
   },
   {
     "code": "lot_closed",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: the lot issue is closed"
   },
   {
     "code": "lot_edited_after_label",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: the lot body was edited after the epic's maestro:go label time"
   },
   {
     "code": "lot_is_pull_request",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: the lot is a pull request, not an issue"
   },
   {
     "code": "lot_marked_blocked_on",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: marked `blocked on ...` on the epic"
   },
   {
     "code": "lot_marked_human",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: marked `human` on the epic"
   },
   {
     "code": "lot_missing",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: the lot issue does not exist"
   },
   {
     "code": "lot_not_by_user",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: the lot's author is not a GitHub User (a bot or app)"
   },
   {
     "code": "lot_of_live_epic",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "refusal: the issue is a lot of an epic that a live run is building"
   },
   {
     "code": "lot_open_decision",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: blocked by an open decision"
   },
   {
     "code": "lot_over_cap",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: beyond epic.max_lots after wave ordering"
   },
   {
     "code": "lot_paths_held",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: its files are held by another run's open PR"
   },
   {
     "code": "lot_reproduction_near_miss",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: a reproduction heading that is not exactly `## Reproduction`"
   },
   {
     "code": "owns_grammar",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: an Owns entry is not a valid owned path"
   },
   {
     "code": "owns_integrator_path",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: an Owns entry is an integrator path (only with spec repairs off; repaired by default)"
   },
   {
     "code": "owns_missing",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: the lot declares no `### Owns` paths"
   },
   {
     "code": "owns_moved_to_integrator",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "repair: integrator paths moved out of a lot's Owns to the integrator"
   },
   {
     "code": "owns_only_integrator_paths",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "epic refusal: a lot owns only integrator paths, so it would build nothing"
   },
   {
     "code": "owns_outside_write_paths",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: an owned path is outside write_paths or inside deny_paths"
   },
   {
     "code": "owns_overlap",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "epic refusal: two lots own the same file or directory"
   },
   {
     "code": "pr_still_open",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "refusal: a PR of an earlier run of this issue is still open"
   },
   {
     "code": "project_mismatch",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "strand of an admitted run: its recorded project differs from the project .maestro.yml declares at its base"
   },
   {
     "code": "reads_inferred_dependency",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "repair: a lot's Reads of a path another lot creates became an ordering dependency"
   },
   {
     "code": "reproduction_near_miss",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "refusal or strand: a reproduction heading that is not exactly `## Reproduction`"
   },
   {
     "code": "snapshot_no_base",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "strand of an admitted run: it was admitted before Maestro recorded its base commit"
   },
   {
     "code": "snapshot_no_title",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "strand of an admitted run: it was admitted before Maestro recorded the issue as labelled"
   },
   {
     "code": "sub_issue_elsewhere",
-    "admission_only": true
+    "admission_only": true,
+    "summary": "lot skip: a sub-issue of the epic lives in another repository"
   },
   {
     "code": "sub_issue_not_in_tasks",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: a sub-issue not listed in the epic's Tasks when it was labelled"
   },
   {
     "code": "task_names_epic",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: the epic's own number appears in its own Tasks"
   },
   {
     "code": "task_not_sub_issue",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "lot skip: an issue listed in the epic's Tasks that is not its sub-issue"
   },
   {
     "code": "tests_to_land_missing",
-    "admission_only": false
+    "admission_only": false,
+    "summary": "refusal of an issue, or skip of a lot: no `## Tests to land` section naming the cases to land"
   }
 ]
