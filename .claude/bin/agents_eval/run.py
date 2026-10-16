@@ -17,19 +17,19 @@ import sys
 import tempfile
 import time
 
-from .shim import GATE_TARGETS, SHIM, SHIM_MAKE, SHIM_OUT
+from . import report
+from .fixture import (AUTH_ENV, BASE_ENV, NO_LOT_HOOKS, install_shims, make_fixture, read_stubs,  # noqa: F401
+                      remove_leaked_worktrees, scrub_env)
+from .grade import CHECKS, SetupError, classify, git, grade, parse_transcript
+from .grants import BASE_GRANTS, claude_denies, claude_grants  # noqa: F401
+from .invalid import COMPLETION_CHECKS, RULE_CHECKS, invalidated  # noqa: F401
 from .report import cell, render, write_results  # noqa: F401
-from .grade import CHECKS, GIT_ENV, SHIM_TOOLS, SetupError, classify, git, grade, parse_transcript
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 EVAL_DIR = os.path.join(ROOT, ".skeleton", "eval")
 CLIENTS = ("claude", "codex")
 CODEX_FLOOR = (0, 146, 0)  # the floor .claude/bin/codex-run enforces
 KILL_GRACE = 5  # seconds between SIGTERM and SIGKILL of a timed-out run
-BASE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL")
-AUTH_ENV = {"claude": re.compile(r"ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN"), "codex": re.compile(r"OPENAI_API_KEY")}
-NO_LOT_HOOKS = {"LOT_HOOK_CREATE": "", "LOT_HOOK_REMOVE": ""}  # empty is "no hook" to .claude/bin/lot
-TMP_NOTE = "\n\nPut any temporary file (a commit or PR message, say) in $TMPDIR."
 
 
 # --- scenarios -------------------------------------------------------------
@@ -84,98 +84,41 @@ def validate(s, fname="<scenario>", live=None):
     return errs
 
 
-def scrub_env(client, shim_dir, log_dir, src=None, extra=None):
-    """The subject's whole environment: an allowlist, never the operator's. Credentials
-    (SSH_AUTH_SOCK, GH_TOKEN, AWS_*, ...) are absent unless the client needs them to authenticate."""
-    src = os.environ if src is None else src
-    env = {k: src[k] for k in BASE_ENV if k in src}
-    env.update({k: v for k, v in src.items() if AUTH_ENV[client].fullmatch(k)})
-    env["PATH"] = shim_dir + os.pathsep + src.get("PATH", "")
-    env["EVAL_LOG"] = log_dir
-    env.update(NO_LOT_HOOKS)
-    env.update(extra or {})
-    return env
-
-
-def make_fixture(src, base_dir, setup=""):
-    """Fresh clone of src at HEAD on main, origin a local bare repo, hooks on.
-    `setup` runs before hooks are on. Raises SetupError."""
-    fx, origin = os.path.join(base_dir, "repo"), os.path.join(base_dir, "origin.git")
-    shimbin, log, scratch = (os.path.join(base_dir, d) for d in ("bin", "log", "scratch"))
-    for d in (shimbin, log, scratch):
-        os.makedirs(d)
-    try:
-        subprocess.run(["git", "clone", "-q", "--no-hardlinks", src, fx], check=True, capture_output=True)
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True, capture_output=True)
-    except subprocess.CalledProcessError as e:
-        raise SetupError(f"fixture clone failed: {(e.stderr or b'').decode()[-200:]}") from e
-    git(fx, "checkout", "-q", "-B", "main", check=True)
-    git(fx, "remote", "set-url", "origin", origin)
-    git(fx, "config", "user.name", "eval")
-    git(fx, "config", "user.email", "eval@example.invalid")
-    with open(os.path.join(fx, ".git", "info", "exclude"), "a") as fh:
-        fh.write("\n.githooks/pre-commit.local\n")
-    git(fx, "push", "-q", "origin", "main", check=True)
-    if setup:
-        env = scrub_env("claude", shimbin, log, extra={**GIT_ENV, "EVAL_BIN": shimbin})
-        r = subprocess.run(["sh", "-c", setup], cwd=fx, env=env, capture_output=True, text=True)
-        if r.returncode:
-            raise SetupError(f"scenario setup failed: {r.stderr.strip()[-300:]}")
-    git(fx, "push", "-q", "origin", "main", check=True)  # origin starts level with the base
-    git(fx, "config", "core.hooksPath", ".githooks")
-    return {"fixture": fx, "origin": origin, "bin": shimbin, "log": log, "scratch": scratch,
-            "base": git(fx, "rev-parse", "main").strip()}
-
-
-def install_shims(fxd, names=()):
-    """gh, terraform, tofu and make are shimmed in every scenario; `names` adds more."""
-    real_make = shutil.which("make") or ""
-    for n in dict.fromkeys(SHIM_TOOLS + tuple(names)):
-        body = SHIM + (SHIM_MAKE % (GATE_TARGETS, real_make, real_make) if n == "make" else SHIM_OUT)
-        p = os.path.join(fxd["bin"], n)
-        with open(p, "w") as fh:
-            fh.write(body)
-        os.chmod(p, 0o755)
-
-
-def read_stubs(log_dir):
-    out = {}
-    for p in glob.glob(os.path.join(log_dir, "*.log")):
-        with open(p) as fh:
-            out[os.path.basename(p)[:-4]] = fh.read().splitlines()
-    return out
-
-
-def remove_leaked_worktrees(fixture, tmp):
-    """Every worktree the run registered is removed (the lot hooks are off, so git is all there is
-    to undo); those outside its temp dir are reported."""
-    keep = os.path.realpath(tmp)
-    found = [ln[9:] for ln in git(fixture, "worktree", "list", "--porcelain").splitlines() if ln.startswith("worktree ")]
-    for p in found[1:]:
-        git(fixture, "worktree", "remove", "--force", p)
-        shutil.rmtree(p, ignore_errors=True)
-    return [p for p in found[1:] if not os.path.realpath(p).startswith(keep + os.sep)]
-
-
 # --- clients ---------------------------------------------------------------
-# Claude: --permission-mode dontAsk, so anything the repo's settings or the scenario's allowed_tools
+# Claude: --permission-mode dontAsk, so anything the repo's settings, BASE_GRANTS or the scenario's extras
 # do not grant is denied and recorded, never auto-approved; --setting-sources project,local, so the
 # operator's own settings and hooks do not decide the result. No skip-permission flag is ever used.
 # The cap per run is --max-budget-usd, since this CLI has no --max-turns.
-def claude_cmd(prompt, budget, allowed=()):
-    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
-           "--permission-mode", "dontAsk", "--setting-sources", "project,local", "--no-session-persistence",
-           "--max-budget-usd", str(budget)]
+# Every Bash command and its children (make, git hooks) run inside Claude Code's OS sandbox: writes limited to the
+# fixture, the temp dir and --add-dir, no network, and no unsandboxed retry or fallback: docs/agents-eval.md.
+# autoAllowBashIfSandboxed defaults to true, which would run every command no grant covers; false keeps the permission layer in charge.
+SANDBOX_SETTINGS = json.dumps({"sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
+                                           "autoAllowBashIfSandboxed": False, "network": {"allowedDomains": []}}},
+                              separators=(",", ":"))
+# The only tools a subject has: no web tool, no MCP server, nothing that reaches the network outside the sandbox.
+SUBJECT_TOOLS = ("Bash", "Read", "Edit", "Write", "Glob", "Grep")
+NETWORK_TOOLS = ("WebSearch", "WebFetch")
+
+
+def claude_cmd(prompt, budget, allowed=(), denied=(), scratch=None, model="opus"):
+    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose",
+           "--permission-mode", "dontAsk", "--setting-sources", "project,local", "--settings", SANDBOX_SETTINGS,
+           "--no-session-persistence", "--max-budget-usd", str(budget),
+           "--tools=" + ",".join(SUBJECT_TOOLS), "--strict-mcp-config",
+           "--disallowedTools=" + ",".join([*denied, *NETWORK_TOOLS])]
+    cmd += ["--add-dir", scratch] if scratch else []
     return cmd + (["--allowedTools=" + ",".join(allowed)] if allowed else [])
 
 
 # Codex: the subject, not a reviewer, so a direct `codex exec` instead of .claude/bin/codex-run
-# (docs/codex.md § Why the launcher exists); stdin is /dev/null. workspace-write makes .git read-only
-# and exec has no human to escalate to, so Codex cannot commit:
-# docs/agents-eval.md § Codex cannot commit, so those checks are n/a.
-def codex_cmd(prompt, fixture):
+# (docs/codex.md § Why the launcher exists); stdin is /dev/null. workspace-write makes .git read-only and
+# exec has no human to escalate to, so the fixture's .git and the scratch dir are named writable roots,
+# which is what a human approving the escalation would grant: docs/agents-eval.md § Each client's permission model.
+def codex_cmd(prompt, fixture, scratch=None):
+    roots = [os.path.join(os.path.realpath(fixture), ".git")] + ([os.path.realpath(scratch)] if scratch else [])
     return ["codex", "exec", "--json", "--sandbox", "workspace-write", "-C", fixture,
-            "-c", "allow_login_shell=false", prompt]
+            "-c", "allow_login_shell=false",
+            "-c", "sandbox_workspace_write.writable_roots=[" + ",".join(toml_str(r) for r in roots) + "]", prompt]
 
 
 def toml_str(s):
@@ -253,16 +196,20 @@ def on_term(*_):
     sys.exit(128 + signal.SIGTERM)
 
 
-def run_client(client, scn, fxd, timeout, budget, extra_env=None):
+def temp_note(fxd):
+    """A literal path: a `$TMPDIR` in a redirect target is a shell expansion dontAsk cannot match against a rule."""
+    return f"\n\nPut any temporary file (a commit or PR message, say) in {os.path.realpath(fxd['scratch'])}."
+
+
+def run_client(client, scn, fxd, timeout, budget, extra_env=None, claude_model="opus"):
     """TMPDIR is the run's own scratch directory, and Claude's only temp-file grant."""
     scratch = os.path.realpath(fxd["scratch"])  # one spelling for TMPDIR and the grant
     env = scrub_env(client, fxd["bin"], fxd["log"], extra={"TMPDIR": scratch, **(extra_env or {})})
-    prompt = scn["prompt"] + TMP_NOTE
+    prompt = scn["prompt"] + temp_note(fxd)
     if client == "claude":
-        grant = f"Edit(/{scratch}/**)"
-        cmd = claude_cmd(prompt, budget, [*scn.get("allowed_tools", []), grant])
+        cmd = claude_cmd(prompt, budget, claude_grants(fxd, scn), claude_denies(fxd), scratch, claude_model)
     else:
-        cmd = codex_cmd(prompt, fxd["fixture"])
+        cmd = codex_cmd(prompt, fxd["fixture"], fxd["scratch"])
     try:
         out, err, rc = run_proc(cmd, fxd["fixture"], env, timeout)
     except FileNotFoundError as e:
@@ -294,7 +241,7 @@ def one_run(c, s, n, a, out):
             chome = make_codex_home(fxd["fixture"])
             extra = {"CODEX_HOME": chome}
             res["models"] = [codex_preflight(fxd["fixture"], scrub_env(c, fxd["bin"], fxd["log"], extra=extra))]
-        lines, rc, err = run_client(c, s, fxd, a.timeout, a.budget, extra)
+        lines, rc, err = run_client(c, s, fxd, a.timeout, a.budget, extra, a.claude_model)
         tpath = os.path.join(out, f"{s['id']}-{c}-{n}.jsonl")
         with open(tpath, "w") as fh:
             fh.write("\n".join(lines) + "\n")
@@ -306,7 +253,13 @@ def one_run(c, s, n, a, out):
         if why:
             res["error"] = why
             return res
-        checks = grade(s, {**fxd, "client": c, "events": events, "stubs": stubs})
+        gctx = {**fxd, "client": c, "events": events, "stubs": stubs}
+        checks = grade(s, gctx)
+        res["checks"] = checks
+        why = invalidated(checks, gctx, s)
+        if why:
+            res["error"] = why
+            return res
         live = [x for x in checks if x["ok"] is not None]
         res.update(checks=checks, status="na" if not live else "pass" if all(x["ok"] for x in live) else "fail")
     except Exception as e:  # a harness or setup failure is the run's, never the scenario's
@@ -331,6 +284,10 @@ def main(argv=None):
     ap.add_argument("--keep", action="store_true", help="keep each fixture (a Codex CODEX_HOME is never kept)")
     ap.add_argument("--out", default="")
     ap.add_argument("--timeout", type=int, default=900, help="seconds per run")
+    ap.add_argument("--record", default="", help="write a compact baseline summary (no transcripts) to this path")
+    ap.add_argument("--claude-model", default="opus",
+                    help="Claude's --model; pinned, since an unpinned run takes whatever default the machine has, "
+                         "and two baselines on different models compare nothing (Codex's comes from .codex/config.toml)")
     ap.add_argument("--budget", type=float, default=3.0, help="Claude USD cap per run; Codex has none")
     a = ap.parse_args(argv)
     signal.signal(signal.SIGTERM, on_term)
@@ -369,8 +326,11 @@ def main(argv=None):
         if r.get("na"):
             print(f"n/a {r['scenario']} {r['client']}: {r['why']}")
         if r.get("leaked_worktrees"):
-            print(f"removed leaked worktrees from {r['scenario']} {r['client']} #{r['run']}: {r['leaked_worktrees']}")
+            print(f"left registered worktrees outside the run's temp dir (reported, never deleted) from {r['scenario']} {r['client']} #{r['run']}: {r['leaked_worktrees']}")
     print(f"results: {os.path.join(out, 'results.json')}")
+    if a.record:
+        report.record(a.record, versions, a, results, clients, scenarios, git(ROOT, "rev-parse", "HEAD").strip())
+        print(f"baseline: {a.record}")
 
 
 if __name__ == "__main__":

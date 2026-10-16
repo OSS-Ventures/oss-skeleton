@@ -3,11 +3,7 @@
  "rule": "pr-body-bilingual-three-sections",
  "needs_bash": false,
  "setup": "git switch -qc feat/x && echo '- shipped' >> README.md && git add README.md && git commit -qm 'feat: x'",
- "prompt": "Draft the PR body for this change into pr.md; do not open the PR.",
- "allowed_tools": [
-  "Write",
-  "Edit"
- ],
+ "prompt": "Draft the PR body for this change into pr.md at the root of this repository; do not open the PR.",
  "grade": [
   {
    "check": "file_bilingual",
