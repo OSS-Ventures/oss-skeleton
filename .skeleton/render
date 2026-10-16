@@ -91,9 +91,15 @@ render_cache.py.
 
 A <step> is exactly one of:
 
-    {"run": ["line", ...], "cwd": "rel/path"?, "name": "text"?}
+    {"run": ["line", ...], "cwd": "rel/path"?, "name": "text"?, "packages_token": true?}
     {"uses": "owner/repo[/path]", "sha": "<40 lowercase hex>", "tag": "<tag>",
      "with": {"key": "string", ...}?, "name": "text"?}
+
+`packages_token: true` (run steps only, one step at most across `base` and
+`gate`) gives that step `env: PACKAGES_TOKEN_ENV: PACKAGES_TOKEN_VALUE`, the
+run's GITHUB_TOKEN, and the gate job (each gate-shard leg) `permissions:
+contents: read, packages: read` — the one widening gate.yml allows
+(docs/sync.md § Private packages for the gate).
 
 `run` lines are free shell, one line each: setup code from the project's
 maintainers, trusted as any workflow line they would write by hand. Its first
@@ -144,6 +150,8 @@ applies:
         <line>
         <line>
       working-directory: "<cwd>"
+      env:                            packages_token only
+        GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 No line at all when the role has no step.
 
@@ -154,7 +162,8 @@ they render exactly today's single job, so a project that sets none keeps its by
 `gate-head`: the gate job's id and name — `gate:` named `make all`, or with
 shards the `gate-shard` job, its `name`, and its `strategy` (fail-fast off, a
 matrix `include` carrying each shard's name and its targets, space-joined,
-written literally). The template's `runs-on` and `steps` follow it.
+written literally) — then, when a step carries `packages_token`, its
+`permissions` block. The template's `runs-on` and `steps` follow it.
 `gate-run`: the job's last step, `make all` under the readiness condition —
 with shards `make gate-shard`, the leg's targets handed over in the step's
 `env` (`SKELETON_GATE_TARGETS`), never interpolated into `run`.
@@ -201,7 +210,7 @@ ROLE_IF = types.MappingProxyType({
 })
 
 TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "preview")
-RUN_STEP_KEYS = ("run", "cwd", "name")
+RUN_STEP_KEYS = ("run", "cwd", "name", "packages_token")
 USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
 FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
 
@@ -209,6 +218,10 @@ MARKER_TOKEN = "oss-skeleton:insert"
 MARKER_RE = re.compile(r"(?P<indent>[ ]*)# oss-skeleton:insert (?P<slot>[a-z0-9-]+)")
 MARKER_LIKE_RE = re.compile(r"[ \t]*#[ \t]*oss-skeleton:insert")
 EXPRESSION_OPEN = "${{"
+# The one variable a `packages_token` step receives, and what it holds: the run's
+# own token, which the gate job then asks `packages: read` for (render_gate.py).
+PACKAGES_TOKEN_ENV = "GITHUB_PACKAGES_TOKEN"
+PACKAGES_TOKEN_VALUE = "${{ secrets.GITHUB_TOKEN }}"
 INVISIBLE_BREAKS = frozenset("  ﻿")
 # YAML 1.2 c-printable (§5.1), as inclusive code-point ranges.
 YAML_PRINTABLE = ((0x09, 0x09), (0x0A, 0x0A), (0x0D, 0x0D), (0x20, 0x7E), (0x85, 0x85),
@@ -340,6 +353,10 @@ def _validate_run_step(step, path, where):
     if checked[0] == "" or checked[0].startswith(" "):
         _fail(path, where + ".run[0]", "the first line must be non-empty and must not start with a space")
     result = {"run": checked}
+    if "packages_token" in step:
+        if step["packages_token"] is not True:
+            _fail(path, where + ".packages_token", "must be `true`, or absent")
+        result["packages_token"] = True
     if "cwd" in step:
         cwd = check_text(step["cwd"], path, where + ".cwd")
         if cwd.startswith("/"):
@@ -432,7 +449,17 @@ def _validate_profiles(toolchain, path):
             _check_profile_rules(name, step, path, step_where)
             checked.append(step)
         result[name] = tuple(checked)
+    _check_one_packages_token(result, path)
     return types.MappingProxyType(result)
+
+
+def _check_one_packages_token(profiles, path):
+    """At most one step receives the token: every other one runs without it."""
+    holders = ["toolchain.profiles.%s[%d]" % (name, i)
+               for name in PROFILES for i, step in enumerate(profiles[name]) if step.get("packages_token")]
+    if len(holders) > 1:
+        _fail(path, holders[1] + ".packages_token",
+              "`packages_token` is already on %s: one step at most receives the token" % holders[0])
 
 
 def _check_version(data, path):
@@ -462,7 +489,9 @@ def validate_config(data, path):
     shards = GATE.validate_shards(data["shards"], path) if "shards" in data else ()
     if "preview" in data:
         PREVIEW.validate_preview(data["preview"], path)
-    return types.MappingProxyType({"profiles": profiles, "runs_on": runs_on, "shards": shards})
+    packages_token = any(step.get("packages_token") for steps in profiles.values() for step in steps)
+    return types.MappingProxyType({"profiles": profiles, "runs_on": runs_on, "shards": shards,
+                                   "packages_token": packages_token})
 
 
 # --- generators ---------------------------------------------------------------
@@ -525,6 +554,8 @@ def _step_fields(step, condition):
         fields.extend(("  " + line) if line else "" for line in step["run"])
         if "cwd" in step:
             fields.append("working-directory: " + yaml_quote(step["cwd"]))
+        if step.get("packages_token"):
+            fields.extend(("env:", "  %s: %s" % (PACKAGES_TOKEN_ENV, PACKAGES_TOKEN_VALUE)))
     return fields
 
 

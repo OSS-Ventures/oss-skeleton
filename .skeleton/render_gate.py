@@ -93,16 +93,24 @@ def runs_on_lines(config):
     return ("runs-on: " + config["runs_on"],)
 
 
+def _packages_permissions(config):
+    """The one widening gate.yml allows: `packages: read`, on the job whose step holds `packages_token`.
+    A job-level block replaces the workflow's, so `contents: read` is repeated."""
+    if not config["packages_token"]:
+        return ()
+    return ("  permissions:", "    contents: read", "    packages: read")
+
+
 def gate_head_lines(config):
     if not config["shards"]:
-        return ("gate:", "  name: make all")
+        return ("gate:", "  name: make all") + _packages_permissions(config)
     lines = ["# One leg per shard, each running only its own targets (`make gate-shard`).",
              "gate-shard:", '  name: "gate-shard (${{ matrix.shard }})"',
              "  strategy:", "    fail-fast: false", "    matrix:", "      include:"]
     for name, targets in config["shards"]:
         lines.append("        - shard: " + _yaml_quote(name))
         lines.append("          targets: " + _yaml_quote(" ".join(targets)))
-    return tuple(lines)
+    return tuple(lines) + _packages_permissions(config)
 
 
 def gate_run_lines(config):

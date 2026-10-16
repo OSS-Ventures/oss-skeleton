@@ -41,6 +41,11 @@ SHARDED_JOBS = {"harness", "gate-shard", "gate", "action-pins"}
 LEG_ENV = {"SKELETON_GATE_TARGETS": "${{ matrix.targets }}"}
 AGGREGATE_ENV = {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"}
 AGGREGATE_BRANCH = 'if [ "$SHARDS_RESULT" != success ]; then'
+# The one widening a project may opt into (`packages_token` in .skeleton/project.json): its verdict job
+# reads packages, and exactly one of its steps receives the token, through this one env key.
+PACKAGES_PERMISSIONS = {"contents": "read", "packages": "read"}
+PACKAGES_TOKEN_ENV = {"GITHUB_PACKAGES_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+PACKAGES_STEP_KEYS = {"name", "if", "run", "working-directory", "env"}
 # The names a branch protection can require: each is the name of gate.yml's job of that id (`gate` is the
 # one verdict job, the aggregator once sharded), and one job of one workflow, repo-wide.
 REQUIRED_JOBS = {"harness": "make harness", "gate": "make all", "action-pins": "action pins"}
@@ -119,11 +124,14 @@ def gate_problems(path, pin_tags=None):
         bad.append("a checkout persists credentials")
     if not all(re.fullmatch(r"[^@]+@[0-9a-f]{40}", str(s["uses"])) for s in every if "uses" in s):
         bad.append("an action is not pinned to a commit SHA")
-    if wf.get("permissions") != {"contents": "read"} or any("permissions" in (j or {}) for j in jobs.values()):
+    sharded = "gate-shard" in jobs
+    leg_name = "gate-shard" if sharded else "gate"
+    widened = [n for n, j in jobs.items() if "permissions" in (j or {})]
+    if wf.get("permissions") != {"contents": "read"} or any(
+            n != leg_name or jobs[n]["permissions"] != PACKAGES_PERMISSIONS for n in widened):
         bad.append("permissions are not contents: read, or a job widens them")
     if set(jobs) not in (UNSHARDED_JOBS, SHARDED_JOBS):
         bad.append("jobs are not exactly harness, gate and action-pins, or harness, gate-shard, gate and action-pins")
-    sharded = "gate-shard" in jobs
     labels = {str((j or {}).get("runs-on")) for j in jobs.values()}
     if len(labels) != 1 or not labels <= RUNNERS:
         bad.append("the jobs do not all run on one GitHub-hosted runner label of ubuntu-latest, ubuntu-24.04, ubuntu-22.04 and ubuntu-24.04-arm")
@@ -131,11 +139,15 @@ def gate_problems(path, pin_tags=None):
         bad.append("a secret other than GITHUB_TOKEN is referenced")
     holders = [(n, s) for n, j in jobs.items() for s in steps(j)
                if secret_names(s) or holds_token(s)]
-    if not (len(holders) == 1 and holders[0][0] == "action-pins"
-            and norm(holders[0][1].get("run", "")) == READ_VERIFIER
-            and set(holders[0][1]) == {"run", "env"}
-            and holders[0][1].get("env") == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}):
+    verifiers = [h for h in holders if h[0] == "action-pins"]
+    packages = [h for h in holders if h[0] != "action-pins"]
+    if not (len(verifiers) == 1
+            and norm(verifiers[0][1].get("run", "")) == READ_VERIFIER
+            and set(verifiers[0][1]) == {"run", "env"}
+            and verifiers[0][1].get("env") == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+            and len(packages) <= 1):
         bad.append("the token is not held by exactly the action-pin verifier step")
+    bad.extend(packages_problems(jobs, leg_name, [s for _, s in packages]))
     scopes = [{k: v for k, v in j.items() if k != "steps"} for j in jobs.values()] + [{k: v for k, v in wf.items() if k != "jobs"}]
     if any(secret_names(s) or holds_token(s) for s in scopes):
         bad.append("the token is set at job or workflow scope")
@@ -163,6 +175,33 @@ def gate_problems(path, pin_tags=None):
             bad.append("the gate job caches (%s)" % why)
     if sharded:
         bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full))
+    return bad
+
+def packages_problems(jobs, leg_name, holders):
+    """`packages_token`: the verdict job reads packages if and only if one of its steps, before the
+    gate's last run, receives the token through exactly the one env key — and nothing else holds it."""
+    leg = jobs.get(leg_name) or {}
+    if "permissions" not in leg:
+        # Not opted in: the verifier is the only holder, as for every project.
+        return ["the token is not held by exactly the action-pin verifier step"] if holders else []
+    if not holders:
+        return ["packages: read is granted with no packages_token step"]
+    if len(holders) > 1:
+        return []  # already reported: the verifier is not the only holder beside one step
+    bad = []
+    (step,) = holders
+    leg_steps = steps(leg)
+    if not any(step is s for s in leg_steps):
+        bad.append("the packages token is held outside the %s job" % leg_name)
+        return bad
+    if not (step.get("env") == PACKAGES_TOKEN_ENV and set(step) <= PACKAGES_STEP_KEYS and "run" in step
+            and step.get("if") == READY_IF and "${{" not in str(step.get("run", ""))):
+        bad.append("the packages token step is not a run step under the readiness condition, with exactly GITHUB_PACKAGES_TOKEN in env")
+    final = "make gate-shard" if leg_name == "gate-shard" else "make all"
+    index = next(i for i, s in enumerate(leg_steps) if s is step)
+    last = next((i for i, s in enumerate(leg_steps) if norm(s.get("run", "")) == final), None)
+    if last is None or index >= last:
+        bad.append("the packages token step does not run before `%s`" % final)
     return bad
 
 def shard_problems(leg, aggregate, leg_steps, runs, full):
@@ -575,6 +614,71 @@ bad_runner["runs_on"] = "self-hosted"
 (TMP / "self-hosted.json").write_text(json.dumps(bad_runner))
 res, _ = render("self-hosted", TMP / "self-hosted.json")
 check(res.returncode == 2 and "runs_on" in res.stderr, "a self-hosted runner never reaches gate.yml: the renderer refuses it")
+
+print("packages_token: the one widening, in both shapes, and every way out of it")
+PACKAGES_FIXTURE = ROOT / ".skeleton/render-fixtures/configs/packages.json"
+PACKAGES_P_PERM = "permissions are not contents: read, or a job widens them"
+PACKAGES_P_HOLDER = "the token is not held by exactly the action-pin verifier step"
+PACKAGES_P_ALONE = "packages: read is granted with no packages_token step"
+PACKAGES_P_SHAPE = "the packages token step is not a run step under the readiness condition, with exactly GITHUB_PACKAGES_TOKEN in env"
+PACKAGES_P_ORDER = "the packages token step does not run before"
+PACKAGES_P_OUTSIDE = "the packages token is held outside"
+INSTALL = ('      - name: "Install dependencies"\n        if: "steps.targets.outputs.filled == \'true\'"\n        run: |\n'
+           '          env "pnpm_config_//npm.pkg.github.com/:_authToken=$GITHUB_PACKAGES_TOKEN" pnpm install --frozen-lockfile\n')
+TOKEN_LINES = "        env:\n          GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+GRANT = "    permissions:\n      contents: read\n      packages: read\n"
+for shape, shards in (("unsharded", None), ("sharded", [{"name": "web", "targets": ["lint"]}, {"name": "api", "targets": ["coverage"]}])):
+    cfg = json.loads(PACKAGES_FIXTURE.read_text())
+    if shards:
+        cfg["shards"] = shards
+    path = TMP / ("packages-%s.json" % shape)
+    path.write_text(json.dumps(cfg))
+    res, rendered = render("packages-" + shape, path)
+    pins = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"]) for st in cfg["toolchain"]["profiles"]["base"] if "uses" in st}
+    check(res.returncode == 0 and not gate_problems(rendered, pins),
+          "packages_token, %s: the production template renders and passes the structural check (%s)"
+          % (shape, res.stderr.strip() or "; ".join(gate_problems(rendered, pins)) or "ok"))
+    text = rendered.read_text()
+    check(text.count(GRANT) == 1 and text.count(TOKEN_LINES) == 1,
+          "packages_token, %s: one job reads packages and one step holds the token" % shape)
+    final = "        run: make gate-shard\n" if shards else "        run: make all\n"
+    leg = "gate-shard" if shards else "gate"
+    def packages_mutant(name, old, new):
+        assert old in text, name
+        out = TMP / ("packages-%s-%s.yml" % (shape, name))
+        out.write_text(text.replace(old, new, 1))
+        return gate_problems(out, pins)
+    for label, old, new, want in (
+        ("packages: write", "      packages: read\n", "      packages: write\n", PACKAGES_P_PERM),
+        ("the grant on harness too", "  harness:\n    name: make harness\n", "  harness:\n    name: make harness\n" + GRANT, PACKAGES_P_PERM),
+        ("the token step without the grant", GRANT, "", PACKAGES_P_HOLDER),
+        ("the grant without the token step", TOKEN_LINES, "", PACKAGES_P_ALONE),
+        ("a second env key on the token step", TOKEN_LINES, TOKEN_LINES + "          EXTRA: x\n", PACKAGES_P_SHAPE),
+        ("the token step without the readiness if", INSTALL, INSTALL.replace("        if: \"steps.targets.outputs.filled == 'true'\"\n", ""), PACKAGES_P_SHAPE),
+        ("the token interpolated into run", "pnpm install --frozen-lockfile\n", "pnpm install --frozen-lockfile ${{ github.token }}\n", PACKAGES_P_SHAPE),
+        ("a second holder", INSTALL + TOKEN_LINES, INSTALL + TOKEN_LINES + INSTALL + TOKEN_LINES, PACKAGES_P_HOLDER),
+        ("the token step after the gate's last run", INSTALL + TOKEN_LINES, "", None),
+    ):
+        if want is None:
+            moved = text.replace(INSTALL + TOKEN_LINES, "", 1)
+            last_step = "      - if: steps.targets.outputs.filled == 'true'\n" + final
+            if shards:
+                last_step += "        env:\n          SKELETON_GATE_TARGETS: ${{ matrix.targets }}\n"
+            assert last_step in moved, shape
+            moved = moved.replace(last_step, last_step + INSTALL + TOKEN_LINES, 1)
+            out = TMP / ("packages-%s-after.yml" % shape)
+            out.write_text(moved)
+            problems = gate_problems(out, pins)
+            want = PACKAGES_P_ORDER
+        else:
+            problems = packages_mutant(label.replace(" ", "-").replace(":", ""), old, new)
+        check(any(want in pr for pr in problems), "packages_token, %s: %s is refused (%s)" % (shape, label, "; ".join(problems) or "no problem"))
+    out = TMP / ("packages-%s-elsewhere.yml" % shape)
+    out.write_text(text.replace(INSTALL + TOKEN_LINES, INSTALL, 1).replace(
+        "      - run: make harness\n", "      - run: make harness\n" + TOKEN_LINES.replace("        env:", "        env:", 1), 1))
+    problems = gate_problems(out, pins)
+    check(any(PACKAGES_P_OUTSIDE in pr or PACKAGES_P_ALONE in pr for pr in problems),
+          "packages_token, %s: the token on a harness step, the grant still on %s, is refused (%s)" % (shape, leg, "; ".join(problems) or "no problem"))
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

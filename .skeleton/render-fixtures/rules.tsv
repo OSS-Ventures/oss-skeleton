@@ -46,6 +46,11 @@ cwd-dot	toolchain.profiles.base[2].cwd: `cwd` segment '.' is refused
 cwd-empty-segment	toolchain.profiles.base[2].cwd: `cwd` segment '' is refused
 cwd-space	toolchain.profiles.base[2].cwd: `cwd` segment 'my app' is refused
 cwd-not-string	toolchain.profiles.base[2].cwd: must be a string
+packages-token-false	toolchain.profiles.base[2].packages_token: must be `true`, or absent
+packages-token-string	toolchain.profiles.base[2].packages_token: must be `true`, or absent
+packages-token-int	toolchain.profiles.base[2].packages_token: must be `true`, or absent
+packages-token-on-uses	toolchain.profiles.base[2]: unknown key `packages_token`
+packages-token-twice	toolchain.profiles.gate[0].packages_token: `packages_token` is already on toolchain.profiles.base[2]
 run-not-list	toolchain.profiles.base[2].run: must be a list
 run-empty	toolchain.profiles.base[2].run: `run` must hold at least one line
 run-line-not-string	toolchain.profiles.base[2].run[0]: must be a string
