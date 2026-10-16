@@ -50,19 +50,25 @@ Each step depends on the one before it. Do them in this order.
     `integrator_paths`). The path lists are the one copy: `make harness` holds
     the filled file to what Maestro and the write boundary need
     (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists).
-- **Run `make doctor`.** Once `project` is filled in, it fails on an empty
-  `write_paths`, which Maestro refuses, and names an empty
-  `epic.integrator_paths` or `ui_paths` and epics left off — the settings that
-  load fine and stay silent until a run needs them.
+- **Run `make doctor`.** Once `project` is filled in, it prints every
+  problem the default run reports as a `✗` and fails on it (an empty
+  `write_paths`, which Maestro refuses, and epics left off among them), and
+  names an empty `epic.integrator_paths` or `ui_paths` with a `·` — the
+  settings that load fine and stay silent until a run needs them.
 - **Validate it with Maestro's own loader**, from an oss-maestro checkout:
 
   ```bash
   go run ./cmd/maestro-config validate <path-to-project>/.maestro.yml
   ```
 
-  `make harness` runs a schema-and-consistency check of its own
-  (`maestro-config-check`); only this command checks the file against the schema
-  Maestro will actually load.
+  `make harness` and `make doctor` run a check of their own
+  (`maestro-config-check`): the file against the shape of the vendored schema,
+  `.skeleton/maestro/schema.json`, plus the consistency rules the schema cannot
+  say. The schema's own description lists the rules it leaves out, so this
+  command stays the full check: it is the one that runs Maestro's loader.
+  `how_to_test_path`, when set, is checked as a literal relative file, and
+  `make doctor` says with a `·` line when that file, or the default
+  `.github/agent-how-to-test`, is absent from the tree.
 - **Create the `maestro:go` label.** It is the one authorisation to build an
   issue.
 
@@ -105,7 +111,11 @@ What the first Maestro runs showed, each a setting the project owner makes in
   suite's command write `{"htt":{"pass":N,"fail":N,"skip":N}}` to that file
   from the suite's own report, counting the human-test-tagged cases. Maestro
   then drafts a pull request whose QA skipped every one of them, rather than
-  reading a skipped suite as green. Unset, write nothing.
+  reading a skipped suite as green. Unset, write nothing. The file may also
+  carry `htt.failed`, optional: the failing test names, each the HTT id when it
+  has one and otherwise `file › describes › title` cut to its last 200
+  characters, at most 200 entries, each name once. Maestro uses it to tell a
+  base that was already red from one the change turned red.
 - **Run the end-to-end suite on the default branch, off every critical path.**
   A workflow on push to the default branch, never a pull-request check and
   never a step the deploy waits on, with a concurrency group per ref that

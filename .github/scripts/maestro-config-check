@@ -12,13 +12,25 @@ need, and reports every problem at once, each with its fix. Exits 0 on a pass,
 and on a skip: no .maestro.yml (the project does not use Maestro), or the
 unfilled template, whose `project` is still a `<…>` placeholder — the file is
 seeded into every synced project, and checking the template there would turn a
-fresh sync's harness red. Exits 1 otherwise.
+fresh sync's harness red. Exits 1 on problems in the file or a file it reads that
+is unreadable, and 2 when the check itself cannot run: PyYAML missing, or
+.skeleton/maestro/schema.json (Maestro's contract) missing, malformed, using a
+keyword this validator does not know, or holding a pattern Python cannot
+compile — never a pass with fewer checks.
 
 What is checked:
 
+  * the file's shape against .skeleton/maestro/schema.json, by a stdlib
+    validator for the keywords that schema uses (SUPPORTED_KEYWORDS): unknown
+    keys, wrong types, a value out of range or off its enum or pattern, a
+    missing required key, each reported as `<dotted.path>: <message>`. A bool
+    is never a number; patterns match with re.search, compiled as RE2 reads them (compile_pattern). The schema cannot express
+    all of Maestro's load rules, so Maestro's own loader stays the full check
+    (docs/maestro.md).
+  * how_to_test_path, when set, is a literal relative file: the grammar of an
+    integrator_paths entry (integrator_entry_problem).
   * version is the integer 1; any `<…>` placeholder left once `project` is
     filled is reported (Maestro refuses only some at load).
-  * write_paths is a non-empty list of strings: Maestro refuses an empty one.
   * every entry of write_paths, deny_paths (the project's extras included),
     ui_paths and add_only_paths passes the boundary's `_glob_problem`, its port
     of Maestro's validGlob: Maestro refuses the whole file on one bad entry.
@@ -33,8 +45,7 @@ What is checked:
     name, and is reported. Entries beyond the core are the project's own,
     held only to the glob rule above.
   * epic is a mapping with `enabled: true` (a `/specify` epic would otherwise
-    be built as one issue), `max_lots` and `concurrency`, when set, whole
-    numbers within Maestro's maxima, and `integrator_paths` a list of entries
+    be built as one issue), and `integrator_paths` a list of entries
     Maestro's loader accepts (see INTEGRATOR_REFUSED and
     integrator_entry_problem, which spec-audit loads by path too). An absent
     block is reported with the sentence spec-audit uses.
@@ -53,10 +64,11 @@ agent-integrator-paths ship empty, so an entry there is a failure until ported
 here; agent-denied-names ships with entries, so it is only ever a dot line.
 
 Importing this file by path runs nothing and needs no PyYAML; the write boundary
-is loaded by path only when a check needs it.
+and the schema are loaded only when a check needs them.
 """
 import importlib.machinery
 import importlib.util
+import functools
 import json
 import os
 import re
@@ -78,8 +90,21 @@ MIGRATION_CHECK = ".github/agent-migration-check"
 LANE_LISTS = (".github/agent-allowed-paths", ".github/agent-integrator-paths")
 LANE_DENIED_NAMES = ".github/agent-denied-names"
 SCHEMA = ".skeleton/maestro/schema.json"
-# The fallback only when the schema, which owns these maxima, cannot be read.
-FALLBACK_EPIC_MAXIMA = {"max_lots": 16, "concurrency": 9}
+HOW_TO_TEST_DEFAULT = ".github/agent-how-to-test"
+SUPPORTED_KEYWORDS = {"type", "properties", "additionalProperties", "required", "items", "enum", "pattern",
+                      "minimum", "maximum", "minItems", "title", "description", "$schema"}
+JSON_TYPES = {
+    "null": lambda v: v is None,
+    "boolean": lambda v: isinstance(v, bool),
+    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "string": lambda v: isinstance(v, str),
+    "array": lambda v: isinstance(v, list),
+    "object": lambda v: isinstance(v, dict),
+}
+# What yaml.v3 decodes into a typed bool field; a string field keeps these as text.
+BOOL_WORDS = {**dict.fromkeys("y Y yes Yes YES on On ON".split(), True),
+              **dict.fromkeys("n N no No NO off Off OFF".split(), False)}
 REQUIRED_CHECKS = (".github/agent-migration-renumber --worktree",
                    ".github/agent-migration-check ${MAESTRO_MERGE_BASE} ${MAESTRO_BASE_SHA}")
 MAX_PUBLISH_CHECKS = 4
@@ -92,22 +117,163 @@ class Unreadable(Exception):
     """A file this check reads cannot be read: fail closed."""
 
 
+class SchemaError(Exception):
+    """Maestro's schema cannot be used as a validator: exit 2, never a pass."""
+
+
 def at(rel):
     return os.path.join(ROOT, rel)
 
 
-def epic_maxima():
-    """epic.max_lots and epic.concurrency maxima, read from Maestro's schema (SCHEMA)."""
-    try:
-        with open(at(SCHEMA), encoding="utf-8") as fh:
-            props = json.load(fh)["properties"]["epic"]["properties"]
-        found = {key: props[key]["maximum"] for key in FALLBACK_EPIC_MAXIMA}
-        if not all(type(v) is int and v >= 1 for v in found.values()):
-            raise ValueError("a maximum is not a whole number of at least 1")
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        print("· %s is unreadable (%s) — built-in epic maxima used" % (SCHEMA, " ".join(str(error).split())[:80]))
-        return dict(FALLBACK_EPIC_MAXIMA)
-    return found
+_schema = None
+
+
+@functools.lru_cache(maxsize=None)
+def compile_pattern(pattern):
+    """A schema pattern as Maestro (RE2) and the schema (ECMA-262) read it, which Python's re does not by
+    default: ASCII \\d \\w \\s \\b, and $ only at the very end, not before a final newline."""
+    return re.compile(ecma_pattern(pattern), re.ASCII)
+
+
+def ecma_pattern(pattern):
+    """`pattern` with each `$` that is neither escaped nor inside a [...] class rewritten to `\\Z`."""
+    out, i, in_class = [], 0, False
+    while i < len(pattern):
+        char = pattern[i]
+        if char == "\\":
+            out.append(pattern[i:i + 2])
+            i += 2
+            continue
+        if in_class:
+            in_class = char != "]"
+        elif char == "[":
+            in_class = True
+        elif char == "$":
+            char = "\\Z"
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def check_schema_node(node, where):
+    """Refuse a schema this validator would read as laxer than it is: unknown keywords, and values of
+    the wrong shape, each named by its path."""
+    def refuse(message):
+        raise SchemaError("%s: %s" % (where, message))
+
+    if not isinstance(node, dict):
+        refuse("is not a schema object")
+    for key in node:
+        if key not in SUPPORTED_KEYWORDS:
+            refuse("uses the keyword %s, which maestro-config-check does not support" % key)
+    if "type" in node:
+        names = [node["type"]] if isinstance(node["type"], str) else node["type"]
+        if not (isinstance(names, list) and names and all(isinstance(n, str) and n in JSON_TYPES for n in names)):
+            refuse("type is not a known type name or a non-empty list of them")
+    if "enum" in node and not (isinstance(node["enum"], list) and node["enum"]):
+        refuse("enum is not a non-empty list")
+    if "required" in node and not (isinstance(node["required"], list)
+                                   and all(isinstance(k, str) for k in node["required"])):
+        refuse("required is not a list of strings")
+    for key in ("minimum", "maximum", "minItems"):
+        if key in node and not JSON_TYPES["number"](node[key]):
+            refuse("%s is not a number" % key)
+    if "pattern" in node:
+        try:
+            compile_pattern(node["pattern"])
+        except (re.error, TypeError) as error:
+            refuse("has a pattern Python cannot compile (%s)" % error)
+    if not isinstance(node.get("properties", {}), dict):
+        refuse("properties is not an object of schemas")
+    for key, child in node.get("properties", {}).items():
+        check_schema_node(child, "%s.%s" % (where, key))
+    for key in ("items", "additionalProperties"):
+        if key in node and not isinstance(node[key], bool):
+            check_schema_node(node[key], "%s.%s" % (where, key))
+
+
+def load_schema():
+    """Maestro's schema, read and vetted on first use: nothing runs at import."""
+    global _schema
+    if _schema is None:
+        try:
+            with open(at(SCHEMA), encoding="utf-8") as fh:
+                loaded = json.load(fh)
+        except (OSError, ValueError) as error:
+            raise SchemaError("%s is unreadable (%s)" % (SCHEMA, " ".join(str(error).split())[:80])) from None
+        check_schema_node(loaded, SCHEMA)
+        _schema = loaded
+    return _schema
+
+
+def validate(value, schema, path, problems):
+    """Append `<path>: <message>` for each way `value` breaks `schema`; a keyword applies only to its type."""
+    wanted = schema.get("type", [])
+    wanted = [wanted] if isinstance(wanted, str) else wanted
+    if "boolean" in wanted and "string" not in wanted and isinstance(value, str) and value in BOOL_WORDS:
+        value = BOOL_WORDS[value]
+    if wanted and not any(JSON_TYPES[name](value) for name in wanted):
+        problems.append("%s: must be %s" % (path or "(file)", " or ".join(wanted)))
+        return
+    if "enum" in schema and not any(type(v) is type(value) and v == value for v in schema["enum"]):
+        problems.append("%s: must be one of %s" % (path, ", ".join(json.dumps(v) for v in schema["enum"])))
+    if isinstance(value, str) and "pattern" in schema and not compile_pattern(schema["pattern"]).search(value):
+        problems.append("%s: %s does not match %s" % (path, quote(value), schema["pattern"]))
+    if JSON_TYPES["number"](value):
+        if "minimum" in schema and value < schema["minimum"]:
+            problems.append("%s: must be at least %s" % (path, schema["minimum"]))
+        if "maximum" in schema and value > schema["maximum"]:
+            problems.append("%s: must be at most %s" % (path, schema["maximum"]))
+    if isinstance(value, list):
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            problems.append("%s: needs at least %d entries" % (path, schema["minItems"]))
+        items = schema.get("items", True)
+        for i, item in enumerate(value):
+            if items is False:
+                problems.append("%s[%d]: is not allowed" % (path, i))
+            elif items is not True:
+                validate(item, items, "%s[%d]" % (path, i), problems)
+    if isinstance(value, dict):
+        validate_object(value, schema, path, problems)
+
+
+def validate_object(value, schema, path, problems):
+    def join(key):
+        return "%s.%s" % (path, key) if path else str(key)
+
+    for key in schema.get("required", []):
+        if key not in value:
+            problems.append("%s: is required" % join(key))
+    known = schema.get("properties", {})
+    extra = schema.get("additionalProperties", True)
+    for key, child in value.items():
+        if key in known:
+            validate(child, known[key], join(key), problems)
+        elif extra is False:
+            problems.append("%s: is not a key Maestro knows" % join(key))
+        elif isinstance(extra, dict):
+            validate(child, extra, join(key), problems)
+
+
+_loader = None
+
+
+def load_yaml(text):
+    """YAML as Maestro's yaml.v3 reads scalars, not PyYAML's 1.1: no timestamps, and only true and false
+    (in any case) are booleans, so `2024-06-20` and `on` stay strings. Built on first use, as PyYAML is optional."""
+    global _loader
+    if _loader is None:
+        class Loader(yaml.SafeLoader):
+            pass
+
+        Loader.yaml_implicit_resolvers = {
+            first: [(tag, regexp) for tag, regexp in resolvers
+                    if tag not in ("tag:yaml.org,2002:timestamp", "tag:yaml.org,2002:bool")]
+            for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+        Loader.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"),
+                                     list("tTfF"))
+        _loader = Loader
+    return yaml.load(text, Loader=_loader)
 
 
 def read_text(rel):
@@ -147,14 +313,10 @@ def migration_specs():
 
 # --- the comparisons --------------------------------------------------------
 
-def string_list(config, key, problems):
-    value = config.get(key, [])
-    if value is None:
-        value = []
-    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        problems.append("%s must be a list of strings" % key)
-        return []
-    return value
+def string_list(config, key):
+    """The key's entries, or [] when it is not a list of strings: the schema reports that."""
+    value = config.get(key) or []
+    return value if isinstance(value, list) and all(isinstance(v, str) for v in value) else []
 
 
 def compare_set(key, have, want, problems):
@@ -173,11 +335,6 @@ def check_version(config, problems):
     version = config.get("version")
     if type(version) is not int or version != 1:
         problems.append("version is %r — want 1" % (version,))
-
-
-def check_write(write, problems):
-    if not write:
-        problems.append("write_paths is empty — Maestro refuses it, and no run could write anything")
 
 
 def check_deny(deny, problems):
@@ -270,31 +427,24 @@ def integrator_entry_problem(entry):
     return None
 
 
-def whole_number(value, maximum):
-    return type(value) is int and 1 <= value <= maximum
-
-
 def check_epic(epic, problems):
-    if not isinstance(epic, dict):
+    """What the schema cannot say: epics on, and integrator entries Maestro's loader accepts. A value of
+    the wrong type is the schema's to report."""
+    if epic is None:
         problems.append("epic must be a mapping with `enabled: true` — without it an epic filed by "
                         "/specify would be built as one issue; %s" % EPIC_FIX)
+    if not isinstance(epic, dict):
         return
-    if epic.get("enabled") is not True:
+    enabled = epic.get("enabled")
+    enabled = BOOL_WORDS.get(enabled, enabled) if isinstance(enabled, str) else enabled
+    if enabled is None or enabled is False:
         problems.append("epic.enabled must be true — without it an epic filed by /specify "
                         "would be built as one issue")
-    for key, maximum in epic_maxima().items():
-        if key in epic and not whole_number(epic[key], maximum):
-            problems.append("epic.%s must be a whole number from 1 to %d, which Maestro may only lower"
-                            % (key, maximum))
-    if "integrator_paths" not in epic:
+    paths = epic.get("integrator_paths")
+    if paths is None:
         problems.append(EPIC_FIX)
-        return
-    paths = epic["integrator_paths"]
-    if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
-        problems.append("epic.integrator_paths must be a list of strings, none empty — %s" % EPIC_FIX)
-        return
-    for entry in paths:
-        why = integrator_entry_problem(entry)
+    for entry in paths if isinstance(paths, list) else []:
+        why = integrator_entry_problem(entry) if isinstance(entry, str) else None
         if why:
             problems.append("epic.integrator_paths: %s is refused by Maestro's loader: %s" % (quote(entry), why))
 
@@ -308,24 +458,32 @@ def placeholders(node, where=""):
     return [where] if isinstance(node, str) and PLACEHOLDER.match(node) else []
 
 
+def check_how_to_test(config, problems):
+    path = config.get("how_to_test_path")
+    why = integrator_entry_problem(path) if isinstance(path, str) and path else None
+    if why:
+        problems.append("how_to_test_path: %s must be a literal relative file, as an Owns path: %s"
+                        % (quote(path), why))
+
+
 def problems_of(config):
     # Maestro refuses only some placeholders at load (project, repo, the CLI
     # version, workdir, image family); a setup line or a machine left as one
     # loads, and fails on the first run.
     problems = ["%s is still a <…> placeholder" % where for where in placeholders(config)]
+    validate(config, load_schema(), "", problems)
+    check_how_to_test(config, problems)
     check_version(config, problems)
-    write = string_list(config, "write_paths", problems)
-    if isinstance(config.get("write_paths", []), list):
-        check_write(write, problems)
-    deny = string_list(config, "deny_paths", problems)
-    add_only = string_list(config, "add_only_paths", problems)
-    ui = string_list(config, "ui_paths", problems)
+    write = string_list(config, "write_paths")
+    deny = string_list(config, "deny_paths")
+    add_only = string_list(config, "add_only_paths")
+    ui = string_list(config, "ui_paths")
     check_deny(deny, problems)
     for key, entries in (("write_paths", write), ("deny_paths", deny), ("ui_paths", ui),
                          ("add_only_paths", add_only)):
         check_globs(key, entries, problems)
     check_add_only(add_only, write, problems)
-    check_publish(string_list(config, "publish_checks", problems), problems)
+    check_publish(string_list(config, "publish_checks"), problems)
     check_epic(config.get("epic"), problems)
     return problems
 
@@ -358,22 +516,23 @@ def lane_lines(filled):
 
 
 def doctor_lines(config):
-    """(line, is_failure) for what a filled .maestro.yml leaves silent. A value
-    of the wrong type counts as missing: the default mode refuses it by name."""
+    """(line, is_failure) for the gaps that are not problems: settings that load and stay silent
+    until a run needs them. A value of the wrong type counts as missing; the default run refuses it."""
     def listed(value):
         return isinstance(value, list) and bool(value)
     epic = config.get("epic")
     epic = epic if isinstance(epic, dict) else {}
     lines = []
-    if not listed(config.get("write_paths")):
-        lines.append(("✗ .maestro.yml write_paths is empty — Maestro refuses it, and no run can write anything", True))
-    if not listed(epic.get("integrator_paths")):
+    if epic.get("integrator_paths") == []:
         lines.append(("· .maestro.yml epic.integrator_paths is empty — a registry file two lots add to fails the "
                       "change (docs/maestro.md)", False))
-    if epic.get("enabled") is not True:
-        lines.append(("· .maestro.yml epic.enabled is off — an epic /specify files is built as one issue", False))
     if not listed(config.get("ui_paths")):
         lines.append(("· .maestro.yml ui_paths is empty — the mount gate is off (docs/maestro.md)", False))
+    named = config.get("how_to_test_path")
+    named = named if isinstance(named, str) and named else HOW_TO_TEST_DEFAULT
+    if not integrator_entry_problem(named) and not os.path.isfile(at(named)):
+        lines.append(("· %s is absent — Maestro's implement and review prompts find no How-to-test parser "
+                      "(docs/maestro.md)" % named, False))
     return lines
 
 
@@ -384,7 +543,15 @@ def emit(lines):
 
 
 def doctor():
-    """The lines `make doctor` prints about .maestro.yml; exit 1 on a cross line."""
+    """The lines `make doctor` prints about .maestro.yml; exit 1 on a cross line, 2 on a schema error."""
+    try:
+        return doctor_lines_of_file()
+    except SchemaError as error:
+        print("✗ maestro-config-check: %s" % error)
+        return 2
+
+
+def doctor_lines_of_file():
     if not os.path.isfile(at(CONFIG)):
         print("· no .maestro.yml — this project does not use Maestro (docs/maestro.md)")
         return emit(lane_lines(False))
@@ -392,7 +559,7 @@ def doctor():
         print("· .maestro.yml not read: PyYAML missing")
         return 0
     try:
-        config = yaml.safe_load(read_text(CONFIG))
+        config = load_yaml(read_text(CONFIG))
     except (yaml.YAMLError, Unreadable) as error:
         print("✗ .maestro.yml cannot be read as YAML: %s" % " ".join(str(error).split())[:120])
         return 1
@@ -404,20 +571,26 @@ def doctor():
     if isinstance(project, str) and PLACEHOLDER.match(project):
         print("· .maestro.yml is the unfilled template — the project is not onboarded onto Maestro (docs/maestro.md)")
         return emit(lane_lines(False))
-    return emit(doctor_lines(config) + lane_lines(True))
+    try:
+        problems = problems_of(config)
+    except Unreadable as error:
+        problems = ["%s; nothing was checked" % error]
+    return emit([("✗ .maestro.yml: " + p, True) for p in problems] + doctor_lines(config) + lane_lines(True))
 
 
 def main():
     if "--doctor" in sys.argv[1:]:
         return doctor()
     if yaml is None:
-        sys.exit("maestro-config-check needs PyYAML (pip install pyyaml); refusing to report green with no checks run")
+        print("maestro-config-check needs PyYAML (pip install pyyaml); refusing to report green with no checks run",
+              file=sys.stderr)
+        return 2
     path = at(CONFIG)
     if not os.path.isfile(path):
         print(SKIP + "no .maestro.yml at the root, so this project does not use Maestro")
         return 0
     try:
-        config = yaml.safe_load(read_text(CONFIG))
+        config = load_yaml(read_text(CONFIG))
     except yaml.YAMLError as error:
         print("maestro-config-check: .maestro.yml is not YAML: %s" % error)
         return 1
@@ -434,6 +607,9 @@ def main():
     except Unreadable as error:
         print("maestro-config-check: refused — %s; nothing was checked" % error)
         return 1
+    except SchemaError as error:
+        print("maestro-config-check: refused — %s; nothing was checked" % error)
+        return 2
     if problems:
         print("maestro-config-check: .maestro.yml has problems:")
         print("\n".join("  - " + p for p in problems))

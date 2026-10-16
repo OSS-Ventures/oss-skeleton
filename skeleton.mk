@@ -222,6 +222,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/ruff-check.test.sh" \
 	"bash .github/scripts/ruff-check" \
 	"bash .github/scripts/maestro-config-check.test.sh" \
+	"bash .github/scripts/maestro-fixtures.test.sh" \
 	"python3 .github/scripts/maestro-config-check" \
 	"python3 -I .github/scripts/check-doc-links.py" \
 	"python3 -I .github/scripts/gate-partition" \

@@ -158,6 +158,11 @@ caps:
 cross_family_review:
   enabled: false
 
+# Optional: where the How-to-test parser Maestro's implement and review prompts
+# name reads from, a literal relative file as an Owns path, never a directory;
+# unset, it is .github/agent-how-to-test.
+# how_to_test_path: ".github/agent-how-to-test"
+
 # Optional mount gate: a pull request adding a non-test UI file that matches
 # these globs and that no code imports opens as a draft (docs/maestro.md).
 # Empty or absent, the check is off.

@@ -349,6 +349,13 @@ lot 20 'src/a.py' ''; run 20
 check "the same issue fixed passes" eq "$RC" 0
 check "…as one lot" has "#20: no refusal (1 lot(s))"
 
+echo "spec-check: a foreign Tasks reference, where Maestro is laxer"
+# Maestro ignores an `owner/repo#n` task (its schema rule 12); a task it silently drops is a lot
+# that is never built, so this audit refuses it (maestro-fixtures.test.sh classifies it `stricter`).
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes $'- [ ] #11 first\n- [ ] #12 second\n- [ ] owner/repo#7 elsewhere'; run 10
+check "a Tasks line naming owner/repo#7 is refused" eq "$RC" 1
+check "…as tasks-unreadable" has "tasks-unreadable"
+
 echo "spec-check: errors"
 run
 check "no argument is a usage error" eq "$RC" 2
