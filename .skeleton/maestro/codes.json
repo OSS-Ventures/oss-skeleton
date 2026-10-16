@@ -1,0 +1,198 @@
+[
+  {
+    "code": "blocked_by_cycle",
+    "admission_only": false
+  },
+  {
+    "code": "blocked_cycle",
+    "admission_only": true
+  },
+  {
+    "code": "body_cut_changes_reproduction",
+    "admission_only": true
+  },
+  {
+    "code": "config_invalid",
+    "admission_only": true
+  },
+  {
+    "code": "epic_blockers_unreadable",
+    "admission_only": true
+  },
+  {
+    "code": "epic_label_time_missing",
+    "admission_only": true
+  },
+  {
+    "code": "epic_lots_unreadable",
+    "admission_only": true
+  },
+  {
+    "code": "epic_reproduction",
+    "admission_only": false
+  },
+  {
+    "code": "epic_reproduction_near_miss",
+    "admission_only": true
+  },
+  {
+    "code": "epic_subissues_unreadable",
+    "admission_only": true
+  },
+  {
+    "code": "epic_too_many_blockers",
+    "admission_only": false
+  },
+  {
+    "code": "epic_too_many_lots",
+    "admission_only": false
+  },
+  {
+    "code": "inferred_creator_cut",
+    "admission_only": true
+  },
+  {
+    "code": "inferred_dependency_cycle",
+    "admission_only": false
+  },
+  {
+    "code": "inferred_dependency_too_deep",
+    "admission_only": true
+  },
+  {
+    "code": "label_event_unrecorded",
+    "admission_only": true
+  },
+  {
+    "code": "lone_lot_open_epic",
+    "admission_only": false
+  },
+  {
+    "code": "lot_blocked",
+    "admission_only": false
+  },
+  {
+    "code": "lot_busy",
+    "admission_only": true
+  },
+  {
+    "code": "lot_closed",
+    "admission_only": true
+  },
+  {
+    "code": "lot_edited_after_label",
+    "admission_only": true
+  },
+  {
+    "code": "lot_is_pull_request",
+    "admission_only": true
+  },
+  {
+    "code": "lot_marked_blocked_on",
+    "admission_only": false
+  },
+  {
+    "code": "lot_marked_human",
+    "admission_only": false
+  },
+  {
+    "code": "lot_missing",
+    "admission_only": false
+  },
+  {
+    "code": "lot_not_by_user",
+    "admission_only": true
+  },
+  {
+    "code": "lot_of_live_epic",
+    "admission_only": true
+  },
+  {
+    "code": "lot_open_decision",
+    "admission_only": false
+  },
+  {
+    "code": "lot_over_cap",
+    "admission_only": true
+  },
+  {
+    "code": "lot_paths_held",
+    "admission_only": true
+  },
+  {
+    "code": "lot_reproduction_near_miss",
+    "admission_only": false
+  },
+  {
+    "code": "owns_grammar",
+    "admission_only": false
+  },
+  {
+    "code": "owns_integrator_path",
+    "admission_only": true
+  },
+  {
+    "code": "owns_missing",
+    "admission_only": false
+  },
+  {
+    "code": "owns_moved_to_integrator",
+    "admission_only": false
+  },
+  {
+    "code": "owns_only_integrator_paths",
+    "admission_only": false
+  },
+  {
+    "code": "owns_outside_write_paths",
+    "admission_only": true
+  },
+  {
+    "code": "owns_overlap",
+    "admission_only": false
+  },
+  {
+    "code": "pr_still_open",
+    "admission_only": true
+  },
+  {
+    "code": "project_mismatch",
+    "admission_only": true
+  },
+  {
+    "code": "reads_inferred_dependency",
+    "admission_only": false
+  },
+  {
+    "code": "reproduction_near_miss",
+    "admission_only": false
+  },
+  {
+    "code": "snapshot_no_base",
+    "admission_only": true
+  },
+  {
+    "code": "snapshot_no_title",
+    "admission_only": true
+  },
+  {
+    "code": "sub_issue_elsewhere",
+    "admission_only": true
+  },
+  {
+    "code": "sub_issue_not_in_tasks",
+    "admission_only": false
+  },
+  {
+    "code": "task_names_epic",
+    "admission_only": false
+  },
+  {
+    "code": "task_not_sub_issue",
+    "admission_only": false
+  },
+  {
+    "code": "tests_to_land_missing",
+    "admission_only": false
+  }
+]
