@@ -77,6 +77,7 @@ CODES = {
     "sub-issue-not-task": ("semantic", "a sub-issue is not listed in the epic's Tasks"),
     "max-children": ("human", "the epic names more lots than Maestro's maxChildren"),
     "boundary-refuses": ("human", "the write boundary refuses a lot's owned paths"),
+    "project-check": ("human", "the project's own `.skeleton/project-spec-check` refuses a lot's body"),
     "usage": ("environment", "the tool was called wrongly or a body could not be read"),
     "config-invalid": ("environment", ".maestro.yml or .github/agent-migrations is missing or malformed"),
     "pyyaml-missing": ("environment", "PyYAML is not installed"),
@@ -84,6 +85,8 @@ CODES = {
     "git-failed": ("environment", "git could not read the tree"),
     "gh-failed": ("environment", "gh failed"),
     "audit-failed": ("environment", "spec-audit failed or printed what spec-check cannot read"),
+    "project-check-failed": ("environment", "the project's spec checker crashed, timed out or exited with a code that is not a verdict"),
+    "project-check-config": ("environment", "`.skeleton/project-spec-check` is present but not a regular executable file"),
     "boundary-failed": ("environment", "agent-write-boundary failed for a reason that is not a refusal"),
 }
 # Warnings never change an exit code: `<tool>: <where>: warning <code>: <message>`.

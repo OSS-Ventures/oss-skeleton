@@ -26,6 +26,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Infrastructure doc**: `<docs/infrastructure.md>` — what is managed where, the deploy contract, rollback, and every resource deliberately left out of Terraform
 - **Operational gotchas**: `<docs/operational-gotchas.md>` — states that look green while broken (a gate passing over skipped tests, a stale cache, a service that answers but is misconfigured), each with how to notice it and the remedy
 - **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>`
+- **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body, e.g. How-to-test steps parse; "none" while it checks nothing>`
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
 
 The docs named here and in the table below are examples and do not exist in a fresh copy: create each doc the project needs, and delete the rows and fields it does not.
@@ -198,7 +199,7 @@ says which.
 | **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, `.github/scripts/`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/`, the skeleton's docs | overwritten | never edited — a fix goes upstream |
 | **rendered** — `gate.yml` | regenerated from `.skeleton/templates/` and `.skeleton/project.json` | never edited — see below |
 | **merged** — `.claude/settings.json`, `.codex/rules/default.rules`, `.gitignore` | the skeleton's required entries added, or its marked block replaced; nothing of the project's removed but an entry the skeleton names in `retired.allow`, printed when it goes; a required `Read` deny the project lists in `.skeleton/settings-lift` is not added, and every sync prints it | the project's, around the skeleton's part |
-| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/settings-lift`, `.github/agent-migrations`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate | the project's |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/settings-lift`, `.github/agent-migrations`, `.skeleton/project-spec-check`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate, `.skeleton/project-spec-check` never (it is entirely the project's) | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
 **A project changes its workflows in one file, `.skeleton/project.json`**: edit
@@ -329,7 +330,8 @@ labelled `epic` and `lot` — refused before the first is filed when two
 lots own a common file, which Maestro would refuse too, or when a brief names a
 file or an `exists:` symbol the default branch lacks (`.github/scripts/spec-audit`) — then
 `oss-spec-filed-auditor` auditing the issues as filed against the human's own
-words, then `make spec-check` on the epic, repaired automatically only where the
+words, then `make spec-check` on the epic (which also runs the project's own
+`.skeleton/project-spec-check` on every lot body), repaired automatically only where the
 fix preserves the plan's meaning and otherwise proposed to the human in one
 batch, and a question whether to apply `maestro:go`, which it never applies
 unasked. Every decision in the plan was already the human's while

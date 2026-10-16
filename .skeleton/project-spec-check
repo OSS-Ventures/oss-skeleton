@@ -1,0 +1,19 @@
+#!/bin/sh
+# The project's own check of a lot body, run by .github/scripts/spec-check (`make spec-check`) for every
+# open lot it audits. Seeded: this file is yours, the sync never overwrites it. As shipped it checks nothing.
+#
+#   called as   .skeleton/project-spec-check --issue <n> --ref <sha> [--epic <m>]
+#   stdin       the lot's body, byte for byte; --epic <m> is present only when the issue is audited as one
+#               of epic #m's lots
+#   cwd         a fresh copy of <sha>'s tracked files, made for this lot alone: an untracked
+#               dependency is absent, and nothing you write there reaches the next lot
+#   environment PATH, LANG, HOME and TMPDIR only: no GH_TOKEN, no other credential
+#   exit        0 the body passes; 1 means "the lot is refused" and the first line of stderr is shown to
+#               the human (say what to fix); anything else, a signal or more than 60 seconds is the check
+#               failing, never a pass. So exit 2 on any internal error: an uncaught exception or a failed
+#               `set -e` command that exits 1 would read as a refusal (wrap the program in a top-level
+#               try/except that exits 2, or exit 2 explicitly from your error handler)
+#
+# The body is untrusted issue text and this is trusted project code reading it: read it from stdin, never
+# put it into a command line, a shell `eval` or a filename. Mode 100755, a regular file, never a symlink.
+exit 0

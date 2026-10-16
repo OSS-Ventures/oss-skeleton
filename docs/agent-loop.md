@@ -152,6 +152,63 @@ a `warning <code>` line never changes the exit code. Exit 1 is a refusal, 2 an
 environment fault. `.github/scripts/issue-edit` is the one way `/specify` edits
 an issue: it refuses while a run holds it, since the body is frozen at the label.
 
+### The project's spec checker
+
+A project keeps its own rules about what a lot body must hold (say, that every
+`## How to test` step parses) in one seeded, project-owned program,
+`.skeleton/project-spec-check`. The skeleton ships a stub that checks nothing;
+`.skeleton/` is denied to Maestro's runs, so a model cannot edit it. There is no
+registry and no configured command line: the file is the whole configuration.
+
+`spec-check` runs it once per open lot it audits (the single issue, or each open
+lot of an epic; never a closed one, and none at all for an epic already refused
+for `max-children`):
+
+```
+.skeleton/project-spec-check --issue <n> --ref <sha> [--epic <m>]     # body on stdin
+```
+
+`--epic <m>` is present exactly when the issue is audited as one of epic #m's
+lots. The contract:
+
+- **It is read at the ref.** `git ls-tree` at the resolved commit decides: absent
+  there means no check, whatever the working tree holds; present but not a regular
+  `100755` blob (a symlink, a file without the executable bit) is
+  `project-check-config`, exit 2.
+- **It runs from the commit's own tree**: the tree is written once per run from the
+  commit's raw blobs, so the checker and everything it reads are that commit's
+  tracked files. No attributes, filters or line-ending conversion apply, from the
+  ref or from the caller's git configuration. A symlink stays a symlink, an LFS
+  file arrives as its pointer, never fetched, and a submodule as an empty
+  directory. Each lot gets a fresh copy of it (a tracked symlink stays a
+  symlink), so one lot cannot leave state for the next. An untracked dependency
+  is absent there; commit it or vendor it.
+- **It sees nothing but** `PATH` (the caller's), `LANG`, and a private `HOME` and
+  `TMPDIR`: no `GH_TOKEN`, no other variable. It runs in its own process group
+  under one 60 second deadline for the whole run, and the whole group is killed
+  when the checker ends, however it ends, so a background child in the group does
+  not survive. A process that left the session (`setsid`) is not killed: its
+  pipes are read for 2 more seconds, then abandoned. Its stdout and stderr are
+  bounded to the first 64 KiB each. `SPEC_CHECKER_TIMEOUT` can only shorten the
+  timeout.
+- **Exit 0** passes. **Exit 1** refuses as `project-check` (kind human) under the
+  lot's number, carrying the first non-empty stderr line with escape sequences,
+  control characters and bidi controls stripped, cut to 200 characters. **Exit 2,
+  any other code, a signal, a timeout or a failure to start** is
+  `project-check-failed` (environment, `spec-check` exit 2), never a pass.
+
+**This is trusted project code consuming untrusted issue text.** The body arrives
+on stdin only, never in an argument, so read it there and never put it in a
+command line, an `eval` or a filename. The isolation above limits what a mistake
+costs; it is not a sandbox, and the checker still has the network and the
+extracted tree.
+
+`spec-check --doctor` validates the checker at `HEAD` through the same resolver
+and is what `make doctor` runs: a `·` line when a valid one is committed, a `✗`
+line on a config problem, nothing when there is none. `/specify` takes what the
+checker enforces from § Project's *Spec checker* field and passes it to the
+planner, so lot bodies are written to pass it.
+
 ## Upgrading a synced project
 
 A project on the skeleton's earlier lane runs the sync from a skeleton checkout,

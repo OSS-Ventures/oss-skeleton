@@ -61,6 +61,7 @@ seeded .github/agent-migrations
 seeded .skeleton/project.json
 # Required `permissions.deny` entries this project lifts: one exact entry per line.
 seeded .skeleton/settings-lift
+seeded .skeleton/project-spec-check
 rendered .github/workflows/gate.yml
 # The Maestro config: the one source of the write boundary's lists, which
 # .github/scripts/maestro-config-check holds to the boundary's core once it is
