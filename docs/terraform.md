@@ -74,6 +74,23 @@ target inits, then hands to `tf-apply plan`; apply stays
 `tf-apply run sha256:<…>` from `terraform/envs/<env>`, never a bare
 `terraform apply`.
 
+### The preview module
+
+The skeleton ships one reusable module, `terraform/modules/preview/`, which is
+skeleton-owned: a project never edits it. A worked root that instantiates it,
+`terraform/examples/preview/`, stays in the oss-skeleton repository
+(OSS-Ventures/oss-skeleton) and is never shipped, so a project writes its own
+call from the module's variables. It creates the shells of per-PR previews and nothing per pull request:
+the APIs, a workload identity pool and provider of its own, the deployer and
+runtime service accounts, the `preview` Artifact Registry repository with its
+cleanup policies, Secret Manager containers for `secret_names`, the GitHub
+`preview` environment with its default-branch policy, and the `PREVIEW_*`
+repository variables. **`enabled` is turned on last**, after the Neon key and the
+`preview` block exist (`docs/previews.md` § Setup and first apply). The services
+and database branches themselves are created by CI, the documented exception
+(`docs/previews.md` § The per-PR exception to Terraform); the module's offline
+checks are `terraform/modules/preview/tests/`, run by `make harness` in a project too, where the skeleton-only example root is absent and only its init and validate are skipped.
+
 ## Why the gate runs `fmt` and not `validate`
 
 `make iac` is `terraform fmt -check -recursive` and nothing else. `validate` needs

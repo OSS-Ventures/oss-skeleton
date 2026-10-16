@@ -1,0 +1,649 @@
+#!/usr/bin/env python3
+"""Runs one job of a GitHub Actions workflow offline, for the preview workflows' test suites.
+
+What it is: a shell-unit harness. It executes the real `run:` text of a job's steps under bash, in
+order, against a scenario, with every external command replaced by a stub. It is not GitHub: it does
+not run actions (`uses:` steps are recorded and skipped), it does not schedule, queue or cancel, and
+it proves nothing about live IAM, the real APIs or the runner image. Static structure is the suites'
+own checks; live behaviour is the first-apply runbook's.
+
+Interface (the seam .github/scripts/preview-workflows.test.sh and the lifecycle suite share):
+
+    run_job(workflow, job, scenario, workdir=None) -> Result
+
+    workflow   path to the workflow file, or the YAML text itself (a mutant is just other text)
+    job        job id under `jobs:`
+    scenario   dict, every key optional:
+      context  {"github": {...}, "vars": {...}, "secrets": {...}, "needs": {...}, "matrix": {...},
+                "inputs": {...}, "runner": {...}}. `${{ expr }}` in env:, with:, if:, the job
+                `if:` and `concurrency.group` resolves against it, plus `env` (what GITHUB_ENV
+                accumulated) and `steps.<id>.outputs.<k>` / `.outcome`. `runner.temp` and
+                `github.workspace` are filled in.
+      expr     {"<raw expression text>": value}: wins over evaluation, for a form the engine lacks.
+      files    {"relative/path": "text"} written under the workspace first (what a sparse checkout
+               would leave, e.g. ".skeleton/project.json"). A value that is a dict is dumped as JSON.
+      env      host environment every step sees (lowest precedence, under workflow, job, GITHUB_ENV
+               and step env). Only PATH, HOME and LANG otherwise: no host variable leaks in.
+      action_outputs  {"<step id>": {"k": "v"}}: outputs a skipped `uses:` step would have produced.
+      cancelled       true makes cancelled() true (default false).
+      timeout  seconds per step (default 120).
+      stubs    {"<command>": [rule, ...]}, see below. Commands stubbed by default, answering
+               "no rule" (exit 97) until a rule matches: gh curl gcloud skopeo psql unzip docker sleep.
+               `sleep` always succeeds instantly unless a rule says otherwise.
+
+    A stub rule is a dict. Rules are tried in order and the first whose `match` regex is found
+    (re.search) in the argv joined by single spaces wins; a rule with no `match` matches anything.
+      match        regex over " ".join(argv[1:])
+      stdin        optional regex the standard input must also contain (input is captured only for
+                   calls that read it: an argument `-` or ending `@-`)
+      stdout       text printed; `stdout_json` a JSON value printed instead
+      stderr       text printed to stderr
+      rc           exit status (default 0)
+      seq          a list of {stdout|stdout_json|stderr|rc|writes|serve_file} dicts: the n-th call
+                   that matches this rule answers seq[n], the last one repeating. Models state that
+                   changes between calls (a label removed after the decision).
+      serve_file   path copied to the `-o`/`--output` target of a curl call (the artifact zip)
+      writes       {"path": "content"} created before answering; `{RUNNER_TEMP}`, `{WORKSPACE}`
+                   and any `{NAME}` naming an environment variable of the calling step (a
+                   GITHUB_ENV value such as `{PREVIEW_STATE}`) are substituted in paths
+    A call no rule matches exits 97 and is logged with "unmatched": true.
+
+    Result (attributes):
+      ok          true when no step failed
+      job_skipped true when the job's own `if:` was false (no step ran)
+      group       the evaluated concurrency.group, or None
+      steps       [{"id","name","uses","ran","rc","reason"}] in order; reason says why a step did not run
+      calls       [{"cmd","argv","stdin","step","unmatched"}] in order, every stub invocation
+      env         what GITHUB_ENV held at the end, as a dict
+      outputs     {"<step id>": {"k": "v"}} from GITHUB_OUTPUT, plus action_outputs
+      summary     what steps wrote to GITHUB_STEP_SUMMARY
+      masks       every `::add-mask::` value seen on standard output or error
+      errors      every `::error::` message seen
+      logs        {"<step name>": combined stdout and stderr}
+      actions     [{"uses","with"}] for each `uses:` step that ran, `with` resolved
+      workspace, runner_temp   the directories used, kept until the caller removes `root`
+      root        the temp directory holding everything; the caller may delete it
+    Helpers: result.calls_of(cmd, pattern=None) filters calls by command and an argv regex;
+    result.step(id_or_name); result.read(relpath_under_root).
+
+What it emulates, per step: a fresh GITHUB_ENV, GITHUB_OUTPUT and GITHUB_STEP_SUMMARY file; their
+`K=V` and `K<<DELIM` forms are read after the step. Steps run as `bash --noprofile --norc -eo
+pipefail` (the workflow sets `defaults.run.shell: bash`, which the runner turns into that),
+from the workspace, stdin /dev/null. A step whose `if:` is absent, or names no status function, runs only when no earlier step failed. The
+bash on PATH must be 4+ for nothing in particular, but the workflow text is also run here on hosts
+whose bash is 3.2 (macOS), so the preview workflows avoid mapfile and associative arrays.
+
+`if:` forms evaluated: ==, !=, <, >, <=, >=, &&, ||, !, parentheses, string/number/bool/null
+literals, context paths with [n] and .* filters, and the functions contains, startsWith, endsWith,
+format, join, toJSON, fromJSON, success(), failure(), cancelled(), always(). Comparison follows
+GitHub's loose rules (case-insensitive strings, numeric coercion on mixed types).
+
+CLI: preview-harness.py WORKFLOW JOB SCENARIO.json prints the Result as JSON and exits 1 when a
+step failed. Needs PyYAML.
+"""
+import atexit
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import yaml
+
+DEFAULT_STUBS = ("gh", "curl", "gcloud", "skopeo", "psql", "unzip", "docker", "sleep")
+NO_RULE_RC = 97
+
+# The one script every stub runs: log the call, find the first matching rule, answer it.
+STUB_SCRIPT = r'''
+import json, os, re, shutil, sys
+cmd, args = sys.argv[1], sys.argv[2:]
+base = os.environ["HARNESS_DIR"]
+# Standard input is read only when the call asks for it (`--input -`, `-d @-`): a stub that drained a
+# loop's here-string would starve the loop, which the real tools never do.
+wants_stdin = any(a == "-" or a.endswith("@-") for a in args)
+stdin = sys.stdin.read() if wants_stdin and sys.stdin is not None and not sys.stdin.isatty() else ""
+joined = " ".join(args)
+with open(os.path.join(base, "stubs.json")) as fh:
+    rules = json.load(fh).get(cmd, [])
+counts_path = os.path.join(base, "counts.json")
+try:
+    with open(counts_path) as fh:
+        counts = json.load(fh)
+except (OSError, ValueError):
+    counts = {}
+hit = None
+for i, rule in enumerate(rules):
+    if "match" in rule and not re.search(rule["match"], joined):
+        continue
+    if "stdin" in rule and not re.search(rule["stdin"], stdin):
+        continue
+    hit = (i, rule)
+    break
+entry = {"cmd": cmd, "argv": args, "stdin": stdin, "step": os.environ.get("HARNESS_STEP", ""),
+         "unmatched": hit is None and cmd != "sleep"}
+with open(os.path.join(base, "calls.jsonl"), "a") as fh:
+    fh.write(json.dumps(entry) + "\n")
+if hit is None:
+    if cmd == "sleep":
+        sys.exit(0)
+    sys.stderr.write("harness: no stub rule for: %s %s\n" % (cmd, joined))
+    sys.exit(NO_RULE_RC_VALUE)
+i, rule = hit
+key = "%s:%d" % (cmd, i)
+n = counts.get(key, 0)
+counts[key] = n + 1
+with open(counts_path, "w") as fh:
+    json.dump(counts, fh)
+if "seq" in rule:
+    rule = rule["seq"][min(n, len(rule["seq"]) - 1)]
+subs = {"{RUNNER_TEMP}": os.environ.get("RUNNER_TEMP", ""), "{WORKSPACE}": os.environ.get("GITHUB_WORKSPACE", "")}
+for path, content in (rule.get("writes") or {}).items():
+    for k, v in subs.items():
+        path = path.replace(k, v)
+    path = re.sub(r"\{([A-Z][A-Z0-9_]*)\}", lambda m: os.environ.get(m.group(1), m.group(0)), path)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write(content)
+if rule.get("serve_file"):
+    for j, a in enumerate(args):
+        if a in ("-o", "--output") and j + 1 < len(args):
+            shutil.copyfile(rule["serve_file"], args[j + 1])
+if "stdout_json" in rule:
+    sys.stdout.write(json.dumps(rule["stdout_json"]))
+elif "stdout" in rule:
+    sys.stdout.write(rule["stdout"])
+if rule.get("stderr"):
+    sys.stderr.write(rule["stderr"])
+sys.exit(int(rule.get("rc", 0)))
+'''.replace("NO_RULE_RC_VALUE", str(NO_RULE_RC))
+
+
+# ---------------------------------------------------------------- expressions
+
+TOKEN = re.compile(r"""\s*(?:
+    (?P<str>'(?:[^']|'')*')
+  | (?P<num>-?\d+(?:\.\d+)?)
+  | (?P<op>==|!=|<=|>=|&&|\|\||[()<>!,\[\]*.])
+  | (?P<id>[A-Za-z_][A-Za-z0-9_-]*)
+)""", re.X)
+
+
+class ExprError(Exception):
+    pass
+
+
+def tokenize(text):
+    out, pos = [], 0
+    text = text.rstrip()
+    while pos < len(text):
+        m = TOKEN.match(text, pos)
+        if not m or m.end() == pos:
+            raise ExprError("cannot tokenize %r at %d" % (text, pos))
+        pos = m.end()
+        kind = m.lastgroup
+        out.append((kind, m.group(kind)))
+    return out
+
+
+class Parser:
+    def __init__(self, text):
+        self.toks, self.i = tokenize(text), 0
+
+    def peek(self):
+        return self.toks[self.i] if self.i < len(self.toks) else (None, None)
+
+    def take(self):
+        tok = self.peek()
+        self.i += 1
+        return tok
+
+    def expect(self, val):
+        if self.take()[1] != val:
+            raise ExprError("expected %r" % val)
+
+    def parse(self):
+        node = self.or_()
+        if self.i != len(self.toks):
+            raise ExprError("trailing tokens: %r" % (self.toks[self.i:],))
+        return node
+
+    def or_(self):
+        node = self.and_()
+        while self.peek() == ("op", "||"):
+            self.take()
+            node = ("or", node, self.and_())
+        return node
+
+    def and_(self):
+        node = self.cmp_()
+        while self.peek() == ("op", "&&"):
+            self.take()
+            node = ("and", node, self.cmp_())
+        return node
+
+    def cmp_(self):
+        node = self.unary()
+        while self.peek()[0] == "op" and self.peek()[1] in ("==", "!=", "<", ">", "<=", ">="):
+            op = self.take()[1]
+            node = ("cmp", op, node, self.unary())
+        return node
+
+    def unary(self):
+        if self.peek() == ("op", "!"):
+            self.take()
+            return ("not", self.unary())
+        return self.primary()
+
+    def primary(self):
+        kind, val = self.take()
+        if kind == "str":
+            return ("lit", val[1:-1].replace("''", "'"))
+        if kind == "num":
+            return ("lit", float(val) if "." in val else int(val))
+        if kind == "op" and val == "(":
+            node = self.or_()
+            self.expect(")")
+            return node
+        if kind != "id":
+            raise ExprError("unexpected %r" % (val,))
+        if val in ("true", "false", "null") and self.peek() != ("op", "("):
+            return ("lit", {"true": True, "false": False, "null": None}[val])
+        if self.peek() == ("op", "("):
+            self.take()
+            args = []
+            if self.peek() != ("op", ")"):
+                args.append(self.or_())
+                while self.peek() == ("op", ","):
+                    self.take()
+                    args.append(self.or_())
+            self.expect(")")
+            return ("call", val.lower(), args)
+        segs = []
+        while True:
+            if self.peek() == ("op", "."):
+                self.take()
+                kind2, v2 = self.take()
+                segs.append(("star",) if v2 == "*" else ("key", v2))
+            elif self.peek() == ("op", "["):
+                self.take()
+                segs.append(("idx", self.or_()))
+                self.expect("]")
+            else:
+                break
+        return ("path", val, segs)
+
+
+def to_num(v):
+    if v is None:
+        return 0.0
+    if isinstance(v, bool):
+        return 1.0 if v else 0.0
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        if v.strip() == "":
+            return 0.0
+        try:
+            return float(v)
+        except ValueError:
+            return math.nan
+    return math.nan
+
+
+def truthy(v):
+    if v is None or v is False:
+        return False
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return not (v == 0 or math.isnan(v))
+    return v != ""
+
+
+def loose_eq(a, b):
+    if isinstance(a, str) and isinstance(b, str):
+        return a.lower() == b.lower()
+    if a is None and b is None:
+        return True
+    if isinstance(a, (dict, list)) or isinstance(b, (dict, list)):
+        return False
+    if isinstance(a, bool) and isinstance(b, bool):
+        return a == b
+    return to_num(a) == to_num(b)
+
+
+def to_str(v):
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float) and v == int(v):
+        return str(int(v))
+    if isinstance(v, (dict, list)):
+        return json.dumps(v)
+    return str(v)
+
+
+class Env:
+    """Evaluation state: the contexts and the job status the status functions read."""
+
+    def __init__(self, contexts, expr_overrides, failed=False, cancelled=False):
+        self.contexts, self.overrides = contexts, expr_overrides
+        self.failed, self.cancelled = failed, cancelled
+
+
+def lookup(node, v):
+    if v is None:
+        return None
+    if isinstance(v, dict):
+        if node in v:
+            return v[node]
+        for k, val in v.items():
+            if str(k).lower() == str(node).lower():
+                return val
+    return None
+
+
+def eval_node(node, env):
+    kind = node[0]
+    if kind == "lit":
+        return node[1]
+    if kind == "not":
+        return not truthy(eval_node(node[1], env))
+    if kind == "or":
+        left = eval_node(node[1], env)
+        return left if truthy(left) else eval_node(node[2], env)
+    if kind == "and":
+        left = eval_node(node[1], env)
+        return eval_node(node[2], env) if truthy(left) else left
+    if kind == "cmp":
+        op, a, b = node[1], eval_node(node[2], env), eval_node(node[3], env)
+        if op == "==":
+            return loose_eq(a, b)
+        if op == "!=":
+            return not loose_eq(a, b)
+        x, y = to_num(a), to_num(b)
+        return {"<": x < y, ">": x > y, "<=": x <= y, ">=": x >= y}[op]
+    if kind == "path":
+        return eval_path(node, env)
+    return eval_call(node, env)
+
+
+def eval_path(node, env):
+    cur = lookup(node[1], env.contexts)
+    starred = False
+    for seg in node[2]:
+        if seg[0] == "star":
+            vals = list(cur.values()) if isinstance(cur, dict) else (cur if isinstance(cur, list) else [])
+            cur, starred = vals, True
+        elif seg[0] == "key":
+            cur = [lookup(seg[1], x) for x in cur] if starred else lookup(seg[1], cur)
+        else:
+            idx = eval_node(seg[1], env)
+            if starred or not isinstance(cur, (list, dict)):
+                cur = None if not starred else cur
+                continue
+            if isinstance(cur, list):
+                cur = cur[int(idx)] if isinstance(idx, (int, float)) and 0 <= int(idx) < len(cur) else None
+            else:
+                cur = lookup(idx, cur)
+    return cur
+
+
+def eval_call(node, env):
+    name, args = node[1], [eval_node(a, env) for a in node[2]]
+    if name == "success":
+        return not env.failed and not env.cancelled
+    if name == "failure":
+        return env.failed
+    if name == "always":
+        return True
+    if name == "cancelled":
+        return env.cancelled
+    if name == "contains":
+        hay, needle = args
+        if isinstance(hay, list):
+            return any(loose_eq(x, needle) for x in hay)
+        return to_str(needle).lower() in to_str(hay).lower()
+    if name == "startswith":
+        return to_str(args[0]).lower().startswith(to_str(args[1]).lower())
+    if name == "endswith":
+        return to_str(args[0]).lower().endswith(to_str(args[1]).lower())
+    if name == "format":
+        return re.sub(r"\{(\d+)\}", lambda m: to_str(args[1 + int(m.group(1))]), to_str(args[0]))
+    if name == "join":
+        sep = to_str(args[1]) if len(args) > 1 else ","
+        vals = args[0] if isinstance(args[0], list) else [args[0]]
+        return sep.join(to_str(x) for x in vals)
+    if name == "tojson":
+        return json.dumps(args[0], indent=2)
+    if name == "fromjson":
+        return json.loads(to_str(args[0]))
+    raise ExprError("unsupported function %s" % name)
+
+
+def evaluate(text, env):
+    text = text.strip()
+    if text in env.overrides:
+        return env.overrides[text]
+    return eval_node(Parser(text).parse(), env)
+
+
+INTERP = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+
+
+def interpolate(value, env):
+    """Resolve `${{ }}` in a string (a whole-string expression keeps a bool/number as text)."""
+    if not isinstance(value, str):
+        return value
+    return INTERP.sub(lambda m: to_str(evaluate(m.group(1), env)), value)
+
+
+def eval_condition(cond, env):
+    if cond is None:
+        return not env.failed and not env.cancelled
+    if isinstance(cond, bool):
+        return cond
+    text = str(cond).strip()
+    m = INTERP.fullmatch(text)
+    body = m.group(1) if m else text
+    # Like the runner: a condition naming no status function is implicitly `success() && (...)`.
+    if not re.search(r"\b(success|failure|always|cancelled)\s*\(", body) and (env.failed or env.cancelled):
+        return False
+    return truthy(evaluate(body, env))
+
+
+# ---------------------------------------------------------------- the runner
+
+class Result:
+    def __init__(self):
+        self.ok, self.job_skipped, self.group = True, False, None
+        self.steps, self.calls, self.env, self.outputs = [], [], {}, {}
+        self.summary, self.masks, self.errors, self.logs, self.actions = "", [], [], {}, []
+        self.workspace = self.runner_temp = self.root = None
+
+    def calls_of(self, cmd, pattern=None):
+        return [c for c in self.calls
+                if c["cmd"] == cmd and (pattern is None or re.search(pattern, " ".join(c["argv"])))]
+
+    def step(self, key):
+        for s in self.steps:
+            if key in (s["id"], s["name"]):
+                return s
+        raise KeyError(key)
+
+    def read(self, rel):
+        return (Path(self.root) / rel).read_text()
+
+    def as_dict(self):
+        return {k: v for k, v in vars(self).items()}
+
+
+def parse_kv_file(path):
+    """GITHUB_ENV / GITHUB_OUTPUT: `K=V` lines and `K<<DELIM` ... `DELIM` blocks."""
+    out, lines = {}, Path(path).read_text().split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        m = re.match(r"^([^=<]+)<<(.+)$", line)
+        if m:
+            body = []
+            while i < len(lines) and lines[i] != m.group(2):
+                body.append(lines[i])
+                i += 1
+            i += 1
+            out[m.group(1)] = "\n".join(body)
+        elif "=" in line:
+            k, _, v = line.partition("=")
+            out[k] = v
+    return out
+
+
+def load_workflow(workflow):
+    text = str(workflow)
+    if "\n" not in text and Path(text).is_file():
+        text = Path(text).read_text()
+    return yaml.safe_load(text) or {}
+
+
+_WRAPPER_DIRS = {}
+_WRAPPER_LOCK = threading.Lock()
+
+
+def wrapper_dir(cmds):
+    """One directory of stub wrappers shared by every run in this process. A wrapper finds its run's
+    state through HARNESS_DIR, so it is the same file for every scenario: a fresh executable per run
+    costs the OS a first-exec check each, which serialised whole suites."""
+    key = tuple(sorted(cmds))
+    with _WRAPPER_LOCK:
+        if key not in _WRAPPER_DIRS:
+            d = Path(tempfile.mkdtemp(prefix="preview-harness-bin-"))
+            atexit.register(shutil.rmtree, d, ignore_errors=True)
+            for cmd in key:
+                wrapper = d / cmd
+                wrapper.write_text('#!/bin/sh\nexec python3 -I "$HARNESS_DIR/stub.py" %s "$@"\n' % cmd)
+                wrapper.chmod(0o755)
+            _WRAPPER_DIRS[key] = d
+        return _WRAPPER_DIRS[key]
+
+
+def run_job(workflow, job, scenario=None, workdir=None):
+    scenario = scenario or {}
+    wf = load_workflow(workflow)
+    spec = (wf.get("jobs") or {})[job]
+    root = Path(workdir or tempfile.mkdtemp(prefix="preview-harness-"))
+    root.mkdir(parents=True, exist_ok=True)
+    workspace, temp, hdir = root / "workspace", root / "runner-temp", root / "state"
+    for d in (workspace, temp, hdir):
+        d.mkdir(parents=True, exist_ok=True)
+    res = Result()
+    res.root, res.workspace, res.runner_temp = str(root), str(workspace), str(temp)
+
+    for rel, content in (scenario.get("files") or {}).items():
+        target = workspace / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(content) if isinstance(content, (dict, list)) else content)
+
+    stubs = {c: [] for c in DEFAULT_STUBS}
+    stubs.update(scenario.get("stubs") or {})
+    (hdir / "stubs.json").write_text(json.dumps(stubs))
+    (hdir / "stub.py").write_text(STUB_SCRIPT)
+    bindir = wrapper_dir(stubs)
+
+    contexts = {k: dict(v) if isinstance(v, dict) else v for k, v in (scenario.get("context") or {}).items()}
+    contexts.setdefault("github", {})["workspace"] = str(workspace)
+    contexts.setdefault("runner", {}).setdefault("temp", str(temp))
+    contexts.setdefault("vars", {})
+    contexts.setdefault("secrets", {})
+    contexts["env"] = {}
+    contexts["steps"] = {}
+    ev = Env(contexts, scenario.get("expr") or {}, cancelled=bool(scenario.get("cancelled")))
+
+    res.group = None
+    conc = spec.get("concurrency")
+    if isinstance(conc, dict) and "group" in conc:
+        res.group = interpolate(conc["group"], ev)
+    if "if" in spec and not eval_condition(spec["if"], ev):
+        res.job_skipped = True
+        return res
+
+    github_env, base_env = {}, {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
+                                "HOME": str(root / "home"), "LANG": "C.UTF-8", "HARNESS_DIR": str(hdir)}
+    (root / "home").mkdir(exist_ok=True)
+    base_env.update({k: str(v) for k, v in (scenario.get("env") or {}).items()})
+    scoped = {}
+    for scope in (wf.get("env"), spec.get("env")):
+        scoped.update({k: interpolate(v, ev) for k, v in (scope or {}).items()})
+
+    for index, step in enumerate(spec.get("steps") or []):
+        sid, name = step.get("id", ""), step.get("name") or step.get("id") or ("step %d" % (index + 1))
+        rec = {"id": sid, "name": name, "uses": step.get("uses"), "ran": False, "rc": None, "reason": ""}
+        res.steps.append(rec)
+        ev.contexts["env"] = {**scoped, **github_env}
+        if not eval_condition(step.get("if"), ev):
+            rec["reason"] = "if is false"
+            continue
+        if "uses" in step:
+            rec.update(ran=True, rc=0)
+            with_resolved = {k: interpolate(v, ev) for k, v in (step.get("with") or {}).items()}
+            res.actions.append({"uses": step["uses"], "with": with_resolved})
+            if sid:
+                ev.contexts["steps"][sid] = {"outputs": dict((scenario.get("action_outputs") or {}).get(sid, {})),
+                                              "outcome": "success", "conclusion": "success"}
+                res.outputs[sid] = dict(ev.contexts["steps"][sid]["outputs"])
+            continue
+        step_env = {k: interpolate(v, ev) for k, v in (step.get("env") or {}).items()}
+        env = {**base_env, **scoped, **github_env, **step_env}
+        files = {n: root / ("gh_" + n.lower()) for n in ("env", "output", "step_summary")}
+        for f in files.values():
+            f.write_text("")
+        env.update(GITHUB_ENV=str(files["env"]), GITHUB_OUTPUT=str(files["output"]),
+                   GITHUB_STEP_SUMMARY=str(files["step_summary"]), GITHUB_WORKSPACE=str(workspace),
+                   RUNNER_TEMP=str(temp), HARNESS_STEP=name)
+        script = root / ("step-%d.sh" % index)
+        script.write_text(str(step.get("run", "")))
+        try:
+            proc = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=workspace,
+                                  env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  timeout=scenario.get("timeout", 120))
+            rc, out = proc.returncode, proc.stdout + proc.stderr
+        except subprocess.TimeoutExpired:
+            rc, out = 124, "harness: step timed out"
+        rec.update(ran=True, rc=rc)
+        res.logs[name] = out
+        res.masks += re.findall(r"^::add-mask::(.*)$", out, re.M)
+        res.errors += re.findall(r"^::error::(.*)$", out, re.M)
+        github_env.update(parse_kv_file(files["env"]))
+        outs = parse_kv_file(files["output"])
+        res.summary += files["step_summary"].read_text()
+        if sid:
+            ev.contexts["steps"][sid] = {"outputs": outs, "outcome": "success" if rc == 0 else "failure",
+                                          "conclusion": "success" if rc == 0 else "failure"}
+            res.outputs[sid] = outs
+        if rc != 0:
+            ev.failed, res.ok = True, False
+
+    res.env = dict(github_env)
+    calls = hdir / "calls.jsonl"
+    if calls.exists():
+        res.calls = [json.loads(line) for line in calls.read_text().splitlines() if line]
+    return res
+
+
+def main(argv):
+    if len(argv) != 4:
+        sys.stderr.write("usage: preview-harness.py WORKFLOW JOB SCENARIO.json\n")
+        return 2
+    scenario = json.loads(Path(argv[3]).read_text())
+    res = run_job(argv[1], argv[2], scenario)
+    print(json.dumps(res.as_dict(), indent=2))
+    shutil.rmtree(res.root, ignore_errors=True)
+    return 0 if res.ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

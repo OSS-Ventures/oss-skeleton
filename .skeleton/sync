@@ -20,8 +20,9 @@
 #           from the skeleton is listed so the human can diff it by hand.
 #           Seeded wins over an owned pattern that also matches.
 #   skeleton-only
-#           tracked in the skeleton and never shipped: the skeleton's own
-#           history, which shares a conventional path with a project's. It is
+#           tracked in the skeleton and never shipped to a project: its own
+#           decision history, which shares a conventional path with a project's,
+#           and the preview example root, say. It is
 #           not in the lock, so a path an earlier sync shipped is deleted by the
 #           rule for an owned file the skeleton dropped (unchanged only). Takes
 #           a path, a trailing-slash directory or a glob like owned.
@@ -1024,7 +1025,7 @@ for path in ${SKONLY[@]+"${SKONLY[@]}"}; do
     if skeleton_bytes "$path"; then
         rm "$DST/$path"
         SKONLY_REMOVED=1
-        echo "sync: removed the skeleton's own history, not shipped to projects: $path"
+        echo "sync: removed a skeleton-only file, never shipped to projects: $path"
     else
         if [ "$SHALLOW" = true ]; then
             echo "sync: kept $path: the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again"
