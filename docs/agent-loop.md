@@ -34,13 +34,15 @@ the template follows.
 The classification table in `.github/scripts/maestro-fixtures.test.sh` is the
 map between every code Maestro declares in the vendored `codes.json` and
 `spec-check`'s: each is `spec-check` (with its equivalent codes), `maestro-only`
-(admission or run state) or `stricter`. A contract sync that adds a code fails
+(admission or run state, or a filed-text property `spec-check` deliberately leaves to Maestro) or `stricter`. A contract sync that adds a code fails
 that suite until the code is classified, and the suite also fails a fixture
 code `codes.json` does not declare, a code it marks `admission_only` that a
 fixture shows, a declared code that is not `admission_only` and that no fixture shows, and a `codes.json` that is not
-a list of `{code, admission_only}` entries, each with an optional non-empty `summary`, with distinct codes. The `stricter` rows are skeleton
+a list of `{code, admission_only}` entries, each with a `summary` (one line, at most 160 bytes, no trailing period, a known kind then `: ` and text), with distinct codes. A `maestro-only` code's meaning is that `summary` in `codes.json`: its row states the classification, plus a reason where `spec-check` cannot see it, which a filed-text code always carries. The `stricter` rows are skeleton
 policy, not drift: `owns_integrator_path`, `owns_only_integrator_paths` and
-`owns_moved_to_integrator`, where `owns-registry` and `owns-integrator-dir` refuse any integrator path, and
+`owns_moved_to_integrator`, where `owns-registry` and `owns-integrator-dir` refuse any integrator path;
+`reads_inferred_dependency`, where `reads-needs-blocked-by` refuses a Reads of what another lot creates
+without Blocked by, which Maestro repairs into an ordering dependency; and
 the `owner/repo#n` task in an epic's `## Tasks`, which Maestro ignores and
 `spec-check` refuses as `tasks-unreadable`.
 

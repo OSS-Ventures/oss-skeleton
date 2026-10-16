@@ -12,7 +12,11 @@
 # spec-check's (docs/agent-loop.md). Each row is one of:
 #   spec-check: <codes>   spec-check refuses the same mistake, with one of these
 #                         codes (each must exist in .github/agent-issue-brief CODES)
-#   maestro-only: <why>   admission-time or run state, not the filed text's to say
+#   maestro-only[: <why>] admission-time or run state, or a filed-text property
+#                         spec-check deliberately leaves to Maestro. The code's meaning
+#                         is Maestro's summary in codes.json; a reason only adds what
+#                         it does not (why spec-check cannot see it), and a filed-text
+#                         code always carries it
 #   stricter: <why>       spec-check refuses what Maestro accepts or repairs, on
 #                         purpose: skeleton policy, not drift
 # `accepted`, the success verdict, is the one row codes.json does not declare.
@@ -30,36 +34,36 @@ check() {
 cat > "$TMP/table" <<'TABLE'
 accepted | maestro-only: the success verdict, not a refusal
 blocked_by_cycle | spec-check: blocked-by-cycle
-blocked_cycle | maestro-only: a SKIP, not a refusal: the lot's Blocked-by chain leaves the epic through an open issue and leads back to the lot; a cycle wholly inside the epic is blocked_by_cycle (spec-check: blocked-by-cycle), and the cross-epic check is queued for spec-check
-body_cut_changes_reproduction | maestro-only: a run's cut of the issue body at admission, not the filed text's to say
-config_invalid | maestro-only: Maestro's loader refusing .maestro.yml (missing at the ref, declaring another repo, or failing the loader), at admission and when a stranded run is re-checked; spec-check raises config-invalid, an environment code, for a missing, unparsable or non-mapping .maestro.yml, a bad epic.integrator_paths, or a malformed agent-migrations; the full loader is Maestro's
-epic_blockers_unreadable | maestro-only: a blocker list the API could not be read for, at admission
-epic_label_time_missing | maestro-only: the label event's time on the epic, run state
-epic_lots_unreadable | maestro-only: an epic's lots the API could not be read for, at admission
-epic_reproduction | maestro-only: the Reproduction rules belong to Maestro's admission, spec-check reads no such section
-epic_reproduction_near_miss | maestro-only: the Reproduction rules belong to Maestro's admission, spec-check reads no such heading
-epic_subissues_unreadable | maestro-only: an epic's sub-issues the API could not be read for, at admission
-epic_too_many_blockers | maestro-only: spec-check bounds the lots (max-children), not the blockers one lot lists
+blocked_cycle | maestro-only: spec-check covers only a cycle inside the epic (blocked_by_cycle)
+body_cut_changes_reproduction | maestro-only: filed text; spec-check never measures the body against Maestro's prompt budget
+config_invalid | maestro-only: spec-check raises config-invalid, an environment code; the full loader is Maestro's
+epic_blockers_unreadable | maestro-only
+epic_label_time_missing | maestro-only
+epic_lots_unreadable | maestro-only
+epic_reproduction | maestro-only: filed text; spec-check reads no Reproduction heading
+epic_reproduction_near_miss | maestro-only: filed text; spec-check reads no Reproduction heading
+epic_subissues_unreadable | maestro-only
+epic_too_many_blockers | maestro-only: spec-check bounds the lots (max-children), not blockers
 epic_too_many_lots | spec-check: max-children
-inferred_creator_cut | maestro-only: admission-time inference from Reads and creators, spec-check never infers
-inferred_dependency_cycle | maestro-only: Maestro infers dependencies from Reads at admission, spec-check never does
-inferred_dependency_too_deep | maestro-only: an advisory, never a refusal; an inferred Reads edge is dropped because it would push the plan past 16 waves
-label_event_unrecorded | maestro-only: whether the label event was recorded is run state
+inferred_creator_cut | maestro-only: depends on which lots this run builds
+inferred_dependency_cycle | maestro-only: spec-check never infers dependencies from Reads
+inferred_dependency_too_deep | maestro-only: spec-check never infers dependencies from Reads
+label_event_unrecorded | maestro-only
 lone_lot_open_epic | maestro-only: depends on the other open epics, which the filed text does not show
-lot_blocked | maestro-only: whether a blocker is open and built in this run is run state
-lot_busy | maestro-only: whether a run already holds the lot is run state
-lot_closed | maestro-only: whether the lot issue is open is run state
-lot_edited_after_label | maestro-only: epics only; the lot body's last edit is after the epic's maestro:go label time, run state
-lot_is_pull_request | maestro-only: whether an issue number is a pull request is what the API says at admission
-lot_marked_blocked_on | maestro-only: a lot's state on the epic's checklist at admission
-lot_marked_human | maestro-only: a lot's state on the epic's checklist at admission
-lot_missing | maestro-only: a task whose lot issue cannot be read at admission
-lot_not_by_user | maestro-only: the lot's author is not a GitHub User (a bot or an app), run state
-lot_of_live_epic | maestro-only: whether the lot belongs to an epic a run holds is run state
-lot_open_decision | maestro-only: whether a decision is still open is run state
-lot_over_cap | maestro-only: not a size cap; after wave ordering, lots beyond the first epic.max_lots are skipped, and it only appears next to a built lot
-lot_paths_held | maestro-only: whether another run holds the lot's paths is run state
-lot_reproduction_near_miss | maestro-only: the Reproduction rules belong to Maestro's admission, spec-check reads no such heading
+lot_blocked | maestro-only
+lot_busy | maestro-only
+lot_closed | maestro-only
+lot_edited_after_label | maestro-only
+lot_is_pull_request | maestro-only
+lot_marked_blocked_on | maestro-only: filed text; spec-check reads the mark only to warn about a free-text Blocked by, never to skip the lot
+lot_marked_human | maestro-only: filed text; spec-check reads the mark only to warn about a free-text Blocked by, never to skip the lot
+lot_missing | maestro-only
+lot_not_by_user | maestro-only
+lot_of_live_epic | maestro-only
+lot_open_decision | maestro-only
+lot_over_cap | maestro-only
+lot_paths_held | maestro-only
+lot_reproduction_near_miss | maestro-only: filed text; spec-check reads no Reproduction heading
 owns_grammar | spec-check: owns-path-unsafe, owns-path-component, owns-annotation, owns-glob
 owns_integrator_path | stricter: owns-registry and owns-integrator-dir refuse any integrator path, where Maestro repairs a lot that owns one by moving the entry to the integrator and skips the lot only with repairs off
 owns_missing | spec-check: no-owns
@@ -67,17 +71,17 @@ owns_moved_to_integrator | stricter: owns-registry and owns-integrator-dir refus
 owns_only_integrator_paths | stricter: owns-registry and owns-integrator-dir refuse any integrator path, where Maestro refuses only a lot owning nothing else
 owns_outside_write_paths | spec-check: boundary-refuses
 owns_overlap | spec-check: owns-overlap
-pr_still_open | maestro-only: whether the pull request is still open is run state
-project_mismatch | maestro-only: nothing about the issue; it strands an already-admitted run whose recorded project differs from the one .maestro.yml declares at the run's base commit
-reads_inferred_dependency | maestro-only: Maestro infers the dependency from Reads at admission and repairs it, spec-check never does
-reproduction_near_miss | maestro-only: the Reproduction rules belong to Maestro's admission, spec-check reads no such heading
-snapshot_no_base | maestro-only: the admission snapshot lacks a base, run state
-snapshot_no_title | maestro-only: the admission snapshot lacks a title, run state
+pr_still_open | maestro-only
+project_mismatch | maestro-only
+reads_inferred_dependency | stricter: reads-needs-blocked-by refuses a Reads of what another lot creates without Blocked by, where Maestro repairs it into an ordering dependency
+reproduction_near_miss | maestro-only: filed text; spec-check reads no Reproduction heading
+snapshot_no_base | maestro-only
+snapshot_no_title | maestro-only
 sub_issue_elsewhere | spec-check: foreign-sub-issue
 sub_issue_not_in_tasks | spec-check: sub-issue-not-task
 task_names_epic | spec-check: epic-self-task
 task_not_sub_issue | spec-check: task-not-sub-issue
-tests_to_land_missing | maestro-only: Maestro's admission requires `## Tests to land`, spec-check reads no such section
+tests_to_land_missing | maestro-only: filed text; spec-check reads no Tests to land section
 fixture epic/tasks-foreign-ref | stricter: tasks-unreadable refuses an `owner/repo#n` task, which Maestro ignores (schema rule 12): a task it drops is a lot never built
 TABLE
 
@@ -87,6 +91,8 @@ import glob, json, os, re, sys
 
 fixtures, source, table_path, brief, codes_path = sys.argv[1:6]
 problems = []
+KNOWN_KINDS = {"refusal", "epic refusal", "lot skip", "strand of an admitted run", "refusal or strand",
+               "advisory", "repair", "refusal of an issue, or skip of a lot"}
 SUCCESS = {"accepted"}  # the success verdict: a fixture carries it, codes.json declares refusals only
 
 
@@ -101,7 +107,7 @@ def codes_in(node, found):
             codes_in(value, found)
 
 
-declared = {}
+declared, summaries = {}, {}
 try:
     entries = json.load(open(codes_path, encoding="utf-8"))
     if not isinstance(entries, list):
@@ -110,9 +116,21 @@ try:
         if not isinstance(entry, dict):
             raise ValueError("entry %r is not an object" % (entry,))
         if not {"code", "admission_only"} <= set(entry) <= {"code", "admission_only", "summary"}:
-            raise ValueError("entry %r does not have exactly the keys code and admission_only, and optionally summary" % (entry,))
-        if "summary" in entry and not (isinstance(entry["summary"], str) and entry["summary"]):
+            raise ValueError("entry %r does not have exactly the keys code, admission_only and summary" % (entry,))
+        if "summary" not in entry:
+            raise ValueError("entry %r has no summary" % (entry,))
+        summary = entry["summary"]
+        if not (isinstance(summary, str) and summary):
             raise ValueError("entry %r has a summary that is not a non-empty string" % (entry,))
+        if summary.splitlines() != [summary]:
+            raise ValueError("entry %r has a summary that spans more than one line" % (entry,))
+        if len(summary.encode("utf-8")) > 160 or summary.endswith("."):
+            raise ValueError("entry %r has a summary over 160 bytes or ending in a period" % (entry,))
+        kind, separator, text = summary.partition(": ")
+        if not separator or not text.strip():
+            raise ValueError("entry %r has a summary that is not a kind, ': ' and text" % (entry,))
+        if kind not in KNOWN_KINDS:
+            raise ValueError("code %s has a summary of unknown kind %r: classify it" % (entry.get("code"), kind))
         code = entry["code"]
         if not isinstance(code, str) or not code:
             raise ValueError("entry %r has a code that is not a non-empty string" % (entry,))
@@ -121,6 +139,7 @@ try:
         if code in declared:
             problems.append("codes.json declares code %s more than once" % code)
         declared[code] = entry["admission_only"]
+        summaries[code] = entry["summary"]
 except (OSError, ValueError, AttributeError) as error:
     problems.append("codes.json at %s is missing or malformed: %s" % (codes_path, error))
 
@@ -129,8 +148,8 @@ rows, fixture_rows = {}, {}
 for line in open(table_path, encoding="utf-8").read().splitlines():
     name, _, verdict = (part.strip() for part in line.partition("|"))
     kind, _, rest = verdict.partition(":")
-    if kind not in ("spec-check", "maestro-only", "stricter") or not rest.strip():
-        problems.append("table row %r is not spec-check: / maestro-only: / stricter: with a value" % line)
+    if kind not in ("spec-check", "maestro-only", "stricter") or not (rest.strip() or kind == "maestro-only"):
+        problems.append("table row %r is not spec-check: / maestro-only[: why] / stricter: with a value" % line)
         continue
     if kind == "spec-check":
         unknown = [c for c in re.split(r"[,\s]+", rest.strip()) if c not in spec_codes]
@@ -156,7 +175,7 @@ for code in sorted(found - set(declared) - SUCCESS):
 for code in sorted(found & {c for c, only in declared.items() if only}):
     problems.append("code %s is admission_only in codes.json yet appears in a fixture" % code)
 for code in sorted(set(declared) - set(rows)):
-    problems.append("code %s is declared in codes.json and has no row in the classification table" % code)
+    problems.append("code %s is declared in codes.json and has no row in the classification table (%s)" % (code, summaries[code]))
 for code in sorted(SUCCESS - set(rows)):
     problems.append("success code %s has no row in the classification table" % code)
 for code in sorted(c for c, only in declared.items() if not only and c not in found):
@@ -229,11 +248,15 @@ check "a spec-check row naming a code spec-check does not have fails" \
 
 sed 's/^owns_overlap | spec-check: owns-overlap/owns_overlap | maybe: owns-overlap/' "$TMP/table" > "$TMP/table-kind"
 out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table-kind"); rc=$?
-check "a row that is none of the three kinds fails" '[ $rc = 1 ] && grep -q "is not spec-check: / maestro-only: / stricter:" <<<"$out"'
+check "a row that is none of the three kinds fails" '[ $rc = 1 ] && grep -q "is not spec-check: / maestro-only" <<<"$out"'
 
-sed 's/^lot_blocked | maestro-only: .*/lot_blocked | maestro-only:/' "$TMP/table" > "$TMP/table-why"
+sed 's/^accepted | maestro-only: .*/accepted | maestro-only/' "$TMP/table" > "$TMP/table-why"
 out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table-why"); rc=$?
-check "a maestro-only row with no reason fails" '[ $rc = 1 ] && grep -q "lot_blocked" <<<"$out"'
+check "a maestro-only row with no reason passes" '[ $rc = 0 ] && [ -z "$out" ]'
+
+sed 's/^lot_blocked | maestro-only$/lot_blocked | stricter/' "$TMP/table" > "$TMP/table-bare"
+out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table-bare"); rc=$?
+check "a stricter row with no reason fails" '[ $rc = 1 ] && grep -q "is not spec-check: / maestro-only\[: why\] / stricter: with a value" <<<"$out"'
 
 sed 's#^fixture epic/tasks-foreign-ref#fixture epic/no-such-fixture#' "$TMP/table" > "$TMP/table-fx"
 out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table-fx"); rc=$?
@@ -256,7 +279,7 @@ python3 - "$CODES" "$TMP" <<'PY'
 import json, sys
 codes = json.load(open(sys.argv[1]))
 out = sys.argv[2]
-json.dump(codes + [{"code": "zz_declared", "admission_only": False}], open(out + "/codes-extra.json", "w"))
+json.dump(codes + [{"code": "zz_declared", "admission_only": False, "summary": "refusal: x"}], open(out + "/codes-extra.json", "w"))
 json.dump([c for c in codes if c["code"] != "owns_overlap"], open(out + "/codes-less.json", "w"))
 json.dump([dict(c, admission_only=True) if c["code"] == "owns_overlap" else c for c in codes], open(out + "/codes-only.json", "w"))
 open(out + "/codes-bad.json", "w").write("{not json")
@@ -270,6 +293,21 @@ variants = {
     "int-code": [dict(first, code=7)] + codes[1:],
     "int-summary": [dict(first, summary=7)] + codes[1:],
     "empty-summary": [dict(first, summary="")] + codes[1:],
+    "bad-kind": [dict(first, summary="novelty: x")] + codes[1:],
+    "long-summary": [dict(first, summary="refusal: " + "x" * 152)] + codes[1:],
+    "missing-summary": [{k: v for k, v in first.items() if k != "summary"}] + codes[1:],
+    "newline-summary": [dict(first, summary="refusal: x\ny")] + codes[1:],
+    "cr-summary": [dict(first, summary="refusal: x\ry")] + codes[1:],
+    "u2028-summary": [dict(first, summary="refusal: x\u2028y")] + codes[1:],
+    "trailing-lf-summary": [dict(first, summary="refusal: x\n")] + codes[1:],
+    "trailing-period-lf-summary": [dict(first, summary="refusal: x.\n")] + codes[1:],
+    "trailing-u2029-summary": [dict(first, summary="refusal: x\u2029")] + codes[1:],
+    "bare-kind": [dict(first, summary="advisory")] + codes[1:],
+    "empty-text": [dict(first, summary="refusal: ")] + codes[1:],
+    "colon-only": [dict(first, summary="refusal:")] + codes[1:],
+    "ascii-160": [dict(first, summary="refusal: " + "x" * 151)] + codes[1:],
+    "bytes-161": [dict(first, summary="refusal: " + "\u00e9" * 76)] + codes[1:],
+    "period-summary": [dict(first, summary="refusal: x.")] + codes[1:],
     "with-summary": [dict(c, summary="refusal: x") for c in codes],
     "not-list": {"codes": codes},
     "int-top": 5,
@@ -319,6 +357,24 @@ shape_case missing-key "entry .* does not have exactly the keys"
 shape_case int-code "entry .* has a code that is not a non-empty string"
 shape_case int-summary "entry .* has a summary that is not a non-empty string"
 shape_case empty-summary "entry .* has a summary that is not a non-empty string"
+shape_case bad-kind "code .* has a summary of unknown kind 'novelty'"
+shape_case long-summary "entry .* has a summary over 160 bytes"
+shape_case missing-summary "entry .* has no summary"
+shape_case newline-summary "entry .* has a summary that spans more than one line"
+shape_case cr-summary "entry .* has a summary that spans more than one line"
+shape_case u2028-summary "entry .* has a summary that spans more than one line"
+shape_case trailing-lf-summary "entry .* has a summary that spans more than one line"
+shape_case trailing-period-lf-summary "entry .* has a summary that spans more than one line"
+shape_case trailing-u2029-summary "entry .* has a summary that spans more than one line"
+shape_case bare-kind "entry .* has a summary that is not a kind, ': ' and text"
+shape_case empty-text "entry .* has a summary that is not a kind, ': ' and text"
+shape_case colon-only "entry .* has a summary that is not a kind, ': ' and text"
+shape_case bytes-161 "entry .* has a summary over 160 bytes"
+out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table" "$TMP/codes-ascii-160.json"); rc=$?
+check "an all-ASCII summary of exactly 160 bytes passes" '[ $rc = 0 ] && [ -z "$out" ]'
+shape_case period-summary "entry .* has a summary over 160 bytes or ending in a period"
+out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table-dropped"); rc=$?
+check "an unclassified code's failure carries Maestro's summary" '[ $rc = 1 ] && grep -q "owns_overlap is declared in codes.json and has no row in the classification table (epic refusal: two lots" <<<"$out"'
 out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table" "$TMP/codes-dup.json"); rc=$?
 check "a duplicate code in codes.json fails, naming it" \
     '[ $rc = 1 ] && grep -q "codes.json declares code .* more than once" <<<"$out"'
@@ -326,7 +382,7 @@ check "a duplicate code in codes.json fails, naming it" \
 python3 - "$CODES" "$TMP" <<'PY'
 import json, sys
 codes = json.load(open(sys.argv[1]))
-json.dump(codes + [{"code": "zz_unshown", "admission_only": False}], open(sys.argv[2] + "/codes-unshown.json", "w"))
+json.dump(codes + [{"code": "zz_unshown", "admission_only": False, "summary": "refusal: x"}], open(sys.argv[2] + "/codes-unshown.json", "w"))
 PY
 { cat "$TMP/table"; echo 'zz_unshown | maestro-only: synthetic, no fixture carries it'; } > "$TMP/table-unshown"
 out=$(classify "$FIXTURES" "$SOURCE" "$TMP/table-unshown" "$TMP/codes-unshown.json"); rc=$?
