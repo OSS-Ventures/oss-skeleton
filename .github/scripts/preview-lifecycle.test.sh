@@ -331,6 +331,7 @@ class Fx:
         self.comment_fail = False
         self.extra = {"gh": [], "curl": [], "gcloud": []}
         self.cancelled = False
+        self.timeout = 120        # seconds per step, the harness default
 
     def neon_rules(self):
         rules = []
@@ -380,7 +381,7 @@ class Fx:
                   "event": dict({"repository": {"id": REPO_ID, "default_branch": "main"}}, **self.event)}
         return {"context": {"github": github, "vars": self.vars, "secrets": self.secrets, "matrix": {"pr": self.pr},
                             "needs": {"targets": {"outputs": {"prs": "[%s]" % self.pr}}}},
-                "files": {".skeleton/project.json": self.config}, "cancelled": self.cancelled,
+                "files": {".skeleton/project.json": self.config}, "cancelled": self.cancelled, "timeout": self.timeout,
                 "stubs": {"gh": self.gh_rules(), "curl": self.neon_rules() + self.extra["curl"], "gcloud": self.gcloud_rules()}}
 
 
@@ -604,6 +605,7 @@ case("sweeper: a 500 lookup still fails the run",
 def many_closed(fx):
     fx.neon = [[[branch("preview/777/pr-%d" % n) for n in range(1, 151)]]]
     fx.pulls = {n: "closed" for n in range(1, 151)}
+    fx.timeout = 600  # 150 stubbed lookups outran the 120 s default on a loaded CI runner
 
 
 case("sweeper: 150 closed pull requests emit the first 100 and a notice for the rest", many_closed,
