@@ -146,11 +146,13 @@ check "…and its message does not speak of the lane" '! grep -qi "lane" <<<"$ou
 
 d=$(fixture write-empty); fill "$d" 'c["write_paths"] = []'
 out=$(run "$d"); rc=$?
-check "an empty write_paths fails: Maestro refuses it" '[ $rc = 1 ] && grep -q "write_paths is empty" <<<"$out"'
+check "an empty write_paths fails once, by the schema's minItems: Maestro refuses it" \
+    '[ $rc = 1 ] && [ "$(grep -c "^  - write_paths:" <<<"$out")" -eq 1 ] && grep -q "write_paths: needs at least 1 entries" <<<"$out"'
 
 d=$(fixture write-string); fill "$d" 'c["write_paths"] = "src/"'
 out=$(run "$d"); rc=$?
-check "a write_paths that is not a list of strings fails" '[ $rc = 1 ] && grep -q "write_paths must be a list of strings" <<<"$out"'
+check "a write_paths that is not a list fails once, by the schema's type" \
+    '[ $rc = 1 ] && [ "$(grep -c "^  - write_paths:" <<<"$out")" -eq 1 ] && grep -q "write_paths: must be array" <<<"$out"'
 
 d=$(fixture deny-core); fill "$d" 'c["deny_paths"] = [x for x in c["deny_paths"] if x not in (".github", "skeleton.mk")]'
 out=$(run "$d"); rc=$?
@@ -298,7 +300,7 @@ check "an epic with no integrator_paths key fails, with the same fix sentence" '
 
 d=$(fixture epic-integrator-string); fill "$d" 'c["epic"]["integrator_paths"] = "src/registry.ts"'
 out=$(run "$d"); rc=$?
-check "an integrator_paths that is not a list of strings fails" '[ $rc = 1 ] && grep -q "epic.integrator_paths must be a list of strings" <<<"$out"'
+check "an integrator_paths that is not a list of strings fails" '[ $rc = 1 ] && grep -q "epic.integrator_paths: must be array or null" <<<"$out"'
 
 d=$(fixture epic-empty-list); fill "$d" 'c["epic"]["integrator_paths"] = []'
 out=$(run "$d"); rc=$?
@@ -310,11 +312,31 @@ check "epic.enabled false fails" '[ $rc = 1 ] && grep -q "epic.enabled" <<<"$out
 
 d=$(fixture epic-string-true); fill "$d" 'c["epic"]["enabled"] = "true"'
 out=$(run "$d"); rc=$?
-check "epic.enabled must be an exact boolean true, not the string" '[ $rc = 1 ] && grep -q "epic.enabled" <<<"$out"'
+check "epic.enabled must be an exact boolean true, not the string: one line, the schema's" \
+    '[ $rc = 1 ] && [ "$(grep -c epic.enabled <<<"$out")" -eq 1 ] && grep -q "epic.enabled: must be boolean or null" <<<"$out"'
+
+# yaml.v3 reads the YAML 1.1 bool words into a typed bool field, and a string field keeps them as text.
+d=$(fixture bool-word-on); fill "$d" 'c["epic"]["enabled"] = "ON"; c["openrouter"] = {"zdr": "YES", "model": "m/x"}'
+sed -i.bak -e "s/enabled: 'ON'/enabled: on/" -e "s/zdr: 'YES'/zdr: yes/" "$d/.maestro.yml"
+out=$(run "$d"); rc=$?
+check "an unquoted on in epic.enabled and yes in openrouter.zdr are the booleans (yaml.v3 typed bool; must remain allowed)" \
+    'grep -q "enabled: on$" "$d/.maestro.yml" && grep -q "zdr: yes$" "$d/.maestro.yml" && [ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture bool-word-off-null-type); fill "$d" 'c["cross_family_review"] = {"enabled": "off"}'
+sed -i.bak "s/enabled: 'off'/enabled: off/" "$d/.maestro.yml"
+out=$(run "$d"); rc=$?
+check "an unquoted off in a boolean-or-null field is the boolean (must remain allowed)" \
+    'grep -q "enabled: off$" "$d/.maestro.yml" && [ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture bool-word-epic-off); fill "$d" 'c["epic"]["enabled"] = "off"'
+sed -i.bak "s/enabled: 'off'/enabled: off/" "$d/.maestro.yml"
+out=$(run "$d"); rc=$?
+check "epic.enabled off is the boolean false and fails as epic off" '[ $rc = 1 ] && grep -q "epic.enabled must be true" <<<"$out"'
+d=$(fixture bool-word-maybe); fill "$d" 'c["epic"]["enabled"] = "maybe"'
+out=$(run "$d"); rc=$?
+check "epic.enabled maybe is refused" '[ $rc = 1 ] && grep -q "epic.enabled: must be boolean or null" <<<"$out"'
 
 d=$(fixture epic-not-mapping); fill "$d" 'c["epic"] = True'
 out=$(run "$d"); rc=$?
-check "an epic that is not a mapping fails" '[ $rc = 1 ] && grep -q "epic must be a mapping" <<<"$out"'
+check "an epic that is not a mapping fails" '[ $rc = 1 ] && [ "$(grep -c "epic" <<<"$out")" -eq 1 ] && grep -q "epic: must be object or null" <<<"$out"'
 
 d=$(fixture epic-max-lots); fill "$d" 'c["epic"]["max_lots"] = 17'
 out=$(run "$d"); rc=$?
@@ -322,7 +344,8 @@ check "epic.max_lots above Maestro's maximum fails" '[ $rc = 1 ] && grep -q "epi
 
 d=$(fixture epic-concurrency); fill "$d" 'c["epic"]["concurrency"] = 10'
 out=$(run "$d"); rc=$?
-check "epic.concurrency above Maestro's maximum (9) fails" '[ $rc = 1 ] && grep -q "epic.concurrency" <<<"$out"'
+check "epic.concurrency above Maestro's maximum (9) fails once, by the schema" \
+    '[ $rc = 1 ] && [ "$(grep -c epic.concurrency <<<"$out")" -eq 1 ] && grep -q "epic.concurrency: must be at most 9" <<<"$out"'
 for n in 8 9; do
     d=$(fixture "epic-concurrency-$n"); fill "$d" "c[\"epic\"][\"concurrency\"] = $n"
     out=$(run "$d"); rc=$?
@@ -333,23 +356,23 @@ out=$(run "$d"); rc=$?
 check "epic.max_lots 16 is accepted" '[ $rc = 0 ] || { echo "$out"; false; }'
 d=$(fixture epic-no-schema); fill "$d" 'c["epic"].update(max_lots=17, concurrency=9)'; rm -r "$d/.skeleton/maestro"
 out=$(run "$d"); rc=$?
-check "without the schema the built-in maxima apply: max_lots 17 fails, concurrency 9 does not" \
-    '[ $rc = 1 ] && grep -q "epic.max_lots" <<<"$out" && ! grep -q "epic.concurrency" <<<"$out"'
+check "without the schema the run exits 2 and says so: there is no built-in fallback" \
+    '[ $rc = 2 ] && grep -q "schema.json is unreadable" <<<"$out" && grep -q "nothing was checked" <<<"$out"'
 d=$(fixture epic-schema-lower); fill "$d" 'c["epic"].update(concurrency=6)'
 sed -i.bak 's/"maximum": 9/"maximum": 5/' "$d/.skeleton/maestro/schema.json"
 out=$(run "$d"); rc=$?
-check "the maxima follow the schema: a schema capping concurrency at 5 refuses 6" '[ $rc = 1 ] && grep -q "epic.concurrency must be a whole number from 1 to 5" <<<"$out"'
+check "the maxima follow the schema: a schema capping concurrency at 5 refuses 6" '[ $rc = 1 ] && grep -q "epic.concurrency: must be at most 5" <<<"$out"'
 
 d=$(fixture epic-bad-schema); fill "$d" 'c["epic"].update(max_lots=17, concurrency=9)'
 printf '{ not json' > "$d/.skeleton/maestro/schema.json"
 out=$(run "$d"); rc=$?
-check "a malformed schema falls back to the built-in maxima and says so with a · line" \
-    '[ $rc = 1 ] && grep -q "^· .skeleton/maestro/schema.json is unreadable" <<<"$out" && grep -q "epic.max_lots" <<<"$out" && ! grep -q "epic.concurrency" <<<"$out"'
+check "a malformed schema exits 2, never a pass" \
+    '[ $rc = 2 ] && grep -q "schema.json is unreadable" <<<"$out"'
 d=$(fixture epic-schema-str-max); fill "$d" 'c["epic"].update(concurrency=6)'
 sed -i.bak 's/"maximum": 9/"maximum": "5"/' "$d/.skeleton/maestro/schema.json"
 out=$(run "$d"); rc=$?
-check "a non-int schema maximum falls back to the built-in maxima and says so" \
-    '[ $rc = 0 ] && grep -q "^· .skeleton/maestro/schema.json is unreadable" <<<"$out"'
+check "a schema maximum that is not a number exits 2: the maxima are the schema's alone" \
+    '[ $rc = 2 ] && grep -q "maximum is not a number" <<<"$out"'
 
 d=$(fixture epic-glob); fill "$d" 'c["epic"]["integrator_paths"].append("src/*.ts")'
 out=$(run "$d"); rc=$?
@@ -411,22 +434,49 @@ check "doctor: the unfilled template is one dot line, exit 0" \
 
 d=$(fixture doc-empty-write); fill "$d" 'c["write_paths"] = []'
 out=$(doctor "$d"); rc=$?
-check "doctor: a filled file with empty write_paths prints a cross line, exit 1" \
-    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml write_paths is empty — Maestro refuses it" <<<"$out"'
+check "doctor: a filled file with empty write_paths prints one cross line, exit 1" \
+    '[ $rc = 1 ] && [ "$(grep -c "^✗ .maestro.yml: write_paths:" <<<"$out")" -eq 1 ] && grep -q "^✗ .maestro.yml: write_paths: needs at least 1 entries" <<<"$out"'
 
-d=$(fixture doc-quiet-gaps); fill "$d" 'c["epic"].update(enabled=False, integrator_paths=[])'
+d=$(fixture doc-quiet-gaps); fill "$d" 'c["epic"].update(integrator_paths=[])'
 out=$(doctor "$d"); rc=$?
-check "doctor: empty integrator_paths, epic off and no ui_paths are three dot lines, exit 0" \
-    '[ $rc = 0 ] && [ "$(wc -l <<<"$out")" -eq 3 ] && grep -q "^· .maestro.yml epic.integrator_paths is empty" <<<"$out" && grep -q "^· .maestro.yml epic.enabled is off" <<<"$out" && grep -q "^· .maestro.yml ui_paths is empty" <<<"$out" && ! grep -q "✗" <<<"$out"'
+check "doctor: empty integrator_paths, no ui_paths and no How-to-test file are three dot lines, exit 0" \
+    '[ $rc = 0 ] && [ "$(wc -l <<<"$out")" -eq 3 ] && grep -q "^· .maestro.yml epic.integrator_paths is empty" <<<"$out" && grep -q "^· .maestro.yml ui_paths is empty" <<<"$out" && grep -q "^· .github/agent-how-to-test is absent" <<<"$out" && ! grep -q "✗" <<<"$out"'
 
-d=$(fixture doc-full); fill "$d" 'c["ui_paths"] = ["src/ui/**"]'
+d=$(fixture doc-epic-off); fill "$d" 'c["epic"].update(enabled=False)'
+out=$(doctor "$d"); rc=$?
+check "doctor: epic off is one cross line from the shared problems list, and no dot line" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml: epic.enabled must be true" <<<"$out" && [ "$(grep -c "epic.enabled" <<<"$out")" -eq 1 ]'
+
+d=$(fixture doc-no-integrator-key); fill "$d" 'del c["epic"]["integrator_paths"]'
+out=$(doctor "$d"); rc=$?
+check "doctor: a missing integrator_paths key is the cross line only, no dot line for it" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml: add epic.integrator_paths" <<<"$out" && ! grep -q "integrator_paths is empty" <<<"$out"'
+d=$(fixture doc-no-epic); fill "$d" 'del c["epic"]'
+out=$(doctor "$d"); rc=$?
+check "doctor: a missing epic is the cross line only, no integrator_paths dot line" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml: epic must be a mapping" <<<"$out" && ! grep -q "integrator_paths is empty" <<<"$out"'
+
+d=$(fixture doc-full); fill "$d" 'c["ui_paths"] = ["src/ui/**"]'; : > "$d/.github/agent-how-to-test"
 out=$(doctor "$d"); rc=$?
 check "doctor: a fully set file prints nothing, exit 0" '[ $rc = 0 ] && [ -z "$out" ]'
 
+d=$(fixture doc-howto-absent); fill "$d" 'c["ui_paths"] = ["src/ui/**"]'
+out=$(doctor "$d"); rc=$?
+check "doctor: an absent default How-to-test file is one dot line, exit 0" \
+    '[ $rc = 0 ] && [ "$(wc -l <<<"$out")" -eq 1 ] && grep -q "^· .github/agent-how-to-test is absent" <<<"$out"'
+
+d=$(fixture doc-howto-named); fill "$d" 'c["ui_paths"] = ["src/ui/**"]; c["how_to_test_path"] = "docs/howto.md"'
+out=$(doctor "$d"); rc=$?
+check "doctor: a named How-to-test file that is absent is a dot line naming it, exit 0" \
+    '[ $rc = 0 ] && grep -q "^· docs/howto.md is absent" <<<"$out" && ! grep -q "✗" <<<"$out"'
+mkdir -p "$d/docs"; : > "$d/docs/howto.md"
+out=$(doctor "$d"); rc=$?
+check "doctor: the named How-to-test file present prints nothing, exit 0" '[ $rc = 0 ] && [ -z "$out" ]'
+
 d=$(fixture doc-wrong-type); fill "$d" 'c["write_paths"] = "src/"; c["ui_paths"] = "src/ui/"'
 out=$(doctor "$d"); rc=$?
-check "doctor: a list held as a string counts as empty" \
-    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml write_paths is empty" <<<"$out" && grep -q "^· .maestro.yml ui_paths is empty" <<<"$out"'
+check "doctor: a list held as a string is a cross line from the schema, and an empty ui_paths a dot line" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml: write_paths: must be array" <<<"$out" && grep -q "^· .maestro.yml ui_paths is empty" <<<"$out"'
 
 d=$(fixture doc-bad-yaml); printf 'a: [unclosed\n' > "$d/.maestro.yml"
 out=$(doctor "$d"); rc=$?
@@ -448,8 +498,8 @@ out=$(cd / && python3 "$TMP/no-yaml.py" "$d/.github/scripts/maestro-config-check
 check "doctor: without PyYAML is one dot line, exit 0" \
     '[ $rc = 0 ] && [ "$out" = "· .maestro.yml not read: PyYAML missing" ]'
 out=$(cd / && python3 "$TMP/no-yaml.py" "$d/.github/scripts/maestro-config-check" 2>&1); rc=$?
-check "default mode without PyYAML still refuses with its own text, exit 1" \
-    '[ $rc = 1 ] && grep -q "^maestro-config-check needs PyYAML" <<<"$out"'
+check "default mode without PyYAML still refuses with its own text, exit 2" \
+    '[ $rc = 2 ] && grep -q "^maestro-config-check needs PyYAML" <<<"$out"'
 
 # --- doctor: a lane list file the project has not ported ----------------------
 LANE_FILES=".github/agent-allowed-paths .github/agent-denied-names .github/agent-integrator-paths"
@@ -502,7 +552,7 @@ out=$(doctor "$d"); rc=$?
 check "doctor: with .maestro.yml filled, a lane list is a dot line saying to delete it, exit 0" \
     '[ $rc = 0 ] && grep -q "^· .github/agent-allowed-paths is retired; delete it once ported" <<<"$out" && grep -q "^· .github/agent-integrator-paths is retired; delete it once ported" <<<"$out" && ! grep -q "✗" <<<"$out"'
 
-d=$(fixture doc-no-lane); fill "$d" 'c["ui_paths"] = ["src/ui/**"]'
+d=$(fixture doc-no-lane); fill "$d" 'c["ui_paths"] = ["src/ui/**"]'; : > "$d/.github/agent-how-to-test"
 out=$(doctor "$d"); rc=$?
 check "doctor: no lane file means no lane line" '[ $rc = 0 ] && [ -z "$out" ]'
 
@@ -510,6 +560,226 @@ d=$(fixture doc-default-unchanged)
 out=$(run "$d"); rc=$?
 check "default mode on the unfilled template is unchanged: the skip line" \
     '[ $rc = 0 ] && [ "$out" = "  skip maestro-config-check: .maestro.yml is the unfilled template (\`project\` is a placeholder), so its lists are not checked until it is filled in" ]'
+
+# --- the schema-shape validator ---------------------------------------------
+# The seeded template, filled, is schema-valid; the validator's own unit cases
+# run on inline schemas through the module imported by path.
+d=$(fixture schema-ok); fill "$d"
+out=$(run "$d"); rc=$?
+check "the seeded template with project filled validates against the schema" '[ $rc = 0 ] || { echo "$out"; false; }'
+
+d=$(fixture schema-unknown-top); fill "$d" 'c["surprise"] = 1'
+out=$(run "$d"); rc=$?
+check "an unknown top-level key is refused, named by its path" '[ $rc = 1 ] && grep -q "surprise: is not a key Maestro knows" <<<"$out"'
+
+d=$(fixture schema-unknown-nested); fill "$d" 'c["caps"]["surprise"] = 1'
+out=$(run "$d"); rc=$?
+check "an unknown nested key is refused with its dotted path" '[ $rc = 1 ] && grep -q "caps.surprise: is not a key Maestro knows" <<<"$out"'
+
+d=$(fixture schema-missing-required); fill "$d" 'del c["gate"]["command"]'
+out=$(run "$d"); rc=$?
+check "a missing required key is reported by its dotted path" '[ $rc = 1 ] && grep -q "gate.command: is required" <<<"$out"'
+
+d=$(fixture schema-wrong-type); fill "$d" 'c["steps"]["implement"]["max_turns"] = "many"'
+out=$(run "$d"); rc=$?
+check "a wrong type is reported with the path and the type" '[ $rc = 1 ] && grep -q "steps.implement.max_turns: must be" <<<"$out"'
+
+d=$(fixture schema-pattern); fill "$d" 'c["repo"] = "no slash"'
+out=$(run "$d"); rc=$?
+check "a value off its pattern is refused" '[ $rc = 1 ] && grep -q "repo: \"no slash\" does not match" <<<"$out"'
+
+d=$(fixture schema-enum); fill "$d" 'c["conflicts"] = "merge"'
+out=$(run "$d"); rc=$?
+check "a value off its enum is refused" '[ $rc = 1 ] && grep -q "conflicts: must be one of" <<<"$out"'
+
+d=$(fixture schema-gate-vars); fill "$d" 'c["gate"]["env"] = {"A": "x", "B": 1, "C": True, "D": None}'
+out=$(run "$d"); rc=$?
+check "the gate's variables take string, number, boolean and null values (additionalProperties as a schema; must remain allowed)" \
+    '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture schema-gate-vars-bad); fill "$d" 'c["gate"]["env"] = {"A": ["list"]}'
+out=$(run "$d"); rc=$?
+check "the gate's variables refuse a list value, by the additionalProperties schema" \
+    '[ $rc = 1 ] && grep -q "gate.env.A: must be string or number or boolean or null" <<<"$out"'
+
+for n in 9 0; do
+    d=$(fixture "schema-runs-$n"); fill "$d" "c[\"caps\"][\"concurrent_runs\"] = $n"
+    out=$(run "$d"); rc=$?
+    check "caps.concurrent_runs $n is refused" '[ $rc = 1 ] && grep -q "caps.concurrent_runs: must be at \(most\|least\)" <<<"$out"'
+done
+d=$(fixture schema-runs-8); fill "$d" 'c["caps"]["concurrent_runs"] = 8'
+out=$(run "$d"); rc=$?
+check "caps.concurrent_runs 8 is accepted" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture schema-runs-null); fill "$d" 'c["caps"]["concurrent_runs"] = None'
+out=$(run "$d"); rc=$?
+check "caps.concurrent_runs null is accepted (a type array with null)" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture schema-runs-bool); fill "$d" 'c["caps"]["concurrent_runs"] = True'
+out=$(run "$d"); rc=$?
+check "a bool is not an integer: caps.concurrent_runs true is refused" '[ $rc = 1 ] && grep -q "caps.concurrent_runs: must be integer or null" <<<"$out"'
+
+d=$(fixture schema-howto-dotdot); fill "$d" 'c["how_to_test_path"] = "docs/../x.md"'
+out=$(run "$d"); rc=$?
+check "a how_to_test_path with a .. segment is refused" '[ $rc = 1 ] && grep -q "how_to_test_path: \"docs/../x.md\" must be a literal relative file" <<<"$out"'
+d=$(fixture schema-howto-dir); fill "$d" 'c["how_to_test_path"] = "docs/"'
+out=$(run "$d"); rc=$?
+check "a how_to_test_path ending in / is refused" '[ $rc = 1 ] && grep -q "how_to_test_path" <<<"$out"'
+d=$(fixture schema-howto-ok); fill "$d" 'c["how_to_test_path"] = "docs/howto.md"'
+out=$(run "$d"); rc=$?
+check "a literal how_to_test_path is accepted, present or not (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+
+d=$(fixture schema-doctor); fill "$d" 'c["surprise"] = 1; c["caps"]["concurrent_runs"] = 9'
+out=$(doctor "$d"); rc=$?
+check "doctor shows the schema problems as cross lines, from the same list as the normal run" \
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml: surprise: is not a key Maestro knows" <<<"$out" && grep -q "^✗ .maestro.yml: caps.concurrent_runs: must be at most 8" <<<"$out"'
+
+d=$(fixture schema-doctor-missing); fill "$d"; rm -r "$d/.skeleton/maestro"
+out=$(doctor "$d"); rc=$?
+check "doctor without the schema is a cross line and exit 2" '[ $rc = 2 ] && grep -q "^✗ maestro-config-check: .skeleton/maestro/schema.json is unreadable" <<<"$out"'
+
+d=$(fixture schema-keyword); fill "$d"
+python3 - "$d/.skeleton/maestro/schema.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p)); s["properties"]["repo"]["$ref"] = "#/x"; json.dump(s, open(p, "w"))
+PY
+out=$(run "$d"); rc=$?
+check "an unsupported schema keyword exits 2 and names it" '[ $rc = 2 ] && grep -q "keyword [$]ref" <<<"$out"'
+d=$(fixture schema-badpattern); fill "$d"
+python3 - "$d/.skeleton/maestro/schema.json" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p)); s["properties"]["repo"]["pattern"] = "(unclosed"; json.dump(s, open(p, "w"))
+PY
+out=$(run "$d"); rc=$?
+check "a schema pattern Python cannot compile exits 2" '[ $rc = 2 ] && grep -q "pattern Python cannot compile" <<<"$out"'
+
+# --- pattern semantics: ASCII classes, $ only at the very end ------------------
+d=$(fixture pat-nl); fill "$d" 'c["project"] = "demo\n"'
+out=$(run "$d"); rc=$?
+check "a project ending in a newline is refused: \$ matches only at the very end, as in RE2 and ECMA-262" \
+    '[ $rc = 1 ] && grep -q "^  - project: " <<<"$out"'
+d=$(fixture pat-ok); fill "$d" 'c["project"] = "demo"'
+out=$(run "$d"); rc=$?
+check "the same project without the newline is allowed (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture pat-digit); fill "$d" 'c["claude_code_version"] = "١.٢.٣"'
+out=$(run "$d"); rc=$?
+check "a version in Arabic-Indic digits is refused: \\d is ASCII" '[ $rc = 1 ] && grep -q "^  - claude_code_version: " <<<"$out"'
+d=$(fixture pat-digit-ok); fill "$d" 'c["claude_code_version"] = "1.2.3"'
+out=$(run "$d"); rc=$?
+check "an ASCII x.y.z version is allowed (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+
+# --- YAML as yaml.v3 reads it: 1.2 scalars --------------------------------------
+d=$(fixture yaml-date); fill "$d" 'c["gate"]["env"] = {"STRIPE_API_VERSION": "2024-06-20"}'
+sed -i.bak "s/'2024-06-20'/2024-06-20/" "$d/.maestro.yml"
+out=$(run "$d"); rc=$?
+check "an unquoted date among the gate's variables is a string, as Maestro reads it, not a timestamp" \
+    '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture yaml-on); fill "$d" 'c["gate"]["command"] = "on"'
+sed -i.bak "s/command: 'on'/command: on/" "$d/.maestro.yml"
+out=$(run "$d"); rc=$?
+check "an unquoted on in a string field is the string on (YAML 1.2), so it is accepted" \
+    'grep -q "command: on$" "$d/.maestro.yml" && [ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture yaml-true); fill "$d" 'c["gate"]["command"] = "true"'
+sed -i.bak "s/command: 'true'/command: true/" "$d/.maestro.yml"
+out=$(run "$d"); rc=$?
+check "an unquoted true in a string field is still a boolean and refused" \
+    'grep -q "command: true$" "$d/.maestro.yml" && [ $rc = 1 ] && grep -q "gate.command: must be string" <<<"$out"'
+d=$(fixture yaml-list); fill "$d" 'c["gate"]["command"] = ["make", "all"]'
+out=$(run "$d"); rc=$?
+check "a list where a string is required is still refused" '[ $rc = 1 ] && grep -q "gate.command: must be string" <<<"$out"'
+
+# --- epic limits: the schema owns them, and 0 or null mean the default ---------
+for v in 0 None; do
+    d=$(fixture "epic-zero-$v"); fill "$d" "c[\"epic\"].update(concurrency=$v, max_lots=$v)"
+    out=$(run "$d"); rc=$?
+    check "epic.concurrency and max_lots $v are accepted: the default (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+done
+
+# --- a schema whose values this validator would read as laxer than they are ----
+badschema() {
+    local name=$1 expr=$2 want=$3 d
+    d=$(fixture "bad-$name"); fill "$d" 'c["ui_paths"] = ["x"]'
+    python3 - "$d/.skeleton/maestro/schema.json" "$expr" <<'PY'
+import json, sys
+p = sys.argv[1]; s = json.load(open(p)); r = s["properties"]["repo"]; u = s["properties"]["ui_paths"]
+exec(sys.argv[2]); json.dump(s, open(p, "w"))
+PY
+    out=$(run "$d"); rc=$?
+    check "a schema with $name exits $want" '[ $rc = '"$want"' ] && ! grep -q Traceback <<<"$out"'
+    [ "$want" = 2 ] && check "…and names the schema path" 'grep -q "schema.json" <<<"$out"'
+}
+badschema type-empty-list 'r["type"] = []' 2
+badschema type-number 'r["type"] = 5' 2
+badschema type-list-number 'r["type"] = [5]' 2
+badschema type-unknown 'r["type"] = ["nope"]' 2
+badschema properties-list 's["properties"]["gate"]["properties"] = []' 2
+badschema properties-child-string 's["properties"]["gate"]["properties"]["command"] = "x"' 2
+badschema items-string 'u["items"] = "x"' 2
+badschema additional-string 's["additionalProperties"] = "false"' 2
+badschema enum-empty 'r["enum"] = []' 2
+badschema enum-string 'r["enum"] = "ab"' 2
+badschema required-string 's["required"] = "version"' 2
+badschema required-number 's["required"] = [1]' 2
+badschema minimum-string 'r["minimum"] = "1"' 2
+badschema minitems-bool 'u["minItems"] = True' 2
+badschema pattern-number 'r["pattern"] = 5' 2
+badschema items-true 'u["items"] = True' 0
+badschema items-false 'u["items"] = False' 1
+
+cat > "$TMP/keywords.py" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("mcc", sys.argv[1] + "/.github/scripts/maestro-config-check")
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(m)
+
+def problems(value, schema):
+    out = []
+    m.validate(value, schema, "", out)
+    return out
+
+def types(*names):
+    return {"type": list(names)}
+
+cases = [
+    ("type passes", 1, {"type": "integer"}, 0), ("type fails", "1", {"type": "integer"}, 1),
+    ("type array with null passes", None, types("string", "null"), 0), ("type array fails", 1, types("string", "null"), 1),
+    ("bool is not an integer", True, {"type": "integer"}, 1), ("bool is not a number", False, {"type": "number"}, 1),
+    ("a float is a number", 1.5, {"type": "number"}, 0), ("a float is not an integer", 1.5, {"type": "integer"}, 1),
+    ("enum passes", "a", {"enum": ["a", "b"]}, 0), ("enum fails", "c", {"enum": ["a", "b"]}, 1),
+    ("enum true is not 1", True, {"enum": [1]}, 1), ("enum 1 is not true", 1, {"enum": [True]}, 1),
+    ("enum true matches true", True, {"enum": [True]}, 0), ("enum null passes", None, {"enum": ["a", None]}, 0),
+    ("pattern searches, not anchors", "xaby", {"pattern": "ab"}, 0), ("pattern fails", "xy", {"pattern": "ab"}, 1),
+    ("pattern ignores a non-string", 5, {"pattern": "^a$"}, 0),
+    ("minimum passes", 2, {"minimum": 2}, 0), ("minimum fails", 1, {"minimum": 2}, 1),
+    ("maximum passes", 2, {"maximum": 2}, 0), ("maximum fails", 3, {"maximum": 2}, 1),
+    ("maximum ignores a bool", True, {"maximum": 0}, 0), ("maximum ignores a string", "9", {"maximum": 2}, 0),
+    ("minItems passes", [1], {"minItems": 1}, 0), ("minItems fails", [], {"minItems": 1}, 1),
+    ("minItems ignores a string", "", {"minItems": 1}, 0),
+    ("items passes", ["a"], {"items": {"type": "string"}}, 0),
+    ("items fails each", [1, 2], {"items": {"type": "string"}}, 2),
+    ("required passes", {"a": 1}, {"required": ["a"]}, 0), ("required fails", {}, {"required": ["a"]}, 1),
+    ("required ignores a list", [], {"required": ["a"]}, 0),
+    ("properties passes", {"a": 1}, {"properties": {"a": {"type": "integer"}}}, 0),
+    ("properties fails", {"a": "x"}, {"properties": {"a": {"type": "integer"}}}, 1),
+    ("additionalProperties false refuses", {"b": 1}, {"additionalProperties": False}, 1),
+    ("additionalProperties true allows", {"b": 1}, {"additionalProperties": True}, 0),
+    ("additionalProperties schema fails", {"b": "x"}, {"additionalProperties": {"type": "integer"}}, 1),
+    ("additionalProperties schema passes", {"b": 1}, {"additionalProperties": {"type": "integer"}}, 0),
+    ("items true allows", [1], {"items": True}, 0), ("items false refuses each", [1, 2], {"items": False}, 2),
+    ("pattern $ is the very end", "ab\n", {"pattern": "^ab$"}, 1),
+    ("pattern d is ASCII", "\u0661", {"pattern": "^\\d$"}, 1),
+    ("pattern w is ASCII", "\u00e9", {"pattern": "^\\w$"}, 1), ("pattern ASCII passes", "7", {"pattern": "^\\d$"}, 0),
+    ("title, description and $schema are ignored", 1, {"title": "t", "description": "d", "$schema": "s"}, 0),
+]
+bad = [name for name, value, schema, want in cases if len(problems(value, schema)) != want]
+assert not bad, bad
+rewrites = [("^a$", "^a\\Z"), ("a\\$", "a\\$"), ("[$]", "[$]"), ("[\\]$]$", "[\\]$]\\Z"),
+            ("\\\\$", "\\\\\\Z"), ("^[^$]+$", "^[^$]+\\Z")]
+wrong = [(a, m.ecma_pattern(a)) for a, want in rewrites if m.ecma_pattern(a) != want]
+assert not wrong, wrong
+nested = {"properties": {"a": {"items": {"properties": {"b": {"type": "string"}}}}}}
+assert problems({"a": [{"b": 1}]}, nested)[0].startswith("a[0].b: ")
+PY
+out=$(cd / && python3 "$TMP/keywords.py" "$ROOT" 2>&1); rc=$?
+check "every supported keyword passes and fails as it should, bool, enum and applicability rules included" \
+    '[ $rc = 0 ] || { echo "$out"; false; }'
 
 echo "maestro-config-check: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
