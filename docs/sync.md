@@ -466,3 +466,8 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   since the block points at § Project. A project that hand-merged the skeleton
   before moves its own values into § Project and deletes its old copy once,
   after the first sync.
+
+## `--check` in the harness
+
+`make harness` runs `.skeleton/sync
+--check`, which fails on any edit the next sync would silently revert.

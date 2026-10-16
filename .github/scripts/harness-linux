@@ -41,7 +41,7 @@ fi
 refuse() {
     echo "harness-linux: $1" >&2
     echo "harness-linux: on a $KERNEL host the harness runs under Linux in Docker and never falls back to" >&2
-    echo "harness-linux: this machine's kernel; start Docker, or run the native suites alone with \`make harness\`." >&2
+    echo "harness-linux: this machine's kernel; start Docker. The native \`make harness\` is a diagnostic, never the gate: do not commit on it." >&2
     exit 1
 }
 

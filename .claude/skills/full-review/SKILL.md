@@ -141,7 +141,7 @@ In that order, and the order is the point: **docs come after the last cycle, not
 
 This pass plus **at most two more cycles** — three finished reviews of the assembled diff, and **only a finished review counts as a cycle**: a run that died, hit a rate limit, or fell back to another model is a retry (`AGENTS.md` § Review cycle). The two are conditional on the rule above, not a budget to spend, so the common shape is one review. A lot run does not reach this section at all (§1). Stop earlier the moment a finished cycle produces no surviving finding. Report which branch you took: "fixes were tests and docs only — no second cycle" is a decision the reader needs, not a silent skip. Hitting the cap writes a named residual into the PR's `## Limitations`.
 
-**Once no cycle is owed, write the docs (§8), then run `make all` once** on the tree you are about to commit — the same single run pipeline step 7 asks for, not an extra one for the review (`AGENTS.md` § Gate). Green is not optional and not assumed: report what it printed, including the coverage number.
+**Once no cycle is owed, write the docs (§8), then run `make all` once** on the tree you are about to commit — the same single run pipeline step 7 asks for, not an extra one for the review (`AGENTS.md` § Gate). Green is not optional and not assumed (on the skeleton itself: red only on the placeholders, `harness-linux` green; `AGENTS.md` § Gate): report what it printed, including the coverage number.
 
 ## 8. Docs, then land the fixes on the PR
 

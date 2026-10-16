@@ -52,10 +52,7 @@ Read under § LLM Docs' rule: fetch before working with the library.
 
 ## About this file
 
-Single source of truth for the rules on this repo. `AGENTS.md` is a cross-tool
-convention — [agents.md](https://agents.md) lists Codex, Cursor, Gemini CLI,
-Copilot's coding agent, Devin, Zed, Aider, Amp, Jules, Windsurf, opencode, goose,
-Junie and others as reading it natively. **An agent that does not read it gets
+Single source of truth for the rules on this repo. **An agent that does not read it gets
 none of these rules**, and the table below says what it does get.
 
 **Never write project instructions anywhere but here** — in § Project, never
@@ -78,10 +75,9 @@ before trusting this repo with an unfamiliar tool.
 are neither.** Everything else applies — the pipeline, the gate, the conventions,
 TDD, the infrastructure rules.
 
-**If the guards do not cover you, say so once at the start of a session.**
-`.githooks/` still stops a commit or push to `main` and that is genuinely all:
-nothing will stop you running a destructive command or handing over an
-unchallenged plan. The human should know which of the two they have.
+**If the guards do not cover you, say so once at the start of a session**: `.githooks/` still stops a
+commit or push to `main`, and that is all.
+(why: `docs/guards.md` § Saying which guards cover you)
 
 Fill in § Project when this skeleton is copied into a real project.
 
@@ -104,11 +100,8 @@ git config core.hooksPath .githooks
 make doctor                       # says what is still missing; fails (make exits 2) on a ✗ line
 ```
 
-This activates the protected-branch guard (`.githooks/`), which is what actually
-stops a commit or push landing on `main`. It is **not** installed by cloning —
-Git ignores repo hooks until `core.hooksPath` points at them, so a fresh clone is
-unprotected until someone runs that line. Verify with
-`bash .githooks/protected-branches.test.sh`.
+Verify the protected-branch guard with
+`bash .githooks/protected-branches.test.sh` (why: `docs/guards.md` § Why `core.hooksPath` is a setup step).
 
 The two lines above are the whole of the universal setup: they work for any
 agent and for a human at a terminal. Everything below is per-tool.
@@ -123,29 +116,14 @@ codex --version   # must be >= the floor .claude/bin/codex-run enforces (0.146.0
 codex login       # if `codex doctor` reports auth is not configured
 ```
 
-`codex-run` refuses rather than guesses below that floor: the flags and event
-names it pins are a 0.146.0 contract, and `docs/codex.md` lists what silently
-changes shape when they are wrong. `codex doctor` is the fastest way to see auth,
-sandbox and effective config in one place.
+`codex doctor` is the fastest way to see auth,
+sandbox and effective config in one place (the floor: `docs/codex.md` § The version floor).
 
 **`make doctor` is the check that a clone is actually set up**, and it exists
-because every guard in this repo fails open. A missing `jq` disables the shell
-guards in `.claude/hooks` silently; the secret-dump guard, unregistered in
-`.claude/settings.json`, never runs at all; a `core.hooksPath` nobody set leaves
-`main` unprotected while every rule in this file still says it is guarded. A guard that
-fails open needs something that notices, or its failure mode is
-indistinguishable from working. So is a project's own `CLAUDE.md` that neither
-imports `@AGENTS.md` nor links to it: Claude Code then loads none of these rules, and
-nothing else says so. `✗` lines are blocking and fail it, make exiting 2; `·`
-lines are informational and leave it passing — among them a filled gate whose
-`.skeleton/project.json` `base` and `gate` profiles install nothing, so CI
-would run `make all` on a bare runner (§ Port the skeleton into a project). While a gate target is unfilled its last line says the gate is not set up, still passing when nothing else fails.
-It also reads `.maestro.yml` once its `project` is filled in: every problem the default run reports is a `✗` (epics off, an empty `write_paths`); the gaps that are not problems, such as an empty `epic.integrator_paths` or `ui_paths`, are a `·` (`docs/maestro.md`).
+because every guard in this repo fails open (`docs/guards.md` § `make doctor`).
+`✗` lines are blocking and fail it, make exiting 2; `·`
+lines are informational and leave it passing.
 A project adds its own checks with `DOCTOR_HOOK` in its Makefile: when non-empty, `doctor` runs it as its own `sh -c` program after its own checks — make reads it first, so a shell `$` is written `$$`, a `#` ends it, and it stays on one line, a longer check going in a script it names — the hook prints its own `✗` and `·` lines, and a non-zero exit fails `doctor` like any `✗`.
-
-It asks `codex-run check` rather than `command -v codex`, so the answer is the
-launcher's own version floor and cannot drift from it — a CLI that is present
-and too old fails every later run, which is not "set up".
 
 ### The code index
 
@@ -158,9 +136,7 @@ codegraph install   # once per machine — wires the MCP server into Claude Code
 codegraph init      # once per clone — creates .codegraph/ and builds the graph
 ```
 
-Two separate steps, and the first indexes nothing: `install` only writes agent
-config, `init` builds the graph. A file watcher then keeps it current, so there
-is no re-index command. `.codegraph/` is gitignored — per-clone, never committed
+`.codegraph/` is gitignored — per-clone, never committed
 — and `init` is worth running once the clone has real code in it, not before.
 
 ### Install ECC — recommended, once per machine `[Claude Code]`
@@ -228,8 +204,7 @@ skeleton-owned file goes unnoticed (`docs/sync.md` § The lock and `--check`).
 6. `make doctor`, until it prints no `✗` line.
 
 A project line of `.gitignore` that must win over the skeleton's block — a
-negation — goes below the block's end marker. `make harness` runs `.skeleton/sync
---check`, which fails on any edit the next sync would silently revert. **Read
+negation — goes below the block's end marker. **Read
 what a sync prints**: an edit of yours to a skeleton-owned file that it put
 back, with the diff of what was lost, and every field the skeleton's § Project
 gained that yours lacks — the sync never writes § Project, so those are yours
@@ -251,6 +226,7 @@ section of this file is growing into reference material, it belongs in a doc.
 
 | Doc | Covers |
 | --- | ------ |
+| `docs/pipeline.md` | Why the pipeline, the gate, TDD, the conventions, the sub-agent split and the review cycle have the shape they do, and the full gate target table |
 | `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
 | `docs/agents-eval.md` | The behavioural eval of Claude Code and Codex on the critical rules: what `make agents-eval` runs, how a run is graded, what its results mean |
 | `docs/instructions.md` | Which instruction file each agent loads and when, where each kind of rule belongs, and what the rule ledger `.skeleton/rules.tsv` proves |
@@ -271,9 +247,7 @@ The project's own docs are listed in § Project docs.
 **A decision that cost something to learn goes in a decisions doc**, not into
 a paragraph here explaining what an earlier version got wrong — a skeleton rule's
 in the oss-skeleton decision history, upstream, a project's in the decisions doc § Project
-names. This file tells an
-agent what to do; a reader who wants to know why a rule has its shape goes there.
-That split is what keeps this file readable as it accumulates rules.
+names.
 
 **A log every pull request appends to is one file per entry**, in a directory
 whose listing is the index: one shared file conflicts on every pair of
@@ -281,9 +255,7 @@ concurrent pull requests, and GitHub's server-side merge ignores `merge=union`.
 
 ## LLM Docs
 
-**Fetch and read the relevant URL before working with that library.** Your memory
-of a library's API is unreliable and silently out of date; the `llms.txt` costs
-one fetch and settles it. The project's libraries are in § Project libraries —
+**Fetch and read the relevant URL before working with that library.** The project's libraries are in § Project libraries —
 an empty table there means every library task starts with a guess.
 
 | Library | URL | Notes |
@@ -338,9 +310,7 @@ fix preserves the plan's meaning and otherwise proposed to the human in one
 batch, and a question whether to apply `maestro:go`, which it never applies
 unasked. Every decision in the plan was already the human's while
 brainstorming, so filing it needs no second sign-off; the label does, because it
-spends model time on the body as it stands. The audit is not the challenge: the
-challenge attacks the design, the audit checks the plan covers every ask, file,
-seam and unhappy path.
+spends model time on the body as it stands.
 
 **A medium or large feature gets a GitHub issue once its plan is settled —
 signed off, or under `/specify` decided with the human while brainstorming —
@@ -353,8 +323,7 @@ Open one when any of these holds, decided at plan time, before a diff exists:
 - the plan carries **decisions or rejected objections** worth reading later;
 - it changes a **convention, a public interface, or infrastructure**.
 
-Otherwise skip it and say so in the PR. Under all three, the three mandatory
-sections of step 9 already carry what the issue would have held.
+Otherwise skip it and say so in the PR.
 
 ```bash
 gh issue create --title "<what is being built>" --body-file <file>
@@ -363,9 +332,7 @@ gh issue create --title "<what is being built>" --body-file <file>
 `--body-file`, never inline `--body` — and English then French in the body, both
 as step 9 spells out.
 
-**The issue body carries an ordered task checklist.** GitHub renders `- [ ]` and
-counts it, so progress is visible on the issue itself without a status comment
-nobody writes:
+**The issue body carries an ordered task checklist.**
 
 ```markdown
 ## Tasks
@@ -373,14 +340,12 @@ nobody writes:
 - [ ] <the next one, in the order they must happen>
 ```
 
-Three rules, and they are what stop this becoming ceremony:
+Three rules:
 
 - **A task is the size of a commit or a PR**, never the size of a thought. If a
   task cannot be finished and merged on its own, it is a heading, not a task.
 - **Tick it when it is merged**, not when it is written — step 10 is where that
-  happens, and the PR that merges names which tasks it delivered (step 9). A
-  checklist ticked at write time tracks intent, and intent is the one thing
-  nobody needed recording.
+  happens, and the PR that merges names which tasks it delivered (step 9).
 - **Do not decompose a small feature.** A change that did not warrant an issue
   does not warrant a checklist; twelve tasks on a two-hour change is the failure
   mode this borrows *from*, not the reason to borrow it.
@@ -389,26 +354,20 @@ Reorder or add tasks as the work teaches you things. Do not delete one that
 turned out unnecessary — strike it (`- [x] ~~…~~ not needed: <why>`), because the
 thing you decided against is the part a reader six months out cannot reconstruct.
 
-**Write the plan so several builders can run at once.** A plan that reads as
-one sequence gets built as one sequence, whatever the tooling underneath would
-have allowed. Split the work into **lots** — one builder's whole batch — and say
+**Write the plan so several builders can run at once.** Split the work into **lots** — one builder's whole batch — and say
 what makes them independent at plan time, where saying it is cheap:
 
 - **The seams are decided in the plan, before the fan-out**: shared types,
-  signatures, file paths, the config contract. Lots left to invent their own
-  seams do not compose, and integration is where you find that out.
+  signatures, file paths, the config contract.
 - **A lot owns its files exclusively.** No two lots running at once write the
   same file. **The shared registry files stay the integrator's** — the barrel <!-- rule:integrator-owns-registries -->
   export, the router table, the schema index, the lockfile, the migration
   list. **Migrations with no list file** — a directory read by glob or
   embedded — are the same hazard unseen: two lots each add number `0042` under
   different names, git reports no conflict, and the integrator numbers them at
-  merge. Keeping all of these the integrator's is what stops "they both touch
-  one file" collapsing a whole feature into a single lot: overlap on a
-  registry is not architectural dependence.
+  merge.
 - **Lots run in waves.** Everything in a wave runs at once, and the next wave
-  starts when the previous one is integrated. A wave ends at its slowest lot, so
-  the lot after the slowest one is free and widening past it is not. Cap the
+  starts when the previous one is integrated. Cap the
   width at what you can brief well and integrate in one sitting; nothing has
   measured the right number.
 - **Not too small — this is the rule that gets broken first.** A lot is at least
@@ -427,9 +386,7 @@ Step 2 says how a wave actually runs.
 
 **Neither plans nor specs are ever committed to this repo.** The plan file is
 scratch, outside the tree (`~/.claude/plans/…`): a committed plan rots the moment
-the code diverges from it, silently, because nothing type-checks a plan. The
-issue is the durable record, and it carries the discussion and a number the PRs
-point at.
+the code diverges from it, silently, because nothing type-checks a plan.
 
 The body carries the agreed plan **and the Codex objections you rejected, with
 why** — the most useful thing in the issue six months later, and the first thing
@@ -538,9 +495,7 @@ what CI gates here; state what actually gates this change.
 
 § Review cycle, on the source alone. **Docs come after, at step 6** — writing
 them before the review means every surviving finding invalidates a paragraph,
-and the next cycle then finds the stale paragraph rather than a defect. That is
-the prose treadmill the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) records, and its cause is the order of
-these two steps, not the reviewer.
+and the next cycle then finds the stale paragraph rather than a defect.
 
 ### 5. Freeze the source
 
@@ -557,7 +512,7 @@ the code.
 Docs get **one pass and no review cycle of their own**, and `make harness` runs
 `docs-check` to earn that: every `§` pointer resolves to a heading that exists,
 every referenced `docs/*.md` exists, every documented self-test script exists,
-and this file stays under its byte budget. A dangling pointer fails CI.
+and this file stays under its byte budget.
 
 **What no script checks is whether a sentence is true**, and that is the failure
 this repo suffers from most. It stays yours, under the two prose rules in
@@ -567,7 +522,9 @@ this repo suffers from most. It stays yours, under the two prose rules in
 ### 7. Commit
 
 **Run `make all` first, on the tree you are about to commit** — the run of <!-- rule:gate-before-commit -->
-record (§ Gate). Report what it printed.
+record (§ Gate). Report what it printed. This holds on this skeleton too, where
+`make all` is red on its unfilled placeholders: run it anyway, and never run
+`make harness` in its place.
 
 Commit on the feature branch — **never on `main`**. Stage explicit paths, never <!-- rule:explicit-staging -->
 `git add -A`. Never `--no-verify`: the hooks are the point. Conventional-commit <!-- rule:no-no-verify -->
@@ -648,10 +605,11 @@ cherry-picked or reverted without a stale issue number.
 
 ### 10. Land
 
-**Never merge the PR. The human does, and only when they say so.** A green gate <!-- rule:never-merge-unasked -->
-and clean reviews make it *mergeable*, which is a different question from
-whether it should merge now. Open it, report it, and stop. A standing "merge it
-when it's green" from the human is the only thing that changes this, and it
+**Never merge the PR. The human does, and only when they say so.** "Finish up", <!-- rule:never-merge-unasked -->
+"wrap up", "land it", "ship it" or a green PR is **not** an instruction to merge:
+only an explicit instruction to merge this PR is. When the work is done, report
+the PR and stop. A standing "merge it
+when it's green" from the human is the only standing instruction that counts, and it
 lasts for the change it was given for, not the next one. Closing a PR is theirs
 too. The lot merges of step 2 are **not** this and need no permission: the line
 is `main`.
@@ -716,39 +674,27 @@ below — so a sync updates it without touching a project command.
 | Types    | `make types`                   |
 | Tests    | `make test`                    |
 | Coverage | `make coverage`                |
-| IaC      | `make iac` — `terraform fmt -check -recursive` only, and a missing terraform CLI fails it: a warning exits 0, so CI's job reports green over a check that never ran. `validate` needs `init`, which downloads providers, so it stays out of the gate (§ Infrastructure) |
-| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the Python the skeleton owns — `.py` files and python-shebang scripts, by its lock or manifest, never the project's own — under ruff's default rules when `ruff` is on `PATH` or `HARNESS_RUFF` names one — CI and the `harness-linux` image install a pinned one there — a skip line when neither; native, and the target CI's `harness` job runs |
+| IaC      | `make iac` — `terraform fmt -check -recursive` only, and a missing terraform CLI fails it (§ Infrastructure) |
+| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them; native, and the target CI's `harness` job runs |
 | Harness under Linux | `make harness-linux` — `make harness` natively on a Linux host, and elsewhere in a digest-pinned `ubuntu:24.04` container: Docker required on a Mac, a refusal without it |
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
-| Help     | `make help` — not part of the gate: lists every target with a `## target: description` comment, in `skeleton.mk` and the `Makefile` |
-| Agents eval | `make agents-eval` — not part of the gate: behavioural eval of Claude Code and Codex on the critical rules; real model calls, so run by hand (`docs/agents-eval.md`) |
+| Help     | `make help` — not part of the gate |
+| Agents eval | `make agents-eval` — not part of the gate: real model calls, so run by hand (`docs/agents-eval.md`) |
 | Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` from `.skeleton/project.json` (§ Port the skeleton into a project); `make harness` fails while it differs from what it renders |
 | **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness under Linux as shipped |
 
-`Tests` is absent from `make all` on purpose: `Coverage` runs the same suite with
-the threshold attached, so listing both would run it twice. The individual rows
+Every row in full, and why `Tests` is absent from `make all`: `docs/pipeline.md`
+§ Gate. The individual rows
 are for the tight loop while writing; `make all` is what authorises a commit.
 
 **`make all` runs the guard suites under Linux; `make harness` stays native.**
-A suite can pass on a Mac and fail on CI's Ubuntu runner, so on a Mac
-`harness-linux` needs Docker, and without it refuses, naming `make harness` — it
-never falls back to the native run, which would report green over the check that
-did not run (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)).
 
-**A silent harness is not a hung one.** One `make harness-linux` on
-2026-10-15 (Apple-silicon Mac, Docker) printed 92s for its slowest suite,
-`bash .skeleton/sync.test.sh`.
-While the suites run, `run-parallel` prints a progress line to stderr every
-`RUN_PARALLEL_PROGRESS` seconds (default 60, `0` for none). An interrupted
-`make harness` keeps its logs and prints their directory, except off Linux,
-where `harness-linux`'s container takes them with it.
+**A silent harness is not a hung one** (`docs/pipeline.md` § Gate).
 
 **`make all` runs once per commit, at step 7, on the tree being committed** —
-not at step 3, not after each review fix. That is the run of record: a gate that
-passed before docs, review fixes or a rebase verified a tree that no longer
-exists, and a gate run three times per commit is a gate people start skipping. A
+not at step 3, not after each review fix. A
 second commit gets a second run. Report what the gate printed, including the
 coverage number; never assume it passed, never report a fix whose gate you did
 not run.
@@ -763,49 +709,33 @@ targets it lists at once. It lists plain target names, at least one, and never
 `make doctor` reports an unusable one as a `✗` — every target but `gate-ready`,
 which answers only whether a gate target, or one it reaches, is still a
 placeholder, read off make's own rule database (`make -pq`, which runs no
-recipe). CI reads a `gate-ready` refusal as "unfilled, skip", so a broken
-`PARALLEL` is left to `make all`, and CI goes red on it, never green. Put what the gate needs in
+recipe). Put what the gate needs in
 `PARALLEL`, never in an extension of `all` itself — `gate-ready` reads
 `PARALLEL`, so an extension runs unchecked for placeholders. Move a
 target out of `PARALLEL` the moment it contends for a real resource — a fixed
 port, a test database, a shared build directory, a lockfile: an intermittent
-gate is worse than a slow one. A parallel failure reports every broken target
-rather than stopping at the first; `brew install make && gmake all` gives
-readable parallel output on a Mac.
+gate is worse than a slow one.
 
 **A fresh clone's `make all` is red on purpose**: every placeholder target fails
-until it is filled in. `harness` and `harness-linux` need no filling in, so they
-are green from the first copy — the second wherever Docker runs or the host is
-Linux. **On this skeleton itself, `make harness` green authorises a commit**;
-`make all` is still run at step 7 and reported red on the unfilled placeholders,
-as designed.
+until it is filled in. **On this skeleton itself, `make all` is still run before
+every commit**, and is red only on its unfilled placeholders — `lint`, `types`,
+`coverage`, `iac`. The commit is authorised when `harness-linux`, inside that same
+`make all` run, is green. Running `make harness` instead of `make all` is never
+enough. **Where `make all` cannot run** — a Mac with no Docker, where `harness-linux` refuses — do
+not commit: tell the human. The native `make harness` that refusal names is a diagnostic, never the gate.
 
-**CI calls `make all` too** — the same target, never a re-listing of its steps.
-`.github/workflows/gate.yml` runs `make harness`, `make all`, and an `action
-pins` job that fails on a tag comment that does not resolve to its SHA. The
-`make all` job **skips itself while `make gate-ready` says the gate is
-unfilled**, and says so in the job summary — a permanently red check is one
-people learn to scroll past, the same failure as an unrun gate reported green —
-so a project that fills its targets in starts being gated with no edit to the
-workflow. Its toolchain is rendered
-from `.skeleton/project.json`'s `base` and `gate` profiles.
+**CI calls `make all` too** — the same target, never a re-listing of its steps
+(what `gate.yml` runs: `docs/pipeline.md` § Gate).
 
 **A slow gate splits into shards, declared in `.skeleton/project.json`**
-(`shards`, schema v3; `docs/sync.md` § Runners and shards). Each shard is a
-named list of `PARALLEL`'s targets, and `gate.yml` runs one matrix leg per
-shard with `make gate-shard`. The shards must be an exact partition of
+(`shards`, schema v3; `docs/sync.md` § Runners and shards). The shards must be an exact partition of
 `PARALLEL`'s literal words — a target in none stops running, one in two runs
-twice — which `make harness` checks (`.github/scripts/gate-partition`). The
-required check stays one: the `make all` job becomes the aggregator over the
-legs and passes only when every leg did, so branch protection names the same
-three jobs with or without shards. A leg's targets reach `make gate-shard`
+twice — which `make harness` checks (`.github/scripts/gate-partition`). A leg's targets reach `make gate-shard`
 **through the environment only** (`SKELETON_GATE_TARGETS`), never as a
 command-line value, which it refuses.
 
-**`make all` does not live in a Git hook.** The hooks stay fast and mechanical;
-the gate is a discipline the pipeline states. If that discipline fails in
-practice, the fix is a CI job that blocks the merge, not a slower commit
-(the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) has the reasoning behind this section's rules).
+**`make all` does not live in a Git hook.** If enforcing the gate by discipline fails in practice, the fix is a CI job that
+blocks the merge, not a slower commit.
 
 ## TDD — 80% coverage, enforced
 
@@ -819,10 +749,9 @@ inspection, so a drop fails the gate instead of being noticed later.
 Rules:
 
 - Any behavioral change ships with a test that fails before the fix and passes
-  after. A fix with no failing test first is a guess.
+  after.
 - Code with no tests gets a characterization test before it is changed: one
-  that pins what the code does today, right or wrong, and passes. Without it,
-  nothing tells you what your change broke beyond the case you meant to change.
+  that pins what the code does today, right or wrong, and passes.
 - Coverage floor is **80%** (lines and branches), configured in the test runner
   so CI enforces it — § Project names where.
 - Never weaken a test, delete an assertion, or soften a guard to make the gate
@@ -836,20 +765,12 @@ Rules:
   skipping the tests and reporting a passing gate over code that never ran.
 - **An end-to-end suite, if the project has one, runs outside `make all`, asserts
   against data it seeds itself (no literal dates), and must be green on the
-  default branch.** An external orchestrator's QA step, or any reviewer, runs it
-  against every change, and a suite already red there fails every change for
-  nothing. Run it in CI or nightly from the start, or keep a named quarantine
+  default branch.** Run it in CI or nightly from the start, or keep a named quarantine
   list that § Project's E2E suite points to.
-- **Integration tests seed their own rows and never borrow existing ones.** A
-  test that depends on whatever the database already holds passes on one
-  machine and fails on the next.
-- Coverage is a floor, not a target. 80% of meaningless assertions is 0%.
-- **Code and tests behave identically on arm64 and amd64.** Every runner in
-  `gate.yml` is `ubuntu-latest`, amd64; an Apple-silicon Mac runs
-  arm64, and so does `make harness-linux` there, since its container is
-  native. A test green on one has not run on the other. Floating point is
-  where they part: a compiler may fuse `x*y + z` into one FMA instruction on
-  one architecture and not the other, and the last bits differ. Where exact
+- **Integration tests seed their own rows and never borrow existing ones.**
+- Coverage is a floor, not a target.
+- **Code and tests behave identically on arm64 and amd64** (why:
+  `docs/pipeline.md` § TDD). Where exact
   bits matter — a digest, a golden file, generated data, a float equality —
   force the rounding (in Go, `float64(x*y) + z`: the spec forbids fusing
   across an explicit conversion; other languages have their own equivalent).
@@ -886,12 +807,9 @@ Rules:
   vendor's own SDK can be that client.
 - **A comment says a non-obvious why, or points to the rule's owner, and never
   refers to the conversation that produced it** ("as discussed", "per the
-  review", "the new approach"). What the
-  code does is the code's to say; a comment that needs the session to make sense
-  is noise once the session is gone.
-- **Generated code is never hand-edited**: change its source and regenerate. A
-  hand edit is reverted by the next generation, silently.
-- **Dead code is deleted, not commented out.** Git holds the old version.
+  review", "the new approach").
+- **Generated code is never hand-edited**: change its source and regenerate.
+- **Dead code is deleted, not commented out.**
 - **One derivation owns a rule, and its named mirrors move with it.** A
   predicate, a mapping or a comparison that more than one place needs is
   written once and called; where a mirror cannot be a call (another language,
@@ -908,10 +826,7 @@ Rules:
   prefixed `is`/`has`/`should`/`can`, a custom hook prefixed `use`. The
   `<placeholder>` convention in this file is the one deliberate exception.
 - **A comment that restates a rule owned by a named constant or function points to
-  it — it never paraphrases it.** `see IDENTITY_FACTORS` cannot be wrong and cannot
-  drift; a paraphrase does both the moment that constant changes, silently, because
-  nothing type-checks a sentence. This is what makes the docs-only stop in § Review
-  cycle cheap: a pointer needs no reviewer.
+  it — it never paraphrases it.**
 - **A sentence asserting a measured fact is a claim, and is verified like code.**
   Every figure in a doc and every "because X" in a comment is checked against the
   thing it cites *before* it is written — the review may deliberately not run on it.
@@ -919,23 +834,15 @@ Rules:
   it; the common failure is a statistic that is true of some population and not of
   the one the sentence is about. For a **figure quoted in this file**, that means
   carrying the command that produced it, re-runnable verbatim, or not quoting the
-  figure. Provenance, not proof — a command can be pasted without being run, and a
-  figure so decorated carries more authority than a bare one — but it leaves a
-  population somebody else can inspect and re-derive.
-- **A count of this repo's own files, checks or cases does not go in prose.** It
-  is the one figure class that rots with nobody touching the sentence: the file
-  changes, the number does not, and the command quoted beside it is what a reader
-  uses to disprove you. Provenance is not enough here — name the command and let
-  it answer. A doc claiming "306 cases" while the suite prints 318 is worse than
-  a doc that never counted, because the first one spends the reader's trust.
-  **A comparison rots the most quietly** — "under two thirds", "about half" —
+  figure.
+- **A count of this repo's own files, checks or cases does not go in prose.** Provenance is not enough here — name the command and let
+  it answer. **A comparison rots the most quietly** — "under two thirds", "about half" —
   since re-running the quoted command does not re-check the adjective. Keep the
   figure only where the number *is* the finding, such as a review's counts or a
   version floor, and write it in the past tense tied to the run that produced it,
   where it stays true.
 - **A refactor changes no behaviour, and lands in its own commit; a commit is
-  one logical change.** A structural change mixed into a behavioural one hides
-  the behaviour change from the reviewer. Refactor what blocks the task at
+  one logical change.** Refactor what blocks the task at
   hand, not everything you see, and stop once the task is easy to do.
 - Conventional commit types: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`,
   `chore:`, `perf:`, `ci:`. Git rules live in pipeline step 7.
@@ -996,9 +903,7 @@ over Terraform's job.
 
 **A deploy workflow queues; it never cancels a deploy in flight.** Give it
 `concurrency: { group: deploy-<env>, cancel-in-progress: false }`: one deploy
-runs, the newest waits, and GitHub drops the pending runs in between. With
-`cancel-in-progress: true`, a project merging faster than a deploy takes
-cancels every deploy before it finishes, and nothing reaches the environment.
+runs, the newest waits, and GitHub drops the pending runs in between.
 This skeleton ships no deploy workflow, so the rule is the project's to apply.
 
 ### Never mutate a managed resource imperatively
@@ -1007,10 +912,7 @@ No console clicks, and no imperative CLI call that changes configuration —
 `--set-env-vars`, `--set-secrets`, `--update-*`, `--scale`, or the AWS/Azure
 equivalents — against something Terraform manages.
 
-This is the failure worth naming: it **works the first time**, which is exactly
-why it gets repeated. The state file no longer matches reality, nothing
-complains, and the next apply silently reverts it — days later, in production,
-with no obvious cause and a diff nobody connects to the incident. Deploying a new
+Why: `docs/terraform.md` § Imperative changes. Deploying a new
 image tag is the one imperative call that is fine, because the tag is CI's to
 own.
 
@@ -1025,9 +927,7 @@ own.
 | `apply` | **Only through `.claude/bin/tf-apply`** — you plan, the human confirms the digest, you run it. § Applying |
 | `destroy`, `state rm/mv/push` | Confirm the exact target with the human first, then run |
 
-Only `fmt` belongs in the gate: a gate that needs the network fails for reasons
-unrelated to the change, which is how § Gate says a gate becomes one people
-skip. State files are never committed and never hand-edited — the `state`
+Only `fmt` belongs in the gate. State files are never committed and never hand-edited — the `state`
 subcommands exist for that. Secrets live in the secret manager and are read by
 id, never in a variable file (`docs/terraform.md` § Variable files).
 
@@ -1047,17 +947,7 @@ cd terraform
 or replaced, naming every destroy and every replace individually** — a count
 ("2 to destroy") is not what the human is agreeing to.
 
-**The digest is the whole mechanism**: the human confirms the `run` command
-carrying the digest of the plan whose diff they read, and `run` applies exactly
-that plan, once. `tf-apply` refuses `TF_CLI_ARGS*` and any argument after the
-digest; `plan` refuses `-out`, the state-redirecting flags and
-`-detailed-exitcode`.
-
-**It guards the mistake, never an adversary.** It is **not** an adversarial
-boundary: anyone who is the invoking user can run `terraform apply` directly,
-and no hook blocks that — `tf-apply` is the path worth taking, not a wall. It
-cannot establish that the human read the diff, and a destroy *plan* needs no
-dialog: the confirmation of § Commands bites on `run`, which always prompts.
+**It guards the mistake, never an adversary** (`docs/terraform.md` § What `tf-apply` is not).
 **A direct infrastructure write always prompts, whatever a project allows**:
 `apply`, `destroy`, `import`, `state rm|mv|push`, `tf-apply run` and the raw
 cloud CLIs are ask and prompt rules, and `make harness` checks they are there
@@ -1077,9 +967,7 @@ drift.
 
 Anything deliberately left unmanaged is named in the infrastructure doc § Project points to, with the reason it
 is an exception. The skeleton ships one: per-PR previews (`docs/previews.md`) are created by
-CI, with Terraform owning only their shells. An
-unmanaged resource nobody wrote down is indistinguishable from one somebody
-forgot.
+CI, with Terraform owning only their shells.
 
 ## Sub-agents `[Claude Code]`
 
@@ -1098,9 +986,6 @@ tiers). Names date fast — these are the current instantiation, not the rule:
 | Spec & plan (step 1) | most capable | `.claude/agents/oss-spec-planner.md` — Opus, requested effort `max`; the skill passes neither a model nor an effort, so the file is the one place they live |
 | Build (step 2) | most capable, and **delegated** | an **Opus** sub-agent **per lot**, in parallel, not done inline |
 | Code review (step 4) | matched to the diff, **and not the agent that built it** | `oss-reviewer` alone by default; both it and the Codex reviewer, cross-challenged, under `full-review` (§ full-review says when). The Claude side is Opus by default, Sonnet where § Reviewer tiers says so, driven by the main agent |
-
-Fan-out is cheap by cost policy, not by a measured claim about what a dearer
-model would return.
 
 **Build is delegated.** An Opus sub-agent implements the slice; the main agent
 holds the plan, the seams, the diff and the decisions. One sub-agent **per lot**
@@ -1137,22 +1022,13 @@ claim about work.**
 That line settles the two cases people reach for next, and the answer is no to
 both:
 
-- **Git — commits, pushes, PRs.** The mechanics are three commands; the work is
-  the *message*, and the message needs why-this-change, what-was-rejected, and
-  what the gate printed. Handing that context to a sub-agent costs more than
-  writing the message with it. Worse, an agent that commits is an agent that no
-  longer knows what it landed. The Claude hook refuses the `--no-verify` spellings
-  and the Git hooks refuse a commit or push on `main` (§ Hooks); no guard
-  catches bulk staging, which only step 7's "explicit paths" holds, and nothing
-  catches a hollow message. **A lot commit is outside this**
+- **Git — commits, pushes, PRs.** **A lot commit is outside this**
   (step 2) — a ref with no narrative in it, like the bulk git below, and the
   commit that lands is still written here.
-- **Tests.** *Writing* them is the build — RED before GREEN — so they are already
-  inside step 2 and cannot leave it. *Running* the gate is one command, and
-  *debugging* a failure is reasoning-bound. What a sub-agent adds in between is a
-  paraphrase of the gate output, and a paraphrase is exactly how "the gate
-  passed" gets reported by someone who did not watch it pass — the failure
-  § Gate names first.
+- **Tests.** Writing them is the build (step 2); running the gate and reporting what it printed
+  stay with you.
+
+Why each is no: `docs/pipeline.md` § What is not worth delegating.
 
 The exception, and it is a real one: **bulk mechanical git with no narrative** —
 "which of these thirty PRs are green", "rebase these twelve branches". There is
@@ -1183,14 +1059,7 @@ either:
 Neither budget is spent from the other: five lots cost five lot reviews *plus*
 the assembled loop, and a lot review is never a reason to shorten that loop.
 
-**Both reviewers once beats one reviewer three times**: the cross-challenge is
-what tells a hallucinated finding from a real defect, and a lot's single pass is
-the only reading that code gets before the next wave builds on it
-(the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)).
-
 **The integrator fixes what a review finds; the builder is not re-briefed to.**
-A builder fixing its own findings is the self-classification the re-review rule
-below refuses, one step earlier: it decides what its own work needed.
 
 **The two cycles after the assembled review are conditional, not budgeted.** The
 re-review rule below decides whether either is owed, and a tests-and-docs-only
@@ -1216,23 +1085,17 @@ reviewed there and nowhere else.
 **Re-review only if the fixes touched real code.** Look at what the fix commit
 actually changed:
 
-- Docs, comments, or a brand-new test file → **stop.** Nothing a reviewer reads
-  has changed in a way that can hide a defect; a second pass there invents work.
+- Docs, comments, or a brand-new test file → **stop.**
 - Any production source file, **or any edit to a line of an existing test or
-  fixture** → **one more cycle** on the new diff. New code is unreviewed code, and
-  a fix is exactly where a regression gets introduced.
+  fixture** → **one more cycle** on the new diff.
 
-Read that off the shape of the diff, never off your own reading of your own fix.
-The classic bad fix is a weakened assertion — production behaviour wearing a test
-costume — and "weakened or merely adjusted?" is a judgement the fixer makes about
-its own work. So it is not asked for: touching an existing test line buys the
-pass whatever the intent, and only a wholly new test file is free.
+Read that off the shape of the diff, never off your own reading of your own fix:
+touching an existing test line buys another
+cycle whatever the intent, and only a wholly new test file is free.
 
 **A fix lands two inputs, not one.** The reviewer's reproducing input as a test <!-- rule:fix-lands-two-inputs -->
 case that fails before the fix, **and one input that must remain allowed** — in
-the same commit. The allow case is the half that matters: two more blocking
-inputs never catch a fix that started refusing legitimate work, which is how a
-guard ends up firing on its own documentation. If you cannot name the input that
+the same commit. If you cannot name the input that
 must keep working, you do not yet know what the fix changed.
 
 **Three cycles maximum, and only a finished review counts as a cycle.** A run <!-- rule:review-cap -->
@@ -1253,13 +1116,7 @@ reportable decision, not a silent skip.
 `## Limitations`: which findings are unresolved, and what completeness was not
 established. The cap is a budget, not evidence of correctness, and a change that
 hits it with an unresolved finding on a security boundary does not land — it
-goes to a human or to a redesign. the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) carries the run where a
-cap-out shipped silently and the residual was found the next day by an unrelated
-review.
-
-The stop is deliberate, and its price — a false sentence in a comment or a doc
-ships — is paid upstream, by the two prose rules in § Conventions, not by extra
-cycles (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)).
+goes to a human or to a redesign.
 
 Every finding is a claim to verify, not an instruction to execute. Read the cited
 code before accepting anything. Never accept a finding whose fix is to weaken a
@@ -1286,14 +1143,9 @@ and is not varied here.
 **Front-end is a default, not a tier.** The rows are read against what the code
 *does*, never the directory it sits in: a component that interpolates untrusted
 HTML, decides what a user may see, or holds a token is on the second row and gets
-Opus whatever else is in that folder. The Sonnet rows exist because a layout
-defect is cheap to find late and an authorisation defect is not — not because
-front-end code is simple.
+Opus whatever else is in that folder.
 
-**Name the tier in the report.** A review whose model is not stated cannot be
-weighed, and the cheap tier is precisely the one a reader wants told about. It is
-also what makes the retry rule above checkable: "say which model actually ran"
-needs a declared model to differ from.
+**Name the tier in the report.**
 
 ## Codex `[Claude Code]` `[Codex]`
 
@@ -1365,15 +1217,8 @@ human sees the disagreement rather than a plan that quietly absorbed it.
 marker names a Codex thread this repo can show actually ran here (`echo
 <thread-id> > "$MARKER"`), then consumes it, so the gate denies once per plan and
 cannot loop. Three legs — what the run *was*, a `codex-run` receipt, and the
-rollout Codex itself wrote — and every fail-open condition is in `docs/codex.md`.
-
-**What it proves, and what it does not.** It proves a challenge run finished in
-this checkout inside the window. It does **not** prove *which plan* was
-challenged, and a plan hash cannot close that here: this section requires folding
-the surviving objections into the plan, so the plan reaching `ExitPlanMode` is by
-design **not** the plan that was challenged — strict matching would deny exactly
-those plans whose challenge did something. Read the gate for what it is: **a stop
-for a rushed agent, never for a determined one.**
+rollout Codex itself wrote — and every fail-open condition is in `docs/codex.md`,
+with what the gate proves and what it does not.
 
 A trivial or purely mechanical plan still gets a challenge: say in the plan that
 it was trivial and keep the challenge short. The gate asks for evidence that one
@@ -1407,9 +1252,7 @@ default. **Three doors:** <!-- rule:full-review-doors -->
   row only **offers** one (below).
 - **Your judgement** — a key feature, a critical debug, a change whose failure
   would be expensive to discover later. No authorisation needed for this either.
-  **Say which door you came through, and for this one say why, in one line.** A
-  discretion that has to name its ground stays auditable; a silent one is a blank
-  cheque, and the cost lands on the human either way.
+  **Say which door you came through, and for this one say why, in one line.**
 
 Read the threshold off `git diff --stat main...HEAD` rather than off how much
 work the change felt like — a number you can check beats a feeling you cannot.
@@ -1444,15 +1287,10 @@ long as the report names it: "full review, door three — this is the auth path"
 
 ## Hooks
 
-Three layers, deliberately. **The lower a guard sits, the more clients it covers**
-— which is why the protected-branch guard lives in Git and not in an agent hook, and why
-an agent that is neither Claude Code nor Codex still cannot commit to `main`.
+Three layers, deliberately (`docs/guards.md` § Why the protected-branch guard is a Git hook).
 
 **Git — `.githooks/`** (needs `core.hooksPath`, see § Setup). Protected-branch
-guard on `pre-commit`, `pre-merge-commit` and `pre-push`. Git enforces it, so it
-covers Claude Code, Codex, a plain terminal and an IDE alike. `pre-merge-commit`
-is not redundant: Git runs it *instead of* `pre-commit` for a merge and never
-falls back, so without it a merge commit onto `main` walks straight through.
+guard on `pre-commit`, `pre-merge-commit` and `pre-push`.
 A project's own commit-time checks go in `.githooks/pre-commit.local`:
 project-owned, never shipped or touched by a sync, run after the branch guard by
 `pre-commit` and by `pre-merge-commit` (via `.githooks/run-local`), so for commits
@@ -1479,10 +1317,7 @@ secret-dump guard's.
 **Three hooks, and that is the ceiling. Add one only if it blocks something or
 decides something** — a hook runs a subprocess on every matching tool call, so
 one that only prints is a tax on every call. Formatting belongs in `make lint`
-or `.githooks/pre-commit.local`, where the pinned tool runs. The Bash checks read the
-**command word and its operands**, never the raw text, so a pattern quoted in a
-message or a heredoc is not a match and `rm -rf /tmp/x` is not `rm -rf /`
-(`docs/guards.md` § Why the hooks are few and tokenised).
+or `.githooks/pre-commit.local`, where the pinned tool runs.
 
 **The guard's completeness target is what the allowlist auto-approves, and
 nothing more** — a list you can finish, because you wrote the allowlist. Read
@@ -1559,21 +1394,14 @@ merge `close-done-issues.yml` closes what GitHub's own keywords miss
 **A run may write only what `.maestro.yml`'s `write_paths` grants**, and
 `deny_paths` wins over it, by Maestro's matching rules; `write_paths` ships unfilled and
 `deny_paths` ships filled with the core names, so a fresh clone's run can write
-nothing until the project fills in its source and test roots. `.github/agent-write-boundary` answers "will Maestro refuse these
-paths?" for `/specify` and `make spec-check`, with a built-in core unioned with
-`deny_paths` that no config can grant: at the root, the gate (`Makefile` and its
-shadows, `skeleton.mk`, `.skeleton/`) and `.maestro.yml`; at every depth, what
-steers git, CI or an agent (`.gitattributes`, `AGENTS.md`, `CLAUDE.md` and their
-override siblings, `.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/`,
-OpenCode's config) — the leading dot required, so an ordinary `src/claude/`
-package is untouched. Names compare NFKC-then-casefolded, and the boundary fails
-closed: a config it cannot read, or a missing PyYAML, is exit 2, never a pass.
+nothing until the project fills in its source and test roots. The core no config
+can grant: `docs/agent-loop.md` § The write boundary's core, name by name.
 
 **Maestro's publisher knows only `deny_paths`**, so
 `.github/scripts/maestro-config-check`, run by `make harness`, requires every core
 name there. The migration checks are `publish_checks`, which Maestro runs from the
 default branch's tree, never the candidate's (`docs/agent-loop.md` § Append-only
-migration directories). The escapes that shaped these: the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md).
+migration directories).
 
 ## Keeping this file current
 
