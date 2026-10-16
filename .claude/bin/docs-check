@@ -10,12 +10,25 @@
 #   2. every `docs/x.md` path referenced actually exists, and every backticked
 #      `docs/<dir>/` names a directory that does
 #   3. every self-test command named in the docs points at a real file
-#   4. AGENTS.md is under AGENTS_MAX bytes. It is loaded into every session, so
+#   4. the rule ledger, `.skeleton/rules.tsv` and a project's optional
+#      `.skeleton/rules.project.tsv`, when the tree has one: every row
+#      well formed, every `<!-- rule:<id> -->` marker in the scanned files owned
+#      by exactly one row, in that row's owner file under the owner's heading (a
+#      fenced marker is not placed), a `retired` row carrying a decision
+#      reference and no marker, every mirror and enforcement file present. Structure only: it
+#      proves a rule is where the ledger says, not that an agent obeys it.
+#
+#   5. AGENTS.md is under AGENTS_MAX bytes. It is loaded into every session, so
 #      its size is a tax on every task, and a harness that truncates an
 #      oversized file does it silently, the rules at the bottom going missing.
 #      Bytes, not characters: `wc -m` is locale-dependent, and bytes are always
 #      the larger, so the gate can ask for a trim just under the limit and never
 #      wave through a file over it.
+#
+#
+# A pointer written `<path> § Heading` resolves only against that file's own
+# headings, when the path is a scanned file; a bare `§ Heading` resolves against
+# every scanned file's.
 #
 # It does NOT check whether a sentence is true, whether a quoted figure matches
 # what its command prints, or whether a fenced command runs. Those stay
@@ -42,22 +55,73 @@ FAIL=0
 # `Makefile` said `§ Gate`.
 FILES=(AGENTS.md README.md)
 for f in docs/*.md docs/*/*.md .claude/agents/*.md .claude/skills/*/*.md \
-         Makefile skeleton.mk .skeleton/sync .claude/hooks/*.sh .claude/bin/codex-run .githooks/*; do
+         Makefile skeleton.mk .skeleton/sync .claude/hooks/*.sh .claude/bin/codex-run .claude/bin/agents-eval \
+         .claude/bin/agents_eval/*.py .githooks/*; do
     case "$f" in *.test.sh) continue ;; esac
     [ -f "$f" ] && FILES+=("$f")
 done
+# Files an agent loads on demand: path rules, a nested instruction file, a
+# Codex skill adapter. In a git work tree `git ls-files` finds them, which drops
+# every ignored tree (vendor/, .venv/, node_modules/, worktrees/); elsewhere a
+# pruned `find` does.
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    while IFS= read -r f; do
+        case "$f" in worktrees/*) continue ;; esac
+        [ -f "$f" ] && FILES+=("$f")
+    done < <(git ls-files --cached --others --exclude-standard -- ':(glob)**/CLAUDE.md' \
+        ':(glob)**/AGENTS.md' ':(glob).claude/rules/*.md' ':(glob).agents/skills/*/*.md' | grep /)
+else
+    for f in .claude/rules/*.md .agents/skills/*/*.md; do
+        [ -f "$f" ] && FILES+=("$f")
+    done
+    while IFS= read -r f; do
+        case "${f#./}" in */*) FILES+=("${f#./}") ;; esac
+    done < <(find . \( -name worktrees -o -name node_modules -o -name .git -o -name vendor \
+        -o -name .venv -o -name dist -o -name build -o -name target \) -prune -o \
+        -type f \( -name CLAUDE.md -o -name AGENTS.md \) -print 2>/dev/null | sort)
+fi
+# One entry per file: docs/AGENTS.md matches a docs glob and the nested scan.
+UNIQ=()
+while IFS= read -r f; do UNIQ+=("$f"); done < <(printf '%s\n' "${FILES[@]}" | awk '!seen[$0]++')
+FILES=("${UNIQ[@]}")
 
-HEADINGS=$(mktemp); REFS=$(mktemp)
-trap 'rm -f "$HEADINGS" "$REFS"' EXIT
+HEADINGS=$(mktemp); REFS=$(mktemp); QREFS=$(mktemp)
+trap 'rm -f "$HEADINGS" "$REFS" "$QREFS"' EXIT
+
+# Headings of the given files, normalised the way a pointer writes them: no
+# hashes, no step number, no tool marker, no em-dash tail, no backticks,
+# lowercase.
+norm_headings() {
+    grep -h '^#\{1,4\} ' "$@" 2>/dev/null \
+        | sed 's/^#\{1,4\} //; s/^[0-9]\{1,2\}\. //; s/ *`\[[^]]*\]`//g; s/ *—.*//' \
+        | tr -d '`' | tr '[:upper:]' '[:lower:]' | sed 's/ *$//' \
+        | grep -v '^$' | sort -u
+}
+# resolves <pointer text> <normalised headings file>: the longest heading that
+# is a prefix of the pointer, as a whole word, or nothing.
+resolves() {
+    # Emphasis and double quotes ride along with a pointer when it ends a bold
+    # run or sits inside a Makefile recipe. Strip them, or the candidate is
+    # `full-review**` and no heading can ever match it. NOT the apostrophe: a
+    # heading keeps its own (`## CI on the lane's pull request`), so stripping
+    # it from the pointer alone made that heading unreachable, and a single
+    # quote closing the pointer (`'§ Gate'`) or a possessive (`§ Gate's`) is
+    # already read by the `"$h'"*` arm below.
+    local lower h matched=""
+    lower=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -d '`*"')
+    # A pointer written as a markdown link, `[§ Heading](#anchor)`, ends at `]`.
+    while IFS= read -r h; do
+        case "$lower" in
+            "$h"|"$h "*|"$h,"*|"$h."*|"$h;"*|"$h:"*|"$h)"*|"$h]"*|"$h'"*)
+                if [ "${#h}" -gt "${#matched}" ]; then matched="$h"; fi ;;
+        esac
+    done < "$2"
+    [ -n "$matched" ]
+}
 
 # --- 1. section pointers ---------------------------------------------------
-# Headings from every doc, since a pointer may cross files. Normalised the way a
-# pointer writes them: no hashes, no step number, no tool marker, no em-dash
-# tail, no backticks, lowercase.
-grep -h '^#\{1,4\} ' "${FILES[@]}" 2>/dev/null \
-    | sed 's/^#\{1,4\} //; s/^[0-9]\{1,2\}\. //; s/ *`\[[^]]*\]`//g; s/ *—.*//' \
-    | tr -d '`' | tr '[:upper:]' '[:lower:]' | sed 's/ *$//' \
-    | grep -v '^$' | sort -u > "$HEADINGS"
+# Headings from every doc, since a pointer may cross files.
+norm_headings "${FILES[@]}" > "$HEADINGS"
 
 # `§ ` plus a capital, and what follows. Newlines are collapsed first: these
 # docs wrap at ~80 columns, so a pointer is regularly split across a line break
@@ -73,27 +137,32 @@ done 2>/dev/null | sed 's/^§ //' \
 
 while IFS= read -r rest; do
     [ -n "$rest" ] || continue
-    # Emphasis and double quotes ride along with a pointer when it ends a bold
-    # run or sits inside a Makefile recipe. Strip them, or the candidate is
-    # `full-review**` and no heading can ever match it. NOT the apostrophe: a
-    # heading keeps its own (`## CI on the lane's pull request`), so stripping
-    # it from the pointer alone made that heading unreachable, and a single
-    # quote closing the pointer (`'§ Gate'`) or a possessive (`§ Gate's`) is
-    # already read by the `"$h'"*` arm below.
-    lower=$(printf '%s' "$rest" | tr '[:upper:]' '[:lower:]' | tr -d '`*"')
-    # A pointer written as a markdown link, `[§ Heading](#anchor)`, ends at `]`.
-    matched=""
-    while IFS= read -r h; do
-        case "$lower" in
-            "$h"|"$h "*|"$h,"*|"$h."*|"$h;"*|"$h:"*|"$h)"*|"$h]"*|"$h'"*)
-                if [ "${#h}" -gt "${#matched}" ]; then matched="$h"; fi ;;
-        esac
-    done < "$HEADINGS"
-    if [ -z "$matched" ]; then
+    if ! resolves "$rest" "$HEADINGS"; then
         echo "  FAIL dangling pointer: § ${rest:0:60}"
         FAIL=$((FAIL + 1))
     fi
 done < "$REFS"
+
+# A pointer with a path in front, `docs/x.md` § Heading, names the file that
+# owns the heading: it resolves against that file alone, when it is scanned.
+for f in "${FILES[@]}"; do
+    tr '\n' ' ' < "$f" | tr -s ' ' \
+        | grep -oE '[A-Za-z0-9._/-]*[A-Za-z0-9_]`?\*{0,2} § [A-Za-z][^§]{0,70}'
+done 2>/dev/null | sed -E "s/\`?\*{0,2} § /$(printf '\t')/" | sort -u > "$QREFS"
+SCANNED=$'\n'$(printf '%s\n' "${FILES[@]}")$'\n'
+OWNH=$(mktemp -d); CUR=""
+while IFS=$'\t' read -r path rest; do
+    [ -n "$rest" ] || continue
+    case "$SCANNED" in *$'\n'"$path"$'\n'*) ;; *) continue ;; esac
+    case "$rest" in [Aa]bove*|[Bb]elow*) continue ;; esac
+    # QREFS is sorted by path, so each file's headings are normalised once.
+    if [ "$path" != "$CUR" ]; then norm_headings "$path" > "$OWNH/h"; CUR=$path; fi
+    if ! resolves "$rest" "$OWNH/h"; then
+        echo "  FAIL pointer not in $path: § ${rest:0:60}"
+        FAIL=$((FAIL + 1))
+    fi
+done < "$QREFS"
+rm -rf "$OWNH"
 
 # --- 2. referenced docs exist ---------------------------------------------
 # A backticked `docs/<dir>/` (trailing slash) is a directory reference.
@@ -124,7 +193,108 @@ while IFS= read -r p; do
 done < <(grep -ohE 'bash (\.claude|\.githooks)/[A-Za-z0-9._/-]+' "${FILES[@]}" 2>/dev/null \
     | sed 's/^bash //' | sort -u)
 
-# --- 4. AGENTS.md fits the budget every session pays -----------------------
+# --- 4. the rule ledger -----------------------------------------------------
+# Fields are tab separated; mirrors and enforcement are comma separated lists
+# whose mirror entries are `<path>` or `<path> § <heading>`.
+LEDGERS=()
+for f in .skeleton/rules.tsv .skeleton/rules.project.tsv; do [ -f "$f" ] && LEDGERS+=("$f"); done
+heading_in() {  # <file> <heading>: the file has a ## or ### heading of exactly that text
+    sed -n 's/^#\{1,4\} //p' "$1" | grep -qxF -- "$2"
+}
+# Every marker: id, file, the nearest # to #### heading above it, in a fence (1/0).
+MARKS=$(mktemp); IDS=$(mktemp)
+for f in "${FILES[@]}"; do
+    awk -v f="$f" '/^```/ { fence = !fence; next }
+        !fence && /^(# |## |### |#### )/ { h = $0; sub(/^#+ /, "", h) }
+        { l = $0; while (match(l, /<!-- rule:[a-z0-9-]+ -->/)) {
+            print substr(l, RSTART + 10, RLENGTH - 14) "\t" f "\t" h "\t" (fence + 0)
+            l = substr(l, RSTART + RLENGTH) } }' "$f"
+done > "$MARKS"
+if [ "${#LEDGERS[@]}" -eq 0 ] && [ ! -s "$MARKS" ]; then
+    echo "docs-check: no rule ledger and no rule markers, ledger checks skipped"
+else
+    if [ "${#LEDGERS[@]}" -eq 0 ]; then
+        echo "  FAIL rule markers exist but .skeleton/rules.tsv is missing"; FAIL=$((FAIL + 1))
+    fi
+    while IFS=$'\t' read -r id f; do
+        echo "  FAIL rule $id: marker in $f sits inside a code fence"; FAIL=$((FAIL + 1))
+    done < <(awk -F'\t' '$4==1{print $1 "\t" $2}' "$MARKS")
+    while IFS= read -r line; do
+        n=$(printf '%s' "$line" | awk -F'\t' '{print NF}')
+        id=$(printf '%s' "$line" | cut -f1)
+        if [ "$n" -ne 7 ] || ! printf '%s' "$line" | awk -F'\t' '{for(i=1;i<=7;i++) if($i=="") exit 1}'; then
+            echo "  FAIL ledger row '${id:0:30}' needs 7 fields, all non-empty; has $n"
+            FAIL=$((FAIL + 1)); continue
+        fi
+        IFS=$'\t' read -r id owner heading delivery trigger mirrors enforcement <<< "$line"
+        printf '%s\n' "$id" >> "$IDS"
+        case "$delivery" in core|path-rule|skill|doc|retired) ;; *)
+            echo "  FAIL rule $id: unknown delivery: $delivery"; FAIL=$((FAIL + 1)) ;; esac
+        if [ "$delivery" = retired ]; then
+            # A retired id keeps its row for the decision that retired it, and no marker.
+            case "$trigger" in
+                decision:?*) ;;
+                docs/*.md) [ -f "$trigger" ] || { echo "  FAIL rule $id: retired, reference $trigger does not exist"; FAIL=$((FAIL + 1)); } ;;
+                *) echo "  FAIL rule $id: retired needs a decision reference (docs/<path>.md or decision:<text>)"; FAIL=$((FAIL + 1)) ;;
+            esac
+            if awk -F'\t' -v id="$id" '$1==id{f=1} END{exit !f}' "$MARKS"; then
+                echo "  FAIL rule $id: retired but its marker is still present"; FAIL=$((FAIL + 1))
+            fi
+            continue
+        fi
+        found=$(awk -F'\t' -v id="$id" '$1==id&&$4==0{print $2}' "$MARKS")
+        count=$(printf '%s' "$found" | grep -c .)
+        if [ "$count" -eq 0 ]; then
+            echo "  FAIL rule $id: no marker <!-- rule:$id --> in any scanned file"; FAIL=$((FAIL + 1))
+        elif [ "$count" -gt 1 ]; then
+            echo "  FAIL rule $id: marker appears $count times, exactly one allowed"; FAIL=$((FAIL + 1))
+        elif [ "$found" != "$owner" ]; then
+            echo "  FAIL rule $id: marker in $found, owner is $owner"; FAIL=$((FAIL + 1))
+        else
+            under=$(awk -F'\t' -v id="$id" '$1==id&&$4==0{print $3}' "$MARKS")
+            if [ "$under" != "$heading" ]; then
+                echo "  FAIL rule $id: marker sits under heading '$under', ledger says '$heading'"; FAIL=$((FAIL + 1))
+            fi
+        fi
+        if [ ! -f "$owner" ]; then
+            echo "  FAIL rule $id: owner $owner does not exist"; FAIL=$((FAIL + 1))
+        elif ! heading_in "$owner" "$heading"; then
+            echo "  FAIL rule $id: owner $owner has no heading $heading"; FAIL=$((FAIL + 1))
+        fi
+        if [ "$mirrors" != "-" ]; then
+            # A comma followed by a space is part of a heading, not a separator.
+            IFS=, read -ra MS <<< "${mirrors//, /$'\x01'}"
+            for m in "${MS[@]}"; do
+                m=${m//$'\x01'/, }
+                mf=${m%% § *}; mh=""; [ "$mf" != "$m" ] && mh=${m#* § }
+                if [ ! -f "$mf" ]; then
+                    echo "  FAIL rule $id: mirror $mf does not exist"; FAIL=$((FAIL + 1))
+                elif [ -n "$mh" ] && ! heading_in "$mf" "$mh"; then
+                    echo "  FAIL rule $id: mirror $mf has no heading $mh"; FAIL=$((FAIL + 1))
+                fi
+            done
+        fi
+        if [ "$enforcement" != "-" ]; then
+            IFS=, read -ra ES <<< "$enforcement"
+            for e in "${ES[@]}"; do
+                if [ ! -f "$e" ]; then
+                    echo "  FAIL rule $id: enforcement $e does not exist"; FAIL=$((FAIL + 1))
+                fi
+            done
+        fi
+    done < <(for L in ${LEDGERS[@]+"${LEDGERS[@]}"}; do sed '1d' "$L"; done | grep -v '^[[:space:]]*$')
+    while IFS= read -r id; do
+        if [ "$(grep -cxF -- "$id" "$IDS")" -gt 1 ]; then
+            echo "  FAIL rule $id: id on more than one row"; FAIL=$((FAIL + 1))
+        fi
+    done < <(sort -u "$IDS")
+    while IFS= read -r id; do
+        grep -qxF -- "$id" "$IDS" || { echo "  FAIL rule $id: marker without a row"; FAIL=$((FAIL + 1)); }
+    done < <(cut -f1 "$MARKS" | sort -u)
+fi
+rm -f "$MARKS" "$IDS"
+
+# --- 5. AGENTS.md fits the budget every session pays -----------------------
 AGENTS_LEN=$(wc -c < AGENTS.md | tr -d ' ')
 if [ "$AGENTS_LEN" -gt "$AGENTS_MAX" ]; then
     echo "  FAIL AGENTS.md is $AGENTS_LEN bytes, over the $AGENTS_MAX budget."
