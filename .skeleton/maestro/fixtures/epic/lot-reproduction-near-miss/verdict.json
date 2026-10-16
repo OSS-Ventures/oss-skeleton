@@ -8,5 +8,5 @@
   "verdict": "refused",
   "code": "lot_reproduction_near_miss",
   "reason": "**Not ready:** `epic #100: no lot can be built now: #101 a reproduction heading that is not exactly '## Reproduction'; rename it so the RED run it owes is enforced`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "df58fe1"
+  "maestro": "f471a34"
 }
