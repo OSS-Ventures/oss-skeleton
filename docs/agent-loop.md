@@ -31,6 +31,16 @@ by any sync it is absent from. Maestro refuses unknown keys, so no key of the
 skeleton's own can be added; the schema is oss-maestro's `internal/config`, which
 the template follows.
 
+The classification table in `.github/scripts/maestro-fixtures.test.sh` is the
+map between the refusal codes Maestro's vendored fixtures carry and
+`spec-check`'s: each is `spec-check` (with its equivalent codes), `maestro-only`
+(admission or run state) or `stricter`. A contract sync that adds a code fails
+that suite until the code is classified. The `stricter` rows are skeleton
+policy, not drift: `owns_only_integrator_paths` and `owns_moved_to_integrator`,
+where `owns-registry` and `owns-integrator-dir` refuse any integrator path, and
+the `owner/repo#n` task in an epic's `## Tasks`, which Maestro ignores and
+`spec-check` refuses as `tasks-unreadable`.
+
 ## The write boundary
 
 `.github/agent-write-boundary` answers one question: will Maestro refuse these
