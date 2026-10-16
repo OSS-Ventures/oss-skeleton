@@ -36,7 +36,7 @@ Run from a checkout of the default branch, current with `origin` (`git fetch`, t
 - **The write boundary**: `git show HEAD:.maestro.yml > <tmp>`, then `.github/agent-write-boundary --print <tmp>`, pasted in full.
 - **From that config**: `epic.enabled`, `epic.max_lots`, `epic.allow_lone_lot`, `epic.integrator_paths`, `add_only_paths`, and `ui_paths` if set. `epic.max_lots` is a per-run batch size, not a limit on the plan; Maestro builds at most 50 lots per epic, and the filing audit refuses more.
 - **Migration directories**: the lines of `.github/agent-migrations` (a directory, its number width and suffix, its checksum and append files). Comment lines only means none.
-- **`AGENTS.md` § Project fields**: Stack, Build conventions, Cannot get wrong, E2E suite, Demo data, and the § Project docs table. A field still holding a `<…>` placeholder is **unset**: say what that costs (no spec path for how-to-test, no demo data) rather than inventing one.
+- **`AGENTS.md` § Project fields**: Stack, Build conventions, Cannot get wrong, E2E suite, Spec checker, Demo data, and the § Project docs table. A field still holding a `<…>` placeholder is **unset**: say what that costs (no spec path for how-to-test, no demo data, no way to know what the project's spec checker will refuse) rather than inventing one.
 
 ## The design bar
 
@@ -167,6 +167,7 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `epic-no-completeness` | human | Step 5 was not recorded; go back to it |
 | `max-children` | human | Split the plan into epics |
 | `boundary-refuses` | human | The lot is human, or `write_paths` must widen: the human's call |
+| `project-check` | human | The project's own checker refused the lot body: show its message verbatim and ask the human; never reword the body to slip past it |
 
 **Warnings never change the exit code**; list them for the human, with the proposed fix. An open-lot overlap means another epic owns the file: propose a `### Blocked by` on the owner. A free-text blocker on a human or blocked lot means a decision issue is the better blocker. Entry points missing or malformed: ask the planner.
 

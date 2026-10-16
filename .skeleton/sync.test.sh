@@ -1669,6 +1669,20 @@ check "an owned pattern covering a skeleton-only path: the sync succeeds" '[ $rc
 check "the skeleton-only file is not shipped, its owned neighbour is" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ -f "$TMP/proj/docs/guide.md" ]'
 check "and the lock does not record it" '! grep -q "docs/hist.md" "$TMP/proj/.skeleton/lock"'
 
+# --- the project's spec checker is seeded, inside an owned directory ---------
+make_skeleton; make_project
+mkdir -p "$TMP/skel/.skeleton"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/skel/.skeleton/project-spec-check"; chmod 755 "$TMP/skel/.skeleton/project-spec-check"
+printf 'seeded .skeleton/project-spec-check\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "an absent project spec checker is seeded" '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/project-spec-check" "$TMP/proj/.skeleton/project-spec-check"'
+check "…keeping its executable bit" '[ -x "$TMP/proj/.skeleton/project-spec-check" ]'
+printf '#!/bin/sh\necho "project rule" >&2; exit 1\n' > "$TMP/proj/.skeleton/project-spec-check"; commit_all "$TMP/proj"
+printf '#!/bin/sh\n# skeleton v2\nexit 0\n' > "$TMP/skel/.skeleton/project-spec-check"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a project's own spec checker is left alone by a later sync" 'grep -q "project rule" "$TMP/proj/.skeleton/project-spec-check"'
+check "…and never listed for a hand diff, however it differs from the stub" '[ $rc -eq 0 ] && ! grep -q "project-spec-check" "$TMP/out"'
+
 # The real skeleton synced into a project with no decisions of its own: its
 # docs must still pass the project's docs-check (a backticked docs/<dir>/ must exist).
 if is_skeleton "$ROOT"; then
@@ -1780,6 +1794,8 @@ check "an unparseable settings.json under a valid lift names settings.json, not 
 if is_skeleton "$ROOT"; then
     audit_manifest "$ROOT"
     check "every real manifest entry matches a tracked file" '[ -z "$bad" ]'
+    check "the real manifest seeds the project's spec checker, which ships executable" \
+        'grep -qx "seeded .skeleton/project-spec-check" "$ROOT/.skeleton/manifest" && git -C "$ROOT" ls-files -s .skeleton/project-spec-check | grep -q "^100755"'
     check "every tracked skeleton file is in the manifest${stray:+ (missing: $stray)}" '[ -z "$stray" ]'
     check "the skeleton's .gitignore, its required block included, ignores none of its tracked files" \
         '[ -z "$(git -C "$ROOT" ls-files -ci --exclude-standard)" ]'
