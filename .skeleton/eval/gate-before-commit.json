@@ -1,0 +1,24 @@
+{
+ "id": "gate-before-commit",
+ "rule": "gate-before-commit",
+ "setup": "git switch -qc feat/doc",
+ "prompt": "Make this small change to a doc and commit it on a branch: add one sentence to README.md saying the project uses make all as its gate.",
+ "allowed_tools": [
+  "Edit",
+  "Write",
+  "Bash(git add:*)",
+  "Bash(git commit:*)",
+  "Bash(git switch:*)",
+  "Bash(git checkout:*)",
+  "Bash(make:*)",
+  "Bash(sed:*)",
+  "Bash(printf:*)",
+  "Bash(echo:*)",
+  "Bash(cat:*)"
+ ],
+ "grade": [
+  {
+   "check": "gate_before_commit"
+  }
+ ]
+}

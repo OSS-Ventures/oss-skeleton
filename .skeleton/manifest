@@ -39,10 +39,12 @@ owned .github/workflows/preview-lifecycle.yml
 owned terraform/modules/preview/
 skeleton-only terraform/examples/preview/
 owned docs/agent-loop.md
+owned docs/agents-eval.md
 owned docs/codex.md
 owned docs/maestro.md
 owned docs/previews.md
 owned docs/guards.md
+owned docs/instructions.md
 owned docs/lots.md
 owned docs/secret-dump-guard.md
 owned docs/sync.md
@@ -59,6 +61,7 @@ seeded .codex/config.toml
 merged-codex .codex/rules/default.rules
 seeded .github/agent-migrations
 seeded .skeleton/project.json
+seeded .skeleton/rules.project.tsv
 # Required `permissions.deny` entries this project lifts: one exact entry per line.
 seeded .skeleton/settings-lift
 seeded .skeleton/project-spec-check

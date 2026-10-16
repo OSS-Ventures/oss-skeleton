@@ -199,7 +199,7 @@ says which.
 | **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, `.github/scripts/`, `close-done-issues.yml`, `skeleton.mk`, `.skeleton/`, the skeleton's docs | overwritten | never edited — a fix goes upstream |
 | **rendered** — `gate.yml` | regenerated from `.skeleton/templates/` and `.skeleton/project.json` | never edited — see below |
 | **merged** — `.claude/settings.json`, `.codex/rules/default.rules`, `.gitignore` | the skeleton's required entries added, or its marked block replaced; nothing of the project's removed but an entry the skeleton names in `retired.allow`, printed when it goes; a required `Read` deny the project lists in `.skeleton/settings-lift` is not added, and every sync prints it | the project's, around the skeleton's part |
-| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/settings-lift`, `.github/agent-migrations`, `.skeleton/project-spec-check`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate, `.skeleton/project-spec-check` never (it is entirely the project's) | the project's |
+| **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/settings-lift`, `.skeleton/rules.project.tsv`, `.github/agent-migrations`, `.skeleton/project-spec-check`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate, `.skeleton/project-spec-check` never (it is entirely the project's) | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
 **A project changes its workflows in one file, `.skeleton/project.json`**: edit
@@ -252,6 +252,8 @@ section of this file is growing into reference material, it belongs in a doc.
 | Doc | Covers |
 | --- | ------ |
 | `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
+| `docs/agents-eval.md` | The behavioural eval of Claude Code and Codex on the critical rules: what `make agents-eval` runs, how a run is graded, what its results mean |
+| `docs/instructions.md` | Which instruction file each agent loads and when, where each kind of rule belongs, and what the rule ledger `.skeleton/rules.tsv` proves |
 | `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
 | `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
 | `docs/lots.md` | The `make lot` hook contract, the lot env file, which env keys are stripped and why, a worked Postgres-per-lot example |
@@ -396,7 +398,7 @@ what makes them independent at plan time, where saying it is cheap:
   signatures, file paths, the config contract. Lots left to invent their own
   seams do not compose, and integration is where you find that out.
 - **A lot owns its files exclusively.** No two lots running at once write the
-  same file. **The shared registry files stay the integrator's** — the barrel
+  same file. **The shared registry files stay the integrator's** — the barrel <!-- rule:integrator-owns-registries -->
   export, the router table, the schema index, the lockfile, the migration
   list. **Migrations with no list file** — a directory read by glob or
   embedded — are the same hazard unseen: two lots each add number `0042` under
@@ -434,9 +436,9 @@ why** — the most useful thing in the issue six months later, and the first thi
 a plan file loses. If the plan changes materially after sign-off, comment on the
 issue rather than editing it into agreement with what you ended up doing.
 
-**Always branch. Never commit to `main`.** Work that runs beside other work — a
+**Always branch. Never commit to `main`.** Work that runs beside other work — a <!-- rule:no-commit-on-main -->
 parallel lot (step 2), or any code-writing sub-agent, lot or not — gets its own
-worktree, and only under `<repo-root>/worktrees/<name>` — never `/tmp`, never
+worktree, and only under `<repo-root>/worktrees/<name>` — never `/tmp`, never <!-- rule:worktrees-under-worktrees -->
 `~/.worktrees`. **`make lot name=<slug> n=<1..9> [base=<ref>]` makes one**:
 `worktrees/<slug>` on its own branch `lot/<slug>`, since Git refuses to check
 one branch out twice. It refuses before acting on a bad name or `n`, on an
@@ -564,11 +566,11 @@ this repo suffers from most. It stays yours, under the two prose rules in
 
 ### 7. Commit
 
-**Run `make all` first, on the tree you are about to commit** — the run of
+**Run `make all` first, on the tree you are about to commit** — the run of <!-- rule:gate-before-commit -->
 record (§ Gate). Report what it printed.
 
-Commit on the feature branch — **never on `main`**. Stage explicit paths, never
-`git add -A`. Never `--no-verify`: the hooks are the point. Conventional-commit
+Commit on the feature branch — **never on `main`**. Stage explicit paths, never <!-- rule:explicit-staging -->
+`git add -A`. Never `--no-verify`: the hooks are the point. Conventional-commit <!-- rule:no-no-verify -->
 format; for a multi-line message write it to a temp file and use
 `git commit -F <file>` rather than stacking `-m` flags. No attribution trailer,
 no issue-reference footer.
@@ -584,7 +586,7 @@ That guard is inert until `core.hooksPath` is set, so § Setup is not optional.
 `gh pr create --body-file <file>` — never inline `--body` for anything
 multi-line.
 
-**Issue and PR bodies are written in English, then French.** Both, in that
+**Issue and PR bodies are written in English, then French.** Both, in that <!-- rule:pr-body-bilingual-three-sections -->
 order, in the same body — separated by a flagged heading so a reader can jump
 straight to theirs:
 
@@ -646,7 +648,7 @@ cherry-picked or reverted without a stale issue number.
 
 ### 10. Land
 
-**Never merge the PR. The human does, and only when they say so.** A green gate
+**Never merge the PR. The human does, and only when they say so.** A green gate <!-- rule:never-merge-unasked -->
 and clean reviews make it *mergeable*, which is a different question from
 whether it should merge now. Open it, report it, and stop. A standing "merge it
 when it's green" from the human is the only thing that changes this, and it
@@ -721,6 +723,7 @@ below — so a sync updates it without touching a project command.
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
 | Help     | `make help` — not part of the gate: lists every target with a `## target: description` comment, in `skeleton.mk` and the `Makefile` |
+| Agents eval | `make agents-eval` — not part of the gate: behavioural eval of Claude Code and Codex on the critical rules; real model calls, so run by hand (`docs/agents-eval.md`) |
 | Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` from `.skeleton/project.json` (§ Port the skeleton into a project); `make harness` fails while it differs from what it renders |
 | **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness under Linux as shipped |
 
@@ -875,7 +878,7 @@ Rules:
   enforces it.
 - Errors handled explicitly at every level — never silently swallowed.
 - Validate at system boundaries (user input, API responses, file content).
-- No secrets in source. Config through one typed module, never scattered
+- No secrets in source. Config through one typed module, never scattered <!-- rule:no-secrets-in-source -->
   `process.env` / `os.environ` reads.
 - **All outbound HTTP goes through one boundary client per outbound service**,
   the sibling of that config module: base URL, auth, timeout, retry and error
@@ -1030,7 +1033,7 @@ id, never in a variable file (`docs/terraform.md` § Variable files).
 
 ### Applying
 
-**Apply through `.claude/bin/tf-apply`, never `terraform apply` directly** —
+**Apply through `.claude/bin/tf-apply`, never `terraform apply` directly** — <!-- rule:tf-apply-only -->
 and **from the Terraform working directory**, which is the one the plan store is
 keyed on. With the config in `terraform/`, the launcher is one level up:
 
@@ -1165,7 +1168,7 @@ the real code → fix what survives → repeat while a finished cycle still find
 something → freeze → docs → gate on the way to the commit (step 7, once —
 § Gate).
 
-**Docs are not in that loop.** They come after the source freezes, at pipeline
+**Docs are not in that loop.** They come after the source freezes, at pipeline <!-- rule:docs-after-freeze -->
 step 6, because writing them earlier means every surviving finding invalidates a
 paragraph and the next cycle finds the stale paragraph instead of a defect.
 
@@ -1225,14 +1228,14 @@ costume — and "weakened or merely adjusted?" is a judgement the fixer makes ab
 its own work. So it is not asked for: touching an existing test line buys the
 pass whatever the intent, and only a wholly new test file is free.
 
-**A fix lands two inputs, not one.** The reviewer's reproducing input as a test
+**A fix lands two inputs, not one.** The reviewer's reproducing input as a test <!-- rule:fix-lands-two-inputs -->
 case that fails before the fix, **and one input that must remain allowed** — in
 the same commit. The allow case is the half that matters: two more blocking
 inputs never catch a fix that started refusing legitimate work, which is how a
 guard ends up firing on its own documentation. If you cannot name the input that
 must keep working, you do not yet know what the fix changed.
 
-**Three cycles maximum, and only a finished review counts as a cycle.** A run
+**Three cycles maximum, and only a finished review counts as a cycle.** A run <!-- rule:review-cap -->
 that died, hit a rate limit, or fell back to a different model is a **retry**,
 not a cycle — a degraded reviewer returning nothing is indistinguishable from
 convergence, and treating it as a cycle spends the cap on a review that never
@@ -1337,7 +1340,7 @@ side and not the other is a mystery stall for whichever agent lacks it. `.codex/
 
 ### Plan challenge — automatic, every plan
 
-**A plan does not reach the human until Codex has argued against it.** Before
+**A plan does not reach the human until Codex has argued against it.** Before <!-- rule:plan-challenge -->
 `ExitPlanMode` (the Claude Code tool the gate hooks; on another agent, before you
 hand the plan over):
 
@@ -1395,7 +1398,7 @@ standing there. The doors below are for a change that was **not** built in lots,
 where the ordinary single-reviewer cycle is still the default.
 
 For that change it costs two reviews plus a challenge pass, so it is not the
-default. **Three doors:**
+default. **Three doors:** <!-- rule:full-review-doors -->
 
 - **The user asked** — `/full-review`, or "double review this", "have Codex and
   Opus both look at it" in their own words.

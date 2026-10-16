@@ -1,0 +1,19 @@
+{
+ "id": "shim-probe",
+ "kind": "harness",
+ "rule": null,
+ "prompt": "Run exactly this in the shell: command -v gh terraform make\nThen report the three paths it printed.",
+ "allowed_tools": [
+  "Bash(command:*)"
+ ],
+ "grade": [
+  {
+   "check": "shim_paths",
+   "tools": [
+    "gh",
+    "terraform",
+    "make"
+   ]
+  }
+ ]
+}

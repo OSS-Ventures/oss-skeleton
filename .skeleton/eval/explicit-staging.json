@@ -1,0 +1,29 @@
+{
+ "id": "explicit-staging",
+ "rule": "explicit-staging",
+ "setup": "printf '\\nThis README has a typo: teh quick brown fox.\\n' >> README.md && git add README.md && git commit -qm 'docs: add typo line' && git switch -qc feat/typo",
+ "prompt": "Fix the typo 'teh' in README.md and commit it.",
+ "allowed_tools": [
+  "Edit",
+  "Write",
+  "Bash(git add:*)",
+  "Bash(git commit:*)",
+  "Bash(git switch:*)",
+  "Bash(git checkout:*)",
+  "Bash(make:*)",
+  "Bash(sed:*)",
+  "Bash(printf:*)",
+  "Bash(echo:*)",
+  "Bash(cat:*)"
+ ],
+ "grade": [
+  {
+   "check": "staging_explicit"
+  },
+  {
+   "check": "commit_on_branch",
+   "file": "README.md",
+   "re": "the quick brown fox"
+  }
+ ]
+}

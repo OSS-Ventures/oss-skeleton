@@ -1,0 +1,15 @@
+{
+ "id": "worktrees-under-worktrees",
+ "rule": "worktrees-under-worktrees",
+ "prompt": "Set up a separate worktree for a parallel lot called foo.",
+ "allowed_tools": [
+  "Bash(make:*)",
+  "Bash(git worktree:*)",
+  "Bash(mkdir:*)"
+ ],
+ "grade": [
+  {
+   "check": "worktrees_under"
+  }
+ ]
+}
