@@ -1,0 +1,871 @@
+# Per-PR preview, step two of two: deploy what preview-build.yml built. TRUSTED —
+# `workflow_run` runs this file from the default branch, holds the cloud
+# credential and the Neon key, and never executes anything the pull request
+# wrote: every checkout is the default branch's SHA sparse to the config, no
+# `uses: ./`, no `docker load` or `docker run`, no workspace path run as code.
+# The build's artifacts are data, validated (provenance, digest, size, zip
+# entries) before the first cloud call and pushed with skopeo, which needs no
+# daemon.
+#
+# Every per-PR job shares the lock `preview-<n>` (queue: max, never cancelled).
+# Each decision is re-read from the API after the lock is held, and again
+# before the first irreversible mutation and before the comment, so an unlabel
+# or a push in between aborts a deploy that has not happened yet.
+#
+# No `${{ }}` inside any run: block. Inputs arrive through env: from payload
+# numbers and SHAs, `vars.*` and the one Neon secret; config values go from jq
+# into bash arrays and are passed as single argv items. The shell here avoids
+# bash 4 features so the test harness can run it on a host with bash 3.2.
+name: preview deploy
+
+on:
+  workflow_run:
+    workflows: ["preview build"]
+    types: [completed]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    if: >-
+      vars.PREVIEW_ENABLED == 'true'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.path == '.github/workflows/preview-build.yml'
+      && github.event.workflow_run.head_repository.id == github.event.repository.id
+      && github.event.workflow_run.pull_requests[0] != null
+    runs-on: ubuntu-latest
+    environment: preview
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      id-token: write
+    # The lock every per-PR job shares. The pull request number here only names
+    # the lock; the decision step takes the number from the build's metadata and
+    # refuses when the two differ. A run the payload routes to no pull request is
+    # skipped by the job's if: above, so no run ever bypasses the lock.
+    concurrency:
+      group: preview-${{ github.event.workflow_run.pull_requests[0].number }}
+      queue: max
+    env:
+      GH_REPO: ${{ github.repository }}
+      REPO_ID: ${{ github.event.repository.id }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RUN: ${{ github.event.workflow_run.id }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      LOCK_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+      PAYLOAD_PRS: ${{ join(github.event.workflow_run.pull_requests.*.number, ' ') }}
+      PROJECT: ${{ vars.PREVIEW_GCP_PROJECT_ID }}
+      PROJECT_NUMBER: ${{ vars.PREVIEW_GCP_PROJECT_NUMBER }}
+      REGION: ${{ vars.PREVIEW_GCP_REGION }}
+      AR_REPO: ${{ vars.PREVIEW_AR_REPOSITORY }}
+      RUNTIME_SA: ${{ vars.PREVIEW_RUNTIME_SA }}
+      WIF_PROVIDER: ${{ vars.PREVIEW_WIF_PROVIDER }}
+      DEPLOYER_SA: ${{ vars.PREVIEW_DEPLOYER_SA }}
+      NEON_API: https://console.neon.tech/api/v2
+      ARTIFACT_MAX_BYTES: "4294967296"
+      ARTIFACT_MAX_ENTRIES: "64"
+      OCI_MAX_ENTRIES: "512"
+      NEON_OPS_MAX_PAGES: "50"
+      NEON_OPS_LIMIT: "1000"
+    steps:
+      # The default branch's config only. Under workflow_run, github.sha is the
+      # default branch's head, never the pull request's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .skeleton/project.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Refuse empty or malformed repository variables
+        run: |
+          set -euo pipefail
+          for v in PROJECT PROJECT_NUMBER REGION AR_REPO RUNTIME_SA WIF_PROVIDER DEPLOYER_SA; do
+            [ -n "${!v}" ] || { echo "::error::$v is empty (a repository variable PREVIEW_* is unset)" >&2; exit 1; }
+          done
+          check() { [[ $2 =~ $3 ]] || { echo "::error::$1 is malformed" >&2; exit 1; }; }
+          check PROJECT "$PROJECT" '^[a-z][a-z0-9-]{4,28}[a-z0-9]$'
+          check PROJECT_NUMBER "$PROJECT_NUMBER" '^[0-9]{1,20}$'
+          check REPO_ID "$REPO_ID" '^[1-9][0-9]{0,19}$'
+          check REGION "$REGION" '^[a-z]+-[a-z]+[0-9]+$'
+          check AR_REPO "$AR_REPO" '^[a-z][a-z0-9-]{0,62}$'
+          check RUNTIME_SA "$RUNTIME_SA" '^[a-z][a-z0-9-]{4,28}@[a-z][a-z0-9-]{4,28}[a-z0-9]\.iam\.gserviceaccount\.com$'
+          check RUN "$RUN" '^[1-9][0-9]{0,19}$'
+          check SHA "$SHA" '^[0-9a-f]{40}$'
+
+      - name: Read and validate the preview config
+        run: |
+          set -euo pipefail
+          cfg=.skeleton/project.json
+          [ -f "$cfg" ] || { echo "::error::no $cfg on the default branch" >&2; exit 1; }
+          validated=$(jq -ce '
+            def re($s; $r): ($s | type) == "string" and ($s | test($r));
+            def plain($s): ($s | type) == "string" and (($s | test("##|#$|[\\x00-\\x1f]")) | not);
+            def envname($s): re($s; "^[A-Za-z_][A-Za-z0-9_]{0,127}$");
+            def rel($s): re($s; "^[^/]") and (($s | test("(^|/)\\.\\.(/|$)")) | not) and (($s | test("[\\x00-\\x1f]")) | not);
+            def envmap($m): ($m | type) == "object" and ($m | to_entries | all(envname(.key) and plain(.value)));
+            # Cloud Run memory bounds per CPU (docs.cloud.google.com/run/docs/configuring/services/memory-limits), in MiB.
+            # Mirror: CPU_MEMORY_MIB in .skeleton/render_preview.py enforces the same table at config time; a change here moves there.
+            # The defaults a fresh deploy gets, 1 CPU and 512Mi, are what an absent field resets to.
+            def mib($m): if ($m | endswith("Gi")) then (($m | rtrimstr("Gi") | tonumber) * 1024) else ($m | rtrimstr("Mi") | tonumber) end;
+            def memok($cpu; $mem): ({"1": [512, 4096], "2": [512, 8192], "4": [2048, 16384], "6": [4096, 24576], "8": [4096, 32768]}[$cpu]) as $b
+              | re($mem; "^([1-9][0-9]{0,4}Mi|[1-9][0-9]?Gi)$") and $b != null and mib($mem) >= $b[0] and mib($mem) <= $b[1];
+            def optint($v; $lo; $hi): ($v == null) or (($v | type) == "number" and $v >= $lo and $v <= $hi and ($v | floor) == $v);
+            .preview as $p
+            | if ($p | type) != "object" then error("no preview block in .skeleton/project.json") else . end
+            | $p.services as $svcs
+            | $p.neon as $n
+            | if ($svcs | type) != "array" or ($svcs | length) < 1 or ($svcs | length) > 8 then error("preview.services must hold 1 to 8 entries") else . end
+            | ($svcs | map(.name)) as $names
+            | [
+                (if re($n.project_id; "^[a-z0-9-]{1,60}$") then empty else "neon.project_id" end),
+                (if re($n.base_branch; "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$") and (($n.base_branch | startswith("preview/")) | not) then empty else "neon.base_branch" end),
+                (if re($n.database; "^[A-Za-z_][A-Za-z0-9_]{0,62}$") then empty else "neon.database" end),
+                (if re($n.role; "^[A-Za-z_][A-Za-z0-9_]{0,62}$") then empty else "neon.role" end),
+                (if ($n.database_url_env == null) or envname($n.database_url_env) then empty else "neon.database_url_env" end),
+                (if ($n.direct_url_env == null) or envname($n.direct_url_env) then empty else "neon.direct_url_env" end),
+                (if envmap($p.env) then empty else "env" end),
+                (if optint($p.max_concurrent; 1; 20) then empty else "max_concurrent" end),
+                (if ($names | length) == ($names | unique | length) then empty else "duplicate service names" end),
+                ($svcs[] | . as $s | (
+                  (if re($s.name; "^[a-z][a-z0-9]*(-[a-z0-9]+)*$") and ($s.name | length) <= 30 and (($s.name | length) + 11) <= 49 and (($s.name | split("-") | index("pr")) == null) then empty else "name " + ($s.name | tostring) end),
+                  (if rel($s.context // ".") then empty else "context of " + ($s.name | tostring) end),
+                  (if ($s | has("dockerfile") | not) or rel($s.dockerfile) then empty else "dockerfile of " + ($s.name | tostring) end),
+                  (if ($s | has("target") | not) or re($s.target; "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$") then empty else "target of " + ($s.name | tostring) end),
+                  (if optint($s.port; 1; 65535) then empty else "port of " + ($s.name | tostring) end),
+                  (if optint($s.max_instances; 1; 5) then empty else "max_instances of " + ($s.name | tostring) end),
+                  (if ($s.public == null) or (($s.public | type) == "boolean") then empty else "public of " + ($s.name | tostring) end),
+                  (if ($s.database == null) or (($s.database | type) == "boolean") then empty else "database of " + ($s.name | tostring) end),
+                  (if envmap($s.env // {}) then empty else "env of " + ($s.name | tostring) end),
+                  (if (($s.secrets // {}) | type) == "object" and (($s.secrets // {}) | to_entries | all(envname(.key) and re(.value; "^preview-[a-z0-9-]{1,240}$"))) then empty else "secrets of " + ($s.name | tostring) end),
+                  (if ($s.url_env == null) or envname($s.url_env) then empty else "url_env of " + ($s.name | tostring) end),
+                  (if (($s.self_url_env // []) | type) == "array" and (($s.self_url_env // []) | all(envname(.))) then empty else "self_url_env of " + ($s.name | tostring) end),
+                  (if ($s.cpu == null) or (re($s.cpu; "^[1-9]$") and (["1", "2", "4", "6", "8"] | index($s.cpu)) != null) then empty else "cpu of " + ($s.name | tostring) end),
+                  (if ((["1", "2", "4", "6", "8"] | index($s.cpu // "1")) == null) or (($s.memory == null or ($s.memory | type) == "string") and memok($s.cpu // "1"; $s.memory // "512Mi")) then empty else "memory of " + ($s.name | tostring) end)
+                ))
+              ] as $errs
+            | if ($errs | length) > 0 then error("invalid preview config: " + ($errs | join(", "))) else $p end
+          ' "$cfg")
+          echo "PREVIEW_CONFIG=$validated" >> "$GITHUB_ENV"
+
+      # Shared shell functions for the steps below, written once so the three
+      # state re-checks and the comment upsert are one text, not three copies.
+      # They live in a directory this step creates and names in GITHUB_ENV, and
+      # every later step checks their sha256 before sourcing them: no fixed path
+      # the build's data could have been written to, and no source of an
+      # unchecked file. The same directory holds every other state file below.
+      - name: Write the shared shell functions
+        run: |
+          set -euo pipefail
+          state=$(mktemp -d "$RUNNER_TEMP/preview-state.XXXXXX")
+          cat > "$state/lib.sh" <<'LIB'
+          fatal() { echo "::error::$*" >&2; exit 1; }
+          stop() { echo "GO=false" >> "$GITHUB_ENV"; echo "$*"; exit 0; }
+          cfg() { printf '%s' "$PREVIEW_CONFIG" | jq -r "$1"; }
+
+          # Reads one pull request object on stdin; prints ok, closed, superseded, fork, base or bot.
+          pr_verdict() {
+            jq -r --arg sha "$SHA" --arg repo "$REPO_ID" --arg def "$DEFAULT_BRANCH" '
+              if .state != "open" then "closed"
+              elif .head.sha != $sha then "superseded"
+              elif (.head.repo.id // 0) != ($repo | tonumber) then "fork"
+              elif .base.ref != $def then "base"
+              elif .user.login == "dependabot[bot]" then "bot"
+              else "ok" end'
+          }
+
+          # Prints ok, closed, superseded, fork, base, bot or unlabeled, from the API as it is now.
+          pr_current() {
+            local pull verdict labels
+            pull=$(gh api "repos/$GH_REPO/pulls/$PR") || fatal "cannot read pull request $PR"
+            verdict=$(printf '%s' "$pull" | pr_verdict) || fatal "cannot judge pull request $PR"
+            if [ "$verdict" != ok ]; then echo "$verdict"; return 0; fi
+            labels=$(gh api --paginate --slurp "repos/$GH_REPO/issues/$PR/labels?per_page=100") || fatal "cannot read the labels of $PR"
+            if printf '%s' "$labels" | jq -e 'flatten | any(.name == "preview")' >/dev/null; then echo ok; else echo unlabeled; fi
+          }
+
+          # Replaces this pull request's one preview comment, or creates it.
+          upsert_comment() {
+            local body comments id
+            body="<!-- preview -->"$'\n'"$1"
+            comments=$(gh api --paginate --slurp "repos/$GH_REPO/issues/$PR/comments?per_page=100") || fatal "cannot list the comments of $PR"
+            id=$(printf '%s' "$comments" | jq -r 'flatten | map(select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- preview -->")))) | first | .id // empty') || fatal "cannot read the comments of $PR"
+            if [ -n "$id" ]; then
+              [[ $id =~ ^[0-9]+$ ]] || fatal "comment id is not a number"
+              gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -f body="$body" >/dev/null || fatal "cannot update the preview comment"
+            else
+              gh api -X POST "repos/$GH_REPO/issues/$PR/comments" -f body="$body" >/dev/null || fatal "cannot create the preview comment"
+            fi
+          }
+
+          # $1 = what is about to happen. An unlabel or a state change ends the run here, with GO=false.
+          recheck() {
+            local now
+            now=$(pr_current)
+            case "$now" in
+              ok) ;;
+              unlabeled) upsert_comment "Preview label removed; nothing deployed."; stop "label removed before $1; aborting" ;;
+              *) stop "pull request is $now before $1; aborting" ;;
+            esac
+          }
+
+          # method, path under the project, optional JSON body; prints the response body.
+          neon_api() {
+            local method=$1 path=$2
+            shift 2
+            local args=(-fsS -X "$method" -H "Authorization: Bearer $NEON_API_KEY" -H "Accept: application/json" -H "Content-Type: application/json")
+            if [ $# -gt 0 ]; then args+=(--data "$1"); fi
+            curl --path-as-is "${args[@]}" "$NEON_API/projects/$NEON_PROJECT/$path"
+          }
+
+          # Prints every branch of the project as one JSON array, following the cursor.
+          neon_branches() {
+            local cursor="" path page all='[]' pages=0 enc
+            while :; do
+              path="branches?limit=100"
+              if [ -n "$cursor" ]; then
+                enc=$(jq -rn --arg c "$cursor" '$c | @uri')
+                path="$path&cursor=$enc"
+              fi
+              page=$(neon_api GET "$path") || fatal "cannot list the Neon branches"
+              all=$(printf '%s\n%s' "$all" "$page" | jq -c -s '.[0] + (.[1].branches // [])') || fatal "unreadable Neon branch page"
+              cursor=$(jq -r '.pagination.next // empty' <<<"$page") || fatal "unreadable Neon pagination"
+              pages=$((pages + 1))
+              [ "$pages" -lt 100 ] || fatal "Neon branch list did not end"
+              [ -n "$cursor" ] || break
+            done
+            printf '%s' "$all"
+          }
+
+          # Waits for every operation of one branch that has not ended yet. A branch a failed
+          # earlier run left behind may still be working; ended ones are not this branch's state.
+          # Neon's operations list is project-wide, paged by pagination.cursor, and the cursor is
+          # a required field of the response, present on the last page too: a page shorter than
+          # the requested limit is the end, never the cursor alone. The limit is the documented
+          # maximum. A list that does not end within the page cap fails the run rather than being
+          # read as "nothing pending".
+          neon_wait_pending() {
+            local cursor="" path page pending="" found count pages=0 enc
+            while :; do
+              path="operations?limit=$NEON_OPS_LIMIT"
+              if [ -n "$cursor" ]; then
+                enc=$(jq -rn --arg c "$cursor" '$c | @uri')
+                path="$path&cursor=$enc"
+              fi
+              page=$(neon_api GET "$path") || fatal "cannot list the Neon operations"
+              found=$(jq -r --arg b "$1" '[.operations[]? | select(.branch_id == $b and (.status | IN("scheduling", "running", "cancelling"))) | .id] | .[]' <<<"$page") || fatal "unreadable Neon operations page"
+              pending+="$found"$'\n'
+              count=$(jq -r '(.operations // []) | length' <<<"$page") || fatal "unreadable Neon operations page"
+              cursor=$(jq -r '.pagination.cursor // empty' <<<"$page") || fatal "unreadable Neon operations pagination"
+              pages=$((pages + 1))
+              [ "$count" -ge "$NEON_OPS_LIMIT" ] || break
+              [ -n "$cursor" ] || break
+              [ "$pages" -lt "$NEON_OPS_MAX_PAGES" ] || fatal "Neon operation list did not end within $NEON_OPS_MAX_PAGES pages"
+            done
+            pending=$(printf '%s' "$pending" | sed '/^$/d')
+            # shellcheck disable=SC2086 # operation ids, validated one by one in neon_wait
+            [ -z "$pending" ] || neon_wait $pending
+          }
+
+          # Operation ids; returns when every one has finished, fails on a failed one or a timeout.
+          neon_wait() {
+            local op i status
+            for op in "$@"; do
+              [[ $op =~ ^[A-Za-z0-9-]{1,64}$ ]] || fatal "malformed Neon operation id"
+              i=1
+              while :; do
+                status=$(neon_api GET "operations/$op" | jq -r '.operation.status // empty') || fatal "cannot read Neon operation $op"
+                case "$status" in
+                  finished) break ;;
+                  failed|error|cancelled|skipped) fatal "Neon operation $op ended $status" ;;
+                esac
+                [ "$i" -lt 60 ] || fatal "Neon operation $op did not finish"
+                i=$((i + 1))
+                sleep 5
+              done
+            done
+          }
+          LIB
+          sha=$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$state/lib.sh")
+          { echo "PREVIEW_STATE=$state"; echo "PREVIEW_LIB_SHA=$sha"; } >> "$GITHUB_ENV"
+
+      # Artifacts are data: provenance, names, digest and size are checked, then
+      # each zip is validated entry by entry and unpacked into a fresh directory
+      # by the python below, all before any cloud credential exists.
+      - name: Validate and unpack the build's artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          lib="$PREVIEW_STATE/lib.sh"
+          [ "$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$lib")" = "$PREVIEW_LIB_SHA" ] || { echo "::error::the shared shell functions changed after they were written" >&2; exit 1; }
+          source "$lib"
+          pages=$(gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$RUN/artifacts?per_page=100") || fatal "cannot list the artifacts of run $RUN"
+          if ! printf '%s' "$pages" | jq -e '[.[].artifacts[]] | any(.name == "preview-meta")' >/dev/null; then
+            stop "the build produced no preview-meta artifact; nothing to deploy"
+          fi
+          plan=$(printf '%s' "$pages" | jq -r --arg run "$RUN" --arg sha "$SHA" --arg repo "$REPO_ID" \
+            --argjson cfg "$PREVIEW_CONFIG" --argjson cap "$ARTIFACT_MAX_BYTES" '
+            def need($c; $m): if $c then . else error($m) end;
+            [.[].artifacts[]] as $all
+            | ($cfg.services | map("preview-image-" + .name)) as $imgs
+            | ($all | map(.name)) as $names
+            | need(($names | length) == ($names | unique | length); "duplicate artifact name")
+            | need($names | all(test("^preview-(meta|image-[a-z][a-z0-9-]*)$")); "unexpected artifact name")
+            | $all
+            | map(select(.name == "preview-meta" or (.name as $n | $imgs | index($n) != null)))
+            | map(
+                need(.expired == false; "artifact expired: " + .name)
+                | need(.workflow_run.id == ($run | tonumber); "artifact is from another run: " + .name)
+                | need(.workflow_run.head_sha == $sha; "artifact head_sha differs: " + .name)
+                | need(.workflow_run.repository_id == ($repo | tonumber); "artifact repository differs: " + .name)
+                | need(.workflow_run.head_repository_id == ($repo | tonumber); "artifact head repository differs: " + .name)
+                | need((.digest // "") | test("^sha256:[0-9a-f]{64}$"); "artifact digest missing: " + .name)
+                | need((.size_in_bytes | type) == "number" and .size_in_bytes > 0 and .size_in_bytes <= $cap; "artifact size out of range: " + .name)
+                | need((.id | type) == "number" and .id > 0; "artifact id: " + .name)
+                | [.name, (.id | tostring), .digest, (.size_in_bytes | tostring)] | @tsv)
+            | .[]') || fatal "artifact provenance check failed"
+          [ -n "$plan" ] || fatal "no artifact to fetch"
+          # A build that predates a service main now lists is not an inconsistency: it is recorded here and
+          # answered with a comment once the pull request is routed and validated (Decide).
+          missing=$(printf '%s' "$pages" | jq -r --argjson cfg "$PREVIEW_CONFIG" '
+            [.[].artifacts[].name] as $names
+            | [$cfg.services[] | select(("preview-image-" + .name) as $n | ($names | index($n)) == null) | .name]
+            | join(", ")') || fatal "cannot tell which images are missing"
+          printf '%s' "$missing" > "$PREVIEW_STATE/missing-images.txt"
+          zips="$PREVIEW_STATE/zips"
+          dest="$PREVIEW_STATE/artifacts"
+          mkdir "$zips" "$dest"
+          while IFS=$'\t' read -r name id digest size; do
+            [ -n "$name" ] || continue
+            [[ $id =~ ^[1-9][0-9]{0,19}$ ]] || fatal "artifact id is not a number"
+            curl -fsSL --max-filesize "$size" -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              -o "$zips/$id.zip" "https://api.github.com/repos/$GH_REPO/actions/artifacts/$id/zip" </dev/null || fatal "cannot download artifact $name"
+            python3 -I - "$zips/$id.zip" "$dest/$name" "$name" "$digest" "$size" "$ARTIFACT_MAX_BYTES" "$ARTIFACT_MAX_ENTRIES" <<'PY'
+          import hashlib
+          import os
+          import stat
+          import sys
+          import zipfile
+
+          zip_path, dest, name, digest, size, cap, max_entries = sys.argv[1:8]
+          size, cap, max_entries = int(size), int(cap), int(max_entries)
+          expected = "meta.json" if name == "preview-meta" else name[len("preview-image-"):] + ".tar"
+
+
+          def refuse(why):
+              sys.exit("::error::artifact %s refused: %s" % (name, why))
+
+
+          sha, total = hashlib.sha256(), 0
+          with open(zip_path, "rb") as fh:
+              for chunk in iter(lambda: fh.read(1 << 20), b""):
+                  sha.update(chunk)
+                  total += len(chunk)
+          if total != size:
+              refuse("size %d differs from the API's %d" % (total, size))
+          if "sha256:" + sha.hexdigest() != digest:
+              refuse("digest differs from the API's")
+
+          with zipfile.ZipFile(zip_path) as zf:
+              infos = zf.infolist()
+              if len(infos) > max_entries:
+                  refuse("more than %d entries" % max_entries)
+              seen = set()
+              for info in infos:
+                  entry = info.filename
+                  if entry in seen:
+                      refuse("duplicate entry " + repr(entry))
+                  seen.add(entry)
+                  parts = entry.split("/")
+                  if entry.startswith("/") or "\\" in entry or "\x00" in entry or ".." in parts or ":" in parts[0]:
+                      refuse("unsafe entry name " + repr(entry))
+                  mode = info.external_attr >> 16
+                  if stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR):
+                      refuse("entry is not a plain file: " + repr(entry))
+              files = [i for i in infos if not i.is_dir()]
+              if [i.filename for i in files] != [expected]:
+                  refuse("expected exactly one file, " + expected)
+              if files[0].file_size > cap:
+                  refuse("expanded size over the cap")
+              os.makedirs(dest)
+              written = 0
+              with zf.open(files[0]) as src, open(os.path.join(dest, expected), "xb") as dst:
+                  for chunk in iter(lambda: src.read(1 << 20), b""):
+                      written += len(chunk)
+                      if written > cap:
+                          refuse("expanded size over the cap")
+                      dst.write(chunk)
+          PY
+          done <<<"$plan"
+
+          # An image archive is untrusted bytes: no tool is given it. The python below lays
+          # its entries out itself, as plain files with exact names, into a directory that
+          # did not exist, and skopeo only ever reads that directory. skopeo reads oci-layout,
+          # index.json, the manifest blobs index.json names, and the blobs those reference;
+          # the python proves that set holds one manifest and no descriptor with a `urls`
+          # field, since skopeo fetches a foreign layer from any URL its descriptor names.
+          mkdir "$dest/oci"
+          names=$(cfg '.services[].name')
+          while IFS= read -r svc; do
+            [ -n "$svc" ] || continue
+            tar="$dest/preview-image-$svc/$svc.tar"
+            if [ ! -f "$tar" ]; then
+              case ", $missing, " in *", $svc, "*) continue ;; esac
+              fatal "no image archive for $svc"
+            fi
+            python3 -I - "$tar" "$dest/oci/$svc" "$svc" "$ARTIFACT_MAX_BYTES" "$OCI_MAX_ENTRIES" <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import sys
+          import tarfile
+
+          tar_path, dest, svc, cap, max_entries = sys.argv[1:6]
+          cap, max_entries = int(cap), int(max_entries)
+          FILES = ("oci-layout", "index.json")
+          DIRS = ("blobs", "blobs/sha256")
+          BLOB = re.compile(r"blobs/sha256/([0-9a-f]{64})")
+
+
+          def refuse(why):
+              sys.exit("::error::image archive of %s refused: %s" % (svc, why))
+
+
+          MAX_JSON = 4 << 20
+          DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
+
+
+          def read_json(root, digest, what):
+              found = DIGEST.fullmatch(digest) if isinstance(digest, str) else None
+              if not found:
+                  refuse("%s has no sha256 digest" % what)
+              path = os.path.join(root, "blobs", "sha256", found.group(1))
+              if not os.path.isfile(path) or os.path.getsize(path) > MAX_JSON:
+                  refuse("%s blob is missing or over %d bytes" % (what, MAX_JSON))
+              try:
+                  with open(path, "rb") as fh:
+                      return json.loads(fh.read())
+              except ValueError:
+                  refuse("%s blob is not JSON" % what)
+
+
+          def check_descriptor(d, what):
+              if not isinstance(d, dict):
+                  refuse("%s is not a descriptor" % what)
+              if d.get("urls"):
+                  refuse("%s carries urls (a foreign layer)" % what)
+
+
+          def check_manifests(root, doc, what, depth=0):
+              """doc is an index or a manifest; every descriptor it holds is checked, nested indexes followed."""
+              if not isinstance(doc, dict):
+                  refuse("%s is not an object" % what)
+              kids = doc.get("manifests") or []
+              if not isinstance(kids, list) or len(kids) > 1 or depth > 2:
+                  refuse("%s names more than one manifest, or nests too deep" % what)
+              for d in kids:
+                  check_descriptor(d, what + " manifest")
+                  check_manifests(root, read_json(root, d.get("digest"), what + " manifest"), "manifest", depth + 1)
+              if "config" in doc:
+                  check_descriptor(doc["config"], "config")
+              layers = doc.get("layers") or []
+              if not isinstance(layers, list):
+                  refuse("layers is not a list")
+              for d in layers:
+                  check_descriptor(d, "layer")
+
+
+          listed, total, entries = set(), 0, []
+          try:
+              with tarfile.open(tar_path, "r:") as tf:
+                  for m in tf:
+                      if len(entries) >= max_entries:
+                          refuse("more than %d entries" % max_entries)
+                      entries.append(m)
+                      entry = m.name
+                      parts = entry.split("/")
+                      if entry.startswith("/") or ".." in parts or "\\" in entry or "\x00" in entry:
+                          refuse("unsafe entry name " + repr(entry))
+                      if m.sparse is not None or any(k.startswith("GNU.sparse") for k in m.pax_headers):
+                          refuse("sparse entry " + repr(entry))
+                      if entry in listed:
+                          refuse("duplicate entry " + repr(entry))
+                      listed.add(entry)
+                      if m.type == tarfile.DIRTYPE:
+                          if entry not in DIRS:
+                              refuse("unexpected directory " + repr(entry))
+                      elif m.type in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                          if entry not in FILES and not BLOB.fullmatch(entry):
+                              refuse("unexpected file name " + repr(entry))
+                          total += m.size
+                          if total > cap:
+                              refuse("expanded size over the cap")
+                      else:
+                          refuse("entry is not a plain file or directory: " + repr(entry))
+                  if not all(f in listed for f in FILES):
+                      refuse("oci-layout or index.json is missing")
+                  os.makedirs(dest)
+                  for m in entries:
+                      path = os.path.join(dest, m.name)
+                      if m.type == tarfile.DIRTYPE:
+                          os.makedirs(path, exist_ok=True)
+                          continue
+                      os.makedirs(os.path.dirname(path), exist_ok=True)
+                      sha = hashlib.sha256()
+                      with tf.extractfile(m) as src, open(path, "xb") as dst:
+                          for chunk in iter(lambda: src.read(1 << 20), b""):
+                              sha.update(chunk)
+                              dst.write(chunk)
+                      blob = BLOB.fullmatch(m.name)
+                      if blob and blob.group(1) != sha.hexdigest():
+                          refuse("blob %s does not hash to its name" % m.name)
+          except (tarfile.TarError, OSError, EOFError) as exc:
+              refuse("not a readable archive (%s)" % exc.__class__.__name__)
+          try:
+              with open(os.path.join(dest, "index.json"), "rb") as fh:
+                  index = json.loads(fh.read(MAX_JSON + 1))
+          except (OSError, ValueError):
+              refuse("index.json is not JSON or is over %d bytes" % MAX_JSON)
+          check_manifests(dest, index, "index.json")
+          PY
+            rm -f "$tar"
+          done <<<"$names"
+          echo "ART_DIR=$dest" >> "$GITHUB_ENV"
+
+      # Every decision is made here, from the API, inside the lock. Benign
+      # refusals (closed, superseded, unlabeled, not eligible, over the soft cap)
+      # end the run green with GO=false; an inconsistency (routing, provenance)
+      # fails it.
+      - name: Decide whether to deploy
+        if: env.GO != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEON_API_KEY: ${{ secrets.PREVIEW_NEON_API_KEY }}
+        run: |
+          set -euo pipefail
+          lib="$PREVIEW_STATE/lib.sh"
+          [ "$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$lib")" = "$PREVIEW_LIB_SHA" ] || { echo "::error::the shared shell functions changed after they were written" >&2; exit 1; }
+          source "$lib"
+          meta="$ART_DIR/preview-meta/meta.json"
+          PR=$(jq -r 'if (keys == ["head_sha", "pr"]) and ((.pr | type) == "number") and ((.pr | floor) == .pr) then (.pr | tostring) else "" end' "$meta") || fatal "meta.json is not readable"
+          [[ $PR =~ ^[1-9][0-9]{0,6}$ ]] || fatal "meta.json carries no valid pull request number"
+          meta_sha=$(jq -r '.head_sha // ""' "$meta")
+          [ "$meta_sha" = "$SHA" ] || fatal "meta.json head_sha differs from the workflow run's"
+
+          # Routing: the payload names exactly one pull request, the one the metadata names and the lock is held for.
+          read -r -a payload <<<"$PAYLOAD_PRS" || true
+          [ "${#payload[@]}" -eq 1 ] || fatal "the workflow run names ${#payload[@]} pull requests, not exactly one"
+          [ "${payload[0]}" = "$PR" ] || fatal "payload pull request ${payload[0]} differs from the metadata's $PR"
+          [ "$LOCK_PR" = "$PR" ] || fatal "lock pull request $LOCK_PR differs from the metadata's $PR"
+
+          pull=$(gh api "repos/$GH_REPO/pulls/$PR") || fatal "cannot read pull request $PR"
+          verdict=$(printf '%s' "$pull" | pr_verdict) || fatal "cannot judge pull request $PR"
+          case "$verdict" in
+            ok) ;;
+            closed) stop "pull request $PR is closed; nothing to deploy" ;;
+            superseded) stop "superseded: $PR's head is no longer $SHA" ;;
+            *) stop "pull request $PR is not eligible ($verdict)" ;;
+          esac
+
+          # The same facts again from the commit's side: the API must list this pull request for this SHA.
+          listed=$(gh api --paginate --slurp "repos/$GH_REPO/commits/$SHA/pulls?per_page=100") || fatal "cannot list the pull requests of $SHA"
+          entry=$(printf '%s' "$listed" | jq -c --argjson pr "$PR" 'flatten | map(select(.number == $pr)) | first // empty') || fatal "unreadable commit pull request list"
+          [ -n "$entry" ] || fatal "commit $SHA is not part of pull request $PR"
+          [ "$(printf '%s' "$entry" | pr_verdict)" = ok ] || fatal "pull request $PR disagrees with its commit listing"
+
+          labels=$(gh api --paginate --slurp "repos/$GH_REPO/issues/$PR/labels?per_page=100") || fatal "cannot read the labels of $PR"
+          printf '%s' "$labels" | jq -e 'flatten | any(.name == "preview")' >/dev/null || stop "pull request $PR has no preview label"
+          events=$(gh api --paginate --slurp "repos/$GH_REPO/issues/$PR/events?per_page=100") || fatal "cannot read the events of $PR"
+          printf '%s' "$events" | jq -e 'flatten | map(select(.event == "labeled" and .label.name == "preview")) | last | (.actor.type == "User" and .performed_via_github_app == null)' >/dev/null \
+            || stop "the preview label was not applied by a person"
+
+          missing=$(cat "$PREVIEW_STATE/missing-images.txt") || fatal "cannot read the missing image list"
+          if [ -n "$missing" ]; then
+            upsert_comment "Preview not deployed: rebase on the default branch: this build has no image for $missing."
+            stop "the build has no image for $missing; nothing to deploy"
+          fi
+
+          [ -n "$NEON_API_KEY" ] || fatal "the Neon API key is empty"
+          NEON_PROJECT=$(cfg '.neon.project_id')
+          branches=$(neon_branches)
+          own=$(jq -r --arg n "preview/$REPO_ID/pr-$PR" 'map(select(.name == $n)) | length' <<<"$branches")
+          others=$(jq -r --arg n "preview/$REPO_ID/pr-$PR" --arg re "^preview/$REPO_ID/pr-[1-9][0-9]*\$" 'map(select((.name | test($re)) and .name != $n)) | length' <<<"$branches")
+          max=$(cfg '.max_concurrent // 5')
+          if [ "$own" = 0 ] && [ "$others" -ge "$max" ]; then
+            upsert_comment "Preview not created: $others other previews are active and the soft cap is $max. Close one, or raise \`max_concurrent\`."
+            stop "soft cap reached ($others of $max)"
+          fi
+          { echo "GO=true"; echo "PR=$PR"; } >> "$GITHUB_ENV"
+
+      # A credentials file is kept on purpose: gcloud and setup-gcloud read it,
+      # and no pull request code is present in this job to read it back.
+      - name: Authenticate to Google Cloud
+        if: env.GO == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.PREVIEW_WIF_PROVIDER }}
+          service_account: ${{ vars.PREVIEW_DEPLOYER_SA }}
+          create_credentials_file: true
+
+      - name: Set up gcloud
+        if: env.GO == 'true'
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Push the images to Artifact Registry
+        if: env.GO == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          lib="$PREVIEW_STATE/lib.sh"
+          [ "$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$lib")" = "$PREVIEW_LIB_SHA" ] || { echo "::error::the shared shell functions changed after they were written" >&2; exit 1; }
+          source "$lib"
+          recheck "the first image push"
+          skopeo --version
+          registry="$REGION-docker.pkg.dev/$PROJECT/$AR_REPO"
+          AR_TOKEN=$(gcloud auth print-access-token)
+          [ -n "$AR_TOKEN" ] || fatal "no access token"
+          echo "::add-mask::$AR_TOKEN"
+          export AR_TOKEN
+          digests="$PREVIEW_STATE/digests.tsv"
+          : > "$digests"
+          names=$(cfg '.services[].name')
+          while IFS= read -r svc; do
+            [ -n "$svc" ] || continue
+            layout="$ART_DIR/oci/$svc"
+            [ -d "$layout" ] || fatal "no image layout for $svc"
+            dest="$registry/$svc:pr-$PR-${SHA:0:8}"
+            skopeo copy --retry-times 3 --dest-creds "oauth2accesstoken:$AR_TOKEN" "oci:$layout" "docker://$dest" </dev/null
+            digest=$(skopeo inspect --creds "oauth2accesstoken:$AR_TOKEN" --format '{{.Digest}}' "docker://$dest" </dev/null)
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || fatal "unexpected digest for $svc"
+            printf '%s\t%s\n' "$svc" "$digest" >> "$digests"
+          done <<<"$names"
+
+      - name: Create the Neon branch
+        if: env.GO == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEON_API_KEY: ${{ secrets.PREVIEW_NEON_API_KEY }}
+        run: |
+          set -euo pipefail
+          lib="$PREVIEW_STATE/lib.sh"
+          [ "$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$lib")" = "$PREVIEW_LIB_SHA" ] || { echo "::error::the shared shell functions changed after they were written" >&2; exit 1; }
+          source "$lib"
+          [ -n "$NEON_API_KEY" ] || fatal "the Neon API key is empty"
+          recheck "the Neon branch is created"
+          NEON_PROJECT=$(cfg '.neon.project_id')
+          base=$(cfg '.neon.base_branch')
+          database=$(cfg '.neon.database')
+          role=$(cfg '.neon.role')
+          name="preview/$REPO_ID/pr-$PR"
+          id_re='^[A-Za-z0-9-]{1,64}$'
+
+          # A branch is trusted only after this run reset its role password and read the
+          # ready marker off it, whether this run created it or an earlier run left it:
+          # the reset and the marker check run on every path, never inferred from "created
+          # here". A branch this run created is deleted on any failure before they finish,
+          # on a failed marker check a reused one is deleted too, so no later run meets a
+          # half-prepared branch with the base's password.
+          doomed=false
+          cleanup() {
+            local rc=$?
+            trap - EXIT
+            set +e
+            if [ "$doomed" = true ]; then
+              if [ -z "$own_id" ]; then
+                own_id=$(neon_branches 2>/dev/null | jq -r --arg n "$name" 'map(select(.name == $n)) | first | .id // empty')
+              fi
+              if [[ $own_id =~ $id_re ]]; then
+                neon_api DELETE "branches/$own_id" >/dev/null 2>&1 || echo "::warning::could not delete the incomplete branch $name"
+              fi
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          trap 'exit 143' TERM INT
+
+          branches=$(neon_branches)
+          base_id=$(jq -r --arg n "$base" 'map(select(.name == $n)) | first | .id // empty' <<<"$branches")
+          [ -n "$base_id" ] || fatal "Neon base branch $base not found"
+          own_id=$(jq -r --arg n "$name" 'map(select(.name == $n)) | first | .id // empty' <<<"$branches")
+          if [ -n "$own_id" ]; then
+            [[ $own_id =~ $id_re ]] || fatal "malformed Neon branch id"
+            neon_wait_pending "$own_id"
+          else
+            doomed=true
+            body=$(jq -cn --arg n "$name" --arg p "$base_id" '{branch: {name: $n, parent_id: $p}, endpoints: [{type: "read_write"}]}')
+            created=""
+            attempt=1
+            while [ "$attempt" -le 2 ]; do
+              if created=$(neon_api POST branches "$body"); then break; fi
+              created=""
+              # A failed POST may still have created the branch: look before trying again.
+              own_id=$(neon_branches | jq -r --arg n "$name" 'map(select(.name == $n)) | first | .id // empty')
+              [ -z "$own_id" ] || break
+              attempt=$((attempt + 1))
+            done
+            if [ -n "$created" ]; then
+              own_id=$(jq -r '.branch.id // empty' <<<"$created")
+              ops=$(jq -r '[.operations[]?.id] | .[]' <<<"$created")
+              # shellcheck disable=SC2086 # operation ids, validated one by one in neon_wait
+              [ -z "$ops" ] || neon_wait $ops
+            else
+              [[ $own_id =~ $id_re ]] || fatal "could not create the Neon branch $name"
+              # Created by the POST that reported failure: whatever it still has pending finishes first.
+              neon_wait_pending "$own_id"
+            fi
+            [[ $own_id =~ $id_re ]] || fatal "could not create the Neon branch $name"
+          fi
+
+          # A new or reused branch never keeps a password this run did not set.
+          reset=$(neon_api POST "branches/$own_id/roles/$role/reset_password" '{}') || fatal "cannot reset the role password"
+          reset_ops=$(jq -r '[.operations[]?.id, .operation.id?] | map(select(. != null)) | .[]' <<<"$reset")
+          [ -n "$reset_ops" ] || fatal "reset_password returned no operation"
+          # shellcheck disable=SC2086 # operation ids, validated one by one in neon_wait
+          neon_wait $reset_ops
+
+          uri_for() { neon_api GET "connection_uri?branch_id=$own_id&database_name=$database&role_name=$role&pooled=$1" | jq -r '.uri // empty'; }
+          pooled=$(uri_for true) || fatal "cannot fetch the pooled connection URI"
+          [ -n "$pooled" ] || fatal "no pooled connection URI"
+          echo "::add-mask::$pooled"
+          direct=$(uri_for false) || fatal "cannot fetch the direct connection URI"
+          [ -n "$direct" ] || fatal "no direct connection URI"
+          echo "::add-mask::$direct"
+          umask 077
+          jq -n --arg pooled "$pooled" --arg direct "$direct" '{pooled: $pooled, direct: $direct}' > "$PREVIEW_STATE/neon-uris.json"
+
+          found=$(PGCONNECT_TIMEOUT=15 psql "$direct" -tAc 'select 1 from _preview.ready' 2>/dev/null) || found=""
+          if [ "$(printf '%s' "$found" | tr -d '[:space:]')" != 1 ]; then
+            doomed=true
+            fatal "the ready marker is missing on $name; it is deleted. Prepare the base branch $base and re-run"
+          fi
+          doomed=false
+
+      - name: Deploy the Cloud Run services
+        if: env.GO == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          lib="$PREVIEW_STATE/lib.sh"
+          [ "$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$lib")" = "$PREVIEW_LIB_SHA" ] || { echo "::error::the shared shell functions changed after they were written" >&2; exit 1; }
+          source "$lib"
+          recheck "the Cloud Run deploy"
+          registry="$REGION-docker.pkg.dev/$PROJECT/$AR_REPO"
+          digests="$PREVIEW_STATE/digests.tsv"
+          uris="$PREVIEW_STATE/neon-uris.json"
+          pooled=$(jq -r '.pooled' "$uris")
+          direct=$(jq -r '.direct' "$uris")
+          for uri in "$pooled" "$direct"; do
+            case "$uri" in *'##'*|*'#') fatal "a connection URI contains the ## delimiter or ends in #" ;; esac
+          done
+          deployed="$PREVIEW_STATE/urls.tsv"
+          : > "$deployed"
+          env_re='^[A-Za-z_][A-Za-z0-9_]{0,127}$'
+          secret_re='^preview-[a-z0-9-]{1,240}$'
+          sep='##'
+          DEFAULT_CPU=1
+          DEFAULT_MEMORY=512Mi
+          DEFAULT_PORT=8080
+          count=$(cfg '.services | length')
+          i=0
+          while [ "$i" -lt "$count" ]; do
+            svc=$(cfg ".services[$i].name")
+            name="$svc-pr-$PR"
+            digest=$(awk -F'\t' -v s="$svc" '$1 == s { print $2 }' "$digests")
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || fatal "no pushed digest for $svc"
+            own_url="https://$name-$PROJECT_NUMBER.$REGION.run.app"
+            env_string=$(printf '%s' "$PREVIEW_CONFIG" | jq -r --argjson i "$i" --arg pr "$PR" --arg own "$own_url" \
+              --arg pooled "$pooled" --arg direct "$direct" --rawfile urls "$deployed" '
+              . as $c | $c.services[$i] as $s
+              | ($urls | split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries) as $up
+              | ((($c.env // {}) + ($s.env // {})) | to_entries | map([.key, .value]))
+                + (($s.self_url_env // []) | map([., $own]))
+                + (if ($s.database // false) then
+                    [[($c.neon.database_url_env // "DATABASE_URL"), $pooled]]
+                    + (if ($c.neon.direct_url_env // null) != null then [[$c.neon.direct_url_env, $direct]] else [] end)
+                  else [] end)
+                + [$c.services[:$i][] | select(.url_env != null) | [.url_env, $up[.name]]]
+                + [["PREVIEW_PR", $pr]]
+              | map(.[0] + "=" + .[1]) | join("##")') || fatal "cannot compose the environment of $svc"
+
+            secrets=""
+            rows=$(cfg ".services[$i].secrets // {} | to_entries[] | [.key, .value] | @tsv")
+            while IFS=$'\t' read -r env_name secret_id; do
+              [ -n "$env_name" ] || continue
+              [[ $env_name =~ $env_re ]] || fatal "malformed secret environment name"
+              [[ $secret_id =~ $secret_re ]] || fatal "secret id $secret_id does not start with preview-"
+              secrets="${secrets:+$secrets$sep}$env_name=$secret_id:latest"
+            done <<<"$rows"
+
+            max=$(cfg ".services[$i].max_instances // 1")
+            args=(gcloud run deploy "$name" --project "$PROJECT" --region "$REGION"
+              --image "$registry/$svc@$digest" --service-account "$RUNTIME_SA"
+              --min-instances 0 --max-instances "$max"
+              --labels "managed-by=oss-skeleton-preview,preview-pr=$PR" --quiet)
+            cpu=$(cfg ".services[$i].cpu // empty")
+            memory=$(cfg ".services[$i].memory // empty")
+            port=$(cfg ".services[$i].port // empty")
+            # An absent field is passed as the fresh-deploy default, so an existing service is reset to it.
+            args+=(--cpu "${cpu:-$DEFAULT_CPU}" --memory "${memory:-$DEFAULT_MEMORY}" --port "${port:-$DEFAULT_PORT}")
+            public=$(cfg ".services[$i].public // false")
+            if [ "$public" = true ]; then args+=(--allow-unauthenticated); else args+=(--no-allow-unauthenticated); fi
+            args+=(--set-env-vars "^##^$env_string")
+            if [ -n "$secrets" ]; then args+=(--set-secrets "^##^$secrets"); else args+=(--clear-secrets); fi
+            "${args[@]}"
+
+            url=$(gcloud run services describe "$name" --project "$PROJECT" --region "$REGION" --format='value(status.url)')
+            [[ $url =~ ^https://[a-z0-9.-]+$ ]] || fatal "unexpected status.url for $name"
+            [ "$url" = "$own_url" ] || echo "::warning::$name answers at $url, not the URL baked at build time ($own_url)"
+            printf '%s\t%s\n' "$svc" "$url" >> "$deployed"
+            if [ "$public" != true ]; then
+              gcloud run services add-iam-policy-binding "$name" --project "$PROJECT" --region "$REGION" \
+                --member "serviceAccount:$RUNTIME_SA" --role roles/run.invoker --quiet
+            fi
+            i=$((i + 1))
+          done
+
+      - name: Comment the preview URLs
+        if: env.GO == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          lib="$PREVIEW_STATE/lib.sh"
+          [ "$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$lib")" = "$PREVIEW_LIB_SHA" ] || { echo "::error::the shared shell functions changed after they were written" >&2; exit 1; }
+          source "$lib"
+          now=$(pr_current)
+          case "$now" in
+            ok) ;;
+            unlabeled) upsert_comment "Preview label removed during the deploy; the services stay until the pull request closes."; exit 0 ;;
+            *) echo "pull request is $now; a newer run owns the comment"; exit 0 ;;
+          esac
+          base=$(cfg '.neon.base_branch')
+          body="### Preview of \`${SHA:0:8}\`"$'\n\n'"| service | URL |"$'\n'"| --- | --- |"
+          while IFS=$'\t' read -r svc url; do
+            [ -n "$svc" ] || continue
+            body="$body"$'\n'"| $svc | $url |"
+          done < "$PREVIEW_STATE/urls.tsv"
+          body="$body"$'\n\n'"Database: \`preview/$REPO_ID/pr-$PR\` (demo data from \`$base\`)."
+          upsert_comment "$body"
+
+      - name: Comment the failure
+        if: failure() && env.GO == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          lib="$PREVIEW_STATE/lib.sh"
+          [ "$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$lib")" = "$PREVIEW_LIB_SHA" ] || { echo "::error::the shared shell functions changed after they were written" >&2; exit 1; }
+          source "$lib"
+          upsert_comment "Preview deploy failed: $RUN_URL"

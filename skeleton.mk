@@ -202,6 +202,9 @@ HARNESS_SUITES = \
 	"bash .github/scripts/harness-linux.test.sh" \
 	"bash .github/scripts/run-parallel.test.sh" \
 	"bash .github/scripts/workflows.test.sh" \
+	"bash .github/scripts/preview-workflows.test.sh" \
+	"bash .github/scripts/preview-lifecycle.test.sh" \
+	"bash .github/scripts/preview-terraform.test.sh" \
 	"bash .github/scripts/skeleton-mk.test.sh" \
 	"bash .github/scripts/project-fields.test.sh" \
 	"bash .github/scripts/spec-audit.test.sh" \

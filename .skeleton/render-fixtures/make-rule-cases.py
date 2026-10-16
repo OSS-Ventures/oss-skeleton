@@ -2,6 +2,7 @@
 # Regenerates invalid/, allowed/ and rules.tsv beside it: one blocking config
 # per schema refusal and the nearest config that must keep rendering.
 # Run: python3 .skeleton/render-fixtures/make-rule-cases.py .skeleton/render-fixtures
+import copy
 import json
 import os
 import sys
@@ -223,6 +224,202 @@ for rule, bad, near in (("shard-target-path", "web/lint", "web.lint"), ("shard-t
 add("shard-target-all", "shards[1].targets[0]: `all` is refused", shards(shard("a", "lint"), shard("b", "all")), shards(shard("a", "lint"), shard("b", "all2")))
 add("shard-target-duplicate-in-shard", "shards[0].targets[1]: `lint` is already listed in shards[0].targets", shards(shard("a", "lint", "lint")), shards(shard("a", "lint", "Lint")))
 add("shard-target-duplicate-across", "shards[1].targets[0]: `lint` is already listed in shards[0].targets", shards(shard("a", "lint"), shard("b", "lint")), shards(shard("a", "lint"), shard("b", "lint2")))
+
+# --- preview: every refusal beside the nearest config that must keep validating ----
+RESERVED = ("PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION", "PREVIEW_PR")
+def pv_neon():
+    return {"project_id": "app-prod", "base_branch": "preview-base-g1", "database": "app", "role": "app_owner"}
+def pv_service(**kw):
+    s = {"name": "api", "context": "."}
+    s.update(kw)
+    return s
+def pv(preview=None, **top):
+    c = base()
+    c["preview"] = {"neon": pv_neon(), "env": {}, "services": [pv_service()]}
+    c["preview"].update(preview or {})
+    c.update(top)
+    return c
+def pv_add(rule, frag, bad, good):
+    add("preview-" + rule, frag, bad, good)
+
+S0 = "preview.services[0]"
+pv_add("not-object", "preview: must be an object", dict(base(), preview=[]), pv())
+c = pv()
+c["preview"]["extra"] = 1
+pv_add("unknown-key", "preview: unknown key `extra`", c, pv())
+for key in ("neon", "env", "services"):
+    c = pv()
+    del c["preview"][key]
+    pv_add(key + "-missing", "preview: `%s` is required" % key, c, pv())
+def pv_top(key, bad, good):
+    return [dict(pv(), preview=dict(pv()["preview"], **{key: v})) for v in (bad, good)]
+pv_add("max-concurrent-zero", "preview.max_concurrent: must be between 1 and 20", *pv_top("max_concurrent", 0, 1))
+pv_add("max-concurrent-high", "preview.max_concurrent: must be between 1 and 20", *pv_top("max_concurrent", 21, 20))
+pv_add("max-concurrent-bool", "preview.max_concurrent: must be an integer", *pv_top("max_concurrent", True, 5))
+pv_add("max-concurrent-string", "preview.max_concurrent: must be an integer", *pv_top("max_concurrent", "5", 5))
+pv_add("services-empty", "preview.services: must hold between 1 and 8 services", *pv_top("services", [], [pv_service()]))
+pv_add("services-not-list", "preview.services: must be a list", *pv_top("services", {}, [pv_service()]))
+pv_add("services-too-many", "preview.services: must hold between 1 and 8 services",
+       *pv_top("services", [pv_service(name="s%d" % i) for i in range(9)], [pv_service(name="s%d" % i) for i in range(8)]))
+pv_add("service-not-object", "preview.services[0]: must be an object", *pv_top("services", ["api"], [pv_service()]))
+pv_add("service-unknown-key", "preview.services[0]: unknown key `replicas`", *pv_top("services", [pv_service(replicas=1)], [pv_service()]))
+pv_add("service-name-missing", "preview.services[0]: `name` is required", *pv_top("services", [{"context": "."}], [pv_service()]))
+pv_add("service-context-missing", "preview.services[0]: `context` is required", *pv_top("services", [{"name": "api"}], [pv_service()]))
+
+# neon
+def pv_neon_with(**kw):
+    return [dict(pv(), preview=dict(pv()["preview"], neon=dict(pv_neon(), **v))) for v in kw["pair"]]
+def neon_case(rule, frag, bad, good):
+    pv_add(rule, frag, *pv_neon_with(pair=(bad, good)))
+pv_add("neon-not-object", "preview.neon: must be an object", *pv_top("neon", [], pv_neon()))
+neon_case("neon-unknown-key", "preview.neon: unknown key `branch`", {"branch": "x"}, {})
+c = pv()
+del c["preview"]["neon"]["role"]
+pv_add("neon-role-missing", "preview.neon: `role` is required", c, pv())
+neon_case("neon-project-id", "preview.neon.project_id: 'App_Prod' is refused: [a-z0-9-]{1,60}", {"project_id": "App_Prod"}, {"project_id": "app-prod"})
+neon_case("neon-branch-prefix", "preview.neon.base_branch: 'preview/pr-1' is refused: `preview/` names the branches a pull request owns",
+          {"base_branch": "preview/pr-1"}, {"base_branch": "preview-pr-1"})
+neon_case("neon-branch-leading-dash", "preview.neon.base_branch: '-main' is refused: a leading `-` would read as an option", {"base_branch": "-main"}, {"base_branch": "main-1"})
+neon_case("neon-branch-dot", "preview.neon.base_branch: '.' is refused: a dot-only name", {"base_branch": "."}, {"base_branch": ".a"})
+neon_case("neon-branch-dotdot", "preview.neon.base_branch: '..' is refused: a dot-only name", {"base_branch": ".."}, {"base_branch": "a.."})
+neon_case("neon-branch-slash", "preview.neon.base_branch: 'a/b' is refused: [A-Za-z0-9._-]{1,63}", {"base_branch": "a/b"}, {"base_branch": "a.b"})
+neon_case("neon-branch-long", "preview.neon.base_branch: '%s' is refused: [A-Za-z0-9._-]{1,63}" % ("b" * 64),
+          {"base_branch": "b" * 64}, {"base_branch": "b" * 63})
+neon_case("neon-database", "preview.neon.database: '1app' is refused: [A-Za-z_][A-Za-z0-9_]{0,62}", {"database": "1app"}, {"database": "_app"})
+neon_case("neon-role", "preview.neon.role: 'app-owner' is refused: [A-Za-z_][A-Za-z0-9_]{0,62}", {"role": "app-owner"}, {"role": "app_owner"})
+neon_case("neon-url-env", "preview.neon.database_url_env: 'db-url' is refused: an environment name is",
+          {"database_url_env": "db-url"}, {"database_url_env": "DB_URL"})
+neon_case("neon-url-env-reserved", "preview.neon.direct_url_env: `PORT` is reserved", {"direct_url_env": "PORT"}, {"direct_url_env": "DIRECT_URL"})
+neon_case("neon-url-env-same", "preview.neon.direct_url_env: must differ from `database_url_env`",
+          {"direct_url_env": "DATABASE_URL"}, {"direct_url_env": "DIRECT_DATABASE_URL"})
+neon_case("neon-heading", "preview.neon.project_id: `##` is refused", {"project_id": "a##b"}, {"project_id": "a-b"})
+
+# env
+def env_case(rule, frag, bad, good):
+    pv_add(rule, frag, *pv_top("env", bad, good))
+env_case("env-not-object", "preview.env: must be an object", [], {})
+env_case("env-value-not-string", "preview.env.LEVEL: must be a string", {"LEVEL": 1}, {"LEVEL": "1"})
+env_case("env-name-invalid", "preview.env.1LEVEL: '1LEVEL' is refused: an environment name is", {"1LEVEL": "x"}, {"LEVEL": "x"})
+for name in RESERVED:
+    env_case("env-reserved-" + name.lower().replace("_", "-"), "preview.env.%s: `%s` is reserved" % (name, name), {name: "x"}, {name + "_X": "x"})
+env_case("env-secret-looking", "preview.env.MAIL_API_KEY: `MAIL_API_KEY` looks like a secret: a literal is public repo data, use `secrets`",
+         {"MAIL_API_KEY": "x"}, {"MAIL_KEY_ID": "x"})
+env_case("env-secret-looking-case", "preview.env.db_password: `db_password` looks like a secret: a literal is public repo data, use `secrets`",
+         {"db_password": "x"}, {"LOG_LEVEL": "x"})
+env_case("env-secret-looking-pass", "preview.env.DB_PASS: `DB_PASS` looks like a secret: a literal is public repo data, use `secrets`",
+         {"DB_PASS": "x"}, {"DB_PATH": "x"})
+env_case("env-secret-looking-dsn", "preview.env.SENTRY_DSN: `SENTRY_DSN` looks like a secret: a literal is public repo data, use `secrets`",
+         {"SENTRY_DSN": "x"}, {"SENTRY_ID": "x"})
+env_case("env-trailing-hash", "preview.env.NOTE: a value ending in `#` is refused: it is joined into gcloud's `^##^`-delimited env list",
+         {"NOTE": "x#"}, {"NOTE": "a # b"})
+env_case("env-heading", "preview.env.NOTE: `##` is refused", {"NOTE": "a ## b"}, {"NOTE": "a # b"})
+env_case("env-expression", "preview.env.NOTE: `${{` is refused", {"NOTE": "${{ secrets.X }}"}, {"NOTE": "$ {{ x }}"})
+env_case("env-marker", "preview.env.NOTE: `oss-skeleton:insert` is refused", {"NOTE": "oss-skeleton:insert"}, {"NOTE": "oss-skeleton"})
+env_case("env-control", "preview.env.NOTE: control character U+0001 is refused", {"NOTE": "\u0001"}, {"NOTE": "x"})
+
+# services
+def svc_case(rule, frag, bad, good):
+    pv_add(rule, frag, *pv_top("services", [pv_service(**bad)], [pv_service(**good)]))
+for rule, name, frag in (("name-case", "Api", "a service name is lowercase words joined by `-`"),
+                         ("name-trailing-dash", "api-", "a service name is lowercase words joined by `-`"),
+                         ("name-leading-digit", "1api", "a service name is lowercase words joined by `-`")):
+    svc_case("service-" + rule, "%s.name: %r is refused: %s" % (S0, name, frag), {"name": name}, {"name": "api"})
+svc_case("service-name-long", "%s.name: '%s' is refused: at most 30 characters" % (S0, "a" * 31), {"name": "a" * 31}, {"name": "a" * 30})
+svc_case("service-name-pr-segment", "%s.name: 'web-pr' is refused: a `pr` segment" % S0, {"name": "web-pr"}, {"name": "web-prx"})
+pv_add("service-name-duplicate", "preview.services[1].name: 'api' is refused: service names are unique",
+       *pv_top("services", [pv_service(), pv_service()], [pv_service(), pv_service(name="web")]))
+svc_case("service-context-absolute", "%s.context: `context` must be relative: no leading `/`" % S0, {"context": "/src"}, {"context": "src"})
+svc_case("service-context-dotdot", "%s.context: `context` segment '..' is refused" % S0, {"context": "a/../b"}, {"context": "a/b"})
+svc_case("service-dockerfile-dotdot", "%s.dockerfile: `dockerfile` segment '..' is refused" % S0, {"dockerfile": "../Dockerfile"}, {"dockerfile": "docker/Dockerfile"})
+svc_case("service-dockerfile-absolute", "%s.dockerfile: `dockerfile` must be relative" % S0, {"dockerfile": "/Dockerfile"}, {"dockerfile": "Dockerfile"})
+svc_case("service-env-trailing-hash", "%s.env.NOTE: a value ending in `#` is refused" % S0, {"env": {"NOTE": "x#"}}, {"env": {"NOTE": "a # b"}})
+svc_case("service-env-secret-looking-pass", "%s.env.DB_PASS: `DB_PASS` looks like a secret" % S0, {"env": {"DB_PASS": "x"}}, {"env": {"LOG_LEVEL": "x"}})
+svc_case("service-env-secret-looking-dsn", "%s.env.SENTRY_DSN: `SENTRY_DSN` looks like a secret" % S0, {"env": {"SENTRY_DSN": "x"}}, {"env": {"LOG_LEVEL": "x"}})
+for field, good in (("context", "src"), ("dockerfile", "Dockerfile")):
+    svc_case("service-%s-leading-dot-slash" % field, "%s.%s: `%s` './a' is refused: write the canonical path, no leading `./`" % (S0, field, field), {field: "./a"}, {field: "a"})
+    svc_case("service-%s-empty-segment" % field, "%s.%s: `%s` segment '' is refused" % (S0, field, field), {field: "a//b"}, {field: "a/b"})
+    svc_case("service-%s-trailing-slash" % field, "%s.%s: `%s` segment '' is refused" % (S0, field, field), {field: "a/"}, {field: "a"})
+    svc_case("service-%s-backslash" % field, "%s.%s: `%s` segment 'a\\\\b' is refused" % (S0, field, field), {field: "a\\b"}, {field: "a_b"})
+    svc_case("service-%s-leading-dash" % field, "%s.%s: `%s` '-a' is refused: a leading `-` would read as an option" % (S0, field, field), {field: "-a"}, {field: "a-b"})
+svc_case("service-dockerfile-dot", "%s.dockerfile: `dockerfile` segment '.' is refused" % S0, {"dockerfile": "."}, {"dockerfile": ".dockerfile"})
+svc_case("service-target-leading-dash", "%s.target: '-x' is refused: a build stage name" % S0, {"target": "-x"}, {"target": "x-y"})
+svc_case("service-context-heading", "%s.context: `##` is refused" % S0, {"context": "a##b"}, {"context": "a-b"})
+svc_case("service-target", "%s.target: '1x' is refused: a build stage name" % S0, {"target": "1x"}, {"target": "runtime"})
+svc_case("service-port-zero", "%s.port: must be between 1 and 65535" % S0, {"port": 0}, {"port": 8080})
+svc_case("service-port-string", "%s.port: must be an integer" % S0, {"port": "8080"}, {"port": 8080})
+svc_case("service-public-string", "%s.public: must be a boolean" % S0, {"public": "yes"}, {"public": True})
+svc_case("service-database-int", "%s.database: must be a boolean" % S0, {"database": 1}, {"database": True})
+svc_case("service-max-instances", "%s.max_instances: must be between 1 and 5" % S0, {"max_instances": 6}, {"max_instances": 5})
+svc_case("service-cpu", "%s.cpu: '0' is refused: cpu is" % S0, {"cpu": "0"}, {"cpu": "1"})
+svc_case("service-cpu-fractional", "%s.cpu: '0.5' is refused: cpu is" % S0, {"cpu": "0.5"}, {"cpu": "2"})
+svc_case("service-cpu-three", "%s.cpu: '3' is refused: cpu is" % S0, {"cpu": "3"}, {"cpu": "4", "memory": "2Gi"})
+svc_case("service-cpu-nine", "%s.cpu: '9' is refused: cpu is" % S0, {"cpu": "9"}, {"cpu": "8", "memory": "4Gi"})
+svc_case("service-memory", "%s.memory: '512' is refused: memory is" % S0, {"memory": "512"}, {"memory": "512Mi"})
+svc_case("service-memory-gi", "%s.memory: '5Gi' is refused: memory at cpu 1 is 512Mi to 4096Mi" % S0, {"memory": "5Gi"}, {"memory": "4Gi"})
+svc_case("service-memory-low", "%s.memory: '256Mi' is refused: memory at cpu 1 is 512Mi to 4096Mi" % S0, {"memory": "256Mi"}, {"memory": "512Mi"})
+svc_case("service-memory-cpu4-low", "%s.memory: '1Gi' is refused: memory at cpu 4 is 2048Mi to 16384Mi" % S0, {"cpu": "4", "memory": "1Gi"}, {"cpu": "4", "memory": "2Gi"})
+svc_case("service-memory-cpu6-low", "%s.memory: '3Gi' is refused: memory at cpu 6 is 4096Mi to 24576Mi" % S0, {"cpu": "6", "memory": "3Gi"}, {"cpu": "6", "memory": "4Gi"})
+svc_case("service-memory-cpu8-high", "%s.memory: '33Gi' is refused: memory at cpu 8 is 4096Mi to 32768Mi" % S0, {"cpu": "8", "memory": "33Gi"}, {"cpu": "8", "memory": "32Gi"})
+svc_case("service-cpu8-default-memory", "%s.memory: '512Mi' is refused: memory at cpu 8 is 4096Mi to 32768Mi" % S0, {"cpu": "8"}, {"cpu": "8", "memory": "4Gi"})
+svc_case("service-secret-id", "%s.secrets.API_KEY: 'db-pass' is refused: a secret id is" % S0, {"secrets": {"API_KEY": "db-pass"}}, {"secrets": {"API_KEY": "preview-db-pass"}})
+svc_case("service-secret-id-case", "%s.secrets.API_KEY: 'preview-Db' is refused: a secret id is" % S0, {"secrets": {"API_KEY": "preview-Db"}}, {"secrets": {"API_KEY": "preview-db"}})
+svc_case("service-secret-name", "%s.secrets.PORT: `PORT` is reserved" % S0, {"secrets": {"PORT": "preview-x"}}, {"secrets": {"PORT_X": "preview-x"}})
+svc_case("service-env-secret-looking", "%s.env.API_TOKEN: `API_TOKEN` looks like a secret: a literal is public repo data, use `secrets`" % S0,
+         {"env": {"API_TOKEN": "x"}}, {"secrets": {"API_TOKEN": "preview-token"}})
+svc_case("service-env-reserved", "%s.env.K_SERVICE: `K_SERVICE` is reserved" % S0, {"env": {"K_SERVICE": "x"}}, {"env": {"K_SERVICES": "x"}})
+svc_case("service-url-env-reserved", "%s.url_env: `PREVIEW_PR` is reserved" % S0, {"url_env": "PREVIEW_PR"}, {"url_env": "API_URL"})
+svc_case("service-self-url-not-list", "%s.self_url_env: must be a list" % S0, {"self_url_env": "APP_URL"}, {"self_url_env": ["APP_URL"]})
+svc_case("service-self-url-reserved", "%s.self_url_env[1]: `K_REVISION` is reserved" % S0, {"self_url_env": ["APP_URL", "K_REVISION"]}, {"self_url_env": ["APP_URL", "SITE_URL"]})
+svc_case("service-build-arg-unknown-service", "%s.url_build_args.VITE_API_URL: 'ghost' is not a listed service" % S0,
+         {"url_build_args": {"VITE_API_URL": "ghost"}}, {"url_build_args": {"VITE_API_URL": "api"}})
+svc_case("service-build-arg-key", "%s.url_build_args.1X: '1X' is refused: a build argument is" % S0, {"url_build_args": {"1X": "api"}}, {"url_build_args": {"X1": "api"}})
+svc_case("service-build-arg-heading", "%s.url_build_args.X: `##` is refused" % S0, {"url_build_args": {"X": "a##"}}, {"url_build_args": {"X": "api"}})
+
+# env-name uniqueness: a refusal, never a precedence
+DUP = "set by both %s and %s: names are unique per service, and no source takes precedence"
+pv_add("dup-preview-env-service-env", "%s: env name `LEVEL` is " % S0 + DUP % ("preview.env", S0 + ".env"),
+       *[dict(pv(), preview=dict(pv()["preview"], env={"LEVEL": "1"}, services=[pv_service(env=e)])) for e in ({"LEVEL": "2"}, {"OTHER": "2"})])
+pv_add("dup-env-secret", "%s: env name `LEVEL` is " % S0 + DUP % (S0 + ".env", S0 + ".secrets"),
+       *pv_top("services", [pv_service(env={"LEVEL": "1"}, secrets={"LEVEL": "preview-l"})], [pv_service(env={"LEVEL": "1"}, secrets={"LEVELS": "preview-l"})]))
+pv_add("dup-secret-self-url", "%s: env name `APP_URL` is " % S0 + DUP % (S0 + ".secrets", S0 + ".self_url_env"),
+       *pv_top("services", [pv_service(secrets={"APP_URL": "preview-u"}, self_url_env=["APP_URL"])], [pv_service(secrets={"APP_URL": "preview-u"}, self_url_env=["SITE_URL"])]))
+pv_add("dup-self-url-twice", "%s: env name `APP_URL` is " % S0 + DUP % (S0 + ".self_url_env", S0 + ".self_url_env"),
+       *pv_top("services", [pv_service(self_url_env=["APP_URL", "APP_URL"])], [pv_service(self_url_env=["APP_URL", "SITE_URL"])]))
+pv_add("dup-database-url", "%s: env name `DATABASE_URL` is " % S0 + DUP % (S0 + ".env", "`database: true`"),
+       *pv_top("services", [pv_service(database=True, env={"DATABASE_URL": "x"})], [pv_service(database=False, env={"DATABASE_URL": "x"})]))
+c_bad = pv()
+c_bad["preview"]["neon"]["direct_url_env"] = "DIRECT_URL"
+c_bad["preview"]["services"] = [pv_service(database=True, secrets={"DIRECT_URL": "preview-d"})]
+c_good = copy.deepcopy(c_bad)
+c_good["preview"]["services"][0]["secrets"] = {"DIRECT": "preview-d"}
+pv_add("dup-direct-url", "%s: env name `DIRECT_URL` is set by both %s and `database: true`" % (S0, S0 + ".secrets"), c_bad, c_good)
+pv_add("dup-earlier-url-env", "preview.services[1]: env name `API_URL` is " + DUP % ("preview.env", "the `url_env` of `api`"),
+       *[dict(pv(), preview=dict(pv()["preview"], env={"API_URL": "x"} if bad else {}, services=[pv_service(url_env="API_URL"), pv_service(name="web")])) for bad in (True, False)])
+pv_add("dup-earlier-url-env-service", "preview.services[1]: env name `API_URL` is " + DUP % ("preview.services[1].env", "the `url_env` of `api`"),
+       *pv_top("services", [pv_service(url_env="API_URL"), pv_service(name="web", env={"API_URL": "x"})],
+               [pv_service(url_env="API_URL"), pv_service(name="web", env={"OTHER": "x"})]))
+pv_add("url-env-twice", "preview.services[1].url_env: env name `API_URL` is exported by an earlier service already",
+       *pv_top("services", [pv_service(url_env="API_URL"), pv_service(name="web", url_env="API_URL")], [pv_service(url_env="API_URL"), pv_service(name="web", url_env="WEB_URL")]))
+
+# The allowed full config: every field, build arguments naming a later service and the service itself.
+def pv_full():
+    c = pv()
+    c["preview"] = {
+        "neon": {"project_id": "app-prod", "base_branch": "preview-base-g1", "database": "app", "role": "app_owner",
+                 "database_url_env": "POOLED_URL", "direct_url_env": "DIRECT_URL"},
+        "env": {"MAIL_TRANSPORT": "log", "LOG_LEVEL": "debug"},
+        "services": [
+            {"name": "api", "context": "services/api", "dockerfile": "docker/api.Dockerfile", "target": "runtime",
+             "port": 8080, "public": False, "database": True, "env": {"FEATURE_FLAGS": "all"},
+             "secrets": {"SESSION_KEY": "preview-session-key"}, "url_env": "API_URL", "self_url_env": ["APP_URL"],
+             "url_build_args": {"VITE_WEB_URL": "web"}, "max_instances": 2, "cpu": "1", "memory": "512Mi"},
+            {"name": "web", "context": ".", "port": 3000, "public": True, "url_env": "WEB_URL",
+             "url_build_args": {"VITE_API_URL": "api", "VITE_SELF_URL": "web"}, "max_instances": 5, "cpu": "2", "memory": "1Gi"}],
+        "max_concurrent": 20}
+    return c
+bad = pv_full()
+bad["preview"]["services"][1]["url_build_args"]["VITE_API_URL"] = "ghost"
+pv_add("full", "preview.services[1].url_build_args.VITE_API_URL: 'ghost' is not a listed service", bad, pv_full())
 
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):

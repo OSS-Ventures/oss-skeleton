@@ -116,3 +116,116 @@ shard-target-space	shards[0].targets[0]: 'lint types' is not a plain target name
 shard-target-all	shards[1].targets[0]: `all` is refused
 shard-target-duplicate-in-shard	shards[0].targets[1]: `lint` is already listed in shards[0].targets
 shard-target-duplicate-across	shards[1].targets[0]: `lint` is already listed in shards[0].targets
+preview-not-object	preview: must be an object
+preview-unknown-key	preview: unknown key `extra`
+preview-neon-missing	preview: `neon` is required
+preview-env-missing	preview: `env` is required
+preview-services-missing	preview: `services` is required
+preview-max-concurrent-zero	preview.max_concurrent: must be between 1 and 20
+preview-max-concurrent-high	preview.max_concurrent: must be between 1 and 20
+preview-max-concurrent-bool	preview.max_concurrent: must be an integer
+preview-max-concurrent-string	preview.max_concurrent: must be an integer
+preview-services-empty	preview.services: must hold between 1 and 8 services
+preview-services-not-list	preview.services: must be a list
+preview-services-too-many	preview.services: must hold between 1 and 8 services
+preview-service-not-object	preview.services[0]: must be an object
+preview-service-unknown-key	preview.services[0]: unknown key `replicas`
+preview-service-name-missing	preview.services[0]: `name` is required
+preview-service-context-missing	preview.services[0]: `context` is required
+preview-neon-not-object	preview.neon: must be an object
+preview-neon-unknown-key	preview.neon: unknown key `branch`
+preview-neon-role-missing	preview.neon: `role` is required
+preview-neon-project-id	preview.neon.project_id: 'App_Prod' is refused: [a-z0-9-]{1,60}
+preview-neon-branch-prefix	preview.neon.base_branch: 'preview/pr-1' is refused: `preview/` names the branches a pull request owns
+preview-neon-branch-leading-dash	preview.neon.base_branch: '-main' is refused: a leading `-` would read as an option
+preview-neon-branch-dot	preview.neon.base_branch: '.' is refused: a dot-only name
+preview-neon-branch-dotdot	preview.neon.base_branch: '..' is refused: a dot-only name
+preview-neon-branch-slash	preview.neon.base_branch: 'a/b' is refused: [A-Za-z0-9._-]{1,63}
+preview-neon-branch-long	preview.neon.base_branch: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' is refused: [A-Za-z0-9._-]{1,63}
+preview-neon-database	preview.neon.database: '1app' is refused: [A-Za-z_][A-Za-z0-9_]{0,62}
+preview-neon-role	preview.neon.role: 'app-owner' is refused: [A-Za-z_][A-Za-z0-9_]{0,62}
+preview-neon-url-env	preview.neon.database_url_env: 'db-url' is refused: an environment name is
+preview-neon-url-env-reserved	preview.neon.direct_url_env: `PORT` is reserved
+preview-neon-url-env-same	preview.neon.direct_url_env: must differ from `database_url_env`
+preview-neon-heading	preview.neon.project_id: `##` is refused
+preview-env-not-object	preview.env: must be an object
+preview-env-value-not-string	preview.env.LEVEL: must be a string
+preview-env-name-invalid	preview.env.1LEVEL: '1LEVEL' is refused: an environment name is
+preview-env-reserved-port	preview.env.PORT: `PORT` is reserved
+preview-env-reserved-k-service	preview.env.K_SERVICE: `K_SERVICE` is reserved
+preview-env-reserved-k-revision	preview.env.K_REVISION: `K_REVISION` is reserved
+preview-env-reserved-k-configuration	preview.env.K_CONFIGURATION: `K_CONFIGURATION` is reserved
+preview-env-reserved-preview-pr	preview.env.PREVIEW_PR: `PREVIEW_PR` is reserved
+preview-env-secret-looking	preview.env.MAIL_API_KEY: `MAIL_API_KEY` looks like a secret: a literal is public repo data, use `secrets`
+preview-env-secret-looking-case	preview.env.db_password: `db_password` looks like a secret: a literal is public repo data, use `secrets`
+preview-env-secret-looking-pass	preview.env.DB_PASS: `DB_PASS` looks like a secret: a literal is public repo data, use `secrets`
+preview-env-secret-looking-dsn	preview.env.SENTRY_DSN: `SENTRY_DSN` looks like a secret: a literal is public repo data, use `secrets`
+preview-env-trailing-hash	preview.env.NOTE: a value ending in `#` is refused: it is joined into gcloud's `^##^`-delimited env list
+preview-env-heading	preview.env.NOTE: `##` is refused
+preview-env-expression	preview.env.NOTE: `${{` is refused
+preview-env-marker	preview.env.NOTE: `oss-skeleton:insert` is refused
+preview-env-control	preview.env.NOTE: control character U+0001 is refused
+preview-service-name-case	preview.services[0].name: 'Api' is refused: a service name is lowercase words joined by `-`
+preview-service-name-trailing-dash	preview.services[0].name: 'api-' is refused: a service name is lowercase words joined by `-`
+preview-service-name-leading-digit	preview.services[0].name: '1api' is refused: a service name is lowercase words joined by `-`
+preview-service-name-long	preview.services[0].name: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' is refused: at most 30 characters
+preview-service-name-pr-segment	preview.services[0].name: 'web-pr' is refused: a `pr` segment
+preview-service-name-duplicate	preview.services[1].name: 'api' is refused: service names are unique
+preview-service-context-absolute	preview.services[0].context: `context` must be relative: no leading `/`
+preview-service-context-dotdot	preview.services[0].context: `context` segment '..' is refused
+preview-service-dockerfile-dotdot	preview.services[0].dockerfile: `dockerfile` segment '..' is refused
+preview-service-dockerfile-absolute	preview.services[0].dockerfile: `dockerfile` must be relative
+preview-service-env-trailing-hash	preview.services[0].env.NOTE: a value ending in `#` is refused
+preview-service-env-secret-looking-pass	preview.services[0].env.DB_PASS: `DB_PASS` looks like a secret
+preview-service-env-secret-looking-dsn	preview.services[0].env.SENTRY_DSN: `SENTRY_DSN` looks like a secret
+preview-service-context-leading-dot-slash	preview.services[0].context: `context` './a' is refused: write the canonical path, no leading `./`
+preview-service-context-empty-segment	preview.services[0].context: `context` segment '' is refused
+preview-service-context-trailing-slash	preview.services[0].context: `context` segment '' is refused
+preview-service-context-backslash	preview.services[0].context: `context` segment 'a\\b' is refused
+preview-service-context-leading-dash	preview.services[0].context: `context` '-a' is refused: a leading `-` would read as an option
+preview-service-dockerfile-leading-dot-slash	preview.services[0].dockerfile: `dockerfile` './a' is refused: write the canonical path, no leading `./`
+preview-service-dockerfile-empty-segment	preview.services[0].dockerfile: `dockerfile` segment '' is refused
+preview-service-dockerfile-trailing-slash	preview.services[0].dockerfile: `dockerfile` segment '' is refused
+preview-service-dockerfile-backslash	preview.services[0].dockerfile: `dockerfile` segment 'a\\b' is refused
+preview-service-dockerfile-leading-dash	preview.services[0].dockerfile: `dockerfile` '-a' is refused: a leading `-` would read as an option
+preview-service-dockerfile-dot	preview.services[0].dockerfile: `dockerfile` segment '.' is refused
+preview-service-target-leading-dash	preview.services[0].target: '-x' is refused: a build stage name
+preview-service-context-heading	preview.services[0].context: `##` is refused
+preview-service-target	preview.services[0].target: '1x' is refused: a build stage name
+preview-service-port-zero	preview.services[0].port: must be between 1 and 65535
+preview-service-port-string	preview.services[0].port: must be an integer
+preview-service-public-string	preview.services[0].public: must be a boolean
+preview-service-database-int	preview.services[0].database: must be a boolean
+preview-service-max-instances	preview.services[0].max_instances: must be between 1 and 5
+preview-service-cpu	preview.services[0].cpu: '0' is refused: cpu is
+preview-service-cpu-fractional	preview.services[0].cpu: '0.5' is refused: cpu is
+preview-service-cpu-three	preview.services[0].cpu: '3' is refused: cpu is
+preview-service-cpu-nine	preview.services[0].cpu: '9' is refused: cpu is
+preview-service-memory	preview.services[0].memory: '512' is refused: memory is
+preview-service-memory-gi	preview.services[0].memory: '5Gi' is refused: memory at cpu 1 is 512Mi to 4096Mi
+preview-service-memory-low	preview.services[0].memory: '256Mi' is refused: memory at cpu 1 is 512Mi to 4096Mi
+preview-service-memory-cpu4-low	preview.services[0].memory: '1Gi' is refused: memory at cpu 4 is 2048Mi to 16384Mi
+preview-service-memory-cpu6-low	preview.services[0].memory: '3Gi' is refused: memory at cpu 6 is 4096Mi to 24576Mi
+preview-service-memory-cpu8-high	preview.services[0].memory: '33Gi' is refused: memory at cpu 8 is 4096Mi to 32768Mi
+preview-service-cpu8-default-memory	preview.services[0].memory: '512Mi' is refused: memory at cpu 8 is 4096Mi to 32768Mi
+preview-service-secret-id	preview.services[0].secrets.API_KEY: 'db-pass' is refused: a secret id is
+preview-service-secret-id-case	preview.services[0].secrets.API_KEY: 'preview-Db' is refused: a secret id is
+preview-service-secret-name	preview.services[0].secrets.PORT: `PORT` is reserved
+preview-service-env-secret-looking	preview.services[0].env.API_TOKEN: `API_TOKEN` looks like a secret: a literal is public repo data, use `secrets`
+preview-service-env-reserved	preview.services[0].env.K_SERVICE: `K_SERVICE` is reserved
+preview-service-url-env-reserved	preview.services[0].url_env: `PREVIEW_PR` is reserved
+preview-service-self-url-not-list	preview.services[0].self_url_env: must be a list
+preview-service-self-url-reserved	preview.services[0].self_url_env[1]: `K_REVISION` is reserved
+preview-service-build-arg-unknown-service	preview.services[0].url_build_args.VITE_API_URL: 'ghost' is not a listed service
+preview-service-build-arg-key	preview.services[0].url_build_args.1X: '1X' is refused: a build argument is
+preview-service-build-arg-heading	preview.services[0].url_build_args.X: `##` is refused
+preview-dup-preview-env-service-env	preview.services[0]: env name `LEVEL` is set by both preview.env and preview.services[0].env: names are unique per service, and no source takes precedence
+preview-dup-env-secret	preview.services[0]: env name `LEVEL` is set by both preview.services[0].env and preview.services[0].secrets: names are unique per service, and no source takes precedence
+preview-dup-secret-self-url	preview.services[0]: env name `APP_URL` is set by both preview.services[0].secrets and preview.services[0].self_url_env: names are unique per service, and no source takes precedence
+preview-dup-self-url-twice	preview.services[0]: env name `APP_URL` is set by both preview.services[0].self_url_env and preview.services[0].self_url_env: names are unique per service, and no source takes precedence
+preview-dup-database-url	preview.services[0]: env name `DATABASE_URL` is set by both preview.services[0].env and `database: true`: names are unique per service, and no source takes precedence
+preview-dup-direct-url	preview.services[0]: env name `DIRECT_URL` is set by both preview.services[0].secrets and `database: true`
+preview-dup-earlier-url-env	preview.services[1]: env name `API_URL` is set by both preview.env and the `url_env` of `api`: names are unique per service, and no source takes precedence
+preview-dup-earlier-url-env-service	preview.services[1]: env name `API_URL` is set by both preview.services[1].env and the `url_env` of `api`: names are unique per service, and no source takes precedence
+preview-url-env-twice	preview.services[1].url_env: env name `API_URL` is exported by an earlier service already
+preview-full	preview.services[1].url_build_args.VITE_API_URL: 'ghost' is not a listed service

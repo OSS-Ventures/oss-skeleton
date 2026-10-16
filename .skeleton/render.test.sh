@@ -312,6 +312,16 @@ check "migrate: a v2 file holding shards exits 2, naming the key and the version
     '[ "$rc" -eq 2 ] && grep -qF "unknown key \`shards\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v1runs '{"version": 1, "toolchain": {"profiles": {"base": []}}, "runs_on": "ubuntu-latest"}'
 check "migrate: a v1 file holding runs_on exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`runs_on\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+PV='"preview": {"neon": {"project_id": "p", "base_branch": "main", "database": "d", "role": "r"}, "env": {}, "services": [{"name": "web", "context": "."}]}'
+V3_PREVIEW='{"version":3,"toolchain":{"profiles":{"base":[]}},'"$PV"'}'
+migrate_case v3preview "$V3_PREVIEW"
+check "migrate: a v3 file holding a valid preview comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3preview.json"'
+migrate_case v2preview '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$PV"'}'
+check "migrate: a v2 file holding a valid preview exits 2, naming the key and the version (it predates it)" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`preview\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v1preview '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$PV"'}'
+check "migrate: a v1 file holding a valid preview exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`preview\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3badshard '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}'
 check "migrate: a v3 file that does not validate exits 2, nothing passed through" '[ "$rc" -eq 2 ] && grep -qF "shards[0].targets[0]" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case cache '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'
@@ -467,6 +477,22 @@ PY
 while IFS= read -r line; do
     case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
 done < "$TMP/slots.out"
+
+# One rule, two places: the schema's CPU/memory table and the deploy workflow's
+# `memok` table (.skeleton/render_preview.py names the other as its mirror).
+python3 -I - "$ROOT" > "$TMP/mirror.out" <<'PY'
+import json, re, sys
+root = sys.argv[1]
+src = open(root + "/.skeleton/render_preview.py", encoding="utf-8").read()
+schema = eval(re.search(r"^CPU_MEMORY_MIB = (\{.*\})$", src, re.M).group(1))
+wf = open(root + "/.github/workflows/preview-deploy.yml", encoding="utf-8").read()
+deploy = json.loads(re.search(r"def memok\(\$cpu; \$mem\): \((\{.*?\})\[\$cpu\]\)", wf).group(1))
+same = {k: list(v) for k, v in schema.items()} == deploy
+print(("ok   " if same else "FAIL ") + "the schema's cpu/memory table equals preview-deploy.yml's memok table")
+PY
+while IFS= read -r line; do
+    case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
+done < "$TMP/mirror.out"
 
 echo "skeleton render: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

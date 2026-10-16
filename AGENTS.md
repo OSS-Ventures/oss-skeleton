@@ -256,6 +256,7 @@ section of this file is growing into reference material, it belongs in a doc.
 | `docs/lots.md` | The `make lot` hook contract, the lot env file, which env keys are stripped and why, a worked Postgres-per-lot example |
 | `docs/maestro.md` | Onboarding a project onto Maestro, the external publisher: what is shared, and the six steps per project |
 | `docs/agent-loop.md` | Maestro and `.maestro.yml`: the one source of the path lists, the write boundary `/specify` runs, append-only migration directories, epic mode's integrator files, closing issues after a merge, upgrading a project off the retired `agent:go` lane and what that gave up |
+| `docs/previews.md` | Per-PR previews: how a pull request gets one, the three workflows, the database contract, the `preview` block, what the trust model holds and what it does not, the first-apply runbook |
 | `docs/sync.md` | What `.skeleton/sync` writes and refuses, the lock, what `--check` holds, the `.gitignore` block, the bounds of `project.json` |
 | `docs/terraform.md` | How `tf-apply` works, what it refuses, what Terraform covers on its own, and the cleartext plans it keeps and reaps |
 
@@ -1069,9 +1070,9 @@ A plan showing changes nobody made is **drift**. Report it with the diff; do not
 quietly apply it away — the reason it drifted usually matters more than the
 drift.
 
-Anything deliberately left unmanaged (per-PR preview environments are the common
-case) is named in the infrastructure doc § Project points to, with the reason it
-is an exception. An
+Anything deliberately left unmanaged is named in the infrastructure doc § Project points to, with the reason it
+is an exception. The skeleton ships one: per-PR previews (`docs/previews.md`) are created by
+CI, with Terraform owning only their shells. An
 unmanaged resource nobody wrote down is indistinguishable from one somebody
 forgot.
 
