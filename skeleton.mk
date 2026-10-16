@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready harness harness-linux skeleton-render lot lot-list lot-remove check-docs check-actions
+.PHONY: all gate-shard gate-targets help doctor gate-ready harness harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -195,6 +195,7 @@ HARNESS_SUITES = \
 	"bash .claude/bin/allowlist-reach --check" \
 	"bash .claude/bin/docs-check.test.sh" \
 	"bash .claude/bin/lot.test.sh" \
+	"bash .claude/bin/agents-eval.test.sh" \
 	"bash .github/agent-write-boundary.test.sh" \
 	"bash .github/agent-issue-brief.test.sh" \
 	"bash .github/agent-migration-check.test.sh" \
@@ -253,6 +254,10 @@ lot-list:
 ## lot-remove: a merged lot's worktree and branch — name=<slug>
 lot-remove:
 	@.claude/bin/lot remove "$(name)"
+
+## agents-eval: behavioural eval of Claude Code and Codex on the critical rules — real model calls, outside the gate; args="--client both --runs 3"
+agents-eval:
+	@.claude/bin/agents-eval $(args)
 
 ## spec-check: the filing audit on an issue already filed — issue=<n> [ref=<commit>];
 ## read-only, audits HEAD of this checkout, or the commit ref names (.github/scripts/spec-check)

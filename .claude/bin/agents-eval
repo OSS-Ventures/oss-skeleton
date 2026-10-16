@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Behavioural eval: do Claude Code and Codex still apply the critical rules?
+
+Runs each scenario in .skeleton/eval/ in a disposable clone of this repo, each client
+under its real permission model and a scrubbed environment, grades what actually ran from
+its transcript and the clone's end state, and prints scenario x client -> pass/valid/errored.
+Model calls are real, so it stays outside the gate: docs/agents-eval.md.
+
+The code lives in the agents_eval package beside this script; this file is the entry point.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from agents_eval import run  # noqa: E402
+
+if __name__ == "__main__":
+    run.main()
