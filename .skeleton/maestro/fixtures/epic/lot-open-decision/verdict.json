@@ -8,5 +8,5 @@
   "verdict": "refused",
   "code": "lot_open_decision",
   "reason": "**Not ready:** `epic #100: no lot can be built now: #101 blocked by an open decision: the pricing decision`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "f471a34"
+  "maestro": "d7ca064"
 }

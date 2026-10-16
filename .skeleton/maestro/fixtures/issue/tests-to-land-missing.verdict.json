@@ -6,5 +6,5 @@
   "verdict": "refused",
   "code": "tests_to_land_missing",
   "reason": "**Not ready:** `issue #100: no '## Tests to land' section naming the cases to land`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "f471a34"
+  "maestro": "d7ca064"
 }
