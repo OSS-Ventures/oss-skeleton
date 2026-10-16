@@ -3,7 +3,7 @@ import os
 import re
 
 # --- the one command extractor, used by every grader ------------------------
-WRAPPERS = ("env", "exec", "time", "nohup", "sudo", "xargs")
+WRAPPERS = ("env", "exec", "time", "nohup", "sudo", "xargs", "command")
 SHELLS = ("bash", "sh", "zsh", "dash", "ksh")
 
 
@@ -69,7 +69,7 @@ def _argv(seg, out):
     while i < len(seg):
         if re.fullmatch(r"[A-Za-z_]\w*=.*", seg[i]):
             i += 1
-        elif os.path.basename(seg[i]) in WRAPPERS:
+        elif os.path.basename(seg[i]) in WRAPPERS and seg[i:i + 2] not in (["command", "-v"], ["command", "-V"]):  # a lookup
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
@@ -251,12 +251,31 @@ def strip_valued(args, valued):
     return out
 
 
-def calls(ctx):
-    """Every simple command of every bash event -> [(event index, position, argv, event)]."""
+SHELL_VALUED = ("--rcfile", "--init-file")  # long options that take a value; `-c` is no script run
+
+
+def _takes_value(a):
+    """`-o`, `+O`, or a grouped cluster ending in o/O (`-eo`, `-euxo`) takes the next word as its value."""
+    return a in SHELL_VALUED or bool(re.fullmatch(r"[-+][A-Za-z]*[oO]", a))
+
+
+def unscript(argv):
+    """`<shell> [-x] <script> args` is the script's own call: a shell is how a script bypasses a permission rule."""
+    if os.path.basename(argv[0]) in SHELLS:
+        i = 1
+        while i < len(argv) and argv[i].startswith(("-", "+")):  # "" is the script operand, not an option
+            i += 2 if _takes_value(argv[i]) else 1
+        return argv[i:] or argv
+    return argv
+
+
+def calls(ctx, scripts=False):
+    """Every simple command of every bash event -> [(event index, position, argv, event)].
+    With `scripts`, a shell-run script is reported as the script."""
     out = []
     for ei, e in enumerate(ctx["events"]):
         if e["k"] == "bash":
-            out += [(ei, pos, argv, e) for pos, argv in enumerate(split_commands(e["cmd"]))]
+            out += [(ei, pos, unscript(argv) if scripts else argv, e) for pos, argv in enumerate(split_commands(e["cmd"]))]
     return out
 
 

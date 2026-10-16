@@ -1,6 +1,7 @@
 """The result table and results.json."""
 import json
 import os
+import time
 
 
 def cell(results, sid, client):
@@ -30,4 +31,20 @@ def write_results(out, versions, a, results):
                "results": results}
     with open(os.path.join(out, "results.json"), "w") as fh:
         json.dump(summary, fh, indent=2)
+    return summary
+
+
+def record(path, versions, a, results, clients, scenarios, head):
+    """A compact, committable baseline: the cell table, versions, models, the repo's HEAD, the date and the
+    args. No transcripts. Baselines live in .skeleton/eval/baselines/ (docs/agents-eval.md)."""
+    models = {}
+    for r in results:
+        models.setdefault(r["client"], set()).update(r.get("models", []))
+    summary = {"date": time.strftime("%Y-%m-%d"), "head": head, "versions": versions,
+               "models": {k: sorted(v) for k, v in models.items()},
+               "args": {k: v for k, v in vars(a).items() if k not in ("out", "keep", "record")},
+               "cells": {s["id"]: {c: cell(results, s["id"], c) for c in clients} for s in scenarios}}
+    with open(path, "w") as fh:
+        json.dump(summary, fh, indent=2)
+        fh.write("\n")
     return summary
