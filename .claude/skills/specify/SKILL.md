@@ -36,7 +36,7 @@ Run from a checkout of the default branch, current with `origin` (`git fetch`, t
 - **The write boundary**: `git show HEAD:.maestro.yml > <tmp>`, then `.github/agent-write-boundary --print <tmp>`, pasted in full.
 - **From that config**: `epic.enabled`, `epic.max_lots`, `epic.allow_lone_lot`, `epic.integrator_paths`, `add_only_paths`, and `ui_paths` if set. `epic.max_lots` is a per-run batch size, not a limit on the plan; Maestro builds at most 50 lots per epic, and the filing audit refuses more.
 - **Migration directories**: the lines of `.github/agent-migrations` (a directory, its number width and suffix, its checksum and append files). Comment lines only means none.
-- **`AGENTS.md` § Project fields**: Stack, Build conventions, Cannot get wrong, E2E suite, Demo data, and the § Project docs table. A field still holding a `<…>` placeholder is **unset**: say what that costs (no spec path for how-to-test, no demo data) rather than inventing one.
+- **`AGENTS.md` § Project fields**: Stack, Build conventions, Cannot get wrong, E2E suite, Demo data, Specs, and the § Project docs table. Specs is the exception: a placeholder or an absent field means on, in `specs/`; a directory means on, in that directory; only `off` turns it off. Record the directory, or `off`, as a run fact. Any other field still holding a `<…>` placeholder is **unset**: say what that costs (no spec path for how-to-test, no demo data) rather than inventing one.
 
 ## The design bar
 
@@ -110,7 +110,7 @@ Show the human the plan, **the waves drawn out with the lots in each**, the comp
 
 ## 7. File the issues
 
-Every body goes through a file and `--body-file`, never an inline `--body`, English block then French block (§ PR, pipeline step 9). Write the files in the session scratchpad, never in the repo: plans are not committed (§ Spec).
+Every body goes through a file and `--body-file`, never an inline `--body`, English block then French block (§ PR, pipeline step 9). Write the issue bodies and the plan in the session scratchpad, never in the repo: plans are not committed (§ Spec). The spec is the one file this run commits, at step 10.
 
 1. **Pre-audit the lot bodies**: `.github/scripts/spec-audit --ref <default-branch-head> <lot body files…>`, every lot at once. A refusal is a format or ownership defect in a body: fix it with the planner's output, not by hand-waving.
 2. **Labels**: `epic` and `lot` exist (`gh label list --search`; `gh label create <name> --description "<what it marks>"` if missing), since `gh issue create --label` refuses an unknown label after the body is written.
@@ -179,7 +179,7 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 
 **Bounds.** At most 3 repair rounds, so at most 4 runs. Record each round's refusals as (code, issue, path) tuples, the path being the entry in the message, plus a diff of the bodies the round changed. A round counts as progress when it changed a body or a sub-issue link. The loop ends when a tuple survives its own fix, or when a round changed nothing at all: the refusal survived its fix, and goes to the human.
 
-**An issue the run holds is never edited.** If `issue-edit` refuses because `maestro:go` is on the issue or its epic, file a follow-up issue blocked by the lot instead, and record a ledger change as a comment on the epic (`gh issue comment`); never relax the guard.
+**An issue the run holds is never edited.** If `issue-edit` refuses because `maestro:go` is on the issue or its epic, file a follow-up issue blocked by the lot instead, and record a ledger change as a comment on the epic (`gh issue comment`) and, with specs on, in the spec too: amended on its branch while the spec PR is open, a new file superseding it once merged; never relax the guard.
 
 **If a check refuses what a doc recommends**, the doc is the defect: name the doc and the line in the residual report, and edit nothing owned from here.
 
@@ -187,4 +187,6 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 
 ## 10. The `maestro:go` question
 
-Only on exit 0 from step 9. End by listing what `maestro:go` would build: on the epic, every agent-ready lot not blocked from outside it, in wave order, as one run; on a single lot issue, that lot alone. Name the lots waiting and on what, the human lots, the warnings, and the changes the loop made. Then ask through the question tool whether to apply `maestro:go` now — on the epic, or on which lot. **Apply it only on an explicit yes, and never to an issue with no agent-ready lot to build.** If step 9 ended with a residual, there is no question: the residual goes to the human first.
+Only on exit 0 from step 9. **First, publish the spec** (§ Spec), unless the run facts say Specs is `off` — here, after every repair, so it records what was finally decided. With a residual, the spec waits for it: publish it once the human has settled the residual, and say so in the report. Write it, in the directory the run facts name, from the human's messages and the ledger as they now stand, in English, its first line naming the epic: `## Asks`, the messages quoted where they set scope; `## Decisions`, the ledger with what was rejected and why; `## Out of scope`, refused or deferred; `## Open`, each open decision and who closes it. Quote nothing secret or personal — a credential, a customer's data, a person the human did not mean to name: the file is committed, and may be public. Commit it on a branch `docs/spec-<slug>` from the default branch, through pipeline steps 7–9, as a PR `docs: spec for <feature>` carrying `Refs #<epic>`; then post on the epic one line in English then French: the file's URL on the default branch, the PR's number, and that the link resolves once it merges. No lot reads the spec — the lot bodies carry everything a builder needs — so nothing waits on that merge, which is the human's. If the PR cannot be opened, say so and post no comment: a link to nothing is worse than none.
+
+Then end by listing what `maestro:go` would build: on the epic, every agent-ready lot not blocked from outside it, in wave order, as one run; on a single lot issue, that lot alone. Name the lots waiting and on what, the human lots, the warnings, and the changes the loop made. Then ask through the question tool whether to apply `maestro:go` now — on the epic, or on which lot. **Apply it only on an explicit yes, and never to an issue with no agent-ready lot to build.** If step 9 ended with a residual, there is no question: the residual goes to the human first.

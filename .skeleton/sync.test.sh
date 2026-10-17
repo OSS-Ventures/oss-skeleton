@@ -1533,12 +1533,15 @@ audit_manifest() {  # <root> → sets bad (entries matching nothing) and stray (
         printf '%s\n' "$hits" >> "$covered"
     done < "$1/.skeleton/manifest"
     printf 'AGENTS.md\nREADME.md\n' >> "$covered"
+    git -C "$1" ls-files -- specs/ >> "$covered"   # the repo's own specs (AGENTS.md § Spec), never shipped
     stray=$(git -C "$1" ls-files | sort | comm -23 - <(sort -u "$covered"))
 }
 make_gen_skeleton; audit_manifest "$TMP/skel"
 check "the audit counts every manifest kind as coverage${stray:+ (missing: $stray)}" '[ -z "$stray" ] && [ -z "$bad" ]'
 printf 'nobody\n' > "$TMP/skel/unlisted.txt" && commit_all "$TMP/skel"; audit_manifest "$TMP/skel"
 check "and still names a tracked file no manifest line covers" '[ "$stray" = unlisted.txt ]'
+mkdir -p "$TMP/skel/specs" && printf 'a spec\n' > "$TMP/skel/specs/2026-01-01-x.md" && commit_all "$TMP/skel"; audit_manifest "$TMP/skel"
+check "a spec under specs/ is the repo's own record, not a stray" '[ "$stray" = unlisted.txt ]'
 printf 'rendered wf/gone.yml\n' >> "$TMP/skel/.skeleton/manifest" && commit_all "$TMP/skel"; audit_manifest "$TMP/skel"
 check "and a generated entry matching nothing" '[ "$bad" = " wf/gone.yml" ]'
 

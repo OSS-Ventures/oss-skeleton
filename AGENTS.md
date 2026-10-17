@@ -23,6 +23,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Coverage threshold** (§ TDD): `<vitest coverage.thresholds | pytest --cov-fail-under=80 | go test -coverprofile + threshold check | …>`
 - **Cannot get wrong** (§ full-review threshold): `<auth, payments, migrations — whatever this project cannot get wrong>`
 - **Decisions doc**: `<docs/history/>` — this project's history, one file per decision with the directory listing as the index, under the rule in § Docs map
+- **Specs**: `<specs/ | off>` — the directory § Spec commits each spec to, linked from the issue's first comment; `off` keeps it nowhere. Left as the placeholder, or absent, it is on, in specs/
 - **Infrastructure doc**: `<docs/infrastructure.md>` — what is managed where, the deploy contract, rollback, and every resource deliberately left out of Terraform
 - **Operational gotchas**: `<docs/operational-gotchas.md>` — states that look green while broken (a gate passing over skipped tests, a stale cache, a service that answers but is misconfigured), each with how to notice it and the remedy
 - **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>`
@@ -419,16 +420,36 @@ what makes them independent at plan time, where saying it is cheap:
 
 Step 2 says how a wave actually runs.
 
-**Neither plans nor specs are ever committed to this repo.** The plan file is
-scratch, outside the tree (`~/.claude/plans/…`): a committed plan rots the moment
-the code diverges from it, silently, because nothing type-checks a plan. The
-issue is the durable record, and it carries the discussion and a number the PRs
-point at.
+**Plans are never committed; specs are.** The plan says *how* — lots, seams,
+files — and is scratch, outside the tree (`~/.claude/plans/…`): a committed plan
+rots the moment the code diverges from it, silently, because nothing
+type-checks a plan. The issue is the durable record, and it carries the
+discussion and a number the PRs point at.
 
-The body carries the agreed plan **and the Codex objections you rejected, with
-why** — the most useful thing in the issue six months later, and the first thing
-a plan file loses. If the plan changes materially after sign-off, comment on the
-issue rather than editing it into agreement with what you ended up doing.
+The issue body carries the agreed plan **and the Codex objections you rejected,
+with why** — the most useful thing in the issue six months later, and the first
+thing a plan file loses. If the plan changes materially after sign-off, comment
+on the issue rather than editing it into agreement with what you ended up doing.
+
+**The spec says *what* and *why*, and a feature that has an issue commits it**,
+unless the Specs field in § Project says `off`: the human's asks in their own
+words, each decision with why, what is refused, what is deferred, and what is
+still open and who closes it. It records what was asked and decided on a date,
+never how the code works, so the code moving on does not make it wrong.
+
+- **One file**, `<specs dir>/<YYYY-MM-DD>-<slug>.md` (a `-2` suffix if the name
+  is taken), English, its first line naming the issue. It links only by
+  absolute URL pinned to a commit, never a relative link or a `§` pointer: a
+  record of the past must not break when the tree changes.
+- **Committed by the agent working with the human**, never by a Maestro run:
+  in the feature's first PR, or under `/specify` in a PR of its own.
+- **The issue's first comment links it**, never copies it — two copies of one
+  text drift. Posted as soon as that PR is open, so it is the first comment
+  unless one came earlier: the file's URL on the default branch, which
+  resolves when the PR merges, and the PR's number.
+- **Never edited once merged** — until then, a change amends it on its PR's
+  branch. A merged spec that changes gets a new file naming the one it supersedes — the directory listing is the index — and a new comment
+  linking it.
 
 **Always branch. Never commit to `main`.** Work that runs beside other work — a
 parallel lot (step 2), or any code-writing sub-agent, lot or not — gets its own
