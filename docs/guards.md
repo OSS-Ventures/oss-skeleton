@@ -458,3 +458,53 @@ checks are tokenised: each reads the **command word and its operands**, so a
 pattern quoted in a message or a heredoc is not a match, and `rm -rf /tmp/x` is
 not `rm -rf /`. The completeness target those checks are held to is
 § The bounded completeness target, above.
+
+## Saying which guards cover you
+
+**If the guards do not cover you, say so once at the start of a session.**
+`.githooks/` still stops a commit or push to `main` and that is genuinely all:
+nothing will stop you running a destructive command or handing over an
+unchallenged plan. The human should know which of the two they have.
+
+## Why `core.hooksPath` is a setup step
+
+`AGENTS.md` § Setup runs `git config core.hooksPath .githooks` once per clone.
+This activates the protected-branch guard (`.githooks/`), which is what actually
+stops a commit or push landing on `main`. It is **not** installed by cloning —
+Git ignores repo hooks until `core.hooksPath` points at them, so a fresh clone is
+unprotected until someone runs that line. Verify with
+`bash .githooks/protected-branches.test.sh`.
+
+## Why the protected-branch guard is a Git hook
+
+Three layers, deliberately. **The lower a guard sits, the more clients it covers**
+— which is why the protected-branch guard lives in Git and not in an agent hook, and why
+an agent that is neither Claude Code nor Codex still cannot commit to `main`.
+
+Git enforces it, so it
+covers Claude Code, Codex, a plain terminal and an IDE alike. `pre-merge-commit`
+is not redundant: Git runs it *instead of* `pre-commit` for a merge and never
+falls back, so without it a merge commit onto `main` walks straight through.
+
+The Bash checks read the command word and its operands, never the raw text: § Why the hooks are few and tokenised.
+
+## `make doctor`
+
+Below, "this file" is `AGENTS.md`.
+**`make doctor` is the check that a clone is actually set up**, and it exists
+because every guard in this repo fails open. A missing `jq` disables the shell
+guards in `.claude/hooks` silently; the secret-dump guard, unregistered in
+`.claude/settings.json`, never runs at all; a `core.hooksPath` nobody set leaves
+`main` unprotected while every rule in this file still says it is guarded. A guard that
+fails open needs something that notices, or its failure mode is
+indistinguishable from working. So is a project's own `CLAUDE.md` that neither
+imports `@AGENTS.md` nor links to it: Claude Code then loads none of these rules, and
+nothing else says so. `✗` lines are blocking and fail it, make exiting 2; `·`
+lines are informational and leave it passing — among them a filled gate whose
+`.skeleton/project.json` `base` and `gate` profiles install nothing, so CI
+would run `make all` on a bare runner (§ Port the skeleton into a project). While a gate target is unfilled its last line says the gate is not set up, still passing when nothing else fails.
+It also reads `.maestro.yml` once its `project` is filled in: every problem the default run reports is a `✗` (epics off, an empty `write_paths`); the gaps that are not problems, such as an empty `epic.integrator_paths` or `ui_paths`, are a `·` (`docs/maestro.md`).
+
+It asks `codex-run check` rather than `command -v codex`, so the answer is the
+launcher's own version floor and cannot drift from it — a CLI that is present
+and too old fails every later run, which is not "set up".

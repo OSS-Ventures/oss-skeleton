@@ -93,3 +93,15 @@ that file's headings.
 Structure only. It shows a rule is where the ledger says, not that an agent
 reads it, routes to it or obeys it: that is behaviour, and `make agents-eval`
 measures it, outside the gate.
+
+## Who reads `AGENTS.md`, and why it stays lean
+
+`AGENTS.md` is a cross-tool
+convention — [agents.md](https://agents.md) lists Codex, Cursor, Gemini CLI,
+Copilot's coding agent, Devin, Zed, Aider, Amp, Jules, Windsurf, opencode, goose,
+Junie and others as reading it natively.
+
+A decision that cost something to learn goes in a decisions doc, never into
+`AGENTS.md`, which the next two sentences call this file. This file tells an
+agent what to do; a reader who wants to know why a rule has its shape goes there.
+That split is what keeps this file readable as it accumulates rules.

@@ -165,3 +165,23 @@ cover `--dangerously-bypass-approvals-and-sandbox`. The read-only guarantee for
 behaviourally, since a rollout's `session_meta` does not record the sandbox
 policy: an `ask` told to write a file answered *"Denied: the read-only sandbox
 blocked the write"*.
+
+## The version floor
+
+`codex-run` refuses rather than guesses below its version floor, 0.146.0: the flags and event
+names it pins are a 0.146.0 contract, and this doc lists what silently
+changes shape when they are wrong. `codex doctor` is the fastest way to see auth,
+sandbox and effective config in one place.
+
+## What the plan gate proves
+
+`.claude/hooks/plan-challenge-gate.sh` holds the door. Three legs — what the run *was*, a `codex-run` receipt, and the
+rollout Codex itself wrote — and every fail-open condition is in § The plan gate.
+
+**What it proves, and what it does not.** It proves a challenge run finished in
+this checkout inside the window. It does **not** prove *which plan* was
+challenged, and a plan hash cannot close that here: `AGENTS.md` § Plan challenge requires folding
+the surviving objections into the plan, so the plan reaching `ExitPlanMode` is by
+design **not** the plan that was challenged — strict matching would deny exactly
+those plans whose challenge did something. Read the gate for what it is: **a stop
+for a rushed agent, never for a determined one.**
