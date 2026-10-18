@@ -121,12 +121,16 @@ run Darwin "$MAIN"; rc=$?
 [ "$rc" != 0 ] && grep -q "docker is not installed" "$TMP/out" && grep -q '`make harness`' "$TMP/out" \
     && [ ! -s "$TMP/make.log" ]
 check $? "no docker refuses, naming the native \`make harness\`, and never falls back to it (rc $rc)"
+grep -q "diagnostic, never the gate: do not commit on it" "$TMP/out" && ! grep -q "or run the native suites" "$TMP/out"
+check $? "the refusal names the native run as a diagnostic, never as an alternative gate"
 
 fake_docker 1 0
 run Darwin "$MAIN"; rc=$?
 [ "$rc" != 0 ] && grep -q "daemon is not reachable" "$TMP/out" && grep -q '`make harness`' "$TMP/out" \
     && [ -z "$(runline)" ] && ! grep -q '^build ' "$TMP/docker.log" && [ ! -s "$TMP/make.log" ]
 check $? "an unreachable daemon refuses, naming \`make harness\`, and runs neither a container nor make (rc $rc)"
+grep -q "diagnostic, never the gate: do not commit on it" "$TMP/out"
+check $? "the daemon refusal also says the native run is no gate"
 
 # --- any other host: the container ------------------------------------------
 

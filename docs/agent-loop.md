@@ -283,3 +283,17 @@ The three parity gaps the lane had over Maestro — a single issue without
 (`d16ce6583650`, read on 2026-10-15; its decisions.md entry of 2026-10-14).
 Nothing here checks `.github/agent-issue-brief` against Maestro's own reading of
 a brief.
+
+## The write boundary's core, name by name
+
+`.github/agent-write-boundary` answers "will Maestro refuse these
+paths?" for `/specify` and `make spec-check`, with a built-in core unioned with
+`deny_paths` that no config can grant: at the root, the gate (`Makefile` and its
+shadows, `skeleton.mk`, `.skeleton/`) and `.maestro.yml`; at every depth, what
+steers git, CI or an agent (`.gitattributes`, `AGENTS.md`, `CLAUDE.md` and their
+override siblings, `.github/`, `.githooks/`, `.claude/`, `.codex/`, `.agents/`,
+OpenCode's config) — the leading dot required, so an ordinary `src/claude/`
+package is untouched. Names compare NFKC-then-casefolded, and the boundary fails
+closed: a config it cannot read, or a missing PyYAML, is exit 2, never a pass.
+
+The escapes that shaped these: the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md).

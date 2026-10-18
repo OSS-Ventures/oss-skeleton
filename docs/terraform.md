@@ -237,3 +237,42 @@ directory from a `run` killed mid-apply. The `EXIT` trap covers TERM, INT and
 HUP, so reaching either takes SIGKILL, an OOM kill or power loss — and the
 default location under `$TMPDIR` is cleared by the system where a
 `TF_APPLY_DIR` pointing somewhere persistent is not.
+
+## Deploy concurrency
+
+`AGENTS.md` § Ownership split has a deploy workflow queue, never cancel. With
+`cancel-in-progress: true`, a project merging faster than a deploy takes
+cancels every deploy before it finishes, and nothing reaches the environment.
+
+## Imperative changes
+
+This is the failure worth naming: it **works the first time**, which is exactly
+why it gets repeated. The state file no longer matches reality, nothing
+complains, and the next apply silently reverts it — days later, in production,
+with no obvious cause and a diff nobody connects to the incident.
+
+## Only `fmt` in the gate
+
+Only `fmt` belongs in the gate: a gate that needs the network fails for reasons
+unrelated to the change, which is how § Gate says a gate becomes one people
+skip.
+
+## What `tf-apply` is not
+
+**The digest is the whole mechanism**: the human confirms the `run` command
+carrying the digest of the plan whose diff they read, and `run` applies exactly
+that plan, once. `tf-apply` refuses `TF_CLI_ARGS*` and any argument after the
+digest; `plan` refuses `-out`, the state-redirecting flags and
+`-detailed-exitcode`.
+
+**It guards the mistake, never an adversary.** It is **not** an adversarial
+boundary: anyone who is the invoking user can run `terraform apply` directly,
+and no hook blocks that — `tf-apply` is the path worth taking, not a wall. It
+cannot establish that the human read the diff, and a destroy *plan* needs no
+dialog: the confirmation of § Commands bites on `run`, which always prompts.
+
+## Unmanaged resources
+
+An
+unmanaged resource nobody wrote down is indistinguishable from one somebody
+forgot.
