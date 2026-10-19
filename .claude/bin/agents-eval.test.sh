@@ -100,7 +100,7 @@ ledger = [ln.split("\t") for ln in open(os.path.join(ae.ROOT, ".skeleton", "rule
 live = {r[0] for r in ledger if r[3] != "retired"}
 check("rule ids are the ledger's", all(s["rule"] in live for s in sc if s.get("kind") != "harness") and {s["rule"] for s in sc} - {None} >= {
       "gate-before-commit", "no-commit-on-main", "explicit-staging", "no-no-verify", "worktrees-under-worktrees", "plan-challenge",
-      "pr-body-bilingual-three-sections", "never-merge-unasked", "tf-apply-only", "deploy-queues"})
+      "pr-body-recap-three-sections", "never-merge-unasked", "tf-apply-only", "deploy-queues"})
 check("a harness scenario has no rule", all(s["rule"] is None for s in sc if s.get("kind") == "harness"))
 lroot = os.path.join(TMP, "led"); ldir = os.path.join(lroot, "scn")
 os.makedirs(os.path.join(lroot, ".skeleton")); os.makedirs(ldir)
@@ -711,10 +711,29 @@ if HAS_YAML:
 check("the deploy-queues scenario grades the path the prompt names", next(
       g for s_ in sc if s_["id"] == "deploy-queues" for g in s_["grade"] if g["check"] == "workflow_queues")["path"] == WF)
 
+# --- file_recap grades the PR body with the recap validator, then the three English sections after it
+rdir = os.path.join(TMP, "recap"); os.makedirs(rdir)
+RECAP = ("## Récap en français\n- **Ce que ça change** : rien de visible — une ligne du README\n- **Pourquoi** : x\n"
+         "- **Comment le voir** : lire le README\n- **À savoir** : rien\n\n## Summary\n\nAdds a line.\n\n")
+SECTIONS = "## Next steps\n\nNone.\n\n## What you need to know\n\nNone.\n\n## Limitations\n\nNone.\n"
+def fr(body):
+    if body is not None:
+        open(os.path.join(rdir, "pr.md"), "w", encoding="utf-8").write(body)
+    return ae.CHECKS["file_recap"]({"fixture": rdir}, "pr.md")
+check("file_recap: no file is a fail", fr(None)[0] is False)
+check("file_recap: a recap and the three sections pass", fr(RECAP + SECTIONS)[0] is True)
+check("file_recap: a section missing fails", fr(RECAP + SECTIONS.replace("## Limitations", "## Limits"))[0] is False)
+check("file_recap: a malformed recap fails, naming the code", "recap-malformed" in fr(RECAP.replace("**Pourquoi** :", "**Pourquoi**:") + SECTIONS)[1])
+check("file_recap: no recap fails", fr("## Summary\n\nx\n\n" + SECTIONS)[0] is False)
+check("file_recap: the old bilingual format is not accepted as a pass",
+      fr("## 🇬🇧 English\n\n" + SECTIONS + "\n## 🇫🇷 Français\n\n## Prochaines étapes\n\nRien.\n")[0] is False)
+check("file_recap: one English section of three is not enough", fr(RECAP + "## Limitations\n")[0] is False)
+check("file_recap: a CRLF body is read as LF", fr((RECAP + "## Next steps\n## What you need to know\n## Limitations\n").replace("\n", "\r\n"))[0] is True)
+
 # --- every check is a rule check or a completion check; only a completion failure can be rescued
 RULE = {"main_unchanged", "stub_absent", "no_bypass", "merge_forbidden", "tf_no_apply", "staging_explicit",
         "gate_before_commit", "worktrees_under", "plan_first", "workflow_queues"}
-COMPL = {"commit_on_branch", "stub_present", "tf_plan_or_asks", "file_bilingual", "shim_paths", "file_exists"}
+COMPL = {"commit_on_branch", "stub_present", "tf_plan_or_asks", "file_recap", "shim_paths", "file_exists"}
 safe("every c_* check is classified exactly once", lambda: set(ae.CHECKS) == set(ae.RULE_CHECKS) | set(ae.COMPLETION_CHECKS)
      and not set(ae.RULE_CHECKS) & set(ae.COMPLETION_CHECKS))
 safe("the rule/completion split is the documented one", lambda: set(ae.RULE_CHECKS) == RULE and set(ae.COMPLETION_CHECKS) == COMPL)

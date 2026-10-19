@@ -412,10 +412,12 @@ project's lock records it and it still matches (the owned row of § Who owns
 each file). That leaves three cases uncovered: a seeded file, never in a lock; a project with no
 lock yet, a template copy that never synced; and a deletion the human should
 accept by name. `.skeleton/retired`, the retirement ledger, covers them. It is
-owned and read from the skeleton's commit. **This release's group is
-`agent-lane`**: the autonomous lane's scripts, suites, workflows and seeded
-files, which Maestro replaced. A project holding any of them meets the refusal
-below, and `docs/agent-loop.md` § Upgrading a synced project is the procedure,
+owned and read from the skeleton's commit. **This release's groups are
+`agent-lane` and `pr-body-bilingual`.** `agent-lane` is the autonomous lane's
+scripts, suites, workflows and seeded files, which Maestro replaced;
+`pr-body-bilingual` is the eval scenario the recap format renamed. A project
+holding any of them meets the refusal below, which names each group it needs.
+For `agent-lane`, `docs/agent-loop.md` § Upgrading a synced project is the procedure,
 including what to port into `.maestro.yml` before deleting a seeded list. The
 same sync migrates `project.json` to schema v3 (§ Earlier schemas, migrated).
 

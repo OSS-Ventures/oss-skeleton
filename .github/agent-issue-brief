@@ -78,6 +78,8 @@ CODES = {
     "max-children": ("human", "the epic names more lots than Maestro's maxChildren"),
     "boundary-refuses": ("human", "the write boundary refuses a lot's owned paths"),
     "project-check": ("human", "the project's own `.skeleton/project-spec-check` refuses a lot's body"),
+    "recap-missing": ("mechanical", "a body does not open with the plain French recap"),
+    "recap-malformed": ("mechanical", "the recap breaks its grammar: labels, order, budget, a heading or backtick, a lot line"),
     "usage": ("environment", "the tool was called wrongly or a body could not be read"),
     "config-invalid": ("environment", ".maestro.yml or .github/agent-migrations is missing or malformed"),
     "pyyaml-missing": ("environment", "PyYAML is not installed"),
@@ -97,6 +99,7 @@ WARNINGS = {
     "open-lots-truncated": "the open-lot list hit its limit and may be incomplete",
     "open-lots-unread": "the open-lot list could not be read, so cross-epic overlap was not checked",
     "blocker-free-text": "a human or blocked lot's `### Blocked by` is free text, not `#N`",
+    "recap-legacy": "a body in the English-then-French format, written before the recap; accepted",
 }
 
 

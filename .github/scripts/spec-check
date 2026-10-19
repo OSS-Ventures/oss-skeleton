@@ -8,13 +8,15 @@ session about to label an issue `maestro:go`, or after a hand edit. Read-only: i
 An epic (its `## Tasks` checklist names issues) has its open lots fetched and audited in one
 spec-audit call (closed ones are skipped, as Maestro skips them), so cross-lot overlap and Creates coverage are seen, and its own body must carry a
 non-empty `## Completeness check` and a `## Tasks` list Maestro can read in full, naming at most Maestro's
-maxChildren lots. Any other issue is audited as a single lot. spec-audit reads the commit --ref names
+maxChildren lots. Any other issue is audited as a single lot. Every body audited — the issue, and an epic's
+open lots — must open with the plain French recap (recap.py: the epic profile for an epic, naming each of its
+lots, the issue profile otherwise); one in the old English-then-French format is accepted with a warning. spec-audit reads the commit --ref names
 (default HEAD) of the current checkout, so run this from the default branch as Maestro will build it.
 
 One line per refusal on stderr, `spec-check: #<n>: <code>: <message>`, the codes being CODES in
 agent-issue-brief; a warning is `spec-check: #<n>: warning <code>: <message>` and never changes the exit
 code: spec-audit's, a lot that overlaps another open `lot` issue, a human or blocked lot whose
-`### Blocked by` is free text. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
+`### Blocked by` is free text, a body in the old format. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
 <environment code>: <message>`). When the commit holds `.skeleton/project-spec-check`, each open lot audited is also
 run through it (project_check). Stdlib only."""
 import importlib.machinery
@@ -36,14 +38,15 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 
 
-def load_brief():
-    loader = importlib.machinery.SourceFileLoader("agent_issue_brief", str(HERE.parent / "agent-issue-brief"))
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
     return module
 
 
-brief = load_brief()
+brief = load("agent_issue_brief", HERE.parent / "agent-issue-brief")
+recap = load("recap", HERE / "recap.py")
 # Maestro's per-epic ceiling on children (maxChildren); `epic.max_lots` is a per-run batch cap, not a refusal.
 MAX_CHILDREN = 50
 OPEN_LOT_LIMIT = 1000
@@ -255,6 +258,31 @@ def blocker_warnings(lots, hints):
             found.append((number, *brief.warning("blocker-free-text", "the lot is marked human or blocked but `### Blocked by` is free "
                           "text (`%s`); when a value is to be invented, file a decision issue and name its #N" % free[0][:80])))
     return found
+
+
+def recap_findings(number, body, profile, lots=()):
+    """(refusals, warnings), each (number, code, message), from the recap validator, its owner: a body
+    with no recap is recap-missing, a broken one recap-malformed, and one in the old English-then-French
+    format is accepted with a warning."""
+    verdict = recap.validate(body, profile, lots)
+    if verdict.legacy:
+        return [], [(number, *brief.warning("recap-legacy", "the body predates the recap format (it has a "
+                                            "`## 🇫🇷 Français` heading); accepted"))]
+    return [(number, *(brief.problem("recap-missing", message) if code == recap.MISSING
+                       else brief.problem("recap-malformed", message)))
+            for code, message in verdict.problems], []
+
+
+def recap_checks(number, body, lots, hints):
+    """The recap of the issue run on, and of each open lot an epic names: an epic's must list every lot
+    its `## Tasks` names, closed ones included."""
+    if number in lots:
+        return recap_findings(number, body, "issue")
+    refusals, warnings = recap_findings(number, body, "epic", [n for n in hints if n != number])
+    for lot, lot_body in lots.items():
+        found, warned = recap_findings(lot, lot_body, "issue")
+        refusals, warnings = refusals + found, warnings + warned
+    return refusals, warnings
 
 
 def checker_present(sha):
@@ -515,7 +543,8 @@ def main(args):
         slug = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
         title, body, _state = fetch(number)
         lots, refusals, hints = classify(slug, number, title, body)
-        warnings = []
+        recap_refusals, warnings = recap_checks(number, body, lots, hints)
+        refusals += recap_refusals
         if lots:
             with tempfile.TemporaryDirectory() as workdir:
                 audited, audit_warnings = run_audit(lots, workdir, sha)

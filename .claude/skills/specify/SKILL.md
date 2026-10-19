@@ -73,7 +73,7 @@ A decision the human has not made yet stays **open**, and says who can close it.
 
 ## 3. Write the plan, in lots
 
-Spawn `Agent` with `subagent_type: "oss-spec-planner"`. The prompt carries, inline: the human's messages verbatim, the ledger, the research and measurements, and the run facts. It returns the plan, every lot body in the template (English then French) and what it could not ground. The agent file holds the lot rules; this step does not restate them. Three things are yours to check on what comes back:
+Spawn `Agent` with `subagent_type: "oss-spec-planner"`. The prompt carries, inline: the human's messages verbatim, the ledger, the research and measurements, and the run facts. It returns the plan, every lot body in the template (the plain French recap, then the brief in English) and what it could not ground. The agent file holds the lot rules; this step does not restate them. Three things are yours to check on what comes back:
 
 - **The waves are stated** — N lots in wave 1 of M, W waves — and each edge that remains is real. A single lot in wave 1 says what would have to be decided to widen it.
 - **Entry points** are `path:<symbol or section>`. The audit only warns when they are absent, so a missing one is yours to catch.
@@ -110,22 +110,22 @@ Show the human the plan, **the waves drawn out with the lots in each**, the comp
 
 ## 7. File the issues
 
-Every body goes through a file and `--body-file`, never an inline `--body`, English block then French block (§ PR, pipeline step 9). Write the files in the session scratchpad, never in the repo: plans are not committed (§ Spec).
+Every body goes through a file and `--body-file`, never an inline `--body`. **Every body — the epic, each lot, each decision issue — opens with the plain French recap of its profile, then carries its detail in English only, with no French block** (§ PR, pipeline step 9): a lot or a decision issue the four issue bullets (Pourquoi / Ce que ça fera / Comment on saura que c'est fait / À savoir), the epic the same four then `- **Lots** :` with one `  - #<n> — <plain sentence>` line per lot. Anything a human must act on, and any residual risk that matters, is also under « À savoir ». Write the files in the session scratchpad, never in the repo: plans are not committed (§ Spec).
 
-1. **Pre-audit the lot bodies**: `.github/scripts/spec-audit --ref <default-branch-head> <lot body files…>`, every lot at once. A refusal is a format or ownership defect in a body: fix it with the planner's output, not by hand-waving.
+1. **Pre-audit every body before the first `gh issue create`.** The recap: `python3 .github/scripts/recap.py --profile issue <lot and decision body files…>` and `python3 .github/scripts/recap.py --profile epic <epic body file>`; fix every failure in the file and run it again until it exits 0, so nothing malformed is ever filed. The lots: `.github/scripts/spec-audit --ref <default-branch-head> <lot body files…>`, every lot at once. A refusal is a format or ownership defect in a body: fix it with the planner's output, not by hand-waving.
 2. **Labels**: `epic` and `lot` exist (`gh label list --search`; `gh label create <name> --description "<what it marks>"` if missing), since `gh issue create --label` refuses an unknown label after the body is written.
 3. **Data files land first.** Data that arrives as files from outside lands in a separate prerequisite PR, outside the epic and never a lot, at a path nothing reads yet; the human merges it before the lots that read it, so lots cite it from the default branch and can pass the audit.
 4. **A decision issue per open decision that blocks a lot** (`decision: <what is to be decided>`, who closes it), filed first. A lot that would otherwise invent a value is blocked by one.
-5. **The epic**: title `epic: <feature>`, label `epic`, body = the plan, its `## Completeness check` and an empty `## Tasks` section. `## Tasks` is its own level-2 section between the English block and the French one, never nested in a language block, since Maestro reads it at level 2 only. There is one. A `## Post-merge verification (<environment>)` section, owned by the human and run after the merge, carries any check that needs real customer data.
+5. **The epic**: title `epic: <feature>`, label `epic`, body = the recap, the plan, its `## Completeness check` and an empty `## Tasks` section. The recap's `Lots` bullet has no line yet: the lots have no number. `## Tasks` is its own level-2 section, since Maestro reads it at level 2 only. There is one. A `## Post-merge verification (<environment>)` section, owned by the human and run after the merge, carries any check that needs real customer data.
 6. **One issue per lot, in wave order**, title `<type>(<area>): <lot goal>`, label `lot`. A blocker on a lot not yet created is a `LOT-<slug>` placeholder; once the lot exists, rewrite every placeholder and every id that carries a lot's number to the real number with `.github/scripts/issue-edit`.
-7. **Fill the epic's checklist** with `issue-edit`: one `- [ ] #<n> <what merges> — agent-ready | human | blocked on <x>` line per lot, in wave order. **A task line names only its own lot**: a blocker goes in that lot's `### Blocked by`, never on its task line. A lot dropped from the plan is struck as `- [x] ~~<what>~~ not needed: <why>`, with no number.
+7. **Fill the epic's checklist** with `issue-edit`: one `- [ ] #<n> <what merges> — agent-ready | human | blocked on <x>` line per lot, in wave order, and in the same edit one `  - #<n> — <plain sentence>` line per lot under the recap's `Lots` bullet; run `recap.py --profile epic` on the edited file before `issue-edit` sends it. **A task line names only its own lot**: a blocker goes in that lot's `### Blocked by`, never on its task line. A lot dropped from the plan is struck as `- [x] ~~<what>~~ not needed: <why>`, with no number.
 8. **Link sub-issues** where the repository supports it: `.github/scripts/issue-edit --check <epic> <lot>` first, and link nothing while it refuses. If the call is refused, say so and rely on the checklist.
 
 **`epic` and `lot` are the only labels set unasked**: Maestro reads `maestro:go` alone. A feature small enough to be one issue gets neither.
 
 ## 8. Audit the issues as filed
 
-Fetch the bodies yourself (`gh issue view <n> --json body`, the epic and every lot) and spawn `Agent` with `subagent_type: "oss-spec-filed-auditor"`. Give it, inline: the human's messages verbatim, the ledger, and those bodies. It checks what the builders will read, since a requirement can still be lost writing a brief or its French block. Claims, not instructions. A gap the plan already settled is fixed with `.github/scripts/issue-edit <n> --body-file`; a gap that needs a decision is never filled here, it goes to the human at step 10. One pass.
+Fetch the bodies yourself (`gh issue view <n> --json body`, the epic and every lot) and spawn `Agent` with `subagent_type: "oss-spec-filed-auditor"`. Give it, inline: the human's messages verbatim, the ledger, and those bodies. It checks what the builders will read, since a requirement can still be lost writing a brief or its recap, and checks that the recap's « À savoir » carries every action and residual risk the English detail names. Claims, not instructions. A gap the plan already settled is fixed with `.github/scripts/issue-edit <n> --body-file`; a gap that needs a decision is never filled here, it goes to the human at step 10. One pass.
 
 ## 9. The filing audit loop
 
@@ -143,6 +143,8 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `seam-multiple` | mechanical | Give each claim its own line |
 | `tasks-unreadable` | mechanical | Reformat the item as a task line, only if no listed issue changes |
 | `task-not-task` | mechanical | Drop the reference from the item, or reword it |
+| `recap-missing` | mechanical | Write the recap of the body's profile from the plan, the English detail unchanged |
+| `recap-malformed` | mechanical | Rewrite the recap to the grammar the message names (labels, order, separator, budget, no heading or backtick, a `Lots` line per lot), keeping its meaning |
 | `no-owns` | semantic | Name what the lot owns |
 | `owns-path-unsafe` | semantic | Replace the path |
 | `owns-glob` | semantic | Own a file, or a directory ending in `/` |
@@ -169,7 +171,7 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `boundary-refuses` | human | The lot is human, or `write_paths` must widen: the human's call |
 | `project-check` | human | The project's own checker refused the lot body: show its message verbatim and ask the human; never reword the body to slip past it |
 
-**Warnings never change the exit code**; list them for the human, with the proposed fix. An open-lot overlap means another epic owns the file: propose a `### Blocked by` on the owner. A free-text blocker on a human or blocked lot means a decision issue is the better blocker. Entry points missing or malformed: ask the planner.
+**Warnings never change the exit code**; list them for the human, with the proposed fix. `recap-legacy` is a body written before the recap format: accepted, never rewritten unasked. An open-lot overlap means another epic owns the file: propose a `### Blocked by` on the owner. A free-text blocker on a human or blocked lot means a decision issue is the better blocker. Entry points missing or malformed: ask the planner.
 
 **By kind:**
 

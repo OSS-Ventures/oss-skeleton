@@ -216,6 +216,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/project-fields.test.sh" \
 	"bash .github/scripts/spec-audit.test.sh" \
 	"bash .github/scripts/spec-check.test.sh" \
+	"bash .github/scripts/recap.test.sh" \
 	"bash .github/scripts/issue-edit.test.sh" \
 	"bash .claude/skills/specify/specify.test.sh" \
 	"bash .skeleton/sync.test.sh" \
