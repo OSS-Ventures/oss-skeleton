@@ -722,6 +722,128 @@
           ],
           "type": "object"
         },
+        "recap": {
+          "additionalProperties": false,
+          "properties": {
+            "effort": {
+              "enum": [
+                "",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "followup_effort": {
+              "enum": [
+                "",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "handle": {
+              "items": {
+                "enum": [
+                  "must",
+                  "should",
+                  "consider"
+                ],
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "if_reproduction": {
+              "additionalProperties": false,
+              "properties": {
+                "effort": {
+                  "enum": [
+                    "",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max",
+                    null
+                  ],
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "description": "Not empty.",
+                  "pattern": "[\\s\\S]",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "model"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "machine": {
+              "description": "Not empty.",
+              "pattern": "[\\s\\S]",
+              "type": "string"
+            },
+            "max_turns": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "retry_machine": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "runtime": {
+              "enum": [
+                "",
+                "claude",
+                "opencode",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "machine"
+          ],
+          "type": "object"
+        },
         "referee": {
           "additionalProperties": false,
           "properties": {
