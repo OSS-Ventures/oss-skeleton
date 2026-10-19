@@ -679,6 +679,16 @@ case("teardown: closed PR, services and Neon branch deleted, comment posted", te
      [("report if is always", [('"!cancelled() && (env.DELETED != \'0\' || failure())"', '"!cancelled() && false"')]),
       ("services not deleted", [('gcloud run services delete "$c" --project', 'gcloud run services describe "$c" --project')])], job="teardown")
 
+# Cleanup reads no data mode, so no data value can stop it: a refusal here would keep copied data alive.
+DATA_REFUSAL = [("            | {neon_project:", '            | if ($p.data // "demo") != "demo" then error("data") else . end\n            | {neon_project:', -1)]
+for value in ("copy-staging", "an-unknown-mode"):
+    def with_data(fx, value=value):
+        fx.config["preview"]["data"] = value
+    case("teardown: a data value of %s never stops the cleanup" % value, both(teardown_base, with_data), clean,
+         [("cleanup refuses the data mode", DATA_REFUSAL)], job="teardown")
+    case("sweeper: a data value of %s never stops the sweep" % value, both(sweep_fx, with_data), sweep_ok,
+         [("sweep refuses the data mode", DATA_REFUSAL)])
+
 
 def one_fx(fx):
     td(fx, 1)
