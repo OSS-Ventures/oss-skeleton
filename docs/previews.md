@@ -2,10 +2,12 @@
 
 A **preview** is a throwaway copy of a project's services for one pull request:
 one Cloud Run service per entry of `preview.services`, a Neon database branch
-of demo data, and a comment on the pull request that lists the URLs. It exists
-for as long as the pull request is open and is deleted when the pull request
-closes. Previews are off until a project turns them on (§ Setup), and they cover
-Cloud Run services only.
+made from a hand-prepared base, and a comment on the pull request that lists the
+URLs. The base holds demo data by default; a project may opt into a copy of
+staging data instead (`preview.data`, § Copy-staging data: an accepted risk). A
+preview exists for as long as the pull request is open and is deleted when the
+pull request closes. Previews are off until a project turns them on (§ Setup and
+first apply), and they cover Cloud Run services only.
 
 Everything here is the skeleton's: the three workflows
 (`.github/workflows/preview-build.yml`, `preview-deploy.yml`,
@@ -79,11 +81,14 @@ only; `public: true` allows unauthenticated calls.
 
 - **The base branch is prepared by hand and versioned by name.** The project
   picks a Neon branch name (`neon.base_branch`; a new generation is a new name,
-  such as `preview-base-2`), loads main's schema and **demo data only** into it,
+  such as `preview-base-2`), loads main's schema and the data `preview.data`
+  names into it — **demo data only** under `demo`, the default, or a copy of
+  staging data under `copy-staging` (§ Copy-staging data: an accepted risk) —
   and creates the marker table `_preview.ready` (a schema `_preview` with a
   table `ready` holding one row). The deploy refuses a branch whose marker it
   cannot read, and deletes the branch it just made, so no later run meets a
-  half-prepared one. Nothing refreshes the base: a project that wants fresh data
+  half-prepared one. The marker says the base is prepared, never which kind of
+  data it holds. Nothing refreshes the base: a project that wants fresh data
   prepares a new base and changes the name.
 - **Every branch gets its own password.** The deploy resets the role's password
   on each branch it creates or reuses, waits for the operations Neon returns,
@@ -119,6 +124,7 @@ before using them.
 | `neon.database_url_env`, `neon.direct_url_env` | no | Env names for the pooled and direct URI; default `DATABASE_URL` and none; the two differ |
 | `env` | yes (may be `{}`) | Literal env for every service; public repo data, so a secret-looking name (`SECRET`, `PASS`, `TOKEN`, `API_KEY`, ...) is refused: use `secrets` |
 | `max_concurrent` | no | Soft cap, 1 to 20, default 5 |
+| `data` | no | What the base branch is declared to hold: `demo` (the default when absent) or `copy-staging`. Any other value is refused by the renderer and by the deploy; the lifecycle reads no mode, so no value stops a teardown. Under `copy-staging` a service with `public: true` is refused — hygiene, not protection (§ Copy-staging data: an accepted risk). The deploy's comment names the configured mode, not what a reused branch holds (fact 5) |
 | `services` | yes | One to eight services (below) |
 
 A service:
@@ -223,6 +229,48 @@ These are limits of the design, not bugs to be fixed by configuration.
 - **The soft cap is advisory** and the nightly sweeper is bounded
   (§ Lifecycle).
 
+## Copy-staging data: an accepted risk
+
+`preview.data: "copy-staging"` deploys previews on a base branch that holds a
+copy of staging data. These are facts about that mode, and none of them is
+mitigated by the skeleton:
+
+1. **The pull request's code can read the data and send it anywhere.** The
+   pull request author controls the deployed image (§ Limits), and a
+   `database: true` service receives the branch's database owner URL. Cloud Run
+   allows outbound traffic by default and keeps container logs. A private
+   service and the `preview` label do not prevent this.
+2. **Retention is not bounded.** The copy lives in the hand-prepared base
+   branch, which nothing refreshes or expires. Neon keeps a deleted branch
+   recoverable for a period. Logs and any copy the code exported outlive
+   teardown. The nightly sweeper is eventual and has no maximum age.
+3. **Nothing in the database proves which kind of data the base holds.** A
+   marker there is writable by the pull request's own code. The mode is
+   whatever `project.json` says.
+4. **Access is not staging's.** Anyone who can open a same-repository pull
+   request and get it labelled gets the data, through their own code; so does
+   anyone who can read the preview project's Cloud Run logs, and anyone with
+   access to the Neon project that holds the base branch. The list is not
+   exhaustive.
+5. **Switching back to `demo`, or disabling previews, cleans nothing up.**
+   Branches that already hold copied data — the base and every preview branch
+   made from it — are deleted by hand. Until then an open pull request's next
+   deploy reuses its branch, still holding the copy: the config's current mode
+   then decides the rest, so a switch to `demo` lets `public: true` expose that
+   copy without authentication, and the pull request comment, which reports the
+   configured mode and not what the branch holds, calls it demo data.
+
+Two things the skeleton does under this mode are hygiene and nothing more:
+render and deploy refuse a service with `public: true` while `preview.data` is
+`copy-staging` (fact 5 says when that no longer holds), and teardown on close and the nightly sweeper
+delete preview branches as they always do (§ Lifecycle). Neither protects the
+data from the pull request's own code.
+
+No guarantee is claimed. A project that opts in states its own acceptance in
+`AGENTS.md` § Project: who accepted the risk, and when. The skeleton's own
+acceptance is in the oss-skeleton decision history (OSS-Ventures/oss-skeleton,
+entry 2026-10-19 "Previews on a copy of staging data"), which is never synced.
+
 ## Setup and first apply
 
 In order. The workflows stay inert until the last step, so a half-set-up
@@ -230,8 +278,9 @@ project fails nothing.
 
 1. **Neon.** One Neon project per repository is recommended; branch names carry
    the repository id, so sharing one does not collide. Prepare the base branch
-   (§ The database contract): schema, demo data, and the `_preview.ready`
-   marker. Name it the way you will version it.
+   (§ The database contract): schema, demo data — or, under `copy-staging`
+   only, a copy of staging data — and the `_preview.ready` marker. Name it the
+   way you will version it.
 2. **Apply the module with `enabled = false`**
    (the worked call is `terraform/examples/preview/main.tf` in OSS-Ventures/oss-skeleton, which is not shipped): the APIs, the
    `preview-github` workload identity pool and provider, the deployer and

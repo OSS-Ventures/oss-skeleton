@@ -28,6 +28,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>`
 - **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body, e.g. How-to-test steps parse; "none" while it checks nothing>`
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
+- **Preview data**: `<demo | copy-staging — set in .skeleton/project.json preview.data; copy-staging requires the accepted risk named here: who accepted it, and when (docs/previews.md § Copy-staging data: an accepted risk)>`
 
 The docs named here and in the table below are examples and do not exist in a fresh copy: create each doc the project needs, and delete the rows and fields it does not.
 
