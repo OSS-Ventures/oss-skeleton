@@ -55,7 +55,9 @@ out({"type": "turn.completed"})
 EOF
 chmod +x "$TMP/bin/claude" "$TMP/bin/codex"
 export HOME="$TMP/home" TMPDIR="$TMP"
-PATH="$TMP/bin:$PATH" AE="$DIR/agents-eval" DIR="$DIR" TMP="$TMP" PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+# The baselines are skeleton-only (.skeleton/manifest): a synced project never has them.
+IS_SKELETON=0; bash "$DIR/../../.github/scripts/is-skeleton" "$DIR/../.." && IS_SKELETON=1
+PATH="$TMP/bin:$PATH" AE="$DIR/agents-eval" DIR="$DIR" TMP="$TMP" IS_SKELETON="$IS_SKELETON" PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
 import contextlib, io, json, os, re, signal, subprocess, sys, time
 sys.path.insert(0, os.environ["DIR"])
 from agents_eval import grade as ae_grade, run as ae
@@ -820,7 +822,10 @@ rec = json.load(open(recd))
 check("--record writes cells, versions, models, head, date and args", rec["cells"]["s"]["claude"] == "1/1/0" and rec["versions"] == {"claude": "c 1"} and rec["models"] == {"claude": ["m"]}
       and rec["head"] == "abc123" and re.fullmatch(r"\d{4}-\d\d-\d\d", rec["date"]) and rec["args"]["runs"] == 1)
 check("--record carries no transcript path", "transcript" not in json.dumps(rec) and "results" not in rec)
-check("the baselines directory exists", os.path.isdir(os.path.join(os.path.dirname(os.path.dirname(os.environ["DIR"])), ".skeleton", "eval", "baselines")))
+if os.environ["IS_SKELETON"] == "1":
+    check("the baselines directory exists", os.path.isdir(os.path.join(os.path.dirname(os.path.dirname(os.environ["DIR"])), ".skeleton", "eval", "baselines")))
+else:
+    print("  skip the baselines directory: skeleton-only, not the skeleton's own checkout")
 print(f"agents-eval.test.sh: {P} passed, {F} failed")
 sys.exit(1 if F else 0)
 PY
