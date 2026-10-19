@@ -1,6 +1,6 @@
 # Guards — reference
 
-The rules are in `AGENTS.md` § Hooks. This is the detail behind them: how the
+The rules are in `AGENTS.md` § Hooks and `.claude/rules/skeleton-hooks.md`. This is the detail behind them: how the
 permission matcher actually decides, what that means for the guard's completeness
 target, and where each layer stops. the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) carries what each of
 these cost to learn.
@@ -156,7 +156,7 @@ these four bound is a claim about `git fetch` and `rg`.
 `terraform` is allowlisted at six prefixes and terraform executes programs —
 a `data "external"` block runs one at plan time, and `init` fetches and runs
 provider binaries — but through the configuration and the working directory
-rather than through a flag anyone typed, and AGENTS.md § Infrastructure requires
+rather than through a flag anyone typed, and `.claude/rules/skeleton-terraform.md` § Commands requires
 running `plan` (and `validate`, after `init -backend=false`). A guard reading a command line cannot separate
 that from the intended use. Naming it is the alternative to a guard that claims
 a surface it does not cover.
@@ -441,7 +441,7 @@ than discover the gap. Run it and read the count off its last line:
 
 ## Why the hooks are few and tokenised
 
-`AGENTS.md` § Hooks caps the Claude Code hooks at three, each one blocking or
+`.claude/rules/skeleton-hooks.md` caps the Claude Code hooks at three, each one blocking or
 deciding something, because a hook runs a subprocess on every matching tool
 call and one that only prints is a tax on every call. The third earned its
 place by that test: `block-secret-dump.py` refuses a command that could print a

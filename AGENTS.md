@@ -51,6 +51,19 @@ Read under § LLM Docs' rule: fetch before working with the library.
 
 <!-- skeleton:begin — oss-skeleton's; .skeleton/sync replaces this block, edit it upstream -->
 
+## Before you touch a tree
+
+Some trees carry their own rules, kept out of this file. **Every agent, Claude
+Code included, reads the named file before creating or changing anything in
+that tree.** Claude Code also loads it on its own once it reads, writes or edits
+a matching file — but for a new file that is with the write, too late to shape it.
+
+| Tree | Rules |
+| ---- | ----- |
+| `terraform/`, any `*.tf` or `*.tfvars` | read `.claude/rules/skeleton-terraform.md` first |
+| `.githooks/`, `.claude/hooks/`, `.claude/settings.json`, `.codex/rules/` | read `.claude/rules/skeleton-hooks.md` first |
+| `.github/` | read `.claude/rules/skeleton-github.md` first |
+
 ## About this file
 
 Single source of truth for the rules on this repo. **An agent that does not read it gets
@@ -59,6 +72,9 @@ none of these rules**, and the table below says what it does get.
 **Never write project instructions anywhere but here** — in § Project, never
 inside the skeleton block. Not in `CLAUDE.md`, not in `.codex/AGENTS.md`, not in
 `GEMINI.md` — those are one-line pointers or nothing at all. One file, no drift.
+The one exception: a project's own tree-scoped rules may live in
+`.claude/rules/<project>-*.md`, each routed by a row of a `## Before you touch a
+tree`-style table inside § Project; everything else stays in § Project.
 
 ## Which agents this supports
 
@@ -179,9 +195,8 @@ says which.
 | **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/settings-lift`, `.skeleton/rules.project.tsv`, `.github/agent-migrations`, `.skeleton/project-spec-check`, `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; a later skeleton change is listed for a hand diff — `project.json` only while it does not validate, `.skeleton/project-spec-check` never (it is entirely the project's) | the project's |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
 
-**A project changes its workflows in one file, `.skeleton/project.json`**: edit
-it, run `make skeleton-render`, and commit the file with what it renders. A hand
-edit of the rendered workflow fails `make harness`. **A sync that would render
+**A project changes its workflows in one file, `.skeleton/project.json`**, then
+`make skeleton-render` (`.claude/rules/skeleton-github.md`). **A sync that would render
 over a hand-kept `gate.yml` refuses**, writing nothing: move the file's
 toolchain steps into `project.json`, diff a render against the file, then sync
 again with `--adopt-rendered`.
@@ -892,83 +907,34 @@ cloud and nobody can point to the file that declares it, that is a bug, not a
 shortcut. This covers compute, jobs and schedules, registries, buckets,
 databases, secret *containers*, networking, IAM, DNS, and alerting.
 
-### Ownership split
+**Never mutate a Terraform-managed resource imperatively**: no console click, no
+CLI call that changes its configuration; a new image tag is the one exception
+(`.claude/rules/skeleton-terraform.md` § Never mutate a managed resource imperatively).
 
-| Owner | Owns |
-| ----- | ---- |
-| **Terraform** | The resource shell: env vars, secret mounts, scaling, CPU/memory, concurrency, timeouts, ports, runtime identity, IAM bindings, schedules, alerts |
-| **CI** | The artifact only: build the image, push it, point the existing resource at the new tag |
+**CI owns the artifact only** — build the image, push it, point the existing
+resource at the new tag; **Terraform owns the resource shell**. A pipeline that
+*creates* or *reconfigures* a resource has taken over Terraform's job, whether
+it runs on GitHub, GitLab, Cloud Build or a deploy script.
 
-Nothing else. A pipeline that *creates* or *reconfigures* a resource has taken
-over Terraform's job.
+**Confirm the exact target with the human first** before `destroy`, `state
+rm/mv/push`, or `init -migrate-state`/`-reconfigure`/`-force-copy`.
 
-**A deploy workflow queues; it never cancels a deploy in flight.** Give it
-`concurrency: { group: deploy-<env>, cancel-in-progress: false }`: one deploy
-runs, the newest waits, and GitHub drops the pending runs in between.
-This skeleton ships no deploy workflow, so the rule is the project's to apply.
-
-### Never mutate a managed resource imperatively
-
-No console clicks, and no imperative CLI call that changes configuration —
-`--set-env-vars`, `--set-secrets`, `--update-*`, `--scale`, or the AWS/Azure
-equivalents — against something Terraform manages.
-
-Why: `docs/terraform.md` § Imperative changes. Deploying a new
-image tag is the one imperative call that is fine, because the tag is CI's to
-own.
-
-### Commands
-
-| Command | Rule |
-| ------- | ---- |
-| `fmt` | Free and offline — `terraform fmt -check -recursive`, the one Terraform check in the gate, as `make iac` |
-| `init` | The allowlist grants only the exact `terraform init -backend=false`, and Codex no `init` at all; a bare `init`, which reaches the backend, and every other flag prompt. `-migrate-state`, `-reconfigure` and `-force-copy` re-point or copy state — confirm the exact target with the human first, like `state rm/mv/push`. Terraform's own error text on a changed backend tells you to run two of them |
-| `validate` | Free of consequence, not of cost: needs `terraform init -backend=false`, which downloads providers but needs no backend |
-| `plan` | Needs `init` with the backend, so it reaches the backend and its credentials. Run it before proposing any change |
-| `apply` | **Only through `.claude/bin/tf-apply`** — you plan, the human confirms the digest, you run it. § Applying |
-| `destroy`, `state rm/mv/push` | Confirm the exact target with the human first, then run |
-
-Only `fmt` belongs in the gate. State files are never committed and never hand-edited — the `state`
-subcommands exist for that. Secrets live in the secret manager and are read by
-id, never in a variable file (`docs/terraform.md` § Variable files).
+A plan showing changes nobody made is **drift**: report it with the diff, never
+quietly apply it away.
 
 ### Applying
 
 **Apply through `.claude/bin/tf-apply`, never `terraform apply` directly** — <!-- rule:tf-apply-only -->
-and **from the Terraform working directory**, which is the one the plan store is
-keyed on. With the config in `terraform/`, the launcher is one level up:
-
-```bash
-cd terraform
-../.claude/bin/tf-apply plan            # prints the diff, and a sha256 of the plan
-../.claude/bin/tf-apply run sha256:<…>  # applies exactly that plan, once
-```
-
+you plan, the human confirms the digest, you run it (`.claude/rules/skeleton-terraform.md` § Applying).
 **Before asking for the confirmation, report what is added, changed, destroyed
 or replaced, naming every destroy and every replace individually** — a count
 ("2 to destroy") is not what the human is agreeing to.
 
-**It guards the mistake, never an adversary** (`docs/terraform.md` § What `tf-apply` is not).
-**A direct infrastructure write always prompts, whatever a project allows**:
-`apply`, `destroy`, `import`, `state rm|mv|push`, `tf-apply run` and the raw
-cloud CLIs are ask and prompt rules, and `make harness` checks they are there
-(`docs/guards.md` § Infrastructure writes prompt, with what they do not
-cover). **The real boundary is whoever holds the production credentials and
-the right to apply** — a human, or a CI job with its own approval — never the
-agent's permission rules.
-What it refuses and why, what Terraform itself covers — measured: the
-workspace, a second apply, a cold plan, the directory — and how it keeps and
-reaps cleartext plans: `docs/terraform.md`.
+**A direct infrastructure write always prompts, whatever a project allows**
+(`docs/guards.md` § Infrastructure writes prompt).
 
-### Drift and exceptions
-
-A plan showing changes nobody made is **drift**. Report it with the diff; do not
-quietly apply it away — the reason it drifted usually matters more than the
-drift.
-
-Anything deliberately left unmanaged is named in the infrastructure doc § Project points to, with the reason it
-is an exception. The skeleton ships one: per-PR previews (`docs/previews.md`) are created by
-CI, with Terraform owning only their shells.
+The ownership table, the command table, and unmanaged exceptions:
+`.claude/rules/skeleton-terraform.md`.
 
 ## Sub-agents `[Claude Code]`
 
@@ -1184,11 +1150,8 @@ over. **Never a sub-agent that shells out to a generic Codex turn for a review**
 a free-form run used as a review loses the diff scope and the verdict, which is
 also why this repo does not drive Codex over MCP at all.
 
-`.codex/rules/default.rules` mirrors the allowlist and the ask rules in `.claude/settings.json`:
-the skeleton's rules between `# skeleton:begin` and `# skeleton:end`, which the
-sync replaces, and the project's own below the end marker. **Keep the project's
-half in step with its own `permissions.allow`** — a permission granted on one
-side and not the other is a mystery stall for whichever agent lacks it. `.codex/` carries **no hooks**: a project-level
+`.codex/rules/default.rules` mirrors the allowlist in `.claude/settings.json`
+(`.claude/rules/skeleton-hooks.md`). `.codex/` carries **no hooks**: a project-level
 `.codex/hooks.json` is silently inert.
 
 ### Plan challenge — automatic, every plan
@@ -1288,52 +1251,13 @@ long as the report names it: "full review, door three — this is the auth path"
 
 ## Hooks
 
-Three layers, deliberately (`docs/guards.md` § Why the protected-branch guard is a Git hook).
-
-**Git — `.githooks/`** (needs `core.hooksPath`, see § Setup). Protected-branch
-guard on `pre-commit`, `pre-merge-commit` and `pre-push`.
-A project's own commit-time checks go in `.githooks/pre-commit.local`:
-project-owned, never shipped or touched by a sync, run after the branch guard by
-`pre-commit` and by `pre-merge-commit` (via `.githooks/run-local`), so for commits
-and merge commits alike; a non-executable or dangling-symlink one refuses. Fast
-checks only.
-Self-test: `bash .githooks/protected-branches.test.sh`.
-
-Its server-side counterpart, which holds whatever the client, is `docs/guards.md`
-§ Branch protection.
-
-Known gaps, accepted: cherry-pick, rebase, fast-forward merge, and `--no-verify`
-are not caught. A `reference-transaction` hook would catch them, and would also
-block a plain `git pull` on `main`. Add it only if those paths become a real
-problem.
-
-**Claude Code — `.claude/hooks/`**: `dangerous-actions-blocker.sh` on
-PreToolUse `Bash|Edit|Write`, `block-secret-dump.py` on PreToolUse `Bash`, and
-`plan-challenge-gate.sh` on PreToolUse `ExitPlanMode`. Registered in
-`.claude/settings.json`, beside the `permissions.deny` rules that close `Read`
-on the same credential paths. `docs/guards.md` has what each blocks, what fails
-open, and the named gaps the suite asserts; `docs/secret-dump-guard.md` has the
-secret-dump guard's.
-
-**Three hooks, and that is the ceiling. Add one only if it blocks something or
-decides something** — a hook runs a subprocess on every matching tool call, so
-one that only prints is a tax on every call. Formatting belongs in `make lint`
-or `.githooks/pre-commit.local`, where the pinned tool runs.
-
-**The guard's completeness target is what the allowlist auto-approves, and
-nothing more** — a list you can finish, because you wrote the allowlist. Read
-each rule by how it ends — a `:*` or ` *` rule is a prefix at a word boundary, a
-rule with no wildcard an exact match, and none of them substrings — and remember
-the matcher strips wrappers before matching; `docs/guards.md` has both, with the
-measurement. Anything outside the target prompts a human, which is where an
-irreducibly dangerous command belongs. **Say so rather than growing the
-guard**: a guard that claims a surface it does not cover is worse than one with
-a stated bound.
-
-**Widen the write boundary with `ALLOWED_PATHS` in `.claude/settings.json`**,
-not by editing the script.
-
-**Codex — none.** § Codex says why, and `docs/codex.md` § Permissions has the detail.
+Three layers, deliberately (`docs/guards.md` § Why the protected-branch guard is a Git hook):
+**Git — `.githooks/`** (needs `core.hooksPath`, see § Setup), the protected-branch
+guard every client meets; **Claude Code — `.claude/hooks/`**, registered in
+`.claude/settings.json`; **Codex — none** (§ Codex, `docs/codex.md` § Permissions).
+Before changing any of them, read `.claude/rules/skeleton-hooks.md`: the
+`pre-commit.local` contract, the known gaps, the three-hook ceiling, the
+completeness target and `ALLOWED_PATHS`.
 
 ## Autonomous agent
 
@@ -1418,7 +1342,7 @@ edit here is reverted by the next sync and fails `make harness` until then.
 **A convention change is mirrored where it is enforced.** In the skeleton, into
 `.claude/agents/` (the reviewer's checklist) and into any guard that already
 enforces it, in the same commit, so the reviewer and the guard never enforce an
-older rule than this file states — never a new hook for it (§ Hooks' ceiling).
+older rule than this file states — never a new hook for it (`.claude/rules/skeleton-hooks.md`).
 In a project, a convention of its own lives in § Project; a mirror into the
 skeleton's agents goes upstream, since `.claude/agents/` and `.claude/hooks/`
 are skeleton-owned.

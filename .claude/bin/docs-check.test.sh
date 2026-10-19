@@ -285,5 +285,93 @@ check "docs/AGENTS.md, matched by a docs glob and the nested scan, is counted on
 git -C "$TMP/dedup" init -q; git -C "$TMP/dedup" add .
 check "…in a git work tree too" passes dedup
 
+echo "docs-check path rules route:"
+GOODFM=$'---\npaths:\n  - "terraform/**"\n  - "**/*.tf"\n---\n\n# Rule\n'
+# routed <name> <AGENTS.md text> [<file> <body>]...: a tree whose AGENTS.md is
+# the given text and whose .claude/rules/ holds each file with its body.
+routed() {
+    local n=$1; tree "$n" "$SCRIPT" "$2" 'plain'; shift 2
+    mkdir -p "$TMP/$n/.claude/rules"
+    while [ "$#" -ge 2 ]; do printf '%s' "$2" > "$TMP/$n/.claude/rules/$1"; shift 2; done
+}
+BEGIN=$'<!-- skeleton:begin -->\n'
+END=$'<!-- skeleton:end -->\n'
+ROUTE=$'# Index\n\n'"$BEGIN"$'## Before you touch a tree\n\n| Tree | Rules |\n| ---- | ----- |\n'
+ROW_A=$'| `a/` | read `.claude/rules/skeleton-a.md` first |\n'
+ROW_B=$'| `b/` | read `.claude/rules/skeleton-b.md` first |\n'
+routed rgood "$ROUTE$ROW_A$ROW_B$END" skeleton-a.md "$GOODFM" skeleton-b.md "$GOODFM"
+check "a block-list paths: and one row per skeleton rule file passes" passes rgood
+check "…and the pass line names where the table ends" \
+    bash -c "bash '$TMP/rgood/.claude/bin/docs-check' | grep -qE 'routing table ends at byte [0-9]+/32768'"
+routed rflow "$ROUTE$ROW_A" skeleton-a.md $'---\npaths: ["a/**", "b/**"]\n---\n'
+check "a flow-list paths: passes" passes rflow
+routed rflowml "$ROUTE$ROW_A" skeleton-a.md $'---\npaths: [\n  "a/**",\n  "b/**"\n]\n---\n'
+check "a flow list spread over several lines passes" passes rflowml
+routed rbadyaml "$ROUTE$ROW_A" skeleton-a.md $'---\npaths:\n  - "unterminated\n---\n'
+check "frontmatter that is not valid YAML fails (Claude Code would load the rule everywhere)" \
+    fails rbadyaml "path rule .claude/rules/skeleton-a.md: its frontmatter is not valid YAML"
+routed remptyitem "$ROUTE$ROW_A" skeleton-a.md $'---\npaths:\n  - "a/**"\n  - ""\n---\n'
+check "a paths: list holding an empty string fails" fails remptyitem "paths: holds an item that is not a non-empty string"
+routed rnumitem "$ROUTE$ROW_A" skeleton-a.md $'---\npaths:\n  - 42\n---\n'
+check "a paths: list holding a number fails" fails rnumitem "paths: holds an item that is not a non-empty string"
+mkdir -p "$TMP/noyaml" && printf 'raise ImportError("blocked by docs-check.test.sh")\n' > "$TMP/noyaml/yaml.py"
+check "without PyYAML a skeleton rule file fails closed, saying PyYAML" \
+    bash -c "! PYTHONPATH='$TMP/noyaml' bash '$TMP/rgood/.claude/bin/docs-check' > '$TMP/noyaml.out' 2>&1 && grep -qF 'PyYAML' '$TMP/noyaml.out'"
+routed rnone "$ROUTE$ROW_A" skeleton-a.md $'# Rule\n\nno frontmatter\n'
+check "a skeleton rule with no frontmatter fails" fails rnone "path rule .claude/rules/skeleton-a.md: no frontmatter block"
+routed rnokey "$ROUTE$ROW_A" skeleton-a.md $'---\ndescription: x\n---\n'
+check "a frontmatter with no paths: key fails" fails rnokey "its frontmatter has no paths: key"
+routed rempty "$ROUTE$ROW_A" skeleton-a.md $'---\npaths:\n---\n'
+check "a paths: with no items fails" fails rempty "paths: is an empty list"
+routed remptyflow "$ROUTE$ROW_A" skeleton-a.md $'---\npaths: []\n---\n'
+check "a paths: [] fails" fails remptyflow "paths: is an empty list"
+routed rscalar "$ROUTE$ROW_A" skeleton-a.md $'---\npaths: "a/**"\n---\n'
+check "a scalar paths: fails" fails rscalar "paths: is a scalar, not a list"
+routed rlater "$ROUTE$ROW_A" skeleton-a.md $'---\ndescription: x\n---\n\n---\npaths:\n  - a/**\n---\n'
+check "a paths: list outside the first frontmatter block does not count" fails rlater "its frontmatter has no paths: key"
+routed rmissing "$ROUTE$ROW_A" skeleton-a.md "$GOODFM" skeleton-b.md "$GOODFM"
+check "a skeleton rule file with no routing row fails" \
+    fails rmissing ".claude/rules/skeleton-b.md has no row in the table under '## Before you touch a tree'"
+routed rghost "$ROUTE$ROW_A$ROW_B" skeleton-a.md "$GOODFM"
+check "a routing row for a file that does not exist fails" \
+    fails rghost "routing row names .claude/rules/skeleton-b.md, which does not exist"
+routed rdup "$ROUTE$ROW_A$ROW_A" skeleton-a.md "$GOODFM"
+check "a skeleton rule file routed twice fails" fails rdup ".claude/rules/skeleton-a.md has more than one routing row"
+routed rnoname "$ROUTE$ROW_A"$'| `c/` | read `docs/c.md` first |\n' skeleton-a.md "$GOODFM"
+check "a routing row naming no skeleton rule file fails" fails rnoname "routing row names no \`.claude/rules/skeleton-<topic>.md\`"
+routed rtwo "$ROUTE"$'| `a/`, `b/` | read `.claude/rules/skeleton-a.md` and `.claude/rules/skeleton-b.md` |\n' \
+    skeleton-a.md "$GOODFM" skeleton-b.md "$GOODFM"
+check "a routing row naming two rule files fails" fails rtwo "routing row names more than one rule file"
+PROJ=$'# Index\n\n## Project\n\n## Before you touch a tree\n\n| Tree | Rules |\n| ---- | ----- |\n| `src/` | read `.claude/rules/myproj-src.md` first |\n\n'
+routed rproj "$PROJ$BEGIN"$'## Before you touch a tree\n\n| Tree | Rules |\n| ---- | ----- |\n'"$ROW_A$END" \
+    skeleton-a.md "$GOODFM" myproj-src.md $'# Ours\n'
+check "a project's own table of the same heading in § Project is not the routing table" passes rproj
+routed routside "${PROJ//myproj-src/skeleton-a}$BEGIN$END" skeleton-a.md "$GOODFM"
+check "…and a table outside the skeleton block does not route a skeleton rule file" \
+    fails routside "AGENTS.md has no table under '## Before you touch a tree'"
+routed rnoheading $'# Index\n' skeleton-a.md "$GOODFM"
+check "skeleton rule files with no routing table fail" fails rnoheading "AGENTS.md has no table under '## Before you touch a tree'"
+routed rown "$ROUTE$ROW_A" skeleton-a.md "$GOODFM" myproj-x.md $'# Ours\n\nno frontmatter, no row\n'
+check "a project's own .claude/rules/myproj-x.md needs neither paths: nor a row" passes rown
+# The table ends where its last row's newline does; pad § Project above it.
+# A command substitution drops the pad's last newline, so it is added back.
+pad() {  # <bytes>: that many bytes of short lines, the last ending in a newline
+    python3 -c 'import sys; n=int(sys.argv[1]); sys.stdout.write(("p"*79+"\n")*(n//80)+("p"*(n%80-1)+"\n" if n%80 else ""))' "$1"
+}
+HEAD_LEN=$(printf '%s' "$ROUTE$ROW_A" | wc -c | tr -d ' ')
+routed rat "$(pad $((32768 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
+check "a routing table ending exactly at byte 32768 passes" passes rat
+routed rpast "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
+check "a routing table ending at byte 32769 fails, naming the offset" \
+    fails rpast "ends at byte 32769 of AGENTS.md, past the 32768 Codex reads"
+check "…and names the fix" fails rpast "Shrink § Project above the skeleton block, or raise project_doc_max_bytes"
+routed rraised "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
+mkdir -p "$TMP/rraised/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65536\n' > "$TMP/rraised/.codex/config.toml"
+check "…while a raised project_doc_max_bytes in .codex/config.toml lets it pass" passes rraised
+routed rtable "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
+mkdir -p "$TMP/rtable/.codex" && printf 'model = "m"\n[profiles.x]\nproject_doc_max_bytes = 65536\n' > "$TMP/rtable/.codex/config.toml"
+check "…but a project_doc_max_bytes inside a [table] is not the top-level one" \
+    fails rtable "ends at byte 32769 of AGENTS.md, past the 32768 Codex reads"
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

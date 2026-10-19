@@ -2,7 +2,7 @@
 # Which command-executing forms does this repo's allowlist auto-approve?
 #
 # The guard's completeness target is what the allowlist reaches without a human
-# (AGENTS.md § Hooks, docs/guards.md). That set is small and checkable, and this
+# (.claude/rules/skeleton-hooks.md, docs/guards.md). That set is small and checkable, and this
 # prints it — so a project that widens its allowlist gets its own answer instead
 # of inheriting the figure measured here.
 #
@@ -136,7 +136,7 @@ FORMS=(
 )
 # Deliberately absent: `terraform plan`. It executes programs — a `data
 # "external"` block runs one at plan time — but through the configuration in
-# the working directory, not through a flag, and § Infrastructure requires
+# the working directory, not through a flag, and .claude/rules/skeleton-terraform.md § Commands requires
 # running plan. A guard cannot separate that from the intended use, so it is a
 # named gap in docs/guards.md rather than a row here that the blocker would
 # have to break the documented workflow to cover.
@@ -210,5 +210,5 @@ for r in "${RULES[@]}"; do
 done
 echo
 echo "An UNTESTED rule is unmeasured, not clean. The completeness claim in"
-echo "AGENTS.md § Hooks is measured over the probed ones only, so add a form"
+echo ".claude/rules/skeleton-hooks.md is measured over the probed ones only, so add a form"
 echo "whenever the allowlist gains a rule — or say the bound out loud."

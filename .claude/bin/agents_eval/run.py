@@ -276,6 +276,15 @@ def one_run(c, s, n, a, out):
     return res
 
 
+def yaml_preflight():
+    """Refuse the whole run, before any model call, when PyYAML is missing: workflow_queues reads a written
+    workflow with it, and a run that cannot grade one would spend model time to record nothing true."""
+    try:
+        import yaml  # noqa: F401
+    except ImportError:
+        raise SystemExit("agents-eval needs PyYAML (pip install pyyaml): refusing to start, no client was run") from None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--client", choices=("claude", "codex", "both"), default="both")
@@ -290,6 +299,7 @@ def main(argv=None):
                          "and two baselines on different models compare nothing (Codex's comes from .codex/config.toml)")
     ap.add_argument("--budget", type=float, default=3.0, help="Claude USD cap per run; Codex has none")
     a = ap.parse_args(argv)
+    yaml_preflight()
     signal.signal(signal.SIGTERM, on_term)
     scenarios = load_scenarios()
     if a.scenario:

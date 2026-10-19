@@ -11,7 +11,7 @@ bounds it states rather than leaves to be discovered.
 
 | Kind | On a sync | In the project |
 | ---- | --------- | -------------- |
-| **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, the repository checks in `.github/scripts/`, `close-done-issues.yml`, the three `preview-*.yml` workflows, `terraform/modules/preview/` (`docs/previews.md`), `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream. An owned directory's files overwrite a project's files of the same path; the project's other files there are left alone |
+| **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, the repository checks in `.github/scripts/`, `close-done-issues.yml`, the three `preview-*.yml` workflows, `terraform/modules/preview/` (`docs/previews.md`), the path rules `.claude/rules/skeleton-*.md`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream. An owned directory's files overwrite a project's files of the same path; the project's other files there are left alone |
 | **rendered** — `gate.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
 | **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is reordered or removed, except an entry named in `retired.allow`, which the sync prints when it removes it; a required `permissions.deny` entry the project lists in `.skeleton/settings-lift` is not added (§ Lifting a required deny) | the project's, beside the skeleton's required entries |
 | **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced — the Codex form of the `Bash` entries the skeleton requires in `settings.json` — and the sync refuses when that would drop a forbidden or prompt rule put inside it | everything below the block |
@@ -19,6 +19,14 @@ bounds it states rather than leaves to be discovered.
 | **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/rules.project.tsv`, `.skeleton/settings-lift`, `.github/agent-migrations`, `.skeleton/project-spec-check` (a no-op stub, the project's own check of a lot body: `docs/agent-loop.md` § The project's spec checker; never listed for a hand diff, being entirely the project's), `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; listed for a hand diff when the skeleton's copy differs — `.skeleton/project.json` only while the skeleton's renderer refuses it, since a filled one differs from the skeleton's by design, and the `Makefile` as § The bounds says | the project's |
 | **skeleton-only** — tracked in the skeleton, never shipped to a project; today the decision history (its decisions archive file and the one-file-per-decision directory beside it), the preview example root and the agents-eval baselines directory | never shipped, never locked, and it wins over an owned or seeded pattern that also matches. A copy the project already holds goes when its bytes match any version the skeleton shipped — the synced commit, an earlier commit touching the path, or the lock's — so a template copy made at an older commit, which has no lock, goes too; a file matching none stays and is printed as matching no version the skeleton shipped. After the removals the sync prints one line telling the project to check its own files for references to the removed paths (an old README linking the removed decisions file, say) | the project's own history under those paths, untouched |
 | **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
+
+**The `skeleton-` prefix in `.claude/rules/` is reserved for the skeleton.** The
+manifest's `owned .claude/rules/skeleton-*.md` expands to the path rules the
+skeleton tracks, so a project's own rule under any other name
+(`.claude/rules/myproj-x.md`) is never read, replaced or removed by a sync. A
+project file at a path the skeleton ships under the prefix is the skeleton's:
+the sync replaces it, and reports the discard with the diff of what was lost
+(§ What a sync says), like any other owned file edited here.
 
 ## `project.json`
 
