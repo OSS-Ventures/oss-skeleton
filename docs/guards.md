@@ -503,6 +503,8 @@ nothing else says so. `✗` lines are blocking and fail it, make exiting 2; `·`
 lines are informational and leave it passing — among them a filled gate whose
 `.skeleton/project.json` `base` and `gate` profiles install nothing, so CI
 would run `make all` on a bare runner (§ Port the skeleton into a project). While a gate target is unfilled its last line says the gate is not set up, still passing when nothing else fails.
+Every registered worktree, the main one included, needs executable `.githooks/pre-commit`, `pre-merge-commit` and `pre-push`, and a `core.hooksPath` that resolves to `.githooks` there (a per-worktree config can point it elsewhere), or doctor prints a `✗` naming it (`.github/scripts/worktree-hooks`; git ≥ 2.36): `core.hooksPath` is the relative `.githooks`, so a worktree on a branch that predates the skeleton, or uses another hook manager, runs no hook at all and loses the protected-branch guard; a prunable worktree, or one whose directory is gone, is skipped.
+When `PARALLEL` lists `harness-linux` and `.github/scripts/harness-linux check` says it cannot run here, a host off Linux with no reachable Docker daemon, doctor prints a `·` line: `make all` would refuse at step 7, and that is worth knowing before the commit rather than at it.
 It also reads `.maestro.yml` once its `project` is filled in: every problem the default run reports is a `✗` (epics off, an empty `write_paths`); the gaps that are not problems, such as an empty `epic.integrator_paths` or `ui_paths`, are a `·` (`docs/maestro.md`).
 
 It asks `codex-run check` rather than `command -v codex`, so the answer is the
