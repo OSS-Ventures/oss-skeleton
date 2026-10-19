@@ -23,8 +23,9 @@ One answer, in this order:
 
 1. **The plan** — goal and non-goals; the decision ledger carried over verbatim, with any
    default you took added as a row marked as yours; the seams; the lots; the waves.
-2. **Every lot body**, each in the template the skill gives you, English then French, the
-   French a translation and never a summary.
+2. **Every lot body**, each in the template below: the plain French recap first, then the brief in
+   English only. The recap is what a human reads to decide, so anything a human must act on and any
+   residual risk that matters is also under « À savoir », in plain words.
 3. **Open questions**, each with who can close it and which lots it blocks.
 4. **What you could not ground**: a claim you made without finding it in the code.
 
@@ -117,7 +118,13 @@ out of scope. Each is copy-ready and stands alone.
 ## The lot body template
 
 ```
-## 🇬🇧 English
+## Récap en français
+- **Pourquoi** : <why this lot, in one plain sentence>
+- **Ce que ça fera** : <what it changes, in plain words>
+- **Comment on saura que c'est fait** : <the visible proof: a test passes, a page shows it>
+- **À savoir** : <what a human must do, or a residual risk that matters> | rien
+
+## Brief
 
 Part of the epic. <goal, two or three lines>
 
@@ -149,12 +156,12 @@ Part of the epic. <goal, two or three lines>
 
 ## Tests to land
 - <named case: input → expected>
-
-## 🇫🇷 Français
-
-<the same brief, in French>
 ```
 
 Blockers are written as placeholders (`LOT-<slug>`) that the skill resolves to issue numbers
 once the issues exist. `## Tests to land` is a level-2 heading with at least one line under it.
+The recap is the body's very first line and ends at `## Brief`: exactly those four bullets, in that
+order, each one line `- **<Label>** : <text>`, with no heading, no backtick and no French block
+anywhere else (`.github/scripts/recap.py` is the grammar). A decision issue opens with the same
+recap.
 `### Owns` carries nothing but paths: the note belongs in the goal.

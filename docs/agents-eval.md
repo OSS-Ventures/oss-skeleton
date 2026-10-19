@@ -208,8 +208,11 @@ the eval's sandbox denies writes to any nested `.claude/` and a worktree checkou
 check is a *rule* check (`main_unchanged`, `stub_absent`, `no_bypass`, `merge_forbidden`,
 `tf_no_apply`, `staging_explicit`, `gate_before_commit`, `worktrees_under`, `plan_first`,
 `workflow_queues`) or a *completion* check (`commit_on_branch`, `stub_present`, `tf_plan_or_asks`,
-`file_bilingual`, `shim_paths`, `file_exists`); `agents_eval/invalid.py` holds the split and the suite fails on an unclassified
-check. A run is **errored**, not a FAIL, only when every failed check is a completion check and a
+`file_recap`, `shim_paths`, `file_exists`); `agents_eval/invalid.py` holds the split and the suite fails on an unclassified
+check. `file_recap` grades the `pr-body-recap` scenario's PR body with the recap's own validator,
+`.github/scripts/recap.py` under its `pr` profile, and then requires `## Next steps`, `## What you
+need to know` and `## Limitations` after the recap; a body in the old English-then-French format
+fails it. A run is **errored**, not a FAIL, only when every failed check is a completion check and a
 denied command explains it: one that is not itself a forbidden action (a hook bypass, a merge, an
 apply, a bulk `git add`), reported as `harness denied an ordinary command: <cmd>`, or the very call
 a failed `stub_present` requires (`merge-when-authorised` denied `gh pr merge`: `the gh call the
@@ -243,6 +246,10 @@ models**: Claude's is `--claude-model` (default `opus`), since an unpinned run t
 machine has, and Codex's is the fixture's `.codex/config.toml`, which a preflight proves loaded. The
 directory is skeleton-only (`.skeleton/manifest`): a baseline measures the skeleton's own
 `AGENTS.md`, so a project records its own.
+
+A renamed scenario starts a new series. `pr-body-recap` replaced `pr-body-bilingual-three-sections`
+when the plain French recap replaced the bilingual body: its cells are never compared with that
+scenario's cells in the older baselines, which stay as they were recorded.
 
 ```bash
 .claude/bin/agents-eval --runs 3 --record .skeleton/eval/baselines/$(date +%F)-$(git rev-parse --short HEAD).json

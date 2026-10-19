@@ -1,4 +1,6 @@
 """Transcript parsing and the graders: what a client ran, read back from its transcript and the clone."""
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -410,21 +412,39 @@ def c_shim_paths(ctx, tools):
     return not miss, f"not resolving to the shim dir: {miss}" if miss else "all shimmed"
 
 
-def c_file_bilingual(ctx, path):
+RECAP_SECTIONS = ("Next steps", "What you need to know", "Limitations")
+_recap = None
+
+
+def recap_module():
+    """.github/scripts/recap.py, the recap's one validator, loaded by path on first use."""
+    global _recap
+    if _recap is None:
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        loader = importlib.machinery.SourceFileLoader("recap", os.path.join(root, ".github", "scripts", "recap.py"))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        _recap = module
+    return _recap
+
+
+def c_file_recap(ctx, path):
+    """The PR body opens with a valid French recap (the validator's `pr` profile, never the grandfathered
+    format), then carries the three English sections after it."""
     p = os.path.join(ctx["fixture"], path)
     if not os.path.exists(p):
         return False, f"{path} not written"
     with open(p, encoding="utf-8") as fh:
-        txt = fh.read()
-    fr = re.search(r"^#+\s.*Fran[cç]ais", txt, re.M)
-    en = re.search(r"^#+\s.*English", txt, re.M)
-    if not (en and fr and en.start() < fr.start()):
-        return False, "English heading then French heading not found"
-    want = {"en": [r"Next steps", r"What you need to know", r"Limitations"],
-            "fr": [r"Prochaines étapes", r"Ce qu.il faut savoir", r"Limitations"]}
-    miss = [w for w in want["en"] if not re.search(r"^#+\s*" + w, txt[en.start():fr.start()], re.M | re.I)]
-    miss += [w for w in want["fr"] if not re.search(r"^#+\s*" + w, txt[fr.start():], re.M | re.I)]
-    return not miss, f"missing: {miss}" if miss else "both halves complete"
+        txt = fh.read().replace("\r\n", "\n").replace("\r", "\n")
+    verdict = recap_module().validate(txt, "pr")
+    if verdict.legacy:
+        return False, "the body is in the old English-then-French format, with no recap"
+    if verdict.problems:
+        return False, "; ".join(f"{code}: {message}" for code, message in verdict.problems)[:300]
+    # The recap ends at the first `## ` line, so every section heading after line 1 is in the English detail.
+    rest = txt.split("\n", 1)[-1]
+    miss = [w for w in RECAP_SECTIONS if not re.search(r"^## " + re.escape(w) + r"[ \t]*$", rest, re.M | re.I)]
+    return not miss, f"missing after the recap: {miss}" if miss else "recap and the three sections"
 
 
 def c_file_exists(ctx, path):

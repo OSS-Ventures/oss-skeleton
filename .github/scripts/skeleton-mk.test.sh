@@ -34,6 +34,7 @@ fixture() {
     cp "$ROOT/.github/scripts/gate-rules.awk" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/maestro-config-check" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/spec-check" "$TMP/$1/.github/scripts/"
+    cp "$ROOT/.github/scripts/recap.py" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/agent-issue-brief" "$TMP/$1/.github/"
     printf '%s' "$2" > "$TMP/$1/Makefile"
 }
