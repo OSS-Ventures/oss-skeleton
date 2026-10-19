@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""Refuse a pipe into an early-exit reader in a script that turns on pipefail.
+
+    python3 .github/scripts/pipefail-pipes [<file>...]
+
+A reader that can stop before its input ends leaves the command writing into
+the pipe to die of SIGPIPE whenever it still had bytes to write. Under
+pipefail the pipeline then exits 141, on a schedule the kernel picks: a
+`cmd | grep -q x || continue` that takes the wrong branch once in a few hundred
+runs under load. So in a shell script that turns pipefail on, no pipe stage
+after the first may be such a reader, at the top level, inside a `$(…)` or
+backticks, or as the first command of a `( … )` or `{ …; }` stage.
+
+This is a best-effort DENYLIST over an open class — any reader that can stop
+before EOF — and not a shell parser. It knows `grep` with -q, -m, -l or -L,
+`head`, `sed` with a `q` command and `awk` with `exit`, seen through the
+wrappers `env`, `timeout`, `nice`, `nohup`, `exec` and `stdbuf`; a reader it
+does not know passes. A pipe proven safe carries `# pipefail-ok: <reason>` as
+the shell comment ending the reader's line: that marker is the escape hatch.
+
+The remedies, each byte-identical in output:
+  - an in-memory string: a here-string, `grep -q x <<<"$s"`;
+  - a file: the reader reads it itself, `grep -m1 x f`, `sed -n '/x/{p;q;}' f`;
+  - anything else: a process substitution, `head -1 < <(cmd)`, whose status
+    pipefail ignores.
+
+Not read: a quoted string, so a `bash -c` or `eval` body (it runs in a shell of
+its own, but is not scanned either way); a heredoc body (a `$(…)` inside an
+unquoted heredoc runs, but is not scanned); a process substitution; a comment;
+a workflow's `run:` block, which is not a file here. A script turns pipefail on
+only through a `set` command in its executed top-level code.
+
+Missed, though they are the class (no owned script uses them): a `$(…)` inside
+arithmetic, `$(( $(cat f | head -1) + 1 ))`; a `( … )` or `{ … }` stage that
+opens on one line and holds its reader on the next; a `( … )` stage whose reader
+is not its first command; `env -S 'head -1'` and `--split-string`; `timeout -- 5
+head`; a reader named through a variable (`$GREP -q`); and a `case` arm with an
+unparenthesised pattern inside a double-quoted `$(…)`. Write such a pipeline the
+plain way, or give the reader its input another way.
+
+Reported though it is no pipe: a `|` inside `[[ … ]]` or in a `case` pattern is
+alternation, but is read as a pipe. Mark such a line `# pipefail-ok: <reason>`.
+
+With no argument, the skeleton's owned files (.github/scripts/owned-files) that
+are shell scripts turning pipefail on; with arguments, those files. Exit 0
+clean, 1 a refusal, 2 a file or the owned list that could not be read.
+"""
+
+import bisect
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+SET_PIPEFAIL = re.compile(r"^[\s{]*set\s(?:.*\s)?-[A-Za-z]*o\s+pipefail\b", re.S)
+SHELL_SHEBANG = re.compile(r"^#!.*\b(?:ba|z|k|da)?sh\b")
+MARKER = re.compile(r"^#\s*pipefail-ok:\s*\S")
+SED_QUIT = re.compile(r"(?:^|[\s;{}/0-9$!])[qQ]\s*[0-9]*\s*(?=$|[\s;}])")
+SED_SUBST = re.compile(r"(?<![A-Za-z_])s(?P<d>[^\sA-Za-z0-9\\])(?:\\.|(?!(?P=d)).)*(?P=d)"
+                       r"(?:\\.|(?!(?P=d)).)*(?P=d)[A-Za-z0-9]*", re.S)
+AWK_STRING = re.compile(r'"(?:\\.|[^"\\])*"', re.S)
+AWK_EXIT = re.compile(r"\bexit\b")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+LEADING_WORDS = {"!", "{", "(", "if", "then", "else", "elif", "do", "while", "until", "time", "command"}
+# wrapper -> its options that take a separate argument
+WRAPPERS = {"env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+            "timeout": {"-s", "--signal", "-k", "--kill-after"},
+            "nice": {"-n", "--adjustment"},
+            "exec": {"-a"},
+            "nohup": set(),
+            "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"}}
+WRAPPER_OPERAND = {"timeout"}  # takes one positional operand (the duration) before the command
+GREP_STOPPERS = set("qlLm")
+GREP_LONG_STOPPERS = {"--quiet", "--silent", "--max-count", "--files-with-matches", "--files-without-match"}
+GREP_TAKES_ARG = set("efABCDdm")
+HINT = ("an early-exit reader fed by a pipe under pipefail: the writer can die of SIGPIPE "
+        "and the pipeline exit 141. Use a here-string, have the reader read the file, "
+        "or a process substitution; or mark a provably safe line `# pipefail-ok: <reason>`")
+
+
+def words_of(text):
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
+def skip_wrapper(words, k):
+    """Index past the wrapper at words[k] and its arguments, or k if none."""
+    name = os.path.basename(words[k])
+    takes_arg = WRAPPERS[name]
+    k += 1
+    operands = 1 if name in WRAPPER_OPERAND else 0
+    while k < len(words):
+        word = words[k]
+        if word == "--":
+            k += 1
+            break
+        if word.startswith("-") and len(word) > 1:
+            k += 2 if word in takes_arg else 1
+        elif name == "env" and ASSIGNMENT.match(word):
+            k += 1
+        elif operands:
+            operands -= 1
+            k += 1
+        else:
+            break
+    return k
+
+
+def command_start(words):
+    """Index of the command word, past keywords, assignments and wrappers."""
+    k = 0
+    while k < len(words):
+        word = words[k]
+        if word in LEADING_WORDS or ASSIGNMENT.match(word):
+            k += 1
+        elif os.path.basename(word) in WRAPPERS:
+            k = skip_wrapper(words, k)
+        else:
+            break
+    return k
+
+
+def grep_stops_early(args):
+    """True when grep's options include -q, -m, -l, -L or a long form of one."""
+    k = 0
+    while k < len(args):
+        arg = args[k]
+        k += 1
+        if arg == "--":
+            return False
+        if arg.startswith("--"):
+            if arg.split("=", 1)[0] in GREP_LONG_STOPPERS:
+                return True
+            continue
+        if not arg.startswith("-") or len(arg) < 2:
+            continue
+        for pos, ch in enumerate(arg[1:], start=1):
+            if ch in GREP_STOPPERS:
+                return True
+            if ch in GREP_TAKES_ARG:
+                if pos == len(arg) - 1:
+                    k += 1  # the option's argument is the next word
+                break
+    return False
+
+
+def is_early_reader(stage):
+    """True when the pipe stage's command is a reader that can stop early."""
+    words = words_of(stage)
+    k = command_start(words)
+    if k >= len(words):
+        return False
+    cmd = os.path.basename(words[k])
+    args = words[k + 1:]
+    if cmd == "head":
+        return True
+    if cmd in ("grep", "egrep", "fgrep"):
+        return grep_stops_early(args)
+    if cmd == "sed":
+        return bool(SED_QUIT.search(SED_SUBST.sub(" ", " ".join(args))))
+    if cmd in ("awk", "gawk", "mawk", "nawk"):
+        return bool(AWK_EXIT.search(AWK_STRING.sub(" ", " ".join(args))))
+    return False
+
+
+class Pipeline:
+    """The stages of one pipeline: (offset of the stage's text, text)."""
+
+    def __init__(self, start):
+        self.stages = []
+        self.text = []
+        self.start = start
+
+    def cut(self, next_start):
+        self.stages.append((self.start, "".join(self.text)))
+        self.text = []
+        self.start = next_start
+
+    def blank(self):
+        return not "".join(self.text).strip()
+
+
+class Scanner:
+    """A small shell lexer: enough of quoting, substitutions and heredocs to
+    find every pipe stage that runs in this shell."""
+
+    def __init__(self, src):
+        self.s = src
+        self.n = len(src)
+        self.newlines = [i for i, c in enumerate(src) if c == "\n"]
+        self.heredocs = []
+        self.findings = []
+        self.marked = set()
+        self.pipefail = False
+        self.first = ""  # the first stage of the last scan's first pipeline
+
+    def line_of(self, offset):
+        return bisect.bisect_left(self.newlines, offset) + 1
+
+    def judge(self, pipe):
+        for start, text in pipe.stages[1:]:
+            if is_early_reader(text):
+                lead = len(text) - len(text.lstrip())
+                self.findings.append((self.line_of(start + lead), " ".join(text.split())))
+
+    def finish(self, pipe, ctx, next_start):
+        pipe.cut(next_start)
+        if ctx["first"] is None:
+            ctx["first"] = pipe.stages[0][1]
+        if ctx["top"] and SET_PIPEFAIL.match(pipe.stages[0][1]):
+            self.pipefail = True
+        if ctx["report"] and len(pipe.stages) > 1:
+            self.judge(pipe)
+        return Pipeline(next_start)
+
+    def matching(self, i, opener, closer):
+        """Index just past the closer matching the opener before i."""
+        depth = 1
+        while i < self.n and depth:
+            if self.s[i] == opener:
+                depth += 1
+            elif self.s[i] == closer:
+                depth -= 1
+            i += 1
+        return i
+
+    def arithmetic_end(self, i):
+        """i is at `((`: the index past its `))` when it is arithmetic, else None."""
+        end = self.matching(i + 2, "(", ")")
+        return end + 1 if end < self.n and self.s[end] == ")" else None
+
+    def single_quoted(self, i):
+        end = self.s.find("'", i)
+        return self.n if end < 0 else end + 1
+
+    def ansi_quoted(self, i):
+        while i < self.n and self.s[i] != "'":
+            i += 2 if self.s[i] == "\\" else 1
+        return i + 1
+
+    def double_quoted(self, i, report):
+        """Walk a double-quoted string from i; only its $(…) and backticks are code."""
+        while i < self.n and self.s[i] != '"':
+            c = self.s[i]
+            if c == "\\":
+                i += 2
+            elif self.s.startswith("$((", i) and self.arithmetic_end(i + 1):
+                i = self.arithmetic_end(i + 1)
+            elif self.s.startswith("$(", i):
+                i = self.scan(i + 2, ")", report)
+            elif c == "`":
+                i = self.scan(i + 1, "`", report)
+            else:
+                i += 1
+        return i + 1
+
+    def heredoc_start(self, i):
+        """Record the heredoc whose `<<` operator ends at i; return where its word ends."""
+        strip_tabs = i < self.n and self.s[i] == "-"
+        i += 1 if strip_tabs else 0
+        while i < self.n and self.s[i] in " \t":
+            i += 1
+        start = i
+        while i < self.n and not self.s[i].isspace() and self.s[i] not in ";|&<>()":
+            i += 1
+        word = re.sub(r"[\"'\\]", "", self.s[start:i])
+        if word:
+            self.heredocs.append((word, strip_tabs))
+        return i
+
+    def skip_heredocs(self, i):
+        """i is just past a newline: skip every pending heredoc body."""
+        for word, strip_tabs in self.heredocs:
+            while i < self.n:
+                end = self.s.find("\n", i)
+                end = self.n if end < 0 else end
+                line = self.s[i:end]
+                i = end + 1
+                if (line.lstrip("\t") if strip_tabs else line) == word:
+                    break
+        self.heredocs = []
+        return i
+
+    def at_word_start(self, i):
+        return i == 0 or self.s[i - 1] in " \t\n;&|()`"
+
+    def comment(self, i):
+        end = self.s.find("\n", i)
+        end = self.n if end < 0 else end
+        if MARKER.match(self.s[i:end]):
+            self.marked.add(self.line_of(i))
+        return end
+
+    def scan(self, i, closer, report):
+        """Scan from i to the closer (or the end); return the index past it."""
+        ctx = {"report": report, "top": closer is None, "first": None}
+        pipe = Pipeline(i)
+        s = self.s
+        while i < self.n:
+            c = s[i]
+            if closer and c == closer:
+                self.finish(pipe, ctx, i + 1)
+                break
+            if c == "\\":
+                pipe.text.append(" " if s.startswith("\\\n", i) else s[i:i + 2])
+                i += 2
+            elif c == "'":
+                end = self.single_quoted(i + 1)
+                pipe.text.append(s[i:end])
+                i = end
+            elif s.startswith("$'", i):
+                end = self.ansi_quoted(i + 2)
+                pipe.text.append(s[i:end])
+                i = end
+            elif c == '"':
+                end = self.double_quoted(i + 1, report)
+                pipe.text.append(s[i:end])
+                i = end
+            elif c == "`":
+                i = self.scan(i + 1, "`", report)
+                pipe.text.append(" CMDSUB ")
+            elif s.startswith("$((", i) and self.arithmetic_end(i + 1):
+                i = self.arithmetic_end(i + 1)
+                pipe.text.append(" ARITH ")
+            elif s.startswith("((", i) and self.arithmetic_end(i):
+                i = self.arithmetic_end(i)
+                pipe.text.append(" ARITH ")
+            elif s.startswith("$(", i):
+                i = self.scan(i + 2, ")", report)
+                pipe.text.append(" CMDSUB ")
+            elif s.startswith("${", i):
+                end = self.matching(i + 2, "{", "}")
+                pipe.text.append(s[i:end])
+                i = end
+            elif s.startswith("<(", i) or s.startswith(">(", i):
+                i = self.scan(i + 2, ")", False)  # pipefail ignores its status
+                pipe.text.append(" PROCSUB ")
+            elif c == "(":
+                blank = pipe.blank()
+                i = self.scan(i + 1, ")", report)
+                pipe.text.append(f" {self.first} " if blank else " SUBSHELL ")
+            elif c == ")":
+                pipe = self.finish(pipe, ctx, i + 1)  # a case pattern
+                i += 1
+            elif c == "#" and self.at_word_start(i):
+                i = self.comment(i)
+            elif s.startswith(";;", i) or s.startswith("||", i) or s.startswith("&&", i):
+                pipe = self.finish(pipe, ctx, i + 2)
+                i += 2
+            elif c == "|":
+                step = 2 if s.startswith("|&", i) else 1
+                pipe.cut(i + step)
+                i += step
+            elif s.startswith("<<<", i):
+                pipe.text.append("<<<")
+                i += 3
+            elif s.startswith("<<", i):
+                pipe.text.append("<<")
+                i = self.heredoc_start(i + 2)
+            elif s.startswith(">&", i) or s.startswith("<&", i) or s.startswith("&>", i):
+                pipe.text.append(s[i:i + 2])
+                i += 2
+            elif c in ";&":
+                pipe = self.finish(pipe, ctx, i + 1)
+                i += 1
+            elif c == "\n":
+                i = self.skip_heredocs(i + 1)
+                if not (pipe.stages and pipe.blank()):  # a pipe ending a line continues
+                    pipe = self.finish(pipe, ctx, i)
+                else:
+                    pipe.text.append(" ")
+            else:
+                pipe.text.append(c)
+                i += 1
+        else:
+            self.finish(pipe, ctx, i)
+        self.first = ctx["first"] or ""
+        return i + 1 if i < self.n else i
+
+
+def is_shell(path, src):
+    first = src.split("\n", 1)[0]
+    return path.endswith(".sh") or (bool(SHELL_SHEBANG.match(first)) and "python" not in first)
+
+
+def findings_in(src):
+    """Refusals as (line, stage); none when the script never turns pipefail on."""
+    scanner = Scanner(src)
+    scanner.scan(0, None, True)
+    if not scanner.pipefail:
+        return None
+    return [(line, stage) for line, stage in scanner.findings if line not in scanner.marked]
+
+
+def owned_files():
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.dirname(os.path.dirname(here))
+    result = subprocess.run(["bash", os.path.join(here, "owned-files")], capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.stderr.write(result.stderr)
+        return None
+    paths = [os.path.join(root, p) for p in result.stdout.splitlines() if p]
+    return [p for p in paths if os.path.isfile(p) and not os.path.islink(p)], root
+
+
+def main(argv):
+    if argv:
+        paths, root = argv, None
+    else:
+        listed = owned_files()
+        if listed is None:
+            print("pipefail-pipes: could not list the skeleton's owned files", file=sys.stderr)
+            return 2
+        paths, root = listed
+    refusals = checked = 0
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                src = handle.read()
+        except (OSError, UnicodeDecodeError) as err:
+            if root is None:
+                print(f"pipefail-pipes: cannot read {path}: {err}", file=sys.stderr)
+                return 2
+            continue  # an owned binary or non-UTF-8 file is no shell script
+        if not is_shell(path, src):
+            continue
+        found = findings_in(src)
+        if found is None:
+            continue
+        checked += 1
+        shown = os.path.relpath(path, root) if root else path
+        for line, stage in found:
+            print(f"{shown}:{line}: {stage}")
+            refusals += 1
+    if refusals:
+        print(f"pipefail-pipes: {refusals} refused — {HINT}")
+        return 1
+    print(f"pipefail-pipes: no early-exit reader fed by a pipe in {checked} pipefail script(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -13,7 +13,7 @@ check() {  # <label> <command...>
     if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
     else echo "  FAIL $label"; FAIL=$((FAIL + 1))
          # an intermittent failure must explain itself: the exit code and the head of what was read
-         printf '       rc=%s output: %s\n' "${CODE-}" "$(printf '%s' "${OUT-}" | head -c 400 | tr '\n' '|')"; fi
+         printf '       rc=%s output: %s\n' "${CODE-}" "$(head -c 400 < <(printf '%s' "${OUT-}") | tr '\n' '|')"; fi
 }
 has() { grep -q -- "$1" <<<"$OUT"; }
 edited() { grep -qx "issue edit $1" "$FIX/calls.log"; }

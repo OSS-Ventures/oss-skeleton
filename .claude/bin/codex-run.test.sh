@@ -181,7 +181,7 @@ check 'challenge forces --sandbox read-only, like ask' \
 # `head -1`, so the genuine line wins — but only because it is first. Reorder
 # that block and leg 0 becomes spoofable with an environment variable, which is
 # why the order is a test rather than a comment.
-line_of() { grep -n "^$1=" "$CHALLENGE_RECEIPT" | head -1 | cut -d: -f1; }
+line_of() { grep -n -m1 "^$1=" "$CHALLENGE_RECEIPT" | cut -d: -f1; }
 check 'writes kind= before cwd=, which the checkout supplies' \
     [ "$(line_of kind)" -lt "$(line_of cwd)" ]
 check 'writes kind= before run_dir=, which CODEX_RUNS_DIR supplies' \
