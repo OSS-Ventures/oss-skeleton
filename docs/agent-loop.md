@@ -228,7 +228,7 @@ planner, so lot bodies are written to pass it.
 
 A project on the skeleton's earlier lane runs the sync from a skeleton checkout,
 on a clean tree (`docs/sync.md` § Retiring a file the skeleton used to ship);
-this release's group is `agent-lane`.
+the lane's group is `agent-lane`.
 
 1. **Port the lane's lists into `.maestro.yml` before deleting them.** If the
    project filled `.github/agent-allowed-paths`, `agent-denied-names` or

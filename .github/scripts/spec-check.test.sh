@@ -58,12 +58,20 @@ git -C "$REPO" init -q
 git -C "$REPO" add -A
 git -C "$REPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m base
 
+# The plain French recap every body opens with (recap.py): the four issue bullets, which an epic follows
+# with its Lots bullet and one line per task line.
+recap() {
+    printf '## Récap en français\n- **Pourquoi** : une raison\n- **Ce que ça fera** : un effet\n'
+    printf -- "- **Comment on saura que c'est fait** : un test passe\n- **À savoir** : rien\n"
+}
 lot() {  # <n> <owns> <seams>
-    printf '## Brief\n\n### Owns\n- %s\n\n### Reads\n\n### Creates\n\n### Seams\n%s\n' "$2" "$3" > "$FIX/$1.md"
+    { recap; printf '\n## Brief\n\n### Owns\n- %s\n\n### Reads\n\n### Creates\n\n### Seams\n%s\n' "$2" "$3"; } > "$FIX/$1.md"
 }
 epic() {  # <n> <completeness: yes|no> [tasks, default two plain lines]; titled `epic:` as the lane reads it
     local tasks=${3-$'- [ ] #11 first\n- [ ] #12 second'}
-    { printf '## Plan\n\n## Tasks\n%s\n\n' "$tasks"
+    { recap; printf -- '- **Lots** :\n'
+      printf '%s\n' "$tasks" | sed -nE 's/^[[:space:]]*[-*][[:space:]]*\[[ xX]\][[:space:]]*#([0-9]+).*/  - #\1 — un lot/p'
+      printf '\n## Plan\n\n## Tasks\n%s\n\n' "$tasks"
       [ "$2" = yes ] && printf '## Completeness check\n\nEvery ask maps to a lot.\n'; } > "$FIX/$1.md"
     echo "Epic: the plan" > "$FIX/$1.title"
 }
@@ -125,6 +133,7 @@ echo "spec-check: spec-audit's exit code decides"
 STUB=$TMP/stub; mkdir -p "$STUB/.github/scripts"
 cp "$CHECK" "$STUB/.github/scripts/spec-check"
 cp "$HERE/../agent-issue-brief" "$HERE/../agent-write-boundary" "$STUB/.github/"
+cp "$HERE/recap.py" "$STUB/.github/scripts/"
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$STUB/.github/scripts/spec-audit"; chmod +x "$STUB/.github/scripts/spec-audit"; }
 reset; lot 20 'src/a.py' ''; SCRIPT=$STUB/.github/scripts/spec-check
 stub 'echo "noise" >&2; exit 0'; run 20
@@ -285,12 +294,12 @@ check "a usage fault is exit 2 with the code usage" has "^spec-check: usage: "
 
 echo "spec-check: Maestro's maxChildren"
 reset; epic 10 yes "$(for i in $(seq 11 60); do printf -- '- [ ] #%d lot\n' "$i"; done)"
-for i in $(seq 11 60); do printf '## Brief\n\n### Owns\n- src/n%d.py\n\n### Creates\n- src/n%d.py\n' "$i" "$i" > "$FIX/$i.md"; done
+for i in $(seq 11 60); do { recap; printf '\n## Brief\n\n### Owns\n- src/n%d.py\n\n### Creates\n- src/n%d.py\n' "$i" "$i"; } > "$FIX/$i.md"; done
 run 10
 check "an epic naming exactly 50 lots is allowed" eq "$RC" 0
 check "…reporting all fifty" has "50 lot(s)"
 epic 10 yes "$(for i in $(seq 11 61); do printf -- '- [ ] #%d lot\n' "$i"; done)"
-printf '## Brief\n\n### Owns\n- src/n61.py\n\n### Creates\n- src/n61.py\n' > "$FIX/61.md"
+{ recap; printf '\n## Brief\n\n### Owns\n- src/n61.py\n\n### Creates\n- src/n61.py\n'; } > "$FIX/61.md"
 run 10
 check "an epic naming 51 is refused" eq "$RC" 1
 check "…as max-children" has "^spec-check: #10: max-children: "
@@ -355,6 +364,34 @@ echo "spec-check: a foreign Tasks reference, where Maestro is laxer"
 reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes $'- [ ] #11 first\n- [ ] #12 second\n- [ ] owner/repo#7 elsewhere'; run 10
 check "a Tasks line naming owner/repo#7 is refused" eq "$RC" 1
 check "…as tasks-unreadable" has "tasks-unreadable"
+
+echo "spec-check: the plain French recap"
+reset; lot 20 'src/a.py' ''; sed -i.bak '1,5d' "$FIX/20.md"; rm -f "$FIX/20.md.bak"; run 20
+check "a lot body with no recap is refused" eq "$RC" 1
+check "…as recap-missing under its number" has "^spec-check: #20: recap-missing: "
+lot 20 'src/a.py' ''; sed -i.bak 's/^- \*\*Pourquoi\*\* :/- **Pourquoi**:/' "$FIX/20.md"; rm -f "$FIX/20.md.bak"; run 20
+check "a recap with no space before a colon is refused" eq "$RC" 1
+check "…as recap-malformed" has "^spec-check: #20: recap-malformed: "
+lot 20 'src/a.py' ''; sed -i.bak 's/^- \*\*À savoir\*\* : rien$/- **À savoir** : voir `x`/' "$FIX/20.md"; rm -f "$FIX/20.md.bak"; run 20
+check "a recap holding a backtick is refused" has "^spec-check: #20: recap-malformed: .*backtick"
+lot 20 'src/a.py' ''; sed -i.bak '/^- \*\*Pourquoi\*\*/d' "$FIX/20.md"; rm -f "$FIX/20.md.bak"; run 20
+check "a recap missing a label is refused" has "^spec-check: #20: recap-malformed: .*labels"
+lot 20 'src/a.py' ''; run 20
+check "the same lot with its recap whole passes" eq "$RC" 0
+printf '## 🇬🇧 English\n\n### Owns\n- src/a.py\n\n## 🇫🇷 Français\n\nLe lot.\n' > "$FIX/20.md"; run 20
+check "an old-format body is accepted" eq "$RC" 0
+check "…with a recap-legacy warning" has "^spec-check: #20: warning recap-legacy: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+sed -i.bak '/^  - #12 /d' "$FIX/10.md"; rm -f "$FIX/10.md.bak"; run 10
+check "an epic whose Lots line omits a lot its Tasks name is refused" eq "$RC" 1
+check "…as recap-malformed on the epic, naming the lot" has "^spec-check: #10: recap-malformed: .*#12"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; echo CLOSED > "$FIX/11.state"
+sed -i.bak '/^  - #11 /d' "$FIX/10.md"; rm -f "$FIX/10.md.bak"; run 10
+check "…a closed lot included: the recap lists every lot" has "^spec-check: #10: recap-malformed: .*#11"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; sed -i.bak '1,5d' "$FIX/12.md"; rm -f "$FIX/12.md.bak"; run 10
+check "an epic's open lot with no recap is refused under the lot's number" has "^spec-check: #12: recap-missing: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; sed -i.bak '/^- \*\*Lots\*\* :$/d' "$FIX/10.md"; rm -f "$FIX/10.md.bak"; run 10
+check "an epic recap without its Lots bullet is refused" has "^spec-check: #10: recap-malformed: "
 
 echo "spec-check: errors"
 run
@@ -542,7 +579,7 @@ assert max(len(l) for l in sys.argv[1].splitlines()) < 400'
 
 echo "spec-check: a hostile body reaches stdin, never argv"
 newrc; reset; setchecker x "$RECORD"
-printf '## Brief\n\n### Owns\n- src/a.py\n\n$(touch %s/pwn1) `touch %s/pwn2` "q" '"'"'s'"'"' ; rm -rf x \033[31m \033]0;t\007 \342\200\256 %%s \\n\n' "$REC" "$REC" > "$FIX/20.md"
+{ recap; printf '\n## Brief\n\n### Owns\n- src/a.py\n\n$(touch %s/pwn1) `touch %s/pwn2` "q" '"'"'s'"'"' ; rm -rf x \033[31m \033]0;t\007 \342\200\256 %%s \\n\n' "$REC" "$REC"; } > "$FIX/20.md"
 runck 20
 check "the checker runs on a body full of shell syntax" has "no refusal"
 check "the body arrives byte for byte" cmp -s "$FIX/20.md" "$REC/stdin.20"
@@ -557,7 +594,7 @@ check "…and the epic itself is not run as a lot" test ! -e "$REC/argv.10"
 newrc; setchecker x "$RECORD"; echo CLOSED > "$FIX/11.state"; runck 10
 check "a closed lot is not checked" test ! -e "$REC/argv.11" -a -f "$REC/argv.12"
 newrc; setchecker x "$RECORD"; reset; epic 10 yes "$(for i in $(seq 11 61); do printf -- '- [ ] #%d lot\n' "$i"; done)"
-for i in $(seq 11 61); do printf '## Brief\n\n### Owns\n- src/n%d.py\n\n### Creates\n- src/n%d.py\n' "$i" "$i" > "$FIX/$i.md"; done
+for i in $(seq 11 61); do { recap; printf '\n## Brief\n\n### Owns\n- src/n%d.py\n\n### Creates\n- src/n%d.py\n' "$i" "$i"; } > "$FIX/$i.md"; done
 runck 10
 check "an epic over 50 lots is refused for max-children" has "^spec-check: #10: max-children: "
 check "…and runs no checker" eq "$(ls "$REC" | grep -c '^argv')" 0

@@ -1,13 +1,13 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when the fixes touched production code. Standing for anything built in lots: once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold table in AGENTS.md § full-review (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which door in the report. Not the default review for a small change.
+description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when AGENTS.md § Review cycle owes one. Standing for anything built in lots: once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold table in AGENTS.md § full-review (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which door in the report. Not the default review for a small change.
 ---
 
 # Full review
 
 Two reviewers on one diff, each one's findings handed to the other to refute, and you referee what is left. **The review is not finished until the surviving fixes are committed and pushed to the PR** — §8, and the step a long run drops, because by then the interesting work feels done.
 
-**One pass by default** — the rigour comes from the cross-challenge in §4, not from repeating the review. A second cycle runs only when the fixes touched production code, never for a tests-and-docs-only fix (§7).
+**One pass by default** — the rigour comes from the cross-challenge in §4, not from repeating the review. Whether a second cycle is owed is read off what the fixes changed, by the rule `AGENTS.md` § Review cycle owns (§7).
 
 **User-triggered, for cost — not for permission.** Codex runs freely elsewhere (`AGENTS.md` § Codex); this skill is expensive, spending two full reviews plus a challenge pass on every finding.
 
@@ -136,10 +136,12 @@ In that order, and the order is the point: **docs come after the last cycle, not
 
 **Decide the cycle from what the fixes actually changed**, `git diff --name-only` over the fix, not from how the run felt:
 
-- Only tests, fixtures, or docs → **no second cycle.** Nothing a reviewer reads has changed in a way that can hide a defect.
-- Any production source file → **run §2–§6 once more** on the new diff. New code is unreviewed code, and a fix is exactly where a regression gets introduced.
+- Docs, comments, or a brand-new test file → **no second cycle.**
+- Any production source file, **or any edit to a line of an existing test or fixture** → **run §2–§6 once more** on the new diff. A weakened assertion is exactly what that cycle catches.
 
-This pass plus **at most two more cycles** — three finished reviews of the assembled diff, and **only a finished review counts as a cycle**: a run that died, hit a rate limit, or fell back to another model is a retry (`AGENTS.md` § Review cycle). The two are conditional on the rule above, not a budget to spend, so the common shape is one review. A lot run does not reach this section at all (§1). Stop earlier the moment a finished cycle produces no surviving finding. Report which branch you took: "fixes were tests and docs only — no second cycle" is a decision the reader needs, not a silent skip. Hitting the cap writes a named residual into the PR's `## Limitations`.
+`AGENTS.md` § Review cycle owns this rule; read it there, not off your own reading of your fix.
+
+This pass plus **at most two more cycles** — three finished reviews of the assembled diff, and **only a finished review counts as a cycle**: a run that died, hit a rate limit, or fell back to another model is a retry (`AGENTS.md` § Review cycle). The two are conditional on the rule above, not a budget to spend, so the common shape is one review. A lot run does not reach this section at all (§1). Stop earlier the moment a finished cycle produces no surviving finding. Report which branch you took: "fixes were docs and a new test file only — no second cycle" is a decision the reader needs, not a silent skip. Hitting the cap writes a named residual into the PR's `## Limitations`, and the same residual, in plain words, under « À savoir » in the body's French recap (§8).
 
 **Once no cycle is owed, write the docs (§8), then run `make all` once** on the tree you are about to commit — the same single run pipeline step 7 asks for, not an extra one for the review (`AGENTS.md` § Gate). Green is not optional and not assumed (on the skeleton itself: red only on the placeholders, `harness-linux` green; `AGENTS.md` § Gate): report what it printed, including the coverage number.
 
@@ -152,7 +154,7 @@ Then **commit and push what survived, onto the branch under review** — the sam
 - Stage explicit paths, never `git add -A`. Conventional-commit format, no attribution trailer, no issue-reference footer.
 - **Only after the gate passed on the state being committed.** If a fix landed after the run, re-run it — the run that counts is the one covering the commit.
 - One commit for the review pass is usually right; split it when the fixes are unrelated to each other. The message says what the review found, not "address review comments".
-- Push to the same branch (`git push`), then update the PR body: the findings, and what was refuted or dropped and why. A reviewer reading the PR later should not have to reconstruct that from the commits.
+- Push to the same branch (`git push`), then update the PR body: the findings, and what was refuted or dropped and why. A reviewer reading the PR later should not have to reconstruct that from the commits. **Every edit of the body updates its `## Récap en français` too** (`AGENTS.md` pipeline step 9): a residual added to `## Limitations`, or anything a human must now act on, also goes under « À savoir » in plain words, since the recap alone is what a human decides on. Check the result with `python3 .github/scripts/recap.py --profile pr <body file>` before `gh pr edit --body-file`. An old-format body with no recap gains one the first time it is edited; the checker refuses it until it does.
 - If the branch has no PR yet, open one. If the work is not on a branch at all, say so and stop — do not commit to `main`.
 
 **Do not merge**, and do not close the PR. Landing the fixes is the review finishing its job; deciding the change ships is the human's.

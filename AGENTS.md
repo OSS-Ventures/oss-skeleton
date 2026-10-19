@@ -231,7 +231,8 @@ to add. What the sync refuses, what it writes and says, the lock, everything
 **A release that retires files names a group**: the sync refuses until
 `--retire <group>`, deletes the owned files it can prove unchanged, and lists the
 seeded ones for you to delete (`docs/sync.md` § Retiring a file the skeleton used
-to ship). This release's group is `agent-lane`, and `project.json` is migrated to
+to ship). This release's groups are `agent-lane` and `pr-body-bilingual` (the renamed eval
+scenario), and `project.json` is migrated to
 schema v3 in the same sync; `docs/agent-loop.md` § Upgrading a synced project is
 the procedure, and ports the lane's lists into `.maestro.yml` before deleting
 them.
@@ -312,6 +313,14 @@ Brainstorm, then plan mode. The plan is challenged by Codex before it reaches yo
 (§ Plan challenge) — that is automatic, not optional. Get sign-off before writing
 non-trivial code.
 
+**Every issue and PR body opens with a plain French recap, then carries all its detail in English only.** <!-- rule:pr-body-recap-three-sections -->
+Its very first line is `## Récap en français`, followed by one-line bullets
+`- **<Label>** : <plain text>` under fixed labels; anything a human must act on, and any residual
+risk that matters, also appears there under « À savoir », so the recap alone is
+enough to decide. A PR keeps `## Next steps`, `## What you need to know` and
+`## Limitations` in the English detail. The labels, the grammar and the old
+format: step 9.
+
 **A feature that will be built in lots goes through the `specify` skill**
 (`/specify`, `.claude/skills/specify/`): brainstorm, the plan in lots written by
 `oss-spec-planner`, the Codex challenge, then one fresh `oss-spec-auditor` pass
@@ -346,8 +355,8 @@ Otherwise skip it and say so in the PR.
 gh issue create --title "<what is being built>" --body-file <file>
 ```
 
-`--body-file`, never inline `--body` — and English then French in the body, both
-as step 9 spells out.
+`--body-file`, never inline `--body` — and the body opens with the issue's French
+recap, then its detail in English, as step 9 spells out.
 
 **The issue body carries an ordered task checklist.**
 
@@ -560,42 +569,62 @@ That guard is inert until `core.hooksPath` is set, so § Setup is not optional.
 `gh pr create --body-file <file>` — never inline `--body` for anything
 multi-line.
 
-**Issue and PR bodies are written in English, then French.** Both, in that <!-- rule:pr-body-bilingual-three-sections -->
-order, in the same body — separated by a flagged heading so a reader can jump
-straight to theirs:
+**A meaningful title in English, then a plain French recap, then the detail in
+English only** — the rule step 1 states. The recap is for a human who reads no
+code: it is what they decide on, so it never needs the English to be understood.
 
 ```markdown
-## 🇬🇧 English
-
-…
-
-## 🇫🇷 Français
-
-…
+## Récap en français
+- **Ce que ça change** : <what a user or a developer sees differently>
+- **Pourquoi** : <the reason, in plain words>
+- **Comment le voir** : <where to look, or how to try it>
+- **À savoir** : <what a human must do, and the residual risks that matter> | rien
 ```
 
-English first, and the French is a **translation, not a summary**: a body whose
-two halves disagree about what was decided is worse than a body in one language.
-Titles stay English-only — they live in lists, where a bilingual title is
-unreadable.
+- **The heading is the body's very first line**, nothing before it, and the recap
+  ends at the next `## ` heading.
+- **A PR's labels are exactly** Ce que ça change, Pourquoi, Comment le voir,
+  À savoir, in that order. **An issue's, a lot's and a decision issue's** are
+  Pourquoi, Ce que ça fera, Comment on saura que c'est fait, À savoir. **An epic**
+  adds `- **Lots** :` after them, then one `  - #<n> — <plain sentence>` line per
+  lot its `## Tasks` names.
+- **One physical line per bullet**, one space or no-break space before the colon
+  and one space after it, and four to eight lines in all — an epic's lot lines
+  apart. One optional `*…*` snapshot line may close it.
+- **Plain means no heading line and no backtick** inside the recap; nothing more
+  is checked.
+- **The recap is mandatory everywhere.** A change nobody will see writes
+  `- **Ce que ça change** : rien de visible — <plain reason>`. A PR whose recap
+  could not be written carries one line, `Récap indisponible : <reason>`, and
+  nothing else in it.
+- **Anything in `## Limitations` or `## What you need to know` that a human must
+  act on, or a residual risk that matters, is also under « À savoir »** — a
+  recap that hides the risk the detail admits is the failure this rule exists for.
 
-**Three sections are required**, in both languages, after the description:
+`.github/scripts/recap.py` is the grammar, mirrored by Maestro's own check. It is
+enforced by `make spec-check` on issues and by `/specify` before it files
+anything; Maestro admits issues and writes its pull requests on its own side. A
+body written before this format, in English then French under a `## 🇫🇷 Français`
+heading, is accepted with a warning on an issue already filed and never rewritten
+in bulk; a body written now never uses it, and `recap.py` refuses it.
 
-| English | Français | Holds |
-| ------- | -------- | ----- |
-| `## Next steps` | `## Prochaines étapes` | What is not done, and who does it next |
-| `## What you need to know` | `## Ce qu'il faut savoir` | What the reader would otherwise find out the hard way |
-| `## Limitations` | `## Limitations` | What this does not do, what was not verified, what is known broken |
+**Three sections are required** in the English detail of a PR:
+
+| Section | Holds |
+| ------- | ----- |
+| `## Next steps` | What is not done, and who does it next |
+| `## What you need to know` | What the reader would otherwise find out the hard way |
+| `## Limitations` | What this does not do, what was not verified, what is known broken |
 
 **"None" is a valid answer, and it is written out** — an absent heading is
 ambiguous between "nothing to say" and "forgot". `## Limitations` is the one to
 keep honest: anything not covered, and anything claimed but not verified, belongs
 there rather than in a sentence phrased to survive a skim.
 
-**A PR that changes behaviour may add an optional `## How to test`** (`## Comment
-tester`, in the French half): numbered steps a reviewer can replay, each with what
-you saw when you ran it. Not required, and the three sections above stay as they
-are; it is the claim a reviewer can re-run instead of taking on trust.
+**A PR that changes behaviour may add an optional `## How to test`**: numbered
+steps a reviewer can replay, each with what you saw when you ran it. Not
+required, and the three sections above stay as they are; it is the claim a
+reviewer can re-run instead of taking on trust.
 
 **A PR that has an issue links it**, in its body — and a fix or small feature
 that never needed one (step 1) links nothing and says so in a line:
@@ -1214,7 +1243,7 @@ reported, and the surviving fixes committed and pushed to the PR. The skill is
 the procedure; this section is the authority on *when* it runs.
 
 **One pass by default** — the cross-challenge is what a second cycle used to buy.
-A second cycle runs only if the fixes touched production code.
+A second cycle runs only when § Review cycle's re-review rule owes one.
 
 **Anything built in lots needs no door**: § Review cycle makes `full-review`
 standing there. The doors below are for a change that was **not** built in lots,
@@ -1297,10 +1326,8 @@ it may read, the seams it must honour, the tests it must land — plus, as
 - **`## Reproduction`, exactly, when the change fixes a bug.** That heading with
   content under it owes a RED run: the bug reproduced as a failing test first. A
   heading that only resembles it (`## Repro`, `### Reproduction`, `## Steps to
-  reproduce`), or a second one, is refused. The one exception is step 9's
-  French block, whose `### Reproduction` mirrors an English `## Reproduction`
-  that has content. Whether a RED run is owed is the human's: nothing the model
-  writes switches it off.
+  reproduce`), or a second one, is refused. Whether a RED run is owed is the
+  human's: nothing the model writes switches it off.
 
 **An epic is built by the same label.** An issue with GitHub sub-issues, or
 titled `epic:` with a `## Tasks` checklist of `#n` lines, builds every ready lot
