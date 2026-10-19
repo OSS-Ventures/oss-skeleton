@@ -176,7 +176,7 @@ PUBLISH = {("npm", "publish"), ("pnpm", "publish"), ("yarn", "publish"),
 # repo with a pre-commit that exits 1. An exact-equality match let it straight
 # through. That is defence in depth on a command that skips hooks: this repo
 # does not allowlist `git commit`, so it prompts, and it is inside the
-# completeness target AGENTS.md § Hooks defines only in a project whose
+# completeness target .claude/rules/skeleton-hooks.md defines only in a project whose
 # allowlist grants it. Prefixes git itself rejects as ambiguous (`--no-v`,
 # shared with `--no-verbose`) are blocked too. That over-blocks only strings
 # that do not work, the harmless direction.
@@ -246,7 +246,7 @@ SUB_C_IS_CONFIG = {"clone"}
 # arbitrary execution unless this is checked here.
 GIT_CMD_OPTS = {"--upload-pack", "--receive-pack", "--exec"}
 # The same shape outside git. `Bash(rg:*)` is on the allowlist, so these are
-# inside the guard completeness target AGENTS.md § Hooks defines, not defence
+# inside the guard completeness target .claude/rules/skeleton-hooks.md defines, not defence
 # in depth. .claude/bin/allowlist-reach probes them.
 RG_CMD_OPTS = {"--pre", "--hostname-bin"}
 # The options rg consumes a VALUE for, so a --pre in a value position is an
@@ -431,7 +431,7 @@ while queue:
                 break                # everything after is an operand
             head = t2.split("=", 1)[0]
             if head in RG_CMD_OPTS:
-                block("rg %s names a program ripgrep executes (AGENTS.md § Hooks). "
+                block("rg %s names a program ripgrep executes (.claude/rules/skeleton-hooks.md). "
                       "Ask the human, or use rg without it." % head)
             # Skip what this option consumes, so the next token is read as a
             # value and not as an option. `--pre=x` consumes nothing further.
@@ -466,9 +466,9 @@ while queue:
         for full in GIT_CMD_OPTS:
             if full.startswith(name):
                 block("git %s abbreviates %s, whose value git runs as a command "
-                      "(AGENTS.md § Hooks)" % (name, full)
+                      "(.claude/rules/skeleton-hooks.md)" % (name, full)
                       if name != full else
-                      "git %s runs its value as a command (AGENTS.md § Hooks)" % full)
+                      "git %s runs its value as a command (.claude/rules/skeleton-hooks.md)" % full)
 
     # The subcommand is the first token that is neither an option nor the value
     # of one — `git -c user.name=x commit` is still a commit.
@@ -517,7 +517,7 @@ while queue:
             block("git -c core.hooksPath=... disables every Git hook (AGENTS.md pipeline step 7)")
         if not GIT_CFG_SAFE.match(key):
             block("git -c %s=... is not on the short list of config keys that cannot "
-                  "name a program (AGENTS.md § Hooks). Ask the human, or widen "
+                  "name a program (.claude/rules/skeleton-hooks.md). Ask the human, or widen "
                   "GIT_CFG_SAFE if the key is genuinely inert." % key)
     if sub not in HOOKED:
         continue

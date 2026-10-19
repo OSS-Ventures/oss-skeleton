@@ -1791,6 +1791,39 @@ SYNC "$TMP/proj"; rc=$?
 check "an unparseable settings.json under a valid lift names settings.json, not the lift list" \
     '[ $rc -ne 0 ] && grep -qF ".claude/settings.json could not be read" "$TMP/out" && ! grep -qF "is not a valid lift list" "$TMP/out"'
 
+# --- path rules: the skeleton- prefix is the skeleton's, every other name the project's
+make_skeleton
+mkdir -p "$TMP/skel/.claude/rules"
+printf -- '---\npaths:\n  - "terraform/**"\n---\nrule v1\n' > "$TMP/skel/.claude/rules/skeleton-tf.md"
+printf 'owned .claude/rules/skeleton-*.md\n' >> "$TMP/skel/.skeleton/manifest"
+commit_all "$TMP/skel"
+make_project
+mkdir -p "$TMP/proj/.claude/rules"
+printf 'our own rule\n' > "$TMP/proj/.claude/rules/myproj-x.md"
+cp "$TMP/proj/.claude/rules/myproj-x.md" "$TMP/myproj-x.before"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an owned .claude/rules/skeleton-*.md is delivered to a project" \
+    '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.claude/rules/skeleton-tf.md" "$TMP/proj/.claude/rules/skeleton-tf.md"'
+check "a project's own .claude/rules/myproj-x.md survives a sync untouched (must remain allowed)" \
+    'cmp -s "$TMP/myproj-x.before" "$TMP/proj/.claude/rules/myproj-x.md"'
+commit_all "$TMP/proj"
+printf -- '---\npaths:\n  - "terraform/**"\n---\nrule v2\n' > "$TMP/skel/.claude/rules/skeleton-tf.md"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a later sync updates the skeleton's path rule" '[ $rc -eq 0 ] && grep -q "rule v2" "$TMP/proj/.claude/rules/skeleton-tf.md"'
+check "and still leaves the project's own rule alone (must remain allowed)" \
+    'cmp -s "$TMP/myproj-x.before" "$TMP/proj/.claude/rules/myproj-x.md"'
+(cd "$TMP/proj" && .skeleton/sync --check >/dev/null 2>&1); rc=$?
+check "--check is green with a project rule beside the skeleton's" '[ $rc -eq 0 ]'
+# A project file at a path the skeleton ships under its prefix is the skeleton's.
+make_project
+mkdir -p "$TMP/proj/.claude/rules"
+printf 'ours under the reserved prefix\n' > "$TMP/proj/.claude/rules/skeleton-tf.md"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project file at a shipped skeleton-*.md path is replaced, and the discard named" \
+    '[ $rc -eq 0 ] && grep -q "rule v2" "$TMP/proj/.claude/rules/skeleton-tf.md" && grep -q "^sync: discarded a local edit to .claude/rules/skeleton-tf.md " "$TMP/out"'
+
 if is_skeleton "$ROOT"; then
     audit_manifest "$ROOT"
     check "every real manifest entry matches a tracked file" '[ -z "$bad" ]'

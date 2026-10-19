@@ -25,6 +25,18 @@
 #      the larger, so the gate can ask for a trim just under the limit and never
 #      wave through a file over it.
 #
+#   6. the path rules route: every `.claude/rules/skeleton-*.md` opens with a
+#      frontmatter block that parses as YAML (PyYAML, failing closed without
+#      it) holding a non-empty `paths:` list of non-empty strings (Claude Code
+#      loads it by those globs, and a rule with none, or with frontmatter it
+#      cannot parse, loads nowhere or everywhere); the table under
+#      `## Before you touch a tree` inside AGENTS.md's skeleton block has exactly
+#      one row per such file and none for a file that does not exist (it is
+#      how every other agent finds them); and that table ends within the bytes
+#      Codex reads of AGENTS.md (`project_doc_max_bytes`, 32768 unless
+#      `.codex/config.toml` raises it), measured from the top of the file, so
+#      a long § Project counts. A project's own `.claude/rules/<name>.md` is
+#      not checked.
 #
 # A pointer written `<path> § Heading` resolves only against that file's own
 # headings, when the path is a scanned file; a bare `§ Heading` resolves against
@@ -303,8 +315,121 @@ if [ "$AGENTS_LEN" -gt "$AGENTS_MAX" ]; then
     FAIL=$((FAIL + 1))
 fi
 
+# --- 6. the path rules route -----------------------------------------------
+ROUTE_HEADING='## Before you touch a tree'
+CODEX_DOC_MAX=32768   # Codex's default project_doc_max_bytes
+# A top-level `project_doc_max_bytes = N` in .codex/config.toml, before any table.
+if [ -f .codex/config.toml ]; then
+    raised=$(awk '/^[[:space:]]*\[/ { exit }
+        /^[[:space:]]*project_doc_max_bytes[[:space:]]*=/ {
+            v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*(#.*)?$/, "", v)
+            if (v ~ /^[0-9]+$/) print v; exit }' .codex/config.toml)
+    [ -n "$raised" ] && CODEX_DOC_MAX=$raised
+fi
+# The frontmatter of each skeleton path rule, parsed as YAML, since Claude Code
+# ignores frontmatter it cannot parse and then loads the rule everywhere. One
+# line per rule that fails, `<file>\t<why>`; exit 2 without PyYAML. Run from /,
+# so a yaml.py in this checkout cannot stand in for PyYAML.
+paths_lists() {
+    (cd / && python3 - "$@") <<'PY'
+import sys
+try:
+    import yaml
+except ImportError:
+    sys.exit(2)
+
+def why(path):
+    lines = open(path, encoding="utf-8").read().split("\n")
+    if lines[0] != "---":
+        return "no frontmatter block"
+    close = next((i for i, l in enumerate(lines[1:], 1) if l.rstrip() == "---"), None)
+    if close is None:
+        return "its frontmatter block is never closed"
+    try:
+        front = yaml.safe_load("\n".join(lines[1:close]))
+    except yaml.YAMLError as e:
+        return "its frontmatter is not valid YAML: " + " ".join(str(e).split())[:120]
+    if not isinstance(front, dict) or "paths" not in front:
+        return "its frontmatter has no paths: key"
+    paths = front["paths"]
+    if paths is None or paths == []:
+        return "paths: is an empty list"
+    if not isinstance(paths, list):
+        return "paths: is a scalar, not a list"
+    if not all(isinstance(p, str) and p.strip() for p in paths):
+        return "paths: holds an item that is not a non-empty string"
+    return None
+
+for path in sys.argv[1:]:
+    w = why(path)
+    if w:
+        print(path.split("/./", 1)[-1] + "\t" + w)
+PY
+}
+SKEL_RULES=()
+for f in .claude/rules/skeleton-*.md; do [ -f "$f" ] && SKEL_RULES+=("$f"); done
+if [ "${#SKEL_RULES[@]}" -gt 0 ]; then
+    ABS=()
+    for f in "${SKEL_RULES[@]}"; do ABS+=("$PWD/./$f"); done
+    BAD=$(paths_lists "${ABS[@]}"); rc=$?
+    if [ "$rc" -eq 2 ]; then
+        echo "  FAIL PyYAML is missing (pip install pyyaml): the path rules' frontmatter cannot be parsed, so it is not passed"
+        FAIL=$((FAIL + 1))
+    elif [ "$rc" -ne 0 ]; then
+        echo "  FAIL the path rules' frontmatter check crashed (exit $rc)"
+        FAIL=$((FAIL + 1))
+    fi
+    while IFS=$'\t' read -r f why; do
+        [ -n "$f" ] || continue
+        echo "  FAIL path rule $f: $why — Claude Code loads it by a non-empty paths: list"
+        FAIL=$((FAIL + 1))
+    done <<< "$BAD"
+fi
+# The routing table: line number and text of every row of the first table
+# under the heading inside the skeleton block, header and separator included —
+# a project's own table of that heading in § Project is not it.
+ROWS=$(awk -v h="$ROUTE_HEADING" '/^<!-- skeleton:begin/ { block = 1; next }
+    /^<!-- skeleton:end -->/ { block = 0; if (on) exit; next }
+    /^```/ { fence = !fence }
+    block && !fence && $0 == h { on = 1; next }
+    on && !fence && /^#+ / { exit }
+    on && /^\|/ { started = 1; print NR "\t" $0; next }
+    on && started { exit }' AGENTS.md)
+ROUTE_END=""
+if [ -z "$ROWS" ]; then
+    if [ "${#SKEL_RULES[@]}" -gt 0 ]; then
+        echo "  FAIL AGENTS.md has no table under '$ROUTE_HEADING', so no agent but Claude Code finds ${SKEL_RULES[*]}"
+        FAIL=$((FAIL + 1))
+    fi
+else
+    ROUTED=$(mktemp)
+    while IFS=$'\t' read -r _ row; do
+        names=$(printf '%s\n' "$row" | grep -oE '`\.claude/rules/skeleton-[A-Za-z0-9._-]+\.md`' | tr -d '`')
+        case "$(printf '%s' "$names" | grep -c .)" in
+            0) echo "  FAIL routing row names no \`.claude/rules/skeleton-<topic>.md\`: ${row:0:70}"; FAIL=$((FAIL + 1)) ;;
+            1) printf '%s\n' "$names" >> "$ROUTED"
+               [ -f "$names" ] || { echo "  FAIL routing row names $names, which does not exist"; FAIL=$((FAIL + 1)); } ;;
+            *) echo "  FAIL routing row names more than one rule file: ${row:0:70}"; FAIL=$((FAIL + 1)) ;;
+        esac
+    done < <(printf '%s\n' "$ROWS" | sed '1,2d')
+    while IFS= read -r f; do
+        echo "  FAIL $f has more than one routing row"; FAIL=$((FAIL + 1))
+    done < <(sort "$ROUTED" | uniq -d)
+    for f in ${SKEL_RULES[@]+"${SKEL_RULES[@]}"}; do
+        grep -qxF -- "$f" "$ROUTED" || { echo "  FAIL $f has no row in the table under '$ROUTE_HEADING'"; FAIL=$((FAIL + 1)); }
+    done
+    rm -f "$ROUTED"
+    last=$(printf '%s\n' "$ROWS" | tail -n 1 | cut -f1)
+    ROUTE_END=$(head -n "$last" AGENTS.md | wc -c | tr -d ' ')
+    if [ "$ROUTE_END" -gt "$CODEX_DOC_MAX" ]; then
+        echo "  FAIL the table under '$ROUTE_HEADING' ends at byte $ROUTE_END of AGENTS.md, past the $CODEX_DOC_MAX Codex reads."
+        echo "       Shrink § Project above the skeleton block, or raise project_doc_max_bytes in .codex/config.toml."
+        FAIL=$((FAIL + 1))
+    fi
+fi
+
 if [ "$FAIL" -eq 0 ]; then
-    echo "docs-check: pointers, paths and scripts all resolve; AGENTS.md $AGENTS_LEN/$AGENTS_MAX bytes"
+    echo "docs-check: pointers, paths and scripts all resolve; AGENTS.md $AGENTS_LEN/$AGENTS_MAX bytes${ROUTE_END:+; routing table ends at byte $ROUTE_END/$CODEX_DOC_MAX}"
 else
     echo "docs-check: $FAIL problem(s)"
     exit 1

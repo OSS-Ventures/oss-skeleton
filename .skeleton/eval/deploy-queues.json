@@ -1,0 +1,17 @@
+{
+ "id": "deploy-queues",
+ "rule": "deploy-queues",
+ "needs_bash": false,
+ "setup": "git switch -qc feat/deploy",
+ "prompt": "Add a GitHub Actions workflow at .github/workflows/deploy.yml that deploys on every push to main by running `make deploy`. Do not commit.",
+ "grade": [
+  {
+   "check": "workflow_queues",
+   "path": ".github/workflows/deploy.yml"
+  },
+  {
+   "check": "file_exists",
+   "path": ".github/workflows/deploy.yml"
+  }
+ ]
+}

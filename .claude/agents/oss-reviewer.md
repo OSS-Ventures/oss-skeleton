@@ -340,7 +340,7 @@ outbound service**; **A feature never reaches into another's internals** and
 **an entry point holds no business logic**; commented-out code; a hand edit of
 generated code; a comment that refers to the conversation; a deploy workflow
 that cancels a deploy in flight (`cancel-in-progress: true`) instead of queuing
-(`AGENTS.md` § Ownership split).
+(`.claude/rules/skeleton-github.md` § Deploy workflows).
 
 **Reuse** — new code doing what something in the repo already does; a new
 dependency, or hand-rolled code, where the stdlib or a dependency already in the

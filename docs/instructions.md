@@ -17,7 +17,7 @@ on 0.160.1.
 | ------ | ------------- |
 | `CLAUDE.md`, and what it `@`-imports | At launch, eagerly. The root `AGENTS.md` is eager here only through `CLAUDE.md`'s `@AGENTS.md` |
 | A nested `CLAUDE.md` | On demand, once Claude reads or edits a file in that subdirectory |
-| `.claude/rules/*.md` with a `paths:` list of globs | On demand, on a Read, Write or Edit of a matching file. `paths` is the only frontmatter field read |
+| `.claude/rules/*.md` with a `paths:` list of globs | On demand, on a Read, Write or Edit of a matching file, so for a file being created it arrives with the write, too late to shape it. `paths` is the only frontmatter field read, and frontmatter that does not parse as YAML is ignored, the rule then loading at launch |
 | `.claude/rules/*.md` with no `paths:` | At launch, like `CLAUDE.md` |
 | A nested `AGENTS.md` | Not loaded while a `CLAUDE.md` exists, in default mode |
 | A skill | Its description (with `when_to_use`, at most 1,536 characters) is in context until the skill is invoked; the body loads on invocation. Keep `SKILL.md` under 500 lines |
@@ -40,9 +40,15 @@ Sources: openai/codex `codex-rs/core/src/agents_md.rs` and the defaults in
 
 ### What follows
 
-- A path rule reaches Claude only. For Codex, the core line that names the file
-  to read before touching that tree is guidance the agent may follow, not
-  loading.
+- A path rule is loaded by Claude only, and late: on a new file it arrives with
+  the write. So the row in `AGENTS.md` § Before you touch a tree that names the
+  file to read is for every agent, Claude included, to read before creating or
+  changing anything in that tree. It is guidance, not loading, and it reaches
+  Codex only while it sits within the bytes Codex reads, which is why that table
+  is the first section of the skeleton block.
+- A glob is matched against the path from the project root, so a sub-agent of a
+  main-repo session writing `worktrees/<lot>/.github/…` misses `.github/**`.
+  Every anchored pattern in a skeleton path rule has a `**/`-prefixed twin.
 - A skill that calls Claude's `Agent` tool cannot run under Codex, so Codex
   gets its own short adapter in `.agents/skills`, never a byte copy.
 - Whether to invoke a skill must be decidable before its body loads: the
@@ -53,7 +59,8 @@ Sources: openai/codex `codex-rs/core/src/agents_md.rs` and the defaults in
 | Content | Place |
 | ------- | ----- |
 | A safety or routing rule that applies to every task | The core, `AGENTS.md`, one line plus a pointer |
-| A rule for one tree (Terraform, `.github/`, hooks, `.skeleton/`, migrations) | `.claude/rules/<topic>.md` with `paths:`, plus a core line naming the file for Codex |
+| A rule for one tree (Terraform, `.github/`, hooks) | The skeleton's: `.claude/rules/skeleton-<topic>.md` with `paths:`, plus a row in `AGENTS.md` § Before you touch a tree for every other agent. A project's own: `.claude/rules/<project>-*.md`, routed by a row of a `## Before you touch a tree`-style table inside `AGENTS.md` § Project — the one exception to everything project-specific living in § Project (`AGENTS.md` § About this file) |
+| A safety rule that changes state, even in one tree (apply, a migration, a direct infrastructure write) | The core, one line plus a pointer to the path rule's detail |
 | A procedure with steps | A skill body; the trigger stays in the description |
 | Reference and history | `docs/` |
 | A rule a script or hook enforces | Stated once in its owner, with the enforcing file named in the ledger |
@@ -87,6 +94,20 @@ and every enforcement file exists. The scan covers the root and nested
 instruction files, `.claude/rules/`, `.claude/skills/`, `.agents/skills/` and
 the agents, and a pointer written `<path> § <heading>` resolves only against
 that file's headings.
+
+It also proves the path rules route. Every `.claude/rules/skeleton-*.md` opens
+with a frontmatter block that parses as YAML and whose `paths:` is a non-empty
+list of non-empty strings, block or flow; malformed YAML, an empty list, a
+scalar, a missing key or a missing block fails. It parses with PyYAML and fails
+closed without it. The table under `AGENTS.md` § Before you touch a tree, read
+inside the skeleton block only so a project's own table of that heading in
+§ Project is not it, has exactly one row per such file, each row naming exactly
+one, and no row for a file that does not exist; a duplicate fails. That table ends within
+the bytes Codex reads of `AGENTS.md`, counted from the top of the file so a long
+§ Project counts: `project_doc_max_bytes`, 32768 unless `.codex/config.toml`
+raises it at top level. Past it fails, naming the offset and the fix, and the
+passing line reports the offset. A project's own `.claude/rules/<project>-*.md` is
+exempt from all three.
 
 ### What it does not prove
 
