@@ -29,6 +29,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body, e.g. How-to-test steps parse; "none" while it checks nothing>`
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
 - **Preview data**: `<demo | copy-staging — set in .skeleton/project.json preview.data; copy-staging requires the accepted risk named here: who accepted it, and when (docs/previews.md § Copy-staging data: an accepted risk)>`
+- **Post-deploy runbook** (pipeline step 10): `<none | the path of the runbook that runs after a deploy, under step 10's rule; optionally "no go on: <environments>", the environments whose steps need no per-step go>`
 
 The docs named here and in the table below are examples and do not exist in a fresh copy: create each doc the project needs, and delete the rows and fields it does not.
 
@@ -670,6 +671,19 @@ the branch. It refuses a lot you are standing in, one with uncommitted changes,
 one not merged into your `HEAD`, and a directory git does not register as a
 worktree; discarding unmerged work is a `git branch -D` the human types.
 `make lot-list` reporting no lot is the check that this step happened.
+
+**After a deploy, only § Project's Post-deploy runbook runs, and nothing else.** <!-- rule:post-deploy-runbook -->
+A merge, a green PR or a built image is not a deploy: wait for that deploy's own
+success status on the environment the runbook names, and show it to the human with
+the first request. Each step that changes state — a migration, a reseed, a cache
+purge — runs only on the human's explicit go for that step, unless the field lists
+that environment under `no go on:`; an environment it does not list always needs the go. Every step says how to
+verify it, why running it twice is safe, and how to roll it back, and a step
+that lacks one does not run; a failed check
+stops the run and is reported, and a rollback is a state-changing step with its own
+go. A runbook step is a data operation against the deployed app, never a change to
+a Terraform-managed resource (§ Infrastructure). `none`, a missing field or a
+placeholder means nothing runs. The cleanup above does not wait for a deploy.
 
 ## Gate
 
