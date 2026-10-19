@@ -160,7 +160,7 @@ cmd_create() {
 
 lot_value() {                             # lot_value <dir> <KEY>
     [ -f "$1/$LOT_ENV_FILE" ] || return 0
-    sed -n "s/^$2=//p" "$1/$LOT_ENV_FILE" | head -n 1
+    sed -n "/^$2=/{s///p;q;}" "$1/$LOT_ENV_FILE"
 }
 
 cmd_list() {

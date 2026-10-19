@@ -213,11 +213,11 @@ failure_kind() {
   # trigger runs can cause, on any repo, trusted ones included. Read as a warning,
   # it would let an impostor SHA beside a real tag pass once any other pin
   # compared; so it fails, and a rerun once the limit resets settles it.
-  if printf '%s\n' "$1" | grep -qiE 'rate limit|abuse detection' || printf '%s\n' "$1" | grep -q 'HTTP 429'; then
+  if grep -qiE 'rate limit|abuse detection' <<<"$1" || grep -q 'HTTP 429' <<<"$1"; then
     echo limited
     return
   fi
-  status=$(printf '%s\n' "$1" | grep -oE 'HTTP [0-9]{3}' | head -1)
+  status=$(head -1 < <(grep -oE 'HTTP [0-9]{3}' <<<"$1"))
   case "${status#HTTP }" in
     404) echo missing ;;
     # A plain 403 is a refusal like the others, kept apart only because it is
@@ -232,8 +232,8 @@ failure_kind() {
 # lacks one, so a warning names the code it was classified by.
 failure_reason() {
   local first status
-  first=$(printf '%s\n' "$1" | head -1)
-  status=$(printf '%s\n' "$1" | grep -oE 'HTTP [0-9]{3}' | head -1)
+  first=$(head -1 <<<"$1")
+  status=$(head -1 < <(grep -oE 'HTTP [0-9]{3}' <<<"$1"))
   [ -n "$first" ] || first="no error reported"
   case "$first" in
     *"$status"*) printf '%s' "$first" ;;
@@ -269,7 +269,7 @@ resolve_tag() {
     # A whole-string match: grep matches per line, so a 40-hex line followed by
     # anything else would pass as a commit.
     if ! [[ "$sha" =~ $SHA_RE ]]; then
-      echo "invalid unexpected answer for tag $tag: $(printf '%s\n' "$out" | head -1)"
+      echo "invalid unexpected answer for tag $tag: $(head -1 <<<"$out")"
       return
     fi
     case "$type" in
@@ -394,7 +394,7 @@ trim() {
 # must name a tag on that commit.
 check_comment() {
   local where=$1 repo=$2 ref=$3 comment=$4 apirepo acceptance
-  if ! printf '%s' "$comment" | grep -Eq "$TAG_NAME_RE" || [[ "$comment" == *..* ]]; then
+  if ! grep -Eq "$TAG_NAME_RE" <<<"$comment" || [[ "$comment" == *..* ]]; then
     fail "$where: \`# $comment\` is not a tag name"
     return
   fi
@@ -471,7 +471,7 @@ queue_fix() {
     fail "$where: the comment on this line names an action — --fix rewrites only a plain \`uses: owner/repo@tag\`; pin it by hand"
     return
   fi
-  if ! printf '%s' "$ref" | grep -Eq "$TAG_NAME_RE" || [[ "$ref" == *..* ]]; then
+  if ! grep -Eq "$TAG_NAME_RE" <<<"$ref" || [[ "$ref" == *..* ]]; then
     fail "$where: $repo@$ref is not a tag name — pin it by hand"
     return
   fi
@@ -532,7 +532,7 @@ for file in "${files[@]}"; do
     # Whether `uses` is the first key on its line decides how strictly the value is
     # graded — see the header.
     first_key=0
-    if printf '%s' "$line" | grep -Eq '^[[:space:]{,-]*["'"'"']?uses["'"'"']?[[:space:]]*:'; then
+    if grep -Eq '^[[:space:]{,-]*["'"'"']?uses["'"'"']?[[:space:]]*:' <<<"$line"; then
       first_key=1
     fi
     # Everything after the key's colon, with flow-style punctuation dropped and any

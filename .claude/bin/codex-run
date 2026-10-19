@@ -127,7 +127,7 @@ RC=$?
 grep -q '"type":[[:space:]]*"turn\.completed"' "$EVENTS" \
     || die "no terminal turn.completed in $EVENTS — the run did not finish"
 
-THREAD_ID=$(sed -n 's/.*"thread_id":[[:space:]]*"\([^"]*\)".*/\1/p' "$EVENTS" | head -1)
+THREAD_ID=$(sed -n '/.*"thread_id":[[:space:]]*"\([^"]*\)".*/{s//\1/p;q;}' "$EVENTS")
 [ -n "$THREAD_ID" ] || die "no thread_id in $EVENTS"
 
 # The id names the receipt file below, so it is checked as the shape Codex writes
