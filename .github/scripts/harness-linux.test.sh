@@ -190,6 +190,50 @@ run Darwin "$MAIN"; rc=$?
 [ "$rc" = 3 ]
 check $? "the container's exit status is the script's (rc $rc, want 3)"
 
+# --- check: will it run here? -----------------------------------------------
+
+# make doctor asks `harness-linux check` rather than spelling the detection a
+# second time: exit 0 when the gate's harness can run on this host, else 1
+# with the reason. It never builds, runs a container or makes anything.
+
+# runcheck <kernel>: `harness-linux check` in the main checkout.
+runcheck() {
+    : >"$TMP/docker.log"
+    : >"$TMP/make.log"
+    (cd "$MAIN" && env PATH="$BIN" HARNESS_LINUX_UNAME="$1" bash "$MAIN/.github/scripts/harness-linux" check) \
+        >"$TMP/out" 2>&1 </dev/null
+}
+
+fake_make 0
+fake_docker 0 0
+runcheck Linux; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$TMP/docker.log" ] && [ ! -s "$TMP/make.log" ]
+check $? "check on a Linux host passes without asking Docker or running make (rc $rc)"
+
+rm -f "$BIN/docker"
+runcheck Linux; rc=$?
+[ "$rc" = 0 ]
+check $? "check on a Linux host with no docker at all still passes (rc $rc)"
+
+runcheck Darwin; rc=$?
+[ "$rc" = 1 ] && grep -q "docker is not installed" "$TMP/out" && [ ! -s "$TMP/make.log" ]
+check $? "check off Linux with no docker fails, naming why, and runs nothing (rc $rc)"
+
+fake_docker 1 0
+runcheck Darwin; rc=$?
+[ "$rc" = 1 ] && grep -q "daemon is not reachable" "$TMP/out" && [ "$(cat "$TMP/docker.log")" = info ]
+check $? "check off Linux with an unreachable daemon fails after docker info alone (rc $rc)"
+
+fake_docker 0 0
+runcheck Darwin; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$TMP/docker.log")" = info ] && [ ! -s "$TMP/make.log" ]
+check $? "check off Linux with a reachable daemon passes, and builds and runs nothing (rc $rc)"
+
+: >"$TMP/docker.log"
+(cd "$MAIN" && env PATH="$BIN" HARNESS_LINUX_UNAME=Darwin bash "$MAIN/.github/scripts/harness-linux" bogus) >"$TMP/out" 2>&1 </dev/null; rc=$?
+[ "$rc" = 2 ] && grep -q "usage" "$TMP/out" && [ ! -s "$TMP/docker.log" ]
+check $? "an unknown argument is refused with the usage, before Docker is touched (rc $rc)"
+
 # --- the default image name -------------------------------------------------
 
 # image_for <directory name>: the tag a main checkout of that name builds.

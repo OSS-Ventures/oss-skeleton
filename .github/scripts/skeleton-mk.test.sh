@@ -29,6 +29,8 @@ fixture() {
     cp "$ROOT/skeleton.mk" "$TMP/$1/skeleton.mk"
     mkdir -p "$TMP/$1/.github/scripts"
     cp "$ROOT/.github/scripts/claude-md-imports" "$TMP/$1/.github/scripts/"
+    cp "$ROOT/.github/scripts/worktree-hooks" "$TMP/$1/.github/scripts/"
+    cp "$ROOT/.github/scripts/harness-linux" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/gate-rules.awk" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/maestro-config-check" "$TMP/$1/.github/scripts/"
     cp "$ROOT/.github/scripts/spec-check" "$TMP/$1/.github/scripts/"
@@ -452,7 +454,8 @@ check "a project's DOCTOR_HOOK does not reach another recipe's environment" '[ "
 # doctor and DOCTOR_HOOK. A clean fixture passes every check doctor makes of its
 # own — a git repo with core.hooksPath set, a settings.json naming the
 # secret-dump guard, a CLAUDE.md importing @AGENTS.md, a codex-run that passes —
-# so the exit code is the hook's alone. It needs jq, as doctor does.
+# a .githooks/pre-commit Git can run — so the exit code is the hook's alone.
+# It needs jq, as doctor does.
 fixture hooked "include skeleton.mk
 PARALLEL = a
 $TARGETS"
@@ -463,6 +466,8 @@ $TARGETS"
     printf '{"hooks": "block-secret-dump.py"}\n' > .claude/settings.json
     printf '#!/bin/sh\nexit 0\n' > .claude/bin/codex-run; chmod +x .claude/bin/codex-run
     printf '@AGENTS.md\n' > CLAUDE.md
+    mkdir -p .githooks
+    for h in pre-commit pre-merge-commit pre-push; do printf '#!/bin/sh\nexit 0\n' > .githooks/$h; chmod +x .githooks/$h; done
 )
 # PyYAML is the one dependency a host may lack; a shim answers its import check
 # and runs the real python3 for everything else, so this case needs only jq.
@@ -519,6 +524,87 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
     inner "$TMP/hooked-spec" doctor
     check "doctor fails with a ✗ line on a symlinked project spec checker" \
         '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "^✗ project spec checker: " <<<"$out" && ! grep -q "clone is set up" <<<"$out"'
+    # Every worktree runs the hooks its own checkout holds: core.hooksPath is the
+    # relative .githooks, so a worktree on a branch without it runs none.
+    # Git reports each worktree by its physical path: /var is /private/var on macOS.
+    PTMP=$(cd "$TMP" && pwd -P)
+    WTR="$PTMP/wt-repo"
+    cp -R "$TMP/hooked" "$WTR"
+    (
+        cd "$WTR" || exit 1
+        g() { git -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
+        mv .githooks "$PTMP/wt-githooks" && g add -A && g commit -qm before-skeleton && g branch old \
+            && mv "$PTMP/wt-githooks" .githooks && g add -A && g commit -qm skeleton \
+            && g worktree add -q "$PTMP/wt old" old \
+            && g worktree add -q -b healthy "$PTMP/wt-healthy" \
+            && g worktree add -q -b noexec "$PTMP/wt-noexec" && chmod -x "$PTMP/wt-noexec/.githooks/pre-commit" \
+            && g worktree add -q -b gone "$PTMP/wt-gone" && rm -rf "$PTMP/wt-gone" \
+            && g worktree add -q -b locked "$PTMP/wt-locked" && g worktree lock "$PTMP/wt-locked" && rm -rf "$PTMP/wt-locked"
+    ) >/dev/null 2>&1 || check "the worktree fixture could be built" 'false'
+    inner "$WTR" doctor
+    check "doctor fails with a ✗ naming a worktree whose branch has no .githooks/" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "✗ worktree $PTMP/wt old" <<<"$out" && ! grep -q "clone is set up" <<<"$out"'
+    check "…and with a ✗ naming a worktree whose .githooks/pre-commit is not executable" \
+        'grep -qF "✗ worktree $PTMP/wt-noexec" <<<"$out"'
+    check "…and the ✗ names the fix" \
+        'grep "✗ worktree $PTMP/wt old" <<<"$out" | grep -q "git worktree remove"'
+    check "a healthy worktree and the main one get no ✗ (must remain allowed)" \
+        '! grep -qF "$PTMP/wt-healthy" <<<"$out" && ! grep -qE "✗ worktree $WTR( |:|$)" <<<"$out"'
+    check "a prunable worktree, and a locked one whose directory is gone, are skipped" \
+        '! grep -qF "$PTMP/wt-gone" <<<"$out" && ! grep -qF "$PTMP/wt-locked" <<<"$out"'
+    (cd "$WTR" && git config extensions.worktreeConfig true \
+        && git worktree add -q -b elsewhere "$PTMP/wt-elsewhere" && git -C "$PTMP/wt-elsewhere" config --worktree core.hooksPath /dev/null \
+        && git worktree add -q -b samepath "$PTMP/wt-samepath" && git -C "$PTMP/wt-samepath" config --worktree core.hooksPath .githooks \
+        && git worktree add -q -b nopush "$PTMP/wt-nopush" && rm "$PTMP/wt-nopush/.githooks/pre-push" \
+        && git worktree add -q -b dangling "$PTMP/wt-dangling" && rm "$PTMP/wt-dangling/.githooks/pre-commit" \
+        && ln -s "$PTMP/no-such-hook" "$PTMP/wt-dangling/.githooks/pre-commit") >/dev/null 2>&1 \
+        || check "the per-worktree hooksPath fixture could be built" 'false'
+    inner "$WTR" doctor
+    check "a worktree whose own core.hooksPath points away from .githooks gets a ✗" \
+        '[ "$rc" != 0 ] && grep -qF "✗ worktree $PTMP/wt-elsewhere uses core.hooksPath" <<<"$out"'
+    check "a worktree whose own core.hooksPath is .githooks gets no ✗ (must remain allowed)" \
+        '! grep -qF "$PTMP/wt-samepath" <<<"$out"'
+    check "a worktree missing pre-push gets a ✗ naming it" \
+        'grep -qF "✗ worktree $PTMP/wt-nopush: .githooks/pre-push is missing" <<<"$out"'
+    check "a pre-commit that is a dangling link gets a ✗" \
+        'grep -qF "✗ worktree $PTMP/wt-dangling has no .githooks/pre-commit" <<<"$out"'
+    (cd "$WTR" && git worktree remove --force "$PTMP/wt-elsewhere" && git worktree remove --force "$PTMP/wt-dangling" \
+        && git worktree remove --force "$PTMP/wt-nopush" \
+        && git worktree remove --force "$PTMP/wt-samepath" && git config --unset extensions.worktreeConfig) >/dev/null 2>&1
+    mkdir -p "$TMP/oldgit" && printf '#!/bin/sh\n[ "$1" = version ] && { echo "git version 2.34.1"; exit 0; }\nexec %s "$@"\n' "$(command -v git)" > "$TMP/oldgit/git" && chmod +x "$TMP/oldgit/git"
+    out=$(cd "$WTR" && PATH="$TMP/oldgit:$PATH" bash .github/scripts/worktree-hooks . 2>&1); rc=$?
+    check "an old git gets one ✗ line naming the 2.36 floor" \
+        '[ "$rc" = 1 ] && [ "$(grep -c "✗" <<<"$out")" = 1 ] && grep -q "git ≥ 2.36" <<<"$out"'
+    (cd "$WTR" && git worktree remove --force "$PTMP/wt old" && git worktree remove --force "$PTMP/wt-noexec") >/dev/null 2>&1
+    inner "$WTR" doctor
+    check "with the offending worktrees removed, doctor passes again" \
+        '[ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"'
+
+    # Docker, off Linux: make all runs harness-linux, which refuses without it.
+    # harness-linux check is the one detection; the kernel and docker are faked.
+    DOCKER_LINE='· Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before committing'
+    for state in up down; do
+        mkdir -p "$TMP/docker-$state"
+        printf '#!/bin/sh\nexit %s\n' "$([ "$state" = up ] && echo 0 || echo 1)" > "$TMP/docker-$state/docker"
+        chmod +x "$TMP/docker-$state/docker"
+    done
+    cp -R "$TMP/hooked" "$TMP/hooked-docker"
+    printf 'include skeleton.mk\nPARALLEL = a harness-linux\n%s' "$TARGETS" > "$TMP/hooked-docker/Makefile"
+    PATH="$TMP/docker-down:$PATH" HARNESS_LINUX_UNAME=Darwin inner "$TMP/hooked-docker" doctor
+    check "off Linux with Docker down, doctor prints the · Docker line and still passes" \
+        '[ "$rc" = 0 ] && grep -qxF "$DOCKER_LINE" <<<"$out" && grep -q "clone is set up" <<<"$out"'
+    PATH="$TMP/docker-down:$PATH" HARNESS_LINUX_UNAME=Darwin inner "$TMP/hooked-docker" doctor DOCTOR_HOOK='exit 1'
+    check "…and a doctor that fails for another reason still fails, the · line printed beside it" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qxF "$DOCKER_LINE" <<<"$out"'
+    PATH="$TMP/docker-up:$PATH" HARNESS_LINUX_UNAME=Darwin inner "$TMP/hooked-docker" doctor
+    check "off Linux with Docker up, no · Docker line (must remain allowed)" \
+        '[ "$rc" = 0 ] && ! grep -q "Docker not available" <<<"$out"'
+    PATH="$TMP/docker-down:$PATH" HARNESS_LINUX_UNAME=Linux inner "$TMP/hooked-docker" doctor
+    check "on Linux, Docker down or not, no · Docker line" \
+        '[ "$rc" = 0 ] && ! grep -q "Docker not available" <<<"$out"'
+    PATH="$TMP/docker-down:$PATH" HARNESS_LINUX_UNAME=Darwin inner "$TMP/hooked" doctor
+    check "a PARALLEL without harness-linux gets no · Docker line: make all would not refuse" \
+        '[ "$rc" = 0 ] && ! grep -q "Docker not available" <<<"$out"'
 else
     check "doctor passes the clean fixture (needs jq here): $out" 'false'
 fi

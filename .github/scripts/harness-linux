@@ -22,6 +22,11 @@
 # global config marks every directory safe, since the mount's owner is
 # whatever the host reports.
 #
+# `harness-linux check` answers whether the gate's harness can run on this
+# host, building and running nothing: exit 0 on Linux or with a reachable
+# Docker daemon, else 1 with the reason. make doctor asks it, so the detection
+# is spelled once, here.
+#
 # HARNESS_LINUX_UNAME stands in for `uname -s`: the test seam that lets
 # harness-linux.test.sh drive both branches on one machine. HARNESS_LINUX_IMAGE
 # names the image's tag; it defaults to the main repository's directory name,
@@ -31,8 +36,33 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DOCKERFILE="$HERE/harness-linux.Dockerfile"
-ROOT=$(cd "$(git -C "$HERE" rev-parse --show-toplevel)" && pwd -P)
 KERNEL=${HARNESS_LINUX_UNAME:-$(uname -s)}
+
+# Why Docker cannot run the harness here, or nothing when it can.
+docker_problem() {
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "docker is not installed"
+    elif ! docker info >/dev/null 2>&1; then
+        echo "the Docker daemon is not reachable (docker info failed)"
+    fi
+}
+
+case "${1-}" in
+    "") ;;
+    check)
+        [ "$KERNEL" = Linux ] && exit 0
+        problem=$(docker_problem)
+        [ -z "$problem" ] && exit 0
+        echo "harness-linux: $problem" >&2
+        exit 1
+        ;;
+    *)
+        echo "usage: harness-linux [check]" >&2
+        exit 2
+        ;;
+esac
+
+ROOT=$(cd "$(git -C "$HERE" rev-parse --show-toplevel)" && pwd -P)
 
 if [ "$KERNEL" = Linux ]; then
     exec make -C "$ROOT" harness
@@ -45,8 +75,8 @@ refuse() {
     exit 1
 }
 
-command -v docker >/dev/null 2>&1 || refuse "docker is not installed"
-docker info >/dev/null 2>&1 || refuse "the Docker daemon is not reachable (docker info failed)"
+problem=$(docker_problem)
+[ -z "$problem" ] || refuse "$problem"
 
 COMMON=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
 

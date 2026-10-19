@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# worktree-hooks [dir]: one ✗ line per worktree of the repository at <dir>
+# (default .) that Git would run no protected-branch hook in: .githooks/pre-commit,
+# pre-merge-commit or pre-push missing or not executable, or core.hooksPath there
+# not .githooks. Exit 1 when there is one; on git < 2.36, one ✗ naming the floor.
+# make doctor runs it.
+#
+# core.hooksPath is the relative .githooks, so Git resolves it inside each
+# worktree: one on a branch that predates the skeleton, or uses another hook
+# manager, has no .githooks/ and Git runs no hook there at all, the
+# protected-branch guard included. A prunable worktree, or one whose directory
+# is gone, has nothing to commit from and is skipped; so is a bare repository's
+# own entry. Outside a repository it says nothing: doctor's core.hooksPath line
+# already reports that.
+set -uo pipefail
+
+dir=${1:-.}
+git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || exit 0
+
+# -z needs git 2.36; on an older one say so in one line rather than pass unchecked.
+ver=$(git version | sed -n 's/^git version \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')
+read -r major minor <<<"$ver"
+if [ -z "$ver" ] || [ "$major" -lt 2 ] || { [ "$major" = 2 ] && [ "$minor" -lt 36 ]; }; then
+    echo "✗ git ≥ 2.36 is needed to check every worktree's hooks (git worktree list -z); this is $(git version)"
+    exit 1
+fi
+
+listing=$(mktemp) || exit 1
+trap 'rm -f "$listing"' EXIT
+if ! git -C "$dir" worktree list --porcelain -z >"$listing" 2>&1; then
+    echo "✗ git worktree list failed, so no worktree's hooks were checked: $(tr '\0' ' ' <"$listing")"
+    exit 1
+fi
+
+fail=0
+path=
+skip=0
+
+# check_entry: judge the worktree record just read, then reset for the next.
+check_entry() {
+    local hook="$path/.githooks/pre-commit" h
+    if [ -n "$path" ] && [ "$skip" = 0 ] && [ -d "$path" ]; then
+        # Git runs pre-merge-commit instead of pre-commit for a merge, and pre-push on a push:
+        # the guard needs all three (AGENTS.md § Hooks).
+        for h in pre-merge-commit pre-push; do
+            if [ -f "$hook" ] && { [ ! -f "$path/.githooks/$h" ] || [ ! -x "$path/.githooks/$h" ]; }; then
+                echo "✗ worktree $path: .githooks/$h is missing or not executable, so a merge or push there skips the protected-branch guard — check out a branch that carries the skeleton's .githooks/, or git worktree remove it"
+                fail=1
+            fi
+        done
+        if [ ! -f "$hook" ]; then
+            echo "✗ worktree $path has no .githooks/pre-commit: Git runs no hook there, so nothing stops a commit to main — check out a branch that carries the skeleton's .githooks/, or git worktree remove it"
+            fail=1
+        elif [ ! -x "$hook" ]; then
+            echo "✗ worktree $path: .githooks/pre-commit is not executable, so Git skips it and nothing stops a commit to main — chmod +x it, check out a branch that carries the skeleton's .githooks/, or git worktree remove it"
+            fail=1
+        else
+            # The file is there; whether Git runs it is the hooks path this worktree resolves,
+            # which a per-worktree config (extensions.worktreeConfig) can point elsewhere.
+            local hp
+            hp=$(git -C "$path" config core.hooksPath 2>/dev/null)
+            if [ "$hp" != ".githooks" ]; then
+                echo "✗ worktree $path uses core.hooksPath '${hp:-<unset>}', not .githooks, so Git never runs .githooks/pre-commit there — git -C '$path' config --worktree core.hooksPath .githooks, or unset the override"
+                fail=1
+            fi
+        fi
+    fi
+    path=
+    skip=0
+}
+
+while IFS= read -r -d '' field; do
+    case "$field" in
+        "worktree "*) check_entry; path=${field#worktree } ;;
+        bare | prunable | "prunable "*) skip=1 ;;
+        "") check_entry ;;
+    esac
+done <"$listing"
+check_entry
+exit "$fail"
