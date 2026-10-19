@@ -35,7 +35,7 @@ for a in "$@"; do
     prev="$a"
 done
 [ -n "$out" ] && echo "stub final message" >"$out"
-echo '{"type":"thread.started","thread_id":"thread-stub-1"}'
+printf '{"type":"thread.started","thread_id":"%s"}\n' "$STUB_THREAD"
 case "${STUB_MODE:-ok}" in
     ok)         echo '{"type":"turn.completed","usage":{}}' ;;
     truncated)  : ;;                       # started, never finished
@@ -48,6 +48,10 @@ chmod +x "$STUBDIR/codex"
 # Keep the real tools codex-run needs; only `codex` is stubbed.
 PATH_WITH_STUB="$STUBDIR:$PATH"
 
+# A thread id shaped like the ones Codex writes. The stub emits STUB_THREAD, so a
+# case can hand codex-run an id of any other shape.
+GOOD_THREAD=01a153cf-65c1-7cf3-bb4e-7d6079e0e76a
+
 # run <label> <want-exit: 0|nonzero> [-- args...]
 run() {
     local label="$1" want="$2"; shift 2
@@ -58,6 +62,7 @@ run() {
     local out rc
     out=$(env PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$runs" STUB_ARGV="$STUB_ARGV" \
             STUB_MODE="${STUB_MODE:-ok}" STUB_VERSION="${STUB_VERSION:-0.146.0}" \
+            STUB_THREAD="${STUB_THREAD:-$GOOD_THREAD}" \
             bash "$RUNNER" "$@" 2>&1)
     rc=$?
     LAST_OUT="$out"; LAST_RUNS="$runs"; LAST_ARGV="$STUB_ARGV"
@@ -108,7 +113,7 @@ else
     mkdir -p "$RO_RUNS/receipts"
     chmod 500 "$RO_RUNS/receipts"
     ro_out=$(env PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$RO_RUNS" \
-        STUB_ARGV="$TMPROOT/argv-ro" STUB_MODE=ok STUB_VERSION=0.146.0 \
+        STUB_ARGV="$TMPROOT/argv-ro" STUB_MODE=ok STUB_VERSION=0.146.0 STUB_THREAD="$GOOD_THREAD" \
         bash "$RUNNER" ask "hi" 2>&1)
     ro_rc=$?
     chmod 700 "$RO_RUNS/receipts"
@@ -126,15 +131,32 @@ STUB_MODE=ok run 'ask with no prompt refuses' nonzero -- ask
 STUB_MODE=ok run 'challenge with no prompt refuses' nonzero -- challenge
 STUB_MODE=ok run 'review with a bogus scope refuses' nonzero -- review --sideways
 
+# --- the thread id is a shape, not a path ---------------------------------
+# The id comes from Codex's event stream and names the receipt file, so `../x`
+# wrote one level above receipts/, and a glob or a prefix named a receipt the plan
+# gate would later match against another thread's rollout. Mirrors the gate's own
+# check (.claude/hooks/plan-challenge-gate.sh).
+# Nothing but receipts/ and the run's own directory may hold a file.
+stray_files() {
+    find "$LAST_RUNS" -type f 2>/dev/null \
+        | grep -vE "^$LAST_RUNS/(receipts/|[0-9]{8}T[0-9]{6}Z-[0-9]+/)"
+}
+for bad in '../x' '*' '01a153cf' "$(printf '%s' "$GOOD_THREAD" | tr 'a-f' 'A-F')" \
+           "${GOOD_THREAD:0:13} ${GOOD_THREAD:13}"; do
+    STUB_THREAD="$bad" STUB_MODE=ok run "a thread id of \"$bad\" refuses" nonzero -- challenge "hi"
+    check '  and writes no receipt' [ "$(receipts_count)" = "0" ]
+    check '  and nothing outside receipts/' [ -z "$(stray_files)" ]
+done
+
 # --- the happy path -------------------------------------------------------
 STUB_MODE=ok run 'a finished ask succeeds' 0 -- ask "hi"
 check 'and writes exactly one receipt' [ "$(receipts_count)" = "1" ]
-RECEIPT="$LAST_RUNS/receipts/thread-stub-1"
+RECEIPT="$LAST_RUNS/receipts/$GOOD_THREAD"
 check 'named by thread id, so the gate needs no glob' [ -f "$RECEIPT" ]
 check 'recording cwd'  grep -q "^cwd=$(git rev-parse --show-toplevel)$" "$RECEIPT"
 check 'recording kind' grep -q '^kind=ask$' "$RECEIPT"
 check 'recording a finished_at' grep -qE '^finished_at=[0-9]+$' "$RECEIPT"
-case "$LAST_OUT" in *"thread_id=thread-stub-1"*) echo "  ok   and prints the thread id"; PASS=$((PASS+1));;
+case "$LAST_OUT" in *"thread_id=$GOOD_THREAD"*) echo "  ok   and prints the thread id"; PASS=$((PASS+1));;
   *) echo "  FAIL thread id not printed: ${LAST_OUT:0:120}"; FAIL=$((FAIL+1));; esac
 
 # --- the flag contract ----------------------------------------------------
@@ -147,7 +169,7 @@ check 'ask forces --sandbox read-only' grep -q -- '--sandbox read-only' "$LAST_A
 # gate reads: a receipt saying what the run was for. Assert the line, not the
 # behaviour it shares with ask.
 STUB_MODE=ok run 'a finished challenge succeeds' 0 -- challenge "attack this plan"
-CHALLENGE_RECEIPT="$LAST_RUNS/receipts/thread-stub-1"
+CHALLENGE_RECEIPT="$LAST_RUNS/receipts/$GOOD_THREAD"
 check 'recording kind=challenge, which is what the plan gate reads' \
     grep -q '^kind=challenge$' "$CHALLENGE_RECEIPT"
 check 'challenge forces --sandbox read-only, like ask' \

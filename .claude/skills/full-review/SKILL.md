@@ -122,6 +122,8 @@ Reading a finding against its challenge:
 - **Refuted with a quote** → dropped. Record which reviewer was wrong; one wrong about the same class of thing twice in a run earns less weight for the rest of it.
 - **Neither the claim nor the challenge points to real code** → drop it, and _report the drop_. Dropping findings silently reads as "nothing was found there".
 
+A claim about prose is a claim: a sentence in `AGENTS.md` or `docs/*` saying something is enforced, measured or refused is verified against the code like an assertion about a function.
+
 Never accept a finding whose fix is to weaken a test, delete an assertion, or soften a guard. That is the fix inverted.
 
 ## 6. Fix what survived

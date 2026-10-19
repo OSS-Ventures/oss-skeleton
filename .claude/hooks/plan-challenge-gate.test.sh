@@ -28,6 +28,14 @@ mkdir -p "$RECEIPTS" "$SESSIONS"
 
 marker_for() { echo "$TMPROOT/claude-plan-challenged-$1"; }
 
+# Thread ids shaped like Codex's own: lowercase 8-4-4-4-12 hex. The gate refuses
+# anything else before it touches a path, so a fixture id that is not this shape
+# would be testing the shape check rather than the leg it is written for.
+tid() { printf '01a153cf-65c1-7cf3-bb4e-7d6079e0e7%02d' "$1"; }
+T_ELSEWHERE=$(tid 1); T_STALE=$(tid 2); T_NOROLL=$(tid 3); T_BAD=$(tid 4)
+T_REAL=$(tid 5); T_REVIEW=$(tid 6); T_ASK=$(tid 7); T_NOKIND=$(tid 8)
+T_NOSESSIONS=$(tid 9); T_HOME=$(tid 10); T_COPY=$(tid 11); T_INVENTED=$(tid 12)
+
 # receipt <thread> [cwd] [age-seconds] [kind]
 # `kind` defaults to the one the gate accepts. Every other value is a case, not
 # a variation: the gate's job is to tell a plan challenge from any other Codex
@@ -45,12 +53,13 @@ receipt() {
 rollout() { : >"$SESSIONS/rollout-2026-09-02T10-00-00-$1.jsonl"; }
 
 # run_case <label> <session> <want: allow|deny> [want-output substring]
+# SESSIONS_FOR_CASE, when set, replaces the sessions dir for that one call.
 run_case() {
     local label="$1" session="$2" want="$3" want_out="${4:-}"
     local out
     out=$(printf '{"session_id":"%s"}' "$session" \
         | env TMPDIR="$TMPROOT" CLAUDE_PROJECT_DIR="$PROJECT_DIR" \
-              CODEX_RECEIPTS_DIR="$RECEIPTS" CODEX_SESSIONS_DIR="$TMPROOT/sessions" \
+              CODEX_RECEIPTS_DIR="$RECEIPTS" CODEX_SESSIONS_DIR="${SESSIONS_FOR_CASE:-$TMPROOT/sessions}" \
               bash "$HOOK" 2>&1)
 
     local got="allow"
@@ -85,75 +94,156 @@ run_case 'an empty marker denies' s2 deny 'must contain the thread id'
     || { echo "  ok   an empty marker is cleared"; PASS=$((PASS + 1)); }
 
 # A plausible-looking id with nothing behind it.
-echo "thread-invented" >"$(marker_for s3)"
+echo "$T_INVENTED" >"$(marker_for s3)"
 run_case 'a thread with no receipt denies' s3 deny 'No codex-run receipt'
 
 # A receipt whose run happened somewhere else. Receipts are per-clone, but a
 # shared CODEX_RECEIPTS_DIR or a copied file would otherwise let another
 # checkout's challenge stand in for this one.
-receipt thread-elsewhere /somewhere/else
-rollout thread-elsewhere
-echo "thread-elsewhere" >"$(marker_for s4)"
+receipt "$T_ELSEWHERE" /somewhere/else
+rollout "$T_ELSEWHERE"
+echo "$T_ELSEWHERE" >"$(marker_for s4)"
 run_case 'a receipt from another checkout denies' s4 deny 'not in this project'
 
 # Old enough to have argued against a different plan.
-receipt thread-stale "$PROJECT_DIR" 99999
-rollout thread-stale
-echo "thread-stale" >"$(marker_for s5)"
+receipt "$T_STALE" "$PROJECT_DIR" 99999
+rollout "$T_STALE"
+echo "$T_STALE" >"$(marker_for s5)"
 run_case 'a receipt outside the age window denies' s5 deny 'outside the'
 
 # A receipt is self-issued, so leg 2 is what an agent cannot author: no rollout,
 # no pass — even with a perfectly shaped receipt.
-receipt thread-noroll
-echo "thread-noroll" >"$(marker_for s6)"
+receipt "$T_NOROLL"
+echo "$T_NOROLL" >"$(marker_for s6)"
 run_case 'a receipt with no Codex rollout denies' s6 deny 'no session rollout'
 
 # Malformed rather than absent: must deny, and must not crash on the arithmetic.
-{ echo "thread_id=thread-bad"; echo "kind=challenge"; echo "cwd=$PROJECT_DIR"; echo "finished_at=soon"; } >"$RECEIPTS/thread-bad"
-rollout thread-bad
-echo "thread-bad" >"$(marker_for s7)"
+{ echo "thread_id=$T_BAD"; echo "kind=challenge"; echo "cwd=$PROJECT_DIR"; echo "finished_at=soon"; } >"$RECEIPTS/$T_BAD"
+rollout "$T_BAD"
+echo "$T_BAD" >"$(marker_for s7)"
 run_case 'an unparseable finish time denies' s7 deny 'no readable finish time'
 
 # The real thing: both legs satisfied.
-receipt thread-real
-rollout thread-real
-echo "thread-real" >"$(marker_for s8)"
+receipt "$T_REAL"
+rollout "$T_REAL"
+echo "$T_REAL" >"$(marker_for s8)"
 run_case 'a finished challenge in this project allows' s8 allow
 [ -f "$(marker_for s8)" ] && { echo "  FAIL the marker survived, so the gate would never deny again"; FAIL=$((FAIL + 1)); } \
     || { echo "  ok   the marker is consumed"; PASS=$((PASS + 1)); }
 
 # Whitespace around the id is the shape `echo` leaves; it must not read as empty.
-printf '  thread-real \n' >"$(marker_for s9)"
+printf '  %s \n' "$T_REAL" >"$(marker_for s9)"
 run_case 'a padded id still allows' s9 allow
 
 # The hole this suite was written blind to: the gate read the receipt's checkout
 # and its age but never what the run *was*, so a `codex-run review` finished in
 # the same session satisfied a plan challenge. 12 such receipts were on disk in
 # the clone where this was found.
-receipt thread-review "$PROJECT_DIR" 60 review
-rollout thread-review
-echo "thread-review" >"$(marker_for s14)"
+receipt "$T_REVIEW" "$PROJECT_DIR" 60 review
+rollout "$T_REVIEW"
+echo "$T_REVIEW" >"$(marker_for s14)"
 run_case 'a review receipt is not a plan challenge' s14 deny 'kind=review'
 
 # `ask` is refused for the same reason one step smaller. AGENTS.md § Codex uses
 # it for refuting review findings and for second opinions, so accepting it would
 # make any free-form turn count as a challenge.
-receipt thread-ask "$PROJECT_DIR" 60 ask
-rollout thread-ask
-echo "thread-ask" >"$(marker_for s15)"
+receipt "$T_ASK" "$PROJECT_DIR" 60 ask
+rollout "$T_ASK"
+echo "$T_ASK" >"$(marker_for s15)"
 run_case 'a free-form ask receipt is not a plan challenge' s15 deny 'kind=ask'
 
 # A receipt with the line absent rather than wrong — a hand-written one, or one
 # from before codex-run recorded the mode. Absent must not read as acceptable.
-{ echo "thread_id=thread-nokind"; echo "cwd=$PROJECT_DIR"; echo "finished_at=$(date -u +%s)"; } >"$RECEIPTS/thread-nokind"
-rollout thread-nokind
-echo "thread-nokind" >"$(marker_for s16)"
+{ echo "thread_id=$T_NOKIND"; echo "cwd=$PROJECT_DIR"; echo "finished_at=$(date -u +%s)"; } >"$RECEIPTS/$T_NOKIND"
+rollout "$T_NOKIND"
+echo "$T_NOKIND" >"$(marker_for s16)"
 run_case 'a receipt with no kind at all denies' s16 deny 'kind=<none>'
+
+# --- the marker's id is a shape, not a path --------------------------------
+# The marker's content went straight into "$RECEIPTS_DIR/<id>" and into a `find
+# -name` pattern. Each case below forges the receipt its id would reach and a
+# rollout its pattern would match, so what denies is the shape check and nothing
+# after it.
+#
+# `../x` walks out of the receipts dir. With no sessions to check, a receipt
+# planted one level up was accepted.
+receipt "$T_REAL"
+cp "$RECEIPTS/$T_REAL" "$TMPROOT/x"
+echo "../x" >"$(marker_for s20)"
+SESSIONS_FOR_CASE="$TMPROOT/no-such-sessions" \
+    run_case 'a marker walking out of the receipts dir denies' s20 deny 'not a Codex thread id'
+[ -f "$(marker_for s20)" ] && { echo "  FAIL a refused marker survived"; FAIL=$((FAIL + 1)); } \
+    || { echo "  ok   a refused marker is cleared"; PASS=$((PASS + 1)); }
+
+# A glob: any rollout at all matched `rollout-**.jsonl`.
+receipt '*'
+echo '*' >"$(marker_for s21)"
+run_case 'a glob as the thread id denies' s21 deny 'not a Codex thread id'
+
+# A short prefix globbed onto another thread's rollout.
+receipt 01a153cf
+echo 01a153cf >"$(marker_for s22)"
+run_case 'a short prefix of a real id denies' s22 deny 'not a Codex thread id'
+
+# Codex writes ids in lowercase; an uppercase one is not one it issued.
+UPPER=$(printf '%s' "$T_REAL" | tr 'a-f' 'A-F')
+receipt "$UPPER"
+rollout "$UPPER"
+echo "$UPPER" >"$(marker_for s23)"
+run_case 'an uppercase thread id denies' s23 deny 'not a Codex thread id'
+
+# Only the blanks around the id are trimmed: one inside used to be deleted with
+# them, joining two fragments into an id the marker never held.
+printf '%s %s\n' "${T_REAL:0:13}" "${T_REAL:13}" >"$(marker_for s24)"
+run_case 'an id with a blank inside denies' s24 deny 'not a Codex thread id'
+
+# The rollout must be named for the thread, not merely contain its id.
+receipt "$T_COPY"
+: >"$SESSIONS/rollout-2026-09-02T10-00-00-$T_COPY-copy.jsonl"
+echo "$T_COPY" >"$(marker_for s25)"
+run_case 'a rollout that only contains the id denies' s25 deny 'no session rollout'
+
+# A full id with both legs still passes — the shape check must not refuse the one
+# shape Codex actually writes.
+echo "$T_REAL" >"$(marker_for s26)"
+run_case 'a full lowercase id still allows' s26 allow
+
+# CODEX_HOME moves Codex's sessions, and the gate followed only the default: a
+# custom CODEX_HOME silently skipped leg 2. HOME points at an empty dir so the
+# real ~/.codex never answers for the fixture.
+CHOME="$TMPROOT/codex-home"
+mkdir -p "$CHOME/sessions/2026/09/02" "$TMPROOT/empty-home"
+receipt "$T_HOME"
+echo "$T_HOME" >"$(marker_for s27)"
+home_case() {
+    printf '{"session_id":"%s"}' "$1" \
+        | env -u CODEX_SESSIONS_DIR HOME="$TMPROOT/empty-home" CODEX_HOME="$CHOME" \
+              TMPDIR="$TMPROOT" CLAUDE_PROJECT_DIR="$PROJECT_DIR" CODEX_RECEIPTS_DIR="$RECEIPTS" \
+              bash "$HOOK" 2>&1
+}
+out=$(home_case s27)
+if [[ "$out" == *"no session rollout"* ]]; then
+    echo "  ok   CODEX_HOME's sessions are checked, so a missing rollout there denies"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL CODEX_HOME sessions were not checked: ${out:0:160}"
+    FAIL=$((FAIL + 1))
+fi
+: >"$CHOME/sessions/2026/09/02/rollout-2026-09-02T10-00-00-$T_HOME.jsonl"
+echo "$T_HOME" >"$(marker_for s28)"
+out=$(home_case s28)
+if [ -z "$out" ]; then
+    echo "  ok   a rollout under CODEX_HOME allows"
+    PASS=$((PASS + 1))
+else
+    echo "  FAIL a rollout under CODEX_HOME should allow: ${out:0:160}"
+    FAIL=$((FAIL + 1))
+fi
 
 # Fails open on leg 2 only: --ephemeral runs, or a custom CODEX_HOME, persist no
 # session to look at. The receipt checks still stand.
-receipt thread-nosessions
-echo "thread-nosessions" >"$(marker_for s10)"
+receipt "$T_NOSESSIONS"
+echo "$T_NOSESSIONS" >"$(marker_for s10)"
 out=$(printf '{"session_id":"s10"}' \
     | env TMPDIR="$TMPROOT" CLAUDE_PROJECT_DIR="$PROJECT_DIR" \
           CODEX_RECEIPTS_DIR="$RECEIPTS" CODEX_SESSIONS_DIR="$TMPROOT/no-such-sessions" \
