@@ -27,6 +27,30 @@ check "every command green: exit 0, one ok line each" '[ $rc = 0 ] && [ "$(grep 
 
 out=$(bash "$RUN" "echo quiet-line" 2>&1); rc=$?
 check "a passing command without a skip prints only its ok line" '[ $rc = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = 1 ] && grep -q "^  ok " <<<"$out"'
+TMP_ERR=$OWN_TMP/caller-stderr
+# A command inherits none of run-parallel's own descriptors: the copy of the
+# caller's stderr it keeps while launching would let a command write past its
+# log, and let a process it leaves behind hold the caller's stderr open.
+err=$(bash "$RUN" "echo leaked >&3 || true" 2>&1 >/dev/null); rc=$?
+check "a command writing to fd 3 reaches no caller's stream" '[ $rc = 0 ] && [ -z "$err" ]'
+out=$(bash "$RUN" "echo to-its-stderr >&2; exit 1" 2>"$TMP_ERR"); rc=$?
+check "…while its own stderr still goes to its log, shown on a failure, never the caller's stderr (must remain allowed)" \
+    '[ $rc = 1 ] && grep -q "^    | to-its-stderr$" <<<"$out" && [ ! -s "$TMP_ERR" ]'
+# Many quick runs at once print nothing but their ok line either: bash's own
+# job-control and trap warnings reached the caller's stderr under load. The
+# progress loop is forked and stopped at once, and never due to print. This
+# only catches the race when the host is contended, never wrongly fails.
+contend=$(mktemp -d)
+for k in 1 2 3 4 5 6 7 8; do
+    ( for _ in $(seq 1 25); do
+          o=$(RUN_PARALLEL_PROGRESS=3600 bash "$RUN" "echo quick" 2>&1); r=$?
+          { [ "$r" = 0 ] && [ "$(grep -c . <<<"$o")" = 1 ] && grep -q "^  ok .*echo quick$" <<<"$o"; } \
+              || printf 'rc=%s\n%s\n' "$r" "$o" >> "$contend/extra.$k"
+      done ) &
+done
+wait
+check "200 quick runs, 8 at a time, each exit 0 and print only their ok line" '! cat "$contend"/extra.* 2>/dev/null | grep -q .'
+rm -rf "$contend"
 
 out=$(bash "$RUN" "echo noise; echo '  SKIP no python3: reachable'; echo '  skip codex checks: not on PATH'; echo '  ok   (not testable: skipped)'; echo 'test_x (m.T.test_x) ... skipped \"why\"'; echo '  ok   no dir skips leg 2'" 2>&1); rc=$?
 check "a passing command's skip lines show under its ok, in every form the suites print" '[ $rc = 0 ] && grep -qF "| " <<<"$out" && grep -q "SKIP no python3" <<<"$out" && grep -q "skip codex checks" <<<"$out" && grep -q ": skipped)" <<<"$out" && grep -q "\.\.\. skipped" <<<"$out"'

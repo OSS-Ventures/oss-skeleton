@@ -24,10 +24,20 @@ progress_secs=${RUN_PARALLEL_PROGRESS:-60}
 case "$progress_secs" in ''|*[!0-9]*) progress_secs=60 ;; esac
 ppid_=
 # Job control puts each command in its own process group, so an interrupt
-# reaches the suite and everything it started, not only its wrapper.
+# reaches the suite and everything it started, not only its wrapper. Under
+# load a job-controlled fork can lose its setpgid race, and bash then prints
+# "setpgid: Operation not permitted" itself, before any redirection of the
+# job applies: so job control is on for the launches only, with this script's
+# stderr pointed away meanwhile, which mutes every error bash prints for this
+# script during the loop (a failed fork still leaves its command with no
+# status, reported as a failure). Each launch gets the caller's stderr back by
+# its own redirection, applied after that setpgid, and never the saved copy.
 set -m
+# SIGKILL, never a trappable signal: a subshell forked while TERM is trapped
+# and signalled before it resets the trap makes bash 3.2 print a trap_list
+# warning on the caller's stderr.
 stop_progress() {
-    [ -z "$ppid_" ] || kill -TERM -- "-$ppid_" 2>/dev/null
+    [ -z "$ppid_" ] || kill -KILL "$ppid_" 2>/dev/null
     ppid_=
 }
 interrupt() {
@@ -38,19 +48,22 @@ interrupt() {
     exit 130
 }
 trap interrupt INT TERM HUP
+exec 3>&2 2>/dev/null
 i=0
 for cmd in "$@"; do
     # stdin from /dev/null: under job control a background read from the
     # terminal would stop the suite, and wait with it.
     ( start=$SECONDS; bash -c "$cmd" < /dev/null > "$logs/$i.log" 2>&1; rc=$?
-      echo "$rc $((SECONDS - start))" > "$logs/$i.rc" ) &
+      echo "$rc $((SECONDS - start))" > "$logs/$i.rc" ) 2>&3 3>&- &
     pids+=("$!")
     i=$((i + 1))
 done
-# A background subshell under job control is its own process group, so
-# stop_progress takes its sleep with it. It also ends itself within a second
-# of this script dying by any means, SIGKILL included, so it never outlives
-# the run nor holds the caller's stderr open. Commands still running are those
+set +m
+exec 2>&3 3>&-
+# The progress loop's sleep holds none of the caller's descriptors, so
+# stop_progress ending the loop leaves nothing holding the caller's stderr. It
+# also ends itself within a second of this script dying by any means, SIGKILL
+# included, so it never outlives the run. Commands still running are those
 # with no status file yet, shown up to their first `;`, `&` or `|`, cut to 40
 # characters.
 if [ "$progress_secs" -gt 0 ]; then
@@ -58,7 +71,7 @@ if [ "$progress_secs" -gt 0 ]; then
     (
         waited=0
         while kill -0 "$parent" 2>/dev/null; do
-            sleep 1; waited=$((waited + 1))
+            sleep 1 </dev/null >/dev/null 2>&1; waited=$((waited + 1))
             [ "$waited" -ge "$progress_secs" ] || continue
             waited=0
             done_n=0; running=""; shown=0; j=0
@@ -77,7 +90,7 @@ if [ "$progress_secs" -gt 0 ]; then
         done
     ) < /dev/null &
     ppid_=$!
-    disown "$ppid_"   # no "Terminated" job notice when it is stopped
+    disown "$ppid_"   # no "Killed: 9" job notice when it is stopped
 fi
 wait "${pids[@]}"
 stop_progress
