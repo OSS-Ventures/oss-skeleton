@@ -28,6 +28,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>`
 - **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body, e.g. How-to-test steps, when present, parse; "none" while it checks nothing>`
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
+- **Accepted unverifiable action orgs**: `<none | the orgs listed in .skeleton/project.json action_pins.accepted_unverifiable, each with who accepted it and when — an accepted risk: every repo and tag of that org goes uncompared in CI (docs/sync.md § Getting a uses SHA)>`
 - **Preview data**: `<demo | copy-staging — set in .skeleton/project.json preview.data; copy-staging requires the accepted risk named here: who accepted it, and when (docs/previews.md § Copy-staging data: an accepted risk)>`
 - **Post-deploy runbook** (pipeline step 10): `<none | the path of the runbook that runs after a deploy, under step 10's rule; optionally "no go on: <environments>", the environments whose steps need no per-step go>`
 

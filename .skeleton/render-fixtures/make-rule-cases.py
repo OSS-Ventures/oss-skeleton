@@ -442,6 +442,52 @@ bad = pv_full()
 bad["preview"]["services"][1]["url_build_args"]["VITE_API_URL"] = "ghost"
 pv_add("full", "preview.services[1].url_build_args.VITE_API_URL: 'ghost' is not a listed service", bad, pv_full())
 
+# --- action_pins: every refusal beside the nearest config that must keep validating ----
+def ap_entry(**kw):
+    e = {"org": "neondatabase", "accepted_by": "Joyd", "accepted_on": "2026-10-19",
+         "reason": "its IP allow list refuses GitHub-hosted runners"}
+    e.update(kw)
+    return e
+def ap(*entries):
+    return dict(base(), action_pins={"accepted_unverifiable": list(entries) if entries else [ap_entry()]})
+def ap_add(rule, frag, bad, good):
+    add("action-pins-" + rule, frag, bad, good)
+AP0 = "action_pins.accepted_unverifiable[0]"
+ap_add("not-object", "action_pins: must be an object", dict(base(), action_pins=[]), ap())
+ap_add("unknown-key", "action_pins: unknown key `accepted`",
+       dict(base(), action_pins={"accepted_unverifiable": [], "accepted": []}), dict(base(), action_pins={"accepted_unverifiable": []}))
+ap_add("list-missing", "action_pins: `accepted_unverifiable` is required", dict(base(), action_pins={}), ap())
+ap_add("not-list", "action_pins.accepted_unverifiable: must be a list",
+       dict(base(), action_pins={"accepted_unverifiable": ap_entry()}), ap())
+ap_add("entry-not-object", AP0 + ": must be an object",
+       dict(base(), action_pins={"accepted_unverifiable": ["neondatabase"]}), ap())
+ap_add("entry-unknown-key", AP0 + ": unknown key `expires`", ap(ap_entry(expires="2027-01-01")), ap())
+for key in ("org", "accepted_by", "accepted_on", "reason"):
+    e = ap_entry()
+    del e[key]
+    ap_add(key.replace("_", "-") + "-missing", AP0 + ": `%s` is required" % key, ap(e), ap())
+ORG_RULE = "is not a GitHub owner name"
+ap_add("org-slash", AP0 + ".org: 'neondatabase/neon' " + ORG_RULE, ap(ap_entry(org="neondatabase/neon")), ap(ap_entry(org="neon-database")))
+ap_add("org-leading-dash", AP0 + ".org: '-neon' " + ORG_RULE, ap(ap_entry(org="-neon")), ap(ap_entry(org="n-eon")))
+ap_add("org-too-long", AP0 + ".org: '%s' %s" % ("a" * 40, ORG_RULE), ap(ap_entry(org="a" * 40)), ap(ap_entry(org="a" * 39)))
+ap_add("org-empty", AP0 + ".org: '' " + ORG_RULE, ap(ap_entry(org="")), ap(ap_entry(org="n")))
+ap_add("org-not-string", AP0 + ".org: must be a string", ap(ap_entry(org=1)), ap(ap_entry(org="1")))
+ap_add("org-duplicate-case", "action_pins.accepted_unverifiable[1].org: 'NeonDatabase' is listed already, as 'neondatabase' (orgs compare case-insensitively)",
+       ap(ap_entry(), ap_entry(org="NeonDatabase")), ap(ap_entry(), ap_entry(org="neondatabase-labs")))
+ap_add("accepted-by-empty", AP0 + ".accepted_by: must not be empty", ap(ap_entry(accepted_by="")), ap(ap_entry(accepted_by="J")))
+ap_add("accepted-by-blank", AP0 + ".accepted_by: must not be blank", ap(ap_entry(accepted_by="  ")), ap(ap_entry(accepted_by=" J ")))
+ap_add("accepted-by-tab", AP0 + ".accepted_by: control character U+0009 is refused", ap(ap_entry(accepted_by="Jo\tyd")), ap(ap_entry(accepted_by="Jo yd")))
+ap_add("reason-empty", AP0 + ".reason: must not be empty", ap(ap_entry(reason="")), ap(ap_entry(reason="IP allow list")))
+ap_add("reason-not-string", AP0 + ".reason: must be a string", ap(ap_entry(reason=["IP"])), ap(ap_entry(reason="IP")))
+DATE_RULE = "is not a date written YYYY-MM-DD"
+ap_add("date-shape", AP0 + ".accepted_on: '19/10/2026' " + DATE_RULE, ap(ap_entry(accepted_on="19/10/2026")), ap(ap_entry(accepted_on="2026-10-19")))
+ap_add("date-unpadded", AP0 + ".accepted_on: '2026-1-9' " + DATE_RULE, ap(ap_entry(accepted_on="2026-1-9")), ap(ap_entry(accepted_on="2026-01-09")))
+ap_add("date-not-real", AP0 + ".accepted_on: '2026-02-30' " + DATE_RULE, ap(ap_entry(accepted_on="2026-02-30")), ap(ap_entry(accepted_on="2028-02-29")))
+ap_add("date-time", AP0 + ".accepted_on: '2026-10-19T10:00' " + DATE_RULE, ap(ap_entry(accepted_on="2026-10-19T10:00")), ap(ap_entry(accepted_on="2026-10-19")))
+ap_add("date-not-string", AP0 + ".accepted_on: must be a string", ap(ap_entry(accepted_on=20261019)), ap(ap_entry(accepted_on="2026-10-19")))
+ap_add("list-null", "action_pins.accepted_unverifiable: must be a list",
+       dict(base(), action_pins={"accepted_unverifiable": None}), dict(base(), action_pins={"accepted_unverifiable": []}))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

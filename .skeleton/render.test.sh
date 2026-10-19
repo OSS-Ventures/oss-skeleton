@@ -132,6 +132,52 @@ check "every invalid fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[
 orphans=$(cd "$FX/allowed" && ls | LC_ALL=C sort | comm -23 - <(LC_ALL=C sort "$listed"))
 check "every allowed fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[ -z "$orphans" ]'
 
+# --- action_pins: the validated block, and render_pins.py's --orgs reading of it -----
+PINS=$ROOT/.skeleton/render_pins.py
+cat > "$TMP/pins.json" <<'PINSEOF'
+{"version": 3, "toolchain": {"profiles": {"base": []}},
+ "action_pins": {"accepted_unverifiable": [
+   {"org": "NeonDatabase", "accepted_by": "Joyd", "accepted_on": "2026-10-19", "reason": "its IP allow list refuses GitHub-hosted runners"},
+   {"org": "other-org", "accepted_by": "A. N. Other", "accepted_on": "2028-02-29", "reason": "SAML"}]}}
+PINSEOF
+"$RENDER" validate --config "$TMP/pins.json" >/dev/null 2>&1; rc=$?
+check "validate accepts an action_pins block of two orgs" '[ "$rc" -eq 0 ]'
+render_to "$TMP/pins.json" "$TMP/pins-out"
+render_to "$FX/configs/placeholder.json" "$TMP/pins-placeholder"
+check "action_pins is never rendered: the output equals the same config without it" \
+    'diff -r "$TMP/pins-out" "$TMP/pins-placeholder" >/dev/null'
+python3 -I "$PINS" --orgs "$TMP/pins.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+printf 'neondatabase\tJoyd\t2026-10-19\nother-org\tA. N. Other\t2028-02-29\n' > "$TMP/pins-want"
+check "render_pins --orgs prints each accepted org, lowercased, with who and when" \
+    '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/pins-want" && [ ! -s "$TMP/err" ]'
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "action_pins": {"accepted_unverifiable": []}}\n' > "$TMP/pins-empty.json"
+python3 -I "$PINS" --orgs "$TMP/pins-empty.json" >"$TMP/out" 2>&1; rc=$?
+check "render_pins --orgs: an empty list prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+python3 -I "$PINS" --orgs "$FX/configs/node.json" >"$TMP/out" 2>&1; rc=$?
+check "render_pins --orgs: a project with no block prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+python3 -I "$PINS" --orgs "$TMP/absent.json" >"$TMP/out" 2>&1; rc=$?
+check "render_pins --orgs: an absent file prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+printf '{"version": 3,\n' > "$TMP/pins-broken.json"
+python3 -I "$PINS" --orgs "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_pins --orgs: a file that does not parse fails, naming it" \
+    '[ "$rc" -ne 0 ] && [ ! -s "$TMP/out" ] && grep -qF "pins-broken.json" "$TMP/err" && grep -qF "invalid JSON" "$TMP/err"'
+python3 -I "$PINS" --orgs "$FX/invalid/action-pins-org-duplicate-case.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_pins --orgs: a bad block fails, naming the JSON path, the refusal render prints" \
+    '[ "$rc" -ne 0 ] && [ ! -s "$TMP/out" ] && grep -qF "action_pins.accepted_unverifiable[1].org" "$TMP/err"'
+sed 's/"version": 3/"version": 2/' "$TMP/pins.json" > "$TMP/pins-v2.json"
+python3 -I "$PINS" --orgs "$TMP/pins-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_pins --orgs: a version 2 file carrying the block fails" \
+    '[ "$rc" -ne 0 ] && [ ! -s "$TMP/out" ] && grep -qF "action_pins" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
+printf '{"version": 2, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/pins-v2-none.json"
+python3 -I "$PINS" --orgs "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
+check "render_pins --orgs: a version 2 file with no block prints nothing, exit 0 (the rest is render's)" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+printf '[]\n' > "$TMP/pins-array.json"
+python3 -I "$PINS" --orgs "$TMP/pins-array.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_pins --orgs: a file that is not an object fails" '[ "$rc" -ne 0 ] && grep -qF "must be an object" "$TMP/err"'
+python3 -I "$PINS" >"$TMP/out" 2>&1; rc=$?
+check "render_pins with no --orgs is a usage error" '[ "$rc" -eq 2 ]'
+
 printf '\xef\xbb\xbf{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/bom.json"
 "$RENDER" validate --config "$TMP/bom.json" >/dev/null 2>"$TMP/err"; rc=$?
 check "refuses a config that opens with a byte-order mark" '[ "$rc" -eq 2 ] && grep -qF "UTF-8" "$TMP/err"'
@@ -322,6 +368,15 @@ check "migrate: a v2 file holding a valid preview exits 2, naming the key and th
     '[ "$rc" -eq 2 ] && grep -qF "unknown key \`preview\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v1preview '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$PV"'}'
 check "migrate: a v1 file holding a valid preview exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`preview\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+AP='"action_pins": {"accepted_unverifiable": [{"org": "neondatabase", "accepted_by": "Joyd", "accepted_on": "2026-10-19", "reason": "its IP allow list refuses GitHub-hosted runners"}]}'
+migrate_case v3pins '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$AP"'}'
+check "migrate: a v3 file holding a valid action_pins comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3pins.json"'
+migrate_case v2pins '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$AP"'}'
+check "migrate: a v2 file holding a valid action_pins exits 2, naming the key and the version (it predates it)" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`action_pins\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v1pins '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$AP"'}'
+check "migrate: a v1 file holding a valid action_pins exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`action_pins\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3badshard '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}'
 check "migrate: a v3 file that does not validate exits 2, nothing passed through" '[ "$rc" -eq 2 ] && grep -qF "shards[0].targets[0]" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case cache '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'
