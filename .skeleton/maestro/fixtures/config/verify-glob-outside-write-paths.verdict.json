@@ -1,0 +1,5 @@
+{
+  "verdict": "refused",
+  "reason": "verify.test_paths.gate: \"scripts/**/*.test.ts\", read as a path, matches no write_paths entry or matches a deny_paths entry",
+  "maestro": "e3ee1fe"
+}

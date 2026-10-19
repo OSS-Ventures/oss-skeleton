@@ -1,5 +1,10 @@
 [
   {
+    "code": "blocked_by_annotation",
+    "admission_only": false,
+    "summary": "repair: a Blocked-by bullet with markup, a dependency verb or a note was read as the issues it names"
+  },
+  {
     "code": "blocked_by_cycle",
     "admission_only": false,
     "summary": "epic refusal: the lots' Blocked-by relations form a cycle inside the epic"
@@ -238,10 +243,5 @@
     "code": "task_not_sub_issue",
     "admission_only": false,
     "summary": "lot skip: an issue listed in the epic's Tasks that is not its sub-issue"
-  },
-  {
-    "code": "tests_to_land_missing",
-    "admission_only": false,
-    "summary": "refusal of an issue, or skip of a lot: no `## Tests to land` section naming the cases to land"
   }
 ]

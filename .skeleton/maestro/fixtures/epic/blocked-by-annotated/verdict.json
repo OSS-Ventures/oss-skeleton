@@ -1,0 +1,21 @@
+{
+  "kind": "epic",
+  "title": "Epic: widgets",
+  "sub_issues": [
+    101,
+    102
+  ],
+  "open_parent": false,
+  "verdict": "repaired",
+  "code": "blocked_by_annotation",
+  "reason": "",
+  "repairs": [
+    {
+      "lot": 102,
+      "code": "blocked_by_annotation",
+      "before": "**Needs** #101 — the model",
+      "after": "#101"
+    }
+  ],
+  "maestro": "e3ee1fe"
+}

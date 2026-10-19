@@ -33,6 +33,7 @@ check() {
 
 cat > "$TMP/table" <<'TABLE'
 accepted | maestro-only: the success verdict, not a refusal
+blocked_by_annotation | maestro-only: repair
 blocked_by_cycle | spec-check: blocked-by-cycle
 blocked_cycle | maestro-only: spec-check covers only a cycle inside the epic (blocked_by_cycle)
 body_cut_changes_reproduction | maestro-only: filed text; spec-check never measures the body against Maestro's prompt budget
@@ -81,7 +82,6 @@ sub_issue_elsewhere | spec-check: foreign-sub-issue
 sub_issue_not_in_tasks | spec-check: sub-issue-not-task
 task_names_epic | spec-check: epic-self-task
 task_not_sub_issue | spec-check: task-not-sub-issue
-tests_to_land_missing | maestro-only: filed text; spec-check reads no Tests to land section
 fixture epic/tasks-foreign-ref | stricter: tasks-unreadable refuses an `owner/repo#n` task, which Maestro ignores (schema rule 12): a task it drops is a lot never built
 TABLE
 
