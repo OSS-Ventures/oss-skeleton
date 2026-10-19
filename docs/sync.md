@@ -158,6 +158,16 @@ checks the pin against its `# <tag>` comment: the `uses` must end in a full
 SHA, and the tag is looked up as a tag, peeled to its commit, and compared with
 the SHA. The lookup needs `gh` logged in; without it the script says it skipped
 the tag check, and CI passes `--require-resolution` so that is a failure there.
+A lookup GitHub refuses fails there too; a rate limit fails everywhere, since
+anyone who can trigger runs can cause one. Locally, any other refusal (an org's
+IP allow list, a 5xx, no network) warns once per action, unless not one pin
+could be compared, which fails.
+
+`bash .github/scripts/verify-action-pins.sh --fix` pins a mutable tag ref in
+place: a plain `uses: owner/repo@<tag>` line becomes `…@<sha> # <tag>`. Tags
+only — a branch is refused — and a flow-style or quoted line, or one whose
+comment mentions `uses`, is left for you to pin by hand. It exits non-zero while
+anything stays unpinned or unchecked.
 
 ### What `make skeleton-render` writes
 

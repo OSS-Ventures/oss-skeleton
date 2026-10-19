@@ -25,20 +25,25 @@
 #      after the run exited 0 with a terminal turn.completed. It carries the
 #      mode, the cwd and a finish time, so a run from another checkout or from
 #      last month does not count. It is self-issued, and therefore forgeable.
-#   2. The rollout Codex itself wrote under ~/.codex/sessions for that thread id.
+#   2. The rollout Codex itself wrote under its sessions dir for that thread id
+#      (CODEX_SESSIONS_DIR, else $CODEX_HOME/sessions, else ~/.codex/sessions).
 #      This is the leg the agent does not author. It is found with `find`, never
 #      a `**` glob: these hooks run under macOS Bash 3.2, where `shopt -s
 #      globstar` is an error and `**` stays a literal.
+#
+# Before either leg, the marker's id must be the shape Codex writes — a whole
+# lowercase UUID. It becomes a path and a `find -name` pattern, so `../x` would
+# reach a receipt outside the receipts dir and `*` or a short prefix would match
+# another thread's rollout.
 #
 # Worth knowing when judging leg 2's worth: the probe this replaced
 # (`codex-companion status <job>`) was *not* more independent — it read a local
 # JSON file under ~/.claude/plugins/data, writable by hand like anything else.
 #
-# Fails OPEN: no jq, unreadable input, or no ~/.codex/sessions (a custom
-# CODEX_HOME, or `--ephemeral`, which persists no session at all) -> the run is
-# allowed, leg 2 simply not enforced. A broken hook must never strand the user in
-# plan mode. That is deliberate, and it is why this gate stops a rushed agent and
-# never a determined one.
+# Fails OPEN: no jq, unreadable input, or no sessions dir (`--ephemeral` persists
+# no session at all) -> the run is allowed, leg 2 simply not enforced. A broken
+# hook must never strand the user in plan mode. That is deliberate, and it is why
+# this gate stops a rushed agent and never a determined one.
 #
 # `node` used to need its own fail-open check here because the old probe ran
 # through it and hooks get a minimal PATH. Nothing in this file shells out to
@@ -60,7 +65,12 @@ PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
 # Overridable so the suite can point them at fixtures, and so a non-default
 # CODEX_HOME still works.
 RECEIPTS_DIR="${CODEX_RECEIPTS_DIR:-$PROJECT_DIR/.codex-runs/receipts}"
-SESSIONS_DIR="${CODEX_SESSIONS_DIR:-$HOME/.codex/sessions}"
+SESSIONS_DIR="${CODEX_SESSIONS_DIR:-${CODEX_HOME:-$HOME/.codex}/sessions}"
+
+# The thread id Codex writes: a lowercase 8-4-4-4-12 UUID. Mirrored in
+# .claude/bin/codex-run, which checks the same shape before naming a receipt by it;
+# change both together.
+THREAD_ID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 # How stale a challenge may be and still count. A plan reworked over a long
 # session is normal; a receipt from yesterday is evidence for a different plan.
@@ -97,10 +107,21 @@ $INSTRUCTIONS
 A trivial or purely mechanical plan still needs the run — say in the plan that it was trivial, and keep the challenge short. The gate asks for evidence that a challenge happened, not for a long one."
 fi
 
-THREAD=$(tr -d '[:space:]' < "$MARKER")
+# Only the blanks around the id are trimmed — what `echo` leaves. One inside is
+# kept, so the shape check below refuses it rather than joining two fragments.
+THREAD=$(cat "$MARKER")
+THREAD=${THREAD#"${THREAD%%[![:space:]]*}"}
+THREAD=${THREAD%"${THREAD##*[![:space:]]}"}
 if [ -z "$THREAD" ]; then
     rm -f "$MARKER"
     deny "The plan-challenge marker is empty: it must contain the thread id of the Codex run that challenged this plan.
+
+$INSTRUCTIONS"
+fi
+
+if ! [[ "$THREAD" =~ $THREAD_ID_RE ]]; then
+    rm -f "$MARKER"
+    deny "The plan-challenge marker holds \"$THREAD\", which is not a Codex thread id: it must be the whole lowercase id codex-run printed (thread_id=<8-4-4-4-12 hex>), nothing else.
 
 $INSTRUCTIONS"
 fi
@@ -158,7 +179,9 @@ fi
 # Leg 2 — the one the agent does not author. Skipped, not failed, when Codex kept
 # no session to look at.
 if [ -d "$SESSIONS_DIR" ]; then
-    if [ -z "$(find "$SESSIONS_DIR" -name "rollout-*${THREAD}*.jsonl" -print 2>/dev/null | head -1)" ]; then
+    # Named for the thread, not merely containing its id; `-quit` stops at the
+    # first hit rather than walking every session Codex ever kept.
+    if [ -z "$(find "$SESSIONS_DIR" -type f -name "rollout-*-${THREAD}.jsonl" -print -quit 2>/dev/null)" ]; then
         rm -f "$MARKER"
         deny "Codex wrote no session rollout for thread \"$THREAD\" under $SESSIONS_DIR, so nothing outside this repo confirms that thread ever ran.
 

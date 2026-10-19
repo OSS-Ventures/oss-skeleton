@@ -87,6 +87,13 @@ denies until the marker `${TMPDIR:-/tmp}/claude-plan-challenged-<session>` names
 a Codex thread this repo can show actually ran here, then consumes the marker,
 so it denies once per plan and cannot loop.
 
+**The marker is a thread id, never a path.** Blanks at its ends are trimmed, and
+the rest must be a whole lowercase 8-4-4-4-12 hex UUID before it becomes the
+receipt's file name or a `find` pattern; anything else — `../x`, a glob, a
+prefix, an inner blank — is denied and the marker removed. `codex-run` holds the
+id Codex reports to the same shape before it writes a receipt named by it; the
+two patterns name each other.
+
 Three legs, because none is enough alone:
 
 0. **The mode.** The receipt's `kind` must be `challenge`. Absent counts as
@@ -109,19 +116,19 @@ Three legs, because none is enough alone:
    `finished_at` within `MAX_AGE_SECONDS` (two hours), so a challenge from
    another checkout or from yesterday does not count. It is self-issued, and
    therefore forgeable.
-2. **The rollout** Codex itself wrote under `~/.codex/sessions` for that thread
-   id. This is the leg the agent does not author. It is found with `find`, never
-   a `**` glob — these hooks run under macOS Bash 3.2, where `shopt -s globstar`
-   is an error and `**` stays a literal.
+2. **The rollout** Codex itself wrote for that thread id, `rollout-*-<id>.jsonl`
+   under `$CODEX_HOME/sessions` (`~/.codex/sessions` when `CODEX_HOME` is unset).
+   This is the leg the agent does not author. It is found with `find … -print
+   -quit`, never a `**` glob — these hooks run under macOS Bash 3.2, where
+   `shopt -s globstar` is an error and `**` stays a literal.
 
 Leg 2 is not the upgrade it looks like: the probe it replaced read a local JSON
 file under a plugin's data directory, no less writable by hand than a receipt.
 What actually improved is that nothing shells out any more.
 
-It **fails open** if `jq` is missing, if the input is unreadable, or if
-`~/.codex/sessions` does not exist — the last of those skips leg 2 rather than
-denying, because `--ephemeral` and a custom `CODEX_HOME` both legitimately leave
-no session to find. A broken hook must never strand you in plan mode. Read the
+It **fails open** if `jq` is missing, if the input is unreadable, or if that
+sessions directory does not exist — the last of those skips leg 2 rather than
+denying, because an `--ephemeral` run legitimately leaves no session to find. A broken hook must never strand you in plan mode. Read the
 gate for what it is: **a stop for a rushed agent, never for a determined one.**
 Remove the hook entry from `.claude/settings.json` to turn it off.
 
