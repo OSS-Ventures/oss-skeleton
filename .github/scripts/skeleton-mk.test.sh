@@ -19,8 +19,12 @@ check() {
     if eval "$2"; then echo "  ok   $1"; passed=$((passed + 1)); else echo "  FAIL $1"; failed=$((failed + 1)); fi
 }
 
-# Seconds any one make may take here; a recursion is killed at it.
-WATCHDOG=20
+# A hang guard, never a timing assertion: a recursion is caught by make's own
+# refusal message, which the checks read; the watchdog only stops a hang from
+# stalling the suite. At 20 s it killed an ordinary `make doctor` on a loaded
+# host (load average above 100) and failed a check that was correct — a timing
+# flake. A kill still reads as a failure (rc 124), never as a pass.
+WATCHDOG=${SKELETON_MK_TEST_WATCHDOG:-300}
 EMPTY_MSG='PARALLEL is empty: list your gate targets in the Makefile — AGENTS.md § Gate'
 
 # fixture <name> <Makefile text>: a directory holding skeleton.mk and it.

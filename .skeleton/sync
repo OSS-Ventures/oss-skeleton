@@ -625,12 +625,12 @@ while read -r was path; do
     [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
     in_list "$path" "${NAMED[@]}" && continue
     low=$(printf '%s' "$path" | LC_ALL=C tr 'A-Z' 'a-z')
-    printf '%s\n' "$NAMED_LOWER" | grep -qxF -- "$low" || continue
+    grep -qxF -- "$low" <<<"$NAMED_LOWER" || continue
     # Only while git still tracks the old spelling exactly (after the git mv
     # the old lock still names it, and the sync must go through), and only when
     # the new spelling is not a file of its own (two files differing by case).
     tracked "$path" || continue
-    n=$(paste <(printf '%s\n' "${NAMED[@]}") <(printf '%s\n' "$NAMED_LOWER") | awk -F'\t' -v l="$low" '$2 == l { print $1; exit }')
+    n=$(awk -F'\t' -v l="$low" '$2 == l { print $1; exit }' <(paste <(printf '%s\n' "${NAMED[@]}") <(printf '%s\n' "$NAMED_LOWER")))
     tracked "$n" && continue
     die "the skeleton renamed $path to $n by case only — run once: git -C '$DST' mv -f -- '$path' '$n' && git -C '$DST' commit -m 'chore: follow the skeleton rename', then sync again"
 done <<< "$(lock_entries "$DST/$LOCK")"

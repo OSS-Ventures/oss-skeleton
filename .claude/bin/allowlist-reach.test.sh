@@ -25,8 +25,8 @@ tree() {
 
 # row <name> <form>: the auto-approved column allowlist-reach prints for <form>.
 row() {
-    bash "$TMP/$1/.claude/bin/allowlist-reach" \
-        | awk -v f="$2" 'index($0, f) == 1 { sub(/^.{52} /, ""); print; exit }'
+    awk -v f="$2" 'index($0, f) == 1 { sub(/^.{52} /, ""); print; exit }' \
+        < <(bash "$TMP/$1/.claude/bin/allowlist-reach")
 }
 
 # expect <label> <name> <form> <want: no | YES via ...>

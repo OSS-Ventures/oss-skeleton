@@ -85,7 +85,7 @@ scenario() {
     STUB_PLAN_NOWRITE=
     unset STUB_APPLIED INJECT
 }
-digest_of_last() { printf '%s' "$LAST_OUT" | sed -n 's/.*sha256:\([0-9a-f]\{64\}\).*/\1/p' | head -1; }
+digest_of_last() { sed -n '/.*sha256:\([0-9a-f]\{64\}\).*/{s//\1/p;q;}' <<<"$LAST_OUT"; }
 mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%OLp' "$1" 2>/dev/null; }
 
 echo "tf-apply:"
@@ -130,7 +130,7 @@ said 'and prints the diff itself, not just a filename' 'STUB PLAN DIFF'
 D=$(digest_of_last)
 check 'and a 64-character digest' [ ${#D} = 64 ]
 said 'and the exact run command, digest included' "tf-apply run sha256:$D"
-P=$(find "$STATEDIR/plans" -name "$D.tfplan" | head -1)
+P=$(find "$STATEDIR/plans" -name "$D.tfplan" -print -quit)
 check 'the plan is named by its digest, so run needs no receipt' [ -f "$P" ]
 check 'it is not group- or world-readable' [ "$(mode_of "$P")" = 600 ]
 case "$P" in "$WORKDIR"/*) check 'and it is outside the checkout' false ;;
@@ -167,7 +167,7 @@ check 'and the plan is still there, so the refusal cost nothing' \
 scenario swap
 run 'plan' 0 -- plan
 D=$(digest_of_last)
-printf '%s' 'plan-B-bytes' >"$(find "$STATEDIR/plans" -name "$D.tfplan" | head -1)"
+printf '%s' 'plan-B-bytes' >"$(find "$STATEDIR/plans" -name "$D.tfplan" -print -quit)"
 run 'a rewritten plan file refuses' nonzero -- run "sha256:$D"
 said 'naming the digest it now has' 'no longer hashes'
 
@@ -291,7 +291,7 @@ case "$out" in *shasum*) check 'and says which tools it looked for' true ;;
 scenario reap
 run 'plan' 0 -- plan
 D=$(digest_of_last)
-P=$(find "$STATEDIR/plans" -name "$D.tfplan" | head -1)
+P=$(find "$STATEDIR/plans" -name "$D.tfplan" -print -quit)
 PD=$(dirname "$P")
 # LOCAL time: `touch -t` reads local, and a first version fed it `date -u`,
 # which on a UTC+2 box aged the fixture 49h instead of 47 and stopped it

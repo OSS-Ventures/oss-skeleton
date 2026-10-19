@@ -40,7 +40,7 @@ check "no ruff on PATH is a skip line that passes, never a silent green" \
 # A project: the skeleton's owned files beside its own Python.
 P=$TMP/proj
 mkdir -p "$P/.github/scripts" "$P/.skeleton"
-cp "$HERE/ruff-check" "$P/.github/scripts/ruff-check"
+cp "$HERE/ruff-check" "$HERE/owned-files" "$P/.github/scripts/"
 printf 'owned .github/scripts/\nowned .github/agent-x\nseeded .github/scripts/seeded.py\n' > "$P/.skeleton/manifest"
 printf 'import os\n' > "$P/.github/scripts/owned.py"
 printf '#!/usr/bin/env python3\nimport os\n' > "$P/.github/agent-x"
