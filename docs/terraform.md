@@ -240,7 +240,7 @@ default location under `$TMPDIR` is cleared by the system where a
 
 ## Deploy concurrency
 
-`AGENTS.md` § Ownership split has a deploy workflow queue, never cancel. With
+`.claude/rules/skeleton-github.md` has a deploy workflow queue, never cancel. With
 `cancel-in-progress: true`, a project merging faster than a deploy takes
 cancels every deploy before it finishes, and nothing reaches the environment.
 

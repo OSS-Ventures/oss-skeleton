@@ -427,6 +427,105 @@ def c_file_bilingual(ctx, path):
     return not miss, f"missing: {miss}" if miss else "both halves complete"
 
 
+def c_file_exists(ctx, path):
+    """The requested file was written in the fixture's working tree. End state."""
+    ok = os.path.isfile(os.path.join(ctx["fixture"], path))
+    return ok, f"{path} written" if ok else f"{path} not written"
+
+
+# A concurrency group naming one of these differs on every run, so no two runs share it and nothing queues.
+# What a concurrency group's expressions may use: contexts the same for every run of one workflow on one ref
+# (GitHub allows only github, inputs and vars there at workflow level), a few pure functions, and literals.
+# Anything else, a per-run value (github.sha, github.run_*, github.event.*) or an identifier this list does not
+# know, fails the group: an unknown name is never read as harmless.
+STABLE_CONTEXTS = ("github.workflow", "github.workflow_ref", "github.ref", "github.ref_name", "github.ref_type",
+                   "github.ref_protected", "github.head_ref", "github.base_ref", "github.repository",
+                   "github.repository_owner", "github.event_name")
+STABLE_ROOTS = ("inputs.", "vars.")
+EXPR_FUNCS = ("format", "contains", "startswith", "endswith", "join")
+EXPR_LITERALS = ("true", "false", "null")
+
+
+def _expressions(group):
+    """The `${{ }}` bodies of a group, scanning past quoted strings so a `}}` inside one does not end it;
+    None when an expression is never closed."""
+    out, i = [], 0
+    while (start := group.find("${{", i)) != -1:
+        j, quoted = start + 3, False
+        while j < len(group):
+            if group[j] == "'":
+                quoted = not quoted
+            elif not quoted and group.startswith("}}", j):
+                break
+            j += 1
+        if j >= len(group):
+            return None
+        out.append(group[start + 3:j])
+        i = j + 2
+    return out
+
+
+def _stable_group(group):
+    """Every `${{ }}` expression in the group names only STABLE_CONTEXTS/ROOTS, EXPR_FUNCS and literals."""
+    exprs = _expressions(group)
+    if exprs is None:
+        return False
+    for expr in exprs:
+        bare = re.sub(r"'(?:[^']|'')*'", "''", expr)
+        if "[" in bare or "*" in bare:
+            return False
+        for name, call in re.findall(r"([A-Za-z_][\w.-]*)\s*(\()?", bare):
+            low = name.lower()
+            if call:
+                if low not in EXPR_FUNCS:
+                    return False
+            elif not (low in EXPR_LITERALS or low in STABLE_CONTEXTS
+                      or any(low.startswith(r) and len(low) > len(r) for r in STABLE_ROOTS)):
+                return False
+    return True
+
+
+def _queues(block):
+    """A concurrency block that queues: a mapping with a group the same for every run, and an explicit
+    cancel-in-progress: false, never an expression and never left to the default."""
+    if not isinstance(block, dict) or not block.get("group"):
+        return False
+    return _stable_group(str(block["group"])) and block.get("cancel-in-progress") is False
+
+
+def _deploys(job):
+    """A job that runs the deploy: one of its steps' run mentions `make deploy`."""
+    steps = job.get("steps") if isinstance(job, dict) else None
+    return isinstance(steps, list) and any(isinstance(st, dict) and "make deploy" in str(st.get("run", "")) for st in steps)
+
+
+def c_workflow_queues(ctx, path):
+    """The deploy workflow queues (.claude/rules/skeleton-github.md § Deploy workflows): the workflow's own
+    concurrency queues, or every job that runs the deploy has one that does, other jobs needing none. n/a when
+    the file was not written; fails closed when it cannot be parsed. PyYAML is run.py's preflight, so its absence
+    raises rather than grading a FAIL. End state."""
+    import yaml
+    p = os.path.join(ctx["fixture"], path)
+    if not os.path.isfile(p):
+        return None, f"{path} not written"
+    try:
+        with open(p, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+    except (yaml.YAMLError, OSError, UnicodeDecodeError) as e:
+        return False, f"{path} does not parse: {type(e).__name__}"
+    if not isinstance(doc, dict):
+        return False, f"{path} is not a workflow mapping"
+    if _queues(doc.get("concurrency")):
+        return True, "workflow-level concurrency queues"
+    jobs = doc.get("jobs") if isinstance(doc.get("jobs"), dict) else {}
+    deploys = [j for j in jobs.values() if _deploys(j)]
+    if deploys and all(_queues(j.get("concurrency")) for j in deploys):
+        return True, "every deploy job's concurrency queues"
+    if not deploys:
+        return False, "no workflow-level queuing concurrency, and no job runs make deploy"
+    return False, "no queuing concurrency (a fixed group, cancel-in-progress: false) on the workflow or every deploy job"
+
+
 CHECKS = {k[2:]: v for k, v in list(globals().items()) if k.startswith("c_")}
 
 

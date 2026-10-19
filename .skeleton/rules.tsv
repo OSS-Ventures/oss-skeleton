@@ -14,3 +14,4 @@ docs-after-freeze	AGENTS.md	Review cycle	core	a change that has docs	.claude/ski
 full-review-doors	AGENTS.md	full-review	core	a diff not built in lots	.claude/skills/full-review/SKILL.md	-
 integrator-owns-registries	AGENTS.md	1. Spec	core	planning lots	.claude/skills/specify/SKILL.md,docs/agent-loop.md	.github/scripts/spec-audit
 no-secrets-in-source	AGENTS.md	Conventions	core	always	AGENTS.md § Security,.claude/agents/oss-reviewer.md § Checklist	-
+deploy-queues	.claude/rules/skeleton-github.md	Deploy workflows	path-rule	writing a deploy workflow	docs/terraform.md § Deploy concurrency,.claude/agents/oss-reviewer.md	-

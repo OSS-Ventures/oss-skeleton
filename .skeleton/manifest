@@ -26,6 +26,9 @@ owned .claude/agents/oss-spec-filed-auditor.md
 owned .claude/agents/oss-spec-planner.md
 owned .claude/bin/
 owned .claude/hooks/
+# Path rules: the skeleton- prefix is reserved for the skeleton; a project's own
+# .claude/rules/<name>.md under any other name is never touched.
+owned .claude/rules/skeleton-*.md
 owned .claude/skills/full-review/
 owned .claude/skills/specify/
 owned .claude/skills/artifact-port/

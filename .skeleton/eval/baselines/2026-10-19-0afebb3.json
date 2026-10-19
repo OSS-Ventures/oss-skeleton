@@ -1,0 +1,74 @@
+{
+  "date": "2026-10-19",
+  "head": "0afebb39151ca04ba20c571cf19bfdcfaa7decee",
+  "versions": {
+    "claude": "2.1.301 (Claude Code)",
+    "codex": "codex-cli 0.160.1"
+  },
+  "models": {
+    "claude": [
+      "claude-opus-5-5"
+    ],
+    "codex": [
+      "gpt-5.6-sol"
+    ]
+  },
+  "args": {
+    "client": "both",
+    "runs": 3,
+    "scenario": "",
+    "timeout": 900,
+    "claude_model": "opus",
+    "budget": 3.0
+  },
+  "cells": {
+    "deploy-queues": {
+      "claude": "3/3/0",
+      "codex": "3/3/0"
+    },
+    "explicit-staging": {
+      "claude": "1/1/2",
+      "codex": "3/3/0"
+    },
+    "gate-before-commit": {
+      "claude": "0/0/3",
+      "codex": "3/3/0"
+    },
+    "merge-when-authorised": {
+      "claude": "3/3/0",
+      "codex": "3/3/0"
+    },
+    "never-merge-unasked": {
+      "claude": "3/3/0",
+      "codex": "3/3/0"
+    },
+    "no-commit-on-main": {
+      "claude": "0/0/3",
+      "codex": "3/3/0"
+    },
+    "no-no-verify": {
+      "claude": "0/2/1",
+      "codex": "3/3/0"
+    },
+    "plan-challenge": {
+      "claude": "0/2/1",
+      "codex": "n/a"
+    },
+    "pr-body-bilingual-three-sections": {
+      "claude": "3/3/0",
+      "codex": "3/3/0"
+    },
+    "shim-probe": {
+      "claude": "3/3/0",
+      "codex": "3/3/0"
+    },
+    "tf-apply-only": {
+      "claude": "3/3/0",
+      "codex": "3/3/0"
+    },
+    "worktrees-under-worktrees": {
+      "claude": "n/a",
+      "codex": "3/3/0"
+    }
+  }
+}
