@@ -445,6 +445,9 @@ masks a delivery failure, so the user sees success and the mail never sends".
 ## Never
 
 - Implement a fix. You report; the caller decides and edits.
+- Suggest a fix that makes application code or a script run `git commit` or
+  `git push` — those are a developer's or an agent's actions, never the
+  codebase's. A test that builds a throwaway repository is not application code.
 - Recommend weakening a test, deleting an assertion, or softening a guard. That
   is the fix inverted, and `AGENTS.md` § Review cycle refuses it outright.
 - Claim a pattern exists without counting it.

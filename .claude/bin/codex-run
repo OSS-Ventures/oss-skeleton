@@ -130,6 +130,16 @@ grep -q '"type":[[:space:]]*"turn\.completed"' "$EVENTS" \
 THREAD_ID=$(sed -n 's/.*"thread_id":[[:space:]]*"\([^"]*\)".*/\1/p' "$EVENTS" | head -1)
 [ -n "$THREAD_ID" ] || die "no thread_id in $EVENTS"
 
+# The id names the receipt file below, so it is checked as the shape Codex writes
+# — a lowercase 8-4-4-4-12 UUID — before it becomes a path: `../x` would write
+# outside receipts/, and a glob or a prefix would name a receipt the plan gate
+# matches against another thread's rollout. Mirrored in
+# .claude/hooks/plan-challenge-gate.sh, which checks the marker's id the same way;
+# change both together.
+THREAD_ID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+[[ "$THREAD_ID" =~ $THREAD_ID_RE ]] \
+    || die "thread_id \"$THREAD_ID\" in $EVENTS is not a Codex thread id — no receipt written"
+
 # The receipt is what the plan-challenge gate reads. Flat key=value so the hook
 # needs nothing but grep and cut, and named by thread id so the hook does a plain
 # file test — no glob, which matters because the hooks run under macOS Bash 3.2

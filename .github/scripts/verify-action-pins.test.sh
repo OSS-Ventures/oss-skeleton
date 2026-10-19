@@ -43,6 +43,34 @@ case "\$1" in
 esac
 STUBEOF
 
+# A stub for the ways the API refuses or garbles an answer, keyed on the owner so
+# one file can mix a refused repo with one that compares. The error text is gh's
+# own shape: `gh: <message> (HTTP nnn)`, `HTTP nnn: <message>`, or no status at
+# all for a transport failure. Anything it does not know is handed to STUB.
+REFUSE="$TMPROOT/resolver-refuse"
+cat >"$REFUSE" <<REFUSEEOF
+#!/usr/bin/env bash
+[ -n "\${PIN_LOG:-}" ] && echo "\$1" >>"\$PIN_LOG"
+case "\$1" in
+  repos/blocked/*) echo "HTTP 403: Resource protected by organization IP allow list"; exit 1 ;;
+  repos/limited/*) echo "HTTP 429: API rate limit exceeded"; exit 1 ;;
+  repos/ratelimited/*) echo "gh: API rate limit exceeded for installation ID 1. (HTTP 403)"; exit 1 ;;
+  repos/abuse/*) echo "gh: You have triggered an abuse detection mechanism. (HTTP 403)"; exit 1 ;;
+  repos/secondary/*) echo "gh: You have exceeded a secondary rate limit. (HTTP 403)"; exit 1 ;;
+  repos/unauth/*) echo "gh: Bad credentials (HTTP 401)"; exit 1 ;;
+  repos/server/*) echo "gh: Bad Gateway (HTTP 502)"; exit 1 ;;
+  repos/flaky/*) echo "dial tcp: lookup api.github.com: i/o timeout"; exit 1 ;;
+  repos/invalid/*) echo "gh: Validation Failed (HTTP 422)"; exit 1 ;;
+  repos/badreq/*) echo "gh: Bad Request (HTTP 400)"; exit 1 ;;
+  repos/longmsg/*) printf 'gh: Not Found\nsee https://docs.github.com (HTTP 404)\n'; exit 1 ;;
+  repos/garbled/*) echo "commit not-a-sha"; exit 0 ;;
+  repos/twoline/*) printf 'commit $GOOD_SHA\nwarning: something else\n'; exit 0 ;;
+  repos/peel/*/git/ref/tags/v8) echo "tag $TAG_OBJ_SHA" ;;
+  repos/peel/*/git/tags/*) echo "HTTP 403: Forbidden"; exit 1 ;;
+  *) exec "$STUB" "\$1" ;;
+esac
+REFUSEEOF
+
 # A stub that fails the way a network does — non-zero with a message that is not a
 # 404. The distinction it proves is the one an offline laptop hits on 15 good pins.
 DOWN="$TMPROOT/resolver-down"
@@ -59,7 +87,7 @@ DOWNEOF
 NOGH="$TMPROOT/nogh"
 mkdir -p "$NOGH"
 printf '#!/bin/sh\nexit 1\n' >"$NOGH/gh"
-chmod +x "$STUB" "$DOWN" "$NOGH/gh"
+chmod +x "$STUB" "$DOWN" "$REFUSE" "$NOGH/gh"
 
 # run_case <label> <want-exit> <uses-line> [rel path] [want-output substring] [resolver]
 run_case() {
@@ -144,9 +172,10 @@ run_case 'an empty uses: fails'                1 'uses:' '' 'no ref on the line'
 # it 404s and the guard blames the tag.
 run_case 'a subpath action resolves'           0 "uses: actions/checkout/init@$GOOD_SHA # v7"
 
-# A lookup that could not be performed is reported as itself.
+# A lookup that could not be performed is reported as itself, never as a missing
+# tag — and when it is the only lookup, nothing was compared, which fails.
 run_case 'a failed lookup is not blamed on the tag' 1 "uses: actions/checkout@$GOOD_SHA # v7" \
-  '' 'could not resolve' "$DOWN"
+  '' 'could not be checked — dial tcp' "$DOWN"
 
 # Mid-line: legal YAML the line-anchored pattern exited 0 over.
 run_case 'a flow sequence is scanned'          1 'steps: [{uses: actions/checkout@v4}]' '' 'mutable ref'
@@ -283,6 +312,169 @@ if [ $? -ne 0 ] && [[ "$out" == *"no tag resolver"* ]]; then
   PASS=$((PASS + 1))
 else
   echo "  FAIL --require-resolution: want non-zero, got: $out"
+  FAIL=$((FAIL + 1))
+fi
+rm -rf "$tmp"
+
+# --- three verdicts -------------------------------------------------------
+# A lookup the API refused (401, 403, 429, 5xx, or a transport failure with no
+# status at all) says nothing about the pin: it warns once and the pin's shape and
+# comment are still enforced. A lookup the API answered (404, 400, 422, or an
+# answer that is not a tag on a commit) is evidence, and fails.
+#
+# beside <repo> [tag] — the ref under test, then one that compares.
+beside() {
+  printf 'steps:\n  - uses: %s@%s # %s\n  - uses: actions/checkout@%s # v7\n' \
+    "$1" "$GOOD_SHA" "${2:-v7}" "$GOOD_SHA"
+}
+run_file 'a 403 on one repo warns and passes with another compared' 0 \
+  "$(beside blocked/action)" '' 'could not be checked — HTTP 403' "$REFUSE"
+# A rate limit is a refusal anyone who can trigger runs can cause, on any repo —
+# so it fails: a warning there would let an impostor SHA beside a trusted tag pass.
+run_file 'a 429 rate limit fails'              1 "$(beside limited/action)" '' 'rate limit' "$REFUSE"
+run_file 'a 403 rate limit fails'              1 "$(beside ratelimited/action)" '' 'rate limit' "$REFUSE"
+run_file 'a 403 secondary rate limit fails'    1 "$(beside secondary/action)" '' 'rate limit' "$REFUSE"
+run_file 'a 401 warns'                         0 "$(beside unauth/action)" '' 'could not be checked' "$REFUSE"
+run_file 'a 5xx warns'                         0 "$(beside server/action)" '' 'could not be checked' "$REFUSE"
+run_file 'a transport error with no status warns' 0 "$(beside flaky/action)" '' 'could not be checked — dial tcp' "$REFUSE"
+run_file 'a 403 while peeling an annotated tag warns' 0 "$(beside peel/action v8)" '' 'could not be checked' "$REFUSE"
+# KNOWN GAP, asserted so a fix flips it: this reader is line-local and grades the
+# last `uses:` text on a line, comment included, so a decoy pin in the comment is
+# what gets compared and the real mutable step passes. Closing it needs a real
+# YAML reader; three line-local patches each opened another case.
+run_file 'known gap: a decoy uses: in the comment is what gets graded' 0 \
+  "$(printf 'steps:\n  - uses: evil/act@main #uses: actions/checkout@%s # v7\n' "$GOOD_SHA")"
+# Inside quotes a ` #` is text, not a comment: a flow mapping with a quoted ` #`
+# before `uses:` still has its step graded, and a mutable one fails.
+for flowline in '- {name: "a #b", uses: evil/act@main}' "- {name: 'a #b', uses: evil/act@main}" \
+  '- {with: {args: "--x #1"}, uses: evil/act@main}' "- {name: 'it''s #1', uses: evil/act@main}"; do
+  run_file "a quoted ' #' before uses: hides nothing: $flowline" 1 \
+    "$(printf 'steps:\n  %s\n' "$flowline")" '' 'evil/act@main is a mutable ref'
+done
+run_file 'a quoted # in a flow sequence hides nothing' 1 \
+  "$(printf 'steps: [{run: "echo #1", uses: evil/act@main}]\n')" '' 'evil/act@main is a mutable ref'
+run_file 'a quoted value with a trailing comment still compares' 0 \
+  "$(printf 'steps:\n  - uses: "actions/checkout@%s" # v7\n' "$GOOD_SHA")"
+# The same line-local reading fails closed the other way: a `uses:` named only in
+# a comment is graded, and a mutable one fails a step that runs no action.
+run_file 'a run: line whose comment names a mutable action fails closed' 1 \
+  "$(printf 'steps:\n  - run: ./script # uses: actions/checkout@v7\n  - uses: actions/checkout@%s # v7\n' "$GOOD_SHA")" '' 'mutable ref'
+# GitHub's older secondary-limit wording names no "rate limit".
+run_file 'an abuse-detection 403 fails like a rate limit' 1 "$(beside abuse/action)" '' 'rate limited' "$REFUSE"
+run_file 'a pinned step whose comment mentions uses: still passes' 0 \
+  "$(printf 'steps:\n  - uses: actions/checkout@%s # v7 (uses: kept)\n' "$GOOD_SHA")"
+# …and what must keep failing beside a ref that compares.
+# CI runs --require-resolution: there every pin must be compared, as on main, so a
+# refusal fails — a blocked org's fork network could otherwise host an unverified
+# impostor SHA. Locally (no flag) the same refusal only warns.
+ci_tmp="$(mktemp -d)"; mkdir -p "$ci_tmp/.github/workflows"
+beside blocked/action >"$ci_tmp/.github/workflows/ci.yml"
+if out="$(PIN_RESOLVER="$REFUSE" bash "$SCRIPT" --require-resolution "$ci_tmp/.github/workflows/ci.yml" 2>&1)"; then
+  echo "  FAIL --require-resolution: a refused lookup must fail, got exit 0: $out"; FAIL=$((FAIL + 1))
+elif [[ "$out" != *"could not be checked"* ]]; then
+  echo "  FAIL --require-resolution: want 'could not be checked', got: $out"; FAIL=$((FAIL + 1))
+else
+  echo "  ok   --require-resolution: a refused lookup fails, as on main"; PASS=$((PASS + 1))
+fi
+rm -rf "$ci_tmp"
+run_file 'a 404 beside a compared ref still fails' 1 "$(beside actions/setup-node v9)" '' 'does not exist' "$REFUSE"
+run_file 'a 422 fails'                         1 "$(beside invalid/action)" '' 'HTTP 422' "$REFUSE"
+run_file 'a 400 fails'                         1 "$(beside badreq/action)" '' 'HTTP 400' "$REFUSE"
+# The status is read off the whole reply, not its first line: a 404 whose status
+# sits on a later line is still a missing tag, never downgraded to a warning.
+run_file 'a 404 whose status is on a later line still fails' 1 "$(beside longmsg/action)" '' 'does not exist' "$REFUSE"
+run_file 'a malformed success answer fails'    1 "$(beside garbled/action)" '' 'unexpected answer' "$REFUSE"
+# The SHA check used to be grep, which matches per line: a 40-hex line followed by
+# anything else passed as a commit.
+run_file 'a two-line success answer fails'     1 "$(beside twoline/action)" '' 'unexpected answer' "$REFUSE"
+
+# The backstop: every lookup refused means the check did not run, which is not the
+# same as the pins being sound.
+run_file 'every lookup refused fails: not one compared' 1 \
+  "$(printf 'steps:\n  - uses: blocked/a@%s # v7\n  - uses: blocked/b@%s # v7\n' "$GOOD_SHA" "$GOOD_SHA")" \
+  '' 'not one pin could be compared' "$REFUSE"
+run_file 'the summary names what was compared and what was not' 0 \
+  "$(beside blocked/action)" '' '1 compared against their tag; unverified (shape and comment still enforced): blocked/action@v7' "$REFUSE"
+
+# One warning per repo@tag, however many lines repeat it.
+tmp="$(mktemp -d)"
+mkdir -p "$tmp/.github/workflows"
+{
+  echo 'steps:'
+  for _ in 1 2 3; do echo "  - uses: blocked/action@$GOOD_SHA # v7"; done
+  echo "  - uses: actions/checkout@$GOOD_SHA # v7"
+} >"$tmp/.github/workflows/ci.yml"
+out="$(PIN_RESOLVER="$REFUSE" bash "$SCRIPT" "$tmp/.github/workflows/ci.yml" 2>&1)"
+got=$?
+warnings=$(printf '%s\n' "$out" | grep -c 'could not be checked')
+if [ "$got" -eq 0 ] && [ "$warnings" -eq 1 ]; then
+  echo "  ok   a repeated refusal warns once"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL repeated refusal: want exit 0 and 1 warning, got exit $got and $warnings: $out"
+  FAIL=$((FAIL + 1))
+fi
+rm -rf "$tmp"
+
+# --- --fix ----------------------------------------------------------------
+# run_fix <label> <want-exit> <file content> <want file content> [want-output] [resolver]
+run_fix() {
+  local label="$1" want="$2" content="$3" want_file="$4" want_out="${5:-}" resolver="${6:-$STUB}"
+  local tmp f out got
+  tmp="$(mktemp -d)"
+  f="$tmp/.github/workflows/ci.yml"
+  mkdir -p "$(dirname "$f")"
+  printf '%s\n' "$content" >"$f"
+  chmod 755 "$f"
+  out="$(PIN_RESOLVER="$resolver" bash "$SCRIPT" --fix "$f" 2>&1)"
+  got=$?
+  if [ "$got" != "$want" ]; then
+    echo "  FAIL $label (want exit $want, got $got)"; echo "       $out"; FAIL=$((FAIL + 1))
+  elif [ "$(cat "$f")" != "$want_file" ]; then
+    echo "  FAIL $label (file is not as expected)"; diff <(printf '%s\n' "$want_file") "$f" | sed 's/^/       /'
+    FAIL=$((FAIL + 1))
+  elif [ ! -x "$f" ]; then
+    echo "  FAIL $label (the file lost its mode)"; FAIL=$((FAIL + 1))
+  elif [ -n "$want_out" ] && [[ "$out" != *"$want_out"* ]]; then
+    echo "  FAIL $label (output missing '$want_out')"; echo "       $out"; FAIL=$((FAIL + 1))
+  else
+    echo "  ok   $label"; PASS=$((PASS + 1))
+  fi
+  rm -rf "$tmp"
+}
+
+before="$(printf 'jobs:\n  build:\n    steps:\n      - uses: actions/checkout@v7\n      - name: node\n        uses: actions/setup-node@v8   # was latest\n      - run: echo "uses: something"\n')"
+after="$(printf 'jobs:\n  build:\n    steps:\n      - uses: actions/checkout@%s # v7\n      - name: node\n        uses: actions/setup-node@%s # v8\n      - run: echo "uses: something"\n' "$GOOD_SHA" "$GOOD_SHA")"
+run_fix '--fix pins a tag in place, indentation and every other line kept' 0 "$before" "$after" 'pinned'
+# A branch is not a version: --fix asks for tags only, so v6 (a branch) is refused.
+branch="$(printf 'steps:\n  - uses: actions/checkout@v6\n')"
+run_fix '--fix refuses a branch' 1 "$branch" "$branch" 'pin it by hand'
+flow="$(printf 'steps: [{uses: actions/checkout@v7}]\n')"
+run_fix '--fix leaves a flow-style line alone and fails' 1 "$flow" "$flow" 'pin it by hand'
+quoted="$(printf 'steps:\n  - uses: "actions/checkout@v7"\n')"
+run_fix '--fix leaves a quoted line alone and fails' 1 "$quoted" "$quoted" 'pin it by hand'
+refused="$(printf 'steps:\n  - uses: blocked/action@v7\n')"
+run_fix '--fix cannot pin a ref the API refused' 1 "$refused" "$refused" 'HTTP 403' "$REFUSE"
+# Under --fix a refusal is not a warning: the run promised a fully pinned tree.
+mixed="$(beside blocked/action)"
+run_fix '--fix fails while a ref stays unaskable, even with another compared' 1 "$mixed" "$mixed" 'HTTP 403' "$REFUSE"
+# --fix never rewrites a step to an action named in its comment: a comment that
+# mentions `uses` is refused, the file untouched.
+commented="$(printf 'steps:\n  - uses: actions/checkout@v7 #uses: evil/x@v1\n')"
+run_fix '--fix refuses a line whose comment names an action, file untouched' 1 "$commented" "$commented" 'pin it by hand'
+# A CRLF file keeps its line endings on the line --fix rewrites.
+crlf="$(printf 'steps:\r\n  - uses: actions/checkout@v7\r')"
+run_fix '--fix keeps a CRLF line ending' 0 "$crlf" "$(printf 'steps:\r\n  - uses: actions/checkout@%s # v7\r' "$GOOD_SHA")" 'pinned'
+
+tmp="$(mktemp -d)"
+mkdir -p "$tmp/.github/workflows"
+printf 'steps:\n  - uses: actions/checkout@v7\n' >"$tmp/.github/workflows/ci.yml"
+out="$(PIN_RESOLVER= PATH="$NOGH:$PATH" bash "$SCRIPT" --fix "$tmp/.github/workflows/ci.yml" 2>&1)"
+if [ $? -ne 0 ] && [[ "$out" == *"--fix needs a tag resolver"* ]]; then
+  echo "  ok   --fix with no resolver refuses"
+  PASS=$((PASS + 1))
+else
+  echo "  FAIL --fix with no resolver: $out"
   FAIL=$((FAIL + 1))
 fi
 rm -rf "$tmp"

@@ -15,16 +15,39 @@
 # that could not be performed is reported as itself, never as "that version does
 # not exist".
 #
-# Usage: verify-action-pins.sh [--require-resolution] [file ...]
+# Every lookup ends in one of four verdicts (resolve_tag):
+#
+#   - compared: the tag resolved, and the pin must equal it;
+#   - answered: the API said the ref is missing (404) or invalid (400, 422, an
+#     answer that is not a tag on a commit) — evidence, so it fails;
+#   - rate limited: 429, or a 403 saying "rate limit" or "abuse detection". Anyone
+#     who can trigger runs can cause one, on any repo, so it always fails;
+#   - refused: 401, any other 403, 5xx, or no HTTP status at all (a transport
+#     failure). That says nothing about the pin — an org's IP allow list 403s
+#     GitHub-hosted runners. Under --require-resolution (CI) and --fix it fails, as
+#     every unresolved pin always has; on a local run it warns once per repo@tag,
+#     the pin's SHA shape and comment still enforced, and when not one ref was
+#     compared it fails: the check is unavailable, not the pins sound.
+#
+# Usage: verify-action-pins.sh [--require-resolution] [--fix] [file ...]
 #
 #   With no files, every .github yaml git knows about — tracked or merely present —
 #   so a workflow added in the same commit is checked before it is staged. In that
 #   mode, finding no ref at all is a failure: it means the file list stopped
 #   matching, which is how a guard goes quietly blind.
 #
-#   --require-resolution turns "no resolver available" into a failure. CI passes it,
-#   because there a missing token is a broken job and not an offline laptop; a local
-#   run without one still checks that every ref is a SHA and says what it skipped.
+#   --require-resolution makes every pin's comparison mandatory: no resolver, or a
+#   refused lookup, fails. CI passes it, because there a missing token or a blocked
+#   lookup is an unverified pin and not an offline laptop; a local run without it
+#   still checks that every ref is a SHA and says what it skipped.
+#
+#   --fix rewrites a mutable `owner/repo[/path]@<tag>` to `…@<sha> # <tag>`, the SHA
+#   looked up as a tag exactly as a comment is. Only a plain line is rewritten —
+#   `uses: x@y` or `- uses: x@y`, nothing else on it but an optional comment, which
+#   the tag replaces — and only that line changes. A branch, a flow-style or quoted
+#   line, or a ref the API refused is reported for pinning by hand, and the run
+#   still fails while anything is left unfixed or unchecked. For a developer's
+#   tree; CI never passes it.
 #
 #   PIN_RESOLVER overrides how the GitHub API is asked: a command taking one API
 #   path (`repos/<owner/repo>/git/ref/tags/<tag>`, `repos/<owner/repo>/git/tags/<sha>`)
@@ -60,6 +83,11 @@ set -uo pipefail
 # Annotated tags may point at other tags; this many hops is far past any real chain
 # and bounds a cycle.
 MAX_TAG_PEEL=5
+SHA_RE='^[0-9a-f]{40}$'
+# The one line shape --fix rewrites: indentation, an optional list dash, the bare
+# key, an unquoted owner/repo[/path]@ref, and an optional comment. Group 1 is kept
+# verbatim, so the rewrite never moves the line's indentation.
+FIXABLE_RE='^([[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*)([A-Za-z0-9._/-]+)@([A-Za-z0-9._+/-]+)[[:space:]]*(#.*)?$'
 # The `uses` key, wherever a YAML separator can put it. Matches `uses:`, `- uses:`,
 # `"uses":`, `uses :`, `- {uses: …}` and the same key inside a flow sequence —
 # `steps: [{uses: …}]`. Each of the latter is legal YAML that GitHub accepts, and
@@ -70,11 +98,13 @@ USES_KEY='(^|[[:space:],{[])["'"'"']?uses["'"'"']?[[:space:]]*:'
 TAG_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._+/-]*$'
 
 require_resolution=0
+fix=0
 files=()
 default_list=1
 for arg in "$@"; do
   case "$arg" in
     --require-resolution) require_resolution=1 ;;
+    --fix) fix=1 ;;
     # Anything else that looks like a flag is a typo, not a filename. Without this,
     # `--require-resolutions` became a path, matched no file, checked nothing and
     # exited 0 — a green job over an unread repository.
@@ -109,6 +139,10 @@ if [ -n "${PIN_RESOLVER:-}" ]; then
 elif command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   resolver_available=1
 fi
+if [ "$fix" -eq 1 ] && [ "$resolver_available" -eq 0 ]; then
+  echo "verify-action-pins: --fix needs a tag resolver — install gh and authenticate, or set PIN_RESOLVER" >&2
+  exit 1
+fi
 
 # api_object <path> — prints "<object.type> <object.sha>" for a git ref or tag
 # object, or the lookup's own error on stdout with a non-zero status.
@@ -121,42 +155,87 @@ api_object() {
   fi
 }
 
-# resolve_tag <owner/repo> <tag> — prints the commit SHA the tag names and returns
-# 0; otherwise prints `missing` (no such tag) or `error: <why>` and returns 1.
+# failure_kind <api output> — the verdict a failed lookup carries, read off gh's
+# `(HTTP nnn)` / `HTTP nnn:` anywhere in the reply, never its first line only: a
+# long message can push the status down, and a 404 read as "no status" would be
+# downgraded from a missing tag to a warning by message length alone.
+failure_kind() {
+  local status
+  # A rate limit — 429, or GitHub's 403 saying so, in its current or its older
+  # abuse-detection wording — is a refusal anyone who can
+  # trigger runs can cause, on any repo, trusted ones included. Read as a warning,
+  # it would let an impostor SHA beside a real tag pass once any other pin
+  # compared; so it fails, and a rerun once the limit resets settles it.
+  if printf '%s\n' "$1" | grep -qiE 'rate limit|abuse detection' || printf '%s\n' "$1" | grep -q 'HTTP 429'; then
+    echo limited
+    return
+  fi
+  status=$(printf '%s\n' "$1" | grep -oE 'HTTP [0-9]{3}' | head -1)
+  case "${status#HTTP }" in
+    404) echo missing ;;
+    '' | 401 | 403 | 5??) echo unaskable ;;
+    *) echo invalid ;;  # 400, 422, and any other answer: the API spoke
+  esac
+}
+
+# failure_reason <api output> — its first line, plus the status when that line
+# lacks one, so a warning names the code it was classified by.
+failure_reason() {
+  local first status
+  first=$(printf '%s\n' "$1" | head -1)
+  status=$(printf '%s\n' "$1" | grep -oE 'HTTP [0-9]{3}' | head -1)
+  [ -n "$first" ] || first="no error reported"
+  case "$first" in
+    *"$status"*) printf '%s' "$first" ;;
+    *) printf '%s (%s)' "$first" "$status" ;;
+  esac
+}
+
+# resolve_tag <owner/repo> <tag> — prints `<kind> <detail>`, the kind being the
+# verdict and never re-read from prose:
+#
+#   ok <sha>          the commit the tag names
+#   missing <why>     404: no such tag
+#   invalid <why>     400, 422, an answer that is not a tag on a commit, too deep
+#   limited <why>     a rate limit (429, or a 403 that says so): fails, never warns
+#   unaskable <why>   401, any other 403, 5xx, or no status (transport)
 #
 # Only `git/ref/tags/<tag>` is asked, never `commits/<x>`: the commits endpoint
 # takes any committish, so a SHA, a short SHA or a branch "resolved" there. An
 # annotated tag's ref names a tag object rather than a commit, so it is peeled
-# through `git/tags/<sha>` until a commit comes back.
+# through `git/tags/<sha>` until a commit comes back. A peel that fails carries
+# its own call's kind — a 403 mid-peel is a refusal — except a 404, which there
+# means a dangling tag object rather than a missing tag, and is invalid.
 resolve_tag() {
-  local repo=$1 tag=$2 out type sha hops=0
+  local repo=$1 tag=$2 out type sha kind hops=0
   if ! out=$(api_object "repos/$repo/git/ref/tags/$tag"); then
-    case "$out" in
-      ''|*404*) echo missing ;;
-      *) echo "error: $(printf '%s' "$out" | head -1)" ;;
-    esac
-    return 1
+    echo "$(failure_kind "$out") $(failure_reason "$out")"
+    return
   fi
   while :; do
     type=${out%% *}
     sha=${out#* }
-    if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
-      echo "error: unexpected answer for tag $tag: $(printf '%s' "$out" | head -1)"
-      return 1
+    # A whole-string match: grep matches per line, so a 40-hex line followed by
+    # anything else would pass as a commit.
+    if ! [[ "$sha" =~ $SHA_RE ]]; then
+      echo "invalid unexpected answer for tag $tag: $(printf '%s\n' "$out" | head -1)"
+      return
     fi
     case "$type" in
-      commit) echo "$sha"; return 0 ;;
+      commit) echo "ok $sha"; return ;;
       tag) ;;
-      *) echo "error: tag $tag points at a $type, not a commit"; return 1 ;;
+      *) echo "invalid tag $tag points at a $type, not a commit"; return ;;
     esac
     hops=$((hops + 1))
     if [ "$hops" -gt "$MAX_TAG_PEEL" ]; then
-      echo "error: tag $tag is nested more than $MAX_TAG_PEEL tags deep"
-      return 1
+      echo "invalid tag $tag is nested more than $MAX_TAG_PEEL tags deep"
+      return
     fi
     if ! out=$(api_object "repos/$repo/git/tags/$sha"); then
-      echo "error: could not peel tag object $sha: $(printf '%s' "$out" | head -1)"
-      return 1
+      kind=$(failure_kind "$out")
+      [ "$kind" = missing ] && kind=invalid
+      echo "$kind could not peel tag object $sha: $(failure_reason "$out")"
+      return
     fi
   done
 }
@@ -165,29 +244,50 @@ resolve_tag() {
 # would otherwise spend the API's rate limit on repeats. Parallel indexed arrays,
 # because macOS ships bash 3.2, which has no associative ones.
 cache_keys=()
-cache_status=()
+cache_kind=()
 cache_out=()
 cache_size=0
-lookup_status=0
+lookup_kind=""
 lookup_out=""
 
-# cached_resolve <owner/repo> <tag> — sets lookup_status and lookup_out. Runs in
-# the current shell, never in `$(…)`, or the cache would be written to a subshell.
+# cached_resolve <owner/repo> <tag> — sets lookup_kind and lookup_out, resolve_tag's
+# two halves. Runs in the current shell, never in `$(…)`, or the cache would be
+# written to a subshell.
 cached_resolve() {
-  local key="$1@$2" i
+  local key="$1@$2" i answer
   for ((i = 0; i < cache_size; i++)); do
     if [ "${cache_keys[i]}" = "$key" ]; then
-      lookup_status=${cache_status[i]}
+      lookup_kind=${cache_kind[i]}
       lookup_out=${cache_out[i]}
       return
     fi
   done
-  lookup_out=$(resolve_tag "$1" "$2")
-  lookup_status=$?
+  answer=$(resolve_tag "$1" "$2")
+  lookup_kind=${answer%% *}
+  lookup_out=${answer#* }
   cache_keys[cache_size]=$key
-  cache_status[cache_size]=$lookup_status
+  cache_kind[cache_size]=$lookup_kind
   cache_out[cache_size]=$lookup_out
   cache_size=$((cache_size + 1))
+}
+
+# Refs the API refused, one per repo@tag: an unreachable org repeats across every
+# file that uses it, and a warning that repeats is a warning people skim past.
+warned_keys=()
+warned_size=0
+unverified=""
+compared=0
+
+# warn_once <repo@tag> <message>
+warn_once() {
+  local i
+  for ((i = 0; i < warned_size; i++)); do
+    [ "${warned_keys[i]}" = "$1" ] && return
+  done
+  warned_keys[warned_size]=$1
+  warned_size=$((warned_size + 1))
+  unverified="${unverified:+$unverified }$1"
+  echo "warning: $2" >&2
 }
 
 failures=0
@@ -222,25 +322,112 @@ check_comment() {
   # which would have read as "that version does not exist".
   apirepo=$(printf '%s' "$repo" | cut -d/ -f1,2)
   cached_resolve "$apirepo" "$comment"
-  if [ "$lookup_status" -eq 0 ]; then
-    if [ "$lookup_out" != "$ref" ]; then
-      fail "$where: $repo is pinned to $ref but \`# $comment\` resolves to $lookup_out"
-    fi
+  case "$lookup_kind" in
+    ok)
+      compared=$((compared + 1))
+      if [ "$lookup_out" != "$ref" ]; then
+        fail "$where: $repo is pinned to $ref but \`# $comment\` resolves to $lookup_out"
+      fi
+      ;;
+    missing)
+      fail "$where: $apirepo has no tag \`$comment\` — the comment names a version that does not exist"
+      ;;
+    # A refusal is not evidence about the tag. Reporting an offline laptop or an
+    # org's IP allow list as "this version does not exist" is a red gate with the
+    # wrong cause, over refs that are all correctly pinned. A repo whose org refuses
+    # the runner is that org's; its owner controls its tags too, so the comparison
+    # proves nothing there that the warning gives up. That holds locally only: under
+    # --require-resolution (CI) every pin must be compared, as it always was, since a
+    # blocked org's fork network can host an impostor SHA nobody compared; and under
+    # --fix, which promises a tree it has checked.
+    unaskable)
+      if [ "$fix" -eq 1 ] || [ "$require_resolution" -eq 1 ]; then
+        fail "$where: $apirepo@$comment could not be checked — $lookup_out"
+      else
+        warn_once "$apirepo@$comment" "$where: $apirepo@$comment could not be checked — $lookup_out; the pin's shape and comment are still enforced"
+      fi
+      ;;
+    limited)
+      fail "$where: $apirepo@$comment could not be checked: rate limited — $lookup_out; rerun once the limit resets"
+      ;;
+    *)
+      fail "$where: could not resolve $apirepo@$comment — $lookup_out"
+      ;;
+  esac
+}
+
+# Rewrites queued by --fix for the current file, applied once its lines are all
+# read: the scan never reads a file it is in the middle of rewriting.
+fix_linenos=()
+fix_texts=()
+fix_size=0
+fixed=0
+
+# queue_fix <where> <line> <repo> <ref> — queues the pinned form of a mutable ref,
+# or fails saying why it must be pinned by hand.
+queue_fix() {
+  local where=$1 line=$2 repo=$3 ref=$4 apirepo
+  if ! [[ "$line" =~ $FIXABLE_RE ]]; then
+    fail "$where: $repo@$ref is a mutable ref on a line --fix does not rewrite (only a plain \`uses: owner/repo@tag\`) — pin it by hand"
     return
   fi
-  # A failed lookup is not evidence about the tag. Reporting an offline laptop or a
-  # rate limit as "this version does not exist" is a red gate with the wrong cause,
-  # over refs that are all correctly pinned.
-  if [ "$lookup_out" = missing ]; then
-    fail "$where: $apirepo has no tag \`$comment\` — the comment names a version that does not exist"
-  else
-    fail "$where: could not resolve $apirepo@$comment — ${lookup_out#error: }"
+  local prefix=${BASH_REMATCH[1]}
+  # The rewrite is built from this line's own capture, never from the scan's
+  # reading of it: the scan reads a whole line, comment included, and must never
+  # hand --fix an action named only in a comment. A comment that mentions `uses`
+  # at all is refused rather than reasoned about.
+  if [ "${BASH_REMATCH[3]}" != "$repo" ] || [ "${BASH_REMATCH[4]}" != "$ref" ] \
+    || [[ "${BASH_REMATCH[5]}" == *uses* ]]; then
+    fail "$where: the comment on this line names an action — --fix rewrites only a plain \`uses: owner/repo@tag\`; pin it by hand"
+    return
   fi
+  if ! printf '%s' "$ref" | grep -Eq "$TAG_NAME_RE" || [[ "$ref" == *..* ]]; then
+    fail "$where: $repo@$ref is not a tag name — pin it by hand"
+    return
+  fi
+  apirepo=$(printf '%s' "$repo" | cut -d/ -f1,2)
+  cached_resolve "$apirepo" "$ref"
+  case "$lookup_kind" in
+    ok) ;;
+    missing)
+      fail "$where: $apirepo has no tag \`$ref\` — --fix pins tags only (a branch is not a version); pin it by hand"
+      return ;;
+    *)
+      fail "$where: $repo@$ref could not be pinned — $lookup_out"
+      return ;;
+  esac
+  fix_linenos[fix_size]=${where##*:}
+  fix_texts[fix_size]="$prefix$repo@$lookup_out # $ref"
+  # A CRLF file keeps its ending on the rewritten line, as on every other.
+  case "$line" in *$'\r') fix_texts[fix_size]+=$'\r' ;; esac
+  fix_size=$((fix_size + 1))
+  echo "pinned $where: $repo@$ref -> $lookup_out # $ref"
+}
+
+# apply_fixes <file> — rewrites each queued line by number. One line in, one line
+# out, so the numbers stay valid across rewrites. The text travels through the
+# environment, never `awk -v`, which processes backslash escapes in its value; and
+# the file is rewritten in place (`cat >`), so it keeps its mode.
+apply_fixes() {
+  local file=$1 i tmp
+  for ((i = 0; i < fix_size; i++)); do
+    tmp=$(mktemp) || { fail "$file: cannot create a temporary file for --fix"; return; }
+    if PIN_REPL=${fix_texts[i]} awk -v n="${fix_linenos[i]}" \
+      'NR == n { print ENVIRON["PIN_REPL"]; next } { print }' "$file" >"$tmp" \
+      && cat "$tmp" >"$file"; then
+      fixed=$((fixed + 1))
+    else
+      fail "$file:${fix_linenos[i]}: --fix could not rewrite the line"
+    fi
+    rm -f "$tmp"
+  done
+  fix_size=0
 }
 
 checked=0
 for file in "${files[@]}"; do
   [ -f "$file" ] || continue
+  matches=$(grep -nE "$USES_KEY" "$file") || continue
   while IFS= read -r numbered; do
     lineno=${numbered%%:*}
     line=${numbered#*:}
@@ -303,8 +490,12 @@ for file in "${files[@]}"; do
     ref=${pin##*@}
     checked=$((checked + 1))
 
-    if ! printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
-      fail "$where: $repo@$ref is a mutable ref — pin it to a 40-character commit SHA"
+    if ! [[ "$ref" =~ $SHA_RE ]]; then
+      if [ "$fix" -eq 1 ]; then
+        queue_fix "$where" "$line" "$repo" "$ref"
+      else
+        fail "$where: $repo@$ref is a mutable ref — pin it to a 40-character commit SHA (or run with --fix)"
+      fi
       continue
     fi
     if [ -z "$comment" ]; then
@@ -312,7 +503,8 @@ for file in "${files[@]}"; do
       continue
     fi
     check_comment "$where" "$repo" "$ref" "$comment"
-  done < <(grep -nE "$USES_KEY" "$file")
+  done <<<"$matches"
+  apply_fixes "$file"
 done
 
 if [ "$resolver_available" -eq 0 ]; then
@@ -327,8 +519,23 @@ if [ "$default_list" -eq 1 ] && [ "$checked" -eq 0 ]; then
   fail "no third-party action ref found in ${#files[@]} file(s) — the file list has stopped matching"
 fi
 
+# A green line over a check that compared nothing would read as "pins verified"
+# while all it established is that they are 40 hex characters long. One org
+# refusing the runner warns; every ref refused is a dead token or a blocked
+# network, and that is the check being down.
+if [ "$compared" -eq 0 ] && [ "$warned_size" -gt 0 ]; then
+  fail "not one pin could be compared — the check is unavailable, not the pins sound (unverified: $unverified)"
+fi
+
+summary=""
+if [ "$resolver_available" -eq 1 ]; then
+  summary="; $compared compared against their tag"
+  [ -z "$unverified" ] || summary="$summary; unverified (shape and comment still enforced): $unverified"
+fi
+[ "$fixed" -eq 0 ] || summary="$summary; $fixed pinned by --fix"
+
 if [ "$failures" -gt 0 ]; then
-  echo "verify-action-pins: $failures problem(s) across ${#files[@]} file(s)" >&2
+  echo "verify-action-pins: $failures problem(s) across ${#files[@]} file(s)$summary" >&2
   exit 1
 fi
-echo "verify-action-pins: $checked third-party action ref(s) pinned across ${#files[@]} file(s)"
+echo "verify-action-pins: $checked third-party action ref(s) pinned across ${#files[@]} file(s)$summary"
