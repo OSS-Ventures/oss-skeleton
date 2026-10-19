@@ -238,3 +238,30 @@ preview-dup-earlier-url-env	preview.services[1]: env name `API_URL` is set by bo
 preview-dup-earlier-url-env-service	preview.services[1]: env name `API_URL` is set by both preview.services[1].env and the `url_env` of `api`: names are unique per service, and no source takes precedence
 preview-url-env-twice	preview.services[1].url_env: env name `API_URL` is exported by an earlier service already
 preview-full	preview.services[1].url_build_args.VITE_API_URL: 'ghost' is not a listed service
+action-pins-not-object	action_pins: must be an object
+action-pins-unknown-key	action_pins: unknown key `accepted`
+action-pins-list-missing	action_pins: `accepted_unverifiable` is required
+action-pins-not-list	action_pins.accepted_unverifiable: must be a list
+action-pins-entry-not-object	action_pins.accepted_unverifiable[0]: must be an object
+action-pins-entry-unknown-key	action_pins.accepted_unverifiable[0]: unknown key `expires`
+action-pins-org-missing	action_pins.accepted_unverifiable[0]: `org` is required
+action-pins-accepted-by-missing	action_pins.accepted_unverifiable[0]: `accepted_by` is required
+action-pins-accepted-on-missing	action_pins.accepted_unverifiable[0]: `accepted_on` is required
+action-pins-reason-missing	action_pins.accepted_unverifiable[0]: `reason` is required
+action-pins-org-slash	action_pins.accepted_unverifiable[0].org: 'neondatabase/neon' is not a GitHub owner name
+action-pins-org-leading-dash	action_pins.accepted_unverifiable[0].org: '-neon' is not a GitHub owner name
+action-pins-org-too-long	action_pins.accepted_unverifiable[0].org: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' is not a GitHub owner name
+action-pins-org-empty	action_pins.accepted_unverifiable[0].org: '' is not a GitHub owner name
+action-pins-org-not-string	action_pins.accepted_unverifiable[0].org: must be a string
+action-pins-org-duplicate-case	action_pins.accepted_unverifiable[1].org: 'NeonDatabase' is listed already, as 'neondatabase' (orgs compare case-insensitively)
+action-pins-accepted-by-empty	action_pins.accepted_unverifiable[0].accepted_by: must not be empty
+action-pins-accepted-by-blank	action_pins.accepted_unverifiable[0].accepted_by: must not be blank
+action-pins-accepted-by-tab	action_pins.accepted_unverifiable[0].accepted_by: control character U+0009 is refused
+action-pins-reason-empty	action_pins.accepted_unverifiable[0].reason: must not be empty
+action-pins-reason-not-string	action_pins.accepted_unverifiable[0].reason: must be a string
+action-pins-date-shape	action_pins.accepted_unverifiable[0].accepted_on: '19/10/2026' is not a date written YYYY-MM-DD
+action-pins-date-unpadded	action_pins.accepted_unverifiable[0].accepted_on: '2026-1-9' is not a date written YYYY-MM-DD
+action-pins-date-not-real	action_pins.accepted_unverifiable[0].accepted_on: '2026-02-30' is not a date written YYYY-MM-DD
+action-pins-date-time	action_pins.accepted_unverifiable[0].accepted_on: '2026-10-19T10:00' is not a date written YYYY-MM-DD
+action-pins-date-not-string	action_pins.accepted_unverifiable[0].accepted_on: must be a string
+action-pins-list-null	action_pins.accepted_unverifiable: must be a list

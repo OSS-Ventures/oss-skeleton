@@ -21,7 +21,9 @@ the rendered workflow fails `make harness` (`docs/sync.md` § What `make skeleto
 
 **Every action is pinned to a commit SHA with a `# <tag>` comment**, never to a
 tag or a branch alone. `make check-actions` checks it, and resolves the tag when
-`gh` is logged in; `--fix` pins a plain tag ref in place (`docs/sync.md` § Getting a `uses` SHA).
+`gh` is logged in; `--fix` pins a plain tag ref in place. An org whose IP allow list
+refuses the runner is strict too, unless `.skeleton/project.json` lists it under
+`action_pins.accepted_unverifiable`, an accepted risk with who and when (`docs/sync.md` § Getting a `uses` SHA).
 
 ## Deploy workflows
 

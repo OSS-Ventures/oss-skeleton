@@ -32,9 +32,9 @@ the sync replaces it, and reports the discard with the diff of what was lost
 
 Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 `base`, required, and `gate`, optional, each a list of typed steps, a `run` list
-of shell lines or a `uses` action pinned by SHA with its tag — and three optional
-keys, `runs_on` and `shards` (§ Runners and shards) and the `preview` block,
-validated and never rendered (§ `project.json`, field by field). Nothing else is
+of shell lines or a `uses` action pinned by SHA with its tag — and four optional
+keys, `runs_on` and `shards` (§ Runners and shards), and the `preview` and
+`action_pins` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -45,7 +45,7 @@ the config the workflow is rendered from.
 Schema v1 also carried the retired agent lane's keys: the `implementer`,
 `opencode` and `referee` profiles and `command_permissions`. The renderer
 refuses a v1 file (`version` 1 is the retired lane's schema) and a v2 file
-(`version` 2 predates `runs_on`, `shards` and `preview`), and the sync migrates both
+(`version` 2 predates `runs_on`, `shards`, `preview` and `action_pins`), and the sync migrates both
 instead of leaving that to the project:
 
 - **What it strips** is exactly those four keys, whatever they hold, and it sets
@@ -53,7 +53,7 @@ instead of leaving that to the project:
   validate as v3, so a malformed `base` or `gate` is refused, and a v1 `final`
   or `fallback` profile or an unknown key still is. A v2 file loses nothing:
   only `version` becomes 3.
-- **A v1 or v2 file that holds `runs_on`, `shards` or `preview` is refused**, since those
+- **A v1 or v2 file that holds `runs_on`, `shards`, `preview` or `action_pins` is refused**, since those
   keys exist only from v3: set `version` to 3 by hand to use them.
 - **It is shown, never silent.** The rewrite is a generated write like the
   merged settings: it is made before the first write, refused through a symlink,
@@ -95,6 +95,7 @@ described in its own rows below the profiles.
 | a uses step: `with` | object of strings | no | `with:`, keys sorted | the action's inputs; keys match `WITH_KEY_RE`, no two differing only by letter case |
 | a step: `name` | non-empty string | no | `name:` | either kind of step |
 | `preview` | object | no | nothing: read by the preview workflows from the default branch | per-PR previews; `.skeleton/render_preview.py` validates it and refuses an unknown key at every level. Its fields, bounds and the cpu/memory table are in `docs/previews.md` § The `preview` block, the one place they are written |
+| `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
 
 A step is a run step or a uses step, never both, and `RUN_STEP_KEYS` and
 `USES_STEP_KEYS` are the only keys either accepts. `FORBIDDEN_STEP_KEYS` (`env`,
@@ -162,6 +163,21 @@ A lookup GitHub refuses fails there too; a rate limit fails everywhere, since
 anyone who can trigger runs can cause one. Locally, any other refusal (an org's
 IP allow list, a 5xx, no network) warns once per action, unless not one pin
 could be compared, which fails.
+
+**An org a project accepts as unverifiable** is listed in `.skeleton/project.json`
+`action_pins.accepted_unverifiable`, with who accepted it, when, and why — for an
+org whose IP allow list refuses GitHub-hosted runners, so CI can never compare its
+pins. Under `--require-resolution`, a plain 403 on a listed org's lookup then warns,
+naming the acceptance, instead of failing. Nothing else changes: that org's 401, 5xx,
+network failure, missing tag, invalid answer and rate limit still fail, `--fix`
+still fails, and every other org stays strict. It is an accepted risk, and it is
+org-wide and open-ended: every present and future repository and tag of that org,
+no expiry — an impostor SHA from its fork network is not compared in CI.
+`accepted_by` is an assertion; the reviewed commit that adds the entry is the
+evidence. A local run is unchanged, so a file whose only actions are an accepted
+org's still fails there when not one pin could be compared. The list is read
+through `render_pins.py`, so a `project.json` that does not parse fails the check
+too, locally as in CI.
 
 `bash .github/scripts/verify-action-pins.sh --fix` pins a mutable tag ref in
 place: a plain `uses: owner/repo@<tag>` line becomes `…@<sha> # <tag>`. Tags
