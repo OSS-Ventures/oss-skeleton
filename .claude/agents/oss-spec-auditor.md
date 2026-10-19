@@ -50,8 +50,9 @@ marked as such.
 - **Open decisions are accounted for**: who closes each, and which lots it blocks. A lot whose
   how-to-test or output reads another lot's work is blocked by it even if its unit tests use a
   fixture.
-- **How to test is present on behaviour lots and runnable on demo data**, never a real customer's;
-  a check that needs real data sits in the post-merge section of the epic.
+- **How to test, when present, is runnable on demo data**, never a real customer's; a check that
+  needs real data sits in the post-merge section of the epic. A lot without one is not a gap: the
+  recap's « Comment on saura que c'est fait » is the expectation every issue carries.
 - **A decision a lot would have to invent is a decision issue**, not a free-text blocker.
 - **A default that reverses a landed contract has a ledger row.**
 

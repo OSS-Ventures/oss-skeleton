@@ -170,7 +170,7 @@ an issue: it refuses while a run holds it, since the body is frozen at the label
 ### The project's spec checker
 
 A project keeps its own rules about what a lot body must hold (say, that every
-`## How to test` step parses) in one seeded, project-owned program,
+`## How to test` step, when a lot has one, parses) in one seeded, project-owned program,
 `.skeleton/project-spec-check`. The skeleton ships a stub that checks nothing;
 `.skeleton/` is denied to Maestro's runs, so a model cannot edit it. There is no
 registry and no configured command line: the file is the whole configuration.

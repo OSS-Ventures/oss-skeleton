@@ -26,7 +26,7 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Infrastructure doc**: `<docs/infrastructure.md>` — what is managed where, the deploy contract, rollback, and every resource deliberately left out of Terraform
 - **Operational gotchas**: `<docs/operational-gotchas.md>` — states that look green while broken (a gate passing over skipped tests, a stale cache, a service that answers but is misconfigured), each with how to notice it and the remedy
 - **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>`
-- **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body, e.g. How-to-test steps parse; "none" while it checks nothing>`
+- **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body, e.g. How-to-test steps, when present, parse; "none" while it checks nothing>`
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
 - **Preview data**: `<demo | copy-staging — set in .skeleton/project.json preview.data; copy-staging requires the accepted risk named here: who accepted it, and when (docs/previews.md § Copy-staging data: an accepted risk)>`
 - **Post-deploy runbook** (pipeline step 10): `<none | the path of the runbook that runs after a deploy, under step 10's rule; optionally "no go on: <environments>", the environments whose steps need no per-step go>`
