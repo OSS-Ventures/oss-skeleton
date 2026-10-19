@@ -20,7 +20,12 @@ def bind(host):
     _check_segments = host["_check_segments"]
 
 
-PREVIEW_KEYS = ("neon", "env", "services", "max_concurrent")
+PREVIEW_KEYS = ("neon", "env", "services", "max_concurrent", "data")
+# Mirror: the deploy's jq in .github/workflows/preview-deploy.yml enforces the same modes and the same
+# public-service refusal; preview-workflows.test.sh drives it. docs/previews.md § Copy-staging data: an accepted risk.
+DATA_DEMO = "demo"
+DATA_COPY_STAGING = "copy-staging"
+DATA_MODES = (DATA_DEMO, DATA_COPY_STAGING)
 NEON_KEYS = ("project_id", "base_branch", "database", "role", "database_url_env", "direct_url_env")
 NEON_REQUIRED = ("project_id", "base_branch", "database", "role")
 SERVICE_KEYS = ("name", "context", "dockerfile", "target", "port", "public", "database", "env", "secrets",
@@ -280,6 +285,25 @@ def _listed_service_names(services):
     return frozenset(s["name"] for s in services if isinstance(s, dict) and isinstance(s.get("name"), str))
 
 
+def _validate_data(data, path):
+    where = "preview.data"
+    if type(data) is not str:
+        _fail(path, where, "must be a string")
+    if data not in DATA_MODES:
+        _fail(path, where, "%r is refused: data is one of %s" % (data, ", ".join(DATA_MODES)))
+    return data
+
+
+def _refuse_public_services(services, path):
+    """Hygiene only, and only while the config says copy-staging: it protects nothing from the PR's own code."""
+    for index, service in enumerate(services):
+        if service.get("public") is True:
+            _fail(path, "preview.services[%d].public" % index,
+                  "a public service is refused while preview.data is copy-staging. "
+                  "This is hygiene, not protection: the pull request's own code still reads the data "
+                  "(docs/previews.md § Copy-staging data: an accepted risk)")
+
+
 def validate_preview(preview, path):
     _require_object(preview, path, "preview")
     _refuse_unknown(preview, PREVIEW_KEYS, path, "preview")
@@ -292,9 +316,12 @@ def validate_preview(preview, path):
     _require_list(services, path, "preview.services")
     if not 1 <= len(services) <= MAX_SERVICES:
         _fail(path, "preview.services", "must hold between 1 and %d services" % MAX_SERVICES)
+    data = _validate_data(preview.get("data", DATA_DEMO), path)
     state = {"neon": neon, "literals": tuple(literals), "urls": [], "names": set(),
              "all_names": _listed_service_names(services)}
     for index, raw in enumerate(services):
         _validate_service(raw, index, state, path)
+    if data == DATA_COPY_STAGING:
+        _refuse_public_services(services, path)
     if "max_concurrent" in preview:
         _preview_int(preview["max_concurrent"], 1, MAX_CONCURRENT_MAX, path, "preview.max_concurrent")

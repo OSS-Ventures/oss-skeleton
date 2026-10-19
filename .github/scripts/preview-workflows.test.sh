@@ -982,6 +982,44 @@ case("option-shaped base branch is refused", lambda fx: fx.config["preview"]["ne
      [("leading dash allowed", [('"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"', '"^[A-Za-z0-9._-]{1,63}$"')])])
 case("an invalid config (bad service name) is refused", lambda fx: fx.config["preview"]["services"][0].update(name="API_x"), refused)
 case("a missing preview block is refused", lambda fx: fx.config.pop("preview"), refused)
+
+print("== scenarios: preview data mode")
+DATA_RULE = '(if ($p | has("data") | not) or ($p.data == "demo") or ($p.data == "copy-staging") then empty else "data" end),'
+PUBLIC_RULE = '(if ($p.data == "copy-staging") and ($s.public == true) then "public of " + ($s.name | tostring) + " on copy-staging data" else empty end),'
+
+
+def copy_staging(public_web):
+    def apply(fx):
+        fx.config["preview"]["data"] = "copy-staging"
+        fx.config["preview"]["services"][1]["public"] = public_web
+    return apply
+
+
+def names_mode(phrase, other):
+    def expect(res):
+        text = " ".join(bodies(res))
+        return all_of(res, [res.ok, res.env.get("GO") == "true", len(deploys(res)) == 2,
+                            phrase in text, other not in text])
+    return expect
+
+
+case("an unknown data value is refused", lambda fx: fx.config["preview"].update(data="staging"), refused,
+     [("data unchecked", [(DATA_RULE, "")])])
+case("a non-string data value is refused", lambda fx: fx.config["preview"].update(data=True), refused,
+     [("data unchecked", [(DATA_RULE, "")])])
+case("copy-staging with a public service is refused", copy_staging(True), refused,
+     [("public allowed on copy-staging", [(PUBLIC_RULE, "")])])
+case("copy-staging with no public service deploys, and the comment names a copy of staging data",
+     copy_staging(False), names_mode("(a copy of staging data from `preview-base-g1`)", "demo data"),
+     [("comment hardcodes demo", [('mode="a copy of staging data"', 'mode="demo data"')])])
+case("an explicit demo with a public service deploys, and the comment names demo data",
+     lambda fx: fx.config["preview"].update(data="demo"), names_mode("(demo data from `preview-base-g1`)", "staging"),
+     [("demo refused", [('($p.data == "demo") or ', "")])])
+case("an absent data key deploys as demo, and the comment names demo data", lambda fx: None,
+     names_mode("(demo data from `preview-base-g1`)", "staging"),
+     [("absent refused", [('($p | has("data") | not) or ', "")])])
+case("an explicit null data value is refused, as render refuses it", lambda fx: fx.config["preview"].update(data=None), refused,
+     [("null read as absent", [('($p | has("data") | not)', '($p.data == null)')])])
 case("an empty Neon key is refused before any Neon call", lambda fx: fx.secrets.update(PREVIEW_NEON_API_KEY=""),
      lambda r: not r.ok and not r.calls_of("curl", "neon.tech") and no_deploy(r),
      [("key unchecked", [('          [ -n "$NEON_API_KEY" ] || fatal "the Neon API key is empty"\n          NEON_PROJECT=$(cfg \'.neon.project_id\')\n          branches=$(neon_branches)',

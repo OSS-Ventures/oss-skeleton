@@ -130,6 +130,10 @@ preview-max-concurrent-zero	preview.max_concurrent: must be between 1 and 20
 preview-max-concurrent-high	preview.max_concurrent: must be between 1 and 20
 preview-max-concurrent-bool	preview.max_concurrent: must be an integer
 preview-max-concurrent-string	preview.max_concurrent: must be an integer
+preview-data-unknown	preview.data: 'staging' is refused: data is one of demo, copy-staging
+preview-data-not-string	preview.data: must be a string
+preview-data-copy-staging-public	preview.services[1].public: a public service is refused while preview.data is copy-staging
+preview-data-copy-staging-public-false	preview.services[0].public: a public service is refused while preview.data is copy-staging
 preview-services-empty	preview.services: must hold between 1 and 8 services
 preview-services-not-list	preview.services: must be a list
 preview-services-too-many	preview.services: must hold between 1 and 8 services

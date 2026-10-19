@@ -133,6 +133,8 @@ jobs:
                 (if ($n.direct_url_env == null) or envname($n.direct_url_env) then empty else "neon.direct_url_env" end),
                 (if envmap($p.env) then empty else "env" end),
                 (if optint($p.max_concurrent; 1; 20) then empty else "max_concurrent" end),
+                # Mirror: DATA_MODES and _refuse_public_services in .skeleton/render_preview.py; a change here moves there.
+                (if ($p | has("data") | not) or ($p.data == "demo") or ($p.data == "copy-staging") then empty else "data" end),
                 (if ($names | length) == ($names | unique | length) then empty else "duplicate service names" end),
                 ($svcs[] | . as $s | (
                   (if re($s.name; "^[a-z][a-z0-9]*(-[a-z0-9]+)*$") and ($s.name | length) <= 30 and (($s.name | length) + 11) <= 49 and (($s.name | split("-") | index("pr")) == null) then empty else "name " + ($s.name | tostring) end),
@@ -142,6 +144,7 @@ jobs:
                   (if optint($s.port; 1; 65535) then empty else "port of " + ($s.name | tostring) end),
                   (if optint($s.max_instances; 1; 5) then empty else "max_instances of " + ($s.name | tostring) end),
                   (if ($s.public == null) or (($s.public | type) == "boolean") then empty else "public of " + ($s.name | tostring) end),
+                  (if ($p.data == "copy-staging") and ($s.public == true) then "public of " + ($s.name | tostring) + " on copy-staging data" else empty end),
                   (if ($s.database == null) or (($s.database | type) == "boolean") then empty else "database of " + ($s.name | tostring) end),
                   (if envmap($s.env // {}) then empty else "env of " + ($s.name | tostring) end),
                   (if (($s.secrets // {}) | type) == "object" and (($s.secrets // {}) | to_entries | all(envname(.key) and re(.value; "^preview-[a-z0-9-]{1,240}$"))) then empty else "secrets of " + ($s.name | tostring) end),
@@ -850,12 +853,13 @@ jobs:
             *) echo "pull request is $now; a newer run owns the comment"; exit 0 ;;
           esac
           base=$(cfg '.neon.base_branch')
+          if [ "$(cfg '.data // "demo"')" = copy-staging ]; then mode="a copy of staging data"; else mode="demo data"; fi
           body="### Preview of \`${SHA:0:8}\`"$'\n\n'"| service | URL |"$'\n'"| --- | --- |"
           while IFS=$'\t' read -r svc url; do
             [ -n "$svc" ] || continue
             body="$body"$'\n'"| $svc | $url |"
           done < "$PREVIEW_STATE/urls.tsv"
-          body="$body"$'\n\n'"Database: \`preview/$REPO_ID/pr-$PR\` (demo data from \`$base\`)."
+          body="$body"$'\n\n'"Database: \`preview/$REPO_ID/pr-$PR\` ($mode from \`$base\`)."
           upsert_comment "$body"
 
       - name: Comment the failure

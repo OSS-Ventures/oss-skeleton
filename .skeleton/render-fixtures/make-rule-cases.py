@@ -270,7 +270,15 @@ pv_add("max-concurrent-zero", "preview.max_concurrent: must be between 1 and 20"
 pv_add("max-concurrent-high", "preview.max_concurrent: must be between 1 and 20", *pv_top("max_concurrent", 21, 20))
 pv_add("max-concurrent-bool", "preview.max_concurrent: must be an integer", *pv_top("max_concurrent", True, 5))
 pv_add("max-concurrent-string", "preview.max_concurrent: must be an integer", *pv_top("max_concurrent", "5", 5))
-pv_add("services-empty", "preview.services: must hold between 1 and 8 services", *pv_top("services", [], [pv_service()]))
+# data: demo (the default, absent) or copy-staging; a public service is refused only on copy-staging
+pv_add("data-unknown", "preview.data: 'staging' is refused: data is one of demo, copy-staging", *pv_top("data", "staging", "demo"))
+pv_add("data-not-string", "preview.data: must be a string", *pv_top("data", True, "copy-staging"))
+pv_add("data-copy-staging-public", "preview.services[1].public: a public service is refused while preview.data is copy-staging",
+       *[dict(pv(), preview=dict(pv()["preview"], data=d, services=[pv_service(), pv_service(name="web", public=True)]))
+         for d in ("copy-staging", "demo")])
+pv_add("data-copy-staging-public-false", "preview.services[0].public: a public service is refused while preview.data is copy-staging",
+       *[dict(pv(), preview=dict(pv()["preview"], data="copy-staging", services=[pv_service(public=p)])) for p in (True, False)])
+pv_add("services-empty","preview.services: must hold between 1 and 8 services", *pv_top("services", [], [pv_service()]))
 pv_add("services-not-list", "preview.services: must be a list", *pv_top("services", {}, [pv_service()]))
 pv_add("services-too-many", "preview.services: must hold between 1 and 8 services",
        *pv_top("services", [pv_service(name="s%d" % i) for i in range(9)], [pv_service(name="s%d" % i) for i in range(8)]))
