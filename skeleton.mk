@@ -126,6 +126,9 @@ CLAUDE_MD_PROBLEM = CLAUDE.md is missing or does not import @AGENTS.md — Claud
 # schema raises, exits 1 and says nothing here — make harness reports it.
 NO_GATE_TOOLCHAIN = { python3 -c 'import json, sys; p = json.load(open(".skeleton/project.json"))["toolchain"]["profiles"]; sys.exit(0 if p.get("base") or p.get("gate") else 3)' 2>/dev/null; [ $$? -ne 3 ]; }
 NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json's base and gate profiles are empty: CI runs the gate on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (AGENTS.md § Port the skeleton into a project)
+# make all runs harness-linux, which off Linux needs Docker and refuses without
+# it; whether it can run is `harness-linux check`, the detection's one spelling.
+NO_DOCKER_MSG = Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before committing
 
 # DOCTOR_HOOK runs as its own `sh -c` program, single-quoted here, so a
 # one-line hook that does not parse fails alone and a `set -e` in it holds. A
@@ -146,6 +149,7 @@ help:
 doctor:
 	@fail=0; \
 	[ "$$(git config core.hooksPath)" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)"; fail=1; }; \
+	bash .github/scripts/worktree-hooks . || fail=1; \
 	command -v jq >/dev/null 2>&1      || { echo "✗ jq missing: every .claude/hooks guard fails open"; fail=1; }; \
 	grep -q "block-secret-dump.py" .claude/settings.json 2>/dev/null || { echo "✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py — the secret-dump guard is installed and inert (docs/secret-dump-guard.md)"; fail=1; }; \
 	[ -z '$(PARALLEL_PROBLEM)' ] || { echo '✗ $(PARALLEL_PROBLEM)'; fail=1; }; \
@@ -159,6 +163,7 @@ doctor:
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
 	[ -z "$(filter-out $(PARALLEL),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL),$(UNFILLED))"; \
 	[ -n "$(UNFILLED_IN_GATE)$(PARALLEL_PROBLEM)" ] || $(NO_GATE_TOOLCHAIN) || echo "· $(NO_GATE_TOOLCHAIN_MSG)"; \
+	[ -z "$(filter harness-linux,$(PARALLEL))" ] || bash .github/scripts/harness-linux check >/dev/null 2>&1 || echo "· $(NO_DOCKER_MSG)"; \
 	[ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep"; \
 	.claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here"; \
 	[ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC"; \
