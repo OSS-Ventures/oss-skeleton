@@ -102,8 +102,9 @@ defect carries a `## Reproduction` section, never the epic.
 
 ## How to test
 
-A behaviour lot carries a `## How to test` section of numbered steps, `<action> → <expected>`,
-runnable against the project's demo data (the run facts' Demo data field) and never a real
+A behaviour lot may carry an optional `## How to test` section of numbered steps, `<action> → <expected>`:
+a hint for Maestro's QA and for a human, never required — the recap's « Comment on saura que c'est
+fait » is the one expectation every issue carries in its recap. When present, its steps run against the project's demo data (the run facts' Demo data field) and never a real
 customer's. When the E2E suite field names a grammar or a checker, follow it, and write every lot body to pass what the run facts' Spec checker field says `.skeleton/project-spec-check` enforces. A check that needs
 real customer data goes in the epic's `## Post-merge verification (<environment>)` section, owned
 by the human and run after the merge, never in a lot. When the Demo data field is unset, say so
@@ -164,4 +165,5 @@ The recap is the body's very first line and ends at `## Brief`: exactly those fo
 order, each one line `- **<Label>** : <text>`, with no heading, no backtick and no French block
 anywhere else (`.github/scripts/recap.py` is the grammar). A decision issue opens with the same
 recap.
-`### Owns` carries nothing but paths: the note belongs in the goal.
+`### Owns` carries nothing but paths: the note belongs in the goal. `## How to test` is optional:
+leave the whole section out when the lot has no steps worth replaying.

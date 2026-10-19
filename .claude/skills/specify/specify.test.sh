@@ -99,6 +99,21 @@ check "every code the routing table names is in CODES" none "$(printf '%s\n' "$R
 check "every row states its code's kind as CODES has it" none "$(printf '%s\n' "$ROUTING" | sed -n 's/^wrongkind *//p')"
 check "every non-environment code in CODES has a row" none "$(printf '%s\n' "$ROUTING" | sed -n 's/^missing *//p')"
 
+# How to test is a hint for QA and humans, never a requirement: the recap's « Comment on saura que
+# c'est fait » is the one expectation every issue carries in its recap.
+HOWTO_PLAN=$(awk '/^## How to test$/ && !f {f=1} f && /^## Questions for the owner/ {exit} f' "$AGENTS/oss-spec-planner.md")
+check "the planner's How to test section says it is optional and never required" \
+    grep -q 'optional .*never required' <<<"$(tr '\n' ' ' <<<"$HOWTO_PLAN")"
+check "the planner's How to test section never says a lot must carry it" \
+    none "$(grep -n -i -E 'lot carries a|must carry|is required' <<<"$HOWTO_PLAN")"
+check "the lot template's How to test heading is followed by a step, never by a note a planner could copy" \
+    awk '/^## How to test$/ {h=1; next} h && NF {ok = /^1\. /; h=0} END {exit !ok}' "$AGENTS/oss-spec-planner.md"
+check "the planner says to leave How to test out when the lot has no steps" \
+    grep -q 'How to test` is optional' "$AGENTS/oss-spec-planner.md"
+check "the auditor makes a missing How to test not a gap" grep -q 'A lot without one is not a gap' "$AGENTS/oss-spec-auditor.md"
+check "the auditor never requires How to test" \
+    none "$(grep -n -i -E 'how to test (is|must be) (present|required)|must carry a .## How to test' "$AGENTS/oss-spec-auditor.md")"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
