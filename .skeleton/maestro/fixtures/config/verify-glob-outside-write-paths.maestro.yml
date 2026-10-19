@@ -1,0 +1,16 @@
+version: 1
+project: acme
+repo: acme/widgets
+claude_code_version: 2.1.296
+workdir: /opt/work/acme
+image_family: maestro-sandbox-acme
+gate: {command: make all}
+steps:
+  implement: {machine: e2-standard-4}
+  verify: {machine: e2-standard-8}
+  gate: {machine: e2-standard-4}
+write_paths: ["src/**", "e2e/**"]
+deny_paths: ["*.config.*"]
+verify:
+  test_paths: {gate: ["scripts/**/*.test.ts"]}
+  collect: ./collect.sh

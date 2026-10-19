@@ -1,0 +1,5 @@
+{
+  "verdict": "refused",
+  "reason": "verify.test_paths: at least one of gate and qa is required",
+  "maestro": "e3ee1fe"
+}
