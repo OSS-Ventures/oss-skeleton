@@ -96,6 +96,19 @@ add("cwd-dot", "toolchain.profiles.base[2].cwd: `cwd` segment '.' is refused", w
 add("cwd-empty-segment", "toolchain.profiles.base[2].cwd: `cwd` segment '' is refused", with_base(run_step(cwd="web//app")), with_base(run_step(cwd="web/app")))
 add("cwd-space", "toolchain.profiles.base[2].cwd: `cwd` segment 'my app' is refused", with_base(run_step(cwd="my app")), with_base(run_step(cwd="my-app")))
 add("cwd-not-string", 'toolchain.profiles.base[2].cwd: must be a string', with_base(run_step(cwd=["web"])), with_base(run_step(cwd="web")))
+# packages_token: `true` on one run step, or nothing (render_gate.py adds the job's `packages: read`).
+add("packages-token-false", B2 + ".packages_token: must be `true`, or absent",
+    with_base(run_step(packages_token=False)), with_base(run_step(packages_token=True)))
+add("packages-token-string", B2 + ".packages_token: must be `true`, or absent",
+    with_base(run_step(packages_token="true")), with_base(run_step(packages_token=True)))
+add("packages-token-int", B2 + ".packages_token: must be `true`, or absent",
+    with_base(run_step(packages_token=1)), with_base(run_step(packages_token=True)))
+add("packages-token-on-uses", B2 + ": unknown key `packages_token`",
+    with_base(uses_step(packages_token=True)), with_base(run_step(packages_token=True)))
+c = with_base(run_step(packages_token=True))
+c["toolchain"]["profiles"]["gate"] = [run_step(packages_token=True)]
+add("packages-token-twice", "toolchain.profiles.gate[0].packages_token: `packages_token` is already on " + B2,
+    c, with_profile("gate", [run_step(packages_token=True)]))
 add("run-not-list", 'toolchain.profiles.base[2].run: must be a list', with_base(run_step(run="npm ci")), with_base(run_step(run=["npm ci"])))
 add("run-empty", 'toolchain.profiles.base[2].run: `run` must hold at least one line', with_base(run_step(run=[])), with_base(run_step(run=["true"])))
 add("run-line-not-string", 'toolchain.profiles.base[2].run[0]: must be a string', with_base(run_step(run=[1])), with_base(run_step(run=["1"])))

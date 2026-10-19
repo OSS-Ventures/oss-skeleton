@@ -80,6 +80,7 @@ described in its own rows below the profiles.
 | `toolchain.profiles.gate` | list of steps | no | `gate.yml`'s `gate` job | what `make all` needs beyond `base`; its steps are skipped until the gate is filled (`ROLE_IF`). `base` and `gate` may cache nothing (`NO_CACHE_PROFILES`). A database for the tests goes here: § A database for the gate |
 | a run step: `run` | list of strings | yes | a `run: \|` block scalar | the shell lines, one per element; the first is non-empty and does not start with a space |
 | a run step: `cwd` | relative path | no | `working-directory:` | segments of `[A-Za-z0-9._-]`, never `.` or `..` |
+| a run step: `packages_token` | `true` | no | the step's `env: GITHUB_PACKAGES_TOKEN`, and `packages: read` on the gate job | the one step that may read GitHub Packages; one step at most, run steps only: § Private packages for the gate |
 | a uses step: `uses` | `owner/repo[/path]` | yes | `uses: <uses>@<sha> # <tag>` | a repository action; never `./` or `docker://` |
 | a uses step: `sha` | 40 lowercase hex | yes | the pin after `@` | the commit the action is pinned to (`SHA_RE`); how to get one is below |
 | a uses step: `tag` | string | yes | the `# <tag>` comment | the tag that `sha` is, for `make check-actions` to resolve (`TAG_RE`) |
@@ -208,6 +209,45 @@ image and exact version:
   so it runs only once the gate is filled (`make gate-ready`).
 - **Put it in `gate`, not in both profiles**: both render into the gate job, and
   a second `docker run` fails on the container name and the port.
+
+## Private packages for the gate
+
+A dependency on a private npm package on GitHub Packages needs a token for
+every install, and the gate job holds none. One `run` step of `base` or `gate`
+may ask for it with `"packages_token": true`:
+
+```json
+{"name": "Install dependencies", "packages_token": true, "run": [
+  "env \"pnpm_config_//npm.pkg.github.com/:_authToken=$GITHUB_PACKAGES_TOKEN\" pnpm install --frozen-lockfile"
+]}
+```
+
+The renderer then writes `env: GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}`
+on that step and nowhere else, and `permissions: {contents: read, packages: read}`
+on the gate job — on each `gate-shard` leg when sharded, never on another job
+(`render_gate.py`). `workflows.test.sh` accepts that widening and nothing near
+it: the grant without the step, the step without the grant, a second holder,
+another env key, `packages: write`, or the step after the gate's last run.
+
+- **The install line is the project's.** pnpm 11.6 and later read a
+  URL-scoped credential from `pnpm_config_//<host>/:_authToken` in the
+  environment; the host is in the variable's name, so a repository cannot send
+  the token elsewhere, and nothing is written to disk. A `${VAR}` in the
+  project's own npm config file does not work: pnpm 11.5.3 and later ignore it
+  there.
+- **The repository must be granted the package** in the package's settings
+  (Manage Actions access). `packages: read` asks for the scope and grants no
+  package.
+- **What it costs.** Any code in the gate job can obtain the token while the
+  job runs — the pull request's own Makefile, read by `make -s gate-ready`
+  before any toolchain step, an install script, a background process. It is
+  read-only, `contents` and `packages`, and reads every package the repository
+  was granted, not only the one the project needs. Do not turn it on in a
+  public repository whose private packages must stay private: GitHub warns that
+  forks may reach them.
+- **Not covered**: Maestro's runners (`.maestro.yml`'s `gate.setup`) and the
+  preview workflows need their own credential; so would a registry other than
+  `npm.pkg.github.com`, or a personal access token, which are refused.
 
 ## What a sync writes, and what it refuses
 

@@ -1,0 +1,45 @@
+{
+  "version": 3,
+  "toolchain": {
+    "profiles": {
+      "base": [
+        {
+          "name": "pnpm",
+          "uses": "pnpm/action-setup",
+          "sha": "ea17c68df8912ef543352723c149a84f56e3d413",
+          "tag": "v6.1.0"
+        }
+      ],
+      "gate": [
+        {
+          "name": "Install dependencies",
+          "packages_token": true,
+          "run": [
+            "env \"pnpm_config_//npm.pkg.github.com/:_authToken=$GITHUB_PACKAGES_TOKEN\" pnpm install --frozen-lockfile"
+          ],
+          "cwd": "web"
+        },
+        {
+          "name": "Start a database",
+          "run": [
+            "echo db"
+          ]
+        }
+      ]
+    }
+  },
+  "shards": [
+    {
+      "name": "web",
+      "targets": [
+        "lint"
+      ]
+    },
+    {
+      "name": "api",
+      "targets": [
+        "coverage"
+      ]
+    }
+  ]
+}

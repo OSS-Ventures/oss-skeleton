@@ -48,7 +48,7 @@ echo "skeleton render"
 check "the renderer exists and is executable" '[ -x "$RENDER" ]'
 
 # --- golden outputs ----------------------------------------------------------
-for name in placeholder node multi tricky shards-two runs-on; do
+for name in placeholder node multi tricky shards-two runs-on packages packages-shards; do
     render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config" '[ "$rc" -eq 0 ]'
     check "the $name render is byte-equal to its golden output" \
@@ -108,7 +108,7 @@ render_to "$FX/configs/node.json" "$TMP/check-extra" --check
 check "--check ignores a file no template produces" '[ "$rc" -eq 0 ]'
 
 # --- validate ------------------------------------------------------------------
-for name in placeholder node multi tricky node-reordered shards-two runs-on; do
+for name in placeholder node multi tricky node-reordered shards-two runs-on packages packages-shards; do
     "$RENDER" validate --config "$FX/configs/$name.json" >/dev/null 2>&1; rc=$?
     check "validate accepts the $name config" '[ "$rc" -eq 0 ]'
 done
@@ -446,6 +446,20 @@ expect(agg["name"] == "make all" and agg["needs"] == "gate-shard" and agg["if"] 
 expect(step["env"] == {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"} and "${{" not in step["run"],
        "shards: the aggregator reads the legs' result through env, never interpolated into run")
 expect('!= success' in step["run"] and "exit 1" in step["run"], "shards: the aggregator fails unless the legs' result is success")
+
+expect(not any("permissions" in j for j in list(plain.values()) + list(two.values())),
+       "no packages_token: no job carries its own permissions")
+TOKEN_ENV = {"GITHUB_PACKAGES_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
+WIDENED = {"contents": "read", "packages": "read"}
+for name, verdict in (("packages", "gate"), ("packages-shards", "gate-shard")):
+    pk = jobs(name)
+    expect([n for n, j in pk.items() if "permissions" in j] == [verdict] and pk[verdict]["permissions"] == WIDENED,
+           "%s: only the %s job widens its permissions, to contents: read and packages: read" % (name, verdict))
+    holders = [s for j in pk.values() for s in j["steps"] if "env" in s and "GITHUB_PACKAGES_TOKEN" in s["env"]]
+    expect(len(holders) == 1 and holders[0]["env"] == TOKEN_ENV and holders[0]["name"] == "Install dependencies",
+           "%s: the token reaches exactly the packages_token step, through that one env key" % name)
+    expect("GITHUB_PACKAGES_TOKEN" not in holders[0]["run"].replace("$GITHUB_PACKAGES_TOKEN", "") and "${{" not in holders[0]["run"],
+           "%s: the token is never interpolated into the run script" % name)
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; esac
