@@ -8,5 +8,5 @@
   "verdict": "refused",
   "code": "owns_missing",
   "reason": "**Not ready:** `epic #100: no lot can be built now: #101 its brief declares no '### Owns' paths`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "d66ee01"
+  "maestro": "e3ee1fe"
 }
