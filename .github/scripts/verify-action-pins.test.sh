@@ -18,6 +18,11 @@ OTHER_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 TMPROOT=$(mktemp -d)
 trap 'rm -rf "$TMPROOT"' EXIT
 
+# Every run below reads a known empty project — a path that does not exist — so
+# the accepted orgs of the project this suite is synced into never change an
+# outcome here. Only the acceptance cases at the end point it at a fixture.
+export PIN_PROJECT_JSON="$TMPROOT/no-project.json"
+
 TAG_OBJ_SHA=cccccccccccccccccccccccccccccccccccccccc
 NESTED_TAG_OBJ_SHA=dddddddddddddddddddddddddddddddddddddddd
 
@@ -65,6 +70,14 @@ case "\$1" in
   repos/longmsg/*) printf 'gh: Not Found\nsee https://docs.github.com (HTTP 404)\n'; exit 1 ;;
   repos/garbled/*) echo "commit not-a-sha"; exit 0 ;;
   repos/twoline/*) printf 'commit $GOOD_SHA\nwarning: something else\n'; exit 0 ;;
+  repos/[Aa]cc[Oo]rg/ipblock/*) echo "HTTP 403: Resource protected by organization IP allow list"; exit 1 ;;
+  repos/accorg/gateway/*) echo "gh: Bad Gateway (HTTP 502)"; exit 1 ;;
+  repos/accorg/flaky/*) echo "dial tcp: lookup api.github.com: i/o timeout"; exit 1 ;;
+  repos/accorg/unauth/*) echo "gh: Bad credentials (HTTP 401)"; exit 1 ;;
+  repos/accorg/missing/*) echo "gh: Not Found (HTTP 404)"; exit 1 ;;
+  repos/accorg/limited/*) echo "HTTP 429: API rate limit exceeded"; exit 1 ;;
+  repos/accorg/ratelimited/*) echo "gh: API rate limit exceeded for installation ID 1. (HTTP 403)"; exit 1 ;;
+  repos/accorg/invalid/*) echo "gh: Validation Failed (HTTP 422)"; exit 1 ;;
   repos/peel/*/git/ref/tags/v8) echo "tag $TAG_OBJ_SHA" ;;
   repos/peel/*/git/tags/*) echo "HTTP 403: Forbidden"; exit 1 ;;
   *) exec "$STUB" "\$1" ;;
@@ -476,6 +489,119 @@ if [ $? -ne 0 ] && [[ "$out" == *"--fix needs a tag resolver"* ]]; then
 else
   echo "  FAIL --fix with no resolver: $out"
   FAIL=$((FAIL + 1))
+fi
+rm -rf "$tmp"
+
+# --- orgs a project accepts as unverifiable ---------------------------------
+# .skeleton/project.json's `action_pins.accepted_unverifiable`, read through
+# .skeleton/render_pins.py. Under --require-resolution, and only there, a plain
+# 403 from a listed org warns, naming who accepted it and when; every other
+# refusal of that org, and every refusal of any other org, still fails.
+#
+# project_json <file> <org> — a v3 project accepting <org>.
+project_json() {
+  printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "action_pins": {"accepted_unverifiable": [{"org": "%s", "accepted_by": "Joyd", "accepted_on": "2026-10-19", "reason": "its IP allow list refuses GitHub-hosted runners"}]}}\n' "$2" >"$1"
+}
+ACCEPTS="$TMPROOT/accepts.json"
+project_json "$ACCEPTS" AccOrg
+
+# run_ci <label> <want-exit> <whole file> <project.json> [want-output] [extra flag]
+# — run_file under --require-resolution, with the resolver that refuses.
+run_ci() {
+  local label="$1" want="$2" content="$3" project="$4" want_out="${5:-}" extra="${6:-}"
+  local tmp out got
+  tmp="$(mktemp -d)"
+  mkdir -p "$tmp/.github/workflows"
+  printf '%s\n' "$content" >"$tmp/.github/workflows/ci.yml"
+  # shellcheck disable=SC2086 # $extra is one optional flag or nothing.
+  out="$(PIN_PROJECT_JSON="$project" PIN_RESOLVER="$REFUSE" bash "$SCRIPT" --require-resolution $extra "$tmp/.github/workflows/ci.yml" 2>&1)"
+  got=$?
+  rm -rf "$tmp"
+  if [ "$got" != "$want" ]; then
+    echo "  FAIL $label (want exit $want, got $got)"; echo "       $out"; FAIL=$((FAIL + 1))
+  elif [ -n "$want_out" ] && [[ "$out" != *"$want_out"* ]]; then
+    echo "  FAIL $label (output missing '$want_out')"; echo "       $out"; FAIL=$((FAIL + 1))
+  else
+    echo "  ok   $label"; PASS=$((PASS + 1))
+  fi
+}
+ACCEPTED_LINE='accepted as unverifiable by Joyd on 2026-10-19'
+run_ci 'accepted org: a 403 under --require-resolution warns, naming who and when' 0 \
+  "$(beside accorg/ipblock)" "$ACCEPTS" "$ACCEPTED_LINE"
+run_ci 'accepted org: the warning names the file the acceptance lives in' 0 \
+  "$(beside accorg/ipblock)" "$ACCEPTS" "$ACCEPTS"
+run_ci 'accepted org: a file whose only action is an accepted 403 passes' 0 \
+  "$(printf 'steps:\n  - uses: accorg/ipblock@%s # v7\n' "$GOOD_SHA")" "$ACCEPTS" "$ACCEPTED_LINE"
+# …and the input that must keep failing: the same 403 from an org nobody accepted.
+run_ci 'accepted org: an unlisted org'"'"'s 403 still fails' 1 \
+  "$(beside blocked/action)" "$ACCEPTS" 'could not be checked'
+run_ci 'accepted org: an absent project.json stays strict' 1 \
+  "$(beside accorg/ipblock)" "$TMPROOT/absent.json" 'could not be checked'
+# Only a plain 403 was accepted: every other refusal of a listed org fails.
+run_ci 'accepted org: its 502 fails'           1 "$(beside accorg/gateway)" "$ACCEPTS" 'HTTP 502'
+run_ci 'accepted org: its transport error fails' 1 "$(beside accorg/flaky)" "$ACCEPTS" 'dial tcp'
+run_ci 'accepted org: its 401 fails'           1 "$(beside accorg/unauth)" "$ACCEPTS" 'HTTP 401'
+run_ci 'accepted org: its 404 fails'           1 "$(beside accorg/missing)" "$ACCEPTS" 'does not exist'
+run_ci 'accepted org: its 429 fails'           1 "$(beside accorg/limited)" "$ACCEPTS" 'rate limit'
+run_ci 'accepted org: its 403 rate limit fails' 1 "$(beside accorg/ratelimited)" "$ACCEPTS" 'rate limit'
+run_ci 'accepted org: its 422 fails'           1 "$(beside accorg/invalid)" "$ACCEPTS" 'HTTP 422'
+# The org is compared case-insensitively, in both directions.
+run_ci 'accepted org: a listed AccOrg matches accorg/…' 0 "$(beside accorg/ipblock)" "$ACCEPTS" "$ACCEPTED_LINE"
+LOWER="$TMPROOT/accepts-lower.json"
+project_json "$LOWER" accorg
+run_ci 'accepted org: a listed accorg matches AccOrg/…' 0 "$(beside AccOrg/ipblock)" "$LOWER" "$ACCEPTED_LINE"
+# A prefix of a listed org is another org.
+PREFIX="$TMPROOT/accepts-prefix.json"
+project_json "$PREFIX" acc
+run_ci 'accepted org: a prefix of the org is not the org' 1 "$(beside accorg/ipblock)" "$PREFIX" 'could not be checked'
+# --fix promises a fully pinned tree: an accepted refusal still fails there.
+run_ci 'accepted org: --fix still fails on its 403' 1 "$(beside accorg/ipblock)" "$ACCEPTS" 'HTTP 403' --fix
+# A project.json the script cannot read is a failure, never an empty list.
+BROKEN="$TMPROOT/broken.json"
+printf '{"version": 3,\n' >"$BROKEN"
+run_ci 'an unparseable project.json fails, naming it' 1 "$(beside actions/setup-node)" "$BROKEN" "$BROKEN"
+DUPKEY="$TMPROOT/dupkey.json"
+printf '{"version": 3, "version": 3, "toolchain": {"profiles": {"base": []}}}\n' >"$DUPKEY"
+run_ci 'a project.json with a duplicate key fails' 1 "$(beside actions/setup-node)" "$DUPKEY" 'duplicate key'
+V2="$TMPROOT/v2.json"
+sed 's/"version": 3/"version": 2/' "$ACCEPTS" >"$V2"
+run_ci 'a v2 project.json carrying the block fails' 1 "$(beside accorg/ipblock)" "$V2" 'action_pins'
+BADBLOCK="$TMPROOT/badblock.json"
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "action_pins": {"accepted_unverifiable": [{"org": "accorg"}]}}\n' >"$BADBLOCK"
+run_ci 'a block missing a field fails' 1 "$(beside accorg/ipblock)" "$BADBLOCK" 'accepted_by'
+# Local runs are as before: the 403 is an ordinary warning there.
+tmp="$(mktemp -d)"; mkdir -p "$tmp/.github/workflows"
+beside accorg/ipblock >"$tmp/.github/workflows/ci.yml"
+out="$(PIN_PROJECT_JSON="$ACCEPTS" PIN_RESOLVER="$REFUSE" bash "$SCRIPT" "$tmp/.github/workflows/ci.yml" 2>&1)"
+if [ $? -eq 0 ] && [[ "$out" == *"shape and comment are still enforced"* ]] && [[ "$out" != *"$ACCEPTED_LINE"* ]]; then
+  echo "  ok   accepted org: a local run warns as it always did"; PASS=$((PASS + 1))
+else
+  echo "  FAIL accepted org: a local run changed: $out"; FAIL=$((FAIL + 1))
+fi
+# One warning per repo@tag, however many lines repeat it.
+{
+  echo 'steps:'
+  for _ in 1 2 3; do echo "  - uses: accorg/ipblock@$GOOD_SHA # v7"; done
+} >"$tmp/.github/workflows/ci.yml"
+out="$(PIN_PROJECT_JSON="$ACCEPTS" PIN_RESOLVER="$REFUSE" bash "$SCRIPT" --require-resolution "$tmp/.github/workflows/ci.yml" 2>&1)"
+got=$?
+warnings=$(printf '%s\n' "$out" | grep -c "$ACCEPTED_LINE")
+if [ "$got" -eq 0 ] && [ "$warnings" -eq 1 ] && [[ "$out" == *"accepted as unverifiable"*"accorg/ipblock@v7"* ]]; then
+  echo "  ok   accepted org: a repeated refusal warns once, and the summary names it"; PASS=$((PASS + 1))
+else
+  echo "  FAIL accepted org: want exit 0 and 1 warning, got exit $got and $warnings: $out"; FAIL=$((FAIL + 1))
+fi
+# With PIN_PROJECT_JSON unset, the list is read from the git toplevel's
+# .skeleton/project.json.
+git -C "$tmp" init -q
+mkdir -p "$tmp/.skeleton"
+cp "$ACCEPTS" "$tmp/.skeleton/project.json"
+beside accorg/ipblock >"$tmp/.github/workflows/ci.yml"
+out="$(cd "$tmp" && env -u PIN_PROJECT_JSON PIN_RESOLVER="$REFUSE" bash "$SCRIPT" --require-resolution .github/workflows/ci.yml 2>&1)"
+if [ $? -eq 0 ] && [[ "$out" == *"$ACCEPTED_LINE"*".skeleton/project.json"* ]]; then
+  echo "  ok   accepted org: read from the repository's .skeleton/project.json by default"; PASS=$((PASS + 1))
+else
+  echo "  FAIL accepted org: the default project.json was not read: $out"; FAIL=$((FAIL + 1))
 fi
 rm -rf "$tmp"
 

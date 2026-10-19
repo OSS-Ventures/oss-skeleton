@@ -29,6 +29,17 @@
 #     the pin's SHA shape and comment still enforced, and when not one ref was
 #     compared it fails: the check is unavailable, not the pins sound.
 #
+# The one exception to "CI fails a refusal" is an org the project accepts as
+# unverifiable: `action_pins.accepted_unverifiable` in .skeleton/project.json,
+# read once at start through `.skeleton/render_pins.py --orgs`, which validates
+# it. Under --require-resolution, a plain 403 (never a rate limit) from a listed
+# org — the API owner, matched case-insensitively — warns once per repo@tag,
+# naming who accepted it and when, and is not counted by the "not one compared"
+# backstop. Its 401, 5xx, transport error, 404, invalid answer and rate limit
+# still fail, as for any org; --fix still fails; a local run is unchanged. A
+# project.json that cannot be read, or whose block does not validate, fails the
+# run before any file is checked.
+#
 # Usage: verify-action-pins.sh [--require-resolution] [--fix] [file ...]
 #
 #   With no files, every .github yaml git knows about — tracked or merely present —
@@ -48,6 +59,10 @@
 #   line, or a ref the API refused is reported for pinning by hand, and the run
 #   still fails while anything is left unfixed or unchecked. For a developer's
 #   tree; CI never passes it.
+#
+#   PIN_PROJECT_JSON names the project.json the accepted orgs are read from,
+#   instead of <git toplevel>/.skeleton/project.json; an absent file accepts none.
+#   The test script points it at its fixtures.
 #
 #   PIN_RESOLVER overrides how the GitHub API is asked: a command taking one API
 #   path (`repos/<owner/repo>/git/ref/tags/<tag>`, `repos/<owner/repo>/git/tags/<sha>`)
@@ -133,6 +148,38 @@ if [ ${#files[@]} -eq 0 ]; then
   exit 1
 fi
 
+# The orgs the project accepts as unverifiable, as parallel arrays (bash 3.2 has
+# no associative ones): the lowercased org, who accepted it, and when.
+# render_pins.py is the one validator and reader of the block; anything it
+# refuses fails here, since an unreadable list is not an empty one.
+PINS_READER="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/.skeleton/render_pins.py"
+if [ -n "${PIN_PROJECT_JSON:-}" ]; then
+  pins_source=$PIN_PROJECT_JSON
+  pins_file=$PIN_PROJECT_JSON
+else
+  pins_source=.skeleton/project.json
+  pins_file="$(git rev-parse --show-toplevel 2>/dev/null)/.skeleton/project.json"
+fi
+accepted_orgs=()
+accepted_by=()
+accepted_on=()
+accepted_size=0
+pins_list=""
+# An absent file is the reader's empty answer, given here without starting an
+# interpreter; anything present, a dangling link included, goes through it.
+if { [ -e "$pins_file" ] || [ -L "$pins_file" ]; } \
+  && ! pins_list=$(python3 -I "$PINS_READER" --orgs "$pins_file"); then
+  echo "verify-action-pins: cannot read action_pins.accepted_unverifiable from $pins_source — fix it, or run .skeleton/render validate --config $pins_source" >&2
+  exit 1
+fi
+while IFS=$'\t' read -r org who when; do
+  [ -n "$org" ] || continue
+  accepted_orgs[accepted_size]=$org
+  accepted_by[accepted_size]=$who
+  accepted_on[accepted_size]=$when
+  accepted_size=$((accepted_size + 1))
+done <<<"$pins_list"
+
 resolver_available=0
 if [ -n "${PIN_RESOLVER:-}" ]; then
   resolver_available=1
@@ -173,7 +220,10 @@ failure_kind() {
   status=$(printf '%s\n' "$1" | grep -oE 'HTTP [0-9]{3}' | head -1)
   case "${status#HTTP }" in
     404) echo missing ;;
-    '' | 401 | 403 | 5??) echo unaskable ;;
+    # A plain 403 is a refusal like the others, kept apart only because it is
+    # the one a project may accept for a listed org (accepted_for).
+    403) echo forbidden ;;
+    '' | 401 | 5??) echo unaskable ;;
     *) echo invalid ;;  # 400, 422, and any other answer: the API spoke
   esac
 }
@@ -198,7 +248,8 @@ failure_reason() {
 #   missing <why>     404: no such tag
 #   invalid <why>     400, 422, an answer that is not a tag on a commit, too deep
 #   limited <why>     a rate limit (429, or a 403 that says so): fails, never warns
-#   unaskable <why>   401, any other 403, 5xx, or no status (transport)
+#   forbidden <why>   any other 403: a refusal, as unaskable, but acceptable per org
+#   unaskable <why>   401, 5xx, or no status (transport)
 #
 # Only `git/ref/tags/<tag>` is asked, never `commits/<x>`: the commits endpoint
 # takes any committish, so a SHA, a short SHA or a branch "resolved" there. An
@@ -290,6 +341,38 @@ warn_once() {
   echo "warning: $2" >&2
 }
 
+# Refusals a listed org was accepted for, one per repo@tag, kept apart from the
+# warned set: the "not one compared" backstop counts only refusals nobody accepted.
+accepted_keys=()
+accepted_hits=0
+accepted_list=""
+
+# accepted_for <owner/repo> — prints "<who> on <date>" and succeeds when the
+# repo's owner is an org the project accepts as unverifiable.
+accepted_for() {
+  local owner i
+  owner=$(printf '%s' "${1%%/*}" | tr '[:upper:]' '[:lower:]')
+  for ((i = 0; i < accepted_size; i++)); do
+    if [ "${accepted_orgs[i]}" = "$owner" ]; then
+      printf '%s on %s' "${accepted_by[i]}" "${accepted_on[i]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# accept_once <repo@tag> <message>
+accept_once() {
+  local i
+  for ((i = 0; i < accepted_hits; i++)); do
+    [ "${accepted_keys[i]}" = "$1" ] && return
+  done
+  accepted_keys[accepted_hits]=$1
+  accepted_hits=$((accepted_hits + 1))
+  accepted_list="${accepted_list:+$accepted_list }$1"
+  echo "warning: $2" >&2
+}
+
 failures=0
 fail() {
   echo "FAIL $1" >&2
@@ -310,7 +393,7 @@ trim() {
 # check_comment <where> <repo> <sha> <comment> — the `# <tag>` beside a SHA pin
 # must name a tag on that commit.
 check_comment() {
-  local where=$1 repo=$2 ref=$3 comment=$4 apirepo
+  local where=$1 repo=$2 ref=$3 comment=$4 apirepo acceptance
   if ! printf '%s' "$comment" | grep -Eq "$TAG_NAME_RE" || [[ "$comment" == *..* ]]; then
     fail "$where: \`# $comment\` is not a tag name"
     return
@@ -340,8 +423,15 @@ check_comment() {
     # --require-resolution (CI) every pin must be compared, as it always was, since a
     # blocked org's fork network can host an impostor SHA nobody compared; and under
     # --fix, which promises a tree it has checked.
-    unaskable)
-      if [ "$fix" -eq 1 ] || [ "$require_resolution" -eq 1 ]; then
+    #
+    # Under --require-resolution a plain 403 from an org the project accepts as
+    # unverifiable warns instead, naming the acceptance: that org's refusal is a
+    # risk a person signed for in project.json, not a check that went down.
+    unaskable | forbidden)
+      if [ "$fix" -eq 0 ] && [ "$require_resolution" -eq 1 ] && [ "$lookup_kind" = forbidden ] \
+        && acceptance=$(accepted_for "$apirepo"); then
+        accept_once "$apirepo@$comment" "$where: $apirepo@$comment could not be checked — $lookup_out; accepted as unverifiable by $acceptance — $pins_source"
+      elif [ "$fix" -eq 1 ] || [ "$require_resolution" -eq 1 ]; then
         fail "$where: $apirepo@$comment could not be checked — $lookup_out"
       else
         warn_once "$apirepo@$comment" "$where: $apirepo@$comment could not be checked — $lookup_out; the pin's shape and comment are still enforced"
@@ -531,6 +621,7 @@ summary=""
 if [ "$resolver_available" -eq 1 ]; then
   summary="; $compared compared against their tag"
   [ -z "$unverified" ] || summary="$summary; unverified (shape and comment still enforced): $unverified"
+  [ -z "$accepted_list" ] || summary="$summary; accepted as unverifiable ($pins_source): $accepted_list"
 fi
 [ "$fixed" -eq 0 ] || summary="$summary; $fixed pinned by --fix"
 
