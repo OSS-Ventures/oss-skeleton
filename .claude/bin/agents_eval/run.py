@@ -154,6 +154,14 @@ def codex_preflight(fixture, env):
     return got
 
 
+def kill_group(pid, sig):
+    """Signal a process group that may already be gone: Linux answers ESRCH, macOS EPERM once every member has exited."""
+    try:
+        os.killpg(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def run_proc(cmd, cwd, env, timeout):
     """-> (stdout, stderr, returncode). A timeout kills the whole process group: SIGTERM, a grace, SIGKILL."""
     p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -164,23 +172,17 @@ def run_proc(cmd, cwd, env, timeout):
     except subprocess.TimeoutExpired:
         pass
     except BaseException:  # SIGTERM or Ctrl-C unwinding the driver must not orphan the client
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        kill_group(p.pid, signal.SIGKILL)
         raise
     out, done = "", False
     try:  # a SIGTERM landing in the grace wait must not skip the SIGKILL
-        os.killpg(p.pid, signal.SIGTERM)
+        kill_group(p.pid, signal.SIGTERM)
         out, _ = p.communicate(timeout=KILL_GRACE)
         done = True
-    except (ProcessLookupError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
         pass
     finally:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        kill_group(p.pid, signal.SIGKILL)
     if not done:
         try:
             out, _ = p.communicate(timeout=10)

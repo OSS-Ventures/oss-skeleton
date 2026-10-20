@@ -502,6 +502,19 @@ out, err, rc = ae.run_proc(["sh", "-c", "trap '' TERM; (trap '' TERM; sleep 300)
 check("SIGKILL follows a SIGTERM that is ignored", rc == 124 and time.time() - t0 < 25)
 out, err, rc = ae.run_proc(["sh", "-c", "echo fine"], TMP, dict(os.environ), 5)
 check("a quick process returns its output", rc == 0 and out.strip() == "fine")
+# macOS answers killpg with EPERM, not ESRCH, once every member of the group has exited.
+real_killpg = os.killpg
+def killpg_then_eperm(pgid, sig):
+    real_killpg(pgid, sig)
+    raise PermissionError(1, "Operation not permitted")
+os.killpg = killpg_then_eperm
+try:
+    out, err, rc = ae.run_proc(["sh", "-c", "sleep 300"], TMP, dict(os.environ), 1)
+    check("a timeout whose group killpg answers with EPERM still returns 124", rc == 124)
+except PermissionError:
+    check("a timeout whose group killpg answers with EPERM still returns 124", False)
+finally:
+    os.killpg = real_killpg
 
 # --- run_client sees a scrubbed environment (stub prints its env)
 os.environ.update({**poison, "ANTHROPIC_API_KEY": "ak", "CLAUDE_CODE_FOO": "1"})
