@@ -46,9 +46,19 @@ is not a run. Only then does it write the receipt the plan gate reads, at
 `.codex-runs/receipts/<thread-id>`: thread id, kind, `cwd`, branch, `HEAD`, a
 hash of the prompt, and a finish time.
 
-`review` shells to `codex exec review --json <scope>` with no prompt argument.
-`ask` shells to `codex exec --json --sandbox read-only` with the prompt. The
-asymmetry is the CLI's, not ours — see the table.
+`review` shells to `codex exec review --json -c 'sandbox_mode="read-only"' <scope>`
+with no prompt argument. `ask` shells to `codex exec --json --sandbox read-only`
+with the prompt. Both are read-only; the two spellings are the CLI's, not ours —
+see the table.
+
+**A run codex-run launches never launches another.** Codex discovers the repo's
+skills on its own, in every run, including the reviewer; a skill that calls
+`codex-run` would have Codex launch itself, and a reviewer that could write
+would edit the tree it reviews. So every run carries `CODEX_RUN_ACTIVE=1`, and
+`review`, `ask` and `challenge` refuse to start while it is set; `check` still
+answers, for `make doctor`. Whether the variable reaches Codex's own shell
+commands is Codex's `shell_environment_policy`; the read-only sandbox holds
+either way.
 
 ## Why the launcher exists — the traps
 
@@ -59,6 +69,7 @@ asymmetry is the CLI's, not ours — see the table.
 | A prompt-only `codex exec review "<instructions>"` | Accepted, and silently an unscoped `Custom` target — the free-form path with no diff scope |
 | `--output-schema` on a review | Accepted and **ignored** (openai/codex#38545). Output is prose. Do not write a parser expecting JSON |
 | `codex exec review --sandbox read-only` | `error: unexpected argument '--sandbox' found`. Review takes its sandbox from config; only `codex exec` accepts the flag |
+| `codex exec review` with no sandbox setting | Inherits `.codex/config.toml`'s `workspace-write`: the reviewer can, and did, edit the tree it reviewed. `-c 'sandbox_mode="read-only"'` is the form review accepts |
 | `-o FILE` to get the thread id | `-o` holds only the final message. The id needs `--json` |
 
 Review output is prose: `[P1] summary — path:line` blocks with a paragraph each.
@@ -168,10 +179,12 @@ Claude Code's, and nothing in `.codex/` stands in for them. `codex exec` itself 
 either side: `.codex/config.toml` sets `sandbox_mode = "workspace-write"`, so a
 bare prefix would authorise a write-capable session on any prompt, and would also
 cover `--dangerously-bypass-approvals-and-sandbox`. The read-only guarantee for
-`ask` lives inside `codex-run`, where a permission prefix cannot reach. Verified
-behaviourally, since a rollout's `session_meta` does not record the sandbox
-policy: an `ask` told to write a file answered *"Denied: the read-only sandbox
-blocked the write"*.
+`ask` and `review` lives inside `codex-run`, where a permission prefix cannot reach. Verified
+for `ask` behaviourally: an `ask` told to write a file answered *"Denied: the
+read-only sandbox blocked the write"*. Verified for `review` from its rollout
+under `~/.codex/sessions`, whose turn context records the effective sandbox: on
+0.160.1 a `codex-run review` recorded `"sandbox_policy":{"type":"read-only"}`,
+where the reviews launched before the override recorded `workspace-write`.
 
 ## The version floor
 
