@@ -488,6 +488,50 @@ ap_add("date-not-string", AP0 + ".accepted_on: must be a string", ap(ap_entry(ac
 ap_add("list-null", "action_pins.accepted_unverifiable: must be a list",
        dict(base(), action_pins={"accepted_unverifiable": None}), dict(base(), action_pins={"accepted_unverifiable": []}))
 
+# --- features: every refusal beside the nearest config that must keep validating ----
+# The slugs, their order, revs and requires come from the real catalogue: regenerate after it changes.
+CATALOGUE = json.load(open(os.path.join(root, "..", "catalogue.json"), encoding="utf-8"))["modules"]
+def ft(**changes):
+    block = {slug: {"on": True, "rev": m["rev"]} for slug, m in CATALOGUE.items()}
+    for slug, entry in changes.items():
+        if entry is None:
+            del block[slug]
+        else:
+            block[slug] = entry
+    return dict(base(), features=block)
+def ft_add(rule, frag, bad, good):
+    add("features-" + rule, frag, bad, good)
+FIRST = next(iter(CATALOGUE))
+REV = CATALOGUE[FIRST]["rev"]
+ft_add("not-object", "features: must be an object of modules, or absent", dict(base(), features=[]), ft())
+ft_add("unknown-slug", "features.delta: unknown module `delta`: not in the catalogue", ft(delta={"on": True, "rev": 1}), ft())
+ft_add("core", "features.core: `core` is never a choice: it is always on", ft(core={"on": True, "rev": 1}), ft())
+ft_add("partial", "features: names some modules but not all",
+       dict(base(), features={FIRST: {"on": True, "rev": REV}}), ft())
+DEP_SLUG, DEP = next((s, m["requires"][0]) for s, m in CATALOGUE.items() if m["requires"])
+def needing(dep):
+    found = {dep}
+    while True:
+        more = {s for s, m in CATALOGUE.items() if set(m["requires"]) & found} - found
+        if not more:
+            return found
+        found |= more
+ft_add("missing-dependency",
+       "features.%s: `%s` requires `%s`, which is off" % (DEP_SLUG, DEP_SLUG, DEP),
+       ft(**{DEP: {"on": False, "rev": CATALOGUE[DEP]["rev"]}}),
+       ft(**{s: {"on": False, "rev": CATALOGUE[s]["rev"]} for s in needing(DEP)}))
+ft_add("rev-ahead", "features.%s.rev: rev %d is ahead of the catalogue's %d" % (FIRST, REV + 1, REV),
+       ft(**{FIRST: {"on": True, "rev": REV + 1}}), ft(**{FIRST: {"on": True, "rev": REV}}))
+ft_add("entry-not-object", "features.%s: must be an object" % FIRST, ft(**{FIRST: True}), ft())
+ft_add("entry-unknown-key", "features.%s: unknown key `default`" % FIRST,
+       ft(**{FIRST: {"on": True, "rev": REV, "default": True}}), ft())
+ft_add("on-missing", "features.%s: `on` is required" % FIRST, ft(**{FIRST: {"rev": REV}}), ft())
+ft_add("on-not-bool", "features.%s.on: must be true or false" % FIRST, ft(**{FIRST: {"on": "yes", "rev": REV}}), ft())
+ft_add("rev-missing", "features.%s: `rev` is required" % FIRST, ft(**{FIRST: {"on": True}}), ft())
+ft_add("rev-zero", "features.%s.rev: must be an integer of at least 1" % FIRST, ft(**{FIRST: {"on": True, "rev": 0}}), ft())
+ft_add("rev-bool", "features.%s.rev: must be an integer of at least 1" % FIRST, ft(**{FIRST: {"on": True, "rev": True}}), ft())
+ft_add("rev-string", "features.%s.rev: must be an integer of at least 1" % FIRST, ft(**{FIRST: {"on": True, "rev": "1"}}), ft())
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

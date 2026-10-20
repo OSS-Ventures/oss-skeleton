@@ -8,7 +8,8 @@ paths:
 
 # Terraform — path rule
 
-The skeleton's, replaced by every sync. `AGENTS.md` § Infrastructure holds the
+The skeleton's, replaced by every sync. The ownership table, the command table
+and the unmanaged exceptions are here. `AGENTS.md` § Infrastructure holds the
 safety rules every task carries; this file is the detail for working on the
 infrastructure itself. The reasons are in `docs/terraform.md`.
 
@@ -20,7 +21,11 @@ infrastructure itself. The reasons are in `docs/terraform.md`.
 | **CI** | The artifact only: build the image, push it, point the existing resource at the new tag |
 
 Nothing else. A pipeline that *creates* or *reconfigures* a resource has taken
-over Terraform's job. A deploy workflow's own rules are in
+over Terraform's job, whether it runs on GitHub, GitLab, Cloud Build or a deploy
+script. Infrastructure here means compute, jobs and schedules, registries,
+buckets, databases, secret *containers*, networking, IAM, DNS and alerting: if it
+exists in the cloud and nobody can point to the file that declares it, that is a
+bug, not a shortcut. A deploy workflow's own rules are in
 `.claude/rules/skeleton-github.md`.
 
 ## Never mutate a managed resource imperatively
@@ -73,7 +78,8 @@ reaps cleartext plans: `docs/terraform.md`.
 
 ## Drift and exceptions
 
-Drift is reported, never applied away (the rule: `AGENTS.md` § Infrastructure) — the reason it drifted
+Drift — a plan showing changes nobody made — is reported with the diff, never
+applied away (the rule: `AGENTS.md` § Infrastructure); the reason it drifted
 usually matters more than the drift.
 
 Anything deliberately left unmanaged is named in the infrastructure doc

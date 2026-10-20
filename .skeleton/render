@@ -50,6 +50,7 @@ no key anywhere that this header does not list:
       "shards": [{"name": "<name>", "targets": ["<target>", ...]}, ...]   optional
       "preview": {...}                         optional
       "action_pins": {...}                     optional
+      "features": {...}                        optional
     }
 
 `runs_on` is the runner label of every job of gate.yml, one of RUNS_ON_LABELS
@@ -75,6 +76,14 @@ unverifiable rather than failed —
 
 Its schema, and the one reader the verifier runs (`render_pins.py --orgs`),
 live in render_pins.py, loaded the same way.
+
+`features` is validated and never rendered: the modules this project turned on
+or off, against .skeleton/catalogue.json —
+
+    "features": {"<slug>": {"on": true|false, "rev": <n>}, ...}
+
+every module or none, absent meaning every module on. Its rules live in
+render_features.py, loaded the same way; `.skeleton/features` is its CLI.
 
 ROLES names the roles a template can place, ROLE_PROFILES the profiles each
 renders, in order: the one role, `gate`, renders `base` followed by `gate` —
@@ -136,7 +145,7 @@ line per dropped key on stderr, exit 0. It is an envelope migration: from v1
 the top-level `command_permissions` and the profiles `implementer`, `opencode`
 and `referee` are dropped whatever they hold, `version` becomes 3, and the
 remainder must then validate as v3 — so a malformed `base` or `gate`, an
-unknown key, a cache in `base` or `gate`, `runs_on`, `shards`, `preview` or `action_pins` in a file that
+unknown key, a cache in `base` or `gate`, `runs_on`, `shards`, `preview`, `action_pins` or `features` in a file that
 predates them, NaN, a duplicate key or any other version exits 2 naming the
 JSON path and the rule, with nothing on stdout. A v3 file that validates comes
 back byte for byte with an empty stderr; one that does not exits 2.
@@ -220,7 +229,7 @@ ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
 
-TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "preview", "action_pins")
+TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "preview", "action_pins", "features")
 RUN_STEP_KEYS = ("run", "cwd", "name", "packages_token")
 USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
 FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
@@ -488,8 +497,8 @@ def _check_version(data, path):
 def validate_config(data, path):
     """Schema v3, as the header states it; returns the read-only profiles, runner and shards.
 
-    The optional `preview` and `action_pins` blocks are validated by render_preview.py and
-    render_pins.py and never rendered."""
+    The optional `preview`, `action_pins` and `features` blocks are validated by render_preview.py,
+    render_pins.py and render_features.py and never rendered."""
     if not isinstance(data, dict):
         _fail(path, "(top level)", "must be an object")
     _check_version(data, path)
@@ -503,6 +512,8 @@ def validate_config(data, path):
         PREVIEW.validate_preview(data["preview"], path)
     if PINS.BLOCK in data:
         PINS.validate_action_pins(data[PINS.BLOCK], path)
+    if FEATURES.BLOCK in data:
+        FEATURES.validate_features(data[FEATURES.BLOCK], path)
     packages_token = any(step.get("packages_token") for steps in profiles.values() for step in steps)
     return types.MappingProxyType({"profiles": profiles, "runs_on": runs_on, "shards": shards,
                                    "packages_token": packages_token})
@@ -544,8 +555,9 @@ GATE = _load_sibling("render_gate")
 CACHE = _load_sibling("render_cache")
 PREVIEW = _load_sibling("render_preview")
 PINS = _load_sibling("render_pins")
+FEATURES = _load_sibling("render_features")
 # The top-level keys a v1 or v2 file predates: refused there, so a migration never invents them.
-V3_TOP_KEYS = GATE.V3_TOP_KEYS + ("preview", PINS.BLOCK)
+V3_TOP_KEYS = GATE.V3_TOP_KEYS + ("preview", PINS.BLOCK, FEATURES.BLOCK)
 
 
 def role_steps(config, role):

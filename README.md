@@ -91,7 +91,7 @@ agents [agents.md](https://agents.md) lists. The guards are not portable:
 | Any other `AGENTS.md` reader | Rules and Git hooks |
 | Anything else, Grok included | Git hooks, which Git enforces itself |
 
-`AGENTS.md` § Which agents this supports has the detail.
+`docs/instructions.md` § Which agents get what has the detail.
 
 ## What is here
 

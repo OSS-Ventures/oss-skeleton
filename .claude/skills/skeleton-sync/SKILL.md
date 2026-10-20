@@ -1,0 +1,172 @@
+---
+name: skeleton-sync
+description: Import oss-skeleton into a project, or update a project to the skeleton's latest, choosing which modules of the feature catalogue it takes. Shows every module's card in plain French on one review screen with its pre-filled answer, asks only about the modules the human wants to review, checks the selection's dependencies, previews exactly what the sync would write, withhold, retire and remove from settings, and runs the real sync only after the human's explicit consent. Use when the user types /skeleton-sync, or asks to import, port, sync or update the skeleton into a project, or to turn a skeleton module on or off. Never applies anything without consent.
+---
+
+# Skeleton sync
+
+From a skeleton checkout to a synced project, with the human choosing the modules. **Nothing is written inside the project or the skeleton checkout before step 9**, and step 9 is the sync itself, run only after the human said yes at step 8. Every earlier step reads, or writes to a scratch file outside both trees.
+
+`AGENTS.md` § Port the skeleton into a project and `docs/sync.md` own the rules of a sync (what it writes, refuses and never touches); this skill drives it and restates none of them. Where they disagree with this file, they win.
+
+**Everything the human reads is plain French**: the review screen, every question, the preview summary, the consent question and the report. The cards come from the catalogue already written in French; show them as the CLI rendered them, never reworded.
+
+## The seams this skill uses, and nothing else
+
+- `.skeleton/features questions --project DIR --format json`
+- `.skeleton/features check --answers A`
+- every `features` call takes `--config P` (the project's `.skeleton/project.json`) and `--catalogue C` (default: beside the script, the skeleton's own)
+- `.skeleton/sync --preview --features-from A [--retire module-<slug>]… <project>` — writes nothing
+- `.skeleton/sync --features-from A [--retire module-<slug>]… <project>` — the real sync
+
+No other subcommand, no other flag. `apply` is the sync's business, not this skill's.
+
+## Who does what
+
+| Step | What | Writes |
+| ---- | ---- | ------ |
+| 1 | Locate the skeleton checkout and the project | nothing |
+| 2 | Read the questions | nothing |
+| 3 | One review screen | nothing |
+| 4 | Ask about the modules to review | nothing |
+| 5 | Write the answers | the scratch file only |
+| 6 | Check the selection | nothing |
+| 7 | Preview the sync | nothing (`--preview`) |
+| 8 | Explicit consent | nothing |
+| 9 | The real sync | the project, through the sync |
+| 10 | Report | nothing |
+
+## 1. Locate `$SK` and `$P`
+
+```bash
+SK=$(git rev-parse --show-toplevel)          # the skeleton checkout: the one holding .skeleton/features
+P=$(cd "<project argument>" && pwd)          # the project, as an absolute path
+test -x "$SK/.skeleton/features" && test -x "$SK/.skeleton/sync"
+test "$SK" != "$P"
+git -C "$P" status --porcelain                # must print nothing
+```
+
+- `$SK` is the checkout this session runs in when it holds `.skeleton/features`. Otherwise ask the human where the skeleton checkout is (« Où se trouve la copie du squelette ? ») — never clone one yourself.
+- `$P` is the argument of `/skeleton-sync`. With no argument, ask for it (« Quel projet synchroniser ? »).
+- **A dirty project stops here**: the sync refuses a dirty tree, and the preview would lie. Tell the human (« Le projet a des modifications non validées : validez-les ou mettez-les de côté, puis relancez. ») and stop. Never stash, commit or clean it yourself.
+- Pull the skeleton only if the human asks; say which commit `$SK` is on (`git -C "$SK" log -1 --oneline`).
+
+Scratch space: the session scratchpad directory, or `mktemp -d` when there is none. **Never a path inside `$P` or `$SK`.**
+
+```bash
+SCRATCH=<the session scratchpad directory>    # or: SCRATCH=$(mktemp -d)
+A=$SCRATCH/skeleton-sync-answers.json
+```
+
+## 2. Read the questions
+
+```bash
+"$SK/.skeleton/features" questions --project "$P" --config "$P/.skeleton/project.json" --format json
+```
+
+For each module the JSON gives its slug, its rendered card, the pre-filled answer, the signal behind it, and its status: `nouveau` (no stored answer), `sens changé` (the stored `rev` is behind the catalogue's) or `inchangé`. A project with no `.skeleton/project.json` yet has every module `nouveau`. If the command fails, show its stderr to the human as is and stop.
+
+## 3. One review screen
+
+One message, every module, in catalogue order. For each, the card exactly as rendered — its labels are:
+
+```
+<name_fr>
+C'est quoi : …
+Ce que ça installe : …
+Au quotidien : …
+Si vous dites non : …
+Coût : … · Bénéfice : …
+Recommandé : oui|non, …
+Nécessite le module …                 (only when it has a dependency)
+Aujourd'hui : oui|non|inconnu (…)     (only with a pre-fill)
+```
+
+then two lines of your own:
+
+```
+Réponse proposée : Oui | Non
+Statut : nouveau | sens changé | inchangé
+```
+
+Open the screen with one sentence saying the socle is always installed and is not asked, and close it with the count of modules per status. Then one `AskUserQuestion`, a single question (« Ces réponses vous conviennent-elles ? »), with two options:
+
+- « Tout confirmer » — every proposed answer stands; go to step 5.
+- « Revoir des modules » — go to step 4.
+
+## 4. Ask about the modules to review
+
+**The modules to review** are the ones the human names (in the free-text answer, or in a reply when asked « Lesquels voulez-vous revoir ? »); if they name none, the `nouveau` and `sens changé` ones. No other module is asked: its proposed answer stands.
+
+`AskUserQuestion`, **at most 4 questions per call**, as many calls as needed. Each question:
+
+- **question**: the card's `name_fr`, then its `C'est quoi` lead in one line — the full card was already on the review screen;
+- **header**: the slug, cut to 12 characters;
+- **options, the recommended one first**: « Oui (recommandé) » then « Non » for a module recommended on; « Non (recommandé) » then « Oui » for one recommended off. Each option's description is one short French line: what saying it changes in this project.
+- single choice, never multi-select.
+
+## 5. Write the answers
+
+Write `$A` — every module, the proposed answer unless step 4 changed it:
+
+```json
+{"pipeline": true, "conventions": true, "previews": false}
+```
+
+Shortened here: the real file holds one key per catalogue slug, a boolean each, and no `core`. If `features check` refuses the shape, its message names the expected one: follow it. The file is scratch: it never goes inside `$P` or `$SK`, and it is not committed anywhere.
+
+## 6. Check the selection
+
+```bash
+"$SK/.skeleton/features" check --answers "$A" --config "$P/.skeleton/project.json"
+```
+
+- **Exit 0**: go to step 7.
+- **A dependency refusal** names two modules (e.g. « « maestro » nécessite « pipeline », désactivé : activez pipeline ou désactivez maestro. »). Show the message, then **re-ask only those two modules**, in one `AskUserQuestion` call, with step 4's format. Rewrite `$A`, check again. Never resolve it yourself by flipping an answer.
+- **Any other refusal**: show it as is, and stop.
+
+## 7. Preview — nothing written
+
+```bash
+"$SK/.skeleton/sync" --preview --features-from "$A" "$P"
+"$SK/.skeleton/sync" --preview --features-from "$A" --retire module-<slug> "$P"   # once consented, below
+```
+
+Summarise its output in French, under four headings, each with its list or « aucun » written out:
+
+- **Fichiers écrits ou mis à jour**
+- **Fichiers retenus** (modules désactivés : livrés mais pas chargés)
+- **Fichiers retirés** (supprimés du projet)
+- **Entrées retirées de `.claude/settings.json`**
+
+Then anything the preview refused or warned about, verbatim.
+
+**Turning a module off.** For every module answered « Non » whose active files are present in `$P`, the preview lists those files and asks for `--retire module-<slug>`. Show the files, and ask (one question per module, at most 4 per call): « Désactiver <name_fr> retire ces fichiers du projet. On continue ? », options « Retirer les fichiers » / « Garder le module ». « Garder le module » sets its answer back to on: rewrite `$A` and go back to step 6. « Retirer les fichiers » adds `--retire module-<slug>` to both the preview and the real sync; run the preview again with it.
+
+- **An edited active file** makes the sync refuse to turn its module off. Say which file, and offer only « Garder le module ». Never edit, move or delete the file yourself.
+- **Seeded and merged files are never deleted**, and nothing here asks to: the only retire ever passed is `--retire module-<slug>`, only for a module the human turned off, only after « Retirer les fichiers ».
+
+## 8. Explicit consent
+
+`AskUserQuestion`: « Appliquer cette synchronisation au projet ? », options « Appliquer » / « Annuler ». Only « Appliquer » goes on. « Annuler », silence or anything else ends the run with nothing applied — say so (« Rien n'a été appliqué. »). A consent given before the last preview does not count: if `$A` or the modules retired changed since, preview again and ask again.
+
+## 9. The real sync
+
+The exact arguments of the last preview, without `--preview`:
+
+```bash
+"$SK/.skeleton/sync" --features-from "$A" [--retire module-<slug>]… "$P"
+```
+
+If it refuses, show its output as is and stop: the sync writes nothing when it refuses. Never retry with other flags to get past a refusal.
+
+## 10. Report
+
+In French, short:
+
+- the modules on and off, and which changed from before;
+- what the sync wrote, withheld, retired and removed from settings — its own output, not the preview's;
+- anything the sync printed for the human to act on (a seeded file to compare by hand, a § Project field to fill), listed;
+- the next step: « Relisez `git diff` dans le projet, puis validez sur une branche. » The skill never commits, branches or pushes in `$P`.
+
+The scratch file stays in the scratchpad: it is outside both trees, and nothing commits it.

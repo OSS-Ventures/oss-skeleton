@@ -31,9 +31,10 @@ the app untouched; a preview page standing in for the integration is exactly the
 outcome this shape exists to prevent.
 
 Nothing here replaces the pipeline. The ordinary review cycle, the gate and the
-80% floor still bind (`AGENTS.md` § Review cycle, § Gate, § TDD), and the stop in
-§1 is not a plan challenge and does not stand in for one
-(`AGENTS.md` § Plan challenge).
+80% floor still bind (`AGENTS.md` § Review cycle, § Gate, § TDD). The stop in §1
+is step 1's sign-off arriving where the facts are, not a second gate, and it
+replaces nothing: where the project runs a plan challenge, the stop does not stand
+in for it, and where it does not, the stop is not one.
 
 ## Prerequisites — what the target project must already have
 

@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""The tested module profiles of the feature catalogue, run for real.
+
+    catalogue-profiles [<profile>...]       run them, every one when none is named
+    catalogue-profiles --list [--catalogue C]
+                                            print each profile: its name, then
+                                            the modules it turns on
+    catalogue-profiles --one <name> <answers> <dir>
+                                            one profile; what the run launches
+
+The profiles are read off .skeleton/catalogue.json: every module on (`all`),
+the catalogue's defaults (`defaults`), core alone (`core`), and each optional
+module with the modules it requires, transitively (named after the module),
+then the defaults again as `template-copy`: a project that starts as this
+checkout's tracked files, as a template copy does, rather than empty.
+
+Each profile is a fresh git project the real .skeleton/sync fills from this
+checkout with `--features-from <answers>`, then that project's own
+`make harness` and `make doctor`. The profiles run one after another, each
+through run-parallel: every harness is already parallel inside, and running
+them all at once ran the host out of processes, failing suites at random. After them, for each profile, the lines of its composed
+AGENTS.md that still name a module it turned off are printed: a review
+artifact, never a failure.
+
+Only in oss-skeleton's own checkout (is-skeleton), and clean, since the sync
+refuses a dirty skeleton. Outside `make harness`: it runs that harness once
+per profile. Exit 0 when every profile passed, 1 when one failed, 2 on a
+refusal.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+CATALOGUE = os.path.join(ROOT, ".skeleton", "catalogue.json")
+SYNC = os.path.join(ROOT, ".skeleton", "sync")
+CORE = "core"
+# What an outer make hands down, and what the project's Makefile reads, kept
+# out of each profile's make: it must run as a developer's would.
+SCRUBBED_ENV = ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL", "MAKEOVERRIDES",
+                "PARALLEL", "DOCTOR_HOOK", "profiles")
+# The composed AGENTS.md's stub for an off module names it on purpose.
+STUB_LINE = "Off in this project: module"
+# The profile that starts as `gh repo create --template` does: this checkout's
+# tracked files, committed, before the sync.
+TEMPLATE = "template-copy"
+GIT_QUIET = ["-c", "user.name=catalogue-profiles", "-c", "user.email=catalogue-profiles@invalid",
+             "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+
+
+def refuse(message):
+    print("catalogue-profiles: " + message, file=sys.stderr)
+    sys.exit(2)
+
+
+def load_modules(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            modules = json.load(f)["modules"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        refuse(f"cannot read the modules of {path}: {e}")
+    if not isinstance(modules, dict):
+        refuse(f"{path}: modules is not an object")
+    return modules
+
+
+def closure(slug, modules, seen=None):
+    """The module and every module it requires, transitively; core never counts."""
+    seen = set() if seen is None else seen
+    if slug == CORE or slug in seen:
+        return seen
+    if slug not in modules:
+        refuse(f"a module requires {slug!r}, which the catalogue does not hold")
+    seen.add(slug)
+    for needed in modules[slug].get("requires", []):
+        closure(needed, modules, seen)
+    return seen
+
+
+def is_default(module):
+    return bool(module.get("default", module.get("recommande", False)))
+
+
+def profiles(modules):
+    """[(name, on)], `on` the optional modules a profile turns on."""
+    optional = sorted(s for s in modules if s != CORE)
+    found = [
+        ("all", set(optional)),
+        ("defaults", {s for s in optional if is_default(modules[s])}),
+        ("core", set()),
+    ]
+    found += [(slug, closure(slug, modules)) for slug in optional]
+    # The defaults again, synced into a template copy rather than an empty
+    # directory: its AGENTS.md is this checkout's, § Project tagged.
+    found.append((TEMPLATE, found[1][1]))
+    return found
+
+
+def answers(on, modules):
+    """The answers file `--features-from` reads: every optional slug, on or off."""
+    return {s: s in on for s in sorted(modules) if s != CORE}
+
+
+def clean_env():
+    return {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
+
+
+def run(cmd, cwd):
+    proc = subprocess.run(cmd, cwd=cwd, env=clean_env(), stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True)
+    return proc.returncode, proc.stdout
+
+
+def review_lines(agents, off):
+    """Lines of the composed AGENTS.md naming an off module, stubs left out."""
+    if not off or not os.path.isfile(agents):
+        return []
+    pattern = re.compile(r"(?<![\w-])(" + "|".join(re.escape(s) for s in sorted(off)) + r")(?![\w-])")
+    found = []
+    with open(agents, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            if STUB_LINE not in line and pattern.search(line):
+                found.append(f"AGENTS.md:{n}: {line.rstrip()}")
+    return found
+
+
+def one(name, answers_path, project):
+    """Sync one fresh project, then its harness and doctor. Exit 0 when all pass."""
+    with open(answers_path, encoding="utf-8") as f:
+        chosen = json.load(f)
+    os.makedirs(project)
+    steps = [("git init", ["git", *GIT_QUIET, "init", "-q", "."])]
+    if name == TEMPLATE:
+        quiet = " ".join(GIT_QUIET)
+        steps.append(("template copy", ["sh", "-c", f"git -C {shlex.quote(ROOT)} archive HEAD | tar -xf - "
+                                        f"&& git {quiet} add -A && git {quiet} commit -qm template"]))
+    # A template copy holds every module's files: turning one off deletes them,
+    # which the sync does only on --retire module-<slug>, the answer a human gives.
+    retire = [a for s, on in sorted(chosen.items()) if not on for a in ("--retire", f"module-{s}")] if name == TEMPLATE else []
+    steps += [
+        ("sync", [SYNC, "--features-from", answers_path, *retire, project]),
+        ("commit the sync", ["sh", "-c", "git " + " ".join(GIT_QUIET) + " add -A && git "
+                             + " ".join(GIT_QUIET) + " commit -qm sync"]),
+        ("hooks path", ["git", "config", "core.hooksPath", ".githooks"]),
+        ("make harness", ["make", "--no-print-directory", "harness"]),
+        ("make doctor", ["make", "--no-print-directory", "doctor"]),
+    ]
+    failed = []
+    for label, cmd in steps:
+        rc, out = run(cmd, project)
+        print(f"--- {name}: {label} (exit {rc})")
+        print(out.rstrip())
+        if rc != 0:
+            failed.append(label)
+            if label not in ("make harness", "make doctor"):
+                break
+    off = {s for s, on in chosen.items() if not on}
+    with open(project + ".review", "w", encoding="utf-8") as f:
+        f.writelines(line + "\n" for line in review_lines(os.path.join(project, "AGENTS.md"), off))
+    if failed:
+        print(f"profile {name} failed: {', '.join(failed)}")
+        return 1
+    return 0
+
+
+def run_all(names):
+    if subprocess.run(["bash", os.path.join(HERE, "is-skeleton"), ROOT]).returncode != 0:
+        refuse("runs in oss-skeleton's own checkout only: it syncs this checkout into fresh projects")
+    for path in (CATALOGUE, SYNC):
+        if not os.path.isfile(path):
+            refuse(f"{os.path.relpath(path, ROOT)} is missing")
+    dirty = subprocess.run(["git", "-C", ROOT, "status", "--porcelain"], stdout=subprocess.PIPE,
+                           text=True).stdout
+    if dirty.strip():
+        refuse("this checkout has uncommitted changes, and .skeleton/sync refuses a dirty skeleton: commit first")
+    modules = load_modules(CATALOGUE)
+    chosen = profiles(modules)
+    unknown = [n for n in names if n not in {p for p, _ in chosen}]
+    if unknown:
+        refuse(f"no profile named {', '.join(unknown)}: --list names them")
+    if names:
+        chosen = [(p, on) for p, on in chosen if p in names]
+    work = tempfile.mkdtemp(prefix="catalogue-profiles.")
+    commands = []
+    for name, on in chosen:
+        answers_path = os.path.join(work, name + ".answers.json")
+        with open(answers_path, "w", encoding="utf-8") as f:
+            json.dump(answers(on, modules), f, indent=2, sort_keys=True)
+        commands.append(shlex.join(["python3", "-I", os.path.abspath(__file__), "--one", name,
+                                    answers_path, os.path.join(work, name)]))
+    rc = 0
+    for command in commands:
+        rc |= subprocess.run(["bash", os.path.join(HERE, "run-parallel"), command], env=clean_env()).returncode
+    for name, _ in chosen:
+        review = os.path.join(work, name + ".review")
+        lines = open(review, encoding="utf-8").read().splitlines() if os.path.isfile(review) else []
+        print(f"review {name}: {len(lines)} line(s) of AGENTS.md still name a module it turned off")
+        for line in lines:
+            print(f"  {line}")
+    if rc == 0:
+        shutil.rmtree(work, ignore_errors=True)
+    else:
+        print(f"catalogue-profiles: a profile failed; its project is kept under {work}")
+    return 0 if rc == 0 else 1
+
+
+def main(argv):
+    if argv[:1] == ["--one"]:
+        if len(argv) != 4:
+            refuse("usage: --one <name> <answers> <dir>")
+        return one(*argv[1:])
+    if argv[:1] == ["--list"]:
+        rest = argv[1:]
+        path = CATALOGUE
+        if rest[:1] == ["--catalogue"] and len(rest) == 2:
+            path = rest[1]
+        elif rest:
+            refuse("usage: --list [--catalogue C]")
+        for name, on in profiles(load_modules(path)):
+            print(" ".join([name, CORE, *sorted(on)]))
+        return 0
+    if any(a.startswith("-") for a in argv):
+        refuse(f"unknown option in {' '.join(argv)}")
+    return run_all(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

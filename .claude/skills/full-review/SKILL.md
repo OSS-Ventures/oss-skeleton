@@ -1,6 +1,6 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when AGENTS.md § Review cycle owes one. Standing for anything built in lots: once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold table in AGENTS.md § full-review (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which door in the report. Not the default review for a small change.
+description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when AGENTS.md § Review cycle owes one. Standing for anything built in lots: once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold in this skill's § The threshold (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which door in the report. Not the default review for a small change.
 ---
 
 # Full review
@@ -13,19 +13,35 @@ Two reviewers on one diff, each one's findings handed to the other to refute, an
 
 **A change built in lots comes through no door at all.** `AGENTS.md` § Review cycle makes this skill the standing shape there — one scoped run per lot before it merges, then one on the assembled diff — so the doors below apply to a change that was *not* built in lots.
 
-For that change, an agent may invoke it through **three doors** (`AGENTS.md` § full-review holds the authoritative version):
+For that change, an agent may invoke it through **three doors** (`AGENTS.md` § full-review states the rule; the threshold below is its detail):
 
 1. **The user asked** — `/full-review`, or "give this a full review", "double review this", "have Codex and Opus both look at it" in their own words.
-2. **The diff is on a run row of the threshold in `AGENTS.md` § full-review** — a new module or public interface, the guarded directories, the paths this project cannot get wrong. A standing authorisation, so no per-change permission is needed. The size rows (a file count, a line count) only **offer** one: say in a sentence that a full review is available, then carry on with the ordinary cycle.
+2. **The diff is on a run row of the threshold below** — a standing authorisation, so no per-change permission is needed. A size row only **offers** one.
 3. **Your judgement** — a key feature, a critical debug, a change whose failure would be expensive to discover later. No authorisation needed here either.
 
-**Open the report by naming the door, and for door three name the reason in one line.** That is the whole of what replaces the old lock. A discretion that has to state its ground stays auditable and can be overruled next time; a silent one is a blank cheque, and the two full reviews land on the human's budget either way.
+**Open the report by naming the door, and for door three name the reason in one line.** A discretion that has to state its ground stays auditable and can be overruled next time; a silent one is a blank cheque, and the two full reviews land on the human's budget either way.
 
-Below every run row and with no reason to reach for door three, the ordinary review cycle (pipeline step 4) is the default. It is a small diff in the wrong place that door three exists for — not a large diff you feel good about reviewing twice.
+### The threshold
 
-There is no longer a `disable-model-invocation` lock. That flag made the rule unbreakable and also unusable — a user asking an agent for a full review could not get one. The rule is prose now, which means it binds as far as it is read.
+Read it off `git diff --stat main...HEAD` rather than off how much work the change felt like — a number you can check beats a feeling you cannot. Any one run row is enough to run it, any one size row to offer it; a project tunes the defaults.
 
-Read the project's conventions from `AGENTS.md` — this repo's single source of truth. Where this says "the gate", read the gate table in `AGENTS.md` (`npm test`, `make all`, `cargo test`, `pytest`, whatever the repo actually runs). If there is no gate, say so plainly rather than inventing one: an unrun gate reported as green is among the failures this skill exists to prevent.
+| Trigger | Default |
+| ------- | ------- |
+| Production source files changed | ≥ 5 (offer) |
+| Lines changed in production source | ≥ 200 (offer) |
+| A new module, subsystem, or public interface | any (**run**) |
+| A change under `.github/`, `terraform/`, `.githooks/`, `.claude/hooks/`, or a migration directory `.github/agent-migrations` lists | any (**run**) |
+| The paths `AGENTS.md` § Project lists under "Cannot get wrong" | any (**run**) |
+
+A **run** row opens the door: run this skill and say which row opened it. An **offer** row is size alone, where an automatic dual review cost more wall-clock than it found (the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/decisions.md): say in one sentence that a full review is available, then carry on with the ordinary cycle without waiting for an answer. Tests, fixtures and docs do not count toward the counts: a large test file is not a large risk, and counting it would make the threshold trip on exactly the diffs `AGENTS.md` § Review cycle says to stop reviewing.
+
+**Which tier the Claude side runs at is a separate question from whether this skill runs at all** — `AGENTS.md` § Reviewer tiers answers the first, the doors the second. A full review at Sonnet is still two reviewers and a cross-challenge, which is the whole of what a door buys.
+
+Below every run row the ordinary review cycle (pipeline step 4) is the default, but door three is open: a small diff in the wrong place is exactly what it is for, as long as the report names it ("full review, door three — this is the auth path").
+
+**A Codex agent runs this procedure too**, through `.agents/skills/full-review/SKILL.md`: the same doors and threshold, with `codex-run review` and `ask` as the only calls and no sub-agent.
+
+Read the project's conventions from `AGENTS.md` — this repo's single source of truth. Where this says "the gate", read the gate table in `docs/pipeline.md` § Gate (`npm test`, `make all`, `cargo test`, `pytest`, whatever the repo actually runs). If there is no gate, say so plainly rather than inventing one: an unrun gate reported as green is among the failures this skill exists to prevent.
 
 ## 1. Scope the diff
 
@@ -143,7 +159,7 @@ In that order, and the order is the point: **docs come after the last cycle, not
 
 `AGENTS.md` § Review cycle owns this rule; read it there, not off your own reading of your fix.
 
-This pass plus **at most two more cycles** — three finished reviews of the assembled diff, and **only a finished review counts as a cycle**: a run that died, hit a rate limit, or fell back to another model is a retry (`AGENTS.md` § Review cycle). The two are conditional on the rule above, not a budget to spend, so the common shape is one review. A lot run does not reach this section at all (§1). Stop earlier the moment a finished cycle produces no surviving finding. Report which branch you took: "fixes were docs and a new test file only — no second cycle" is a decision the reader needs, not a silent skip. Hitting the cap writes a named residual into the PR's `## Limitations`, and the same residual, in plain words, under « À savoir » in the body's French recap (§8).
+The budgets — what a lot run spends, what the assembled diff spends, and that only a finished review counts as a cycle — are in `docs/standards.md` § Review budgets; the two cycles after this pass are conditional on the rule above, not a budget to spend, so the common shape is one review. A lot run does not reach this section at all (§1). Stop earlier the moment a finished cycle produces no surviving finding. Report which branch you took: "fixes were docs and a new test file only — no second cycle" is a decision the reader needs, not a silent skip. Hitting the cap writes a named residual into the PR's `## Limitations`, and the same residual, in plain words, under « À savoir » in the body's French recap (§8).
 
 **Once no cycle is owed, write the docs (§8), then run `make all` once** on the tree you are about to commit — the same single run pipeline step 7 asks for, not an extra one for the review (`AGENTS.md` § Gate). Green is not optional and not assumed (on the skeleton itself: red only on the placeholders, `harness-linux` green; `AGENTS.md` § Gate): report what it printed, including the coverage number.
 

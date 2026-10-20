@@ -1,7 +1,7 @@
 # The skeleton sync — reference
 
-`AGENTS.md` § Port the skeleton into a project is the rule: the three commands,
-who owns what, `project.json`, and the steps of an import. This is what
+`AGENTS.md` § Port the skeleton into a project is the rule: the three commands
+and who owns what. The steps of an import are below. This is what
 `.skeleton/sync` does underneath, what it refuses, what `--check` holds, and the
 bounds it states rather than leaves to be discovered.
 
@@ -11,14 +11,14 @@ bounds it states rather than leaves to be discovered.
 
 | Kind | On a sync | In the project |
 | ---- | --------- | -------------- |
-| **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, the repository checks in `.github/scripts/`, `close-done-issues.yml`, the three `preview-*.yml` workflows, `terraform/modules/preview/` (`docs/previews.md`), the path rules `.claude/rules/skeleton-*.md`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs | overwritten; deleted when the skeleton deletes it, unless it was edited here | never edited — a fix goes upstream. An owned directory's files overwrite a project's files of the same path; the project's other files there are left alone |
+| **owned** — hooks, launchers, agents, skills, the scripts `/specify` and Maestro's publisher run and their suites, the repository checks in `.github/scripts/`, `close-done-issues.yml`, the three `preview-*.yml` workflows, `terraform/modules/preview/` (`docs/previews.md`), the path rules `.claude/rules/skeleton-*.md`, `skeleton.mk`, `.skeleton/` (the sync, the renderer, the templates, the merge helpers), the skeleton's docs | overwritten; deleted when the skeleton deletes it, unless it was edited here; an active file of a module that is off is withheld (§ Modules) | never edited — a fix goes upstream. An owned directory's files overwrite a project's files of the same path; the project's other files there are left alone |
 | **rendered** — `gate.yml` | regenerated from the owned template in `.skeleton/templates/` and the project's `.skeleton/project.json` | never edited — the change goes in `project.json`, then `make skeleton-render` |
-| **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is reordered or removed, except an entry named in `retired.allow`, which the sync prints when it removes it; a required `permissions.deny` entry the project lists in `.skeleton/settings-lift` is not added (§ Lifting a required deny) | the project's, beside the skeleton's required entries |
+| **merged-settings** — `.claude/settings.json` | every entry `.skeleton/required-settings.json` lists that is missing or altered is added; nothing of the project's is reordered or removed, except an entry named in `retired.allow` or a clean copy of an off module's entry (§ Modules), which the sync prints when it removes it; a required `permissions.deny` entry the project lists in `.skeleton/settings-lift` is not added (§ Lifting a required deny) | the project's, beside the skeleton's required entries |
 | **merged-codex** — `.codex/rules/default.rules` | the block between `# skeleton:begin` and `# skeleton:end` is replaced — the Codex form of the `Bash` entries the skeleton requires in `settings.json` — and the sync refuses when that would drop a forbidden or prompt rule put inside it | everything below the block |
 | **merged-gitignore** — `.gitignore` | the block of `.skeleton/required-gitignore`, between `# oss-skeleton:gitignore:begin` and `# oss-skeleton:gitignore:end` — markers of its own, so a section of the project's between generic `skeleton:` markers stays its own — is replaced where it is; a file without one gets it appended after its last line, every line of its own left in place; an absent file becomes the block alone | every line outside the block |
 | **seeded** — `Makefile`, `CLAUDE.md`, `.codex/config.toml`, `.skeleton/project.json`, `.skeleton/rules.project.tsv`, `.skeleton/settings-lift`, `.github/agent-migrations`, `.skeleton/project-spec-check` (a no-op stub, the project's own check of a lot body: `docs/agent-loop.md` § The project's spec checker; never listed for a hand diff, being entirely the project's), `.maestro.yml` (`docs/agent-loop.md` § `.maestro.yml` is the one source of the path lists) | copied only when absent; listed for a hand diff when the skeleton's copy differs — `.skeleton/project.json` only while the skeleton's renderer refuses it, since a filled one differs from the skeleton's by design, and the `Makefile` as § The bounds says | the project's |
 | **skeleton-only** — tracked in the skeleton, never shipped to a project; today the decision history (its decisions archive file and the one-file-per-decision directory beside it), the preview example root and the agents-eval baselines directory | never shipped, never locked, and it wins over an owned or seeded pattern that also matches. A copy the project already holds goes when its bytes match any version the skeleton shipped — the synced commit, an earlier commit touching the path, or the lock's — so a template copy made at an older commit, which has no lock, goes too; a file matching none stays and is printed as matching no version the skeleton shipped. After the removals the sync prints one line telling the project to check its own files for references to the removed paths (an old README linking the removed decisions file, say) | the project's own history under those paths, untouched |
-| **`AGENTS.md`** | the block between the markers is replaced | everything outside the markers |
+| **`AGENTS.md`** | the block between the markers is replaced, composed for the modules that are on (§ Modules) | everything outside the markers |
 
 **The `skeleton-` prefix in `.claude/rules/` is reserved for the skeleton.** The
 manifest's `owned .claude/rules/skeleton-*.md` expands to the path rules the
@@ -283,6 +283,55 @@ another env key, `packages: write`, or the step after the gate's last run.
   preview workflows need their own credential; so would a registry other than
   `npm.pkg.github.com`, or a personal access token, which are refused.
 
+## Importing into an existing project
+
+**A project that changes its workflows does so in one file, `.skeleton/project.json`**,
+then `make skeleton-render` (`.claude/rules/skeleton-github.md`). **A sync that
+would render over a hand-kept `gate.yml` refuses**, writing nothing: move the
+file's toolchain steps into `project.json`, diff a render against the file, then
+sync again with `--adopt-rendered`.
+
+In order. A template copy skips steps 2, 5 and 6: its `Makefile` already
+includes `skeleton.mk` and defines `PARALLEL`, and `AGENTS.md` § Setup's per-clone
+lines are steps 5 and 6. It still owes steps 3 and 4, the `Makefile`'s gate
+targets, and step 1 once: a copy carries no `.skeleton/lock`, so until its first
+sync writes one, `make harness` checks only the rendered files and an edit to a
+skeleton-owned file goes unnoticed (§ The lock and `--check`).
+
+1. Run the sync (`AGENTS.md` § Port the skeleton into a project) and review its
+   diff.
+2. In the `Makefile`, delete the targets the sync says `skeleton.mk` now
+   defines, and add `include skeleton.mk` and a `PARALLEL` (`AGENTS.md` § Gate).
+3. Fill in `AGENTS.md` § Project. A project that hand-merged these rules before
+   moves its own values there and deletes the old copy; its own decision entries
+   stay in the decisions doc § Project names.
+4. Fill in `.skeleton/project.json`, then `make skeleton-render`.
+5. `git config core.hooksPath .githooks`.
+6. `make doctor`, until it prints no `✗` line.
+
+A project line of `.gitignore` that must win over the skeleton's block — a
+negation — goes below the block's end marker (§ The `.gitignore` block).
+
+**Read what a sync prints**: an edit of yours to a skeleton-owned file that it
+put back, with the diff of what was lost, and every field the skeleton's
+§ Project gained that yours lacks — the sync never writes § Project, so those
+are yours to add (§ What a sync says).
+
+**A release that retires files names a group**: the sync refuses until
+`--retire <group>` (§ Retiring a file the skeleton used to ship).
+
+## Setting up a clone
+
+`make doctor` is the check that a clone is actually set up, and it exists
+because every guard in this repo fails open (`docs/guards.md` § `make doctor`).
+`✗` lines are blocking and fail it, make exiting 2; `·` lines are informational
+and leave it passing. A project adds its own checks with `DOCTOR_HOOK` in its
+`Makefile`: when non-empty, `doctor` runs it as its own `sh -c` program after its
+own checks. Make reads it first, so a shell `$` is written `$$`, a `#` ends it,
+and it stays on one line, a longer check going in a script it names. The hook
+prints its own `✗` and `·` lines, and a non-zero exit fails `doctor` like any
+`✗`.
+
 ## What a sync writes, and what it refuses
 
 Everything is read from the skeleton's commit, never its working tree, so the
@@ -358,7 +407,8 @@ Read(//**/*.tfvars)
 ## The lock and `--check`
 
 The sync writes `.skeleton/lock`: the skeleton commit, and per owned file and
-rendered output its hash and executable bit, plus a hash of the block — and
+rendered output its hash and executable bit, plus a hash of the block and, with
+modules, of the selection (§ Modules) — and
 keeps the skeleton's own Codex rules, locked, at
 `.skeleton/upstream/.codex/rules/default.rules`.
 
@@ -366,6 +416,9 @@ keeps the skeleton's own Codex rules, locked, at
 changed here — the edit the next sync would silently revert:
 
 - an owned file or the `AGENTS.md` block edited;
+- the module selection in `project.json` refused by `.skeleton/features check`,
+  or changed since the last sync, and an active file of an off module still
+  present (§ Modules);
 - a rendered output that is not what `project.json` renders, or whose mode
   changed;
 - `.claude/settings.json` missing or altering a required entry the project has
@@ -385,16 +438,22 @@ check on; the generated files are checked from the first copy.
 ## What a sync says
 
 Beyond the files it refuses or lists for a hand diff, a sync names two things
-it would otherwise do silently.
+it would otherwise do silently. What it does not name: the byte budgets
+`docs-check` holds on `AGENTS.md` (`docs/instructions.md` § Who reads
+`AGENTS.md`, and why it stays lean) arrive with it, so a project whose bytes
+outside the markers, § Project and any tail together, pass 8 000, or whose whole
+file passes the root budget, syncs cleanly and fails the next `make harness`,
+naming the budget and the fix.
 
 **A local edit it reverted.** An owned file or the `AGENTS.md` block changed
 here is put back, and the sync says so — `discarded a local edit to <path>`,
 or `restored a file deleted here: <path>`. For an edit it prints a bash command
 diffing the skeleton's copy at the commit `.skeleton/lock` names against the
 project's as it stood before the sync, so what it shows is the local edit
-alone; when the skeleton checkout lacks that commit, it falls back to the
-`git diff` from the commit the sync started on, labelled as mixed with the
-skeleton's own change since. A mode changed here is echoed after that diff,
+alone; when the skeleton checkout lacks that commit, and always for the
+`AGENTS.md` block of a project with modules (the lock keeps no copy of the
+block it composed), it falls back to the `git diff` from the commit the sync
+started on, labelled as mixed with the skeleton's own change since. A mode changed here is echoed after that diff,
 which compares content only. On a first sync, with no lock, an owned file
 holding no skeleton commit's bytes — CRs stripped or not — is named the same
 way. A rendered output edited by hand is put back with no notice, and shows only
@@ -414,6 +473,85 @@ each one the project's § Project lacks, matched by name and never by value
 since the commit `.skeleton/lock` names is listed, so one the project removed
 on purpose is not raised on every sync; with no lock, or a lock commit the
 skeleton checkout does not hold, every missing field is.
+
+## Modules
+
+A skeleton that ships `.skeleton/features` lets a project turn modules off: the
+Codex reviews, the lots, Maestro, and the rest of `.skeleton/catalogue.json`.
+Core is never asked. A skeleton without that file syncs exactly as before
+modules existed: no question, no withheld file, no lock entry.
+
+**The selection lives in `project.json`'s `features` key**, `{"<slug>": {"on":
+true|false, "rev": <n>}}`, every module or none. It is written by the sync, never
+by hand: `--features-from <answers.json>` merges an answers file into it through
+`features apply`, staged like the schema migration and written with the rest. An
+answers file is `{"<slug>": true|false, …}`, one key per catalogue module, never
+`core`. The `/skeleton-sync` skill asks the questions and writes it.
+
+**A module with no answer refuses the sync.** A module the project never
+answered (`new`), or answered at an older `rev` than the catalogue's (`changed`),
+stops a sync without `--features-from` before anything is written. The refusal
+prints the questions (`features questions --format text`) and the answers file's
+shape. An absent `features` key means every module is new.
+
+**What "off" does**, and nothing else:
+
+- **The `AGENTS.md` block** is composed by `.skeleton/agents-block` for the on
+  modules: an off module's regions go, a heading among them keeps one stub line
+  pointing here, and every module marker is stripped. The first sync's § Project
+  template is composed the same way, and `.github/scripts/project-fields` is
+  told the off modules, so a field of theirs is never listed as missing.
+- **The settings**: settings-merge gets `--features`, adds what the on modules
+  need, and removes a clean copy of an off module's allow entry or hook,
+  printing each one.
+- **An off module's active owned files** (its skills, agents, path rules and GitHub workflows,
+  the catalogue's `active` list) are withheld: never copied, never locked. Its
+  other files ship as before, dormant, and a seeded or merged file is never
+  withheld, deleted or required to be deleted.
+
+**Turning a module off retires its active files the project still holds**, by
+the flag `--retire module-<slug>`, asked once per module:
+
+- a file the lock proves unchanged is deleted with the flag, and refused without
+  it, nothing written;
+- a file with no lock entry that holds the bytes of a skeleton commit (a
+  template copy) is deleted the same way;
+- a file edited here refuses the off, flag or not, naming the file: move the
+  edit out, put the skeleton's copy back, or keep the module on;
+- a project's own file under an active path refuses the off the same way:
+  move it out of that path, or keep the module on. `--check` reads the
+  project's files there too, so a sync that left one would leave a check it
+  could never clear.
+
+`--retire module-<slug>` naming a module that is not off is refused.
+
+**`--preview`** runs the whole preflight, which writes nothing, then prints one
+item a line and stops before the first write: `would write: <path>`, `would
+withhold: <path> (module <slug>, present|absent here)`, `would delete: <path>`
+with the module and its `--retire` given, `needs --retire module-<slug>: <path>`,
+`refuses to turn off module <slug>: <path> was edited here`, `would retire:`
+for a ledger group, and `would remove from settings: …`. It exits 1 when the
+real sync with the same flags would refuse, 0 otherwise.
+
+**The lock and `--check`.** The lock carries `<sha256 of features
+selected>:- features#skeleton`. `--check` runs `features check` first, then
+recomputes that stamp: a `features` key edited by hand since the sync fails it,
+since the block, the settings and the withheld files still follow the old
+selection. An off module's active file still present fails it too, naming the
+`--retire` that removes it; a dormant file of an off module never does.
+
+**A template copy's § Project keeps the source's module tags.** Its `AGENTS.md`
+is the skeleton's own, and the sync composes only the block. It never writes
+§ Project, so after the sync it lists every module marker left outside the
+block, with its line: delete each tag, and the whole field where its module is
+off.
+
+**A change to the catalogue, the module markers or this sync** needs a green
+`make catalogue-profiles` run. It syncs a fresh project for each tested
+profile, one after another, and runs its harness and doctor: every module on,
+the defaults, core alone, each module with what it requires, and the defaults
+again synced into a template copy of the checkout, answering `--retire` for
+each module they turn off.
 
 ## The `.gitignore` block
 

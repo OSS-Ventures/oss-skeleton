@@ -2,7 +2,8 @@
 # Port oss-skeleton into a project, or update a project already on it, without
 # hand-merging anything (AGENTS.md § Port the skeleton into a project).
 #
-#   <skeleton>/.skeleton/sync [--adopt-rendered] [--retire <group>]... <project-root>
+#   <skeleton>/.skeleton/sync [--adopt-rendered] [--retire <group>]...
+#                             [--features-from <answers>] [--preview] <project-root>
 #                                              copy the skeleton in
 #   .skeleton/sync --check                     in a project: did anyone edit
 #                                              what the skeleton owns?
@@ -66,6 +67,18 @@
 # in the project needs `--retire <group>`; the sync deletes an owned or rendered
 # one only when the lock proves it unchanged, never a seeded one, and `--check`
 # fails while any ledger path is still there (see docs/sync.md).
+#
+# MODULES. A skeleton that ships .skeleton/features (its module catalogue's
+# CLI) lets a project turn modules off (docs/sync.md § Modules). The sync then
+# withholds an off module's active owned files (`features withheld`), splices
+# the block `.skeleton/agents-block compose` prints for the on modules, asks
+# settings-merge for those modules only, and stamps the selection in the lock
+# as `features#skeleton`. A module the project has no answer for refuses the
+# sync until `--features-from <answers>` gives one; turning a module off
+# deletes its active files only with `--retire module-<slug>`, and never one
+# edited here. `--preview` runs the whole preflight, prints what the sync
+# would write, withhold, retire and remove from the settings, and stops before
+# the first write. Without .skeleton/features none of this runs.
 #
 # AGENTS.md is the one file with two owners. Everything between the
 # `<!-- skeleton:begin` and `<!-- skeleton:end` lines is the skeleton's and is
@@ -232,6 +245,7 @@ read_retired() {  # <file>
         { [ -n "$p" ] && [ -z "$extra" ] && safe_rel "$p"; } || bad=1
         case "$p" in /*|*//*|*[*?[]*|*/) bad=1 ;; esac
         [ -z "$bad" ] || die "retired: malformed line '$line' — want '<group> <kind> <path>', group a-z0-9-, kind owned|rendered|seeded, path plain and relative"
+        case "$g" in module-*) die "retired: group $g — the module- prefix belongs to --retire module-<slug>, which turns a catalogue module off" ;; esac
         low=$(printf '%s' "$p" | LC_ALL=C tr 'A-Z' 'a-z')
         ! in_list "$low" ${RET_LOW[@]+"${RET_LOW[@]}"} || die "retired: $p is listed twice (paths are compared case-folded)"
         RET_G+=("$g") RET_K+=("$k") RET_P+=("$p") RET_LOW+=("$low")
@@ -270,6 +284,46 @@ is_render_output() {  # <path>
     IFS= read -r first < "$DST/$1" || [ -n "$first" ] || return 1
     case "$first" in "$RENDER_BANNER"*) return 0 ;; esac
     return 1
+}
+
+# --- modules: the catalogue's CLI, called, never re-implemented ---------------
+FEATURES_LOCK_PATH="features#skeleton"
+features() {  # <features script> <subcommand> [args]… — the catalogue's CLI (lot seam)
+    python3 -I "$@"
+}
+# The lock's stamp of a selection: what `features selected` prints, hashed.
+features_stamp() {  # <features script> <project.json> → `<sha256>:-`, or fail
+    local on h
+    on=$(features "$1" selected --config "$2") || return 1
+    h=$(printf '%s' "$on" | sha256) || return 1
+    printf '%s:-' "$h"
+}
+# Every slug the catalogue names, one a line. Read from the catalogue file the
+# CLI reads (its `modules` keys), since the CLI prints the on ones only.
+catalogue_slugs() {  # <catalogue.json>
+    python3 -I -c 'import json, sys; print("\n".join(sorted(json.load(open(sys.argv[1], encoding="utf-8"))["modules"])))' "$1"
+}
+# `<slug>\t<path>` for each path on stdin: the module whose `active` patterns
+# match it (a trailing `/` is a prefix, anything else an fnmatch), or `?`.
+# `features withheld` decides WHAT is withheld; this only names the module
+# a refusal asks the human about.
+attribute_paths() {  # <catalogue.json> < paths
+    python3 -I -c '
+import fnmatch, json, sys
+mods = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
+for path in sys.stdin.read().splitlines():
+    if not path:
+        continue
+    owner = "?"
+    for slug in sorted(mods):
+        for pat in mods[slug].get("active", []):
+            if (pat.endswith("/") and path.startswith(pat)) or fnmatch.fnmatchcase(path, pat):
+                owner = slug
+                break
+        if owner != "?":
+            break
+    print(owner + "\t" + path)
+' "$1"
 }
 
 # --- check mode: run inside a project ---------------------------------------
@@ -324,6 +378,20 @@ if [ "${1:-}" = "--check" ]; then
     drift=0
     RENDERED=() SETTINGS="" CODEX="" GITIGNORE=""
     [ -f .skeleton/manifest ] && read_generated .skeleton/manifest
+    # The module selection first: everything below reads it.
+    FEATURES_ON_CSV="" FEATURES_OK=0
+    if [ -f .skeleton/features ]; then
+        if fcheck=$(features .skeleton/features check 2>&1); then
+            FEATURES_OK=1
+            fon=$(features .skeleton/features selected 2>&1) && FEATURES_ON_CSV=$(printf '%s' "$fon" | tr ' ' ',') \
+                || { FEATURES_OK=0; fcheck=$fon; }
+        fi
+        if [ "$FEATURES_OK" -eq 0 ]; then
+            echo "sync --check: $PROJECT_JSON's module selection is refused by .skeleton/features — fix its features key, then run the skeleton's sync:" >&2
+            printf '%s\n' "$fcheck" | sed 's/^/      /' >&2
+            drift=1
+        fi
+    fi
     # The skeleton itself, or a template copy never synced, has no lock: only
     # its generated files are checked.
     while read -r want path; do
@@ -339,6 +407,16 @@ if [ "${1:-}" = "--check" ]; then
             continue
         elif [ "$path" = "AGENTS.md#skeleton" ]; then
             if [ -L AGENTS.md ]; then have=symlink; else have=$(block_stamp AGENTS.md); fi
+        elif [ "$path" = "$FEATURES_LOCK_PATH" ]; then
+            # The selection the last sync applied: a features key edited since
+            # leaves the block, the settings and the withheld files stale.
+            [ "$FEATURES_OK" -eq 1 ] || continue   # already reported above
+            have=$(features_stamp .skeleton/features "$PROJECT_JSON") || have=unreadable
+            if [ "$have" != "$want" ]; then
+                echo "sync --check: the module selection in $PROJECT_JSON changed since the last sync — the AGENTS.md block, the settings and the withheld files still follow the old one. Run the skeleton's sync (<skeleton>/.skeleton/sync .), or put the features key back" >&2
+                drift=1
+            fi
+            continue
         elif ! safe_rel "$path"; then
             have=unsafe
         elif through_symlink "$path"; then
@@ -368,18 +446,47 @@ if [ "${1:-}" = "--check" ]; then
         fi
         drift=1
     done
+    # An off module's active file still here: a client loads it as if the
+    # module were on. Its dormant files ship on and are never drift.
+    if [ "$FEATURES_OK" -eq 1 ] && [ -f .skeleton/manifest ]; then
+        # Owned, as the sync expands it: seeded wins, and a generated file is
+        # merged or rendered, never withheld.
+        expand_here() {  # <kind>
+            while read -r kind pat; do
+                [ "$kind" = "$1" ] || continue
+                git -c core.quotePath=false ls-files -- "$pat" 2>/dev/null
+            done < .skeleton/manifest
+        }
+        owned_here=$(expand_here owned | awk 'NR == FNR { skip[$0] = 1; next } !skip[$0] && !seen[$0]++' \
+            <(expand_here seeded; printf '%s\n' ${RENDERED[@]+"${RENDERED[@]}"} $SETTINGS $CODEX $GITIGNORE) -)
+        if [ -n "$owned_here" ]; then
+            if held=$(printf '%s\n' "$owned_here" | features .skeleton/features withheld 2>&1); then
+                catalogue=.skeleton/catalogue.json
+                while IFS=$'\t' read -r slug p; do
+                    [ -n "$p" ] && present "$p" || continue
+                    echo "sync --check: $p is an active file of module $slug, which is off in $PROJECT_JSON, but is still here — a client loads it as if the module were on. Run the skeleton's sync with --retire module-$slug, or turn the module back on" >&2
+                    drift=1
+                done < <(if [ -f "$catalogue" ]; then printf '%s\n' "$held" | attribute_paths "$catalogue"; else printf '%s\n' "$held" | sed 's/^/?\t/'; fi)
+            else
+                echo "sync --check: .skeleton/features withheld failed: $held" >&2
+                drift=1
+            fi
+        fi
+    fi
     SCRATCH=$(mktemp -d)
     trap 'rm -rf "$SCRATCH"' EXIT
     if [ ${#RENDERED[@]} -gt 0 ]; then check_rendered "$SCRATCH" || drift=1; fi
     if [ -n "$SETTINGS" ]; then
+        # The settings the on modules need, and none an off module registered.
+        fflag=(); [ -z "$FEATURES_ON_CSV" ] || fflag=(--features "$FEATURES_ON_CSV")
         if [ -e "$SETTINGS_LIFT" ] || [ -L "$SETTINGS_LIFT" ]; then
             if through_symlink "$SETTINGS_LIFT"; then
                 echo "sync --check: a symlink sits on the path of $SETTINGS_LIFT — a lift file is read as a regular file in the repository only; replace the link with the file" >&2
                 drift=1
             fi
-            check_merged settings-merge "$REQUIRED_SETTINGS" "$SETTINGS" --lift "$SETTINGS_LIFT" || drift=1
+            check_merged settings-merge "$REQUIRED_SETTINGS" "$SETTINGS" ${fflag[@]+"${fflag[@]}"} --lift "$SETTINGS_LIFT" || drift=1
         else
-            check_merged settings-merge "$REQUIRED_SETTINGS" "$SETTINGS" || drift=1
+            check_merged settings-merge "$REQUIRED_SETTINGS" "$SETTINGS" ${fflag[@]+"${fflag[@]}"} || drift=1
         fi
     fi
     if [ -n "$CODEX" ]; then
@@ -393,12 +500,17 @@ if [ "${1:-}" = "--check" ]; then
 fi
 
 # --- sync mode: run from a skeleton checkout --------------------------------
-USAGE="usage: <skeleton>/.skeleton/sync [--adopt-rendered] [--retire <group>]... <project-root>   |   .skeleton/sync --check"
-ADOPT=0 RETIRE=() TARGET=""
+USAGE="usage: <skeleton>/.skeleton/sync [--adopt-rendered] [--retire <group>|module-<slug>]... [--features-from <answers.json>] [--preview] <project-root>   |   .skeleton/sync --check"
+ADOPT=0 RETIRE=() RETIRE_MODULES=() TARGET="" FEATURES_FROM="" PREVIEW=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --adopt-rendered) ADOPT=1; shift ;;
-        --retire) [ $# -ge 2 ] || die "$USAGE"; RETIRE+=("$2"); shift 2 ;;
+        --preview) PREVIEW=1; shift ;;
+        --features-from) [ $# -ge 2 ] || die "$USAGE"; FEATURES_FROM=$2; shift 2 ;;
+        --retire)
+            [ $# -ge 2 ] || die "$USAGE"
+            case "$2" in module-*) RETIRE_MODULES+=("${2#module-}") ;; *) RETIRE+=("$2") ;; esac
+            shift 2 ;;
         -*) die "$USAGE" ;;
         *) [ -z "$TARGET" ] || die "$USAGE"; TARGET=$1; shift ;;
     esac
@@ -407,6 +519,10 @@ done
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 DST=$(cd "$TARGET" 2>/dev/null && pwd -P) || die "$TARGET: no such directory"
 [ "$SRC" != "$DST" ] || die "the target is the skeleton itself"
+if [ -n "$FEATURES_FROM" ]; then
+    [ -f "$FEATURES_FROM" ] && [ -r "$FEATURES_FROM" ] || die "--features-from $FEATURES_FROM: no such readable file"
+    FEATURES_FROM=$(cd "$(dirname "$FEATURES_FROM")" && pwd -P)/$(basename "$FEATURES_FROM")
+fi
 top=$(git -C "$DST" rev-parse --show-toplevel 2>/dev/null) || die "$DST is not a git repository"
 [ "$(cd "$top" && pwd -P)" = "$DST" ] || die "$DST is inside a repository but is not its root ($top) — the skeleton's files belong at the root"
 [ -z "$(git -C "$DST" status --porcelain)" ] \
@@ -437,7 +553,7 @@ fi
 # Expand the manifest into two file lists, git-tracked files only, so a
 # skeleton's own scratch (receipts, .DS_Store) never travels.
 read_generated "$TREE/.skeleton/manifest"
-OWNED=() SEEDED=() SKONLY=()
+OWNED=() SEEDED=() SKONLY=() OWNED_PATTERNS=()
 while read -r kind path; do
     case "$kind" in
         '#'*|'') continue ;;
@@ -450,6 +566,7 @@ while read -r kind path; do
         rendered|merged-settings|merged-codex|merged-gitignore) continue ;;
         *) die "manifest: unknown kind '$kind'" ;;
     esac
+    [ "$kind" != owned ] || OWNED_PATTERNS+=("$path")
     # quotePath off, or a non-ASCII path comes back as a quoted escape.
     files=$(git -C "$SRC" -c core.quotePath=false ls-files -- "$path")
     [ -n "$files" ] || die "manifest: $path matches no tracked file in the skeleton"
@@ -553,7 +670,7 @@ for f in $CODEX; do UPSTREAM_COPIES+=("$UPSTREAM/$f"); done
 # $CONFIG, which is the migrated copy while one is pending.
 CONFIG=$DST/$PROJECT_JSON
 present "$PROJECT_JSON" || CONFIG=$TREE/$PROJECT_JSON
-GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM=""
+GEN_PROJECT_JSON="" MIGRATE_REPORT="" MIGRATED_FROM="" MIGRATED=""
 if [ ${#RENDERED[@]} -gt 0 ] && present "$PROJECT_JSON"; then
     through_symlink "$PROJECT_JSON" && die "$PROJECT_JSON: a symlink sits on its path in the target — the config is read from the repository only; replace the link first"
     [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to migrate $PROJECT_JSON with"
@@ -562,12 +679,110 @@ if [ ${#RENDERED[@]} -gt 0 ] && present "$PROJECT_JSON"; then
         || die "$PROJECT_JSON is not valid schema v1, v2 or v3 — fix it and sync again; nothing was written:
 $(cat "$GEN/migrate")"
     if ! cmp -s "$GEN/project.json" "$CONFIG"; then
-        GEN_PROJECT_JSON=$GEN/project.json
+        GEN_PROJECT_JSON=$GEN/project.json MIGRATED=1
         MIGRATE_REPORT=$(cat "$GEN/migrate")
         MIGRATED_FROM=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["version"])' "$CONFIG" 2>/dev/null)
         CONFIG=$GEN_PROJECT_JSON
     fi
 fi
+
+# MODULES (the header's MODULES). The selection is read from the config the
+# sync will leave behind: the migrated copy, then the answers merged into it.
+# A skeleton without .skeleton/features skips all of it, as before modules.
+FEATURES_CLI=$TREE/.skeleton/features
+CATALOGUE=$TREE/.skeleton/catalogue.json
+HAS_FEATURES=""; [ -f "$FEATURES_CLI" ] && HAS_FEATURES=1
+FEATURES_ON="" FEATURES_OFF=() FEATURES_STAMP="" FEATURES_APPLIED="" WITHHELD=() OWN_HELD=()
+if [ -z "$HAS_FEATURES" ]; then
+    [ -z "$FEATURES_FROM" ] || die "--features-from: this skeleton has no module catalogue (.skeleton/features), so there is nothing to answer"
+    [ ${#RETIRE_MODULES[@]} -eq 0 ] || die "--retire module-${RETIRE_MODULES[0]}: this skeleton has no module catalogue (.skeleton/features)"
+else
+    [ -f "$CATALOGUE" ] || die "the skeleton ships .skeleton/features but no .skeleton/catalogue.json"
+    [ -x "$TREE/.skeleton/agents-block" ] || die "the skeleton ships .skeleton/features but no executable .skeleton/agents-block to compose the AGENTS.md block with"
+    is_seeded "$PROJECT_JSON" || die "manifest: modules are selected in $PROJECT_JSON, so it must be seeded (seeded $PROJECT_JSON)"
+    if present "$PROJECT_JSON"; then
+        through_symlink "$PROJECT_JSON" && die "$PROJECT_JSON: a symlink sits on its path in the target — the config is read from the repository only; replace the link first"
+        [ -f "$DST/$PROJECT_JSON" ] || die "$PROJECT_JSON is not a regular file — move what is there, then sync again"
+    fi
+    if [ -n "$FEATURES_FROM" ]; then
+        # The answers merged into a scratch copy of the config, never into the
+        # project's: the result is staged like the migration's.
+        cp "$CONFIG" "$GEN/project.features.json"
+        features "$FEATURES_CLI" apply --config "$GEN/project.features.json" --answers "$FEATURES_FROM" \
+            >"$GEN/project.applied.json" 2>"$GEN/apply.err" \
+            || die "--features-from $FEATURES_FROM: the answers could not be applied — nothing was written:
+$(cat "$GEN/apply.err")"
+        # apply rewrites its --config in place, so the result is read back
+        # from the copy; what it printed, if anything, is the result instead.
+        [ -s "$GEN/project.applied.json" ] || cp "$GEN/project.features.json" "$GEN/project.applied.json"
+        if ! cmp -s "$GEN/project.applied.json" "$CONFIG"; then
+            GEN_PROJECT_JSON=$GEN/project.applied.json
+            CONFIG=$GEN_PROJECT_JSON
+            FEATURES_APPLIED=1
+        fi
+    fi
+    features "$FEATURES_CLI" check --config "$CONFIG" >/dev/null 2>"$GEN/fcheck" \
+        || die "$PROJECT_JSON: the module selection is refused — nothing was written:
+$(cat "$GEN/fcheck")"
+    pending=$(features "$FEATURES_CLI" pending --config "$CONFIG" 2>"$GEN/fpending") \
+        || die "$PROJECT_JSON: the modules awaiting an answer could not be listed — nothing was written:
+$(cat "$GEN/fpending")"
+    # `<slug>\t<new|changed>` a line: shown as `slug (new), …`.
+    pending=$(printf '%s\n' "$pending" | awk -F'\t' 'NF { printf "%s%s (%s)", (n++ ? ", " : ""), $1, ($2 == "" ? "new" : $2) }')
+    if [ -n "$pending" ]; then
+        questions=$(features "$FEATURES_CLI" questions --project "$DST" --config "$CONFIG" --format text 2>&1) \
+            || die "modules await an answer ($pending), and their questions could not be printed — nothing was written:
+$questions"
+        shape=$(catalogue_slugs "$CATALOGUE" | awk 'BEGIN { printf "{" } { printf "%s\"%s\": true|false", (NR > 1 ? ", " : ""), $0 } END { printf "}" }')
+        die "these modules have no answer in $PROJECT_JSON yet: $pending — nothing was written.
+
+$questions
+
+Answer in a JSON file holding every module, true to turn it on, false to leave it off (core is never asked):
+  $shape
+then sync again with: --features-from <that file>   (the /skeleton-sync skill asks these for you)"
+    fi
+    FEATURES_ON=$(features "$FEATURES_CLI" selected --config "$CONFIG" 2>"$GEN/fsel") \
+        || die "$PROJECT_JSON: the selected modules could not be read — nothing was written:
+$(cat "$GEN/fsel")"
+    FEATURES_STAMP=$(features_stamp "$FEATURES_CLI" "$CONFIG") || die "could not stamp the module selection"
+    while IFS= read -r slug; do
+        [ -n "$slug" ] || continue
+        in_list "$slug" $FEATURES_ON || FEATURES_OFF+=("$slug")
+    done < <(catalogue_slugs "$CATALOGUE")
+    for slug in ${RETIRE_MODULES[@]+"${RETIRE_MODULES[@]}"}; do
+        in_list "$slug" ${FEATURES_OFF[@]+"${FEATURES_OFF[@]}"} \
+            || die "--retire module-$slug: no module of that name is off in this selection (off: ${FEATURES_OFF[*]:-none})"
+    done
+    # An off module's active owned files are withheld: never copied, never locked.
+    if [ ${#OWNED[@]} -gt 0 ]; then
+        held=$(printf '%s\n' "${OWNED[@]}" | features "$FEATURES_CLI" withheld --config "$CONFIG" 2>"$GEN/fheld") \
+            || die "the withheld files could not be listed — nothing was written:
+$(cat "$GEN/fheld")"
+        while IFS= read -r f; do [ -z "$f" ] || WITHHELD+=("$f"); done <<< "$held"
+    fi
+    # The project's own tracked files under an owned path, matched against the
+    # same active patterns: `--check` reads the project's files, so a sync that
+    # left one of these would leave a check it can never clear.
+
+    if [ ${#FEATURES_OFF[@]} -gt 0 ] && [ ${#OWNED_PATTERNS[@]} -gt 0 ]; then
+        own=$(git -C "$DST" -c core.quotePath=false ls-files -- "${OWNED_PATTERNS[@]}" | while IFS= read -r f; do
+                  in_list "$f" ${OWNED[@]+"${OWNED[@]}"} ${SEEDED[@]+"${SEEDED[@]}"} ${WITHHELD[@]+"${WITHHELD[@]}"} || printf '%s\n' "$f"
+              done)
+        if [ -n "$own" ]; then
+            held=$(printf '%s\n' "$own" | features "$FEATURES_CLI" withheld --config "$CONFIG" 2>"$GEN/fheld") \
+                || die "the withheld files could not be listed — nothing was written:
+$(cat "$GEN/fheld")"
+            while IFS= read -r f; do [ -z "$f" ] || OWN_HELD+=("$f"); done <<< "$held"
+        fi
+    fi
+    if [ ${#WITHHELD[@]} -gt 0 ]; then
+        FILTERED=()
+        for f in "${OWNED[@]}"; do in_list "$f" "${WITHHELD[@]}" || FILTERED+=("$f"); done
+        OWNED=(${FILTERED[@]+"${FILTERED[@]}"})
+    fi
+fi
+
 WRITES=(AGENTS.md "$LOCK")
 [ -z "$GEN_PROJECT_JSON" ] || WRITES+=("$PROJECT_JSON")
 for f in ${OWNED[@]+"${OWNED[@]}"}; do
@@ -622,7 +837,7 @@ tracked() { [ "$(git -C "$DST" -c core.quotePath=false --literal-pathspecs ls-fi
 NAMED=("${WRITES[@]}" $SETTINGS $CODEX $GITIGNORE)
 NAMED_LOWER=$(printf '%s\n' "${NAMED[@]}" | LC_ALL=C tr 'A-Z' 'a-z')
 while read -r was path; do
-    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
+    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] || continue
     in_list "$path" "${NAMED[@]}" && continue
     low=$(printf '%s' "$path" | LC_ALL=C tr 'A-Z' 'a-z')
     grep -qxF -- "$low" <<<"$NAMED_LOWER" || continue
@@ -687,6 +902,65 @@ history_holds() {  # <path> <blob id> — that commit list's blob of <path> is i
     return 1
 }
 
+# Turning a module off retires its active files the project still holds
+# (docs/sync.md § Modules): one the lock proves unchanged, or holding a
+# skeleton commit's bytes, goes with `--retire module-<slug>` and is refused
+# without it; one edited here refuses the off, flag or not. A seeded or merged
+# file is never touched. MOD_* lines are `<slug>\t<path>`.
+MOD_RETIRE=() MOD_NEED=() MOD_EDITED=() MODULE_DELETE=()
+if [ ${#WITHHELD[@]} -gt 0 ]; then
+    while IFS=$'\t' read -r slug p; do
+        [ -n "$p" ] || continue
+        is_seeded "$p" && continue
+        is_generated "$p" && continue
+        present "$p" || continue
+        if ! safe_rel "$p" || through_symlink "$p" || [ ! -f "$DST/$p" ] || ! tracked "$p"; then
+            MOD_EDITED+=("$slug"$'\t'"$p (not a tracked plain file)")
+            continue
+        fi
+        was=$(lock_stamp_of "$p")
+        if [ -n "$was" ]; then
+            [ "$(stamp "$DST/$p")" = "$was" ] || { MOD_EDITED+=("$slug"$'\t'"$p"); continue; }
+            unlocked=""
+        else
+            skeleton_bytes "$p" || { MOD_EDITED+=("$slug"$'\t'"$p"); continue; }
+            unlocked=1
+        fi
+        if [ "$slug" != "?" ] && in_list "$slug" ${RETIRE_MODULES[@]+"${RETIRE_MODULES[@]}"}; then
+            MOD_RETIRE+=("$slug"$'\t'"$p")
+            # A locked one goes through the lock walk below; an unlocked one here.
+            [ -z "$unlocked" ] || MODULE_DELETE+=("$p")
+        else
+            MOD_NEED+=("$slug"$'\t'"$p")
+        fi
+    done < <(printf '%s\n' "${WITHHELD[@]}" | attribute_paths "$CATALOGUE")
+fi
+# A project's own file under an off module's active path is never the
+# skeleton's to delete, and a client loads it as the module's: it refuses the
+# off, flag or not, as an edit does.
+if [ ${#OWN_HELD[@]} -gt 0 ]; then
+    while IFS=$'\t' read -r slug p; do
+        [ -z "$p" ] || MOD_EDITED+=("$slug"$'\t'"$p (the project's own file, under the module's path)")
+    done < <(printf '%s\n' "${OWN_HELD[@]}" | attribute_paths "$CATALOGUE")
+fi
+mod_lines() {  # <prefix> <lines>… — `<prefix><path> (module <slug>)` a line
+    local pre=$1 l; shift
+    for l in "$@"; do printf '%s%s (module %s)\n' "$pre" "${l#*$'\t'}" "${l%%$'\t'*}"; done
+}
+mod_flags() {  # <lines>… — the --retire flags they need, once each
+    local l seen=()
+    for l in "$@"; do in_list "${l%%$'\t'*}" ${seen[@]+"${seen[@]}"} || seen+=("${l%%$'\t'*}"); done
+    for l in ${seen[@]+"${seen[@]}"}; do printf ' --retire module-%s' "$l"; done
+}
+if [ "$PREVIEW" -eq 0 ]; then
+    [ ${#MOD_EDITED[@]} -eq 0 ] || die "these modules are off in $PROJECT_JSON, but active files of theirs were edited here, so the sync will not turn them off — nothing was written:
+$(mod_lines '      ' "${MOD_EDITED[@]}")
+    move each edit upstream (or into a file of the project's own), put the skeleton's copy back, or keep the module on"
+    [ ${#MOD_NEED[@]} -eq 0 ] || die "turning these modules off deletes active files of theirs this project holds, and each module needs your say — nothing was written:
+$(mod_lines '      ' "${MOD_NEED[@]}")
+    sync again with:$(mod_flags "${MOD_NEED[@]}")"
+fi
+
 TARGET_FILLED=0
 if [ ${#RENDERED[@]} -gt 0 ]; then
     [ -x "$TREE/.skeleton/render" ] || die "the skeleton has no executable .skeleton/render to validate $PROJECT_JSON with"
@@ -746,6 +1020,8 @@ if [ -n "$SETTINGS" ]; then
     # The project's lift list; the skeleton's own copy lifts nothing, so an absent one is no lift.
     # The helper walks a RELATIVE lift path only, so each call runs from inside the target.
     lift=(); present "$SETTINGS_LIFT" && lift=(--lift "$SETTINGS_LIFT")
+    # With modules, the on ones' entries are required and an off one's removed.
+    fflag=(); [ -z "$HAS_FEATURES" ] || fflag=(--features "$(printf '%s' "$FEATURES_ON" | tr ' ' ',')")
     if [ ${#lift[@]} -gt 0 ]; then
         through_symlink "$SETTINGS_LIFT" && die "$SETTINGS_LIFT: a symlink sits on its path in the target — a lift file is read as a regular file in the repository only; replace the link with the file. Nothing was written."
         held=(); present "$SETTINGS" && held=("$SETTINGS")
@@ -761,10 +1037,10 @@ $(cat "$GEN/lifted.err")" ;;
         LIFTED_REPORT=$(awk -F'\t' -v f="$SETTINGS_LIFT" -v s="$SETTINGS" '{ printf "sync: lifted by %s: %s (applies to every matching path on this machine)", f, $1; if ($2 == "held") printf " — lifted, but still held in %s — delete it by hand to take effect", s; printf "\n" }' "$GEN/lifted")
     fi
     rc=0
-    (cd "$DST" && "$TREE/.skeleton/settings-merge" --check ${lift[@]+"${lift[@]}"} "$TREE/$REQUIRED_SETTINGS" "$base") >"$GEN/settings.check" 2>&1 || rc=$?
+    (cd "$DST" && "$TREE/.skeleton/settings-merge" --check ${fflag[@]+"${fflag[@]}"} ${lift[@]+"${lift[@]}"} "$TREE/$REQUIRED_SETTINGS" "$base") >"$GEN/settings.check" 2>&1 || rc=$?
     case "$rc" in
         0) present "$SETTINGS" || GEN_SETTINGS=$TREE/$SETTINGS ;;
-        1) (cd "$DST" && "$TREE/.skeleton/settings-merge" ${lift[@]+"${lift[@]}"} "$TREE/$REQUIRED_SETTINGS" "$base") >"$GEN/settings" 2>"$GEN/err" \
+        1) (cd "$DST" && "$TREE/.skeleton/settings-merge" ${fflag[@]+"${fflag[@]}"} ${lift[@]+"${lift[@]}"} "$TREE/$REQUIRED_SETTINGS" "$base") >"$GEN/settings" 2>"$GEN/err" \
                || die "$SETTINGS could not be merged with the skeleton's required settings — nothing was written:
 $(cat "$GEN/err")"
            GEN_SETTINGS=$GEN/settings; SETTINGS_REPORT=$(cat "$GEN/err") ;;
@@ -848,12 +1124,30 @@ for f in ${OWNED[@]+"${OWNED[@]}"}; do
     is_seeded "$f" || note_owned "$f" "$TREE/$f" "$f"
 done
 for f in $CODEX; do note_owned "$UPSTREAM/$f" "$TREE/$f"; done
+# The block and § Project template this project gets: the skeleton's own,
+# or, with modules, what agents-block composes for the on ones (module
+# markers stripped). Every write of AGENTS.md below and the edit test read these.
+BLOCK_FILE=$GEN/agents.block TEMPLATE_FILE=$GEN/agents.template
+if [ -n "$HAS_FEATURES" ]; then
+    python3 -I "$TREE/.skeleton/agents-block" compose --features "$FEATURES_ON" "$TREE/AGENTS.md" >"$BLOCK_FILE" 2>"$GEN/err" \
+        || die "AGENTS.md: the block could not be composed for the modules on here — nothing was written:
+$(cat "$GEN/err")"
+    python3 -I "$TREE/.skeleton/agents-block" project-template --features "$FEATURES_ON" "$TREE/AGENTS.md" >"$TEMPLATE_FILE" 2>"$GEN/err" \
+        || die "AGENTS.md: the § Project template could not be composed — nothing was written:
+$(cat "$GEN/err")"
+    # Printed begin to end as block() prints it; anything else is refused.
+    check_markers "$BLOCK_FILE"
+else
+    block "$TREE/AGENTS.md" >"$BLOCK_FILE"
+    # Every line after the title, up to the begin marker.
+    awk -v b="$BEGIN" 'index($0, b) == 1 { exit } NR > 1 { print }' "$TREE/AGENTS.md" >"$TEMPLATE_FILE"
+fi
 BLOCK_EDITED=""
 was=$(lock_stamp_of "AGENTS.md#skeleton")
 if [ -n "$was" ] && [ -f "$DST/AGENTS.md" ] && [ ! -L "$DST/AGENTS.md" ] && has_markers "$DST/AGENTS.md"; then
     now=$(block_stamp "$DST/AGENTS.md")
     now_lf=$(block "$DST/AGENTS.md" | lf_hash)
-    if [ "$now" != "$was" ] && [ "$now_lf" != "$was" ] && [ "$now_lf" != "$(block "$TREE/AGENTS.md" | lf_hash)" ]; then
+    if [ "$now" != "$was" ] && [ "$now_lf" != "$was" ] && [ "$now_lf" != "$(lf_hash < "$BLOCK_FILE")" ]; then
         BLOCK_EDITED=1
     fi
 fi
@@ -864,6 +1158,67 @@ fi
 TRACKED_IGNORED=""
 if [ -n "$GEN_GITIGNORE" ]; then
     TRACKED_IGNORED=$(git -C "$DST" -c core.quotePath=false ls-files -ci --exclude-standard | sort)
+fi
+
+# PREVIEW: everything above wrote nothing, and nothing below runs. One item a
+# line, each said plainly, for a human or the /skeleton-sync skill to read.
+if [ "$PREVIEW" -eq 1 ]; then
+    differs() {  # <rel> <new copy> — the sync would change the file
+        ! present "$1" || [ -L "$DST/$1" ] || ! cmp -s "$2" "$DST/$1" || [ "$(x_bit "$2")" != "$(x_bit "$DST/$1")" ]
+    }
+    echo "sync --preview: nothing was written. The real sync, with the same flags:"
+    for f in ${OWNED[@]+"${OWNED[@]}"}; do
+        is_seeded "$f" && continue
+        differs "$f" "$TREE/$f" && echo "  would write: $f"
+    done
+    for p in ${RENDERED[@]+"${RENDERED[@]}"}; do differs "$p" "$GEN/out/$p" && echo "  would write: $p (rendered)"; done
+    for f in $CODEX; do differs "$UPSTREAM/$f" "$TREE/$f" && echo "  would write: $UPSTREAM/$f"; done
+    [ -z "$GEN_SETTINGS" ] || echo "  would write: $SETTINGS (merged)"
+    [ -z "$GEN_CODEX" ] || echo "  would write: $CODEX (merged)"
+    [ -z "$GEN_GITIGNORE" ] || echo "  would write: $GITIGNORE (merged)"
+    [ -z "$GEN_PROJECT_JSON" ] || echo "  would write: $PROJECT_JSON${FEATURES_APPLIED:+ (the module answers recorded)}${MIGRATED:+ (migrated to schema v3)}"
+    for f in ${SEEDED[@]+"${SEEDED[@]}"}; do present "$f" || echo "  would write: $f (seeded, absent here)"; done
+    if [ ! -f "$DST/AGENTS.md" ] || ! has_markers "$DST/AGENTS.md" || ! block "$DST/AGENTS.md" | cmp -s - "$BLOCK_FILE"; then
+        echo "  would write: AGENTS.md (the skeleton block)"
+    fi
+    echo "  would write: $LOCK"
+    if [ -n "$HAS_FEATURES" ]; then
+        echo "  modules on: $FEATURES_ON"
+        echo "  modules off: ${FEATURES_OFF[*]:-none}"
+        while IFS=$'\t' read -r slug p; do
+            [ -n "$p" ] || continue
+            if present "$p"; then echo "  would withhold: $p (module $slug, present here)"
+            else echo "  would withhold: $p (module $slug, absent here)"; fi
+        done < <([ ${#WITHHELD[@]} -eq 0 ] || printf '%s\n' "${WITHHELD[@]}" | attribute_paths "$CATALOGUE")
+        for l in ${MOD_RETIRE[@]+"${MOD_RETIRE[@]}"}; do
+            echo "  would delete: ${l#*$'\t'} (active file of module ${l%%$'\t'*}, turned off; --retire module-${l%%$'\t'*} given)"
+        done
+        for l in ${MOD_NEED[@]+"${MOD_NEED[@]}"}; do
+            echo "  needs --retire module-${l%%$'\t'*}: ${l#*$'\t'} (active file of module ${l%%$'\t'*}, turned off; deleted only with that flag)"
+        done
+        for l in ${MOD_EDITED[@]+"${MOD_EDITED[@]}"}; do
+            echo "  refuses to turn off module ${l%%$'\t'*}: ${l#*$'\t'} was edited here (move the edit out, restore the skeleton's copy, or keep the module on)"
+        done
+    fi
+    for i in ${!RET_P[@]}; do
+        ledger_present "${RET_P[$i]}" && in_list "${RET_G[$i]}" ${RETIRE[@]+"${RETIRE[@]}"} \
+            && echo "  would retire: ${RET_P[$i]} (group ${RET_G[$i]}, ${RET_K[$i]}; deleted only if unchanged, never if seeded)"
+    done
+    while read -r was path; do
+        [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] || continue
+        in_list "$path" ${OWNED[@]+"${OWNED[@]}"} ${RENDERED[@]+"${RENDERED[@]}"} ${UPSTREAM_COPIES[@]+"${UPSTREAM_COPIES[@]}"} && continue
+        is_seeded "$path" && continue; is_generated "$path" && continue
+        in_list "$path" ${WITHHELD[@]+"${WITHHELD[@]}"} && continue
+        [ -f "$DST/$path" ] && echo "  would delete: $path (no longer shipped; only if unchanged since the last sync)"
+    done <<< "$OLD_LOCK"
+    if [ -n "$SETTINGS_REPORT" ]; then
+        printf '%s\n' "$SETTINGS_REPORT" | sed 's/^/  would remove from settings: /'
+    fi
+    if [ ${#MOD_NEED[@]} -gt 0 ] || [ ${#MOD_EDITED[@]} -gt 0 ]; then
+        echo "sync --preview: the real sync would refuse, as listed above."
+        exit 1
+    fi
+    exit 0
 fi
 
 # A failure past this point leaves a half-written tree. It started clean, so
@@ -978,7 +1333,7 @@ done
 kept=()
 SKONLY_REMOVED=0
 while read -r was path; do
-    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] || continue
+    [ -n "$path" ] && [ "$path" != "AGENTS.md#skeleton" ] && [ "$path" != "$FEATURES_LOCK_PATH" ] || continue
     in_list "$path" ${NEW_OWNED[@]+"${NEW_OWNED[@]}"} && continue
     # Seeded or merged now: the project's, not retired.
     is_seeded "$path" && continue
@@ -1034,6 +1389,9 @@ for path in ${SKONLY[@]+"${SKONLY[@]}"}; do
         fi
     fi
 done
+# A withheld file of a module turned off that no lock recorded: deleted with
+# the module's --retire, having been proved a skeleton commit's bytes above.
+for p in ${MODULE_DELETE[@]+"${MODULE_DELETE[@]}"}; do rm "$DST/$p"; done
 [ "$SKONLY_REMOVED" -eq 0 ] || echo "sync: check this project's own files for references to the removed paths (an old README linking the removed decisions file, say)"
 # A retired rendered path the lock never recorded (a template copy): the banner
 # alone says it is machine output.
@@ -1048,7 +1406,14 @@ for i in ${!RET_P[@]}; do
 done
 
 if [ ! -f "$DST/AGENTS.md" ]; then
-    cp "$TREE/AGENTS.md" "$DST/AGENTS.md"
+    if [ -z "$HAS_FEATURES" ]; then
+        cp "$TREE/AGENTS.md" "$DST/AGENTS.md"
+    else
+        # The title, the § Project template, the block, and whatever follows it.
+        { awk -v b="$BEGIN" 'NR == 1 && index($0, b) != 1 { print } { exit }' "$TREE/AGENTS.md"
+          cat "$TEMPLATE_FILE" "$BLOCK_FILE"
+          awk -v e="$END" 'on { print } index($0, e) == 1 { on = 1 }' "$TREE/AGENTS.md"; } > "$DST/AGENTS.md"
+    fi
 elif has_markers "$DST/AGENTS.md"; then
     # Spliced by line number with head and tail, which copy bytes as they are —
     # a missing final newline after the block included. Written into the
@@ -1057,18 +1422,19 @@ elif has_markers "$DST/AGENTS.md"; then
     e=$(grep -n -m1 "^$END" "$DST/AGENTS.md" | cut -d: -f1)
     new=$(mktemp)
     # BSD head refuses -n 0, so a file opening on the marker skips it.
-    { [ "$b" -eq 1 ] || head -n $((b - 1)) "$DST/AGENTS.md"; block "$TREE/AGENTS.md"; tail -n +$((e + 1)) "$DST/AGENTS.md"; } > "$new"
+    { [ "$b" -eq 1 ] || head -n $((b - 1)) "$DST/AGENTS.md"; cat "$BLOCK_FILE"; tail -n +$((e + 1)) "$DST/AGENTS.md"; } > "$new"
     cat "$new" > "$DST/AGENTS.md"
     rm -f "$new"
 else
     # The block points at § Project, so the source's template for it — every
     # line after the title, up to the end marker — travels with the block.
-    { echo; awk -v e="$END" 'NR > 1 { print } index($0, e) == 1 { exit }' "$TREE/AGENTS.md"; } >> "$DST/AGENTS.md"
+    { echo; cat "$TEMPLATE_FILE" "$BLOCK_FILE"; } >> "$DST/AGENTS.md"
     echo "sync: AGENTS.md had no skeleton markers — § Project and the block were appended at the end." >&2
     echo "      Move this project's values into § Project, and delete any hand-merged copy of the skeleton rules once." >&2
 fi
 bs=$(block_stamp "$DST/AGENTS.md")
 echo "$bs AGENTS.md#skeleton" >> "$LOCK_TMP"
+[ -z "$FEATURES_STAMP" ] || echo "$FEATURES_STAMP $FEATURES_LOCK_PATH" >> "$LOCK_TMP"
 
 mkdir -p "$DST/.skeleton"
 cp "$LOCK_TMP" "$DST/$LOCK"
@@ -1179,7 +1545,8 @@ if [ ${#review[@]} -gt 0 ]; then
         fi
     done
 fi
-if [ -n "$GEN_PROJECT_JSON" ]; then
+[ -z "$FEATURES_APPLIED" ] || echo "sync: $PROJECT_JSON: the module answers in $FEATURES_FROM were recorded in its features key; modules on: $FEATURES_ON"
+if [ -n "$MIGRATED" ]; then
     if [ "$MIGRATED_FROM" = 1 ]; then
         echo "sync: $PROJECT_JSON: schema v1 rewritten to v3 — removed the retired lane's keys:"
         if [ -n "$MIGRATE_REPORT" ]; then printf '%s\n' "$MIGRATE_REPORT" | sed 's/^/      /'; else echo "      (none was present: only the version changed)"; fi
@@ -1187,11 +1554,14 @@ if [ -n "$GEN_PROJECT_JSON" ]; then
         echo "sync: $PROJECT_JSON: schema v${MIGRATED_FROM:-2} rewritten to v3 — only the version changed; runs_on and shards are new and optional (the header of .skeleton/render)"
     fi
 fi
+for l in ${MOD_RETIRE[@]+"${MOD_RETIRE[@]}"}; do
+    echo "sync: retired with module ${l%%$'\t'*}, which is off: ${l#*$'\t'}"
+done
 for f in ${ADOPTED[@]+"${ADOPTED[@]}"}; do
     echo "sync: $f: hand-kept, replaced by what $PROJECT_JSON renders"
 done
 if [ -n "$SETTINGS_REPORT" ]; then
-    echo "sync: $SETTINGS — what .skeleton/settings-merge removed from the project's entries (retired.allow):"
+    echo "sync: $SETTINGS — what .skeleton/settings-merge removed from the project's entries (retired.allow, or a module that is off):"
     printf '%s\n' "$SETTINGS_REPORT" | sed 's/^/      /'
 fi
 [ -z "$LIFTED_REPORT" ] || printf '%s\n' "$LIFTED_REPORT"
@@ -1238,7 +1608,9 @@ OLD_HELD=""
 mode_of() { git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null | cut -d' ' -f1; }  # <repo> <commit> <path>
 lost() {  # <project path> <skeleton path> [<filter, as shell text>]
     local f=${3:+ | $3} was is mode=""
-    if [ -n "$OLD_HELD" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE:$2" 2>/dev/null; then
+    # LOST_MIXED: the lock holds no copy of a composed block, so its old side
+    # cannot be rebuilt and the diff is offered mixed.
+    if [ -n "$OLD_HELD" ] && [ -z "${LOST_MIXED:-}" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE:$2" 2>/dev/null; then
         # diff compares content only: a mode changed here is echoed after it.
         was=$(mode_of "$SRC" "$OLD_SOURCE" "$2") is=$(mode_of "$DST" "$PRE_SYNC" "$1")
         [ -n "${3:-}" ] || [ "$was" = "$is" ] || mode="; echo 'mode $was -> $is'"
@@ -1254,7 +1626,7 @@ for f in ${DELETED[@]+"${DELETED[@]}"}; do
     echo "sync: restored a file deleted here: $f — the skeleton owns it, so its copy was put back; delete it upstream if it should go."
 done
 [ -z "$BLOCK_EDITED" ] || \
-    echo "sync: discarded a local edit to the AGENTS.md block — the skeleton owns it, so its block was put back; a rule only this project needs goes in § Project or after the end marker. $(lost AGENTS.md AGENTS.md "sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p'")"
+    echo "sync: discarded a local edit to the AGENTS.md block — the skeleton owns it, so its block was put back; a rule only this project needs goes in § Project or after the end marker. $(LOST_MIXED=$HAS_FEATURES lost AGENTS.md AGENTS.md "sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p'")"
 # § Project is the project's, so a field the skeleton added to its own is
 # listed, never written — only one new since the commit the lock names, so a
 # field removed here on purpose is not raised on every sync (the helper's
@@ -1265,13 +1637,27 @@ if [ -f "$FIELDS" ] && [ -f "$DST/AGENTS.md" ]; then
     if [ -n "$OLD_SOURCE" ] && git -C "$SRC" show "$OLD_SOURCE:AGENTS.md" > "$GEN/agents.old" 2>/dev/null; then
         previous=("$GEN/agents.old")
     fi
-    if added=$(python3 "$FIELDS" "$TREE/AGENTS.md" "$DST/AGENTS.md" ${previous[@]+"${previous[@]}"} 2>"$GEN/err"); then
+    # A field tagged with an off module is not this project's to add.
+    offflag=(); [ ${#FEATURES_OFF[@]} -eq 0 ] || offflag=(--off "${FEATURES_OFF[*]}")
+    if added=$(python3 "$FIELDS" ${offflag[@]+"${offflag[@]}"} "$TREE/AGENTS.md" "$DST/AGENTS.md" ${previous[@]+"${previous[@]}"} 2>"$GEN/err"); then
         if [ -n "$added" ]; then
             echo "sync: the skeleton's § Project has fields this AGENTS.md's § Project lacks — the sync never writes § Project, so add each by hand (a ### heading with what the skeleton puts under it; all of it: git -C '$SRC' show $SOURCE_SHA:AGENTS.md):"
             printf '%s\n' "$added" | sed 's/^/      /'
         fi
     else
         echo "sync: § Project could not be compared with the skeleton's, so a field it added would go unlisted: $(cat "$GEN/err")" >&2
+    fi
+fi
+# A template copy's AGENTS.md is the skeleton's source: its § Project keeps
+# the module markup the block's composition strips. § Project is the
+# project's, so that markup is listed, never removed.
+if [ -n "$HAS_FEATURES" ] && [ -f "$DST/AGENTS.md" ]; then
+    tagged=$(awk -v b="$BEGIN" -v e="$END" 'index($0, b) == 1 { inb = 1; next } index($0, e) == 1 { inb = 0; next }
+        /^```/ { fence = !fence; next }
+        !inb && !fence && (/ <!-- module:[!a-z0-9+-]+ -->[[:space:]]*$/ || /^<!-- \/?module(:[!a-z0-9+-]+)? -->$/) { print NR ": " $0 }' "$DST/AGENTS.md")
+    if [ -n "$tagged" ]; then
+        echo "sync: AGENTS.md outside the block still carries the skeleton's module markup (a template copy's § Project) — the sync never writes there: delete each marker, and the whole field where its module is off here (off: ${FEATURES_OFF[*]:-none}):"
+        printf '%s\n' "$tagged" | sed 's/^/      /'
     fi
 fi
 if [ -n "$FIRST_SYNC" ]; then

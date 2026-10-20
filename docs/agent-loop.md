@@ -7,6 +7,55 @@ what the skeleton reads from that file and checks about it. The skeleton used to
 ship its own CI lane for the `agent:go` label: § Upgrading a synced project
 retires it, § What the retirement gave up lists what went with it.
 
+## The contract a brief and a run are held to
+
+`AGENTS.md` § Autonomous agent keeps the rules that change state (the label is
+the human's, a bot pull request is merged and reviewed by a human); this section
+is the rest of the contract, moved out of it.
+
+**`maestro:go` is the human's authorisation of an issue body as it stands.**
+Maestro freezes the body when the label lands, so `/specify` asks before applying
+it and edits through `.github/scripts/issue-edit`, which refuses while a run
+holds the issue.
+
+### A `maestro:go` issue is a lot brief, plus its tests
+
+The brief is the lot brief of `docs/lots.md` § The lot brief, and names its entry
+points as `file:function`; as `/specify` writes them and Maestro checks at
+admission (`docs/maestro.md`), it also carries:
+
+- **`## Tests to land`, naming actual cases.** No section, or one with nothing
+  under it, and Maestro refuses the issue before any spend.
+- **`## Reproduction`, exactly, when the change fixes a bug.** That heading with
+  content under it owes a RED run: the bug reproduced as a failing test first. A
+  heading that only resembles it (`## Repro`, `### Reproduction`, `## Steps to
+  reproduce`), or a second one, is refused. Whether a RED run is owed is the
+  human's: nothing the model writes switches it off.
+
+**An epic is built by the same label.** An issue with GitHub sub-issues, or
+titled `epic:` with a `## Tasks` checklist of `#n` lines, builds every ready lot
+it names, in waves, as one pull request; each lot is its own issue carrying the
+brief above plus `### Owns`, and the epic's body carries no `## Reproduction`
+(§ Epic mode). **One `maestro:go` issue is one pull request; a plan spanning
+several pull requests is an epic.**
+
+**On a Maestro pull request the closing lines are Maestro's**, and after any
+merge `close-done-issues.yml` closes what GitHub's own keywords miss
+(§ Closing the issue).
+
+### Before a bot pull request merges
+
+- **Merging is the human's**, as for any pull request. The pull request's
+  `Closes` lines take effect only through that merge, so reading them is part of
+  deciding it.
+- **A green gate on a bot pull request is not evidence.** The agent writes the
+  tests, and a test runner's configuration lives in the test root it may write
+  — a three-line `conftest.py` makes a failing suite exit 0. Read the test and
+  configuration files the diff adds.
+- **The review a bot pull request gets before it merges** is `AGENTS.md` § Before a
+  bot pull request merges, which varies with the project's modules; it is not
+  restated here.
+
 ## `.maestro.yml` is the one source of the path lists
 
 A project keeps each list once, in `.maestro.yml`; the checks hold the file to
@@ -47,6 +96,10 @@ the `owner/repo#n` task in an epic's `## Tasks`, which Maestro ignores and
 `spec-check` refuses as `tasks-unreadable`.
 
 ## The write boundary
+
+**A run may write only what `.maestro.yml`'s `write_paths` grants**, and
+`deny_paths` wins over it; `write_paths` ships unfilled, so a fresh clone's run
+can write nothing until the project fills in its source and test roots.
 
 `.github/agent-write-boundary` answers one question: will Maestro refuse these
 paths? `/specify` runs it over every lot's owned paths, and `make spec-check`

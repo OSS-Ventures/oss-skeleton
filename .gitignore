@@ -46,4 +46,4 @@ __pycache__/
 
 # This project's own lines go below; one that must win over a line of the block
 # — a negation un-ignoring what it ignores — is the project's call, and only
-# takes effect below the end marker (AGENTS.md § Port the skeleton into a project).
+# takes effect below the end marker (docs/sync.md § The `.gitignore` block).

@@ -488,14 +488,17 @@ check("codex version floor parses", ae.version_tuple("codex-cli 0.146.0") == (0,
 ae.KILL_GRACE = 1
 pidf = os.path.join(TMP, "child.pid")
 t0 = time.time()
-out, err, rc = ae.run_proc(["sh", "-c", f"(sleep 300) & echo $! >{pidf}; sleep 300"], TMP, dict(os.environ), 1)
+# The child must record its pid before the deadline: on a host running the profiles
+# side by side one second is not enough, so the window is wide; "promptly" keeps
+# the slack the 1 s version had over its deadline.
+out, err, rc = ae.run_proc(["sh", "-c", f"(sleep 300) & echo $! >{pidf}; sleep 300"], TMP, dict(os.environ), 10)
 child = int(open(pidf).read())
 dead = False
 for _ in range(30):
     try: os.kill(child, 0)
     except ProcessLookupError: dead = True; break
     time.sleep(0.1)
-check("timeout returns 124 promptly", rc == 124 and time.time() - t0 < 20 and "timed out" in err)
+check("timeout returns 124 promptly", rc == 124 and time.time() - t0 < 30 and "timed out" in err)
 check("timeout kills the sleeping child too", dead)
 t0 = time.time()
 out, err, rc = ae.run_proc(["sh", "-c", "trap '' TERM; (trap '' TERM; sleep 300) & sleep 300"], TMP, dict(os.environ), 1)
@@ -603,8 +606,9 @@ check("one_run on a scenario with no rule key returns an errored result", isinst
 pf = os.path.join(TMP, "kidpid")
 code5 = (f"import sys, os, signal, threading; sys.path.insert(0, {os.environ['DIR']!r}); from agents_eval import run\n"
          "signal.signal(signal.SIGTERM, run.on_term)\n"
-         "threading.Timer(2, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()\n"
-         f"try: run.run_proc(['sh', '-c', 'trap \"\" TERM; echo $$ > {pf}; sleep 30'], '.', os.environ, 1)\n"
+         # the child gets 4 s to record its pid; the SIGTERM at 6 s lands inside the 5 s kill grace
+         "threading.Timer(6, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()\n"
+         f"try: run.run_proc(['sh', '-c', 'trap \"\" TERM; echo $$ > {pf}; sleep 30'], '.', os.environ, 4)\n"
          "except SystemExit: pass\n"
          "try: run.on_term()\n"
          "except SystemExit: pass\n"
@@ -924,6 +928,47 @@ if os.environ["IS_SKELETON"] == "1":
     check("the baselines directory exists", os.path.isdir(os.path.join(os.path.dirname(os.path.dirname(os.environ["DIR"])), ".skeleton", "eval", "baselines")))
 else:
     print("  skip the baselines directory: skeleton-only, not the skeleton's own checkout")
+# --- off-module scenarios are skipped
+def stub_root(name, body):
+    r = os.path.join(TMP, name); os.makedirs(os.path.join(r, ".skeleton"), exist_ok=True)
+    subprocess.run(["git", "init", "-q", r], check=True)
+    if body is not None:
+        t = os.path.join(r, ".skeleton", "features")
+        open(t, "w").write(body); os.chmod(t, 0o755)
+    return r
+two = [{"id": "a", "rule": "r-off"}, {"id": "b", "rule": "r-on"}, {"id": "h", "rule": None, "kind": "harness"}]
+off_root = stub_root("offsel", "import sys\nprint('r-off')\n")
+check("off_rules reads the rules-off ids", ae.off_rules(off_root) == {"r-off"})
+kept, skipped = ae.split_off(two, ae.off_rules(off_root))
+check("an off-module scenario is skipped", [s["id"] for s in skipped] == ["a"])
+check("an on-module scenario is kept, and a harness one", [s["id"] for s in kept] == ["b", "h"])
+none_sel = stub_root("nosel", "import sys\n")
+check("no selection keeps every scenario", ae.split_off(two, ae.off_rules(none_sel)) == (two, []))
+check("no .skeleton/features keeps every scenario", ae.split_off(two, ae.off_rules(stub_root("notool", None))) == (two, []))
+def refusal(f):
+    try:
+        f()
+        return None
+    except SystemExit as e:
+        return str(e.code)
+bad = refusal(lambda: ae.off_rules(stub_root("badtool", "import sys\nsys.stderr.write('bad selection')\nsys.exit(2)\n")))
+check("a failing features tool refuses the run, with its words", bad is not None and "bad selection" in bad)
+dirty = stub_root("dirtysel", "import sys\nprint('r-off')\n")
+open(os.path.join(dirty, ".skeleton", "project.json"), "w").write("{}")
+check("a selection that differs from HEAD refuses the run", "differs from HEAD" in (refusal(lambda: ae.off_rules(dirty)) or ""))
+subprocess.run(["git", "-C", dirty, "add", ".skeleton/project.json"], check=True)
+subprocess.run(["git", "-C", dirty, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "sel"], check=True)
+check("…and once committed it is read", ae.off_rules(dirty) == {"r-off"})
+saved_off = ae.off_rules
+ae.off_rules = lambda root=None: {None}
+err, out = io.StringIO(), io.StringIO()
+try:
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        ae.main(["--scenario", "ok", "--client", "claude", "--runs", "1", "--out", os.path.join(TMP, "outoff")])
+finally:
+    ae.off_rules = saved_off
+check("the driver skips an off-module scenario, says so, and runs nothing for it",
+      "skipped ok:" in err.getvalue() and not any(ln.split()[:1] == ["ok"] for ln in out.getvalue().splitlines()))
 print(f"agents-eval.test.sh: {P} passed, {F} failed")
 sys.exit(1 if F else 0)
 PY

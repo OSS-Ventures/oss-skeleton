@@ -360,13 +360,24 @@ check "a non-list permissions.ask is refused (exit 2)" '[ "$rc" -eq 2 ]'
 # --- the owned required file against the real settings ----------------------
 REQ=$ROOT/.skeleton/required-settings.json
 REAL=$ROOT/.claude/settings.json
-check "the required file carries only permissions.allow, permissions.ask, permissions.deny, hooks and retired" \
-    'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if set(d)=={\"permissions\",\"hooks\",\"retired\"} and set(d[\"permissions\"])=={\"allow\",\"ask\",\"deny\"} else 1)" "$REQ"'
-run --check "$REQ" "$REAL"
-check "the real .claude/settings.json passes --check against the required file" '[ "$rc" -eq 0 ]'
-run "$REQ" "$REAL"
+check "the required file carries only permissions.allow, permissions.ask, permissions.deny, retired and modules" \
+    'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if set(d)=={\"permissions\",\"retired\",\"modules\"} and set(d[\"permissions\"])=={\"allow\",\"ask\",\"deny\"} else 1)" "$REQ"'
+# A project's real settings follow its module selection, an off module's
+# entries absent by design: they are checked against that selection, as the
+# sync checks them.
+SEL=()
+if [ -f "$ROOT/.skeleton/features" ]; then
+    on=$(cd "$ROOT" && python3 -I .skeleton/features selected) || { echo "  FAIL features selected: $on"; exit 1; }
+    SEL=(--features "$(printf '%s' "$on" | tr ' ' ',')")
+fi
+run --check ${SEL[@]+"${SEL[@]}"} "$REQ" "$REAL"
+check "the real .claude/settings.json passes --check against the required file, for this tree's modules" '[ "$rc" -eq 0 ]'
+run ${SEL[@]+"${SEL[@]}"} "$REQ" "$REAL"
 check "the real settings merged with the required file are unchanged in value" \
     '[ "$rc" -eq 0 ] && python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])) else 1)" "$TMP/out" "$REAL"'
+# The checks below need every module's entries: the real settings merged with
+# every module on, which in the skeleton itself is the real file unchanged.
+run "$REQ" "$REAL"; cp "$TMP/out" "$TMP/real-all-on.json"; REAL=$TMP/real-all-on.json
 
 # mutate <label> <python statement over d (the real settings) and q (the required file)>
 mutate() {
@@ -524,6 +535,201 @@ check "an unparseable project settings file is exit 3 naming it, apart from a li
     '[ "$rc" -eq 3 ] && grep -qF "bad-settings.json" "$TMP/err" && [ ! -s "$TMP/out" ]'
 runt --lifted skel.json lift-typo bad-settings.json
 check "…while a bad lift line stays exit 2 (must remain distinct)" '[ "$rc" -eq 2 ]'
+
+# --- modules: --features <csv> ------------------------------------------------
+# A module block holds allow entries and hooks only. On modules' entries are
+# required beside the top level's; an off module's exact clean copies are removed.
+cat >"$TMP/mod-skel.json" <<'EOF'
+{
+  "permissions": {"allow": ["Bash(git status:*)"], "deny": ["Read(//**/*.pem)"]},
+  "retired": {"allow": ["Bash(old:*)"]},
+  "modules": {
+    "codex": {
+      "permissions": {"allow": ["Bash(codex-run:*)"]},
+      "hooks": {"PreToolUse": [{"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "plan-gate.sh"}]}]}
+    },
+    "terraform": {"permissions": {"allow": ["Bash(terraform plan:*)"]}}
+  }
+}
+EOF
+# A project that synced with every module on, plus a look-alike of a module allow
+# entry, its own hook beside the module's, and an unrelated registration.
+cat >"$TMP/mod-proj.json" <<'EOF'
+{
+  "permissions": {
+    "allow": ["Bash(git status:*)", "Bash(codex-run:*)", "Bash(codex-run *)", "Bash(terraform plan:*)", "Bash(mine:*)"],
+    "deny": ["Read(//**/*.pem)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "plan-gate.sh"}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "own.sh"}]}
+    ]
+  }
+}
+EOF
+printf '{}\n' >"$TMP/mod-empty.json"
+
+run "$TMP/mod-skel.json" "$TMP/mod-empty.json"; cp "$TMP/out" "$TMP/mod-all.out"
+check "with no --features every module is on: its allow entries and hooks are added" \
+    '[ "$rc" -eq 0 ] && py "m[\"permissions\"][\"allow\"] == [\"Bash(git status:*)\", \"Bash(codex-run:*)\", \"Bash(terraform plan:*)\"] and m[\"hooks\"][\"PreToolUse\"][0][\"hooks\"][0][\"command\"] == \"plan-gate.sh\""'
+check "…and the modules block itself never reaches the project" 'py "\"modules\" not in m"'
+run --features codex,terraform "$TMP/mod-skel.json" "$TMP/mod-empty.json"
+check "naming every module is byte-identical to naming none (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/mod-all.out"'
+run --features core,codex,terraform,pipeline "$TMP/mod-skel.json" "$TMP/mod-empty.json"
+check "core and a module with no settings block are accepted in the list" \
+    '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/mod-all.out"'
+run --check "$TMP/mod-skel.json" "$TMP/mod-proj.json"
+check "--check with every module on passes a project that holds them all" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+
+run --features terraform "$TMP/mod-skel.json" "$TMP/mod-proj.json"
+check "an off module's allow entry is removed, exact copies only" \
+    '[ "$rc" -eq 0 ] && py "m[\"permissions\"][\"allow\"] == [\"Bash(git status:*)\", \"Bash(codex-run *)\", \"Bash(terraform plan:*)\", \"Bash(mine:*)\"]"'
+check "a project entry that merely resembles an off module's entry is kept (must remain allowed)" \
+    'py "\"Bash(codex-run *)\" in m[\"permissions\"][\"allow\"]"'
+check "an off module's hook is removed, and a registration it leaves empty goes with it" \
+    'py "m[\"hooks\"][\"PreToolUse\"] == [{\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"own.sh\"}]}]"'
+check "each removal is printed on stderr, naming the entry and the module" \
+    'grep -qF "removed permissions.allow entry Bash(codex-run:*) (module codex is off)" "$TMP/err" \
+        && grep -qF "removed hooks.PreToolUse [ExitPlanMode] plan-gate.sh (module codex is off)" "$TMP/err" \
+        && [ "$(grep -c "module codex is off" "$TMP/err")" -eq 2 ]'
+cp "$TMP/out" "$TMP/mod-off.json"
+run --features terraform "$TMP/mod-skel.json" "$TMP/mod-off.json"
+check "merging again changes nothing and prints nothing" '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/mod-off.json" && [ ! -s "$TMP/err" ]'
+
+run --check --features terraform "$TMP/mod-skel.json" "$TMP/mod-proj.json"
+check "--check flags each off-module entry still present, and exits 1" \
+    '[ "$rc" -eq 1 ] && grep -qxF "permissions.allow: Bash(codex-run:*) — module codex is off, remove it" "$TMP/out" \
+        && grep -qxF "hooks.PreToolUse [ExitPlanMode]: plan-gate.sh — module codex is off, remove it" "$TMP/out" \
+        && [ "$(wc -l <"$TMP/out")" -eq 2 ]'
+run --check --features terraform "$TMP/mod-skel.json" "$TMP/mod-off.json"
+check "--check passes once they are gone" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+run --check --features "" "$TMP/mod-skel.json" "$TMP/mod-off.json"
+check "an empty list is core alone: every module off" \
+    '[ "$rc" -eq 1 ] && [ "$(cat "$TMP/out")" = "permissions.allow: Bash(terraform plan:*) — module terraform is off, remove it" ]'
+run --check "$TMP/mod-skel.json" "$TMP/mod-off.json"
+check "turning a module back on reports its entries missing" \
+    '[ "$rc" -eq 1 ] && grep -qxF "permissions.allow: Bash(codex-run:*)" "$TMP/out"'
+
+cat >"$TMP/mod-altered.json" <<'EOF'
+{"hooks": {"PreToolUse": [{"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "plan-gate.sh", "timeout": 5}]}]}}
+EOF
+run --features terraform "$TMP/mod-skel.json" "$TMP/mod-altered.json"
+check "an altered copy of an off hook is the project's: kept, nothing printed for it" \
+    '[ "$rc" -eq 0 ] && py "m[\"hooks\"][\"PreToolUse\"][0][\"hooks\"][0].get(\"timeout\") == 5" && ! grep -q "plan-gate" "$TMP/err"'
+run --check --features terraform "$TMP/mod-skel.json" "$TMP/mod-altered.json"
+check "…and --check does not flag it" '! grep -q "plan-gate" "$TMP/out"'
+cat >"$TMP/mod-elsewhere.json" <<'EOF'
+{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "plan-gate.sh"}]}]}}
+EOF
+run --features "" "$TMP/mod-skel.json" "$TMP/mod-elsewhere.json"
+check "an off hook's command under another matcher is not the module's: kept" \
+    '[ "$rc" -eq 0 ] && py "m[\"hooks\"][\"PreToolUse\"][0][\"hooks\"][0][\"command\"] == \"plan-gate.sh\""'
+cat >"$TMP/mod-shared.json" <<'EOF'
+{"hooks": {"PreToolUse": [{"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "plan-gate.sh"}, {"type": "command", "command": "mine.sh"}]}]}}
+EOF
+run --features "" "$TMP/mod-skel.json" "$TMP/mod-shared.json"
+check "a registration that keeps a project hook stays, minus the off one" \
+    '[ "$rc" -eq 0 ] && py "m[\"hooks\"][\"PreToolUse\"] == [{\"matcher\": \"ExitPlanMode\", \"hooks\": [{\"type\": \"command\", \"command\": \"mine.sh\"}]}]"'
+
+cat >"$TMP/mod-twin.json" <<'EOF'
+{"hooks": {"PreToolUse": [{"matcher": "ExitPlanMode", "hooks": []}, {"matcher": "ExitPlanMode", "hooks": [{"type": "command", "command": "plan-gate.sh"}]}]}}
+EOF
+run --features "" "$TMP/mod-skel.json" "$TMP/mod-twin.json"
+check "a project registration under the same matcher that was already empty is kept (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && py "m[\"hooks\"][\"PreToolUse\"] == [{\"matcher\": \"ExitPlanMode\", \"hooks\": []}]"'
+
+# Refusals: a module block holds allow entries and hooks only, and each entry has one owner.
+# modrefuse <label> <python statement over q (the module fixture)> <stderr fragment>
+modrefuse() {
+    python3 - "$TMP/mod-skel.json" "$TMP/mod-bad.json" "$2" <<'PY'
+import json, sys
+q = json.load(open(sys.argv[1]))
+exec(sys.argv[3])
+json.dump(q, open(sys.argv[2], "w"))
+PY
+    run "$TMP/mod-bad.json" "$TMP/mod-empty.json"
+    frag=$3
+    check "$1" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF -- "$frag" "$TMP/err"'
+}
+modrefuse "a deny entry in a module block is refused, naming the module" \
+    'q["modules"]["codex"]["permissions"]["deny"] = ["Read(//**/x)"]' "modules.codex.permissions"
+modrefuse "an ask entry in a module block is refused" \
+    'q["modules"]["terraform"]["permissions"]["ask"] = ["Bash(terraform apply:*)"]' "modules.terraform.permissions"
+modrefuse "any other key in a module block is refused" \
+    'q["modules"]["codex"]["env"] = {"X": "1"}' "modules.codex"
+modrefuse "a module allow entry that is also a top-level one is refused" \
+    'q["modules"]["codex"]["permissions"]["allow"].append("Bash(git status:*)")' "Bash(git status:*)"
+modrefuse "an allow entry two modules both claim is refused" \
+    'q["modules"]["terraform"]["permissions"]["allow"].append("Bash(codex-run:*)")' "Bash(codex-run:*)"
+modrefuse "a module allow entry that is retired is refused" \
+    'q["modules"]["terraform"]["permissions"]["allow"].append("Bash(old:*)")' "Bash(old:*)"
+modrefuse "a hook two places both register is refused" \
+    'q["modules"]["terraform"]["hooks"] = q["modules"]["codex"]["hooks"]' "plan-gate.sh"
+modrefuse "a module hook with no command is refused" \
+    'q["modules"]["codex"]["hooks"]["PreToolUse"][0]["hooks"][0].pop("command")' "command"
+modrefuse "a modules value that is not an object is refused" 'q["modules"] = []' "modules"
+modrefuse "a module named core is refused: core is the top level" \
+    'q["modules"]["core"] = q["modules"].pop("terraform")' "core"
+run --features "Codex!" "$TMP/mod-skel.json" "$TMP/mod-empty.json"
+check "a malformed --features slug is refused (exit 2, nothing on stdout)" '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ]'
+run --features codex --features terraform "$TMP/mod-skel.json" "$TMP/mod-empty.json"
+check "--features given twice is a usage error" '[ "$rc" -eq 2 ]'
+run "$TMP/mod-skel.json" "$TMP/mod-empty.json" --features
+check "--features with no list is a usage error" '[ "$rc" -eq 2 ]'
+runt --lifted --features codex skel.json lift-one
+check "--features does not combine with --lifted" '[ "$rc" -eq 2 ]'
+printf '{"modules": {"anything": {"deny": 1}}, "permissions": {"allow": ["Bash(git status:*)"]}}\n' >"$TMP/mod-projkey.json"
+run "$TMP/mod-skel.json" "$TMP/mod-projkey.json"
+check "a project's own top-level modules key is the project's: kept, not validated (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && py "m[\"modules\"] == {\"anything\": {\"deny\": 1}}"'
+
+# --- the owned required file's modules block ----------------------------------
+cat >"$TMP/req-shape.py" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+m = d["modules"]
+allow = lambda s: m[s].get("permissions", {}).get("allow", [])
+hooks = lambda s: [h["command"] for rs in m[s].get("hooks", {}).values() for r in rs for h in r["hooks"]]
+module_prefixes = ("mcp__", "Bash(terraform", "Bash(.claude/bin/tf-apply", "Bash(../.claude/bin/tf-apply",
+                   "Bash(.claude/bin/codex-run")
+ok = (set(m) == {"codex", "guards", "terraform", "codegraph"}
+      and allow("codex") == ["Bash(.claude/bin/codex-run:*)"]
+      and len(hooks("codex")) == 1 and "plan-challenge-gate" in hooks("codex")[0]
+      and allow("guards") == [] and len(hooks("guards")) == 2
+      and len(allow("terraform")) == 10 and not hooks("terraform")
+      and len(allow("codegraph")) == 8 and all(e.startswith("mcp__codegraph__") for e in allow("codegraph"))
+      and "hooks" not in d
+      and not any(e.startswith(module_prefixes) for e in d["permissions"]["allow"]))
+sys.exit(0 if ok else 1)
+PY
+check "the owned modules block holds codex, guards, terraform and codegraph, and the top level none of theirs" \
+    'python3 "$TMP/req-shape.py" "$REQ"'
+run "$REQ" "$TMP/mod-empty.json"; cp "$TMP/out" "$TMP/real-all.out"
+run --features codex,guards,terraform,codegraph "$REQ" "$TMP/mod-empty.json"
+check "the owned file: naming every module equals naming none" '[ "$rc" -eq 0 ] && cmp -s "$TMP/out" "$TMP/real-all.out"'
+run --check --features codex,guards,terraform,codegraph "$REQ" "$REAL"
+check "the real settings pass --check with every module named" '[ "$rc" -eq 0 ]'
+cat >"$TMP/real-off.py" <<'PY'
+import json, sys
+real, out, req = (json.load(open(p)) for p in sys.argv[1:])
+mod_allow = {e for b in req["modules"].values() for e in b.get("permissions", {}).get("allow", [])}
+cmds = lambda d: [h["command"] for rs in d.get("hooks", {}).values() for r in rs for h in r.get("hooks", [])]
+ok = (out["permissions"]["allow"] == [e for e in real["permissions"]["allow"] if e not in mod_allow]
+      and out["permissions"]["ask"] == real["permissions"]["ask"]
+      and out["permissions"]["deny"] == real["permissions"]["deny"]
+      and not any(".claude/hooks/" in c for c in cmds(out)))
+sys.exit(0 if ok else 1)
+PY
+run --features "" "$REQ" "$REAL"
+check "the real settings with every module off lose the 19 module allow entries and the 3 hooks, nothing else" \
+    '[ "$rc" -eq 0 ] && [ "$(grep -c "is off)" "$TMP/err")" -eq 22 ] && python3 "$TMP/real-off.py" "$REAL" "$TMP/out" "$REQ"'
+cp "$TMP/out" "$TMP/real-none.json"
+run --check --features "" "$REQ" "$TMP/real-none.json"
+check "…and that result passes --check with every module off" '[ "$rc" -eq 0 ]'
+run --check "$REQ" "$TMP/real-none.json"
+check "…and fails it with every module on" '[ "$rc" -eq 1 ]'
 
 echo "  $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

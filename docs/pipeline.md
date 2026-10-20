@@ -4,7 +4,9 @@ The rules are in `AGENTS.md` § Setup (the code index), § LLM Docs, § Pipeline
 § Conventions, § Sub-agents and § Review cycle. This is what sits behind them: why each rule
 has its shape, the measured figures, and the full gate target table. The
 headings below mirror those sections, so a rule and its reason are found under
-the same name.
+the same name. The procedure of steps 7 to 10 is the `land` skill
+(`.claude/skills/land/SKILL.md`), and what `AGENTS.md` keeps of steps 0 to 6 is one line
+each, with the detail under the same step's heading here.
 
 ## The code index
 
@@ -20,6 +22,14 @@ is no re-index command.
 of a library's API is unreliable and silently out of date; the `llms.txt` costs
 one fetch and settles it.
 
+## 0. Research & reuse
+
+**Read the library's own docs** (`AGENTS.md` § LLM Docs) for the version this repo pins, not from
+memory: confirm behavior via Context7 or the vendor's primary docs. **Scan for an existing
+implementation** with `gh search repos`, `gh search code` and the package registry `AGENTS.md`
+§ Project names. Prefer adopting or porting a proven approach over net-new code, and say what you
+found and why you did or did not use it.
+
 ## 1. Spec
 
 The audit is not the challenge: the
@@ -29,15 +39,39 @@ seam and unhappy path.
 A change that skips the issue loses nothing: the three mandatory
 sections of step 9 already carry what the issue would have held.
 
-**The issue body carries an ordered task checklist.** GitHub renders `- [ ]` and
+**Opening the issue.** Open one when the work will span more than one PR, when the plan carries
+decisions or rejected objections worth reading later, or when it changes a convention, a public
+interface or infrastructure, decided at plan time, before a diff exists. Otherwise skip it and say
+so in the PR. Create it with `gh issue create --title "<what is being built>" --body-file <file>`:
+`--body-file`, never inline `--body`, and the body opens with the issue's French recap, then its
+detail in English (`.claude/skills/land/SKILL.md` § The recap).
+
+**The issue body carries an ordered task checklist.**
+
+```markdown
+## Tasks
+- [ ] <one commit or one PR of work>
+- [ ] <the next one, in the order they must happen>
+```
+ GitHub renders `- [ ]` and
 counts it, so progress is visible on the issue itself without a status comment
 nobody writes.
 
 The checklist's three rules are what stop it becoming ceremony:
 
+- **A task is the size of a commit or a PR**, never the size of a thought. If a task cannot be
+  finished and merged on its own, it is a heading, not a task.
 - **Tick it when it is merged.** A
   checklist ticked at write time tracks intent, and intent is the one thing
   nobody needed recording.
+
+- **Do not decompose a small feature.** A change that did not warrant an issue does not warrant a
+  checklist; twelve tasks on a two-hour change is the failure mode this borrows *from*, not the
+  reason to borrow it.
+
+Reorder or add tasks as the work teaches you things. Do not delete one that turned out
+unnecessary — strike it (`- [x] ~~…~~ not needed: <why>`), because the thing you decided against is
+the part a reader six months out cannot reconstruct.
 
 **Write the plan so several builders can run at once.** A plan that reads as
 one sequence gets built as one sequence, whatever the tooling underneath would
@@ -51,9 +85,28 @@ have allowed.
 - **Lots run in waves.** A wave ends at its slowest lot, so
   the lot after the slowest one is free and widening past it is not.
 
-**Neither plans nor specs are ever committed to this repo.** The
-issue is the durable record, and it carries the discussion and a number the PRs
-point at.
+**Neither plans nor specs are ever committed to this repo.** The plan file is scratch, outside the
+tree (`~/.claude/plans/…`): a committed plan rots the moment the code diverges from it, silently,
+because nothing type-checks a plan. The issue is the durable record, and it carries the discussion
+and a number the PRs point at. The body carries the agreed plan **and the objections you rejected
+(Codex's, when it ran), with why** — the most useful thing in the issue six months later, and the
+first thing a plan file loses. If the plan changes materially after sign-off, comment on the issue
+rather than editing it into agreement with what you ended up doing.
+
+## 2. Build
+
+**If the build starts well after the plan did, re-fetch and diff the default branch first.** A
+sibling pull request can land the same fix, or move a seam the plan relies on, in the meantime, and
+a plan built against a stale tree spends the build rediscovering it.
+
+## 3. Verify locally
+
+Run the individual targets you are touching — `make test`, `make lint`, `make types` — to fail
+before spending a review pass on code that does not build. **Not `make all`**: it runs once per
+commit, at step 7. **Assume CI gates nothing until you have read the workflow files and confirmed
+otherwise** — jobs gated on a label, on a branch, or on a path filter do not run on your PR, and a
+suite that exists is not a suite that ran. `AGENTS.md` § Project records what CI gates here; state
+what actually gates this change.
 
 ## 4. Review and fix the source
 
@@ -62,9 +115,42 @@ paragraph. That is
 the prose treadmill the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md) records, and its cause is the order of
 these two steps, not the reviewer.
 
+## 5. Freeze the source
+
+Nothing below step 5 changes behaviour; if something does, the source was not frozen, and the work
+goes back to step 4.
+
 ## 6. Update docs
 
-`docs-check` runs in `make harness`. A dangling pointer fails CI.
+Rewrite the affected section as a clean whole — no dated changelog, no "as of today" notes.
+Conventions go in `AGENTS.md`, reference and history in `docs/*` (`AGENTS.md` § Docs map), in the
+same commit as the code. Docs get **one pass and no review cycle of their own**, and `make harness`
+runs `docs-check` to earn that: every `§` pointer resolves to a heading that exists, every
+referenced `docs/*.md` exists, every documented self-test script exists, and `AGENTS.md` stays
+under its byte budget. A dangling pointer fails CI.
+
+**What no script checks is whether a sentence is true**, and that is the failure this repo suffers
+from most. It stays yours: a quoted figure carries the command that produced it, and a "because X"
+is checked against X before it is written.
+
+## 7 to 9. Commit, push, PR
+
+The procedure is `.claude/skills/land/SKILL.md`; these are the reasons.
+
+**The issue link goes in the PR body, never the commit message.** Commits describe a change, the PR
+the work, the issue the plan, so a commit can be cherry-picked or reverted without a stale issue
+number.
+
+**`Closes` or `Refs`, and the task line**: the rules are in `.claude/skills/land/SKILL.md` § Linking the issue;
+the reason is that a closed issue is the record later PRs hang off, and step 10 ticks from that line.
+
+**The recap is for a human who reads no code**: it is what they decide on, so it never needs the
+English to be understood. What happens to a body in the old bilingual format is in
+`.claude/skills/land/SKILL.md` § The recap.
+
+**"None" is a valid answer in the three required sections, and it is written out**: an absent
+heading is ambiguous between "nothing to say" and "forgot". The optional `## How to test` is the
+claim a reviewer can re-run instead of taking on trust.
 
 ## 10. Land
 
@@ -72,6 +158,14 @@ these two steps, not the reviewer.
 and clean reviews make it *mergeable*, which is a different question from
 whether it should merge now — and so is "finish up": only an explicit instruction to merge this PR
 is one (the rule: `AGENTS.md` § 10. Land).
+
+**A delivered plan leaves no open issue**, and a state change alone says only that the issue ended.
+Hence the three things the `land` skill does to each issue a merge touched: its state, read against
+what actually shipped (a `Closes` that should have been a `Refs` shuts a live plan with no warning),
+its checklist, and a comment saying what landed, what the plan promised that was dropped or deferred
+and why, and what is left. A merged PR then leaves the feature branch, and any `lot/*` branch and
+worktree it spawned, behind: a stale worktree holds real credentials, and the next `make lot`
+refuses a name that survived.
 
 ## Gate
 
@@ -97,6 +191,12 @@ Every gate target, in full:
 `Tests` is absent from `make all` on purpose: `Coverage` runs the same suite with
 the threshold attached, so listing both would run it twice.
 
+**Two files, two owners.** The `Makefile` is the project's: `PARALLEL` and the step targets, each a
+placeholder until filled in. It includes `skeleton.mk`, which is the skeleton's and holds the
+machinery — `all`, `gate-ready`, `doctor`, `help`, `harness`, `harness-linux`, `skeleton-render`,
+the `lot` targets (which refuse while the lots module is off) and the two repository checks — so a
+sync updates it without touching a project command.
+
 **`make all` runs the guard suites under Linux; `make harness` stays native.**
 A suite can pass on a Mac and fail on CI's Ubuntu runner, so on a Mac
 `harness-linux` needs Docker, and without it refuses, naming `make harness` — it
@@ -115,12 +215,23 @@ where `harness-linux`'s container takes them with it.
 passed before docs, review fixes or a rebase verified a tree that no longer
 exists, and a gate run three times per commit is a gate people start skipping.
 
-**`PARALLEL` is the project's whole say over `make all`.** CI reads a `gate-ready` refusal as "unfilled, skip", so a broken
+**`PARALLEL` is the project's whole say over `make all`.** It lists plain target names, at least
+one, and never `all`: every target that reads it refuses anything else, naming the fix, and `make
+doctor` reports an unusable one as a `✗` — every target but `gate-ready`, which answers only whether
+a gate target, or one it reaches, is still a placeholder, read off make's own rule database (`make
+-pq`, which runs no recipe). Put what the gate needs in `PARALLEL`, never in an extension of `all`
+itself: `gate-ready` reads `PARALLEL`, so an extension runs unchecked for placeholders. Move a target
+out of it the moment it contends for a real resource — a fixed port, a test database, a shared build
+directory, a lockfile. CI reads a `gate-ready` refusal as "unfilled, skip", so a broken
 `PARALLEL` is left to `make all`, and CI goes red on it, never green. A parallel failure reports every broken target
 rather than stopping at the first; `brew install make && gmake all` gives
 readable parallel output on a Mac.
 
-**A fresh clone's `make all` is red on purpose.** `harness` and `harness-linux` need no filling in, so they
+**A fresh clone's `make all` is red on purpose.** On this skeleton itself it is still run before
+every commit and is red only on its unfilled placeholders — `lint`, `types`, `coverage`, `iac` —
+so the commit is authorised when `harness-linux`, inside that same run, is green; running `make
+harness` instead is never enough, and where `make all` cannot run (a Mac with no Docker) the native
+`make harness` the refusal names is a diagnostic, never the gate. `harness` and `harness-linux` need no filling in, so they
 are green from the first copy — the second wherever Docker runs or the host is
 Linux.
 
@@ -139,7 +250,10 @@ named list of `PARALLEL`'s targets, and `gate.yml` runs one matrix leg per
 shard with `make gate-shard`. The
 required check stays one: the `make all` job becomes the aggregator over the
 legs and passes only when every leg did, so branch protection names the same
-three jobs with or without shards.
+three jobs with or without shards. The shards must be an exact partition of `PARALLEL`'s literal
+words — a target in none stops running, one in two runs twice — which `make harness` checks
+(`.github/scripts/gate-partition`). A leg's targets reach `make gate-shard` through the environment
+only (`SKELETON_GATE_TARGETS`), never as a command-line value, which it refuses.
 
 **`make all` does not live in a Git hook.** The hooks stay fast and mechanical;
 the gate is a discipline the pipeline states. The oss-skeleton decision history (OSS-Ventures/oss-skeleton,
@@ -194,7 +308,9 @@ docs/decisions.md) has the reasoning behind this section's rules.
 ## Sub-agents
 
 Fan-out is cheap by cost policy, not by a measured claim about what a dearer
-model would return.
+model would return. Say which model you picked when it is not obvious; an agent with no sub-agent
+mechanism does every phase itself. The picks in `AGENTS.md` are the current instantiation, not the
+rule; research fan-out passes the `Agent` tool `model: "sonnet"`.
 
 ### What is not worth delegating
 
@@ -212,6 +328,15 @@ model would return.
   paraphrase of the gate output, and a paraphrase is exactly how "the gate
   passed" gets reported by someone who did not watch it pass — the failure
   § Gate names first.
+
+Bulk mechanical git with no narrative (which of thirty PRs are green) has no claim in it, so it is
+ordinary fan-out, on Sonnet like step 0.
+
+**Any code-writing sub-agent works in its own worktree**, from an explicit base (`AGENTS.md` § 1.
+Spec), and is merged back as a narrative-free commit on its own branch, folded by you into the
+branch you are working on. **The tiers** are capability tiers, not model names: fan-out goes to the
+cheapest model that can do it, the work and the judgement to the most capable one available, and
+names date fast.
 
 ## Review cycle
 
@@ -260,7 +385,7 @@ front-end code is simple.
 
 **Name the tier in the report.** A review whose model is not stated cannot be
 weighed, and the cheap tier is precisely the one a reader wants told about. It is
-also what makes the retry rule above checkable: "say which model actually ran"
+also what makes the retry rule (`docs/standards.md` § Three cycles at most) checkable: "say which model actually ran"
 needs a declared model to differ from.
 
 ### full-review

@@ -66,4 +66,4 @@ prefix_rule(pattern = [["gcloud", "firebase", "aws", "az", "kubectl", "helm", "p
 
 # skeleton:end
 # Add this project's own command rules here, kept in step with
-# .claude/settings.json's permissions.allow (AGENTS.md § Codex).
+# .claude/settings.json's permissions.allow (.claude/rules/skeleton-hooks.md § Codex).

@@ -59,7 +59,7 @@ Sources: openai/codex `codex-rs/core/src/agents_md.rs` and the defaults in
 | Content | Place |
 | ------- | ----- |
 | A safety or routing rule that applies to every task | The core, `AGENTS.md`, one line plus a pointer |
-| A rule for one tree (Terraform, `.github/`, hooks) | The skeleton's: `.claude/rules/skeleton-<topic>.md` with `paths:`, plus a row in `AGENTS.md` § Before you touch a tree for every other agent. A project's own: `.claude/rules/<project>-*.md`, routed by a row of a `## Before you touch a tree`-style table inside `AGENTS.md` § Project — the one exception to everything project-specific living in § Project (`AGENTS.md` § About this file) |
+| A rule for one tree (Terraform, `.github/`, hooks) | The skeleton's: `.claude/rules/skeleton-<topic>.md` with `paths:`, plus a row in `AGENTS.md` § Before you touch a tree for every other agent. A project's own: `.claude/rules/<project>-*.md`, routed by a row of a `## Before you touch a tree`-style table inside `AGENTS.md` § Project — the one exception to everything project-specific living in § Project (§ Where project instructions go) |
 | A safety rule that changes state, even in one tree (apply, a migration, a direct infrastructure write) | The core, one line plus a pointer to the path rule's detail |
 | A procedure with steps | A skill body; the trigger stays in the description |
 | Reference and history | `docs/` |
@@ -109,13 +109,109 @@ raises it at top level. Past it fails, naming the offset and the fix, and the
 passing line reports the offset. A project's own `.claude/rules/<project>-*.md` is
 exempt from all three.
 
+In a project whose `.skeleton/project.json` turns modules off, a rule those
+modules carry is not looked for, and fails if its marker is still in the
+composed block; a mirror or enforcement file the sync withheld is not required.
+In the skeleton's own `AGENTS.md`, whose block carries every module's markup,
+it also proves the markup: the regions parse and name only modules
+`.skeleton/catalogue.json` holds, each rule marker sits in the module the
+catalogue lists it under, and the routing row of a module's path rule carries
+that module's tag, so the row leaves with the file. Only markup inside the
+block makes a tree the skeleton's source: a composed block carries none, and a
+template copy's § Project keeps the source's tags outside it.
+In the source it also fails a shipped file whose backticked `docs/` reference
+names a path `.skeleton/manifest` marks `skeleton-only`: the path exists here,
+so the existence check passes, and it never reaches a synced project, where the
+same check fails. A project's own records at that path are its own and are not
+looked at.
+
 ### What it does not prove
 
 Structure only. It shows a rule is where the ledger says, not that an agent
 reads it, routes to it or obeys it: that is behaviour, and `make agents-eval`
-measures it, outside the gate.
+measures it, outside the gate. A mirror naming an `AGENTS.md` heading passes on
+the heading alone, so in a project that turned that heading's module off it
+passes on the `Off in this project` stub, which carries no rule.
+
+## Which agents get what
+
+`AGENTS.md` § Which agents this supports is the rule; the detail:
+
+| Agent | Gets |
+| ----- | ---- |
+| **Claude Code** | Everything this project turned on. It is not on the agents.md list and reads `AGENTS.md` only through the one-line `CLAUDE.md` — verified on 2.1.231, so keep that pointer |
+| **Codex** | Rules, Git hooks, `.codex/` permissions. No hooks: it resolves those through its plugin system, so a project-level `.codex/hooks.json` is silently inert |
+| **Any other agents.md reader** | Rules and Git hooks. None of the `.claude/` guards |
+| **Anything else** — Grok included, it is not on that list | Git hooks, because Git enforces those itself |
+
+Sections marked `[Claude Code]` or `[Codex]` are tool-bound: an agent that is
+neither skips them. Everything else applies — the gate, and of the pipeline, the
+conventions, TDD and the infrastructure rules, whichever this project turned on.
+
+## Where project instructions go
+
+Single source of truth: an agent that does not read `AGENTS.md` gets none of
+its rules. Never write project instructions anywhere but `AGENTS.md` § Project,
+never inside the skeleton block: not in `CLAUDE.md`, not in `.codex/AGENTS.md`,
+not in `GEMINI.md`, which are one-line pointers or nothing. The one exception is
+a project's own tree-scoped rules in `.claude/rules/<project>-*.md`, each routed
+by a row of a `## Before you touch a tree`-style table inside § Project.
+
+## The docs, one line each
+
+`AGENTS.md` § Docs map points here.
+
+| Doc | Covers |
+| --- | ------ |
+| `docs/pipeline.md` | Why the pipeline, the gate, TDD, the conventions, the sub-agent split and the review cycle have the shape they do, and the full gate target table |
+| `docs/standards.md` | The detail behind the review cycle and its budgets, the reviewer tiers, the conventions, TDD and the security checklist |
+| `docs/codex.md` | Codex CLI behaviour, the launcher's contract, the plan gate's three legs |
+| `docs/agents-eval.md` | The behavioural eval of Claude Code and Codex on the critical rules: what `make agents-eval` runs, how a run is graded, what its results mean |
+| `docs/instructions.md` | Which instruction file each agent loads and when, where each kind of rule belongs, and what the rule ledger `.skeleton/rules.tsv` proves |
+| `docs/guards.md` | How the three guard layers work, what the permission matcher actually matches, the named gaps |
+| `docs/secret-dump-guard.md` | The hook that refuses a command printing a credential file, and the `Read` deny list beside it |
+| `docs/lots.md` | Planning in lots, the lot brief, worktrees and isolation, building and reviewing a wave, the cleanup; the `make lot` hook contract and a worked Postgres-per-lot example |
+| `docs/maestro.md` | Onboarding a project onto Maestro, the external publisher: what is shared, and the six steps per project |
+| `docs/agent-loop.md` | Maestro and `.maestro.yml`: the one source of the path lists, the write boundary, append-only migration directories, epic mode, closing issues after a merge, upgrading off the retired `agent:go` lane |
+| `docs/previews.md` | Per-PR previews: the workflows, the database contract, the `preview` block, the trust model, the first-apply runbook |
+| `docs/sync.md` | What `.skeleton/sync` writes and refuses, the lock, what `--check` holds, the `.gitignore` block, the bounds of `project.json`, importing into an existing project |
+| `docs/terraform.md` | How `tf-apply` works, what it refuses, what Terraform covers on its own, and the cleartext plans it keeps and reaps |
+
+The skeleton's own decision history — what was tried, what replaced it, why —
+lives in the skeleton repository and is never synced; a project's own decisions
+directory stays its own. A decision that cost something to learn goes in a
+decisions doc, never into a paragraph in `AGENTS.md` explaining what an earlier
+version got wrong. **A log every pull request appends to is one file per
+entry**, in a directory whose listing is the index: one shared file conflicts on
+every pair of concurrent pull requests, and GitHub's server-side merge ignores
+`merge=union`. For a framework whose docs are large and version-sensitive, link
+its docs index under `AGENTS.md` § Project libraries and search it before the
+task, rather than trusting recall.
+
+## Mirroring a convention
+
+A convention change is mirrored where it is enforced. In the skeleton, into
+`.claude/agents/` (the reviewer's checklist) and into any guard that already
+enforces it, in the same commit, so the reviewer and the guard never enforce an
+older rule than `AGENTS.md` states — never a new hook for it
+(`.claude/rules/skeleton-hooks.md`). In a project, a convention of its own lives
+in § Project; a mirror into the skeleton's agents goes upstream, since
+`.claude/agents/` and `.claude/hooks/` are skeleton-owned. The block in
+`AGENTS.md` is the skeleton's: a change to it is made in oss-skeleton and arrives
+through `.skeleton/sync`.
 
 ## Who reads `AGENTS.md`, and why it stays lean
+
+`make harness` runs `docs-check`, which holds three byte budgets, because Codex
+reads only the first 32 768 bytes of the root `AGENTS.md` and drops the rest
+silently (§ Loader matrix). `BLOCK_MAX` (24 000) bounds the skeleton block
+composed with every module on: in the skeleton's source `docs-check` composes it
+through `.skeleton/agents-block compose`, and a compose failure fails the check
+closed; in a composed tree it measures the block as it stands. `OUTSIDE_MAX`
+(8 000) bounds the bytes outside the markers, § Project in a project. `ROOT_MAX`
+(32 768) bounds the whole root file. Each failure names its budget, the bytes and
+the fix. Raising a limit is never the fix: move detail into the docs or skills the
+section links.
 
 `AGENTS.md` is a cross-tool
 convention — [agents.md](https://agents.md) lists Codex, Cursor, Gemini CLI,

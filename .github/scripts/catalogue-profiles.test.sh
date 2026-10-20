@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Tests for catalogue-profiles: which profiles it derives from a catalogue, that
+# it refuses outside oss-skeleton's own clean checkout, and that a run syncs
+# each profile with --features-from, then runs the project's make harness and
+# make doctor, failing on either. The sync is a stand-in writing a Makefile
+# whose harness and doctor leave a mark, so no real project is built here.
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+passed=0; failed=0
+check() {
+    if eval "$2"; then echo "  ok   $1"; passed=$((passed + 1)); else echo "  FAIL $1"; failed=$((failed + 1)); fi
+}
+git_q() { git -C "$1" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false "${@:2}"; }
+unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL MAKEOVERRIDES
+export RUN_PARALLEL_PROGRESS=0
+
+# The catalogue v1 module graph: requires and defaults, nothing else read here.
+CATALOGUE='{"version": 1, "modules": {
+ "core": {"default": true, "requires": []},
+ "pipeline": {"default": true, "requires": []},
+ "conventions": {"default": true, "requires": []},
+ "tdd": {"default": true, "requires": []},
+ "review": {"default": true, "requires": ["pipeline"]},
+ "codex": {"default": true, "requires": ["review"]},
+ "lots": {"default": true, "requires": ["pipeline"]},
+ "maestro": {"default": true, "requires": ["pipeline"]},
+ "guards": {"default": true, "requires": []},
+ "terraform": {"default": true, "requires": []},
+ "post-deploy": {"default": true, "requires": ["pipeline"]},
+ "previews": {"default": false, "requires": ["terraform"]},
+ "agents-eval": {"default": false, "requires": []},
+ "artifact-port": {"default": false, "requires": ["pipeline"]},
+ "codegraph": {"default": true, "requires": []},
+ "ecc": {"default": true, "requires": []}}}'
+
+# A stand-in skeleton: the script and its helpers, the catalogue, and a sync
+# that records its arguments, writes a Makefile whose harness and doctor leave
+# marks (doctor fails while agents-eval is on), and an AGENTS.md naming modules.
+SK=$TMP/skel
+mkdir -p "$SK/.github/scripts" "$SK/.skeleton"
+cp "$HERE/catalogue-profiles" "$HERE/is-skeleton" "$HERE/run-parallel" "$SK/.github/scripts/"
+printf '%s\n' "$CATALOGUE" > "$SK/.skeleton/catalogue.json"
+cat > "$SK/.skeleton/sync" <<'SYNC'
+#!/usr/bin/env bash
+[ "$1" = --features-from ] || { echo "stub sync: no --features-from" >&2; exit 2; }
+answers=$2 target=${@: -1}
+printf '%s\n' "$*" > "$target/sync-args"
+cp "$answers" "$target/answers.json"
+printf 'harness:\n\t@touch harness-ran\ndoctor:\n\t@touch doctor-ran\n\t@[ ! -e fail-doctor ]\n' > "$target/Makefile"
+grep -q '"agents-eval": true' "$answers" && touch "$target/fail-doctor"
+printf '## Codex\nUse codex here.\nOff in this project: module `codex` is deselected.\nA codexish word.\n' > "$target/AGENTS.md"
+exit 0
+SYNC
+chmod +x "$SK/.skeleton/sync"
+git_q "$SK" init -q && git_q "$SK" add -A && git_q "$SK" commit -qm skel
+git_q "$SK" remote add origin https://github.com/OSS-Ventures/oss-skeleton.git
+CP="$SK/.github/scripts/catalogue-profiles"
+
+echo "catalogue-profiles"
+
+# --- the profiles --------------------------------------------------------------
+out=$(python3 -I "$CP" --list --catalogue "$SK/.skeleton/catalogue.json" 2>&1); rc=$?
+check "the v1 catalogue yields 19 profiles" '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = 19 ]'
+check "all, defaults and core come first" '[ "$(cut -d" " -f1 <<<"$out" | head -3 | tr "\n" " ")" = "all defaults core " ]'
+check "core alone turns on nothing but core" 'grep -qx "core core" <<<"$out"'
+check "maestro's profile is maestro and pipeline only" 'grep -qx "maestro core maestro pipeline" <<<"$out"'
+check "codex's profile closes over its requirements, transitively" 'grep -qx "codex core codex pipeline review" <<<"$out"'
+check "previews brings terraform" 'grep -qx "previews core previews terraform" <<<"$out"'
+check "defaults leave off what the catalogue does not recommend" \
+    'grep "^defaults " <<<"$out" | grep -qvwE "previews|agents-eval|artifact-port" && grep "^defaults " <<<"$out" | grep -qw ecc'
+check "every optional module has a profile of its own name" \
+    '[ "$(cut -d" " -f1 <<<"$out" | tail -n +4 | grep -vx template-copy | sort | tr "\n" " ")" = "agents-eval artifact-port codegraph codex conventions ecc guards lots maestro pipeline post-deploy previews review tdd terraform " ]'
+printf '{"modules": {"a": {"requires": ["ghost"]}}}\n' > "$TMP/broken.json"
+out=$(python3 -I "$CP" --list --catalogue "$TMP/broken.json" 2>&1); rc=$?
+check "a requirement the catalogue does not hold is refused, named" '[ "$rc" = 2 ] && grep -q "ghost" <<<"$out"'
+if [ -f "$ROOT/.skeleton/catalogue.json" ]; then
+    out=$(python3 -I "$HERE/catalogue-profiles" --list 2>&1); rc=$?
+    modules=$(python3 -c 'import json, sys; print(len([m for m in json.load(open(sys.argv[1]))["modules"] if m != "core"]))' "$ROOT/.skeleton/catalogue.json")
+    check "this tree's catalogue: one profile per optional module, plus all, defaults, core and template-copy" \
+        '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$((modules + 4))" ]'
+else
+    echo "  skip this tree's catalogue: .skeleton/catalogue.json not in this tree yet"
+fi
+
+# --- refusals ------------------------------------------------------------------
+OTHER=$TMP/other
+cp -R "$SK" "$OTHER" && git_q "$OTHER" remote set-url origin https://github.com/acme/project.git
+out=$(python3 -I "$OTHER/.github/scripts/catalogue-profiles" 2>&1); rc=$?
+check "outside oss-skeleton it refuses, saying why, and syncs nothing" \
+    '[ "$rc" = 2 ] && grep -q "oss-skeleton" <<<"$out" && ! grep -q "^--- " <<<"$out"'
+touch "$SK/dirty"
+out=$(python3 -I "$CP" all 2>&1); rc=$?
+check "a dirty checkout is refused before any sync" '[ "$rc" = 2 ] && grep -q "uncommitted changes" <<<"$out" && ! grep -q "^--- " <<<"$out"'
+rm "$SK/dirty"
+out=$(python3 -I "$CP" nonesuch 2>&1); rc=$?
+check "an unknown profile name is refused" '[ "$rc" = 2 ] && grep -q "no profile named nonesuch" <<<"$out"'
+
+# --- one profile, run as run-parallel launches it ------------------------------
+printf '{"agents-eval": false, "codex": false, "maestro": true, "pipeline": true}\n' > "$TMP/a.json"
+out=$(python3 -I "$CP" --one maestro "$TMP/a.json" "$TMP/p-maestro" 2>&1); rc=$?
+check "one profile: the sync runs with --features-from and the answers file, into the project" \
+    '[ "$rc" = 0 ] && [ "$(cat "$TMP/p-maestro/sync-args")" = "--features-from $TMP/a.json $TMP/p-maestro" ]'
+check "…then the project's make harness and make doctor both run" \
+    '[ -e "$TMP/p-maestro/harness-ran" ] && [ -e "$TMP/p-maestro/doctor-ran" ]'
+check "…in a git project holding the sync as a commit, its hooks path set" \
+    '[ -z "$(git -C "$TMP/p-maestro" status --porcelain -- AGENTS.md Makefile)" ] && [ "$(git -C "$TMP/p-maestro" config core.hooksPath)" = .githooks ]'
+check "…and the review lists the AGENTS.md lines naming an off module, not the stub nor a longer word" \
+    '[ "$(cat "$TMP/p-maestro.review")" = "AGENTS.md:2: Use codex here." ]'
+out=$(python3 -I "$CP" --one template-copy "$TMP/a.json" "$TMP/p-tc" 2>&1); rc=$?
+check "the template-copy profile starts as the checkout's tracked files, committed, then syncs" \
+    '[ "$rc" = 0 ] && grep -q "^--- template-copy: template copy (exit 0)" <<<"$out" && [ -f "$TMP/p-tc/.skeleton/catalogue.json" ] && [ -e "$TMP/p-tc/sync-args" ]'
+check "…passing --retire for each module its answers turn off, and only those" \
+    '[ "$(cat "$TMP/p-tc/sync-args")" = "--features-from $TMP/a.json --retire module-agents-eval --retire module-codex $TMP/p-tc" ]'
+check "…while any other profile starts empty (must remain allowed)" '[ ! -e "$TMP/p-maestro/.skeleton/catalogue.json" ]'
+printf '{"agents-eval": true}\n' > "$TMP/b.json"
+out=$(python3 -I "$CP" --one agents-eval "$TMP/b.json" "$TMP/p-ae" 2>&1); rc=$?
+check "a failing make doctor fails the profile, naming the step" \
+    '[ "$rc" = 1 ] && grep -q "profile agents-eval failed: make doctor" <<<"$out"'
+
+# --- a whole run ---------------------------------------------------------------
+out=$(python3 -I "$CP" maestro core 2>&1); rc=$?
+check "a run of named profiles passes when each passes, and prints each review" \
+    '[ "$rc" = 0 ] && grep -q "^review maestro: 1 line" <<<"$out" && grep -q "^review core: 1 line" <<<"$out" && grep -q "^  AGENTS.md:2: Use codex here." <<<"$out"'
+check "…and keeps no scratch project behind" '! grep -q "kept under" <<<"$out"'
+out=$(python3 -I "$CP" maestro agents-eval 2>&1); rc=$?
+check "a run fails when one profile fails, naming it, and keeps its project" \
+    '[ "$rc" = 1 ] && grep -q "FAIL.*--one agents-eval" <<<"$out" && grep -q "ok .*--one maestro" <<<"$out" && grep -q "kept under" <<<"$out"'
+kept=$(sed -n 's/.*kept under //p' <<<"$out")
+check "…whose answers file holds every optional module, on or off" \
+    'python3 -c "import json, sys; a = json.load(open(sys.argv[1])); sys.exit(0 if len(a) == 15 and a[\"agents-eval\"] and not a[\"codex\"] and \"core\" not in a else 1)" "$kept/agents-eval.answers.json"'
+[ -n "$kept" ] && rm -rf "$kept"
+
+# Profiles run one after another: each harness is parallel inside, and all of
+# them at once ran the host out of processes. Each stub harness holds a lock
+# directory while it runs and marks any overlap.
+LOCK=$TMP/harness-running OVERLAP=$TMP/harness-overlap
+sed -i.bak "s#harness:\\\\n\\\\t@touch harness-ran#harness:\\\\n\\\\t@mkdir '$LOCK' 2>/dev/null || touch '$OVERLAP'; sleep 1; touch harness-ran; rmdir '$LOCK'#" "$SK/.skeleton/sync"
+rm -f "$SK/.skeleton/sync.bak"; git_q "$SK" commit -qam "harness holds a lock"
+out=$(python3 -I "$CP" maestro core codex 2>&1); rc=$?
+check "profiles run one at a time: no two harnesses overlap" '[ "$rc" = 0 ] && grep -q "mkdir" "$SK/.skeleton/sync" && [ ! -e "$OVERLAP" ]'
+check "…and every one of them still runs (must remain allowed)" \
+    '[ "$(grep -c "^  ok .*--one " <<<"$out")" = 3 ]'
+
+echo "catalogue-profiles: $passed passed, $failed failed"
+[ "$failed" -eq 0 ]

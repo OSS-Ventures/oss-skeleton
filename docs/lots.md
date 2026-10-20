@@ -1,8 +1,152 @@
 # Lots
 
-What `make lot` does around a worktree, and how a project hangs its own
-isolation — a database, a port pair — on it. AGENTS.md pipeline step 1 is the
-rule; this is the reference. The launcher is `.claude/bin/lot`.
+How a feature is built in lots: the plan rules, the brief, the worktree and its
+isolation, the wave, the integrator, and the cleanup after the merge. AGENTS.md
+carries the short rules and points here; this is the reference. The launcher is
+`.claude/bin/lot`. The commands behind it — `make lot`, `make lot-list`,
+`make lot-remove` — refuse with a clear message while the lots module is off.
+
+## Planning in lots
+
+Write the plan so several builders can run at once. Split the work into **lots**
+— one builder's whole batch — and say what makes them independent at plan time,
+where saying it is cheap:
+
+- **The seams are decided in the plan, before the fan-out**: shared types,
+  signatures, file paths, the config contract.
+- **A lot owns its files exclusively.** No two lots running at once write the
+  same file. **The shared registry files stay the integrator's** — the barrel
+  export, the router table, the schema index, the lockfile, the migration list.
+  **Migrations with no list file** — a directory read by glob or embedded — are
+  the same hazard unseen: two lots each add number `0042` under different names,
+  git reports no conflict, and the integrator numbers them at merge.
+- **Lots run in waves.** Everything in a wave runs at once, and the next wave
+  starts when the previous one is integrated. Cap the width at what you can
+  brief well and integrate in one sitting; nothing has measured the right
+  number.
+- **Not too small — this is the rule that gets broken first.** A lot is at least
+  a commit's worth of work and reviewable on its own. Three disqualifiers, and
+  any one of them means it is not a lot: you cannot name a test it lands; the
+  brief costs more than the work; it cannot be described without describing its
+  neighbour. Fold it into a neighbour, or do it inline. **Never split to raise
+  the count** — invented independence is paid for at integration, by the one
+  agent that cannot parallelise, and a wave of six trivial lots is slower than
+  two real ones once the briefs, the worktrees and the reviews are counted.
+- **Lots are an execution plan, not a delivery plan.** They are not checklist
+  items and are never ticked. The issue's checklist tracks what merges; lots
+  track who builds what inside it.
+
+## The lot brief
+
+A lot brief carries five things — the goal, the files it owns, the files it may
+read, the seams it must honour, and the tests it must land — and names its entry
+points as `file:function`, where the builder starts, since a brief that lists
+only files sends it exploring. A lot spanning three or more layers is split at a
+layer boundary unless it cannot be.
+
+**A lot that finds a seam wrong stops and says so**; it never changes the seam
+itself. The integrator changes it and re-briefs, because a seam quietly adapted
+in one lot is a break in another, discovered later and further away.
+
+A lot runs the targets that mean something in a partial tree — its own tests —
+and no more: a whole-repo typecheck in a worktree missing another lot's files
+fails for reasons that are not the lot's. Lots that cannot be made disjoint **do
+not run their tests at once**: build in parallel, test in sequence, and say so in
+the brief.
+
+For a `maestro:go` issue the same five fields are the body Maestro admits
+(`docs/maestro.md`); the `/specify` skill writes them.
+
+## Worktrees and isolation
+
+Every lot is a code-writing sub-agent, so it gets its own worktree under
+AGENTS.md's rule (step 1, `<repo-root>/worktrees/<name>` only).
+
+**`make lot name=<slug> n=<1..9> [base=<ref>]` makes one**: `worktrees/<slug>`
+on its own branch `lot/<slug>`, since Git refuses to check one branch out twice.
+It refuses before acting on a bad name or `n`, on an existing directory or
+branch, and when `.env.lot` would not be ignored. The `Agent` tool's own
+`isolation:"worktree"`/`"remote"` is no substitute: it branches from the default
+branch rather than your `HEAD`, and lands outside the one location this repo
+ignores and cleans up, with none of the env setup below. A dispatched sub-agent
+— `fork` included — inherits no isolation of its own.
+
+**`make lot` copies the gitignored env files in**, since a worktree without them
+silently binds default ports. **Each lot then needs its own ports and its own
+database**, or the second lot to run its tests collides with the first —
+intermittently. So the copy drops the keys in `LOT_ENV_STRIP` — by default the
+port and the database URL, `DEFAULT_STRIP` in `.claude/bin/lot`; an appended
+override would be dead under a first-wins env loader — and writes `.env.lot`
+with `LOT_NAME`, `LOT_N` and `LOT_PORT_OFFSET`; **the project's env loader must
+read `.env.lot`**, or the lot's values never reach the app. The project's own
+isolation — a database per lot, ports from the offset — goes in
+`LOT_HOOK_CREATE` and `LOT_HOOK_REMOVE` (§ The hook contract below); AGENTS.md
+§ Project lists the per-lot overrides.
+
+- **Isolation axes that must move together** — a dev-server port and the proxy
+  target it points at, a database and the URL that names it — are derived from
+  the one offset in one hook, never set separately.
+- **A fresh worktree has no installed dependencies**, so a pre-commit hook that
+  runs project tooling makes it uncommittable: install them in
+  `LOT_HOOK_CREATE` or by hand, never bypass the hook.
+- Without a create hook the stripped keys are absent, and `make lot` says so.
+- Give each live lot its own `n`: `make lot-list` warns when two share one.
+- Run every command from inside the worktree, and **hand the developer the
+  absolute path** `make lot` prints: `cd /abs/path/to/worktree && …`.
+
+## Building a wave
+
+**One builder per lot, and a wave's lots all run at the same time**, each in its
+own worktree and on its own branch: exclusive file ownership does not make a
+shared tree safe, since formatters, generators, snapshots, lockfiles and
+whole-repo test runs all cross lot lines. The builder is the most capable model
+available; the Claude Code picks are in AGENTS.md § Sub-agents. A wave is spawned
+in a single message — sub-agents launched one call at a time run one at a time.
+
+**An agent that cannot run lots at once does not pay for them.** It builds them
+in sequence, in one tree, and reviews the assembled diff — no worktree per lot,
+no brief, no lot review.
+
+**The integrator merges each lot into the feature branch; the commit that lands
+the feature is still written by hand, at the commit step.** The builder commits
+its own lot as narrative-free git — a ref to diff the lot against — and **those
+commits are squashed into the hand-written one**, so what reaches `main` is never
+a row of hollow messages. A lot commit is outside the rule that git is not worth
+delegating: it is a ref with no narrative in it, like bulk mechanical git. The
+lot merges are not the merge of the pull request and need no permission: the line
+is `main`.
+
+**Building in lots is the one exception to the gate**: nothing on a lot branch
+is gated, nor is the integrator's merge of each wave into the feature branch.
+The run of record stays the one on the integrated tree, at the commit step.
+
+## Reviewing lots
+
+**Anything built in lots is reviewed without a door**: once per lot, and once on
+the assembled diff. A lot's review is the one review of its branch, and the
+assembled diff is reviewed on Opus whatever it contains — a composition defect
+is the one no lot review could have seen. What each review is — `full-review`
+with the codex module on, `oss-reviewer` alone without it — and how many cycles
+follow are the two review budgets, with the review rules. With the review module
+off there is no reviewer to spawn: the integrator re-reads each lot's diff, then
+the assembled one, against § Conventions before freezing (pipeline step 4).
+
+## After the merge
+
+A merged pull request leaves every `lot/*` branch and worktree it spawned; a
+stale worktree holds real credentials, and the next `make lot` refuses a name
+that survived:
+
+```bash
+make lot-list                                  # the lots still checked out
+make lot-remove name=<slug>                    # per lot: its remove hook, worktree and branch
+```
+
+`make lot-remove` runs `LOT_HOOK_REMOVE` first, then removes the worktree and the
+branch. It refuses a lot you are standing in, one with uncommitted changes, one
+not merged into your `HEAD`, and a directory git does not register as a
+worktree; discarding unmerged work is a `git branch -D` the human types.
+`make lot-list` reporting no lot is the check that this step happened.
 
 ## The hook contract
 

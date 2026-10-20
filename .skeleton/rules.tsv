@@ -1,19 +1,19 @@
 id	owner	heading	delivery	trigger	mirrors	enforcement
-gate-before-commit	AGENTS.md	7. Commit	core	always	AGENTS.md § Gate,docs/pipeline.md § Gate	-
+gate-before-commit	AGENTS.md	7. Commit	core	always	AGENTS.md § Gate,docs/pipeline.md § Gate,.claude/skills/land/SKILL.md § 7. Commit	-
 no-commit-on-main	AGENTS.md	1. Spec	core	always	docs/guards.md § Branch protection	.githooks/pre-commit,.githooks/pre-merge-commit,.githooks/pre-push,.githooks/protected-branches,.githooks/protected-branches.test.sh
-explicit-staging	AGENTS.md	7. Commit	core	always	.claude/skills/full-review/SKILL.md § 8. Docs, then land the fixes on the PR,docs/pipeline.md § What is not worth delegating	-
-no-no-verify	AGENTS.md	7. Commit	core	always	.claude/skills/full-review/SKILL.md § Never,docs/pipeline.md § What is not worth delegating	.claude/hooks/dangerous-actions-blocker.sh,.claude/hooks/dangerous-actions-blocker.test.sh
+explicit-staging	AGENTS.md	7. Commit	core	always	.claude/skills/full-review/SKILL.md § 8. Docs, then land the fixes on the PR,docs/pipeline.md § What is not worth delegating,.claude/skills/land/SKILL.md § 7. Commit	-
+no-no-verify	AGENTS.md	7. Commit	core	always	.claude/skills/full-review/SKILL.md § Never,docs/pipeline.md § What is not worth delegating,.claude/skills/land/SKILL.md § 7. Commit	.claude/hooks/dangerous-actions-blocker.sh,.claude/hooks/dangerous-actions-blocker.test.sh
 worktrees-under-worktrees	AGENTS.md	1. Spec	core	a lot or any code-writing sub-agent	docs/guards.md § What each hook does, and what fails open	.claude/bin/lot,.claude/bin/lot.test.sh,.claude/hooks/dangerous-actions-blocker.sh
-plan-challenge	AGENTS.md	Plan challenge — automatic, every plan	core	before ExitPlanMode	docs/codex.md § The plan gate	.claude/hooks/plan-challenge-gate.sh,.claude/hooks/plan-challenge-gate.test.sh,.claude/bin/codex-run
+plan-challenge	AGENTS.md	Plan challenge — automatic, every plan	core	before ExitPlanMode	docs/codex.md § The plan gate,docs/codex.md § Challenging a plan	.claude/hooks/plan-challenge-gate.sh,.claude/hooks/plan-challenge-gate.test.sh,.claude/bin/codex-run
 pr-body-bilingual-three-sections	AGENTS.md	9. PR	retired	decision:replaced by pr-body-recap-three-sections (oss-skeleton docs/decisions/2026-10-19-plain-french-recap.md)	-	-
-pr-body-recap-three-sections	AGENTS.md	1. Spec	core	opening an issue or a PR	AGENTS.md § 9. PR,.claude/skills/specify/SKILL.md § 7. File the issues,.claude/skills/full-review/SKILL.md § 8. Docs, then land the fixes on the PR,.claude/agents/oss-spec-planner.md § The lot body template	.github/scripts/recap.py,.github/scripts/recap.test.sh,.github/scripts/spec-check
-never-merge-unasked	AGENTS.md	10. Land	core	a PR is green	AGENTS.md § Before a bot pull request merges,docs/pipeline.md § 10. Land	-
+pr-body-recap-three-sections	AGENTS.md	1. Spec	core	opening an issue or a PR	AGENTS.md § 9. PR,.claude/skills/specify/SKILL.md § 7. File the issues,.claude/skills/full-review/SKILL.md § 8. Docs, then land the fixes on the PR,.claude/agents/oss-spec-planner.md § The lot body template,.claude/skills/land/SKILL.md § The recap	.github/scripts/recap.py,.github/scripts/recap.test.sh,.github/scripts/spec-check
+never-merge-unasked	AGENTS.md	10. Land	core	a PR is green	AGENTS.md § Before a bot pull request merges,docs/pipeline.md § 10. Land,.claude/skills/land/SKILL.md § 10. After the merge	-
 tf-apply-only	AGENTS.md	Applying	core	an infrastructure apply	docs/terraform.md § The digest	.claude/bin/tf-apply,.claude/bin/tf-apply.test.sh,.claude/settings.json
 review-cap	AGENTS.md	Review cycle	core	reviewing a diff	.claude/skills/full-review/SKILL.md § 7. Decide the cycle, then docs, then gate	-
 fix-lands-two-inputs	AGENTS.md	Review cycle	core	fixing a review finding	docs/pipeline.md § Review cycle	-
 docs-after-freeze	AGENTS.md	Review cycle	core	a change that has docs	.claude/skills/full-review/SKILL.md § 7. Decide the cycle, then docs, then gate	-
-full-review-doors	AGENTS.md	full-review	core	a diff not built in lots	.claude/skills/full-review/SKILL.md	-
-integrator-owns-registries	AGENTS.md	1. Spec	core	planning lots	.claude/skills/specify/SKILL.md,docs/agent-loop.md	.github/scripts/spec-audit
+full-review-doors	AGENTS.md	full-review	core	a diff not built in lots	.claude/skills/full-review/SKILL.md § The threshold	-
+integrator-owns-registries	AGENTS.md	1. Spec	core	planning lots	.claude/skills/specify/SKILL.md,docs/agent-loop.md,docs/lots.md § Planning in lots	.github/scripts/spec-audit
 no-secrets-in-source	AGENTS.md	Conventions	core	always	AGENTS.md § Security,.claude/agents/oss-reviewer.md § Checklist	-
 deploy-queues	.claude/rules/skeleton-github.md	Deploy workflows	path-rule	writing a deploy workflow	docs/terraform.md § Deploy concurrency,.claude/agents/oss-reviewer.md	-
 post-deploy-runbook	AGENTS.md	10. Land	core	after a merge deploys	-	-
