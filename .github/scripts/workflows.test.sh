@@ -234,12 +234,13 @@ def shard_problems(leg, aggregate, leg_steps, runs, full):
     return bad
 
 def name_problems(directory):
-    """Repo-wide: each name a branch protection can require is one job's, in one workflow."""
+    """Repo-wide: each name a branch protection can require is one job's, in one workflow.
+    Only those: a project's own workflows may share any other name (`test`, `deploy`)."""
     seen = {}
     for wf_path in sorted(Path(directory).glob("*.y*ml")):
         for job_id, job in jobs_of(load(wf_path)).items():
             seen.setdefault(str((job or {}).get("name", job_id)), []).append("%s:%s" % (wf_path.name, job_id))
-    bad = ["`%s` names %s" % (n, ", ".join(where)) for n, where in seen.items() if len(where) > 1]
+    bad = ["`%s` names %s" % (n, ", ".join(where)) for n, where in seen.items() if n in REQUIRED_NAMES and len(where) > 1]
     bad += ["`%s` names no job" % n for n in REQUIRED_NAMES if n not in seen]
     gate_jobs = jobs_of(load(Path(directory) / "gate.yml")) if (Path(directory) / "gate.yml").is_file() else {}
     for job_id, required in REQUIRED_JOBS.items():
@@ -529,6 +530,9 @@ dup.mkdir()
 check(any("`make all` names" in p for p in name_problems(dup)), "a second workflow naming a job make all is refused: a required check could be satisfied by it")
 (dup / "b.yml").write_text("on: pull_request\njobs:\n  other:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")
 check(not name_problems(dup), "…while a second workflow with other names stays allowed")
+(dup / "c.yml").write_text("on: pull_request\njobs:\n  other:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n")
+check(not name_problems(dup), "…and two of a project's workflows sharing a name no branch protection requires stay allowed")
+(dup / "c.yml").unlink()
 (dup / "gate.yml").write_text(SHARDED_TEXT.replace("name: make harness", "name: make all", 1))
 check(any("`make all` names" in p for p in name_problems(dup)), "…and so is a harness job renamed make all inside gate.yml itself")
 check(any("job `harness` is not named" in p for p in name_problems(dup)), "…which also leaves gate.yml's harness job unnamed make harness")

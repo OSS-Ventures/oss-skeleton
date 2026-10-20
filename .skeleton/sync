@@ -303,6 +303,37 @@ features_stamp() {  # <features script> <project.json> → `<sha256>:-`, or fail
 catalogue_slugs() {  # <catalogue.json>
     python3 -I -c 'import json, sys; print("\n".join(sorted(json.load(open(sys.argv[1], encoding="utf-8"))["modules"])))' "$1"
 }
+# `<slug>\t<count>` for each off module named whose `files` the sync still
+# ships outside its `active` ones: scripts and docs nothing loads, which the
+# project would otherwise take for the module installed.
+unused_counts() {  # <catalogue.json> <slug>... < shipped paths
+    python3 -I -c '
+import fnmatch, json, sys
+mods = json.load(open(sys.argv[1], encoding="utf-8"))["modules"]
+paths = [p for p in sys.stdin.read().splitlines() if p]
+def hit(p, pats):
+    return any(p.startswith(a) if a.endswith("/") else fnmatch.fnmatchcase(p, a) for a in pats)
+for slug in sys.argv[2:]:
+    m = mods.get(slug, {})
+    n = sum(1 for p in paths if hit(p, m.get("files", [])) and not hit(p, m.get("active", [])))
+    if n:
+        print(slug + "\t" + str(n))
+' "$@"
+}
+# A budget docs-check holds on AGENTS.md, read from the docs-check this sync
+# ships, which owns the number.
+budget_of() {  # <NAME_MAX> — nothing when that docs-check is absent
+    [ -f "$TREE/.claude/bin/docs-check" ] || return 0
+    sed -n "/^$1=[0-9]/{s/^$1=\([0-9][0-9]*\).*/\1/p;q;}" "$TREE/.claude/bin/docs-check"
+}
+# The budget lines for an AGENTS.md of <outside> bytes outside the markers and
+# <total> bytes in all, each prefixed by <lead>; nothing when both fit.
+say_budgets() {  # <lead> <outside> <total>
+    local omax rmax
+    omax=$(budget_of OUTSIDE_MAX) rmax=$(budget_of ROOT_MAX)
+    [ -z "$omax" ] || [ "$2" -le "$omax" ] || echo "$1AGENTS.md holds $2 bytes outside the skeleton block (§ Project and any tail), over the $omax docs-check allows: make harness fails until they shrink (docs/sync.md § What a sync says)"
+    [ -z "$rmax" ] || [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax Codex reads of it: make harness fails until it shrinks (docs/sync.md § What a sync says)"
+}
 # `<slug>\t<path>` for each path on stdin: the module whose `active` patterns
 # match it (a trailing `/` is a prefix, anything else an fnmatch), or `?`.
 # `features withheld` decides WHAT is withheld; this only names the module
@@ -1182,9 +1213,16 @@ if [ "$PREVIEW" -eq 1 ]; then
         echo "  would write: AGENTS.md (the skeleton block)"
     fi
     echo "  would write: $LOCK"
+    if [ -f "$DST/AGENTS.md" ] && has_markers "$DST/AGENTS.md"; then
+        p_out=$(( $(wc -c < "$DST/AGENTS.md") - $(block "$DST/AGENTS.md" | wc -c) ))
+        say_budgets "  would fail docs-check: " "$p_out" "$(( p_out + $(wc -c < "$BLOCK_FILE") ))"
+    fi
     if [ -n "$HAS_FEATURES" ]; then
         echo "  modules on: $FEATURES_ON"
         echo "  modules off: ${FEATURES_OFF[*]:-none}"
+        while IFS=$'\t' read -r slug n; do
+            [ -n "$n" ] && echo "  would ship unused: $n file(s) of module $slug, which is off (scripts and docs nothing loads; only active files are withheld)"
+        done < <([ ${#FEATURES_OFF[@]} -eq 0 ] || printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} ${SEEDED[@]+"${SEEDED[@]}"} | unused_counts "$CATALOGUE" "${FEATURES_OFF[@]}")
         while IFS=$'\t' read -r slug p; do
             [ -n "$p" ] || continue
             if present "$p"; then echo "  would withhold: $p (module $slug, present here)"
@@ -1385,7 +1423,7 @@ for path in ${SKONLY[@]+"${SKONLY[@]}"}; do
         if [ "$SHALLOW" = true ]; then
             echo "sync: kept $path: the skeleton checkout is shallow, so the history scan was incomplete and this may still be a skeleton copy: clone the skeleton fully and sync again"
         else
-            echo "sync: kept $path: matches no version the skeleton shipped"
+            echo "sync: kept $path: the project's own file — it matches no version the skeleton shipped, and the skeleton's own copy of that path is never synced"
         fi
     fi
 done
@@ -1546,6 +1584,13 @@ if [ ${#review[@]} -gt 0 ]; then
     done
 fi
 [ -z "$FEATURES_APPLIED" ] || echo "sync: $PROJECT_JSON: the module answers in $FEATURES_FROM were recorded in its features key; modules on: $FEATURES_ON"
+while IFS=$'\t' read -r slug n; do
+    [ -n "$n" ] && echo "sync: module $slug is off: $n of its files still ship, unused — scripts and docs nothing loads; only its active files are withheld (docs/sync.md § Modules)"
+done < <([ -z "$HAS_FEATURES" ] || [ ${#FEATURES_OFF[@]} -eq 0 ] || printf '%s\n' ${OWNED[@]+"${OWNED[@]}"} ${SEEDED[@]+"${SEEDED[@]}"} | unused_counts "$CATALOGUE" "${FEATURES_OFF[@]}")
+if [ -f "$DST/AGENTS.md" ] && has_markers "$DST/AGENTS.md"; then
+    a_total=$(( $(wc -c < "$DST/AGENTS.md") ))
+    say_budgets "sync: " "$(( a_total - $(block "$DST/AGENTS.md" | wc -c) ))" "$a_total"
+fi
 if [ -n "$MIGRATED" ]; then
     if [ "$MIGRATED_FROM" = 1 ]; then
         echo "sync: $PROJECT_JSON: schema v1 rewritten to v3 — removed the retired lane's keys:"

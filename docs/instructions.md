@@ -87,6 +87,10 @@ not to the list. A `retired` row keeps its id for the decision that retired it, 
 
 ### What `docs-check` proves
 
+It reads every instruction file, every doc and the ledger, so it is slow on a
+large tree (it took about 90 seconds on one imported project's tree on 2026-10-20): run it with a Bash
+timeout to match, not the two-minute default.
+
 Run by `make harness`: every row has seven fields and a known `delivery`; each id
 is a marker exactly once across the scanned instruction files, in its owner and under the row's heading, never inside a code fence;
 every marker has a row; the owner has the heading; every mirror, its heading,

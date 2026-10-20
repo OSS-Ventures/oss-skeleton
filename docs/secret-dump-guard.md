@@ -119,10 +119,21 @@ before matching when all of these hold:
   since `cat <<'X' > >(sh)` executes it;
 - the operator is real, meaning not inside a quoted string and not in a comment.
 
+**A heredoc whose shape bash may read otherwise is refused, when the command
+names a credential.** A `${`, `$'`, `((` or `$[` before the operator on its
+logical line, a backslash ending its line, or a delimiter word running on past
+its quote (`<<'EOF'X`) each make bash read the `<<`, or where the body starts,
+differently from the stripping above. Stripping is unchanged; such a command is
+refused outright, so the check only ever refuses more. Leaving the body in place
+instead would not do: prose read as shell opens quotes that run past the
+terminator.
+
 That covers the usual ways an agent writes prose that mentions `.env`:
 `git commit -F - <<'EOF'`, `gh pr create --body-file - <<'EOF'`,
 `cat > notes.md <<'EOF'`, and the `git commit -m "$(cat <<'EOF' … EOF)"` idiom.
-Every other heredoc body is read as commands, which covers among others:
+Every other heredoc body is read as commands — prose naming `.env` in a
+`cat <<EOF` body included, and the refusal then says to quote the delimiter —
+which covers among others:
 
 - a body fed to `python3`, `bash` or `sh`;
 - a body piped into a shell or fed to a process substitution;

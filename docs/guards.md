@@ -244,7 +244,7 @@ agent shell holding production credentials is the exposure to remove.
 
 | Hook | Event | Blocks |
 | ---- | ----- | ------ |
-| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Destructive commands, publishes, Git-hook bypasses, git options and config keys that name a program, writes to secret files outside a lot worktree, writes outside the project |
+| `dangerous-actions-blocker.sh` | PreToolUse `Bash\|Edit\|Write` | Destructive commands, a kill by name or at every process, publishes, Git-hook bypasses, git options and config keys that name a program, writes to secret files outside a lot worktree, writes outside the project |
 | `block-secret-dump.py` | PreToolUse `Bash`, as `python3 -I` | A command that could print a credential file — `docs/secret-dump-guard.md` |
 | `plan-challenge-gate.sh` | PreToolUse `ExitPlanMode` | An `ExitPlanMode` with no finished Codex challenge behind it |
 
@@ -367,6 +367,20 @@ Bash — or a link planted between the check and the write — is outside it, an
 always was: `cp`, `mv` and `ln` reach a secret file directly, and no path check
 run before a write can see one appear after it. Bash is the other layers' job,
 and for a secret file it is the human's prompt.
+
+## Killing a process
+
+**`pkill`, `killall`, `killall5`, `skill` and `kill -1` are refused**, `-1`
+written any way (`-01`), and any target the shell computes (`"$((-1))"`,
+`$(pgrep …)`); `kill <pid>`, `kill "$pid"` and `kill -- -<pgid>` are not. Several agent sessions share one machine, and a kill
+aimed by pattern reaches all of them: on 2026-10-20 two catalogue-profile runs
+lost their `make harness` to another session's `pkill -f`, whose pattern is a
+regular expression matched against whole command lines (`run.test` matched
+`codex-run.test.sh`). An agent that started a process holds its PID; that is
+what it kills. This is a named refusal, not a completeness claim: a kill reached
+some other way — a script, `xargs kill` over `pgrep`, a variable already
+holding `-1` — is not looked for, and a computed target is refused even when
+it would name one PID.
 
 ## The fold
 
