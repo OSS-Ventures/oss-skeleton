@@ -55,7 +55,10 @@ p = subprocess.Popen(sys.argv[2:], start_new_session=True)
 try:
     sys.exit(p.wait(timeout=int(sys.argv[1])))
 except subprocess.TimeoutExpired:
-    os.killpg(p.pid, signal.SIGKILL)
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):  # the group is gone: ESRCH on Linux, EPERM on macOS
+        pass
     print("killed by the watchdog", file=sys.stderr)
     sys.exit(124)
 ' "$WATCHDOG" make --no-print-directory "$@" 2>&1)
