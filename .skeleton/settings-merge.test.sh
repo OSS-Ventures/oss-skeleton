@@ -716,16 +716,25 @@ import json, sys
 real, out, req = (json.load(open(p)) for p in sys.argv[1:])
 mod_allow = {e for b in req["modules"].values() for e in b.get("permissions", {}).get("allow", [])}
 cmds = lambda d: [h["command"] for rs in d.get("hooks", {}).values() for r in rs for h in r.get("hooks", [])]
+# Only the modules' own hooks go: a project's settings carry hooks of its own,
+# which no module owns and which stay.
+mod_hooks = {c for b in req["modules"].values() for c in cmds(b)}
 ok = (out["permissions"]["allow"] == [e for e in real["permissions"]["allow"] if e not in mod_allow]
       and out["permissions"]["ask"] == real["permissions"]["ask"]
       and out["permissions"]["deny"] == real["permissions"]["deny"]
-      and not any(".claude/hooks/" in c for c in cmds(out)))
+      and mod_hooks and not mod_hooks & set(cmds(out))
+      and [c for c in cmds(out)] == [c for c in cmds(real) if c not in mod_hooks])
 sys.exit(0 if ok else 1)
 PY
 run --features "" "$REQ" "$REAL"
 check "the real settings with every module off lose the 19 module allow entries and the 3 hooks, nothing else" \
     '[ "$rc" -eq 0 ] && [ "$(grep -c "is off)" "$TMP/err")" -eq 22 ] && python3 "$TMP/real-off.py" "$REAL" "$TMP/out" "$REQ"'
 cp "$TMP/out" "$TMP/real-none.json"
+# A project's settings carry hooks of their own: those are not a module's, and stay.
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.setdefault("hooks",{}).setdefault("PreToolUse",[]).append({"matcher":"Bash","hooks":[{"type":"command","command":"${CLAUDE_PROJECT_DIR}/.claude/hooks/project-own.sh"}]}); json.dump(d,open(sys.argv[2],"w"))' "$REAL" "$TMP/real-own.json"
+run --features "" "$REQ" "$TMP/real-own.json"
+check "a project's own hook stays when every module is off, the modules' hooks going (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && grep -qF "project-own.sh" "$TMP/out" && python3 "$TMP/real-off.py" "$TMP/real-own.json" "$TMP/out" "$REQ"'
 run --check --features "" "$REQ" "$TMP/real-none.json"
 check "…and that result passes --check with every module off" '[ "$rc" -eq 0 ]'
 run --check "$REQ" "$TMP/real-none.json"

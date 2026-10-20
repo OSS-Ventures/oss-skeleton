@@ -92,6 +92,105 @@ EOF"
 chk block "cat <<EOF
 \$(cat .env)
 EOF"
+# Prose naming a credential file, written with a heredoc: quoted, it is text;
+# unquoted, it is read as commands, and the refusal says to quote the delimiter.
+# The unquoted case is the one an import hit twice, appending docs to a file.
+chk allow "cat >> notes.md <<'EOF'
+A worktree lacks .env.test.local, so its integration tests skip.
+EOF"
+chk block "cat >> notes.md <<EOF
+A worktree lacks .env.test.local, so its integration tests skip.
+EOF"
+hint=$(printf '%s' "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat >> notes.md <<EOF\\nlacks .env.test.local\\nEOF\"}}" | python3 -I "$HOOK" 2>/dev/null)
+case "$hint" in
+    *"quote its delimiter"*) echo "  ok   the refusal of an unquoted prose heredoc says to quote the delimiter"; PASS=$((PASS + 1)) ;;
+    *) echo "  FAIL the refusal of an unquoted prose heredoc does not say to quote the delimiter: ${hint:0:130}"; FAIL=$((FAIL + 1)) ;;
+esac
+chk block "cat >> notes.md <<EOF
+'\$(cat .env)' quoted is still expanded here
+EOF"
+chk block "cat <<EOF
+\`cat .env\`
+EOF"
+chk block "cat <<EOF
+\$(case x in x) cat .env;; esac)
+EOF"
+# Shapes where bash reads a quoted operator, or where its body starts, otherwise:
+# a delimiter word longer than the guard's, a `<<` inside `${…}` or `$'…'`, an
+# operator line continued by a backslash.
+chk block "cat <<'EOF'X
+EOFX
+cat .env
+EOF"
+chk block "cat \${x/<<'E' /} /dev/null
+cat .env
+E"
+chk block "cat \$'\\' <<\"E\" x'
+cat .env
+E"
+chk block "cat <<'A' \\
+.env
+A"
+# A quoted prose body after such a prefix: left in place it would be read as
+# shell, its apostrophe opening a quote that runs past the terminator.
+chk block "echo \${HOME}; cat <<'EOF'
+file names don't matter
+EOF
+cat .env #'"
+chk block "x=\${y} git commit -F - <<'EOF'
+file names don't matter
+EOF
+cat .env #'"
+chk block "cat \$((1)) <<'EOF'
+file names don't matter
+EOF
+cat .env #'"
+chk block "cat <<'EOF' \\
+
+file names don't matter
+EOF
+cat .env #'"
+chk allow "cat >> notes.md <<'EOF'
+file names don't matter, and .env.example is a template
+EOF"
+# Where the heredoc's shape is not certain, the body is read as commands: a
+# delimiter word bash reads longer, a shift deeper in arithmetic, a body bash
+# joins across a backslash-newline, a braced expansion that assigns.
+chk block "cat <<EOF+X
+EOF+X
+cat .env
+EOF"
+chk block "cat <<EOF:
+EOF:
+cat .env
+EOF"
+chk block "cat <<EOF\"X\"
+EOFX
+cat .env
+EOF"
+chk block "cat \$((1<<x+1))
+cat .env
+x"
+chk block "cat \$[1<<x]
+cat .env
+x"
+chk block "cat <<EOF
+EO\\
+F
+cat .env
+EOF"
+chk block "cat <<EOF
+\$\\
+(cat .env)
+EOF"
+chk block "unset F; cat <<EOF
+\${F:=.env}
+\$(cat \"\$F\")
+EOF"
+# A shift is not a heredoc: the line after it is still a command.
+chk block "cat \$((1<<x))
+cat .env
+x"
 # A heredoc operator that is not one: inside a comment, inside a quoted string.
 chk block "cat README.md # <<'X'
 cat .env
