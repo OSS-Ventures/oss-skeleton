@@ -6,5 +6,5 @@
   "verdict": "refused",
   "code": "reproduction_near_miss",
   "reason": "Maestro could not start run `acme-100-1`: the issue has a reproduction heading that is not exactly `## Reproduction`; rename it so the RED run it owes is enforced. Re-apply `maestro:go` to start a new run.",
-  "maestro": "62dac30"
+  "maestro": "7137941"
 }
