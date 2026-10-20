@@ -1,0 +1,5 @@
+{
+  "verdict": "refused",
+  "reason": "review_fanout: mode shadow needs steps.review, beside which it runs",
+  "maestro": "62dac30"
+}
