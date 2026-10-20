@@ -371,6 +371,25 @@ def bundles_n(sub, t):
             return False
     return False
 
+def kill_targets(rest):
+    """The PIDs and groups `kill <rest>` signals: its first dash word is the signal
+    (`kill -1 4321` sends HUP to 4321), `-s`/`-n` take one, and after `--` or a
+    signal every word is a target, `-<pgid>` included."""
+    targets, signalled, k = [], False, 0
+    while k < len(rest):
+        t = rest[k]
+        if t == "--":
+            return targets + rest[k + 1:]
+        if t in ("-s", "-n") and not signalled:
+            signalled, k = True, k + 2
+            continue
+        if t.startswith("-") and not signalled and not targets:
+            signalled, k = True, k + 1
+            continue
+        targets.append(t)
+        k += 1
+    return targets
+
 queue, seen = list(segments), 0
 while queue:
     seg = queue.pop(0)
@@ -408,6 +427,20 @@ while queue:
         block("dd onto a disk device")
     if word.startswith("mkfs"):
         block("%s formats a filesystem" % word)
+    # A kill aimed by name or at every process reaches whatever else runs on the
+    # machine, the test runs of other sessions included. Explicit PIDs and
+    # process groups only (docs/guards.md § Killing a process).
+    if word in ("pkill", "killall", "killall5", "skill"):
+        block("%s kills by name pattern, which reaches the processes of other sessions: "
+              "kill an explicit PID or process group" % word)
+    # A computed target is refused: quoted, `"$((-1))"` stays one token; unquoted,
+    # the lexer splits at the paren, leaving a target that ends in `$` — which
+    # `$(pgrep …)`, a kill by pattern, leaves too.
+    targets = kill_targets(rest)
+    if word == "kill" and any(re.fullmatch(r"-0*1", t) or t.endswith("$") or "$(" in t or "$[" in t or "`" in t
+                              for t in targets):
+        block("kill -1, or a target computed by the shell, may signal every process you own, "
+              "those of other sessions included: kill an explicit PID or process group")
 
     # Publishing is outward-facing and hard to reverse — human-only.
     sub = next((t for t in rest if not t.startswith("-")), None)

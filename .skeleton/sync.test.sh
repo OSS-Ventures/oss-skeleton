@@ -1160,6 +1160,7 @@ add_modules
 make_project; : > "$STUB_LOG"
 "$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "all modules on through --features-from syncs" '[ $rc -eq 0 ]'
+check "…naming no module's files as shipped unused (must remain allowed)" '! grep -q "is off:" "$TMP/out"'
 lock_body() { grep -v -e '^#' -e '^source ' -e ' features#skeleton$' -e ' .skeleton/features$' -e ' .skeleton/catalogue.json$' -e ' .skeleton/agents-block$' "$1/.skeleton/lock"; }
 check "all on: every file but the helpers, the lock and project.json equals the sync without the catalogue" \
     'diff -r -x .git -x lock -x project.json -x features -x catalogue.json -x agents-block "$TMP/proj-before-modules" "$TMP/proj" >/dev/null'
@@ -1207,6 +1208,8 @@ check "the first sync writes the composed block: no codex region, no module mark
 check "…with the title and the composed § Project template" \
     '[ "$(head -n1 "$TMP/proj/AGENTS.md")" = "# AGENTS.md" ] && grep -q "<stack>" "$TMP/proj/AGENTS.md" && ! grep -q "Codex floor" "$TMP/proj/AGENTS.md"'
 check "agents-block is asked with the on modules" 'grep -q "^agents-block compose --features core lots review$" "$STUB_LOG"'
+check "…and it says how many of the off module's files still ship, unused" \
+    'grep -q "^sync: module codex is off: 1 of its files still ship, unused" "$TMP/out"'
 CHECK; rc=$?
 check "--check is green with codex off" '[ $rc -eq 0 ]'
 commit_all "$TMP/proj"
@@ -1230,6 +1233,25 @@ check "a template copy's tagged § Project line is listed after its sync, with t
     '[ $rc -eq 0 ] && grep -q "still carries the skeleton.s module markup.*(off: codex)" "$TMP/out" && grep -q "^      5: - \*\*Codex floor\*\*: <x> <!-- module:codex -->$" "$TMP/out"'
 check "…and § Project is left as it was" 'grep -q "^- \*\*Codex floor\*\*: <x> <!-- module:codex -->$" "$TMP/proj/AGENTS.md"'
 
+# The AGENTS.md budgets, read from the docs-check the skeleton ships, are said at
+# sync time: § Project over OUTSIDE_MAX is named, by --preview and by the sync.
+mkdir -p "$TMP/skel/.claude/bin"
+printf 'OUTSIDE_MAX=200 # stand-in\nROOT_MAX=100000\n' > "$TMP/skel/.claude/bin/docs-check" && commit_all "$TMP/skel"
+make_project
+{ printf '# AGENTS.md\n\n## Project\n\n'; head -c 300 /dev/zero | tr '\0' x; printf '\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n'; } \
+    > "$TMP/proj/AGENTS.md" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "--preview names a § Project over the outside budget, with the budget docs-check holds" \
+    'grep -q "^  would fail docs-check: AGENTS.md holds [0-9]* bytes outside the skeleton block (§ Project and any tail), over the 200 " "$TMP/out"'
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…and the sync writes all the same, then names it" \
+    '[ $rc -eq 0 ] && grep -q "rule v1" "$TMP/proj/AGENTS.md" && grep -q "^sync: AGENTS.md holds [0-9]* bytes outside the skeleton block .*over the 200 docs-check allows" "$TMP/out"'
+check "…and a whole file within ROOT_MAX draws no root line (must remain allowed)" '! grep -q "Codex reads of it" "$TMP/out"'
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a § Project within the budget draws no budget line (must remain allowed)" '! grep -q "bytes outside the skeleton block" "$TMP/out"'
+git -C "$TMP/skel" rm -q .claude/bin/docs-check && commit_all "$TMP/skel"
+
 # Turning codex off in a project that had it on.
 make_project
 "$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >/dev/null 2>&1; commit_all "$TMP/proj"
@@ -1249,6 +1271,8 @@ check "--preview with --retire writes nothing, the tree untouched" \
     '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ -f "$TMP/proj/tools/codex/skill.md" ] && [ ! -e "$TMP/proj/.skeleton-sync."* ]'
 check "…lists what it would write, withhold, delete and remove from the settings" \
     'grep -q "^  would write: .skeleton/project.json (the module answers recorded)" "$TMP/out" && grep -q "^  would write: AGENTS.md" "$TMP/out" && grep -q "^  would withhold: tools/codex/skill.md (module codex, present here)" "$TMP/out" && grep -q "^  would delete: tools/codex/skill.md (active file of module codex" "$TMP/out" && grep -q "^  would remove from settings: .*MODCODEX" "$TMP/out" && grep -q "^  modules off: codex$" "$TMP/out"'
+check "…and how many of the off module's files would still ship, unused" \
+    'grep -q "^  would ship unused: 1 file(s) of module codex, which is off" "$TMP/out"'
 check "…and never names a seeded file to delete or withhold (must remain allowed)" '! grep -q "would delete: tools/config.json\|needs --retire.*tools/config.json" "$TMP/out"'
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
 check "turning codex off without --retire refuses, nothing written" \
@@ -1999,7 +2023,7 @@ check "a project's own file on a skeleton-only path stays (must remain allowed)"
 template_copy; printf 'edited\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
 SYNC "$TMP/proj"
 check "an edited copy on a template copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
-check "and is printed as matching no version the skeleton shipped" 'grep -q "kept docs/hist.md: matches no version the skeleton shipped" "$TMP/out"'
+check "and is printed as the project's own, matching no version the skeleton shipped" 'grep -q "kept docs/hist.md: the project.s own file — it matches no version the skeleton shipped" "$TMP/out"'
 
 # A template copy made at an older skeleton commit holds bytes the source has
 # since moved past: any version the skeleton shipped goes, a project's own edit
@@ -2016,7 +2040,7 @@ check "and the sync tells the project to check its own references to removed pat
 make_project; mkdir -p "$TMP/proj/docs"; printf 'my own notes\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
 SYNC "$TMP/proj"
 check "a project's own edit matching no skeleton version stays (must remain allowed)" 'grep -qx "my own notes" "$TMP/proj/docs/hist.md"'
-check "and is said to match no version the skeleton shipped" 'grep -q "kept docs/hist.md: matches no version the skeleton shipped" "$TMP/out"'
+check "and is said to be the project's own, matching no version the skeleton shipped" 'grep -q "kept docs/hist.md: the project.s own file — it matches no version the skeleton shipped" "$TMP/out"'
 
 # A shallow skeleton checkout cannot see older commits: a kept copy is unverified, not "matches no version".
 git clone -q --depth 1 "file://$TMP/skel" "$TMP/shallow" 2>/dev/null

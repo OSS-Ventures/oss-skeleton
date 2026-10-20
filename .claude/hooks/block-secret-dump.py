@@ -139,6 +139,13 @@ GH_TEXT_FLAGS = {"--title", "--body", "-t", "-b"}
 TEXT_SINKS = {"cat", "tee"}
 GH_BODY_SUBCOMMANDS = {"pr", "issue", "release"}
 HEREDOC_OP = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"])([A-Za-z0-9_.-]+)\2")
+# Shapes where bash reads a stripped operator, or where its body starts, otherwise
+# than strip_heredocs does: a `${`, `$'`, `((` or `$[` before it on its logical
+# line, a backslash ending its line, a delimiter word running on past the quote.
+# Stripping is left exactly as it is; decide() refuses such a command outright
+# when it names a credential, so the guard only ever refuses more.
+AMBIGUOUS_PREFIX = re.compile(r"\$\{|\$'|\(\(|\$\[")
+WORD_END = re.compile(r"[ \t;&|<>()]|$")
 PROCESS_SUB = re.compile(r"[<>]\(")
 
 # A command past either bound is refused rather than checked: the check is
@@ -361,13 +368,14 @@ def body_end(lines, start, delimiter, strip_tabs):
     return len(lines)
 
 
-def strip_heredocs(command):
+def strip_heredocs(command, ambiguous=None):
     """The command with every data-only heredoc body removed.
 
     Only quoted delimiters qualify: an unquoted body expands `$( )`, so it stays
     in place and is read as commands, as is every body fed to anything else.
     One pass: each line is scanned once for quote and comment state, and only
-    the logical line holding an operator is tokenised.
+    the logical line holding an operator is tokenised. `ambiguous`, when given,
+    collects each stripped operator whose shape bash may read otherwise.
     """
     lines = command.split("\n")
     out, logical = [], []
@@ -382,6 +390,9 @@ def strip_heredocs(command):
             at_quote, at_comment = advance(quote, comment, line[:m.start()])
             prefix = "\n".join(logical + [line[:m.start()]])
             if at_quote is None and not at_comment and heredoc_is_data(prefix, line[m.end():]):
+                if ambiguous is not None and (AMBIGUOUS_PREFIX.search(prefix) or line.endswith("\\")
+                                              or not WORD_END.match(line, m.end())):
+                    ambiguous.append(m.group(0))
                 line = line[:m.start()] + line[m.end():]
                 i = body_end(lines, i + 1, m.group(3), m.group(1) == "-")
         out.append(line)
@@ -776,7 +787,23 @@ def decide(command):
     if oversize:
         return oversize
     hit = offending(command)
-    return dump_reason(*hit) if hit else None
+    if hit:
+        reason = dump_reason(*hit)
+        if "<<" in command:
+            reason += ("\n\nIf the credential name is only prose in a heredoc, quote its delimiter "
+                       "(`<<'EOF'`) and feed it to cat, tee, `git commit -F -` or "
+                       "`gh … --body-file -`: such a body is text, never read as commands.")
+        return reason
+    ambiguous = []
+    strip_heredocs(TEMPLATES.sub("", command), ambiguous)
+    if ambiguous and SECRET.search(TEMPLATES.sub("", command)):
+        return ("Blocked: this command names a credential file and holds a heredoc (`%s`) "
+                "where bash may read the operator, or where its body starts, otherwise than "
+                "this guard can: after `${`, `$'`, `((` or `$[`, at a line ending in a "
+                "backslash, or with a delimiter word running on past its quote. Put the "
+                "heredoc on a plain line of its own, or write the text with the Write tool. "
+                "docs/secret-dump-guard.md has the rule." % ambiguous[0])
+    return None
 
 
 def main():

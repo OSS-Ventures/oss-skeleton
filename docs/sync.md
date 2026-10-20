@@ -437,13 +437,23 @@ check on; the generated files are checked from the first copy.
 
 ## What a sync says
 
-Beyond the files it refuses or lists for a hand diff, a sync names two things
-it would otherwise do silently. What it does not name: the byte budgets
-`docs-check` holds on `AGENTS.md` (`docs/instructions.md` § Who reads
-`AGENTS.md`, and why it stays lean) arrive with it, so a project whose bytes
-outside the markers, § Project and any tail together, pass 8 000, or whose whole
-file passes the root budget, syncs cleanly and fails the next `make harness`,
-naming the budget and the fix.
+Beyond the files it refuses or lists for a hand diff, a sync names what it
+would otherwise leave to be found later.
+
+**An `AGENTS.md` over a byte budget.** The budgets `docs-check` holds
+(`docs/instructions.md` § Who reads `AGENTS.md`, and why it stays lean) arrive
+with the sync, so it measures the file it wrote and says when the bytes outside
+the markers — § Project and any tail, together — pass `OUTSIDE_MAX`, or the
+whole file passes `ROOT_MAX`; `--preview` says it before writing for an
+`AGENTS.md` that already holds the markers (one without them gets the template
+appended, measured once written). It reads both
+numbers from the `docs-check` it ships, the one owner. The sync still writes:
+the next `make harness` fails, naming the budget and the fix.
+
+**A project's own file on a skeleton-only path.** A path the skeleton keeps for
+itself (its decision history) is never synced. A project file at that path
+whose bytes match no version the skeleton shipped is the project's, kept, and
+said once as such.
 
 **A local edit it reverted.** An owned file or the `AGENTS.md` block changed
 here is put back, and the sync says so — `discarded a local edit to <path>`,
@@ -493,6 +503,13 @@ answered (`new`), or answered at an older `rev` than the catalogue's (`changed`)
 stops a sync without `--features-from` before anything is written. The refusal
 prints the questions (`features questions --format text`) and the answers file's
 shape. An absent `features` key means every module is new.
+
+**An off module's other files still ship.** Only its active files are withheld;
+its scripts and docs, which nothing loads, are copied as before, and the sync
+says how many owned and seeded files for each off module (a merged file is the
+project's, with the skeleton's part merged in) (`module <slug> is off: <n> of its files
+still ship, unused`), as `--preview` does, so delivered is never read as
+installed.
 
 **What "off" does**, and nothing else:
 
