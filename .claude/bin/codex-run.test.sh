@@ -24,6 +24,7 @@ mkdir -p "$STUBDIR"
 cat >"$STUBDIR/codex" <<'STUBEOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$STUB_ARGV"
+printf '%s\n' "${CODEX_RUN_ACTIVE:-unset}" >"$STUB_ARGV.seen"
 if [ "${1:-}" = "--version" ]; then
     echo "codex-cli ${STUB_VERSION:-0.146.0}"
     exit 0
@@ -60,7 +61,9 @@ run() {
     STUB_ARGV="$TMPROOT/argv-$RANDOM"
     : >"$STUB_ARGV"
     local out rc
-    out=$(env PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$runs" STUB_ARGV="$STUB_ARGV" \
+    # Unset unless the case sets OUTER_CODEX_RUN (empty included): this suite may itself run under codex-run.
+    out=$(env -u CODEX_RUN_ACTIVE ${OUTER_CODEX_RUN+CODEX_RUN_ACTIVE=$OUTER_CODEX_RUN} \
+            PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$runs" STUB_ARGV="$STUB_ARGV" \
             STUB_MODE="${STUB_MODE:-ok}" STUB_VERSION="${STUB_VERSION:-0.146.0}" \
             STUB_THREAD="${STUB_THREAD:-$GOOD_THREAD}" \
             bash "$RUNNER" "$@" 2>&1)
@@ -112,7 +115,7 @@ else
     RO_RUNS="$TMPROOT/runs-readonly"
     mkdir -p "$RO_RUNS/receipts"
     chmod 500 "$RO_RUNS/receipts"
-    ro_out=$(env PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$RO_RUNS" \
+    ro_out=$(env -u CODEX_RUN_ACTIVE PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$RO_RUNS" \
         STUB_ARGV="$TMPROOT/argv-ro" STUB_MODE=ok STUB_VERSION=0.146.0 STUB_THREAD="$GOOD_THREAD" \
         bash "$RUNNER" ask "hi" 2>&1)
     ro_rc=$?
@@ -201,12 +204,26 @@ STUB_MODE=ok run 'review --base passes the scope through' 0 -- review --base mai
 # 0.146.0: "the argument '--base <BRANCH>' cannot be used with '[PROMPT]'". A
 # prompt here would silently downgrade the run to an unscoped Custom review, and
 # review also rejects --sandbox outright.
-check 'as exactly --json --base main, no prompt, no --sandbox' \
-    argv_is 'exec review --json --base main -o FILE'
+check 'as exactly --json, read-only by config, --base main, no prompt, no --sandbox' \
+    argv_is 'exec review --json -c sandbox_mode="read-only" --base main -o FILE'
 
 STUB_MODE=ok run 'review defaults to --uncommitted' 0 -- review
 check 'so a bare review is still scoped, never a Custom target' \
-    argv_is 'exec review --json --uncommitted -o FILE'
+    argv_is 'exec review --json -c sandbox_mode="read-only" --uncommitted -o FILE'
+
+# A reviewer that can write edits the tree it reviews: the repo's config.toml is
+# workspace-write, and review rejects --sandbox, so the config override pins it.
+# Every run codex-run launches carries CODEX_RUN_ACTIVE, and none starts under it:
+# a Codex run that discovers a repo skill calling codex-run would launch itself.
+check 'the codex it launches sees CODEX_RUN_ACTIVE=1' test "$(cat "$LAST_ARGV.seen")" = 1
+OUTER_CODEX_RUN=1 STUB_MODE=ok run 'review refuses to start under another codex-run' nonzero -- review --base main
+check 'naming why' grep -q 'CODEX_RUN_ACTIVE' <<<"$LAST_OUT"
+check 'and never launches codex exec' bash -c "! grep -q '^exec' '$LAST_ARGV'"
+OUTER_CODEX_RUN=1 STUB_MODE=ok run 'ask refuses to start under another codex-run' nonzero -- ask "hello"
+check 'and never launches codex exec' bash -c "! grep -q '^exec' '$LAST_ARGV'"
+OUTER_CODEX_RUN= STUB_MODE=ok run 'an empty CODEX_RUN_ACTIVE is no outer run' 0 -- ask "hello"
+check 'and ask, like review, hands CODEX_RUN_ACTIVE=1 to the codex it launches' test "$(cat "$LAST_ARGV.seen")" = 1
+OUTER_CODEX_RUN=1 STUB_VERSION=0.146.0 run 'check still answers under another codex-run, for make doctor' 0 -- check
 
 # --- check mode: presence AND the version floor, which is what make doctor asks
 STUB_VERSION=0.146.0 run "check passes on a CLI at the floor" 0 -- check

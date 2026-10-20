@@ -25,6 +25,12 @@
 #     0.146.0 (openai/codex#38545). Review output is prose. Do not add the flag
 #     back and do not write a parser that expects JSON.
 #   * `-o FILE` holds only the final message; the thread id needs `--json`.
+#   * `review` would inherit that workspace-write sandbox too, and a reviewer
+#     that can write edits the tree it reviews; `-c sandbox_mode=` pins it
+#     read-only, the one form review accepts.
+#   * Codex discovers the repo's skills on its own, in every run this launches.
+#     A skill that calls codex-run would have Codex launch itself, so every run
+#     carries CODEX_RUN_ACTIVE and none starts while it is set.
 #
 # Exit 0 means: the CLI met the version floor, the run exited 0, and the event
 # stream carried a terminal turn.completed. Anything else is a non-zero exit and
@@ -84,6 +90,10 @@ case "$MODE" in
     *) usage ;;
 esac
 
+# Only a run that launches Codex refuses; `check` above answers make doctor anywhere.
+[ -z "${CODEX_RUN_ACTIVE:-}" ] \
+    || die "CODEX_RUN_ACTIVE is set: this is already a Codex run launched by codex-run, and one never launches another"
+
 # Build the invocation. Nothing here is reachable from a permission prefix, which
 # is the point: the allowlist trusts this file, and this file pins the flags.
 PROMPT=""
@@ -97,7 +107,7 @@ case "$MODE" in
             *)            die "review takes --base <branch> or --uncommitted, not '$1'" ;;
         esac
         # No PROMPT argument, deliberately — see the header.
-        CMD=(codex exec review --json "${SCOPE_ARGS[@]}")
+        CMD=(codex exec review --json -c 'sandbox_mode="read-only"' "${SCOPE_ARGS[@]}")
         PROMPT="review ${SCOPE_ARGS[*]}"
         ;;
     ask|challenge)
@@ -116,7 +126,7 @@ mkdir -p "$RUN_DIR" "$RECEIPTS_DIR" || die "cannot create $RUN_DIR"
 EVENTS="$RUN_DIR/events.jsonl"
 FINAL="$RUN_DIR/final.txt"
 
-"${CMD[@]}" -o "$FINAL" </dev/null >"$EVENTS" 2>"$RUN_DIR/stderr.txt"
+CODEX_RUN_ACTIVE=1 "${CMD[@]}" -o "$FINAL" </dev/null >"$EVENTS" 2>"$RUN_DIR/stderr.txt"
 RC=$?
 
 [ "$RC" -eq 0 ] || die "codex exited $RC — see $RUN_DIR/stderr.txt"
