@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Compose AGENTS.md's skeleton block for a feature selection (.skeleton/sync).
+
+    agents-block compose --features "<on slugs>" <AGENTS.md>
+    agents-block project-template --features "<on slugs>" <AGENTS.md>
+    agents-block check [--catalogue <catalogue.json>] <AGENTS.md>
+
+The block is what .skeleton/sync's block() prints: the `<!-- skeleton:begin`
+line, the `<!-- skeleton:end` line and everything between them. Run with
+python3 -I.
+
+The module grammar, inside the block:
+
+- a region is a whole line `<!-- module:EXPR -->`, then lines, then a whole
+  line `<!-- /module -->`. Regions are flat: never nested, never unclosed;
+- a line tag is a trailing ` <!-- module:EXPR -->` on a line with other text,
+  inside a region or not; the line is kept when its region and its tag both hold;
+- EXPR is literals joined by `+`, all of which must hold; a literal is `slug`
+  (on) or `!slug` (off), a slug matching SLUG;
+- a `<!-- rule:… -->` marker sits only on a line whose region and tag name, in
+  all, one slug and no negation, or none (rule_marker_allowed), since the rule
+  ledger gives each rule one module.
+
+Before the block — § Project's template — only line tags are allowed; after it,
+no module marker at all. Any other `<!-- module:` or `<!-- /module` text is a
+stray marker and refused, so nothing a composition leaves can carry one.
+
+compose prints the block with every region and tag whose EXPR is false
+dropped, every module marker stripped, and every rule marker kept. A heading
+(an ATX `#` line outside a fence) that is dropped and that no kept line carries
+becomes the heading, a blank line, and the stub line STUB naming the first `on`
+literal that is false. A heading dropped only because a `!slug` module is on
+has no true stub to carry, and is refused: give it a kept alternate. A block
+with no module marker composes to exactly what block() prints.
+
+project-template prints § Project's template as the sync's first-sync path
+appends it: every line after the title, up to the begin marker, minus the lines
+tagged with a false EXPR, tags stripped.
+
+check validates the grammar of the whole file and prints nothing. Slugs come
+from --catalogue's `modules` keys, plus `core`, when it is given; otherwise any
+slug matching SLUG is accepted.
+
+--features takes the on slugs, separated by spaces or commas; `features
+selected` prints them.
+
+Exit 0 on success; 2 on a usage error, an unreadable or non-UTF-8 file, missing
+skeleton markers, a grammar error (each listed on stderr as file:line: reason,
+nothing on stdout), or a composition refused.
+
+.github/scripts/project-fields imports this file for line_tag and holds: the
+one parser of a line tag.
+"""
+import collections
+import json
+import re
+import sys
+
+BEGIN = "<!-- skeleton:begin"
+END = "<!-- skeleton:end"
+SLUG = r"[a-z][a-z0-9-]*"
+LITERAL = rf"!?{SLUG}"
+EXPR = rf"{LITERAL}(?:\+{LITERAL})*"
+REGION_OPEN = re.compile(rf"<!-- module:({EXPR}) -->")
+REGION_CLOSE = "<!-- /module -->"
+LINE_TAG = re.compile(rf"^(.*\S) <!-- module:({EXPR}) -->$")
+ANY_MARKER = re.compile(r"<!-- */?module\b")
+RULE_MARKER = re.compile(r"<!-- rule:")
+HEADING = re.compile(r"^#{1,6}(?:\s|$)")
+FENCE = re.compile(r"^\s{0,3}(```|~~~)")
+STUB = "Off in this project: module `{slug}` is deselected in .skeleton/project.json (docs/sync.md § Modules)."
+
+
+class Refused(Exception):
+    """A grammar error or a composition that cannot be made true."""
+
+
+def split_ending(line):
+    """(text, line ending) — the ending kept as the source has it."""
+    for ending in ("\r\n", "\n"):
+        if line.endswith(ending):
+            return line[: -len(ending)], ending
+    return line, ""
+
+
+def parse_expr(expr):
+    """[(slug, wanted_on)] for an EXPR already matched by the grammar."""
+    return [(lit.lstrip("!"), not lit.startswith("!")) for lit in expr.split("+")]
+
+
+def holds(literals, on):
+    return all((slug in on) == wanted for slug, wanted in literals)
+
+
+def line_tag(text):
+    """(text without its tag, [(slug, wanted_on)]) or (text, None) when untagged."""
+    match = LINE_TAG.match(text)
+    if not match:
+        return text, None
+    return match.group(1), parse_expr(match.group(2))
+
+
+def rule_marker_allowed(literals):
+    """A rule marker may sit only under one positive slug, or under none."""
+    return all(wanted for _, wanted in literals) and len({slug for slug, _ in literals}) <= 1
+
+
+def read_lines(path):
+    try:
+        with open(path, encoding="utf-8", newline="") as handle:
+            text = handle.read()
+    except OSError as err:
+        raise Refused(f"{path}: {err.strerror}") from err
+    except UnicodeDecodeError as err:
+        raise Refused(f"{path}: not UTF-8 text") from err
+    lines = text.split("\n")
+    out = [line + "\n" for line in lines[:-1]]
+    return out + [lines[-1]] if lines[-1] else out
+
+
+def block_bounds(lines, path):
+    """(begin index, end index) of the block, both inclusive."""
+    begin = next((i for i, line in enumerate(lines) if line.startswith(BEGIN)), None)
+    if begin is None:
+        raise Refused(f"{path}: no {BEGIN} marker line")
+    end = next((i for i in range(begin + 1, len(lines)) if lines[i].startswith(END)), None)
+    if end is None:
+        raise Refused(f"{path}: no {END} marker line after {BEGIN}")
+    return begin, end
+
+
+# One source line with its markers taken off: the 1-based number, the text
+# without its line tag, the line ending as the source has it, the literals of
+# its region and tag together, and whether it is a heading outside a fence.
+Line = collections.namedtuple("Line", "number text ending literals is_heading")
+
+
+def region_marker(text, number, inside, region, error):
+    """The open region after a whole-line region marker: (line, literals) or None."""
+    open_match = REGION_OPEN.fullmatch(text)
+    if not inside:
+        error(number, "a module region outside the skeleton block")
+    elif text == REGION_CLOSE:
+        if region is None:
+            error(number, "a region close with no open region")
+        return None
+    elif not open_match:
+        error(number, f"a module marker whose expr is not {EXPR}: {text}")
+    elif region is not None:
+        error(number, f"a nested region: line {region[0]} is still open")
+    else:
+        return (number, parse_expr(open_match.group(1)))
+    return region
+
+
+def parse(lines, path, slugs=None):
+    """([Line], begin, end) for the whole file, region marker lines dropped and
+    begin and end the block's 0-based bounds; Refused lists every error."""
+    begin, end = block_bounds(lines, path)
+    errors, parsed, region, fenced = [], [], None, False
+
+    def error(number, reason):
+        errors.append(f"{path}:{number}: {reason}")
+
+    def known(number, literals):
+        for slug, _ in literals:
+            if slugs is not None and slug not in slugs:
+                error(number, f"module `{slug}` is not in the catalogue")
+
+    for index, raw in enumerate(lines):
+        number = index + 1
+        text, ending = split_ending(raw)
+        inside = begin < index < end
+        if index in (begin, end):
+            parsed.append(Line(number, text, ending, [], False))
+            continue
+        if text.startswith("<!-- module:") or text == REGION_CLOSE:
+            region = region_marker(text, number, inside, region, error)
+            if region and region[0] == number:
+                known(number, region[1])
+            continue
+        body, tag = line_tag(text)
+        if ANY_MARKER.search(body):
+            error(number, "a stray module marker: a region takes a whole line, a tag ends one, "
+                  f"and its expr is {EXPR}")
+        if tag is not None and index > end:
+            error(number, "a module tag after the skeleton block")
+        if tag is not None:
+            known(number, tag)
+        literals = (region[1] if region and inside else []) + (tag or [])
+        if RULE_MARKER.search(body) and not rule_marker_allowed(literals):
+            error(number, "a rule marker under a negated or multi-slug module expr")
+        is_fence = bool(FENCE.match(body))
+        parsed.append(Line(number, body, ending, literals, bool(HEADING.match(body)) and not fenced))
+        if is_fence:
+            fenced = not fenced
+    if region is not None:
+        error(region[0], "an unclosed region")
+    if errors:
+        raise Refused("\n".join(errors))
+    return parsed, begin, end
+
+
+def heading_key(text):
+    return " ".join(text.split())
+
+
+def stub_slug(line, on):
+    """The first `on` literal that is false, or None when only a `!slug` is."""
+    return next((slug for slug, wanted in line.literals if wanted and slug not in on), None)
+
+
+def compose(parsed, begin, end, on, path):
+    block = [line for line in parsed if begin <= line.number - 1 <= end]
+    kept = {heading_key(line.text) for line in block if line.is_heading and holds(line.literals, on)}
+    out, errors = [], []
+    for line in block:
+        if holds(line.literals, on):
+            out.append(line.text + (line.ending or "\n"))
+            continue
+        if not line.is_heading or heading_key(line.text) in kept:
+            continue
+        slug = stub_slug(line, on)
+        if slug is None:
+            errors.append(f"{path}:{line.number}: {line.text} is dropped only because a module it "
+                          "excludes is on, and no kept line carries it: give it a kept alternate")
+            continue
+        ending = line.ending or "\n"
+        if out and out[-1].strip():
+            out.append(ending)
+        out += [line.text + ending, ending, STUB.format(slug=slug) + ending]
+    if errors:
+        raise Refused("\n".join(errors))
+    return out
+
+
+def project_template(parsed, begin, on):
+    return [line.text + line.ending for line in parsed if 1 < line.number <= begin and holds(line.literals, on)]
+
+
+def parse_on(value):
+    on = {slug for slug in re.split(r"[\s,]+", value) if slug}
+    bad = sorted(slug for slug in on if not re.fullmatch(SLUG, slug))
+    if bad:
+        raise Refused(f"--features: not a module slug: {' '.join(bad)}")
+    return on
+
+
+def catalogue_slugs(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            modules = json.load(handle)["modules"]
+    except OSError as err:
+        raise Refused(f"{path}: {err.strerror}") from err
+    except (ValueError, KeyError, TypeError) as err:
+        raise Refused(f"{path}: not a catalogue with a `modules` object") from err
+    if not isinstance(modules, dict):
+        raise Refused(f"{path}: `modules` is not an object")
+    return set(modules) | {"core"}
+
+
+def options(args, allowed):
+    """{flag: value}, positional file — every flag takes one value."""
+    found, rest = {}, list(args)
+    while rest and rest[0] in allowed:
+        if len(rest) < 2:
+            raise Refused(f"{rest[0]} needs a value")
+        found[rest[0]] = rest[1]
+        rest = rest[2:]
+    if len(rest) != 1:
+        raise Refused(__doc__.split("\n\n")[1])
+    return found, rest[0]
+
+
+def run(argv):
+    if not argv:
+        raise Refused(__doc__.split("\n\n")[1])
+    command, args = argv[0], argv[1:]
+    if command == "check":
+        opts, path = options(args, {"--catalogue"})
+        slugs = catalogue_slugs(opts["--catalogue"]) if "--catalogue" in opts else None
+        parse(read_lines(path), path, slugs)
+        return []
+    if command not in ("compose", "project-template"):
+        raise Refused(f"unknown subcommand {command!r}\n{__doc__.split(chr(10) * 2)[1]}")
+    opts, path = options(args, {"--features"})
+    if "--features" not in opts:
+        raise Refused(f"{command} needs --features")
+    on = parse_on(opts["--features"])
+    parsed, begin, end = parse(read_lines(path), path)
+    if command == "compose":
+        return compose(parsed, begin, end, on, path)
+    return project_template(parsed, begin, on)
+
+
+def main(argv):
+    try:
+        out = run(argv)
+    except Refused as err:
+        print(f"agents-block: {err}", file=sys.stderr)
+        return 2
+    sys.stdout.write("".join(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(newline="")
+    sys.exit(main(sys.argv[1:]))

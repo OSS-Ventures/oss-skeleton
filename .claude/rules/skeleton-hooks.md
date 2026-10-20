@@ -41,10 +41,12 @@ problem.
 
 ## Claude Code — `.claude/hooks/`
 
-`dangerous-actions-blocker.sh` on PreToolUse `Bash|Edit|Write`,
-`block-secret-dump.py` on PreToolUse `Bash`, and `plan-challenge-gate.sh` on
-PreToolUse `ExitPlanMode`. Registered in `.claude/settings.json`, beside the
-`permissions.deny` rules that close `Read` on the same credential paths.
+The hooks `.claude/settings.json` registers here — with every module on,
+`dangerous-actions-blocker.sh` on PreToolUse `Bash|Edit|Write` and
+`block-secret-dump.py` on PreToolUse `Bash` (the guards module), and
+`plan-challenge-gate.sh` on PreToolUse `ExitPlanMode` (the codex module) —
+beside the `permissions.deny` rules that close `Read` on the same credential
+paths.
 `docs/guards.md` has what each blocks, what fails open, and the named gaps the
 suite asserts; `docs/secret-dump-guard.md` has the secret-dump guard's.
 

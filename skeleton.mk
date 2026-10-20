@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready harness harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions
+.PHONY: all gate-shard gate-targets help doctor gate-ready harness harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions catalogue-profiles
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -61,6 +61,23 @@ need_parallel = $(if $(PARALLEL_PROBLEM),@printf '%s\n' '$(PARALLEL_PROBLEM)' >&
 unexport SKELETON_IN_GATE
 REENTRY = make all was reached again from inside the gate — a target PARALLEL lists depends on all: list your gate targets instead — AGENTS.md § Gate
 need_fresh = $(if $(SKELETON_IN_GATE),@printf '%s\n' '$(REENTRY)' >&2; exit 1)
+
+# The modules this project turned on, read from .skeleton/features (the
+# catalogue's reader; which module owns what is .skeleton/catalogue.json).
+# Lazy as RULE_SCAN is, so only a target that asks pays for the python3 run,
+# and once. A failure — or an answer with no module in it — leaves the
+# sentinel, and need_features refuses with the reason `features check` gives.
+# No .skeleton/features at all, as in a project synced before the catalogue,
+# is every module on.
+FEATURES_CLI = .skeleton/features
+FEATURES_PRESENT = $(wildcard $(FEATURES_CLI))
+SKELETON_FEATURES = $(eval SKELETON_FEATURES := $(if $(FEATURES_PRESENT),$(or $(shell python3 -I $(FEATURES_CLI) selected 2>/dev/null || printf __FEATURES_ERROR__),__FEATURES_ERROR__),__ALL_MODULES__))$(SKELETON_FEATURES)
+# module_on <slug>: non-empty when the module is on.
+module_on = $(or $(filter __ALL_MODULES__,$(SKELETON_FEATURES)),$(filter $(1),$(SKELETON_FEATURES)))
+FEATURES_UNREADABLE = ✗ .skeleton/features could not report which modules are on, so make $@ does not run: the reason is above
+need_features = $(if $(findstring __FEATURES_ERROR__,$(SKELETON_FEATURES)),@python3 -I $(FEATURES_CLI) check >&2; printf '%s\n' '$(FEATURES_UNREADABLE)' >&2; exit 1)
+# need_module <slug>: a target that belongs to one module refuses while it is off.
+need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: module `$(1)` is deselected in .skeleton/project.json (docs/sync.md § Modules)' >&2; exit 1)
 
 ## all: the gate — every step, in parallel where possible
 all:
@@ -130,6 +147,19 @@ NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json's base
 # it; whether it can run is `harness-linux check`, the detection's one spelling.
 NO_DOCKER_MSG = Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before committing
 
+# doctor's lines that belong to a module, printed only while it is on
+# (.skeleton/catalogue.json says which module owns what).
+DOCTOR_GUARDS = grep -q "block-secret-dump.py" .claude/settings.json 2>/dev/null || { echo "✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py — the secret-dump guard is installed and inert (docs/secret-dump-guard.md)"; fail=1; };
+DOCTOR_MAESTRO_CONFIG = python3 .github/scripts/maestro-config-check --doctor || fail=1;
+DOCTOR_MAESTRO_SPEC = python3 .github/scripts/spec-check --doctor || fail=1;
+DOCTOR_CODEX = .claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; };
+DOCTOR_CODEGRAPH = [ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep";
+DOCTOR_TERRAFORM = .claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here";
+DOCTOR_ECC = [ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC";
+# A selection that reads but does not hold together — a missing dependency, a
+# revision ahead of the catalogue — is a ✗ with features check's last line.
+DOCTOR_FEATURES = python3 -I $(FEATURES_CLI) check >/dev/null 2>&1 || { echo "✗ module selection: $$(python3 -I $(FEATURES_CLI) check 2>&1 | tail -1)"; fail=1; };
+
 # DOCTOR_HOOK runs as its own `sh -c` program, single-quoted here, so a
 # one-line hook that does not parse fails alone and a `set -e` in it holds. A
 # value with a newline in it (a multi-line `define`) is split by make into
@@ -147,26 +177,28 @@ help:
 ## A project's own checks go in DOCTOR_HOOK, set in its Makefile (empty here).
 ## Setup, not gate — deliberately outside `all` (AGENTS.md § Setup).
 doctor:
+	$(need_features)
 	@fail=0; \
 	[ "$$(git config core.hooksPath)" = ".githooks" ] || { echo "✗ git config core.hooksPath .githooks   (main is unprotected until this runs)"; fail=1; }; \
 	bash .github/scripts/worktree-hooks . || fail=1; \
 	command -v jq >/dev/null 2>&1      || { echo "✗ jq missing: every .claude/hooks guard fails open"; fail=1; }; \
-	grep -q "block-secret-dump.py" .claude/settings.json 2>/dev/null || { echo "✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py — the secret-dump guard is installed and inert (docs/secret-dump-guard.md)"; fail=1; }; \
+	$(if $(call module_on,guards),$(DOCTOR_GUARDS)) \
 	[ -z '$(PARALLEL_PROBLEM)' ] || { echo '✗ $(PARALLEL_PROBLEM)'; fail=1; }; \
 	bash .github/scripts/claude-md-imports . || { echo "✗ $(CLAUDE_MD_PROBLEM)"; fail=1; }; \
 	command -v python3 >/dev/null 2>&1 || { echo "✗ python3 missing: dangerous-actions-blocker keeps only its false positives"; fail=1; }; \
 	(cd / && python3 -c 'import yaml') >/dev/null 2>&1 || { echo "✗ PyYAML missing (pip install pyyaml): the write boundary, spec-audit and maestro-config-check cannot read .maestro.yml"; fail=1; }; \
-	python3 .github/scripts/maestro-config-check --doctor || fail=1; \
+	$(if $(call module_on,maestro),$(DOCTOR_MAESTRO_CONFIG)) \
 	if [ -e .skeleton/settings-lift ] || [ -L .skeleton/settings-lift ]; then lifted=$$(.skeleton/settings-merge --lifted .skeleton/required-settings.json .skeleton/settings-lift $$([ -f .claude/settings.json ] && echo .claude/settings.json) 2>&1); lrc=$$?; if [ $$lrc -eq 3 ]; then echo "✗ .claude/settings.json could not be read to compare with the lift list: $$lifted"; fail=1; lifted=; elif [ $$lrc -ne 0 ]; then echo "✗ .skeleton/settings-lift: $$lifted"; fail=1; lifted=; fi; [ -z "$$lifted" ] || printf '%s\n' "$$lifted" | awk -F'\t' '{ printf "· lifted by .skeleton/settings-lift (the project decided this path is safe; applies to every matching path on this machine): %s", $$1; if ($$2 == "held") printf " — lifted, but still held in .claude/settings.json — delete it by hand to take effect"; printf "\n" }'; fi; \
-	python3 .github/scripts/spec-check --doctor || fail=1; \
-	.claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; }; \
+	$(if $(call module_on,maestro),$(DOCTOR_MAESTRO_SPEC)) \
+	$(if $(call module_on,codex),$(DOCTOR_CODEX)) \
+	$(if $(FEATURES_PRESENT),$(DOCTOR_FEATURES)) \
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
 	[ -z "$(filter-out $(PARALLEL),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL),$(UNFILLED))"; \
 	[ -n "$(UNFILLED_IN_GATE)$(PARALLEL_PROBLEM)" ] || $(NO_GATE_TOOLCHAIN) || echo "· $(NO_GATE_TOOLCHAIN_MSG)"; \
 	[ -z "$(filter harness-linux,$(PARALLEL))" ] || bash .github/scripts/harness-linux check >/dev/null 2>&1 || echo "· $(NO_DOCKER_MSG)"; \
-	[ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep"; \
-	.claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here"; \
-	[ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC"; \
+	$(if $(call module_on,codegraph),$(DOCTOR_CODEGRAPH)) \
+	$(if $(call module_on,terraform),$(DOCTOR_TERRAFORM)) \
+	$(if $(call module_on,ecc),$(DOCTOR_ECC)) \
 	$(if $(strip $(DOCTOR_HOOK)),sh -c $(DOCTOR_HOOK_QUOTED) || { echo "✗ DOCTOR_HOOK exited non-zero"; fail=1; };) \
 	if [ "$$fail" -ne 0 ]; then exit 1; fi; \
 	if [ -n "$(UNFILLED_IN_GATE)" ]; then echo "✓ clone is set up — the gate is not: make all stays red until the targets above are filled in"; else echo "✓ clone is set up"; fi
@@ -213,16 +245,22 @@ HARNESS_SUITES = \
 	"bash .github/scripts/preview-lifecycle.test.sh" \
 	"bash .github/scripts/preview-terraform.test.sh" \
 	"bash .github/scripts/skeleton-mk.test.sh" \
+	"bash .github/scripts/catalogue-profiles.test.sh" \
 	"bash .github/scripts/project-fields.test.sh" \
 	"bash .github/scripts/spec-audit.test.sh" \
 	"bash .github/scripts/spec-check.test.sh" \
 	"bash .github/scripts/recap.test.sh" \
 	"bash .github/scripts/issue-edit.test.sh" \
+	"bash .claude/skills/full-review/full-review.test.sh" \
 	"bash .claude/skills/specify/specify.test.sh" \
+	"bash .claude/skills/land/land.test.sh" \
 	"bash .skeleton/sync.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
 	"bash .skeleton/codex-block.test.sh" \
+	"bash .skeleton/features.test.sh" \
+	"bash .skeleton/agents-block.test.sh" \
+	"bash .claude/skills/skeleton-sync/skeleton-sync.test.sh" \
 	".skeleton/sync --check" \
 	"bash .github/scripts/check-doc-links.test.sh" \
 	"bash .github/scripts/verify-action-pins.test.sh" \
@@ -247,29 +285,42 @@ HARNESS_RUN = bash .github/scripts/run-parallel
 ## line to stderr every RUN_PARALLEL_PROGRESS seconds and, run natively, keeps
 ## its logs when interrupted. Filled in already; green on a fresh clone, and
 ## the one target CI can trust here.
+# With .skeleton/features, every entry naming a file an off module withholds
+# is dropped (`features suites`); the rest launch as listed.
 harness:
-	@$(HARNESS_RUN) $(HARNESS_SUITES)
+	$(need_features)
+	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(HARNESS_SUITES)) || exit 1; eval "set -- $$list"; $(HARNESS_RUN) "$$@",$(HARNESS_RUN) $(HARNESS_SUITES))
 
 ## lot: an isolated worktree for one lot — name=<slug> n=<1..9> [base=HEAD]
 ## (AGENTS.md pipeline step 1; .claude/bin/lot does the work)
 lot:
+	$(need_features)
+	$(call need_module,lots)
 	@.claude/bin/lot create "$(name)" "$(n)" $(base)
 
 ## lot-list: the lots still checked out, with their n and port offset
 lot-list:
+	$(need_features)
+	$(call need_module,lots)
 	@.claude/bin/lot list
 
 ## lot-remove: a merged lot's worktree and branch — name=<slug>
 lot-remove:
+	$(need_features)
+	$(call need_module,lots)
 	@.claude/bin/lot remove "$(name)"
 
 ## agents-eval: behavioural eval of Claude Code and Codex on the critical rules — real model calls, outside the gate; args="--client both --runs 3"
 agents-eval:
+	$(need_features)
+	$(call need_module,agents-eval)
 	@.claude/bin/agents-eval $(args)
 
 ## spec-check: the filing audit on an issue already filed — issue=<n> [ref=<commit>];
 ## read-only, audits HEAD of this checkout, or the commit ref names (.github/scripts/spec-check)
 spec-check:
+	$(need_features)
+	$(call need_module,maestro)
 	@.github/scripts/spec-check $(if $(ref),--ref "$(ref)") "$(issue)"
 
 ## check-docs: fail on a relative markdown link to a file that does not exist
@@ -281,3 +332,9 @@ check-docs:
 ## gate.yml job passes --require-resolution)
 check-actions:
 	@bash .github/scripts/verify-action-pins.sh
+
+## catalogue-profiles: every tested module profile, each a fresh project synced
+## from this checkout, then its make harness and make doctor — skeleton only,
+## outside the gate (.github/scripts/catalogue-profiles); profiles="<name>…" picks some
+catalogue-profiles:
+	@python3 -I .github/scripts/catalogue-profiles $(profiles)

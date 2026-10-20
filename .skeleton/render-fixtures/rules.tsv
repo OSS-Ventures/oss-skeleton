@@ -265,3 +265,17 @@ action-pins-date-not-real	action_pins.accepted_unverifiable[0].accepted_on: '202
 action-pins-date-time	action_pins.accepted_unverifiable[0].accepted_on: '2026-10-19T10:00' is not a date written YYYY-MM-DD
 action-pins-date-not-string	action_pins.accepted_unverifiable[0].accepted_on: must be a string
 action-pins-list-null	action_pins.accepted_unverifiable: must be a list
+features-not-object	features: must be an object of modules, or absent
+features-unknown-slug	features.delta: unknown module `delta`: not in the catalogue
+features-core	features.core: `core` is never a choice: it is always on
+features-partial	features: names some modules but not all
+features-missing-dependency	features.review: `review` requires `pipeline`, which is off
+features-rev-ahead	features.pipeline.rev: rev 3 is ahead of the catalogue's 2
+features-entry-not-object	features.pipeline: must be an object
+features-entry-unknown-key	features.pipeline: unknown key `default`
+features-on-missing	features.pipeline: `on` is required
+features-on-not-bool	features.pipeline.on: must be true or false
+features-rev-missing	features.pipeline: `rev` is required
+features-rev-zero	features.pipeline.rev: must be an integer of at least 1
+features-rev-bool	features.pipeline.rev: must be an integer of at least 1
+features-rev-string	features.pipeline.rev: must be an integer of at least 1

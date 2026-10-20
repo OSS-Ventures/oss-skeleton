@@ -7,7 +7,9 @@ description: Turn a feature idea into a challenged, audited plan and then into G
 
 From an idea to issues an agent can build. **Nothing is created on GitHub before step 7, and step 7 does not ask before creating**: every decision in the plan was already the human's at step 2, so filing it is the expected end of the run. The one thing the run asks at the end is whether to apply `maestro:go`, because that label spends model time on the body as it stands.
 
-Read `AGENTS.md` first — § Spec (when an issue is owed, the task checklist, the lot rules), § Autonomous agent (the brief Maestro accepts) and § Plan challenge are the rules this skill applies, not restates. Where they disagree with this file, they win.
+Read `AGENTS.md` first — § Spec (when an issue is owed, the task checklist, the lot rules) and § Plan challenge are the rules this skill applies, not restates; so are the lot brief (`docs/lots.md` § The lot brief) and the contract Maestro holds a brief to (`docs/agent-loop.md` § The contract a brief and a run are held to). Where they disagree with this file, they win.
+
+**What a run guarantees, and what it never does.** The filing is refused before the first issue exists when two lots own a common file, which Maestro would refuse too, or when a brief names a file or an `exists:` symbol the default branch lacks (`.github/scripts/spec-audit`). Repairs are automatic only where the fix preserves the plan's meaning; anything else goes to the human in one batch. Every decision in the plan was already the human's while brainstorming, so filing needs no second sign-off; `maestro:go` does, because it spends model time on the body as it stands, and this skill never applies it unasked. `make spec-check` on the epic also runs the project's own `.skeleton/project-spec-check` on every lot body.
 
 The skill belongs to no project: everything a project decides is read at run time (step 0) and passed to the agents inline.
 
@@ -85,7 +87,7 @@ A feature small enough to be one lot is one issue, not an epic (§ Spec).
 
 ## 4. Challenge the plan
 
-`.claude/bin/codex-run challenge "<attack prompt + the full plan>"`, backgrounded, per § Plan challenge. Ask it to attack: wrong assumptions, a missed constraint, a seam two lots will read differently, a lot that is not independent, a simpler plan. Include "which edge between lots could be cut, and which lot could be split, to widen a wave?" and "where does this fail the design bar?".
+With the codex module on — `python3 -I .skeleton/features selected` lists `codex`, and `AGENTS.md` § Codex is not the `Off in this project` stub; an off module's launcher stays on disk, so its presence proves nothing — `.claude/bin/codex-run challenge "<attack prompt + the full plan>"`, backgrounded, per § Plan challenge; without it, the plan says it was not challenged and the step ends here. Ask it to attack: wrong assumptions, a missed constraint, a seam two lots will read differently, a lot that is not independent, a simpler plan. Include "which edge between lots could be cut, and which lot could be split, to widen a wave?" and "where does this fail the design bar?".
 
 The objections are claims. Spawn `oss-spec-planner` again (`subagent_type: "oss-spec-planner"`), passing the plan, the objections and the run facts: it checks each against the code, folds what survives, and lists what it rejected and why. **You referee** — read what it rejected, and verify any rejection that matters.
 

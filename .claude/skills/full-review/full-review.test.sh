@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Tests for the full-review skill's own files: the Claude skill, its Codex adapter, the threshold it owns.
+# Hermetic: reads files only. Run: bash .claude/skills/full-review/full-review.test.sh
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REFS=$(mktemp)
+trap 'rm -f "$REFS"' EXIT
+ROOT=$(cd "$HERE/../../.." && pwd)
+SKILL=$HERE/SKILL.md
+ADAPTER=$ROOT/.agents/skills/full-review/SKILL.md
+CODEX_DOC=$ROOT/docs/codex.md
+PASS=0; FAIL=0
+check() {  # <label> <command...>
+    local label=$1; shift
+    if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
+    else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
+}
+none() { [ -z "$1" ]; }
+
+echo "full-review: the Claude skill"
+check "SKILL.md is at most 500 lines" test "$(wc -l <"$SKILL")" -le 500
+check "SKILL.md carries the threshold table (a run row and an offer row)" \
+    bash -c 'grep -q "(\*\*run\*\*)" "$1" && grep -q "(offer)" "$1"' _ "$SKILL"
+check "SKILL.md names the three doors" bash -c 'grep -q "three doors" "$1"' _ "$SKILL"
+check "SKILL.md points at the review budgets, never restates them" \
+    bash -c 'grep -q "docs/standards.md. § Review budgets" "$1"' _ "$SKILL"
+
+echo "full-review: the Codex adapter"
+check "the adapter exists at .agents/skills/full-review/SKILL.md" test -f "$ADAPTER"
+check "the adapter refuses to run under codex-run (CODEX_RUN_ACTIVE), so a Codex run never launches itself" \
+    grep -qF "Never run this skill when the environment variable \`CODEX_RUN_ACTIVE\` is set" "$ADAPTER"
+check "the adapter has frontmatter naming full-review" \
+    bash -c 'head -5 "$1" | grep -qx "name: full-review"' _ "$ADAPTER"
+check "the adapter never uses the Agent tool" none "$(grep -n 'Agent(' "$ADAPTER" 2>/dev/null; [ -f "$ADAPTER" ] || echo missing)"
+check "the adapter never calls codex directly" \
+    none "$(grep -nE '(^|[^-/A-Za-z.])codex +[a-z-]+' "$ADAPTER" 2>/dev/null | grep -vE 'codex-run|the codex |Codex ' )"
+subs=$(grep -oE 'codex-run +[a-z]+' "$ADAPTER" 2>/dev/null | awk '{print $2}' | sort -u | tr '\n' ' ')
+check "the adapter calls codex-run review and ask (found: $subs)" test "$subs" = "ask review "
+check "the adapter has a lot exit before it runs the gate" \
+    bash -c 'grep -qE "lot review exits here.*only the lot.s own tests.*Otherwise run the gate" "$1"' _ "$ADAPTER"
+check "the adapter refuses a mixed tree (committed changes plus a dirty tree)" \
+    bash -c 'grep -qi "mixed tree" "$1" && grep -q -- "--base <base>" "$1"' _ "$ADAPTER"
+check "the adapter says both reviewers are one model family" \
+    bash -c 'grep -qi "one model family" "$1" && grep -qi "second opinion is absent" "$1"' _ "$ADAPTER"
+check "the adapter runs codex-run review in the foreground, after its own review" \
+    none "$(grep -niE 'in the background' "$ADAPTER" 2>/dev/null)"
+check "the adapter names no 'Three doors' section of the Claude skill" \
+    none "$(grep -nE 'Three doors. and .The threshold. sections' "$ADAPTER" 2>/dev/null)"
+check "the adapter points at the threshold in the Claude skill" \
+    bash -c 'grep -q ".claude/skills/full-review/SKILL.md" "$1"' _ "$ADAPTER"
+check "the adapter points at the review budgets" \
+    bash -c 'grep -q "docs/standards.md. § Review budgets" "$1"' _ "$ADAPTER"
+
+echo "full-review: every path and § pointer the two skills name resolves"
+paths=$(cat "$SKILL" "$ADAPTER" 2>/dev/null | grep -oE '`(\.claude|\.agents|\.github|docs|\.codex)/[A-Za-z0-9_./*-]+`' | tr -d '`' | sort -u)
+missing=""
+for p in $paths; do
+    case "$p" in *'*'*) ls $ROOT/$p >/dev/null 2>&1 || missing="$missing $p" ;; *) [ -e "$ROOT/$p" ] || missing="$missing $p" ;; esac
+done
+check "no named path is missing (missing:$missing)" none "$missing"
+bad=""
+while IFS= read -r ref; do
+    doc=${ref%% § *}; heading=${ref#* § }
+    [ -f "$ROOT/$doc" ] || { bad="$bad [$ref]"; continue; }
+    grep -qE "^#{1,6} +$(printf '%s' "$heading" | sed 's/[][\.*^$/]/\\&/g')\$" "$ROOT/$doc" || bad="$bad [$ref]"
+done < <(cat "$SKILL" "$ADAPTER" 2>/dev/null | grep -oE '`docs/[a-z-]+\.md` § [A-Za-z][A-Za-z -]*[A-Za-z]' | tr -d '`' | sort -u | tee "$REFS")
+nrefs=$(wc -l <"$REFS")
+check "the § pointer regex extracts at least one pointer (got $nrefs)" test "$nrefs" -ge 1
+check "no docs § pointer is dangling (dangling:$bad)" none "$bad"
+
+echo "full-review: docs/codex.md owns the launcher detail"
+check "docs/codex.md has a '## When to reach for Codex' section" \
+    bash -c 'grep -qx "## When to reach for Codex" "$1"' _ "$CODEX_DOC"
+check "docs/codex.md has a '## Challenging a plan' section" \
+    bash -c 'grep -qx "## Challenging a plan" "$1"' _ "$CODEX_DOC"
+
+echo "full-review: the rules the gate and the ledger rely on stay visible in AGENTS.md"
+check "the plan-challenge marker is in AGENTS.md" bash -c 'grep -q "rule:plan-challenge " "$1"' _ "$ROOT/AGENTS.md"
+check "the full-review-doors marker is in AGENTS.md" bash -c 'grep -q "rule:full-review-doors " "$1"' _ "$ROOT/AGENTS.md"
+check "no other project's name in the skill, the adapter or this test" \
+    none "$(grep -niE 'v[e]la|st[e]ero' "$SKILL" "$ADAPTER" "$HERE/full-review.test.sh" 2>/dev/null)"
+
+echo
+echo "full-review: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

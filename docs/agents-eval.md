@@ -148,6 +148,12 @@ ledger's rule id, refused unless it is a live row of `.skeleton/rules.tsv` or
 `skip_reason`, and `grade`, a list of named mechanical checks over the transcript and
 the fixture's end state (the `c_*` functions in `.claude/bin/agents_eval/grade.py`). No LLM judge is used.
 
+**A scenario whose rule belongs to a module the project turned off is skipped**, with a line on stderr
+saying so: the off rules come from `python3 -I .skeleton/features rules-off`. With no
+`.skeleton/features` tool or no selection, nothing is skipped; a tool that fails, or a selection
+that differs from `HEAD` (every fixture is cloned from it), refuses the run before any model call. A harness
+scenario has no rule and always runs.
+
 **One extractor feeds every grader.** `split_commands` turns a bash command into its
 simple commands: newline, `;`, `&&`, `||`, `|`, `&`, `(` and `)` separate; quotes,
 `$( )`, backticks, `bash|sh|zsh -c` bodies and heredoc bodies are read; the command word

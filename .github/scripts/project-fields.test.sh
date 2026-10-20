@@ -130,5 +130,56 @@ check "a file that is not UTF-8 is an error naming it" '[ $rc -eq 2 ] && grep -q
 fields "$TMP/new" "$TMP/missing"; rc=$?
 check "an unreadable file is an error, not an empty answer" '[ $rc -eq 2 ] && grep -q missing "$TMP/err"'
 
+# --off: the skeleton's § Project fields line-tagged with a module the
+# project turned off are not listed; the tag never reaches a listed line.
+cat > "$TMP/tagged" <<'EOF2'
+## Project
+
+- **Stack**: `<language>`
+- **Per-lot overrides**: `<PORT>` <!-- module:lots -->
+- **Coverage threshold**: `<x>` <!-- module:tdd -->
+- **Without lots**: `<y>` <!-- module:!lots -->
+
+### Preview data <!-- module:previews -->
+
+- **Under previews**: `<z>`
+
+<!-- skeleton:begin -->
+<!-- skeleton:end -->
+EOF2
+fields --off "lots previews" "$TMP/tagged" "$TMP/proj3"; rc=$?
+check "--off: a field tagged with an off module is not listed" \
+    '[ $rc -eq 0 ] && ! grep -q "Per-lot" "$TMP/out" && ! grep -q "Preview data" "$TMP/out"'
+check "--off: a field tagged with an on module is listed, its tag stripped" \
+    'listed "- **Coverage threshold**: \`<x>\`"'
+check "--off: a field tagged !slug of an off module is listed" 'listed "- **Without lots**: \`<y>\`"'
+check "--off: a field under an off subsection is not listed either" '! grep -q "Under previews" "$TMP/out"'
+check "--off: nothing listed carries a module tag" '! grep -q "module:" "$TMP/out"'
+fields "$TMP/tagged" "$TMP/proj3"; rc=$?
+check "without --off every tagged field is listed, untagged (must remain allowed)" \
+    '[ $rc -eq 0 ] && listed "- **Per-lot overrides**: \`<PORT>\`" && listed "### Preview data" && ! grep -q "Without lots" "$TMP/out" && ! grep -q "module:" "$TMP/out"'
+check "and without --off a !slug field is not listed, every module being on" '! grep -q "Without lots" "$TMP/out"'
+# A project that filled a tagged field in carries it untagged: it is present.
+printf '## Project\n\n- **Stack**: Go\n- **Coverage threshold**: 80\n\n### Preview data\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n' > "$TMP/proj4"
+fields "$TMP/tagged" "$TMP/proj4"
+check "a tagged field the project carries untagged is present" '! grep -q "Coverage" "$TMP/out" && ! grep -q "Preview data" "$TMP/out"'
+# A field tagged in the previous skeleton may have been off then: a module
+# turned on since brings its field, so a tagged old field is not "removed here".
+fields "$TMP/tagged" "$TMP/proj3" "$TMP/tagged"
+check "a field tagged in the previous skeleton is still listed when missing" 'listed "- **Per-lot overrides**: \`<PORT>\`"'
+check "and an untagged one the previous skeleton had is not (must remain allowed)" '! grep -q "Stack" "$TMP/out"'
+fields --off "Bad_slug" "$TMP/tagged" "$TMP/proj3"; rc=$?
+check "--off with a malformed slug is a usage error" '[ $rc -eq 2 ] && grep -q Bad_slug "$TMP/err"'
+
+# The grammar is .skeleton/agents-block's, loaded only when a tag or --off
+# needs it: a tree carrying this script alone still compares untagged fields.
+mkdir -p "$TMP/alone/.github/scripts" && cp "$HERE/project-fields" "$TMP/alone/.github/scripts/"
+python3 "$TMP/alone/.github/scripts/project-fields" "$TMP/new" "$TMP/proj" "$TMP/old" > "$TMP/out" 2> "$TMP/err"; rc=$?
+check "without agents-block beside it, untagged fields still compare (must remain allowed)" \
+    '[ $rc -eq 0 ] && listed "### Project libraries"'
+python3 "$TMP/alone/.github/scripts/project-fields" "$TMP/tagged" "$TMP/proj3" > "$TMP/out" 2> "$TMP/err"; rc=$?
+check "without agents-block, a tagged field is an error naming it, never an untagged guess" \
+    '[ $rc -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "agents-block" "$TMP/err" && ! grep -q Traceback "$TMP/err"'
+
 echo "project-fields: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

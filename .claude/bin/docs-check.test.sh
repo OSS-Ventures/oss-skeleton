@@ -29,9 +29,19 @@ tree() {
     printf '%s\n' "$3" > "$TMP/$1/AGENTS.md"
     printf '%s\n' "$4" > "$TMP/$1/README.md"
 }
-passes() { bash "$TMP/$1/.claude/bin/docs-check"; }
+# A source-markup fixture (module markers in the block) needs the helper that
+# composes it: install a stand-in unless the fixture asks for none (.nostub).
+prep() {
+    [ ! -e "$TMP/$1/.nostub" ] && [ ! -e "$TMP/$1/.skeleton/agents-block" ] \
+        && grep -q '<!-- module:' "$TMP/$1/AGENTS.md" || return 0
+    mkdir -p "$TMP/$1/.skeleton"
+    printf '#!/bin/sh\n[ "$1" = check ] && exit 0\nfor a; do f=$a; done\nsed -n "/^<!-- skeleton:begin/,/^<!-- skeleton:end/p" "$f"\n' > "$TMP/$1/.skeleton/agents-block"
+    chmod +x "$TMP/$1/.skeleton/agents-block"
+}
+passes() { prep "$1"; bash "$TMP/$1/.claude/bin/docs-check"; }
 # fails <name> <expected FAIL line fragment>: exits non-zero AND names the problem.
 fails() {
+    prep "$1"
     ! bash "$TMP/$1/.claude/bin/docs-check" > "$TMP/$1.out" 2>&1 \
         && grep -qF -- "$2" "$TMP/$1.out"
 }
@@ -110,22 +120,78 @@ tree ownrecord "$SCRIPT" "$HEADINGS" 'plain'
 mkdir -p "$TMP/ownrecord/docs/decisions" && printf '# Notes\n\nNo pointers here.\n' > "$TMP/ownrecord/docs/decisions/notes.md"
 check "an undated, arbitrarily named docs/decisions/notes.md passes" passes ownrecord
 
-echo "docs-check AGENTS.md budget:"
-# 140 000 is AGENTS_MAX in the script; fixtures straddle it by one byte.
+echo "docs-check a shipped file naming a skeleton-only doc:"
+# The doc exists here, as in the skeleton; a synced project never gets it.
+# The block carries module markup, so the tree is the skeleton's source.
+SOURCE_BLOCK=$'<!-- skeleton:begin -->\n<!-- module:alpha -->\n## Gate\n<!-- /module -->\n<!-- skeleton:end -->'
+skonly() {  # <name> <README.md text> [<manifest text>]
+    tree "$1" "$SCRIPT" "$SOURCE_BLOCK" "$2"
+    mkdir -p "$TMP/$1/.skeleton" "$TMP/$1/docs"
+    printf '# History\n' > "$TMP/$1/docs/decisions.md"
+    printf '%s\n' "${3:-$'owned README.md\nskeleton-only docs/decisions.md'}" > "$TMP/$1/.skeleton/manifest"
+    printf '{"version": 1, "modules": {"alpha": {"rules": [], "files": [], "active": []}}}\n' > "$TMP/$1/.skeleton/catalogue.json"
+}
+skonly skonlytick 'Why: `docs/decisions.md`.'
+check "a shipped file backticking a skeleton-only doc fails, though the doc exists here" \
+    fails skonlytick "backticks docs/decisions.md, which is skeleton-only"
+skonly skonlyprose 'Why: the decision history (OSS-Ventures/oss-skeleton, docs/decisions.md).'
+check "the same doc named in prose, unbackticked, passes" passes skonlyprose
+skonly skonlycrash 'Why: `docs/decisions.md`.' 'skeleton-only '
+check "a manifest line the check cannot read fails it closed, never passes" \
+    fails skonlycrash "the skeleton-only reference check crashed"
+# A synced project: no markup in its block. Its own decision records share the
+# skeleton-only path, exist, and are what check 2 asks for.
+tree skonlyproject "$SCRIPT" "$HEADINGS" 'Why: `docs/decisions/0001-db.md`.'
+mkdir -p "$TMP/skonlyproject/.skeleton" "$TMP/skonlyproject/docs/decisions"
+printf '# DB\n' > "$TMP/skonlyproject/docs/decisions/0001-db.md"
+printf 'skeleton-only docs/decisions/\n' > "$TMP/skonlyproject/.skeleton/manifest"
+check "a project backticking its own docs/decisions/ record passes" passes skonlyproject
+
+echo "docs-check AGENTS.md budgets:"
+# BLOCK_MAX 24000, OUTSIDE_MAX 8000, ROOT_MAX 32768 are the script's; every
+# fixture straddles its budget by one byte.
 fill() {  # <name> <total bytes>: pad the fixture AGENTS.md to exactly that size
     local have; have=$(wc -c < "$TMP/$1/AGENTS.md" | tr -d ' ')
-    # Short lines: one 140 KB line makes the pointer scan crawl.
+    # Short lines: one long line makes the pointer scan crawl.
     python3 -c 'import sys; n=int(sys.argv[1]); sys.stdout.write(("x"*79+"\n")*(n//80)+"x"*(n%80))' \
         $(($2 - have)) >> "$TMP/$1/AGENTS.md"
 }
-tree underbudget "$SCRIPT" "$HEADINGS" 'short'
-fill underbudget 140000
-check "an AGENTS.md of exactly the budget passes" passes underbudget
-tree overbudget "$SCRIPT" "$HEADINGS" 'short'
-fill overbudget 140001
-check "an AGENTS.md one byte over the budget fails, naming size and budget" \
-    fails overbudget "AGENTS.md is 140001 bytes, over the 140000 budget"
-check "…and names the remedy" fails overbudget "Move reference detail into the docs/ page"
+# padblock <name> <block bytes>: a composed tree whose skeleton block (markers
+# included) is exactly that size, nothing outside it.
+padblock() {
+    tree "$1" "$SCRIPT" '<!-- skeleton:begin -->' 'readme'
+    printf '' > "$TMP/$1/AGENTS.md"
+    python3 -c 'import sys; n=int(sys.argv[1])-len(b"<!-- skeleton:begin -->\n<!-- skeleton:end -->\n"); sys.stdout.write("<!-- skeleton:begin -->\n"+("x"*79+"\n")*(n//80)+"x"*(n%80-1 if n%80 else 0)+("\n" if n%80 else "")+"<!-- skeleton:end -->\n")' "$2" > "$TMP/$1/AGENTS.md"
+}
+tree outsideok "$SCRIPT" 'short' 'readme'; fill outsideok 8000
+check "text outside the markers of exactly OUTSIDE_MAX passes" passes outsideok
+tree outsideover "$SCRIPT" 'short' 'readme'; fill outsideover 8001
+check "…one byte over fails, naming OUTSIDE_MAX, the bytes and the budget" \
+    fails outsideover "8001 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 8000"
+check "…and names the remedy" fails outsideover "Move reference detail from § Project"
+padblock blockok 24000
+check "a composed block of exactly BLOCK_MAX passes" passes blockok
+padblock blockover 24001
+check "…one byte over fails, naming BLOCK_MAX, the bytes and the budget" \
+    fails blockover "the skeleton block is 24001 bytes, over the BLOCK_MAX budget of 24000"
+check "…and names the remedy" fails blockover "Move reference detail into the docs/ page or skill"
+# ROOT_MAX cannot be reached under the two budgets above (24000 + 8000 < 32768),
+# so a mutant with those two raised exercises it.
+LOOSE="$TMP/docs-check.loose"   # every budget raised: for fixtures about something else
+sed -e 's/^BLOCK_MAX=24000/BLOCK_MAX=999999/' -e 's/^OUTSIDE_MAX=8000/OUTSIDE_MAX=999999/' \
+    -e 's/^ROOT_MAX=32768/ROOT_MAX=999999/' "$SCRIPT" > "$LOOSE"
+RMUT="$TMP/docs-check.rootonly"
+sed -e 's/^BLOCK_MAX=24000/BLOCK_MAX=99999/' -e 's/^OUTSIDE_MAX=8000/OUTSIDE_MAX=99999/' "$SCRIPT" > "$RMUT"
+check "the root-only mutant differs from the script (both constants were found)" \
+    bash -c "! cmp -s '$SCRIPT' '$RMUT'; [ \$(diff '$SCRIPT' '$RMUT' | grep -c '^>') -eq 2 ]"
+tree rootok "$RMUT" 'short' 'readme'; fill rootok 32768
+check "a root AGENTS.md of exactly ROOT_MAX passes" passes rootok
+tree rootover "$RMUT" 'short' 'readme'; fill rootover 32769
+check "…one byte over fails, naming ROOT_MAX, the bytes and the budget" \
+    fails rootover "the root AGENTS.md is 32769 bytes as a project holds it, over the ROOT_MAX budget of 32768"
+tree passline "$SCRIPT" 'short' 'readme'
+check "the passing line reports all three budgets" \
+    bash -c "bash '$TMP/passline/.claude/bin/docs-check' | grep -q 'block 0/24000, outside .*/8000, root .*/32768 bytes'"
 
 echo "docs-check wider scan:"
 tree rulesdangling "$SCRIPT" "$HEADINGS" 'plain'
@@ -360,6 +426,7 @@ pad() {  # <bytes>: that many bytes of short lines, the last ending in a newline
 }
 HEAD_LEN=$(printf '%s' "$ROUTE$ROW_A" | wc -c | tr -d ' ')
 routed rat "$(pad $((32768 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
+cp "$LOOSE" "$TMP/rat/.claude/bin/docs-check"
 check "a routing table ending exactly at byte 32768 passes" passes rat
 routed rpast "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
 check "a routing table ending at byte 32769 fails, naming the offset" \
@@ -367,11 +434,184 @@ check "a routing table ending at byte 32769 fails, naming the offset" \
 check "…and names the fix" fails rpast "Shrink § Project above the skeleton block, or raise project_doc_max_bytes"
 routed rraised "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
 mkdir -p "$TMP/rraised/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65536\n' > "$TMP/rraised/.codex/config.toml"
+cp "$LOOSE" "$TMP/rraised/.claude/bin/docs-check"
 check "…while a raised project_doc_max_bytes in .codex/config.toml lets it pass" passes rraised
 routed rtable "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
 mkdir -p "$TMP/rtable/.codex" && printf 'model = "m"\n[profiles.x]\nproject_doc_max_bytes = 65536\n' > "$TMP/rtable/.codex/config.toml"
 check "…but a project_doc_max_bytes inside a [table] is not the top-level one" \
     fails rtable "ends at byte 32769 of AGENTS.md, past the 32768 Codex reads"
+
+echo "docs-check module features, in a composed tree:"
+# stubfeatures <name> <rules-off ids> <withheld paths> [<exit>]: a stand-in for
+# .skeleton/features answering `rules-off` and `withheld` (stdin: paths, stdout:
+# those withheld) with fixed answers, or failing every call with <exit>.
+stubfeatures() {
+    cat > "$TMP/$1/.skeleton/features" <<STUB
+import sys
+if ${4:-0}:
+    sys.stderr.write("stub: selection is broken\n"); sys.exit(${4:-0})
+cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if cmd == "rules-off":
+    print("$2"); sys.exit(0)
+if cmd == "withheld":
+    held = set("$3".split())
+    print("\n".join(p for p in sys.stdin.read().split("\n") if p in held)); sys.exit(0)
+sys.stderr.write("stub: unknown subcommand " + cmd + "\n"); sys.exit(1)
+STUB
+}
+NOMARK=$'# Index\n\n## Gate\n'
+ledger fnone "$NOMARK" "$LROW"
+check "without .skeleton/features, a row with no marker still fails as today" fails fnone "rule alpha: no marker"
+ledger foffgone "$NOMARK" "$LROW"; stubfeatures foffgone "alpha" ""
+check "a row whose module is off and whose marker is gone passes" passes foffgone
+check "…and the pass names how many rules the selection turned off" \
+    bash -c "bash '$TMP/foffgone/.claude/bin/docs-check' | grep -qF '1 rule(s) off'"
+ledger foffhere "$GOODA" "$LROW"; stubfeatures foffhere "alpha" ""
+check "a row whose module is off but whose marker is still present fails" \
+    fails foffhere "rule alpha: its module is off in this project, but its marker is still present in AGENTS.md"
+ledger foffother "$NOMARK" "$LROW" "beta${TAB}AGENTS.md${TAB}Gate${TAB}core${TAB}always${TAB}-${TAB}-"
+stubfeatures foffother "alpha" ""
+check "a row of an on module with no marker still fails beside an off one" fails foffother "rule beta: no marker"
+ledger fheld "$GOODA" "${LROW/docs\/m.md § Mirror/docs/gone.md § Mirror,docs/m.md § Mirror}"
+sed -i.bak "s/${TAB}tool.sh\$/${TAB}gone.sh,tool.sh/" "$TMP/fheld/.skeleton/rules.tsv"
+stubfeatures fheld "" "docs/gone.md gone.sh"
+check "a mirror and an enforcement file on withheld paths are skipped, not failed" passes fheld
+ledger fheldno "$GOODA" "${LROW/docs\/m.md § Mirror/docs/gone.md § Mirror}"
+check "…while the same missing mirror fails without .skeleton/features" \
+    fails fheldno "rule alpha: mirror docs/gone.md does not exist"
+ledger fheldother "$GOODA" "${LROW/docs\/m.md § Mirror/docs/none.md}"
+stubfeatures fheldother "" "docs/gone.md"
+check "a missing mirror that is not withheld still fails" fails fheldother "rule alpha: mirror docs/none.md does not exist"
+RUNX=$'\nRun `bash .claude/skills/x/x.test.sh`.\n'; RUNY=$'\nRun `bash .claude/skills/y/y.test.sh`.\n'
+ledger fscript "$GOODA$RUNX" "$LROW"; stubfeatures fscript "" ".claude/skills/x/x.test.sh"
+check "a documented script an off module withholds is skipped, not failed" passes fscript
+ledger fscriptno "$GOODA$RUNY" "$LROW"; stubfeatures fscriptno "" ".claude/skills/x/x.test.sh"
+check "…while a missing documented script it does not withhold still fails" \
+    fails fscriptno "documented script does not exist: .claude/skills/y/y.test.sh"
+PTR='See `.claude/rules/skeleton-gone.md` § Commands for the rest.'
+ledger fptr "$GOODA" "$LROW"; printf '%s' "$PTR" > "$TMP/fptr/docs/p.md"; stubfeatures fptr "" ".claude/rules/skeleton-gone.md"
+check "a pointer into a file an off module withholds is skipped, not dangling" passes fptr
+ledger fptrno "$GOODA" "$LROW"; printf '%s' "$PTR" > "$TMP/fptrno/docs/p.md"; stubfeatures fptrno "" ""
+check "…while the same pointer into a file nothing withholds still dangles (must remain flagged)" \
+    fails fptrno "dangling pointer: § Commands for the rest"
+ledger fbroken "$GOODA" "$LROW"; stubfeatures fbroken "" "" 1
+check "a .skeleton/features that fails is a failure, naming its reason" \
+    fails fbroken "features rules-off failed: stub: selection is broken"
+
+echo "docs-check module markers (check 7, the skeleton's source):"
+# catalogue <name> <json>: the tree's .skeleton/catalogue.json.
+catalogue() { mkdir -p "$TMP/$1/.skeleton"; printf '%s\n' "$2" > "$TMP/$1/.skeleton/catalogue.json"; }
+# srcledger <name> <AGENTS.md text> <row>…: ledger, with the text inside the
+# skeleton block, where the source's markers are read.
+srcledger() { local n=$1 a=$2; shift 2; ledger "$n" "<!-- skeleton:begin -->"$'\n'"$a<!-- skeleton:end -->"$'\n' "$@"; }
+CAT_LOTS='{"version":1,"modules":{"core":{"rules":["beta"]},"lots":{"rules":["alpha"],"active":[]},"terraform":{"rules":[],"active":[".claude/rules/skeleton-a.md"]}}}'
+REGION=$'# Index\n\n## Gate\n\n<!-- module:lots -->\nThe rule. <!-- rule:alpha -->\n<!-- /module -->\n'
+srcledger mgood "$REGION" "$LROW"; catalogue mgood "$CAT_LOTS"
+check "a rule marker inside its catalogue module's region passes" passes mgood
+srcledger mgoodoff "$REGION" "$LROW"; catalogue mgoodoff "$CAT_LOTS"; stubfeatures mgoodoff "alpha" ""
+check "…even with that module off: the source holds every module, the filter is for composed trees" passes mgoodoff
+srcledger mwrong "${REGION/module:lots/module:codex}" "$LROW"; catalogue mwrong "$CAT_LOTS"
+check "a rule marker in another module's region fails, naming both" \
+    fails mwrong "rule alpha: marker sits in module region 'codex', the catalogue lists it under 'lots'"
+srcledger muntag $'# Index\n\n<!-- module:lots -->\nx\n<!-- /module -->\n\n## Gate\n\nThe rule. <!-- rule:alpha -->\n' "$LROW"
+catalogue muntag "$CAT_LOTS"
+check "a rule marker outside any region, listed under a module, fails" \
+    fails muntag "rule alpha: marker sits in no module region, the catalogue lists it under 'lots'"
+srcledger mstray "$REGION" "$LROW"; catalogue mstray '{"version":1,"modules":{"core":{"rules":[]},"lots":{"rules":[]}}}'
+check "a rule marker in a region, listed under no module, fails" \
+    fails mstray "rule alpha: marker sits in module region 'lots', the catalogue lists it under no module"
+srcledger mcore $'# Index\n\n<!-- module:lots -->\nx\n<!-- /module -->\n\n## Gate\n\nThe rule. <!-- rule:beta -->\n' \
+    "${LROW/alpha/beta}"
+catalogue mcore "$CAT_LOTS"
+check "a rule listed under core sits untagged and passes" passes mcore
+srcledger mtag $'# Index\n\n## Gate\n\nThe rule. <!-- rule:alpha --> <!-- module:lots -->\n' "$LROW"
+catalogue mtag "$CAT_LOTS"
+check "a rule marker on a line tagged with its module passes" passes mtag
+srcledger mtagwrong $'# Index\n\n## Gate\n\nThe rule. <!-- rule:alpha --> <!-- module:codex -->\n' "$LROW"
+catalogue mtagwrong "$CAT_LOTS"
+check "a rule marker on a line tagged with another module fails" \
+    fails mtagwrong "rule alpha: marker sits in module region 'codex', the catalogue lists it under 'lots'"
+srcledger mnocat "$REGION" "$LROW"
+check "module markers without .skeleton/catalogue.json fail" \
+    fails mnocat "module markers exist in AGENTS.md but .skeleton/catalogue.json is missing"
+srcledger mbadcat "$REGION" "$LROW"; catalogue mbadcat '{"modules": '
+check "an unreadable catalogue fails, naming it" fails mbadcat ".skeleton/catalogue.json"
+srcledger mfenced $'# Index\n\n## Gate\n\n```\n<!-- module:lots -->\n```\n\nThe rule. <!-- rule:alpha -->\n' "$LROW"
+check "a module marker inside a code fence does not make a source tree" passes mfenced
+# agentsblock <name> <exit>: a stand-in .skeleton/agents-block whose check exits <exit>.
+agentsblock() {
+    printf '#!/bin/sh\n[ "$1" = compose ] && { for a; do f=$a; done; sed -n "/^<!-- skeleton:begin/,/^<!-- skeleton:end/p" "$f"; exit 0; }\n[ "$1" = check ] || exit 9\necho "agents-block: region opened at line 5 never closed"\nexit %s\n' "$2" \
+        > "$TMP/$1/.skeleton/agents-block"
+    chmod +x "$TMP/$1/.skeleton/agents-block"
+}
+srcledger mgram "$REGION" "$LROW"; catalogue mgram "$CAT_LOTS"; agentsblock mgram 1
+check "a region grammar error reported by .skeleton/agents-block check fails, with its words" \
+    fails mgram "region opened at line 5 never closed"
+srcledger mgramok "$REGION" "$LROW"; catalogue mgramok "$CAT_LOTS"; agentsblock mgramok 0
+check "…and a grammar it accepts passes" passes mgramok
+# A source tree whose routing table names a path rule that is a module's active file.
+mroute() {  # <name> <row>
+    routed "$1" "$ROUTE$2"$'\n'"$REGION$END" skeleton-a.md "$GOODFM"
+    mkdir -p "$TMP/$1/.skeleton"
+    printf '%s\n%s\n' "$LHEAD" "${LROW/docs\/m.md § Mirror/-}" > "$TMP/$1/.skeleton/rules.tsv"
+    : > "$TMP/$1/tool.sh"; catalogue "$1" "$CAT_LOTS"
+}
+mroute mrouteno "$ROW_A"
+check "the routing row of a module's path rule without that module's line tag fails" \
+    fails mrouteno "routing row for .claude/rules/skeleton-a.md needs the line tag <!-- module:terraform -->"
+mroute mrouteok "${ROW_A%$'\n'} <!-- module:terraform -->"$'\n'
+check "…and with it passes" passes mrouteok
+# A template copy after its sync: § Project, outside the block, keeps the
+# source's line tags; the block is composed. A composed tree, never the source.
+ledger mcopy $'# AGENTS.md\n\n## Project\n\n- **Per-lot overrides**: `<…>` <!-- module:lots -->\n\n<!-- skeleton:begin -->\n# Index\n\n## Gate\n<!-- skeleton:end -->\n' "$LROW"
+stubfeatures mcopy "alpha" ""
+check "a § Project line tag outside the block leaves a composed tree composed, filtered by its selection" passes mcopy
+# A misspelled slug, in a region holding no rule marker: the real agents-block,
+# given the catalogue, refuses it.
+srcledger mtypo "$REGION"$'\n<!-- module:lotz -->\nNo rule here.\n<!-- /module -->\n' "$LROW"; catalogue mtypo "$CAT_LOTS"
+cp "$HERE/../../.skeleton/agents-block" "$TMP/mtypo/.skeleton/agents-block"
+check "a region naming a module the catalogue lacks fails, naming it" fails mtypo "module \`lotz\` is not in the catalogue"
+mroute mroutewrong "${ROW_A%$'\n'} <!-- module:lots -->"$'\n'
+check "…and with another module's tag fails" \
+    fails mroutewrong "routing row for .claude/rules/skeleton-a.md needs the line tag <!-- module:terraform -->"
+mroute mrouteprefix "$ROW_A"
+catalogue mrouteprefix '{"version":1,"modules":{"lots":{"rules":["alpha"]},"guards":{"rules":[],"active":[".claude/rules/"]}}}'
+check "a trailing-slash active entry claims the paths under it" \
+    fails mrouteprefix "routing row for .claude/rules/skeleton-a.md needs the line tag <!-- module:guards -->"
+
+echo "docs-check AGENTS.md budgets (the skeleton's source):"
+# The skeleton's source: the block is sized as composed with every catalogue slug.
+# stubcompose <name> <exit> <bytes>: compose prints <bytes> bytes, or fails with <exit>.
+stubcompose() {
+    cat > "$TMP/$1/.skeleton/agents-block" <<STUB
+#!/bin/sh
+case "\$1" in
+    check) exit 0 ;;
+    compose)
+        echo "\$*" > "\$0.args"
+        if [ $2 -ne 0 ]; then echo "agents-block: stub compose broke" >&2; exit $2; fi
+        head -c $3 /dev/zero | tr '\\0' x ;;
+    *) exit 9 ;;
+esac
+STUB
+    chmod +x "$TMP/$1/.skeleton/agents-block"
+}
+srccomposed() {  # <name> <exit> <composed bytes>
+    srcledger "$1" "$REGION" "$LROW"; catalogue "$1" "$CAT_LOTS"; stubcompose "$1" "$2" "$3"
+}
+srccomposed sblockok 0 24000
+check "a source tree whose all-on composition is exactly BLOCK_MAX passes" passes sblockok
+check "…and compose was asked for every catalogue slug" \
+    bash -c "grep -q -- '--features core lots terraform' '$TMP/sblockok/.skeleton/agents-block.args'"
+srccomposed sblockover 0 24001
+check "…one byte over fails, naming BLOCK_MAX and the composed bytes" \
+    fails sblockover "the skeleton block is 24001 bytes, over the BLOCK_MAX budget of 24000"
+srccomposed scompfail 3 10
+check "a compose failure fails closed, with its words" \
+    fails scompfail "agents-block compose failed, so the all-on block cannot be sized: agents-block: stub compose broke"
+srcledger scompnone "$REGION" "$LROW"; catalogue scompnone "$CAT_LOTS"; : > "$TMP/scompnone/.nostub"
+check "a source tree with no .skeleton/agents-block fails closed" \
+    fails scompnone "cannot compose the all-on block to size it"
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

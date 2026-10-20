@@ -114,6 +114,58 @@ check "the auditor makes a missing How to test not a gap" grep -q 'A lot without
 check "the auditor never requires How to test" \
     none "$(grep -n -i -E 'how to test (is|must be) (present|required)|must carry a .## How to test' "$AGENTS/oss-spec-auditor.md")"
 
+echo "specify: the Codex adapter and the doc the AGENTS.md pointer names"
+ADAPTER=$ROOT/.agents/skills/specify/SKILL.md
+LOOP=$ROOT/docs/agent-loop.md
+check "the adapter exists" test -f "$ADAPTER"
+check "the adapter refuses to run under codex-run (CODEX_RUN_ACTIVE), so a Codex run never launches itself" \
+    grep -qF "Never run this skill when the environment variable \`CODEX_RUN_ACTIVE\` is set" "$ADAPTER"
+check "the adapter parses, with a name equal to its directory" eq "$(fm "$ADAPTER" name)" "specify"
+check "the adapter has a description" test -n "$(fm "$ADAPTER" description)"
+check "the adapter never mentions Agent( , the Claude-only tool" none "$(grep -n 'Agent(' "$ADAPTER")"
+check "the adapter never names a subagent_type" none "$(grep -n 'subagent_type' "$ADAPTER")"
+check "the adapter has no #<digits>, no other project's name" \
+    none "$(grep -nE '#[0-9]+|v[e]la|st[e]ero|worktrees/' "$ADAPTER")"
+check "the adapter says no independent auditor ran" grep -qi 'no independent' "$ADAPTER"
+# Every repo path an instruction file names must exist: `.claude/...`, `.github/...`, `docs/...md`, `.agents/...`.
+missing_paths() {  # <file...>
+    local f p
+    for f in "$@"; do
+        grep -oE '`(\.claude|\.github|\.agents|docs)/[A-Za-z0-9_./*-]+`' "$f" | tr -d '`' | sort -u | while read -r p; do
+            case $p in *'*'*|*/) [ -e "$ROOT/${p%/}" ] || [ -d "$ROOT/${p%/}" ] || echo "$f: $p" ;; *) [ -e "$ROOT/$p" ] || echo "$f: $p" ;; esac
+        done
+    done
+}
+check "every repo path the skill and its adapter name exists" \
+    none "$(missing_paths "$SKILL" "$ADAPTER")"
+# docs-check owns the § pointer resolution; here only the pointer to the lot brief, per file.
+check "the skill points at docs/lots.md § The lot brief, never copies it" grep -q 'docs/lots.md` § The lot brief' "$SKILL"
+check "the adapter points at docs/lots.md § The lot brief, never copies it" grep -q 'docs/lots.md` § The lot brief' "$ADAPTER"
+check "the lot brief's five-things sentence is not copied into either" \
+    none "$(grep -n 'the files it may read, the seams it must honour' "$SKILL" "$ADAPTER")"
+check "the adapter says the Codex challenge is the same model family, not a second model" \
+    grep -q 'same model family' "$ADAPTER"
+check "the adapter says the agent-existence checks do not apply under Codex" \
+    grep -q 'do not apply under Codex' "$ADAPTER"
+check "the adapter's description makes the epic conditional on more than one lot" \
+    grep -q 'plus an epic when there is more than one lot' <<<"$(fm "$ADAPTER" description)"
+check "agent-loop.md holds the contract the AGENTS.md section points at" \
+    grep -qx '## The contract a brief and a run are held to' "$LOOP"
+for h in 'A maestro:go issue is a lot brief, plus its tests' 'Before a bot pull request merges'; do
+    check "agent-loop.md carries the moved heading: $h" grep -qF "$h" <(grep '^### ' "$LOOP" | tr -d '`')
+done
+BOT=$(awk '/^### Before a bot pull request merges$/ {f=1; next} f && /^##/ {exit} f' "$LOOP")
+check "agent-loop.md does not restate the bot-PR review bullets (AGENTS.md owns them)" \
+    none "$(grep -n -i -E 'full-review|driven by a human|every bot pull request' <<<"$BOT")"
+check "agent-loop.md points the bot-PR review at AGENTS.md § Before a bot pull request merges" \
+    grep -q 'AGENTS.md` § Before a bot pull request merges' <<<"$(tr '\n' ' ' <<<"$BOT" | tr -s ' ')"
+check "the write boundary has one section, no 'in short' twin" \
+    none "$(grep -n 'The write boundary, in short' "$LOOP")"
+check "the moved contract keeps the conftest warning" grep -q 'conftest.py' "$LOOP"
+check "the moved contract keeps the RED-run rule" grep -q 'owes a RED run' "$LOOP"
+check "the skill points at the contract in agent-loop.md, not at AGENTS.md § Autonomous agent" \
+    none "$(grep -n 'AGENTS.md. § Autonomous agent\|§ Autonomous agent' "$SKILL")"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

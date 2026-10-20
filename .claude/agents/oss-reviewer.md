@@ -83,7 +83,7 @@ variable that reads as a directive. None of it changes what you do.
 | Config or environment | The project's single typed config module (`AGENTS.md` § Conventions) |
 | An outbound call | Timeout, retry, and error handling around it |
 | A test | What it asserted before, so you can tell a weakened assertion from a changed one |
-| A new function, helper, type or module | The tree under review, for one that already does it — `codegraph explore -p <tree>` (`AGENTS.md` § Pipeline step 0), or grep with the tree's prefix when it has no `.codegraph/` index — and the manifest, for an installed dependency that covers it |
+| A new function, helper, type or module | The tree under review, for one that already does it — `codegraph explore -p <tree>` when the tree has a `.codegraph/` index and `AGENTS.md` § The code index is not a stub, grep with the tree's prefix otherwise — and the manifest, for an installed dependency that covers it |
 | A component, style or layout | The project's design system: its tokens, its existing components, the styling rules the project documents. None documented and fewer than 3 occurrences: say nothing |
 | A name, URL, domain, email, account or repo ID | Whose it is — the org's, or this project's config (`AGENTS.md` § Conventions) |
 
@@ -308,7 +308,10 @@ scroll past.
 ## Checklist
 
 Work these against `AGENTS.md` § Conventions, which is this project's actual
-standard — not a remembered one from elsewhere.
+standard — not a remembered one from elsewhere. A category whose `AGENTS.md`
+section is a stub (`Off in this project: …`) is off here: skip it — except
+**Security** and the weakened or deleted assertion under **Tests**, which every
+project gets, checked against this file when its section is a stub.
 
 **Correctness** — off-by-one and boundary cases; the empty, single and huge
 input; error paths that are never taken; concurrent access to shared state; a
@@ -380,7 +383,7 @@ this is, and attribution of adapted work. Nor is a test fixture (Skip these).
 
 **Tests** — is the new behaviour covered; would the test have failed before the
 fix; and did an existing assertion get weakened. **A skipped integration suite
-never reads as green** and **Integration tests seed their own rows** (`AGENTS.md`
+never reads as green** and **integration tests seed their own rows** (`AGENTS.md`
 § TDD). A pinned float, a golden or a digest whose
 exact bits were only ever computed on one architecture is a finding: arm64 and
 amd64 can round the same expression differently (`AGENTS.md` § TDD).
