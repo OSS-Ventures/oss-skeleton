@@ -97,7 +97,7 @@ Measured on this repo, against the seventeen forms below — every one of which
 runs a command, and all of which were reproduced doing so. **Not only git**:
 the table was git-only for three cycles while the sentence it supports is about
 the whole allowlist, so its answer was measured over a narrower population than
-the claim — the mismatch AGENTS.md § Conventions names, in the file that names it.
+the claim — the mismatch `docs/standards.md` § Conventions names.
 
 | Form | Auto-approved? |
 | ---- | -------------- |
@@ -176,8 +176,9 @@ at all, because a `prefix_rule` cannot be exact. The skeleton retires the earlie
 prefix entries in `.skeleton/required-settings.json` (`retired.allow`), which
 `settings-merge` removes from a project when present exactly.
 
-**`docs-check` fails when `AGENTS.md` outgrows its byte budget**
-(`AGENTS_MAX` in `.claude/bin/docs-check`). The file is loaded into every
+**`docs-check` fails when `AGENTS.md` outgrows its byte budgets**
+(`BLOCK_MAX`, `OUTSIDE_MAX` and `ROOT_MAX` in `.claude/bin/docs-check`, why in
+`docs/instructions.md` § Who reads `AGENTS.md`, and why it stays lean). The file is loaded into every
 session, and a harness truncates an oversized one silently, the rules at the
 bottom going first. It is a failure, not a warning, and the message names the
 size, the budget and the remedy: move reference detail into `docs/`.
@@ -288,7 +289,7 @@ the write boundary. Do not edit the script for that.
 **A secret-bearing filename** (`.env` and its variants, `credentials.json`, an
 SSH key, `.netrc`, `secrets.yml`) is refused for `Edit` and `Write` — except
 inside a lot's worktree, where it is allowed. `make lot` hands that worktree a
-copy of those files at creation, and AGENTS.md pipeline step 1 then requires
+copy of those files at creation, and `docs/lots.md` § Worktrees and isolation then requires
 giving each lot its own ports and database, which can mean writing the copy;
 the tree is gitignored and is removed with the lot. The repo-root file, the one
 carrying the real credentials, stays refused.

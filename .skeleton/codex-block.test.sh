@@ -252,7 +252,7 @@ is_skeleton() {
 if is_skeleton "$ROOT"; then
     sed -n '/^# skeleton:end$/,$p' "$OWN" >"$TMP/own-tail"
     check "its project placeholder sits below the end marker and points at settings.json's permissions.allow" \
-        'grep -qF "permissions.allow" "$TMP/own-tail" && grep -qF "AGENTS.md § Codex" "$TMP/own-tail"'
+        'grep -qF "permissions.allow" "$TMP/own-tail" && grep -qF "skeleton-hooks.md § Codex" "$TMP/own-tail"'
     check "the placeholder names no retired grant source: no command_permissions, no CI lane" \
         '! grep -qF "command_permissions" "$TMP/own-tail" && ! grep -qF "CI lane" "$TMP/own-tail"'
 else

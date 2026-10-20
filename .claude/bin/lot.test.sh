@@ -182,5 +182,25 @@ run create h1 1
 check "stripping with no create hook warns that the defaults apply" \
     '[ "$RC" -eq 0 ] && grep -qi "no LOT_HOOK_CREATE" <<<"$OUT"'
 
+# --- docs/lots.md owns the lots rules AGENTS.md points at ---------------------
+ROOT=$(cd "$(dirname "$LOT")/../.." && pwd)
+DOC="$ROOT/docs/lots.md"
+section() { awk -v h="## $1" '$0 == h {on=1; next} /^## / {on=0} on' "$DOC"; }
+for h in "Planning in lots" "The lot brief" "Worktrees and isolation" "Building a wave" "Reviewing lots" "After the merge"; do
+    check "docs/lots.md has the section '$h'" 'grep -qxF "## $h" "$DOC"'
+done
+BRIEF=$(section "The lot brief")
+for need in "the goal" "the files it owns" "the files it may" "the seams it must honour" "the tests it must land" "file:function" "stops and says so"; do
+    check "the lot brief names '$need'" 'grep -qF "$need" <<<"$BRIEF"'
+done
+check "the registry files stay the integrator's, in the plan rules" \
+    'grep -qF "stay the integrator" <<<"$(section "Planning in lots")"'
+check "the cleanup section names lot-list and lot-remove" \
+    'S=$(section "After the merge"); grep -qF "make lot-list" <<<"$S" && grep -qF "make lot-remove" <<<"$S"'
+# docs/lots.md ships with the lots module whether or not codex is on, so it
+# never assumes the full-review skill exists, and still says the assembled diff is on Opus.
+check "the review section does not assume full-review, and keeps the assembled diff on Opus" \
+    'S=$(section "Reviewing lots"); ! grep -qF "door to \`full-review\`" <<<"$S" && grep -qF "on Opus" <<<"$S"'
+
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

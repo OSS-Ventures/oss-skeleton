@@ -210,5 +210,5 @@ no baked image has nothing to run on.
 
 Open a throwaway issue and write it **in full before** adding `maestro:go`.
 The body is frozen when the label lands, so an edit made afterwards is never
-read. The issue follows the brief `AGENTS.md` § A `maestro:go` issue is a lot
-brief, plus its tests describes.
+read. The issue follows the brief that `docs/agent-loop.md` § The contract a brief and
+a run are held to describes.

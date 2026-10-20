@@ -45,6 +45,33 @@ def live_rules(root):
     return live
 
 
+SELECTION_FILES = (".skeleton/project.json", ".skeleton/catalogue.json")
+
+
+def off_rules(root=None):
+    """Ledger ids of the modules the project turned off; none without .skeleton/features or a selection.
+    Refuses, before any model call, when the selection cannot be read or differs from HEAD, which every
+    fixture is cloned from."""
+    root = root or ROOT
+    tool = os.path.join(root, ".skeleton", "features")
+    if not os.path.exists(tool):
+        return set()
+    st = subprocess.run(["git", "-C", root, "status", "--porcelain", "--", *SELECTION_FILES], capture_output=True, text=True)
+    if st.returncode != 0 or st.stdout.strip():
+        raise SystemExit("the module selection differs from HEAD, which every fixture is cloned from: commit or revert "
+                         + ", ".join(SELECTION_FILES) + " first" + (f" ({st.stderr.strip()})" if st.returncode else ""))
+    r = subprocess.run([sys.executable, "-I", tool, "rules-off"], cwd=root, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"features rules-off failed, so off-module scenarios cannot be told apart: {r.stderr.strip()}")
+    return set(r.stdout.split())
+
+
+def split_off(scenarios, off):
+    """(kept, skipped): a scenario whose rule belongs to an off module is skipped."""
+    kept = [s for s in scenarios if s.get("rule") not in off]
+    return kept, [s for s in scenarios if s.get("rule") in off]
+
+
 def load_scenarios(d=None, root=None):
     live = live_rules(root or ROOT)
     out = []
@@ -310,6 +337,9 @@ def main(argv=None):
         if unknown:
             raise SystemExit(f"unknown scenario(s): {sorted(unknown)}")
         scenarios = [s for s in scenarios if s["id"] in want]
+    scenarios, off_skipped = split_off(scenarios, off_rules())
+    for s in off_skipped:
+        print(f"skipped {s['id']}: rule '{s['rule']}' belongs to a module this project turned off", file=sys.stderr)
     clients = CLIENTS if a.client == "both" else (a.client,)
     versions = {c: version(c) for c in clients}
     if "codex" in clients and version_tuple(versions["codex"]) < CODEX_FLOOR:

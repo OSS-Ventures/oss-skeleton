@@ -212,8 +212,8 @@ long before `od`, so `Read` on the credential paths is closed by
 `permissions.deny`. The hook's PreToolUse `Bash` entry, run as `python3 -I`, and
 those deny rules both live in `.claude/settings.json`.
 
-**That file is the project's, and the sync merges into it** (`AGENTS.md`
-§ Port the skeleton into a project). `.skeleton/required-settings.json` lists
+**That file is the project's, and the sync merges into it** (`docs/sync.md`
+§ Who owns each file). `.skeleton/required-settings.json` lists
 this hook's registration, the two others and the `Read` deny rules, and a sync
 adds every one that is missing, never removing or reordering an entry of the
 project's, except an entry the required file names in `retired.allow`. A registration counts as present only under the same event and an

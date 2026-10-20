@@ -1,0 +1,87 @@
+{
+  "version": 3,
+  "toolchain": {
+    "profiles": {
+      "base": [
+        {
+          "name": "Set up Node",
+          "uses": "actions/setup-node",
+          "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "tag": "v4.4.0",
+          "with": {
+            "node-version": "22"
+          }
+        },
+        {
+          "name": "Install",
+          "run": [
+            "npm ci"
+          ],
+          "cwd": "web"
+        }
+      ]
+    }
+  },
+  "features": {
+    "pipeline": {
+      "on": true,
+      "rev": 2
+    },
+    "conventions": {
+      "on": true,
+      "rev": 1
+    },
+    "tdd": {
+      "on": true,
+      "rev": 1
+    },
+    "review": {
+      "on": true,
+      "rev": 1
+    },
+    "codex": {
+      "on": true,
+      "rev": 1
+    },
+    "lots": {
+      "on": true,
+      "rev": 1
+    },
+    "maestro": {
+      "on": true,
+      "rev": 1
+    },
+    "guards": {
+      "on": true,
+      "rev": 1
+    },
+    "terraform": {
+      "on": true,
+      "rev": 1
+    },
+    "post-deploy": {
+      "on": true,
+      "rev": 1
+    },
+    "previews": {
+      "on": true,
+      "rev": 2
+    },
+    "agents-eval": {
+      "on": true,
+      "rev": 1
+    },
+    "artifact-port": {
+      "on": true,
+      "rev": 1
+    },
+    "codegraph": {
+      "on": true,
+      "rev": 1
+    },
+    "ecc": {
+      "on": true,
+      "rev": 1
+    }
+  }
+}

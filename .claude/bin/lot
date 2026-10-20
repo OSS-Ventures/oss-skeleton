@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One builder's isolated workspace (AGENTS.md pipeline step 1): its own
+# One builder's isolated workspace (docs/lots.md § Worktrees and isolation): its own
 # worktree, branch, env files and port offset, so lots running at once do not
 # share a port or a database and fail intermittently, blaming whichever ran
 # second.

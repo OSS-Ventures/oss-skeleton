@@ -560,8 +560,8 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
 
     PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 
-    # A lot's worktree gets a copy of the env files at creation, and AGENTS.md
-    # pipeline step 1 then requires giving each lot its own ports and database —
+    # A lot's worktree gets a copy of the env files at creation, and docs/lots.md
+    # § Worktrees and isolation then requires giving each lot its own ports and database —
     # which means writing that copy. So the protected-name check below is skipped
     # inside a worktree: that tree is gitignored, per-lot, and removed with the
     # lot. The repo-root file carries the real credentials and stays refused.

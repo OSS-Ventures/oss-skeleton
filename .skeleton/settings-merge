@@ -4,6 +4,7 @@
     settings-merge <required-settings.json> <project-settings.json>
     settings-merge --check <required-settings.json> <project-settings.json>
     settings-merge [--lift <settings-lift>] ...   (either form above)
+    settings-merge [--features <csv>] ...        (either form above)
     settings-merge --lifted <required-settings.json> <settings-lift> [<project-settings.json>]
 
 A lift path is RELATIVE to the working directory, which is the repository root: every
@@ -32,6 +33,24 @@ still holds them, and a merge that only adds would keep them for ever. Merge rem
 one when it is present EXACTLY (string equality, so a project entry that merely
 resembles it is untouched) and prints one `removed retired ...` line per removal on
 stderr; --check reports each as an entry to remove.
+
+The required file may also carry `modules`: {slug: {"permissions": {"allow": [...]},
+"hooks": {...}}}, the allow entries and hook registrations one catalogue module needs.
+A module block holds those two keys only, never an ask or deny entry (every one of
+those stays at the top level, whatever is on) and never another key; a module named
+`core` is refused, since core is the top level. Every allow entry and every hook
+(event, matcher, command) has one owner: the top level, one module, or retired.allow
+— an entry claimed twice is refused. `--features <csv>` names the modules that are on
+(comma-separated slugs; `core` and a slug with no block are accepted and change
+nothing; an empty list is core alone); absent, every module is on, so a caller that
+passes no list gets every module's entries, as before modules existed. An on
+module's entries are required exactly like the top level's. An OFF module's entries
+are withdrawn under the policy of `retired.allow`: merge removes an allow entry the
+project holds EXACTLY, and a hook only where a registration with the same event and
+an equal matcher carries a CLEAN copy of it (an altered copy is the project's and is
+kept); a registration that removal leaves with no hook goes too, and so does an event
+it leaves with no registration. One `removed ... (module <slug> is off)` line per
+removal goes to stderr; --check reports each as an entry to remove.
 
 The project may lift required `permissions.deny` entries it knows are safe, in
 the file it passes as `--lift` (the project's .skeleton/settings-lift): one exact
@@ -79,7 +98,7 @@ import re
 import stat
 import sys
 
-USAGE = ("usage: settings-merge [--check] [--lift <settings-lift>] <required-settings.json> <project-settings.json>\n"
+USAGE = ("usage: settings-merge [--check] [--lift <settings-lift>] [--features <csv>] <required-settings.json> <project-settings.json>\n"
          "       settings-merge --lifted <required-settings.json> <settings-lift> [<project-settings.json>]\n"
          "       <settings-lift> is a path relative to the working directory (the repository root), with no\n"
          "       symlink on it, leaf included; an absolute one is refused")
@@ -89,6 +108,11 @@ PERMISSION_KINDS = ("allow", "ask", "deny")
 # with extra arguments or another shell, not with another timeout or type.
 BEHAVIOUR_KEYS = ("async", "if", "args", "shell", "timeout", "type")
 ABSENT = object()
+# A module block holds these keys only; its permissions, allow only.
+MODULE_KEYS = ("permissions", "hooks")
+MODULE_PERMISSION_KINDS = ("allow",)
+SLUG = re.compile(r"[a-z][a-z0-9-]*")
+CORE = "core"
 
 
 class SettingsError(Exception):
@@ -155,7 +179,8 @@ def load(path, is_skeleton=False):
     validate(path, data)
     if is_skeleton:
         validate_skeleton_hooks(path, data)
-        validate_no_overlap(path, data)
+        validate_modules(path, data)
+        validate_owners(path, data)
     return data
 
 
@@ -165,12 +190,66 @@ def _expect(path, where, value, kind):
         raise SettingsError(f"{path}: {where} must be {name}")
 
 
-def validate_no_overlap(path, data):
-    """Skeleton file only: an entry cannot be both required and retired."""
-    allow = data.get("permissions", {}).get("allow", [])
+def _hook_keys(hooks):
+    """(event, matcher, command) for every hook of a hooks object."""
+    for event, registrations in hooks.items():
+        for registration in registrations:
+            matcher = registration.get("matcher", ABSENT)
+            for hook in registration.get("hooks", []):
+                yield event, matcher, hook.get("command")
+
+
+def _owners(data):
+    """(owner, kind, key) for every allow entry and hook the skeleton file assigns."""
+    for entry in data.get("permissions", {}).get("allow", []):
+        yield "the top level", "permissions.allow", entry
     for entry in data.get("retired", {}).get("allow", []):
-        if entry in allow:
-            raise SettingsError(f"{path}: {entry!r} is both retired.allow and a required permissions.allow entry")
+        yield "retired.allow", "permissions.allow", entry
+    for key in _hook_keys(data.get("hooks", {})):
+        yield "the top level", "hooks", key
+    for slug, block in data.get("modules", {}).items():
+        for entry in block.get("permissions", {}).get("allow", []):
+            yield f"modules.{slug}", "permissions.allow", entry
+        for key in _hook_keys(block.get("hooks", {})):
+            yield f"modules.{slug}", "hooks", key
+
+
+def validate_owners(path, data):
+    """Skeleton file only: an allow entry or a hook has one owner — the top level, one
+    module, or retired.allow — so turning a module off never withdraws what another
+    owner requires, and nothing is both required and retired."""
+    seen = {}
+    for owner, kind, key in _owners(data):
+        first = seen.setdefault((kind, key), owner)
+        if first != owner:
+            label = key if kind == "permissions.allow" else f"{key[0]} [{_label(key[1])}] {key[2]}"
+            raise SettingsError(f"{path}: {kind} {label!r} is claimed by both {first} and {owner} — "
+                                "an entry has one owner")
+
+
+def validate_modules(path, data):
+    """Skeleton file only: `modules` maps a slug to a block of allow entries and hooks."""
+    modules = data.get("modules", {})
+    _expect(path, "modules", modules, dict)
+    for slug, block in modules.items():
+        where = f"modules.{slug}"
+        if slug == CORE or not SLUG.fullmatch(slug):
+            raise SettingsError(f"{path}: {where}: a module is named by its catalogue slug, never {CORE} "
+                                "(core's entries are the top level)")
+        _expect(path, where, block, dict)
+        extra = sorted(set(block) - set(MODULE_KEYS))
+        if extra:
+            raise SettingsError(f"{path}: {where} holds {', '.join(extra)} — a module block holds "
+                                "permissions.allow and hooks only")
+        permissions = block.get("permissions", {})
+        _expect(path, f"{where}.permissions", permissions, dict)
+        extra = sorted(set(permissions) - set(MODULE_PERMISSION_KINDS))
+        if extra:
+            raise SettingsError(f"{path}: {where}.permissions holds {', '.join(extra)} — a module block "
+                                "holds allow entries only; every ask and deny entry stays at the top level")
+        sub_file = f"{path}: {where}"
+        validate(sub_file, block)
+        validate_skeleton_hooks(sub_file, block)
 
 
 def validate(path, data):
@@ -214,6 +293,10 @@ def validate_skeleton_hooks(path, data):
 
 
 # --- what is required, and what is missing -----------------------------------
+
+def _label(matcher):
+    return "(no matcher)" if matcher is ABSENT else matcher
+
 
 def _same(left, right):
     """Equal as JSON, type included: 30 is not 30.0, and true is not 1."""
@@ -351,19 +434,78 @@ def retired_permissions(required, project):
     return [entry for entry in retired if entry in held]
 
 
-def describe(required, project, lifted=()):
+# --- modules -----------------------------------------------------------------
+
+def parse_features(text):
+    """The on modules a --features list names; `core` is always on and dropped here."""
+    slugs = [s.strip() for s in text.split(",") if s.strip()]
+    for slug in slugs:
+        if not SLUG.fullmatch(slug):
+            raise SettingsError(f"--features: {slug!r} is not a module slug (lower-case letters, "
+                                "digits and hyphens, comma-separated)")
+    return {slug for slug in slugs if slug != CORE}
+
+
+def compose(required, on=None):
+    """(effective required settings, [(slug, block)] of the off modules).
+
+    The effective file is the top level with every on module's allow entries and
+    hook registrations appended in the modules block's order; `on` None is every
+    module, so the effective file then holds every entry the skeleton requires.
+    """
+    effective = {key: copy.deepcopy(value) for key, value in required.items() if key != "modules"}
+    off = []
+    for slug, block in required.get("modules", {}).items():
+        if on is not None and slug not in on:
+            off.append((slug, block))
+            continue
+        allow = block.get("permissions", {}).get("allow", [])
+        if allow:
+            effective.setdefault("permissions", {}).setdefault("allow", []).extend(allow)
+        for event, registrations in block.get("hooks", {}).items():
+            effective.setdefault("hooks", {}).setdefault(event, []).extend(copy.deepcopy(registrations))
+    return effective, off
+
+
+def off_entries(off, project):
+    """[(slug, "allow", entry) | (slug, "hook", (event, matcher, hook))] the project still
+    holds of the off modules: an allow entry by exact string, a hook as a CLEAN copy under
+    the same event and an equal matcher — the policy retired.allow applies."""
+    held = project.get("permissions", {}).get("allow", [])
+    found = []
+    for slug, block in off:
+        found.extend((slug, "allow", entry) for entry in block.get("permissions", {}).get("allow", [])
+                     if entry in held)
+        for event, registration, matcher, hook in _required_hooks(block):
+            if any(_is_clean(h, hook) for r in _registrations(project, event, matcher)
+                   for h in r.get("hooks", [])):
+                found.append((slug, "hook", (event, matcher, hook)))
+    return found
+
+
+def _off_label(kind, detail, removed=False):
+    """How --check names an off module's entry, or (removed) how merge's notice does."""
+    if kind == "allow":
+        return f"permissions.allow entry {detail}" if removed else f"permissions.allow: {detail}"
+    event, matcher, hook = detail
+    separator = " " if removed else ": "
+    return f"hooks.{event} [{_label(matcher)}]{separator}{hook.get('command')}"
+
+
+def describe(required, project, lifted=(), off=()):
     lines = []
     if project.get("disableAllHooks", False) is not False:
         lines.append(f"disableAllHooks: {json.dumps(project['disableAllHooks'])} — every hook is off")
     lines.extend(f"permissions.{kind}: {entry}" for kind, entry in missing_permissions(required, project, lifted))
     lines.extend(f"permissions.allow: {entry} — retired, remove it"
                  for entry in retired_permissions(required, project))
+    lines.extend(f"{_off_label(kind, detail)} — module {slug} is off, remove it"
+                 for slug, kind, detail in off_entries(off, project))
     for event, _, matcher, hook in _required_hooks(required):
         status, _, keys = hook_status(project, event, matcher, hook)
         if status == "present":
             continue
-        label = "(no matcher)" if matcher is ABSENT else matcher
-        line = f"hooks.{event} [{label}]: {hook.get('command')}"
+        line = f"hooks.{event} [{_label(matcher)}]: {hook.get('command')}"
         lines.append(line if status == "missing" else f"{line} — altered ({', '.join(keys)})")
     return lines
 
@@ -387,6 +529,31 @@ def _drop_retired(required, merged, lifted=()):
         print(f"settings-merge: removed retired permissions.allow entry {entry}", file=sys.stderr)
 
 
+def _drop_off(off, merged):
+    """Remove what the off modules' entries left behind, each removal printed once."""
+    for slug, kind, detail in off_entries(off, merged):
+        if kind == "allow":
+            merged["permissions"]["allow"] = [e for e in merged["permissions"]["allow"] if e != detail]
+        else:
+            event, matcher, hook = detail
+            emptied = []
+            for registration in _registrations(merged, event, matcher):
+                kept = [h for h in registration.get("hooks", []) if not _is_clean(h, hook)]
+                if len(kept) == len(registration.get("hooks", [])):
+                    continue
+                registration["hooks"] = kept
+                if not kept:
+                    emptied.append(registration)
+            # By identity: a project registration equal in value to an emptied one is not ours.
+            remaining = [r for r in merged["hooks"][event] if not any(r is e for e in emptied)]
+            if remaining:
+                merged["hooks"][event] = remaining
+            else:
+                del merged["hooks"][event]
+        print(f"settings-merge: removed {_off_label(kind, detail, removed=True)} (module {slug} is off)",
+              file=sys.stderr)
+
+
 def _merge_hooks(required, merged, lifted=()):
     for event, registration, matcher, hook in _required_hooks(required):
         status, target, _ = hook_status(merged, event, matcher, hook)
@@ -400,7 +567,7 @@ def _merge_hooks(required, merged, lifted=()):
         merged.setdefault("hooks", {}).setdefault(event, []).append(new_registration)
 
 
-def merge(required, project, lifted=()):
+def merge(required, project, lifted=(), off=()):
     """A new settings object: the project's, plus what is required.
 
     Permissions are merged before hooks only to fix the order new top-level
@@ -409,6 +576,7 @@ def merge(required, project, lifted=()):
     """
     merged = copy.deepcopy(project)
     _drop_retired(required, merged)
+    _drop_off(off, merged)
     steps = {"permissions": _merge_permissions, "hooks": _merge_hooks}
     order = [key for key in required if key in steps] + [k for k in steps if k not in required]
     for key in order:
@@ -423,8 +591,8 @@ def render(data):
 # --- entry point -------------------------------------------------------------
 
 def _parse(args):
-    """(mode, lift path or None, positionals); mode is merge, check or lifted."""
-    mode, lift, rest = "merge", None, []
+    """(mode, lift path or None, features list or None, positionals); mode is merge, check or lifted."""
+    mode, lift, features, rest = "merge", None, None, []
     queue = list(args)
     while queue:
         arg = queue.pop(0)
@@ -434,15 +602,19 @@ def _parse(args):
             mode = "lifted"
         elif arg == "--lift" and lift is None and queue:
             lift = queue.pop(0)
+        elif arg == "--features" and features is None and queue:
+            features = queue.pop(0)
         elif arg.startswith("-"):
             return None
         else:
             rest.append(arg)
-    if mode == "lifted" and len(rest) == 3 and lift is None:
-        return mode, lift, rest
-    if len(rest) != 2 or (mode == "lifted" and lift is not None):
+    if mode == "lifted":
+        if len(rest) in (2, 3) and lift is None and features is None:
+            return mode, lift, features, rest
         return None
-    return mode, lift, rest
+    if len(rest) != 2:
+        return None
+    return mode, lift, features, rest
 
 
 def main(argv):
@@ -450,7 +622,7 @@ def main(argv):
     if parsed is None:
         print(USAGE, file=sys.stderr)
         return 2
-    mode, lift, (first, second, *extra) = parsed
+    mode, lift, features, (first, second, *extra) = parsed
     try:
         required = load(first, is_skeleton=True)
         if mode == "lifted":
@@ -462,10 +634,12 @@ def main(argv):
                     raise HeldSettingsError(str(err)) from err
                 output = [f"{entry}\theld" if entry in held else entry for entry in output]
         else:
+            on = parse_features(features) if features is not None else None
+            effective, off = compose(required, on)
             project = load(second)
-            lifted = load_lift(lift, required) if lift else []
-            output = (describe(required, project, lifted) if mode == "check"
-                      else render(merge(required, project, lifted)))
+            lifted = load_lift(lift, effective) if lift else []
+            output = (describe(effective, project, lifted, off) if mode == "check"
+                      else render(merge(effective, project, lifted, off)))
     except SettingsError as err:
         print(f"settings-merge: {err}", file=sys.stderr)
         return 3 if isinstance(err, HeldSettingsError) else 2

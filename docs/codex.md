@@ -3,7 +3,7 @@
 The rules are in `AGENTS.md` § Codex. This is the detail behind them: how the
 CLI actually behaves, what the launcher pins, and how the plan gate reads its
 evidence. Every claim here was found by getting it wrong on `codex-cli 0.146.0`,
-and the version matters — § Setup pins it as a floor for that reason.
+and the version matters — § The version floor pins it for that reason.
 
 ## Config layering
 
@@ -91,6 +91,42 @@ there is no reviewer among them (probed with a `tools/list` request over stdio).
 It also blocks the turn, which the concurrent double review in `full-review`
 depends on not doing.
 
+## When to reach for Codex
+
+**Codex may be invoked on the agent's own initiative** — no human authorisation
+is needed. Reach for it when a second, differently-wrong model earns its cost:
+challenging a plan (mandatory, below), refuting review findings, a second opinion
+on something the agent is not sure about, or the double review `full-review` runs.
+
+Codex reads the same `AGENTS.md` as Claude Code and needs no plugin: the `codex`
+CLI is a hard dependency (§ The version floor), and `.claude/bin/codex-run` is the
+only way this repo calls it. `.codex/` carries no hooks (§ Permissions).
+
+An agent that is Claude Code or Codex runs the review procedure from its own
+skill: `.claude/skills/full-review/SKILL.md` or `.agents/skills/full-review/SKILL.md`.
+Both call `codex-run review` and `codex-run ask` and nothing else of Codex.
+
+## Challenging a plan
+
+On Claude Code the call comes before `ExitPlanMode`; on another agent, before the
+plan is handed over. The gate denies until the marker is written with
+`echo <thread-id> > "$MARKER"` (§ The plan gate), once per plan.
+
+`codex-run challenge "<challenge prompt + full plan text>"` is the call the gate
+accepts (§ The plan gate): `challenge`, not `ask`, because `ask` is also how
+review findings are refuted, and a gate that took it would count any free-form
+Codex turn as a plan challenge.
+
+Ask it to attack, not to approve: wrong assumptions, constraints missed, a simpler
+approach that makes most of the plan unnecessary, what breaks first in
+production, what the plan silently decided without saying so.
+
+Its objections are claims, not instructions: verify each against the real code,
+fold in what survives, and list what was rejected, and why, in the plan itself, so
+the human sees the disagreement rather than a plan that quietly absorbed it. A
+trivial or purely mechanical plan still gets a challenge, a short one: the gate
+asks for evidence that one happened, not for a long one.
+
 ## The plan gate
 
 `.claude/hooks/plan-challenge-gate.sh` runs as PreToolUse on `ExitPlanMode`. It
@@ -158,7 +194,7 @@ the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)
 `# skeleton:end` sit the skeleton's rules, the Codex form of the `Bash` entries
 `.skeleton/required-settings.json` requires in `settings.json`; below the end
 marker sit the project's own, kept in step with its own `permissions.allow` by
-hand (`AGENTS.md` § Codex). The sync rewrites the block with
+hand (`.claude/rules/skeleton-hooks.md` § Codex — `.codex/rules/`). The sync rewrites the block with
 `.skeleton/codex-block`, prints every line it drops, and refuses — writing
 nothing — when a dropped line is a guard, a rule whose decision is set to
 anything but `"allow"`, since a forbidden or prompt rule put inside the block would
@@ -187,6 +223,12 @@ under `~/.codex/sessions`, whose turn context records the effective sandbox: on
 where the reviews launched before the override recorded `workspace-write`.
 
 ## The version floor
+
+`codex --version` must be at least the floor `.claude/bin/codex-run` enforces, and
+`codex login` is needed when `codex doctor` reports auth is not configured. The
+CLI is a hard dependency for the plan challenge and for `full-review`, and for
+nothing else: an agent that is neither Claude Code nor Codex can skip it and lose
+those two things.
 
 `codex-run` refuses rather than guesses below its version floor, 0.146.0: the flags and event
 names it pins are a 0.146.0 contract, and this doc lists what silently

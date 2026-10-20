@@ -8,7 +8,9 @@
 #   1. every `§ Name` pointer resolves to a heading that exists, across every
 #      file that carries one — markdown, the Makefile, the hooks, the launcher
 #   2. every `docs/x.md` path referenced actually exists, and every backticked
-#      `docs/<dir>/` names a directory that does
+#      `docs/<dir>/` names a directory that does; in the skeleton's own source,
+#      none of those references in a shipped file names a path the manifest
+#      marks skeleton-only, which exists here and in no synced project
 #   3. every self-test command named in the docs points at a real file
 #   4. the rule ledger, `.skeleton/rules.tsv` and a project's optional
 #      `.skeleton/rules.project.tsv`, when the tree has one: every row
@@ -17,11 +19,21 @@
 #      fenced marker is not placed), a `retired` row carrying a decision
 #      reference and no marker, every mirror and enforcement file present. Structure only: it
 #      proves a rule is where the ledger says, not that an agent obeys it.
+#      In a composed tree (no module markers in AGENTS.md) with a
+#      `.skeleton/features`, a row whose id `features rules-off` names is not
+#      looked for, and fails if its marker is still present; a mirror or
+#      enforcement file `features withheld` names is skipped. Without
+#      `.skeleton/features` nothing is filtered.
 #
-#   5. AGENTS.md is under AGENTS_MAX bytes. It is loaded into every session, so
-#      its size is a tax on every task, and a harness that truncates an
-#      oversized file does it silently, the rules at the bottom going missing.
-#      Bytes, not characters: `wc -m` is locale-dependent, and bytes are always
+#   5. AGENTS.md fits three byte budgets. It is loaded into every session, so
+#      its size is a tax on every task, and Codex reads only the first 32 768
+#      bytes of the root file, silently dropping the rest. BLOCK_MAX bounds the
+#      skeleton block composed with every catalogue module on (in the skeleton's
+#      source, composed through `.skeleton/agents-block compose`, failing closed
+#      when that fails; in a composed tree, the block as it stands), OUTSIDE_MAX
+#      the bytes outside the markers (§ Project), ROOT_MAX the whole root file as
+#      a project holds it (in the source: composed block + outside). A tree with
+#      no markers is all outside, no block. Bytes, not characters: `wc -m` is locale-dependent, and bytes are always
 #      the larger, so the gate can ask for a trim just under the limit and never
 #      wave through a file over it.
 #
@@ -37,6 +49,15 @@
 #      `.codex/config.toml` raises it), measured from the top of the file, so
 #      a long § Project counts. A project's own `.claude/rules/<name>.md` is
 #      not checked.
+#
+#   7. the module markup, only where AGENTS.md carries module markers — the
+#      skeleton's source, never a composed project: the region grammar, by
+#      `.skeleton/agents-block check` when it exists; every rule marker in
+#      AGENTS.md inside the region (or on a line tagged) of the one module
+#      `.skeleton/catalogue.json` lists its id under, or untagged when it is
+#      listed under none or under core; and the routing row of a path rule
+#      that is a module's active file carries that module's line tag, so the
+#      row leaves with the file.
 #
 # A pointer written `<path> § Heading` resolves only against that file's own
 # headings, when the path is a scanned file; a bare `§ Heading` resolves against
@@ -56,7 +77,15 @@
 # by substring). There is no list to widen now.
 set -uo pipefail
 
-AGENTS_MAX=140000   # bytes; a hard limit, because a warning is scrolled past
+# Hard limits, because a warning is scrolled past. Bytes.
+# Codex reads 32 768 bytes of the root AGENTS.md (docs/instructions.md § Loader
+# matrix), so a project's whole root file must fit under that.
+ROOT_MAX=32768
+# The skeleton block composed with every module on: what a project that
+# enables the whole catalogue receives, leaving room for its own § Project.
+BLOCK_MAX=24000
+# What a project writes outside the markers (§ Project): the rest of ROOT_MAX.
+OUTSIDE_MAX=8000
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 FAIL=0
@@ -131,6 +160,36 @@ resolves() {
     [ -n "$matched" ]
 }
 
+# Module markers (check 7) outside a fence inside the skeleton block make
+# AGENTS.md the skeleton's source, which holds every module whatever this tree
+# selects; only a composed tree is filtered by the selection. Inside the block
+# only: a template copy's § Project keeps the source's line tags after its
+# sync composes the block, and is still a composed tree.
+MODULE_RE='<!-- module:[!a-z0-9+-]+ -->'
+HAS_MODULES=$(awk -v re="$MODULE_RE" '/^<!-- skeleton:begin/ { inb = 1; next } /^<!-- skeleton:end/ { inb = 0; next }
+    /^```/ { fence = !fence; next }
+    inb && !fence && ($0 ~ "^" re "$" || $0 == "<!-- /module -->" || $0 ~ " " re "[[:space:]]*$") { print 1; exit }' AGENTS.md)
+# A composed tree's selection is asked only when a filtered check needs it.
+FILTERED=; [ -f .skeleton/features ] && [ -z "$HAS_MODULES" ] && FILTERED=1
+
+# A pointer with a path in front, `docs/x.md` § Heading, names the file that
+# owns the heading: it resolves against that file alone, when it is scanned.
+for f in "${FILES[@]}"; do
+    tr '\n' ' ' < "$f" | tr -s ' ' \
+        | grep -oE '[A-Za-z0-9._/-]*[A-Za-z0-9_]`?\*{0,2} § [A-Za-z][^§]{0,70}'
+done 2>/dev/null | sed -E "s/\`?\*{0,2} § /$(printf '\t')/" | sort -u > "$QREFS"
+# A pointer with a path in front names the file that owns the heading. In a
+# composed tree, one naming a file an off module withholds is checked by
+# neither loop: the file is absent by design.
+WITHHELD_REFS=$'\n'
+if [ -n "$FILTERED" ]; then
+    while IFS=$'\t' read -r path rest; do
+        [ -n "$rest" ] && [ ! -e "$path" ] || continue
+        [ -n "$(printf '%s\n' "$path" | python3 -I .skeleton/features withheld 2>/dev/null)" ] \
+            && WITHHELD_REFS+="$rest"$'\n'
+    done < "$QREFS"
+fi
+
 # --- 1. section pointers ---------------------------------------------------
 # Headings from every doc, since a pointer may cross files.
 norm_headings "${FILES[@]}" > "$HEADINGS"
@@ -149,18 +208,13 @@ done 2>/dev/null | sed 's/^§ //' \
 
 while IFS= read -r rest; do
     [ -n "$rest" ] || continue
+    case "$WITHHELD_REFS" in *$'\n'"$rest"$'\n'*) continue ;; esac
     if ! resolves "$rest" "$HEADINGS"; then
         echo "  FAIL dangling pointer: § ${rest:0:60}"
         FAIL=$((FAIL + 1))
     fi
 done < "$REFS"
 
-# A pointer with a path in front, `docs/x.md` § Heading, names the file that
-# owns the heading: it resolves against that file alone, when it is scanned.
-for f in "${FILES[@]}"; do
-    tr '\n' ' ' < "$f" | tr -s ' ' \
-        | grep -oE '[A-Za-z0-9._/-]*[A-Za-z0-9_]`?\*{0,2} § [A-Za-z][^§]{0,70}'
-done 2>/dev/null | sed -E "s/\`?\*{0,2} § /$(printf '\t')/" | sort -u > "$QREFS"
 SCANNED=$'\n'$(printf '%s\n' "${FILES[@]}")$'\n'
 OWNH=$(mktemp -d); CUR=""
 while IFS=$'\t' read -r path rest; do
@@ -194,11 +248,47 @@ while IFS= read -r p; do
         FAIL=$((FAIL + 1))
     fi
 done < <(grep -ohE '`docs/[A-Za-z0-9._/-]+\.md`' "${FILES[@]}" 2>/dev/null | tr -d '`' | sort -u)
+# A shipped file whose backticked docs/ reference names a skeleton-only path
+# passes the checks above here, where the path exists, and fails them in every
+# synced project, where it never does. In the skeleton's source only, where
+# every scanned file but the skeleton-only ones ships: a project's own
+# docs/decisions/ is its own, and existing there is what check 2 asks.
+SKELETON_ONLY_REFS='
+import re, sys
+tick = chr(96)
+only = [l.split(None, 1)[1].strip() for l in open(".skeleton/manifest", encoding="utf-8")
+        if l.startswith("skeleton-only ")]
+def is_only(p):
+    return any(p == o or (o.endswith("/") and p.startswith(o)) for o in only)
+for f in sys.argv[1:]:
+    if is_only(f):
+        continue
+    for n, text in enumerate(open(f, encoding="utf-8", errors="replace"), 1):
+        for ref in re.findall(tick + r"(docs/[A-Za-z0-9._/-]+(?:[.]md|/))" + tick, text):
+            if is_only(ref):
+                print("%s:%d backticks %s, which is skeleton-only and never synced" % (f, n, ref))
+'
+if [ -n "$HAS_MODULES" ] && [ -f .skeleton/manifest ]; then
+    SKONLY=$(python3 -I -c "$SKELETON_ONLY_REFS" "${FILES[@]}" 2>&1); rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "  FAIL the skeleton-only reference check crashed (exit $rc): $(printf '%s' "$SKONLY" | tail -1)"
+        FAIL=$((FAIL + 1))
+    else
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            echo "  FAIL $line"
+            FAIL=$((FAIL + 1))
+        done <<< "$SKONLY"
+    fi
+fi
+
 
 # --- 3. documented self-test scripts exist --------------------------------
+# In a composed tree, a script an off module withholds is absent by design.
 while IFS= read -r p; do
     [ -n "$p" ] || continue
     if [ ! -f "$p" ]; then
+        [ -n "$FILTERED" ] && [ -n "$(printf '%s\n' "$p" | python3 -I .skeleton/features withheld 2>/dev/null)" ] && continue
         echo "  FAIL documented script does not exist: $p"
         FAIL=$((FAIL + 1))
     fi
@@ -210,6 +300,34 @@ done < <(grep -ohE 'bash (\.claude|\.githooks)/[A-Za-z0-9._/-]+' "${FILES[@]}" 2
 # whose mirror entries are `<path>` or `<path> § <heading>`.
 LEDGERS=()
 for f in .skeleton/rules.tsv .skeleton/rules.project.tsv; do [ -f "$f" ] && LEDGERS+=("$f"); done
+ledger_rows() { for L in ${LEDGERS[@]+"${LEDGERS[@]}"}; do sed '1d' "$L"; done | grep -v '^[[:space:]]*$'; }
+mirror_files() {  # <mirrors field>: one mirror per line, `<path>` or `<path> § <heading>`
+    [ "$1" = "-" ] && return
+    local m MS
+    # A comma followed by a space is part of a heading, not a separator.
+    IFS=, read -ra MS <<< "${1//, /$'\x01'}"
+    for m in "${MS[@]}"; do printf '%s\n' "${m//$'\x01'/, }"; done
+}
+in_list() { case "$2" in *$'\n'"$1"$'\n'*) return 0 ;; esac; return 1; }  # <item> <newline-wrapped list>
+RULES_OFF=$'\n'; WITHHELD=$'\n'; FEATURES_ERR=$(mktemp)
+if [ -n "$FILTERED" ]; then
+    if off=$(python3 -I .skeleton/features rules-off </dev/null 2>"$FEATURES_ERR"); then
+        RULES_OFF=$'\n'$(printf '%s\n' "$off" | tr -s ' \t' '\n')$'\n'
+    else
+        echo "  FAIL features rules-off failed: $(tr '\n' ' ' < "$FEATURES_ERR")"; FAIL=$((FAIL + 1))
+    fi
+    if held=$(ledger_rows | while IFS=$'\t' read -r _ _ _ _ _ mirrors enforcement; do
+                  mirror_files "$mirrors" | sed 's/ § .*//'
+                  [ "$enforcement" = "-" ] || printf '%s\n' "$enforcement" | tr , '\n'
+              done | sort -u | python3 -I .skeleton/features withheld 2>"$FEATURES_ERR"); then
+        WITHHELD=$'\n'$held$'\n'
+    else
+        echo "  FAIL features withheld failed: $(tr '\n' ' ' < "$FEATURES_ERR")"; FAIL=$((FAIL + 1))
+    fi
+    n_off=$(printf '%s' "$RULES_OFF" | grep -c .); n_held=$(printf '%s' "$WITHHELD" | grep -c .)
+    echo "docs-check: module selection: $n_off rule(s) off, $n_held ledger path(s) withheld, both skipped"
+fi
+rm -f "$FEATURES_ERR"
 heading_in() {  # <file> <heading>: the file has a ## or ### heading of exactly that text
     grep -qxF -- "$2" < <(sed -n 's/^#\{1,4\} //p' "$1")
 }
@@ -242,6 +360,15 @@ else
         printf '%s\n' "$id" >> "$IDS"
         case "$delivery" in core|path-rule|skill|doc|retired) ;; *)
             echo "  FAIL rule $id: unknown delivery: $delivery"; FAIL=$((FAIL + 1)) ;; esac
+        if in_list "$id" "$RULES_OFF"; then
+            # Its module is off: the composed block dropped the region, marker and all.
+            left=$(awk -F'\t' -v id="$id" '$1==id{print $2}' "$MARKS" | sort -u | tr '\n' ' ')
+            if [ -n "$left" ]; then
+                echo "  FAIL rule $id: its module is off in this project, but its marker is still present in ${left% }"
+                FAIL=$((FAIL + 1))
+            fi
+            continue
+        fi
         if [ "$delivery" = retired ]; then
             # A retired id keeps its row for the decision that retired it, and no marker.
             case "$trigger" in
@@ -273,28 +400,25 @@ else
         elif ! heading_in "$owner" "$heading"; then
             echo "  FAIL rule $id: owner $owner has no heading $heading"; FAIL=$((FAIL + 1))
         fi
-        if [ "$mirrors" != "-" ]; then
-            # A comma followed by a space is part of a heading, not a separator.
-            IFS=, read -ra MS <<< "${mirrors//, /$'\x01'}"
-            for m in "${MS[@]}"; do
-                m=${m//$'\x01'/, }
-                mf=${m%% § *}; mh=""; [ "$mf" != "$m" ] && mh=${m#* § }
-                if [ ! -f "$mf" ]; then
-                    echo "  FAIL rule $id: mirror $mf does not exist"; FAIL=$((FAIL + 1))
-                elif [ -n "$mh" ] && ! heading_in "$mf" "$mh"; then
-                    echo "  FAIL rule $id: mirror $mf has no heading $mh"; FAIL=$((FAIL + 1))
-                fi
-            done
-        fi
+        while IFS= read -r m; do
+            mf=${m%% § *}; mh=""; [ "$mf" != "$m" ] && mh=${m#* § }
+            in_list "$mf" "$WITHHELD" && continue
+            if [ ! -f "$mf" ]; then
+                echo "  FAIL rule $id: mirror $mf does not exist"; FAIL=$((FAIL + 1))
+            elif [ -n "$mh" ] && ! heading_in "$mf" "$mh"; then
+                echo "  FAIL rule $id: mirror $mf has no heading $mh"; FAIL=$((FAIL + 1))
+            fi
+        done < <(mirror_files "$mirrors")
         if [ "$enforcement" != "-" ]; then
             IFS=, read -ra ES <<< "$enforcement"
             for e in "${ES[@]}"; do
+                in_list "$e" "$WITHHELD" && continue
                 if [ ! -f "$e" ]; then
                     echo "  FAIL rule $id: enforcement $e does not exist"; FAIL=$((FAIL + 1))
                 fi
             done
         fi
-    done < <(for L in ${LEDGERS[@]+"${LEDGERS[@]}"}; do sed '1d' "$L"; done | grep -v '^[[:space:]]*$')
+    done < <(ledger_rows)
     while IFS= read -r id; do
         if [ "$(grep -cxF -- "$id" "$IDS")" -gt 1 ]; then
             echo "  FAIL rule $id: id on more than one row"; FAIL=$((FAIL + 1))
@@ -306,13 +430,46 @@ else
 fi
 rm -f "$MARKS" "$IDS"
 
-# --- 5. AGENTS.md fits the budget every session pays -----------------------
+# --- 5. AGENTS.md fits the budgets every session pays ----------------------
 AGENTS_LEN=$(wc -c < AGENTS.md | tr -d ' ')
-if [ "$AGENTS_LEN" -gt "$AGENTS_MAX" ]; then
-    echo "  FAIL AGENTS.md is $AGENTS_LEN bytes, over the $AGENTS_MAX budget."
-    echo "       Move reference detail into the docs/ page the section already links"
-    echo "       (§ Docs map): AGENTS.md is an index, and stays one."
-    FAIL=$((FAIL + 1))
+BLOCK_LEN=$(sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p' AGENTS.md | wc -c | tr -d ' ')
+OUTSIDE_LEN=$((AGENTS_LEN - BLOCK_LEN))
+BUDGET_OK=1
+if [ -n "$HAS_MODULES" ]; then
+    # The source holds every module: measure what the whole catalogue composes to.
+    if [ ! -f .skeleton/agents-block ] || [ ! -f .skeleton/catalogue.json ]; then
+        echo "  FAIL cannot compose the all-on block to size it: .skeleton/agents-block or .skeleton/catalogue.json is missing"
+        FAIL=$((FAIL + 1)); BUDGET_OK=
+    else
+        BERR=$(mktemp)
+        if ! SLUGS=$(python3 -I -c 'import json,sys; m = json.load(open(sys.argv[1]))["modules"]; print(" ".join(["core"] + [k for k in m if k != "core"]))' .skeleton/catalogue.json 2>"$BERR"); then
+            echo "  FAIL cannot read the catalogue's modules to size the all-on block: $(tr '\n' ' ' < "$BERR")"
+            FAIL=$((FAIL + 1)); BUDGET_OK=
+        elif ! BLOCK_LEN=$(.skeleton/agents-block compose --features "$SLUGS" AGENTS.md 2>"$BERR" | wc -c | tr -d ' '); then
+            echo "  FAIL .skeleton/agents-block compose failed, so the all-on block cannot be sized: $(tr '\n' ' ' < "$BERR")"
+            FAIL=$((FAIL + 1)); BUDGET_OK=
+        fi
+        rm -f "$BERR"
+    fi
+fi
+if [ -n "$BUDGET_OK" ]; then
+    ROOT_LEN=$((BLOCK_LEN + OUTSIDE_LEN))
+    if [ "$BLOCK_LEN" -gt "$BLOCK_MAX" ]; then
+        echo "  FAIL the skeleton block is $BLOCK_LEN bytes, over the BLOCK_MAX budget of $BLOCK_MAX."
+        echo "       Move reference detail into the docs/ page or skill the section already links"
+        echo "       (§ Docs map): the block is an index, and stays one."
+        FAIL=$((FAIL + 1))
+    fi
+    if [ "$OUTSIDE_LEN" -gt "$OUTSIDE_MAX" ]; then
+        echo "  FAIL AGENTS.md has $OUTSIDE_LEN bytes outside the skeleton markers, over the OUTSIDE_MAX budget of $OUTSIDE_MAX."
+        echo "       Move reference detail from § Project into a project doc § Project lists."
+        FAIL=$((FAIL + 1))
+    fi
+    if [ "$ROOT_LEN" -gt "$ROOT_MAX" ]; then
+        echo "  FAIL the root AGENTS.md is $ROOT_LEN bytes as a project holds it, over the ROOT_MAX budget of $ROOT_MAX (Codex reads no more)."
+        echo "       Shrink the block or § Project until both budgets above hold."
+        FAIL=$((FAIL + 1))
+    fi
 fi
 
 # --- 6. the path rules route -----------------------------------------------
@@ -428,8 +585,99 @@ else
     fi
 fi
 
+# --- 7. the module markup, in the skeleton's source -------------------------
+# One line per problem; exit 3 when the catalogue cannot be read. Run from /,
+# as paths_lists is, with absolute paths.
+module_markup() {  # <AGENTS.md> <catalogue.json> <routing rows file>
+    (cd / && python3 -I - "$@") <<'PY'
+import fnmatch, json, re, sys
+
+agents, catalogue, rows = sys.argv[1:4]
+try:
+    modules = json.load(open(catalogue, encoding="utf-8"))["modules"]
+    owner = {}
+    for slug, mod in modules.items():
+        for rid in mod.get("rules", []):
+            owner.setdefault(rid, []).append(slug)
+except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+    print(".skeleton/catalogue.json cannot be read: " + " ".join(str(e).split())[:120])
+    sys.exit(3)
+
+EXPR = r"<!-- module:([!a-z0-9+-]+) -->"
+region, fence = None, False
+for line in open(agents, encoding="utf-8").read().split("\n"):
+    if line.startswith("```"):
+        fence = not fence
+        continue
+    if fence:
+        continue
+    whole = re.fullmatch(EXPR, line)
+    if whole:
+        region = whole.group(1)
+        continue
+    if line == "<!-- /module -->":
+        region = None
+        continue
+    tag = re.search(" " + EXPR + r"\s*$", line)
+    here = tag.group(1) if tag else region
+    for rid in re.findall(r"<!-- rule:([a-z0-9-]+) -->", line):
+        listed = [m for m in owner.get(rid, []) if m != "core"]
+        if len(listed) > 1:
+            print("rule %s: the catalogue lists it under more than one module: %s" % (rid, ", ".join(listed)))
+            continue
+        want = listed[0] if listed else None
+        if here == want:
+            continue
+        where = "module region '%s'" % here if here else "no module region"
+        under = "under '%s'" % want if want else "under no module (it belongs untagged)"
+        print("rule %s: marker sits in %s, the catalogue lists it %s" % (rid, where, under))
+
+def claims(pattern, path):
+    return path.startswith(pattern) if pattern.endswith("/") else fnmatch.fnmatchcase(path, pattern)
+
+for row in open(rows, encoding="utf-8").read().split("\n"):
+    name = re.search(r"`(\.claude/rules/skeleton-[A-Za-z0-9._-]+\.md)`", row)
+    if not name:
+        continue
+    path = name.group(1)
+    held = sorted(s for s, m in modules.items()
+                  if s != "core" and any(claims(p, path) for p in m.get("active", [])))
+    for slug in held:
+        if not re.search(r" <!-- module:%s -->\s*$" % re.escape(slug), row):
+            print("routing row for %s needs the line tag <!-- module:%s -->: "
+                  "the file is that module's, withheld when it is off" % (path, slug))
+PY
+}
+if [ -n "$HAS_MODULES" ]; then
+    if [ -f .skeleton/agents-block ]; then
+        # With the catalogue, a slug it does not hold is refused: a misspelled
+        # one would otherwise read as always off and drop its text everywhere.
+        cat=(); [ ! -f .skeleton/catalogue.json ] || cat=(--catalogue .skeleton/catalogue.json)
+        if ! grammar=$(.skeleton/agents-block check ${cat[@]+"${cat[@]}"} AGENTS.md 2>&1); then
+            echo "  FAIL .skeleton/agents-block check AGENTS.md: $(printf '%s' "$grammar" | tr '\n' ' ')"
+            FAIL=$((FAIL + 1))
+        fi
+    fi
+    if [ ! -f .skeleton/catalogue.json ]; then
+        echo "  FAIL module markers exist in AGENTS.md but .skeleton/catalogue.json is missing"
+        FAIL=$((FAIL + 1))
+    else
+        RROWS=$(mktemp)
+        printf '%s\n' "$ROWS" | sed '1,2d' | cut -f2- > "$RROWS"
+        MOD=$(module_markup "$PWD/AGENTS.md" "$PWD/.skeleton/catalogue.json" "$RROWS"); rc=$?
+        rm -f "$RROWS"
+        while IFS= read -r why; do
+            [ -n "$why" ] || continue
+            echo "  FAIL $why"; FAIL=$((FAIL + 1))
+        done <<< "$MOD"
+        if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+            echo "  FAIL the module markup check crashed (exit $rc)"; FAIL=$((FAIL + 1))
+        fi
+    fi
+fi
+
 if [ "$FAIL" -eq 0 ]; then
-    echo "docs-check: pointers, paths and scripts all resolve; AGENTS.md $AGENTS_LEN/$AGENTS_MAX bytes${ROUTE_END:+; routing table ends at byte $ROUTE_END/$CODEX_DOC_MAX}"
+    echo "docs-check: pointers, paths and scripts all resolve; AGENTS.md block ${BLOCK_LEN:-0}/$BLOCK_MAX, outside $OUTSIDE_LEN/$OUTSIDE_MAX, root ${ROOT_LEN:-0}/$ROOT_MAX bytes${ROUTE_END:+; routing table ends at byte $ROUTE_END/$CODEX_DOC_MAX}"
 else
     echo "docs-check: $FAIL problem(s)"
     exit 1

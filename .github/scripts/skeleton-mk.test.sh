@@ -65,6 +65,51 @@ except subprocess.TimeoutExpired:
     rc=$?
 }
 
+# The module selection, through a stand-in for .skeleton/features with the
+# same interface: `selected` prints the on slugs, core first, or fails with
+# nothing on stdout; `check` prints its refusal on stderr; `suites -- <entry>…`
+# prints the entries shell-quoted, minus the specify suite when maestro is off.
+# The stub reads the selection from .skeleton/stub-selected — the word ERROR
+# makes `selected` and `check` fail — and fails `check` alone, with the file's
+# text, while .skeleton/stub-check-fails exists.
+ALL_ON='core pipeline conventions tdd review codex lots maestro guards terraform post-deploy previews agents-eval artifact-port codegraph ecc'
+off_list() {  # off_list <slug>…: ALL_ON without them
+    local s out=
+    for s in $ALL_ON; do case " $* " in *" $s "*) ;; *) out="$out $s" ;; esac; done
+    printf '%s\n' "${out# }"
+}
+select_modules() { printf '%s\n' "$2" > "$1/.skeleton/stub-selected"; }
+features_stub() {
+    mkdir -p "$1/.skeleton"
+    cat > "$1/.skeleton/features" <<'STUB'
+import os
+import shlex
+import sys
+
+state = open(".skeleton/stub-selected").read().split()
+cmd = sys.argv[1]
+if cmd == "selected":
+    if state == ["ERROR"]:
+        sys.exit(1)
+    print(" ".join(state))
+elif cmd == "check":
+    if state == ["ERROR"]:
+        print("features: partial keys in .skeleton/project.json: every slug or none", file=sys.stderr)
+        sys.exit(1)
+    if os.path.exists(".skeleton/stub-check-fails"):
+        print("features: " + open(".skeleton/stub-check-fails").read().strip(), file=sys.stderr)
+        sys.exit(1)
+elif cmd == "suites":
+    entries = sys.argv[sys.argv.index("--") + 1:]
+    if "maestro" not in state:
+        entries = [e for e in entries if ".claude/skills/specify/" not in e]
+    print(" ".join(shlex.quote(e) for e in entries))
+else:
+    sys.exit(2)
+STUB
+    select_modules "$1" "$ALL_ON"
+}
+
 TARGETS='a:
 	@echo ran-a
 b:
@@ -477,6 +522,12 @@ $TARGETS"
     mkdir -p .githooks
     for h in pre-commit pre-merge-commit pre-push; do printf '#!/bin/sh\nexit 0\n' > .githooks/$h; chmod +x .githooks/$h; done
 )
+# A copy whose codex-run fails and whose settings.json registers no secret-dump
+# guard: a ✗ for each with every module on, none for a module that is off.
+cp -R "$TMP/hooked" "$TMP/hooked-modules"
+printf '#!/bin/sh\necho "codex: not logged in" >&2\nexit 1\n' > "$TMP/hooked-modules/.claude/bin/codex-run"
+printf '{}\n' > "$TMP/hooked-modules/.claude/settings.json"
+features_stub "$TMP/hooked-modules"
 # PyYAML is the one dependency a host may lack; a shim answers its import check
 # and runs the real python3 for everything else, so this case needs only jq.
 mkdir -p "$TMP/shim"
@@ -613,6 +664,26 @@ if [ "$rc" = 0 ] && grep -q "clone is set up" <<<"$out"; then
     PATH="$TMP/docker-down:$PATH" HARNESS_LINUX_UNAME=Darwin inner "$TMP/hooked" doctor
     check "a PARALLEL without harness-linux gets no · Docker line: make all would not refuse" \
         '[ "$rc" = 0 ] && ! grep -q "Docker not available" <<<"$out"'
+
+    # Module lines of doctor follow the selection .skeleton/features reports.
+    select_modules "$TMP/hooked-modules" "$ALL_ON"
+    inner "$TMP/hooked-modules" doctor
+    check "every module on: doctor prints the codex ✗ and the secret-dump ✗, and fails (must remain)" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "^✗ codex: codex: not logged in" <<<"$out" && grep -q "^✗ .claude/settings.json does not register .claude/hooks/block-secret-dump.py" <<<"$out"'
+    select_modules "$TMP/hooked-modules" "$(off_list codex guards)"
+    inner "$TMP/hooked-modules" doctor
+    check "codex and guards off: no codex ✗, no secret-dump ✗, and doctor passes" \
+        '[ "$rc" = 0 ] && ! grep -q "codex" <<<"$out" && ! grep -q "secret-dump" <<<"$out" && grep -q "clone is set up" <<<"$out"'
+    select_modules "$TMP/hooked-modules" "$(off_list codex guards codegraph terraform ecc)"
+    inner "$TMP/hooked-modules" doctor
+    check "codegraph, terraform and ecc off: none of their · lines" \
+        '[ "$rc" = 0 ] && ! grep -qiE "codegraph|terraform|ECC" <<<"$out"'
+    select_modules "$TMP/hooked-modules" "$(off_list codex guards)"
+    printf 'partial keys\n' > "$TMP/hooked-modules/.skeleton/stub-check-fails"
+    inner "$TMP/hooked-modules" doctor
+    check "a selection that reads but fails features check is a ✗ line, naming the check's message" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "^✗ .*partial keys" <<<"$out"'
+    rm "$TMP/hooked-modules/.skeleton/stub-check-fails"
 else
     check "doctor passes the clean fixture (needs jq here): $out" 'false'
 fi
@@ -636,9 +707,69 @@ mkdir -p "$TMP/launch"
 printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done\n' > "$TMP/launch/count"
 chmod +x "$TMP/launch/count"
 listed=$(grep -c '^	"' <<<"$SUITES_BLOCK")
-inner "$ROOT" -s harness HARNESS_RUN="$TMP/launch/count"
+# In a tree with no .skeleton/features, so this tree's own module selection,
+# which withholds suites, is not what is counted.
+mkdir -p "$TMP/listing" && cp "$ROOT/skeleton.mk" "$TMP/listing/" && printf 'include skeleton.mk\nPARALLEL = a\n' > "$TMP/listing/Makefile"
+inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count"
 check "make harness launches exactly the $listed suites HARNESS_SUITES lists, and nothing else" \
     '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ] && ! grep -q "REGRESSIONS" <<<"$out"'
+
+
+# --- modules: the selection .skeleton/features reports -------------------------
+fixture features "include skeleton.mk
+PARALLEL = a
+$TARGETS"
+features_stub "$TMP/features"
+mkdir -p "$TMP/features/.claude/bin" "$TMP/features/.github/scripts"
+printf '#!/bin/sh\necho ran-lot "$@"\n' > "$TMP/features/.claude/bin/lot"
+printf '#!/bin/sh\necho ran-agents-eval\n' > "$TMP/features/.claude/bin/agents-eval"
+printf '#!/bin/sh\necho ran-spec-check\n' > "$TMP/features/.github/scripts/spec-check"
+chmod +x "$TMP/features/.claude/bin/lot" "$TMP/features/.claude/bin/agents-eval" "$TMP/features/.github/scripts/spec-check"
+# fixture() copied the real spec-check, which make spec-check would run: the stub replaces it.
+inner "$TMP/features" -s harness HARNESS_RUN="$TMP/launch/count"
+check "every module on: make harness launches exactly the $listed suites HARNESS_SUITES lists" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
+select_modules "$TMP/features" "$(off_list maestro)"
+inner "$TMP/features" -s harness HARNESS_RUN="$TMP/launch/count"
+check "maestro off: make harness launches one suite entry fewer, the specify suite" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$((listed - 1))" ] && ! grep -q "skills/specify/" <<<"$out"'
+check "…and an entry holding spaces, && and quotes reaches the launcher as one argument (must remain)" \
+    'grep -qx "bash -n .claude/hooks/dangerous-actions-blocker.sh && bash -n .claude/hooks/plan-challenge-gate.sh" <<<"$out"'
+select_modules "$TMP/features" ERROR
+inner "$TMP/features" -s harness HARNESS_RUN="$TMP/launch/count"
+check "a selection features cannot read: make harness fails, with the check's message, launching nothing" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "partial keys in .skeleton/project.json" <<<"$out" && ! grep -q "^bash " <<<"$out"'
+inner "$TMP/features" doctor
+check "…and make doctor fails first, with the same message" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "partial keys in .skeleton/project.json" <<<"$out" && ! grep -q "clone is set up" <<<"$out"'
+inner "$TMP/features" -s lot name=x n=1
+check "…and so does a gated target, before it asks which module it needs" \
+    '[ "$rc" != 0 ] && grep -q "partial keys" <<<"$out" && ! grep -q "^ran-" <<<"$out" && ! grep -q "is off" <<<"$out"'
+
+# Gated targets: each refuses while its module is off, naming the module, and
+# runs while it is on.
+for spec in "lot|lots|name=x n=1" "lot-list|lots|" "lot-remove|lots|name=x" "agents-eval|agents-eval|" "spec-check|maestro|issue=1"; do
+    IFS='|' read -r target slug args <<<"$spec"
+    select_modules "$TMP/features" "$(off_list "$slug")"
+    # shellcheck disable=SC2086
+    inner "$TMP/features" -s "$target" $args
+    check "$slug off: make $target refuses, naming the module, and runs nothing" \
+        '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "make $target is off here: module \`$slug\` is deselected" <<<"$out" && ! grep -q "^ran-" <<<"$out"'
+    select_modules "$TMP/features" "$ALL_ON"
+    # shellcheck disable=SC2086
+    inner "$TMP/features" -s "$target" $args
+    check "$slug on: make $target runs (must remain allowed)" '[ "$rc" = 0 ] && grep -q "^ran-" <<<"$out"'
+done
+select_modules "$TMP/features" "$(off_list maestro)"
+inner "$TMP/features" -s lot name=x n=1
+check "a gated target whose module is on runs while another module is off (must remain allowed)" \
+    '[ "$rc" = 0 ] && grep -qx "ran-lot create x 1" <<<"$out"'
+rm "$TMP/features/.skeleton/features"
+inner "$TMP/features" -s harness HARNESS_RUN="$TMP/launch/count"
+check "no .skeleton/features at all: make harness launches every suite, as before the catalogue" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
+inner "$TMP/features" -s agents-eval
+check "…and every gated target runs" '[ "$rc" = 0 ] && grep -qx ran-agents-eval <<<"$out"'
 
 # --- gate-shard: a slice of PARALLEL, handed over in the environment ----------
 # shard <dir> <targets> [make args…]: gate-shard with SKELETON_GATE_TARGETS in

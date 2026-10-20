@@ -30,8 +30,13 @@ owned .claude/hooks/
 # .claude/rules/<name>.md under any other name is never touched.
 owned .claude/rules/skeleton-*.md
 owned .claude/skills/full-review/
+owned .claude/skills/land/
+owned .agents/skills/land/
+owned .agents/skills/full-review/
 owned .claude/skills/specify/
+owned .agents/skills/specify/
 owned .claude/skills/artifact-port/
+owned .claude/skills/skeleton-sync/
 owned .githooks/
 owned .github/agent-*
 owned .github/scripts/
@@ -52,6 +57,7 @@ owned docs/instructions.md
 owned docs/lots.md
 owned docs/pipeline.md
 owned docs/secret-dump-guard.md
+owned docs/standards.md
 owned docs/sync.md
 owned docs/terraform.md
 

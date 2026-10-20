@@ -1,0 +1,558 @@
+#!/usr/bin/env python3
+"""The feature catalogue's CLI: what this project turned on, and what that withholds.
+
+    features selected                 core, then every on module, space-separated
+    features check [--answers A]      the selection (or the one A would give) is valid
+    features pending                  `<slug>\\tnew|changed`, one line per module to ask
+    features questions --project DIR [--format text|json]
+    features apply --answers A        write A into project.json, each answer at the catalogue's rev
+    features describe <slug>          the module's projection, as JSON (`meaning` hashes it)
+    features meaning [--write]        every stale `meaning`, or refresh them all
+    features verify                   the catalogue against the manifest's expanded paths
+    features withheld                 stdin: expanded owned paths; stdout: the off modules' active ones
+    features suites -- <entry>...     the entries, shell-quoted, minus those naming a withheld path
+    features rules-off                the ledger ids of off modules, one per line
+
+Every subcommand takes `--config P` (default `.skeleton/project.json`; for
+`questions`, DIR's) and `--catalogue C` (default: beside this script). An absent
+project.json, or one with no `features`, means every module on. An answers file
+is `{"<slug>": true|false, ...}` over every module, never `core`. On a failure
+nothing goes to stdout, the reason goes to stderr in French and in English, and
+the exit status is 1; a usage error exits 2.
+
+The rules — the block, the catalogue, the card — live in render_features.py,
+which `.skeleton/render` loads beside itself; this script loads render the same
+way, for its strict JSON reader, and reaches render_features through it. What
+needs the skeleton's tree — the manifest, AGENTS.md, the ledger, skeleton.mk —
+is read from the catalogue's parent directory.
+"""
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+EXIT_OK, EXIT_FAIL = 0, 1
+REQUIRED_VERSION = 3
+DEFAULT_CONFIG = os.path.join(".skeleton", "project.json")
+STATUS_TOKENS = {"nouveau": "new", "sens changé": "changed"}
+
+
+def _load_render():
+    """`.skeleton/render` beside this file, loaded by path, no bytecode."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render")
+    loader = importlib.machinery.SourceFileLoader("skeleton_render", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+RENDER = _load_render()
+F = RENDER.FEATURES
+
+
+class Refusal(Exception):
+    """A refusal: `problems` are render_features.Problem, `text` a plain sentence."""
+
+    def __init__(self, problems=(), text=""):
+        super().__init__(text)
+        self.problems, self.text = list(problems), text
+
+
+def report(refusal, config):
+    for problem in refusal.problems:
+        print("features : %s : %s" % (problem.where, problem.fr), file=sys.stderr)
+        print("features: %s: %s: %s" % (config, problem.where, problem.en), file=sys.stderr)
+    if refusal.text:
+        print("features: %s" % refusal.text, file=sys.stderr)
+
+
+# --- inputs -------------------------------------------------------------------------
+
+def load_catalogue(path):
+    try:
+        return F.load_catalogue(path)
+    except F.CatalogueError as err:
+        raise Refusal(text="the catalogue is broken: %s" % err)
+
+
+def read_config(path):
+    """project.json at `path`, parsed strictly; None when absent."""
+    if not os.path.lexists(path):
+        return None
+    try:
+        data = RENDER.read_config(path)[1]
+    except RENDER.RenderError as err:
+        raise Refusal(text=str(err))
+    if not isinstance(data, dict):
+        raise Refusal(text="%s: (top level): must be an object" % path)
+    return data
+
+
+def read_block(path):
+    """The `features` block of project.json at `path`, or None; refused outside version 3."""
+    data = read_config(path)
+    if data is None or F.BLOCK not in data:
+        return None
+    version = data.get("version")
+    if type(version) is not int or version != REQUIRED_VERSION:
+        raise Refusal([F.Problem(F.BLOCK, "`features` needs `version` 3, and this file is version %s: run the "
+                                 "skeleton's `.skeleton/sync` first" % json.dumps(version),
+                                 "« features » exige la `version` 3, et ce fichier est en version %s : lancez "
+                                 "d'abord `.skeleton/sync` du squelette" % json.dumps(version))])
+    return data[F.BLOCK]
+
+
+def read_answers(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except OSError as err:
+        raise Refusal(text="%s: cannot read: %s" % (path, err.strerror))
+    except ValueError as err:
+        raise Refusal(text="%s: invalid JSON: %s" % (path, err))
+
+
+def valid_selection(args, catalogue):
+    block = read_block(args.config)
+    problems = F.block_problems(block, catalogue)
+    if problems:
+        raise Refusal(problems)
+    return block, F.selection(block, catalogue)
+
+
+# --- the skeleton's tree: the manifest, AGENTS.md, the ledger, skeleton.mk -------------
+
+def tree_root(catalogue_path):
+    return os.path.dirname(os.path.dirname(os.path.abspath(catalogue_path)))
+
+
+def _ls_files(root, pattern):
+    run = subprocess.run(["git", "-C", root, "-c", "core.quotePath=false", "ls-files", "-z", "--", pattern],
+                         capture_output=True)
+    if run.returncode != 0:
+        raise Refusal(text="git ls-files in %s failed: %s" % (root, run.stderr.decode("utf-8", "replace").strip()))
+    return [path for path in run.stdout.decode("utf-8").split("\0") if path]
+
+
+def manifest_paths(root):
+    """{path: kind} the manifest ships, as .skeleton/sync expands it: a non-owned kind wins over
+    `owned`, and a skeleton-only path never ships."""
+    try:
+        with open(os.path.join(root, ".skeleton", "manifest"), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError as err:
+        raise Refusal(text="cannot read the manifest: %s" % err.strerror)
+    kinds, skeleton_only = {}, set()
+    for line in lines:
+        if not line.strip() or line.startswith("#"):
+            continue
+        kind, pattern = line.split(None, 1)
+        for path in _ls_files(root, pattern):
+            if kind == "skeleton-only":
+                skeleton_only.add(path)
+            elif kind != "owned" or path not in kinds:
+                kinds[path] = kind
+    return {path: kind for path, kind in sorted(kinds.items()) if path not in skeleton_only}
+
+
+def _read_lines(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read().splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError as err:
+        raise Refusal(text="%s: cannot read: %s" % (path, err.strerror))
+
+
+REGION_OPEN = re.compile(r"<!-- module:(\S+) -->")
+REGION_CLOSE = "<!-- /module -->"
+LINE_TAG = re.compile(r"^(.*\S) <!-- module:(\S+) -->$")
+
+
+def _names(expr):
+    return {literal.lstrip("!") for literal in expr.split("+")}
+
+
+def agents_regions(root, slug):
+    """Every region and tagged line of AGENTS.md whose expression names `slug`, markers stripped."""
+    found, region = [], None
+    for line in _read_lines(os.path.join(root, "AGENTS.md")):
+        opened = REGION_OPEN.fullmatch(line)
+        if region is not None:
+            if line == REGION_CLOSE:
+                if slug in _names(region[0]):
+                    found.append({"expr": region[0], "text": "\n".join(region[1])})
+                region = None
+            else:
+                region[1].append(line)
+                # compose keeps a nested line only when its region and its tag both hold,
+                # so the tag's modules own it too
+                nested = LINE_TAG.match(line)
+                if nested and slug in _names(nested.group(2)) and slug not in _names(region[0]):
+                    found.append({"expr": region[0] + "+" + nested.group(2), "text": nested.group(1)})
+        elif opened:
+            region = (opened.group(1), [])
+        else:
+            tagged = LINE_TAG.match(line)
+            if tagged and slug in _names(tagged.group(2)):
+                found.append({"expr": tagged.group(2), "text": tagged.group(1)})
+    return found
+
+
+def settings_block(root, slug):
+    try:
+        with open(os.path.join(root, ".skeleton", "required-settings.json"), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as err:
+        raise Refusal(text="required-settings.json: %s" % err)
+    modules = data.get("modules") if isinstance(data, dict) else None
+    return modules.get(slug) if isinstance(modules, dict) else None
+
+
+def make_lines(root, slug):
+    """skeleton.mk's lines gated on the module: `$(call module_on,<slug>)`, `$(call need_module,<slug>)`
+    or `filter <slug>,…` — every spelling skeleton.mk uses, so none escapes the meaning hash."""
+    gate = re.compile(r"(?:module_on|need_module|filter)[ ,]+%s(?=[ ,)]|$)" % re.escape(slug))
+    return [line.strip() for line in _read_lines(os.path.join(root, "skeleton.mk")) if gate.search(line)]
+
+
+def ledger(root):
+    return {line.split("\t", 1)[0]: line for line in _read_lines(os.path.join(root, ".skeleton", "rules.tsv"))[1:]
+            if line and not line.startswith("#")}
+
+
+def projection(slug, catalogue, root, shipped):
+    module = catalogue["modules"][slug]
+    rows = ledger(root)
+
+    def expand(patterns):
+        return [path for path in shipped if any(F.matches(pattern, path) for pattern in patterns)]
+
+    return {
+        "slug": slug,
+        "entry": {key: value for key, value in module.items() if key not in ("rev", "meaning")},
+        "files": expand(module["files"]),
+        "active": expand(module["active"]),
+        "agents": agents_regions(root, slug),
+        "settings": settings_block(root, slug),
+        "make": make_lines(root, slug),
+        "ledger": [rows[rule] for rule in module["rules"] if rule in rows],
+    }
+
+
+def meaning_of(proj):
+    canonical = json.dumps(proj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+# --- pre-fill ------------------------------------------------------------------------
+
+def _probe_path(signal, project):
+    raw = signal["path"]
+    path = os.path.expanduser(raw) if raw.startswith("~") else os.path.join(project, raw)
+    return os.path.isdir(path) if raw.endswith("/") else os.path.lexists(path)
+
+
+def _hook_commands(project):
+    try:
+        with open(os.path.join(project, ".claude", "settings.json"), encoding="utf-8") as handle:
+            hooks = json.load(handle).get("hooks", {})
+    except (OSError, ValueError, AttributeError):
+        return []
+    commands = []
+    for groups in hooks.values() if isinstance(hooks, dict) else ():
+        for group in groups if isinstance(groups, list) else ():
+            for hook in group.get("hooks", []) if isinstance(group, dict) else ():
+                if isinstance(hook, dict) and isinstance(hook.get("command"), str):
+                    commands.append(hook["command"])
+    return commands
+
+
+def _probe_settings_hook(signal, project):
+    commands = _hook_commands(project)
+    return all(any(name in command for command in commands) for name in signal["commands"])
+
+
+def _probe_maestro_filled(signal, project):
+    for line in _read_lines(os.path.join(project, ".maestro.yml")):
+        found = re.match(r"project:\s*(.*?)\s*$", line)
+        if found:
+            value = found.group(1).strip("\"'")
+            return bool(value) and not value.startswith("<")
+    return False
+
+
+def _probe_tracked_glob(signal, project):
+    run = subprocess.run(["git", "-C", project, "-c", "core.quotePath=false", "ls-files", "-z"], capture_output=True)
+    if run.returncode != 0:
+        return False
+    return any(F.matches(signal["glob"], path) and not any(path.startswith(ex) for ex in signal["exclude"])
+               for path in run.stdout.decode("utf-8", "replace").split("\0") if path)
+
+
+def _probe_json_key(signal, project):
+    try:
+        with open(os.path.join(project, signal["file"]), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and signal["key"] in data
+
+
+def _probe_agents_heading(signal, project):
+    heading = signal["heading"]
+    return any(line == heading or line.startswith(heading + " ")
+               for line in _read_lines(os.path.join(project, "AGENTS.md")))
+
+
+PROBES = {"path": _probe_path, "settings-hook": _probe_settings_hook, "maestro-filled": _probe_maestro_filled,
+          "tracked-glob": _probe_tracked_glob, "json-key": _probe_json_key, "agents-heading": _probe_agents_heading}
+
+
+def prefill(slug, catalogue, block, project):
+    """The stored answer, then a strong signal, then weak presence, then the default, flagged."""
+    module = catalogue["modules"][slug]
+    entry = (block or {}).get(slug)
+    if isinstance(entry, dict) and type(entry.get("on")) is bool:
+        return {"answer": entry["on"], "today": "oui" if entry["on"] else "non",
+                "signal": "réponse enregistrée", "source": "stored"}
+    for signal in module["prefill"].get("strong", []):
+        if PROBES[signal["kind"]](signal, project):
+            return {"answer": True, "today": "oui", "signal": signal["signal_fr"], "source": "strong"}
+    for signal in module["prefill"].get("weak", []):
+        if PROBES[signal["kind"]](signal, project):
+            return {"answer": True, "today": "oui", "signal": "déjà installé : " + signal["signal_fr"], "source": "weak"}
+    return {"answer": module["default"], "today": "inconnu", "signal": "à confirmer", "source": "default"}
+
+
+# --- subcommands -----------------------------------------------------------------------
+
+def cmd_selected(args, catalogue):
+    _, on = valid_selection(args, catalogue)
+    print(" ".join([F.CORE] + [slug for slug in on if on[slug]]))
+
+
+def cmd_check(args, catalogue):
+    if args.answers is None:
+        valid_selection(args, catalogue)
+        return
+    read_block(args.config)
+    _, problems = F.block_from_answers(read_answers(args.answers), catalogue)
+    if problems:
+        raise Refusal(problems)
+
+
+def cmd_pending(args, catalogue):
+    block, _ = valid_selection(args, catalogue)
+    for slug in catalogue["modules"]:
+        state = F.status(block, slug, catalogue)
+        if state in STATUS_TOKENS:
+            print("%s\t%s" % (slug, STATUS_TOKENS[state]))
+
+
+def _question_rows(args, catalogue):
+    if not os.path.isdir(args.project):
+        raise Refusal(text="%s: not a directory" % args.project)
+    block = read_block(args.config or os.path.join(args.project, DEFAULT_CONFIG))
+    problems = [p for p in F.shape_problems(block, catalogue)] if block is not None else []
+    if problems:
+        raise Refusal(problems)
+    rows = []
+    for slug, module in catalogue["modules"].items():
+        fill = prefill(slug, catalogue, block, args.project)
+        rows.append({
+            "slug": slug, "status": F.status(block, slug, catalogue), "question": F.question_lead(slug, catalogue),
+            "requires": list(module["requires"]), "requires_fr": F.requires_sentence(slug, catalogue),
+            "recommande": module["recommande"], "default": module["default"], "prefill": fill,
+            "card": "\n".join(F.card_lines(slug, catalogue, (fill["today"], fill["signal"]))),
+            **{key: module[key] for key in F.CARD_KEYS + ("recommande_pourquoi",)},
+        })
+    return rows
+
+
+def cmd_questions(args, catalogue):
+    rows = _question_rows(args, catalogue)
+    if args.format == "json":
+        print(json.dumps({"modules": rows}, ensure_ascii=False, indent=2))
+        return
+    asked = [row for row in rows if row["status"] != F.STATUS_SAME]
+    same = [row["slug"] for row in rows if row["status"] == F.STATUS_SAME]
+    parts = ["[%s] %s\n%s" % (row["status"], row["slug"], row["card"]) for row in asked] or ["Aucun module à demander."]
+    if same:
+        parts.append("Inchangés : %s" % ", ".join(same))
+    print("\n\n".join(parts))
+
+
+def _write_atomically(path, text):
+    directory = os.path.dirname(os.path.abspath(path))
+    mode = os.stat(path).st_mode & 0o777
+    handle, tmp = tempfile.mkstemp(prefix=".project.json.", dir=directory)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except OSError:
+        os.unlink(tmp)
+        raise
+
+
+def cmd_apply(args, catalogue):
+    data = read_config(args.config)
+    if data is None:
+        raise Refusal(text="%s: no project.json to write the answers into" % args.config)
+    block, problems = F.block_from_answers(read_answers(args.answers), catalogue)
+    if problems:
+        raise Refusal(problems)
+    try:
+        RENDER.validate_config({key: value for key, value in data.items() if key != F.BLOCK}, args.config)
+    except RENDER.RenderError as err:
+        raise Refusal(text=str(err))
+    updated = dict(data, **{F.BLOCK: block})
+    _write_atomically(args.config, json.dumps(updated, ensure_ascii=False, indent=2) + "\n")
+
+
+def _module_or_refuse(slug, catalogue):
+    if slug not in catalogue["modules"]:
+        raise Refusal(text="`%s` is not a module of the catalogue%s" % (slug, " (core is never one)" if slug == F.CORE else ""))
+
+
+def cmd_describe(args, catalogue):
+    _module_or_refuse(args.slug, catalogue)
+    root = tree_root(args.catalogue)
+    module = catalogue["modules"][args.slug]
+    proj = projection(args.slug, catalogue, root, list(manifest_paths(root)))
+    print(json.dumps({"slug": args.slug, "rev": module["rev"], "meaning": module["meaning"],
+                      "computed": meaning_of(proj), "projection": proj}, ensure_ascii=False, indent=2, sort_keys=True))
+
+
+def cmd_meaning(args, catalogue):
+    root = tree_root(args.catalogue)
+    shipped = list(manifest_paths(root))
+    computed = {slug: meaning_of(projection(slug, catalogue, root, shipped)) for slug in catalogue["modules"]}
+    if args.write:
+        for slug, value in computed.items():
+            catalogue["modules"][slug]["meaning"] = value
+        _write_atomically(args.catalogue, json.dumps(catalogue, ensure_ascii=False, indent=2) + "\n")
+        return
+    stale = [slug for slug, value in computed.items() if catalogue["modules"][slug]["meaning"] != value]
+    if stale:
+        raise Refusal(text="\n".join(
+            "module %s changed: bump rev (every project is asked again) or keep it, then refresh meaning "
+            "(features meaning --write)" % slug for slug in stale))
+
+
+def verify_problems(catalogue, root):
+    shipped = manifest_paths(root)
+    rows = ledger(root)
+    problems, owner = [], {}
+    for slug, module in catalogue["modules"].items():
+        files = set()
+        for pattern in module["files"]:
+            hits = [path for path in shipped if F.matches(pattern, path)]
+            if not hits:
+                problems.append("%s.files: `%s` matches no path the manifest ships" % (slug, pattern))
+            files.update(hits)
+        for path in sorted(files):
+            if path in owner:
+                problems.append("%s is claimed by both %s and %s" % (path, owner[path], slug))
+            owner.setdefault(path, slug)
+        for pattern in module["active"]:
+            hits = [path for path in shipped if F.matches(pattern, path)]
+            if not hits:
+                problems.append("%s.active: `%s` matches no path the manifest ships" % (slug, pattern))
+            problems += ["%s.active: %s is not in the module's files" % (slug, path) for path in hits if path not in files]
+            problems += ["%s.active: %s is %s, and only an owned file can be withheld" % (slug, path, shipped[path])
+                         for path in hits if shipped[path] != "owned"]
+        problems += ["%s.rules: `%s` is not an id of .skeleton/rules.tsv" % (slug, rule)
+                     for rule in module["rules"] if rule not in rows]
+    return problems
+
+
+def cmd_verify(args, catalogue):
+    problems = verify_problems(catalogue, tree_root(args.catalogue))
+    if problems:
+        raise Refusal(text="\n".join(problems))
+
+
+def cmd_withheld(args, catalogue):
+    _, on = valid_selection(args, catalogue)
+    paths = [line for line in sys.stdin.read().splitlines() if line]
+    for path in F.withheld(paths, on, catalogue):
+        print(path)
+
+
+def _names_withheld(entry, patterns):
+    try:
+        words = shlex.split(entry)
+    except ValueError:
+        words = entry.split()
+    return any(F.matches(pattern, word) for pattern in patterns for word in words)
+
+
+def cmd_suites(args, catalogue):
+    _, on = valid_selection(args, catalogue)
+    patterns = F.active_off_patterns(on, catalogue)
+    kept = [entry for entry in args.entries if not _names_withheld(entry, patterns)]
+    if kept:
+        print(" ".join(shlex.quote(entry) for entry in kept))
+
+
+def cmd_rules_off(args, catalogue):
+    _, on = valid_selection(args, catalogue)
+    for rule in F.rules_off(on, catalogue):
+        print(rule)
+
+
+COMMANDS = {"selected": cmd_selected, "check": cmd_check, "pending": cmd_pending, "questions": cmd_questions,
+            "apply": cmd_apply, "describe": cmd_describe, "meaning": cmd_meaning, "verify": cmd_verify,
+            "withheld": cmd_withheld, "suites": cmd_suites, "rules-off": cmd_rules_off}
+
+
+def parse_args(argv):
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", default=None, metavar="P")
+    common.add_argument("--catalogue", default=F.default_catalogue_path(), metavar="C")
+    parser = argparse.ArgumentParser(prog="features", description="The feature catalogue's CLI.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in COMMANDS:
+        sub.add_parser(name, parents=[common])
+    sub.choices["check"].add_argument("--answers", metavar="A")
+    sub.choices["apply"].add_argument("--answers", metavar="A", required=True)
+    sub.choices["questions"].add_argument("--project", metavar="DIR", required=True)
+    sub.choices["questions"].add_argument("--format", choices=("text", "json"), default="text")
+    sub.choices["describe"].add_argument("slug")
+    sub.choices["meaning"].add_argument("--write", action="store_true")
+    sub.choices["suites"].add_argument("entries", nargs="*")
+    args = parser.parse_args(argv)
+    if args.command != "questions" and args.config is None:
+        args.config = DEFAULT_CONFIG
+    return args
+
+
+def main(argv):
+    args = parse_args(argv)
+    try:
+        COMMANDS[args.command](args, load_catalogue(args.catalogue))
+    except Refusal as refusal:
+        report(refusal, args.config)
+        return EXIT_FAIL
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

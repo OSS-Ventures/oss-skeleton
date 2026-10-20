@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""project-fields <skeleton AGENTS.md> <project AGENTS.md> [<previous skeleton AGENTS.md>]
+"""project-fields [--off "<off slugs>"] <skeleton AGENTS.md> <project AGENTS.md> [<previous skeleton AGENTS.md>]
 
 Print, one per line, the fields of the skeleton's § Project that the
 project's § Project lacks — the skeleton's own line for each, so .skeleton/sync
@@ -14,7 +14,17 @@ on purpose takes its fields with it.
 With the previous skeleton's AGENTS.md (the commit the project last synced
 from), only a field that is new since then is listed: one the skeleton
 already had, which the project no longer carries, was removed here on
-purpose and is not raised again on every sync.
+purpose and is not raised again on every sync. A field the previous skeleton
+carried with a module tag does not count as one it had: its module may have
+been off then, and a module turned on since brings the field.
+
+A skeleton field may carry a trailing module line tag
+(.skeleton/agents-block's grammar, parsed there by line_tag, loaded only when
+a tag or --off needs it): with --off,
+taking the off slugs separated by spaces or commas, a field whose tag does not
+hold is not listed, nor is anything under a `### ` subsection whose tag does
+not hold. Without --off every module counts as on. A listed line never carries
+its tag, and a field is matched with its tag stripped.
 
 § Project runs from a `## Project` line to the next `## ` heading or the
 skeleton's begin marker, a line inside a ``` fence never ending it; every
@@ -22,12 +32,37 @@ such section outside the block counts, since a project whose AGENTS.md had
 no markers gets the skeleton's appended after its own. Exit 0 with or without output, 2 on a file that cannot be read or is
 not UTF-8.
 """
+import importlib.machinery
+import importlib.util
+import os
 import re
 import sys
 
 BEGIN = "<!-- skeleton:begin"
 END = "<!-- skeleton:end"
 BULLET = re.compile(r"^\s*[-*]\s+\*\*(.+?)\*\*")
+AGENTS_BLOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".skeleton", "agents-block")
+
+
+MODULE_TAG = "<!-- module:"
+_agents_block = []
+
+
+def agents_block():
+    """.skeleton/agents-block as a module, the one parser of the module grammar.
+
+    Loaded on first need — a line carrying a module tag, or --off — so a tree
+    whose § Project carries no tag needs only this file."""
+    if not _agents_block:
+        loader = importlib.machinery.SourceFileLoader("agents_block", AGENTS_BLOCK)
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader("agents_block", loader))
+        try:
+            loader.exec_module(module)
+        except (OSError, SyntaxError) as err:
+            print(f"project-fields: cannot load {os.path.normpath(AGENTS_BLOCK)}: {err}", file=sys.stderr)
+            sys.exit(2)
+        _agents_block.append(module)
+    return _agents_block[0]
 
 
 def project_lines(text):
@@ -55,26 +90,43 @@ def project_lines(text):
 
 
 def fields(text):
-    """[(key, parent key, line)] in order, fenced code skipped."""
-    found, parent, fenced, prev_table = [], None, False, False
-    for line in project_lines(text):
-        if line.lstrip().startswith("```"):
+    """[(key, parent key, line, module literals)] in order, fenced code skipped.
+
+    The line and the key carry no module tag; a field's literals are its own
+    tag's and its subsection's."""
+    found, parent, inherited, fenced, prev_table = [], None, [], False, False
+    for raw in project_lines(text):
+        if raw.lstrip().startswith("```"):
             fenced = not fenced
             continue
         if fenced:
             continue
+        line, literals = raw, []
+        if MODULE_TAG in raw:
+            line, tag = agents_block().line_tag(raw)
+            literals = tag or []
         is_table = line.lstrip().startswith("|")
         if line.startswith("### "):
             key = ("h", " ".join(line[4:].split()))
-            found.append((key, None, line))
-            parent = key
+            found.append((key, None, line, literals))
+            parent, inherited = key, literals
         elif BULLET.match(line):
-            found.append((("b", BULLET.match(line).group(1).strip()), parent, line))
+            found.append((("b", BULLET.match(line).group(1).strip()), parent, line, inherited + literals))
         elif is_table and not prev_table:
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            found.append((("t", "|".join(cells)), parent, line))
+            found.append((("t", "|".join(cells)), parent, line, inherited + literals))
         prev_table = is_table
     return found
+
+
+def selected(literals, off):
+    """Whether a field's tag holds when exactly the `off` modules are off.
+
+    agents-block's holds takes the on set; a literal wanting `slug` on holds when slug is
+    not off, so the off set is passed with every literal inverted."""
+    if not literals:
+        return True
+    return agents_block().holds([(slug, not wanted) for slug, wanted in literals], off)
 
 
 def read(path):
@@ -88,23 +140,36 @@ def read(path):
     sys.exit(2)
 
 
-def missing(skeleton, project, previous=None):
+def missing(skeleton, project, previous=None, off=frozenset()):
     """The skeleton's lines for the fields to add, in the skeleton's order."""
-    have = {key for key, _, _ in fields(project)}
-    old = {key for key, _, _ in fields(previous)} if previous is not None else set()
+    have = {key for key, _, _, _ in fields(project)}
+    old = {key for key, _, _, lits in fields(previous) if not lits} if previous is not None else set()
     return [
         line
-        for key, parent, line in fields(skeleton)
-        if key not in have and key not in old and (parent is None or parent in have)
+        for key, parent, line, literals in fields(skeleton)
+        if selected(literals, off) and key not in have and key not in old and (parent is None or parent in have)
     ]
 
 
+def parse_off(value):
+    off = {slug for slug in re.split(r"[\s,]+", value) if slug}
+    bad = sorted(slug for slug in off if not re.fullmatch(agents_block().SLUG, slug))
+    if bad:
+        print(f"project-fields: --off: not a module slug: {' '.join(bad)}", file=sys.stderr)
+        sys.exit(2)
+    return frozenset(off)
+
+
 def main(argv):
-    if len(argv) not in (3, 4):
+    args = argv[1:]
+    off = frozenset()
+    if args[:1] == ["--off"] and len(args) >= 2:
+        off, args = parse_off(args[1]), args[2:]
+    if len(args) not in (2, 3):
         print(__doc__.splitlines()[0], file=sys.stderr)
         return 2
-    previous = read(argv[3]) if len(argv) == 4 else None
-    for line in missing(read(argv[1]), read(argv[2]), previous):
+    previous = read(args[2]) if len(args) == 3 else None
+    for line in missing(read(args[0]), read(args[1]), previous, off):
         print(line)
     return 0
 

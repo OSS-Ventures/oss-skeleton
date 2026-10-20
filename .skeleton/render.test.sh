@@ -178,6 +178,16 @@ check "render_pins --orgs: a file that is not an object fails" '[ "$rc" -ne 0 ] 
 python3 -I "$PINS" >"$TMP/out" 2>&1; rc=$?
 check "render_pins with no --orgs is a usage error" '[ "$rc" -eq 2 ]'
 
+# --- features: validated against .skeleton/catalogue.json, never rendered -----------------
+FT=$(python3 -I -c 'import json,sys; print(json.dumps({s: {"on": True, "rev": m["rev"]} for s, m in json.load(open(sys.argv[1]))["modules"].items()}))' "$ROOT/.skeleton/catalogue.json")
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": %s}\n' "$FT" > "$TMP/features.json"
+"$RENDER" validate --config "$TMP/features.json" >/dev/null 2>&1; rc=$?
+check "validate accepts a features block naming every module of the catalogue" '[ "$rc" -eq 0 ]'
+render_to "$TMP/features.json" "$TMP/features-out"
+render_to "$FX/configs/placeholder.json" "$TMP/features-placeholder"
+check "features is never rendered: the output equals the same config without it" \
+    'diff -r "$TMP/features-out" "$TMP/features-placeholder" >/dev/null'
+
 printf '\xef\xbb\xbf{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/bom.json"
 "$RENDER" validate --config "$TMP/bom.json" >/dev/null 2>"$TMP/err"; rc=$?
 check "refuses a config that opens with a byte-order mark" '[ "$rc" -eq 2 ] && grep -qF "UTF-8" "$TMP/err"'
@@ -377,6 +387,14 @@ check "migrate: a v2 file holding a valid action_pins exits 2, naming the key an
     '[ "$rc" -eq 2 ] && grep -qF "unknown key \`action_pins\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v1pins '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$AP"'}'
 check "migrate: a v1 file holding a valid action_pins exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`action_pins\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v3features '{"version":3,"toolchain":{"profiles":{"base":[]}},"features":'"$FT"'}'
+check "migrate: a v3 file holding a valid features block comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3features.json"'
+migrate_case v2features '{"version": 2, "toolchain": {"profiles": {"base": []}}, "features": '"$FT"'}'
+check "migrate: a v2 file holding a valid features block exits 2, naming the key and the version (it predates it)" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`features\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v1features '{"version": 1, "toolchain": {"profiles": {"base": []}}, "features": '"$FT"'}'
+check "migrate: a v1 file holding a valid features block exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`features\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3badshard '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}'
 check "migrate: a v3 file that does not validate exits 2, nothing passed through" '[ "$rc" -eq 2 ] && grep -qF "shards[0].targets[0]" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case cache '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'
@@ -549,6 +567,11 @@ done < "$TMP/slots.out"
 
 # One rule, two places: the schema's CPU/memory table and the deploy workflow's
 # `memok` table (.skeleton/render_preview.py names the other as its mirror).
+# A project with previews off has no deploy workflow: the sync withholds it.
+if [ ! -f "$ROOT/.github/workflows/preview-deploy.yml" ]; then
+    echo "  skip the memok mirror: preview-deploy.yml is absent (previews off)"
+    : > "$TMP/mirror.out"
+else
 python3 -I - "$ROOT" > "$TMP/mirror.out" <<'PY'
 import json, re, sys
 root = sys.argv[1]
@@ -559,6 +582,7 @@ deploy = json.loads(re.search(r"def memok\(\$cpu; \$mem\): \((\{.*?\})\[\$cpu\]\
 same = {k: list(v) for k, v in schema.items()} == deploy
 print(("ok   " if same else "FAIL ") + "the schema's cpu/memory table equals preview-deploy.yml's memok table")
 PY
+fi
 while IFS= read -r line; do
     case "$line" in "ok   "*) ok "${line#ok   }" ;; *) nok "${line#FAIL }" ;; esac
 done < "$TMP/mirror.out"

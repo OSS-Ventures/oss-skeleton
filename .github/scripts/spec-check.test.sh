@@ -533,7 +533,9 @@ check "a checker that cannot start is project-check-failed" has "^spec-check: pr
 
 echo "spec-check: timeout, process group, bounded output"
 newrc; setchecker x "echo \$\$ > '$REC/pid'; sleep 300 & echo \$! > '$REC/pid2'; sleep 300"
-SPEC_CHECKER_TIMEOUT=3 rv "$CHECK" 20
+# The checker must start and record its child before the deadline: a few seconds is
+# not enough on a host running the profiles side by side, so the window is wide.
+SPEC_CHECKER_TIMEOUT=15 rv "$CHECK" 20
 check "a checker running past the timeout is project-check-failed" eq "$RC" 2
 check "…saying it timed out" has "timed out"
 check "the checker recorded its pid before the deadline" test -s "$REC/pid2"

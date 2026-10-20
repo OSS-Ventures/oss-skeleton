@@ -269,7 +269,8 @@ digest; `plan` refuses `-out`, the state-redirecting flags and
 boundary: anyone who is the invoking user can run `terraform apply` directly,
 and no hook blocks that — `tf-apply` is the path worth taking, not a wall. It
 cannot establish that the human read the diff, and a destroy *plan* needs no
-dialog: the confirmation of § Commands bites on `run`, which always prompts.
+dialog: the confirmation of `.claude/rules/skeleton-terraform.md` § Commands
+bites on `run`, which always prompts.
 
 ## Unmanaged resources
 
