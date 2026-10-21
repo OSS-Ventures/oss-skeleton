@@ -107,10 +107,18 @@ refused() { grep -qx 1 "$TMP/$1.rc" && grep -qF -- "$2" "$TMP/$1.out" \
 
 echo "agent-migration-check — inert until configured"
 
-SUT="$SCRIPT"
+# The skeleton's pristine template, never the project's seeded copy beside the
+# script: a project that configured its directories has edited that one.
+PRISTINE="$HERE/../.skeleton/seeded/agent-migrations"
+mkdir -p "$TMP/shipped-cfg" && cp "$SCRIPT" "$PRISTINE" "$TMP/shipped-cfg/"
+SUT="$TMP/shipped-cfg/agent-migration-check"
 case_ shipped "printf 'more\n' >> \"\$M/000001_first.up.sql\""
 check "the shipped config configures nothing: an edit to a migration passes" passes shipped
 check "…saying no directory is configured" grep -q "no migration directory is configured" "$TMP/shipped.log"
+if bash "$HERE/scripts/is-skeleton" "$HERE/.."; then
+    check "the skeleton's own .github/agent-migrations is identical to the owned seeded template" \
+        cmp -s "$HERE/agent-migrations" "$PRISTINE"
+fi
 configured "$TMP/empty" "# only a comment
 
 "
