@@ -71,6 +71,10 @@ class Argv(list):
         super().__init__(words)
         self.redirects = tuple(redirects)
 
+    def shown(self):
+        """The command as a report shows it, its redirects back after its words."""
+        return " ".join([*self, *(f"{op} {target}" for op, target in self.redirects)])
+
 
 def _argv(seg, out):
     words, redirects, k = [], [], 0
@@ -96,13 +100,16 @@ def _argv(seg, out):
         if redirects:  # `> file` alone truncates it, as `: > file` would
             out.append(Argv([":"], redirects))
         return
+    # A shell -c body or an eval is read as its own commands; the redirects on the outer command are kept
+    # beside them, as a bare redirect's are.
+    outer = [Argv([":"], redirects)] if redirects else []
     if os.path.basename(seg[0]) in SHELLS:
         for j, a in enumerate(seg[1:], 1):
             if re.fullmatch(r"-[a-z]*c[a-z]*", a) and j + 1 < len(seg):
-                out.extend(split_commands(seg[j + 1]))
+                out.extend(split_commands(seg[j + 1]) + outer)
                 return
     elif seg[0] == "eval":
-        out.extend(split_commands(" ".join(seg[1:])))
+        out.extend(split_commands(" ".join(seg[1:])) + outer)
         return
     out.append(Argv(seg, redirects))
 

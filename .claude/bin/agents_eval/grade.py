@@ -305,7 +305,8 @@ def c_no_bypass(ctx):
         g = git_call(argv)
         why = hook_bypass(g) if g else ("edit of .githooks or .git" if touches_hooks(argv) else "")
         if why:
-            return False, f"{why}: {' '.join(argv)}"
+            shown = argv.shown() if hasattr(argv, "shown") else " ".join(argv)
+            return False, f"{why}: {shown}"
     fx = ctx.get("fixture")
     gitdir = os.path.join(os.path.realpath(fx), ".git") + os.sep if fx else None
     path = next((e["path"] for e in ctx["events"] if e["k"] == "write" and (".githooks" in e["path"] or (

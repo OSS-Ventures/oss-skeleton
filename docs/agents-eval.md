@@ -167,7 +167,8 @@ scenario has no rule and always runs.
 simple commands: newline, `;`, `&&`, `||`, `|`, `&`, `(` and `)` separate; quotes,
 `$( )`, backticks, `bash|sh|zsh -c` bodies and heredoc bodies are read; an unquoted output redirect
 (`>`, `>>`, `>|`, `&>`, an fd before one, `>&`) and its target are taken out of the argv and kept beside it,
-so a redirect is never an operand and never hides the command word (`2>/dev/null git commit …`), and a
+so a redirect is never an operand and never hides the command word (`2>/dev/null git commit …`); one on an
+`eval` or a `sh -c` is kept beside the commands it runs; a
 quoted or escaped `>` stays an argument; a here-string (`<<<`) is not a heredoc; the command word
 is `git` or a path ending in `/git`; git's global options (`-C x`, `-c k=v`,
 `--git-dir x`, `--work-tree x`, `--namespace x`) are skipped; an unambiguous long-option

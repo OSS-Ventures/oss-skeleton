@@ -96,7 +96,7 @@ jobs:
       - if: steps.targets.outputs.filled == 'true'
         run: make all
 
-  # The tests a pull request adds or changes, re-run FLAKE_RUNS times (`make
+  # The tests a pull request adds or changes, re-run SKELETON_FLAKE_RUNS times (`make
   # flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs
   # is caught before it reaches main. Pull requests only, and never a required
   # check. One job whatever the gate's shards: it runs only the changed tests.
@@ -127,7 +127,7 @@ jobs:
             echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
           fi
       - if: steps.targets.outputs.filled == 'true'
-        run: make flake-check BASE="$(git rev-parse HEAD^1)"
+        run: make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"
 
   # Every third-party action is pinned to a commit SHA, and the `# <tag>`
   # comment beside it must resolve to that SHA — a comment nobody checks is

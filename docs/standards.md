@@ -269,7 +269,7 @@ green). Why each rule has this shape: `docs/pipeline.md` § TDD.
     `PARALLEL`, so `make all` never runs it; it runs when someone asks for it.
   - **New or changed tests are re-run in CI.** The `flake check` job of the
     rendered gate runs `make flake-check`, which re-runs the test files a pull
-    request adds or changes (`make test-changed`) `FLAKE_RUNS` times, 3 by default
+    request adds or changes (`make test-changed`) `SKELETON_FLAKE_RUNS` times, 3 by default
     (`docs/pipeline.md` § Gate).
   - **A flake on `main` is a bug, fixed the same day.** Whoever sees `main` red on a
     test that passes on a re-run opens the issue that day, naming the test and the

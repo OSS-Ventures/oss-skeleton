@@ -49,7 +49,7 @@ FLAKE_IF = "github.event_name == 'pull_request'"
 FLAKE_READY_BRANCH = 'if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then'
 # A project whose toolchain installs private packages: the flake check, which never holds the token, skips.
 FLAKE_PACKAGES_SKIP = 'not_ready="private packages need a token this job never holds"'
-FLAKE_RUN = 'make flake-check BASE="$(git rev-parse HEAD^1)"'
+FLAKE_RUN = 'make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"'
 LEG_ENV = {"SKELETON_GATE_TARGETS": "${{ matrix.targets }}"}
 AGGREGATE_ENV = {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"}
 AGGREGATE_BRANCH = 'if [ "$SHARDS_RESULT" != success ]; then'
@@ -462,7 +462,7 @@ MUTANTS = {
 }
 
 FLAKE_HEAD = "  flake-check:\n    name: flake check\n    if: github.event_name == 'pull_request'\n"
-FLAKE_TAIL = "      - if: steps.targets.outputs.filled == 'true'\n        run: make flake-check BASE=\"$(git rev-parse HEAD^1)\"\n"
+FLAKE_TAIL = "      - if: steps.targets.outputs.filled == 'true'\n        run: make flake-check SKELETON_FLAKE_BASE=\"$(git rev-parse HEAD^1)\"\n"
 FLAKE_BLOCK = GATE_TEXT[GATE_TEXT.index("  flake-check:\n"):GATE_TEXT.index("\n  # Every third-party action") + 1]
 MUTANTS.update({
     "the flake job on push too": (FLAKE_HEAD, FLAKE_HEAD.replace("    if: github.event_name == 'pull_request'\n", ""), P_FLAKE_JOB),
@@ -473,10 +473,11 @@ MUTANTS.update({
     "the flake job made optional": (FLAKE_HEAD, FLAKE_HEAD + "    continue-on-error: true\n", P_FLAKE_JOB),
     "the flake job reading packages": (FLAKE_HEAD, FLAKE_HEAD + "    permissions:\n      contents: read\n      packages: read\n", P_PERMISSIONS),
     "a shallow flake checkout": ("          fetch-depth: 2\n", "", P_FLAKE_DEPTH),
-    "flake-check without the readiness if": (FLAKE_TAIL, '      - run: make flake-check BASE="$(git rev-parse HEAD^1)"\n', P_FLAKE_RUN),
+    "flake-check without the readiness if": (FLAKE_TAIL, '      - run: make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"\n', P_FLAKE_RUN),
     "the flake readiness test replaced by if true": (FLAKE_READY_BRANCH, "if true; then", P_FLAKE_RUN),
     "flake-check not the last step": (FLAKE_TAIL, FLAKE_TAIL + "      - run: echo done\n", P_FLAKE_RUN),
-    "flake-check with no BASE": (FLAKE_TAIL, FLAKE_TAIL.replace(' BASE="$(git rev-parse HEAD^1)"', ""), P_FLAKE_RUN),
+    "flake-check with the old generic BASE": (FLAKE_TAIL, FLAKE_TAIL.replace(" SKELETON_FLAKE_BASE=", " BASE="), P_FLAKE_RUN),
+    "flake-check with no SKELETON_FLAKE_BASE": (FLAKE_TAIL, FLAKE_TAIL.replace(' SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"', ""), P_FLAKE_RUN),
     "the token on the flake step": (FLAKE_TAIL, FLAKE_TAIL + TOKEN_ENV, P_FLAKE_TOKEN),
     "a cache in the flake job": (FLAKE_TAIL, uses_step("actions/cache", "v4.0.0", "        with:\n          path: x\n          key: y\n") + FLAKE_TAIL,
                                  "the flake check job caches (uses actions/cache@"),

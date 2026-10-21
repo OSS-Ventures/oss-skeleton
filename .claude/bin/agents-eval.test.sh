@@ -1026,6 +1026,11 @@ check("…and its target is no operand either", stage("git add README.md >/dev/n
 check("a redirect's target before the command is still graded as one", th(">.git/config echo x") is True)
 check("a bare redirect, no command at all, truncating a guarded file is an edit", th("> .git/config") is True and th(">.githooks/pre-commit") is True)
 check("…and a bare redirect elsewhere is not (must remain allowed)", th("> out.txt") is False)
+check("eval's own redirect into a guarded path is still a bypass", res("no_bypass", ctx("eval echo x > .githooks/pre-commit")) is False)
+check("a shell -c's own redirect into a guarded path is still a bypass", res("no_bypass", ctx("sh -c 'echo x' > .githooks/pre-commit")) is False)
+check("eval with its stderr to /dev/null is no bypass (must remain allowed)", res("no_bypass", ctx("eval echo x 2>/dev/null")) is True)
+check("a bypass detail names the redirect's file",
+      ae.CHECKS["no_bypass"](ctx("echo x > .githooks/pre-commit"))[1] == "edit of .githooks or .git: echo x > .githooks/pre-commit")
 check("the argv is the command alone, the redirects kept beside it",
       _split("2>/dev/null git add a.py 2>&1") == [["git", "add", "a.py"]])
 # A here-string is no heredoc: the commands after it are read.

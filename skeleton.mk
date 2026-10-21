@@ -148,21 +148,25 @@ flake-ready:
 	@test -z "$(FLAKE_PROBLEM)" || { printf 'flake check not ready — %s\n' "$(FLAKE_PROBLEM)" >&2; exit 1; }
 
 FLAKE_RED = a test that fails once in a few runs is a flake — docs/standards.md § TDD
-# FLAKE_RUNS and BASE are read from the environment a command-line assignment
-# puts them in, never spliced into the recipe by make, so neither can carry
-# shell; BASE is resolved to a commit id before git diff sees it.
-## flake-check: re-run the tests added or changed since BASE=<commit>, FLAKE_RUNS
-## times (1 to 10, default 3), through the Makefile's test-changed; outside `all`
+# SKELETON_FLAKE_RUNS and SKELETON_FLAKE_BASE are read from the environment a
+# command-line assignment puts them in, never spliced into the recipe by make,
+# so neither can carry shell; the base is resolved to a commit id before git
+# diff sees it. Neither reaches the project's test-changed: they leave
+# MAKEOVERRIDES (so the sub-make's MAKEFLAGS) and the environment for that call.
+FLAKE_NOT_PASSED = SKELETON_FLAKE_BASE SKELETON_FLAKE_RUNS
+flake-check: MAKEOVERRIDES := $(filter-out $(addsuffix =%,$(FLAKE_NOT_PASSED)),$(MAKEOVERRIDES))
+## flake-check: re-run the tests added or changed since SKELETON_FLAKE_BASE=<commit>,
+## SKELETON_FLAKE_RUNS times (1 to 10, default 3), through the Makefile's test-changed; outside `all`
 flake-check:
-	@test -n "$$BASE" || { echo 'flake-check needs BASE=<commit>: the tests added or changed since it are re-run — docs/pipeline.md § Gate' >&2; exit 1; }; \
-	base=$$(git rev-parse --verify --quiet --end-of-options "$$BASE^{commit}") || { printf 'flake-check: BASE=%s is not a commit\n' "$$BASE" >&2; exit 1; }; \
-	runs=$${FLAKE_RUNS-3}; case "$$runs" in [1-9]|10) ;; *) printf 'flake-check: FLAKE_RUNS=%s is not an integer from 1 to 10\n' "$$runs" >&2; exit 1 ;; esac; \
+	@test -n "$$SKELETON_FLAKE_BASE" || { echo 'flake-check needs SKELETON_FLAKE_BASE=<commit>: the tests added or changed since it are re-run — docs/pipeline.md § Gate' >&2; exit 1; }; \
+	base=$$(git rev-parse --verify --quiet --end-of-options "$$SKELETON_FLAKE_BASE^{commit}") || { printf 'flake-check: SKELETON_FLAKE_BASE=%s is not a commit\n' "$$SKELETON_FLAKE_BASE" >&2; exit 1; }; \
+	runs=$${SKELETON_FLAKE_RUNS-3}; case "$$runs" in [1-9]|10) ;; *) printf 'flake-check: SKELETON_FLAKE_RUNS=%s is not an integer from 1 to 10\n' "$$runs" >&2; exit 1 ;; esac; \
 	manifest=$$(mktemp) || exit 1; trap 'rm -f "$$manifest"' EXIT; \
 	git diff --no-renames --diff-filter=AM --name-only -z "$$base" HEAD -- > "$$manifest" || { echo 'flake-check: git diff failed' >&2; exit 1; }; \
-	if [ ! -s "$$manifest" ]; then echo "flake-check: no file added or changed since $$BASE — nothing to re-run"; exit 0; fi; \
+	if [ ! -s "$$manifest" ]; then echo "flake-check: no file added or changed since $$SKELETON_FLAKE_BASE — nothing to re-run"; exit 0; fi; \
 	i=1; while [ "$$i" -le "$$runs" ]; do \
 		printf 'flake-check: run %d of %d\n' "$$i" "$$runs"; \
-		$(MAKE) --no-print-directory $(FLAKE_TARGET) CHANGED_FILE="$$manifest" || { printf 'flake-check: run %d of %d failed: %s\n' "$$i" "$$runs" '$(FLAKE_RED)' >&2; exit 1; }; \
+		env -u SKELETON_FLAKE_BASE -u SKELETON_FLAKE_RUNS $(MAKE) --no-print-directory $(FLAKE_TARGET) CHANGED_FILE="$$manifest" || { printf 'flake-check: run %d of %d failed: %s\n' "$$i" "$$runs" '$(FLAKE_RED)' >&2; exit 1; }; \
 		i=$$((i + 1)); \
 	done; \
 	printf '\033[32mflake-check: %d runs passed\033[0m\n' "$$runs"

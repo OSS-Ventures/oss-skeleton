@@ -81,7 +81,7 @@ test:
 
 ## test-changed: the test files listed, NUL-delimited, in the file $(CHANGED_FILE) — the
 ## paths added, modified or renamed to since the pull request's base. `make flake-check`
-## re-runs it FLAKE_RUNS times, in gate.yml's flake check job (docs/pipeline.md § Gate);
+## re-runs it SKELETON_FLAKE_RUNS times, in gate.yml's flake check job (docs/pipeline.md § Gate);
 ## never in PARALLEL. An empty list runs nothing and exits 0. The Python and TypeScript
 ## examples keep the list NUL-delimited, so a path with a space arrives whole.
 test-changed:
