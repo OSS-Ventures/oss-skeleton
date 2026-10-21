@@ -245,6 +245,21 @@ so a project that fills its targets in starts being gated with no edit to the
 workflow. Its toolchain is rendered
 from `.skeleton/project.json`'s `base` and `gate` profiles.
 
+**In CI the guard suites run once, in the `make harness` job.** The `make all`
+job (each `gate-shard` leg too) sets `SKELETON_HARNESS_JOB=1`, and the
+`harness` target, reached through `harness-linux` or named in `PARALLEL`, then
+prints that it is handed off and runs nothing: the required `make harness` job
+runs it for the same commit on the same runner label, so a project's PR no
+longer pays for the suites twice. Only that exact value inside GitHub Actions
+(`GITHUB_ACTIONS=true`, which no step can rewrite) hands it off, so a local or
+Maestro `make all` still runs it. `workflows.test.sh` keeps the hand-off safe:
+the `harness` job takes no `if`, `needs` or `continue-on-error`, and
+`SKELETON_HARNESS_JOB` appears nowhere in `gate.yml` but the one hand-off step.
+The price: in CI the suites run under the runner's own `python3`, never under
+an interpreter the project's toolchain sets up, and a branch protection that
+requires `make all` without `make harness` (against `docs/guards.md` § Branch
+protection) gates no harness at all.
+
 **A slow gate splits into shards.** Each shard is a
 named list of `PARALLEL`'s targets, and `gate.yml` runs one matrix leg per
 shard with `make gate-shard`. The

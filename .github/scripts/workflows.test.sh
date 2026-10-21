@@ -34,6 +34,10 @@ SECRET_USE = re.compile(r"(?<![\w.-])secrets\b\s*(?:\.\s*([\w-]+)|\[\s*(['\"])([
 GITHUB_TOKEN_USE = re.compile(r"(?<![\w.-])github\b\s*(?:\.\s*token\b|\[\s*(['\"])token\1\s*\]|(?![\s.\[]))", re.I)
 READY_IF = "steps.targets.outputs.filled == 'true'"
 GATE_READY_BRANCH = "if not_ready=$(make -s gate-ready 2>&1); then"
+HARNESS_JOB_KEYS = {"name", "runs-on", "steps", "timeout-minutes"}
+HAND_OFF_VAR = "SKELETON_HARNESS_JOB"
+HAND_OFF_STEP = {"if": "steps.targets.outputs.filled == 'true'", "name": "Leave the harness to the make harness job",
+                 "run": 'echo "SKELETON_HARNESS_JOB=1" >> "$GITHUB_ENV"'}
 READ_VERIFIER = "bash .github/scripts/verify-action-pins.sh --require-resolution"
 RUNNERS = {"ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04-arm"}
 UNSHARDED_JOBS = {"harness", "gate", "action-pins"}
@@ -154,9 +158,8 @@ def gate_problems(path, pin_tags=None):
     pip = [s for s in every if re.search(r"(?:-m\s*|(?<![\w-]))pip3?(?![\w-])", str(s.get("run", "")))]
     if not pip or any(norm(s.get("working-directory", "")) != "${{ runner.temp }}" for s in pip):
         bad.append("a pip install does not run from runner.temp")
-    if not any(norm(s.get("run", "")) == "make harness" and not {"if", "continue-on-error"} & set(s)
-               for s in steps(jobs.get("harness"))):
-        bad.append("the harness job has no step running exactly `make harness`")
+    bad.extend(harness_problems(jobs.get("harness")))
+    bad.extend(hand_off_problems(wf, jobs))
     leg = jobs.get("gate-shard" if sharded else "gate")
     final = "make gate-shard" if sharded else "make all"
     gate_steps = steps(leg)
@@ -176,6 +179,28 @@ def gate_problems(path, pin_tags=None):
     if sharded:
         bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full))
     return bad
+
+def harness_problems(job):
+    """The required `make harness` job always runs it: gate.yml's make all job hands the harness to it
+    (SKELETON_HARNESS_JOB), so nothing may let this job report green without running every step."""
+    bad = []
+    # Allowlisted, never denylisted: a job-level if, needs or continue-on-error lets the job report green
+    # without running its steps.
+    if not isinstance(job, dict) or not set(job) <= HARNESS_JOB_KEYS:
+        bad.append("the harness job carries a key beyond %s" % ", ".join(sorted(HARNESS_JOB_KEYS)))
+    if not any(norm(s.get("run", "")) == "make harness" and not {"if", "continue-on-error"} & set(s) for s in steps(job)):
+        bad.append("the harness job has no step running exactly `make harness`")
+    return bad
+
+def hand_off_problems(wf, jobs):
+    """SKELETON_HARNESS_JOB appears only in the make all job's one hand-off step: in any other scope GitHub
+    merges into a job (workflow env, job env, another step, a GITHUB_ENV write) it can reach the harness job."""
+    elsewhere = [{k: v for k, v in wf.items() if k != "jobs"}]
+    for job_id, job in jobs.items():
+        job = job if isinstance(job, dict) else {}
+        elsewhere.append({k: v for k, v in job.items() if k != "steps"})
+        elsewhere += [s for s in steps(job) if not (job_id in ("gate", "gate-shard") and s == HAND_OFF_STEP)]
+    return ["%s is named outside the make all job's hand-off step" % HAND_OFF_VAR] if HAND_OFF_VAR in json.dumps(elsewhere) else []
 
 def packages_problems(jobs, leg_name, holders):
     """`packages_token`: the verdict job reads packages if and only if one of its steps, before the
@@ -287,6 +312,8 @@ P_ORDER = "`make -s gate-ready` does not precede `make all`"
 P_TARGETS = "the `targets` step does not branch on the exit status of `make -s gate-ready`"
 P_READY_IF = "`make all` does not run under the readiness condition"
 P_HARNESS = "the harness job has no step running exactly `make harness`"
+P_HARNESS_JOB = "the harness job carries a key beyond"
+P_HAND_OFF = "SKELETON_HARNESS_JOB is named outside the make all job's hand-off step"
 P_AGG = "the gate aggregator is not named make all, needing gate-shard, under if: ${{ always() }}"
 P_AGG_FAIL = "the gate aggregator does not fail unless every shard succeeded, reading the result through env"
 P_MATRIX = "the gate-shard matrix is not fail-fast: false over an include of uniquely named shards, each with targets"
@@ -350,6 +377,15 @@ MUTANTS = {
     "the harness step deleted": (HARNESS_RUN, "", P_HARNESS),
     "the harness step replaced by run: true": (HARNESS_RUN, "      - run: 'true'\n", P_HARNESS),
     "the harness step made optional": (HARNESS_RUN, HARNESS_RUN + "        continue-on-error: true\n", P_HARNESS),
+    "a job-level if on the harness job": ("    name: make harness\n", "    name: make harness\n    if: github.event_name == 'push'\n", P_HARNESS_JOB),
+    "a job-level continue-on-error on the harness job": ("    name: make harness\n", "    name: make harness\n    continue-on-error: true\n", P_HARNESS_JOB),
+    "the harness job needing another": ("    name: make harness\n", "    name: make harness\n    needs: action-pins\n", P_HARNESS_JOB),
+    "the harness job as a matrix": ("    name: make harness\n", "    name: make harness\n    strategy:\n      matrix:\n        x: [a]\n", P_HARNESS_JOB),
+    "the harness job handing its harness away": (HARNESS_RUN, HARNESS_RUN + "        env:\n          SKELETON_HARNESS_JOB: '1'\n", P_HAND_OFF),
+    "the hand-off in workflow env": ("permissions:\n  contents: read\n", "permissions:\n  contents: read\nenv:\n  SKELETON_HARNESS_JOB: '1'\n", P_HAND_OFF),
+    "the hand-off in the harness job's env": ("    name: make harness\n", "    name: make harness\n    env:\n      SKELETON_HARNESS_JOB: '1'\n", P_HAND_OFF),
+    "the hand-off step made unconditional": ("      - if: steps.targets.outputs.filled == 'true'\n        name: Leave the harness", "      - name: Leave the harness", P_HAND_OFF),
+    "the harness job setting the hand-off through GITHUB_ENV": (HARNESS_RUN, '      - run: echo "SKELETON_HARNESS_JOB=1" >> "$GITHUB_ENV"\n' + HARNESS_RUN, P_HAND_OFF),
     "make all before the readiness step": ("      - id: targets\n", "      - run: make all\n      - id: targets\n", P_ORDER),
     "make all with no readiness if": (GATE_TAIL, "      - run: make all\n", P_READY_IF),
     "make all under if: true": (GATE_TAIL, "      - if: true\n        run: make all\n", P_READY_IF),
@@ -389,6 +425,8 @@ check(not gate_problems(mutant("node5-off", *in_gate(uses_step("actions/setup-no
       'actions/setup-node v5 with package-manager-cache: "false" passes')
 check(not gate_problems(mutant("uv-off", *in_gate(uses_step("astral-sh/setup-uv", "v6.0.0", '        with:\n          enable-cache: "false"\n')))),
       'astral-sh/setup-uv with enable-cache: "false" passes')
+check(not gate_problems(mutant("harness-timeout", "    name: make harness\n", "    name: make harness\n    timeout-minutes: 30\n")),
+      "a harness job with a timeout-minutes passes")
 check(not gate_problems(mutant("harness-step-env", HARNESS_RUN, HARNESS_RUN + "        env:\n          CI: '1'\n")),
       "an ordinary env on the harness step passes")
 check(not gate_problems(mutant("harness-github-event", HARNESS_RUN, HARNESS_RUN + "        env:\n          E: ${{ github.event_name }}\n")),
@@ -460,10 +498,10 @@ def check_render(label, cfg, rendered):
     gsteps = steps(jobs_of(load(rendered)).get("gate")) if rendered.exists() else []
     ids = [s.get("id") for s in gsteps]
     t = ids.index("targets") if "targets" in ids else -1
-    pyi = next((i for i, s in enumerate(gsteps) if "pip install" in str(s.get("run", "")) and "pyyaml" in str(s.get("run", ""))), -1)
-    between = gsteps[t + 1:pyi] if 0 <= t < pyi else None
+    flag = next((i for i, s in enumerate(gsteps) if s.get("name") == "Leave the harness to the make harness job"), -1)
+    between = gsteps[t + 1:flag] if 0 <= t < flag else None
     check(between is not None and [s.get("name") for s in between] == [s.get("name") for s in configured],
-          "%s: the generated toolchain steps sit in the gate job after `targets` and before the PyYAML install, in profile order" % label)
+          "%s: the generated toolchain steps sit in the gate job after `targets` and before the harness hand-off, in profile order" % label)
     check(between is not None and between == [expected_step(s) for s in configured],
           "%s: every generated toolchain step equals what its profile step renders to, field for field, under the readiness if:" % label)
     check(rendered.exists() and not gate_problems(rendered, pins),
@@ -581,7 +619,8 @@ SHARD_MUTANTS = {
     "a runner label outside the allowed four": ("runs-on: ubuntu-latest", "runs-on: self-hosted", P_RUNS_ON),
     "a job on another label": ("  gate:\n    name: make all\n    needs: gate-shard\n    if: ${{ always() }}\n    runs-on: ubuntu-latest", "  gate:\n    name: make all\n    needs: gate-shard\n    if: ${{ always() }}\n    runs-on: ubuntu-24.04", P_RUNS_ON),
     "the token on a leg": ("      - id: targets\n", "      - run: echo\n        env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n      - id: targets\n", P_HOLDER),
-    "a leg pip step in the checkout dir": ("        working-directory: ${{ runner.temp }}\n      - if: steps.targets", "      - if: steps.targets", P_PIP),
+    "a leg pip step in the checkout dir": ("      - if: steps.targets.outputs.filled == 'true'\n        name: Leave the harness",
+                                           "      - run: python3 -m pip install pyyaml\n      - if: steps.targets.outputs.filled == 'true'\n        name: Leave the harness", P_PIP),
 }
 print("the sharded gate.yml, each mutant must produce its own problem")
 for name, (old, new, want, *tags) in SHARD_MUTANTS.items():

@@ -86,20 +86,13 @@ jobs:
       # the `if:` below's condition — actions/setup-node,
       # actions/setup-python, hashicorp/setup-terraform, … at the versions
       # the project pins, not the runner's defaults.
-      # After the toolchain setup, not before: `actions/setup-python` changes
-      # which `python3` later steps resolve to, so installing here targets the
-      # interpreter `make all` (via `harness-linux` in its PARALLEL) actually runs
-      # under. Installed before it, on a project whose toolchain above sets
-      # up Python, PyYAML lands in the interpreter setup-python just
-      # replaced and `import yaml` fails again under the one that replaced it.
       - if: steps.targets.outputs.filled == 'true'
-        run: |
-          python3 -m pip install --quiet --disable-pip-version-check pyyaml
-          # ruff in a directory of its own: the project's toolchain may have installed
-          # another ruff version, and the project's make targets must still find that one.
-          python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
-          echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
-        working-directory: ${{ runner.temp }}
+        name: Leave the harness to the make harness job
+        run: echo "SKELETON_HARNESS_JOB=1" >> "$GITHUB_ENV"
+      # The harness job runs `make harness` for this same commit on this same
+      # runner label, so the `harness` target, reached through harness-linux
+      # or named in PARALLEL, does not run it twice here (skeleton.mk), and
+      # this job installs nothing for it (no PyYAML, no ruff).
       - if: steps.targets.outputs.filled == 'true'
         run: make all
 

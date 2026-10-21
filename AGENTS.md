@@ -309,7 +309,7 @@ never report a fix whose gate you did not run.
 
 **`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** On this skeleton `make all` is red on its placeholders, and a commit is authorised when `harness-linux` inside it is green. **Where `make all` cannot run** — a Mac with no Docker — do not commit: tell the human.
 
-**CI calls `make all` too**, never a re-listing of its steps; shards partition `PARALLEL` exactly (`docs/sync.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
+**CI calls `make all` too**, never a re-listing of its steps, and hands the guard suites to its required `make harness` job; shards partition `PARALLEL` exactly (`docs/sync.md` § Runners and shards). It does not live in a Git hook: if discipline fails, the fix is a CI job that blocks the merge.
 
 <!-- module:tdd -->
 
