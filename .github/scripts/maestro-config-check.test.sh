@@ -124,7 +124,7 @@ if bash "$HERE/is-skeleton" "$ROOT"; then
 fi
 
 d=$(fixture shipped)
-cp "$ROOT/.github/agent-migrations" "$d/.github/agent-migrations"
+cp "$ROOT/.skeleton/seeded/agent-migrations" "$d/.github/agent-migrations"
 py -c '
 import sys, yaml
 p = sys.argv[1]; c = yaml.safe_load(open(p))
