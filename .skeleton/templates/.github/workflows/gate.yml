@@ -96,6 +96,37 @@ jobs:
       # oss-skeleton:insert gate-run
   # oss-skeleton:insert gate-aggregate
 
+  # The tests a pull request adds or changes, re-run FLAKE_RUNS times (`make
+  # flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs
+  # is caught before it reaches main. Pull requests only, and never a required
+  # check. One job whatever the gate's shards: it runs only the changed tests.
+  # fetch-depth 2 holds the merge commit GitHub tests and its first parent, the
+  # base branch's tip, so HEAD^1 is the pull request's base. No token: it is no
+  # verdict job, and its toolchain renders without the packages token.
+  flake-check:
+    name: flake check
+    if: github.event_name == 'pull_request'
+    # oss-skeleton:insert runs-on
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: targets
+        name: Is the flake check filled in?
+        run: |
+          # `make flake-ready` says whether the project's `test-changed` is filled
+          # in; a project synced before it existed has none, and skips here.
+          if not_ready=$(make -s flake-ready 2>&1); then
+            echo "filled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "filled=false" >> "$GITHUB_OUTPUT"
+            echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # oss-skeleton:insert toolchain-flake
+      - if: steps.targets.outputs.filled == 'true'
+        run: make flake-check BASE="$(git rev-parse HEAD^1)"
+
   # Every third-party action is pinned to a commit SHA, and the `# <tag>`
   # comment beside it must resolve to that SHA — a comment nobody checks is
   # decoration, and an attacker SHA beside a reassuring `# v7.0.1` reads as

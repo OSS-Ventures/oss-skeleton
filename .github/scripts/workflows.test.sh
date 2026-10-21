@@ -40,8 +40,14 @@ HAND_OFF_STEP = {"if": "steps.targets.outputs.filled == 'true'", "name": "Leave 
                  "run": 'echo "SKELETON_HARNESS_JOB=1" >> "$GITHUB_ENV"'}
 READ_VERIFIER = "bash .github/scripts/verify-action-pins.sh --require-resolution"
 RUNNERS = {"ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04-arm"}
-UNSHARDED_JOBS = {"harness", "gate", "action-pins"}
-SHARDED_JOBS = {"harness", "gate-shard", "gate", "action-pins"}
+UNSHARDED_JOBS = {"harness", "gate", "action-pins", "flake-check"}
+SHARDED_JOBS = {"harness", "gate-shard", "gate", "action-pins", "flake-check"}
+# The flake check: pull requests only, never required, one job whatever the shards (no matrix, no needs),
+# no token, the changed tests re-run last under its own readiness step (docs/pipeline.md § Gate).
+FLAKE_JOB_KEYS = {"name", "if", "runs-on", "steps", "timeout-minutes"}
+FLAKE_IF = "github.event_name == 'pull_request'"
+FLAKE_READY_BRANCH = "if not_ready=$(make -s flake-ready 2>&1); then"
+FLAKE_RUN = 'make flake-check BASE="$(git rev-parse HEAD^1)"'
 LEG_ENV = {"SKELETON_GATE_TARGETS": "${{ matrix.targets }}"}
 AGGREGATE_ENV = {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"}
 AGGREGATE_BRANCH = 'if [ "$SHARDS_RESULT" != success ]; then'
@@ -135,7 +141,7 @@ def gate_problems(path, pin_tags=None):
             n != leg_name or jobs[n]["permissions"] != PACKAGES_PERMISSIONS for n in widened):
         bad.append("permissions are not contents: read, or a job widens them")
     if set(jobs) not in (UNSHARDED_JOBS, SHARDED_JOBS):
-        bad.append("jobs are not exactly harness, gate and action-pins, or harness, gate-shard, gate and action-pins")
+        bad.append("jobs are not exactly harness, gate, action-pins and flake-check, or harness, gate-shard, gate, action-pins and flake-check")
     labels = {str((j or {}).get("runs-on")) for j in jobs.values()}
     if len(labels) != 1 or not labels <= RUNNERS:
         bad.append("the jobs do not all run on one GitHub-hosted runner label of ubuntu-latest, ubuntu-24.04, ubuntu-22.04 and ubuntu-24.04-arm")
@@ -178,6 +184,34 @@ def gate_problems(path, pin_tags=None):
             bad.append("the gate job caches (%s)" % why)
     if sharded:
         bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full))
+    bad.extend(flake_problems(jobs.get("flake-check"), pin_tags))
+    return bad
+
+def flake_problems(job, pin_tags):
+    """The flake check job: named `flake check`, on pull requests only, never more than one run (no
+    strategy, no needs: an allowlist of keys), a checkout of depth 2 so HEAD^1 is the base, no token,
+    no cache, and `make flake-check` last, under the readiness condition `make -s flake-ready` sets."""
+    if not isinstance(job, dict):
+        return []  # its absence is the job set's problem
+    bad = []
+    if not set(job) <= FLAKE_JOB_KEYS or job.get("name") != "flake check" or job.get("if") != FLAKE_IF:
+        bad.append("the flake check job is not named flake check, on pull requests only, with no key beyond %s"
+                   % ", ".join(sorted(FLAKE_JOB_KEYS)))
+    fsteps = steps(job)
+    first = fsteps[0] if fsteps else {}
+    if not (str(first.get("uses", "")).startswith("actions/checkout@") and (first.get("with") or {}).get("fetch-depth") == 2):
+        bad.append("the flake check job does not open with a checkout of fetch-depth 2")
+    runs = [norm(s.get("run", "")) for s in fsteps]
+    targets = [i for i, s in enumerate(fsteps) if s.get("id") == "targets"]
+    if not (len(targets) == 1 and FLAKE_READY_BRANCH in runs[targets[0]] and runs and runs[-1] == FLAKE_RUN
+            and runs.count(FLAKE_RUN) == 1 and fsteps[-1].get("if") == READY_IF and targets[0] < len(fsteps) - 1):
+        bad.append("the flake check job does not run `make flake-check` last, under the readiness condition `make -s flake-ready` sets")
+    if any(secret_names(s) or holds_token(s) for s in fsteps):
+        bad.append("the flake check job holds a token")
+    for st in fsteps:
+        why = step_cache(st, pin_tags)
+        if why:
+            bad.append("the flake check job caches (%s)" % why)
     return bad
 
 def harness_problems(job):
@@ -320,7 +354,11 @@ P_CONCURRENCY = "declares a concurrency group"
 P_CHECKOUT = "a checkout persists credentials"
 P_PINNED = "an action is not pinned to a commit SHA"
 P_PERMISSIONS = "permissions are not contents: read, or a job widens them"
-P_JOBS = "jobs are not exactly harness, gate and action-pins, or harness, gate-shard, gate and action-pins"
+P_JOBS = "jobs are not exactly harness, gate, action-pins and flake-check, or harness, gate-shard, gate, action-pins and flake-check"
+P_FLAKE_JOB = "the flake check job is not named flake check, on pull requests only"
+P_FLAKE_DEPTH = "the flake check job does not open with a checkout of fetch-depth 2"
+P_FLAKE_RUN = "the flake check job does not run `make flake-check` last"
+P_FLAKE_TOKEN = "the flake check job holds a token"
 P_SECRET = "a secret other than GITHUB_TOKEN is referenced"
 P_HOLDER = "the token is not held by exactly the action-pin verifier step"
 P_SCOPE = "the token is set at job or workflow scope"
@@ -421,6 +459,28 @@ MUTANTS = {
         "with keys differing only by case",),
 }
 
+FLAKE_HEAD = "  flake-check:\n    name: flake check\n    if: github.event_name == 'pull_request'\n"
+FLAKE_TAIL = "      - if: steps.targets.outputs.filled == 'true'\n        run: make flake-check BASE=\"$(git rev-parse HEAD^1)\"\n"
+FLAKE_BLOCK = GATE_TEXT[GATE_TEXT.index("  flake-check:\n"):GATE_TEXT.index("\n  # Every third-party action") + 1]
+MUTANTS.update({
+    "the flake job on push too": (FLAKE_HEAD, FLAKE_HEAD.replace("    if: github.event_name == 'pull_request'\n", ""), P_FLAKE_JOB),
+    "the flake job on every event": (FLAKE_HEAD, FLAKE_HEAD.replace("github.event_name == 'pull_request'", "always()"), P_FLAKE_JOB),
+    "the flake job named make all": (FLAKE_HEAD, FLAKE_HEAD.replace("name: flake check", "name: make all"), P_FLAKE_JOB),
+    "the flake job as a matrix": (FLAKE_HEAD, FLAKE_HEAD + "    strategy:\n      matrix:\n        shard: [a, b]\n", P_FLAKE_JOB),
+    "the flake job needing the gate": (FLAKE_HEAD, FLAKE_HEAD + "    needs: gate\n", P_FLAKE_JOB),
+    "the flake job made optional": (FLAKE_HEAD, FLAKE_HEAD + "    continue-on-error: true\n", P_FLAKE_JOB),
+    "the flake job reading packages": (FLAKE_HEAD, FLAKE_HEAD + "    permissions:\n      contents: read\n      packages: read\n", P_PERMISSIONS),
+    "a shallow flake checkout": ("          fetch-depth: 2\n", "", P_FLAKE_DEPTH),
+    "flake-check without the readiness if": (FLAKE_TAIL, '      - run: make flake-check BASE="$(git rev-parse HEAD^1)"\n', P_FLAKE_RUN),
+    "the flake readiness test replaced by if true": (FLAKE_READY_BRANCH, "if true; then", P_FLAKE_RUN),
+    "flake-check not the last step": (FLAKE_TAIL, FLAKE_TAIL + "      - run: echo done\n", P_FLAKE_RUN),
+    "flake-check with no BASE": (FLAKE_TAIL, FLAKE_TAIL.replace(' BASE="$(git rev-parse HEAD^1)"', ""), P_FLAKE_RUN),
+    "the token on the flake step": (FLAKE_TAIL, FLAKE_TAIL + TOKEN_ENV, P_FLAKE_TOKEN),
+    "a cache in the flake job": (FLAKE_TAIL, uses_step("actions/cache", "v4.0.0", "        with:\n          path: x\n          key: y\n") + FLAKE_TAIL,
+                                 "the flake check job caches (uses actions/cache@"),
+    "the flake job deleted": (FLAKE_BLOCK, "", P_JOBS),
+})
+
 print("gate.yml structure, on the real file")
 real = gate_problems(GATE)
 check(not real, "the checked-in gate.yml passes every structural check (%s)" % "; ".join(real or ["none"]))
@@ -444,6 +504,10 @@ check(not gate_problems(mutant("uv-off", *in_gate(uses_step("astral-sh/setup-uv"
       'astral-sh/setup-uv with enable-cache: "false" passes')
 check(not gate_problems(mutant("harness-timeout", "    name: make harness\n", "    name: make harness\n    timeout-minutes: 30\n")),
       "a harness job with a timeout-minutes passes")
+check(not gate_problems(mutant("flake-timeout", FLAKE_HEAD, FLAKE_HEAD + "    timeout-minutes: 30\n")),
+      "a flake check job with a timeout-minutes passes")
+check("flake check" not in REQUIRED_NAMES and "flake-check" not in REQUIRED_JOBS,
+      "the flake check is never a name a branch protection requires")
 check(not gate_problems(mutant("harness-step-env", HARNESS_RUN, HARNESS_RUN + "        env:\n          CI: '1'\n")),
       "an ordinary env on the harness step passes")
 check(not gate_problems(mutant("harness-github-event", HARNESS_RUN, HARNESS_RUN + "        env:\n          E: ${{ github.event_name }}\n")),
@@ -532,7 +596,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["runs-on", "gate-head", "runs-on", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on"]
+SLOT_ORDER = ["runs-on", "gate-head", "runs-on", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on", "toolchain-flake", "runs-on"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -576,6 +640,12 @@ check([s["name"] for s in tool] == ["Set up Node", "Install dependencies", "Inst
       "every leg installs the base then the gate profile, under the readiness condition, so an unfilled gate skips them")
 check(sjobs["gate-shard"]["strategy"]["matrix"]["include"] == [{"shard": "web", "targets": "lint types"}, {"shard": "api", "targets": "coverage"}],
       "the matrix carries each shard's literal target string, in the project.json's order")
+fjob = sjobs.get("flake-check") or {}
+check(SHARDED_TEXT.count("\n  flake-check:\n") == 1 and "strategy" not in fjob and "needs" not in fjob
+      and norm(steps(fjob)[-1].get("run", "")) == FLAKE_RUN if steps(fjob) else False,
+      "sharded: the flake check is one job, no matrix and no needs, running make flake-check once whatever the shards")
+check([s.get("name") for s in steps(fjob) if s.get("if") == READY_IF and "name" in s] == ["Set up Node", "Install dependencies", "Install gate tools"],
+      "sharded: the flake check installs the gate's own toolchain, under its readiness condition")
 check(not name_problems(wfdir), "the names make all, make harness and action pins each name one job in .github/workflows (%s)" % "; ".join(name_problems(wfdir)))
 dup = TMP / "names"
 dup.mkdir()
@@ -700,6 +770,9 @@ for shape, shards in (("unsharded", None), ("sharded", [{"name": "web", "targets
     text = rendered.read_text()
     check(text.count(GRANT) == 1 and text.count(TOKEN_LINES) == 1,
           "packages_token, %s: one job reads packages and one step holds the token" % shape)
+    flake_install = [st for st in steps(jobs_of(load(rendered)).get("flake-check")) if st.get("name") == "Install dependencies"]
+    check(len(flake_install) == 1 and "env" not in flake_install[0],
+          "packages_token, %s: the flake check runs the install step without the token" % shape)
     final = "        run: make gate-shard\n" if shards else "        run: make all\n"
     leg = "gate-shard" if shards else "gate"
     def packages_mutant(name, old, new):

@@ -267,6 +267,10 @@ green). Why each rule has this shape: `docs/pipeline.md` § TDD.
     machine is.
   - **Benchmarks are opt-in.** A benchmark lives in its own make target, never in
     `PARALLEL`, so `make all` never runs it; it runs when someone asks for it.
+  - **New or changed tests are re-run in CI.** The `flake check` job of the
+    rendered gate runs `make flake-check`, which re-runs the test files a pull
+    request adds or changes (`make test-changed`) `FLAKE_RUNS` times, 3 by default
+    (`docs/pipeline.md` § Gate).
   - **A flake on `main` is a bug, fixed the same day.** Whoever sees `main` red on a
     test that passes on a re-run opens the issue that day, naming the test and the
     failing run; the fix is that day's work.
@@ -276,6 +280,9 @@ green). Why each rule has this shape: `docs/pipeline.md` § TDD.
     comment on the same line, `t.Skip("quarantine: #123")`), so a search for
     `quarantine: #` lists every one. It leaves when the fix lands, or when the test
     is deleted and its issue closed; never otherwise.
+  - **What the skeleton enforces.** Only the re-run is enforced, by the CI job.
+    The rest, the clock, the benchmarks, the same-day issue and the quarantine, is
+    policy a reviewer holds you to.
 - **Structure and names.** Arrange-Act-Assert, and name a test for the behavior it
   pins (`returns empty array when no rows match`), never for the function under
   test (`test getRows`): the name is what a failure report shows first.

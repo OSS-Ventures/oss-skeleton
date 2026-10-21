@@ -76,7 +76,7 @@
     },
     "tdd": {
       "rev": 2,
-      "meaning": "4a1bc410b9cc12b2f0163092e6ea6c6194c5d5735e2ed8cdcc23a30e000f87b3",
+      "meaning": "f216c7120578e675711aed60ac97ff288dc1165c6150a2c54e0e9fc6585cb9d4",
       "name_fr": "TDD et couverture 80 %",
       "accroche": "le test d'abord",
       "c_est_quoi": "le « développement piloté par les tests » (TDD) : on écrit d'abord un test qui échoue, puis le code qui le fait passer. La « couverture » est la part du code exercée par les tests ; ici, au moins 80 %.",
