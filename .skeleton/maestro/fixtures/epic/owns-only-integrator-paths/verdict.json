@@ -8,5 +8,5 @@
   "verdict": "refused",
   "code": "owns_only_integrator_paths",
   "reason": "**Not ready:** `epic #100: lot #101 owns only integrator paths ('docs/api/swagger.json'), which the integrator writes, so it would build nothing; give the lot a path of its own in its '### Owns', or remove it from the epic`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "7179a9f"
+  "maestro": "720a8bf"
 }
