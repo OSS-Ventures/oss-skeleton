@@ -54,6 +54,7 @@ lone_lot_open_epic | maestro-only: depends on the other open epics, which the fi
 lot_blocked | maestro-only
 lot_busy | maestro-only
 lot_closed | maestro-only
+lot_dependency_failed | maestro-only: a run-time skip (a lot it waits on failed to build in the run), never a filed-text refusal
 lot_edited_after_label | maestro-only
 lot_is_pull_request | maestro-only
 lot_marked_blocked_on | maestro-only: filed text; spec-check reads the mark only to warn about a free-text Blocked by, never to skip the lot
