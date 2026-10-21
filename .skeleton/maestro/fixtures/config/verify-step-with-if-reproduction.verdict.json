@@ -1,5 +1,5 @@
 {
   "verdict": "refused",
   "reason": "steps.verify.if_reproduction: the model is fixed (claude-sonnet-5-5); leave it out",
-  "maestro": "7179a9f"
+  "maestro": "720a8bf"
 }
