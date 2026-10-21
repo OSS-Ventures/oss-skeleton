@@ -258,7 +258,9 @@ the `harness` job takes no `if`, `needs` or `continue-on-error`, and
 The price: in CI the suites run under the runner's own `python3`, never under
 an interpreter the project's toolchain sets up, and a branch protection that
 requires `make all` without `make harness` (against `docs/guards.md` § Branch
-protection) gates no harness at all.
+protection) gates no harness at all, and so does a Maestro merge queue whose
+`merge.required_checks` lists `make all` or a `gate-shard` leg without `make
+harness`, which `maestro-config-check` refuses (`docs/agent-loop.md`).
 
 **A slow gate splits into shards.** Each shard is a
 named list of `PARALLEL`'s targets, and `gate.yml` runs one matrix leg per

@@ -53,6 +53,9 @@ What is checked:
     configures, parsed by agent-migration-check's own parser; the checksum
     and append files covered by none; each entry covered by a write_paths
     entry under the boundary's match_write (root-anchored, as Maestro's MatchPath).
+  * merge.required_checks, in queue mode: naming `make all` or a
+    `gate-shard (<name>)` leg means naming `make harness` too, since those
+    jobs leave the guard suites to it in CI.
   * publish_checks: the renumber, then the migration check, first and in that
     order, at most four in all. Both are no-ops while agent-migrations
     configures nothing, provided the refs Maestro passes are consistent: the
@@ -409,6 +412,20 @@ def check_publish(checks, problems):
                         % (len(checks), MAX_PUBLISH_CHECKS))
 
 
+def check_merge(merge, problems):
+    """A queue that requires a check of gate.yml's make all job (`make all`, or a `gate-shard (<name>)` leg)
+    requires its `make harness` too: in CI those jobs hand the guard suites to that one (docs/pipeline.md
+    § Gate), so without it nothing gates them. Names compare exactly, as Maestro's queue matches them."""
+    if not isinstance(merge, dict) or merge.get("mode") != "queue" or not isinstance(merge.get("required_checks"), list):
+        return
+    names = [str(c) for c in merge["required_checks"]]
+    handed = [n for n in names if n == "make all" or n.startswith("gate-shard (")]
+    if handed and "make harness" not in names:
+        problems.append("merge.required_checks names %s but not `make harness`: that job leaves the guard suites "
+                        "to gate.yml's make harness job, so the queue would land a PR they never gated"
+                        % ", ".join("`%s`" % n for n in handed))
+
+
 # What Maestro's OwnedPathProblem refuses in an epic path, braces included —
 # wider than GLOB_CHARS, which the deny and allowlist checks keep as is.
 INTEGRATOR_REFUSED = set("*?[]{}`\\")
@@ -484,6 +501,7 @@ def problems_of(config):
         check_globs(key, entries, problems)
     check_add_only(add_only, write, problems)
     check_publish(string_list(config, "publish_checks"), problems)
+    check_merge(config.get("merge"), problems)
     check_epic(config.get("epic"), problems)
     return problems
 
