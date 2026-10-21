@@ -21,7 +21,10 @@ jobs:
     # oss-skeleton:insert runs-on
     steps:
       - id: targets
-        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+        run: |
+          not_ready=
+          # oss-skeleton:insert flake-packages-skip
+          echo "filled=true" >> "$GITHUB_OUTPUT"
       # oss-skeleton:insert toolchain-flake
 
   last:

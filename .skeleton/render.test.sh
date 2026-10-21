@@ -546,6 +546,10 @@ for name, verdict in (("packages", "gate"), ("packages-shards", "gate-shard")):
     flake_install = [st for st in pk["flake"]["steps"] if st.get("name") == "Install dependencies"]
     expect(len(flake_install) == 1 and "env" not in flake_install[0] and "permissions" not in pk["flake"],
            "%s: toolchain-flake renders the packages_token step without the token, and the job reads no packages" % name)
+    expect('not_ready="private packages need a token this job never holds"' in pk["flake"]["steps"][0]["run"],
+           "%s: flake-packages-skip makes the flake readiness skip, naming why" % name)
+expect(all("private packages" not in st.get("run", "") for st in jobs("node")["flake"]["steps"]),
+       "no packages_token: flake-packages-skip renders nothing")
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; esac

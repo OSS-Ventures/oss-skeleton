@@ -51,7 +51,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: targets
-        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+        run: |
+          not_ready=
+          echo "filled=true" >> "$GITHUB_OUTPUT"
       - name: "Say \"hi\" \\ to: #all - [x] {y} & *z !tag %p @q `bq` 'single' é ≥"
         if: "steps.targets.outputs.filled == 'true'"
         uses: some-org/some.action/sub-dir@0123456789abcdef0123456789abcdef01234567 # v1.2.3-rc.1+build

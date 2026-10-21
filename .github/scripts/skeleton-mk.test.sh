@@ -1073,6 +1073,18 @@ rm -f "$TMP/fl_ok"/runs "$TMP/fl_ok"/seen.*
 INNER_ENV=(FAIL_ON=2); inner "$TMP/fl_ok" flake-check BASE="$MID"; INNER_ENV=()
 check "flake-check: a red run fails it, naming the run, and stops there" \
     '[ "$rc" != 0 ] && grep -q "run 2 of 3 failed" <<<"$out" && [ "$(cat "$TMP/fl_ok/runs")" = 2 ]'
+flake_fixture fl_tdd_off "$REC"
+features_stub "$TMP/fl_tdd_off"; select_modules "$TMP/fl_tdd_off" "$(off_list tdd)"
+inner "$TMP/fl_tdd_off" -s flake-ready
+check "flake-ready: with the tdd module off it refuses, saying so, whatever test-changed holds" \
+    '[ "$rc" != 0 ] && grep -q "module tdd is off" <<<"$out"'
+flake_fixture fl_todo_off '$(call todo,<run the changed tests>)'
+features_stub "$TMP/fl_todo_off"; select_modules "$TMP/fl_todo_off" "$(off_list tdd)"
+inner "$TMP/fl_todo_off" doctor
+check "doctor: with the tdd module off a placeholder test-changed prints no flake line" '! grep -q "flake check" <<<"$out"'
+select_modules "$TMP/fl_tdd_off" "$ALL_ON"
+inner "$TMP/fl_tdd_off" -s flake-ready
+check "flake-ready: the same filled test-changed with tdd on is ready (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
 check "flake-check and flake-ready are never gate targets" '! grep -q "^PARALLEL.*flake" "$ROOT/Makefile"'
 
 echo "skeleton-mk: $passed passed, $failed failed"

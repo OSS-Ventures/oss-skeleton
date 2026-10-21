@@ -21,7 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - id: targets
-        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+        run: |
+          not_ready=
+          echo "filled=true" >> "$GITHUB_OUTPUT"
 
   last:
     runs-on: ubuntu-latest

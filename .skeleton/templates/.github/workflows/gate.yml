@@ -102,7 +102,7 @@ jobs:
   # check. One job whatever the gate's shards: it runs only the changed tests.
   # fetch-depth 2 holds the merge commit GitHub tests and its first parent, the
   # base branch's tip, so HEAD^1 is the pull request's base. No token: it is no
-  # verdict job, and its toolchain renders without the packages token.
+  # verdict job, so a project installing private packages skips it.
   flake-check:
     name: flake check
     if: github.event_name == 'pull_request'
@@ -116,8 +116,12 @@ jobs:
         name: Is the flake check filled in?
         run: |
           # `make flake-ready` says whether the project's `test-changed` is filled
-          # in; a project synced before it existed has none, and skips here.
-          if not_ready=$(make -s flake-ready 2>&1); then
+          # in; a project synced before it existed has none, and skips here. A
+          # project installing private packages skips too: this job never holds
+          # the token, so its install could only fail.
+          not_ready=
+          # oss-skeleton:insert flake-packages-skip
+          if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then
             echo "filled=true" >> "$GITHUB_OUTPUT"
           else
             echo "filled=false" >> "$GITHUB_OUTPUT"

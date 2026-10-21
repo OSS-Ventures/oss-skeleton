@@ -261,8 +261,9 @@ may ask for it with `"packages_token": true`:
 The renderer then writes `env: GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}`
 on that step and nowhere else, and `permissions: {contents: read, packages: read}`
 on the gate job — on each `gate-shard` leg when sharded, never on another job
-(`render_gate.py`); the `flake check` job renders the same step without the
-token, so a private-package install fails there alone. `workflows.test.sh` accepts that widening and nothing near
+(`render_gate.py`); the `flake check` job never holds it, so with such a step
+it skips, its summary line saying "private packages need a token this job never
+holds" (`docs/pipeline.md` § Gate). `workflows.test.sh` accepts that widening and nothing near
 it: the grant without the step, the step without the grant, a second holder,
 another env key, `packages: write`, or the step after the gate's last run.
 

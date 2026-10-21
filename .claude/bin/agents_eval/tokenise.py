@@ -89,9 +89,32 @@ def _argv(seg, out):
     out.append(seg)
 
 
+class Redir(str):
+    """An unquoted output redirect operator, its own word: `>`, `>>`, `>|`, `&>`, `&>>`, an fd before any of them
+    (`2>`), and a trailing `&` for a duplication (`>&`, `2>&`), whose next word is a descriptor or, for `>&`, a file.
+    The word after it is its target. A quoted or escaped `>` is never one: it stays in its word, an argument."""
+
+
+def _redirect(s, i, word):
+    """The operator starting at s[i] (`>`, or `&` before `>`), taking a pending all-digit word as its fd ->
+    (Redir, index after, the word left pending)."""
+    op = ""
+    if s[i] == "&":
+        op, i = "&", i + 1
+    elif word is not None and word.isdigit():
+        op, word = word, None
+    op, i = op + ">", i + 1
+    if s[i:i + 1] in (">", "|"):
+        op, i = op + s[i], i + 1
+    if s[i:i + 1] == "&" and not op.startswith("&"):
+        op, i = op + "&", i + 1
+    return Redir(op), i, word
+
+
 def split_commands(s):
     """A shell line -> its simple commands as argv lists, in order. Newline, ; && || | & ( )
-    separate; quotes, `$( )`, backticks, `sh -c` bodies and heredoc bodies are handled."""
+    separate; quotes, `$( )`, backticks, `sh -c` bodies and heredoc bodies are handled. An unquoted output
+    redirect is a Redir word of its own, `>|` included, its target the next word."""
     out, cur, heredocs = [], [], []
     word, i, n = None, 0, len(s)
 
@@ -133,9 +156,10 @@ def split_commands(s):
             for d in heredocs:
                 i = _skip_heredoc(s, i, d)
             heredocs = []
-        elif c == "&" and (s[i - 1:i] == ">" or s[i + 1:i + 2] == ">"):
-            word = (word or "") + c
-            i += 1
+        elif c == ">" or (c == "&" and s[i + 1:i + 2] == ">"):
+            op, i, word = _redirect(s, i, word)
+            end_word()
+            cur.append(op)
         elif c in ";&|()":
             end_seg()
             i += 1

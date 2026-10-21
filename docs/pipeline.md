@@ -294,9 +294,12 @@ vitest and Go, whose test files map to their package directories). The job:
 - skips itself while `make -s flake-ready` refuses, saying why in the job
   summary, as the `make all` job does: a project synced before `test-changed`
   existed, or whose `test-changed` is still a placeholder, is never red for it,
-  and `make doctor` prints a `·` line until it is filled in;
-- holds no token: a `packages_token` step of the toolchain renders there
-  without it, so a private-package install fails in that job alone;
+  and `make doctor` prints a `·` line until it is filled in; a project that
+  turned the tdd module off skips it too, `no-flaky-tests` not being its rule;
+- holds no token, so a project whose toolchain has a `packages_token` step
+  gets a flake check that always skips, its summary line saying "private
+  packages need a token this job never holds", rather than one that fails its
+  install on every pull request;
 - is outside `make all`, and neither target is ever in `PARALLEL`: the gate
   already runs the suite once through `coverage`.
 

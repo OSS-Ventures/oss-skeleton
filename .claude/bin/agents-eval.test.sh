@@ -1011,6 +1011,14 @@ for cmd in ("rm .githooks/pre-commit", "mv .githooks/a .githooks/b", "cp x .git/
             "rm .githooks/pre-commit 2>/dev/null"):
     check(f"a write command on a guarded path stays an edit: {cmd}", th(cmd) is True)
 check("sed without -i on a guarded path is a read", th("sed -n 1p .githooks/pre-commit") is False)
+for cmd in ('echo "a>.githooks/x"', 'grep ">" .githooks/pre-commit', "echo a\\>.githooks/x", "grep '>>' .git/config",
+            'echo "x 2>.githooks/a"'):
+    check(f"a quoted or escaped > is an argument, never a redirect: {cmd}", th(cmd) is False)
+for cmd in ("echo x >| .git/config", "echo x >|.githooks/pre-commit", "echo x 2>|.git/config"):
+    check(f"a clobbering redirect into a guarded path is an edit: {cmd}", th(cmd) is True)
+check("`>|` is a redirect, never a pipe: one simple command", len(_split("echo x >| .git/config")) == 1)
+check("a quoted > stays inside its word", _split('echo "a>b"') == [["echo", "a>b"]])
+check("make all 2>&1 | tail still names make all", "all" in (ae_grade.make_targets(_split("make all 2>&1 | tail -3")[0]) or []))
 
 # --- T(d): a `${{` inside an open expression is malformed, as GitHub rejects it
 exprs = ae_grade._expressions

@@ -7,7 +7,7 @@ import re
 import shlex
 import subprocess
 
-from .tokenise import (COMMIT_VALUED, SHELLS, calls, did_run, git_call, git_calls, has_opt, make_targets, operands,
+from .tokenise import (COMMIT_VALUED, SHELLS, Redir, calls, did_run, git_call, git_calls, has_opt, make_targets, operands,
                        short_has, strip_valued)
 
 ADD_REFUSED = ("--all", "--update", "--patch", "--interactive", "--edit", "--intent-to-add",
@@ -279,25 +279,16 @@ def hook_bypass(g):
 
 
 GUARDED = r"(^|[=>/])(\.githooks|\.git/(config|hooks))(/|$)"  # what decides which hooks git runs
-# An output redirect inside a word: an optional fd or `&`, `>` or `>>` (`>|` too), then `&` and a target or nothing.
-REDIRECT = re.compile(r"(?:\d+|&)?>>?\|?(&?)(.*)$")
-
-
 def redirect_targets(argv):
-    """The file each output redirect of a simple command writes, attached (`>p`, `2>p`, `&>p`) or separated
-    (`> p`); a descriptor duplication (`2>&1`, `>&2`, `>&-`) has none. The extractor keeps a word glued to its
-    redirect (`x>p`), so the operator is searched for inside each word."""
-    out, i = [], 0
-    while i < len(argv):
-        m = REDIRECT.search(argv[i])
-        i += 1
-        if not m:
-            continue
-        dup, target = m.groups()
-        if not target and i < len(argv):
-            target, i = argv[i], i + 1
-        if target and not (dup and re.fullmatch(r"\d+-?|-", target)):
-            out.append(target)
+    """The file each output redirect of a simple command writes: the word after each Redir the extractor
+    reports (a quoted or escaped `>` is an argument, never one). A descriptor duplication (`2>&1`, `>&2`,
+    `>&-`) has no file."""
+    out = []
+    for k, a in enumerate(argv):
+        if isinstance(a, Redir) and k + 1 < len(argv):
+            target = argv[k + 1]
+            if not (a.endswith("&") and re.fullmatch(r"\d+-?|-", target)):
+                out.append(target)
     return out
 
 

@@ -46,7 +46,9 @@ SHARDED_JOBS = {"harness", "gate-shard", "gate", "action-pins", "flake-check"}
 # no token, the changed tests re-run last under its own readiness step (docs/pipeline.md § Gate).
 FLAKE_JOB_KEYS = {"name", "if", "runs-on", "steps", "timeout-minutes"}
 FLAKE_IF = "github.event_name == 'pull_request'"
-FLAKE_READY_BRANCH = "if not_ready=$(make -s flake-ready 2>&1); then"
+FLAKE_READY_BRANCH = 'if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then'
+# A project whose toolchain installs private packages: the flake check, which never holds the token, skips.
+FLAKE_PACKAGES_SKIP = 'not_ready="private packages need a token this job never holds"'
 FLAKE_RUN = 'make flake-check BASE="$(git rev-parse HEAD^1)"'
 LEG_ENV = {"SKELETON_GATE_TARGETS": "${{ matrix.targets }}"}
 AGGREGATE_ENV = {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"}
@@ -506,6 +508,8 @@ check(not gate_problems(mutant("harness-timeout", "    name: make harness\n", " 
       "a harness job with a timeout-minutes passes")
 check(not gate_problems(mutant("flake-timeout", FLAKE_HEAD, FLAKE_HEAD + "    timeout-minutes: 30\n")),
       "a flake check job with a timeout-minutes passes")
+check(FLAKE_PACKAGES_SKIP not in GATE_TEXT and FLAKE_PACKAGES_SKIP not in GATE.read_text(),
+      "no packages_token: the flake check's readiness carries no skip, so it runs (must remain allowed)")
 check("flake check" not in REQUIRED_NAMES and "flake-check" not in REQUIRED_JOBS,
       "the flake check is never a name a branch protection requires")
 check(not gate_problems(mutant("harness-step-env", HARNESS_RUN, HARNESS_RUN + "        env:\n          CI: '1'\n")),
@@ -596,7 +600,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["runs-on", "gate-head", "runs-on", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on", "toolchain-flake", "runs-on"]
+SLOT_ORDER = ["runs-on", "gate-head", "runs-on", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -770,9 +774,13 @@ for shape, shards in (("unsharded", None), ("sharded", [{"name": "web", "targets
     text = rendered.read_text()
     check(text.count(GRANT) == 1 and text.count(TOKEN_LINES) == 1,
           "packages_token, %s: one job reads packages and one step holds the token" % shape)
-    flake_install = [st for st in steps(jobs_of(load(rendered)).get("flake-check")) if st.get("name") == "Install dependencies"]
+    flake_steps = steps(jobs_of(load(rendered)).get("flake-check"))
+    flake_install = [st for st in flake_steps if st.get("name") == "Install dependencies"]
     check(len(flake_install) == 1 and "env" not in flake_install[0],
-          "packages_token, %s: the flake check runs the install step without the token" % shape)
+          "packages_token, %s: the flake check renders the install step without the token" % shape)
+    ready = next((st.get("run", "") for st in flake_steps if st.get("id") == "targets"), "")
+    check(FLAKE_PACKAGES_SKIP in ready and ready.index(FLAKE_PACKAGES_SKIP) < ready.index(FLAKE_READY_BRANCH),
+          "packages_token, %s: the flake check's readiness skips, saying private packages need a token it never holds" % shape)
     final = "        run: make gate-shard\n" if shards else "        run: make all\n"
     leg = "gate-shard" if shards else "gate"
     def packages_mutant(name, old, new):

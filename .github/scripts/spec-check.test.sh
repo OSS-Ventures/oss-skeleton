@@ -25,7 +25,8 @@ cat > "$BIN/gh" <<'GH'
 #!/usr/bin/env bash
 # Fake gh, keyed on its arguments: `issue view N` prints $FIX/N.md as JSON (title from N.title, a null
 # body when N.null exists), `api .../issues/N/sub_issues` prints N.subs (default []), wrapped as
-# --slurp wraps pages; `issue list` prints $FIX/open-lots.json (default []), and fails when list.fail exists;
+# --slurp wraps pages; `api graphql` answers issue n's parent from N.parent (a number; default none), and
+# fails when parent.fail exists; `issue list` prints $FIX/open-lots.json (default []), and fails when list.fail exists;
 # N.state sets the state (default OPEN);
 # $FIX/fail makes every call fail.
 [ -e "$FIX/fail" ] && { echo "gh: boom" >&2; exit 1; }
@@ -41,6 +42,11 @@ def read(name, default):
     except OSError: return default
 body = None if os.path.exists(os.path.join(fix, n + ".null")) else open(os.path.join(fix, n + ".md")).read()
 print(json.dumps({"number": int(n), "title": read(n + ".title", "t"), "body": body, "state": read(n + ".state", "OPEN")}))' "$3" "$FIX" ;;
+  "api graphql") [ -e "$FIX/parent.fail" ] && { echo "gh: parent boom" >&2; exit 1; }
+    n=; for a in "$@"; do case "$a" in n=*) n=${a#n=} ;; esac; done
+    [ -n "$n" ] || exit 1
+    if [ -f "$FIX/$n.parent" ]; then parent="{\"number\":$(cat "$FIX/$n.parent")}"; else parent=null; fi
+    printf '{"data":{"repository":{"issue":{"number":%s,"parent":%s}}}}\n' "$n" "$parent" ;;
   "api "*) n=$(printf '%s' "${!#}" | sed -n 's#.*/issues/\([0-9]*\)/sub_issues.*#\1#p')
     [ -n "$n" ] || exit 1
     subs=$( [ -f "$FIX/$n.subs" ] && cat "$FIX/$n.subs" || echo '[]')
@@ -170,6 +176,8 @@ check "a standalone issue is audited in standalone mode" grep -qx -- --standalon
 reset; lot 11 'src/a.py' ''; epic 10 yes $'- [ ] #11 only'; run 10
 check "an epic with a single open lot audits it as a lot, not standalone" eq "$(grep -cx -- --standalone "$TMP/audit.args")" 0
 check "…and the lot is still audited" grep -q "lot-11.md" "$TMP/audit.args"
+echo 10 > "$FIX/11.parent"; run 11
+check "a lot checked by its own number is audited as a lot: it has a parent" eq "$(grep -cx -- --standalone "$TMP/audit.args")" 0
 unset SCRIPT
 
 echo "spec-check: a standalone issue is its own integrator"
@@ -182,6 +190,12 @@ check "a standalone issue owning a registry file passes" eq "$RC" 0
 reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; run 10
 check "an epic's lot owning the same registry file is refused" eq "$RC" 1
 check "…under the lot's number, naming the integrator" has "^spec-check: #11: .*integrator"
+echo 10 > "$FIX/11.parent"; run 11
+check "an epic's lot checked by its own number, owning a registry file, is refused: it has a parent" eq "$RC" 1
+check "…naming the integrator" has "^spec-check: #11: .*integrator"
+reset; lot 20 'src/a.py' ''; touch "$FIX/parent.fail"; run 20
+check "an issue whose parent cannot be read is audited as a lot, failing closed" eq "$RC" 1
+check "…and says the parent was unread" has "warning parent-unread: "
 unset RUNREPO
 
 echo "spec-check: --ref pins the audit to that commit"

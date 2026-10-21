@@ -33,9 +33,10 @@ UNFILLED_IN_GATE = $(strip $(foreach w,$(PARALLEL),$(filter $(w),$(patsubst T:%,
 # The flake check's one project target, read the same way, on its own: it is
 # never in PARALLEL, so the gate's scan does not ask about it. S: says the
 # Makefile has a rule for it at all, which a project synced before it lacks.
+# With the tdd module off the rule is not the project's, so CI's job skips.
 FLAKE_TARGET = test-changed
 FLAKE_SCAN = $(eval FLAKE_SCAN := $(if $(RULE_SCANNING),,$(shell LC_ALL=C SKELETON_RULE_SCAN=1 $(MAKE) -pq : 2>/dev/null | awk -v want='$(FLAKE_TARGET)' -f .github/scripts/gate-rules.awk)))$(FLAKE_SCAN)
-FLAKE_PROBLEM = $(if $(filter S:$(FLAKE_TARGET),$(FLAKE_SCAN)),$(if $(filter T:$(FLAKE_TARGET),$(FLAKE_SCAN)),still a placeholder: $(FLAKE_TARGET)),the Makefile has no $(FLAKE_TARGET) target — copy it from oss-skeleton's seeded Makefile and fill it in (docs/sync.md))
+FLAKE_PROBLEM = $(if $(call module_on,tdd),$(if $(filter S:$(FLAKE_TARGET),$(FLAKE_SCAN)),$(if $(filter T:$(FLAKE_TARGET),$(FLAKE_SCAN)),still a placeholder: $(FLAKE_TARGET)),the Makefile has no $(FLAKE_TARGET) target — copy it from oss-skeleton's seeded Makefile and fill it in (docs/sync.md)),module tdd is off in .skeleton/project.json, so no-flaky-tests is not this project's rule (docs/sync.md))
 
 # --output-sync arrived in GNU make 4.0. macOS ships 3.81, where parallel output
 # interleaves line by line and a failure is genuinely hard to read. Detected
@@ -143,6 +144,7 @@ gate-ready:
 ## flake-ready: exit 0 when the Makefile's test-changed is there and filled in. CI's
 ## flake check asks this first, and skips with the reason when it is not.
 flake-ready:
+	$(need_features)
 	@test -z "$(FLAKE_PROBLEM)" || { printf 'flake check not ready — %s\n' "$(FLAKE_PROBLEM)" >&2; exit 1; }
 
 FLAKE_RED = a test that fails once in a few runs is a flake — docs/standards.md § TDD
@@ -187,6 +189,7 @@ DOCTOR_MAESTRO_SPEC = python3 .github/scripts/spec-check --doctor || fail=1;
 DOCTOR_CODEX = .claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; };
 DOCTOR_CODEGRAPH = [ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep";
 DOCTOR_TERRAFORM = .claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here";
+DOCTOR_FLAKE = [ -z "$(FLAKE_PROBLEM)" ] || echo "· flake check: $(FLAKE_PROBLEM) — CI's flake check skips until it is";
 DOCTOR_ECC = [ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC";
 # A selection that reads but does not hold together — a missing dependency, a
 # revision ahead of the catalogue — is a ✗ with features check's last line.
@@ -226,7 +229,7 @@ doctor:
 	$(if $(FEATURES_PRESENT),$(DOCTOR_FEATURES)) \
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
 	[ -z "$(filter-out $(PARALLEL),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL),$(UNFILLED))"; \
-	[ -z "$(FLAKE_PROBLEM)" ] || echo "· flake check: $(FLAKE_PROBLEM) — CI's flake check skips until it is"; \
+	$(if $(call module_on,tdd),$(DOCTOR_FLAKE)) \
 	[ -n "$(UNFILLED_IN_GATE)$(PARALLEL_PROBLEM)" ] || $(NO_GATE_TOOLCHAIN) || echo "· $(NO_GATE_TOOLCHAIN_MSG)"; \
 	[ -z "$(filter harness-linux,$(PARALLEL))" ] || bash .github/scripts/harness-linux check >/dev/null 2>&1 || echo "· $(NO_DOCKER_MSG)"; \
 	$(if $(call module_on,codegraph),$(DOCTOR_CODEGRAPH)) \

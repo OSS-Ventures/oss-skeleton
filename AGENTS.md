@@ -322,12 +322,11 @@ change ships with that test; untested code first gets a characterization test.
   never weaken a test, delete an assertion or soften a guard to pass the gate.
 - Hermetic tests: no real network or model call, no shared state. **A skipped
   integration suite never reads as green**; **integration tests seed their own rows**.
-- **An E2E suite, if any, runs outside `make all`, seeds its own data and is green
-  on the default branch** (§ Project's E2E suite).
-- **Code and tests behave identically on arm64 and amd64**: a test pinning numbers runs on both.
+- **An E2E suite runs outside `make all`, seeds its own data and is green on the default branch** (§ Project's E2E suite).
+- **Code and tests behave identically on arm64 and amd64**: run a test that pins numbers on both.
 - **No wall-clock assertion or sleep-based wait** (fake clock or counted <!-- rule:no-flaky-tests --> <!-- module:tdd -->
   condition); benchmarks run only when asked. **A flake on main is a bug**: an
-  issue that day; quarantine is temporary, naming it.
+  issue that day; quarantine is temporary and names its issue.
 - Arrange-Act-Assert; name a test for the behavior it pins (`docs/standards.md` § TDD).
 <!-- /module -->
 
