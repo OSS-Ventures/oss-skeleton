@@ -145,7 +145,11 @@ stamp() {
     printf '%s:%s' "$h" "$(x_bit "$1")"
 }
 
-x_bit() { if [ -x "$1" ]; then echo x; else echo -; fi; }  # <file> → x or -
+# The owner's execute bit off the mode, as git records it — never `[ -x ]`, which
+# asks whether the file may be run: on Docker Desktop's shared mount that answers
+# yes for a 0644 file, and every lock entry written on the host then reads as
+# changed inside the harness-linux container.
+x_bit() { if [ -n "$(find "$1" -prune -perm -0100 2>/dev/null)" ]; then echo x; else echo -; fi; }  # <file> → x or -
 
 # Exactly one begin line, then exactly one end line.
 check_markers() {  # <file>
