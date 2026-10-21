@@ -205,7 +205,7 @@ Each tool's own matcher enforces it, so nothing here re-implements one:
   rule. A project's `Bash(*)` cannot auto-approve `terraform apply`. The sync
   adds a missing ask entry like any required one, and `sync --check` holds it.
   The rules are spelled to spare the reads the allowlist grants:
-  `Bash(terraform * apply:*)` catches an option before the verb, and needs a
+  `Bash(terraform * apply*)` catches an option before the verb, and needs a
   space before `apply`, so `terraform plan -out=apply.tfplan` still runs.
 - **Codex**: the skeleton's block of `.codex/rules/default.rules` carries the
   same commands as `decision = "prompt"` rules, and Codex takes the most
