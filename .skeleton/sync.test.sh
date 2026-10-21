@@ -122,6 +122,16 @@ chmod -x "$TMP/proj/tools/hook.sh"
 (cd "$TMP/proj" && .skeleton/sync --check >"$TMP/out" 2>&1); rc=$?
 check "--check fails on a lost executable bit" '[ $rc -ne 0 ] && grep -q "tools/hook.sh" "$TMP/out"'
 chmod +x "$TMP/proj/tools/hook.sh"
+# A 0644 file the system says may be run is not a changed exec bit: Docker
+# Desktop's shared mount answers so inside the harness-linux container, and a
+# macOS ACL does natively. Hosts without ACLs (Linux) skip it.
+if [ -f "$TMP/proj/docs/guide.md" ] && chmod +a "user:$(id -un) allow execute" "$TMP/proj/docs/guide.md" 2>/dev/null; then
+    (cd "$TMP/proj" && .skeleton/sync --check >"$TMP/out" 2>&1); rc=$?
+    check "--check reads the exec bit off the mode, not off whether the file may be run" '[ $rc -eq 0 ]'
+    chmod -a "user:$(id -un) allow execute" "$TMP/proj/docs/guide.md"
+else
+    echo "  skip the exec bit read off the mode: no ACL support here (chmod +a)"
+fi
 sed -i.bak 's/rule v2/rule edited locally/' "$TMP/proj/AGENTS.md" && rm "$TMP/proj/AGENTS.md.bak"
 (cd "$TMP/proj" && .skeleton/sync --check >"$TMP/out" 2>&1); rc=$?
 check "--check fails on an edited block" '[ $rc -ne 0 ] && grep -q "AGENTS.md" "$TMP/out"'
