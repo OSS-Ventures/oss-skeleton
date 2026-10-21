@@ -49,6 +49,10 @@ epic_too_many_lots | spec-check: max-children
 inferred_creator_cut | maestro-only: depends on which lots this run builds
 inferred_dependency_cycle | maestro-only: spec-check never infers dependencies from Reads
 inferred_dependency_too_deep | maestro-only: spec-check never infers dependencies from Reads
+issue_blocked_by_cycle | maestro-only: a standalone issue's cycle is read through the live blockers' own Blocked by, which the filed text does not show
+issue_blockers_unreadable | maestro-only
+issue_open_decision | maestro-only: filed text; spec-check reads the Blocked by of an epic's lots, not of a standalone issue
+issue_too_many_blockers | maestro-only: spec-check bounds the lots (max-children), not blockers
 label_event_unrecorded | maestro-only
 lone_lot_open_epic | maestro-only: depends on the other open epics, which the filed text does not show
 lot_blocked | maestro-only
