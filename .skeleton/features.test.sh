@@ -413,8 +413,8 @@ want = {"review": ["pipeline"], "codex": ["review"], "lots": ["pipeline"], "maes
 say({s: m["requires"] for s, m in c.items() if m["requires"]} == want, "the real catalogue's requires are the amended table")
 say(all("Nécessite" not in m["recommande_pourquoi"] for m in c.values()),
     "no card stores its dependency sentence: it is generated from requires")
-say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "previews": 2},
-    "pipeline and previews are at rev 2 (their workflows became active), every other module at rev 1")
+say({s: m["rev"] for s, m in c.items() if m["rev"] != 1} == {"pipeline": 2, "previews": 2, "tdd": 2},
+    "pipeline and previews are at rev 2 (their workflows became active), tdd at 2 (no-flaky-tests), every other at rev 1")
 say(all(p in m["active"] for m in c.values() for p in m["files"] if p.startswith(".github/workflows/")),
     "every GitHub workflow a module owns is active: off, it is withheld like a skill")
 say([s for s, m in c.items() if not m["recommande"]] == ["previews", "agents-eval", "artifact-port"],

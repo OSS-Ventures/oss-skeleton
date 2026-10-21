@@ -315,19 +315,19 @@ never report a fix whose gate you did not run.
 
 ## TDD — 80% coverage, enforced
 
-**RED**, the failing test watched failing; **GREEN**, the smallest fix; **REFACTOR**.
+**RED**, a failing test watched failing; **GREEN**, the smallest fix; **REFACTOR**. A behavioral
+change ships with that test; untested code first gets a characterization test.
 
-- A behavioral change ships with a test that fails before the fix and passes
-  after; untested code gets a characterization test before it is changed.
-- Coverage floor **80%** (lines and branches), set in the test runner (§ Project).
-  Never weaken a test, delete an assertion, or soften a guard to pass the gate.
-- Tests are hermetic: no real network or model calls, no shared state. **A skipped
-  integration suite never reads as green**, and **integration tests seed their
-  own rows**.
-- **An end-to-end suite, if any, runs outside `make all`, seeds its own data, and is green
+- Coverage floor **80%** (lines and branches), set in the runner (§ Project);
+  never weaken a test, delete an assertion or soften a guard to pass the gate.
+- Hermetic tests: no real network or model call, no shared state. **A skipped
+  integration suite never reads as green**; **integration tests seed their own rows**.
+- **An E2E suite, if any, runs outside `make all`, seeds its own data and is green
   on the default branch** (§ Project's E2E suite).
-- **Code and tests behave identically on arm64 and amd64**: run a test that pins
-  numbers on both.
+- **Code and tests behave identically on arm64 and amd64**: a test pinning numbers runs on both.
+- **No wall-clock assertion or sleep-based wait** (fake clock or counted <!-- rule:no-flaky-tests --> <!-- module:tdd -->
+  condition); benchmarks run only when asked. **A flake on main is a bug**: an
+  issue that day; quarantine is temporary, naming it.
 - Arrange-Act-Assert; name a test for the behavior it pins (`docs/standards.md` § TDD).
 <!-- /module -->
 
