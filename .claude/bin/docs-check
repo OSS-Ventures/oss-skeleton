@@ -6,7 +6,10 @@
 # believed. This is the something, and it checks:
 #
 #   1. every `§ Name` pointer resolves to a heading that exists, across every
-#      file that carries one — markdown, the Makefile, the hooks, the launcher
+#      file that carries one — markdown, the Makefile, the hooks, the launcher.
+#      In a synced project (one with a .skeleton/lock), only the skeleton's
+#      files are judged: those the manifest marks owned, and AGENTS.md's block
+#      (POINTER_FILES below)
 #   2. every `docs/x.md` path referenced actually exists, and every backticked
 #      `docs/<dir>/` names a directory that does; in the skeleton's own source,
 #      none of those references in a shipped file names a path the manifest
@@ -126,8 +129,40 @@ UNIQ=()
 while IFS= read -r f; do UNIQ+=("$f"); done < <(printf '%s\n' "${FILES[@]}" | awk '!seen[$0]++')
 FILES=("${UNIQ[@]}")
 
-HEADINGS=$(mktemp); REFS=$(mktemp); QREFS=$(mktemp)
-trap 'rm -f "$HEADINGS" "$REFS" "$QREFS"' EXIT
+HEADINGS=$(mktemp); REFS=$(mktemp); QREFS=$(mktemp); AGENTS_BLOCK=$(mktemp)
+trap 'rm -f "$HEADINGS" "$REFS" "$QREFS" "$AGENTS_BLOCK"' EXIT
+
+# The files whose `§` pointers check 1 judges. Only a synced project has a
+# .skeleton/lock — the skeleton and an unsynced template copy never do — and
+# only there is the list narrowed: to the files the manifest marks owned
+# (owned-files --manifest, the one matcher; the manifest is owned and held by
+# sync --check, the lock is the project's text) and AGENTS.md's skeleton
+# block, so the project's own prose keeps its own heading conventions. Headings
+# still come from every scanned file, so an owned pointer into a project
+# heading resolves. Without a lock, every scanned file, AGENTS.md whole; with
+# one but no manifest, or a list that cannot be read, every file too, said
+# once (fail closed).
+POINTER_FILES=("${FILES[@]}")
+if [ ! -f .skeleton/lock ]; then
+    :
+elif [ ! -f .skeleton/manifest ]; then
+    echo "docs-check: no .skeleton/manifest, so the § pointers of every scanned file are judged, the project's own included"
+elif ! OWNED_LIST=$(bash .github/scripts/owned-files --manifest 2>&1); then
+    echo "docs-check: the owned files could not be listed ($(printf '%s' "$OWNED_LIST" | tail -1)), so the § pointers of every scanned file are judged, the project's own included"
+else
+    echo "docs-check: a synced project (.skeleton/lock): § pointers are judged in skeleton-owned files and AGENTS.md's block only"
+    OWNED_LIST=$'\n'$OWNED_LIST$'\n'
+    POINTER_FILES=()
+    for f in "${FILES[@]}"; do
+        if [ "$f" = AGENTS.md ]; then
+            awk 'index($0, "<!-- skeleton:begin") == 1 { on = 1 } on { print } index($0, "<!-- skeleton:end") == 1 { on = 0 }' \
+                AGENTS.md > "$AGENTS_BLOCK" 2>/dev/null
+            POINTER_FILES+=("$AGENTS_BLOCK")
+        else
+            case "$OWNED_LIST" in *$'\n'"$f"$'\n'*) POINTER_FILES+=("$f") ;; esac
+        fi
+    done
+fi
 
 # Headings of the given files, normalised the way a pointer writes them: no
 # hashes, no step number, no tool marker, no em-dash tail, no backticks,
@@ -174,7 +209,7 @@ FILTERED=; [ -f .skeleton/features ] && [ -z "$HAS_MODULES" ] && FILTERED=1
 
 # A pointer with a path in front, `docs/x.md` § Heading, names the file that
 # owns the heading: it resolves against that file alone, when it is scanned.
-for f in "${FILES[@]}"; do
+for f in "${POINTER_FILES[@]}"; do
     tr '\n' ' ' < "$f" | tr -s ' ' \
         | grep -oE '[A-Za-z0-9._/-]*[A-Za-z0-9_]`?\*{0,2} § [A-Za-z][^§]{0,70}'
 done 2>/dev/null | sed -E "s/\`?\*{0,2} § /$(printf '\t')/" | sort -u > "$QREFS"
@@ -201,7 +236,7 @@ norm_headings "${FILES[@]}" > "$HEADINGS"
 # Per file, so a pointer at the end of one cannot absorb the start of the next.
 # Case-insensitive on the first letter: `§ full-review` points at a real
 # lowercase heading, and an `[A-Z]` class skipped four of them silently.
-for f in "${FILES[@]}"; do
+for f in "${POINTER_FILES[@]}"; do
     tr '\n' ' ' < "$f" | tr -s ' ' | grep -oE '§ [A-Za-z][^§]{0,70}'
 done 2>/dev/null | sed 's/^§ //' \
     | grep -viE '^(above|below)\b' | sort -u > "$REFS"

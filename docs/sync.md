@@ -25,8 +25,9 @@ manifest's `owned .claude/rules/skeleton-*.md` expands to the path rules the
 skeleton tracks, so a project's own rule under any other name
 (`.claude/rules/myproj-x.md`) is never read, replaced or removed by a sync. A
 project file at a path the skeleton ships under the prefix is the skeleton's:
-the sync replaces it, and reports the discard with the diff of what was lost
-(§ What a sync says), like any other owned file edited here.
+like any project file at an owned path, the sync refuses until it is moved
+aside or `--replace-owned` overwrites it (§ The project's own file at an owned
+path).
 
 ## `project.json`
 
@@ -289,7 +290,10 @@ another env key, `packages: write`, or the step after the gate's last run.
 then `make skeleton-render` (`.claude/rules/skeleton-github.md`). **A sync that
 would render over a hand-kept `gate.yml` refuses**, writing nothing: move the
 file's toolchain steps into `project.json`, diff a render against the file, then
-sync again with `--adopt-rendered`.
+sync again with `--adopt-rendered`. **A sync that would overwrite a file of
+the project's own at a path the skeleton owns refuses too**, writing nothing:
+`--preview` lists each as `would refuse:` (§ The project's own file at an owned
+path).
 
 In order. A template copy skips steps 2, 5 and 6: its `Makefile` already
 includes `skeleton.mk` and defines `PARALLEL`, and `AGENTS.md` § Setup's per-clone
@@ -312,10 +316,12 @@ skeleton-owned file goes unnoticed (§ The lock and `--check`).
 A project line of `.gitignore` that must win over the skeleton's block — a
 negation — goes below the block's end marker (§ The `.gitignore` block).
 
-**Read what a sync prints**: an edit of yours to a skeleton-owned file that it
-put back, with the diff of what was lost, and every field the skeleton's
-§ Project gained that yours lacks — the sync never writes § Project, so those
-are yours to add (§ What a sync says).
+**Read what a sync prints**, from its first lines: an edit of yours to a
+skeleton-owned file that it put back, or a file of yours it replaced under
+`--replace-owned`, each with the diff of what was lost — printed before the
+listing of changed paths, so they are read first — and every field the
+skeleton's § Project gained that yours lacks — the sync never writes § Project,
+so those are yours to add (§ What a sync says).
 
 **A release that retires files names a group**: the sync refuses until
 `--retire <group>` (§ Retiring a file the skeleton used to ship).
@@ -356,7 +362,38 @@ copy, the sync refuses:
   above it;
 - a file the skeleton renamed by case only — on a case-insensitive filesystem
   git cannot see that rename, so the sync prints the one `git mv -f` to run
-  first.
+  first;
+- the project's own file at a path the skeleton owns, unless `--replace-owned`
+  is given (below).
+
+### The project's own file at an owned path
+
+An owned path the lock has no stamp for — every one on a first sync, and one
+newly owned upstream after it — holding bytes no skeleton commit held (CRs
+stripped or not) is the project's own file, never an edit to a skeleton copy.
+Overwriting it would lose it, so the sync refuses before writing anything,
+listing each path as holding the project's own content at a path the skeleton
+owns, and ending with `Nothing was written.` It is judged against the history
+this skeleton checkout holds, so a project copied from a newer skeleton than
+the checkout lists that skeleton's newer files too: the message says to pull
+the checkout first, and `--preview` repeats the shallow warning. The way through, per path: move or
+rename it, keeping what the project needs in a file of its own, and commit that
+— the sync refuses a dirty tree — then sync again; or sync again with
+`--replace-owned` to overwrite them with the skeleton's copies, each then named
+`replaced the project's own <path> with the skeleton's copy (--replace-owned)`
+with the command showing what was lost (§ What a sync says). The Codex upstream
+copy (`.skeleton/upstream/<path>`) is judged against the skeleton's own rules
+file the same way, and so is the `AGENTS.md` block when the lock has no stamp
+for it: a block that is neither the one the sync would write nor one any
+skeleton commit held (CRs stripped) is listed as `AGENTS.md (the skeleton
+block)`; bare markers with nothing between them hold nothing to lose.
+
+Not a collision: a file holding bytes some skeleton commit held — a template
+copy made at an older commit — which is replaced as before, whatever its
+executable bit; and a file the lock stamped, whose edit is put back with the
+local-edit notice. From a shallow skeleton checkout the refusal says each path
+was matched against the history that checkout holds only, so it may still be an
+older skeleton copy: clone the skeleton fully before moving anything.
 
 A seeded file the project keeps as a symlink is left alone and listed; a symlink
 on the path of `project.json` or of a merged file is refused, written or not,
@@ -464,9 +501,12 @@ alone; when the skeleton checkout lacks that commit, and always for the
 `AGENTS.md` block of a project with modules (the lock keeps no copy of the
 block it composed), it falls back to the `git diff` from the commit the sync
 started on, labelled as mixed with the skeleton's own change since. A mode changed here is echoed after that diff,
-which compares content only. On a first sync, with no lock, an owned file
-holding no skeleton commit's bytes — CRs stripped or not — is named the same
-way. A rendered output edited by hand is put back with no notice, and shows only
+which compares content only. A file of the project's own at an owned path is
+not an edit: the sync refuses it (§ The project's own file at an owned path),
+and under `--replace-owned` names each `replaced the project's own <path> with
+the skeleton's copy (--replace-owned)`, with the same command. These notices
+print first, before the `is on skeleton <sha>` line and the listing of the
+paths the sync changed. A rendered output edited by hand is put back with no notice, and shows only
 in the `git status` the sync prints: naming it would mean running the
 project's own renderer, which the sync never runs.
 Nothing stops such an edit being committed — `.skeleton/sync --check`, which
@@ -547,8 +587,13 @@ item a line and stops before the first write: `would write: <path>`, `would
 withhold: <path> (module <slug>, present|absent here)`, `would delete: <path>`
 with the module and its `--retire` given, `needs --retire module-<slug>: <path>`,
 `refuses to turn off module <slug>: <path> was edited here`, `would retire:`
-for a ledger group, and `would remove from settings: …`. It exits 1 when the
-real sync with the same flags would refuse, 0 otherwise.
+for a ledger group, `would remove from settings: …`, `would put back an edit:
+<path>` for a stamped file edited here, `would restore: <path>` for one deleted
+here, and, for the project's own file at an owned path, `would refuse: <path>`
+followed by a line saying the real sync would stop there and write nothing —
+`would replace the project's own: <path>` with `--replace-owned`. It exits 1
+when the real sync would refuse to turn a module off, 0 otherwise, a `would
+refuse:` line included: read the lines, not the status.
 
 **The lock and `--check`.** The lock carries `<sha256 of features
 selected>:- features#skeleton`. `--check` runs `features check` first, then

@@ -276,15 +276,23 @@ SYNC "$TMP/proj"; rc=$?
 check "an absent seeded path the target ignores is refused" '[ $rc -ne 0 ] && grep -q "Makefile" "$TMP/out"'
 
 make_project
+# Its block holds no skeleton commit's bytes, so the replacement is consented to.
 printf '<!-- skeleton:begin -->\nold\n<!-- skeleton:end -->\n' > "$TMP/proj/AGENTS.md" && commit_all "$TMP/proj"
-SYNC "$TMP/proj"; rc=$?
+SYNC --replace-owned "$TMP/proj"; rc=$?
 check "an AGENTS.md that opens on the begin marker is updated" '[ $rc -eq 0 ] && grep -q "rule v1" "$TMP/proj/AGENTS.md"'
 # Every byte outside the block, a missing final newline included.
 make_project
 printf '# AGENTS.md\n<!-- skeleton:begin -->\nold\n<!-- skeleton:end -->\ntail without newline' > "$TMP/proj/AGENTS.md"
 commit_all "$TMP/proj"
-SYNC "$TMP/proj"
-check "a missing final newline after the block survives" '[ "$(tail -c 20 "$TMP/proj/AGENTS.md")" = "tail without newline" ]'
+SYNC --replace-owned "$TMP/proj"; rc=$?
+check "a missing final newline after the block survives" \
+    '[ $rc -eq 0 ] && grep -q "rule v1" "$TMP/proj/AGENTS.md" && [ "$(tail -c 20 "$TMP/proj/AGENTS.md")" = "tail without newline" ]'
+# The same opening on the begin marker, with nothing between the markers: no
+# project content to lose, so it goes through with no flag (must remain allowed).
+make_project
+printf '<!-- skeleton:begin -->\n<!-- skeleton:end -->\n' > "$TMP/proj/AGENTS.md" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "bare markers on line 1 get the block with no flag" '[ $rc -eq 0 ] && grep -q "rule v1" "$TMP/proj/AGENTS.md"'
 
 # No sha256 tool: refuse rather than write empty stamps that pass every check.
 NOSHA=$TMP/nosha; mkdir -p "$NOSHA"
@@ -1636,30 +1644,160 @@ printf 'echo ours\r\n' > "$TMP/proj/tools/hook.sh"; commit_all "$TMP/proj"
 printf 'echo hook v4\n' > "$TMP/skel/tools/hook.sh"; commit_all "$TMP/skel"
 SYNC "$TMP/proj"; rc=$?
 check "while a changed line under CRLF still is (must remain allowed)" '[ $rc -eq 0 ] && grep -q "discarded a local edit to tools/hook.sh" "$TMP/out"'
-# No lock stamp — a template copy's first sync: an owned file holding no
-# skeleton commit's bytes is named; one holding an older skeleton's is not.
-make_skeleton; make_project
-mkdir -p "$TMP/proj/tools" "$TMP/proj/docs"
-printf 'echo ours\n' > "$TMP/proj/tools/hook.sh"; cp "$TMP/skel/docs/guide.md" "$TMP/proj/docs/guide.md"
-commit_all "$TMP/proj"
-printf 'guide v2\n' > "$TMP/skel/docs/guide.md"; commit_all "$TMP/skel"
+# No lock stamp — a first sync, or a path newly owned upstream: an owned path
+# holding no skeleton commit's bytes is the project's own file, and the sync
+# refuses before writing anything; one holding an older skeleton's bytes is a
+# template copy's, and is replaced quietly.
+own_world() {  # a project holding its own tools/hook.sh and an older skeleton's guide
+    make_skeleton; make_project
+    mkdir -p "$TMP/proj/tools" "$TMP/proj/docs"
+    printf 'echo ours\n' > "$TMP/proj/tools/hook.sh"; cp "$TMP/skel/docs/guide.md" "$TMP/proj/docs/guide.md"
+    commit_all "$TMP/proj"
+    printf 'guide v2\n' > "$TMP/skel/docs/guide.md"; commit_all "$TMP/skel"
+}
+untouched() { [ -z "$(git -C "$TMP/proj" status --porcelain)" ]; }
+own_world
 SYNC "$TMP/proj"; rc=$?
-check "a first sync over an owned file edited here names it" '[ $rc -eq 0 ] && grep -q "^sync: discarded a local edit to tools/hook.sh " "$TMP/out"'
-cmd=$(lost_cmd "tools\/hook.sh"); bash -c "$cmd" > "$TMP/lost" 2>&1
-check "and with no commit to compare against, says its diff is mixed" \
-    'grep -q "mixed" "$TMP/out" && grep -qx -- "-echo ours" "$TMP/lost"'
-check "while a template copy holding an older skeleton's bytes stays quiet (must remain allowed)" '! grep -q "local edit to docs/guide.md" "$TMP/out"'
+check "a first sync over the project's own file at an owned path refuses" \
+    '[ $rc -ne 0 ] && grep -q "tools/hook.sh — the project'"'"'s own content at a path the skeleton owns" "$TMP/out"'
+check "…writing nothing: the tree is clean, the file unchanged, no lock" \
+    'untouched && grep -qx "echo ours" "$TMP/proj/tools/hook.sh" && [ ! -e "$TMP/proj/.skeleton/lock" ]'
+check "…says how to proceed, commit included, and that nothing was written" \
+    'grep -q "Then move or rename each" "$TMP/out" && grep -q "First make sure this skeleton checkout is current (git -C <skeleton> pull)" "$TMP/out" && grep -q "commit that" "$TMP/out" && grep -q -- "--replace-owned" "$TMP/out" && [ "$(tail -1 "$TMP/out")" = "    Nothing was written." ]'
+check "…and does not name the older skeleton's copy (must remain allowed)" '! grep -q "docs/guide.md" "$TMP/out"'
+check "…nor call a full checkout shallow" '! grep -q shallow "$TMP/out"'
+# The project moves its file aside and commits: the sync then goes through.
+git -C "$TMP/proj" mv tools/hook.sh tools/our-hook.sh && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "once the own file is moved aside and committed, the sync goes through" \
+    '[ $rc -eq 0 ] && grep -qx "echo ours" "$TMP/proj/tools/our-hook.sh" && cmp -s "$TMP/skel/tools/hook.sh" "$TMP/proj/tools/hook.sh"'
+check "…and replaces the older skeleton's copy without a word (must remain allowed)" \
+    'grep -qx "guide v2" "$TMP/proj/docs/guide.md" && ! grep -q "guide.md —\|own docs/guide.md\|local edit to docs/guide.md" "$TMP/out"'
+# --preview names the refusal and still exits 0, writing nothing.
+own_world
+SYNC --preview "$TMP/proj"; rc=$?
+check "--preview names a path the sync would refuse, and exits 0" \
+    '[ $rc -eq 0 ] && grep -qx "  would refuse: tools/hook.sh (the project'"'"'s own content at a path the skeleton owns; --replace-owned overwrites it)" "$TMP/out"'
+check "…then says the real sync would stop there and write nothing" \
+    'grep -q "^sync --preview: the real sync would stop at the paths it would refuse, and write nothing. First make sure this skeleton checkout is current" "$TMP/out" && untouched'
+check "…and never names the older skeleton's copy (must remain allowed)" '! grep -q "would refuse: docs/guide.md" "$TMP/out"'
+SYNC --preview --replace-owned "$TMP/proj"; rc=$?
+check "--preview --replace-owned names the replacement instead" \
+    '[ $rc -eq 0 ] && grep -qx "  would replace the project'"'"'s own: tools/hook.sh" "$TMP/out" && ! grep -q "would refuse" "$TMP/out" && ! grep -q "would stop" "$TMP/out" && untouched'
+# --replace-owned overwrites, says so apart from a local edit, and hands over
+# the diff of what was lost.
+SYNC --replace-owned "$TMP/proj"; rc=$?
+check "--replace-owned overwrites the project's own file with the skeleton's" \
+    '[ $rc -eq 0 ] && cmp -s "$TMP/skel/tools/hook.sh" "$TMP/proj/tools/hook.sh"'
+check "…naming it as the project's own, never as a local edit" \
+    'grep -q "^sync: replaced the project'"'"'s own tools/hook.sh with the skeleton'"'"'s copy (--replace-owned). What was lost" "$TMP/out" && ! grep -q "local edit to tools/hook.sh" "$TMP/out"'
+cmd=$(sed -n "s/^sync: replaced the project's own tools\/hook.sh .*What was lost[^:]*: //p" "$TMP/out"); bash -c "$cmd" > "$TMP/lost" 2>&1
+check "…with a command that shows what was lost" '[ -n "$cmd" ] && grep -qx -- "-echo ours" "$TMP/lost"'
+check "…said before the listing of changed paths, so it is read first" \
+    '[ "$(grep -n "^sync: replaced the project" "$TMP/out" | cut -d: -f1)" -lt "$(grep -n "^sync: .* is on skeleton " "$TMP/out" | cut -d: -f1)" ]'
+# A path newly owned upstream, with a lock: the project's own file there refuses too.
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf 'our notes\n' > "$TMP/proj/docs/notes.md"; commit_all "$TMP/proj"
+printf 'skeleton notes\n' > "$TMP/skel/docs/notes.md"
+printf 'owned docs/notes.md\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a path newly owned upstream, holding the project's own file, refuses with a lock present" \
+    '[ $rc -ne 0 ] && grep -q "docs/notes.md — the project'"'"'s own content" "$TMP/out" && untouched && grep -qx "our notes" "$TMP/proj/docs/notes.md"'
+# A newly owned path whose file the skeleton held before is replaced (must remain allowed).
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf 'shared v1\n' > "$TMP/skel/docs/shared.md"; commit_all "$TMP/skel"
+cp "$TMP/skel/docs/shared.md" "$TMP/proj/docs/shared.md"; commit_all "$TMP/proj"
+printf 'shared v2\n' > "$TMP/skel/docs/shared.md"; printf 'owned docs/shared.md\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a newly owned path holding an older skeleton commit's bytes is replaced without refusal (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qx "shared v2" "$TMP/proj/docs/shared.md" && ! grep -q "shared.md —" "$TMP/out"'
+# The Codex upstream copy is judged against the skeleton's rules file: a
+# project's own file there, on a first sync, refuses like any owned path.
+make_gen_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton/upstream/.codex/rules"
+printf '# our own rules\n' > "$TMP/proj/.skeleton/upstream/.codex/rules/default.rules"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a Codex upstream copy holding the project's own bytes on a first sync refuses" \
+    '[ $rc -ne 0 ] && grep -q ".skeleton/upstream/.codex/rules/default.rules — the project'"'"'s own content" "$TMP/out" && untouched'
+make_gen_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton/upstream/.codex/rules"
+cp "$TMP/skel/.codex/rules/default.rules" "$TMP/proj/.skeleton/upstream/.codex/rules/default.rules"; commit_all "$TMP/proj"
+printf '# skeleton:begin\n# skeleton rules v2\n# skeleton:end\n' > "$TMP/skel/.codex/rules/default.rules"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "while one holding an older skeleton rules file is replaced (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -q "skeleton rules v2" "$TMP/proj/.skeleton/upstream/.codex/rules/default.rules"'
+# A shallow skeleton checkout says the match was against what it holds.
+own_world
+git clone -q --depth 1 "file://$TMP/skel" "$TMP/shallow" 2>/dev/null
+"$TMP/shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a shallow skeleton checkout's refusal says it may be an older skeleton copy" \
+    '[ $rc -ne 0 ] && grep -q "shallow, so each was matched against the history this checkout holds only and may still be an older skeleton copy" "$TMP/out" && [ "$(tail -1 "$TMP/out")" = "    Nothing was written." ] && untouched'
+for flag in "" --replace-owned; do
+    "$TMP/shallow/.skeleton/sync" --preview $flag "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+    check "--preview ${flag:-without the flag} from a shallow checkout gives the same warning, writing nothing" \
+        '[ $rc -eq 0 ] && grep -q "^sync --preview: the skeleton checkout is shallow" "$TMP/out" && untouched'
+done
+rm -rf "$TMP/shallow"
+# The AGENTS.md block with no stamp: one carrying the project's own rule is a
+# collision like an owned file; a template copy's older block is not.
+make_skeleton; make_project
+sed 's/^rule v1$/rule v1\
+our own rule/' "$TMP/skel/AGENTS.md" > "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a first sync over a block carrying the project's own rule refuses, nothing written" \
+    '[ $rc -ne 0 ] && grep -q "AGENTS.md (the skeleton block) — the project'"'"'s own content" "$TMP/out" && untouched && grep -qx "our own rule" "$TMP/proj/AGENTS.md" && [ ! -e "$TMP/proj/.skeleton/lock" ]'
+SYNC --preview "$TMP/proj"; rc=$?
+check "…--preview lists the block as one it would refuse" \
+    '[ $rc -eq 0 ] && grep -q "^  would refuse: AGENTS.md (the skeleton block) " "$TMP/out" && untouched'
+SYNC --replace-owned "$TMP/proj"; rc=$?
+check "…and --replace-owned replaces it, the replacement named" \
+    '[ $rc -eq 0 ] && ! grep -q "our own rule" "$TMP/proj/AGENTS.md" && grep -q "^sync: replaced the project'"'"'s own AGENTS.md (the skeleton block) with the skeleton'"'"'s copy (--replace-owned). What was lost" "$TMP/out"'
+make_skeleton; make_project
+cp "$TMP/skel/AGENTS.md" "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+sed -i.bak 's/rule v1/rule v2/' "$TMP/skel/AGENTS.md" && rm "$TMP/skel/AGENTS.md.bak"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a first sync over a template copy's unedited older block goes through (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qx "rule v2" "$TMP/proj/AGENTS.md" && ! grep -q "the skeleton block) —\|own AGENTS.md" "$TMP/out"'
+make_project
+printf '# AGENTS.md\n\nours\n\n<!-- skeleton:begin -->\n\n<!-- skeleton:end -->\n' > "$TMP/proj/AGENTS.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a first sync over bare markers, nothing between them, goes through (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qx "rule v2" "$TMP/proj/AGENTS.md" && grep -qx ours "$TMP/proj/AGENTS.md"'
+# A stamped edit and a deletion: --preview names both, the sync puts them back
+# under the local-edit notice, said before the listing.
+make_skeleton; make_project
+SYNC "$TMP/proj"; commit_all "$TMP/proj"
+printf 'echo hook v1\nlocal line\n' > "$TMP/proj/tools/hook.sh"; git -C "$TMP/proj" rm -q tools/retired.sh; commit_all "$TMP/proj"
+printf 'echo hook v2\n' > "$TMP/skel/tools/hook.sh"; commit_all "$TMP/skel"
+SYNC --preview "$TMP/proj"; rc=$?
+check "--preview names a stamped edit it would put back, and a deletion it would restore" \
+    '[ $rc -eq 0 ] && grep -qx "  would put back an edit: tools/hook.sh" "$TMP/out" && grep -qx "  would restore: tools/retired.sh" "$TMP/out" && ! grep -q "would refuse" "$TMP/out"'
+SYNC "$TMP/proj"; rc=$?
+check "a stamped edit is still put back with the local-edit notice, never refused (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -q "^sync: discarded a local edit to tools/hook.sh " "$TMP/out" && ! grep -q "project'"'"'s own" "$TMP/out"'
+check "the discarded and restored lines come before the listing of changed paths" \
+    'h=$(grep -n "^sync: .* is on skeleton " "$TMP/out" | cut -d: -f1); [ "$(grep -n "^sync: discarded a local edit" "$TMP/out" | cut -d: -f1)" -lt "$h" ] && [ "$(grep -n "^sync: restored a file deleted here" "$TMP/out" | cut -d: -f1)" -lt "$h" ]'
 
 # --- the notices' edges: CRLF without a lock, a mode, a rendered output ------
-# No lock, CRLF: line endings alone are no edit; a changed line still is.
+# No lock, CRLF: line endings alone are no edit, so a CRLF copy of an older
+# skeleton file is no collision; a changed line under CRLF is the project's own.
 make_skeleton; make_project
-mkdir -p "$TMP/proj/tools" "$TMP/proj/docs"
-printf 'guide v1\r\n' > "$TMP/proj/docs/guide.md"; printf 'echo ours\r\n' > "$TMP/proj/tools/hook.sh"
+mkdir -p "$TMP/proj/docs"
+printf 'guide v1\r\n' > "$TMP/proj/docs/guide.md"
 commit_all "$TMP/proj"
 printf 'guide v2\n' > "$TMP/skel/docs/guide.md"; commit_all "$TMP/skel"
 SYNC "$TMP/proj"; rc=$?
-check "a first sync over a CRLF-only copy of an older skeleton file stays quiet" '[ $rc -eq 0 ] && ! grep -q "local edit to docs/guide.md" "$TMP/out"'
-check "while a changed line under CRLF is named (must remain allowed)" 'grep -q "^sync: discarded a local edit to tools/hook.sh " "$TMP/out"'
+check "a first sync over a CRLF-only copy of an older skeleton file stays quiet" \
+    '[ $rc -eq 0 ] && grep -qx "guide v2" "$TMP/proj/docs/guide.md" && ! grep -q "docs/guide.md —" "$TMP/out" && ! grep -q "local edit to docs/guide.md" "$TMP/out"'
+make_skeleton; make_project
+mkdir -p "$TMP/proj/tools"
+printf 'echo ours\r\n' > "$TMP/proj/tools/hook.sh"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "while a changed line under CRLF is the project's own, and refuses" \
+    '[ $rc -ne 0 ] && grep -q "tools/hook.sh — the project'"'"'s own content" "$TMP/out" && untouched'
 # A mode changed alone: the printed command shows it.
 make_skeleton; make_project
 SYNC "$TMP/proj"; commit_all "$TMP/proj"
@@ -1752,7 +1890,6 @@ ledger() {  # <entry>... — the v2 ledger, committed
 }
 fresh_proj() { rm -rf "$TMP/proj"; cp -R "$TMP/proj.v1" "$TMP/proj"; }
 proj_check() { (cd "$TMP/proj" && .skeleton/sync --check >"$TMP/check" 2>&1); }
-untouched() { [ -z "$(git -C "$TMP/proj" status --porcelain)" ]; }
 
 ledger_world; ledger 'g owned tools/old.sh' 'g rendered tools/oldr.yml'
 fresh_proj
@@ -2233,14 +2370,18 @@ check "and still leaves the project's own rule alone (must remain allowed)" \
     'cmp -s "$TMP/myproj-x.before" "$TMP/proj/.claude/rules/myproj-x.md"'
 (cd "$TMP/proj" && .skeleton/sync --check >/dev/null 2>&1); rc=$?
 check "--check is green with a project rule beside the skeleton's" '[ $rc -eq 0 ]'
-# A project file at a path the skeleton ships under its prefix is the skeleton's.
+# A project file at a path the skeleton ships under its prefix is the
+# skeleton's: the sync refuses until it is moved aside, or --replace-owned.
 make_project
 mkdir -p "$TMP/proj/.claude/rules"
 printf 'ours under the reserved prefix\n' > "$TMP/proj/.claude/rules/skeleton-tf.md"
 commit_all "$TMP/proj"
 SYNC "$TMP/proj"; rc=$?
-check "a project file at a shipped skeleton-*.md path is replaced, and the discard named" \
-    '[ $rc -eq 0 ] && grep -q "rule v2" "$TMP/proj/.claude/rules/skeleton-tf.md" && grep -q "^sync: discarded a local edit to .claude/rules/skeleton-tf.md " "$TMP/out"'
+check "a project file at a shipped skeleton-*.md path refuses the sync, nothing written" \
+    '[ $rc -ne 0 ] && grep -q ".claude/rules/skeleton-tf.md — the project'"'"'s own content" "$TMP/out" && grep -q "ours under" "$TMP/proj/.claude/rules/skeleton-tf.md" && untouched'
+SYNC --replace-owned "$TMP/proj"; rc=$?
+check "…and --replace-owned replaces it, the replacement named" \
+    '[ $rc -eq 0 ] && grep -q "rule v2" "$TMP/proj/.claude/rules/skeleton-tf.md" && grep -q "^sync: replaced the project'"'"'s own .claude/rules/skeleton-tf.md with the skeleton'"'"'s copy (--replace-owned)" "$TMP/out"'
 
 if is_skeleton "$ROOT"; then
     audit_manifest "$ROOT"

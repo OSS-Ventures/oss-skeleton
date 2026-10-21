@@ -613,5 +613,74 @@ srcledger scompnone "$REGION" "$LROW"; catalogue scompnone "$CAT_LOTS"; : > "$TM
 check "a source tree with no .skeleton/agents-block fails closed" \
     fails scompnone "cannot compose the all-on block to size it"
 
+echo "docs-check pointers in a project:"
+# ptree <name> <manifest text or -> <AGENTS.md text> <README.md text> [nolock|nogit]:
+# a synced project — a git tree with a .skeleton/lock, the helper the check
+# asks (owned-files) and, unless -, a manifest; every file staged, as
+# owned-files lists from git. `nolock`: no lock, as the skeleton or an
+# unsynced template copy; `nogit`: a lock, but no git repository.
+PLOCK=$'# Written by .skeleton/sync\nsource 0\n0:- AGENTS.md#skeleton'
+ptree() {
+    tree "$1" "$SCRIPT" "$3" "$4"
+    mkdir -p "$TMP/$1/.github/scripts" "$TMP/$1/.skeleton" "$TMP/$1/docs"
+    cp "$HERE/../../.github/scripts/owned-files" "$TMP/$1/.github/scripts/"
+    [ "$2" = - ] || printf '%s\n' "$2" > "$TMP/$1/.skeleton/manifest"
+    [ "${5:-}" = nolock ] || printf '%s\n' "$PLOCK" > "$TMP/$1/.skeleton/lock"
+    [ "${5:-}" = nogit ] || git -C "$TMP/$1" init -q
+}
+stage() { git -C "$TMP/$1" add -A; }
+PMANIFEST=$'owned .github/scripts/\nowned docs/guide.md\nseeded Makefile'
+PAGENTS=$'# AGENTS.md\n\n## Project\n\nOur notes: § Q.\n\n<!-- skeleton:begin -->\n## Gate\n\nSee § Gate.\n<!-- skeleton:end -->'
+# The project's own convention: `§ Q` points at `## Q. Quality`, which the
+# check's prefix match never reads as that heading.
+PREADME=$'# Readme\n\n## Q. Quality\n\nSee `docs/mine.md` § Missing here.\n\nAnd § Q.'
+ptree pown "$PMANIFEST" "$PAGENTS" "$PREADME"
+printf '# Mine\n\n## Present\n' > "$TMP/pown/docs/mine.md"
+printf '# Guide\n\nSee § Gate.\n' > "$TMP/pown/docs/guide.md"; stage pown
+check "in a project, its own docs' dangling bare and path-qualified pointers pass" passes pown
+check "…and § Project's own dangling pointer in AGENTS.md passes" \
+    bash -c "bash '$TMP/pown/.claude/bin/docs-check' | grep -q 'pointers, paths and scripts all resolve'"
+check "…and the check says it narrowed, for a synced project" \
+    bash -c "bash '$TMP/pown/.claude/bin/docs-check' | grep -qF 'a synced project (.skeleton/lock): § pointers are judged in skeleton-owned files and AGENTS.md'\''s block only'"
+ptree powned "$PMANIFEST" "$PAGENTS" $'# Readme'
+printf '# Guide\n\nSee § Nowhere owned.\n' > "$TMP/powned/docs/guide.md"; stage powned
+check "an owned doc's dangling pointer still fails" fails powned "dangling pointer: § Nowhere owned"
+ptree plock "$PMANIFEST" "$PAGENTS" $'# Readme'
+printf '# Guide\n\nSee § Nowhere locked.\n' > "$TMP/plock/docs/guide.md"; stage plock
+check "…even where a trimmed lock leaves it out: the manifest decides, not the lock" fails plock "dangling pointer: § Nowhere locked"
+ptree pqowned "$PMANIFEST" "$PAGENTS" $'# Readme'
+printf '# Mine\n\n## Present\n' > "$TMP/pqowned/docs/mine.md"
+printf '# Guide\n\nSee `docs/mine.md` § Absent there.\n' > "$TMP/pqowned/docs/guide.md"; stage pqowned
+check "…and an owned doc's dangling path-qualified pointer too" fails pqowned "pointer not in docs/mine.md: § Absent there"
+ptree pblock "$PMANIFEST" "${PAGENTS/See § Gate./See § Gate and § Nowhere blocked.}" $'# Readme'
+printf '# Guide\n' > "$TMP/pblock/docs/guide.md"; stage pblock
+check "a dangling pointer inside AGENTS.md's block still fails" fails pblock "dangling pointer: § Nowhere blocked"
+ptree pinto "$PMANIFEST" "$PAGENTS" "$PREADME"
+printf '# Mine\n' > "$TMP/pinto/docs/mine.md"
+printf '# Guide\n\nSee § Q. Quality for ours.\n' > "$TMP/pinto/docs/guide.md"; stage pinto
+check "an owned pointer into a project heading resolves (must remain allowed)" passes pinto
+ptree pnoman - "$PAGENTS" "$PREADME"; stage pnoman
+check "with no manifest, the project's pointers are judged again" fails pnoman "dangling pointer: § Q"
+check "…and the check says it judged every file" \
+    bash -c "bash '$TMP/pnoman/.claude/bin/docs-check' | grep -q 'no .skeleton/manifest, so the § pointers of every scanned file are judged'"
+ptree pnogit "$PMANIFEST" "$PAGENTS" "$PREADME" nogit
+printf '# Mine\n' > "$TMP/pnogit/docs/mine.md"; printf '# Guide\n' > "$TMP/pnogit/docs/guide.md"
+check "with a lock but owned files that cannot be listed (no git), the project's pointers fail closed" \
+    fails pnogit "dangling pointer: § Q"
+check "…and the check says it could not list them" \
+    bash -c "bash '$TMP/pnogit/.claude/bin/docs-check' | grep -q 'the owned files could not be listed (.*), so the § pointers of every scanned file are judged'"
+# No lock: the skeleton, or a template copy never synced — whatever its remote
+# (a fork, a local clone, an `upstream` remote), every file is judged.
+ptree pskel "$PMANIFEST" "$PAGENTS" $'# Readme' nolock
+printf '# Guide\n' > "$TMP/pskel/docs/guide.md"; stage pskel
+git -C "$TMP/pskel" remote add origin git@github.com:someone/oss-skeleton-fork.git
+check "with no lock and a non-canonical origin, AGENTS.md is judged whole, § Project included" fails pskel "dangling pointer: § Q"
+check "…saying nothing of a narrowed scope" \
+    bash -c "! bash '$TMP/pskel/.claude/bin/docs-check' | grep -q 'synced project'"
+ptree pskelown "$PMANIFEST" "$PAGENTS" "$PREADME" nolock
+printf '# Mine\n' > "$TMP/pskelown/docs/mine.md"; printf '# Guide\n' > "$TMP/pskelown/docs/guide.md"; stage pskelown
+git -C "$TMP/pskelown" remote add upstream /some/local/oss-skeleton
+check "…and so is README's dangling pointer, owned or not" fails pskelown "pointer not in docs/mine.md: § Missing here"
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
