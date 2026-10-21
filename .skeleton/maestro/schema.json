@@ -242,6 +242,13 @@
             "null"
           ]
         },
+        "hold_files": {
+          "description": "Hold an issue back while an open Maestro PR of another issue holds files it owns. Default true; false admits it and leaves the conflict to the resync.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "human_paths": {
           "description": "Files, or directories ending in /, whose change needs a human approval of the PR's current head before it lands. .maestro.yml and .github/ are always added.",
           "items": {
