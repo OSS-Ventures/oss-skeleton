@@ -271,6 +271,25 @@ d=$(fixture checks-five); fill "$d" 'c["publish_checks"] += ["a/b", "c/d", "e/f"
 out=$(run "$d"); rc=$?
 check "a fifth publish check fails: Maestro takes at most four" '[ $rc = 1 ] && grep -q "at most 4" <<<"$out"'
 
+# --- merge.required_checks: gate.yml's make all hands the harness to make harness
+d=$(fixture queue-all-only); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["make all", "action pins"]}'
+out=$(run "$d"); rc=$?
+check "a queue requiring make all but not make harness fails: the harness would go ungated" \
+    '[ $rc = 1 ] && grep -q "names \`make all\` but not \`make harness\`" <<<"$out"'
+d=$(fixture queue-legs); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["gate-shard (unit)", "gate-shard (lint)", "action pins"]}'
+out=$(run "$d"); rc=$?
+check "a queue requiring gate-shard legs but not make harness fails too: each leg hands the harness off" \
+    '[ $rc = 1 ] && grep -q "gate-shard (unit)" <<<"$out" && grep -q "but not \`make harness\`" <<<"$out"'
+d=$(fixture queue-both); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["make all", "gate-shard (unit)", "make harness", "action pins"]}'
+out=$(run "$d"); rc=$?
+check "a queue requiring both passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture queue-off); fill "$d" 'c["merge"] = {"mode": "off", "required_checks": ["make all"]}'
+out=$(run "$d"); rc=$?
+check "merge.mode off, no queue gating anything, passes with make all alone (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(fixture queue-own); fill "$d" 'c["merge"] = {"mode": "queue", "required_checks": ["harness", "lint", "test"]}'
+out=$(run "$d"); rc=$?
+check "a queue on the project's own job names, no make all, passes (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
+
 # --- version and the all-at-once report ----------------------------------
 d=$(fixture version); fill "$d" 'c["version"] = True'
 out=$(run "$d"); rc=$?
