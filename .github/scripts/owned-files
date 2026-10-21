@@ -3,13 +3,24 @@
 # script, one per line, relative to its root. The lock's list once a sync wrote
 # one; else the manifest's owned entries as git tracks them, its seeded and
 # generated entries left out — never a project's own file beside them. The one
-# derivation ruff-check and pipefail-pipes share. Exit 1 when neither the lock
-# nor the manifest is there, or git cannot list the files.
-set -u
+# derivation ruff-check, pipefail-pipes and docs-check share. Exit 1 when
+# neither the lock nor the manifest is there, or git cannot list the files.
+#
+# --manifest: the manifest's list even where a lock exists. The manifest is
+# owned and `sync --check` holds it to the skeleton's; the lock is the
+# project's text, which a project could trim. docs-check uses it to tell the
+# skeleton's files from the project's own.
+set -uo pipefail   # a git that cannot list is a failure, never an empty list
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT" || exit 1
 
-if [ -f .skeleton/lock ]; then
+FROM_MANIFEST=""
+case "${1:-}" in
+    --manifest) FROM_MANIFEST=1 ;;
+    '') ;;
+    *) echo "usage: owned-files [--manifest]" >&2; exit 2 ;;
+esac
+if [ -z "$FROM_MANIFEST" ] && [ -f .skeleton/lock ]; then
     grep -v -e '^#' -e '^source ' .skeleton/lock | cut -d' ' -f2- | grep -v '#skeleton$'
     exit 0
 fi

@@ -16,10 +16,10 @@ From a skeleton checkout to a synced project, with the human choosing the module
 - `.skeleton/features questions --project DIR --format json`
 - `.skeleton/features check --answers A`
 - every `features` call takes `--config P` (the project's `.skeleton/project.json`) and `--catalogue C` (default: beside the script, the skeleton's own)
-- `.skeleton/sync --preview --features-from A [--retire module-<slug>]… <project>` — writes nothing
-- `.skeleton/sync --features-from A [--retire module-<slug>]… <project>` — the real sync
+- `.skeleton/sync --preview --features-from A [--retire module-<slug>]… [--replace-owned] <project>` — writes nothing
+- `.skeleton/sync --features-from A [--retire module-<slug>]… [--replace-owned] <project>` — the real sync
 
-No other subcommand, no other flag. `apply` is the sync's business, not this skill's.
+No other subcommand, no other flag: `--replace-owned` only on the human's explicit « Remplacer le fichier » for every path the preview would refuse (step 7). `apply` is the sync's business, not this skill's.
 
 ## Who does what
 
@@ -130,6 +130,7 @@ Shortened here: the real file holds one key per catalogue slug, a boolean each, 
 ```bash
 "$SK/.skeleton/sync" --preview --features-from "$A" "$P"
 "$SK/.skeleton/sync" --preview --features-from "$A" --retire module-<slug> "$P"   # once consented, below
+"$SK/.skeleton/sync" --preview --features-from "$A" --replace-owned "$P"          # once consented, below
 ```
 
 Summarise its output in French, under four headings, each with its list or « aucun » written out:
@@ -146,16 +147,27 @@ Then anything the preview refused or warned about, verbatim.
 - **An edited active file** makes the sync refuse to turn its module off. Say which file, and offer only « Garder le module ». Never edit, move or delete the file yourself.
 - **Seeded and merged files are never deleted**, and nothing here asks to: the only retire ever passed is `--retire module-<slug>`, only for a module the human turned off, only after « Retirer les fichiers ».
 
+**The project's own file at a path the skeleton owns.** A `would refuse: <path>` line is a file of the project's that the real sync would refuse to overwrite, writing nothing. Before asking anything, the sync must have judged against the current skeleton: it matches against the history its checkout holds, so a stale or shallow checkout lists newer skeleton files as the project's own. Stop and tell the human, asking nothing per path, when:
+
+- the preview says `the skeleton checkout is shallow`: clone the skeleton fully;
+- `git -C <skeleton> ls-remote <its upstream remote> <its upstream branch>` names a commit that `git -C <skeleton> merge-base --is-ancestor <that commit> HEAD` does not confirm (absent locally, or not an ancestor): pull it — never read `git status`, whose remote ref is only as fresh as the last fetch;
+- the checkout has no upstream, its HEAD is detached, or `ls-remote` fails: freshness cannot be checked, so ask the human to confirm the checkout is current before going on.
+
+Otherwise show every such path to the human, then ask, one question per path (at most 4 per call): « <path> est un fichier propre au projet, à un emplacement que le squelette possède. Que faire ? », options « Le mettre de côté » / « Remplacer le fichier ».
+
+- **Any « Le mettre de côté »**: the human moves or renames that file, keeping what the project needs in a file of its own, and commits it — the sync refuses a dirty tree. Say so (« Déplacez ou renommez ce fichier, validez ce changement, puis relancez /skeleton-sync. ») and stop. Never move, rename, commit or delete it yourself.
+- **« Remplacer le fichier » for every path**: add `--replace-owned` to both the preview and the real sync, and run the preview again with it; it then says `would replace the project's own: <path>` for each. Never pass `--replace-owned` without that answer.
+
 ## 8. Explicit consent
 
-`AskUserQuestion`: « Appliquer cette synchronisation au projet ? », options « Appliquer » / « Annuler ». Only « Appliquer » goes on. « Annuler », silence or anything else ends the run with nothing applied — say so (« Rien n'a été appliqué. »). A consent given before the last preview does not count: if `$A` or the modules retired changed since, preview again and ask again.
+`AskUserQuestion`: « Appliquer cette synchronisation au projet ? », options « Appliquer » / « Annuler ». Only « Appliquer » goes on. « Annuler », silence or anything else ends the run with nothing applied — say so (« Rien n'a été appliqué. »). A consent given before the last preview does not count: if `$A`, the modules retired or `--replace-owned` changed since, preview again and ask again.
 
 ## 9. The real sync
 
 The exact arguments of the last preview, without `--preview`:
 
 ```bash
-"$SK/.skeleton/sync" --features-from "$A" [--retire module-<slug>]… "$P"
+"$SK/.skeleton/sync" --features-from "$A" [--retire module-<slug>]… [--replace-owned] "$P"
 ```
 
 If it refuses, show its output as is and stop: the sync writes nothing when it refuses. Never retry with other flags to get past a refusal.
@@ -165,7 +177,7 @@ If it refuses, show its output as is and stop: the sync writes nothing when it r
 In French, short:
 
 - the modules on and off, and which changed from before;
-- what the sync wrote, withheld, retired and removed from settings — its own output, not the preview's;
+- what the sync wrote, withheld, retired and removed from settings — its own output, not the preview's — and every file of the project's it replaced or edit it put back, with the command it printed to see what was lost;
 - anything the sync printed for the human to act on (a seeded file to compare by hand, a § Project field to fill), listed;
 - the next step: « Relisez `git diff` dans le projet, puis validez sur une branche. » The skill never commits, branches or pushes in `$P`.
 

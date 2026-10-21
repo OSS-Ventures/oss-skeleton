@@ -122,7 +122,7 @@ git -C ../oss-skeleton pull               # or clone OSS-Ventures/oss-skeleton t
 git diff                                  # review it, then commit it on a branch
 ```
 
-Every file has one owner (`.skeleton/manifest`): **owned** files are never edited here, a fix goes upstream; `gate.yml` is **rendered** from `.skeleton/project.json` (`make skeleton-render`); the rest is the project's. **Read what a sync prints**: an edit it put back, and every § Project field yours lacks. Import steps: `docs/sync.md` § Importing into an existing project; what it refuses and retires: the same doc.
+Every file has one owner (`.skeleton/manifest`): **owned** files are never edited here, a fix goes upstream; `gate.yml` is **rendered** from `.skeleton/project.json` (`make skeleton-render`); the rest is the project's. **Read what a sync prints**: an edit it put back, and every § Project field yours lacks; it refuses to overwrite your own file at an owned path. Import steps: `docs/sync.md` § Importing into an existing project; what it refuses and retires: the same doc.
 
 ## Docs map
 
