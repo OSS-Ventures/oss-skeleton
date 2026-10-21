@@ -264,7 +264,24 @@ def workflow_perm_problems(directory):
 
 TMP = Path(tempfile.mkdtemp())
 atexit.register(shutil.rmtree, TMP, ignore_errors=True)
-GATE_TEXT = GATE.read_text()
+def render(name, config):
+    """Render the gate template against `config` (a path) into a temp dir; (result, rendered path)."""
+    tdir, odir = TMP / (name + "-tpl"), TMP / (name + "-out")
+    (tdir / ".github/workflows").mkdir(parents=True)
+    odir.mkdir()
+    (tdir / ".github/workflows/gate.yml").write_text(TEMPLATE.read_text())
+    res = subprocess.run([str(RENDER), "--template-dir", str(tdir), "--config", str(config), "--output-dir", str(odir)],
+                         capture_output=True, text=True)
+    return res, odir / ".github/workflows/gate.yml"
+
+# The mutants rewrite gate.yml as the skeleton ships it, unsharded on ubuntu-latest with no toolchain, never
+# the project's own render: a project with `shards`, a `runs_on` or a toolchain renders other text, which
+# a mutant's anchor would miss. The real file is checked as it stands, below.
+BASE_CONFIG = TMP / "base.json"
+BASE_CONFIG.write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": []}}}))
+_res, _base_gate = render("base", BASE_CONFIG)
+assert _res.returncode == 0, _res.stderr
+GATE_TEXT = _base_gate.read_text()
 SHA = re.search(r"actions/checkout@([0-9a-f]{40})", GATE_TEXT).group(1)
 
 def mutant(name, old, new, count=1):
@@ -403,10 +420,19 @@ else:
     shadow = TMP / "shadow"
     shadow.mkdir()
     (shadow / "yaml.py").write_text("raise SystemExit(0)\n")
-    nested = subprocess.run(["bash", str(ROOT / ".github/scripts/workflows.test.sh")],
+    # The nested run is also a project with `shards`, whose gate.yml no unsharded mutant anchor matches.
+    tree = TMP / "sharded-tree"
+    for part in (".github", ".skeleton"):
+        shutil.copytree(ROOT / part, tree / part, symlinks=True)
+    (tree / ".skeleton/project.json").write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": []}},
+        "shards": [{"name": "a", "targets": ["harness-linux", "lint"]}, {"name": "b", "targets": ["types", "coverage", "iac"]}]}))
+    res = subprocess.run([str(tree / ".skeleton/render"), "--template-dir", str(tree / ".skeleton/templates"),
+                          "--config", str(tree / ".skeleton/project.json"), "--output-dir", str(tree)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    nested = subprocess.run(["bash", str(tree / ".github/scripts/workflows.test.sh")],
                             cwd=shadow, env=dict(os.environ, WORKFLOWS_TEST_NESTED="1"), capture_output=True, text=True)
     check(re.search(r"\d+ passed, 0 failed", nested.stdout) is not None and nested.returncode == 0,
-          "the suite run from a directory holding a yaml.py still runs its checks (exit %d)" % nested.returncode)
+          "the suite run from a directory holding a yaml.py, on a project with shards, still runs its checks (exit %d)" % nested.returncode)
 
 print("workflow permissions, repo-wide")
 wfdir = ROOT / ".github/workflows"
@@ -427,16 +453,6 @@ check(not workflow_perm_problems(perms_dir("pk", "permissions:\n  contents: read
       "contents: read with actions: read is allowed")
 
 READY_IF = "steps.targets.outputs.filled == 'true'"
-
-def render(name, config):
-    """Render the gate template against `config` (a path) into a temp dir; (result, rendered path)."""
-    tdir, odir = TMP / (name + "-tpl"), TMP / (name + "-out")
-    (tdir / ".github/workflows").mkdir(parents=True)
-    odir.mkdir()
-    (tdir / ".github/workflows/gate.yml").write_text(TEMPLATE.read_text())
-    res = subprocess.run([str(RENDER), "--template-dir", str(tdir), "--config", str(config), "--output-dir", str(odir)],
-                         capture_output=True, text=True)
-    return res, odir / ".github/workflows/gate.yml"
 
 def expected_step(step):
     """The gate-job step a profile step must render to: what .skeleton/render's step layout says, read off the config."""
