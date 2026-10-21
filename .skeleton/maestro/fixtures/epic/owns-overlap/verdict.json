@@ -9,5 +9,5 @@
   "verdict": "refused",
   "code": "owns_overlap",
   "reason": "**Not ready:** `epic #100: lot #102 owns 'src/model.go', which lot #101 also owns; give the file one owner in their '### Owns' and label the epic again`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "33db02f"
+  "maestro": "7179a9f"
 }

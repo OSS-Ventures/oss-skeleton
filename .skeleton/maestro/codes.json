@@ -80,6 +80,26 @@
     "summary": "advisory: an inferred Reads edge was dropped because it would pass 16 waves"
   },
   {
+    "code": "issue_blocked_by_cycle",
+    "admission_only": true,
+    "summary": "refusal: a blocker of the issue is blocked by the issue in turn"
+  },
+  {
+    "code": "issue_blockers_unreadable",
+    "admission_only": true,
+    "summary": "refusal: the blockers of the issue could not be read from GitHub"
+  },
+  {
+    "code": "issue_open_decision",
+    "admission_only": true,
+    "summary": "refusal: the issue's Blocked-by holds an open decision, which no run can settle"
+  },
+  {
+    "code": "issue_too_many_blockers",
+    "admission_only": true,
+    "summary": "refusal: the issue is blocked by more issues than the maximum"
+  },
+  {
     "code": "label_event_unrecorded",
     "admission_only": true,
     "summary": "refusal: the label event was queued before Maestro recorded the issue as labelled"
