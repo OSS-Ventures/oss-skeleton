@@ -20,7 +20,7 @@ has() { grep -qF -- "$1" "$SKILL"; }
 # A subcommand or flag the skill names outside these lists is one no lot builds.
 FEATURES_SUBCOMMANDS="selected check pending questions apply describe withheld suites rules-off"
 FEATURES_FLAGS="--answers --project --format --config --catalogue"
-SYNC_FLAGS="--features-from --preview --retire"
+SYNC_FLAGS="--features-from --preview --retire --replace-owned"
 
 # scan <mode>: one python pass over SKILL.md (or over stdin when SKILL_STDIN=1), printing offenders.
 # read -d '': bash 3.2 misparses a heredoc inside $(…).
@@ -105,6 +105,13 @@ done
 check "the skill never runs features apply in a command" none "$(grep -nE 'features"? +apply' "$SKILL")"
 check "every features and sync flag named is in the seams (extra: $(scan flags))" none "$(scan flags)"
 check "--retire is only ever passed module-<slug>" none "$(scan retire)"
+check "a preview's would-refuse lines go to the human, path by path" has 'A `would refuse: <path>` line'
+check "--replace-owned is passed only on the human's « Remplacer le fichier »" \
+    has 'Never pass `--replace-owned` without that answer.'
+check "skeleton freshness is read off the remote, never off a cached ref" has 'merge-base --is-ancestor <that commit> HEAD'
+check "…and git status is named only as what not to trust" has 'never read `git status`'
+check "a shallow preview stops before any per-path question" has 'the preview says `the skeleton checkout is shallow`'
+check "unknowable freshness asks the human to confirm" has 'freshness cannot be checked'
 check "questions are read as json" has '--format json'
 check "the check reads the answers file" has 'check --answers "$A"'
 
@@ -132,7 +139,7 @@ check "the scratch check flags an answers file inside \$P" \
 echo "skeleton-sync: the French the human reads"
 for s in '« Tout confirmer »' '« Revoir des modules »' '« Oui (recommandé) » then « Non »' \
          '« Non (recommandé) » then « Oui »' '« Appliquer »' '« Annuler »' \
-         '« Retirer les fichiers »' '« Garder le module »'; do
+         '« Retirer les fichiers »' '« Garder le module »' '« Le mettre de côté »' '« Remplacer le fichier »'; do
     check "option $s" has "$s"
 done
 for s in "C'est quoi :" 'Ce que ça installe :' 'Au quotidien :' 'Si vous dites non :' \

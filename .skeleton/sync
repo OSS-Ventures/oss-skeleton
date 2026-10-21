@@ -3,7 +3,8 @@
 # hand-merging anything (AGENTS.md § Port the skeleton into a project).
 #
 #   <skeleton>/.skeleton/sync [--adopt-rendered] [--retire <group>]...
-#                             [--features-from <answers>] [--preview] <project-root>
+#                             [--features-from <answers>] [--replace-owned]
+#                             [--preview] <project-root>
 #                                              copy the skeleton in
 #   .skeleton/sync --check                     in a project: did anyone edit
 #                                              what the skeleton owns?
@@ -16,7 +17,11 @@
 #           goes upstream, or the next sync silently reverts it. That is what
 #           `--check` exists to catch, and `make harness` runs it. An owned file
 #           the skeleton has since deleted is deleted here too, unless it was
-#           edited here, in which case it is kept and reported.
+#           edited here, in which case it is kept and reported. A file the lock
+#           never stamped (a first sync, or a path newly owned upstream) that
+#           holds no skeleton commit's bytes is the project's own: the sync
+#           refuses, writing nothing, until it is moved aside and committed or
+#           --replace-owned is passed (COLLISIONS below).
 #   seeded  copied when absent, never overwritten. A seeded file that differs
 #           from the skeleton is listed so the human can diff it by hand.
 #           Seeded wins over an owned pattern that also matches.
@@ -535,11 +540,12 @@ if [ "${1:-}" = "--check" ]; then
 fi
 
 # --- sync mode: run from a skeleton checkout --------------------------------
-USAGE="usage: <skeleton>/.skeleton/sync [--adopt-rendered] [--retire <group>|module-<slug>]... [--features-from <answers.json>] [--preview] <project-root>   |   .skeleton/sync --check"
-ADOPT=0 RETIRE=() RETIRE_MODULES=() TARGET="" FEATURES_FROM="" PREVIEW=0
+USAGE="usage: <skeleton>/.skeleton/sync [--adopt-rendered] [--retire <group>|module-<slug>]... [--features-from <answers.json>] [--replace-owned] [--preview] <project-root>   |   .skeleton/sync --check"
+ADOPT=0 RETIRE=() RETIRE_MODULES=() TARGET="" FEATURES_FROM="" PREVIEW=0 REPLACE_OWNED=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --adopt-rendered) ADOPT=1; shift ;;
+        --replace-owned) REPLACE_OWNED=1; shift ;;
         --preview) PREVIEW=1; shift ;;
         --features-from) [ $# -ge 2 ] || die "$USAGE"; FEATURES_FROM=$2; shift 2 ;;
         --retire)
@@ -921,11 +927,13 @@ PY
 # any commit before it that touched the path, or the one the lock names — a
 # seeded copy nobody edited, a template copy's file from the commit it was
 # made at, lock or none.
-skeleton_bytes() {  # <path>
-    local have
-    [ -f "$TREE/$1" ] && cmp -s "$TREE/$1" "$DST/$1" && return 0
+# The skeleton path is the target's unless given: a Codex upstream copy sits
+# at .skeleton/upstream/<path> here and at <path> in the skeleton.
+skeleton_bytes() {  # <target path> [<skeleton path>]
+    local have skel=${2:-$1}
+    [ -f "$TREE/$skel" ] && cmp -s "$TREE/$skel" "$DST/$1" && return 0
     have=$(git -C "$SRC" hash-object --no-filters -- "$DST/$1") || return 1
-    history_holds "$1" "$have"
+    history_holds "$skel" "$have"
 }
 history_holds() {  # <path> <blob id> — that commit list's blob of <path> is it
     local c blob
@@ -1123,42 +1131,55 @@ for f in ${SETTINGS:+"$SETTINGS"} ${CODEX:+"$CODEX"} ${GITIGNORE:+"$GITIGNORE"};
 done
 
 # What the sync is about to revert that was changed here: a locked file whose
-# stamp is no longer the lock's and not the copy about to replace it either,
-# a locked file deleted here, and — no stamp to go by, on a template copy's
-# first sync or a path newly owned upstream — a file holding no skeleton
-# commit's bytes. Named once the sync is done, with the diff that shows it.
+# stamp is no longer the lock's and not the copy about to replace it either
+# (DISCARDED), and a locked file deleted here (DELETED). Named once the sync
+# is done, with the diff that shows it.
 # CRs are stripped for these notices only: core.autocrlf checks text out CRLF,
 # and line endings alone are no edit to name. --check still compares bytes.
+#
+# COLLISIONS. With no stamp to go by — a first sync, or a path newly owned
+# upstream — a file holding no skeleton commit's bytes is the project's own
+# file at a path the skeleton owns (OWN), never an edit to a skeleton copy:
+# the sync refuses before writing anything, unless --replace-owned says to
+# overwrite it. The Codex upstream copies are judged against their skeleton
+# path too, and the AGENTS.md block, once composed, below.
 PRE_SYNC=$(git -C "$DST" rev-parse -q --verify HEAD || true)
-DISCARDED=() DELETED=()
+DISCARDED=() DELETED=() OWN=()
 lf_hash() { tr -d '\r' | sha256 || die "could not hash for a notice"; }
 lf_stamp() { printf '%s:%s' "$(lf_hash < "$1")" "$(x_bit "$1")"; }
-local_edit() {  # <rel> <the copy replacing it> [<its skeleton path, to search history>]
+# What replacing <rel> loses: `edit` (the lock stamped it and it changed
+# since), `own` (no stamp, and no skeleton commit held these bytes, CRs
+# stripped too — skeleton_bytes itself stays byte-exact for the guards), or
+# nothing. The exec bit alone never makes a file the project's own.
+lost_kind() {  # <rel> <the copy replacing it> <its skeleton path>
     local was
     was=$(lock_stamp_of "$1")
-    [ -f "$DST/$1" ] && [ ! -L "$DST/$1" ] || return 1
-    [ "$(lf_stamp "$DST/$1")" != "$(lf_stamp "$2")" ] || return 1
+    [ -f "$DST/$1" ] && [ ! -L "$DST/$1" ] || return 0
+    [ "$(lf_stamp "$DST/$1")" != "$(lf_stamp "$2")" ] || return 0
     if [ -n "$was" ]; then
-        [ "$(stamp "$DST/$1")" != "$was" ] && [ "$(lf_stamp "$DST/$1")" != "$was" ]
-        return
+        if [ "$(stamp "$DST/$1")" != "$was" ] && [ "$(lf_stamp "$DST/$1")" != "$was" ]; then echo edit; fi
+        return 0
     fi
-    # No stamp: an edit only if no skeleton commit held these bytes, CRs
-    # stripped too — skeleton_bytes itself stays byte-exact for the guards.
-    [ -n "${3:-}" ] || return 1
-    skeleton_bytes "$3" && return 1
-    ! history_holds "$3" "$(tr -d '\r' < "$DST/$1" | git -C "$SRC" hash-object --no-filters --stdin)"
+    skeleton_bytes "$1" "$3" && return 0
+    history_holds "$3" "$(tr -d '\r' < "$DST/$1" | git -C "$SRC" hash-object --no-filters --stdin)" && return 0
+    echo own
 }
-note_owned() {  # <rel> <the copy replacing it> [<its skeleton path>]
+note_owned() {  # <rel> <the copy replacing it> <its skeleton path>
+    local kind
     if ! present "$1"; then
         [ -z "$(lock_stamp_of "$1")" ] || DELETED+=("$1")
-    elif local_edit "$@"; then
-        DISCARDED+=("$1")
+        return 0
     fi
+    kind=$(lost_kind "$@")
+    case "$kind" in
+        edit) DISCARDED+=("$1") ;;
+        own) OWN+=("$1") ;;
+    esac
 }
 for f in ${OWNED[@]+"${OWNED[@]}"}; do
     is_seeded "$f" || note_owned "$f" "$TREE/$f" "$f"
 done
-for f in $CODEX; do note_owned "$UPSTREAM/$f" "$TREE/$f"; done
+for f in $CODEX; do note_owned "$UPSTREAM/$f" "$TREE/$f" "$f"; done
 # The block and § Project template this project gets: the skeleton's own,
 # or, with modules, what agents-block composes for the on ones (module
 # markers stripped). Every write of AGENTS.md below and the edit test read these.
@@ -1185,6 +1206,37 @@ if [ -n "$was" ] && [ -f "$DST/AGENTS.md" ] && [ ! -L "$DST/AGENTS.md" ] && has_
     if [ "$now" != "$was" ] && [ "$now_lf" != "$was" ] && [ "$now_lf" != "$(lf_hash < "$BLOCK_FILE")" ]; then
         BLOCK_EDITED=1
     fi
+fi
+# COLLISIONS, for the block: with no stamp for it, a block that is neither the
+# one about to be written nor one any skeleton commit held (CRs stripped, as
+# the other no-stamp probes) carries the project's own content. Bare markers,
+# nothing but blank lines between them, hold none.
+BLOCK_OWN=""
+if [ -z "$was" ] && [ -f "$DST/AGENTS.md" ] && [ ! -L "$DST/AGENTS.md" ] && has_markers "$DST/AGENTS.md" \
+    && [ -n "$(block "$DST/AGENTS.md" | sed '1d;$d' | tr -d '[:space:]')" ]; then
+    now_lf=$(block "$DST/AGENTS.md" | lf_hash)
+    if [ "$now_lf" != "$(lf_hash < "$BLOCK_FILE")" ]; then
+        BLOCK_OWN=1
+        while read -r c; do
+            if [ "$(git -C "$SRC" show "$c:AGENTS.md" 2>/dev/null | block /dev/stdin | lf_hash)" = "$now_lf" ]; then
+                BLOCK_OWN=""; break
+            fi
+        done < <(git -C "$SRC" log --full-history --format=%H "$SOURCE_SHA" -- AGENTS.md)
+    fi
+fi
+OWN_BLOCK_LABEL="AGENTS.md (the skeleton block)"
+OWN_SHOWN=(${OWN[@]+"${OWN[@]}"})
+[ -z "$BLOCK_OWN" ] || OWN_SHOWN+=("$OWN_BLOCK_LABEL")
+if [ ${#OWN_SHOWN[@]} -gt 0 ] && [ "$REPLACE_OWNED" -eq 0 ] && [ "$PREVIEW" -eq 0 ]; then
+    # As the MIGRATION GUARD says it: a shallow checkout holds part of the history.
+    shallow=""
+    [ "$SHALLOW" = true ] && shallow="
+    The skeleton checkout is shallow, so each was matched against the history this checkout holds only and may still be an older skeleton copy: clone the skeleton fully and sync again before moving anything."
+    die "these files hold the project's own content at paths the skeleton owns, and the sync would overwrite them:
+$(printf "      %s — the project's own content at a path the skeleton owns\n" "${OWN_SHOWN[@]}")
+    First make sure this skeleton checkout is current (git -C <skeleton> pull): a project copied from a newer skeleton than this checkout holds skeleton files it cannot recognise yet, and would be listed here.
+    Then move or rename each, keeping what the project needs in a file of its own, and commit that (the sync refuses a dirty tree), then sync again; or sync again with --replace-owned to overwrite them with the skeleton's copies.$shallow
+    Nothing was written."
 fi
 
 # The tracked files the project's ignore rules already match, before the
@@ -1255,6 +1307,19 @@ if [ "$PREVIEW" -eq 1 ]; then
     done <<< "$OLD_LOCK"
     if [ -n "$SETTINGS_REPORT" ]; then
         printf '%s\n' "$SETTINGS_REPORT" | sed 's/^/  would remove from settings: /'
+    fi
+    for f in ${DISCARDED[@]+"${DISCARDED[@]}"}; do echo "  would put back an edit: $f"; done
+    for f in ${DELETED[@]+"${DELETED[@]}"}; do echo "  would restore: $f"; done
+    for f in ${OWN_SHOWN[@]+"${OWN_SHOWN[@]}"}; do
+        if [ "$REPLACE_OWNED" -eq 1 ]; then echo "  would replace the project's own: $f"
+        else echo "  would refuse: $f (the project's own content at a path the skeleton owns; --replace-owned overwrites it)"; fi
+    done
+    # Exit 0 still: the skill reads the lines, and the human decides per path.
+    if [ ${#OWN_SHOWN[@]} -gt 0 ] && [ "$SHALLOW" = true ]; then
+        echo "sync --preview: the skeleton checkout is shallow, so each was matched against the history this checkout holds only and may still be an older skeleton copy: clone the skeleton fully and sync again before moving or replacing anything."
+    fi
+    if [ ${#OWN_SHOWN[@]} -gt 0 ] && [ "$REPLACE_OWNED" -eq 0 ]; then
+        echo "sync --preview: the real sync would stop at the paths it would refuse, and write nothing. First make sure this skeleton checkout is current (git -C <skeleton> pull): a project copied from a newer skeleton than this checkout holds skeleton files it cannot recognise yet, and would be listed here. Then move each aside and commit that, or pass --replace-owned."
     fi
     if [ ${#MOD_NEED[@]} -gt 0 ] || [ ${#MOD_EDITED[@]} -gt 0 ]; then
         echo "sync --preview: the real sync would refuse, as listed above."
@@ -1482,6 +1547,43 @@ mkdir -p "$DST/.skeleton"
 cp "$LOCK_TMP" "$DST/$LOCK"
 trap - ERR
 
+# What the sync took from the project, said first, before the listing below,
+# so it is the first thing read.
+#
+# What was lost: the skeleton's copy as of the commit the lock names against
+# the project's own before the sync, so the diff is the local edit alone.
+# Without that commit in this skeleton clone, the diff from the commit the
+# sync started on, which carries the skeleton's own change since as well.
+OLD_HELD=""
+[ -n "$OLD_SOURCE" ] && [ -n "$PRE_SYNC" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE^{commit}" 2>/dev/null && OLD_HELD=1
+mode_of() { git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null | cut -d' ' -f1; }  # <repo> <commit> <path>
+lost() {  # <project path> <skeleton path> [<filter, as shell text>]
+    local f=${3:+ | $3} was is mode=""
+    # LOST_MIXED: the lock holds no copy of a composed block, so its old side
+    # cannot be rebuilt and the diff is offered mixed.
+    if [ -n "$OLD_HELD" ] && [ -z "${LOST_MIXED:-}" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE:$2" 2>/dev/null; then
+        # diff compares content only: a mode changed here is echoed after it.
+        was=$(mode_of "$SRC" "$OLD_SOURCE" "$2") is=$(mode_of "$DST" "$PRE_SYNC" "$1")
+        [ -n "${3:-}" ] || [ "$was" = "$is" ] || mode="; echo 'mode $was -> $is'"
+        echo "What was lost (bash): diff -u <(git -C '$SRC' show $OLD_SOURCE:'$2'$f) <(git -C '$DST' show $PRE_SYNC:'$1'$f)$mode"
+    else
+        echo "What was lost, mixed with the skeleton's own change since: git -C '$DST' diff ${PRE_SYNC:-HEAD} -- '$1'"
+    fi
+}
+for f in ${DISCARDED[@]+"${DISCARDED[@]}"}; do
+    echo "sync: discarded a local edit to $f — the skeleton owns it, so its copy was put back; move the edit upstream if it is still wanted. $(lost "$f" "${f#"$UPSTREAM"/}")"
+done
+for f in ${OWN[@]+"${OWN[@]}"}; do
+    echo "sync: replaced the project's own $f with the skeleton's copy (--replace-owned). $(lost "$f" "${f#"$UPSTREAM"/}")"
+done
+[ -z "$BLOCK_OWN" ] || \
+    echo "sync: replaced the project's own $OWN_BLOCK_LABEL with the skeleton's copy (--replace-owned). $(LOST_MIXED=$HAS_FEATURES lost AGENTS.md AGENTS.md "sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p'")"
+for f in ${DELETED[@]+"${DELETED[@]}"}; do
+    echo "sync: restored a file deleted here: $f — the skeleton owns it, so its copy was put back; delete it upstream if it should go."
+done
+[ -z "$BLOCK_EDITED" ] || \
+    echo "sync: discarded a local edit to the AGENTS.md block — the skeleton owns it, so its block was put back; a rule only this project needs goes in § Project or after the end marker. $(LOST_MIXED=$HAS_FEATURES lost AGENTS.md AGENTS.md "sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p'")"
+
 echo "sync: $DST is on skeleton $(git -C "$SRC" rev-parse --short HEAD). Every path it changed, new files included:"
 git -C "$DST" status --short | sed 's/^/      /'
 # The Makefile is the project's, and what the skeleton needs of it is two
@@ -1648,34 +1750,6 @@ if [ ${#RET_LEFT_SEEDED[@]} -gt 0 ]; then
     echo "sync: the skeleton retired these seeded files, which are the project's: for each, port whatever it holds that the project still needs, then delete it (docs/sync.md § Retiring a file the skeleton used to ship); sync --check fails until then:"
     for f in "${RET_LEFT_SEEDED[@]}"; do echo "      $f"; done
 fi
-# What was lost: the skeleton's copy as of the commit the lock names against
-# the project's own before the sync, so the diff is the local edit alone.
-# Without that commit in this skeleton clone, the diff from the commit the
-# sync started on, which carries the skeleton's own change since as well.
-OLD_HELD=""
-[ -n "$OLD_SOURCE" ] && [ -n "$PRE_SYNC" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE^{commit}" 2>/dev/null && OLD_HELD=1
-mode_of() { git -C "$1" ls-tree "$2" -- "$3" 2>/dev/null | cut -d' ' -f1; }  # <repo> <commit> <path>
-lost() {  # <project path> <skeleton path> [<filter, as shell text>]
-    local f=${3:+ | $3} was is mode=""
-    # LOST_MIXED: the lock holds no copy of a composed block, so its old side
-    # cannot be rebuilt and the diff is offered mixed.
-    if [ -n "$OLD_HELD" ] && [ -z "${LOST_MIXED:-}" ] && git -C "$SRC" cat-file -e "$OLD_SOURCE:$2" 2>/dev/null; then
-        # diff compares content only: a mode changed here is echoed after it.
-        was=$(mode_of "$SRC" "$OLD_SOURCE" "$2") is=$(mode_of "$DST" "$PRE_SYNC" "$1")
-        [ -n "${3:-}" ] || [ "$was" = "$is" ] || mode="; echo 'mode $was -> $is'"
-        echo "What was lost (bash): diff -u <(git -C '$SRC' show $OLD_SOURCE:'$2'$f) <(git -C '$DST' show $PRE_SYNC:'$1'$f)$mode"
-    else
-        echo "What was lost, mixed with the skeleton's own change since: git -C '$DST' diff ${PRE_SYNC:-HEAD} -- '$1'"
-    fi
-}
-for f in ${DISCARDED[@]+"${DISCARDED[@]}"}; do
-    echo "sync: discarded a local edit to $f — the skeleton owns it, so its copy was put back; move the edit upstream if it is still wanted. $(lost "$f" "${f#"$UPSTREAM"/}")"
-done
-for f in ${DELETED[@]+"${DELETED[@]}"}; do
-    echo "sync: restored a file deleted here: $f — the skeleton owns it, so its copy was put back; delete it upstream if it should go."
-done
-[ -z "$BLOCK_EDITED" ] || \
-    echo "sync: discarded a local edit to the AGENTS.md block — the skeleton owns it, so its block was put back; a rule only this project needs goes in § Project or after the end marker. $(LOST_MIXED=$HAS_FEATURES lost AGENTS.md AGENTS.md "sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p'")"
 # § Project is the project's, so a field the skeleton added to its own is
 # listed, never written — only one new since the commit the lock names, so a
 # field removed here on purpose is not raised on every sync (the helper's

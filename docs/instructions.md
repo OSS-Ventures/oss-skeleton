@@ -97,7 +97,16 @@ every marker has a row; the owner has the heading; every mirror, its heading,
 and every enforcement file exists. The scan covers the root and nested
 instruction files, `.claude/rules/`, `.claude/skills/`, `.agents/skills/` and
 the agents, and a pointer written `<path> § <heading>` resolves only against
-that file's headings.
+that file's headings. In a synced project — a tree with a `.skeleton/lock`,
+which the skeleton and an unsynced template copy never have — only the
+skeleton's own pointers are judged: those of the files `.skeleton/manifest`
+marks owned, read through `owned-files --manifest`, and of `AGENTS.md`'s
+skeleton block, so the project's own prose keeps its own heading convention;
+it says so in one line. Headings still come from every scanned file. With a
+lock but no manifest, or owned files it cannot list, it judges every file, and
+says so. A known limit: the manifest owns whole directories (`.githooks/`,
+`.claude/hooks/`, …), so a project's own file under one is still judged — the
+check errs toward judging too much, never too little.
 
 It also proves the path rules route. Every `.claude/rules/skeleton-*.md` opens
 with a frontmatter block that parses as YAML and whose `paths:` is a non-empty
