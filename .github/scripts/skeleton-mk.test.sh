@@ -46,9 +46,11 @@ fixture() {
 # inner <dir> <make args…>: make in <dir> with a clean make environment — an
 # outer `make harness` hands down MAKEFLAGS and its jobserver — under the
 # watchdog. Sets rc (124 on a kill) and out (stdout and stderr).
+INNER_ENV=()
 inner() {
     local dir=$1; shift
     out=$(cd "$dir" && env -u MAKEFLAGS -u MFLAGS -u GNUMAKEFLAGS -u MAKELEVEL -u MAKEOVERRIDES -u PARALLEL -u DOCTOR_HOOK \
+        -u SKELETON_HARNESS_JOB -u GITHUB_ACTIONS ${INNER_ENV[@]+"${INNER_ENV[@]}"} \
         python3 -c '
 import os, signal, subprocess, sys
 p = subprocess.Popen(sys.argv[2:], start_new_session=True)
@@ -713,6 +715,26 @@ mkdir -p "$TMP/listing" && cp "$ROOT/skeleton.mk" "$TMP/listing/" && printf 'inc
 inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count"
 check "make harness launches exactly the $listed suites HARNESS_SUITES lists, and nothing else" \
     '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ] && ! grep -q "REGRESSIONS" <<<"$out"'
+# gate.yml's make all job hands the harness to its make harness job: only both exact values skip.
+INNER_ENV=(SKELETON_HARNESS_JOB=1 GITHUB_ACTIONS=true)
+inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count"
+check "SKELETON_HARNESS_JOB=1 inside GitHub Actions: make harness launches nothing and says why" \
+    '[ "$rc" = 0 ] && [ "$out" = "harness: gate.yml'"'"'s make harness job runs the harness for this commit; not run twice" ]'
+for env_case in "SKELETON_HARNESS_JOB=1" "GITHUB_ACTIONS=true" "SKELETON_HARNESS_JOB=true GITHUB_ACTIONS=true" "SKELETON_HARNESS_JOB=1 GITHUB_ACTIONS=1"; do
+    read -r -a INNER_ENV <<<"$env_case"
+    inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count"
+    check "$env_case alone, a value left in a local shell: make harness still launches every suite" \
+        '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
+done
+INNER_ENV=()
+inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count" HARNESS_HANDED_OFF=1
+check "HARNESS_HANDED_OFF=1 on the command line skips nothing: the hand-off is read from the environment alone" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
+INNER_ENV=(HARNESS_HANDED_OFF=1)
+inner "$TMP/listing" -e -s harness HARNESS_RUN="$TMP/launch/count"
+check "…nor does it in the environment under make -e" \
+    '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ]'
+INNER_ENV=()
 
 
 # --- modules: the selection .skeleton/features reports -------------------------

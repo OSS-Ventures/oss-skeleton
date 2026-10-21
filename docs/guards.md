@@ -40,7 +40,7 @@ Required, and it must be configured rather than merely switched on:
 - block force pushes.
 
 Requiring `make all` costs nothing on an unfilled gate: the job still runs and
-reports success, skipping the install and `make all` steps while `make
+reports success, skipping its toolchain, the harness hand-off and `make all` while `make
 gate-ready` says the gate is unfilled (AGENTS.md § Gate), so it is not a permanently red required check. It
 starts gating the moment the project fills its targets in, with no change to the
 protection rule.
