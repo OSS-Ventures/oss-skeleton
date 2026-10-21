@@ -8,7 +8,7 @@ session about to label an issue `maestro:go`, or after a hand edit. Read-only: i
 An epic (its `## Tasks` checklist names issues) has its open lots fetched and audited in one
 spec-audit call (closed ones are skipped, as Maestro skips them), so cross-lot overlap and Creates coverage are seen, and its own body must carry a
 non-empty `## Completeness check` and a `## Tasks` list Maestro can read in full, naming at most Maestro's
-maxChildren lots. Any other issue is audited as a single lot. Every body audited — the issue, and an epic's
+maxChildren lots. Any other issue is audited alone, as its own integrator (spec-audit --standalone). Every body audited — the issue, and an epic's
 open lots — must open with the plain French recap (recap.py: the epic profile for an epic, naming each of its
 lots, the issue profile otherwise); one in the old English-then-French format is accepted with a warning. spec-audit reads the commit --ref names
 (default HEAD) of the current checkout, so run this from the default branch as Maestro will build it.
@@ -160,9 +160,10 @@ ENV_LINE = re.compile(r"^spec-audit: ([a-z0-9-]+): (.*)$")
 AUDIT_LINE = re.compile(r"^spec-audit: (\S+): (warning )?([a-z0-9-]+): (.*)$")
 
 
-def run_audit(lots, workdir, ref):
+def run_audit(lots, workdir, ref, standalone=False):
     """spec-audit's output with each temp file name mapped back to its issue number: (refusals, warnings),
-    each (number, code, message). Its exit code decides, never whether stderr is empty; a line with no
+    each (number, code, message). `standalone` (classify found no epic) audits the issue as its own
+    integrator, never as an epic's lot. Its exit code decides, never whether stderr is empty; a line with no
     code, or a code outside the tables, is the check failing, not a refusal."""
     files = []
     for number, body in lots.items():
@@ -170,7 +171,8 @@ def run_audit(lots, workdir, ref):
         path.write_text(body, encoding="utf-8")
         files.append(str(path))
     pin = [] if ref == "HEAD" else ["--ref", ref]
-    done = subprocess.run([str(HERE / "spec-audit"), *pin, *files], capture_output=True, text=True)
+    mode = ["--standalone"] if standalone else []
+    done = subprocess.run([str(HERE / "spec-audit"), *pin, *mode, *files], capture_output=True, text=True)
     named = re.sub(re.escape(str(workdir)) + r"/lot-(\d+)\.md", r"#\1", done.stderr)
     refusals, warnings, unreadable = [], [], False
     for line in named.splitlines():
@@ -543,13 +545,14 @@ def main(args):
         slug = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
         title, body, _state = fetch(number)
         lots, refusals, hints = classify(slug, number, title, body)
+        standalone = number in lots  # classify returns the issue itself only when it is no epic
         recap_refusals, warnings = recap_checks(number, body, lots, hints)
         refusals += recap_refusals
         if lots:
             with tempfile.TemporaryDirectory() as workdir:
-                audited, audit_warnings = run_audit(lots, workdir, sha)
+                audited, audit_warnings = run_audit(lots, workdir, sha, standalone)
                 refusals += audited + boundary_problems(lots, workdir, sha)
-                refusals += project_checks(resolve_ref(sha), lots, None if number in lots else number, refusals)
+                refusals += project_checks(resolve_ref(sha), lots, None if standalone else number, refusals)
                 warnings += audit_warnings
             warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints)
     except brief.EnvError as error:

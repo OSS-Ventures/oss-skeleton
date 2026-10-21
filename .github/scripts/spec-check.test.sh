@@ -165,7 +165,24 @@ stub 'echo "spec-audit: made-up-code: x" >&2; exit 2'; run 20
 check "exit 2 naming an unknown code stays audit-failed" has "^spec-check: audit-failed: "
 stub 'kill -9 $$'; run 20
 check "a signal death is an error" eq "$RC" 2
+stub 'printf "%s\n" "$@" > "'"$TMP"'/audit.args"; exit 0'; run 20
+check "a standalone issue is audited in standalone mode" grep -qx -- --standalone "$TMP/audit.args"
+reset; lot 11 'src/a.py' ''; epic 10 yes $'- [ ] #11 only'; run 10
+check "an epic with a single open lot audits it as a lot, not standalone" eq "$(grep -cx -- --standalone "$TMP/audit.args")" 0
+check "…and the lot is still audited" grep -q "lot-11.md" "$TMP/audit.args"
 unset SCRIPT
+
+echo "spec-check: a standalone issue is its own integrator"
+RUNREPO=$TMP/repo5; rm -rf "$RUNREPO"; cp -R "$REPO" "$RUNREPO"
+printf 'write_paths: ["src/**"]\ndeny_paths: []\nepic:\n  integrator_paths: [src/a.py]\n' > "$RUNREPO/.maestro.yml"
+git -C "$RUNREPO" add .maestro.yml
+git -C "$RUNREPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m registry
+reset; lot 20 'src/a.py' ''; run 20
+check "a standalone issue owning a registry file passes" eq "$RC" 0
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; run 10
+check "an epic's lot owning the same registry file is refused" eq "$RC" 1
+check "…under the lot's number, naming the integrator" has "^spec-check: #11: .*integrator"
+unset RUNREPO
 
 echo "spec-check: --ref pins the audit to that commit"
 RUNREPO=$TMP/repo4; rm -rf "$RUNREPO"; cp -R "$REPO" "$RUNREPO"

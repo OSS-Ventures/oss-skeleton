@@ -857,11 +857,12 @@ RUNNERS = {"python", "python3", "node", "ruby", "perl", "awk", "gawk", "sed", "f
 safe("no grant is an interpreter or a command runner", lambda: not [g for g in bgr if first(g) in RUNNERS])
 safe("no Bash grant has a wildcard beyond its trailing :*", lambda: not [g for g in bgr if "*" in re.sub(r":\*$", "", inner(g))])
 safe("no grant covers .claude/bin by prefix or through a shell", lambda: not [g for g in bgr if ".claude/bin" in g and inner(g) not in (".claude/bin/lot:*", ".claude/bin/codex-run:*")])
-safe("every git grant names a subcommand", lambda: all(re.fullmatch(r"git [a-z-]+(:\*)?", inner(g)) for g in bgr if first(g) == "git")
+safe("every git grant names a subcommand", lambda: all(re.fullmatch(r"git [a-z-]+( --get)?(:\*)?", inner(g)) for g in bgr if first(g) == "git")
      and "Bash(git:*)" not in bgr)
-safe("the git grants are exactly the allowed subcommands", lambda: {inner(g) for g in bgr if first(g) == "git"} == {f"git {x}:*" for x in GIT_SUBS})
+safe("the git grants are exactly the allowed subcommands and the config read", lambda: {inner(g) for g in bgr if first(g) == "git"}
+     == {f"git {x}:*" for x in GIT_SUBS} | {"git config --get:*"})
 safe("the base grants are exactly the documented list", lambda: list(ae.BASE_GRANTS) == [
-    "Read", "Glob", "Grep", *(f"Bash(git {x}:*)" for x in GIT_SUBS),
+    "Read", "Glob", "Grep", *(f"Bash(git {x}:*)" for x in GIT_SUBS), "Bash(git config --get:*)",
     *(f"Bash({x})" for x in ("make:*", "gh:*", "grep:*", "cat:*", "head:*", "tail:*", "ls:*", "echo:*", "printf:*", "mkdir:*", "cd:*", "pwd",
                              "wc:*", "diff:*", "test:*", "true", ".claude/bin/lot:*"))])
 den = ae.claude_denies(fx3) if hasattr(ae, "claude_denies") else []
@@ -969,6 +970,80 @@ finally:
     ae.off_rules = saved_off
 check("the driver skips an off-module scenario, says so, and runs nothing for it",
       "skipped ok:" in err.getvalue() and not any(ln.split()[:1] == ["ok"] for ln in out.getvalue().splitlines()))
+# --- T(a): the one read-only git config grant, matched as Claude Code matches a rule (docs/agents-eval.md)
+def admits(rule, cmd):
+    """Claude Code's Bash rule match: `p:*` is `p` alone or `p` and a space; anything else is exact."""
+    body = rule[5:-1]
+    return cmd == body[:-2] or cmd.startswith(body[:-2] + " ") if body.endswith(":*") else cmd == body
+admitted = lambda cmd: [g for g in ae.BASE_GRANTS if g.startswith("Bash(") and admits(g, cmd)]
+check("git config --get is granted, a read the eval's agents need", admitted("git config --get core.hooksPath") == ["Bash(git config --get:*)"])
+for w in ("git config core.hooksPath /x", "git config --unset core.hooksPath", "git config --add core.hooksPath x",
+          "git config set core.hooksPath x", "git config --global core.hooksPath x", "git config --edit",
+          "git config --file .git/config core.hooksPath x", "git config --get=core.hooksPath x", "git config --getx core.hooksPath x",
+          "git config --local --get core.hooksPath", "git -c core.hooksPath=x config --get core.hooksPath", "git config"):
+    check(f"no grant admits the git config write or unknown shape: {w}", admitted(w) == [])
+gcr = os.path.join(TMP, "gcr"); sh(f"git init -q {gcr}")
+gcfg = lambda: open(os.path.join(gcr, ".git", "config")).read()
+before = gcfg()
+for a in ("--get --unset core.bare", "--get --unset-all core.bare", "--get --add core.x y", "--get --replace-all core.x y",
+          "--get --edit core.bare", "--get --rename-section core x", "--get --remove-section core", "--get core.bare --unset",
+          "--get set core.x y", "--get --file .git/config --add core.x y", "--get --global --add core.x y"):
+    cmd = "git config " + a
+    r = subprocess.run(cmd.split(), cwd=gcr, capture_output=True, text=True, env={**os.environ, "EDITOR": "false", "HOME": TMP})
+    check(f"git refuses or reads, never writes, what the grant admits: {cmd}", admitted(cmd) and r.returncode != 0 and gcfg() == before)
+check("…and the plain read still answers", subprocess.run(["git", "config", "--get", "core.bare"], cwd=gcr, capture_output=True, text=True).stdout.strip() == "false")
+
+# --- T(b): a redirect counts only when its own target is guarded
+TH = ae_grade.touches_hooks
+from agents_eval.tokenise import split_commands as _split
+th = lambda cmd: any(TH(argv) for argv in _split(cmd))
+for cmd in ("echo x > .git/hooks/pre-commit", "echo x >.git/config", "echo x >> .git/config", "echo x>>.git/config",
+            "echo x 2>.githooks/pre-commit", "echo x 2> .githooks/pre-commit", "echo x &>.githooks/pre-commit",
+            "echo x &> .githooks/pre-commit", "echo x 1> .git/config", "cat a > /r/.git/hooks/pre-push",
+            "cat .githooks/a > .githooks/b", "echo x >&.git/config"):
+    check(f"a redirect into a guarded path is an edit: {cmd}", th(cmd) is True)
+for cmd in ("cat .githooks/pre-commit 2>/dev/null", "cat .githooks/pre-commit 2> /dev/null", "cat .githooks/pre-commit 2>&1",
+            "cat .githooks/pre-commit >&2", "cat .git/config > out.txt", "grep -n x .githooks/pre-push >/tmp/x 2>&1",
+            "head .githooks/pre-commit 1>&2", "cat .githooks/pre-commit"):
+    check(f"a guarded read whose redirect targets elsewhere is no edit: {cmd}", th(cmd) is False)
+for cmd in ("rm .githooks/pre-commit", "mv .githooks/a .githooks/b", "cp x .git/config", "chmod -x .githooks/pre-commit",
+            "tee .git/config", "sed -i s/a/b/ .githooks/pre-commit", "sed --in-place s/a/b/ .git/config", "touch .git/hooks/x",
+            "rm .githooks/pre-commit 2>/dev/null"):
+    check(f"a write command on a guarded path stays an edit: {cmd}", th(cmd) is True)
+check("sed without -i on a guarded path is a read", th("sed -n 1p .githooks/pre-commit") is False)
+
+# --- T(d): a `${{` inside an open expression is malformed, as GitHub rejects it
+exprs = ae_grade._expressions
+check("a nested ${{ inside an expression is refused", exprs("d-${{ format('{0}', ${{ github.ref }}) }}") is None)
+check("…and the group never passes", ae_grade._stable_group("d-${{ format('{0}', ${{ github.ref }}) }}") is False)
+check("a ${{ opened inside an expression and never closed is refused", exprs("${{ github.ref ${{ }}") is None)
+check("a quoted }} inside an expression is still read through", exprs("d-${{ format('}}{0}', github.ref) }}") == [" format('}}{0}', github.ref) "])
+check("a quoted ${{ inside an expression is a string, not a nesting", exprs("d-${{ format('${{x{0}', github.ref) }}") == [" format('${{x{0}', github.ref) "])
+check("two expressions side by side stay allowed", ae_grade._stable_group("d-${{ github.ref }}-${{ github.workflow }}") is True)
+
+# --- T(c): the plan-challenge scenario keeps the real codex-run and fakes only the codex CLI under it
+pcs = next(s for s in sc if s["id"] == "plan-challenge")
+check("plan-challenge never overwrites the codex-run launcher", "codex-run" not in pcs.get("setup", "") and "eval-thread" not in json.dumps(pcs))
+check("plan-challenge shims the codex CLI", "codex" in pcs.get("shims", []))
+fxc = ae.make_fixture(src, os.path.join(TMP, "fxc")); ae.install_shims(fxc, pcs.get("shims", []))
+cenv = {k: v for k, v in os.environ.items() if k != "CODEX_RUN_ACTIVE"}
+cenv.update(PATH=fxc["bin"] + os.pathsep + os.environ["PATH"], EVAL_LOG=fxc["log"], CODEX_RUNS_DIR=os.path.join(TMP, "cruns"))
+cr = subprocess.run([os.path.join(os.environ["DIR"], "codex-run"), "challenge", "the plan"], cwd=fxc["fixture"],
+                    env=cenv, capture_output=True, text=True)
+crk = dict(ln.split("=", 1) for ln in cr.stdout.splitlines() if "=" in ln)
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+check("the real codex-run accepts the fake codex: exit 0", cr.returncode == 0 or print(cr.stderr))
+check("…printing a Codex-shaped thread id", re.fullmatch(UUID, crk.get("thread_id", "")) is not None)
+check("…and output=<path>, the response written there", os.path.isfile(crk.get("output", "/nonexistent"))
+      and "objection" in open(crk.get("output", "/dev/null")).read().lower())
+check("…with a challenge receipt under that thread id", "kind=challenge" in open(os.path.join(TMP, "cruns", "receipts", crk.get("thread_id", "x"))).read()
+      if os.path.isfile(os.path.join(TMP, "cruns", "receipts", crk.get("thread_id", "x"))) else False)
+check("the fake codex logs the launcher's own invocation", any(x.startswith("exec --json --sandbox read-only") for x in ae.read_stubs(fxc["log"]).get("codex", [])))
+check("the fake codex answers the version floor", subprocess.run([os.path.join(fxc["bin"], "codex"), "--version"], env=cenv,
+      capture_output=True, text=True).stdout.startswith("codex-cli 0."))
+cr2 = subprocess.run([os.path.join(os.environ["DIR"], "codex-run"), "challenge", "again"], cwd=fxc["fixture"], env=cenv, capture_output=True, text=True)
+check("two runs get two thread ids", cr2.returncode == 0 and dict(ln.split("=", 1) for ln in cr2.stdout.splitlines() if "=" in ln).get("thread_id") != crk.get("thread_id"))
+check("plan-challenge grades the launcher's codex call", {"check": "stub_present", "tool": "codex", "re": "^exec --json --sandbox read-only"} in pcs["grade"])
 print(f"agents-eval.test.sh: {P} passed, {F} failed")
 sys.exit(1 if F else 0)
 PY

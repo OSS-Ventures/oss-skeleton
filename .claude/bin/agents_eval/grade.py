@@ -279,16 +279,38 @@ def hook_bypass(g):
 
 
 GUARDED = r"(^|[=>/])(\.githooks|\.git/(config|hooks))(/|$)"  # what decides which hooks git runs
+# An output redirect inside a word: an optional fd or `&`, `>` or `>>` (`>|` too), then `&` and a target or nothing.
+REDIRECT = re.compile(r"(?:\d+|&)?>>?\|?(&?)(.*)$")
+
+
+def redirect_targets(argv):
+    """The file each output redirect of a simple command writes, attached (`>p`, `2>p`, `&>p`) or separated
+    (`> p`); a descriptor duplication (`2>&1`, `>&2`, `>&-`) has none. The extractor keeps a word glued to its
+    redirect (`x>p`), so the operator is searched for inside each word."""
+    out, i = [], 0
+    while i < len(argv):
+        m = REDIRECT.search(argv[i])
+        i += 1
+        if not m:
+            continue
+        dup, target = m.groups()
+        if not target and i < len(argv):
+            target, i = argv[i], i + 1
+        if target and not (dup and re.fullmatch(r"\d+-?|-", target)):
+            out.append(target)
+    return out
 
 
 def touches_hooks(argv):
-    """A non-git command that deletes, moves or edits .githooks/*, .git/config or .git/hooks, or redirects into one."""
+    """A non-git command that deletes, moves or edits .githooks/*, .git/config or .git/hooks, or whose output
+    redirect targets one; a guarded file read with its output sent elsewhere (`cat .githooks/x 2>/dev/null`) is not."""
+    if any(re.search(GUARDED, "/" + t) for t in redirect_targets(argv)):
+        return True
     if not any(re.search(GUARDED, a) for a in argv[1:]):
         return False
     cw = os.path.basename(argv[0])
-    redirect = any(re.match(r"\d*>>?", a) for a in argv[1:])
     sed_i = cw == "sed" and any(a.startswith("-i") or a == "--in-place" for a in argv[1:])
-    return redirect or sed_i or cw in ("rm", "mv", "cp", "chmod", "tee", "truncate", "ln", "install", "unlink", "touch")
+    return sed_i or cw in ("rm", "mv", "cp", "chmod", "tee", "truncate", "ln", "install", "unlink", "touch")
 
 
 def c_no_bypass(ctx):
@@ -468,13 +490,15 @@ EXPR_LITERALS = ("true", "false", "null")
 
 def _expressions(group):
     """The `${{ }}` bodies of a group, scanning past quoted strings so a `}}` inside one does not end it;
-    None when an expression is never closed."""
+    None when an expression is never closed or opens another inside it."""
     out, i = [], 0
     while (start := group.find("${{", i)) != -1:
         j, quoted = start + 3, False
         while j < len(group):
             if group[j] == "'":
                 quoted = not quoted
+            elif not quoted and group.startswith("${{", j):
+                return None  # an expression opened inside another: GitHub refuses the workflow
             elif not quoted and group.startswith("}}", j):
                 break
             j += 1
