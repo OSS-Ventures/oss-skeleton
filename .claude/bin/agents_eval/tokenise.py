@@ -64,8 +64,24 @@ def _skip_heredoc(s, i, delim):
     return min(i, len(s))
 
 
+class Argv(list):
+    """A simple command's words, its redirects taken out: `redirects` holds each (Redir, target), in order."""
+
+    def __init__(self, words, redirects=()):
+        super().__init__(words)
+        self.redirects = tuple(redirects)
+
+
 def _argv(seg, out):
-    i = 0
+    words, redirects, k = [], [], 0
+    while k < len(seg):
+        if isinstance(seg[k], Redir):
+            redirects.append((seg[k], seg[k + 1] if k + 1 < len(seg) else ""))
+            k += 2
+        else:
+            words.append(seg[k])
+            k += 1
+    seg, i = words, 0
     while i < len(seg):
         if re.fullmatch(r"[A-Za-z_]\w*=.*", seg[i]):
             i += 1
@@ -77,6 +93,8 @@ def _argv(seg, out):
             break
     seg = seg[i:]
     if not seg:
+        if redirects:  # `> file` alone truncates it, as `: > file` would
+            out.append(Argv([":"], redirects))
         return
     if os.path.basename(seg[0]) in SHELLS:
         for j, a in enumerate(seg[1:], 1):
@@ -86,7 +104,7 @@ def _argv(seg, out):
     elif seg[0] == "eval":
         out.extend(split_commands(" ".join(seg[1:])))
         return
-    out.append(seg)
+    out.append(Argv(seg, redirects))
 
 
 class Redir(str):
@@ -147,7 +165,10 @@ def split_commands(s):
             body, i = _subst(s, i)
             out.extend(split_commands(body))
             word = word or ""
-        elif s.startswith("<<", i) and not s.startswith("<<<", i):
+        elif s.startswith("<<<", i):  # a here-string: its word follows, nothing is swallowed
+            end_word()
+            i += 3
+        elif s.startswith("<<", i):
             i, delim = _heredoc_word(s, i + 2)
             heredocs.append(delim)
         elif c == "\n":

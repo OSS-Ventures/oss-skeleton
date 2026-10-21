@@ -1027,6 +1027,18 @@ check "flake-ready: a placeholder test-changed is not ready, naming it" \
     '[ "$rc" != 0 ] && grep -q "still a placeholder: test-changed" <<<"$out"'
 inner "$TMP/fl_todo" doctor
 check "doctor: a placeholder test-changed is a · line" 'grep -q "^· flake check: .*placeholder: test-changed" <<<"$out"'
+check "doctor: …said once, never again as unfilled outside the gate" '! grep "unfilled outside the gate" <<<"$out" | grep -q test-changed'
+fixture fl_other "include skeleton.mk
+PARALLEL = a
+$TARGETS
+z:
+	\$(call todo,<z>)
+test-changed:
+	\$(call todo,<run the changed tests>)
+"
+inner "$TMP/fl_other" doctor
+check "doctor: another placeholder outside the gate is still listed (must remain allowed)" \
+    'grep -q "^· unfilled outside the gate: z$" <<<"$out"'
 inner "$TMP/fl_todo" -s gate-ready
 check "an unfilled test-changed never makes the gate unready: it is not in PARALLEL (must remain allowed)" '[ "$rc" = 0 ]'
 
@@ -1082,6 +1094,7 @@ flake_fixture fl_todo_off '$(call todo,<run the changed tests>)'
 features_stub "$TMP/fl_todo_off"; select_modules "$TMP/fl_todo_off" "$(off_list tdd)"
 inner "$TMP/fl_todo_off" doctor
 check "doctor: with the tdd module off a placeholder test-changed prints no flake line" '! grep -q "flake check" <<<"$out"'
+check "doctor: …nor lists test-changed as unfilled outside the gate" '! grep "unfilled outside the gate" <<<"$out" | grep -q test-changed'
 select_modules "$TMP/fl_tdd_off" "$ALL_ON"
 inner "$TMP/fl_tdd_off" -s flake-ready
 check "flake-ready: the same filled test-changed with tdd on is ready (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'

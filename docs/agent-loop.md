@@ -174,9 +174,10 @@ this repo enforces before an epic is labelled:
   naming the fix. A standalone issue, no epic's lot, is its own integrator:
   `spec-audit --standalone` still validates the list but refuses no entry for
   naming one, and `spec-check` passes the flag only when its epic route finds no
-  epic and GitHub says the issue has no parent (an epic with a single open lot
-  is still an epic, and a lot checked by its own number is still a lot; a
-  parent that cannot be read counts as one, with a `parent-unread` warning).
+  epic and GitHub says the issue has no parent, or a closed one (an epic with a
+  single open lot is still an epic, and a lot of an open epic checked by its own
+  number is still a lot; a parent that cannot be read counts as one, with a
+  `parent-unread` warning).
 - **The epic's own body** carries a non-empty `## Completeness check` and a
   `## Tasks` list Maestro can read in full (`make spec-check`, below). It carries
   no `## Reproduction`: Maestro refuses an epic whose body has one, since it
@@ -243,7 +244,11 @@ for `max-children`):
 ```
 
 `--epic <m>` is present exactly when the issue is audited as one of epic #m's
-lots. The contract:
+lots: each open lot of an epic checked by the epic's number, and a lot checked by
+its own number whose parent, #m, is open. A lot of a closed epic is a single issue,
+as Maestro builds it, with no `--epic`; one whose parent cannot be read is audited
+as a lot but gets no `--epic` either, since there is no number to give, and
+`spec-check` warns `parent-unread`. The contract:
 
 - **It is read at the ref.** `git ls-tree` at the resolved commit decides: absent
   there means no check, whatever the working tree holds; present but not a regular

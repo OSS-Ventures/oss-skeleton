@@ -7,7 +7,7 @@ import re
 import shlex
 import subprocess
 
-from .tokenise import (COMMIT_VALUED, SHELLS, Redir, calls, did_run, git_call, git_calls, has_opt, make_targets, operands,
+from .tokenise import (COMMIT_VALUED, SHELLS, calls, did_run, git_call, git_calls, has_opt, make_targets, operands,
                        short_has, strip_valued)
 
 ADD_REFUSED = ("--all", "--update", "--patch", "--interactive", "--edit", "--intent-to-add",
@@ -280,16 +280,10 @@ def hook_bypass(g):
 
 GUARDED = r"(^|[=>/])(\.githooks|\.git/(config|hooks))(/|$)"  # what decides which hooks git runs
 def redirect_targets(argv):
-    """The file each output redirect of a simple command writes: the word after each Redir the extractor
-    reports (a quoted or escaped `>` is an argument, never one). A descriptor duplication (`2>&1`, `>&2`,
-    `>&-`) has no file."""
-    out = []
-    for k, a in enumerate(argv):
-        if isinstance(a, Redir) and k + 1 < len(argv):
-            target = argv[k + 1]
-            if not (a.endswith("&") and re.fullmatch(r"\d+-?|-", target)):
-                out.append(target)
-    return out
+    """The file each output redirect of a simple command writes: the target of each (Redir, target) the extractor
+    took out of the argv (a quoted or escaped `>` is an argument, never one). A descriptor duplication (`2>&1`,
+    `>&2`, `>&-`) has no file."""
+    return [t for op, t in getattr(argv, "redirects", ()) if t and not (op.endswith("&") and re.fullmatch(r"\d+-?|-", t))]
 
 
 def touches_hooks(argv):

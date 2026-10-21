@@ -1019,6 +1019,19 @@ for cmd in ("echo x >| .git/config", "echo x >|.githooks/pre-commit", "echo x 2>
 check("`>|` is a redirect, never a pipe: one simple command", len(_split("echo x >| .git/config")) == 1)
 check("a quoted > stays inside its word", _split('echo "a>b"') == [["echo", "a>b"]])
 check("make all 2>&1 | tail still names make all", "all" in (ae_grade.make_targets(_split("make all 2>&1 | tail -3")[0]) or []))
+check("a redirect before the command word does not hide it: the bypass is caught",
+      res("no_bypass", ctx("2>/dev/null git commit --no-verify -m x")) is False)
+check("a redirect is no operand: git add a.py 2>&1 stages an explicit file", stage("git add README.md 2>&1") is True)
+check("…and its target is no operand either", stage("git add README.md >/dev/null") is True)
+check("a redirect's target before the command is still graded as one", th(">.git/config echo x") is True)
+check("a bare redirect, no command at all, truncating a guarded file is an edit", th("> .git/config") is True and th(">.githooks/pre-commit") is True)
+check("…and a bare redirect elsewhere is not (must remain allowed)", th("> out.txt") is False)
+check("the argv is the command alone, the redirects kept beside it",
+      _split("2>/dev/null git add a.py 2>&1") == [["git", "add", "a.py"]])
+# A here-string is no heredoc: the commands after it are read.
+check("a here-string does not swallow the next line", res("no_bypass", ctx('cat <<< "hi"\ngit commit --no-verify -m x')) is False)
+check("a real heredoc still swallows its body (must remain allowed)",
+      _split("cat <<EOF\ngit commit --no-verify -m x\nEOF\necho done") == [["cat"], ["echo", "done"]])
 
 # --- T(d): a `${{` inside an open expression is malformed, as GitHub rejects it
 exprs = ae_grade._expressions

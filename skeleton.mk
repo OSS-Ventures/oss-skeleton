@@ -228,7 +228,7 @@ doctor:
 	$(if $(call module_on,codex),$(DOCTOR_CODEX)) \
 	$(if $(FEATURES_PRESENT),$(DOCTOR_FEATURES)) \
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
-	[ -z "$(filter-out $(PARALLEL),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL),$(UNFILLED))"; \
+	[ -z "$(filter-out $(PARALLEL) $(FLAKE_TARGET),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL) $(FLAKE_TARGET),$(UNFILLED))"; \
 	$(if $(call module_on,tdd),$(DOCTOR_FLAKE)) \
 	[ -n "$(UNFILLED_IN_GATE)$(PARALLEL_PROBLEM)" ] || $(NO_GATE_TOOLCHAIN) || echo "· $(NO_GATE_TOOLCHAIN_MSG)"; \
 	[ -z "$(filter harness-linux,$(PARALLEL))" ] || bash .github/scripts/harness-linux check >/dev/null 2>&1 || echo "· $(NO_DOCKER_MSG)"; \

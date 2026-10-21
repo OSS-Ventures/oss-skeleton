@@ -25,7 +25,8 @@ cat > "$BIN/gh" <<'GH'
 #!/usr/bin/env bash
 # Fake gh, keyed on its arguments: `issue view N` prints $FIX/N.md as JSON (title from N.title, a null
 # body when N.null exists), `api .../issues/N/sub_issues` prints N.subs (default []), wrapped as
-# --slurp wraps pages; `api graphql` answers issue n's parent from N.parent (a number; default none), and
+# --slurp wraps pages; `api graphql` answers issue n's parent from N.parent (a number; default none) in the
+# state N.parent-state holds (default OPEN), and
 # fails when parent.fail exists; `issue list` prints $FIX/open-lots.json (default []), and fails when list.fail exists;
 # N.state sets the state (default OPEN);
 # $FIX/fail makes every call fail.
@@ -45,7 +46,8 @@ print(json.dumps({"number": int(n), "title": read(n + ".title", "t"), "body": bo
   "api graphql") [ -e "$FIX/parent.fail" ] && { echo "gh: parent boom" >&2; exit 1; }
     n=; for a in "$@"; do case "$a" in n=*) n=${a#n=} ;; esac; done
     [ -n "$n" ] || exit 1
-    if [ -f "$FIX/$n.parent" ]; then parent="{\"number\":$(cat "$FIX/$n.parent")}"; else parent=null; fi
+    pstate=$( [ -f "$FIX/$n.parent-state" ] && cat "$FIX/$n.parent-state" || echo OPEN)
+    if [ -f "$FIX/$n.parent" ]; then parent="{\"number\":$(cat "$FIX/$n.parent"),\"state\":\"$pstate\"}"; else parent=null; fi
     printf '{"data":{"repository":{"issue":{"number":%s,"parent":%s}}}}\n' "$n" "$parent" ;;
   "api "*) n=$(printf '%s' "${!#}" | sed -n 's#.*/issues/\([0-9]*\)/sub_issues.*#\1#p')
     [ -n "$n" ] || exit 1
@@ -178,6 +180,10 @@ check "an epic with a single open lot audits it as a lot, not standalone" eq "$(
 check "…and the lot is still audited" grep -q "lot-11.md" "$TMP/audit.args"
 echo 10 > "$FIX/11.parent"; run 11
 check "a lot checked by its own number is audited as a lot: it has a parent" eq "$(grep -cx -- --standalone "$TMP/audit.args")" 0
+echo CLOSED > "$FIX/11.parent-state"; run 11
+check "a lone lot of a closed epic is audited standalone, as Maestro builds it" grep -qx -- --standalone "$TMP/audit.args"
+echo OPEN > "$FIX/11.parent-state"; run 11
+check "…while a lot of an open epic stays a lot (must remain allowed)" eq "$(grep -cx -- --standalone "$TMP/audit.args")" 0
 unset SCRIPT
 
 echo "spec-check: a standalone issue is its own integrator"
@@ -626,6 +632,13 @@ check "…with --epic <m> for each" eq "$(sed -n 5,6p "$REC/argv.11" | tr '\n' '
 check "…and the epic itself is not run as a lot" test ! -e "$REC/argv.10"
 newrc; setchecker x "$RECORD"; echo CLOSED > "$FIX/11.state"; runck 10
 check "a closed lot is not checked" test ! -e "$REC/argv.11" -a -f "$REC/argv.12"
+newrc; reset; setchecker x "$RECORD"; lot 11 'src/a.py' ''; echo 10 > "$FIX/11.parent"; runck 11
+check "a lot checked by its own number is checked with --epic <its parent>" eq "$(sed -n 5,6p "$REC/argv.11" | tr '\n' ' ')" "--epic 10 "
+newrc; setchecker x "$RECORD"; echo CLOSED > "$FIX/11.parent-state"; runck 11
+check "a lone lot of a closed epic is checked as a single issue, no --epic" eq "$(wc -l < "$REC/argv.11" | tr -d ' ')" 4
+newrc; reset; setchecker x "$RECORD"; lot 20 'src/a.py' ''; touch "$FIX/parent.fail"; runck 20
+check "a parent that cannot be read: no --epic, and the warning" \
+    eval '[ "$(wc -l < "$REC/argv.20" | tr -d " ")" = 4 ] && has "warning parent-unread: "'
 newrc; setchecker x "$RECORD"; reset; epic 10 yes "$(for i in $(seq 11 61); do printf -- '- [ ] #%d lot\n' "$i"; done)"
 for i in $(seq 11 61); do { recap; printf '\n## Brief\n\n### Owns\n- src/n%d.py\n\n### Creates\n- src/n%d.py\n' "$i" "$i"; } > "$FIX/$i.md"; done
 runck 10

@@ -282,7 +282,10 @@ green). Why each rule has this shape: `docs/pipeline.md` § TDD.
     is deleted and its issue closed; never otherwise.
   - **What the skeleton enforces.** Only the re-run is enforced, by the CI job.
     The rest, the clock, the benchmarks, the same-day issue and the quarantine, is
-    policy a reviewer holds you to.
+    policy a reviewer holds you to. Not even the re-run is enforced in a project whose toolchain
+    has a `packages_token` install step, or that turned the tdd module off: its
+    flake check job skips (`docs/pipeline.md` § Gate), so there the whole rule is
+    policy.
 - **Structure and names.** Arrange-Act-Assert, and name a test for the behavior it
   pins (`returns empty array when no rows match`), never for the function under
   test (`test getRows`): the name is what a failure report shows first.
