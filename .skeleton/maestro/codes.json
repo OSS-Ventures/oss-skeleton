@@ -105,6 +105,11 @@
     "summary": "lot skip: the lot issue is closed"
   },
   {
+    "code": "lot_dependency_failed",
+    "admission_only": true,
+    "summary": "lot skip: a lot it is blocked by failed to build in this run"
+  },
+  {
     "code": "lot_edited_after_label",
     "admission_only": true,
     "summary": "lot skip: the lot body was edited after the epic's maestro:go label time"

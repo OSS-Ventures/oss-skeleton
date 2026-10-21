@@ -8,5 +8,5 @@
   "verdict": "refused",
   "code": "owns_grammar",
   "reason": "**Not ready:** `epic #100: no lot can be built now: #101 an owned path is a glob, or carries whitespace or an annotation ('src/*.go')`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "62dac30"
+  "maestro": "7137941"
 }
