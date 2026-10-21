@@ -54,7 +54,8 @@ include skeleton.mk
 # on a Linux host, in a pinned ubuntu container elsewhere, because the two
 # kernels disagree on limits a guard can hit. The guards are code in this repo
 # too, and they travel into every clone; their suites use mktemp and contend
-# for nothing.
+# for nothing. In gate.yml's make all job it runs nothing: the required
+# `make harness` job already runs them (docs/pipeline.md § Gate).
 PARALLEL = harness-linux lint types coverage iac
 
 ## lint: style and static checks

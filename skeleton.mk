@@ -287,9 +287,20 @@ HARNESS_RUN = bash .github/scripts/run-parallel
 ## the one target CI can trust here.
 # With .skeleton/features, every entry naming a file an off module withholds
 # is dropped (`features suites`); the rest launch as listed.
+# In gate.yml's make all job, which sets SKELETON_HARNESS_JOB=1, it runs
+# nothing: that workflow's required `make harness` job runs it for the same
+# commit on the same runner label. Only that exact value and only inside
+# GitHub Actions, whose GITHUB_ACTIONS no step can rewrite, so a value left in
+# a local shell skips nothing; `override`, so neither does a command-line or
+# `make -e` HARNESS_HANDED_OFF.
+override HARNESS_HANDED_OFF := $(shell [ "$$SKELETON_HARNESS_JOB" = 1 ] && [ "$$GITHUB_ACTIONS" = true ] && echo 1)
 harness:
+ifeq ($(HARNESS_HANDED_OFF),1)
+	@echo "harness: gate.yml's make harness job runs the harness for this commit; not run twice"
+else
 	$(need_features)
 	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(HARNESS_SUITES)) || exit 1; eval "set -- $$list"; $(HARNESS_RUN) "$$@",$(HARNESS_RUN) $(HARNESS_SUITES))
+endif
 
 ## lot: an isolated worktree for one lot — name=<slug> n=<1..9> [base=HEAD]
 ## (AGENTS.md pipeline step 1; .claude/bin/lot does the work)
