@@ -184,6 +184,7 @@ Every gate target, in full:
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
 | Setup    | `make doctor` — not part of the gate; see § Setup |
 | Help     | `make help` — not part of the gate: lists every target with a `## target: description` comment, in `skeleton.mk` and the `Makefile` |
+| Flake check | `make flake-check SKELETON_FLAKE_BASE=<commit>` — not part of the gate: re-runs the tests added or changed since `SKELETON_FLAKE_BASE` `SKELETON_FLAKE_RUNS` times (1 to 10, default 3) through the project's `test-changed`; `make flake-ready` says whether `test-changed` is there and filled in. CI's `flake check` job runs it on pull requests (below) |
 | Agents eval | `make agents-eval` — not part of the gate: behavioural eval of Claude Code and Codex on the critical rules; real model calls, so run by hand (`docs/agents-eval.md`) |
 | Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` from `.skeleton/project.json` (§ Port the skeleton into a project); `make harness` fails while it differs from what it renders |
 | **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness under Linux as shipped |
@@ -236,8 +237,9 @@ are green from the first copy — the second wherever Docker runs or the host is
 Linux.
 
 **CI calls `make all` too** — the same target, never a re-listing of its steps.
-`.github/workflows/gate.yml` runs `make harness`, `make all`, and an `action
-pins` job that fails on a tag comment that does not resolve to its SHA. The
+`.github/workflows/gate.yml` runs `make harness`, `make all`, an `action
+pins` job that fails on a tag comment that does not resolve to its SHA, and,
+on pull requests, a `flake check` that is never required (below). The
 `make all` job **skips itself while `make gate-ready` says the gate is
 unfilled**, and says so in the job summary — a permanently red check is one
 people learn to scroll past, the same failure as an unrun gate reported green —
@@ -271,6 +273,37 @@ three jobs with or without shards. The shards must be an exact partition of `PAR
 words — a target in none stops running, one in two runs twice — which `make harness` checks
 (`.github/scripts/gate-partition`). A leg's targets reach `make gate-shard` through the environment
 only (`SKELETON_GATE_TARGETS`), never as a command-line value, which it refuses.
+
+**New or changed tests are re-run, on pull requests.** `gate.yml`'s `flake
+check` job (`docs/standards.md` § TDD, `no-flaky-tests`) checks out the merge
+commit GitHub tests with `fetch-depth: 2`, so `HEAD^1` is the pull request's
+base, installs the gate's own toolchain, and runs `make flake-check
+SKELETON_FLAKE_BASE=$(git rev-parse HEAD^1)`. That writes the paths added, modified or renamed
+to since the base (`git diff --no-renames --diff-filter=AM -z`, so a rename
+arrives as its new path and a deletion not at all) to a temporary NUL-delimited
+manifest, and runs `make test-changed CHANGED_FILE=<manifest>` `SKELETON_FLAKE_RUNS`
+times, failing on the first red run and naming it; an empty manifest passes
+without calling `test-changed`. Neither `SKELETON_FLAKE_*` variable reaches
+`test-changed`, by its `MAKEFLAGS` or its environment, so a project variable
+of the same generic kind (a `BASE` of its own) keeps its value. The project's `test-changed` picks the test
+files out of the manifest and runs them (the seeded `Makefile` shows pytest,
+vitest and Go, whose test files map to their package directories). The job:
+
+- runs on pull requests only (`if: github.event_name == 'pull_request'`), once
+  whatever the shards, and is **never a required check**: a red flake check is
+  a finding to act on, not a merge block, and branch protection names the same
+  three required jobs as before;
+- skips itself while `make -s flake-ready` refuses, saying why in the job
+  summary, as the `make all` job does: a project synced before `test-changed`
+  existed, or whose `test-changed` is still a placeholder, is never red for it,
+  and `make doctor` prints a `·` line until it is filled in; a project that
+  turned the tdd module off skips it too, `no-flaky-tests` not being its rule;
+- holds no token, so a project whose toolchain has a `packages_token` step
+  gets a flake check that always skips, its summary line saying "private
+  packages need a token this job never holds", rather than one that fails its
+  install on every pull request;
+- is outside `make all`, and neither target is ever in `PARALLEL`: the gate
+  already runs the suite once through `coverage`.
 
 **`make all` does not live in a Git hook.** The hooks stay fast and mechanical;
 the gate is a discipline the pipeline states. The oss-skeleton decision history (OSS-Ventures/oss-skeleton,

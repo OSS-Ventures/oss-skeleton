@@ -135,3 +135,12 @@ def gate_aggregate_lines(config):
             '        if [ "$SHARDS_RESULT" != success ]; then',
             '          echo "gate-shard finished as $SHARDS_RESULT" >&2',
             "          exit 1", "        fi")
+
+
+# The flake check job never holds the packages token (gate.yml), so a toolchain that installs private packages
+# could only fail there: its readiness says why and skips instead.
+FLAKE_PACKAGES_SKIP = 'not_ready="private packages need a token this job never holds"'
+
+
+def flake_packages_skip_lines(config):
+    return (FLAKE_PACKAGES_SKIP,) if config["packages_token"] else ()

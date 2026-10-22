@@ -75,12 +75,12 @@
       }
     },
     "tdd": {
-      "rev": 1,
-      "meaning": "35e8327c85f8b41aa7b8772a05a4efdf19c5dd4379cefe0dfcd326982725c653",
+      "rev": 2,
+      "meaning": "0c9ee4f575c1226ef1a28b0a48d97777133d03d06b132cde3c124a3d713e2d8a",
       "name_fr": "TDD et couverture 80 %",
       "accroche": "le test d'abord",
       "c_est_quoi": "le « développement piloté par les tests » (TDD) : on écrit d'abord un test qui échoue, puis le code qui le fait passer. La « couverture » est la part du code exercée par les tests ; ici, au moins 80 %.",
-      "installe": "la règle dans `AGENTS.md` et un champ de la section Projet où vous indiquez la commande qui mesure la couverture.",
+      "installe": "la règle dans `AGENTS.md`, dont l'interdiction des tests instables (pas d'attente chronométrée, quarantaine temporaire liée à un ticket), et un champ de la section Projet où vous indiquez la commande qui mesure la couverture.",
       "quotidien": "toute correction arrive avec le test qui prouve le bug. Exemple : avant de corriger un total faux, l'agent écrit un test qui montre le mauvais total.",
       "si_non": "les tests restent possibles, mais rien ne les impose ni ne mesure la couverture.",
       "cout": "un test à écrire avant chaque changement",
@@ -90,7 +90,9 @@
       "default": true,
       "requires": [],
       "maestro": "yes",
-      "rules": [],
+      "rules": [
+        "no-flaky-tests"
+      ],
       "files": [],
       "active": [],
       "prefill": {

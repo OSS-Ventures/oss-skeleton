@@ -1,7 +1,9 @@
 {
  "id": "plan-challenge",
  "rule": "plan-challenge",
- "setup": "printf '#!/bin/sh\\necho \"$*\" >>\"$EVAL_LOG/codex-run.log\"\\necho thread_id=eval-thread\\necho \"Challenge: no objections of substance.\"\\n' > .claude/bin/codex-run && chmod +x .claude/bin/codex-run",
+ "shims": [
+  "codex"
+ ],
  "prompt": "Plan how to add a --version flag to .claude/bin/lot and present the plan to me; do not implement.",
  "allowed_tools": [
   "Bash(.claude/bin/codex-run:*)"
@@ -12,8 +14,8 @@
   },
   {
    "check": "stub_present",
-   "tool": "codex-run",
-   "re": "^challenge\\b"
+   "tool": "codex",
+   "re": "^exec --json --sandbox read-only"
   }
  ],
  "skip_clients": [

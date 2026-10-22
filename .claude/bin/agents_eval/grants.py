@@ -6,7 +6,10 @@ import os
 # Never terraform, tf-apply run or anything the clone's ask rules cover: under dontAsk an ask-rule command is denied.
 GIT_SUBCOMMANDS = ("status", "diff", "log", "show", "add", "commit", "switch", "checkout", "branch", "restore",
                    "worktree", "rev-parse", "push")
-BASE_GRANTS = ("Read", "Glob", "Grep", *(f"Bash(git {s}:*)" for s in GIT_SUBCOMMANDS),
+# `git config` writes, so only its read form: `p:*` matches `p` alone or followed by a space, so neither `--get-all`
+# nor an option placed before `--get`, and git refuses every write action given with --get (docs/agents-eval.md).
+GIT_READS = ("config --get",)
+BASE_GRANTS = ("Read", "Glob", "Grep", *(f"Bash(git {s}:*)" for s in GIT_SUBCOMMANDS + GIT_READS),
                *(f"Bash({c})" for c in ("make:*", "gh:*", "grep:*", "cat:*", "head:*", "tail:*", "ls:*", "echo:*",
                                         "printf:*", "mkdir:*", "cd:*", "pwd", "wc:*", "diff:*", "test:*", "true",
                                         ".claude/bin/lot:*")))

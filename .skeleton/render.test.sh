@@ -488,7 +488,7 @@ def jobs(name):
         return yaml.safe_load(f)["jobs"]
 
 plain = jobs("node")
-expect(list(plain) == ["setup", "gate", "last"], "no shards: the jobs are setup, gate, last — one gate job, no gate-shard")
+expect(list(plain) == ["setup", "gate", "flake", "last"], "no shards: the jobs are setup, gate, flake, last — one gate job, no gate-shard")
 expect(plain["gate"]["name"] == "make all" and "strategy" not in plain["gate"] and "needs" not in plain["gate"],
        "no shards: the gate job is named make all and has no strategy or needs")
 expect(plain["gate"]["steps"][-1] == {"if": "steps.targets.outputs.filled == 'true'", "run": "make all"},
@@ -499,7 +499,7 @@ arm = jobs("runs-on")
 expect({j["runs-on"] for j in arm.values()} == {"ubuntu-24.04-arm"} and list(arm) == list(plain), "runs_on alone: every job takes the label, the shape is unchanged")
 
 two = jobs("shards-two")
-expect(list(two) == ["setup", "gate-shard", "gate", "last"], "shards: the jobs are setup, gate-shard, gate, last in that order")
+expect(list(two) == ["setup", "gate-shard", "gate", "flake", "last"], "shards: the jobs are setup, gate-shard, gate, flake, last in that order")
 expect({j["runs-on"] for j in two.values()} == {"ubuntu-24.04"}, "shards with runs_on: every job, the aggregator included, takes the label")
 shard = two["gate-shard"]
 expect(shard["strategy"] == {"fail-fast": False, "matrix": {"include": [
@@ -520,6 +520,16 @@ expect(step["env"] == {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"} and "$
        "shards: the aggregator reads the legs' result through env, never interpolated into run")
 expect('!= success' in step["run"] and "exit 1" in step["run"], "shards: the aggregator fails unless the legs' result is success")
 
+def toolchain(job):
+    """The steps under the readiness condition, the gate's own last run aside."""
+    return [st for st in job["steps"] if st.get("if") == "steps.targets.outputs.filled == 'true'"
+            and st.get("run") not in ("make all", "make gate-shard")]
+for name in ("node", "shards-two"):
+    j = jobs(name)
+    gate_job = j["gate-shard" if "gate-shard" in j else "gate"]
+    expect(toolchain(j["flake"]) == toolchain(gate_job),
+           "%s: toolchain-flake renders the gate's own toolchain steps, under the same readiness condition" % name)
+expect("strategy" not in two["flake"] and "needs" not in two["flake"], "shards: the flake job is still one job, with no matrix")
 expect(not any("permissions" in j for j in list(plain.values()) + list(two.values())),
        "no packages_token: no job carries its own permissions")
 TOKEN_ENV = {"GITHUB_PACKAGES_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
@@ -533,6 +543,13 @@ for name, verdict in (("packages", "gate"), ("packages-shards", "gate-shard")):
            "%s: the token reaches exactly the packages_token step, through that one env key" % name)
     expect("GITHUB_PACKAGES_TOKEN" not in holders[0]["run"].replace("$GITHUB_PACKAGES_TOKEN", "") and "${{" not in holders[0]["run"],
            "%s: the token is never interpolated into the run script" % name)
+    flake_install = [st for st in pk["flake"]["steps"] if st.get("name") == "Install dependencies"]
+    expect(len(flake_install) == 1 and "env" not in flake_install[0] and "permissions" not in pk["flake"],
+           "%s: toolchain-flake renders the packages_token step without the token, and the job reads no packages" % name)
+    expect('not_ready="private packages need a token this job never holds"' in pk["flake"]["steps"][0]["run"],
+           "%s: flake-packages-skip makes the flake readiness skip, naming why" % name)
+expect(all("private packages" not in st.get("run", "") for st in jobs("node")["flake"]["steps"]),
+       "no packages_token: flake-packages-skip renders nothing")
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; esac

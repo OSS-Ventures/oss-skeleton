@@ -34,7 +34,7 @@ include skeleton.mk
 # green: `make all` reports "Nothing to be done" for it and passes. Left in
 # PARALLEL alone, it makes `make all` fail with "No rule to make target". In
 # both cases `make gate-ready` still reports ready.
-.PHONY: lint types test coverage iac
+.PHONY: lint types test coverage iac test-changed
 
 # --- parallelism ------------------------------------------------------------
 #
@@ -78,6 +78,18 @@ test:
 # TypeScript: pnpm exec vitest run
 # Go: go test ./...
 	$(call todo,<test cmd>)
+
+## test-changed: the test files listed, NUL-delimited, in the file $(CHANGED_FILE) — the
+## paths added, modified or renamed to since the pull request's base. `make flake-check`
+## re-runs it SKELETON_FLAKE_RUNS times, in gate.yml's flake check job (docs/pipeline.md § Gate);
+## never in PARALLEL. An empty list runs nothing and exits 0. The Python and TypeScript
+## examples keep the list NUL-delimited, so a path with a space arrives whole.
+test-changed:
+# Python: grep -zE '(^|/)(test_[^/]*|[^/]*_test)\.py$$' "$(CHANGED_FILE)" | xargs -0r pytest
+# TypeScript: grep -zE '\.(test|spec)\.[cm]?[jt]sx?$$' "$(CHANGED_FILE)" | xargs -0r pnpm exec vitest run
+# Go (a test file is not a package: run the package directory each one sits in):
+#   grep -zE '_test\.go$$' "$(CHANGED_FILE)" | xargs -0r -n1 dirname | sort -u | sed 's|^|./|' | xargs -r go test
+	$(call todo,<run the test files listed NUL-delimited in CHANGED_FILE — nothing when it is empty>)
 
 ## coverage: the suite plus the 80% floor, enforced by the runner itself
 coverage:

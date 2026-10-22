@@ -124,7 +124,8 @@ was before the key existed, byte for byte. With them it has:
   turning shards on or off changes no protection rule.
 
 An unfilled gate's legs skip their install and run steps and succeed, as the
-single job does. Every leg installs both `base` and `gate`: a shard has no
+single job does. The `flake check` job is not sharded: it runs once, beside
+the legs, whatever `shards` says. Every leg installs both `base` and `gate`: a shard has no
 toolchain of its own, because nothing yet says in what order a shard's
 profile would install against the shared one.
 
@@ -260,7 +261,9 @@ may ask for it with `"packages_token": true`:
 The renderer then writes `env: GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}`
 on that step and nowhere else, and `permissions: {contents: read, packages: read}`
 on the gate job — on each `gate-shard` leg when sharded, never on another job
-(`render_gate.py`). `workflows.test.sh` accepts that widening and nothing near
+(`render_gate.py`); the `flake check` job never holds it, so with such a step
+it skips, its summary line saying "private packages need a token this job never
+holds" (`docs/pipeline.md` § Gate). `workflows.test.sh` accepts that widening and nothing near
 it: the grant without the step, the step without the grant, a second holder,
 another env key, `packages: write`, or the step after the gate's last run.
 
@@ -726,7 +729,11 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   knows, a bound and not proof that no other action caches.
 - **The `Makefile` and the seeded data stay the project's**, so a skeleton
   change to one arrives as a hand diff: the `PARALLEL` naming `harness-linux`
-  in place of `harness` (`AGENTS.md` § Gate) is one. What the skeleton needs of
+  in place of `harness` (`AGENTS.md` § Gate) is one, and the `test-changed`
+  target the flake check runs (`docs/pipeline.md` § Gate) is another: until a
+  project copies it from the skeleton's `Makefile` and fills it in, `make
+  flake-ready` refuses, CI's `flake check` job skips with that reason, and
+  `make doctor` prints a `·` line. What the skeleton needs of
   the `Makefile` is two lines, `include skeleton.mk` and a `PARALLEL`: the sync
   says which is missing. A `Makefile` carrying both differs from the skeleton's
   on every sync by design, so it is listed only when the skeleton's own

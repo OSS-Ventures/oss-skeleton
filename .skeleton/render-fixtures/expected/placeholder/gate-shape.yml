@@ -17,6 +17,14 @@ jobs:
       - if: steps.targets.outputs.filled == 'true'
         run: make all
 
+  flake:
+    runs-on: ubuntu-latest
+    steps:
+      - id: targets
+        run: |
+          not_ready=
+          echo "filled=true" >> "$GITHUB_OUTPUT"
+
   last:
     runs-on: ubuntu-latest
     steps:

@@ -998,5 +998,121 @@ check "gate-targets with no SKELETON_GATE_OUT is refused on this repository too"
 check "make harness runs gate-partition against this repository's own project.json and Makefile" \
     'grep -qF "python3 -I .github/scripts/gate-partition" <<<"$SUITES_BLOCK"'
 
+# --- flake-ready and flake-check: the CI flake check's two targets (docs/pipeline.md § Gate)
+# fgit <name> <git args…>: git in the fixture, with no hook of the machine's in play.
+fgit() { local d=$1; shift; git -C "$TMP/$d" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null "$@"; }
+# flake_fixture <name> <test-changed recipe, or empty for no target>: a git repo with a base commit.
+flake_fixture() {
+    local recipe=$2
+    if [ -n "$recipe" ]; then recipe=$(printf 'test-changed:\n\t%s\n' "$recipe"); fi
+    fixture "$1" "include skeleton.mk
+PARALLEL = a
+$TARGETS
+$recipe
+"
+    git -C "$TMP/$1" init -q
+    fgit "$1" add -A && fgit "$1" commit -qm base
+}
+
+flake_fixture fl_missing ''
+inner "$TMP/fl_missing" -s flake-ready
+check "flake-ready: a Makefile with no test-changed is not ready, and says so" \
+    '[ "$rc" != 0 ] && grep -q "no test-changed target" <<<"$out"'
+inner "$TMP/fl_missing" doctor
+check "doctor: a missing test-changed is a · line, never a failure on its own" \
+    'grep -q "^· flake check: .*no test-changed target" <<<"$out" && ! grep -q "✗.*test-changed" <<<"$out"'
+flake_fixture fl_todo '$(call todo,<run the changed tests>)'
+inner "$TMP/fl_todo" -s flake-ready
+check "flake-ready: a placeholder test-changed is not ready, naming it" \
+    '[ "$rc" != 0 ] && grep -q "still a placeholder: test-changed" <<<"$out"'
+inner "$TMP/fl_todo" doctor
+check "doctor: a placeholder test-changed is a · line" 'grep -q "^· flake check: .*placeholder: test-changed" <<<"$out"'
+check "doctor: …said once, never again as unfilled outside the gate" '! grep "unfilled outside the gate" <<<"$out" | grep -q test-changed'
+fixture fl_other "include skeleton.mk
+PARALLEL = a
+$TARGETS
+z:
+	\$(call todo,<z>)
+test-changed:
+	\$(call todo,<run the changed tests>)
+"
+inner "$TMP/fl_other" doctor
+check "doctor: another placeholder outside the gate is still listed (must remain allowed)" \
+    'grep -q "^· unfilled outside the gate: z$" <<<"$out"'
+inner "$TMP/fl_todo" -s gate-ready
+check "an unfilled test-changed never makes the gate unready: it is not in PARALLEL (must remain allowed)" '[ "$rc" = 0 ]'
+
+# The filled recipe logs each run's manifest, NUL turned to newline, and fails on the run FAIL_ON names.
+REC='n=$$(($$(cat runs 2>/dev/null || echo 0) + 1)); echo $$n > runs; tr "\0" "\n" < "$(CHANGED_FILE)" > "seen.$$n"; [ "$$n" != "$${FAIL_ON:-0}" ]'
+flake_fixture fl_ok "$REC"
+printf 'runs\nseen.*\n' > "$TMP/fl_ok/.gitignore"; fgit fl_ok add .gitignore && fgit fl_ok commit -qm ignore
+inner "$TMP/fl_ok" -s flake-ready
+check "flake-ready: a filled test-changed is ready" '[ "$rc" = 0 ] && [ -z "$out" ]'
+inner "$TMP/fl_ok" doctor
+check "doctor: a filled test-changed prints no flake line" '! grep -q "flake check" <<<"$out"'
+BASE_SHA=$(git -C "$TMP/fl_ok" rev-parse HEAD)
+inner "$TMP/fl_ok" flake-check
+check "flake-check: no BASE is refused" '[ "$rc" != 0 ] && grep -q "BASE" <<<"$out" && [ ! -f "$TMP/fl_ok/runs" ]'
+inner "$TMP/fl_ok" flake-check SKELETON_FLAKE_BASE=nope
+check "flake-check: a BASE that is not a commit is refused" '[ "$rc" != 0 ] && grep -q "not a commit" <<<"$out" && [ ! -f "$TMP/fl_ok/runs" ]'
+inner "$TMP/fl_ok" flake-check "SKELETON_FLAKE_BASE=--output=$TMP/fl_ok/leak"
+check "flake-check: a BASE that reads as a git option is refused, and writes nothing" \
+    '[ "$rc" != 0 ] && grep -q "not a commit" <<<"$out" && [ ! -e "$TMP/fl_ok/leak" ] && [ ! -f "$TMP/fl_ok/runs" ]'
+inner "$TMP/fl_ok" flake-check SKELETON_FLAKE_BASE="$BASE_SHA"
+check "flake-check: nothing changed since BASE succeeds without running test-changed" \
+    '[ "$rc" = 0 ] && grep -q "no file added or changed" <<<"$out" && [ ! -f "$TMP/fl_ok/runs" ]'
+for bad in 0 11 -1 x 2x 01 ''; do
+    inner "$TMP/fl_ok" flake-check SKELETON_FLAKE_BASE="$BASE_SHA" "SKELETON_FLAKE_RUNS=$bad"
+    check "flake-check: SKELETON_FLAKE_RUNS='$bad' is refused before any run" '[ "$rc" != 0 ] && grep -q "SKELETON_FLAKE_RUNS" <<<"$out" && [ ! -f "$TMP/fl_ok/runs" ]'
+done
+mkdir -p "$TMP/fl_ok/t"
+printf 'x\n' > "$TMP/fl_ok/t/test_new.py"; printf 'x\n' > "$TMP/fl_ok/t/old_test.py"; printf 'x\n' > "$TMP/fl_ok/gone.py"
+fgit fl_ok add -A && fgit fl_ok commit -qm second; MID=$(git -C "$TMP/fl_ok" rev-parse HEAD)
+printf 'y\n' >> "$TMP/fl_ok/t/test_new.py"; fgit fl_ok mv t/old_test.py "t/with space_test.py"
+fgit fl_ok rm -q gone.py; printf 'z\n' > "$TMP/fl_ok/t/added_test.py"
+fgit fl_ok add -A && fgit fl_ok commit -qm third
+inner "$TMP/fl_ok" flake-check SKELETON_FLAKE_BASE="$MID"
+check "flake-check: runs test-changed 3 times by default" '[ "$rc" = 0 ] && [ "$(cat "$TMP/fl_ok/runs")" = 3 ]'
+check "flake-check: the manifest holds the modified, added and renamed-to paths" \
+    '[ "$(LC_ALL=C sort "$TMP/fl_ok/seen.1" | tr "\n" "|")" = "t/added_test.py|t/test_new.py|t/with space_test.py|" ]'
+check "flake-check: never a deleted or renamed-from path" '! grep -q "gone.py\|old_test" "$TMP/fl_ok/seen.1"'
+rm -f "$TMP/fl_ok"/runs "$TMP/fl_ok"/seen.*
+inner "$TMP/fl_ok" flake-check SKELETON_FLAKE_BASE="$BASE_SHA" SKELETON_FLAKE_RUNS=10
+check "flake-check: SKELETON_FLAKE_RUNS=10 runs ten times (must remain allowed)" '[ "$rc" = 0 ] && [ "$(cat "$TMP/fl_ok/runs")" = 10 ]'
+check "flake-check: a path with a space arrives whole, NUL-delimited" \
+    'grep -qx "t/with space_test.py" "$TMP/fl_ok/seen.1" && [ "$(wc -l < "$TMP/fl_ok/seen.1" | tr -d " ")" = 3 ]'
+rm -f "$TMP/fl_ok"/runs "$TMP/fl_ok"/seen.*
+INNER_ENV=(FAIL_ON=2); inner "$TMP/fl_ok" flake-check SKELETON_FLAKE_BASE="$MID"; INNER_ENV=()
+check "flake-check: a red run fails it, naming the run, and stops there" \
+    '[ "$rc" != 0 ] && grep -q "run 2 of 3 failed" <<<"$out" && [ "$(cat "$TMP/fl_ok/runs")" = 2 ]'
+flake_fixture fl_tdd_off "$REC"
+features_stub "$TMP/fl_tdd_off"; select_modules "$TMP/fl_tdd_off" "$(off_list tdd)"
+inner "$TMP/fl_tdd_off" -s flake-ready
+check "flake-ready: with the tdd module off it refuses, saying so, whatever test-changed holds" \
+    '[ "$rc" != 0 ] && grep -q "module tdd is off" <<<"$out"'
+flake_fixture fl_todo_off '$(call todo,<run the changed tests>)'
+features_stub "$TMP/fl_todo_off"; select_modules "$TMP/fl_todo_off" "$(off_list tdd)"
+inner "$TMP/fl_todo_off" doctor
+check "doctor: with the tdd module off a placeholder test-changed prints no flake line" '! grep -q "flake check" <<<"$out"'
+check "doctor: …nor lists test-changed as unfilled outside the gate" '! grep "unfilled outside the gate" <<<"$out" | grep -q test-changed'
+select_modules "$TMP/fl_tdd_off" "$ALL_ON"
+inner "$TMP/fl_tdd_off" -s flake-ready
+check "flake-ready: the same filled test-changed with tdd on is ready (must remain allowed)" '[ "$rc" = 0 ] && [ -z "$out" ]'
+# The interface variables never reach the project's test-changed: a project's own BASE keeps its value.
+fixture fl_leak "include skeleton.mk
+PARALLEL = a
+BASE = project-base
+$TARGETS
+test-changed:
+	@echo \"base=\$(BASE) mk=\$(SKELETON_FLAKE_BASE) env=\$\$SKELETON_FLAKE_BASE runs=\$(SKELETON_FLAKE_RUNS)\" >> seen
+"
+git -C "$TMP/fl_leak" init -q; printf 'seen\n' > "$TMP/fl_leak/.gitignore"; fgit fl_leak add -A && fgit fl_leak commit -qm base
+LEAK_BASE=$(git -C "$TMP/fl_leak" rev-parse HEAD); printf 'x\n' > "$TMP/fl_leak/t_test.py"; fgit fl_leak add -A && fgit fl_leak commit -qm t
+inner "$TMP/fl_leak" flake-check SKELETON_FLAKE_BASE="$LEAK_BASE" SKELETON_FLAKE_RUNS=2
+check "flake-check: test-changed sees the project's BASE and neither interface variable, by make or env" \
+    '[ "$rc" = 0 ] && [ "$(sort -u "$TMP/fl_leak/seen")" = "base=project-base mk= env= runs=" ]'
+check "flake-check: …and it still ran the requested number of times (must remain allowed)" '[ "$(wc -l < "$TMP/fl_leak/seen" | tr -d " ")" = 2 ]'
+check "flake-check and flake-ready are never gate targets" '! grep -q "^PARALLEL.*flake" "$ROOT/Makefile"'
+
 echo "skeleton-mk: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
