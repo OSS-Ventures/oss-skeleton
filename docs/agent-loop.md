@@ -21,13 +21,14 @@ holds the issue.
 ### A `maestro:go` issue is a lot brief, plus its tests
 
 The brief is the lot brief of `docs/lots.md` § The lot brief, and names its entry
-points as `file:function`; as `/specify` writes them and Maestro checks at
-admission (`docs/maestro.md`), it also carries:
+points as `file:function`; as `/specify` writes them, it also carries:
 
 - **`## Tests to land`, naming actual cases, on a behaviour lot or a bug-fix
   lot** (`AGENTS.md` § TDD). Maestro does not require the heading, so only a
-  mechanical or docs-only lot may omit it.
-- **`## Reproduction`, exactly, when the change fixes a bug.** That heading with
+  mechanical or docs-only lot may omit it, unless it changes untested code,
+  which owes a characterization test.
+- **`## Reproduction`, exactly, when the change fixes a bug**, which Maestro
+  checks at admission (`docs/maestro.md`). That heading with
   content under it owes a RED run: the bug reproduced as a failing test first. A
   heading that only resembles it (`## Repro`, `### Reproduction`, `## Steps to
   reproduce`), or a second one, is refused. Whether a RED run is owed is the

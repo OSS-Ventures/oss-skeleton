@@ -59,8 +59,8 @@ tests and say so when one fails:
 - **State the result plainly**: N lots in wave 1 of M, W waves, and why each remaining edge
   cannot be cut.
 - **Not too small.** A lot is at least a commit's worth of work, reviewable alone, and lands a
-  named test when it changes behaviour or fixes a bug. A lot whose brief costs more than its work
-  is folded into a neighbour.
+  named test when it changes behaviour, fixes a bug or changes untested code. A lot whose brief
+  costs more than its work is folded into a neighbour.
 - **Layers.** A lot whose Owns span three or more layers is split at a layer boundary unless it
   cannot be divided, and the plan says why. A layer is a package, a top-level directory, or a
   shared-library directory as the project's Build conventions name it.
@@ -97,10 +97,11 @@ tests and say so when one fails:
 A lot is agent-ready only if every file it owns passes the write boundary the run facts print
 (a `write_paths` match, no `deny_paths` entry, nothing in the built-in deny core), it lands at
 least one named test if it is a behaviour lot or a bug-fix lot (`AGENTS.md` § TDD; a mechanical or
-docs-only lot may omit `## Tests to land`), and nothing it is blocked by is still open. A manifest
-is out for its own reason. Anything else is a human lot, said plainly; the `AGENTS.md` line of a
-feature, and any operational step a release owes (a seed run, an apply), is always one. A lot
-that fixes a defect carries a `## Reproduction` section, never the epic.
+docs-only lot may omit `## Tests to land`, unless it changes untested code, which owes a
+characterization test), and nothing it is blocked by is still open. A manifest is out for its own
+reason. Anything else is a human lot, said plainly; the `AGENTS.md` line of a feature, and any
+operational step a release owes (a seed run, an apply), is always one. A lot that fixes a
+defect carries a `## Reproduction` section, never the epic.
 
 ## How to test
 
@@ -167,7 +168,7 @@ Part of the epic. <goal, two or three lines>
 Blockers are written as placeholders (`LOT-<slug>`) that the skill resolves to issue numbers
 once the issues exist. `## Tests to land` is optional to Maestro, not to this plan: a behaviour lot
 or a bug-fix lot carries it, a level-2 heading naming at least one case, and a mechanical or
-docs-only lot may omit it.
+docs-only lot may omit it, unless it changes untested code, which owes a characterization test.
 The recap is the body's very first line and ends at `## Brief`: exactly those four bullets, in that
 order, each one line `- **<Label>** : <text>`, with no heading, no backtick and no French block
 anywhere else (`.github/scripts/recap.py` is the grammar). A decision issue opens with the same

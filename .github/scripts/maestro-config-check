@@ -57,7 +57,8 @@ What is checked:
     `gate-shard (<name>)` leg means naming `make harness` too, since those
     jobs leave the guard suites to it in CI.
   * steps.verify and the verify block, schema rule (14): both or neither; no
-    model or if_reproduction key on the step, even null; at least one of
+    model (null or empty is absent) or if_reproduction (null is absent) on
+    the step, as Maestro's loader reads them; at least one of
     verify.test_paths.gate and .qa not empty; each glob passing `_glob_problem`
     and, read as a path, left alone by the boundary's `refusal` (its core,
     deny_paths, then write_paths). A blank verify.collect is the schema's.
@@ -471,8 +472,10 @@ def check_epic(epic, problems):
             problems.append("epic.integrator_paths: %s is refused by Maestro's loader: %s" % (quote(entry), why))
 
 
-# Keys Maestro refuses on steps.verify, a null value too: the verify step's model is fixed.
-VERIFY_STEP_REFUSED = ("model", "if_reproduction")
+# What Maestro's loader refuses on steps.verify, whose model is fixed: s.Model != "" and
+# s.IfReproduction != nil (internal/config/config.go). A YAML null loads as "" or nil, so a
+# null-valued key, or an empty model, is absent to it.
+VERIFY_STEP_ABSENT = {"model": (None, ""), "if_reproduction": (None,)}
 VERIFY_LISTS = ("gate", "qa")
 
 
@@ -485,10 +488,10 @@ def check_verify(config, problems):
     if (step is None) != (block is None):
         problems.append("steps.verify and the verify block go together: both or neither — add the one "
                         "missing, or remove both")
-    for key in VERIFY_STEP_REFUSED if isinstance(step, dict) else ():
-        if key in step:
-            problems.append("steps.verify.%s: the verify step's model is fixed by Maestro — remove the key, "
-                            "even set to null" % key)
+    for key, absent in VERIFY_STEP_ABSENT.items() if isinstance(step, dict) else ():
+        if step.get(key) not in absent:
+            problems.append("steps.verify.%s: the verify step's model is fixed by Maestro — remove the key"
+                            % key)
     paths = block.get("test_paths") if isinstance(block, dict) else None
     if not isinstance(paths, dict):
         return
@@ -497,7 +500,9 @@ def check_verify(config, problems):
         problems.append("verify.test_paths: at least one of gate and qa is required — list the test globs "
                         "the gate or the QA runner collects")
     boundary = load_boundary()
-    write, deny = string_list(config, "write_paths"), string_list(config, "deny_paths")
+    # A malformed entry is check_globs' to report; the boundary's matcher would raise on it.
+    write, deny = ([e for e in string_list(config, k) if not boundary._glob_problem(e)]
+                   for k in ("write_paths", "deny_paths"))
     for key in VERIFY_LISTS:
         for entry in (e for e in lists[key] if isinstance(e, str)):
             why = boundary._glob_problem(entry)

@@ -78,8 +78,8 @@ marked as such.
   none is a warning, not a gap, unless it changes behaviour in code that exists.
 - **Every lot is buildable from its brief alone**: goal, Owns, Reads, entry points, seams and
   Blocked by are all present; a behaviour lot or a bug-fix lot names its tests (input → expected),
-  and only a mechanical or docs-only lot may omit `## Tests to land`; a bug-fix lot has its
-  `## Reproduction`.
+  and only a mechanical or docs-only lot may omit `## Tests to land`, unless it changes untested
+  code, which owes a characterization test; a bug-fix lot has its `## Reproduction`.
 - **Layers.** No lot's Owns span three or more layers without the plan saying why it cannot be
   split. A layer is a package, a top-level directory or a shared-library directory as the
   project's Build conventions name it.

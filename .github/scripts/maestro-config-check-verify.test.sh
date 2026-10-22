@@ -150,8 +150,13 @@ CASES = {
     "block-null-with-step": (with_verify(dict(B, verify=None), STEP), PAIR),
     "step-only": (with_verify(B, STEP), PAIR),
     "block-only": (with_verify(B, None, BLOCK), PAIR),
-    "model-null": (with_verify(B, dict(STEP, model=None), BLOCK), "steps.verify.model: " + FIXED),
-    "if-repro-null": (with_verify(B, dict(STEP, if_reproduction=None), BLOCK), "steps.verify.if_reproduction: " + FIXED),
+    # Maestro's loader refuses s.Model != "" and s.IfReproduction != nil (internal/config/config.go): a YAML
+    # null loads as "" or nil, so a null-valued key is absent to it, and to this check.
+    "model-null": (with_verify(B, dict(STEP, model=None), BLOCK), None),
+    "model-empty": (with_verify(B, dict(STEP, model=""), BLOCK), None),
+    "if-repro-null": (with_verify(B, dict(STEP, if_reproduction=None), BLOCK), None),
+    "model-set": (with_verify(B, dict(STEP, model="claude-opus-5-5"), BLOCK), "steps.verify.model: " + FIXED),
+    "if-repro-empty-mapping": (with_verify(B, dict(STEP, if_reproduction={}), BLOCK), None),
     "effort-allowed": (with_verify(B, dict(STEP, effort="high", max_turns=0), BLOCK), None),
     "gate-null-qa-set": (with_verify(B, STEP, dict(BLOCK, test_paths={"gate": None, "qa": ["e2e/**/*.spec.ts"]})), None),
     "qa-absent-gate-set": (with_verify(B, STEP, dict(BLOCK, test_paths={"gate": ["src/**/*.test.ts"]})), None),
@@ -170,6 +175,11 @@ CASES = {
                                     dict(BLOCK, test_paths={"gate": [".github/x.test.sh"]})),
                         path_problem("gate", ".github/x.test.sh")),
     # Maestro's own example of the typo check's limit: src/**, read as a path, is two segments src/* matches.
+    # A malformed write_paths or deny_paths entry is reported once, by check_globs, never a traceback.
+    "malformed-write": (with_verify(dict(B, write_paths=["src/[x", "src/**", "e2e/**"]), STEP, BLOCK),
+                        'write_paths: "src/[x" is not a glob Maestro accepts'),
+    "malformed-deny": (with_verify(dict(B, deny_paths=B["deny_paths"] + ["src/[unclosed"]), STEP, BLOCK),
+                       'deny_paths: "src/[unclosed" is not a glob Maestro accepts'),
     "wider-under-narrower-write": (with_verify(dict(B, write_paths=["src/*", "e2e/**"]), STEP,
                                                dict(BLOCK, test_paths={"gate": ["src/**"]})), None),
 }
@@ -205,8 +215,10 @@ case_check block-null-no-step "verify: null with no verify step is neither, and 
 case_check block-null-with-step "verify: null with a verify step is the step alone, and fails as a pair"
 case_check step-only "a verify step without the verify block fails as a pair"
 case_check block-only "a verify block without the verify step fails as a pair"
-case_check model-null "a model key on the verify step fails even when null"
-case_check if-repro-null "an if_reproduction key on the verify step fails even when null"
+case_check model-null "a null model on the verify step is absent, as Maestro's loader reads it (must remain allowed)"
+case_check model-empty "an empty model on the verify step is absent, as Maestro's loader reads it (must remain allowed)"
+case_check if-repro-null "a null if_reproduction on the verify step is absent, as Maestro's loader reads it (must remain allowed)"
+case_check model-set "a model on the verify step fails: its model is fixed"
 case_check effort-allowed "effort and max_turns on the verify step pass (must remain allowed)"
 case_check gate-null-qa-set "test_paths.gate null with qa set passes: null is an empty list (must remain allowed)"
 case_check qa-absent-gate-set "test_paths.qa absent with gate set passes (must remain allowed)"
@@ -218,6 +230,8 @@ case_check valid-class "a closed character class passes (must remain allowed)"
 case_check under-deny-name "a test glob under a deny_paths name fails"
 case_check under-deny-name-folded "a test glob under a deny_paths name in another case fails: names compare folded"
 case_check under-deny-core "a test glob under the boundary's core fails though write_paths grants **"
+case_check malformed-write "a malformed write_paths entry beside a verify block is one glob problem, not a traceback"
+case_check malformed-deny "a malformed deny_paths extra beside a verify block is one glob problem, not a traceback"
 case_check wider-under-narrower-write "src/** under write_paths src/* passes: read as a path, as Maestro reads it (must remain allowed)"
 
 drive cli-accepted >/dev/null

@@ -116,17 +116,25 @@ check "the auditor never requires How to test" \
 
 # `## Tests to land` is optional to Maestro (the vendored issue/tests-to-land-missing is accepted), not
 # to the skeleton: a behaviour lot or a bug-fix lot still names its cases (AGENTS.md § TDD), and only a
-# mechanical or docs-only lot may omit it. Every file that states the rule states both halves.
+# mechanical or docs-only lot may omit it, unless it changes untested code, which owes a
+# characterization test. Every file that states the rule states all three, the filed auditor too.
 echo "specify: Tests to land, optional to Maestro, required of a behaviour or bug-fix lot"
 flat() { tr '\n' ' ' <"$1" | tr -s ' '; }
-for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$AGENTS/oss-spec-auditor.md" \
+for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$AGENTS/oss-spec-auditor.md" "$AGENTS/oss-spec-filed-auditor.md" \
          "$ROOT/docs/lots.md" "$ROOT/docs/agent-loop.md" "$ROOT/docs/maestro.md"; do
     rel=${f#"$ROOT"/}
     check "$rel: a behaviour lot or a bug-fix lot still names its tests" \
         grep -q 'behaviour lot or a bug-fix lot' <<<"$(flat "$f")"
     check "$rel: a mechanical or docs-only lot may omit them (must remain allowed)" \
         grep -q 'mechanical or docs-only lot may' <<<"$(flat "$f")"
+    check "$rel: …unless it changes untested code, which owes a characterization test" \
+        grep -q 'unless it changes untested code, which owes a characterization test' <<<"$(flat "$f")"
 done
+check "the filed auditor refuses a behaviour or bug-fix lot filed with no Tests to land, or one naming no case" \
+    grep -q 'whose filed body has no `## Tests to land`, or one that names no case, is a gap' \
+    <<<"$(flat "$AGENTS/oss-spec-filed-auditor.md")"
+check "agent-loop.md says Maestro checks Reproduction at admission, not every section of the brief" \
+    none "$(grep -o 'as `/specify` writes them and Maestro checks at admission' <<<"$(flat "$ROOT/docs/agent-loop.md")")"
 check "docs/maestro.md no longer says every issue carries a non-empty Tests to land" \
     none "$(grep -n 'Every issue carries a non-empty' "$ROOT/docs/maestro.md")"
 check "docs/agent-loop.md no longer says Maestro refuses an issue with no Tests to land" \

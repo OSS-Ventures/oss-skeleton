@@ -30,6 +30,10 @@ For every gap quote the line it comes from and name the issue.
   risk that matters in the detail also appears under « À savoir »**, in plain words: one the recap
   leaves out is a gap, since the recap alone must be enough to decide. Its grammar is the
   validator's (`.github/scripts/recap.py`), not yours.
+- **Every lot that owes tests names them.** `## Tests to land` is optional to Maestro, not here: a
+  behaviour lot or a bug-fix lot whose filed body has no `## Tests to land`, or one that names no
+  case, is a gap. A mechanical or docs-only lot may omit it, unless it changes untested code,
+  which owes a characterization test.
 - **No lot contradicts itself or the ledger.** Read its seams, Owns and tests side by side.
 - **A guarantee is enforced inside its lot's Owns.**
 - **No scope question is left open**: where a lot touches part of a wider surface, the body says
