@@ -8,5 +8,5 @@
   "verdict": "refused",
   "code": "sub_issue_not_in_tasks",
   "reason": "**Not ready:** `epic #100: no lot can be built now: #101 not listed in the epic when it was labelled; #102 not a sub-issue of the epic`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "6f0b59d"
+  "maestro": "ddd485b"
 }

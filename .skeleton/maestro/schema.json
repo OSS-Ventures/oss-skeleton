@@ -174,6 +174,33 @@
         "null"
       ]
     },
+    "fix": {
+      "additionalProperties": false,
+      "properties": {
+        "protected_paths": {
+          "items": {
+            "description": "Files a fix step or gate-fix may never change: a glob with a slash, root-anchored, or a name matched against every segment, as deny_paths. None by default.",
+            "pattern": "^[^/{}][^{}]*$",
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "watchdog": {
+          "description": "Whether the watchdog starts a fix itself when a red re-run stays red. Default true: set false to keep it to its question.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "gate": {
       "additionalProperties": false,
       "properties": {
