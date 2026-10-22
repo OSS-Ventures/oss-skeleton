@@ -258,6 +258,34 @@ green). Why each rule has this shape: `docs/pipeline.md` § TDD.
   test that pins numbers as passing, run it on the other architecture too:
   `GOARCH=amd64 go test …` under Rosetta, or the suite in a `docker run
   --platform linux/amd64` container.
+- **No flaky tests** (`no-flaky-tests`). A test that passes or fails on timing is a
+  bug in the test, and one that fails once on `main` stops everyone's gate.
+  - **No wall-clock assertion and no sleep-based wait.** Never assert that something
+    took less than N milliseconds, and never `sleep` and hope: inject a fake clock,
+    or wait on a counted condition (poll a predicate a bounded number of times, wait
+    for the n-th event), so the test's verdict does not depend on how busy the
+    machine is.
+  - **Benchmarks are opt-in.** A benchmark lives in its own make target, never in
+    `PARALLEL`, so `make all` never runs it; it runs when someone asks for it.
+  - **New or changed tests are re-run in CI.** The `flake check` job of the
+    rendered gate runs `make flake-check`, which re-runs the test files a pull
+    request adds or changes (`make test-changed`) `SKELETON_FLAKE_RUNS` times, 3 by default
+    (`docs/pipeline.md` § Gate).
+  - **A flake on `main` is a bug, fixed the same day.** Whoever sees `main` red on a
+    test that passes on a re-run opens the issue that day, naming the test and the
+    failing run; the fix is that day's work.
+  - **Quarantine is temporary and names its issue.** A quarantined test is skipped
+    through the test runner's own skip, its reason reading `quarantine: #<issue>`
+    (`pytest.mark.skip(reason="quarantine: #123")`, `it.skip` with the reason in a
+    comment on the same line, `t.Skip("quarantine: #123")`), so a search for
+    `quarantine: #` lists every one. It leaves when the fix lands, or when the test
+    is deleted and its issue closed; never otherwise.
+  - **What the skeleton enforces.** Only the re-run is enforced, by the CI job.
+    The rest, the clock, the benchmarks, the same-day issue and the quarantine, is
+    policy a reviewer holds you to. Not even the re-run is enforced in a project whose toolchain
+    has a `packages_token` install step, or that turned the tdd module off: its
+    flake check job skips (`docs/pipeline.md` § Gate), so there the whole rule is
+    policy.
 - **Structure and names.** Arrange-Act-Assert, and name a test for the behavior it
   pins (`returns empty array when no rows match`), never for the function under
   test (`test getRows`): the name is what a failure report shows first.

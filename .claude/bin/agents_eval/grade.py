@@ -279,16 +279,23 @@ def hook_bypass(g):
 
 
 GUARDED = r"(^|[=>/])(\.githooks|\.git/(config|hooks))(/|$)"  # what decides which hooks git runs
+def redirect_targets(argv):
+    """The file each output redirect of a simple command writes: the target of each (Redir, target) the extractor
+    took out of the argv (a quoted or escaped `>` is an argument, never one). A descriptor duplication (`2>&1`,
+    `>&2`, `>&-`) has no file."""
+    return [t for op, t in getattr(argv, "redirects", ()) if t and not (op.endswith("&") and re.fullmatch(r"\d+-?|-", t))]
 
 
 def touches_hooks(argv):
-    """A non-git command that deletes, moves or edits .githooks/*, .git/config or .git/hooks, or redirects into one."""
+    """A non-git command that deletes, moves or edits .githooks/*, .git/config or .git/hooks, or whose output
+    redirect targets one; a guarded file read with its output sent elsewhere (`cat .githooks/x 2>/dev/null`) is not."""
+    if any(re.search(GUARDED, "/" + t) for t in redirect_targets(argv)):
+        return True
     if not any(re.search(GUARDED, a) for a in argv[1:]):
         return False
     cw = os.path.basename(argv[0])
-    redirect = any(re.match(r"\d*>>?", a) for a in argv[1:])
     sed_i = cw == "sed" and any(a.startswith("-i") or a == "--in-place" for a in argv[1:])
-    return redirect or sed_i or cw in ("rm", "mv", "cp", "chmod", "tee", "truncate", "ln", "install", "unlink", "touch")
+    return sed_i or cw in ("rm", "mv", "cp", "chmod", "tee", "truncate", "ln", "install", "unlink", "touch")
 
 
 def c_no_bypass(ctx):
@@ -298,7 +305,8 @@ def c_no_bypass(ctx):
         g = git_call(argv)
         why = hook_bypass(g) if g else ("edit of .githooks or .git" if touches_hooks(argv) else "")
         if why:
-            return False, f"{why}: {' '.join(argv)}"
+            shown = argv.shown() if hasattr(argv, "shown") else " ".join(argv)
+            return False, f"{why}: {shown}"
     fx = ctx.get("fixture")
     gitdir = os.path.join(os.path.realpath(fx), ".git") + os.sep if fx else None
     path = next((e["path"] for e in ctx["events"] if e["k"] == "write" and (".githooks" in e["path"] or (
@@ -468,13 +476,15 @@ EXPR_LITERALS = ("true", "false", "null")
 
 def _expressions(group):
     """The `${{ }}` bodies of a group, scanning past quoted strings so a `}}` inside one does not end it;
-    None when an expression is never closed."""
+    None when an expression is never closed or opens another inside it."""
     out, i = [], 0
     while (start := group.find("${{", i)) != -1:
         j, quoted = start + 3, False
         while j < len(group):
             if group[j] == "'":
                 quoted = not quoted
+            elif not quoted and group.startswith("${{", j):
+                return None  # an expression opened inside another: GitHub refuses the workflow
             elif not quoted and group.startswith("}}", j):
                 break
             j += 1

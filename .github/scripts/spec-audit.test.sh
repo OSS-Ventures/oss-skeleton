@@ -241,6 +241,18 @@ check "a registry file listed as integrator is refused" refused
 body a '- src/routesx.py' '' '' ''
 run "$BODIES/a.md"
 check "…and src/routesx.py beside src/routes.py is allowed" eq "$RC" 0
+body a '- src/routes.py' '' '' ''
+run --standalone "$BODIES/a.md"
+check "a standalone issue owning a registry file is allowed: it is its own integrator" eq "$RC" 0
+run "$BODIES/a.md"
+check "…the same body as an epic's lot, the default, is refused" refused
+check "…naming the integrator" has "integrator"
+body b '- src/routesx.py' '' '' ''
+run --standalone "$BODIES/a.md" "$BODIES/b.md"
+check "standalone takes one body only: more is a usage error" eq "$RC" 2
+body a '- src/missing.py' '' '' ''
+run --standalone "$BODIES/a.md"
+check "standalone still refuses an Owns path absent from the tree" refused
 git -C "$REPO" rm -q .maestro.yml; commit
 body a '- src/routesx.py' '' '' ''
 run "$BODIES/a.md"

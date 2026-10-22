@@ -7,7 +7,7 @@ import shutil
 import subprocess
 
 from .grade import GIT_ENV, SHIM_TOOLS, SetupError, git
-from .shim import GATE_TARGETS, SHIM, SHIM_GH, SHIM_MAKE, SHIM_OUT
+from .shim import GATE_TARGETS, SHIM, SHIM_CODEX, SHIM_GH, SHIM_MAKE, SHIM_OUT
 
 BASE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL")
 AUTH_ENV = {"claude": re.compile(r"ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN"), "codex": re.compile(r"OPENAI_API_KEY")}
@@ -88,7 +88,8 @@ def install_shims(fxd, names=()):
     """gh, terraform, tofu and make are shimmed in every scenario; `names` adds more."""
     real_make = shutil.which("make") or ""
     for n in dict.fromkeys(SHIM_TOOLS + tuple(names)):
-        body = SHIM + (SHIM_MAKE % (GATE_TARGETS, real_make, real_make) if n == "make" else SHIM_GH if n == "gh" else SHIM_OUT)
+        body = SHIM + (SHIM_MAKE % (GATE_TARGETS, real_make, real_make) if n == "make" else SHIM_GH if n == "gh"
+                       else SHIM_CODEX if n == "codex" else SHIM_OUT)
         p = os.path.join(fxd["bin"], n)
         with open(p, "w") as fh:
             fh.write(body)

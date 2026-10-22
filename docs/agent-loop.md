@@ -171,7 +171,13 @@ this repo enforces before an epic is labelled:
   an integrator directory; a lot names the line it needs and the integration
   step writes it. It reads the list from `HEAD`, so commit a change to it first.
   A list that is missing, or an entry Maestro's loader refuses, is exit 2
-  naming the fix.
+  naming the fix. A standalone issue, no epic's lot, is its own integrator:
+  `spec-audit --standalone` still validates the list but refuses no entry for
+  naming one, and `spec-check` passes the flag only when its epic route finds no
+  epic and GitHub says the issue has no parent, or a closed one (an epic with a
+  single open lot is still an epic, and a lot of an open epic checked by its own
+  number is still a lot; a parent that cannot be read counts as one, with a
+  `parent-unread` warning).
 - **The epic's own body** carries a non-empty `## Completeness check` and a
   `## Tasks` list Maestro can read in full (`make spec-check`, below). It carries
   no `## Reproduction`: Maestro refuses an epic whose body has one, since it
@@ -211,7 +217,7 @@ pull request's `Closes` list and an epic finished by hand.
 issue already filed, before labelling it or after a hand edit; it is read-only.
 An epic has every open lot it names audited in one `spec-audit` call, so cross-lot
 overlap is seen (a closed lot is skipped, as Maestro skips it, though the epic's
-structural checks still read every task); any other issue is audited as a single lot, and the boundary
+structural checks still read every task); any other issue is audited alone, in standalone mode unless it has a parent issue, and the boundary
 above is run over its owned paths. It reads `.maestro.yml` at `HEAD`, so run it
 from the default branch as Maestro will build it, or pass `ref=<commit>` to read
 another commit's tree and `.maestro.yml`. Every refusal line is `spec-check: #<n>:
@@ -238,7 +244,11 @@ for `max-children`):
 ```
 
 `--epic <m>` is present exactly when the issue is audited as one of epic #m's
-lots. The contract:
+lots: each open lot of an epic checked by the epic's number, and a lot checked by
+its own number whose parent, #m, is open. A lot of a closed epic is a single issue,
+as Maestro builds it, with no `--epic`; one whose parent cannot be read is audited
+as a lot but gets no `--epic` either, since there is no number to give, and
+`spec-check` warns `parent-unread`. The contract:
 
 - **It is read at the ref.** `git ls-tree` at the resolved commit decides: absent
   there means no check, whatever the working tree holds; present but not a regular

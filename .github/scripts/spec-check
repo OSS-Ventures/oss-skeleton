@@ -8,7 +8,8 @@ session about to label an issue `maestro:go`, or after a hand edit. Read-only: i
 An epic (its `## Tasks` checklist names issues) has its open lots fetched and audited in one
 spec-audit call (closed ones are skipped, as Maestro skips them), so cross-lot overlap and Creates coverage are seen, and its own body must carry a
 non-empty `## Completeness check` and a `## Tasks` list Maestro can read in full, naming at most Maestro's
-maxChildren lots. Any other issue is audited as a single lot. Every body audited — the issue, and an epic's
+maxChildren lots. Any other issue is audited alone: as its own integrator (spec-audit --standalone) when it has
+no parent issue or a closed one, and as an epic's lot when its parent is open or cannot be read. Every body audited — the issue, and an epic's
 open lots — must open with the plain French recap (recap.py: the epic profile for an epic, naming each of its
 lots, the issue profile otherwise); one in the old English-then-French format is accepted with a warning. spec-audit reads the commit --ref names
 (default HEAD) of the current checkout, so run this from the default branch as Maestro will build it.
@@ -77,6 +78,32 @@ def fetch(number):
     """(title, body, state); a `null` body reads as empty, which the audit then refuses as a lot with no Owns."""
     issue = json.loads(gh("issue", "view", str(number), "--json", "number,title,body,state"))
     return issue.get("title") or "", issue.get("body") or "", str(issue.get("state") or "").upper()
+
+
+PARENT_QUERY = ("query($o: String!, $r: String!, $n: Int!) "
+                "{ repository(owner: $o, name: $r) { issue(number: $n) { parent { number state } } } }")
+
+
+def standalone_issue(slug, number):
+    """(standalone, epic, warnings) for an issue classify found no epic. Standalone, its own integrator, when
+    GitHub says it has no parent issue, or a CLOSED one: Maestro builds a lone lot of a closed epic as a single
+    issue. A lot of an open epic, checked by its own number, is not, and `epic` is that parent's number. Fails
+    closed: a parent that cannot be read is a lot with no epic number, and a warning."""
+    owner, _, name = slug.partition("/")
+    try:
+        issue = json.loads(gh("api", "graphql", "-f", "query=" + PARENT_QUERY, "-f", "o=" + owner,
+                              "-f", "r=" + name, "-F", "n=%d" % number))["data"]["repository"]["issue"]
+        if not isinstance(issue, dict) or "parent" not in issue:
+            raise ValueError("no issue in the answer")
+        if issue["parent"] is not None and not isinstance(issue["parent"].get("number"), int):
+            raise ValueError("a parent with no number")
+    except (brief.EnvError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return False, None, [(number, *brief.warning("parent-unread", "the parent issue could not be read (%s); "
+                                                      "audited as an epic's lot" % str(error)[:80]))]
+    parent = issue["parent"]
+    if parent is None or str(parent.get("state") or "").upper() == "CLOSED":
+        return True, None, []
+    return False, parent["number"], []
 
 
 def sub_issues(slug, number):
@@ -160,9 +187,10 @@ ENV_LINE = re.compile(r"^spec-audit: ([a-z0-9-]+): (.*)$")
 AUDIT_LINE = re.compile(r"^spec-audit: (\S+): (warning )?([a-z0-9-]+): (.*)$")
 
 
-def run_audit(lots, workdir, ref):
+def run_audit(lots, workdir, ref, standalone=False):
     """spec-audit's output with each temp file name mapped back to its issue number: (refusals, warnings),
-    each (number, code, message). Its exit code decides, never whether stderr is empty; a line with no
+    each (number, code, message). `standalone` (no epic, no parent issue) audits the issue as its own
+    integrator, never as an epic's lot. Its exit code decides, never whether stderr is empty; a line with no
     code, or a code outside the tables, is the check failing, not a refusal."""
     files = []
     for number, body in lots.items():
@@ -170,7 +198,8 @@ def run_audit(lots, workdir, ref):
         path.write_text(body, encoding="utf-8")
         files.append(str(path))
     pin = [] if ref == "HEAD" else ["--ref", ref]
-    done = subprocess.run([str(HERE / "spec-audit"), *pin, *files], capture_output=True, text=True)
+    mode = ["--standalone"] if standalone else []
+    done = subprocess.run([str(HERE / "spec-audit"), *pin, *mode, *files], capture_output=True, text=True)
     named = re.sub(re.escape(str(workdir)) + r"/lot-(\d+)\.md", r"#\1", done.stderr)
     refusals, warnings, unreadable = [], [], False
     for line in named.splitlines():
@@ -543,13 +572,15 @@ def main(args):
         slug = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
         title, body, _state = fetch(number)
         lots, refusals, hints = classify(slug, number, title, body)
+        standalone, parent, parent_warnings = standalone_issue(slug, number) if number in lots else (False, None, [])
         recap_refusals, warnings = recap_checks(number, body, lots, hints)
+        warnings += parent_warnings
         refusals += recap_refusals
         if lots:
             with tempfile.TemporaryDirectory() as workdir:
-                audited, audit_warnings = run_audit(lots, workdir, sha)
+                audited, audit_warnings = run_audit(lots, workdir, sha, standalone)
                 refusals += audited + boundary_problems(lots, workdir, sha)
-                refusals += project_checks(resolve_ref(sha), lots, None if number in lots else number, refusals)
+                refusals += project_checks(resolve_ref(sha), lots, parent if number in lots else number, refusals)
                 warnings += audit_warnings
             warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints)
     except brief.EnvError as error:

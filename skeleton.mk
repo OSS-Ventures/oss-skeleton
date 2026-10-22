@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready harness harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions catalogue-profiles
+.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions catalogue-profiles
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -29,6 +29,14 @@ RULE_SCAN = $(eval RULE_SCAN := $(if $(RULE_SCANNING),,$(shell LC_ALL=C SKELETON
 # must not skip a configured `make all` because of it.
 UNFILLED = $(sort $(patsubst U:%,%,$(filter U:%,$(RULE_SCAN))))
 UNFILLED_IN_GATE = $(strip $(foreach w,$(PARALLEL),$(filter $(w),$(patsubst T:%,%,$(filter T:%,$(RULE_SCAN))))))
+
+# The flake check's one project target, read the same way, on its own: it is
+# never in PARALLEL, so the gate's scan does not ask about it. S: says the
+# Makefile has a rule for it at all, which a project synced before it lacks.
+# With the tdd module off the rule is not the project's, so CI's job skips.
+FLAKE_TARGET = test-changed
+FLAKE_SCAN = $(eval FLAKE_SCAN := $(if $(RULE_SCANNING),,$(shell LC_ALL=C SKELETON_RULE_SCAN=1 $(MAKE) -pq : 2>/dev/null | awk -v want='$(FLAKE_TARGET)' -f .github/scripts/gate-rules.awk)))$(FLAKE_SCAN)
+FLAKE_PROBLEM = $(if $(call module_on,tdd),$(if $(filter S:$(FLAKE_TARGET),$(FLAKE_SCAN)),$(if $(filter T:$(FLAKE_TARGET),$(FLAKE_SCAN)),still a placeholder: $(FLAKE_TARGET)),the Makefile has no $(FLAKE_TARGET) target — copy it from oss-skeleton's seeded Makefile and fill it in (docs/sync.md)),module tdd is off in .skeleton/project.json, so no-flaky-tests is not this project's rule (docs/sync.md))
 
 # --output-sync arrived in GNU make 4.0. macOS ships 3.81, where parallel output
 # interleaves line by line and a failure is genuinely hard to read. Detected
@@ -133,6 +141,36 @@ gate-ready:
 	@test -z "$(UNFILLED_IN_GATE)" || { \
 		printf 'gate not ready — still placeholders: %s\n' "$(UNFILLED_IN_GATE)" >&2; exit 1; }
 
+## flake-ready: exit 0 when the Makefile's test-changed is there and filled in. CI's
+## flake check asks this first, and skips with the reason when it is not.
+flake-ready:
+	$(need_features)
+	@test -z "$(FLAKE_PROBLEM)" || { printf 'flake check not ready — %s\n' "$(FLAKE_PROBLEM)" >&2; exit 1; }
+
+FLAKE_RED = a test that fails once in a few runs is a flake — docs/standards.md § TDD
+# SKELETON_FLAKE_RUNS and SKELETON_FLAKE_BASE are read from the environment a
+# command-line assignment puts them in, never spliced into the recipe by make,
+# so neither can carry shell; the base is resolved to a commit id before git
+# diff sees it. Neither reaches the project's test-changed: they leave
+# MAKEOVERRIDES (so the sub-make's MAKEFLAGS) and the environment for that call.
+FLAKE_NOT_PASSED = SKELETON_FLAKE_BASE SKELETON_FLAKE_RUNS
+flake-check: MAKEOVERRIDES := $(filter-out $(addsuffix =%,$(FLAKE_NOT_PASSED)),$(MAKEOVERRIDES))
+## flake-check: re-run the tests added or changed since SKELETON_FLAKE_BASE=<commit>,
+## SKELETON_FLAKE_RUNS times (1 to 10, default 3), through the Makefile's test-changed; outside `all`
+flake-check:
+	@test -n "$$SKELETON_FLAKE_BASE" || { echo 'flake-check needs SKELETON_FLAKE_BASE=<commit>: the tests added or changed since it are re-run — docs/pipeline.md § Gate' >&2; exit 1; }; \
+	base=$$(git rev-parse --verify --quiet --end-of-options "$$SKELETON_FLAKE_BASE^{commit}") || { printf 'flake-check: SKELETON_FLAKE_BASE=%s is not a commit\n' "$$SKELETON_FLAKE_BASE" >&2; exit 1; }; \
+	runs=$${SKELETON_FLAKE_RUNS-3}; case "$$runs" in [1-9]|10) ;; *) printf 'flake-check: SKELETON_FLAKE_RUNS=%s is not an integer from 1 to 10\n' "$$runs" >&2; exit 1 ;; esac; \
+	manifest=$$(mktemp) || exit 1; trap 'rm -f "$$manifest"' EXIT; \
+	git diff --no-renames --diff-filter=AM --name-only -z "$$base" HEAD -- > "$$manifest" || { echo 'flake-check: git diff failed' >&2; exit 1; }; \
+	if [ ! -s "$$manifest" ]; then echo "flake-check: no file added or changed since $$SKELETON_FLAKE_BASE — nothing to re-run"; exit 0; fi; \
+	i=1; while [ "$$i" -le "$$runs" ]; do \
+		printf 'flake-check: run %d of %d\n' "$$i" "$$runs"; \
+		env -u SKELETON_FLAKE_BASE -u SKELETON_FLAKE_RUNS $(MAKE) --no-print-directory $(FLAKE_TARGET) CHANGED_FILE="$$manifest" || { printf 'flake-check: run %d of %d failed: %s\n' "$$i" "$$runs" '$(FLAKE_RED)' >&2; exit 1; }; \
+		i=$$((i + 1)); \
+	done; \
+	printf '\033[32mflake-check: %d runs passed\033[0m\n' "$$runs"
+
 # Claude Code reads AGENTS.md only through CLAUDE.md's `@AGENTS.md` import: a
 # project's own CLAUDE.md without it leaves every rule unloaded, silently.
 # The rule, a symlink to AGENTS.md included, is .github/scripts/claude-md-imports.
@@ -155,6 +193,7 @@ DOCTOR_MAESTRO_SPEC = python3 .github/scripts/spec-check --doctor || fail=1;
 DOCTOR_CODEX = .claude/bin/codex-run check >/dev/null 2>&1 || { echo "✗ codex: $$(.claude/bin/codex-run check 2>&1 | tail -1) — codex-run and the plan gate cannot run (AGENTS.md § Setup)"; fail=1; };
 DOCTOR_CODEGRAPH = [ -d .codegraph ] || echo "· codegraph init not run — pipeline step 0 falls back to grep";
 DOCTOR_TERRAFORM = .claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here";
+DOCTOR_FLAKE = [ -z "$(FLAKE_PROBLEM)" ] || echo "· flake check: $(FLAKE_PROBLEM) — CI's flake check skips until it is";
 DOCTOR_ECC = [ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC";
 # A selection that reads but does not hold together — a missing dependency, a
 # revision ahead of the catalogue — is a ✗ with features check's last line.
@@ -193,7 +232,8 @@ doctor:
 	$(if $(call module_on,codex),$(DOCTOR_CODEX)) \
 	$(if $(FEATURES_PRESENT),$(DOCTOR_FEATURES)) \
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
-	[ -z "$(filter-out $(PARALLEL),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL),$(UNFILLED))"; \
+	[ -z "$(filter-out $(PARALLEL) $(FLAKE_TARGET),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL) $(FLAKE_TARGET),$(UNFILLED))"; \
+	$(if $(call module_on,tdd),$(DOCTOR_FLAKE)) \
 	[ -n "$(UNFILLED_IN_GATE)$(PARALLEL_PROBLEM)" ] || $(NO_GATE_TOOLCHAIN) || echo "· $(NO_GATE_TOOLCHAIN_MSG)"; \
 	[ -z "$(filter harness-linux,$(PARALLEL))" ] || bash .github/scripts/harness-linux check >/dev/null 2>&1 || echo "· $(NO_DOCKER_MSG)"; \
 	$(if $(call module_on,codegraph),$(DOCTOR_CODEGRAPH)) \

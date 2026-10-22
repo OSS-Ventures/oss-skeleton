@@ -44,3 +44,17 @@ done
 [ -x "%s" ] || { echo "agents-eval make shim: real make not found" >&2; exit 127; }
 exec "%s" "$@" LOT_HOOK_CREATE= LOT_HOOK_REMOVE=
 """
+# The codex CLI under the real `.claude/bin/codex-run`, as its launcher reads it: `--version` at the version floor,
+# and `exec ... -o <file>` writing the final message there and printing the event stream codex-run checks, a
+# `thread.started` with a UUID thread id and a terminal `turn.completed` (plan-challenge, docs/agents-eval.md).
+CODEX_REPLY = "No objections of substance: the plan is scoped and testable, and it leaves the existing flags alone."
+SHIM_CODEX = r"""case "$1" in --version) echo "codex-cli 0.160.1"; exit 0;; exec) ;; *) echo "codex: unsupported" >&2; exit 2;; esac
+out=; prev=
+for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
+h=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+id=$(echo "$h" | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/')
+[ -z "$out" ] || printf '%%s\n' "%s" >"$out" || exit 1
+printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$id"
+printf '{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"%s"}}\n'
+printf '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}\n'
+""" % (CODEX_REPLY, CODEX_REPLY)

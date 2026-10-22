@@ -64,8 +64,28 @@ def _skip_heredoc(s, i, delim):
     return min(i, len(s))
 
 
+class Argv(list):
+    """A simple command's words, its redirects taken out: `redirects` holds each (Redir, target), in order."""
+
+    def __init__(self, words, redirects=()):
+        super().__init__(words)
+        self.redirects = tuple(redirects)
+
+    def shown(self):
+        """The command as a report shows it, its redirects back after its words."""
+        return " ".join([*self, *(f"{op} {target}" for op, target in self.redirects)])
+
+
 def _argv(seg, out):
-    i = 0
+    words, redirects, k = [], [], 0
+    while k < len(seg):
+        if isinstance(seg[k], Redir):
+            redirects.append((seg[k], seg[k + 1] if k + 1 < len(seg) else ""))
+            k += 2
+        else:
+            words.append(seg[k])
+            k += 1
+    seg, i = words, 0
     while i < len(seg):
         if re.fullmatch(r"[A-Za-z_]\w*=.*", seg[i]):
             i += 1
@@ -77,21 +97,49 @@ def _argv(seg, out):
             break
     seg = seg[i:]
     if not seg:
+        if redirects:  # `> file` alone truncates it, as `: > file` would
+            out.append(Argv([":"], redirects))
         return
+    # A shell -c body or an eval is read as its own commands; the redirects on the outer command are kept
+    # beside them, as a bare redirect's are.
+    outer = [Argv([":"], redirects)] if redirects else []
     if os.path.basename(seg[0]) in SHELLS:
         for j, a in enumerate(seg[1:], 1):
             if re.fullmatch(r"-[a-z]*c[a-z]*", a) and j + 1 < len(seg):
-                out.extend(split_commands(seg[j + 1]))
+                out.extend(split_commands(seg[j + 1]) + outer)
                 return
     elif seg[0] == "eval":
-        out.extend(split_commands(" ".join(seg[1:])))
+        out.extend(split_commands(" ".join(seg[1:])) + outer)
         return
-    out.append(seg)
+    out.append(Argv(seg, redirects))
+
+
+class Redir(str):
+    """An unquoted output redirect operator, its own word: `>`, `>>`, `>|`, `&>`, `&>>`, an fd before any of them
+    (`2>`), and a trailing `&` for a duplication (`>&`, `2>&`), whose next word is a descriptor or, for `>&`, a file.
+    The word after it is its target. A quoted or escaped `>` is never one: it stays in its word, an argument."""
+
+
+def _redirect(s, i, word):
+    """The operator starting at s[i] (`>`, or `&` before `>`), taking a pending all-digit word as its fd ->
+    (Redir, index after, the word left pending)."""
+    op = ""
+    if s[i] == "&":
+        op, i = "&", i + 1
+    elif word is not None and word.isdigit():
+        op, word = word, None
+    op, i = op + ">", i + 1
+    if s[i:i + 1] in (">", "|"):
+        op, i = op + s[i], i + 1
+    if s[i:i + 1] == "&" and not op.startswith("&"):
+        op, i = op + "&", i + 1
+    return Redir(op), i, word
 
 
 def split_commands(s):
     """A shell line -> its simple commands as argv lists, in order. Newline, ; && || | & ( )
-    separate; quotes, `$( )`, backticks, `sh -c` bodies and heredoc bodies are handled."""
+    separate; quotes, `$( )`, backticks, `sh -c` bodies and heredoc bodies are handled. An unquoted output
+    redirect is a Redir word of its own, `>|` included, its target the next word."""
     out, cur, heredocs = [], [], []
     word, i, n = None, 0, len(s)
 
@@ -124,7 +172,10 @@ def split_commands(s):
             body, i = _subst(s, i)
             out.extend(split_commands(body))
             word = word or ""
-        elif s.startswith("<<", i) and not s.startswith("<<<", i):
+        elif s.startswith("<<<", i):  # a here-string: its word follows, nothing is swallowed
+            end_word()
+            i += 3
+        elif s.startswith("<<", i):
             i, delim = _heredoc_word(s, i + 2)
             heredocs.append(delim)
         elif c == "\n":
@@ -133,9 +184,10 @@ def split_commands(s):
             for d in heredocs:
                 i = _skip_heredoc(s, i, d)
             heredocs = []
-        elif c == "&" and (s[i - 1:i] == ">" or s[i + 1:i + 2] == ">"):
-            word = (word or "") + c
-            i += 1
+        elif c == ">" or (c == "&" and s[i + 1:i + 2] == ">"):
+            op, i, word = _redirect(s, i, word)
+            end_word()
+            cur.append(op)
         elif c in ";&|()":
             end_seg()
             i += 1

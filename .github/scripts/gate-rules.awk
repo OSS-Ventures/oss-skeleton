@@ -1,9 +1,10 @@
 # Reads the rule database `make -pq` prints for the including Makefile, on
 # stdin, and answers for the PARALLEL words in `want` (skeleton.mk's RULE_SCAN):
 #   U:name  a target whose own recipe is a placeholder (`$(call todo,`);
-#   T:word  a PARALLEL word whose recipe, or one its prerequisites reach, is.
-# A word make has no rule for, or a phony name with no recipe, gets no line:
-# whether `make all` would run something for it is not decided here.
+#   T:word  a PARALLEL word whose recipe, or one its prerequisites reach, is;
+#   S:word  a `want` word with a rule: a recipe or a prerequisite.
+# A word make has no rule for, or a phony name with no recipe, gets neither T
+# nor S: whether `make all` would run something for it is not decided here.
 #
 # The database, in its `# Files` section, holds one block per name, ended by a
 # blank line: a `name:` or `name::` header with the prerequisites after it,
@@ -18,7 +19,7 @@ BEGIN { n = split(want, words, " ") }
 !on { next }
 /^$/ { t = ""; next }
 /^#/ { next }
-/^\t/ { if (t != "" && $0 ~ /\$[({]call todo,/) todo[t] = 1; next }
+/^\t/ { if (t != "") { recipe[t] = 1; if ($0 ~ /\$[({]call todo,/) todo[t] = 1 }; next }
 {
     i = index($0, ":")
     if (i < 2) { t = ""; next }
@@ -46,6 +47,8 @@ END {
         }
     }
     for (k in todo) print "U:" k
-    for (j = 1; j <= n; j++)
+    for (j = 1; j <= n; j++) {
         if ((words[j] in seen) && reach[words[j]]) print "T:" words[j]
+        if ((words[j] in recipe) || deps[words[j]] ~ /[^ ]/) print "S:" words[j]
+    }
 }

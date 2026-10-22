@@ -3,6 +3,11 @@
 symbol that does not exist is refused before any agent builds it. Run by the `specify` skill.
 
   spec-audit [--ref <commit>] <lot-body.md>...     from anywhere inside a git checkout
+  spec-audit [--ref <commit>] --standalone <issue-body.md>
+
+The bodies are an epic's lots by default. --standalone audits one issue that is no epic's lot (spec-check's
+classify decides), which is its own integrator: `epic.integrator_paths` is still read and validated, but no
+Owns entry is refused for naming one.
 
 Existence, content, the integrator list and the migration directories are read from the commit --ref
 names (default HEAD), case-sensitively, as a clean checkout of it holds them: an untracked file, an
@@ -360,10 +365,12 @@ def entry_point_warnings(body):
 
 
 def parse_args(args):
-    """(ref or None, the lot body files); ValueError on a usage fault."""
-    ref, files, i = None, [], 0
+    """(ref or None, standalone, the lot body files); ValueError on a usage fault."""
+    ref, standalone, files, i = None, False, [], 0
     while i < len(args):
-        if args[i] == "--ref":
+        if args[i] == "--standalone":
+            standalone, i = True, i + 1
+        elif args[i] == "--ref":
             if i + 1 >= len(args):
                 raise ValueError("--ref needs a commit")
             ref, i = args[i + 1], i + 2
@@ -372,21 +379,22 @@ def parse_args(args):
         else:
             files.append(args[i])
             i += 1
-    if not files:
-        raise ValueError("usage: spec-audit [--ref <commit>] <lot-body.md>...")
-    return ref, files
+    if not files or (standalone and len(files) != 1):
+        raise ValueError("usage: spec-audit [--ref <commit>] <lot-body.md>... | --standalone <issue-body.md>")
+    return ref, standalone, files
 
 
 def main(args):
     global REF
     try:
-        ref, files = parse_args(args)
+        ref, standalone, files = parse_args(args)
         lots = [(arg, Path(arg).resolve().read_text(encoding="utf-8")) for arg in files]
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True)
         os.chdir(top.stdout.strip())
         REF = resolve_ref(ref) if ref is not None else "HEAD"
         tracked = tracked_files()
-        integrator = integrator_paths(committed_config())
+        listed = integrator_paths(committed_config())  # validated in both modes
+        integrator = set() if standalone else listed  # a standalone issue is its own integrator
         migrations = migration_dirs()
     except brief.EnvError as error:
         print("spec-audit: %s: %s" % (error.code, error), file=sys.stderr)
