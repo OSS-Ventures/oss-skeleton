@@ -110,13 +110,20 @@ def overlay(fixture):
     return c
 
 def judge(c, want):
-    """'' when the problems are exactly `want` (None: none; a str: one starting with it)."""
+    """'' when the problems are exactly `want`: None, none; a str, one starting with it; a list, one
+    problem starting with each, in any order, and no other."""
     got = mcc.problems_of(c)
-    if want is None:
-        return "" if not got else "want no problem, got %s" % got
-    if len(got) == 1 and got[0].startswith(want):
-        return ""
-    return "want exactly one problem starting %r, got %s" % (want, got)
+    wants = [] if want is None else [want] if isinstance(want, str) else list(want)
+    left = list(got)
+    for prefix in wants:
+        hit = next((g for g in left if g.startswith(prefix)), None)
+        if hit is None:
+            break
+        left.remove(hit)
+    else:
+        if not left:
+            return ""
+    return "want exactly the problems starting %r, got %s" % (wants, got)
 
 def replay():
     out, seen = [], set()
@@ -156,7 +163,10 @@ CASES = {
     "model-empty": (with_verify(B, dict(STEP, model=""), BLOCK), None),
     "if-repro-null": (with_verify(B, dict(STEP, if_reproduction=None), BLOCK), None),
     "model-set": (with_verify(B, dict(STEP, model="claude-opus-5-5"), BLOCK), "steps.verify.model: " + FIXED),
-    "if-repro-empty-mapping": (with_verify(B, dict(STEP, if_reproduction={}), BLOCK), None),
+    # {} decodes to a non-nil value in Maestro's loader: refused twice, the model it requires and the fixed model.
+    "if-repro-empty-mapping": (with_verify(B, dict(STEP, if_reproduction={}), BLOCK),
+                               ["steps.verify.if_reproduction.model: is required",
+                                "steps.verify.if_reproduction: " + FIXED]),
     "effort-allowed": (with_verify(B, dict(STEP, effort="high", max_turns=0), BLOCK), None),
     "gate-null-qa-set": (with_verify(B, STEP, dict(BLOCK, test_paths={"gate": None, "qa": ["e2e/**/*.spec.ts"]})), None),
     "qa-absent-gate-set": (with_verify(B, STEP, dict(BLOCK, test_paths={"gate": ["src/**/*.test.ts"]})), None),
@@ -186,6 +196,9 @@ CASES = {
 
 if case == "replay":
     problems = replay()
+elif case == "keys":
+    print("\n".join(sorted(CASES)))
+    sys.exit(0)
 elif case == "cli-accepted":
     with open(os.path.join(repo, ".maestro.yml"), "w") as fh:
         yaml.safe_dump(with_verify(B, STEP, BLOCK), fh, sort_keys=False)
@@ -205,7 +218,10 @@ out=$(drive replay); rc=$?
 check "every vendored verify fixture, overlaid on a valid config, gives exactly its mapped problem or none" \
     '[ $rc = 0 ] || { echo "$out"; false; }'
 
+# Every CASES key is driven by one case_check below; one never driven fails the suite.
+driven=""
 case_check() {
+    driven="$driven $1"
     out=$(drive "$1"); rc=$?
     check "$2" '[ $rc = 0 ] || { echo "$out"; false; }'
 }
@@ -219,6 +235,7 @@ case_check model-null "a null model on the verify step is absent, as Maestro's l
 case_check model-empty "an empty model on the verify step is absent, as Maestro's loader reads it (must remain allowed)"
 case_check if-repro-null "a null if_reproduction on the verify step is absent, as Maestro's loader reads it (must remain allowed)"
 case_check model-set "a model on the verify step fails: its model is fixed"
+case_check if-repro-empty-mapping "an empty if_reproduction mapping is refused twice: its model is required, and fixed"
 case_check effort-allowed "effort and max_turns on the verify step pass (must remain allowed)"
 case_check gate-null-qa-set "test_paths.gate null with qa set passes: null is an empty list (must remain allowed)"
 case_check qa-absent-gate-set "test_paths.qa absent with gate set passes (must remain allowed)"
@@ -233,6 +250,14 @@ case_check under-deny-core "a test glob under the boundary's core fails though w
 case_check malformed-write "a malformed write_paths entry beside a verify block is one glob problem, not a traceback"
 case_check malformed-deny "a malformed deny_paths extra beside a verify block is one glob problem, not a traceback"
 case_check wider-under-narrower-write "src/** under write_paths src/* passes: read as a path, as Maestro reads it (must remain allowed)"
+
+keys=$(drive keys); rc=$?
+orphans=""
+for k in $keys; do
+    [[ " $driven " == *" $k "* ]] || orphans="$orphans $k"
+done
+check "every case in the driver's table is driven by a case_check (never driven: ${orphans:-none})" \
+    '[ $rc = 0 ] && [ -n "$keys" ] && [ -z "$orphans" ]'
 
 drive cli-accepted >/dev/null
 out=$( (cd / && python3 "$REPO/.github/scripts/maestro-config-check") 2>&1); rc=$?
