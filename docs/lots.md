@@ -26,9 +26,9 @@ where saying it is cheap:
   number.
 - **Not too small — this is the rule that gets broken first.** A lot is at least
   a commit's worth of work and reviewable on its own. Three disqualifiers, and
-  any one of them means it is not a lot: you cannot name a test it lands; the
-  brief costs more than the work; it cannot be described without describing its
-  neighbour. Fold it into a neighbour, or do it inline. **Never split to raise
+  any one of them means it is not a lot: it changes behaviour, fixes a bug or
+  changes untested code and you cannot name a test it lands; the brief costs more than the work; it
+  cannot be described without describing its neighbour. Fold it into a neighbour, or do it inline. **Never split to raise
   the count** — invented independence is paid for at integration, by the one
   agent that cannot parallelise, and a wave of six trivial lots is slower than
   two real ones once the briefs, the worktrees and the reviews are counted.
@@ -39,7 +39,10 @@ where saying it is cheap:
 ## The lot brief
 
 A lot brief carries five things — the goal, the files it owns, the files it may
-read, the seams it must honour, and the tests it must land — and names its entry
+read, the seams it must honour, and the tests it must land, which a behaviour
+lot or a bug-fix lot names case by case (`AGENTS.md` § TDD) and only a
+mechanical or docs-only lot may leave out, unless it changes untested code,
+which owes a characterization test — and names its entry
 points as `file:function`, where the builder starts, since a brief that lists
 only files sends it exploring. A lot spanning three or more layers is split at a
 layer boundary unless it cannot be.
