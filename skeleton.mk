@@ -309,6 +309,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/pipefail-pipes.test.sh" \
 	"python3 -I .github/scripts/pipefail-pipes" \
 	"bash .github/scripts/maestro-config-check.test.sh" \
+	"bash .github/scripts/maestro-config-check-verify.test.sh" \
 	"bash .github/scripts/maestro-fixtures.test.sh" \
 	"python3 .github/scripts/maestro-config-check" \
 	"python3 -I .github/scripts/check-doc-links.py" \

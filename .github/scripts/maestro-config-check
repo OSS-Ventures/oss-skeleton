@@ -56,6 +56,12 @@ What is checked:
   * merge.required_checks, in queue mode: naming `make all` or a
     `gate-shard (<name>)` leg means naming `make harness` too, since those
     jobs leave the guard suites to it in CI.
+  * steps.verify and the verify block, schema rule (14): both or neither; no
+    model (null or empty is absent) or if_reproduction (null is absent) on
+    the step, as Maestro's loader reads them; at least one of
+    verify.test_paths.gate and .qa not empty; each glob passing `_glob_problem`
+    and, read as a path, left alone by the boundary's `refusal` (its core,
+    deny_paths, then write_paths). A blank verify.collect is the schema's.
   * publish_checks: the renumber, then the migration check, first and in that
     order, at most four in all. Both are no-ops while agent-migrations
     configures nothing, provided the refs Maestro passes are consistent: the
@@ -466,6 +472,51 @@ def check_epic(epic, problems):
             problems.append("epic.integrator_paths: %s is refused by Maestro's loader: %s" % (quote(entry), why))
 
 
+# What Maestro's loader refuses on steps.verify, whose model is fixed: s.Model != "" and
+# s.IfReproduction != nil (internal/config/config.go). A YAML null loads as "" or nil, so a
+# null-valued key, or an empty model, is absent to it.
+VERIFY_STEP_ABSENT = {"model": (None, ""), "if_reproduction": (None,)}
+VERIFY_LISTS = ("gate", "qa")
+
+
+def check_verify(config, problems):
+    """Schema rule (14) beyond what the schema says. A null verify block, or a null test_paths list, is
+    absent; a blank verify.collect is the schema's to report."""
+    steps = config.get("steps")
+    step = steps.get("verify") if isinstance(steps, dict) else None
+    block = config.get("verify")
+    if (step is None) != (block is None):
+        problems.append("steps.verify and the verify block go together: both or neither — add the one "
+                        "missing, or remove both")
+    for key, absent in VERIFY_STEP_ABSENT.items() if isinstance(step, dict) else ():
+        if step.get(key) not in absent:
+            problems.append("steps.verify.%s: the verify step's model is fixed by Maestro — remove the key"
+                            % key)
+    paths = block.get("test_paths") if isinstance(block, dict) else None
+    if not isinstance(paths, dict):
+        return
+    lists = {key: paths.get(key) if isinstance(paths.get(key), list) else [] for key in VERIFY_LISTS}
+    if not any(lists.values()):
+        problems.append("verify.test_paths: at least one of gate and qa is required — list the test globs "
+                        "the gate or the QA runner collects")
+    boundary = load_boundary()
+    # A malformed entry is check_globs' to report; the boundary's matcher would raise on it.
+    write, deny = ([e for e in string_list(config, k) if not boundary._glob_problem(e)]
+                   for k in ("write_paths", "deny_paths"))
+    for key in VERIFY_LISTS:
+        for entry in (e for e in lists[key] if isinstance(e, str)):
+            why = boundary._glob_problem(entry)
+            if why:
+                problems.append("verify.test_paths.%s: %s is not a glob Maestro accepts (%s) — it refuses the "
+                                "whole file" % (key, quote(entry), why))
+                continue
+            why = boundary.refusal(entry, write, deny)
+            if why:
+                problems.append("verify.test_paths.%s: %s, read as a path, matches no write_paths entry or "
+                                "matches a deny_paths entry %s — the verify step could not write it"
+                                % (key, quote(entry), why))
+
+
 def placeholders(node, where=""):
     """Every `<…>` string left in the config, by its dotted key."""
     if isinstance(node, dict):
@@ -503,6 +554,7 @@ def problems_of(config):
     check_publish(string_list(config, "publish_checks"), problems)
     check_merge(config.get("merge"), problems)
     check_epic(config.get("epic"), problems)
+    check_verify(config, problems)
     return problems
 
 

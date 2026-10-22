@@ -21,12 +21,14 @@ holds the issue.
 ### A `maestro:go` issue is a lot brief, plus its tests
 
 The brief is the lot brief of `docs/lots.md` § The lot brief, and names its entry
-points as `file:function`; as `/specify` writes them and Maestro checks at
-admission (`docs/maestro.md`), it also carries:
+points as `file:function`; as `/specify` writes them, it also carries:
 
-- **`## Tests to land`, naming actual cases.** No section, or one with nothing
-  under it, and Maestro refuses the issue before any spend.
-- **`## Reproduction`, exactly, when the change fixes a bug.** That heading with
+- **`## Tests to land`, naming actual cases, on a behaviour lot or a bug-fix
+  lot** (`AGENTS.md` § TDD). Maestro does not require the heading, so only a
+  mechanical or docs-only lot may omit it, unless it changes untested code,
+  which owes a characterization test.
+- **`## Reproduction`, exactly, when the change fixes a bug**, which Maestro
+  checks at admission (`docs/maestro.md`). That heading with
   content under it owes a RED run: the bug reproduced as a failing test first. A
   heading that only resembles it (`## Repro`, `### Reproduction`, `## Steps to
   reproduce`), or a second one, is refused. Whether a RED run is owed is the
@@ -69,6 +71,7 @@ what Maestro and the write boundary need, with no second copy to compare.
 | `add_only_paths` | `maestro-config-check`, which holds it to the directories `.github/agent-migrations` configures; Maestro |
 | `publish_checks` | `maestro-config-check` (the renumber, then the check, in that order, at most four); Maestro, which runs them |
 | `ui_paths` | `make doctor` (empty is a `·`); Maestro's mount check |
+| `verify.test_paths` | `maestro-config-check`, schema rule (14): with `steps.verify`, both or neither, at least one of `gate` and `qa` not empty, each glob valid and, read as a path, left alone by the boundary (`write_paths` grants it, no core or `deny_paths` entry refuses it); Maestro's publisher, which checks every file the verify step writes |
 | `merge.required_checks` | `maestro-config-check`, in queue mode: naming `make all` or a `gate-shard (<name>)` leg means naming `make harness` too, since in CI those jobs leave the guard suites to it (`docs/pipeline.md` § Gate); Maestro's queue, which lands only on these checks, matched by exact name |
 
 `.github/scripts/maestro-config-check` runs in `make harness` and prints every
@@ -347,6 +350,9 @@ The three parity gaps the lane had over Maestro — a single issue without
 `## Tests to land`, an optional `gate.ready` command, and an epic body carrying
 `## Reproduction` — are closed on OSS-Ventures/oss-maestro `main`
 (`d16ce6583650`, read on 2026-10-15; its decisions.md entry of 2026-10-14).
+Maestro has since made `## Tests to land` optional for every issue (the
+vendored contract at `6f0b59d`); the skeleton's own rule is in § A
+`maestro:go` issue is a lot brief, plus its tests.
 Nothing here checks `.github/agent-issue-brief` against Maestro's own reading of
 a brief.
 
