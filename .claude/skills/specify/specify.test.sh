@@ -114,6 +114,37 @@ check "the auditor makes a missing How to test not a gap" grep -q 'A lot without
 check "the auditor never requires How to test" \
     none "$(grep -n -i -E 'how to test (is|must be) (present|required)|must carry a .## How to test' "$AGENTS/oss-spec-auditor.md")"
 
+# `## Tests to land` is optional to Maestro (the vendored issue/tests-to-land-missing is accepted), not
+# to the skeleton: a behaviour lot or a bug-fix lot still names its cases (AGENTS.md § TDD), and only a
+# mechanical or docs-only lot may omit it. Every file that states the rule states both halves.
+echo "specify: Tests to land, optional to Maestro, required of a behaviour or bug-fix lot"
+flat() { tr '\n' ' ' <"$1" | tr -s ' '; }
+for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$AGENTS/oss-spec-auditor.md" \
+         "$ROOT/docs/lots.md" "$ROOT/docs/agent-loop.md" "$ROOT/docs/maestro.md"; do
+    rel=${f#"$ROOT"/}
+    check "$rel: a behaviour lot or a bug-fix lot still names its tests" \
+        grep -q 'behaviour lot or a bug-fix lot' <<<"$(flat "$f")"
+    check "$rel: a mechanical or docs-only lot may omit them (must remain allowed)" \
+        grep -q 'mechanical or docs-only lot may' <<<"$(flat "$f")"
+done
+check "docs/maestro.md no longer says every issue carries a non-empty Tests to land" \
+    none "$(grep -n 'Every issue carries a non-empty' "$ROOT/docs/maestro.md")"
+check "docs/agent-loop.md no longer says Maestro refuses an issue with no Tests to land" \
+    none "$(grep -n -A1 'Tests to land`, naming actual cases' "$ROOT/docs/agent-loop.md" | grep 'refuses')"
+check "the planner no longer makes Tests to land a heading every lot carries" \
+    none "$(grep -n 'Tests to land` is a level-2 heading with at least one line under it' "$AGENTS/oss-spec-planner.md")"
+
+# The template's Reproduction heading has an empty body: a note under it would be filed as a lot's
+# reproduction, and owe a RED run.
+TEMPLATE=$(awk '/^## The lot body template$/ {t=1} t && /^```$/ {n++; if (n == 2) exit; next} t && n == 1' \
+    "$AGENTS/oss-spec-planner.md")
+check "the lot body template is found" grep -q '^## Tests to land$' <<<"$TEMPLATE"
+check "the fenced template holds no (a bug-fix lot only)" none "$(grep -n 'a bug-fix lot only' <<<"$TEMPLATE")"
+check "the template's Reproduction heading is followed by the next heading, nothing between" \
+    awk '/^## Reproduction$/ {h=1; next} h && NF {ok = /^## How to test$/; h=0} END {exit !ok}' <<<"$TEMPLATE"
+check "the prose above the template says Reproduction belongs to a bug-fix lot only" \
+    grep -q '`## Reproduction` belongs to a bug-fix lot only' "$AGENTS/oss-spec-planner.md"
+
 echo "specify: the Codex adapter and the doc the AGENTS.md pointer names"
 ADAPTER=$ROOT/.agents/skills/specify/SKILL.md
 LOOP=$ROOT/docs/agent-loop.md

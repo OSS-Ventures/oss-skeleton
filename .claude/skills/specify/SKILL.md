@@ -81,7 +81,7 @@ Spawn `Agent` with `subagent_type: "oss-spec-planner"`. The prompt carries, inli
 - **Entry points** are `path:<symbol or section>`. The audit only warns when they are absent, so a missing one is yours to catch.
 - **Integration is optional.** The files in `epic.integrator_paths` are never a lot's: a lot names the line it needs ("Integrator step: add <line> to <path>") and the integration step writes it after the wave. A plan either has an integration lot in the last wave, blocked by every lot it wires, or says what the integration owes: each registry line, each docs row, the `AGENTS.md` line. Maestro's integration may claim a path no lot owns, and after the last wave an unowned path is the epic's own (`docs/maestro.md`); a shared file that is not an integrator path still has exactly one owner lot.
 
-**A lot is agent-ready only if** the boundary's printed rules grant every file it owns, it lands a named test, and nothing it is blocked by is still open; anything else is human, and the plan says so. A migration lot is agent-ready only in a directory both granted by `write_paths` and listed in `add_only_paths`.
+**A lot is agent-ready only if** the boundary's printed rules grant every file it owns, it lands a named test if it is a behaviour lot or a bug-fix lot (a mechanical or docs-only lot may omit `## Tests to land`, which Maestro does not require), and nothing it is blocked by is still open; anything else is human, and the plan says so. A migration lot is agent-ready only in a directory both granted by `write_paths` and listed in `add_only_paths`.
 
 A feature small enough to be one lot is one issue, not an epic (§ Spec).
 
