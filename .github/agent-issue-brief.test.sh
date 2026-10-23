@@ -134,6 +134,9 @@ check "owns_problem_coded names the code of each grammar failure" \
     eq "$(call '[b.owns_problem_coded(e, set())[0] for e in ("../x", "a/./b", "a.py (n)", "a/*.py")]')" "['owns-path-unsafe', 'owns-path-component', 'owns-annotation', 'owns-glob']"
 check "…and none for an entry in the grammar" eq "$(call 'b.owns_problem_coded("src/a.py", set())')" "None"
 check "a warning code is in WARNINGS, apart from CODES" eq "$(call '"entry-points-absent" in b.WARNINGS and "entry-points-absent" not in b.CODES')" "True"
+check "open-lot-overlap is information: its description never sends a Blocked by" \
+    eq "$(call '"Blocked by" not in b.WARNINGS["open-lot-overlap"] and "resync" in b.WARNINGS["open-lot-overlap"]')" "True"
+check "blocker-free-text points the question at a Questions section" eq "$(call '"## Questions" in b.WARNINGS["blocker-free-text"]')" "True"
 check "warning() returns the pair for a known warning code and refuses an unknown one" \
     eq "$(call 'b.warning("entry-points-absent", "m")')" "('entry-points-absent', 'm')"
 

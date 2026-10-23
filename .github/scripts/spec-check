@@ -16,8 +16,9 @@ lots, the issue profile otherwise); one in the old English-then-French format is
 
 One line per refusal on stderr, `spec-check: #<n>: <code>: <message>`, the codes being CODES in
 agent-issue-brief; a warning is `spec-check: #<n>: warning <code>: <message>` and never changes the exit
-code: spec-audit's, a lot that overlaps another open `lot` issue, a human or blocked lot whose
-`### Blocked by` is free text, a body in the old format. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
+code: spec-audit's, a lot that overlaps another open `lot` issue (information: the resync owns that
+conflict), a human or blocked lot whose `### Blocked by` is free text, an audited body with an open
+`## Questions` section, a body in the old format. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
 <environment code>: <message>`). When the commit holds `.skeleton/project-spec-check`, each open lot audited is also
 run through it (project_check). Stdlib only."""
 import importlib.machinery
@@ -256,7 +257,8 @@ def boundary_problems(lots, workdir, ref):
 
 def open_lot_warnings(lots):
     """Warnings, (number, code, message): an audited lot owning what another open `lot` issue owns. Maestro
-    checks clashes within one epic only, so this is where two epics meet; best effort, never a refusal."""
+    holds no issue on a shared file and the resync owns the conflict (docs/maestro.md § No file holds), so this
+    is information, never a reason to order the two; best effort, never a refusal."""
     try:
         listed = json.loads(gh("issue", "list", "--label", "lot", "--state", "open", "--json", "number,body",
                                "--limit", str(OPEN_LOT_LIMIT)))
@@ -273,22 +275,32 @@ def open_lot_warnings(lots):
             pair = next(((a, b) for a in brief.owned_paths(body) for b in brief.owned_paths(other.get("body") or "")
                          if brief.overlap(a, b)), None)
             if pair:
-                found.append((number, *brief.warning("open-lot-overlap", "owns `%s`, which overlaps open lot #%s owning `%s`; list "
-                              "the owner under `### Blocked by` if it builds first"
+                found.append((number, *brief.warning("open-lot-overlap", "owns `%s`, which overlaps open lot #%s owning `%s`; the "
+                              "resync owns the resolution, so never add a `### Blocked by` for it"
                               % (pair[0][:80], other.get("number"), pair[1][:80]))))
     return found
 
 
 def blocker_warnings(lots, hints):
     """Warnings: a lot the epic marks human or blocked whose `### Blocked by` is free text and names no `#N`.
-    Maestro reads the free text itself, so this is advice: a decision issue is a real blocker."""
+    Maestro reads that free text as an open decision and skips the lot: a question belongs in `## Questions`,
+    and `### Blocked by` names only issues whose Creates the lot reads."""
     found = []
     for number, body in lots.items():
         numbers, free = brief.blocked_by(body)
         if HUMAN_OR_BLOCKED.search(hints.get(number, "")) and free and not numbers:
             found.append((number, *brief.warning("blocker-free-text", "the lot is marked human or blocked but `### Blocked by` is free "
-                          "text (`%s`); when a value is to be invented, file a decision issue and name its #N" % free[0][:80])))
+                          "text (`%s`), which Maestro reads as an open decision; move the question to `## Questions`"
+                          % free[0][:80])))
     return found
+
+
+def question_warnings(bodies):
+    """Warnings: an audited body whose `## Questions` section has content. Maestro does not read it, so an open
+    question holds the issue back from `maestro:go` only through the `specify` skill and this line."""
+    return [(number, *brief.warning("questions-open", "`## Questions` is open; answer it and remove the section before "
+                                    "`maestro:go`"))
+            for number, body in bodies.items() if brief.has_content(brief.section(body, "Questions", 2))]
 
 
 def blocker_cycles(lots):
@@ -685,7 +697,7 @@ def main(args):
                 refusals += audited + boundary_problems(lots, workdir, sha)
                 refusals += project_checks(resolve_ref(sha), lots, parent if number in lots else number, refusals)
                 warnings += audit_warnings
-            warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints)
+            warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints) + question_warnings(lots)
             cycles, cycle_warnings = blocker_cycles(lots)
             refusals += cycles
             warnings += cycle_warnings

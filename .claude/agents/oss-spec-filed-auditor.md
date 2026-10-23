@@ -42,6 +42,9 @@ For every gap quote the line it comes from and name the issue.
   it cannot own says to put it in a doc the lot owns and name the line in the pull request body.
 - **Placeholders are resolved.** No lot slug placeholder survives in a body; every blocker names
   an issue; a task line names only its own issue; a struck task keeps no number.
+- **`### Blocked by` holds real seams only**: each entry is an issue whose Creates the body reads.
+  A decision, a question or a shared file named there is a gap; a question belongs under
+  `## Questions`.
 - **The epic's checklist matches its lots**, and its completeness record names the gaps found and
   what became of each.
 

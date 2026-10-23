@@ -95,13 +95,14 @@ CODES = {
 WARNINGS = {
     "entry-points-absent": "a lot has no `### Entry points` line",
     "entry-points-malformed": "an entry point is not `path:<symbol or section>`",
-    "open-lot-overlap": "a lot owns what another open `lot` issue owns",
+    "open-lot-overlap": "a lot owns what another open `lot` issue owns; information, the resync owns the conflict",
     "open-lots-truncated": "the open-lot list hit its limit and may be incomplete",
     "open-lots-unread": "the open-lot list could not be read, so cross-epic overlap was not checked",
     "parent-unread": "the issue's parent could not be read, so it was audited as an epic's lot, not standalone",
     "blocker-unread": "an issue a lot is Blocked by could not be read, so a cycle through it was not checked",
     "blockers-truncated": "the Blocked by walk hit its limit of issues outside the audit and may have missed a cycle",
-    "blocker-free-text": "a human or blocked lot's `### Blocked by` is free text, not `#N`",
+    "blocker-free-text": "a human or blocked lot's `### Blocked by` is free text, a question that belongs in `## Questions`",
+    "questions-open": "a body's `## Questions` section is open, which holds it back from `maestro:go`",
     "recap-legacy": "a body in the English-then-French format, written before the recap; accepted",
 }
 

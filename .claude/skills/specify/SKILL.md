@@ -69,7 +69,7 @@ Keep a **decision ledger**, and show it back whenever it grows:
 | # | Decision | Chosen | Rejected, and why |
 | - | -------- | ------ | ----------------- |
 
-A decision the human has not made yet stays **open**, and says who can close it. Open decisions are allowed in the final plan: they block only the lots that depend on them, never the whole feature. Stop brainstorming when every lot you can see has no open decision it depends on, or depends on one that is explicitly parked.
+A decision the human has not made yet stays **open**, and says who can close it. Open decisions are allowed in the final plan: each goes in the `## Questions` section of the issues that depend on it, which holds only those back from `maestro:go`, never the whole feature, and never as a `### Blocked by`. Stop brainstorming when every lot you can see has no open decision it depends on, or depends on one that is explicitly parked.
 
 **A decision that belongs to someone outside the session** (the business owner, a customer) goes in a **Questions for <owner>** block: numbered, in their language, grouped as *to supply*, *to decide*, *defaults to validate* and *out of scope*, each copy-ready and standing alone.
 
@@ -117,7 +117,7 @@ Every body goes through a file and `--body-file`, never an inline `--body`. **Ev
 1. **Pre-audit every body before the first `gh issue create`.** The recap: `python3 .github/scripts/recap.py --profile issue <lot and decision body files…>` and `python3 .github/scripts/recap.py --profile epic <epic body file>`; fix every failure in the file and run it again until it exits 0, so nothing malformed is ever filed. The lots: `.github/scripts/spec-audit --ref <default-branch-head> <lot body files…>`, every lot at once. A refusal is a format or ownership defect in a body: fix it with the planner's output, not by hand-waving.
 2. **Labels**: `epic`, `lot`, `standalone` and `decision` exist (`gh label list --search`; `gh label create <name> --description "<what it marks>"` if missing), since `gh issue create --label` refuses an unknown label after the body is written.
 3. **Data files land first.** Data that arrives as files from outside lands in a separate prerequisite PR, outside the epic and never a lot, at a path nothing reads yet; the human merges it before the lots that read it, so lots cite it from the default branch and can pass the audit.
-4. **A decision issue per open decision that blocks a lot** (`decision: <what is to be decided>`, label `decision`, who closes it), filed first. A lot that would otherwise invent a value is blocked by one.
+4. **A decision issue per open decision whose owner is outside the session** (`decision: <what is to be decided>`, label `decision`, who closes it), filed first. An issue that would otherwise invent the value names it under `## Questions`, never under `### Blocked by`: Maestro reads free text there as an open decision and refuses the lot, and a decision is no dependency edge.
 5. **The epic**: title `epic: <feature>`, label `epic`, body = the recap, the plan, its `## Completeness check` and an empty `## Tasks` section. The recap's `Lots` bullet has no line yet: the lots have no number. `## Tasks` is its own level-2 section, since Maestro reads it at level 2 only. There is one. A `## Post-merge verification (<environment>)` section, owned by the human and run after the merge, carries any check that needs real customer data.
 6. **One issue per lot, in wave order**, title `<type>(<area>): <lot goal>`, label `lot`. A blocker on a lot not yet created is a `LOT-<slug>` placeholder; once the lot exists, rewrite every placeholder and every id that carries a lot's number to the real number with `.github/scripts/issue-edit`.
 7. **Fill the epic's checklist** with `issue-edit`: one `- [ ] #<n> <what merges> — agent-ready | human | blocked on <x>` line per lot, in wave order, and in the same edit one `  - #<n> — <plain sentence>` line per lot under the recap's `Lots` bullet; run `recap.py --profile epic` on the edited file before `issue-edit` sends it. **A task line names only its own lot**: a blocker goes in that lot's `### Blocked by`, never on its task line. A lot dropped from the plan is struck as `- [x] ~~<what>~~ not needed: <why>`, with no number.
@@ -156,12 +156,12 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `reads-missing` | semantic | A lot must create it, or it lands first as data |
 | `seam-path-unsafe` | semantic | Replace the seam's path |
 | `seam-symbol-missing` | semantic | Drop the tag and block the lot on the lot that creates it |
-| `owns-overlap` | semantic | One owner, the other blocked by it, or one lot |
+| `owns-overlap` | semantic | Combine the two lots, give the file to one of them, or promote them to separate delivery units; never order them with `### Blocked by` |
 | `reads-needs-blocked-by` | semantic | Add the creating lot under `### Blocked by` |
 | `migration-dir-foreign-file` | semantic | Read the message: a name the directory does not hold (wrong width, a test) is renamed to the configured pattern or moved to the package that reads the migration; a directory, or a parent of it, is replaced by the migration files themselves |
 | `migration-dir-spelling` | semantic | Write the migration directory exactly as `.github/agent-migrations` spells it |
 | `blocked-by-cycle` | semantic | Merge the lots in the cycle, or cut the seam that makes one read what the other creates; a cycle that runs through an issue outside the audit (another epic's lot, a standalone issue) is cut on whichever side is not a real seam |
-| `task-line-refs` | semantic | Move the other issue to that lot's `### Blocked by` (it changes the waves) |
+| `task-line-refs` | semantic | Drop the other issue from the task line; it goes under that lot's `### Blocked by` only when the lot reads what that issue creates (it changes the waves) |
 | `task-not-sub-issue` | semantic | Link the sub-issue (after `issue-edit --check`), or drop the task: it changes which lots are built |
 | `sub-issue-not-task` | semantic | Add its task line, or unlink it: it changes which lots are built |
 | `epic-self-task` | semantic | Remove the item |
@@ -173,7 +173,7 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `boundary-refuses` | human | The lot is human, or `write_paths` must widen: the human's call |
 | `project-check` | human | The project's own checker refused the lot body: show its message verbatim and ask the human; never reword the body to slip past it |
 
-**Warnings never change the exit code**; list them for the human, with the proposed fix. `recap-legacy` is a body written before the recap format: accepted, never rewritten unasked. An open-lot overlap means another epic owns the file: propose a `### Blocked by` on the owner. A free-text blocker on a human or blocked lot means a decision issue is the better blocker. Entry points missing or malformed: ask the planner.
+**Warnings never change the exit code**; list them for the human, with the proposed fix. `recap-legacy` is a body written before the recap format: accepted, never rewritten unasked. An open-lot overlap means another open issue owns the file too: it is information, the resync owns the resolution, and it never earns a `### Blocked by`. A free-text blocker on a human or blocked lot is a question in the wrong place: move it to `## Questions`. An open `## Questions` (`questions-open`) holds the issue back at step 10. Entry points missing or malformed: ask the planner.
 
 **By kind:**
 

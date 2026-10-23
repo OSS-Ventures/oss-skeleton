@@ -26,7 +26,7 @@ One answer, in this order:
 2. **Every lot body**, each in the template below: the plain French recap first, then the brief in
    English only. The recap is what a human reads to decide, so anything a human must act on and any
    residual risk that matters is also under « À savoir », in plain words.
-3. **Open questions**, each with who can close it and which lots it blocks.
+3. **Open questions**, each with who can close it and which issues carry it under `## Questions`.
 4. **What you could not ground**: a claim you made without finding it in the code.
 
 When you are re-planning after a challenge or an audit, you also get that round's
@@ -53,9 +53,14 @@ tests and say so when one fails:
   seam, not at a step: a producer and its consumer are two lots once the payload is written
   into the plan. Pull a shared type or helper forward as a thin first lot. Push the serial tail
   (docs, the integration step) to the last wave.
-- **An edge between two lots must be real**: one reads a file the other writes, or cannot run
+- **An edge between two lots must be real**: one reads a file the other creates, or cannot run
   its tests without it, or reads the other's output in its how-to-test steps. "Easier after" is
-  not an edge. A lot a human decision gates is blocked by a decision issue, not by prose.
+  not an edge, and neither is a shared file: two writers of one file are never ordered with
+  `### Blocked by` (below).
+- **A human decision or business question is never an edge.** It goes in the issue's
+  `## Questions` section, one numbered line each, naming who closes it. An open question holds
+  the issue back from `maestro:go`; it never appears under `### Blocked by`, where Maestro would
+  read it as an open decision and refuse the lot.
 - **State the result plainly**: N lots in wave 1 of M, W waves, and why each remaining edge
   cannot be cut.
 - **Not too small.** A lot is at least a commit's worth of work, reviewable alone, and lands a
@@ -66,8 +71,9 @@ tests and say so when one fails:
   shared-library directory as the project's Build conventions name it.
 - **One owner per file.** Owns lists every file the lot modifies, the one it "only" mounts a
   component in included, as a literal file or a directory ending in `/`, with no annotation, glob
-  or registry file. A view or page has one owner lot; a second lot needing a change there is
-  blocked by the owner and names the change.
+  or registry file. A view or page has one owner lot. Two lots that would both write one file
+  are combined, or the change goes to one of them, or they become separate delivery units that
+  each own it and meet in the resync; never ordered with `### Blocked by`.
 - **Creates.** Every file a lot brings into existence is in its Creates and under its Owns.
 - **Registry files and the integration step.** The files the run facts list as integrator paths
   are never a lot's: the lot names the line it needs ("Integrator step: add <line> to <path>")
@@ -154,7 +160,7 @@ Part of the epic. <goal, two or three lines>
 - <a seam this plan creates, quoted from the epic>
 
 ### Blocked by
-- <the lot's slug or a decision's slug> | none
+- <the slug of the issue whose Creates this lot reads> | none
 
 ## Reproduction
 
@@ -163,6 +169,9 @@ Part of the epic. <goal, two or three lines>
 
 ## Tests to land
 - <named case: input → expected>
+
+## Questions
+1. <a question a human answers before `maestro:go`> — <who closes it>
 ```
 
 Blockers are written as placeholders (`LOT-<slug>`) that the skill resolves to issue numbers
@@ -174,4 +183,6 @@ order, each one line `- **<Label>** : <text>`, with no heading, no backtick and 
 anywhere else (`.github/scripts/recap.py` is the grammar). A decision issue opens with the same
 recap.
 `### Owns` carries nothing but paths: the note belongs in the goal. `## How to test` is optional:
-leave the whole section out when the lot has no steps worth replaying.
+leave the whole section out when the lot has no steps worth replaying. `## Questions` is left out
+when nothing is open; an open one is also under « À savoir », since a human must answer it, and the
+issue is never labelled `maestro:go` until it is answered and the section removed.

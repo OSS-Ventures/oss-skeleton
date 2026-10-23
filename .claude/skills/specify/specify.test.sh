@@ -214,6 +214,24 @@ check "the skill no longer says a one-issue feature gets no label" none "$(grep 
 check "the Codex adapter sets the same four labels unasked" grep -q '`epic`, `lot`, `standalone` and `decision` are the only labels set unasked' "$ADAPTER"
 check "…and still applies maestro:go only on the human's yes (must remain)" grep -q 'maestro:go. is applied only on the human' "$ADAPTER"
 
+echo "specify: Blocked by names a real seam, never a decision or a shared file"
+for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$AGENTS/oss-spec-auditor.md" "$AGENTS/oss-spec-filed-auditor.md"; do
+    rel=${f#"$ROOT"/}
+    check "$rel: a question goes in a Questions section" grep -q '`## Questions`' "$f"
+    check "$rel: never advises a decision issue as a blocker" \
+        none "$(grep -n -i -E 'blocked by a decision issue|decision issue is the better blocker|is a decision issue, not a free-text blocker' <<<"$(flat "$f")")"
+done
+check "the skill's owns-overlap repair never orders the two lots" \
+    none "$(grep -n '^| `owns-overlap`' "$SKILL" | grep -i 'blocked by it')"
+check "…and still offers to combine them (must remain)" grep -q '^| `owns-overlap` | semantic | Combine' "$SKILL"
+check "the skill's warnings paragraph never proposes a Blocked by for an open-lot overlap" \
+    none "$(grep -n 'propose a `### Blocked by` on the owner' "$SKILL")"
+check "the planner never blocks a second writer of a file on its owner" \
+    none "$(grep -n -i 'blocked by the owner' <<<"$(flat "$AGENTS/oss-spec-planner.md")")"
+check "the planner's template has a Questions section" grep -q '^## Questions$' <<<"$TEMPLATE"
+check "the template's Blocked by names an issue whose Creates the lot reads" \
+    grep -q 'whose Creates this lot reads' <<<"$TEMPLATE"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -47,13 +47,15 @@ marked as such.
   implies a line in a file it cannot own (the project instructions, an operational note), the
   brief says to put it in a doc the lot owns and name the line in the pull request body. A lot
   whose goal is such a rule stays a human lot.
-- **Open decisions are accounted for**: who closes each, and which lots it blocks. A lot whose
+- **Open decisions are accounted for**: who closes each, and which issues carry it under
+  `## Questions`. A question under `### Blocked by` is a gap: Maestro reads free text there as an
+  open decision and refuses the lot, and a decision is never a dependency edge. A lot whose
   how-to-test or output reads another lot's work is blocked by it even if its unit tests use a
   fixture.
 - **How to test, when present, is runnable on demo data**, never a real customer's; a check that
   needs real data sits in the post-merge section of the epic. A lot without one is not a gap: the
   recap's « Comment on saura que c'est fait » is the expectation every issue carries.
-- **A decision a lot would have to invent is a decision issue**, not a free-text blocker.
+- **A decision a lot would have to invent is a `## Questions` entry**, never a blocker.
 - **A default that reverses a landed contract has a ledger row.**
 
 ## Seams and ownership
@@ -63,9 +65,11 @@ marked as such.
   The integration lot, when there is one, is blocked by every lot it wires. Where there is none,
   the plan says what the integration owes.
 - **Every edge is real and every wave as wide as it can be.** For each `Blocked by`, name what
-  the later lot reads that the earlier writes (a file, a type, a route, a migration) or the test
+  the later lot reads that the earlier creates (a file, a type, a route, a migration) or the test
   it cannot run without it. An edge with no such answer is cuttable: say which seam (a fixture, a
-  stubbed signature) would cut it, and whether a later lot could then move earlier.
+  stubbed signature) would cut it, and whether a later lot could then move earlier. An edge that
+  only orders two writers of one file is a gap: inside an epic they are combined, given to one
+  lot, or promoted to separate delivery units.
 - **Every seam is complete.** A type, payload or signature shared by two lots is in the seams with
   its fields; nothing one lot needs from another is left for the lot to invent.
 - **Every seam is located.** Cite the `file:line` where the symbol is defined today, or write
