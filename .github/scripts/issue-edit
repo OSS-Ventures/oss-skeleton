@@ -15,9 +15,9 @@ several; `-R`/`--repo` and another repository's URL are refused, the lookups rea
 only. Exit 1 refused, 2 usage or gh error: a lookup that fails refuses, never reads as "no run". Stdlib
 only.
 
---relaunch refuses too, on top of that, while #n or its parent carries `maestro:pr-open`, while the newest
-Maestro status comment on either still reads `**Running.**` (the stop has not reached the run, so it is not
-released), or while an open pull request on a `maestro/` branch says `Closes #n`: the label can be gone
+--relaunch refuses too, on top of that, while #n, its parent or an open `epic` whose `## Tasks` lists #n carries
+`maestro:pr-open`, while the newest Maestro status comment on any of them still reads `**Running.**` (the stop has not reached the run, so it is not
+released), or while an open pull request on a `maestro/` branch says `Closes` for any of them: the label can be gone
 while that pull request is still open, and putting `maestro:go` back then would retry the old run, never
 build the edit. The status comment is matched by its text, which anyone can write: a forged one can only
 let an edit through that a human then reviews before the relabel."""

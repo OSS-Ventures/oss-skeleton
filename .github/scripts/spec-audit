@@ -16,11 +16,12 @@ the id a slug before filing (`LOT-<slug>` under a body's `### Blocked by` names 
 the kind `epic`, `lot`, `standalone` or `decision`; the epic the id of a lot's epic row, `-` otherwise; the
 body relative to the manifest. Blank lines and lines whose `#` is no issue number are comments. A lot is
 audited as an epic's, a standalone issue as its own integrator, and across the session:
-  - a Reads entry resolves against the tree or any Creates of the session, and one another issue creates
+  - a Reads entry resolves against the tree or any Creates of a lot or standalone body of the session (an
+    epic's or a decision's own Creates are no producer), and one another issue creates
     needs that issue (or its epic) under `### Blocked by`
   - a `### Blocked by` edge to an issue of the session is a real seam: the body reads what that issue
-    creates (an epic's are its lots'); free text there is a question, refused, and a placeholder naming
-    no row is refused
+    creates (an epic's are its lots', and it reads what they read); an edge to a decision, to a lot's own
+    epic, free text there (a question) and a placeholder naming no row are refused
   - no cycle among one epic's lots, nor among delivery units, a lot standing for its epic
   - two lots of one epic never own a common file; across delivery units an overlap is allowed (the resync
     owns it) and only listed: stdout prints every file two or more lot or standalone bodies own without
