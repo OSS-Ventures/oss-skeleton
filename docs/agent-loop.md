@@ -265,7 +265,10 @@ as a lot but gets no `--epic` either, since there is no number to give, and
   tracked files. No attributes, filters or line-ending conversion apply, from the
   ref or from the caller's git configuration. A symlink stays a symlink, an LFS
   file arrives as its pointer, never fetched, and a submodule as an empty
-  directory. Each lot gets a fresh copy of it (a tracked symlink stays a
+  directory. A tree it cannot write faithfully is `git-failed`, exit 2, never a lighter
+  check: two paths a case- or normalisation-insensitive filesystem would merge, or a
+  `git cat-file` answer that is not exactly the blob (a missing object, a short read, a
+  non-zero exit). Each lot gets a fresh copy of it (a tracked symlink stays a
   symlink), so one lot cannot leave state for the next. An untracked dependency
   is absent there; commit it or vendor it.
 - **It sees nothing but** `PATH` (the caller's), `LANG`, and a private `HOME` and

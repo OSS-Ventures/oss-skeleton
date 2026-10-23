@@ -663,6 +663,61 @@ check "…and exits 0" eq "$RC" 0
 check "the checker the skeleton ships passes any body" sh -c "printf x | sh '$HERE/../../.skeleton/project-spec-check' --issue 1 --ref abc"
 unset RUNREPO
 
+echo "spec-check: the snapshot refuses what it cannot extract faithfully"
+# A git on PATH that passes everything through except `cat-file --batch`, whose replies it bends per $CATFILE_FAULT.
+REALGIT=$(command -v git); GITBIN=$TMP/gitbin; mkdir -p "$GITBIN"
+cat > "$GITBIN/fault.py" <<'PY'
+import subprocess, sys
+mode, real = sys.argv[1], sys.argv[2]
+proc = subprocess.Popen([real, "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+out = sys.stdout.buffer
+for line in sys.stdin.buffer:
+    proc.stdin.write(line); proc.stdin.flush()
+    head = proc.stdout.readline(); oid, kind, size = head.split(); size = int(size)
+    data = proc.stdout.read(size + 1)
+    if mode == "missing":
+        out.write(oid + b" missing\n")
+    elif mode == "type":
+        out.write(oid + b" tree " + str(size).encode() + b"\n" + data)
+    elif mode == "short":
+        out.write(head + data[: max(size - 1, 0)]); out.flush(); sys.exit(0)
+    elif mode == "badterm":
+        out.write(head + data[:-1] + b"X")
+    else:
+        out.write(head + data)
+    out.flush()
+proc.stdin.close(); proc.wait()
+sys.exit(1 if mode == "exit1" else 0)
+PY
+printf '#!/bin/sh\nif [ "$1" = cat-file ] && [ -n "$CATFILE_FAULT" ]; then exec python3 "%s/fault.py" "$CATFILE_FAULT" "%s"; fi\nexec "%s" "$@"\n' "$GITBIN" "$REALGIT" "$REALGIT" > "$GITBIN/git"
+chmod +x "$GITBIN/git"
+snap() { rv env PATH="$GITBIN:$BIN:$PATH" CATFILE_FAULT="$1" "$CHECK" 20; }
+newrc; reset; lot 20 'src/a.py' ''; setchecker x 'exit 0'
+snap ""
+check "the shim passes everything through untouched" eq "$RC" 0
+for mode in missing type short badterm exit1; do
+    snap "$mode"
+    check "a cat-file reply of kind '$mode' is an environment fault, not a quiet pass" eq "$RC" 2
+    check "…named as the extraction failing" has "git-failed: could not extract"
+done
+# two tree paths one case-insensitive filesystem writes to the same place; the index is built without a working tree
+addpath() { gc -c core.precomposeunicode=false update-index --add --cacheinfo "100644,$oidx,$1"; }
+fresh() { newrc; reset; lot 20 'src/a.py' ''; setchecker x 'exit 0'; oidx=$(printf 'x\n' | git -C "$RUNREPO" hash-object -w --stdin); }
+fresh; addpath docs/Guide.md; addpath docs/guide.md; gc commit -q -m collide
+runck 20
+check "two paths that differ only in case are refused, whatever this filesystem is" eq "$RC" 2
+check "…naming both" sh -c "grep -q 'docs/Guide.md' <<<\"\$1\" && grep -q 'docs/guide.md' <<<\"\$1\"" _ "$OUT"
+fresh; addpath Docs; addpath docs/x.md; gc commit -q -m filedir
+runck 20
+check "a file and a directory that differ only in case are refused" eq "$RC" 2
+fresh; addpath "caf$(printf '\303\251').md"; addpath "cafe$(printf '\314\201').md"; gc commit -q -m nfc
+runck 20
+check "two paths that differ only in Unicode normalisation are refused" eq "$RC" 2
+fresh; addpath docs/Guide.md; addpath docs/guide2.md; addpath Docs2/guide.md; gc commit -q -m distinct
+runck 20
+check "paths that look alike but differ by more than case are allowed" eq "$RC" 0
+unset RUNREPO
+
 echo "spec-check: a Blocked by cycle that leaves the epic"
 blockedby() {  # <issue> <blocker>: a `### Blocked by` entry on an issue already written
     grep -q '^### Blocked by' "$FIX/$1.md" 2>/dev/null || printf '\n### Blocked by\n' >> "$FIX/$1.md"
