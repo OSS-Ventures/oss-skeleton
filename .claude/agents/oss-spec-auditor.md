@@ -60,6 +60,14 @@ marked as such.
 
 ## Seams and ownership
 
+- **Delivery units.** Every epic says which lot would leave the default branch invalid or
+  behaviourally incomplete if merged alone, in a way that cannot be made inert; an epic whose lots
+  could each merge alone is a gap, as several standalone issues. A seam several units read ships
+  first, as one standalone issue. Check the whole session: every epic and issue of the run.
+- **Hot files.** A file three or more standalone issues or lots own without creating it is in the
+  plan's table with a split suggested, or the reason there is none; one missing from the table is
+  a gap. Two lots of one epic owning one file is always a gap.
+
 - **One owner per file.** Each file the plan changes — a page a lot only mounts something in
   included — is owned by exactly one lot, or is an integrator path the integration step writes.
   The integration lot, when there is one, is blocked by every lot it wires. Where there is none,

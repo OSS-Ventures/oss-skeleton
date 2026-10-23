@@ -1,6 +1,6 @@
 ---
 name: specify
-description: Turn a feature idea into a plan in lots and then into GitHub issues Maestro accepts — one issue per lot, plus an epic when there is more than one lot — when you cannot spawn sub-agents. Use when the user asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
+description: Turn a feature idea into a plan of delivery units and then into GitHub issues Maestro accepts — standalone issues by default, an epic only when its lots cannot merge alone — when you cannot spawn sub-agents. Use when the user asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
 ---
 
 # Specify, for an agent with no sub-agents

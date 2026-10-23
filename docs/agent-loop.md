@@ -38,8 +38,12 @@ points as `file:function`; as `/specify` writes them, it also carries:
 titled `epic:` with a `## Tasks` checklist of `#n` lines, builds every ready lot
 it names, in waves, as one pull request; each lot is its own issue carrying the
 brief above plus `### Owns`, and the epic's body carries no `## Reproduction`
-(§ Epic mode). **One `maestro:go` issue is one pull request; a plan spanning
-several pull requests is an epic.**
+(§ Epic mode). **One `maestro:go` issue is one pull request.** A plan spanning
+several pull requests is several delivery units: standalone issues by default,
+and an epic only when merging any of its lots alone would leave the default
+branch invalid or behaviourally incomplete in a way that cannot be made inert; a
+dependency or a preferred order alone gives standalone units (`docs/lots.md`
+§ Delivery units).
 
 **On a Maestro pull request the closing lines are Maestro's**, and after any
 merge `close-done-issues.yml` closes what GitHub's own keywords miss
