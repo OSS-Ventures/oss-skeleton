@@ -51,6 +51,8 @@ recap = load("recap", HERE / "recap.py")
 # Maestro's per-epic ceiling on children (maxChildren); `epic.max_lots` is a per-run batch cap, not a refusal.
 MAX_CHILDREN = 50
 OPEN_LOT_LIMIT = 1000
+# How many issues outside the audit a Blocked by walk reads: the walk follows the live issues, one gh call each.
+BLOCKER_FETCH_LIMIT = 40
 HUMAN_OR_BLOCKED = re.compile(r"\bhuman\b|blocked on", re.IGNORECASE)
 # The project's own checker: one fixed, seeded, project-owned program (docs/agent-loop.md § The project's spec checker).
 CHECKER = ".skeleton/project-spec-check"
@@ -287,6 +289,46 @@ def blocker_warnings(lots, hints):
             found.append((number, *brief.warning("blocker-free-text", "the lot is marked human or blocked but `### Blocked by` is free "
                           "text (`%s`); when a value is to be invented, file a decision issue and name its #N" % free[0][:80])))
     return found
+
+
+def blocker_cycles(slug, lots):
+    """(refusals, warnings) for a `### Blocked by` cycle of an audited lot that runs through issues outside the
+    audit, which spec-audit cannot see: its cycle check reads only the bodies it is handed. The walk follows
+    each lot's blockers to the open issues they name, reading those issues' own `### Blocked by` in turn; a
+    closed blocker is satisfied and makes no edge. A cycle wholly inside the audit stays spec-audit's refusal.
+    An issue that cannot be read, or the walk's size limit, is a warning: the edge is unknown, not absent."""
+    inside = {n: set(brief.blocked_by(body)[0]) for n, body in lots.items()}
+    graph = {n: set(blockers) for n, blockers in inside.items()}
+    warnings, todo, read = [], sorted({b for blockers in inside.values() for b in blockers} - set(lots)), set()
+    while todo:
+        number = todo.pop(0)
+        if number in read:
+            continue
+        read.add(number)
+        if len(read) > BLOCKER_FETCH_LIMIT:
+            warnings.append((min(lots), *brief.warning("blockers-truncated", "the Blocked by walk hit its limit of %d issues outside the audit "
+                                                      "and may have missed a cycle" % BLOCKER_FETCH_LIMIT)))
+            break
+        try:
+            _title, body, state = fetch(number)
+        except brief.EnvError as error:
+            warnings.append((min(lots), *brief.warning("blocker-unread", "blocker #%d could not be read (%s); a cycle through it was not checked"
+                                                      % (number, str(error)[:80]))))
+            continue
+        if state == "CLOSED":
+            graph.pop(number, None)
+            for blockers in graph.values():
+                blockers.discard(number)
+            continue
+        graph[number] = set(brief.blocked_by(body)[0])
+        todo += sorted(graph[number] - read - set(lots))
+    found = []
+    for n in sorted(lots):
+        if n in brief.reachable(graph, n) and n not in brief.reachable(inside, n):
+            through = sorted(m for m in brief.reachable(graph, n) if m not in lots and n in brief.reachable(graph, m))
+            found.append((n, *brief.problem("blocked-by-cycle", "lot #%d is in a `### Blocked by` cycle through %s (outside this audit); "
+                                            "merge the issues or cut the seam" % (n, ", ".join("#%d" % m for m in through)))))
+    return found, warnings
 
 
 def recap_findings(number, body, profile, lots=()):
@@ -583,6 +625,9 @@ def main(args):
                 refusals += project_checks(resolve_ref(sha), lots, parent if number in lots else number, refusals)
                 warnings += audit_warnings
             warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints)
+            cycles, cycle_warnings = blocker_cycles(slug, lots)
+            refusals += cycles
+            warnings += cycle_warnings
     except brief.EnvError as error:
         print("spec-check: %s: %s" % (error.code, error), file=sys.stderr)
         return 2

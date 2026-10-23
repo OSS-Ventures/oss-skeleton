@@ -663,5 +663,29 @@ check "…and exits 0" eq "$RC" 0
 check "the checker the skeleton ships passes any body" sh -c "printf x | sh '$HERE/../../.skeleton/project-spec-check' --issue 1 --ref abc"
 unset RUNREPO
 
+echo "spec-check: a Blocked by cycle that leaves the epic"
+blockedby() {  # <issue> <blocker>: a `### Blocked by` entry on an issue already written
+    printf '\n### Blocked by\n- #%s\n' "$2" >> "$FIX/$1.md"
+}
+cyc() { reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; }
+cyc; lot 20 'src/a.py' ''; blockedby 11 20; blockedby 20 11; run 10
+check "a lot blocked by an open issue outside the epic that is blocked by that lot is refused" eq "$RC" 1
+check "…as a Blocked by cycle" has "#11: blocked-by-cycle"
+check "…naming the issue outside the audit" has "through #20"
+cyc; lot 20 'src/a.py' ''; lot 21 'src/a.py' ''; blockedby 11 20; blockedby 20 21; blockedby 21 11; run 10
+check "a cycle through two outside issues is refused" eq "$RC" 1
+check "…naming both" has "#20, #21"
+cyc; lot 20 'src/a.py' ''; blockedby 11 20; run 10
+check "an outside blocker that blocks nothing back is allowed" eq "$RC" 0
+cyc; lot 20 'src/a.py' ''; blockedby 11 20; blockedby 20 11; echo CLOSED > "$FIX/20.state"; run 10
+check "a closed outside blocker is satisfied, so it makes no cycle" eq "$RC" 0
+cyc; blockedby 11 12; blockedby 12 11; run 10
+check "a cycle inside the epic is still spec-audit's alone" eq "$(grep -c 'blocked-by-cycle' <<<"$OUT" | tr -d ' ')" 2
+cyc; blockedby 11 20; run 10
+check "an outside blocker that cannot be read warns and refuses nothing" eq "$RC" 0
+check "…saying it was not read" has "warning blocker-unread"
+cyc; lot 20 'src/a.py' ''; blockedby 11 20; blockedby 20 11; lot 21 'src/a.py' ''; run 10
+check "(the graph walk reads only what a lot's own Blocked by names)" has "#11: blocked-by-cycle"
+
 echo "spec-check: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
