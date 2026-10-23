@@ -693,8 +693,15 @@ check "…saying it was not read" has "warning blocker-unread"
 cyc; lot 20 'src/a.py' ''; lot 21 'src/a.py' ''; blockedby 11 20; run 10
 check "the walk reads only the issues a Blocked by names: #21 is never read" eq "$(grep -cx 21 "$FIX/views.log")" 0
 check "…and reads each named blocker once" eq "$(grep -cx 20 "$FIX/views.log")" 1
+cyc; lot 20 'src/a.py' ''; lot 21 'src/a.py' ''; lot 22 'src/a.py' ''; blockedby 11 20; blockedby 11 21; blockedby 20 22; blockedby 21 22; run 10
+check "an outside issue two blockers both name is read once (a diamond)" eq "$(grep -cx 22 "$FIX/views.log")" 1
 cyc; blockedby 11 12; blockedby 12 11; lot 20 'src/a.py' ''; blockedby 11 20; blockedby 20 11; run 10
 check "an outside cycle is named even when the lot also has a cycle inside the audit" has "#11: blocked-by-cycle: .*through #20"
+reset; lot 30 'src/a.py' ''; lot 31 'src/b.py' ''; blockedby 30 31; blockedby 31 30; run 30
+check "a standalone issue in a cycle with another open issue is refused" eq "$RC" 1
+check "…through that issue" has "#30: blocked-by-cycle: .*through #31"
+reset; lot 30 'src/a.py' ''; lot 31 'src/b.py' ''; blockedby 30 31; run 30
+check "a standalone issue blocked by an open issue that blocks nothing back is allowed" eq "$RC" 0
 cyc; chain 40; run 10
 check "a cycle through exactly 40 outside issues is still refused" eq "$RC" 1
 cyc; chain 41; run 10

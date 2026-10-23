@@ -222,7 +222,7 @@ An epic has every open lot it names audited in one `spec-audit` call, so cross-l
 overlap is seen (a closed lot is skipped, as Maestro skips it, though the epic's
 structural checks still read every task); any other issue is audited alone, in standalone mode unless it has a parent issue, and the boundary
 above is run over its owned paths. It also follows each audited lot's `### Blocked by` to the open
-issues outside the audit (another epic's lot, a standalone issue), up to 40, and refuses
+issues outside the audit (another epic's lot, a standalone issue), up to `BLOCKER_FETCH_LIMIT` of them, and refuses
 a `blocked-by-cycle` that runs through them, which `spec-audit` cannot see; a blocker
 it cannot read (`blocker-unread`), or the limit (`blockers-truncated`), is a warning only: the edge is unknown, so that cycle went unchecked. It reads `.maestro.yml` at `HEAD`, so run it
 from the default branch as Maestro will build it, or pass `ref=<commit>` to read
