@@ -386,6 +386,19 @@ check "an empty Questions section is not open (must remain allowed)" lacks "ques
 reset; lot 20 'src/a.py' ''; printf '\n## Questions\n- Which rate? — the owner\n' >> "$FIX/20.md"; run 20
 check "a standalone issue with an open Questions section warns too" has "^spec-check: #20: warning questions-open: "
 
+echo "spec-check: the expected minimum reviewer tier line"
+tier() { printf '\nExpected minimum reviewer tier: %s\n' "$2" >> "$FIX/$1.md"; }  # <n> <rest of the line>
+reset; lot 20 'src/a.py' ''; tier 20 'Sonnet — copy only'; run 20
+check "a standalone issue with a Sonnet line in the grammar passes (must remain allowed)" eq "$RC" 0
+lot 20 'src/a.py' ''; tier 20 'sonnet - copy only'; run 20
+check "a standalone issue whose line breaks the grammar is refused" has "^spec-check: #20: tier-malformed: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; tier 12 'Opus — a parser'; tier 12 'Opus — again'; epic 10 yes; run 10
+check "a lot carrying two lines is refused" has "^spec-check: #12: tier-malformed: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; tier 10 'Sonnet — small lots'; run 10
+check "an epic whose line is not Opus is refused" has "^spec-check: #10: tier-malformed: .*Opus"
+epic 10 yes; tier 10 'Opus — the assembled diff'; tier 11 'Sonnet — mechanical'; run 10
+check "an epic on Opus with a Sonnet lot passes (must remain allowed)" eq "$RC" 0
+
 echo "spec-check: --ref reads the commit named, not HEAD"
 reset; lot 20 'src/a.py' ''
 FIRST=$(git -C "$REPO" rev-parse HEAD)

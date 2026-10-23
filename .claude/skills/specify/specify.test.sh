@@ -241,6 +241,16 @@ done
 check "the skill's relaunch closes the pull request and relabels only on the human's go" \
     grep -q 'close its pull request unmerged.*relabel on the human.s go' "$SKILL"
 
+echo "specify: the expected minimum reviewer tier, per issue"
+check "the lot template carries the tier line" grep -q '^Expected minimum reviewer tier: <Sonnet or Opus> — ' <<<"$TEMPLATE"
+check "the planner says an epic's tier is always Opus and a decision issue has none" \
+    grep -q "an epic's always Opus; a decision issue carries none" <<<"$(flat "$AGENTS/oss-spec-planner.md")"
+check "the skill files the epic with an Opus line" grep -q '`Expected minimum reviewer tier: Opus — <why>`' "$SKILL"
+check "the filed auditor checks the line's presence and grammar" \
+    grep -q 'Every issue that describes a change carries its tier line' "$AGENTS/oss-spec-filed-auditor.md"
+check "docs/standards.md owns the rule: the higher of the line and the diff's tier" \
+    grep -q 'the higher of the line and the tier the real diff earns' <<<"$(flat "$ROOT/docs/standards.md")"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

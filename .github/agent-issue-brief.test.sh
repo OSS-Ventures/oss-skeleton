@@ -26,7 +26,7 @@ sys.dont_write_bytecode = True
 loader = SourceFileLoader("b", sys.argv[1])
 b = type(sys)("b")
 loader.exec_module(b)
-print(eval(sys.argv[2]))' "$BRIEF" "$1")
+print(eval(sys.argv[2]))' "$BRIEF" "$@")
 }
 
 echo "agent-issue-brief section / owned_paths"
@@ -123,6 +123,17 @@ check "blocked_by reads #N entries and ignores none" \
 check "blocked_by keeps free text apart from the numbers" \
     eq "$(call 'b.blocked_by("### Blocked by\n- #3 the schema\n- the owner decides the rate\n")')" "([3], ['the owner decides the rate'])"
 check "blocked_by of a body with no section is empty" eq "$(call 'b.blocked_by("## Brief\n")')" "([], [])"
+
+echo "agent-issue-brief reviewer_tier"
+check "a standalone or lot body's Sonnet line is read" eq "$(call 'b.reviewer_tier("## Brief\n\nExpected minimum reviewer tier: Sonnet — copy only\n")')" "('Sonnet', None)"
+check "an epic body's Opus line, under its plan, is read" eq "$(call 'b.reviewer_tier("## Plan\n\nExpected minimum reviewer tier: Opus — the assembled diff\n\n## Tasks\n")')" "('Opus', None)"
+check "no line is (None, None): a decision issue carries none" eq "$(call 'b.reviewer_tier("## Questions\n1. Which rate?\n")')" "(None, None)"
+for bad in 'Expected minimum reviewer tier: opus — lower case' 'Expected minimum reviewer tier: Opus - a hyphen' \
+           'Expected minimum reviewer tier: Haiku — cheaper' '- Expected minimum reviewer tier: Opus — a bullet' \
+           '**Expected minimum reviewer tier**: Opus — bold' 'Expected minimum reviewer tier: Opus —'; do
+    check "'$bad' is malformed" eq "$(call 'b.reviewer_tier("## Brief\n\n" + sys.argv[3] + "\n")[1] is not None' "$bad")" "True"
+done
+check "two lines are malformed" eq "$(call 'b.reviewer_tier("Expected minimum reviewer tier: Opus — a\nExpected minimum reviewer tier: Opus — b\n")[1] is not None')" "True"
 
 echo "agent-issue-brief the code tables"
 check "every code names a known kind and a summary" eq "$(call 'all(k in ("mechanical","semantic","human","environment") and s for k, s in b.CODES.values())')" "True"

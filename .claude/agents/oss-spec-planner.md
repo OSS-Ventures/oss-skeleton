@@ -142,6 +142,8 @@ there can be filed as a lot's reproduction.
 
 Part of the epic. <goal, two or three lines>
 
+Expected minimum reviewer tier: <Sonnet or Opus> — <why, read off what the code will do>
+
 ### Owns
 - <path/to/file.ext>
 - <path/to/dir/>
@@ -182,6 +184,10 @@ The recap is the body's very first line and ends at `## Brief`: exactly those fo
 order, each one line `- **<Label>** : <text>`, with no heading, no backtick and no French block
 anywhere else (`.github/scripts/recap.py` is the grammar). A decision issue opens with the same
 recap.
+The tier line is exactly `Expected minimum reviewer tier: Sonnet — <reason>` or the same with
+`Opus`, outside the recap, once per issue (`docs/standards.md` § The expected minimum tier an issue
+carries): a standalone issue's is the minimum for its pull request, a lot's the minimum for that
+lot's review, an epic's always Opus; a decision issue carries none.
 `### Owns` carries nothing but paths: the note belongs in the goal. `## How to test` is optional:
 leave the whole section out when the lot has no steps worth replaying. `## Questions` is left out
 when nothing is open; an open one is also under « À savoir », since a human must answer it, and the

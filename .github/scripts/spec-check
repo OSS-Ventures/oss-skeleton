@@ -370,6 +370,22 @@ def recap_checks(number, body, lots, hints):
     return refusals, warnings
 
 
+def tier_checks(number, body, lots):
+    """Refusals, (number, code, message), for the reviewer tier lines (docs/standards.md § The expected minimum
+    tier an issue carries): a line out of its grammar on any audited body, and an epic's that is not Opus. A
+    body with no line is the session audit's to refuse, and the filed auditor's to name."""
+    epic = [] if number in lots else [(number, body)]
+    found = []
+    for where, text in epic + list(lots.items()):
+        tier, why = brief.reviewer_tier(text)
+        if why:
+            found.append((where, *brief.problem("tier-malformed", why)))
+        elif where == number and number not in lots and tier not in (None, "Opus"):
+            found.append((where, *brief.problem("tier-malformed", "an epic describes the assembled diff, so its tier is Opus, "
+                                                "not %s" % tier)))
+    return found
+
+
 def checker_present(sha):
     """Whether the commit holds the project's checker: False when absent (no check), True when a regular
     100755 blob; anything else present there (a symlink, a plain file) is project-check-config. The one
@@ -690,7 +706,7 @@ def main(args):
         standalone, parent, parent_warnings = standalone_issue(slug, number) if number in lots else (False, None, [])
         recap_refusals, warnings = recap_checks(number, body, lots, hints)
         warnings += parent_warnings
-        refusals += recap_refusals
+        refusals += recap_refusals + tier_checks(number, body, lots)
         if lots:
             with tempfile.TemporaryDirectory() as workdir:
                 audited, audit_warnings = run_audit(lots, workdir, sha, standalone)

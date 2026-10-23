@@ -45,6 +45,10 @@ For every gap quote the line it comes from and name the issue.
 - **`### Blocked by` holds real seams only**: each entry is an issue whose Creates the body reads.
   A decision, a question or a shared file named there is a gap; a question belongs under
   `## Questions`.
+- **Every issue that describes a change carries its tier line**, once, outside the recap, exactly
+  `Expected minimum reviewer tier: Sonnet — <reason>` or the same with `Opus`: a standalone issue
+  and each lot its own minimum, the epic always Opus, a decision issue none. A missing line, a second
+  one, another spelling, or a reason the body's own detail contradicts is a gap.
 - **The epic's checklist matches its lots**, and its completeness record names the gaps found and
   what became of each.
 
