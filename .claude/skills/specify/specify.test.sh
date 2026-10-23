@@ -205,6 +205,13 @@ check "the moved contract keeps the RED-run rule" grep -q 'owes a RED run' "$LOO
 check "the skill points at the contract in agent-loop.md, not at AGENTS.md § Autonomous agent" \
     none "$(grep -n 'AGENTS.md. § Autonomous agent\|§ Autonomous agent' "$SKILL")"
 
+echo "specify: the standalone label"
+check "the skill creates the standalone label with the other two" grep -q '`epic`, `lot` and `standalone` exist' "$SKILL"
+check "the skill labels a one-issue feature standalone, and names the three-way classification" grep -q 'carries exactly one of `epic`, `lot` and `standalone`' "$SKILL"
+check "the skill no longer says a one-issue feature gets no label" none "$(grep -n 'gets neither' "$SKILL")"
+check "the Codex adapter sets the same three labels unasked" grep -q '`epic`, `lot` and `standalone` are the only labels set unasked' "$ADAPTER"
+check "…and still applies maestro:go only on the human's yes (must remain)" grep -q 'maestro:go. is applied only on the human' "$ADAPTER"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

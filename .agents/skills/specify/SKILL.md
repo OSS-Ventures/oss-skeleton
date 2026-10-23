@@ -25,6 +25,6 @@ The `## Completeness check` section of the epic still records each gap and what 
 ## What never changes
 
 - Nothing is created on GitHub before step 7, and every body goes through a file and `--body-file`.
-- `epic` and `lot` are the only labels set unasked. **`maestro:go` is applied only on the human's explicit yes**, and never to an issue with no agent-ready lot.
+- `epic`, `lot` and `standalone` are the only labels set unasked: an epic is `epic`, a lot of an epic `lot`, a feature small enough to be one issue `standalone`; create a missing one first with `gh label create`. **`maestro:go` is applied only on the human's explicit yes**, and never to an issue with no agent-ready lot.
 - An issue Maestro holds is never edited: `.github/scripts/issue-edit` refuses, and you file a follow-up instead.
 - A semantic repair is never applied alone: one proposal, one answer from the human.
