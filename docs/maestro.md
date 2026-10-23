@@ -144,6 +144,27 @@ behaviour, not a setting to copy:
   never read. `/specify` edits through `.github/scripts/issue-edit`, which
   refuses while the issue, its parent or an epic listing it carries the label,
   and says how to proceed: wait for the run, or `/maestro stop`.
+- **A running ticket is changed by cancel and relaunch, never by a follow-up
+  issue**, and only once the human approves it:
+  1. `/maestro stop`, a comment on the issue the run belongs to (the epic, for
+     a lot). The run ends `stopped` and its status comment then reads
+     **Stopped** by `/maestro stop`; until the stop reaches the step in flight,
+     about a heartbeat, it still reads **Running.** A stopped run waits up to
+     7 days for `/maestro retry` and keeps its pull request open: a stop never
+     closes it, and Maestro never resumes a stopped run on its own.
+  2. Close the run's pull request unmerged, if it opened one. Maestro then takes
+     `maestro:pr-open` off. While that pull request is open, putting
+     `maestro:go` back is a `/maestro retry` of the old run, which never reads
+     the edit.
+  3. Take `maestro:go` off the issue (and the epic).
+  4. Edit through `.github/scripts/issue-edit --relaunch <n> --body-file <f>`.
+     It refuses while the label is on the issue, its parent or an epic listing
+     it, while either carries `maestro:pr-open`, while the newest status comment
+     on either reads **Running.**, and while an open pull request on a
+     `maestro/` branch says `Closes #<n>`; a stop that produced no pull request
+     passes.
+  5. Re-audit (`make spec-check issue=<n>`), then put `maestro:go` back only on
+     the human's go.
 - **A lot of an open epic labelled on its own is refused**, with a comment
   pointing at the epic; `epic.allow_lone_lot: true` admits it.
 - **`gate.ready`, optional**: one command run before the first step, on the

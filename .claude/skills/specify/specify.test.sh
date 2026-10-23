@@ -232,6 +232,15 @@ check "the planner's template has a Questions section" grep -q '^## Questions$' 
 check "the template's Blocked by names an issue whose Creates the lot reads" \
     grep -q 'whose Creates this lot reads' <<<"$TEMPLATE"
 
+echo "specify: a running ticket is cancelled and relaunched, never followed up"
+for f in "$SKILL" "$ROOT/.agents/skills/specify/SKILL.md" "$ROOT/docs/maestro.md"; do
+    rel=${f#"$ROOT"/}
+    check "$rel: no follow-up issue for a running ticket" none "$(grep -n -i 'file a follow-up' "$f")"
+    check "$rel: names the relaunch preflight" grep -q 'issue-edit --relaunch' "$f"
+done
+check "the skill's relaunch closes the pull request and relabels only on the human's go" \
+    grep -q 'close its pull request unmerged.*relabel on the human.s go' "$SKILL"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
