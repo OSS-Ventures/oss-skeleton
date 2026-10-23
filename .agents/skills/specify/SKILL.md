@@ -1,6 +1,6 @@
 ---
 name: specify
-description: Turn a feature idea into a plan in lots and then into GitHub issues Maestro accepts — one issue per lot, plus an epic when there is more than one lot — when you cannot spawn sub-agents. Use when the user asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
+description: Turn a feature idea into a plan of delivery units and then into GitHub issues Maestro accepts — standalone issues by default, an epic only when its lots cannot merge alone — when you cannot spawn sub-agents. Use when the user asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
 ---
 
 # Specify, for an agent with no sub-agents
@@ -26,5 +26,5 @@ The `## Completeness check` section of the epic still records each gap and what 
 
 - Nothing is created on GitHub before step 7, and every body goes through a file and `--body-file`.
 - `epic`, `lot`, `standalone` and `decision` are the only labels set unasked: an epic is `epic`, a lot of an epic `lot`, a feature small enough to be one issue `standalone`, an open decision to settle `decision`; create a missing one first with `gh label create`. **`maestro:go` is applied only on the human's explicit yes**, and never to an issue with no agent-ready lot.
-- An issue Maestro holds is never edited: `.github/scripts/issue-edit` refuses, and you file a follow-up instead.
+- An issue Maestro holds is never edited, and never worked around with a follow-up issue: `.github/scripts/issue-edit` refuses, and the change is a cancel and relaunch on the human's approval, with `issue-edit --relaunch` (the skill's step 9).
 - A semantic repair is never applied alone: one proposal, one answer from the human.

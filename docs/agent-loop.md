@@ -38,8 +38,12 @@ points as `file:function`; as `/specify` writes them, it also carries:
 titled `epic:` with a `## Tasks` checklist of `#n` lines, builds every ready lot
 it names, in waves, as one pull request; each lot is its own issue carrying the
 brief above plus `### Owns`, and the epic's body carries no `## Reproduction`
-(§ Epic mode). **One `maestro:go` issue is one pull request; a plan spanning
-several pull requests is an epic.**
+(§ Epic mode). **One `maestro:go` issue is one pull request.** A plan spanning
+several pull requests is several delivery units: standalone issues by default,
+and an epic only when merging any of its lots alone would leave the default
+branch invalid or behaviourally incomplete in a way that cannot be made inert; a
+dependency or a preferred order alone gives standalone units (`docs/lots.md`
+§ Delivery units).
 
 **On a Maestro pull request the closing lines are Maestro's**, and after any
 merge `close-done-issues.yml` closes what GitHub's own keywords miss
@@ -150,9 +154,25 @@ never edited. Three places cooperate:
   refs whatever is configured. The scripts' headers have the exit codes.
 
 The bound: the number is checked against the default branch as it is when the
-run publishes, so two runs that both publish before either merges carry the same
-number; a checksum file makes the second to merge conflict, and without one only
-the human merging catches it.
+run publishes, so two runs that both publish before either merges can carry the
+same number. With no file holds (`docs/maestro.md` § No file holds) neither waits
+for the other, and once one merges, what follows depends on whether the two
+conflict as text:
+
+- **A checksum or append file, or the same file name, makes them conflict.**
+  GitHub reports the second pull request conflicting, and Maestro resyncs it.
+  The resolve step's publish runs the renumber again, which refuses the stale
+  number, so the resync fails unless the resolve agent renumbers the migration
+  itself, as Maestro's resolve prompt tells it to: one above the highest on the
+  base, its checksum line appended. A resync that fails is the human's:
+  `/maestro resync`, or a renumber by hand.
+- **Neither, so no checksum file and another slug, conflicts with nothing.**
+  GitHub reports the pull request mergeable and no resync starts. Only a merge
+  queue catches it, since its candidate runs the publish checks and a renumber
+  there sends the pull request to a resync, or the human merging.
+
+A line the pull request adds that cites the old number, a test or a doc, is
+refused by the renumber in every case and left to the agent or a human.
 
 ## Epic mode
 

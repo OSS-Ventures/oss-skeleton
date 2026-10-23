@@ -350,6 +350,9 @@ printf '[{"number":40,"body":"### Owns\\n- src/a.py\\n"},{"number":11,"body":"##
 check "a lot overlapping another open lot issue is a warning, exit 0" eq "$RC" 0
 check "…naming both" has "^spec-check: #11: warning open-lot-overlap: .*#40"
 check "…and the epic's own lots are not another epic's" lacks "overlap: .*#11"
+check "…saying the resync owns the resolution" has "open-lot-overlap: .*resync owns the resolution"
+check "…and never to order the two with a Blocked by" has "open-lot-overlap: .*never add a .### Blocked by. for it"
+check "…no longer advising to list the owner under Blocked by" lacks "list the owner under"
 printf '[{"number":40,"body":"### Owns\\n- src/zzz.py\\n"}]' > "$FIX/open-lots.json"; run 10
 check "an open lot owning something else raises no overlap warning" lacks "open-lot-overlap"
 python3 -c 'import json; print(json.dumps([{"number": 1000 + i, "body": "### Owns\n- zz/%d.py\n" % i} for i in range(1000)]))' > "$FIX/open-lots.json"; run 10
@@ -364,12 +367,42 @@ printf '\n### Blocked by\n- the owner decides the rate\n' >> "$FIX/12.md"
 epic 10 yes $'- [ ] #11 first\n- [ ] #12 second — human'; run 10
 check "a human lot whose Blocked by is free text warns" has "^spec-check: #12: warning blocker-free-text: "
 check "…and the epic still passes" eq "$RC" 0
+check "…saying the question belongs in a Questions section" has "blocker-free-text: .*## Questions"
+check "…never advising to name a decision issue under Blocked by" lacks "file a decision issue and name its"
 lot 12 'src/b.py' ''; printf '\n### Blocked by\n- #11\n' >> "$FIX/12.md"; run 10
 check "a human lot with a real #N blocker has no such warning" lacks "blocker-free-text"
 reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''
 printf '\n### Blocked by\n- the owner decides the rate\n' >> "$FIX/12.md"
 epic 10 yes $'- [ ] #11 first\n- [ ] #12 second — agent-ready'; run 10
 check "free text on a lot not marked human or blocked is not warned" lacks "blocker-free-text"
+
+echo "spec-check: an open Questions section"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''
+printf '\n## Questions\n1. Which rate applies? — the owner\n' >> "$FIX/12.md"; epic 10 yes; run 10
+check "a lot with an open Questions section warns" has "^spec-check: #12: warning questions-open: "
+check "…and the epic still passes: it is /specify's gate, not Maestro's" eq "$RC" 0
+lot 12 'src/b.py' ''; printf '\n## Questions\n\n## How to test\n1. a → b\n' >> "$FIX/12.md"; run 10
+check "an empty Questions section is not open (must remain allowed)" lacks "questions-open"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+printf '\n## Questions\n1. Which rate applies? — the owner\n' >> "$FIX/10.md"; run 10
+check "an epic body with an open Questions section warns, under the epic's own number" has "^spec-check: #10: warning questions-open: "
+epic 10 yes; run 10
+check "…and the same epic without it does not (must remain allowed)" lacks "questions-open"
+reset; lot 20 'src/a.py' ''; printf '\n## Questions\n- Which rate? — the owner\n' >> "$FIX/20.md"; run 20
+check "a standalone issue with an open Questions section warns too" has "^spec-check: #20: warning questions-open: "
+
+echo "spec-check: the expected minimum reviewer tier line"
+tier() { printf '\nExpected minimum reviewer tier: %s\n' "$2" >> "$FIX/$1.md"; }  # <n> <rest of the line>
+reset; lot 20 'src/a.py' ''; tier 20 'Sonnet — copy only'; run 20
+check "a standalone issue with a Sonnet line in the grammar passes (must remain allowed)" eq "$RC" 0
+lot 20 'src/a.py' ''; tier 20 'sonnet - copy only'; run 20
+check "a standalone issue whose line breaks the grammar is refused" has "^spec-check: #20: tier-malformed: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; tier 12 'Opus — a parser'; tier 12 'Opus — again'; epic 10 yes; run 10
+check "a lot carrying two lines is refused" has "^spec-check: #12: tier-malformed: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; tier 10 'Sonnet — small lots'; run 10
+check "an epic whose line is not Opus is refused" has "^spec-check: #10: tier-malformed: .*Opus"
+epic 10 yes; tier 10 'Opus — the assembled diff'; tier 11 'Sonnet — mechanical'; run 10
+check "an epic on Opus with a Sonnet lot passes (must remain allowed)" eq "$RC" 0
 
 echo "spec-check: --ref reads the commit named, not HEAD"
 reset; lot 20 'src/a.py' ''
