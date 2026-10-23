@@ -92,7 +92,7 @@ What the first Maestro runs showed, each a setting the project owner makes in
 - **Size the machines against the project's quota.** Every VM a run holds at
   once draws on the project's Compute Engine vCPU quota: the gate's
   (`steps.gate.machine`), QA's once enabled (`steps.qa.machine`), and the
-  implement, review and referee machines beside them, times
+  implement, review, referee and resolve machines beside them, times
   `caps.concurrent_runs`. A total over the quota makes runs queue or fail to
   start. On the first runs, as reported and not measured here, a 16-vCPU gate
   took about 4 to 6 minutes; most of that is the project's own `make all`, so
@@ -174,6 +174,58 @@ behaviour, not a setting to copy:
 - **Integration runs targeted checks only** — build, types and lint on what
   it touched, and the named tests — because the final gate runs `make all`
   once on the integrated head.
+
+#### No file holds
+
+The template ships `merge.hold_files: false`, with `conflicts: resolve` and
+`steps.resolve`: Joyd's decision. What Maestro does with them, read off
+oss-maestro's decision records "No file holds" (2026-10-21) and "C6b, the
+resync" (2026-10-15), and its runbook's section on the files an open pull
+request holds:
+
+- **No issue waits for files.** An issue whose `### Owns` covers a file an open
+  Maestro pull request changes is admitted, and an epic's lot is not skipped as
+  `lot_paths_held`. The publisher still records each pull request's files.
+- **A conflict goes to the resync, which owns its resolution.** When a push to
+  the default branch makes an open Maestro pull request conflict, Maestro
+  resyncs it: the `resolve` step merges the change onto the new base, then the
+  review, the gate and QA run again. Clean, it stays published; a red gate or QA
+  leaves it a draft with that cause; a resolution that changed a file the pull
+  request did not change leaves it a draft, `resolution_widened`; a resolution
+  that fails ends the run `resync failed onto <base>`, which later pushes do not
+  retry and `/maestro resync` does; a pull request carrying a human's commit is
+  skipped untouched. Nothing promises that a resync succeeds.
+- **The three keys go together.** Only `conflicts: resolve` starts a resync,
+  and Maestro's loader refuses it without `steps.resolve`, and the reverse. A
+  project that drops them sets `hold_files` back to `true` with them.
+- **The key needs a Maestro that knows it.** The sandbox runner reads the base's
+  `.maestro.yml` and refuses a key it does not know: on a Maestro older than the
+  vendored schema, remove the `merge` block.
+
+**Rolling it back is the human's call**, per project: set `hold_files` back to
+`true` (or remove the line, the default) when, over the window, either rate is
+over its limit on at least its minimum sample.
+
+| | Rate 1, failed resolutions | Rate 2, drafts after a resync |
+| - | - | - |
+| Counted | each `resolve` step of the project's runs | each published run of the project that a resync reopened |
+| Failed | an attempt that did not end ok, or the run's latest resolution ending in a failed resync or a draft | the run ends with a draft cause |
+| Limit | above 10% | above 5% |
+
+- **The source**: `maestro-metrics autonomy -days 7 -project <project>`, run
+  by an oss-maestro operator, whose "Conflict resolutions" section prints each
+  rate and its count, flagged `ROLLBACK` over its limit
+  (`cmd/maestro-metrics/conflicts.go`, over the views `conflict_resolutions`
+  and `resync_drafts` of Maestro's migration 30). Pass `-days 7`: the command's
+  default window is 14 days.
+- **The window** is the last 7 days; **the denominator** is the count printed
+  beside the rate: the resolve steps for rate 1, the resynced runs for rate 2.
+- **The minimum sample** is 20 in that denominator. Below it a `ROLLBACK` flag
+  is noted, never acted on; the floor is this skeleton's, since Maestro flags
+  at any count.
+- **The scope** is one project: rates are never pooled across projects.
+- **What it cannot see**: only the latest outcome of a run counts, and a draft
+  set before the resync and kept counts as a draft after it.
 
 ### 2. The GitHub App
 
