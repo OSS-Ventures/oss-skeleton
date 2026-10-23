@@ -711,7 +711,7 @@ fresh() { newrc; reset; lot 20 'src/a.py' ''; setchecker x 'exit 0'; oidx=$(prin
 fresh; addpath docs/Guide.md; addpath docs/guide.md; gc commit -q -m collide
 runck 20
 check "two paths that differ only in case are refused, whatever this filesystem is" eq "$RC" 2
-check "…naming both" sh -c "grep -q 'docs/Guide.md' <<<\"\$1\" && grep -q 'docs/guide.md' <<<\"\$1\"" _ "$OUT"
+check "…naming both" has "docs/Guide.md.*docs/guide.md"
 fresh; addpath Docs/a.md; addpath docs/b.md; gc commit -q -m dircase
 runck 20
 check "two directories that differ only in case are refused, so the verdict does not depend on the host" eq "$RC" 2
