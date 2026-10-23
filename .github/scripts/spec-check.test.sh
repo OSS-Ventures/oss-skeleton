@@ -681,6 +681,8 @@ for line in sys.stdin.buffer:
         out.write(oid + b" tree " + str(size).encode() + b"\n" + data)
     elif mode == "short":
         out.write(head + data[: max(size - 1, 0)]); out.flush(); sys.exit(0)
+    elif mode == "die":
+        out.write(head + data); out.flush(); sys.exit(0)
     elif mode == "badterm":
         out.write(head + data[:-1] + b"X")
     else:
@@ -689,17 +691,20 @@ for line in sys.stdin.buffer:
 proc.stdin.close(); proc.wait()
 sys.exit(1 if mode == "exit1" else 0)
 PY
-printf '#!/bin/sh\nif [ "$1" = cat-file ] && [ -n "$CATFILE_FAULT" ]; then exec python3 "%s/fault.py" "$CATFILE_FAULT" "%s"; fi\nexec "%s" "$@"\n' "$GITBIN" "$REALGIT" "$REALGIT" > "$GITBIN/git"
+printf '#!/bin/sh\nif [ "$1" = ls-tree ] && [ "$2" = -r ] && [ -n "$LSTREE_FAULT" ]; then printf "garbage-without-a-tab\\0"; exit 0; fi\nif [ "$1" = cat-file ] && [ -n "$CATFILE_FAULT" ]; then exec python3 "%s/fault.py" "$CATFILE_FAULT" "%s"; fi\nexec "%s" "$@"\n' "$GITBIN" "$REALGIT" "$REALGIT" > "$GITBIN/git"
 chmod +x "$GITBIN/git"
 snap() { rv env PATH="$GITBIN:$BIN:$PATH" CATFILE_FAULT="$1" "$CHECK" 20; }
 newrc; reset; lot 20 'src/a.py' ''; setchecker x 'exit 0'
 snap ""
 check "the shim passes everything through untouched" eq "$RC" 0
-for mode in missing type short badterm exit1; do
+for mode in missing type short badterm exit1 die; do
     snap "$mode"
     check "a cat-file reply of kind '$mode' is an environment fault, not a quiet pass" eq "$RC" 2
     check "…named as the extraction failing" has "git-failed: could not extract"
 done
+rv env PATH="$GITBIN:$BIN:$PATH" LSTREE_FAULT=1 "$CHECK" 20
+check "an ls-tree record with no tab is an environment fault, not a traceback" eq "$RC" 2
+check "…named as the extraction failing" has "git-failed: could not extract"
 # two tree paths one case-insensitive filesystem writes to the same place; the index is built without a working tree
 addpath() { gc -c core.precomposeunicode=false update-index --add --cacheinfo "100644,$oidx,$1"; }
 fresh() { newrc; reset; lot 20 'src/a.py' ''; setchecker x 'exit 0'; oidx=$(printf 'x\n' | git -C "$RUNREPO" hash-object -w --stdin); }
@@ -707,6 +712,9 @@ fresh; addpath docs/Guide.md; addpath docs/guide.md; gc commit -q -m collide
 runck 20
 check "two paths that differ only in case are refused, whatever this filesystem is" eq "$RC" 2
 check "…naming both" sh -c "grep -q 'docs/Guide.md' <<<\"\$1\" && grep -q 'docs/guide.md' <<<\"\$1\"" _ "$OUT"
+fresh; addpath Docs/a.md; addpath docs/b.md; gc commit -q -m dircase
+runck 20
+check "two directories that differ only in case are refused, so the verdict does not depend on the host" eq "$RC" 2
 fresh; addpath Docs; addpath docs/x.md; gc commit -q -m filedir
 runck 20
 check "a file and a directory that differ only in case are refused" eq "$RC" 2
