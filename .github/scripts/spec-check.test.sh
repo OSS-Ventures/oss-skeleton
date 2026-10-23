@@ -715,12 +715,15 @@ check "…naming both" sh -c "grep -q 'docs/Guide.md' <<<\"\$1\" && grep -q 'doc
 fresh; addpath Docs/a.md; addpath docs/b.md; gc commit -q -m dircase
 runck 20
 check "two directories that differ only in case are refused, so the verdict does not depend on the host" eq "$RC" 2
+check "…as the extraction failing, not a crash" has "git-failed: could not extract"
 fresh; addpath Docs; addpath docs/x.md; gc commit -q -m filedir
 runck 20
 check "a file and a directory that differ only in case are refused" eq "$RC" 2
+check "…as the extraction failing, not a crash" has "git-failed: could not extract"
 fresh; addpath "caf$(printf '\303\251').md"; addpath "cafe$(printf '\314\201').md"; gc commit -q -m nfc
 runck 20
 check "two paths that differ only in Unicode normalisation are refused" eq "$RC" 2
+check "…as the extraction failing, not a crash" has "git-failed: could not extract"
 fresh; addpath docs/Guide.md; addpath docs/guide2.md; addpath Docs2/guide.md; gc commit -q -m distinct
 runck 20
 check "paths that look alike but differ by more than case are allowed" eq "$RC" 0
