@@ -161,6 +161,10 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `reads-needs-blocked-by` | semantic | Add the creating lot under `### Blocked by` |
 | `migration-dir-foreign-file` | semantic | Read the message: a name the directory does not hold (wrong width, a test) is renamed to the configured pattern or moved to the package that reads the migration; a directory, or a parent of it, is replaced by the migration files themselves |
 | `migration-dir-spelling` | semantic | Write the migration directory exactly as `.github/agent-migrations` spells it |
+| `blocked-by-not-seam` | semantic | A question moves to `## Questions`; an issue whose Creates the body does not read leaves `### Blocked by` (it changes the order) |
+| `session-dangling-ref` | semantic | Point the placeholder at the issue of the session it means, or drop it |
+| `tier-missing` | mechanical | Add the plan's `Expected minimum reviewer tier` line for that issue; a plan that gives none is semantic |
+| `session-partial` | human | The filing stopped part way: report what was filed and what was not, and let the human finish or close it |
 | `blocked-by-cycle` | semantic | Merge the lots in the cycle, or cut the seam that makes one read what the other creates; a cycle that runs through an issue outside the audit (another epic's lot, a standalone issue) is cut on whichever side is not a real seam |
 | `task-line-refs` | semantic | Drop the other issue from the task line; it goes under that lot's `### Blocked by` only when the lot reads what that issue creates (it changes the waves) |
 | `task-not-sub-issue` | semantic | Link the sub-issue (after `issue-edit --check`), or drop the task: it changes which lots are built |

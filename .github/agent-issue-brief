@@ -79,6 +79,10 @@ CODES = {
     "max-children": ("human", "the epic names more lots than Maestro's maxChildren"),
     "boundary-refuses": ("human", "the write boundary refuses a lot's owned paths"),
     "project-check": ("human", "the project's own `.skeleton/project-spec-check` refuses a lot's body"),
+    "tier-missing": ("mechanical", "an issue that describes a change carries no expected minimum reviewer tier line"),
+    "blocked-by-not-seam": ("semantic", "a `### Blocked by` entry is no real seam: free text, or an issue whose Creates the body does not read"),
+    "session-dangling-ref": ("semantic", "a `### Blocked by` placeholder names no issue of the session"),
+    "session-partial": ("human", "the session is part filed: an issue unnumbered after filing, a number before it, or a placeholder left"),
     "tier-malformed": ("mechanical", "the expected minimum reviewer tier line breaks its grammar or repeats, or an epic's is not Opus"),
     "recap-missing": ("mechanical", "a body does not open with the plain French recap"),
     "recap-malformed": ("mechanical", "the recap breaks its grammar: labels, order, budget, a heading or backtick, a lot line"),
@@ -105,6 +109,7 @@ WARNINGS = {
     "blockers-truncated": "the Blocked by walk hit its limit of issues outside the audit and may have missed a cycle",
     "blocker-free-text": "a human or blocked lot's `### Blocked by` is free text, a question that belongs in `## Questions`",
     "questions-open": "a body's `## Questions` section is open, which holds it back from `maestro:go`",
+    "hot-file": "three or more issues of the session own one file they do not create; a split is suggested",
     "recap-legacy": "a body in the English-then-French format, written before the recap; accepted",
 }
 

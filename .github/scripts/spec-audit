@@ -4,10 +4,31 @@ symbol that does not exist is refused before any agent builds it. Run by the `sp
 
   spec-audit [--ref <commit>] <lot-body.md>...     from anywhere inside a git checkout
   spec-audit [--ref <commit>] --standalone <issue-body.md>
+  spec-audit [--ref <commit>] --session [--filed] <manifest>
 
 The bodies are an epic's lots by default. --standalone audits one issue that is no epic's lot (spec-check's
 classify decides), which is its own integrator: `epic.integrator_paths` is still read and validated, but no
 Owns entry is refused for naming one.
+
+--session audits every issue one `specify` session files, before the first is created, as one graph
+(docs/lots.md § Delivery units). The manifest holds one issue per line, `<id> <kind> <epic> <body file>`:
+the id a slug before filing (`LOT-<slug>` under a body's `### Blocked by` names that row) and `#<n>` after;
+the kind `epic`, `lot`, `standalone` or `decision`; the epic the id of a lot's epic row, `-` otherwise; the
+body relative to the manifest. Blank lines and lines whose `#` is no issue number are comments. A lot is
+audited as an epic's, a standalone issue as its own integrator, and across the session:
+  - a Reads entry resolves against the tree or any Creates of the session, and one another issue creates
+    needs that issue (or its epic) under `### Blocked by`
+  - a `### Blocked by` edge to an issue of the session is a real seam: the body reads what that issue
+    creates (an epic's are its lots'); free text there is a question, refused, and a placeholder naming
+    no row is refused
+  - no cycle among one epic's lots, nor among delivery units, a lot standing for its epic
+  - two lots of one epic never own a common file; across delivery units an overlap is allowed (the resync
+    owns it) and only listed: stdout prints every file two or more lot or standalone bodies own without
+    creating it, and three or more is a `hot-file` warning
+  - an epic, lot or standalone body carries one reviewer tier line, an epic's Opus
+  - --filed: every id is `#<n>` and no placeholder survives; a draft manifest holds no `#<n>` id; either
+    fault is `session-partial`
+stdout ends with the delivery units in the order they ship when there is no cycle.
 
 Existence, content, the integrator list and the migration directories are read from the commit --ref
 names (default HEAD), case-sensitively, as a clean checkout of it holds them: an untracked file, an
@@ -353,12 +374,205 @@ def entry_point_warnings(body):
             for line in lines if not ENTRY_POINT.match(line.replace("`", ""))]
 
 
+# --- the session audit: every draft issue of one /specify session, as one graph -------------------------------
+
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
+FILED_ID = re.compile(r"#[1-9]\d*")
+PLACEHOLDER = re.compile(r"(?<![\w-])LOT-([a-z0-9][a-z0-9-]*)")
+KINDS = ("epic", "lot", "standalone", "decision")
+# Issues that describe a change, so carry a tier line and are counted for hot files where they own files.
+CHANGES = ("epic", "lot", "standalone")
+BUILDS = ("lot", "standalone")
+HOT = 3
+
+
+def read_manifest(path):
+    """[{id, kind, epic, body}] from a session manifest, in its order; ValueError on a usage fault. A line is
+    `<id> <kind> <epic or -> <body file>`, the body relative to the manifest's directory; blank lines and
+    lines whose `#` is not an issue number are comments."""
+    base, rows = Path(path).resolve().parent, []
+    for number, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or re.match(r"#(?!\d)", line):
+            continue
+        fields = line.split()
+        if len(fields) != 4:
+            raise ValueError("manifest line %d: want `<id> <kind> <epic or -> <body file>`" % number)
+        ident, kind, epic, body = fields
+        if not (SLUG.fullmatch(ident) or FILED_ID.fullmatch(ident)):
+            raise ValueError("manifest line %d: id `%s` is neither a slug nor `#<n>`" % (number, ident[:40]))
+        if kind not in KINDS:
+            raise ValueError("manifest line %d: kind `%s` is not one of %s" % (number, kind[:40], ", ".join(KINDS)))
+        if (kind == "lot") == (epic == "-"):
+            raise ValueError("manifest line %d: a lot names its epic's id, and nothing else does" % number)
+        rows.append({"id": ident, "kind": kind, "epic": None if epic == "-" else epic,
+                     "body": (base / body).read_text(encoding="utf-8")})
+    ids = [row["id"] for row in rows]
+    if not rows or len(set(ids)) != len(ids):
+        raise ValueError("the manifest lists no issue, or one id twice")
+    epics = {row["id"] for row in rows if row["kind"] == "epic"}
+    if any(row["epic"] not in epics for row in rows if row["kind"] == "lot"):
+        raise ValueError("a lot names an epic the manifest does not list")
+    return rows
+
+
+def unit_of(row):
+    """The delivery unit a row ships in: a lot ships with its epic, anything else alone."""
+    return row["epic"] or row["id"]
+
+
+def creates_of(row, rows):
+    """What a row brings into existence; an epic's are its lots'."""
+    if row["kind"] == "epic":
+        return [c for other in rows if other["epic"] == row["id"] for c in bullets(other["body"], "Creates")]
+    return bullets(row["body"], "Creates")
+
+
+def reads_any(row, creates):
+    return any(covered(entry, creates, owned_dir=entry.endswith("/")) for entry in bullets(row["body"], "Reads"))
+
+
+def session_edges(rows, filed):
+    """({row id: set of row ids it is blocked by}, refusals). A `#n` outside the session is an issue that
+    already exists, unchecked here; a placeholder must name a row, and none may survive the filing."""
+    by_id = {row["id"]: row for row in rows}
+    edges, found = {row["id"]: set() for row in rows}, []
+    for row in rows:
+        numbers, free = brief.blocked_by(row["body"])
+        targets = ["#%d" % n for n in numbers if "#%d" % n in by_id]
+        for entry in free:
+            slugs = PLACEHOLDER.findall(entry)
+            if filed and slugs:
+                found.append((row["id"], brief.problem("session-partial", "`LOT-%s` survives the filing; write the issue's number"
+                                                       % slugs[0])))
+            elif not slugs:
+                found.append((row["id"], brief.problem("blocked-by-not-seam", "`%s` under `### Blocked by` is free text, a "
+                                                       "question that belongs in `## Questions`" % entry[:80])))
+            for slug in slugs:
+                if slug in by_id:
+                    targets.append(slug)
+                elif not filed:
+                    found.append((row["id"], brief.problem("session-dangling-ref", "`LOT-%s` names no issue of the session" % slug)))
+        for target in targets:
+            if target == row["id"] or not reads_any(row, creates_of(by_id[target], rows)):
+                shown = target if target.startswith("#") else "LOT-" + target
+                found.append((row["id"], brief.problem("blocked-by-not-seam", "blocked by %s, whose Creates this issue does not "
+                                                       "read: only a real seam is an edge" % shown)))
+            else:
+                edges[row["id"]].add(target)
+    return edges, found
+
+
+def missing_edges(rows, edges):
+    """A row reading what another row creates, without an edge to it (or to the epic that ships it)."""
+    found = []
+    for row in rows:
+        for other in rows:
+            if other is row or other["kind"] == "epic" or unit_of(other) == row["id"]:
+                continue
+            reached = edges[row["id"]] & {other["id"], other["epic"]}
+            if not reached and reads_any(row, bullets(other["body"], "Creates")):
+                found.append((row["id"], brief.problem("reads-needs-blocked-by", "reads what %s creates; list it under "
+                                                       "`### Blocked by`" % other["id"])))
+    return found
+
+
+def session_cycles(rows, edges):
+    """Cycles among one epic's lots, and among delivery units, a lot standing for its epic."""
+    by_id = {row["id"]: row for row in rows}
+    inner = {r: {t for t in ts if by_id[t]["epic"] and by_id[t]["epic"] == by_id[r]["epic"]} for r, ts in edges.items()}
+    units = {}
+    for r, ts in edges.items():
+        units.setdefault(unit_of(by_id[r]), set()).update(unit_of(by_id[t]) for t in ts if unit_of(by_id[t]) != unit_of(by_id[r]))
+    found = []
+    for graph, what in ((inner, "issue"), (units, "delivery unit")):
+        for node in graph:
+            loop = brief.reachable(graph, node)
+            if node in loop:
+                peers = sorted(m for m in loop if m != node and node in brief.reachable(graph, m))
+                found.append((node, brief.problem("blocked-by-cycle", "%s %s is in a `### Blocked by` cycle with %s"
+                                                  % (what, node, ", ".join(peers) or "itself"))))
+    return found
+
+
+def unit_order(rows, edges):
+    """The delivery units in an order that ships every unit after the units it reads from, manifest order kept."""
+    by_id = {row["id"]: row for row in rows}
+    needs = {}
+    for r, ts in edges.items():
+        needs.setdefault(unit_of(by_id[r]), set()).update(unit_of(by_id[t]) for t in ts if unit_of(by_id[t]) != unit_of(by_id[r]))
+    order, todo = [], list(dict.fromkeys(unit_of(row) for row in rows))
+    while todo:
+        ready = next(u for u in todo if needs.get(u, set()) <= set(order))
+        order.append(ready)
+        todo.remove(ready)
+    return order
+
+
+def tier_problems(row):
+    if row["kind"] not in CHANGES:
+        return []
+    tier, why = brief.reviewer_tier(row["body"])
+    if why:
+        return [brief.problem("tier-malformed", why)]
+    if tier is None:
+        return [brief.problem("tier-missing", "no `%s: Sonnet|Opus — <reason>` line in the English detail" % brief.TIER_LABEL)]
+    if row["kind"] == "epic" and tier != "Opus":
+        return [brief.problem("tier-malformed", "an epic describes the assembled diff, so its tier is Opus, not %s" % tier)]
+    return []
+
+
+def hot_files(rows):
+    """[(entry, [row ids])] for every file two or more lot or standalone bodies own and do not create."""
+    owned = []
+    for row in rows:
+        if row["kind"] in BUILDS:
+            creates = bullets(row["body"], "Creates")
+            owned += [(entry, row["id"]) for entry in bullets(row["body"], "Owns")
+                      if not covered(entry, creates, owned_dir=entry.endswith("/"))]
+    table, seen = [], set()
+    for entry, _ in owned:
+        if brief.fold(entry) in seen:
+            continue
+        seen.add(brief.fold(entry))
+        owners = list(dict.fromkeys(r for e, r in owned if brief.overlap(entry, e)))
+        if len(owners) > 1:
+            table.append((entry, owners))
+    return table
+
+
+def session_audit(rows, filed, listed, tracked, migrations):
+    """(refusals, warnings, hot-file table, order or None), each refusal and warning (row id, (code, message))."""
+    refusals = [(row["id"], brief.problem("session-partial", "%s in a %s manifest" % (
+                    "an issue not filed yet" if filed else "an issue already filed", "filed" if filed else "draft")))
+                for row in rows if bool(FILED_ID.fullmatch(row["id"])) != filed]
+    all_creates = [c for row in rows for c in bullets(row["body"], "Creates")]
+    for row in rows:
+        if row["kind"] in BUILDS:
+            integrator = listed if row["kind"] == "lot" else set()
+            refusals += [(row["id"], p) for p in lot_problems(row["body"], integrator, all_creates, tracked, migrations)]
+        refusals += [(row["id"], p) for p in tier_problems(row)]
+    for epic in [row["id"] for row in rows if row["kind"] == "epic"]:
+        refusals += overlaps([(row["id"], row["body"]) for row in rows if row["epic"] == epic])
+    edges, edge_refusals = session_edges(rows, filed)
+    refusals += edge_refusals + missing_edges(rows, edges)
+    cycles = session_cycles(rows, edges)
+    refusals += cycles
+    table = hot_files(rows)
+    warnings = [(row["id"], w) for row in rows if row["kind"] in BUILDS for w in entry_point_warnings(row["body"])]
+    warnings += [(owners[0], brief.warning("hot-file", "`%s` is owned by %d issues (%s); split it, or say in the plan why not"
+                                           % (entry[:80], len(owners), ", ".join(owners))))
+                 for entry, owners in table if len(owners) >= HOT]
+    return refusals, warnings, table, None if cycles else unit_order(rows, edges)
+
+
 def parse_args(args):
-    """(ref or None, standalone, the lot body files); ValueError on a usage fault."""
-    ref, standalone, files, i = None, False, [], 0
+    """(ref or None, mode, the files); ValueError on a usage fault. mode is `lots`, `standalone`, `session` or
+    `filed`, the last two with the manifest as their one file."""
+    ref, flags, files, i = None, set(), [], 0
     while i < len(args):
-        if args[i] == "--standalone":
-            standalone, i = True, i + 1
+        if args[i] in ("--standalone", "--session", "--filed"):
+            flags, i = flags | {args[i]}, i + 1
         elif args[i] == "--ref":
             if i + 1 >= len(args):
                 raise ValueError("--ref needs a commit")
@@ -368,16 +582,44 @@ def parse_args(args):
         else:
             files.append(args[i])
             i += 1
-    if not files or (standalone and len(files) != 1):
-        raise ValueError("usage: spec-audit [--ref <commit>] <lot-body.md>... | --standalone <issue-body.md>")
-    return ref, standalone, files
+    modes = {frozenset(): "lots", frozenset({"--standalone"}): "standalone", frozenset({"--session"}): "session",
+             frozenset({"--session", "--filed"}): "filed"}
+    mode = modes.get(frozenset(flags))
+    if mode is None or not files or (mode != "lots" and len(files) != 1):
+        raise ValueError("usage: spec-audit [--ref <commit>] <lot-body.md>... | --standalone <issue-body.md> | "
+                         "--session [--filed] <manifest>")
+    return ref, mode, files
+
+
+def report(refusals, warnings):
+    for name, (code, reason) in refusals:
+        print("spec-audit: %s: %s: %s" % (name, code, reason), file=sys.stderr)
+    for name, (code, reason) in warnings:
+        print("spec-audit: %s: warning %s: %s" % (name, code, reason), file=sys.stderr)
+
+
+def session_main(rows, filed, listed, tracked, migrations):
+    refusals, warnings, table, order = session_audit(rows, filed, listed, tracked, migrations)
+    report(refusals, warnings)
+    if table:
+        print("spec-audit: files owned by more than one issue (%d or more: split suggested)" % HOT)
+        for entry, owners in table:
+            print("  %s: %s" % (entry, ", ".join(owners)))
+    if order:
+        print("spec-audit: session order: %s" % ", ".join(order))
+    if refusals:
+        return 1
+    print("spec-audit: session of %d issue(s), no refusal" % len(rows))
+    return 0
 
 
 def main(args):
     global REF
     try:
-        ref, standalone, files = parse_args(args)
-        lots = [(arg, Path(arg).resolve().read_text(encoding="utf-8")) for arg in files]
+        ref, mode, files = parse_args(args)
+        standalone = mode == "standalone"
+        rows = read_manifest(files[0]) if mode in ("session", "filed") else None
+        lots = [] if rows else [(arg, Path(arg).resolve().read_text(encoding="utf-8")) for arg in files]
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True)
         os.chdir(top.stdout.strip())
         REF = resolve_ref(ref) if ref is not None else "HEAD"
@@ -396,14 +638,12 @@ def main(args):
         usage = brief.EnvError("usage", str(error))
         print("spec-audit: %s: %s" % (usage.code, usage), file=sys.stderr)
         return 2
+    if rows:
+        return session_main(rows, mode == "filed", listed, tracked, migrations)
     all_creates = [c for _, body in lots for c in bullets(body, "Creates")]
     refusals = [(name, p) for name, body in lots for p in lot_problems(body, integrator, all_creates, tracked, migrations)]
     refusals += overlaps(lots) + blocking_problems(lots) + cycle_problems(lots)
-    for name, (code, reason) in refusals:
-        print("spec-audit: %s: %s: %s" % (name, code, reason), file=sys.stderr)
-    for name, body in lots:
-        for code, reason in entry_point_warnings(body):
-            print("spec-audit: %s: warning %s: %s" % (name, code, reason), file=sys.stderr)
+    report(refusals, [(name, w) for name, body in lots for w in entry_point_warnings(body)])
     if refusals:
         return 1
     print("spec-audit: %d lot(s), no refusal" % len(lots))

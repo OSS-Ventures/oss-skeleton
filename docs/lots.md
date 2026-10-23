@@ -36,6 +36,44 @@ where saying it is cheap:
   items and are never ticked. The issue's checklist tracks what merges; lots
   track who builds what inside it.
 
+## Delivery units
+
+A lot is how a change is built; a **delivery unit** is what merges: a standalone
+issue, one pull request, or an epic, whose lots ship as one pull request. The
+`specify` skill plans the units of a whole session together: every epic and
+issue it files in one run.
+
+- **Standalone by default.** Use an epic only when merging any of its lots alone
+  would leave the default branch invalid or behaviourally incomplete in a way
+  that cannot be made inert; a dependency or a preferred order alone gives
+  standalone units.
+- **A shared seam ships first, as one standalone issue** that the units reading
+  it are blocked by.
+- **`### Blocked by` names a real seam only**: the issue reads what the other
+  creates. A human decision or a business question goes in the issue's
+  `## Questions` section, which holds it back from `maestro:go` until it is
+  answered, and is never an edge. A shared file is not an edge either: two
+  units that own it meet in the resync (`docs/maestro.md` § No file holds), and
+  inside an epic overlapping writers are combined, given to one lot, or promoted
+  to separate delivery units.
+- **Hot files.** An issue touches a file it lists under `### Owns` and does not
+  create. Standalone issues and lots are counted, never delivery units, since
+  one epic holds several lots. A file three or more issues touch is flagged in
+  the plan, with a split suggested: a warning, never a refusal, unless an
+  epic's own lots overlap, which is `owns-overlap`.
+- **The session audit runs before any GitHub write.**
+  `.github/scripts/spec-audit --session <manifest>` reads every draft body with
+  its symbolic id and epic, and checks them as one graph: each Reads resolved by
+  the tree or a Creates of the session, each `### Blocked by` edge a real seam,
+  no cycle, Owns overlap refused inside an epic only, and the reviewer tier line.
+  It prints the hot-file table and the order the units ship in. Once filed, the
+  same manifest with the issue numbers, under `--filed`, rechecks the filed
+  graph; a unit still unnumbered, or a placeholder left in a body, is
+  `session-partial`. The manifest's grammar is in the script's header.
+- **Labelled one unit at a time, in that order.** `maestro:go` is asked only for
+  a unit with no open `## Questions` whose real-seam predecessors have merged,
+  not merely been filed.
+
 ## The lot brief
 
 A lot brief carries five things — the goal, the files it owns, the files it may

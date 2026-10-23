@@ -181,8 +181,9 @@ Expected minimum reviewer tier: Opus — <reason>
 higher of the line and the tier the real diff earns in the table above: the
 line can raise it, never lower it, since it was written before the code
 existed. `spec-check` refuses a line that is not in the grammar, and an epic's
-that is not Opus (`tier-malformed`); a missing line is the filed auditor's to
-name.
+that is not Opus (`tier-malformed`); the session audit also refuses an issue
+without one (`tier-missing`, `docs/lots.md` § Delivery units), and the filed
+auditor names one missing as filed.
 
 **It is temporary.** oss-maestro will pick its own review tier from the risk
 paths of each diff, Sonnet for presentation front-end and mechanical changes,
