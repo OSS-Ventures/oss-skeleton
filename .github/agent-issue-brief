@@ -16,6 +16,7 @@ and nothing runs on import; loaded by path, as python3 -I leaves a script's dire
   problem(code, message)          a refusal as (code, message); an unknown code is a KeyError
   warning(code, message)          a warning as (code, message); an unknown code is a KeyError
   overlap(a, b)                   two owned entries claim a common file
+  reviewer_tier(body)             (Sonnet | Opus | None, why the line is malformed or None)
   task_hints(epic_body)           {issue: hint} from the epic's `## Tasks`
   listed_refs(body, repo)         every same-repository number a `## Tasks` item references
   fold(path)                      the write boundary's comparison key, from agent-write-boundary
@@ -78,6 +79,11 @@ CODES = {
     "max-children": ("human", "the epic names more lots than Maestro's maxChildren"),
     "boundary-refuses": ("human", "the write boundary refuses a lot's owned paths"),
     "project-check": ("human", "the project's own `.skeleton/project-spec-check` refuses a lot's body"),
+    "tier-missing": ("mechanical", "an issue that describes a change carries no expected minimum reviewer tier line"),
+    "blocked-by-not-seam": ("semantic", "a `### Blocked by` entry is no real seam: free text, or an issue whose Creates the body does not read"),
+    "session-dangling-ref": ("semantic", "a `### Blocked by` placeholder names no issue of the session"),
+    "session-partial": ("human", "the session is part filed: an issue unnumbered after filing, a number before it, or a placeholder left"),
+    "tier-malformed": ("mechanical", "the expected minimum reviewer tier line breaks its grammar or repeats, or an epic's is not Opus"),
     "recap-missing": ("mechanical", "a body does not open with the plain French recap"),
     "recap-malformed": ("mechanical", "the recap breaks its grammar: labels, order, budget, a heading or backtick, a lot line"),
     "usage": ("environment", "the tool was called wrongly or a body could not be read"),
@@ -95,13 +101,15 @@ CODES = {
 WARNINGS = {
     "entry-points-absent": "a lot has no `### Entry points` line",
     "entry-points-malformed": "an entry point is not `path:<symbol or section>`",
-    "open-lot-overlap": "a lot owns what another open `lot` issue owns",
+    "open-lot-overlap": "a lot owns what another open `lot` issue owns; information, the resync owns the conflict",
     "open-lots-truncated": "the open-lot list hit its limit and may be incomplete",
     "open-lots-unread": "the open-lot list could not be read, so cross-epic overlap was not checked",
     "parent-unread": "the issue's parent could not be read, so it was audited as an epic's lot, not standalone",
     "blocker-unread": "an issue a lot is Blocked by could not be read, so a cycle through it was not checked",
     "blockers-truncated": "the Blocked by walk hit its limit of issues outside the audit and may have missed a cycle",
-    "blocker-free-text": "a human or blocked lot's `### Blocked by` is free text, not `#N`",
+    "blocker-free-text": "a human or blocked lot's `### Blocked by` is free text, a question that belongs in `## Questions`",
+    "questions-open": "a body's `## Questions` section is open, which holds it back from `maestro:go`",
+    "hot-file": "three or more issues of the session own one file they do not create; a split is suggested",
     "recap-legacy": "a body in the English-then-French format, written before the recap; accepted",
 }
 
@@ -253,6 +261,33 @@ def blocked_by(body):
         else:
             other.append(value)
     return numbers, other
+
+
+# docs/standards.md § The expected minimum tier an issue carries: one line in the English detail, exactly this.
+TIER_LABEL = "Expected minimum reviewer tier"
+TIER_LINE = re.compile(r"^Expected minimum reviewer tier: (Sonnet|Opus) — (\S.*)$")
+# A line that claims to be the tier line, list marker, emphasis, case and spacing aside: held to TIER_LINE.
+TIER_CLAIM = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?[*_`\s]*expected\s+minimum\s+reviewer\s+tier", re.IGNORECASE)
+RECAP_HEADING = re.compile(r"^## Récap en français[ \t]*$")
+
+
+def reviewer_tier(body):
+    """(the tier, None) from the body's tier line, read outside the recap; (None, None) when there is none, and
+    (None, why) when a line claims to be it and is not exactly the grammar, or a second one appears."""
+    claims, in_recap = [], False
+    for line in (body or "").replace("\r", "").split("\n"):
+        if line.startswith("## "):
+            in_recap = bool(RECAP_HEADING.match(line))
+        if not in_recap and TIER_CLAIM.match(line):
+            claims.append(line)
+    if not claims:
+        return None, None
+    if len(claims) > 1:
+        return None, "the body carries %d `%s` lines; keep one" % (len(claims), TIER_LABEL)
+    match = TIER_LINE.match(claims[0].rstrip())
+    if not match:
+        return None, "`%s` is not `%s: Sonnet|Opus — <reason>`" % (claims[0].strip()[:80], TIER_LABEL)
+    return match.group(1), None
 
 
 def task_hints(epic_body):

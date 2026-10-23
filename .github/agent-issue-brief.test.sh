@@ -26,7 +26,7 @@ sys.dont_write_bytecode = True
 loader = SourceFileLoader("b", sys.argv[1])
 b = type(sys)("b")
 loader.exec_module(b)
-print(eval(sys.argv[2]))' "$BRIEF" "$1")
+print(eval(sys.argv[2]))' "$BRIEF" "$@")
 }
 
 echo "agent-issue-brief section / owned_paths"
@@ -124,6 +124,17 @@ check "blocked_by keeps free text apart from the numbers" \
     eq "$(call 'b.blocked_by("### Blocked by\n- #3 the schema\n- the owner decides the rate\n")')" "([3], ['the owner decides the rate'])"
 check "blocked_by of a body with no section is empty" eq "$(call 'b.blocked_by("## Brief\n")')" "([], [])"
 
+echo "agent-issue-brief reviewer_tier"
+check "a standalone or lot body's Sonnet line is read" eq "$(call 'b.reviewer_tier("## Brief\n\nExpected minimum reviewer tier: Sonnet — copy only\n")')" "('Sonnet', None)"
+check "an epic body's Opus line, under its plan, is read" eq "$(call 'b.reviewer_tier("## Plan\n\nExpected minimum reviewer tier: Opus — the assembled diff\n\n## Tasks\n")')" "('Opus', None)"
+check "no line is (None, None): a decision issue carries none" eq "$(call 'b.reviewer_tier("## Questions\n1. Which rate?\n")')" "(None, None)"
+for bad in 'Expected minimum reviewer tier: opus — lower case' 'Expected minimum reviewer tier: Opus - a hyphen' \
+           'Expected minimum reviewer tier: Haiku — cheaper' '- Expected minimum reviewer tier: Opus — a bullet' \
+           '**Expected minimum reviewer tier**: Opus — bold' 'Expected minimum reviewer tier: Opus —'; do
+    check "'$bad' is malformed" eq "$(call 'b.reviewer_tier("## Brief\n\n" + sys.argv[3] + "\n")[1] is not None' "$bad")" "True"
+done
+check "two lines are malformed" eq "$(call 'b.reviewer_tier("Expected minimum reviewer tier: Opus — a\nExpected minimum reviewer tier: Opus — b\n")[1] is not None')" "True"
+
 echo "agent-issue-brief the code tables"
 check "every code names a known kind and a summary" eq "$(call 'all(k in ("mechanical","semantic","human","environment") and s for k, s in b.CODES.values())')" "True"
 check "problem() returns the (code, message) pair for a known code" eq "$(call 'b.problem("no-owns", "m")')" "('no-owns', 'm')"
@@ -134,6 +145,9 @@ check "owns_problem_coded names the code of each grammar failure" \
     eq "$(call '[b.owns_problem_coded(e, set())[0] for e in ("../x", "a/./b", "a.py (n)", "a/*.py")]')" "['owns-path-unsafe', 'owns-path-component', 'owns-annotation', 'owns-glob']"
 check "…and none for an entry in the grammar" eq "$(call 'b.owns_problem_coded("src/a.py", set())')" "None"
 check "a warning code is in WARNINGS, apart from CODES" eq "$(call '"entry-points-absent" in b.WARNINGS and "entry-points-absent" not in b.CODES')" "True"
+check "open-lot-overlap is information: its description never sends a Blocked by" \
+    eq "$(call '"Blocked by" not in b.WARNINGS["open-lot-overlap"] and "resync" in b.WARNINGS["open-lot-overlap"]')" "True"
+check "blocker-free-text points the question at a Questions section" eq "$(call '"## Questions" in b.WARNINGS["blocker-free-text"]')" "True"
 check "warning() returns the pair for a known warning code and refuses an unknown one" \
     eq "$(call 'b.warning("entry-points-absent", "m")')" "('entry-points-absent', 'm')"
 

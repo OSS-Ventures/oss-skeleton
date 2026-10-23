@@ -186,8 +186,9 @@ check "the adapter says the Codex challenge is the same model family, not a seco
     grep -q 'same model family' "$ADAPTER"
 check "the adapter says the agent-existence checks do not apply under Codex" \
     grep -q 'do not apply under Codex' "$ADAPTER"
-check "the adapter's description makes the epic conditional on more than one lot" \
-    grep -q 'plus an epic when there is more than one lot' <<<"$(fm "$ADAPTER" description)"
+check "the adapter's description no longer makes every multi-lot plan an epic" \
+    none "$(grep -o 'plus an epic when there is more than one lot' <<<"$(fm "$ADAPTER" description)")"
+check "…and defaults to standalone issues" grep -q 'standalone issues by default' <<<"$(fm "$ADAPTER" description)"
 check "agent-loop.md holds the contract the AGENTS.md section points at" \
     grep -qx '## The contract a brief and a run are held to' "$LOOP"
 for h in 'A maestro:go issue is a lot brief, plus its tests' 'Before a bot pull request merges'; do
@@ -213,6 +214,65 @@ check "the skill no longer says a decision issue carries no label" none "$(grep 
 check "the skill no longer says a one-issue feature gets no label" none "$(grep -n 'gets neither' "$SKILL")"
 check "the Codex adapter sets the same four labels unasked" grep -q '`epic`, `lot`, `standalone` and `decision` are the only labels set unasked' "$ADAPTER"
 check "…and still applies maestro:go only on the human's yes (must remain)" grep -q 'maestro:go. is applied only on the human' "$ADAPTER"
+
+echo "specify: Blocked by names a real seam, never a decision or a shared file"
+for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$AGENTS/oss-spec-auditor.md" "$AGENTS/oss-spec-filed-auditor.md"; do
+    rel=${f#"$ROOT"/}
+    check "$rel: a question goes in a Questions section" grep -q '`## Questions`' "$f"
+    check "$rel: never advises a decision issue as a blocker" \
+        none "$(grep -n -i -E 'blocked by a decision issue|decision issue is the better blocker|is a decision issue, not a free-text blocker' <<<"$(flat "$f")")"
+done
+check "the skill's owns-overlap repair never orders the two lots" \
+    none "$(grep -n '^| `owns-overlap`' "$SKILL" | grep -i 'blocked by it')"
+check "…and still offers to combine them (must remain)" grep -q '^| `owns-overlap` | semantic | Combine' "$SKILL"
+check "the skill's warnings paragraph never proposes a Blocked by for an open-lot overlap" \
+    none "$(grep -n 'propose a `### Blocked by` on the owner' "$SKILL")"
+check "the planner never blocks a second writer of a file on its owner" \
+    none "$(grep -n -i 'blocked by the owner' <<<"$(flat "$AGENTS/oss-spec-planner.md")")"
+check "the planner's template has a Questions section" grep -q '^## Questions$' <<<"$TEMPLATE"
+check "the template's Blocked by names an issue whose Creates the lot reads" \
+    grep -q 'whose Creates this lot reads' <<<"$TEMPLATE"
+
+echo "specify: a running ticket is cancelled and relaunched, never followed up"
+for f in "$SKILL" "$ROOT/.agents/skills/specify/SKILL.md" "$ROOT/docs/maestro.md"; do
+    rel=${f#"$ROOT"/}
+    check "$rel: no follow-up issue for a running ticket" none "$(grep -n -i 'file a follow-up' "$f")"
+    check "$rel: names the relaunch preflight" grep -q 'issue-edit --relaunch' "$f"
+done
+check "the skill's relaunch closes the pull request and relabels only on the human's go" \
+    grep -q 'close its pull request unmerged.*relabel on the human.s go' "$SKILL"
+
+echo "specify: the expected minimum reviewer tier, per issue"
+check "the lot template carries the tier line" grep -q '^Expected minimum reviewer tier: <Sonnet or Opus> — ' <<<"$TEMPLATE"
+check "the planner says an epic's tier is always Opus and a decision issue has none" \
+    grep -q "an epic's always Opus; a decision issue carries none" <<<"$(flat "$AGENTS/oss-spec-planner.md")"
+check "the skill files the epic with an Opus line" grep -q '`Expected minimum reviewer tier: Opus — <why>`' "$SKILL"
+check "the filed auditor checks the line's presence and grammar" \
+    grep -q 'Every issue that describes a change carries its tier line' "$AGENTS/oss-spec-filed-auditor.md"
+check "docs/standards.md owns the rule: the higher of the line and the diff's tier" \
+    grep -q 'the higher of the line and the tier the real diff earns' <<<"$(flat "$ROOT/docs/standards.md")"
+
+echo "specify: delivery units, the session audit and the order of the labels"
+RULE='Use an epic only when merging any of its lots alone would leave the default branch invalid or behaviourally incomplete in a way that cannot be made inert; a dependency or a preferred order alone gives standalone units.'
+for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$ROOT/docs/lots.md"; do
+    check "${f#"$ROOT"/} states the operational definition of an epic" grep -qF "$RULE" <<<"$(flat "$f")"
+done
+check "docs/agent-loop.md states it too" grep -qF 'and an epic only when merging any of its lots alone would leave the default branch invalid or behaviourally incomplete in a way that cannot be made inert' <<<"$(flat "$LOOP")"
+check "docs/agent-loop.md no longer says a multi-PR plan is an epic" \
+    none "$(grep -n 'several pull requests is an epic' <<<"$(flat "$LOOP")")"
+check "the shared seam ships first, as one standalone issue" grep -q 'A shared seam ships first, as one standalone issue' "$SKILL"
+check "the skill runs the session audit before the first issue is created" \
+    grep -q 'Pre-audit every body before the first `gh issue create`.*spec-audit --ref <default-branch-head> --session <manifest>' "$SKILL"
+check "…rechecks the filed graph once the numbers exist" grep -q 'spec-audit --ref <default-branch-head> --session --filed <manifest>' "$SKILL"
+check "…recomputes it after the repairs, before any maestro:go question" \
+    grep -q 'recompute the session audit once more.*before any `maestro:go` question' "$SKILL"
+check "a failed write stops the filing and reports what was filed" grep -q 'If any create or edit fails, stop' "$SKILL"
+check "maestro:go is asked per unit, in order, only once its predecessors merged" \
+    grep -q 'Ask per delivery unit, in the order the audit printed.*already \*\*merged\*\*, not merely filed' "$SKILL"
+check "…and never for a unit with an open Questions section" grep -q 'no open `## Questions`' "$SKILL"
+check "the auditor checks delivery units and hot files across the whole session" \
+    grep -q 'Check the whole session: every epic and issue of the run' "$AGENTS/oss-spec-auditor.md"
+check "the planner tables hot files and flags three or more" grep -q 'one owned by three or more is flagged' <<<"$(flat "$AGENTS/oss-spec-planner.md")"
 
 echo
 echo "specify: $PASS passed, $FAIL failed"

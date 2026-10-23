@@ -60,6 +60,8 @@ steps:
     if_reproduction: { model: claude-opus-5-5, effort: xhigh }
   review:  { machine: e2-standard-4, model: claude-opus-5-5, effort: xhigh, max_turns: 150 }
   referee: { machine: e2-standard-4, model: claude-opus-5-5, effort: xhigh, max_turns: 300 }
+  # Merges a conflicting change onto the base (conflicts: resolve, below).
+  resolve: { machine: e2-standard-4, model: claude-opus-5-5, effort: xhigh, max_turns: 300 }
   # Optional: the finding severities the referee settles, the rest deferred in
   # the synthesis; unset, it gets them all. E.g. handle: [must, should]
   gate:    { machine: "<machine type for make all, e.g. c3d-standard-16>" }
@@ -157,6 +159,14 @@ caps:
 
 cross_family_review:
   enabled: false
+
+# Joyd's decision: no issue waits for the files of another open Maestro PR. Two
+# PRs on one file meet in the resync, which steps.resolve runs; it exists only
+# under conflicts: resolve. The rollback criteria are docs/maestro.md
+# § No file holds.
+conflicts: resolve
+merge:
+  hold_files: false
 
 # Optional: where the How-to-test parser Maestro's implement and review prompts
 # name reads from, a literal relative file as an Owns path, never a directory;

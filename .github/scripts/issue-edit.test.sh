@@ -23,14 +23,19 @@ FIX=$TMP/fix; BIN=$TMP/bin
 mkdir -p "$BIN"
 cat > "$BIN/gh" <<'GH'
 #!/usr/bin/env bash
-# Fake gh: `issue list` prints $FIX/running.json (default []); `api .../issues/N/parent` prints
+# Fake gh: `issue list` prints $FIX/running.json (default []), or $FIX/epics.json for `--label epic`; `api .../issues/N/parent` prints
 # $FIX/N.parent, a 404 without it, and fails on $FIX/N.parent-err; $FIX/list-err fails the list;
-# `issue edit` succeeds. Every call goes to $FIX/calls.log.
+# `issue edit` succeeds; `issue view N` prints $FIX/N.view (default no label, no comment);
+# `pr list` prints $FIX/prs.json (default []) and fails on $FIX/prs-err. Every call goes to $FIX/calls.log.
 echo "$*" >> "$FIX/calls.log"
 case "$1 $2" in
   "issue list") [ -e "$FIX/list-err" ] && { echo "gh: boom" >&2; exit 1; }
-    cat "$FIX/running.json" 2>/dev/null || echo '[]' ;;
+    case "$*" in *"--label epic"*) cat "$FIX/epics.json" 2>/dev/null || echo '[]' ;;
+      *) cat "$FIX/running.json" 2>/dev/null || echo '[]' ;; esac ;;
   "issue edit") exit 0 ;;
+  "issue view") cat "$FIX/$3.view" 2>/dev/null || echo '{"labels":[],"comments":[]}' ;;
+  "pr list") [ -e "$FIX/prs-err" ] && { echo "gh: pr boom" >&2; exit 1; }
+    cat "$FIX/prs.json" 2>/dev/null || echo '[]' ;;
   "repo view") echo "acme/widgets" ;;
   "api "*) n=$(printf '%s' "$2" | sed -n 's#.*/issues/\([0-9]*\)/parent$#\1#p')
     [ -e "$FIX/$n.parent-err" ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
@@ -143,6 +148,63 @@ check "a parent answer that is not JSON: exit 2" [ "$CODE" = 2 ]
 mkdir -p "$TMP/nogh"; ln -s "$(command -v python3)" "$TMP/nogh/python3"
 reset; OUT=$(PATH="$TMP/nogh" "$EDIT" 12 --add-label x 2>&1); CODE=$?
 check "gh cannot run: exit 2, not 1" [ "$CODE" = 2 ]
+
+echo "issue-edit --relaunch: cancel and relaunch a running ticket"
+# status <n> <headline>...: the issue's Maestro status comments, oldest first, each as Maestro writes it.
+status() {
+    local n=$1; shift
+    python3 -c 'import json,sys
+print(json.dumps({"labels": [], "comments": [{"body": "**Maestro** run `p-%s-%d`\n\n%s\n\nLogs: x" % (sys.argv[1], i, h)}
+      for i, h in enumerate(sys.argv[2:], 1)]}))' "$n" "$@" > "$FIX/$n.view"
+}
+maestro_pr() {  # <pr> <closes>: an open pull request on a maestro/ branch closing that issue
+    printf '[{"number":%s,"headRefName":"maestro/p-%s-1","body":"Work.\\n\\n---\\n\\nCloses #%s\\n"}]' "$1" "$2" "$2" > "$FIX/prs.json"
+}
+reset; run --relaunch 12 --body-file b.md
+check "no run, no PR, no status comment (a stop that produced nothing): the edit goes through" edited "12 --body-file b.md"
+check "  …saying the relabel needs the human's go" has "needs the human's go"
+reset; status 12 '**Stopped** by `/maestro stop`.'; run --relaunch 12 --body-file b.md
+check "a run stopped, with no PR: the edit goes through (must remain allowed)" edited "12 --body-file b.md"
+reset; status 12 '**Running.** This comment is rewritten as the run moves on.'; run --relaunch 12 --body-file b.md
+check "the run is still live (the stop has not reached it): refused" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+check "  …saying the run is not released yet" has "not released"
+reset; status 12 '**Running.** This comment is rewritten as the run moves on.' '**Stopped** by `/maestro stop`.'; run --relaunch 12 --body-file b.md
+check "only the newest status comment counts: a stopped later run lets the edit through" edited "12 --body-file b.md"
+reset; status 12 '**Stopped** by `/maestro stop`.'; maestro_pr 77 12; run --relaunch 12 --body-file b.md
+check "the label is gone but its Maestro PR is still open: refused" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+check "  …naming the PR to close" has "#77"
+reset; maestro_pr 77 120; run --relaunch 12 --body-file b.md
+check "an open Maestro PR closing #120, not #12: the edit goes through" edited "12 --body-file b.md"
+reset; printf '[{"number":78,"headRefName":"feat/x","body":"Closes #12\\n"}]' > "$FIX/prs.json"; run --relaunch 12 --body-file b.md
+check "an open PR closing #12 from a branch that is not Maestro's: the edit goes through" edited "12 --body-file b.md"
+reset; echo '{"labels":[{"name":"maestro:pr-open"}],"comments":[]}' > "$FIX/12.view"; run --relaunch 12 --body-file b.md
+check "maestro:pr-open still on the issue: refused" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+reset; echo '{"number":10,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/12.parent"
+status 10 '**Running.** This comment is rewritten as the run moves on.'; run --relaunch 12 --body-file b.md
+check "a lot whose epic's run is still live: refused" [ "$CODE" = 1 ]
+check "  …naming the epic" has "#10"
+reset; echo '{"number":10,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/12.parent"; maestro_pr 77 10; run --relaunch 12 --body-file b.md
+check "a lot's epic still has an open Maestro PR that closes only the epic: refused" [ "$CODE" = 1 ]
+check "  …naming the epic's PR" has "#77"
+check "  …and nothing edited" not_edited
+reset; echo '{"number":10,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/12.parent"; run --relaunch 12 --body-file b.md
+check "a lot whose epic has no open PR: the edit goes through (must remain allowed)" edited "12 --body-file b.md"
+reset; echo '[{"number":10,"body":"## Tasks\n- [ ] #12 the lot\n"}]' > "$FIX/epics.json"
+status 10 '**Running.** This comment is rewritten as the run moves on.'; run --relaunch 12 --body-file b.md
+check "a lot linked to its epic only by the epic's task list: the epic's live run refuses the edit" [ "$CODE" = 1 ]
+check "  …naming the epic" has "#10"
+reset; echo '[{"number":10,"body":"## Tasks\n- [ ] #13 another lot\n"}]' > "$FIX/epics.json"
+status 10 '**Running.** This comment is rewritten as the run moves on.'; run --relaunch 12 --body-file b.md
+check "an epic whose task list does not name the lot is no business of the edit (must remain allowed)" edited "12 --body-file b.md"
+reset; echo '[{"number":12,"body":""}]' > "$FIX/running.json"; run --relaunch 12 --body-file b.md
+check "maestro:go still on the issue: refused as before" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+reset; : > "$FIX/prs-err"; run --relaunch 12 --body-file b.md
+check "the pull requests cannot be read: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; run --relaunch; check "--relaunch with no number: usage, exit 2" [ "$CODE" = 2 ]
 
 reset; run; check "no argument: usage, exit 2" [ "$CODE" = 2 ]
 reset; run abc; check "a non-number: usage, exit 2" [ "$CODE" = 2 ]

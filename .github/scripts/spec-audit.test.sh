@@ -520,5 +520,177 @@ check "no argument is a usage error" eq "$RC" 2
 OUT=$(cd "$REPO" && "$AUDIT" "$BODIES/none.md" 2>&1); RC=$?
 check "an unreadable body is a usage error" eq "$RC" 2
 
+echo "spec-audit --session: every draft of a session, as one graph"
+SES=$TMP/session; OPUS='Expected minimum reviewer tier: Opus — a seam others read'
+SONNET='Expected minimum reviewer tier: Sonnet — mechanical'
+# sbody <id> <owns> <reads> <creates> <blocked by> [tier line]: a session body, in $SES/<id>.md.
+sbody() {
+    mkdir -p "$SES"
+    printf '## Brief\n\n%s\n\n### Owns\n%s\n\n### Reads\n%s\n\n### Creates\n%s\n\n### Blocked by\n%s\n' \
+        "${6-$SONNET}" "$2" "$3" "$4" "${5:-- none}" > "$SES/$1.md"
+}
+ebody() { mkdir -p "$SES"; printf '## Plan\n\n%s\n\n## Tasks\n' "${2-$OPUS}" > "$SES/$1.md"; }  # <id> [tier line]
+manifest() { mkdir -p "$SES"; printf '# id kind epic body\n' > "$SES/m.txt"; printf '%s\n' "$@" >> "$SES/m.txt"; }
+srun() { OUT=$(cd "$REPO" && "$AUDIT" --session "$SES/m.txt" "$@" 2>&1); RC=$?; }
+
+repo; put src/old.py x; commit; rm -rf "$SES"
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/old.py' '- src/shared.py' '' '- LOT-seam'
+manifest 'seam standalone - seam.md' 'user standalone - user.md'
+srun
+check "a standalone reading what the seam issue creates, blocked by it, passes" eq "$RC" 0
+check "…the order puts the seam first" has "session order: seam, user"
+check "…and reports the session" has "session of 2 issue(s), no refusal"
+run --standalone "$SES/user.md"
+check "…where the same body audited alone could not resolve its Reads" has "reads-missing"
+sbody user '- src/old.py' '- src/shared.py' '' ''; srun
+check "reading what another unit creates without being blocked by it is refused" has "user: reads-needs-blocked-by: "
+sbody user '- src/old.py' '- src/shared.py' '' '- LOT-nope'; srun
+check "a placeholder naming no issue of the session is refused" has "user: session-dangling-ref: .*LOT-nope"
+sbody other '- src/other.py' '' '- src/other.py' ''
+sbody user '- src/old.py' '- src/shared.py' '' $'- LOT-seam\n- LOT-other'
+manifest 'seam standalone - seam.md' 'other standalone - other.md' 'user standalone - user.md'; srun
+check "an edge to an issue whose Creates the body does not read is refused" has "user: blocked-by-not-seam: .*LOT-other"
+printf '## Questions\n1. Which rate? — the owner\n' > "$SES/dec.md"
+sbody user '- src/old.py' '- src/shared.py' '' $'- LOT-seam\n- LOT-dec'
+manifest 'seam standalone - seam.md' 'dec decision - dec.md' 'user standalone - user.md'; srun
+check "an edge to a decision is refused: a decision is no dependency" has "user: blocked-by-not-seam: .*LOT-dec"
+check "…and a decision issue needs no tier line (must remain allowed)" lacks "dec: tier-"
+sbody user '- src/old.py' '- src/shared.py' '' $'- LOT-seam\n- the owner picks the rate'; srun
+check "a free-text blocker is refused: it is a question" has "user: blocked-by-not-seam: .*## Questions"
+
+echo "spec-audit --session: cycles, inside a unit and across units"
+sbody a '- src/a.py' '- src/b.py' '- src/a.py' '- LOT-b'
+sbody b '- src/b.py' '- src/a.py' '- src/b.py' '- LOT-a'
+manifest 'a standalone - a.md' 'b standalone - b.md'; srun
+check "two standalone issues blocking each other are a cycle" has "blocked-by-cycle"
+check "…and no order is printed" lacks "session order"
+ebody e
+sbody l1 '- src/l1.py' '- src/s.py' '- src/l1.py' '- LOT-s'
+sbody l2 '- src/l2.py' '' '- src/l2.py' ''
+sbody s '- src/s.py' '- src/l2.py' '- src/s.py' '- LOT-l2'
+manifest 'e epic - e.md' 'l1 lot e l1.md' 'l2 lot e l2.md' 's standalone - s.md'; srun
+check "an epic's lot waiting on a standalone that waits on another lot of the epic is a cycle of units" has "blocked-by-cycle: .*e"
+sbody l1 '- src/l1.py' '- src/l2.py' '- src/l1.py' '- LOT-l2'
+sbody s '- src/s.py' '' '- src/s.py' ''
+srun
+check "the same epic with its lots in order passes (must remain allowed)" eq "$RC" 0
+
+echo "spec-audit --session: Owns overlap is refused inside an epic only"
+sbody x1 '- src/old.py' '' '' ''; sbody x2 '- src/old.py' '' '' ''
+manifest 'x1 standalone - x1.md' 'x2 standalone - x2.md'; srun
+check "two standalone issues owning one file pass: the resync owns the conflict" eq "$RC" 0
+check "…and the file is in the table" has "src/old.py: x1, x2"
+check "…below the hot threshold, with no warning" lacks "hot-file"
+ebody e; ebody f
+manifest 'e epic - e.md' 'x1 lot e x1.md' 'f epic - f.md' 'x2 lot f x2.md'; srun
+check "two lots of two epics owning one file pass" eq "$RC" 0
+manifest 'e epic - e.md' 'x1 lot e x1.md' 'x2 lot e x2.md'; srun
+check "two lots of one epic owning one file are refused" has "owns-overlap"
+sbody x3 '- src/old.py' '' '' ''
+manifest 'x1 standalone - x1.md' 'x2 standalone - x2.md' 'e epic - e.md' 'x3 lot e x3.md'; srun
+check "a file three issues own is a hot-file warning naming them" has "warning hot-file: .*src/old.py.*x1, x2, x3"
+check "…which never refuses" eq "$RC" 0
+sbody x3 '- src/new.py' '' '- src/new.py' ''; sbody x4 '- src/new.py' '' '- src/new.py' ''
+manifest 'x3 standalone - x3.md' 'x4 standalone - x4.md'; srun
+check "a file issues create is not touched: no table entry for it" lacks "src/new.py:"
+
+echo "spec-audit --session: the reviewer tier line"
+sbody t '- src/old.py' '' '' '' ''
+manifest 't standalone - t.md'; srun
+check "an issue with no tier line is refused" has "t: tier-missing: "
+sbody t '- src/old.py' '' '' '' 'Expected minimum reviewer tier: opus - lower case'; srun
+check "a line out of the grammar is refused" has "t: tier-malformed: "
+sbody t '- src/old.py' '' '' '' "$OPUS"; srun
+check "an Opus line passes" eq "$RC" 0
+ebody e "$SONNET"; sbody t '- src/old.py' '' '' ''
+manifest 'e epic - e.md' 't lot e t.md'; srun
+check "an epic whose tier is not Opus is refused" has "e: tier-malformed: .*Opus"
+
+echo "spec-audit --session: the filed graph, after the issues exist"
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/old.py' '- src/shared.py' '' '- #11'
+manifest '#11 standalone - seam.md' '#12 standalone - user.md'; srun --filed
+check "the filed manifest, every id a number, passes" eq "$RC" 0
+manifest '#11 standalone - seam.md' 'user standalone - user.md'; srun --filed
+check "an issue still unnumbered after filing is session-partial" has "user: session-partial: "
+sbody user '- src/old.py' '- src/shared.py' '' '- LOT-seam'
+manifest '#11 standalone - seam.md' '#12 standalone - user.md'; srun --filed
+check "a placeholder that survives the filing is session-partial" has "#12: session-partial: .*LOT-seam"
+manifest '#11 standalone - seam.md' 'user standalone - user.md'; srun
+check "a draft manifest with a filed issue in it is session-partial too" has "#11: session-partial: "
+
+echo "spec-audit --session: what review of the first build found"
+repo; put src/old.py x; put src/feat/a.py x; commit; rm -rf "$SES"
+ebody e
+sbody l1 '- src/l1.py' '' '- src/l1.py' ''
+sbody l2 '- src/old.py' '- src/l1.py' '' '- LOT-e'
+manifest 'e epic - e.md' 'l1 lot e l1.md' 'l2 lot e l2.md'; srun
+check "a lot blocked by its own epic is refused: the order between siblings is lost" has "l2: blocked-by-not-seam: .*own epic"
+sbody l2 '- src/old.py' '- src/l1.py' '' '- LOT-l1'; srun
+check "…the same lot blocked by the sibling that creates what it reads passes (must remain allowed)" eq "$RC" 0
+ebody e2; sbody m '- src/old.py' '- src/l1.py' '' '- LOT-e'
+manifest 'e epic - e.md' 'l1 lot e l1.md' 'l2 lot e l2.md' 'e2 epic - e2.md' 'm lot e2 m.md'; srun
+check "a lot of another epic blocked by the epic that ships what it reads passes" eq "$RC" 0
+manifest 'e epic - e.md'; srun
+check "an epic that no lot names is a usage error, not a quiet pass" eq "$RC" 2
+check "…naming it" has "no lot"
+manifest 'e epic - e.md' 'l1 lot e l1.md'; srun
+check "an epic with a lot passes the manifest check" eq "$RC" 0
+rm -rf "$SES"; ebody e
+sbody h1 '- src/feat/' '' '- src/feat/new.py' ''
+sbody h2 '- src/feat/a.py' '' '' ''
+sbody h3 '- src/feat/a.py' '' '' ''
+manifest 'h1 standalone - h1.md' 'h2 standalone - h2.md' 'h3 standalone - h3.md'; srun
+check "a directory an issue owns counts toward a hot file even when the issue creates a file in it" has "src/feat/a.py: h1, h2, h3"
+check "…and warns at three owners" has "warning hot-file: .*3 issues"
+rm -rf "$SES"; ebody e
+sbody s '- src/shared.py' '' '- src/shared.py' ''
+sbody m '- src/old.py' '- src/shared.py' '' '- LOT-s'
+printf '## Plan\n\n%s\n\n## Tasks\n\n### Blocked by\n- LOT-s\n' "$OPUS" > "$SES/e.md"
+manifest 's standalone - s.md' 'e epic - e.md' 'm lot e m.md'; srun
+check "an epic blocked by the issue its lots read from passes: the edge is a seam" eq "$RC" 0
+check "…and the seam ships first" has "session order: s, e"
+rm -rf "$SES"
+printf '## Questions\n1. Which rate? — the owner\n' > /dev/null
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/old.py' '- src/shared.py' '' '- LOT-seam'
+mkdir -p "$SES"; printf '## Questions\n1. Which rate? — the owner\n' > "$SES/dec.md"
+manifest 'seam standalone - seam.md' 'dec decision - dec.md' 'user standalone - user.md'; srun
+check "a decision issue is not a delivery unit: the order leaves it out" has "session order: seam, user$"
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/old.py' '- src/shared.py' '' '- #11'
+printf '\nSee LOT-seam for the seam.\n' >> "$SES/user.md"
+manifest '#11 standalone - seam.md' '#12 standalone - user.md'; srun --filed
+check "a placeholder left in the prose of a filed body is session-partial" has "#12: session-partial: .*LOT-seam"
+sbody user '- src/old.py' '- src/shared.py' '' '- #11'; srun --filed
+check "…and the same body without it passes (must remain allowed)" eq "$RC" 0
+
+echo "spec-audit --session: a decision is no producer and no edge, an epic body creates nothing"
+rm -rf "$SES"
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/old.py' '- src/dec.py' '' '- LOT-dec'
+mkdir -p "$SES"; printf '## Questions\n1. Which rate? — the owner\n\n### Creates\n- src/dec.py\n' > "$SES/dec.md"
+manifest 'seam standalone - seam.md' 'dec decision - dec.md' 'user standalone - user.md'; srun
+check "an edge to a decision that lists a Creates is refused" has "user: blocked-by-not-seam: .*decision"
+check "…with exit 1, never an uncaught exception" eq "$RC" 1
+sbody user '- src/old.py' '- src/shared.py' '' '- LOT-seam'; srun
+check "the same session without that edge passes (must remain allowed)" eq "$RC" 0
+rm -rf "$SES"
+sbody lx '- src/old.py' '- src/ghost.py' '' ''
+mkdir -p "$SES"; printf '## Plan\n\n%s\n\n### Creates\n- src/ghost.py\n\n## Tasks\n' "$OPUS" > "$SES/ex.md"
+manifest 'ex epic - ex.md' 'lx lot ex lx.md'; srun
+check "an epic body's own Creates is no producer: the Reads of it stays unresolved" has "lx: reads-missing"
+
+echo "spec-audit --session: the manifest"
+manifest 'a widget - a.md'; srun
+check "an unknown kind is a usage error" eq "$RC" 2
+manifest 'a lot nope a.md'; srun
+check "a lot naming no epic row is a usage error" eq "$RC" 2
+manifest 'a standalone - a.md' 'a standalone - a.md'; srun
+check "an id twice is a usage error" eq "$RC" 2
+OUT=$(cd "$REPO" && "$AUDIT" --session "$SES/m.txt" "$BODIES/a.md" 2>&1); RC=$?
+check "--session with body files beside it is a usage error" eq "$RC" 2
+
 echo "spec-audit: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

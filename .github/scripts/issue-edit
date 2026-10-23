@@ -5,13 +5,22 @@ landed, so an edit made during the run is never read and only makes the issue di
   issue-edit <n> [gh issue edit args...]   edit #n, unless a run holds it
   issue-edit --check <n>...                exit 0 when no run holds any of them; gate a sub-issue add or
                                            remove on it, epic and lot both
+  issue-edit --relaunch <n> [gh args...]   edit a ticket a run was building, once the run is released:
+                                           the cancel and relaunch of docs/maestro.md
 
 A run holds #n when an open issue carrying `maestro:go` is #n itself, #n's parent in this repository
 (sub-issues API), or an epic whose `## Tasks` references #n (agent-issue-brief's listed_refs or task_hints). Every bare
 number or this repository's issue URL among the gh arguments is checked too, since `gh issue edit` takes
 several; `-R`/`--repo` and another repository's URL are refused, the lookups reading this repository
 only. Exit 1 refused, 2 usage or gh error: a lookup that fails refuses, never reads as "no run". Stdlib
-only."""
+only.
+
+--relaunch refuses too, on top of that, while #n, its parent or an open `epic` whose `## Tasks` lists #n carries
+`maestro:pr-open`, while the newest Maestro status comment on any of them still reads `**Running.**` (the stop has not reached the run, so it is not
+released), or while an open pull request on a `maestro/` branch says `Closes` for any of them: the label can be gone
+while that pull request is still open, and putting `maestro:go` back then would retry the old run, never
+build the edit. The status comment is matched by its text, which anyone can write: a forged one can only
+let an edit through that a human then reviews before the relabel."""
 import importlib.machinery
 import importlib.util
 import json
@@ -29,6 +38,14 @@ LIST_CAP = 1000
 PROCEDURE = ("wait for the run to end (Maestro takes the label off once its pull request exists), or stop it "
              "with a `/maestro stop` comment; a run refused as not ready keeps the label: take it off, edit, "
              "then put it back")
+
+
+PR_OPEN = "maestro:pr-open"
+# A Maestro status comment opens with this line; its next non-blank line is the run's headline.
+STATUS_HEAD = re.compile(r"^\*\*Maestro\*\* run `[^`\n]+`")
+LIVE = "**Running.**"
+RELAUNCH = ("/maestro stop, wait for the status comment to read **Stopped**, close the run's pull request "
+            "unmerged, take maestro:go off, then edit")
 
 
 class GhError(Exception):
@@ -97,6 +114,55 @@ def refusals(numbers):
             for n, h in found if h is not None]
 
 
+def newest_headline(view):
+    """The headline of the newest Maestro status comment in an `issue view --json comments` answer, or None."""
+    status = [c.get("body") or "" for c in view.get("comments") or [] if STATUS_HEAD.match(c.get("body") or "")]
+    if not status:
+        return None
+    return next((line.strip() for line in status[-1].splitlines()[1:] if line.strip()), "")
+
+
+def open_maestro_prs(number):
+    """The open pull requests on a `maestro/` branch whose body closes #number, as Maestro words it."""
+    rows = json.loads(gh("pr", "list", "--state", "open", "--limit", str(LIST_CAP),
+                         "--json", "number,headRefName,body"))
+    if len(rows) >= LIST_CAP:
+        raise ValueError("%d or more open pull requests, past what one listing reads" % LIST_CAP)
+    closes = re.compile(r"^\s*closes #%d\b" % number, re.IGNORECASE | re.MULTILINE)
+    return [row["number"] for row in rows
+            if str(row.get("headRefName") or "").startswith("maestro/") and closes.search(row.get("body") or "")]
+
+
+def listing_epics(number, repo):
+    """The open epics (the label `/specify` sets) whose task list names #number: the link a lot has when sub-issue
+    linking was refused and the checklist stands in for it."""
+    rows = json.loads(gh("issue", "list", "--state", "open", "--label", "epic", "--limit", str(LIST_CAP),
+                         "--json", "number,body"))
+    if len(rows) >= LIST_CAP:
+        raise ValueError("%d or more open epics, past what one listing reads" % LIST_CAP)
+    return [row["number"] for row in rows
+            if number in brief.listed_refs(row.get("body") or "", repo)[0] or number in brief.task_hints(row.get("body") or "")]
+
+
+def relaunch_refusals(number):
+    """Why the run that was building #number is not released yet, one line each; none when it is."""
+    repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+    up = parent(number, repo)
+    owners = list(dict.fromkeys(([up] if up is not None else []) + listing_epics(number, repo)))
+    found = []
+    for n in [number] + owners:
+        view = json.loads(gh("issue", "view", str(n), "--json", "labels,comments"))
+        if PR_OPEN in {label.get("name") for label in view.get("labels") or []}:
+            found.append("#%d still carries %s: wait for Maestro to take it off once the pull request is "
+                         "closed" % (n, PR_OPEN))
+        headline = newest_headline(view)
+        if headline is not None and headline.startswith(LIVE):
+            found.append("the run on #%d is not released: its status comment still reads %s" % (n, LIVE))
+    found += ["Maestro's pull request #%d, which closes #%d, is still open: close it unmerged first" % (pr, n)
+              for n in [number] + owners for pr in open_maestro_prs(n)]
+    return ["issue-edit: refused: %s; %s" % (why, RELAUNCH) for why in found]
+
+
 ISSUE_PATH = re.compile(r"/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:[/?#]|$)")
 
 
@@ -135,7 +201,9 @@ def passed_through(args):
 
 
 def main(argv):
-    check = argv[:1] == ["--check"]
+    relaunch = argv[:1] == ["--relaunch"]
+    argv = argv[1:] if relaunch else argv
+    check = argv[:1] == ["--check"] and not relaunch
     numbers = argv[1:] if check else argv[:1]
     if not numbers or not all(a.isdigit() for a in numbers):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
@@ -152,7 +220,9 @@ def main(argv):
                       "repository per call", file=sys.stderr)
                 return 1
         refused = refusals([int(n) for n in numbers] + [n for _where, n in extra])
-    except (GhError, OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+        if relaunch and not refused:
+            refused = relaunch_refusals(int(numbers[0]))
+    except (GhError, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         print("issue-edit: could not tell whether a Maestro run holds the issue, so nothing was edited: %s"
               % exc, file=sys.stderr)
         return 2
@@ -160,6 +230,10 @@ def main(argv):
         print(line, file=sys.stderr)
     if refused or check:
         return 1 if refused else 0
+    if relaunch:
+        print("issue-edit: the run on #%s is released and no pull request of it is open; after the edit, "
+              "re-audit (make spec-check), and the relabel with maestro:go needs the human's go" % numbers[0],
+              file=sys.stderr)
     os.execvp("gh", ["gh", "issue", "edit", numbers[0], *argv[1:]])
 
 

@@ -1,6 +1,6 @@
 ---
 name: specify
-description: Turn a feature idea into a challenged, audited plan and then into GitHub issues — one epic issue carrying the plan and its seams, and one issue per lot carrying that lot's brief in the format Maestro accepts. Brainstorm with the human one question at a time, settle every open decision with them, have a planner agent write the plan in lots (AGENTS.md § Spec), have Codex challenge it, have a fresh auditor agent check nothing was forgotten, file the issues, audit them as filed, run the filing audit and repair what it refuses, and ask whether to label them `maestro:go`. Use when the user types /specify or asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
+description: Turn a feature idea into a challenged, audited plan and then into GitHub issues — standalone issues by default, a shared seam first, and an epic with one issue per lot only where its lots cannot merge alone, each brief in the format Maestro accepts. Brainstorm with the human one question at a time, settle every open decision with them, have a planner agent write the plan in lots (AGENTS.md § Spec), have Codex challenge it, have a fresh auditor agent check nothing was forgotten, file the issues, audit them as filed, run the filing audit and repair what it refuses, and ask whether to label them `maestro:go`. Use when the user types /specify or asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
 ---
 
 # Specify
@@ -9,7 +9,7 @@ From an idea to issues an agent can build. **Nothing is created on GitHub before
 
 Read `AGENTS.md` first — § Spec (when an issue is owed, the task checklist, the lot rules) and § Plan challenge are the rules this skill applies, not restates; so are the lot brief (`docs/lots.md` § The lot brief) and the contract Maestro holds a brief to (`docs/agent-loop.md` § The contract a brief and a run are held to). Where they disagree with this file, they win.
 
-**What a run guarantees, and what it never does.** The filing is refused before the first issue exists when two lots own a common file, which Maestro would refuse too, or when a brief names a file or an `exists:` symbol the default branch lacks (`.github/scripts/spec-audit`). Repairs are automatic only where the fix preserves the plan's meaning; anything else goes to the human in one batch. Every decision in the plan was already the human's while brainstorming, so filing needs no second sign-off; `maestro:go` does, because it spends model time on the body as it stands, and this skill never applies it unasked. `make spec-check` on the epic also runs the project's own `.skeleton/project-spec-check` on every lot body.
+**What a run guarantees, and what it never does.** The filing is refused before the first issue exists when two lots of one epic own a common file, which Maestro would refuse too, when a brief names a file or an `exists:` symbol neither the default branch nor another issue of the session has, or when a `### Blocked by` is not a real seam or closes a cycle (`.github/scripts/spec-audit --session`, over every issue of the run at once). Repairs are automatic only where the fix preserves the plan's meaning; anything else goes to the human in one batch. Every decision in the plan was already the human's while brainstorming, so filing needs no second sign-off; `maestro:go` does, because it spends model time on the body as it stands, and this skill never applies it unasked. `make spec-check` on the epic also runs the project's own `.skeleton/project-spec-check` on every lot body.
 
 The skill belongs to no project: everything a project decides is read at run time (step 0) and passed to the agents inline.
 
@@ -69,7 +69,7 @@ Keep a **decision ledger**, and show it back whenever it grows:
 | # | Decision | Chosen | Rejected, and why |
 | - | -------- | ------ | ----------------- |
 
-A decision the human has not made yet stays **open**, and says who can close it. Open decisions are allowed in the final plan: they block only the lots that depend on them, never the whole feature. Stop brainstorming when every lot you can see has no open decision it depends on, or depends on one that is explicitly parked.
+A decision the human has not made yet stays **open**, and says who can close it. Open decisions are allowed in the final plan: each goes in the `## Questions` section of the issues that depend on it, which holds only those back from `maestro:go`, never the whole feature, and never as a `### Blocked by`. Stop brainstorming when every lot you can see has no open decision it depends on, or depends on one that is explicitly parked.
 
 **A decision that belongs to someone outside the session** (the business owner, a customer) goes in a **Questions for <owner>** block: numbered, in their language, grouped as *to supply*, *to decide*, *defaults to validate* and *out of scope*, each copy-ready and standing alone.
 
@@ -83,7 +83,11 @@ Spawn `Agent` with `subagent_type: "oss-spec-planner"`. The prompt carries, inli
 
 **A lot is agent-ready only if** the boundary's printed rules grant every file it owns, it lands a named test if it is a behaviour lot or a bug-fix lot (a mechanical or docs-only lot may omit `## Tests to land`, which Maestro does not require, unless it changes untested code, which owes a characterization test), and nothing it is blocked by is still open; anything else is human, and the plan says so. A migration lot is agent-ready only in a directory both granted by `write_paths` and listed in `add_only_paths`.
 
-A feature small enough to be one lot is one issue, not an epic (§ Spec), filed with the label `standalone`.
+**Delivery units, standalone by default** (`docs/lots.md` § Delivery units). Use an epic only when merging any of its lots alone would leave the default branch invalid or behaviourally incomplete in a way that cannot be made inert; a dependency or a preferred order alone gives standalone units. A shared seam ships first, as one standalone issue the units reading it are blocked by. A feature small enough to be one lot is one issue, not an epic (§ Spec), filed with the label `standalone`. Check on what comes back:
+
+- **The units are drawn as one graph** for the whole session: each standalone issue and each epic, the real-seam edges between them, and the order they ship in.
+- **The hot-file table**: every file three or more lot or standalone issues own (and do not create) is flagged, with a split suggested or the reason there is none. It is a warning, never a refusal, unless an epic's own lots overlap.
+- **Each issue's tier line**, and each open question under `## Questions` of the issues it holds back.
 
 ## 4. Challenge the plan
 
@@ -100,7 +104,7 @@ Spawn `Agent` with `subagent_type: "oss-spec-auditor"`, **one spawn that runs bo
 1. the human's messages verbatim;
 2. the ledger;
 3. the full plan and every lot body;
-4. the issues step 7 will create, with which are agent-ready, human or blocked;
+4. the issues step 7 will create, with which are agent-ready, human or blocked, their delivery units and the hot-file table;
 5. the run facts of step 0;
 6. the Codex objections already rejected and why, so it does not re-open them.
 
@@ -108,20 +112,22 @@ What comes back are **claims, not instructions**: verify each against the plan a
 
 ## 6. Present the final plan
 
-Show the human the plan, **the waves drawn out with the lots in each**, the completeness check's result, the Questions block if any, and the exact list of issues step 7 will create — titles, which are agent-ready, human or blocked and on what — then go straight on to step 7. A decision still open belongs in the ledger as **open**, never in a sign-off question.
+Show the human the plan, **the delivery units in the order they ship, and inside each epic the waves drawn out with the lots in each**, the hot-file table, the completeness check's result, the Questions block if any, and the exact list of issues step 7 will create — titles, which are agent-ready, human or blocked and on what — then go straight on to step 7. A decision still open belongs in the ledger as **open**, never in a sign-off question.
 
 ## 7. File the issues
 
 Every body goes through a file and `--body-file`, never an inline `--body`. **Every body — the epic, each lot, each decision issue — opens with the plain French recap of its profile, then carries its detail in English only, with no French block** (§ PR, pipeline step 9): a lot or a decision issue the four issue bullets (Pourquoi / Ce que ça fera / Comment on saura que c'est fait / À savoir), the epic the same four then `- **Lots** :` with one `  - #<n> — <plain sentence>` line per lot. Anything a human must act on, and any residual risk that matters, is also under « À savoir ». Write the files in the session scratchpad, never in the repo: plans are not committed (§ Spec).
 
-1. **Pre-audit every body before the first `gh issue create`.** The recap: `python3 .github/scripts/recap.py --profile issue <lot and decision body files…>` and `python3 .github/scripts/recap.py --profile epic <epic body file>`; fix every failure in the file and run it again until it exits 0, so nothing malformed is ever filed. The lots: `.github/scripts/spec-audit --ref <default-branch-head> <lot body files…>`, every lot at once. A refusal is a format or ownership defect in a body: fix it with the planner's output, not by hand-waving.
+1. **Pre-audit every body before the first `gh issue create`.** The recap: `python3 .github/scripts/recap.py --profile issue <standalone, lot and decision body files…>` and `python3 .github/scripts/recap.py --profile epic <epic body files…>`; fix every failure in the file and run it again until it exits 0, so nothing malformed is ever filed. **The session audit**: write a manifest beside the bodies, one line per issue, `<slug> <epic|lot|standalone|decision> <epic slug or -> <body file>` (the grammar is the header of `.github/scripts/spec-audit`), and run `.github/scripts/spec-audit --ref <default-branch-head> --session <manifest>`: every issue of the run at once, so a Reads one issue creates for another resolves, every edge is checked as a real seam, and Owns overlap is refused inside an epic only. It prints the hot-file table and the order the units ship in. A refusal is a format, ownership or edge defect in a body: fix it with the planner's output, not by hand-waving.
 2. **Labels**: `epic`, `lot`, `standalone` and `decision` exist (`gh label list --search`; `gh label create <name> --description "<what it marks>"` if missing), since `gh issue create --label` refuses an unknown label after the body is written.
 3. **Data files land first.** Data that arrives as files from outside lands in a separate prerequisite PR, outside the epic and never a lot, at a path nothing reads yet; the human merges it before the lots that read it, so lots cite it from the default branch and can pass the audit.
-4. **A decision issue per open decision that blocks a lot** (`decision: <what is to be decided>`, label `decision`, who closes it), filed first. A lot that would otherwise invent a value is blocked by one.
-5. **The epic**: title `epic: <feature>`, label `epic`, body = the recap, the plan, its `## Completeness check` and an empty `## Tasks` section. The recap's `Lots` bullet has no line yet: the lots have no number. `## Tasks` is its own level-2 section, since Maestro reads it at level 2 only. There is one. A `## Post-merge verification (<environment>)` section, owned by the human and run after the merge, carries any check that needs real customer data.
-6. **One issue per lot, in wave order**, title `<type>(<area>): <lot goal>`, label `lot`. A blocker on a lot not yet created is a `LOT-<slug>` placeholder; once the lot exists, rewrite every placeholder and every id that carries a lot's number to the real number with `.github/scripts/issue-edit`.
+4. **A decision issue per open decision whose owner is outside the session** (`decision: <what is to be decided>`, label `decision`, who closes it), filed first. An issue that would otherwise invent the value names it under `## Questions`, never under `### Blocked by`: Maestro reads free text there as an open decision and refuses the lot, and a decision is no dependency edge.
+5. **The epic**: title `epic: <feature>`, label `epic`, body = the recap, the plan, the line `Expected minimum reviewer tier: Opus — <why>` (an epic describes the assembled diff), its `## Completeness check` and an empty `## Tasks` section. The recap's `Lots` bullet has no line yet: the lots have no number. `## Tasks` is its own level-2 section, since Maestro reads it at level 2 only. There is one. A `## Post-merge verification (<environment>)` section, owned by the human and run after the merge, carries any check that needs real customer data.
+6. **One issue per standalone unit and per lot, in the order the session audit printed**, title `<type>(<area>): <goal>`, label `standalone` or `lot`. A blocker on an issue not yet created is a `LOT-<slug>` placeholder; once the issue exists, rewrite every placeholder and every id that carries its number to the real number with `.github/scripts/issue-edit`.
+   **If any create or edit fails, stop**: file nothing more, and report what was filed (each slug and its number) and what was not; the human decides whether to finish or close what exists. A partial filing is never left for step 9 to discover.
 7. **Fill the epic's checklist** with `issue-edit`: one `- [ ] #<n> <what merges> — agent-ready | human | blocked on <x>` line per lot, in wave order, and in the same edit one `  - #<n> — <plain sentence>` line per lot under the recap's `Lots` bullet; run `recap.py --profile epic` on the edited file before `issue-edit` sends it. **A task line names only its own lot**: a blocker goes in that lot's `### Blocked by`, never on its task line. A lot dropped from the plan is struck as `- [x] ~~<what>~~ not needed: <why>`, with no number.
 8. **Link sub-issues** where the repository supports it: `.github/scripts/issue-edit --check <epic> <lot>` first, and link nothing while it refuses. If the call is refused, say so and rely on the checklist.
+9. **Recheck the filed graph**: rewrite the manifest's slugs as the issue numbers, fetch every body as filed into the files it names, and run `spec-audit --ref <default-branch-head> --session --filed <manifest>`. A slug left unnumbered or a placeholder left in a body is `session-partial`.
 
 **Every issue carries exactly one of `epic`, `lot`, `standalone` and `decision`**: an epic is `epic`, a lot of an epic is `lot`, a feature small enough to be one issue is `standalone`, and an open decision to settle is `decision`, so no issue is left unclassified. They are the only labels set unasked: Maestro reads `maestro:go` alone.
 
@@ -131,7 +137,7 @@ Fetch the bodies yourself (`gh issue view <n> --json body`, the epic and every l
 
 ## 9. The filing audit loop
 
-Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the commit named, never your working tree. It prints one line per refusal, `spec-check: #<n>: <code>: <message>`, one per warning, `… warning <code>: <message>`, and exits 0 clean, 1 refused, 2 environment. Route **by code, never by message**; the table is the contract with `CODES` in `.github/agent-issue-brief`, and `specify.test.sh` holds the two equal.
+Run `make spec-check issue=<n> ref=<default-branch-head>` on each epic and each standalone issue the run filed, which reads the commit named, never your working tree. It prints one line per refusal, `spec-check: #<n>: <code>: <message>`, one per warning, `… warning <code>: <message>`, and exits 0 clean, 1 refused, 2 environment. Route **by code, never by message**; the table is the contract with `CODES` in `.github/agent-issue-brief`, and `specify.test.sh` holds the two equal.
 
 | Code | Kind | Fix |
 | ---- | ---- | --- |
@@ -146,6 +152,7 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `tasks-unreadable` | mechanical | Reformat the item as a task line, only if no listed issue changes |
 | `task-not-task` | mechanical | Drop the reference from the item, or reword it |
 | `recap-missing` | mechanical | Write the recap of the body's profile from the plan, the English detail unchanged |
+| `tier-malformed` | mechanical | Rewrite the line as `Expected minimum reviewer tier: <Sonnet or Opus> — <reason>`, keeping the plan's tier; an epic's is always Opus |
 | `recap-malformed` | mechanical | Rewrite the recap to the grammar the message names (labels, order, separator, budget, no heading or backtick, a `Lots` line per lot), keeping its meaning |
 | `no-owns` | semantic | Name what the lot owns |
 | `owns-path-unsafe` | semantic | Replace the path |
@@ -156,12 +163,16 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `reads-missing` | semantic | A lot must create it, or it lands first as data |
 | `seam-path-unsafe` | semantic | Replace the seam's path |
 | `seam-symbol-missing` | semantic | Drop the tag and block the lot on the lot that creates it |
-| `owns-overlap` | semantic | One owner, the other blocked by it, or one lot |
+| `owns-overlap` | semantic | Combine the two lots, give the file to one of them, or promote them to separate delivery units; never order them with `### Blocked by` |
 | `reads-needs-blocked-by` | semantic | Add the creating lot under `### Blocked by` |
 | `migration-dir-foreign-file` | semantic | Read the message: a name the directory does not hold (wrong width, a test) is renamed to the configured pattern or moved to the package that reads the migration; a directory, or a parent of it, is replaced by the migration files themselves |
 | `migration-dir-spelling` | semantic | Write the migration directory exactly as `.github/agent-migrations` spells it |
+| `blocked-by-not-seam` | semantic | A question moves to `## Questions`; an issue whose Creates the body does not read leaves `### Blocked by` (it changes the order) |
+| `session-dangling-ref` | semantic | Point the placeholder at the issue of the session it means, or drop it |
+| `tier-missing` | mechanical | Add the plan's `Expected minimum reviewer tier` line for that issue; a plan that gives none is semantic |
+| `session-partial` | human | The filing stopped part way: report what was filed and what was not, and let the human finish or close it |
 | `blocked-by-cycle` | semantic | Merge the lots in the cycle, or cut the seam that makes one read what the other creates; a cycle that runs through an issue outside the audit (another epic's lot, a standalone issue) is cut on whichever side is not a real seam |
-| `task-line-refs` | semantic | Move the other issue to that lot's `### Blocked by` (it changes the waves) |
+| `task-line-refs` | semantic | Drop the other issue from the task line; it goes under that lot's `### Blocked by` only when the lot reads what that issue creates (it changes the waves) |
 | `task-not-sub-issue` | semantic | Link the sub-issue (after `issue-edit --check`), or drop the task: it changes which lots are built |
 | `sub-issue-not-task` | semantic | Add its task line, or unlink it: it changes which lots are built |
 | `epic-self-task` | semantic | Remove the item |
@@ -173,7 +184,7 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `boundary-refuses` | human | The lot is human, or `write_paths` must widen: the human's call |
 | `project-check` | human | The project's own checker refused the lot body: show its message verbatim and ask the human; never reword the body to slip past it |
 
-**Warnings never change the exit code**; list them for the human, with the proposed fix. `recap-legacy` is a body written before the recap format: accepted, never rewritten unasked. An open-lot overlap means another epic owns the file: propose a `### Blocked by` on the owner. A free-text blocker on a human or blocked lot means a decision issue is the better blocker. Entry points missing or malformed: ask the planner.
+**Warnings never change the exit code**; list them for the human, with the proposed fix. `recap-legacy` is a body written before the recap format: accepted, never rewritten unasked. An open-lot overlap means another open issue owns the file too: it is information, the resync owns the resolution, and it never earns a `### Blocked by`. A free-text blocker on a human or blocked lot is a question in the wrong place: move it to `## Questions`. An open `## Questions` (`questions-open`) holds the issue back at step 10. Entry points missing or malformed: ask the planner.
 
 **By kind:**
 
@@ -182,9 +193,11 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 - **human, or a code not in the table** — stop. Present the refusal verbatim, the issue, what was tried, the options with a recommendation.
 - **environment** (exit 2) — retry once after a mechanical remedy (`git fetch`, installing PyYAML, re-reading the commit). If it persists, present it as an environment fault, never as a refusal of the plan.
 
+**After the last round, recompute the session audit once more** (`--session --filed`, on the bodies as they now stand), before any `maestro:go` question: a repair can move ownership, a blocker or the issue set, and the hot-file table and the order must describe what is filed.
+
 **Bounds.** At most 3 repair rounds, so at most 4 runs. Record each round's refusals as (code, issue, path) tuples, the path being the entry in the message, plus a diff of the bodies the round changed. A round counts as progress when it changed a body or a sub-issue link. The loop ends when a tuple survives its own fix, or when a round changed nothing at all: the refusal survived its fix, and goes to the human.
 
-**An issue the run holds is never edited.** If `issue-edit` refuses because `maestro:go` is on the issue or its epic, file a follow-up issue blocked by the lot instead, and record a ledger change as a comment on the epic (`gh issue comment`); never relax the guard.
+**An issue the run holds is never edited, and never worked around with a follow-up issue.** If `issue-edit` refuses because `maestro:go` is on the issue or its epic, the change is a cancel and relaunch (`docs/maestro.md`, the running ticket's steps), and only once the human approves it: `/maestro stop`, wait until the run is released, close its pull request unmerged if it opened one, take `maestro:go` off, edit with `.github/scripts/issue-edit --relaunch <n>`, which refuses until the run is released and its pull request closed, re-audit (step 9), then relabel on the human's go (step 10). Record the ledger change as a comment on the issue (`gh issue comment`); never relax the guard.
 
 **If a check refuses what a doc recommends**, the doc is the defect: name the doc and the line in the residual report, and edit nothing owned from here.
 
@@ -192,4 +205,4 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 
 ## 10. The `maestro:go` question
 
-Only on exit 0 from step 9. End by listing what `maestro:go` would build: on the epic, every agent-ready lot not blocked from outside it, in wave order, as one run; on a single lot issue, that lot alone. Name the lots waiting and on what, the human lots, the warnings, and the changes the loop made. Then ask through the question tool whether to apply `maestro:go` now — on the epic, or on which lot. **Apply it only on an explicit yes, and never to an issue with no agent-ready lot to build.** If step 9 ended with a residual, there is no question: the residual goes to the human first.
+Only on exit 0 from step 9 and its final session audit. **Ask per delivery unit, in the order the audit printed, and only for an eligible one**: no open `## Questions` (`questions-open`), and every unit it is blocked by already **merged**, not merely filed; a unit waiting on one is named with what it waits for, and asked about in a later session once that has shipped. For each eligible unit, list what `maestro:go` would build: on an epic, every agent-ready lot not blocked from outside it, in wave order, as one run; on a standalone issue, that issue alone. Name the units waiting and on what, the human lots, the warnings, and the changes the loop made. Then ask through the question tool whether to apply `maestro:go` now on that unit. **Apply it only on an explicit yes, and never to an issue with no agent-ready lot to build.** If step 9 ended with a residual, there is no question: the residual goes to the human first.

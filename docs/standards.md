@@ -160,6 +160,36 @@ that interpolates untrusted HTML, decides what a user may see, or holds a token 
 on the Opus rows whatever else is in that folder. Why the Sonnet rows exist, and
 why the tier is named in the report: `docs/pipeline.md` § Reviewer tiers.
 
+### The expected minimum tier an issue carries
+
+**Every issue `/specify` files that describes a change carries one line, in its
+English detail and never in the recap**, in exactly this grammar:
+
+```
+Expected minimum reviewer tier: Sonnet — <reason>
+Expected minimum reviewer tier: Opus — <reason>
+```
+
+- **A standalone issue**: the minimum for its pull request's review.
+- **A lot issue**: the minimum for that lot's own review (§ Review budgets).
+- **An epic**: always Opus, since it describes the assembled diff, which is
+  reviewed on Opus whatever it contains.
+- **A decision issue, or one carrying only questions**, has none: it describes
+  no diff.
+
+**It is advisory, and a floor.** The tier of the human-driven review is the
+higher of the line and the tier the real diff earns in the table above: the
+line can raise it, never lower it, since it was written before the code
+existed. `spec-check` refuses a line that is not in the grammar, and an epic's
+that is not Opus (`tier-malformed`); the session audit also refuses an issue
+without one (`tier-missing`, `docs/lots.md` § Delivery units), and the filed
+auditor names one missing as filed.
+
+**It is temporary.** oss-maestro will pick its own review tier from the risk
+paths of each diff, Sonnet for presentation front-end and mechanical changes,
+Opus for anything sensitive, its referee and synthesis staying on Opus; the
+contract sync that brings that in replaces this line.
+
 ## Conventions
 
 The one-line rules are in `AGENTS.md` § Conventions; this is the detail of
