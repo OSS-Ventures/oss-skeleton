@@ -35,7 +35,7 @@ cat > "$TMP/table" <<'TABLE'
 accepted | maestro-only: the success verdict, not a refusal
 blocked_by_annotation | maestro-only: repair
 blocked_by_cycle | spec-check: blocked-by-cycle
-blocked_cycle | maestro-only: spec-check covers only a cycle inside the epic (blocked_by_cycle)
+blocked_cycle | maestro-only: filed text carries no outside issue to walk; spec-check reads it live (blocker_cycles, spec-check.test.sh), a cycle inside the epic from the text (blocked_by_cycle)
 body_cut_changes_reproduction | maestro-only: filed text; spec-check never measures the body against Maestro's prompt budget
 config_invalid | maestro-only: spec-check raises config-invalid, an environment code; the full loader is Maestro's
 epic_blockers_unreadable | maestro-only
@@ -49,7 +49,7 @@ epic_too_many_lots | spec-check: max-children
 inferred_creator_cut | maestro-only: depends on which lots this run builds
 inferred_dependency_cycle | maestro-only: spec-check never infers dependencies from Reads
 inferred_dependency_too_deep | maestro-only: spec-check never infers dependencies from Reads
-issue_blocked_by_cycle | maestro-only: a standalone issue's cycle is read through the live blockers' own Blocked by, which the filed text does not show
+issue_blocked_by_cycle | maestro-only: filed text does not show the live blockers' own Blocked by; spec-check reads them live (blocker_cycles, spec-check.test.sh)
 issue_blockers_unreadable | maestro-only
 issue_open_decision | maestro-only: filed text; spec-check reads the Blocked by of an epic's lots, not of a standalone issue
 issue_too_many_blockers | maestro-only: spec-check bounds the lots (max-children), not blockers

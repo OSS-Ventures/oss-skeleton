@@ -28,14 +28,14 @@ cat > "$BIN/gh" <<'GH'
 # --slurp wraps pages; `api graphql` answers issue n's parent from N.parent (a number; default none) in the
 # state N.parent-state holds (default OPEN), and
 # fails when parent.fail exists; `issue list` prints $FIX/open-lots.json (default []), and fails when list.fail exists;
-# N.state sets the state (default OPEN);
+# N.state sets the state (default OPEN); every `issue view N` appends N to views.log;
 # $FIX/fail makes every call fail.
 [ -e "$FIX/fail" ] && { echo "gh: boom" >&2; exit 1; }
 case "$1 $2" in
   "repo view") echo "acme/widgets" ;;
   "issue list") [ -e "$FIX/list.fail" ] && { echo "gh: list boom" >&2; exit 1; }
     if [ -f "$FIX/open-lots.json" ]; then cat "$FIX/open-lots.json"; else echo '[]'; fi ;;
-  "issue view") [ -f "$FIX/$3.md" ] || { echo "gh: no issue $3" >&2; exit 1; }
+  "issue view") echo "$3" >> "$FIX/views.log"; [ -f "$FIX/$3.md" ] || { echo "gh: no issue $3" >&2; exit 1; }
     python3 -c 'import json,os,sys
 n, fix = sys.argv[1], sys.argv[2]
 def read(name, default):
@@ -662,6 +662,51 @@ check "--doctor prints nothing when no checker is committed" eq "$OUT" ""
 check "…and exits 0" eq "$RC" 0
 check "the checker the skeleton ships passes any body" sh -c "printf x | sh '$HERE/../../.skeleton/project-spec-check' --issue 1 --ref abc"
 unset RUNREPO
+
+echo "spec-check: a Blocked by cycle that leaves the epic"
+blockedby() {  # <issue> <blocker>: a `### Blocked by` entry on an issue already written
+    grep -q '^### Blocked by' "$FIX/$1.md" 2>/dev/null || printf '\n### Blocked by\n' >> "$FIX/$1.md"
+    printf -- '- #%s\n' "$2" >> "$FIX/$1.md"
+}
+chain() {  # <k>: lot 11 blocked by outside #101, each #10n by the next, the last of k by #11
+    local i
+    for ((i = 1; i <= $1; i++)); do : > "$FIX/$((100 + i)).md"; blockedby $((100 + i)) $([ "$i" -eq "$1" ] && echo 11 || echo $((101 + i))); done
+    blockedby 11 101
+}
+cyc() { reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; }
+cyc; lot 20 'src/a.py' ''; blockedby 11 20; blockedby 20 11; run 10
+check "a lot blocked by an open issue outside the epic that is blocked by that lot is refused" eq "$RC" 1
+check "…as a Blocked by cycle" has "#11: blocked-by-cycle"
+check "…naming the issue outside the audit" has "through #20"
+cyc; lot 20 'src/a.py' ''; lot 21 'src/a.py' ''; blockedby 11 20; blockedby 20 21; blockedby 21 11; run 10
+check "a cycle through two outside issues is refused" eq "$RC" 1
+check "…naming both" has "#20, #21"
+cyc; lot 20 'src/a.py' ''; blockedby 11 20; run 10
+check "an outside blocker that blocks nothing back is allowed" eq "$RC" 0
+cyc; lot 20 'src/a.py' ''; blockedby 11 20; blockedby 20 11; echo CLOSED > "$FIX/20.state"; run 10
+check "a closed outside blocker is satisfied, so it makes no cycle" eq "$RC" 0
+cyc; blockedby 11 12; blockedby 12 11; run 10
+check "a cycle inside the epic is still spec-audit's alone" eq "$(grep -c 'blocked-by-cycle' <<<"$OUT" | tr -d ' ')" 2
+cyc; blockedby 11 20; run 10
+check "an outside blocker that cannot be read warns and refuses nothing" eq "$RC" 0
+check "…saying it was not read" has "warning blocker-unread"
+cyc; lot 20 'src/a.py' ''; lot 21 'src/a.py' ''; blockedby 11 20; run 10
+check "the walk reads only the issues a Blocked by names: #21 is never read" eq "$(grep -cx 21 "$FIX/views.log")" 0
+check "…and reads each named blocker once" eq "$(grep -cx 20 "$FIX/views.log")" 1
+cyc; lot 20 'src/a.py' ''; lot 21 'src/a.py' ''; lot 22 'src/a.py' ''; blockedby 11 20; blockedby 11 21; blockedby 20 22; blockedby 21 22; run 10
+check "an outside issue two blockers both name is read once (a diamond)" eq "$(grep -cx 22 "$FIX/views.log")" 1
+cyc; blockedby 11 12; blockedby 12 11; lot 20 'src/a.py' ''; blockedby 11 20; blockedby 20 11; run 10
+check "an outside cycle is named even when the lot also has a cycle inside the audit" has "#11: blocked-by-cycle: .*through #20"
+reset; lot 30 'src/a.py' ''; lot 31 'src/b.py' ''; blockedby 30 31; blockedby 31 30; run 30
+check "a standalone issue in a cycle with another open issue is refused" eq "$RC" 1
+check "…through that issue" has "#30: blocked-by-cycle: .*through #31"
+reset; lot 30 'src/a.py' ''; lot 31 'src/b.py' ''; blockedby 30 31; run 30
+check "a standalone issue blocked by an open issue that blocks nothing back is allowed" eq "$RC" 0
+cyc; chain 40; run 10
+check "a cycle through exactly 40 outside issues is still refused" eq "$RC" 1
+cyc; chain 41; run 10
+check "a cycle through 41 outside issues stops the walk: nothing is refused" eq "$RC" 0
+check "…with one warning that the walk was truncated" eq "$(grep -c 'warning blockers-truncated' <<<"$OUT" | tr -d ' ')" 1
 
 echo "spec-check: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -329,17 +329,6 @@ def blocking_problems(lots):
     return found
 
 
-def reachable(graph, start):
-    """Every node a walk along `graph`'s edges reaches from `start`, `start` itself only when a cycle returns to it."""
-    seen, todo = set(), list(graph.get(start, ()))
-    while todo:
-        node = todo.pop()
-        if node not in seen:
-            seen.add(node)
-            todo.extend(graph.get(node, ()))
-    return seen
-
-
 def cycle_problems(lots):
     """A `### Blocked by` cycle among numbered lots, of any length: no wave order satisfies it, so Maestro could
     never start any lot in it. Each lot on a cycle is named with the others it cycles with."""
@@ -347,8 +336,8 @@ def cycle_problems(lots):
     graph = {n: {b for b in brief.blocked_by(body)[0] if b in numbered} for n, (_name, body) in numbered.items()}
     found = []
     for n, (name, _body) in numbered.items():
-        if n in reachable(graph, n):
-            peers = sorted(m for m in reachable(graph, n) if m != n and n in reachable(graph, m))
+        if n in brief.reachable(graph, n):
+            peers = sorted(m for m in brief.reachable(graph, n) if m != n and n in brief.reachable(graph, m))
             found.append((name, brief.problem("blocked-by-cycle", "lot #%d is in a `### Blocked by` cycle%s; merge the lots or cut the seam"
                                               % (n, " with " + ", ".join("#%d" % m for m in peers) if peers else " with itself"))))
     return found

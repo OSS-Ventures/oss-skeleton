@@ -160,7 +160,7 @@ Run `make spec-check issue=<epic> ref=<default-branch-head>`, which reads the co
 | `reads-needs-blocked-by` | semantic | Add the creating lot under `### Blocked by` |
 | `migration-dir-foreign-file` | semantic | Read the message: a name the directory does not hold (wrong width, a test) is renamed to the configured pattern or moved to the package that reads the migration; a directory, or a parent of it, is replaced by the migration files themselves |
 | `migration-dir-spelling` | semantic | Write the migration directory exactly as `.github/agent-migrations` spells it |
-| `blocked-by-cycle` | semantic | Merge the lots in the cycle, or cut the seam that makes one read what the other creates |
+| `blocked-by-cycle` | semantic | Merge the lots in the cycle, or cut the seam that makes one read what the other creates; a cycle that runs through an issue outside the audit (another epic's lot, a standalone issue) is cut on whichever side is not a real seam |
 | `task-line-refs` | semantic | Move the other issue to that lot's `### Blocked by` (it changes the waves) |
 | `task-not-sub-issue` | semantic | Link the sub-issue (after `issue-edit --check`), or drop the task: it changes which lots are built |
 | `sub-issue-not-task` | semantic | Add its task line, or unlink it: it changes which lots are built |
