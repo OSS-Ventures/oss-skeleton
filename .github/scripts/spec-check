@@ -291,7 +291,7 @@ def blocker_warnings(lots, hints):
     return found
 
 
-def blocker_cycles(slug, lots):
+def blocker_cycles(lots):
     """(refusals, warnings) for a `### Blocked by` cycle of an audited lot that runs through issues outside the
     audit, which spec-audit cannot see: its cycle check reads only the bodies it is handed. The walk follows
     each lot's blockers to the open issues they name, reading those issues' own `### Blocked by` in turn; a
@@ -324,8 +324,10 @@ def blocker_cycles(slug, lots):
         todo += sorted(graph[number] - read - set(lots))
     found = []
     for n in sorted(lots):
-        if n in brief.reachable(graph, n) and n not in brief.reachable(inside, n):
-            through = sorted(m for m in brief.reachable(graph, n) if m not in lots and n in brief.reachable(graph, m))
+        # an outside node on a cycle with the lot; independent of any cycle the lot also has inside the audit, which
+        # spec-audit reports alone, so both are named in one pass
+        through = sorted(m for m in brief.reachable(graph, n) if m not in lots and n in brief.reachable(graph, m))
+        if through:
             found.append((n, *brief.problem("blocked-by-cycle", "lot #%d is in a `### Blocked by` cycle through %s (outside this audit); "
                                             "merge the issues or cut the seam" % (n, ", ".join("#%d" % m for m in through)))))
     return found, warnings
@@ -625,7 +627,7 @@ def main(args):
                 refusals += project_checks(resolve_ref(sha), lots, parent if number in lots else number, refusals)
                 warnings += audit_warnings
             warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints)
-            cycles, cycle_warnings = blocker_cycles(slug, lots)
+            cycles, cycle_warnings = blocker_cycles(lots)
             refusals += cycles
             warnings += cycle_warnings
     except brief.EnvError as error:
