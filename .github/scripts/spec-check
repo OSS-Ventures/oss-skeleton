@@ -481,6 +481,56 @@ def run_isolated(root, argv, body):
     return (None if timed_out else proc.returncode), out, err
 
 
+def fold(path):
+    """A path as a case- and normalisation-insensitive filesystem (macOS, Windows) sees it."""
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def collision(paths):
+    """The first two tree paths one case-insensitive filesystem would write to the same place, or None: the
+    same name once folded, two directories spelled differently, or a file where another path needs a
+    directory. A checkout there would hold one of the two, or merge them, so the snapshot would not be the
+    commit's tree and the checker's verdict would depend on the host."""
+    files, dirs = {}, {}
+    for path in paths:
+        parts = path.split("/")
+        key = fold(path)
+        if key in files or key in dirs:
+            return files.get(key) or dirs[key] + "/", path
+        for depth in range(1, len(parts)):
+            spelled = "/".join(parts[:depth])
+            prefix = fold(spelled)
+            if prefix in files:
+                return files[prefix], path
+            if dirs.setdefault(prefix, spelled) != spelled:
+                return dirs[prefix] + "/", spelled + "/"
+        files[key] = path
+    return None
+
+
+def tree_entry(record):
+    """(mode, oid, path) of one `git ls-tree -z` record, `<mode> <type> <oid>\\t<path>`; ValueError when it is not."""
+    meta, tab, raw = record.partition(b"\t")
+    fields = meta.decode().split()
+    if not tab or len(fields) != 3:
+        raise ValueError("malformed ls-tree record %r" % record[:80])
+    return fields[0], fields[2], os.fsdecode(raw)
+
+
+def blob_reply(reader, oid, path):
+    """The bytes of one `git cat-file --batch` answer, checked: `<oid> blob <size>`, then exactly size bytes and
+    a newline. A missing object, a tree, a short read or a stray terminator is the extraction failing, never a
+    file with different content."""
+    header = reader.stdout.readline().split()
+    if len(header) != 3 or header[0] != oid.encode() or header[1] != b"blob" or not header[2].isdigit():
+        raise ValueError("cat-file answered %r for %r" % (b" ".join(header)[:80], path))
+    size = int(header[2])
+    data = reader.stdout.read(size + 1)
+    if len(data) != size + 1 or not data.endswith(b"\n"):
+        raise ValueError("cat-file returned a truncated or unterminated blob for %r" % path)
+    return data[:-1]
+
+
 def materialise(sha, dest):
     """The commit's tree written into `dest` as raw blobs: no attribute, filter or eol conversion from the ref
     or from the caller's git configuration applies. A symlink stays a symlink, a submodule is an empty
@@ -490,13 +540,17 @@ def materialise(sha, dest):
     listing = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", sha], capture_output=True)
     if listing.returncode != 0:
         raise fail(listing.stderr.decode("utf-8", "replace").strip()[:200])
+    try:
+        tree = [tree_entry(entry) for entry in filter(None, listing.stdout.split(b"\0"))]
+    except ValueError as error:
+        raise fail(str(error)[:200])
+    clash = collision(path for _mode, _oid, path in tree)
+    if clash:
+        raise fail("%r and %r are one path on a case-insensitive filesystem" % clash)
     links = []
     reader = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
-        for entry in filter(None, listing.stdout.split(b"\0")):
-            meta, raw = entry.split(b"\t", 1)
-            mode, _kind, oid = meta.decode().split()
-            path = os.fsdecode(raw)
+        for mode, oid, path in tree:
             if path.startswith("/") or {"", ".", ".."} & set(path.split("/")):
                 raise fail("unsafe path %r" % path)
             target = Path(dest) / path
@@ -507,21 +561,26 @@ def materialise(sha, dest):
                 raise fail("unsupported mode %s for %r" % (mode, path))
             reader.stdin.write(oid.encode() + b"\n")
             reader.stdin.flush()
-            _oid, _type, size = reader.stdout.readline().split()
-            data = reader.stdout.read(int(size) + 1)[:-1]
+            data = blob_reply(reader, oid, path)
             target.parent.mkdir(parents=True, exist_ok=True)
             if mode == "120000":
                 links.append((target, os.fsdecode(data)))
             else:
                 target.write_bytes(data)
                 target.chmod(0o755 if mode == "100755" else 0o644)
+        reader.stdin.close()
+        if reader.wait() != 0:
+            raise fail("git cat-file exited %d" % reader.returncode)
         for target, to in links:  # last, so no file write can follow a link the tree created
             os.symlink(to, target)
     except (OSError, ValueError) as error:
         raise fail(str(error)[:200])
     finally:
-        reader.stdin.close()
-        reader.stdout.close()
+        for pipe in (reader.stdin, reader.stdout):
+            try:
+                pipe.close()  # a flush to a dead cat-file raises; the failure is already reported
+            except OSError:
+                pass
         reader.wait()
 
 
