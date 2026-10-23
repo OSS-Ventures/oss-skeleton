@@ -133,12 +133,24 @@ def open_maestro_prs(number):
             if str(row.get("headRefName") or "").startswith("maestro/") and closes.search(row.get("body") or "")]
 
 
+def listing_epics(number, repo):
+    """The open epics (the label `/specify` sets) whose task list names #number: the link a lot has when sub-issue
+    linking was refused and the checklist stands in for it."""
+    rows = json.loads(gh("issue", "list", "--state", "open", "--label", "epic", "--limit", str(LIST_CAP),
+                         "--json", "number,body"))
+    if len(rows) >= LIST_CAP:
+        raise ValueError("%d or more open epics, past what one listing reads" % LIST_CAP)
+    return [row["number"] for row in rows
+            if number in brief.listed_refs(row.get("body") or "", repo)[0] or number in brief.task_hints(row.get("body") or "")]
+
+
 def relaunch_refusals(number):
     """Why the run that was building #number is not released yet, one line each; none when it is."""
     repo = gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
     up = parent(number, repo)
+    owners = list(dict.fromkeys(([up] if up is not None else []) + listing_epics(number, repo)))
     found = []
-    for n in [number] + ([up] if up is not None else []):
+    for n in [number] + owners:
         view = json.loads(gh("issue", "view", str(n), "--json", "labels,comments"))
         if PR_OPEN in {label.get("name") for label in view.get("labels") or []}:
             found.append("#%d still carries %s: wait for Maestro to take it off once the pull request is "
@@ -147,7 +159,7 @@ def relaunch_refusals(number):
         if headline is not None and headline.startswith(LIVE):
             found.append("the run on #%d is not released: its status comment still reads %s" % (n, LIVE))
     found += ["Maestro's pull request #%d, which closes #%d, is still open: close it unmerged first" % (pr, n)
-              for n in [number] + ([up] if up is not None else []) for pr in open_maestro_prs(n)]
+              for n in [number] + owners for pr in open_maestro_prs(n)]
     return ["issue-edit: refused: %s; %s" % (why, RELAUNCH) for why in found]
 
 

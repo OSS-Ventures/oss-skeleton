@@ -23,14 +23,15 @@ FIX=$TMP/fix; BIN=$TMP/bin
 mkdir -p "$BIN"
 cat > "$BIN/gh" <<'GH'
 #!/usr/bin/env bash
-# Fake gh: `issue list` prints $FIX/running.json (default []); `api .../issues/N/parent` prints
+# Fake gh: `issue list` prints $FIX/running.json (default []), or $FIX/epics.json for `--label epic`; `api .../issues/N/parent` prints
 # $FIX/N.parent, a 404 without it, and fails on $FIX/N.parent-err; $FIX/list-err fails the list;
 # `issue edit` succeeds; `issue view N` prints $FIX/N.view (default no label, no comment);
 # `pr list` prints $FIX/prs.json (default []) and fails on $FIX/prs-err. Every call goes to $FIX/calls.log.
 echo "$*" >> "$FIX/calls.log"
 case "$1 $2" in
   "issue list") [ -e "$FIX/list-err" ] && { echo "gh: boom" >&2; exit 1; }
-    cat "$FIX/running.json" 2>/dev/null || echo '[]' ;;
+    case "$*" in *"--label epic"*) cat "$FIX/epics.json" 2>/dev/null || echo '[]' ;;
+      *) cat "$FIX/running.json" 2>/dev/null || echo '[]' ;; esac ;;
   "issue edit") exit 0 ;;
   "issue view") cat "$FIX/$3.view" 2>/dev/null || echo '{"labels":[],"comments":[]}' ;;
   "pr list") [ -e "$FIX/prs-err" ] && { echo "gh: pr boom" >&2; exit 1; }
@@ -191,6 +192,13 @@ check "  …naming the epic's PR" has "#77"
 check "  …and nothing edited" not_edited
 reset; echo '{"number":10,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/12.parent"; run --relaunch 12 --body-file b.md
 check "a lot whose epic has no open PR: the edit goes through (must remain allowed)" edited "12 --body-file b.md"
+reset; echo '[{"number":10,"body":"## Tasks\n- [ ] #12 the lot\n"}]' > "$FIX/epics.json"
+status 10 '**Running.** This comment is rewritten as the run moves on.'; run --relaunch 12 --body-file b.md
+check "a lot linked to its epic only by the epic's task list: the epic's live run refuses the edit" [ "$CODE" = 1 ]
+check "  …naming the epic" has "#10"
+reset; echo '[{"number":10,"body":"## Tasks\n- [ ] #13 another lot\n"}]' > "$FIX/epics.json"
+status 10 '**Running.** This comment is rewritten as the run moves on.'; run --relaunch 12 --body-file b.md
+check "an epic whose task list does not name the lot is no business of the edit (must remain allowed)" edited "12 --body-file b.md"
 reset; echo '[{"number":12,"body":""}]' > "$FIX/running.json"; run --relaunch 12 --body-file b.md
 check "maestro:go still on the issue: refused as before" [ "$CODE" = 1 ]
 check "  …and nothing edited" not_edited

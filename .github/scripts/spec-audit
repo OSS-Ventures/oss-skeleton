@@ -464,11 +464,14 @@ def session_edges(rows, filed):
                 elif not filed:
                     found.append((row["id"], brief.problem("session-dangling-ref", "`LOT-%s` names no issue of the session" % slug)))
         for target in targets:
+            shown = target if target.startswith("#") else "LOT-" + target
             if row["kind"] == "lot" and target == row["epic"]:
                 found.append((row["id"], brief.problem("blocked-by-not-seam", "a lot is not blocked by its own epic: name the "
                                                        "sibling lot that creates what it reads")))
+            elif by_id[target]["kind"] == "decision":
+                found.append((row["id"], brief.problem("blocked-by-not-seam", "blocked by a decision (%s): a decision is a question "
+                                                       "for `## Questions`, never a dependency edge" % shown)))
             elif target == row["id"] or not reads_any(row, creates_of(by_id[target], rows), rows):
-                shown = target if target.startswith("#") else "LOT-" + target
                 found.append((row["id"], brief.problem("blocked-by-not-seam", "blocked by %s, whose Creates this issue does not "
                                                        "read: only a real seam is an edge" % shown)))
             else:
@@ -481,7 +484,7 @@ def missing_edges(rows, edges):
     found = []
     for row in rows:
         for other in rows:
-            if other is row or other["kind"] == "epic" or unit_of(other) == row["id"]:
+            if other is row or other["kind"] in ("epic", "decision") or unit_of(other) == row["id"]:
                 continue
             reached = edges[row["id"]] & ({other["id"]} | ({other["epic"]} if other["epic"] != row["epic"] else set()))
             if not reached and reads_any(row, bullets(other["body"], "Creates")):
@@ -562,7 +565,7 @@ def session_audit(rows, filed, listed, tracked, migrations):
     if filed:
         refusals += [(row["id"], brief.problem("session-partial", "`LOT-%s` survives the filing; write the issue's number" % slug))
                      for row in rows for slug in dict.fromkeys(PLACEHOLDER.findall(row["body"]))]
-    all_creates = [c for row in rows for c in bullets(row["body"], "Creates")]
+    all_creates = [c for row in rows if row["kind"] in BUILDS for c in bullets(row["body"], "Creates")]
     for row in rows:
         if row["kind"] in BUILDS:
             integrator = listed if row["kind"] == "lot" else set()

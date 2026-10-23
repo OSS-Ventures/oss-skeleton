@@ -666,6 +666,22 @@ check "a placeholder left in the prose of a filed body is session-partial" has "
 sbody user '- src/old.py' '- src/shared.py' '' '- #11'; srun --filed
 check "…and the same body without it passes (must remain allowed)" eq "$RC" 0
 
+echo "spec-audit --session: a decision is no producer and no edge, an epic body creates nothing"
+rm -rf "$SES"
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/old.py' '- src/dec.py' '' '- LOT-dec'
+mkdir -p "$SES"; printf '## Questions\n1. Which rate? — the owner\n\n### Creates\n- src/dec.py\n' > "$SES/dec.md"
+manifest 'seam standalone - seam.md' 'dec decision - dec.md' 'user standalone - user.md'; srun
+check "an edge to a decision that lists a Creates is refused" has "user: blocked-by-not-seam: .*decision"
+check "…with exit 1, never an uncaught exception" eq "$RC" 1
+sbody user '- src/old.py' '- src/shared.py' '' '- LOT-seam'; srun
+check "the same session without that edge passes (must remain allowed)" eq "$RC" 0
+rm -rf "$SES"
+sbody lx '- src/old.py' '- src/ghost.py' '' ''
+mkdir -p "$SES"; printf '## Plan\n\n%s\n\n### Creates\n- src/ghost.py\n\n## Tasks\n' "$OPUS" > "$SES/ex.md"
+manifest 'ex epic - ex.md' 'lx lot ex lx.md'; srun
+check "an epic body's own Creates is no producer: the Reads of it stays unresolved" has "lx: reads-missing"
+
 echo "spec-audit --session: the manifest"
 manifest 'a widget - a.md'; srun
 check "an unknown kind is a usage error" eq "$RC" 2
