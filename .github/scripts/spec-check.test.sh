@@ -383,6 +383,11 @@ check "a lot with an open Questions section warns" has "^spec-check: #12: warnin
 check "…and the epic still passes: it is /specify's gate, not Maestro's" eq "$RC" 0
 lot 12 'src/b.py' ''; printf '\n## Questions\n\n## How to test\n1. a → b\n' >> "$FIX/12.md"; run 10
 check "an empty Questions section is not open (must remain allowed)" lacks "questions-open"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes
+printf '\n## Questions\n1. Which rate applies? — the owner\n' >> "$FIX/10.md"; run 10
+check "an epic body with an open Questions section warns, under the epic's own number" has "^spec-check: #10: warning questions-open: "
+epic 10 yes; run 10
+check "…and the same epic without it does not (must remain allowed)" lacks "questions-open"
 reset; lot 20 'src/a.py' ''; printf '\n## Questions\n- Which rate? — the owner\n' >> "$FIX/20.md"; run 20
 check "a standalone issue with an open Questions section warns too" has "^spec-check: #20: warning questions-open: "
 

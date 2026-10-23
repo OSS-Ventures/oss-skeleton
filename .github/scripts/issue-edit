@@ -146,8 +146,8 @@ def relaunch_refusals(number):
         headline = newest_headline(view)
         if headline is not None and headline.startswith(LIVE):
             found.append("the run on #%d is not released: its status comment still reads %s" % (n, LIVE))
-    found += ["Maestro's pull request #%d, which closes #%d, is still open: close it unmerged first" % (pr, number)
-              for pr in open_maestro_prs(number)]
+    found += ["Maestro's pull request #%d, which closes #%d, is still open: close it unmerged first" % (pr, n)
+              for n in [number] + ([up] if up is not None else []) for pr in open_maestro_prs(n)]
     return ["issue-edit: refused: %s; %s" % (why, RELAUNCH) for why in found]
 
 

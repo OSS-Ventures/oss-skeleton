@@ -225,7 +225,7 @@ request holds:
 
 **Rolling it back is the human's call**, per project: set `hold_files` back to
 `true` (or remove the line, the default) when, over the window, either rate is
-over its limit on at least its minimum sample.
+over its limit.
 
 | | Rate 1, failed resolutions | Rate 2, drafts after a resync |
 | - | - | - |
@@ -241,9 +241,10 @@ over its limit on at least its minimum sample.
   default window is 14 days.
 - **The window** is the last 7 days; **the denominator** is the count printed
   beside the rate: the resolve steps for rate 1, the resynced runs for rate 2.
-- **The minimum sample** is 20 in that denominator. Below it a `ROLLBACK` flag
-  is noted, never acted on; the floor is this skeleton's, since Maestro flags
-  at any count.
+- **Read the denominator with the flag.** Maestro flags at any count, so below
+  20 in it a single failure can put a rate over its limit: the human reads the
+  failed runs before deciding, and no flag goes unread. At 20 or more the flag is
+  the signal. A low-volume project is never silenced by a floor.
 - **The scope** is one project: rates are never pooled across projects.
 - **What it cannot see**: only the latest outcome of a run counts, and a draft
   set before the resync and kept counts as a draft after it.

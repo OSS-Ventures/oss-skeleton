@@ -413,6 +413,9 @@ def read_manifest(path):
     epics = {row["id"] for row in rows if row["kind"] == "epic"}
     if any(row["epic"] not in epics for row in rows if row["kind"] == "lot"):
         raise ValueError("a lot names an epic the manifest does not list")
+    empty = sorted(epics - {row["epic"] for row in rows if row["kind"] == "lot"})
+    if empty:
+        raise ValueError("epic `%s` has no lot in the manifest: an epic with no lot builds nothing" % empty[0])
     return rows
 
 
@@ -428,8 +431,16 @@ def creates_of(row, rows):
     return bullets(row["body"], "Creates")
 
 
-def reads_any(row, creates):
-    return any(covered(entry, creates, owned_dir=entry.endswith("/")) for entry in bullets(row["body"], "Reads"))
+def reads_of(row, rows=()):
+    """What a row reads; an epic's are its lots', as `creates_of` gives it theirs."""
+    own = bullets(row["body"], "Reads")
+    if row["kind"] != "epic":
+        return own
+    return own + [r for other in rows if other["epic"] == row["id"] for r in bullets(other["body"], "Reads")]
+
+
+def reads_any(row, creates, rows=()):
+    return any(covered(entry, creates, owned_dir=entry.endswith("/")) for entry in reads_of(row, rows))
 
 
 def session_edges(rows, filed):
@@ -443,8 +454,7 @@ def session_edges(rows, filed):
         for entry in free:
             slugs = PLACEHOLDER.findall(entry)
             if filed and slugs:
-                found.append((row["id"], brief.problem("session-partial", "`LOT-%s` survives the filing; write the issue's number"
-                                                       % slugs[0])))
+                continue  # session_audit reports it, with every other placeholder left in the body
             elif not slugs:
                 found.append((row["id"], brief.problem("blocked-by-not-seam", "`%s` under `### Blocked by` is free text, a "
                                                        "question that belongs in `## Questions`" % entry[:80])))
@@ -454,7 +464,10 @@ def session_edges(rows, filed):
                 elif not filed:
                     found.append((row["id"], brief.problem("session-dangling-ref", "`LOT-%s` names no issue of the session" % slug)))
         for target in targets:
-            if target == row["id"] or not reads_any(row, creates_of(by_id[target], rows)):
+            if row["kind"] == "lot" and target == row["epic"]:
+                found.append((row["id"], brief.problem("blocked-by-not-seam", "a lot is not blocked by its own epic: name the "
+                                                       "sibling lot that creates what it reads")))
+            elif target == row["id"] or not reads_any(row, creates_of(by_id[target], rows), rows):
                 shown = target if target.startswith("#") else "LOT-" + target
                 found.append((row["id"], brief.problem("blocked-by-not-seam", "blocked by %s, whose Creates this issue does not "
                                                        "read: only a real seam is an edge" % shown)))
@@ -470,7 +483,7 @@ def missing_edges(rows, edges):
         for other in rows:
             if other is row or other["kind"] == "epic" or unit_of(other) == row["id"]:
                 continue
-            reached = edges[row["id"]] & {other["id"], other["epic"]}
+            reached = edges[row["id"]] & ({other["id"]} | ({other["epic"]} if other["epic"] != row["epic"] else set()))
             if not reached and reads_any(row, bullets(other["body"], "Creates")):
                 found.append((row["id"], brief.problem("reads-needs-blocked-by", "reads what %s creates; list it under "
                                                        "`### Blocked by`" % other["id"])))
@@ -501,7 +514,7 @@ def unit_order(rows, edges):
     needs = {}
     for r, ts in edges.items():
         needs.setdefault(unit_of(by_id[r]), set()).update(unit_of(by_id[t]) for t in ts if unit_of(by_id[t]) != unit_of(by_id[r]))
-    order, todo = [], list(dict.fromkeys(unit_of(row) for row in rows))
+    order, todo = [], list(dict.fromkeys(unit_of(row) for row in rows if row["kind"] != "decision"))
     while todo:
         ready = next(u for u in todo if needs.get(u, set()) <= set(order))
         order.append(ready)
@@ -529,7 +542,7 @@ def hot_files(rows):
         if row["kind"] in BUILDS:
             creates = bullets(row["body"], "Creates")
             owned += [(entry, row["id"]) for entry in bullets(row["body"], "Owns")
-                      if not covered(entry, creates, owned_dir=entry.endswith("/"))]
+                      if not covered(entry, creates)]
     table, seen = [], set()
     for entry, _ in owned:
         if brief.fold(entry) in seen:
@@ -546,6 +559,9 @@ def session_audit(rows, filed, listed, tracked, migrations):
     refusals = [(row["id"], brief.problem("session-partial", "%s in a %s manifest" % (
                     "an issue not filed yet" if filed else "an issue already filed", "filed" if filed else "draft")))
                 for row in rows if bool(FILED_ID.fullmatch(row["id"])) != filed]
+    if filed:
+        refusals += [(row["id"], brief.problem("session-partial", "`LOT-%s` survives the filing; write the issue's number" % slug))
+                     for row in rows for slug in dict.fromkeys(PLACEHOLDER.findall(row["body"]))]
     all_creates = [c for row in rows for c in bullets(row["body"], "Creates")]
     for row in rows:
         if row["kind"] in BUILDS:

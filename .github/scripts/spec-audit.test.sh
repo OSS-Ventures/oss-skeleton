@@ -620,6 +620,52 @@ check "a placeholder that survives the filing is session-partial" has "#12: sess
 manifest '#11 standalone - seam.md' 'user standalone - user.md'; srun
 check "a draft manifest with a filed issue in it is session-partial too" has "#11: session-partial: "
 
+echo "spec-audit --session: what review of the first build found"
+repo; put src/old.py x; put src/feat/a.py x; commit; rm -rf "$SES"
+ebody e
+sbody l1 '- src/l1.py' '' '- src/l1.py' ''
+sbody l2 '- src/old.py' '- src/l1.py' '' '- LOT-e'
+manifest 'e epic - e.md' 'l1 lot e l1.md' 'l2 lot e l2.md'; srun
+check "a lot blocked by its own epic is refused: the order between siblings is lost" has "l2: blocked-by-not-seam: .*own epic"
+sbody l2 '- src/old.py' '- src/l1.py' '' '- LOT-l1'; srun
+check "…the same lot blocked by the sibling that creates what it reads passes (must remain allowed)" eq "$RC" 0
+ebody e2; sbody m '- src/old.py' '- src/l1.py' '' '- LOT-e'
+manifest 'e epic - e.md' 'l1 lot e l1.md' 'l2 lot e l2.md' 'e2 epic - e2.md' 'm lot e2 m.md'; srun
+check "a lot of another epic blocked by the epic that ships what it reads passes" eq "$RC" 0
+manifest 'e epic - e.md'; srun
+check "an epic that no lot names is a usage error, not a quiet pass" eq "$RC" 2
+check "…naming it" has "no lot"
+manifest 'e epic - e.md' 'l1 lot e l1.md'; srun
+check "an epic with a lot passes the manifest check" eq "$RC" 0
+rm -rf "$SES"; ebody e
+sbody h1 '- src/feat/' '' '- src/feat/new.py' ''
+sbody h2 '- src/feat/a.py' '' '' ''
+sbody h3 '- src/feat/a.py' '' '' ''
+manifest 'h1 standalone - h1.md' 'h2 standalone - h2.md' 'h3 standalone - h3.md'; srun
+check "a directory an issue owns counts toward a hot file even when the issue creates a file in it" has "src/feat/a.py: h1, h2, h3"
+check "…and warns at three owners" has "warning hot-file: .*3 issues"
+rm -rf "$SES"; ebody e
+sbody s '- src/shared.py' '' '- src/shared.py' ''
+sbody m '- src/old.py' '- src/shared.py' '' '- LOT-s'
+printf '## Plan\n\n%s\n\n## Tasks\n\n### Blocked by\n- LOT-s\n' "$OPUS" > "$SES/e.md"
+manifest 's standalone - s.md' 'e epic - e.md' 'm lot e m.md'; srun
+check "an epic blocked by the issue its lots read from passes: the edge is a seam" eq "$RC" 0
+check "…and the seam ships first" has "session order: s, e"
+rm -rf "$SES"
+printf '## Questions\n1. Which rate? — the owner\n' > /dev/null
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/old.py' '- src/shared.py' '' '- LOT-seam'
+mkdir -p "$SES"; printf '## Questions\n1. Which rate? — the owner\n' > "$SES/dec.md"
+manifest 'seam standalone - seam.md' 'dec decision - dec.md' 'user standalone - user.md'; srun
+check "a decision issue is not a delivery unit: the order leaves it out" has "session order: seam, user$"
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/old.py' '- src/shared.py' '' '- #11'
+printf '\nSee LOT-seam for the seam.\n' >> "$SES/user.md"
+manifest '#11 standalone - seam.md' '#12 standalone - user.md'; srun --filed
+check "a placeholder left in the prose of a filed body is session-partial" has "#12: session-partial: .*LOT-seam"
+sbody user '- src/old.py' '- src/shared.py' '' '- #11'; srun --filed
+check "…and the same body without it passes (must remain allowed)" eq "$RC" 0
+
 echo "spec-audit --session: the manifest"
 manifest 'a widget - a.md'; srun
 check "an unknown kind is a usage error" eq "$RC" 2

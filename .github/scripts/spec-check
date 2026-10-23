@@ -713,7 +713,7 @@ def main(args):
                 refusals += audited + boundary_problems(lots, workdir, sha)
                 refusals += project_checks(resolve_ref(sha), lots, parent if number in lots else number, refusals)
                 warnings += audit_warnings
-            warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints) + question_warnings(lots)
+            warnings += open_lot_warnings(lots) + blocker_warnings(lots, hints) + question_warnings(lots if number in lots else {**lots, number: body})
             cycles, cycle_warnings = blocker_cycles(lots)
             refusals += cycles
             warnings += cycle_warnings

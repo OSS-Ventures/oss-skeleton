@@ -185,6 +185,12 @@ reset; echo '{"number":10,"repository_url":"https://api.github.com/repos/acme/wi
 status 10 '**Running.** This comment is rewritten as the run moves on.'; run --relaunch 12 --body-file b.md
 check "a lot whose epic's run is still live: refused" [ "$CODE" = 1 ]
 check "  …naming the epic" has "#10"
+reset; echo '{"number":10,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/12.parent"; maestro_pr 77 10; run --relaunch 12 --body-file b.md
+check "a lot's epic still has an open Maestro PR that closes only the epic: refused" [ "$CODE" = 1 ]
+check "  …naming the epic's PR" has "#77"
+check "  …and nothing edited" not_edited
+reset; echo '{"number":10,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/12.parent"; run --relaunch 12 --body-file b.md
+check "a lot whose epic has no open PR: the edit goes through (must remain allowed)" edited "12 --body-file b.md"
 reset; echo '[{"number":12,"body":""}]' > "$FIX/running.json"; run --relaunch 12 --body-file b.md
 check "maestro:go still on the issue: refused as before" [ "$CODE" = 1 ]
 check "  …and nothing edited" not_edited
