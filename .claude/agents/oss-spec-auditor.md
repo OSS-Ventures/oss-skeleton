@@ -71,7 +71,10 @@ marked as such.
 - **One owner per file.** Each file the plan changes — a page a lot only mounts something in
   included — is owned by exactly one lot, or is an integrator path the integration step writes.
   The integration lot, when there is one, is blocked by every lot it wires. Where there is none,
-  the plan says what the integration owes.
+  the plan says what the integration owes. Grep for the existing tests that range over what the
+  plan adds (a loop over a registry, a part list, every binding or every node of a tenant): one
+  that no lot owns and no integrator path lists is a gap, since the lot that turns it red will
+  edit a file it does not own.
 - **Every edge is real and every wave as wide as it can be.** For each `Blocked by`, name what
   the later lot reads that the earlier creates (a file, a type, a route, a migration) or the test
   it cannot run without it. An edge with no such answer is cuttable: say which seam (a fixture, a

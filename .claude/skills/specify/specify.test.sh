@@ -274,6 +274,15 @@ check "the auditor checks delivery units and hot files across the whole session"
     grep -q 'Check the whole session: every epic and issue of the run' "$AGENTS/oss-spec-auditor.md"
 check "the planner tables hot files and flags three or more" grep -q 'one owned by three or more is flagged' <<<"$(flat "$AGENTS/oss-spec-planner.md")"
 
+echo "specify: an existing test that ranges over what the plan adds is owned"
+PLANNER=$ROOT/.claude/agents/oss-spec-planner.md; AUDITOR=$ROOT/.claude/agents/oss-spec-auditor.md
+check "the skill tells the plan to find and own the tests that range over what it adds" grep -q 'ranges over what the plan adds' "$SKILL"
+check "the planner owns them under One owner per file" eq "$(flat "$PLANNER" | grep -c 'ranges over what the plan adds')" 1
+check "the auditor makes an unowned one a gap" eq "$(flat "$AUDITOR" | grep -c 'edit a file it does not own')" 1
+check "the skill puts it in the Owns of the lot it turns red, or an integrator path" eq "$(flat "$SKILL" | grep -c 'in the `### Owns` of the lot whose addition turns it red, or list it as an integrator path')" 1
+check "Reads is no way to own it: the skill says it grants no write" grep -q '`### Reads` grants no write' "$SKILL"
+check "a test that only has to stay green needs no owner (must remain allowed)" grep -q 'needs no owner' "$SKILL"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
