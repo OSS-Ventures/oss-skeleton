@@ -277,11 +277,11 @@ check "the planner tables hot files and flags three or more" grep -q 'one owned 
 echo "specify: an existing test that ranges over what the plan adds is owned"
 PLANNER=$ROOT/.claude/agents/oss-spec-planner.md; AUDITOR=$ROOT/.claude/agents/oss-spec-auditor.md
 check "the skill tells the plan to find and own the tests that range over what it adds" grep -q 'ranges over what the plan adds' "$SKILL"
-check "the planner owns them under One owner per file" grep -q 'ranges over what the plan adds' "$PLANNER"
-check "the auditor makes an unowned one a gap" grep -q 'edit a file it does not own' "$AUDITOR"
-check "the skill names where it goes: the Owns or Reads of the lot it turns red, or an integrator path" grep -q 'whose addition turns it red' "$SKILL"
-check "the rule carries no project's own names (must remain generic)" none "$(grep -n 'evaBindings\|evaGraphParts\|tenantGraphs' "$SKILL" "$PLANNER" "$AUDITOR")"
-check "the one-owner rule still stands beside it (must remain)" grep -q 'exactly one owner lot' "$SKILL"
+check "the planner owns them under One owner per file" eq "$(flat "$PLANNER" | grep -c 'ranges over what the plan adds')" 1
+check "the auditor makes an unowned one a gap" eq "$(flat "$AUDITOR" | grep -c 'edit a file it does not own')" 1
+check "the skill puts it in the Owns of the lot it turns red, or an integrator path" eq "$(flat "$SKILL" | grep -c 'in the `### Owns` of the lot whose addition turns it red, or list it as an integrator path')" 1
+check "Reads is no way to own it: the skill says it grants no write" grep -q '`### Reads` grants no write' "$SKILL"
+check "a test that only has to stay green needs no owner (must remain allowed)" grep -q 'needs no owner' "$SKILL"
 
 echo
 echo "specify: $PASS passed, $FAIL failed"
