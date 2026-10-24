@@ -25,7 +25,7 @@ cat > "$BIN/gh" <<'GH'
 #!/usr/bin/env bash
 # Fake gh: `issue list` prints $FIX/running.json (default []), or $FIX/epics.json for `--label epic`; `api .../issues/N/parent` prints
 # $FIX/N.parent, a 404 without it, and fails on $FIX/N.parent-err; $FIX/list-err fails the list;
-# `issue edit` succeeds; `issue view N` prints $FIX/N.view (default no label, no comment);
+# `issue edit` succeeds; `issue view N` prints $FIX/N.view (default no label, no comment) and fails on $FIX/N.view-err;
 # `pr list` prints $FIX/prs.json (default []) and fails on $FIX/prs-err. Every call goes to $FIX/calls.log.
 echo "$*" >> "$FIX/calls.log"
 case "$1 $2" in
@@ -33,7 +33,8 @@ case "$1 $2" in
     case "$*" in *"--label epic"*) cat "$FIX/epics.json" 2>/dev/null || echo '[]' ;;
       *) cat "$FIX/running.json" 2>/dev/null || echo '[]' ;; esac ;;
   "issue edit") exit 0 ;;
-  "issue view") cat "$FIX/$3.view" 2>/dev/null || echo '{"labels":[],"comments":[]}' ;;
+  "issue view") [ -e "$FIX/$3.view-err" ] && { echo "gh: Could not resolve to an issue" >&2; exit 1; }
+    cat "$FIX/$3.view" 2>/dev/null || echo '{"labels":[],"comments":[]}' ;;
   "pr list") [ -e "$FIX/prs-err" ] && { echo "gh: pr boom" >&2; exit 1; }
     cat "$FIX/prs.json" 2>/dev/null || echo '[]' ;;
   "repo view") echo "acme/widgets" ;;
@@ -262,6 +263,26 @@ reset; : > "$FIX/prs-err"; run 12 --body-file b.md
 check "an ordinary edit whose pull requests cannot be read: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
 reset; printf '[{"number":78,"headRefName":"feat/x","body":"Closes #12\\n"}]' > "$FIX/prs.json"; run 12 --body-file b.md
 check "an ordinary edit with an open PR from a branch that is not Maestro's goes through (must remain allowed)" edited "12 --body-file b.md"
+
+echo "issue-edit: what the second review found"
+reset; : > "$FIX/2.view-err"; run 12 --title "Lots 1, 2"
+check "a number in free text that is no issue does not fail the edit (the edited issue is checked, the extra is best effort)" edited '12 --title Lots 1, 2'
+reset; : > "$FIX/12.view-err"; run 12 --title "x"
+check "the edited issue that cannot be read still fails closed: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; run --relaunch 12 --body-file b.md --add-label '"maestro:go"'
+check "--relaunch with a CSV-quoted maestro:go is still a relabel" bash -c "[ $CODE = 1 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; run --relaunch 12 --body-file b.md --add-label 'x,"maestro:go"'
+check "  …inside a comma list too" bash -c "[ $CODE = 1 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; printf '[{"number":982,"headRefName":"maestro/widgets-959-1","body":"refs #779 for the costs part, as the model wrote it.\\n\\n---\\n\\n**Epic #959, as Maestro recorded it** (composed by Maestro, not by the model):\\n\\nCloses #962\\nRefs #959 — lots left open\\n"}]' > "$FIX/prs.json"; run --relaunch 779 --body-file b.md
+check "an issue only the model's neutralised prose names (refs #779 above the footer) is not held" edited "779 --body-file b.md"
+reset; printf '[{"number":982,"headRefName":"maestro/widgets-959-1","body":"Prose.\\n\\n---\\n\\n**Epic #959, as Maestro recorded it** (composed by Maestro, not by the model):\\n\\nCloses #962\\nRefs #967 — its build failed\\n"}]' > "$FIX/prs.json"; run --relaunch 967 --body-file b.md
+check "an issue the composed footer Refs is held" [ "$CODE" = 1 ]
+reset; printf '[{"number":990,"headRefName":"maestro/widgets-12-1","isCrossRepository":true,"body":"Closes #12"}]' > "$FIX/prs.json"; run --relaunch 12 --body-file b.md
+check "a pull request from a fork on a maestro/ branch holds nothing" edited "12 --body-file b.md"
+reset; printf '[{"number":990,"headRefName":"maestro/widgets-12-1","isCrossRepository":false,"body":"Closes #12"}]' > "$FIX/prs.json"; run --relaunch 12 --body-file b.md
+check "…while the same pull request from this repository holds the issue (must remain)" [ "$CODE" = 1 ]
+reset; maestro_pr 77 12; run 12 --body-file b.md
+check "the refusal for an open pull request says an epic's partial one is merged first, not closed" has "closing it unmerged discards the lots it built"
 
 echo "issue-edit --relaunch: the relabel is the human's"
 for args in '--add-label maestro:go' '--add-label=maestro:go' '--add-label x,maestro:go' '--add-label MAESTRO:GO'; do

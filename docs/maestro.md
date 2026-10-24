@@ -155,15 +155,17 @@ behaviour, not a setting to copy:
   2. Close the run's pull request unmerged, if it opened one. Maestro then takes
      `maestro:pr-open` off. While that pull request is open, putting
      `maestro:go` back is a `/maestro retry` of the old run, which never reads
-     the edit.
+     the edit. An epic's partial pull request (lots left open as `Refs #<n>`) is
+     merged instead, then the lot is edited and the epic relabelled: closing it
+     unmerged takes `maestro:go` off the epic and discards the lots it built.
   3. Take `maestro:go` off the issue (and the epic).
   4. Edit through `.github/scripts/issue-edit --relaunch <n> --body-file <f>`.
      It refuses while the label is on the issue, its parent or an epic listing
      it, while any of them carries `maestro:pr-open`, while the newest status
      comment on any of them reads **Running.**, and while an open pull request
      on a `maestro/` branch is theirs: its branch is `maestro/<project>-<n>-<attempt>` (the project is `.maestro.yml`'s), or
-     its body has a line that opens with `Closes`, `Fixes`, `Resolves` or `Refs`
-     and the issue number (an epic's pull request says `Refs #<n>` for a lot it
+     the footer Maestro composes at the end of its body has a line that opens
+     with `Closes`, `Fixes`, `Resolves` or `Refs` and the issue number (an epic's pull request says `Refs #<n>` for a lot it
      has not finished, and a sentence that only mentions the issue does not
      hold it); a stop that produced no pull request passes. It refuses a
      `--add-label maestro:go` in the same call: the relabel is the human's go.

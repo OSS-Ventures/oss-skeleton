@@ -25,6 +25,7 @@ them: the label is gone while that pull request is open, and the edit is a cance
 `maestro:go`, whose relabel is the human's go: putting the label back while the pull request is open would
 retry the old run, never build the edit. The status comment is matched by its text, which anyone can write: a
 forged one can only let an edit through that a human then reviews before the relabel."""
+import csv
 import importlib.machinery
 import importlib.util
 import json
@@ -49,7 +50,8 @@ PR_OPEN = "maestro:pr-open"
 STATUS_HEAD = re.compile(r"^\*\*Maestro\*\* run `[^`\n]+`")
 LIVE = "**Running.**"
 RELAUNCH = ("/maestro stop, wait for the status comment to read **Stopped**, close the run's pull request "
-            "unmerged, take maestro:go off, then edit")
+            "unmerged, take maestro:go off, then edit; an epic's partial pull request is merged instead, then edit "
+            "and relabel the epic, since closing it unmerged discards the lots it built")
 
 
 class GhError(Exception):
@@ -127,12 +129,23 @@ def newest_headline(view):
 
 
 def open_pulls():
-    """Every open pull request, as `pr list --json number,headRefName,body` gives it."""
+    """Every open pull request, as `pr list --json number,headRefName,body,isCrossRepository` gives it."""
     rows = json.loads(gh("pr", "list", "--state", "open", "--limit", str(LIST_CAP),
-                         "--json", "number,headRefName,body"))
+                         "--json", "number,headRefName,body,isCrossRepository"))
     if len(rows) >= LIST_CAP:
         raise ValueError("%d or more open pull requests, past what one listing reads" % LIST_CAP)
     return rows
+
+
+FOOTER = "as Maestro recorded it** (composed by Maestro, not by the model):"
+
+
+def composed_footer(body):
+    """What follows Maestro's last footer marker: the model's own text is rewritten so that a closing keyword
+    in it reads `refs #n` (Maestro's `neutralised`), and only the footer Maestro composes says what the pull
+    request holds. A body with no marker (an older Maestro, a hand-made one) is read whole."""
+    at = body.rfind(FOOTER)
+    return body[at + len(FOOTER):] if at >= 0 else body
 
 
 BRANCH = re.compile(r"maestro/[a-z0-9-]+-(\d+)-\d+")
@@ -140,17 +153,17 @@ BRANCH = re.compile(r"maestro/[a-z0-9-]+-(\d+)-\d+")
 
 def open_maestro_prs(number, rows):
     """The open pull requests on a `maestro/` branch that are #number's: a branch Maestro names after it
-    (`maestro/<project>-<n>-<attempt>`), or a body line that opens with closes, fixes, resolves or refs it (a sentence that merely mentions it does not hold it) — an epic's pull request
+    (`maestro/<project>-<n>-<attempt>`), or a line of the footer Maestro composes that opens with closes, fixes, resolves or refs it (a sentence that merely mentions it does not hold it) — an epic's pull request
     says `Refs #<n>` for a lot it has not finished and for the epic itself (docs/runbooks.md of Maestro, the PR footer)."""
     mention = re.compile(r"^[ \t]*[-*>]?[ \t]*(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)[ \t]*:?[ \t]+#%d\b" % number,
                          re.IGNORECASE | re.MULTILINE)
     found = []
     for row in rows:
         branch = str(row.get("headRefName") or "").lower()
-        if not branch.startswith("maestro/"):
-            continue
+        if not branch.startswith("maestro/") or row.get("isCrossRepository"):
+            continue  # a fork can name its branch anything
         named = BRANCH.fullmatch(branch)  # `maestro/<project>-<issue>-<attempt>`: the project is `.maestro.yml`'s, not the repo name
-        if (named and int(named.group(1)) == number) or mention.search(row.get("body") or ""):
+        if (named and int(named.group(1)) == number) or mention.search(composed_footer(row.get("body") or "")):
             found.append(row["number"])
     return found
 
@@ -204,7 +217,13 @@ def relabels(args):
     """Whether the gh arguments put `maestro:go` back: a relaunch's relabel is the human's go, never this call's."""
     added = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == "--add-label"]
     added += [arg.split("=", 1)[1] for arg in args if arg.startswith("--add-label=")]
-    return any(piece.strip().lower() == LABEL for value in added for piece in value.split(","))
+    pieces = []
+    for value in added:
+        try:
+            pieces += next(csv.reader([value]), [])  # gh reads the flag as CSV: `"maestro:go"` is the label
+        except csv.Error:
+            pieces += value.split(",")
+    return any(piece.strip().lower() == LABEL for piece in pieces)
 
 
 ISSUE_PATH = re.compile(r"/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:[/?#]|$)")
@@ -271,7 +290,12 @@ def main(argv):
         refused = refusals(every)
         if not refused and not check:
             check_one = relaunch_refusals if relaunch else built_refusals
-            refused = [line for n in dict.fromkeys(every) for line in check_one(n)]
+            refused = [line for n in dict.fromkeys(int(n) for n in numbers) for line in check_one(n)]
+            for n in dict.fromkeys(n for _where, n in extra if n not in map(int, numbers)):
+                try:  # a bare number may be another flag's value (`--title "Lots 1, 2"`), no issue at all
+                    refused += check_one(n)
+                except GhError:
+                    pass
     except (GhError, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         print("issue-edit: could not tell whether a Maestro run holds the issue, so nothing was edited: %s"
               % exc, file=sys.stderr)
