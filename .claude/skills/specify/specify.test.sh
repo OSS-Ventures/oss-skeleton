@@ -283,6 +283,18 @@ check "the skill puts it in the Owns of the lot it turns red, or an integrator p
 check "Reads is no way to own it: the skill says it grants no write" grep -q '`### Reads` grants no write' "$SKILL"
 check "a test that only has to stay green needs no owner (must remain allowed)" grep -q 'needs no owner' "$SKILL"
 
+echo "specify: a body is compared with the latest answers before maestro:go is asked"
+FILED=$ROOT/.claude/agents/oss-spec-filed-auditor.md
+check "step 10 re-reads closed decisions, newest answers and updatedAt before asking" eq "$(flat "$SKILL" | grep -c 'Before asking, compare each eligible unit'"'"'s body with the latest answers')" 1
+check "…and names the stale-build risk" eq "$(flat "$SKILL" | grep -c 'a body Maestro will build stale')" 1
+check "…and folds a missing answer in with issue-edit, an issue a run holds following step 9's cancel and relaunch" eq "$(flat "$SKILL" | grep -c "follows step 9's cancel and relaunch")" 1
+check "…and proposes a scope-changing answer to the human first" eq "$(flat "$SKILL" | grep -c 'proposed to the human first as a semantic repair')" 1
+check "step 8 hands the filed auditor the closed decision issues with their answers" eq "$(flat "$SKILL" | grep -c 'the closed `decision` issues with their answers')" 1
+check "…and says where the answers are read: gh issue list on closed decision issues" eq "$(flat "$SKILL" | grep -c 'gh issue list --label decision --state closed')" 1
+check "the filed auditor flags a body that predates an answer it does not carry" eq "$(flat "$FILED" | grep -c 'predates a later answer')" 1
+check "the Codex adapter keeps the same rule" eq "$(flat "$ADAPTER" | grep -c 'compared with the latest answers')" 1
+check "the question still waits for an explicit yes (must remain)" eq "$(flat "$SKILL" | grep -c 'Apply it only on an explicit yes')" 1
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
