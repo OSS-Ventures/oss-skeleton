@@ -17,7 +17,7 @@ only.
 
 An ordinary edit (no --relaunch, no --check) is refused too while #n, its parent or an open `epic` whose
 `## Tasks` lists #n carries `maestro:pr-open`, or while an open pull request on a `maestro/` branch is one of
-theirs — its branch `maestro/<repo name>-<n>-…`, or its body saying `Closes`, `Fixes` or `Refs` for one of
+theirs — its branch `maestro/<project>-<n>-<attempt>`, or its body saying `Closes`, `Fixes`, `Resolves` or `Refs` for one of
 them: the label is gone while that pull request is open, and the edit is a cancel and relaunch.
 
 --relaunch refuses on those, and also while the newest Maestro status comment on any of them still reads
@@ -135,11 +135,13 @@ def open_pulls():
     return rows
 
 
-def open_maestro_prs(number, rows, repo):
+BRANCH = re.compile(r"maestro/[a-z0-9-]+-(\d+)-\d+")
+
+
+def open_maestro_prs(number, rows):
     """The open pull requests on a `maestro/` branch that are #number's: a branch Maestro names after it
-    (`maestro/<repo name>-<n>-<attempt>`), or a body line that opens with closes, fixes or refs it (a sentence that merely mentions it does not hold it) — an epic's pull request
+    (`maestro/<project>-<n>-<attempt>`), or a body line that opens with closes, fixes, resolves or refs it (a sentence that merely mentions it does not hold it) — an epic's pull request
     says `Refs #<n>` for a lot it has not finished and for the epic itself (docs/runbooks.md of Maestro, the PR footer)."""
-    name = repo.rsplit("/", 1)[-1].lower()
     mention = re.compile(r"^[ \t]*[-*>]?[ \t]*(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)[ \t]*:?[ \t]+#%d\b" % number,
                          re.IGNORECASE | re.MULTILINE)
     found = []
@@ -147,7 +149,8 @@ def open_maestro_prs(number, rows, repo):
         branch = str(row.get("headRefName") or "").lower()
         if not branch.startswith("maestro/"):
             continue
-        if branch.startswith("maestro/%s-%d-" % (name, number)) or mention.search(row.get("body") or ""):
+        named = BRANCH.fullmatch(branch)  # `maestro/<project>-<issue>-<attempt>`: the project is `.maestro.yml`'s, not the repo name
+        if (named and int(named.group(1)) == number) or mention.search(row.get("body") or ""):
             found.append(row["number"])
     return found
 
@@ -181,7 +184,7 @@ def unreleased(number, live):
             found.append("the run on #%d is not released: its status comment still reads %s" % (n, LIVE))
     pulls = open_pulls()
     found += ["Maestro's pull request #%d, for #%d, is still open: close it unmerged first" % (pr, n)
-              for n in [number] + owners for pr in open_maestro_prs(n, pulls, repo)]
+              for n in [number] + owners for pr in open_maestro_prs(n, pulls)]
     return found
 
 
@@ -199,8 +202,9 @@ def built_refusals(number):
 
 def relabels(args):
     """Whether the gh arguments put `maestro:go` back: a relaunch's relabel is the human's go, never this call's."""
-    return any(piece.strip().lower() == LABEL for arg in args
-               for piece in (arg.split("=", 1)[-1] if arg.startswith("--") else arg).split(","))
+    added = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == "--add-label"]
+    added += [arg.split("=", 1)[1] for arg in args if arg.startswith("--add-label=")]
+    return any(piece.strip().lower() == LABEL for value in added for piece in value.split(","))
 
 
 ISSUE_PATH = re.compile(r"/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:[/?#]|$)")
@@ -263,11 +267,11 @@ def main(argv):
                 print("issue-edit: refused: an issue URL of another repository; edit one issue of this "
                       "repository per call", file=sys.stderr)
                 return 1
-        refused = refusals([int(n) for n in numbers] + [n for _where, n in extra])
-        if relaunch and not refused:
-            refused = relaunch_refusals(int(numbers[0]))
-        elif not check and not refused:
-            refused = built_refusals(int(numbers[0]))
+        every = [int(n) for n in numbers] + [n for _where, n in extra]
+        refused = refusals(every)
+        if not refused and not check:
+            check_one = relaunch_refusals if relaunch else built_refusals
+            refused = [line for n in dict.fromkeys(every) for line in check_one(n)]
     except (GhError, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         print("issue-edit: could not tell whether a Maestro run holds the issue, so nothing was edited: %s"
               % exc, file=sys.stderr)

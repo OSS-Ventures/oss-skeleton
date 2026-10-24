@@ -161,7 +161,7 @@ behaviour, not a setting to copy:
      It refuses while the label is on the issue, its parent or an epic listing
      it, while any of them carries `maestro:pr-open`, while the newest status
      comment on any of them reads **Running.**, and while an open pull request
-     on a `maestro/` branch is theirs: its branch is `maestro/<repo>-<n>-…`, or
+     on a `maestro/` branch is theirs: its branch is `maestro/<project>-<n>-<attempt>` (the project is `.maestro.yml`'s), or
      its body has a line that opens with `Closes`, `Fixes`, `Resolves` or `Refs`
      and the issue number (an epic's pull request says `Refs #<n>` for a lot it
      has not finished, and a sentence that only mentions the issue does not

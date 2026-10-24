@@ -243,6 +243,26 @@ check "a stale Running comment alone does not hold an ordinary edit (must remain
 reset; pr982; run --check 967
 check "--check still reads the label alone (must remain allowed)" [ "$CODE" = 0 ]
 
+echo "issue-edit: what review of the port found"
+reset; printf '[{"number":982,"headRefName":"maestro/other-name-959-1","body":"no reference"}]' > "$FIX/prs.json"; run --relaunch 959 --body-file b.md
+check "a branch Maestro names after its project, not the repository: --relaunch refused" [ "$CODE" = 1 ]
+check "  …naming the PR" has "#982"
+reset; printf '[{"number":982,"headRefName":"maestro/other-name-9590-1","body":"no reference"}]' > "$FIX/prs.json"; run --relaunch 959 --body-file b.md
+check "a branch of #9590 under another project name is not #959's (must remain allowed)" edited "959 --body-file b.md"
+reset; maestro_pr 77 13; run 12 --add-sub-issue 13
+check "an ordinary edit also holds an issue it names in its arguments: #13's open Maestro PR refuses it" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+reset; run 12 --add-sub-issue 13
+check "the same edit with no PR open goes through (must remain allowed)" edited "12 --add-sub-issue 13"
+reset; run --relaunch 12 --body-file b.md --title maestro:go
+check "--relaunch with maestro:go as a title is no relabel (must remain allowed)" edited "12 --body-file b.md --title maestro:go"
+reset; run --relaunch 12 --body-file b.md --remove-label maestro:go
+check "--relaunch removing maestro:go is no relabel (must remain allowed)" edited "12 --body-file b.md --remove-label maestro:go"
+reset; : > "$FIX/prs-err"; run 12 --body-file b.md
+check "an ordinary edit whose pull requests cannot be read: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; printf '[{"number":78,"headRefName":"feat/x","body":"Closes #12\\n"}]' > "$FIX/prs.json"; run 12 --body-file b.md
+check "an ordinary edit with an open PR from a branch that is not Maestro's goes through (must remain allowed)" edited "12 --body-file b.md"
+
 echo "issue-edit --relaunch: the relabel is the human's"
 for args in '--add-label maestro:go' '--add-label=maestro:go' '--add-label x,maestro:go' '--add-label MAESTRO:GO'; do
     reset; run --relaunch 12 --body-file b.md $args
