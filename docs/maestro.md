@@ -155,9 +155,11 @@ behaviour, not a setting to copy:
   2. Close the run's pull request unmerged, if it opened one. Maestro then takes
      `maestro:pr-open` off. While that pull request is open, putting
      `maestro:go` back is a `/maestro retry` of the old run, which never reads
-     the edit. An epic's partial pull request (lots left open as `Refs #<n>`) is
-     merged instead, then the lot is edited and the epic relabelled: closing it
-     unmerged takes `maestro:go` off the epic and discards the lots it built.
+     the edit. For a lot an epic's partial pull request leaves open (`Refs
+     #<n>`), take `maestro:go` off the epic first, let that pull request be
+     merged, then edit the lot and relabel the epic: closing it unmerged takes
+     `maestro:go` off the epic and discards the lots it built. A lot the
+     partial pull request built (`Closes #<n>`) follows the steps here.
   3. Take `maestro:go` off the issue (and the epic).
   4. Edit through `.github/scripts/issue-edit --relaunch <n> --body-file <f>`.
      It refuses while the label is on the issue, its parent or an epic listing

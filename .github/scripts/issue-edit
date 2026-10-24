@@ -50,8 +50,9 @@ PR_OPEN = "maestro:pr-open"
 STATUS_HEAD = re.compile(r"^\*\*Maestro\*\* run `[^`\n]+`")
 LIVE = "**Running.**"
 RELAUNCH = ("/maestro stop, wait for the status comment to read **Stopped**, close the run's pull request "
-            "unmerged, take maestro:go off, then edit; an epic's partial pull request is merged instead, then edit "
-            "and relabel the epic, since closing it unmerged discards the lots it built")
+            "unmerged, take maestro:go off, then edit; for an epic's partial pull request that leaves this lot open "
+            "(`Refs`), take maestro:go off the epic first, let the pull request be merged, then edit the lot and "
+            "relabel the epic, since closing it unmerged discards the lots it built")
 
 
 class GhError(Exception):
@@ -196,7 +197,7 @@ def unreleased(number, live):
         if headline is not None and headline.startswith(LIVE):
             found.append("the run on #%d is not released: its status comment still reads %s" % (n, LIVE))
     pulls = open_pulls()
-    found += ["Maestro's pull request #%d, for #%d, is still open: close it unmerged first" % (pr, n)
+    found += ["Maestro's pull request #%d, for #%d, is still open: close it unmerged first (an epic's partial one: see below)" % (pr, n)
               for n in [number] + owners for pr in open_maestro_prs(n, pulls)]
     return found
 
@@ -294,8 +295,9 @@ def main(argv):
             for n in dict.fromkeys(n for _where, n in extra if n not in map(int, numbers)):
                 try:  # a bare number may be another flag's value (`--title "Lots 1, 2"`), no issue at all
                     refused += check_one(n)
-                except GhError:
-                    pass
+                except GhError as exc:
+                    if "could not resolve" not in str(exc).lower():
+                        raise  # only "no such issue" is no hold; any other failure refuses
     except (GhError, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         print("issue-edit: could not tell whether a Maestro run holds the issue, so nothing was edited: %s"
               % exc, file=sys.stderr)

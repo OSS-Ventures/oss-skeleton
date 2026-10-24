@@ -33,7 +33,8 @@ case "$1 $2" in
     case "$*" in *"--label epic"*) cat "$FIX/epics.json" 2>/dev/null || echo '[]' ;;
       *) cat "$FIX/running.json" 2>/dev/null || echo '[]' ;; esac ;;
   "issue edit") exit 0 ;;
-  "issue view") [ -e "$FIX/$3.view-err" ] && { echo "gh: Could not resolve to an issue" >&2; exit 1; }
+  "issue view") [ -e "$FIX/$3.view-502" ] && { echo "gh: HTTP 502 Bad Gateway" >&2; exit 1; }
+    [ -e "$FIX/$3.view-err" ] && { echo "gh: Could not resolve to an issue" >&2; exit 1; }
     cat "$FIX/$3.view" 2>/dev/null || echo '{"labels":[],"comments":[]}' ;;
   "pr list") [ -e "$FIX/prs-err" ] && { echo "gh: pr boom" >&2; exit 1; }
     cat "$FIX/prs.json" 2>/dev/null || echo '[]' ;;
@@ -267,6 +268,8 @@ check "an ordinary edit with an open PR from a branch that is not Maestro's goes
 echo "issue-edit: what the second review found"
 reset; : > "$FIX/2.view-err"; run 12 --title "Lots 1, 2"
 check "a number in free text that is no issue does not fail the edit (the edited issue is checked, the extra is best effort)" edited '12 --title Lots 1, 2'
+reset; maestro_pr 77 13; : > "$FIX/13.view-502"; run 12 --add-sub-issue 13
+check "a held issue named in the call whose lookup fails for another reason than no-such-issue: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
 reset; : > "$FIX/12.view-err"; run 12 --title "x"
 check "the edited issue that cannot be read still fails closed: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
 reset; run --relaunch 12 --body-file b.md --add-label '"maestro:go"'
