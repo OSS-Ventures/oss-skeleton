@@ -91,7 +91,10 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   component in included, as a literal file or a directory ending in `/`, with no annotation, glob
   or registry file. A view or page has one owner lot. Two lots that would both write one file
   are combined, or the change goes to one of them, or they become separate delivery units that
-  each own it and meet in the resync; never ordered with `### Blocked by`.
+  each own it and meet in the resync; never ordered with `### Blocked by`. An existing test that
+  ranges over what the plan adds (a loop over a registry, a part list, every binding or every node
+  of a tenant) is a file the plan changes: grep for it and give it to the lot whose addition turns
+  it red, or list it as an integrator path.
 - **Creates.** Every file a lot brings into existence is in its Creates and under its Owns.
 - **Registry files and the integration step.** The files the run facts list as integrator paths
   are never a lot's: the lot names the line it needs ("Integrator step: add <line> to <path>")
