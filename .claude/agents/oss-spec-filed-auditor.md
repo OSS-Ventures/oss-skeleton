@@ -34,8 +34,8 @@ For every gap quote the line it comes from and name the issue.
   behaviour lot or a bug-fix lot whose filed body has no `## Tests to land`, or one that names no
   case, is a gap. A mechanical or docs-only lot may omit it, unless it changes untested code,
   which owes a characterization test.
-- **No body predates an answer it should carry.** Read the human's newest messages and every closed
-  decision the skill passes you against each filed body: a body that predates a later answer and
+- **No body predates an answer it should carry.** Read the human's newest messages and the closed
+  decision issues the skill passes you, with their answers, against each filed body: a body that predates a later answer and
   does not carry it is a gap, since Maestro builds from the body as filed. Name the answer and the
   body.
 - **No lot contradicts itself or the ledger.** Read its seams, Owns and tests side by side.
