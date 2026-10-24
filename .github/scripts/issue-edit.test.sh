@@ -25,7 +25,7 @@ cat > "$BIN/gh" <<'GH'
 #!/usr/bin/env bash
 # Fake gh: `issue list` prints $FIX/running.json (default []), or $FIX/epics.json for `--label epic`; `api .../issues/N/parent` prints
 # $FIX/N.parent, a 404 without it, and fails on $FIX/N.parent-err; $FIX/list-err fails the list;
-# `issue edit` succeeds; `issue view N` prints $FIX/N.view (default no label, no comment);
+# `issue edit` succeeds; `issue view N` prints $FIX/N.view (default no label, no comment) and fails on $FIX/N.view-err;
 # `pr list` prints $FIX/prs.json (default []) and fails on $FIX/prs-err. Every call goes to $FIX/calls.log.
 echo "$*" >> "$FIX/calls.log"
 case "$1 $2" in
@@ -33,7 +33,9 @@ case "$1 $2" in
     case "$*" in *"--label epic"*) cat "$FIX/epics.json" 2>/dev/null || echo '[]' ;;
       *) cat "$FIX/running.json" 2>/dev/null || echo '[]' ;; esac ;;
   "issue edit") exit 0 ;;
-  "issue view") cat "$FIX/$3.view" 2>/dev/null || echo '{"labels":[],"comments":[]}' ;;
+  "issue view") [ -e "$FIX/$3.view-502" ] && { echo "gh: HTTP 502 Bad Gateway" >&2; exit 1; }
+    [ -e "$FIX/$3.view-err" ] && { echo "gh: Could not resolve to an issue" >&2; exit 1; }
+    cat "$FIX/$3.view" 2>/dev/null || echo '{"labels":[],"comments":[]}' ;;
   "pr list") [ -e "$FIX/prs-err" ] && { echo "gh: pr boom" >&2; exit 1; }
     cat "$FIX/prs.json" 2>/dev/null || echo '[]' ;;
   "repo view") echo "acme/widgets" ;;
@@ -54,7 +56,7 @@ echo "issue-edit"
 reset; run 12 --body-file b.md
 check "no run anywhere: the edit goes through with its arguments" edited "12 --body-file b.md"
 check "  …and exits 0" [ "$CODE" = 0 ]
-check "  …without asking for the parent" bash -c "! grep -q parent '$FIX/calls.log'"
+check "  …after checking no Maestro pull request of it is open" bash -c "grep -q '^pr list' '$FIX/calls.log'"
 
 reset; echo '[{"number":12,"body":""}]' > "$FIX/running.json"; run 12 --body-file b.md
 check "the issue itself carries maestro:go: refused" [ "$CODE" = 1 ]
@@ -205,6 +207,93 @@ check "  …and nothing edited" not_edited
 reset; : > "$FIX/prs-err"; run --relaunch 12 --body-file b.md
 check "the pull requests cannot be read: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
 reset; run --relaunch; check "--relaunch with no number: usage, exit 2" [ "$CODE" = 2 ]
+
+echo "issue-edit: Maestro's open pull request, by branch and by Refs"
+pr982() {  # the shape of an epic's pull request: lots closed, one left as Refs
+    printf '[{"number":982,"headRefName":"maestro/widgets-959-1","body":"Epic run.\\n\\nCloses #962\\nCloses #963\\nCloses #964\\nCloses #965\\nCloses #966\\nRefs #967\\nRefs #959\\n"}]' > "$FIX/prs.json"
+}
+reset; pr982; run --relaunch 967 --body-file b.md
+check "a lot the epic's open PR only Refs: --relaunch refused" [ "$CODE" = 1 ]
+check "  …naming the PR" has "#982"
+check "  …and nothing edited" not_edited
+reset; pr982; run --relaunch 959 --body-file b.md
+check "the epic the PR Refs: --relaunch refused" [ "$CODE" = 1 ]
+reset; printf '[{"number":919,"headRefName":"maestro/widgets-901-1","body":"Implements #901 (Refs #779 for the costs-against-revenue part)"}]' > "$FIX/prs.json"; run --relaunch 779 --body-file b.md
+check "a sentence that merely mentions an issue does not hold it" [ "$CODE" = 0 ]
+reset; printf '[{"number":982,"headRefName":"maestro/widgets-959-1","body":"no reference"}]' > "$FIX/prs.json"
+echo '{"number":959,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/967.parent"; run --relaunch 967 --body-file b.md
+check "a PR found by its branch alone, on the lot's epic: --relaunch refused" [ "$CODE" = 1 ]
+check "  …naming the PR" has "#982"
+reset; printf '[{"number":982,"headRefName":"maestro/widgets-9590-1","body":"no reference"}]' > "$FIX/prs.json"; run --relaunch 959 --body-file b.md
+check "a branch of #9590 is not #959's (must remain allowed)" edited "959 --body-file b.md"
+reset; pr982; run --relaunch 968 --body-file b.md
+check "an issue the PR does not name: the edit goes through (must remain allowed)" edited "968 --body-file b.md"
+
+echo "issue-edit: an ordinary edit while Maestro's pull request is open"
+reset; pr982; run 967 --body-file b.md
+check "maestro:go gone, the epic's PR open and Refs the lot: refused" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+check "  …pointing to --relaunch" has "issue-edit --relaunch 967"
+reset; echo '{"labels":[{"name":"maestro:pr-open"}],"comments":[]}' > "$FIX/12.view"; run 12 --add-label x
+check "maestro:pr-open on the issue: an ordinary edit is refused" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+reset; echo '{"number":10,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/12.parent"
+echo '{"labels":[{"name":"maestro:pr-open"}],"comments":[]}' > "$FIX/10.view"; run 12 --add-label x
+check "maestro:pr-open on the lot's epic: an ordinary edit is refused" [ "$CODE" = 1 ]
+reset; status 12 '**Running.** This comment is rewritten as the run moves on.'; run 12 --add-label x
+check "a stale Running comment alone does not hold an ordinary edit (must remain allowed)" edited "12 --add-label x"
+reset; pr982; run --check 967
+check "--check still reads the label alone (must remain allowed)" [ "$CODE" = 0 ]
+
+echo "issue-edit: what review of the port found"
+reset; printf '[{"number":982,"headRefName":"maestro/other-name-959-1","body":"no reference"}]' > "$FIX/prs.json"; run --relaunch 959 --body-file b.md
+check "a branch Maestro names after its project, not the repository: --relaunch refused" [ "$CODE" = 1 ]
+check "  …naming the PR" has "#982"
+reset; printf '[{"number":982,"headRefName":"maestro/other-name-9590-1","body":"no reference"}]' > "$FIX/prs.json"; run --relaunch 959 --body-file b.md
+check "a branch of #9590 under another project name is not #959's (must remain allowed)" edited "959 --body-file b.md"
+reset; maestro_pr 77 13; run 12 --add-sub-issue 13
+check "an ordinary edit also holds an issue it names in its arguments: #13's open Maestro PR refuses it" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+reset; run 12 --add-sub-issue 13
+check "the same edit with no PR open goes through (must remain allowed)" edited "12 --add-sub-issue 13"
+reset; run --relaunch 12 --body-file b.md --title maestro:go
+check "--relaunch with maestro:go as a title is no relabel (must remain allowed)" edited "12 --body-file b.md --title maestro:go"
+reset; run --relaunch 12 --body-file b.md --remove-label maestro:go
+check "--relaunch removing maestro:go is no relabel (must remain allowed)" edited "12 --body-file b.md --remove-label maestro:go"
+reset; : > "$FIX/prs-err"; run 12 --body-file b.md
+check "an ordinary edit whose pull requests cannot be read: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; printf '[{"number":78,"headRefName":"feat/x","body":"Closes #12\\n"}]' > "$FIX/prs.json"; run 12 --body-file b.md
+check "an ordinary edit with an open PR from a branch that is not Maestro's goes through (must remain allowed)" edited "12 --body-file b.md"
+
+echo "issue-edit: what the second review found"
+reset; : > "$FIX/2.view-err"; run 12 --title "Lots 1, 2"
+check "a number in free text that is no issue does not fail the edit (the edited issue is checked, the extra is best effort)" edited '12 --title Lots 1, 2'
+reset; maestro_pr 77 13; : > "$FIX/13.view-502"; run 12 --add-sub-issue 13
+check "a held issue named in the call whose lookup fails for another reason than no-such-issue: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; : > "$FIX/12.view-err"; run 12 --title "x"
+check "the edited issue that cannot be read still fails closed: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; run --relaunch 12 --body-file b.md --add-label '"maestro:go"'
+check "--relaunch with a CSV-quoted maestro:go is still a relabel" bash -c "[ $CODE = 1 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; run --relaunch 12 --body-file b.md --add-label 'x,"maestro:go"'
+check "  …inside a comma list too" bash -c "[ $CODE = 1 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+reset; printf '[{"number":982,"headRefName":"maestro/widgets-959-1","body":"refs #779 for the costs part, as the model wrote it.\\n\\n---\\n\\n**Epic #959, as Maestro recorded it** (composed by Maestro, not by the model):\\n\\nCloses #962\\nRefs #959 — lots left open\\n"}]' > "$FIX/prs.json"; run --relaunch 779 --body-file b.md
+check "an issue only the model's neutralised prose names (refs #779 above the footer) is not held" edited "779 --body-file b.md"
+reset; printf '[{"number":982,"headRefName":"maestro/widgets-959-1","body":"Prose.\\n\\n---\\n\\n**Epic #959, as Maestro recorded it** (composed by Maestro, not by the model):\\n\\nCloses #962\\nRefs #967 — its build failed\\n"}]' > "$FIX/prs.json"; run --relaunch 967 --body-file b.md
+check "an issue the composed footer Refs is held" [ "$CODE" = 1 ]
+reset; printf '[{"number":990,"headRefName":"maestro/widgets-12-1","isCrossRepository":true,"body":"Closes #12"}]' > "$FIX/prs.json"; run --relaunch 12 --body-file b.md
+check "a pull request from a fork on a maestro/ branch holds nothing" edited "12 --body-file b.md"
+reset; printf '[{"number":990,"headRefName":"maestro/widgets-12-1","isCrossRepository":false,"body":"Closes #12"}]' > "$FIX/prs.json"; run --relaunch 12 --body-file b.md
+check "…while the same pull request from this repository holds the issue (must remain)" [ "$CODE" = 1 ]
+reset; maestro_pr 77 12; run 12 --body-file b.md
+check "the refusal for an open pull request says an epic's partial one is merged first, not closed" has "closing it unmerged discards the lots it built"
+
+echo "issue-edit --relaunch: the relabel is the human's"
+for args in '--add-label maestro:go' '--add-label=maestro:go' '--add-label x,maestro:go' '--add-label MAESTRO:GO'; do
+    reset; run --relaunch 12 --body-file b.md $args
+    check "--relaunch with $args: refused, nothing edited" bash -c "[ $CODE = 1 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+done
+reset; run 12 --add-label maestro:go
+check "an ordinary edit adding maestro:go is not this check's (must remain allowed)" edited "12 --add-label maestro:go"
 
 reset; run; check "no argument: usage, exit 2" [ "$CODE" = 2 ]
 reset; run abc; check "a non-number: usage, exit 2" [ "$CODE" = 2 ]
