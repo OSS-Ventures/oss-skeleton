@@ -159,10 +159,18 @@ behaviour, not a setting to copy:
   3. Take `maestro:go` off the issue (and the epic).
   4. Edit through `.github/scripts/issue-edit --relaunch <n> --body-file <f>`.
      It refuses while the label is on the issue, its parent or an epic listing
-     it, while either carries `maestro:pr-open`, while the newest status comment
-     on either reads **Running.**, and while an open pull request on a
-     `maestro/` branch says `Closes #<n>`; a stop that produced no pull request
-     passes.
+     it, while any of them carries `maestro:pr-open`, while the newest status
+     comment on any of them reads **Running.**, and while an open pull request
+     on a `maestro/` branch is theirs: its branch is `maestro/<repo>-<n>-…`, or
+     its body has a line that opens with `Closes`, `Fixes`, `Resolves` or `Refs`
+     and the issue number (an epic's pull request says `Refs #<n>` for a lot it
+     has not finished, and a sentence that only mentions the issue does not
+     hold it); a stop that produced no pull request passes. It refuses a
+     `--add-label maestro:go` in the same call: the relabel is the human's go.
+     An ordinary edit (no `--relaunch`) is refused too while `maestro:pr-open`
+     or such a pull request holds the issue or its epic, with a pointer to
+     `--relaunch`: the label is gone but the body is still what that pull
+     request builds.
   5. Re-audit (`make spec-check issue=<n>`), then put `maestro:go` back only on
      the human's go.
 - **A lot of an open epic labelled on its own is refused**, with a comment

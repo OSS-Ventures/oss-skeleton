@@ -54,7 +54,7 @@ echo "issue-edit"
 reset; run 12 --body-file b.md
 check "no run anywhere: the edit goes through with its arguments" edited "12 --body-file b.md"
 check "  …and exits 0" [ "$CODE" = 0 ]
-check "  …without asking for the parent" bash -c "! grep -q parent '$FIX/calls.log'"
+check "  …after checking no Maestro pull request of it is open" bash -c "grep -q '^pr list' '$FIX/calls.log'"
 
 reset; echo '[{"number":12,"body":""}]' > "$FIX/running.json"; run 12 --body-file b.md
 check "the issue itself carries maestro:go: refused" [ "$CODE" = 1 ]
@@ -205,6 +205,51 @@ check "  …and nothing edited" not_edited
 reset; : > "$FIX/prs-err"; run --relaunch 12 --body-file b.md
 check "the pull requests cannot be read: exit 2, nothing edited" bash -c "[ $CODE = 2 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
 reset; run --relaunch; check "--relaunch with no number: usage, exit 2" [ "$CODE" = 2 ]
+
+echo "issue-edit: Maestro's open pull request, by branch and by Refs"
+pr982() {  # the shape of an epic's pull request: lots closed, one left as Refs
+    printf '[{"number":982,"headRefName":"maestro/widgets-959-1","body":"Epic run.\\n\\nCloses #962\\nCloses #963\\nCloses #964\\nCloses #965\\nCloses #966\\nRefs #967\\nRefs #959\\n"}]' > "$FIX/prs.json"
+}
+reset; pr982; run --relaunch 967 --body-file b.md
+check "a lot the epic's open PR only Refs: --relaunch refused" [ "$CODE" = 1 ]
+check "  …naming the PR" has "#982"
+check "  …and nothing edited" not_edited
+reset; pr982; run --relaunch 959 --body-file b.md
+check "the epic the PR Refs: --relaunch refused" [ "$CODE" = 1 ]
+reset; printf '[{"number":919,"headRefName":"maestro/widgets-901-1","body":"Implements #901 (Refs #779 for the costs-against-revenue part)"}]' > "$FIX/prs.json"; run --relaunch 779 --body-file b.md
+check "a sentence that merely mentions an issue does not hold it" [ "$CODE" = 0 ]
+reset; printf '[{"number":982,"headRefName":"maestro/widgets-959-1","body":"no reference"}]' > "$FIX/prs.json"
+echo '{"number":959,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/967.parent"; run --relaunch 967 --body-file b.md
+check "a PR found by its branch alone, on the lot's epic: --relaunch refused" [ "$CODE" = 1 ]
+check "  …naming the PR" has "#982"
+reset; printf '[{"number":982,"headRefName":"maestro/widgets-9590-1","body":"no reference"}]' > "$FIX/prs.json"; run --relaunch 959 --body-file b.md
+check "a branch of #9590 is not #959's (must remain allowed)" edited "959 --body-file b.md"
+reset; pr982; run --relaunch 968 --body-file b.md
+check "an issue the PR does not name: the edit goes through (must remain allowed)" edited "968 --body-file b.md"
+
+echo "issue-edit: an ordinary edit while Maestro's pull request is open"
+reset; pr982; run 967 --body-file b.md
+check "maestro:go gone, the epic's PR open and Refs the lot: refused" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+check "  …pointing to --relaunch" has "issue-edit --relaunch 967"
+reset; echo '{"labels":[{"name":"maestro:pr-open"}],"comments":[]}' > "$FIX/12.view"; run 12 --add-label x
+check "maestro:pr-open on the issue: an ordinary edit is refused" [ "$CODE" = 1 ]
+check "  …and nothing edited" not_edited
+reset; echo '{"number":10,"repository_url":"https://api.github.com/repos/acme/widgets"}' > "$FIX/12.parent"
+echo '{"labels":[{"name":"maestro:pr-open"}],"comments":[]}' > "$FIX/10.view"; run 12 --add-label x
+check "maestro:pr-open on the lot's epic: an ordinary edit is refused" [ "$CODE" = 1 ]
+reset; status 12 '**Running.** This comment is rewritten as the run moves on.'; run 12 --add-label x
+check "a stale Running comment alone does not hold an ordinary edit (must remain allowed)" edited "12 --add-label x"
+reset; pr982; run --check 967
+check "--check still reads the label alone (must remain allowed)" [ "$CODE" = 0 ]
+
+echo "issue-edit --relaunch: the relabel is the human's"
+for args in '--add-label maestro:go' '--add-label=maestro:go' '--add-label x,maestro:go' '--add-label MAESTRO:GO'; do
+    reset; run --relaunch 12 --body-file b.md $args
+    check "--relaunch with $args: refused, nothing edited" bash -c "[ $CODE = 1 ] && ! grep -q '^issue edit' '$FIX/calls.log'"
+done
+reset; run 12 --add-label maestro:go
+check "an ordinary edit adding maestro:go is not this check's (must remain allowed)" edited "12 --add-label maestro:go"
 
 reset; run; check "no argument: usage, exit 2" [ "$CODE" = 2 ]
 reset; run abc; check "a non-number: usage, exit 2" [ "$CODE" = 2 ]
