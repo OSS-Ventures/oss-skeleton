@@ -75,6 +75,8 @@ seeded .skeleton/project.json
 seeded .skeleton/rules.project.tsv
 # Required `permissions.deny` entries this project lifts: one exact entry per line.
 seeded .skeleton/settings-lift
+# The gcloud read forms this project removes: docs/guards.md § The gcloud read wrapper.
+seeded .skeleton/gcloud-read-narrow
 seeded .skeleton/project-spec-check
 rendered .github/workflows/gate.yml
 # The Maestro config: the one source of the write boundary's lists, which

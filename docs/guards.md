@@ -147,8 +147,9 @@ Those four are the guard's whole mandatory surface **as measured**, and that
 qualifier is the honest part. The table probes *forms*, and its seventeen forms
 concentrate on two prefixes — `git fetch` and `rg` — out of everything
 `.claude/settings.json` allowlists. Every other rule — the rest of `git`,
-`gh pr`, `gh issue`, the `terraform` and `.claude/bin/tf-apply` prefixes, and
-`.claude/bin/codex-run` — has no probe, so it is **unmeasured, not clean**. The
+`gh pr`, `gh issue`, the `terraform` and `.claude/bin/tf-apply` prefixes,
+`.claude/bin/codex-run`, and `.claude/bin/gcloud-read`, whose own suite pins
+what it runs (§ The gcloud read wrapper) — has no probe, so it is **unmeasured, not clean**. The
 exact count is not written here on purpose: it already went stale once, when
 the `tf-apply` prefixes joined the allowlist and this sentence did not.
 `.claude/bin/allowlist-reach` prints the current count and the exact list.
@@ -255,6 +256,82 @@ partial list.
 to apply** — a human, or a CI job with its own approval step — not the agent's
 permission rules. These rules stop a rushed agent from applying by accident; an
 agent shell holding production credentials is the exposure to remove.
+
+### The gcloud read wrapper
+
+**`.claude/bin/gcloud-read` runs a closed set of gcloud reads without a prompt;
+raw `gcloud` keeps its ask.** `.skeleton/required-settings.json` allows
+`Bash(.claude/bin/gcloud-read:*)` and `Bash(./.claude/bin/gcloud-read:*)`, and
+the skeleton's Codex block allows the same two spellings. There is no `../`
+spelling: a read has no working-directory reason to run from below the root, as
+`tf-apply` does, and from the root `../` names a file outside the repository.
+
+**Why a wrapper and not a narrower ask.** Claude Code evaluates deny, then ask,
+then allow, so letting reads through by asking only for mutation verbs would be
+a denylist: every verb nobody named (an `alpha` component, `storage rm`,
+`builds submit`, `compute ssh`, `sql import`) would run unprompted. The wrapper
+is an allowlist instead, and what it refuses it refuses before gcloud starts.
+
+**What it accepts**, written as data at the top of the script:
+
+- **a listed form**: `logging read`, or one of the listed `<groups> list` and
+  `<groups> describe` paths. The whole command path is matched, never "any
+  groups, then `list`": gcloud stops at the first leaf command, so
+  `compute instances delete list` would delete an instance named `list`.
+- **at most one positional**: a plain resource id (a name, a resource path, a
+  `gs://` URL, an image path), required by `describe`; for `logging read`, the
+  log filter.
+- **the options** `--project`, `--format`, `--limit`, `--freshness`,
+  `--filter`, `--region`, `--location`, `--zone` and `--order`, each at most
+  once, as `--opt=value` or `--opt value`, each value matching its own pattern
+  and never starting with `-`. `--zone` joins the set because a zonal
+  `describe` or `list` cannot be read without it.
+
+The argv reaches gcloud unchanged and never through a shell, so what was checked
+is what gcloud parses. gcloud is the first one on `PATH`.
+
+**What it refuses**, each with its reason in the message and a pointer to raw
+gcloud:
+
+- **groups that leak**: `secrets`, `auth`, `config`, `kms`,
+  `iam service-accounts keys`, and `app`;
+- **a describe that prints secrets**: a Cloud Run service, revision, job or
+  execution and a function print their environment variable values; an instance
+  its metadata, where startup scripts and keys live; a GKE cluster its master
+  auth; a scheduler job the headers it sends. Their `list` forms run in the
+  default format only, since `--format=json` would print the same resource;
+- **pre-release components**: `alpha`, `beta`, `preview`;
+- **identity options**: `--impersonate-service-account`, `--access-token-file`,
+  `--credential-file-override`, `--account`, `--configuration`: a read runs as
+  the caller, never as an identity the command line picked;
+- **anything else**: an option outside the set (`--flags-file`,
+  `--verbosity`, a short option, `--`), a first argument starting with `-`, a
+  second positional, an argument over 1024 characters, and a shell
+  metacharacter (`$`, a backtick, `;`, `&`, `|`, `\`, a line break) in any
+  argument. Quotes, comparison operators and parentheses pass only where the
+  filter and format grammars need them.
+
+**A project narrows the set, never widens it.** `.skeleton/gcloud-read-narrow`,
+seeded with comments only, lists forms to remove, one per line: a form, or the
+leading words of several (`compute` removes every compute form). A line that
+names no form the wrapper runs is an attempt to add one: the wrapper refuses
+every call while it is there, and `allowlist-reach --check` refuses the tree.
+The file must be a regular file.
+
+`allowlist-reach --check` holds the split: it refuses a `.claude/settings.json`
+whose ask list reaches the wrapper (an ask outranks the allow, so every read
+would prompt) or no longer reaches raw `gcloud`, whatever the spelling, a Codex
+rules file that does not allow the wrapper or still lets raw `gcloud` through,
+and a narrowing file the wrapper refuses.
+
+**The bound.** `logging read` and `describe` are reads of data, and a project's
+logs and resources can make that data sensitive: a request body in a log line, a
+token in a push endpoint's URL. The refusals above are the leaks the skeleton
+knows of, not every one a project can make. The project's narrowing file is its
+lever, and the prompt on raw gcloud stays for everything outside the grammar.
+The environment is the caller's: a variable already set in the human's shell
+(`CLOUDSDK_CORE_ACCOUNT`, say) is theirs, and an assignment typed in front of
+the command is not one the matcher strips, so it prompts.
 
 ## What each hook does, and what fails open
 

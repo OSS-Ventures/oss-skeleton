@@ -1,0 +1,354 @@
+#!/bin/bash
+# The read half of gcloud, auto-approved; raw `gcloud` still asks a human.
+# docs/guards.md § The gcloud read wrapper is the rule and its bound.
+#
+#   gcloud-read <form> [<positional>] [--option=value | --option value]...
+#   gcloud-read --check-narrow     validate .skeleton/gcloud-read-narrow; runs nothing
+#
+# WHY A CLOSED GRAMMAR. Claude Code evaluates deny, then ask, then allow, so
+# narrowing the `Bash(gcloud:*)` ask to mutation verbs would be a denylist: any
+# verb not named (an alpha component, `storage rm`, `compute ssh`, `sql import`)
+# would run unprompted. This wrapper is the opposite: it runs gcloud for the
+# forms listed below and nothing else, and its allow entry is all that is
+# auto-approved. Everything outside the grammar exits non-zero before gcloud is
+# ever started, and says to use raw gcloud, which prompts.
+#
+# WHY EVERY GROUP IS LISTED. gcloud stops reading command words at the first
+# leaf command, so `compute instances delete list` is a delete of an instance
+# named `list`. Accepting "<any groups> list" would let a mutation verb ride in
+# front of the read verb; matching the whole command path against a list makes
+# that impossible.
+#
+# The argv is handed to gcloud unchanged, never through a shell: what the
+# grammar checked is what gcloud parses.
+set -uo pipefail
+
+# Resolved without dirname: nothing outside bash runs before gcloud itself.
+case "${BASH_SOURCE[0]}" in */*) HERE=${BASH_SOURCE[0]%/*} ;; *) HERE=. ;; esac
+ROOT="$(cd "$HERE/../.." && pwd)" || exit 1
+NARROW_REL=".skeleton/gcloud-read-narrow"
+NARROW="$ROOT/$NARROW_REL"
+
+# --- the grammar, as data -------------------------------------------------------
+#
+# FORMS: every command path gcloud-read runs, groups then verb (list, describe, or
+# logging's read). `plain` after the path: the form runs in gcloud's default
+# format only, because its full resource prints environment variable values or
+# credentials and `--format` would print them.
+read -r -d '' FORMS <<'EOF'
+logging read
+logging logs list
+logging sinks list
+logging sinks describe
+logging buckets list
+logging metrics list
+logging metrics describe
+projects list
+projects describe
+services list
+run services list plain
+run revisions list plain
+run jobs list plain
+run jobs executions list plain
+functions list plain
+compute instances list plain
+compute zones list
+compute regions list
+compute disks list
+compute networks list
+compute networks describe
+compute networks subnets list
+compute networks subnets describe
+compute addresses list
+compute addresses describe
+compute firewall-rules list
+compute firewall-rules describe
+compute forwarding-rules list
+compute forwarding-rules describe
+compute backend-services list
+compute backend-services describe
+compute operations list
+compute operations describe
+sql instances list
+sql instances describe
+sql databases list
+sql operations list
+sql operations describe
+sql backups list
+storage buckets list
+storage buckets describe
+storage objects list
+storage objects describe
+pubsub topics list
+pubsub topics describe
+pubsub subscriptions list
+pubsub subscriptions describe
+artifacts repositories list
+artifacts repositories describe
+artifacts docker images list
+artifacts docker images describe
+artifacts docker tags list
+builds list
+builds describe
+builds triggers list
+container clusters list plain
+container node-pools list
+container node-pools describe
+container operations list
+iam roles list
+iam roles describe
+iam service-accounts list
+iam service-accounts describe
+dns managed-zones list
+dns managed-zones describe
+dns record-sets list
+redis instances list
+redis instances describe
+scheduler jobs list plain
+tasks queues list
+tasks queues describe
+firestore databases list
+firestore databases describe
+EOF
+
+# REFUSED: command-word prefixes refused with their reason, so the message says why
+# rather than only "not a read form". Checked before FORMS.
+read -r -d '' REFUSED <<'EOF'
+secrets|the secrets group reads secret payloads and their metadata
+auth|the auth group prints credentials and access tokens
+config|the config group prints local properties, which name credential files and accounts
+kms|the kms group reaches key material and its use
+iam service-accounts keys|service-account keys are credentials
+app|App Engine services and versions print their environment variable values
+run services describe|a Cloud Run service prints its environment variable values
+run revisions describe|a Cloud Run revision prints its environment variable values
+run jobs describe|a Cloud Run job prints its environment variable values
+run jobs executions describe|a Cloud Run execution prints its environment variable values
+functions describe|a function prints its environment variable values
+compute instances describe|an instance prints its metadata, where startup scripts and keys live
+container clusters describe|a cluster prints its master auth, which can hold a client key
+scheduler jobs describe|a scheduler job prints the headers it sends, which can carry credentials
+alpha|alpha is a pre-release component, outside this closed grammar
+beta|beta is a pre-release component, outside this closed grammar
+preview|preview is a pre-release component, outside this closed grammar
+EOF
+
+# OPTIONS: the only options accepted, each with the pattern its value must match,
+# each at most once, spelled --opt=value or --opt value. Quotes, comparison
+# operators and parentheses are allowed only where a filter or format grammar
+# needs them; METACHARS below are refused in every argument.
+read -r -d '' OPTIONS <<'EOF'
+--project ^[a-z][a-z0-9.:-]{0,99}$
+--format ^[][A-Za-z0-9._(),:=/* -]+$
+--limit ^[1-9][0-9]{0,5}$
+--freshness ^[1-9][0-9]{0,4}[smhd]$
+--filter ^[][A-Za-z0-9 ._:/@=<>!"(),*~+-]+$
+--region ^[a-z0-9-]{1,63}$
+--location ^[a-z0-9-]{1,63}$
+--zone ^[a-z0-9-]{1,63}$
+--order ^(asc|desc)$
+EOF
+# A class opening `[]` holds a literal `]`, and `[` anywhere inside one is literal:
+# `--format` needs both for `csv[no-heading](name)`, `--filter` for `labels."a"[0]`.
+
+# Options that choose who gcloud runs as: a read must run as the caller, never as
+# an identity the command line picked. Refused by name so the message says so.
+IDENTITY_OPTIONS="--impersonate-service-account --access-token-file --credential-file-override --account --configuration"
+
+# A plain resource id: a name, a full resource path, a gs:// URL, an image path.
+# logging read's positional is its log filter, held to --filter's pattern instead.
+RESOURCE_RE='^[A-Za-z0-9][A-Za-z0-9._:/@-]*$'
+WORD_RE='^[a-z][a-z0-9-]*$'
+# Every argument's length cap. Kept out of the patterns: a bound above 255
+# (RE_DUP_MAX on macOS) makes the whole pattern fail to compile, and so match nothing.
+MAX_ARG_LEN=1024
+# Shell metacharacters: refused in every argument, command words included.
+METACHARS=$'$`;&|\\\n\r'
+
+# --- refusal ---------------------------------------------------------------------
+
+refuse() {
+    printf 'gcloud-read: refused: %s.\nThis wrapper runs a closed set of gcloud reads (docs/guards.md § The gcloud read wrapper); for anything else run raw gcloud, which asks a human.\n' "$1" >&2
+    exit 2
+}
+die() { printf 'gcloud-read: %s\n' "$1" >&2; exit 1; }
+
+# --- the project's narrowing ----------------------------------------------------
+
+# starts_with_words <path> <prefix>: is <prefix> the whole of <path> or its leading words?
+starts_with_words() {
+    [ "$1" = "$2" ] || case "$1" in "$2 "*) return 0 ;; *) return 1 ;; esac
+}
+
+# form_paths: every FORMS path, without its `plain` flag.
+form_paths() {
+    local line
+    while IFS= read -r line; do
+        [ -n "$line" ] && printf '%s\n' "${line% plain}"
+    done <<< "$FORMS"
+}
+
+# load_narrowing: the narrowing file's entries into NARROWED, validated; exits on the first problem.
+# Fails closed: a file this cannot read refuses every call rather than narrowing nothing.
+NARROWED=""
+load_narrowing() {
+    [ -e "$NARROW" ] || [ -L "$NARROW" ] || return 0
+    [ ! -L "$NARROW" ] || die "$NARROW_REL is a symlink: it must be a regular file, so what it removes is what the tree shows. Refused; run raw gcloud, which asks, until it is fixed."
+    [ -f "$NARROW" ] || die "$NARROW_REL is not a regular file. Refused; run raw gcloud, which asks, until it is fixed."
+    [ -r "$NARROW" ] || die "$NARROW_REL cannot be read. Refused; run raw gcloud, which asks, until it is fixed."
+    local line words hit paths
+    paths=$(form_paths)
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in ''|'#'*) continue ;; esac
+        hit=false
+        if valid_words "$line"; then
+            while IFS= read -r words; do
+                if starts_with_words "$words" "$line"; then hit=true; break; fi
+            done <<< "$paths"
+        fi
+        $hit || die "$NARROW_REL: line '$line' names no form gcloud-read runs. The file only removes forms (a form, or the leading words of several); it cannot add one. Refused; run raw gcloud, which asks, until it is fixed."
+        NARROWED="$NARROWED$line"$'\n'
+    done < "$NARROW"
+}
+
+# valid_words <text>: one or more lower-case command words separated by single spaces.
+valid_words() {
+    local w rest=$1
+    [ -n "$rest" ] || return 1
+    case "$rest" in ' '*|*' '|*'  '*) return 1 ;; esac
+    for w in $rest; do [[ $w =~ $WORD_RE ]] || return 1; done
+    return 0
+}
+
+narrowed_away() {  # <path>
+    local entry
+    while IFS= read -r entry; do
+        [ -n "$entry" ] && starts_with_words "$1" "$entry" && return 0
+    done <<< "$NARROWED"
+    return 1
+}
+
+# --- parsing ----------------------------------------------------------------------
+
+option_pattern() {  # <name>: prints the value pattern, or fails for an unknown option
+    local name re
+    while read -r name re; do
+        [ "$name" = "$1" ] && { printf '%s' "$re"; return 0; }
+    done <<< "$OPTIONS"
+    return 1
+}
+
+# match_form <args...>: sets FORM_PATH, FORM_PLAIN and FORM_LEN for the listed form
+# argv starts with, or fails.
+match_form() {
+    local line path n i words
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        path=${line% plain}
+        read -r -a words <<< "$path"
+        n=${#words[@]}
+        [ "$#" -ge "$n" ] || continue
+        i=0
+        while [ "$i" -lt "$n" ]; do
+            [ "${words[$i]}" = "${@:$((i + 1)):1}" ] || break
+            i=$((i + 1))
+        done
+        [ "$i" -eq "$n" ] || continue
+        FORM_PATH=$path; FORM_LEN=$n; FORM_PLAIN=false
+        [ "$line" = "$path" ] || FORM_PLAIN=true
+        return 0
+    done <<< "$FORMS"
+    return 1
+}
+
+# leading_words <args...>: the command words before the first option, space-joined.
+leading_words() {
+    local a out=""
+    for a in "$@"; do
+        case "$a" in -*) break ;; esac
+        out="${out:+$out }$a"
+    done
+    printf '%s' "$out"
+}
+
+check_refused() {  # <leading words>
+    local prefix reason
+    while IFS='|' read -r prefix reason; do
+        [ -n "$prefix" ] || continue
+        starts_with_words "$1" "$prefix" && refuse "$reason"
+    done <<< "$REFUSED"
+    return 0
+}
+
+check_value() {  # <option> <value>
+    local re
+    [ -n "$2" ] || refuse "$1 needs a value"
+    case "$2" in -*) refuse "$1's value '$2' starts with -: a value never does, so gcloud cannot read it as an option" ;; esac
+    re=$(option_pattern "$1")
+    [[ $2 =~ $re ]] || refuse "$1's value '$2' does not match the pattern this wrapper accepts for $1"
+}
+
+# check_rest <verb> <args after the form...>: the options and the positional.
+check_rest() {
+    local verb=$1 seen=" " positionals=0 a name value
+    shift
+    while [ "$#" -gt 0 ]; do
+        a=$1; shift
+        case "$a" in
+            --*=*) name=${a%%=*}; value=${a#*=} ;;
+            --*)   name=$a
+                   [ "$#" -gt 0 ] || refuse "$name needs a value"
+                   value=$1; shift ;;
+            -*)    refuse "option '$a' is not in the allowed set" ;;
+            *)     positionals=$((positionals + 1))
+                   check_positional "$verb" "$a" "$positionals"
+                   continue ;;
+        esac
+        case " $IDENTITY_OPTIONS " in *" $name "*) refuse "$name chooses the identity gcloud runs as; a read runs as the caller" ;; esac
+        option_pattern "$name" >/dev/null || refuse "option '$name' is not in the allowed set"
+        case "$seen" in *" $name "*) refuse "$name is given twice" ;; esac
+        seen="$seen$name "
+        if [ "$name" = "--format" ] && $FORM_PLAIN; then
+            refuse "'$FORM_PATH' runs in its default format only: its full resource prints environment variable values or credentials"
+        fi
+        check_value "$name" "$value"
+    done
+    [ "$verb" != describe ] || [ "$positionals" -eq 1 ] \
+        || refuse "'$FORM_PATH' takes exactly one resource id"
+}
+
+check_positional() {  # <verb> <arg> <count so far>
+    [ "$3" -le 1 ] || refuse "'$FORM_PATH' takes at most one resource id; '$2' is a second"
+    if [ "$1" = read ]; then
+        local re; re=$(option_pattern --filter)
+        [[ $2 =~ $re ]] || refuse "the log filter '$2' does not match the pattern this wrapper accepts"
+    else
+        [[ $2 =~ $RESOURCE_RE ]] || refuse "'$2' is not a plain resource id"
+    fi
+}
+
+# --- main ---------------------------------------------------------------------------
+
+[ "$#" -gt 0 ] || { printf 'usage:\n  gcloud-read <form> [<positional>] [--option=value | --option value]...\n  gcloud-read --check-narrow\n' >&2; exit 2; }
+
+load_narrowing
+if [ "$1" = "--check-narrow" ] && [ "$#" -eq 1 ]; then
+    echo "gcloud-read: $NARROW_REL OK"
+    exit 0
+fi
+
+for arg in "$@"; do
+    [ "${#arg}" -le "$MAX_ARG_LEN" ] || refuse "an argument is longer than $MAX_ARG_LEN characters"
+    case "$arg" in *["$METACHARS"]*) refuse "an argument holds a shell metacharacter (one of \$ \` ; & | \\ or a line break)" ;; esac
+done
+case "$1" in -*) refuse "the first argument '$1' is an option: the command words come first" ;; esac
+
+WORDS=$(leading_words "$@")
+check_refused "$WORDS"
+FORM_PATH=""; FORM_LEN=0; FORM_PLAIN=false
+match_form "$@" || refuse "'$WORDS' is not a read form this wrapper runs"
+! narrowed_away "$FORM_PATH" || refuse "'$FORM_PATH' is removed by this project's $NARROW_REL"
+check_rest "${FORM_PATH##* }" "${@:$((FORM_LEN + 1))}"
+
+GCLOUD=$(type -P gcloud) || die "gcloud not found on PATH"
+exec "$GCLOUD" "$@"
