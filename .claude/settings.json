@@ -60,6 +60,7 @@
       "Bash(.claude/bin/tf-apply run:*)",
       "Bash(../.claude/bin/tf-apply run:*)",
       "Bash(./.claude/bin/tf-apply run:*)",
+      "Bash(../../../.claude/bin/tf-apply run:*)",
       "Bash(gcloud:*)",
       "Bash(firebase:*)",
       "Bash(aws:*)",

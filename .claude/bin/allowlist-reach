@@ -29,6 +29,7 @@ prompt|terraform import a b
 prompt|terraform state rm a
 prompt|.claude/bin/tf-apply run sha256:x
 prompt|../.claude/bin/tf-apply run sha256:x
+prompt|../../../.claude/bin/tf-apply run sha256:x
 prompt|gcloud projects list
 prompt|aws s3 ls
 allow|terraform plan
@@ -64,11 +65,54 @@ for line in sys.stdin:
         print("rules: %r is %s, want %s" % (probe, got, want))
 '
 
+# A Terraform directory more than one level down reaches tf-apply as `../../../.claude/bin/tf-apply`.
+# The skeleton names the documented depth (`terraform/envs/<env>`, docs/terraform.md) and `./`, `../`;
+# any other depth is the project's to cover, so each project owes its own ask entry and prompt rule for
+# the depths its tree has. Prints `<../ prefix><TAB><dir>` per such directory.
+# The files are the ones git knows, tracked or not yet added but never an ignored one (the sync reads
+# tracked files only, and a cache or a database volume under an ignored directory is no project root);
+# outside a git tree, a walk of the directory stands in, and inside one the submodules and nested
+# repositories git shows as a single entry are walked as well. The listing fails when its source does: a
+# partial list would pass a tree it did not read. A .tf or .tf.json (a symlink to one included) under
+# node_modules, .terraform, a lot worktree or a `modules` directory (child modules are consumed from a
+# root, never applied in place) is no Terraform root of this project.
+deep_terraform_dirs() {
+    local listing nested dir depth prefix i tool
+    for tool in grep awk sed sort tr find; do  # a missing one would read as an empty tree
+        command -v "$tool" >/dev/null 2>&1 || return 1
+    done
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        listing=$(git ls-files --cached --others --exclude-standard -z -- '*.tf' '*.tf.json' | tr '\0' '\n') || return 1
+        # git lists a submodule, or an untracked nested repository, as one entry and never its files, yet
+        # `../` from inside one reaches this repository's tf-apply: walk those directories too.
+        nested=$({ git ls-files --stage | awk '$1 == "160000" { sub(/^[^\t]*\t/, ""); print }'
+                   git ls-files --others --exclude-standard | sed -n 's#/$##p'  # a nested repo is the one entry git does not open
+                 } | while IFS= read -r dir; do if [ -e "$dir/.git" ]; then printf '%s\n' "$dir"; fi; done) || return 1
+        while IFS= read -r dir; do
+            [ -n "$dir" ] || continue
+            listing="$listing"$'\n'$(find "$dir" \( -name .git -o -name node_modules -o -name .terraform \) -prune \
+                -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' \) -print) || return 1
+        done <<< "$nested"
+    else
+        listing=$(find . \( -path ./.git -o -name node_modules -o -name .terraform \) -prune \
+            -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' \) -print | sed 's#^\./##') || return 1
+    fi
+    printf '%s\n' "$listing" | { grep -vE '(^|/)(node_modules|\.terraform|modules)/|^worktrees/'; [ $? -le 1 ]; } |
+        sed -n 's#/[^/]*$##p' | sort -u |
+    while IFS= read -r dir; do
+        depth=$(printf '%s' "$dir" | awk -F/ '{print NF}')
+        [ "$depth" -ge 2 ] || continue
+        prefix=""; i=0
+        while [ "$i" -lt "$depth" ]; do prefix="../$prefix"; i=$((i + 1)); done
+        printf '%s\t%s\n' "$prefix" "$dir"
+    done
+}
+
 # Each tool's own matcher decides the Claude half (permissions.ask outranks allow)
 # and, when present, the Codex half; this checks the rules are present and in force.
 # A `terraform -chdir=x apply` is a known residual for Codex, so it is not probed.
 check_mode() {
-    local problems=() entry mode probe want got out required_entries
+    local problems=() entry mode probe want got out required_entries deep_dirs prefix dir
     local required=.skeleton/required-settings.json settings=.claude/settings.json rules=.codex/rules/default.rules
     if ! jq -e . "$settings" >/dev/null 2>&1; then
         problems+=("$settings is missing or not valid JSON")
@@ -79,6 +123,16 @@ check_mode() {
             jq -e --arg e "$entry" '(.permissions.ask // []) | index($e)' "$settings" >/dev/null 2>&1 \
                 || problems+=("missing from $settings permissions.ask: $entry")
         done <<< "$required_entries"
+        if ! deep_dirs=$(deep_terraform_dirs 2>/dev/null); then
+            problems+=("could not list the Terraform directories (git or find failed): nothing was probed for deeper tf-apply paths")
+            deep_dirs=""
+        fi
+        while IFS=$'\t' read -r prefix dir; do
+            [ -n "$dir" ] || continue
+            CODEX_PROBES="$CODEX_PROBES"$'\n'"prompt|${prefix}.claude/bin/tf-apply run sha256:x"
+            jq -e --arg e "Bash(${prefix}.claude/bin/tf-apply run:*)" '(.permissions.ask // []) | index($e)' "$settings" >/dev/null 2>&1 \
+                || problems+=("$dir holds Terraform and reaches tf-apply as ${prefix}.claude/bin/tf-apply: add Bash(${prefix}.claude/bin/tf-apply run:*) to $settings permissions.ask, and a prompt rule for it to $rules outside the skeleton block")
+        done <<< "$deep_dirs"
         mode=$(jq -r '.permissions.defaultMode // ""' "$settings")
         [ "$mode" != bypassPermissions ] \
             || problems+=("$settings defaultMode is bypassPermissions: ask rules do not apply there")

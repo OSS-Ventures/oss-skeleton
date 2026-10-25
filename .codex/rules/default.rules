@@ -61,7 +61,7 @@ prefix_rule(pattern = ["../.claude/bin/tf-apply", "check"], decision = "allow", 
 # `terraform -chdir=x apply` (an option before the verb) is not matched here.
 prefix_rule(pattern = [["terraform", "tofu"], ["apply", "destroy", "import"]], decision = "prompt", justification = "Changes real infrastructure; a human confirms")
 prefix_rule(pattern = [["terraform", "tofu"], "state", ["rm", "mv", "push"]], decision = "prompt", justification = "Rewrites Terraform state; a human confirms")
-prefix_rule(pattern = [[".claude/bin/tf-apply", "../.claude/bin/tf-apply", "./.claude/bin/tf-apply"], "run"], decision = "prompt", justification = "Applies a plan; a human confirms the digest")
+prefix_rule(pattern = [[".claude/bin/tf-apply", "../.claude/bin/tf-apply", "./.claude/bin/tf-apply", "../../../.claude/bin/tf-apply"], "run"], decision = "prompt", justification = "Applies a plan; a human confirms the digest")
 prefix_rule(pattern = [["gcloud", "firebase", "aws", "az", "kubectl", "helm", "pulumi"]], decision = "prompt", justification = "Cloud CLIs change real infrastructure; a human confirms")
 
 # skeleton:end

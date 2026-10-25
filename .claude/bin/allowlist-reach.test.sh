@@ -95,7 +95,7 @@ verdict() {
 # are linked into a scratch bin so `command -v codex` fails whatever the host has.
 NOCODEX="$TMP/nocodex-bin"
 mkdir -p "$NOCODEX"
-for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
+for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3 find; do
     p=$(command -v "$t" 2>/dev/null) && [ -n "$p" ] && ln -sf "$p" "$NOCODEX/$t"
 done
 
@@ -130,6 +130,116 @@ ctree real0 "$REQ" "$REQ" "" "$REAL_RULES"
 PATH="$NOCODEX" chk real0 --check
 verdict "without codex, the skeleton's rules file passes" 0 "OK"
 
+# The skeleton names `../../../` (the documented `terraform/envs/<env>`), `../` and `./`; any other depth is
+# the project's, and the probes follow the tree: the project owes that form an ask entry and a prompt rule.
+echo "allowlist-reach --check: Terraform directories, by depth"
+D3='../../../.claude/bin/tf-apply'; D4='../../../../.claude/bin/tf-apply'
+ASK3="[\"Bash(terraform apply:*)\",\"Bash(gcloud:*)\",\"Bash($D3 run:*)\"]"
+ASK4="[\"Bash(terraform apply:*)\",\"Bash(gcloud:*)\",\"Bash($D3 run:*)\",\"Bash($D4 run:*)\"]"
+cp "$REAL_RULES" "$TMP/deep4.rules"
+printf '%s\n' "prefix_rule(pattern = [\"$D4\", \"run\"], decision = \"prompt\", justification = \"Applies a plan\")" >> "$TMP/deep4.rules"
+tfdir() {  # <tree> <dir> [file]
+    mkdir -p "$TMP/$1/$2"; : > "$TMP/$1/$2/${3:-main.tf}"
+}
+ctree depth3 "$REQ" "$ASK3" "" "$REAL_RULES"; tfdir depth3 terraform/envs/prod
+PATH="$NOCODEX" chk depth3 --check
+verdict "the documented terraform/envs/<env> passes on the skeleton's own forms, with no project rule" 0 "OK"
+ctree depth3b "$REQ" "$REQ" "" "$REAL_RULES"; tfdir depth3b terraform/envs/prod
+PATH="$NOCODEX" chk depth3b --check
+verdict "…and a settings file without the ask entry the sync merges in is refused, naming the directory" 1 "terraform/envs/prod"
+ctree deep0 "$REQ" "$ASK3" "" "$REAL_RULES"; tfdir deep0 infra/terraform/envs/prod
+PATH="$NOCODEX" chk deep0 --check
+verdict "a .tf four levels down with no ask entry for its tf-apply path is refused" 1 "$D4"
+verdict "  …naming the directory" 1 "infra/terraform/envs/prod"
+ctree deep1 "$REQ" "$ASK4" "" "$REAL_RULES"; tfdir deep1 infra/terraform/envs/prod
+PATH="$NOCODEX" chk deep1 --check
+verdict "  …with the ask entry but no prompt rule: still refused" 1 "rules: '$D4 run sha256:x' is none, want prompt"
+ctree deep2 "$REQ" "$ASK4" "" "$TMP/deep4.rules"; tfdir deep2 infra/terraform/envs/prod
+PATH="$NOCODEX" chk deep2 --check
+verdict "  …with both: passes" 0 "OK"
+ctree deep3 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep3 terraform
+PATH="$NOCODEX" chk deep3 --check
+verdict "a .tf one level down is covered by the skeleton's own forms (must remain allowed)" 0 "OK"
+ctree deep4 "$REQ" "$REQ" "" "$REAL_RULES"
+tfdir deep4 node_modules/x/y/z a.tf; tfdir deep4 worktrees/lot/terraform/envs/a b.tf; tfdir deep4 .terraform/m/n/o c.tf
+PATH="$NOCODEX" chk deep4 --check
+verdict "a .tf under node_modules, .terraform or a lot worktree is no Terraform directory of this project (must remain allowed)" 0 "OK"
+ctree deep6 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep6 infra/terraform/modules/net/sub a.tf
+PATH="$NOCODEX" chk deep6 --check
+verdict "a .tf under a modules directory is a child module, never applied in place (must remain allowed)" 0 "OK"
+ctree deep7 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep7 infra/terraform/examples/prod
+PATH="$NOCODEX" chk deep7 --check
+verdict "a root config under examples/ is still a Terraform root: refused" 1 "infra/terraform/examples/prod"
+ctree deep8 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep8 infra/terraform/examples/preview
+printf '%s\n' '# skeleton-only paths' 'skeleton-only infra/terraform/examples/preview/' > "$TMP/deep8/.skeleton/manifest"
+PATH="$NOCODEX" chk deep8 --check
+verdict "a path the skeleton's manifest calls skeleton-only may hold the project's own root: still refused" 1 "infra/terraform/examples/preview"
+ctree deep9 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep9 infra/terraform/envs/prod main.tf.json
+PATH="$NOCODEX" chk deep9 --check
+verdict "a root written as .tf.json counts as Terraform" 1 "infra/terraform/envs/prod"
+ctree deep10 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep10 "infra/terraform/envs/my env"
+PATH="$NOCODEX" chk deep10 --check
+verdict "a directory name with a space is named whole, and its prefix is the real one" 1 "infra/terraform/envs/my env holds Terraform and reaches tf-apply as ../../../../.claude/bin/tf-apply"
+# a git tree: only what git knows counts, and a symlinked config is a config
+GITBIN2="$TMP/git-bin"; mkdir -p "$GITBIN2"
+for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3 find git; do
+    p=$(command -v "$t") && ln -s "$p" "$GITBIN2/$t"
+done
+gtree() {  # <name> : a git tree whose .gitignore names data/ and .terragrunt-cache/
+    ctree "$1" "$REQ" "$ASK4" "" "$TMP/deep4.rules"
+    git -C "$TMP/$1" init -q
+    printf '%s\n' 'data/' '.terragrunt-cache/' > "$TMP/$1/.gitignore"
+}
+gtree git0; mkdir -p "$TMP/git0/data/pg"; tfdir git0 .terragrunt-cache/a/b/c/envs/x; tfdir git0 data/pg/deep/er/z
+PATH="$GITBIN2" chk git0 --check
+verdict "in a git tree, a .tf under an ignored directory (a cache, a volume) is no project root (must remain allowed)" 0 "OK"
+gtree git1; tfdir git1 infra/terraform/envs/staging
+PATH="$GITBIN2" chk git1 --check
+verdict "in a git tree, a new not-yet-added .tf at an uncovered depth still counts: the ask entry for its path is required" 0 "OK"
+ctree git2 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/git2" init -q; tfdir git2 infra/terraform/envs/staging
+PATH="$GITBIN2" chk git2 --check
+verdict "  …and refused without it" 1 "infra/terraform/envs/staging"
+# tracked (git add) roots are the normal case: refused without the entry, and the entry satisfies it
+ctree git3 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/git3" init -q; tfdir git3 infra/terraform/envs/prod
+git -C "$TMP/git3" add -A
+PATH="$GITBIN2" chk git3 --check
+verdict "a tracked .tf at an uncovered depth is refused without its ask entry" 1 "infra/terraform/envs/prod"
+gtree git4; tfdir git4 infra/terraform/envs/prod; git -C "$TMP/git4" add -A
+PATH="$GITBIN2" chk git4 --check
+verdict "  …and passes with the entry and the rule (must remain allowed)" 0 "OK"
+# a directory called modules-prod, or my_modules, is no child module
+ctree filt0 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir filt0 infra/modules-prod/envs/x; tfdir filt0 infra/my_modules/envs/y
+PATH="$NOCODEX" chk filt0 --check
+verdict "a directory named modules-prod or my_modules still counts: only a directory called exactly modules is a child module" 1 "infra/modules-prod/envs/x"
+# a submodule (gitlink) and an untracked nested repository are walked: git lists each as one entry
+ctree sub0 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/sub0" init -q
+mkdir -p "$TMP/sub0/infra/sub"; git -C "$TMP/sub0/infra/sub" init -q; tfdir sub0 infra/sub/envs/prod
+git -C "$TMP/sub0/infra/sub" -c user.name=t -c user.email=t@t add -A; git -C "$TMP/sub0/infra/sub" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m x
+git -C "$TMP/sub0" add infra/sub 2>/dev/null
+PATH="$GITBIN2" chk sub0 --check
+verdict "a Terraform root inside a submodule is read: refused without its ask entry" 1 "infra/sub/envs/prod"
+ctree nest0 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/nest0" init -q
+mkdir -p "$TMP/nest0/ops/live"; git -C "$TMP/nest0/ops/live" init -q; tfdir nest0 ops/live/envs/prod
+PATH="$GITBIN2" chk nest0 --check
+verdict "a Terraform root inside an untracked nested repository is read too" 1 "ops/live/envs/prod"
+ctree link0 "$REQ" "$REQ" "" "$REAL_RULES"; mkdir -p "$TMP/link0/infra/terraform/envs/prod" "$TMP/link0/elsewhere"
+: > "$TMP/link0/elsewhere/real.tf"; ln -s ../../../../elsewhere/real.tf "$TMP/link0/infra/terraform/envs/prod/main.tf"
+PATH="$NOCODEX" chk link0 --check
+verdict "a root made only of a symlinked .tf is a Terraform root" 1 "infra/terraform/envs/prod"
+NOAWK="$TMP/noawk-bin"; mkdir -p "$NOAWK"
+for t in jq bash sed grep sort tr cat dirname printf cp mkdir python3 find git; do
+    p=$(command -v "$t") && ln -s "$p" "$NOAWK/$t"
+done
+ctree deep12 "$REQ" "$ASK4" "" "$TMP/deep4.rules"; tfdir deep12 infra/terraform/envs/prod
+PATH="$NOAWK" chk deep12 --check
+verdict "without awk (or grep, sed, sort, tr) the listing is refused, never an empty tree" 1 "could not list the Terraform directories"
+NOFIND="$TMP/nofind-bin"; mkdir -p "$NOFIND"
+for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
+    p=$(command -v "$t") && ln -s "$p" "$NOFIND/$t"
+done
+ctree deep5 "$REQ" "$ASK4" "" "$TMP/deep4.rules"; tfdir deep5 infra/terraform/envs/prod
+PATH="$NOFIND" chk deep5 --check
+verdict "without git or find the Terraform directories cannot be located: refused, never a quiet pass" 1 "could not list the Terraform directories"
 printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = [".claude/bin/tf-apply"], decision = "prompt")' > "$TMP/broad.rules"
 ctree broad0 "$REQ" "$REQ" "" "$TMP/broad.rules"
 PATH="$NOCODEX" chk broad0 --check
@@ -151,7 +261,7 @@ verdict "without codex, a missing rules file is refused" 1 "cannot evaluate"
 
 # --check never fails open: every unreadable input is a problem.
 NOJQ="$TMP/nojq-bin"; mkdir -p "$NOJQ"
-for t in bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
+for t in bash sed awk grep sort tr cat dirname printf cp mkdir python3 find; do
     p=$(command -v "$t" 2>/dev/null) && [ -n "$p" ] && ln -sf "$p" "$NOJQ/$t"
 done
 PATH="$NOJQ" chk real0 --check
