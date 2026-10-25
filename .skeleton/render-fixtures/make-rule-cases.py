@@ -532,6 +532,23 @@ ft_add("rev-zero", "features.%s.rev: must be an integer of at least 1" % FIRST, 
 ft_add("rev-bool", "features.%s.rev: must be an integer of at least 1" % FIRST, ft(**{FIRST: {"on": True, "rev": True}}), ft())
 ft_add("rev-string", "features.%s.rev: must be an integer of at least 1" % FIRST, ft(**{FIRST: {"on": True, "rev": "1"}}), ft())
 
+# --- gate: the two opt-in switches, every refusal beside the nearest config that must keep rendering ----
+def gt(**switches):
+    return dict(base(), gate=switches)
+def gt_add(rule, frag, bad, good):
+    add("gate-" + rule, frag, bad, good)
+gt_add("not-object", "gate: must be an object", dict(base(), gate=[]), gt())
+gt_add("null", "gate: must be an object", dict(base(), gate=None), gt(skip_draft_gate=False))
+gt_add("unknown-key", "gate: unknown key `cancel_in_progress`", gt(cancel_in_progress=True), gt(cancel_superseded_pr_runs=True))
+gt_add("cancel-not-bool", "gate.cancel_superseded_pr_runs: must be `true` or `false`",
+       gt(cancel_superseded_pr_runs="true"), gt(cancel_superseded_pr_runs=False))
+gt_add("cancel-null", "gate.cancel_superseded_pr_runs: must be `true` or `false`",
+       gt(cancel_superseded_pr_runs=None), gt())
+gt_add("draft-not-bool", "gate.skip_draft_gate: must be `true` or `false`",
+       gt(skip_draft_gate=1), gt(skip_draft_gate=True))
+gt_add("draft-object", "gate.skip_draft_gate: must be `true` or `false`",
+       gt(skip_draft_gate={"on": True}), gt(skip_draft_gate=True, cancel_superseded_pr_runs=True))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

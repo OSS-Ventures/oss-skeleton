@@ -1,4 +1,4 @@
-"""The gate job's shape in .skeleton/project.json: `runs_on` and `shards`, validated and rendered.
+"""The gate job's shape in .skeleton/project.json: `runs_on`, `shards` and `gate`, validated and rendered.
 
 Loaded by `.skeleton/render` from its own directory, which hands over the
 helpers this module shares with the rest of the schema through `bind` — one
@@ -26,9 +26,25 @@ SHARD_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,29}")
 TARGET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 ALL_TARGET = "all"
 SHARD_KEYS = ("name", "targets")
-V3_TOP_KEYS = ("runs_on", "shards")
+GATE_BLOCK = "gate"
+V3_TOP_KEYS = ("runs_on", "shards", GATE_BLOCK)
 # One matrix leg per shard, and GitHub refuses a matrix of more than 256: held well under it.
 MAX_SHARDS = 64
+# The `gate` block's switches, each `false` when absent, so a project that sets none keeps its bytes.
+CANCEL_SUPERSEDED = "cancel_superseded_pr_runs"
+SKIP_DRAFT = "skip_draft_gate"
+GATE_SWITCHES = (CANCEL_SUPERSEDED, SKIP_DRAFT)
+# cancel_superseded_pr_runs: a pull request's runs share `gate-pr-<number>`, and a newer one cancels the older; every
+# other run's group is `run-<run id>`, its own, so a push to main is never queued behind, replaced or cancelled.
+CONCURRENCY_GROUP = ("${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number)"
+                     " || format('run-{0}', github.run_id) }}")
+CONCURRENCY_CANCEL = "${{ github.event_name == 'pull_request' }}"
+# skip_draft_gate: the job-level `if` of the jobs that run `make all`, and the pull request types that bring a
+# draft back when it is marked ready — without `ready_for_review` a job skipped on a draft stays skipped, which a
+# required check reads as green.
+DRAFT_SKIP_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
+DRAFT_PULL_REQUEST = "${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}"
+PULL_REQUEST_TYPES = ("opened", "synchronize", "reopened", "ready_for_review")
 
 
 def validate_runs_on(value, path):
@@ -89,6 +105,36 @@ def validate_shards(shards, path):
     return tuple(result)
 
 
+def validate_gate_switches(block, path):
+    """The `gate` block: an object of GATE_SWITCHES, each `true` or `false`; an absent switch is `false`."""
+    _require_object(block, path, GATE_BLOCK)
+    _refuse_unknown(block, GATE_SWITCHES, path, GATE_BLOCK)
+    for key in GATE_SWITCHES:
+        if key in block and type(block[key]) is not bool:
+            _fail(path, "%s.%s" % (GATE_BLOCK, key), "must be `true` or `false`")
+    return {key: block.get(key, False) for key in GATE_SWITCHES}
+
+
+DEFAULT_GATE_SWITCHES = dict.fromkeys(GATE_SWITCHES, False)
+
+
+def gate_concurrency_lines(config):
+    if not config["gate"][CANCEL_SUPERSEDED]:
+        return ()
+    return ("concurrency:", "  group: " + CONCURRENCY_GROUP, "  cancel-in-progress: " + CONCURRENCY_CANCEL)
+
+
+def pull_request_types_lines(config):
+    if not config["gate"][SKIP_DRAFT]:
+        return ()
+    return ("types: [%s]" % ", ".join(PULL_REQUEST_TYPES),)
+
+
+def _draft_skip(config):
+    """The job-level `if` of a job that runs `make all`: on the gate job, or on every gate-shard leg."""
+    return ("  if: " + DRAFT_SKIP_IF,) if config["gate"][SKIP_DRAFT] else ()
+
+
 def runs_on_lines(config):
     return ("runs-on: " + config["runs_on"],)
 
@@ -103,9 +149,9 @@ def _packages_permissions(config):
 
 def gate_head_lines(config):
     if not config["shards"]:
-        return ("gate:", "  name: make all") + _packages_permissions(config)
+        return ("gate:", "  name: make all") + _draft_skip(config) + _packages_permissions(config)
     lines = ["# One leg per shard, each running only its own targets (`make gate-shard`).",
-             "gate-shard:", '  name: "gate-shard (${{ matrix.shard }})"',
+             "gate-shard:", '  name: "gate-shard (${{ matrix.shard }})"', *_draft_skip(config),
              "  strategy:", "    fail-fast: false", "    matrix:", "      include:"]
     for name, targets in config["shards"]:
         lines.append("        - shard: " + _yaml_quote(name))
@@ -125,16 +171,24 @@ def gate_run_lines(config):
 def gate_aggregate_lines(config):
     if not config["shards"]:
         return ()
-    return ("", "# The one required check: it keeps the name `make all`, and succeeds only when every",
-            "# leg did, which an unfilled gate's legs do, having skipped their steps.",
-            "gate:", "  name: make all", "  needs: gate-shard", "  if: ${{ always() }}",
-            "  " + runs_on_lines(config)[0], "  steps:",
-            "    - name: Every shard passed",
-            "      env:", "        SHARDS_RESULT: ${{ needs.gate-shard.result }}",
-            "      run: |",
-            '        if [ "$SHARDS_RESULT" != success ]; then',
+    draft = config["gate"][SKIP_DRAFT]
+    head = ("", "# The one required check: it keeps the name `make all`, and succeeds only when every",
+            "# leg did, which an unfilled gate's legs do, having skipped their steps.")
+    if draft:
+        # The legs share one `if`, so on a draft pull request they are all skipped, and only there.
+        head += ("# On a draft pull request the legs are skipped, and that skip alone passes too.",)
+    env = ("      env:", "        SHARDS_RESULT: ${{ needs.gate-shard.result }}")
+    run = ("      run: |",)
+    if draft:
+        env += ("        DRAFT_PULL_REQUEST: " + DRAFT_PULL_REQUEST,)
+        run += ('        if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then',
+                '          echo "gate-shard skipped on a draft pull request: it runs once the pull request is ready for review"',
+                "          exit 0", "        fi")
+    run += ('        if [ "$SHARDS_RESULT" != success ]; then',
             '          echo "gate-shard finished as $SHARDS_RESULT" >&2',
             "          exit 1", "        fi")
+    return head + ("gate:", "  name: make all", "  needs: gate-shard", "  if: ${{ always() }}",
+                   "  " + runs_on_lines(config)[0], "  steps:", "    - name: Every shard passed") + env + run
 
 
 # The flake check job never holds the packages token (gate.yml), so a toolchain that installs private packages

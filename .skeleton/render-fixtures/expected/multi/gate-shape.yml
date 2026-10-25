@@ -1,6 +1,7 @@
 # Render fixture: the gate job's shape slots, in a workflow's shape.
 name: render fixture gate shape
-on: workflow_dispatch
+on:
+  pull_request:
 jobs:
   setup:
     runs-on: ubuntu-latest

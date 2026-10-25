@@ -279,3 +279,10 @@ features-rev-missing	features.pipeline: `rev` is required
 features-rev-zero	features.pipeline.rev: must be an integer of at least 1
 features-rev-bool	features.pipeline.rev: must be an integer of at least 1
 features-rev-string	features.pipeline.rev: must be an integer of at least 1
+gate-not-object	gate: must be an object
+gate-null	gate: must be an object
+gate-unknown-key	gate: unknown key `cancel_in_progress`
+gate-cancel-not-bool	gate.cancel_superseded_pr_runs: must be `true` or `false`
+gate-cancel-null	gate.cancel_superseded_pr_runs: must be `true` or `false`
+gate-draft-not-bool	gate.skip_draft_gate: must be `true` or `false`
+gate-draft-object	gate.skip_draft_gate: must be `true` or `false`
