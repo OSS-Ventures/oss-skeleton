@@ -14,6 +14,16 @@
 # Maestro opens, whose own gate (.maestro.yml's gate.setup, then gate.command)
 # runs the same `make all`.
 # Nothing dispatches this workflow, so it takes no `workflow_dispatch`.
+#
+# Two switches in .skeleton/project.json's `gate` block cut what a pull request
+# costs, both off unless the project turns them on (docs/sync.md § Cheaper pull
+# request runs). `skip_draft_gate` skips the job that runs `make all` (each
+# gate-shard leg) on a draft pull request, and lists `ready_for_review` among
+# the pull request types, so the gate runs the moment the draft is marked
+# ready: without it, a job skipped on a draft would stay skipped, which a
+# required check reads as green. The harness, action pins and flake check jobs
+# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
+# `concurrency` below.
 name: gate
 
 # Least privilege, declared here rather than inherited: this file is copied into
@@ -28,9 +38,14 @@ on:
   push:
     branches: [main]
 
-# No `concurrency:`. A group keeps at most one pending run and cancels any
-# other pending one whatever `cancel-in-progress` says, so pushes landing on
-# main while a gate runs would lose their verdict. Every commit gets its gate.
+# No `concurrency:` unless the project sets `cancel_superseded_pr_runs`. A
+# group keeps at most one pending run and cancels any other pending one
+# whatever `cancel-in-progress` says, so one group shared by pushes to main
+# would drop the verdict of every push landing while a gate runs. The one this
+# switch renders cannot: a push's group is `run-<run id>`, unique to its run,
+# so no other run ever joins it, and only a pull request's runs share a group,
+# `pr-<number>`, where a newer push cancels the run it supersedes. Every commit
+# on main still gets its gate.
 
 # Every checkout persists no credential: this workflow runs a pull request's
 # branch with no approval click, and a test on it could otherwise read this
