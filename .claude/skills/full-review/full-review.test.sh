@@ -32,6 +32,14 @@ check "…offer: turns a named threshold row into an offer, run: into a run" \
     bash -c 'grep -q "offer: <rows>" "$1" && grep -q "run: <rows or paths>" "$1"' _ "$SKILL"
 check "…and door 1, the user asking, is never closable" bash -c 'tr "\n" " " < "$1" | grep -q "Door 1 is never closable"' _ "$SKILL"
 check "…an empty field leaves the three doors (must remain)" bash -c 'tr "\n" " " < "$1" | grep -q "leaves the three doors"' _ "$SKILL"
+check "…clauses by ; and items by , , rows by name without the article, extra rows adding to the table" \
+    bash -c 'tr "\n" " " < "$1" | grep -q "separated by \`;\`" && tr "\n" " " < "$1" | grep -q "they never replace a row"' _ "$SKILL"
+check "…a row under both offer: and run: is an offer, and the field's own contradiction is reported" \
+    bash -c 'tr "\n" " " < "$1" | grep -q "treated as an offer, and the report says the field contradicts itself"' _ "$SKILL"
+check "…the rows made offers are offers for a bot pull request too" \
+    bash -c 'tr "\n" " " < "$1" | grep -q "offers for a bot pull request too"' _ "$SKILL"
+check "…and the field line says it overrides the block's three doors" \
+    bash -c 'grep -q "overrides the three doors of the block above" "$1"' _ "$ROOT/AGENTS.md"
 check "the Codex adapter reads the same field" bash -c 'grep -q "Full-review doors" "$1"' _ "$ADAPTER"
 check "AGENTS.md § Project carries the field, so the sync tells a project it lacks it" \
     bash -c 'grep -q "^- \*\*Full-review doors\*\*" "$1"' _ "$ROOT/AGENTS.md"
