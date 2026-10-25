@@ -95,7 +95,7 @@ verdict() {
 # are linked into a scratch bin so `command -v codex` fails whatever the host has.
 NOCODEX="$TMP/nocodex-bin"
 mkdir -p "$NOCODEX"
-for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
+for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3 find; do
     p=$(command -v "$t" 2>/dev/null) && [ -n "$p" ] && ln -sf "$p" "$NOCODEX/$t"
 done
 
@@ -130,6 +130,41 @@ ctree real0 "$REQ" "$REQ" "" "$REAL_RULES"
 PATH="$NOCODEX" chk real0 --check
 verdict "without codex, the skeleton's rules file passes" 0 "OK"
 
+# A Terraform directory three levels down reaches tf-apply as ../../../.claude/bin/tf-apply: the
+# probes follow the tree, and the project owes an ask entry and a prompt rule for that form.
+echo "allowlist-reach --check: a deep Terraform tree"
+DEEPASK='["Bash(terraform apply:*)","Bash(gcloud:*)","Bash(../../../.claude/bin/tf-apply run:*)"]'
+cp "$REAL_RULES" "$TMP/deep.rules"
+printf '%s\n' 'prefix_rule(pattern = ["../../../.claude/bin/tf-apply", "run"], decision = "prompt", justification = "Applies a plan")' >> "$TMP/deep.rules"
+ctree deep0 "$REQ" "$REQ" "" "$REAL_RULES"; mkdir -p "$TMP/deep0/terraform/envs/prod"; : > "$TMP/deep0/terraform/envs/prod/main.tf"
+PATH="$NOCODEX" chk deep0 --check
+verdict "a .tf three levels down with no ask entry and no rule for its tf-apply path is refused" 1 "../../../.claude/bin/tf-apply"
+verdict "  …naming the directory" 1 "terraform/envs/prod"
+ctree deep1 "$REQ" "$DEEPASK" "" "$REAL_RULES"; mkdir -p "$TMP/deep1/terraform/envs/prod"; : > "$TMP/deep1/terraform/envs/prod/main.tf"
+PATH="$NOCODEX" chk deep1 --check
+verdict "  …with the ask entry but no prompt rule: still refused" 1 "rules: '../../../.claude/bin/tf-apply run sha256:x' is none, want prompt"
+ctree deep2 "$REQ" "$DEEPASK" "" "$TMP/deep.rules"; mkdir -p "$TMP/deep2/terraform/envs/prod"; : > "$TMP/deep2/terraform/envs/prod/main.tf"
+PATH="$NOCODEX" chk deep2 --check
+verdict "  …with both: passes" 0 "OK"
+ctree deep3 "$REQ" "$REQ" "" "$REAL_RULES"; mkdir -p "$TMP/deep3/terraform"; : > "$TMP/deep3/terraform/main.tf"
+PATH="$NOCODEX" chk deep3 --check
+verdict "a .tf one level down is covered by the skeleton's own forms (must remain allowed)" 0 "OK"
+ctree deep4 "$REQ" "$REQ" "" "$REAL_RULES"; mkdir -p "$TMP/deep4/node_modules/x/y/z" "$TMP/deep4/worktrees/lot/terraform/envs/a" "$TMP/deep4/.terraform/m/n/o"
+: > "$TMP/deep4/node_modules/x/y/z/a.tf"; : > "$TMP/deep4/worktrees/lot/terraform/envs/a/b.tf"; : > "$TMP/deep4/.terraform/m/n/o/c.tf"
+PATH="$NOCODEX" chk deep4 --check
+verdict "a .tf under node_modules, .terraform or a lot worktree is no Terraform directory of this project (must remain allowed)" 0 "OK"
+ctree deep6 "$REQ" "$REQ" "" "$REAL_RULES"; mkdir -p "$TMP/deep6/terraform/modules/net/sub" "$TMP/deep6/terraform/examples/demo/x"
+: > "$TMP/deep6/terraform/modules/net/sub/a.tf"; : > "$TMP/deep6/terraform/examples/demo/x/b.tf"
+PATH="$NOCODEX" chk deep6 --check
+verdict "a .tf under a modules or examples directory is library code, never applied in place (must remain allowed)" 0 "OK"
+NOFIND="$TMP/nofind-bin"; mkdir -p "$NOFIND"
+for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
+    p=$(command -v "$t") && ln -s "$p" "$NOFIND/$t"
+done
+ctree deep5 "$REQ" "$DEEPASK" "" "$TMP/deep.rules"; mkdir -p "$TMP/deep5/terraform/envs/prod"; : > "$TMP/deep5/terraform/envs/prod/main.tf"
+PATH="$NOFIND" chk deep5 --check
+verdict "without find the Terraform directories cannot be located: refused, never a quiet pass" 1 "find is required"
+
 printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = [".claude/bin/tf-apply"], decision = "prompt")' > "$TMP/broad.rules"
 ctree broad0 "$REQ" "$REQ" "" "$TMP/broad.rules"
 PATH="$NOCODEX" chk broad0 --check
@@ -151,7 +186,7 @@ verdict "without codex, a missing rules file is refused" 1 "cannot evaluate"
 
 # --check never fails open: every unreadable input is a problem.
 NOJQ="$TMP/nojq-bin"; mkdir -p "$NOJQ"
-for t in bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
+for t in bash sed awk grep sort tr cat dirname printf cp mkdir python3 find; do
     p=$(command -v "$t" 2>/dev/null) && [ -n "$p" ] && ln -sf "$p" "$NOJQ/$t"
 done
 PATH="$NOJQ" chk real0 --check

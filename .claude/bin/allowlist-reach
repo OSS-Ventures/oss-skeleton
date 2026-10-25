@@ -64,6 +64,23 @@ for line in sys.stdin:
         print("rules: %r is %s, want %s" % (probe, got, want))
 '
 
+# A Terraform directory more than one level down reaches tf-apply as `../../../.claude/bin/tf-apply`,
+# a form neither the skeleton's ask entries nor its Codex rules name, so each project owes its own for the
+# depths its tree has. Prints `<dir> <../ prefix>` per such directory; a .tf under node_modules, .terraform
+# or a lot worktree is no Terraform directory of this project, and one under a `modules` or `examples`
+# directory is library code consumed from a root, never a place `tf-apply` runs.
+deep_terraform_dirs() {
+    find . \( -path ./.git -o -path ./worktrees -o -name node_modules -o -name .terraform -o -name modules -o -name examples \) -prune \
+        -o -type f -name '*.tf' -print 2>/dev/null | sed -n 's#^\./##; s#/[^/]*$##p' | sort -u |
+    while IFS= read -r dir; do
+        depth=$(printf '%s' "$dir" | awk -F/ '{print NF}')
+        [ "$depth" -ge 2 ] || continue
+        prefix=""; i=0
+        while [ "$i" -lt "$depth" ]; do prefix="../$prefix"; i=$((i + 1)); done
+        printf '%s %s\n' "$dir" "$prefix"
+    done
+}
+
 # Each tool's own matcher decides the Claude half (permissions.ask outranks allow)
 # and, when present, the Codex half; this checks the rules are present and in force.
 # A `terraform -chdir=x apply` is a known residual for Codex, so it is not probed.
@@ -79,6 +96,13 @@ check_mode() {
             jq -e --arg e "$entry" '(.permissions.ask // []) | index($e)' "$settings" >/dev/null 2>&1 \
                 || problems+=("missing from $settings permissions.ask: $entry")
         done <<< "$required_entries"
+        command -v find >/dev/null 2>&1 || problems+=("find is required to locate the Terraform directories whose tf-apply paths are probed")
+        while read -r dir prefix; do
+            [ -n "$dir" ] || continue
+            CODEX_PROBES="$CODEX_PROBES"$'\n'"prompt|${prefix}.claude/bin/tf-apply run sha256:x"
+            jq -e --arg e "Bash(${prefix}.claude/bin/tf-apply run:*)" '(.permissions.ask // []) | index($e)' "$settings" >/dev/null 2>&1 \
+                || problems+=("$dir holds Terraform and reaches tf-apply as ${prefix}.claude/bin/tf-apply: add Bash(${prefix}.claude/bin/tf-apply run:*) to $settings permissions.ask, and a prompt rule for it to $rules outside the skeleton block")
+        done < <(deep_terraform_dirs)
         mode=$(jq -r '.permissions.defaultMode // ""' "$settings")
         [ "$mode" != bypassPermissions ] \
             || problems+=("$settings defaultMode is bypassPermissions: ask rules do not apply there")

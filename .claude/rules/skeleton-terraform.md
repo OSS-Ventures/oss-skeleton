@@ -65,6 +65,11 @@ cd terraform
 ../.claude/bin/tf-apply run sha256:<…>  # applies exactly that plan, once
 ```
 
+A config deeper than that (`terraform/envs/<env>/`) uses `../../../.claude/bin/tf-apply`, and the
+project owes that form its own ask entry and Codex prompt rule: `allowlist-reach --check`,
+in `make harness`, finds each directory that holds a `*.tf` and says what is missing
+(`docs/guards.md`).
+
 Before asking for the confirmation, report every destroy and every replace by name
 (the rule: `AGENTS.md` § Applying) — a count ("2 to destroy") is not what the human is agreeing to.
 
