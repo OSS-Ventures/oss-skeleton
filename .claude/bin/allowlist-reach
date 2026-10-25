@@ -71,19 +71,33 @@ for line in sys.stdin:
 # the depths its tree has. Prints `<../ prefix><TAB><dir>` per such directory.
 # The files are the ones git knows, tracked or not yet added but never an ignored one (the sync reads
 # tracked files only, and a cache or a database volume under an ignored directory is no project root);
-# outside a git tree, a walk of the directory stands in. The listing fails when its source does: a
+# outside a git tree, a walk of the directory stands in, and inside one the submodules and nested
+# repositories git shows as a single entry are walked as well. The listing fails when its source does: a
 # partial list would pass a tree it did not read. A .tf or .tf.json (a symlink to one included) under
 # node_modules, .terraform, a lot worktree or a `modules` directory (child modules are consumed from a
 # root, never applied in place) is no Terraform root of this project.
 deep_terraform_dirs() {
-    local listing dir depth prefix i
+    local listing nested dir depth prefix i tool
+    for tool in grep awk sed sort tr find; do  # a missing one would read as an empty tree
+        command -v "$tool" >/dev/null 2>&1 || return 1
+    done
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         listing=$(git ls-files --cached --others --exclude-standard -z -- '*.tf' '*.tf.json' | tr '\0' '\n') || return 1
+        # git lists a submodule, or an untracked nested repository, as one entry and never its files, yet
+        # `../` from inside one reaches this repository's tf-apply: walk those directories too.
+        nested=$({ git ls-files --stage | awk '$1 == "160000" { sub(/^[^\t]*\t/, ""); print }'
+                   git ls-files --others --exclude-standard | sed -n 's#/$##p'  # a nested repo is the one entry git does not open
+                 } | while IFS= read -r dir; do if [ -e "$dir/.git" ]; then printf '%s\n' "$dir"; fi; done) || return 1
+        while IFS= read -r dir; do
+            [ -n "$dir" ] || continue
+            listing="$listing"$'\n'$(find "$dir" \( -name .git -o -name node_modules -o -name .terraform \) -prune \
+                -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' \) -print) || return 1
+        done <<< "$nested"
     else
         listing=$(find . \( -path ./.git -o -name node_modules -o -name .terraform \) -prune \
             -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' \) -print | sed 's#^\./##') || return 1
     fi
-    printf '%s\n' "$listing" | { grep -vE '(^|/)(node_modules|\.terraform|modules)/|^worktrees/' || true; } |
+    printf '%s\n' "$listing" | { grep -vE '(^|/)(node_modules|\.terraform|modules)/|^worktrees/'; [ $? -le 1 ]; } |
         sed -n 's#/[^/]*$##p' | sort -u |
     while IFS= read -r dir; do
         depth=$(printf '%s' "$dir" | awk -F/ '{print NF}')

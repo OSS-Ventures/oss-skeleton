@@ -199,10 +199,40 @@ verdict "in a git tree, a new not-yet-added .tf at an uncovered depth still coun
 ctree git2 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/git2" init -q; tfdir git2 infra/terraform/envs/staging
 PATH="$GITBIN2" chk git2 --check
 verdict "  …and refused without it" 1 "infra/terraform/envs/staging"
+# tracked (git add) roots are the normal case: refused without the entry, and the entry satisfies it
+ctree git3 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/git3" init -q; tfdir git3 infra/terraform/envs/prod
+git -C "$TMP/git3" add -A
+PATH="$GITBIN2" chk git3 --check
+verdict "a tracked .tf at an uncovered depth is refused without its ask entry" 1 "infra/terraform/envs/prod"
+gtree git4; tfdir git4 infra/terraform/envs/prod; git -C "$TMP/git4" add -A
+PATH="$GITBIN2" chk git4 --check
+verdict "  …and passes with the entry and the rule (must remain allowed)" 0 "OK"
+# a directory called modules-prod, or my_modules, is no child module
+ctree filt0 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir filt0 infra/modules-prod/envs/x; tfdir filt0 infra/my_modules/envs/y
+PATH="$NOCODEX" chk filt0 --check
+verdict "a directory named modules-prod or my_modules still counts: only a directory called exactly modules is a child module" 1 "infra/modules-prod/envs/x"
+# a submodule (gitlink) and an untracked nested repository are walked: git lists each as one entry
+ctree sub0 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/sub0" init -q
+mkdir -p "$TMP/sub0/infra/sub"; git -C "$TMP/sub0/infra/sub" init -q; tfdir sub0 infra/sub/envs/prod
+git -C "$TMP/sub0/infra/sub" -c user.name=t -c user.email=t@t add -A; git -C "$TMP/sub0/infra/sub" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m x
+git -C "$TMP/sub0" add infra/sub 2>/dev/null
+PATH="$GITBIN2" chk sub0 --check
+verdict "a Terraform root inside a submodule is read: refused without its ask entry" 1 "infra/sub/envs/prod"
+ctree nest0 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/nest0" init -q
+mkdir -p "$TMP/nest0/ops/live"; git -C "$TMP/nest0/ops/live" init -q; tfdir nest0 ops/live/envs/prod
+PATH="$GITBIN2" chk nest0 --check
+verdict "a Terraform root inside an untracked nested repository is read too" 1 "ops/live/envs/prod"
 ctree link0 "$REQ" "$REQ" "" "$REAL_RULES"; mkdir -p "$TMP/link0/infra/terraform/envs/prod" "$TMP/link0/elsewhere"
 : > "$TMP/link0/elsewhere/real.tf"; ln -s ../../../../elsewhere/real.tf "$TMP/link0/infra/terraform/envs/prod/main.tf"
 PATH="$NOCODEX" chk link0 --check
 verdict "a root made only of a symlinked .tf is a Terraform root" 1 "infra/terraform/envs/prod"
+NOAWK="$TMP/noawk-bin"; mkdir -p "$NOAWK"
+for t in jq bash sed grep sort tr cat dirname printf cp mkdir python3 find git; do
+    p=$(command -v "$t") && ln -s "$p" "$NOAWK/$t"
+done
+ctree deep12 "$REQ" "$ASK4" "" "$TMP/deep4.rules"; tfdir deep12 infra/terraform/envs/prod
+PATH="$NOAWK" chk deep12 --check
+verdict "without awk (or grep, sed, sort, tr) the listing is refused, never an empty tree" 1 "could not list the Terraform directories"
 NOFIND="$TMP/nofind-bin"; mkdir -p "$NOFIND"
 for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
     p=$(command -v "$t") && ln -s "$p" "$NOFIND/$t"
