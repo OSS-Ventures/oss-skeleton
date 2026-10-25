@@ -34,7 +34,10 @@ Required, and it must be configured rather than merely switched on:
   `.github/workflows/gate.yml` reports. With `shards` in `.skeleton/project.json`
   the `make all` job is the aggregator over the `gate-shard` legs and keeps its
   name, so the legs themselves are never required checks (`docs/sync.md`
-  § Runners and shards);
+  § Runners and shards). With `gate.skip_draft_gate`, `make all` reports
+  skipped, or its aggregator success, on a draft pull request, and runs when
+  the draft is marked ready for review (`docs/sync.md` § Cheaper pull request
+  runs);
 - **no bypass for apps or administrators** — the box most often left ticked;
   any app whose token can write contents is one of those apps;
 - block force pushes.

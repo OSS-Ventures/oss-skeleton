@@ -33,9 +33,9 @@ path).
 
 Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 `base`, required, and `gate`, optional, each a list of typed steps, a `run` list
-of shell lines or a `uses` action pinned by SHA with its tag — and four optional
-keys, `runs_on` and `shards` (§ Runners and shards), and the `preview` and
-`action_pins` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
+of shell lines or a `uses` action pinned by SHA with its tag — and optional
+keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches
+(§ Cheaper pull request runs), and the `preview`, `action_pins` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -46,7 +46,7 @@ the config the workflow is rendered from.
 Schema v1 also carried the retired agent lane's keys: the `implementer`,
 `opencode` and `referee` profiles and `command_permissions`. The renderer
 refuses a v1 file (`version` 1 is the retired lane's schema) and a v2 file
-(`version` 2 predates `runs_on`, `shards`, `preview` and `action_pins`), and the sync migrates both
+(`version` 2 predates `runs_on`, `shards`, `gate`, `preview` and `action_pins`), and the sync migrates both
 instead of leaving that to the project:
 
 - **What it strips** is exactly those four keys, whatever they hold, and it sets
@@ -54,7 +54,7 @@ instead of leaving that to the project:
   validate as v3, so a malformed `base` or `gate` is refused, and a v1 `final`
   or `fallback` profile or an unknown key still is. A v2 file loses nothing:
   only `version` becomes 3.
-- **A v1 or v2 file that holds `runs_on`, `shards`, `preview` or `action_pins` is refused**, since those
+- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview` or `action_pins` is refused**, since those
   keys exist only from v3: set `version` to 3 by hand to use them.
 - **It is shown, never silent.** The rewrite is a generated write like the
   merged settings: it is made before the first write, refused through a symlink,
@@ -83,6 +83,9 @@ described in its own rows below the profiles.
 | `shards` | list of objects | no | `gate.yml`'s `gate-shard` matrix | one matrix leg per shard, at least one and at most `MAX_SHARDS`; absent, the one `gate` job runs `make all`. § Runners and shards |
 | `shards[].name` | string | yes | the leg's name and `matrix.shard` | matches `SHARD_NAME_RE`, unique among the shards |
 | `shards[].targets` | list of strings | yes | the leg's `SKELETON_GATE_TARGETS` | at least one plain make target name (`TARGET_RE`), never `all`, and no target in two places, within a shard or across them |
+| `gate` | object | no | — | the switches below and no other key; may be `{}`. Absent, `{}` or both `false`, `gate.yml` is what it was before the block existed, byte for byte. § Cheaper pull request runs |
+| `gate.cancel_superseded_pr_runs` | boolean | no, default `false` | `gate.yml`'s workflow-level `concurrency` | a newer push to a pull request cancels the run it supersedes; a push to `main` is never queued, replaced or cancelled |
+| `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types` and the job-level `if` of the `make all` job (each `gate-shard` leg) | a draft pull request skips `make all`, and marking it ready for review runs it |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
 | `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES`, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
 | `toolchain.profiles.base` | list of steps | yes (may be `[]`) | `gate.yml`'s `gate` job | installs what the gate needs, ahead of `gate`'s own steps. Its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
@@ -139,6 +142,58 @@ not expanded. `make gate-shard` itself refuses a selector that is empty, holds
 `all` or a word that is not a plain target name, names a target `PARALLEL` does
 not list, or repeats one, and refuses one that did not come from the
 environment (the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/decisions/2026-10-15-gate-shards-as-a-matrix.md).
+
+### Cheaper pull request runs
+
+Every push to a pull request runs the whole gate, drafts included, and a run
+the next push supersedes runs to its end. Two switches in the `gate` block cut
+that, each off unless the project turns it on, and each rendered into
+`gate.yml` by `make skeleton-render` (`.skeleton/render_gate.py` owns both
+shapes, and `.github/scripts/workflows.test.sh` accepts exactly them, only in
+a project whose `project.json` asks for them).
+
+**`cancel_superseded_pr_runs`** renders, at the workflow's top level:
+
+```yaml
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+```
+
+Why it is safe for `main`: GitHub keeps at most one pending run per group and
+cancels the others whatever `cancel-in-progress` says, so a group pushes to
+`main` shared would drop the verdict of a push that landed while a gate ran.
+Here a push's group is `run-<run id>`, unique to its run, so no other run ever
+joins it: nothing on `main` is queued behind, replaced or cancelled. Only a
+pull request's runs share a group, `pr-<number>`, and there a newer push
+cancels the run in progress, whose verdict was on a commit no longer the
+head. A cancelled sharded run's aggregator still runs (`always()`) and reports
+the legs as cancelled, a failure, on that superseded commit only.
+
+**`skip_draft_gate`** renders `types: [opened, synchronize, reopened,
+ready_for_review]` under `pull_request`, and one job-level `if: github.event_name
+!= 'pull_request' || github.event.pull_request.draft != true` on the job that
+runs `make all`, or on each `gate-shard` leg, and on no other job: `make
+harness` stays unconditional, since the `make all` job hands the guard suites
+to it (`docs/pipeline.md` § Gate), and `action pins` and `flake check` run on a
+draft as on anything else.
+
+- **`ready_for_review` is the half that makes it safe.** A job skipped by its
+  `if` reports `skipped`, which a required check reads as passing. Without that
+  type, a draft marked ready with no new push would keep its skipped `make all`
+  and could merge ungated; with it, marking it ready starts a run whose `make
+  all` executes. A draft itself cannot merge.
+- **The sharded aggregator** (still named `make all`, the one required check)
+  runs under `always()` either way. It reads the legs' result and a draft flag,
+  `${{ github.event_name == 'pull_request' && github.event.pull_request.draft
+  == true }}`, the exact negation of the legs' `if`, both through `env`, and
+  passes when the legs succeeded, or when they were `skipped` and the flag is
+  `true`. Every other result — a failed or cancelled leg on a draft, legs
+  skipped on a pull request that is no draft — fails. The legs share one `if`,
+  so on a draft they are all skipped, and only there.
+- **Maestro drafts pull requests** in some outcomes (`docs/maestro.md`); with
+  this switch on, CI runs no `make all` on them until they are marked ready.
+  Maestro's own gate runs the same `make all` before it publishes either way.
 
 ### Getting a `uses` SHA
 

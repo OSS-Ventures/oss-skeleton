@@ -247,6 +247,16 @@ so a project that fills its targets in starts being gated with no edit to the
 workflow. Its toolchain is rendered
 from `.skeleton/project.json`'s `base` and `gate` profiles.
 
+**A pull request may cost less, when the project asks.** Two switches of
+`.skeleton/project.json`'s `gate` block, both off by default:
+`cancel_superseded_pr_runs` cancels a pull request's run when a newer push to
+it lands, in a concurrency group no push to `main` ever shares, and
+`skip_draft_gate` skips the `make all` job (each `gate-shard` leg) on a draft
+pull request and runs it when the draft is marked ready for review; `make
+harness`, `action pins` and the flake check run on a draft as on anything else.
+Why each is safe for a required check: `docs/sync.md` § Cheaper pull request
+runs.
+
 **In CI the guard suites run once, in the `make harness` job.** The `make all`
 job (each `gate-shard` leg too) sets `SKELETON_HARNESS_JOB=1`, and the
 `harness` target, reached through `harness-linux` or named in `PARALLEL`, then
