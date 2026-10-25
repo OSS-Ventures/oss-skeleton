@@ -26,7 +26,8 @@ Every value the skeleton's rules leave to the project lives here, and only here
 - **Infrastructure doc**: `<docs/infrastructure.md>` — managed where, deploy, rollback <!-- module:terraform -->
 - **Operational gotchas**: `<docs/operational-gotchas.md>` — states that look green while broken (a gate passing over skipped tests, a stale cache, a service that answers but is misconfigured), each with how to notice it and the remedy
 - **E2E suite**: `<command, where it runs (CI job or nightly), and its quarantine list>` <!-- module:tdd -->
-- **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body>` <!-- module:maestro -->
+- **Spec checker**: `<what .skeleton/project-spec-check enforces on a lot body; the keyword how-to-test: required makes ## How to test mandatory for a lot that changes behaviour>` <!-- module:maestro -->
+- **Full-review doors**: `<default (three doors) | no door 3; offer: size rows, new module or public interface; run: <extra paths>>` — how this project narrows § full-review's doors; it overrides the three doors of the block above for this project <!-- module:codex -->
 - **Demo data**: `<the seed command and the data How-to-test steps run against>`
 - **Accepted unverifiable action orgs**: `<none | the orgs listed in .skeleton/project.json action_pins.accepted_unverifiable, each with who accepted it and when — an accepted risk: every repo and tag of that org goes uncompared in CI (docs/sync.md § Getting a uses SHA)>`
 - **Preview data**: `<demo | copy-staging, its accepted risk named here (docs/previews.md § Copy-staging data: an accepted risk)>` <!-- module:previews -->
