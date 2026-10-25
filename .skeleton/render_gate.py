@@ -34,9 +34,9 @@ MAX_SHARDS = 64
 CANCEL_SUPERSEDED = "cancel_superseded_pr_runs"
 SKIP_DRAFT = "skip_draft_gate"
 GATE_SWITCHES = (CANCEL_SUPERSEDED, SKIP_DRAFT)
-# cancel_superseded_pr_runs: a pull request's runs share `pr-<number>`, and a newer one cancels the older; every
+# cancel_superseded_pr_runs: a pull request's runs share `gate-pr-<number>`, and a newer one cancels the older; every
 # other run's group is `run-<run id>`, its own, so a push to main is never queued behind, replaced or cancelled.
-CONCURRENCY_GROUP = ("${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)"
+CONCURRENCY_GROUP = ("${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number)"
                      " || format('run-{0}', github.run_id) }}")
 CONCURRENCY_CANCEL = "${{ github.event_name == 'pull_request' }}"
 # skip_draft_gate: the job-level `if` of the jobs that run `make all`, and the pull request types that bring a

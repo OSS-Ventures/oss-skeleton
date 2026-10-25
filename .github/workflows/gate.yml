@@ -44,7 +44,7 @@ on:
 # would drop the verdict of every push landing while a gate runs. The one this
 # switch renders cannot: a push's group is `run-<run id>`, unique to its run,
 # so no other run ever joins it, and only a pull request's runs share a group,
-# `pr-<number>`, where a newer push cancels the run it supersedes. Every commit
+# `gate-pr-<number>`, where a newer push cancels the run it supersedes. Every commit
 # on main still gets its gate.
 
 # Every checkout persists no credential: this workflow runs a pull request's

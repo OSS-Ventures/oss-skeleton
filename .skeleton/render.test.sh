@@ -592,7 +592,7 @@ def on(d):
     return d.get("on", d.get(True))
 DRAFT_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
 TYPES = {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
-CONCURRENCY = {"group": "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
+CONCURRENCY = {"group": "${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
                "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
 VERDICT = {"node": "gate", "shards-two": "gate-shard"}
 for name in ("node", "shards-two"):

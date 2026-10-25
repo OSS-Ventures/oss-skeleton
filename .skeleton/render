@@ -68,7 +68,7 @@ checks it. Absent, the one `gate` job runs `make all`; the profiles `base` and
 `gate` holds two switches, each `true` or `false`, absent meaning `false`, and
 no other key; the block may be `{}`. Both off, gate.yml is what it was before
 the block existed, byte for byte. `cancel_superseded_pr_runs` renders a
-workflow-level `concurrency` whose group is `pr-<number>` for a pull request,
+workflow-level `concurrency` whose group is `gate-pr-<number>` for a pull request,
 cancelled in progress by a newer run of it, and `run-<run id>` for every other
 run, a group of its own that nothing can queue behind or cancel.
 `skip_draft_gate` renders the pull request `types` with `ready_for_review` and

@@ -66,7 +66,7 @@ REQUIRED_NAMES = tuple(REQUIRED_JOBS.values())
 # skip_draft_gate the ready_for_review type and one job-level if on the jobs that run `make all`, nowhere else.
 CANCEL_SUPERSEDED, SKIP_DRAFT = "cancel_superseded_pr_runs", "skip_draft_gate"
 SUPERSEDED_CONCURRENCY = {
-    "group": "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
+    "group": "${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
     "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
 DRAFT_TYPES = {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
 DRAFT_SKIP_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
@@ -915,8 +915,9 @@ LEG_IF_LINE = "    if: " + DRAFT_SKIP_IF + "\n"
 TYPES_LINE = "    types: [opened, synchronize, reopened, ready_for_review]\n"
 SWITCH_MUTANTS = (
     ("both", "a group without the run-id fallback", "  group: " + GROUP,
-     "  group: ${{ format('pr-{0}', github.event.pull_request.number) }}", P_CONCURRENCY_SHAPE),
-    ("both", "a fallback shared by every push", "format('run-{0}', github.run_id)", "'main'", P_CONCURRENCY_SHAPE),
+     "  group: ${{ format('gate-pr-{0}', github.event.pull_request.number) }}", P_CONCURRENCY_SHAPE),
+    ("both", "a pull request group not prefixed with the workflow", "format('gate-pr-{0}'", "format('pr-{0}'", P_CONCURRENCY_SHAPE),
+    ("both", "a fallback shared by every push","format('run-{0}', github.run_id)", "'main'", P_CONCURRENCY_SHAPE),
     ("both", "a fallback on the ref", "format('run-{0}', github.run_id)", "github.ref", P_CONCURRENCY_SHAPE),
     ("both", "one fixed group", "  group: " + GROUP, "  group: gate", P_CONCURRENCY_SHAPE),
     ("both", "cancel-in-progress unconditional", "  cancel-in-progress: " + CANCEL, "  cancel-in-progress: true", P_CONCURRENCY_SHAPE),

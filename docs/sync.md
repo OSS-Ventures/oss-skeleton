@@ -83,7 +83,7 @@ described in its own rows below the profiles.
 | `shards` | list of objects | no | `gate.yml`'s `gate-shard` matrix | one matrix leg per shard, at least one and at most `MAX_SHARDS`; absent, the one `gate` job runs `make all`. § Runners and shards |
 | `shards[].name` | string | yes | the leg's name and `matrix.shard` | matches `SHARD_NAME_RE`, unique among the shards |
 | `shards[].targets` | list of strings | yes | the leg's `SKELETON_GATE_TARGETS` | at least one plain make target name (`TARGET_RE`), never `all`, and no target in two places, within a shard or across them |
-| `gate` | object | no | — | the switches below and no other key; may be `{}`. Absent, `{}` or both `false`, `gate.yml` is what it was before the block existed, byte for byte. § Cheaper pull request runs |
+| `gate` | object | no | — | the switches below and no other key; may be `{}`. Absent, `{}` or both `false`, `gate.yml` is what it was before the block existed, comments apart. § Cheaper pull request runs |
 | `gate.cancel_superseded_pr_runs` | boolean | no, default `false` | `gate.yml`'s workflow-level `concurrency` | a newer push to a pull request cancels the run it supersedes; a push to `main` is never queued, replaced or cancelled |
 | `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types` and the job-level `if` of the `make all` job (each `gate-shard` leg) | a draft pull request skips `make all`, and marking it ready for review runs it |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
@@ -156,7 +156,7 @@ a project whose `project.json` asks for them).
 
 ```yaml
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: ${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 ```
 
@@ -165,7 +165,7 @@ cancels the others whatever `cancel-in-progress` says, so a group pushes to
 `main` shared would drop the verdict of a push that landed while a gate ran.
 Here a push's group is `run-<run id>`, unique to its run, so no other run ever
 joins it: nothing on `main` is queued behind, replaced or cancelled. Only a
-pull request's runs share a group, `pr-<number>`, and there a newer push
+pull request's runs share a group, `gate-pr-<number>`, and there a newer push
 cancels the run in progress, whose verdict was on a commit no longer the
 head. A cancelled sharded run's aggregator still runs (`always()`) and reports
 the legs as cancelled, a failure, on that superseded commit only.
@@ -183,6 +183,11 @@ draft as on anything else.
   type, a draft marked ready with no new push would keep its skipped `make all`
   and could merge ungated; with it, marking it ready starts a run whose `make
   all` executes. A draft itself cannot merge.
+  **A residual it leaves**: the draft run's passing `make all` stays on the
+  head commit until the ready run creates its own, so never merge before that
+  run's `make all` reports (a fork pull request's run waits for approval), and
+  never re-run a run from the draft era: a re-run keeps the draft payload and
+  skips the legs again.
 - **The sharded aggregator** (still named `make all`, the one required check)
   runs under `always()` either way. It reads the legs' result and a draft flag,
   `${{ github.event_name == 'pull_request' && github.event.pull_request.draft
