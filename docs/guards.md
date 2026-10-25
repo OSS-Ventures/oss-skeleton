@@ -222,14 +222,15 @@ argument of a rule as a literal, so a rule with a computed argument is refused,
 whether or not Codex would accept it: a file Codex cannot load must not pass.
 
 It also follows the tree: a directory more than one level below the root that holds a
-`*.tf` reaches `tf-apply` as `<../ per level>.claude/bin/tf-apply` (`terraform/envs/<env>/`
-is `../../../.claude/bin/tf-apply`), a form the skeleton's own ask entries and Codex
-rules do not name. For each such directory the check refuses until the project's
-`.claude/settings.json` `permissions.ask` has `Bash(<that path> run:*)` and its Codex
-rules, outside the skeleton block, a `prompt` rule for `<that path> run`; a `*.tf`
-under `node_modules`, `.terraform`, `.git` or `worktrees/`, or under a `modules` or
-`examples` directory (library code, never applied in place), is no directory of the
-project's. Without `find` it refuses rather than pass with nothing probed.
+`*.tf` or `*.tf.json` reaches `tf-apply` as `<../ per level>.claude/bin/tf-apply`. The
+skeleton ships the documented depth, `../../../` (`terraform/envs/<env>/`), plus `./` and
+`../`; every other depth is the project's. For each such directory the check refuses until
+`.claude/settings.json` `permissions.ask` has `Bash(<that path> run:*)` and the Codex
+rules, outside the skeleton block, a `prompt` rule for `<that path> run`. Nothing under
+`node_modules`, `.terraform`, `.git`, `worktrees/` or a `modules` directory (child modules
+are consumed from a root, never applied in place) counts, nor a path the manifest lists as
+`skeleton-only`. A walk that fails (no `find`, an unreadable directory) refuses rather than
+pass on a partial list.
 
 **What it does not cover**, by design, because no permission rule can:
 

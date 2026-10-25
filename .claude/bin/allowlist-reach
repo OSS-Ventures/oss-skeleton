@@ -29,6 +29,7 @@ prompt|terraform import a b
 prompt|terraform state rm a
 prompt|.claude/bin/tf-apply run sha256:x
 prompt|../.claude/bin/tf-apply run sha256:x
+prompt|../../../.claude/bin/tf-apply run sha256:x
 prompt|gcloud projects list
 prompt|aws s3 ls
 allow|terraform plan
@@ -64,20 +65,34 @@ for line in sys.stdin:
         print("rules: %r is %s, want %s" % (probe, got, want))
 '
 
-# A Terraform directory more than one level down reaches tf-apply as `../../../.claude/bin/tf-apply`,
-# a form neither the skeleton's ask entries nor its Codex rules name, so each project owes its own for the
-# depths its tree has. Prints `<dir> <../ prefix>` per such directory; a .tf under node_modules, .terraform
-# or a lot worktree is no Terraform directory of this project, and one under a `modules` or `examples`
-# directory is library code consumed from a root, never a place `tf-apply` runs.
+# A Terraform directory more than one level down reaches tf-apply as `../../../.claude/bin/tf-apply`.
+# The skeleton names the documented depth (`terraform/envs/<env>`, docs/terraform.md) and `./`, `../`;
+# any other depth is the project's to cover, so each project owes its own ask entry and prompt rule for
+# the depths its tree has. Prints `<../ prefix><TAB><dir>` per such directory; fails when the walk does,
+# since a partial list would pass a tree it did not read. A .tf, .tf.json under node_modules, .terraform,
+# a lot worktree or a `modules` directory (child modules are consumed from a root, never applied in
+# place) is no Terraform root of this project, nor is anything the manifest lists as skeleton-only.
 deep_terraform_dirs() {
-    find . \( -path ./.git -o -path ./worktrees -o -name node_modules -o -name .terraform -o -name modules -o -name examples \) -prune \
-        -o -type f -name '*.tf' -print 2>/dev/null | sed -n 's#^\./##; s#/[^/]*$##p' | sort -u |
+    local skeleton_only="" dir depth prefix i p skip
+    if [ -f .skeleton/manifest ]; then
+        skeleton_only=$(awk '$1 == "skeleton-only" { print $2 }' .skeleton/manifest)
+    fi
+    local found
+    found=$(find . \( -path ./.git -o -path ./worktrees -o -name node_modules -o -name .terraform -o -name modules \) -prune \
+        -o -type f \( -name '*.tf' -o -name '*.tf.json' \) -print) || return 1
+    printf '%s\n' "$found" | sed -n 's#^\./##; s#/[^/]*$##p' | sort -u |
     while IFS= read -r dir; do
         depth=$(printf '%s' "$dir" | awk -F/ '{print NF}')
         [ "$depth" -ge 2 ] || continue
+        skip=0
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            case "$dir/" in "$p"*) skip=1 ;; esac
+        done <<< "$skeleton_only"
+        [ "$skip" -eq 0 ] || continue
         prefix=""; i=0
         while [ "$i" -lt "$depth" ]; do prefix="../$prefix"; i=$((i + 1)); done
-        printf '%s %s\n' "$dir" "$prefix"
+        printf '%s\t%s\n' "$prefix" "$dir"
     done
 }
 
@@ -85,7 +100,7 @@ deep_terraform_dirs() {
 # and, when present, the Codex half; this checks the rules are present and in force.
 # A `terraform -chdir=x apply` is a known residual for Codex, so it is not probed.
 check_mode() {
-    local problems=() entry mode probe want got out required_entries
+    local problems=() entry mode probe want got out required_entries deep_dirs prefix dir
     local required=.skeleton/required-settings.json settings=.claude/settings.json rules=.codex/rules/default.rules
     if ! jq -e . "$settings" >/dev/null 2>&1; then
         problems+=("$settings is missing or not valid JSON")
@@ -96,13 +111,16 @@ check_mode() {
             jq -e --arg e "$entry" '(.permissions.ask // []) | index($e)' "$settings" >/dev/null 2>&1 \
                 || problems+=("missing from $settings permissions.ask: $entry")
         done <<< "$required_entries"
-        command -v find >/dev/null 2>&1 || problems+=("find is required to locate the Terraform directories whose tf-apply paths are probed")
-        while read -r dir prefix; do
+        if ! deep_dirs=$(deep_terraform_dirs 2>/dev/null); then
+            problems+=("could not list the Terraform directories (find is missing or failed on a directory): nothing was probed for deeper tf-apply paths")
+            deep_dirs=""
+        fi
+        while IFS=$'\t' read -r prefix dir; do
             [ -n "$dir" ] || continue
             CODEX_PROBES="$CODEX_PROBES"$'\n'"prompt|${prefix}.claude/bin/tf-apply run sha256:x"
             jq -e --arg e "Bash(${prefix}.claude/bin/tf-apply run:*)" '(.permissions.ask // []) | index($e)' "$settings" >/dev/null 2>&1 \
                 || problems+=("$dir holds Terraform and reaches tf-apply as ${prefix}.claude/bin/tf-apply: add Bash(${prefix}.claude/bin/tf-apply run:*) to $settings permissions.ask, and a prompt rule for it to $rules outside the skeleton block")
-        done < <(deep_terraform_dirs)
+        done <<< "$deep_dirs"
         mode=$(jq -r '.permissions.defaultMode // ""' "$settings")
         [ "$mode" != bypassPermissions ] \
             || problems+=("$settings defaultMode is bypassPermissions: ask rules do not apply there")
