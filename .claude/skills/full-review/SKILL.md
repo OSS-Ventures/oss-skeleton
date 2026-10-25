@@ -19,11 +19,13 @@ For that change, an agent may invoke it through **three doors** (`AGENTS.md` § 
 2. **The diff is on a run row of the threshold below** — a standing authorisation, so no per-change permission is needed. A size row only **offers** one.
 3. **Your judgement** — a key feature, a critical debug, a change whose failure would be expensive to discover later. No authorisation needed here either.
 
+**The project may narrow the doors**: § Project's `Full-review doors` field, read first, says how. `no door 3` closes door 3, the agent's own judgement. `offer: <rows>` makes the threshold rows it names (by their first words: `size rows`, `new module or public interface`) offer a review instead of running one; `run: <rows or paths>` makes a row run, and a path or description it lists that is no row of the table below is an extra run row. Door 1 is never closable: the user asking is always enough. A field that is absent, `default`, or says nothing about a door leaves the three doors as written here.
+
 **Open the report by naming the door, and for door three name the reason in one line.** A discretion that has to state its ground stays auditable and can be overruled next time; a silent one is a blank cheque, and the two full reviews land on the human's budget either way.
 
 ### The threshold
 
-Read it off `git diff --stat main...HEAD` rather than off how much work the change felt like — a number you can check beats a feeling you cannot. Any one run row is enough to run it, any one size row to offer it; a project tunes the defaults.
+Read it off `git diff --stat main...HEAD` rather than off how much work the change felt like — a number you can check beats a feeling you cannot. Any one run row is enough to run it, any one size row to offer it; a project tunes the defaults through the field above.
 
 | Trigger | Default |
 | ------- | ------- |

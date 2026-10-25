@@ -295,6 +295,15 @@ check "the filed auditor flags a body that predates an answer it does not carry"
 check "the Codex adapter keeps the same rule" eq "$(flat "$ADAPTER" | grep -c 'compared with the latest answers')" 1
 check "the question still waits for an explicit yes (must remain)" eq "$(flat "$SKILL" | grep -c 'Apply it only on an explicit yes')" 1
 
+echo "specify: a project can make ## How to test required"
+check "the planner reads how-to-test: required from § Project's Spec checker field" eq "$(flat "$PLANNER" | grep -c 'how-to-test: required')" 1
+check "…the lot then carries the section and its spec in Owns, or the No reader-visible change line" \
+    eq "$(flat "$PLANNER" | grep -c 'No reader-visible change: <reason>')" 1
+check "the auditor makes a missing required section a gap" eq "$(flat "$AUDITOR" | grep -c 'how-to-test: required')" 1
+check "the skill says the section is optional unless the project requires it" eq "$(flat "$SKILL" | grep -c 'how-to-test: required')" 1
+check "an absent keyword leaves the section optional (must remain allowed)" eq "$(flat "$PLANNER" | grep -c 'Without the keyword, the section stays optional')" 1
+check "AGENTS.md § Project says where the keyword goes" bash -c 'grep -q "how-to-test: required" "$1"' _ "$ROOT/AGENTS.md"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
