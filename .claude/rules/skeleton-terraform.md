@@ -67,7 +67,7 @@ cd terraform
 
 A config three levels down (`terraform/envs/<env>/`) uses `../../../.claude/bin/tf-apply`, and the skeleton
 already asks for it. Any other depth owes its own ask entry and Codex prompt rule:
-`allowlist-reach --check`, in `make harness`, finds each directory that holds a `*.tf` and says what is
+`allowlist-reach --check`, in `make harness`, finds each directory that holds a `*.tf` or `*.tf.json` and says what is
 missing (`docs/guards.md`).
 
 Before asking for the confirmation, report every destroy and every replace by name

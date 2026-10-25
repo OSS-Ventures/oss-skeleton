@@ -226,11 +226,13 @@ It also follows the tree: a directory more than one level below the root that ho
 skeleton ships the documented depth, `../../../` (`terraform/envs/<env>/`), plus `./` and
 `../`; every other depth is the project's. For each such directory the check refuses until
 `.claude/settings.json` `permissions.ask` has `Bash(<that path> run:*)` and the Codex
-rules, outside the skeleton block, a `prompt` rule for `<that path> run`. Nothing under
-`node_modules`, `.terraform`, `.git`, `worktrees/` or a `modules` directory (child modules
-are consumed from a root, never applied in place) counts, nor a path the manifest lists as
-`skeleton-only`. A walk that fails (no `find`, an unreadable directory) refuses rather than
-pass on a partial list.
+rules, outside the skeleton block, a `prompt` rule for `<that path> run`. It reads the files
+git knows (tracked, or new and not ignored: a cache or a database volume under an ignored
+directory is no project root), and walks the directory when it is not a git tree. Nothing
+under `node_modules`, `.terraform`, `worktrees/` or a `modules` directory (child modules
+are consumed from a root, never applied in place) counts. A listing that fails (no `git`
+and no `find`, an unreadable directory in the walk) refuses rather than pass on a
+partial list.
 
 **What it does not cover**, by design, because no permission rule can:
 

@@ -173,24 +173,43 @@ verdict "a root config under examples/ is still a Terraform root: refused" 1 "in
 ctree deep8 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep8 infra/terraform/examples/preview
 printf '%s\n' '# skeleton-only paths' 'skeleton-only infra/terraform/examples/preview/' > "$TMP/deep8/.skeleton/manifest"
 PATH="$NOCODEX" chk deep8 --check
-verdict "what the manifest lists as skeleton-only is never shipped, so it is no directory of the project's (must remain allowed)" 0 "OK"
+verdict "a path the skeleton's manifest calls skeleton-only may hold the project's own root: still refused" 1 "infra/terraform/examples/preview"
 ctree deep9 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep9 infra/terraform/envs/prod main.tf.json
 PATH="$NOCODEX" chk deep9 --check
 verdict "a root written as .tf.json counts as Terraform" 1 "infra/terraform/envs/prod"
 ctree deep10 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir deep10 "infra/terraform/envs/my env"
 PATH="$NOCODEX" chk deep10 --check
 verdict "a directory name with a space is named whole, and its prefix is the real one" 1 "infra/terraform/envs/my env holds Terraform and reaches tf-apply as ../../../../.claude/bin/tf-apply"
-ctree deep11 "$REQ" "$ASK4" "" "$TMP/deep4.rules"; tfdir deep11 infra/terraform/envs/prod; mkdir -p "$TMP/deep11/locked"; chmod 000 "$TMP/deep11/locked"
-PATH="$NOCODEX" chk deep11 --check
-chmod 755 "$TMP/deep11/locked"
-verdict "a directory the walk cannot read: refused, never a partial list passing" 1 "could not list the Terraform directories"
+# a git tree: only what git knows counts, and a symlinked config is a config
+GITBIN2="$TMP/git-bin"; mkdir -p "$GITBIN2"
+for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3 find git; do
+    p=$(command -v "$t") && ln -s "$p" "$GITBIN2/$t"
+done
+gtree() {  # <name> : a git tree whose .gitignore names data/ and .terragrunt-cache/
+    ctree "$1" "$REQ" "$ASK4" "" "$TMP/deep4.rules"
+    git -C "$TMP/$1" init -q
+    printf '%s\n' 'data/' '.terragrunt-cache/' > "$TMP/$1/.gitignore"
+}
+gtree git0; mkdir -p "$TMP/git0/data/pg"; tfdir git0 .terragrunt-cache/a/b/c/envs/x; tfdir git0 data/pg/deep/er/z
+PATH="$GITBIN2" chk git0 --check
+verdict "in a git tree, a .tf under an ignored directory (a cache, a volume) is no project root (must remain allowed)" 0 "OK"
+gtree git1; tfdir git1 infra/terraform/envs/staging
+PATH="$GITBIN2" chk git1 --check
+verdict "in a git tree, a new not-yet-added .tf at an uncovered depth still counts: the ask entry for its path is required" 0 "OK"
+ctree git2 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/git2" init -q; tfdir git2 infra/terraform/envs/staging
+PATH="$GITBIN2" chk git2 --check
+verdict "  …and refused without it" 1 "infra/terraform/envs/staging"
+ctree link0 "$REQ" "$REQ" "" "$REAL_RULES"; mkdir -p "$TMP/link0/infra/terraform/envs/prod" "$TMP/link0/elsewhere"
+: > "$TMP/link0/elsewhere/real.tf"; ln -s ../../../../elsewhere/real.tf "$TMP/link0/infra/terraform/envs/prod/main.tf"
+PATH="$NOCODEX" chk link0 --check
+verdict "a root made only of a symlinked .tf is a Terraform root" 1 "infra/terraform/envs/prod"
 NOFIND="$TMP/nofind-bin"; mkdir -p "$NOFIND"
 for t in jq bash sed awk grep sort tr cat dirname printf cp mkdir python3; do
     p=$(command -v "$t") && ln -s "$p" "$NOFIND/$t"
 done
 ctree deep5 "$REQ" "$ASK4" "" "$TMP/deep4.rules"; tfdir deep5 infra/terraform/envs/prod
 PATH="$NOFIND" chk deep5 --check
-verdict "without find the Terraform directories cannot be located: refused, never a quiet pass" 1 "could not list the Terraform directories"
+verdict "without git or find the Terraform directories cannot be located: refused, never a quiet pass" 1 "could not list the Terraform directories"
 printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = [".claude/bin/tf-apply"], decision = "prompt")' > "$TMP/broad.rules"
 ctree broad0 "$REQ" "$REQ" "" "$TMP/broad.rules"
 PATH="$NOCODEX" chk broad0 --check

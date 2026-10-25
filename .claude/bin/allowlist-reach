@@ -68,28 +68,26 @@ for line in sys.stdin:
 # A Terraform directory more than one level down reaches tf-apply as `../../../.claude/bin/tf-apply`.
 # The skeleton names the documented depth (`terraform/envs/<env>`, docs/terraform.md) and `./`, `../`;
 # any other depth is the project's to cover, so each project owes its own ask entry and prompt rule for
-# the depths its tree has. Prints `<../ prefix><TAB><dir>` per such directory; fails when the walk does,
-# since a partial list would pass a tree it did not read. A .tf, .tf.json under node_modules, .terraform,
-# a lot worktree or a `modules` directory (child modules are consumed from a root, never applied in
-# place) is no Terraform root of this project, nor is anything the manifest lists as skeleton-only.
+# the depths its tree has. Prints `<../ prefix><TAB><dir>` per such directory.
+# The files are the ones git knows, tracked or not yet added but never an ignored one (the sync reads
+# tracked files only, and a cache or a database volume under an ignored directory is no project root);
+# outside a git tree, a walk of the directory stands in. The listing fails when its source does: a
+# partial list would pass a tree it did not read. A .tf or .tf.json (a symlink to one included) under
+# node_modules, .terraform, a lot worktree or a `modules` directory (child modules are consumed from a
+# root, never applied in place) is no Terraform root of this project.
 deep_terraform_dirs() {
-    local skeleton_only="" dir depth prefix i p skip
-    if [ -f .skeleton/manifest ]; then
-        skeleton_only=$(awk '$1 == "skeleton-only" { print $2 }' .skeleton/manifest)
+    local listing dir depth prefix i
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        listing=$(git ls-files --cached --others --exclude-standard -z -- '*.tf' '*.tf.json' | tr '\0' '\n') || return 1
+    else
+        listing=$(find . \( -path ./.git -o -name node_modules -o -name .terraform \) -prune \
+            -o \( -type f -o -type l \) \( -name '*.tf' -o -name '*.tf.json' \) -print | sed 's#^\./##') || return 1
     fi
-    local found
-    found=$(find . \( -path ./.git -o -path ./worktrees -o -name node_modules -o -name .terraform -o -name modules \) -prune \
-        -o -type f \( -name '*.tf' -o -name '*.tf.json' \) -print) || return 1
-    printf '%s\n' "$found" | sed -n 's#^\./##; s#/[^/]*$##p' | sort -u |
+    printf '%s\n' "$listing" | { grep -vE '(^|/)(node_modules|\.terraform|modules)/|^worktrees/' || true; } |
+        sed -n 's#/[^/]*$##p' | sort -u |
     while IFS= read -r dir; do
         depth=$(printf '%s' "$dir" | awk -F/ '{print NF}')
         [ "$depth" -ge 2 ] || continue
-        skip=0
-        while IFS= read -r p; do
-            [ -n "$p" ] || continue
-            case "$dir/" in "$p"*) skip=1 ;; esac
-        done <<< "$skeleton_only"
-        [ "$skip" -eq 0 ] || continue
         prefix=""; i=0
         while [ "$i" -lt "$depth" ]; do prefix="../$prefix"; i=$((i + 1)); done
         printf '%s\t%s\n' "$prefix" "$dir"
@@ -112,7 +110,7 @@ check_mode() {
                 || problems+=("missing from $settings permissions.ask: $entry")
         done <<< "$required_entries"
         if ! deep_dirs=$(deep_terraform_dirs 2>/dev/null); then
-            problems+=("could not list the Terraform directories (find is missing or failed on a directory): nothing was probed for deeper tf-apply paths")
+            problems+=("could not list the Terraform directories (git or find failed): nothing was probed for deeper tf-apply paths")
             deep_dirs=""
         fi
         while IFS=$'\t' read -r prefix dir; do
