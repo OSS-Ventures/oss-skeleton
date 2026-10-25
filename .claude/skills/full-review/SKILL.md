@@ -19,11 +19,13 @@ For that change, an agent may invoke it through **three doors** (`AGENTS.md` § 
 2. **The diff is on a run row of the threshold below** — a standing authorisation, so no per-change permission is needed. A size row only **offers** one.
 3. **Your judgement** — a key feature, a critical debug, a change whose failure would be expensive to discover later. No authorisation needed here either.
 
+**The project may narrow the doors**: § Project's `Full-review doors` field, read first, says how, and where it speaks it overrides the three doors as `AGENTS.md` words them. Its clauses are separated by `;` and their items by `,`. `no door 3` closes door 3, the agent's own judgement. `offer: <rows>` makes the threshold rows it names offer a review instead of running one; `run: <rows or paths>` makes a row run. Rows are named by their words, case-insensitively and without the leading article: `size rows` is the two size rows, `new module or public interface` is the row of that name, and the `Cannot get wrong` row by its name. A path or description that `run:` lists and that is no row of the table below is an extra run row: extra rows add to the table, they never replace a row. A row named under both `offer:` and `run:` is treated as an offer, and the report says the field contradicts itself. The rows the field turns into offers are offers for a bot pull request too (`AGENTS.md` § Before a bot pull request merges). Door 1 is never closable: the user asking is always enough. A field that is absent, `default`, or says nothing about a door leaves the three doors as written here.
+
 **Open the report by naming the door, and for door three name the reason in one line.** A discretion that has to state its ground stays auditable and can be overruled next time; a silent one is a blank cheque, and the two full reviews land on the human's budget either way.
 
 ### The threshold
 
-Read it off `git diff --stat main...HEAD` rather than off how much work the change felt like — a number you can check beats a feeling you cannot. Any one run row is enough to run it, any one size row to offer it; a project tunes the defaults.
+Read it off `git diff --stat main...HEAD` rather than off how much work the change felt like — a number you can check beats a feeling you cannot. Any one run row is enough to run it, any one size row to offer it; a project tunes the defaults through the field above.
 
 | Trigger | Default |
 | ------- | ------- |

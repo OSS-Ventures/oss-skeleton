@@ -133,12 +133,17 @@ defect carries a `## Reproduction` section, never the epic.
 ## How to test
 
 A behaviour lot may carry an optional `## How to test` section of numbered steps, `<action> → <expected>`:
-a hint for Maestro's QA and for a human, never required — the recap's « Comment on saura que c'est
+a hint for Maestro's QA and for a human, never required by Maestro — the recap's « Comment on saura que c'est
 fait » is the one expectation every issue carries in its recap. When present, its steps run against the project's demo data (the run facts' Demo data field) and never a real
 customer's. When the E2E suite field names a grammar or a checker, follow it, and write every lot body to pass what the run facts' Spec checker field says `.skeleton/project-spec-check` enforces. A check that needs
 real customer data goes in the epic's `## Post-merge verification (<environment>)` section, owned
 by the human and run after the merge, never in a lot. When the Demo data field is unset, say so
 and write the steps against what the plan itself seeds.
+
+**A project can make the section required**: when the run facts' Spec checker field carries the keyword
+`how-to-test: required`, every lot that changes behaviour carries `## How to test`, with the id grammar and
+the spec file the field names (that spec file is in the lot's `### Owns`), and the one way out is a line
+`No reader-visible change: <reason>` in place of the section. Without the keyword, the section stays optional.
 
 ## Questions for the owner
 
@@ -209,7 +214,8 @@ The tier line is exactly `Expected minimum reviewer tier: Sonnet — <reason>` o
 `Opus`, outside the recap, once per issue (`docs/standards.md` § The expected minimum tier an issue
 carries): a standalone issue's is the minimum for its pull request, a lot's the minimum for that
 lot's review, an epic's always Opus; a decision issue carries none.
-`### Owns` carries nothing but paths: the note belongs in the goal. `## How to test` is optional:
-leave the whole section out when the lot has no steps worth replaying. `## Questions` is left out
+`### Owns` carries nothing but paths: the note belongs in the goal. `## How to test` is optional
+unless the Spec checker field says `how-to-test: required`: leave the whole section out when the lot has no
+steps worth replaying, and otherwise write it or the `No reader-visible change: <reason>` line. `## Questions` is left out
 when nothing is open; an open one is also under « À savoir », since a human must answer it, and the
 issue is never labelled `maestro:go` until it is answered and the section removed.
