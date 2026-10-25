@@ -48,7 +48,7 @@ echo "skeleton render"
 check "the renderer exists and is executable" '[ -x "$RENDER" ]'
 
 # --- golden outputs ----------------------------------------------------------
-for name in placeholder node multi tricky shards-two runs-on packages packages-shards; do
+for name in placeholder node multi tricky shards-two runs-on packages packages-shards gate-switches gate-switches-shards; do
     render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config" '[ "$rc" -eq 0 ]'
     check "the $name render is byte-equal to its golden output" \
@@ -108,7 +108,7 @@ render_to "$FX/configs/node.json" "$TMP/check-extra" --check
 check "--check ignores a file no template produces" '[ "$rc" -eq 0 ]'
 
 # --- validate ------------------------------------------------------------------
-for name in placeholder node multi tricky node-reordered shards-two runs-on packages packages-shards; do
+for name in placeholder node multi tricky node-reordered shards-two runs-on packages packages-shards gate-switches gate-switches-shards; do
     "$RENDER" validate --config "$FX/configs/$name.json" >/dev/null 2>&1; rc=$?
     check "validate accepts the $name config" '[ "$rc" -eq 0 ]'
 done
@@ -187,6 +187,29 @@ render_to "$TMP/features.json" "$TMP/features-out"
 render_to "$FX/configs/placeholder.json" "$TMP/features-placeholder"
 check "features is never rendered: the output equals the same config without it" \
     'diff -r "$TMP/features-out" "$TMP/features-placeholder" >/dev/null'
+
+# --- gate: two opt-in switches, and off is the bytes of no block at all ----------------
+# with_gate <config> <gate block json> <out> — the config with its `gate` block set.
+with_gate() {
+    python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])); c["gate"] = json.loads(sys.argv[2]); print(json.dumps(c))' "$1" "$2" > "$3"
+}
+for name in node shards-two; do
+    for label in empty both-false; do
+        case $label in empty) block='{}' ;; both-false) block='{"cancel_superseded_pr_runs": false, "skip_draft_gate": false}' ;; esac
+        with_gate "$FX/configs/$name.json" "$block" "$TMP/gate-off-$name-$label.json"
+        render_to "$TMP/gate-off-$name-$label.json" "$TMP/gate-off-$name-$label"
+        check "gate $label on $name: the output is byte-equal to the same config without the block" \
+            '[ "$rc" -eq 0 ] && diff -r "$FX/expected/$name" "$TMP/gate-off-$name-$label" >/dev/null'
+    done
+done
+for name in node shards-two; do
+    with_gate "$FX/configs/$name.json" '{"cancel_superseded_pr_runs": true}' "$TMP/gate-cancel-$name.json"
+    render_to "$TMP/gate-cancel-$name.json" "$TMP/golden-gate-cancel-$name"
+    check "gate.cancel_superseded_pr_runs alone renders on $name" '[ "$rc" -eq 0 ]'
+    with_gate "$FX/configs/$name.json" '{"skip_draft_gate": true}' "$TMP/gate-draft-$name.json"
+    render_to "$TMP/gate-draft-$name.json" "$TMP/golden-gate-draft-$name"
+    check "gate.skip_draft_gate alone renders on $name" '[ "$rc" -eq 0 ]'
+done
 
 printf '\xef\xbb\xbf{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/bom.json"
 "$RENDER" validate --config "$TMP/bom.json" >/dev/null 2>"$TMP/err"; rc=$?
@@ -395,6 +418,15 @@ check "migrate: a v2 file holding a valid features block exits 2, naming the key
     '[ "$rc" -eq 2 ] && grep -qF "unknown key \`features\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v1features '{"version": 1, "toolchain": {"profiles": {"base": []}}, "features": '"$FT"'}'
 check "migrate: a v1 file holding a valid features block exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`features\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+GT='"gate": {"cancel_superseded_pr_runs": true, "skip_draft_gate": false}'
+migrate_case v3gate '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$GT"'}'
+check "migrate: a v3 file holding a valid gate block comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3gate.json"'
+migrate_case v2gate '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$GT"'}'
+check "migrate: a v2 file holding a valid gate block exits 2, naming the key and the version (it predates it)" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`gate\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v1gate '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$GT"'}'
+check "migrate: a v1 file holding a valid gate block exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`gate\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3badshard '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}'
 check "migrate: a v3 file that does not validate exits 2, nothing passed through" '[ "$rc" -eq 2 ] && grep -qF "shards[0].targets[0]" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case cache '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'
@@ -550,6 +582,73 @@ for name, verdict in (("packages", "gate"), ("packages-shards", "gate-shard")):
            "%s: flake-packages-skip makes the flake readiness skip, naming why" % name)
 expect(all("private packages" not in st.get("run", "") for st in jobs("node")["flake"]["steps"]),
        "no packages_token: flake-packages-skip renders nothing")
+
+# --- gate: cancel_superseded_pr_runs and skip_draft_gate, each alone and together ---------
+import subprocess
+def doc(name):
+    with open("%s/golden-%s/gate-shape.yml" % (tmp, name), encoding="utf-8") as f:
+        return yaml.safe_load(f)
+def on(d):
+    return d.get("on", d.get(True))
+DRAFT_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
+TYPES = {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
+CONCURRENCY = {"group": "${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
+               "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+VERDICT = {"node": "gate", "shards-two": "gate-shard"}
+for name in ("node", "shards-two"):
+    d = doc(name)
+    expect(on(d) == {"pull_request": None} and "concurrency" not in d and not any("if" in j and n != "gate" for n, j in d["jobs"].items())
+           and "if" not in d["jobs"][VERDICT[name]],
+           "%s, no gate block: pull_request takes no types, no concurrency, and the verdict job no if" % name)
+for name in ("node", "shards-two"):
+    for shape, d, cancel, draft in (("cancel alone", doc("gate-cancel-" + name), True, False),
+                                    ("draft alone", doc("gate-draft-" + name), False, True),
+                                    ("both", doc("gate-switches" if name == "node" else "gate-switches-shards"), True, True)):
+        jobs_ = d["jobs"]
+        verdict = VERDICT[name]
+        expect(d.get("concurrency") == (CONCURRENCY if cancel else None) and not any("concurrency" in j for j in jobs_.values()),
+               "%s, %s: the workflow-level concurrency is %s, and no job has one" % (name, shape, "exactly the superseded-run shape" if cancel else "absent"))
+        expect(on(d) == {"pull_request": TYPES if draft else None},
+               "%s, %s: pull_request %s" % (name, shape, "lists opened, synchronize, reopened and ready_for_review" if draft else "takes no types"))
+        expect(jobs_[verdict].get("if") == (DRAFT_IF if draft else None),
+               "%s, %s: the %s job %s" % (name, shape, verdict, "skips on a draft pull request" if draft else "carries no if"))
+        expect(all("if" not in jobs_[j] for j in ("setup", "flake", "last")),
+               "%s, %s: no other job carries a job-level if" % (name, shape))
+        if verdict == "gate-shard":
+            agg = jobs_["gate"]
+            expect(agg.get("if") == "${{ always() }}" and agg.get("needs") == "gate-shard",
+                   "%s, %s: the aggregator still needs gate-shard under always()" % (name, shape))
+
+def aggregator(d):
+    (st,) = d["jobs"]["gate"]["steps"]
+    return st
+AGG_ENV_DRAFT = {"SHARDS_RESULT": "${{ needs.gate-shard.result }}",
+                 "DRAFT_PULL_REQUEST": "${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}"}
+def verdict(st, result, draft):
+    env = {"PATH": "/usr/bin:/bin", "SHARDS_RESULT": result}
+    if draft is not None:
+        env["DRAFT_PULL_REQUEST"] = draft
+    return subprocess.run(["bash", "-c", st["run"]], env=env, capture_output=True).returncode
+draft_agg = aggregator(doc("gate-switches-shards"))
+expect(draft_agg["env"] == AGG_ENV_DRAFT and "${{" not in draft_agg["run"],
+       "skip_draft_gate, sharded: the aggregator reads the legs' result and whether the pull request is a draft through env alone")
+expect(aggregator(doc("gate-draft-shards-two"))["env"] == AGG_ENV_DRAFT, "skip_draft_gate alone, sharded: the same aggregator")
+for result, draft, want, why in (("skipped", "true", 0, "legs skipped on a draft pull request pass"),
+                                 ("success", "false", 0, "legs that succeeded pass"),
+                                 ("success", "true", 0, "legs that succeeded on a draft pass"),
+                                 ("skipped", "false", 1, "legs skipped on a pull request that is no draft fail"),
+                                 ("failure", "true", 1, "a failed leg on a draft fails"),
+                                 ("failure", "false", 1, "a failed leg fails"),
+                                 ("cancelled", "true", 1, "a cancelled leg on a draft fails"),
+                                 ("skipped", "", 1, "legs skipped with the draft flag empty fail"),
+                                 ("skipped", "TRUE", 1, "legs skipped with the draft flag in another case fail")):
+    got = verdict(draft_agg, result, draft)
+    expect((got == 0) == (want == 0), "skip_draft_gate aggregator: %s (result %s, draft %r: exit %d)" % (why, result, draft, got))
+for name in ("shards-two", "gate-cancel-shards-two"):
+    plain_agg = aggregator(doc(name))
+    expect(plain_agg["env"] == {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"} and verdict(plain_agg, "skipped", "true") != 0
+           and verdict(plain_agg, "success", None) == 0,
+           "%s, no skip_draft_gate: the aggregator fails on skipped legs, draft or not" % name)
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; esac

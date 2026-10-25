@@ -52,7 +52,6 @@ FLAKE_PACKAGES_SKIP = 'not_ready="private packages need a token this job never h
 FLAKE_RUN = 'make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"'
 LEG_ENV = {"SKELETON_GATE_TARGETS": "${{ matrix.targets }}"}
 AGGREGATE_ENV = {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"}
-AGGREGATE_BRANCH = 'if [ "$SHARDS_RESULT" != success ]; then'
 # The one widening a project may opt into (`packages_token` in .skeleton/project.json): its verdict job
 # reads packages, and exactly one of its steps receives the token, through this one env key.
 PACKAGES_PERMISSIONS = {"contents": "read", "packages": "read"}
@@ -62,6 +61,28 @@ PACKAGES_STEP_KEYS = {"name", "if", "run", "working-directory", "env"}
 # one verdict job, the aggregator once sharded), and one job of one workflow, repo-wide.
 REQUIRED_JOBS = {"harness": "make harness", "gate": "make all", "action-pins": "action pins"}
 REQUIRED_NAMES = tuple(REQUIRED_JOBS.values())
+# .skeleton/project.json's `gate` switches, each off unless the project turns it on, and exactly what each may add
+# (render_gate.py): cancel_superseded_pr_runs a workflow-level concurrency whose group no push to main shares,
+# skip_draft_gate the ready_for_review type and one job-level if on the jobs that run `make all`, nowhere else.
+CANCEL_SUPERSEDED, SKIP_DRAFT = "cancel_superseded_pr_runs", "skip_draft_gate"
+SUPERSEDED_CONCURRENCY = {
+    "group": "${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+DRAFT_TYPES = {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
+DRAFT_SKIP_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
+DRAFT_AGGREGATE_ENV = dict(AGGREGATE_ENV, DRAFT_PULL_REQUEST="${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}")
+# The aggregator's script, whole, so nothing can run before or around its verdict: it fails unless every leg
+# succeeded, and under skip_draft_gate a skip passes too, only beside the draft flag.
+AGGREGATE_SCRIPT = '''
+if [ "$SHARDS_RESULT" != success ]; then
+  echo "gate-shard finished as $SHARDS_RESULT" >&2
+  exit 1
+fi'''
+DRAFT_AGGREGATE_SCRIPT = '''
+if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then
+  echo "gate-shard skipped on a draft pull request: it runs once the pull request is ready for review"
+  exit 0
+fi''' + AGGREGATE_SCRIPT
 CACHE_INPUTS = ("cache", "cache-dependency-path")
 # action -> (input turning its default cache off, first major whose default is on; None: every one)
 DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("package-manager-cache", 5),
@@ -69,6 +90,12 @@ DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("p
 
 def load(path):
     return yaml.safe_load(Path(path).read_text()) or {}
+
+def project_switches(root):
+    """The `gate` switches of the project.json under `root`; each False when absent (render validates the rest)."""
+    path = Path(root) / ".skeleton/project.json"
+    block = (json.loads(path.read_text()) if path.is_file() else {}).get("gate") or {}
+    return {key: block.get(key) is True for key in (CANCEL_SUPERSEDED, SKIP_DRAFT)}
 
 def jobs_of(wf):
     return wf.get("jobs") or {}
@@ -120,16 +147,23 @@ def step_cache(st, pin_tags):
             return "uses %s without %s: \"false\"" % (pin, off)
     return None
 
-def gate_problems(path, pin_tags=None):
-    """Every way the gate workflow at `path` breaks its structural contract; [] when none."""
+def gate_problems(path, pin_tags=None, switches=None):
+    """Every way the gate workflow at `path` breaks its structural contract; [] when none. `switches` are the
+    project's `gate` switches (project_switches), all off when not given."""
     pin_tags = pin_tags or {}
+    switches = switches or {}
+    cancel, draft = bool(switches.get(CANCEL_SUPERSEDED)), bool(switches.get(SKIP_DRAFT))
     wf, bad = load(path), []
     jobs = jobs_of(wf)
     on = wf.get("on", wf.get(True)) or {}
     if not (isinstance(on, dict) and set(on) == {"pull_request", "push"} and on.get("push") == {"branches": ["main"]}):
         bad.append("triggers are not exactly pull_request and push to main")
-    if "concurrency" in wf or any("concurrency" in (j or {}) for j in jobs.values()):
+    elif on.get("pull_request") != (DRAFT_TYPES if draft else None):
+        bad.append("the pull_request trigger is not exactly what gate.skip_draft_gate asks for")
+    if any("concurrency" in (j or {}) for j in jobs.values()) or ("concurrency" in wf and not cancel):
         bad.append("declares a concurrency group")
+    elif cancel and wf.get("concurrency") != SUPERSEDED_CONCURRENCY:
+        bad.append("the concurrency is not exactly the superseded pull request run group")
     every = [s for j in jobs.values() for s in steps(j)]
     checkouts = [s for s in every if str(s.get("uses", "")).startswith("actions/checkout@")]
     if not checkouts or not all((s.get("with") or {}).get("persist-credentials") is False for s in checkouts):
@@ -138,6 +172,12 @@ def gate_problems(path, pin_tags=None):
         bad.append("an action is not pinned to a commit SHA")
     sharded = "gate-shard" in jobs
     leg_name = "gate-shard" if sharded else "gate"
+    # The one job-level `if` the jobs that run `make all` may carry, and only when the project asked for it;
+    # the aggregator keeps its always() (shard_problems), the harness job takes none (harness_problems).
+    if (jobs.get(leg_name) or {}).get("if", None) != (DRAFT_SKIP_IF if draft else None):
+        bad.append("the make all job (each gate-shard leg) carries a job-level if other than what gate.skip_draft_gate asks for")
+    if "if" in (jobs.get("action-pins") or {}):
+        bad.append("the action pins job carries a job-level if")
     widened = [n for n, j in jobs.items() if "permissions" in (j or {})]
     if wf.get("permissions") != {"contents": "read"} or any(
             n != leg_name or jobs[n]["permissions"] != PACKAGES_PERMISSIONS for n in widened):
@@ -185,7 +225,7 @@ def gate_problems(path, pin_tags=None):
         if why:
             bad.append("the gate job caches (%s)" % why)
     if sharded:
-        bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full))
+        bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full, draft))
     bad.extend(flake_problems(jobs.get("flake-check"), pin_tags))
     return bad
 
@@ -265,8 +305,9 @@ def packages_problems(jobs, leg_name, holders):
         bad.append("the packages token step does not run before `%s`" % final)
     return bad
 
-def shard_problems(leg, aggregate, leg_steps, runs, full):
-    """What the matrix of gate-shard legs and the `make all` aggregator owe beside the per-step rules."""
+def shard_problems(leg, aggregate, leg_steps, runs, full, draft=False):
+    """What the matrix of gate-shard legs and the `make all` aggregator owe beside the per-step rules. Under
+    skip_draft_gate the aggregator is DRAFT_AGGREGATE_SCRIPT exactly: a skip passes beside the draft flag alone."""
     bad = []
     strategy = (leg or {}).get("strategy")
     matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
@@ -288,9 +329,10 @@ def shard_problems(leg, aggregate, leg_steps, runs, full):
     if not (isinstance(aggregate, dict) and aggregate.get("name") == "make all" and aggregate.get("needs") == "gate-shard"
             and aggregate.get("if") == "${{ always() }}"):
         bad.append("the gate aggregator is not named make all, needing gate-shard, under if: ${{ always() }}")
-    if not (len(agg_steps) == 1 and agg_steps[0].get("env") == AGGREGATE_ENV and set(agg_steps[0]) <= {"name", "env", "run"}
-            and "${{" not in str(agg_steps[0].get("run", "")) and AGGREGATE_BRANCH in norm(agg_steps[0].get("run", ""))
-            and norm(agg_steps[0].get("run", "")).endswith("exit 1 fi")):
+    agg_run = norm(agg_steps[0].get("run", "")) if agg_steps else ""
+    want_env, want_run = (DRAFT_AGGREGATE_ENV, DRAFT_AGGREGATE_SCRIPT) if draft else (AGGREGATE_ENV, AGGREGATE_SCRIPT)
+    if not (len(agg_steps) == 1 and agg_steps[0].get("env") == want_env and set(agg_steps[0]) <= {"name", "env", "run"}
+            and agg_run == norm(want_run)):
         bad.append("the gate aggregator does not fail unless every shard succeeded, reading the result through env")
     return bad
 
@@ -485,7 +527,7 @@ MUTANTS.update({
 })
 
 print("gate.yml structure, on the real file")
-real = gate_problems(GATE)
+real = gate_problems(GATE, switches=project_switches(ROOT))
 check(not real, "the checked-in gate.yml passes every structural check (%s)" % "; ".join(real or ["none"]))
 
 print("gate.yml structure, each mutant must produce its own problem")
@@ -531,15 +573,17 @@ else:
     tree = TMP / "sharded-tree"
     for part in (".github", ".skeleton"):
         shutil.copytree(ROOT / part, tree / part, symlinks=True)
+    # …with both gate switches on, so its real-file check reads them off its own project.json.
     (tree / ".skeleton/project.json").write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": []}},
-        "shards": [{"name": "a", "targets": ["harness-linux", "lint"]}, {"name": "b", "targets": ["types", "coverage", "iac"]}]}))
+        "shards": [{"name": "a", "targets": ["harness-linux", "lint"]}, {"name": "b", "targets": ["types", "coverage", "iac"]}],
+        "gate": {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True}}))
     res = subprocess.run([str(tree / ".skeleton/render"), "--template-dir", str(tree / ".skeleton/templates"),
                           "--config", str(tree / ".skeleton/project.json"), "--output-dir", str(tree)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
     nested = subprocess.run(["bash", str(tree / ".github/scripts/workflows.test.sh")],
                             cwd=shadow, env=dict(os.environ, WORKFLOWS_TEST_NESTED="1"), capture_output=True, text=True)
     check(re.search(r"\d+ passed, 0 failed", nested.stdout) is not None and nested.returncode == 0,
-          "the suite run from a directory holding a yaml.py, on a project with shards, still runs its checks (exit %d)" % nested.returncode)
+          "the suite run from a directory holding a yaml.py, on a project with shards and both gate switches, still runs its checks (exit %d)" % nested.returncode)
 
 print("workflow permissions, repo-wide")
 wfdir = ROOT / ".github/workflows"
@@ -601,7 +645,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["runs-on", "gate-head", "runs-on", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
+SLOT_ORDER = ["pull-request-types", "gate-concurrency", "runs-on", "gate-head", "runs-on", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -688,6 +732,8 @@ SHARD_MUTANTS = {
     "the aggregator accepting any result": ('if [ "$SHARDS_RESULT" != success ]; then', 'if [ "$SHARDS_RESULT" = failure ]; then', P_AGG_FAIL),
     "the aggregator result interpolated into run": ('if [ "$SHARDS_RESULT" != success ]', 'if [ "${{ needs.gate-shard.result }}" != success ]', P_AGG_FAIL),
     "the aggregator reading another result": (AGG_RESULT, "SHARDS_RESULT: ${{ needs.harness.result }}", P_AGG_FAIL),
+    "the aggregator passing before its verdict": ('        run: |\n          if [ "$SHARDS_RESULT" != success ]',
+                                                  '        run: |\n          exit 0\n          if [ "$SHARDS_RESULT" != success ]', P_AGG_FAIL),
     "fail-fast true": ("fail-fast: false", "fail-fast: true", P_MATRIX),
     "a matrix exclude": ("      matrix:\n", "      matrix:\n        exclude:\n          - shard: api\n", P_MATRIX),
     "a repeated shard name": ('shard: "api"', 'shard: "web"', P_MATRIX),
@@ -820,6 +866,148 @@ for shape, shards in (("unsharded", None), ("sharded", [{"name": "web", "targets
     problems = gate_problems(out, pins)
     check(any(PACKAGES_P_OUTSIDE in pr or PACKAGES_P_ALONE in pr for pr in problems),
           "packages_token, %s: the token on a harness step, the grant still on %s, is refused (%s)" % (shape, leg, "; ".join(problems) or "no problem"))
+
+print("gate switches: each renders exactly its shape, only when the project asked for it")
+P_PR_TYPES = "the pull_request trigger is not exactly what gate.skip_draft_gate asks for"
+P_CONCURRENCY_SHAPE = "the concurrency is not exactly the superseded pull request run group"
+P_LEG_IF = "the make all job (each gate-shard leg) carries a job-level if other than what gate.skip_draft_gate asks for"
+P_PINS_IF = "the action pins job carries a job-level if"
+BOTH = {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True}
+SWITCH_SHAPES = (("both", BOTH), ("cancel alone", {CANCEL_SUPERSEDED: True}), ("draft alone", {SKIP_DRAFT: True}))
+SWITCHED = {}
+for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
+    for label, switches in SWITCH_SHAPES:
+        cfg = json.loads(NODE_FIXTURE.read_text())
+        cfg["gate"] = switches
+        if shards:
+            cfg["shards"] = shards
+        tag = re.sub(r"\W+", "-", "%s-%s" % (shape, label))
+        path = TMP / ("switch-%s.json" % tag)
+        path.write_text(json.dumps(cfg))
+        res, rendered = render("switch-" + tag, path)
+        node_pins = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"]) for st in cfg["toolchain"]["profiles"]["base"] if "uses" in st}
+        problems = gate_problems(rendered, node_pins, switches) if res.returncode == 0 else [res.stderr.strip()]
+        check(not problems, "%s, %s: the production template renders and passes the structural check (%s)"
+              % (shape, label, "; ".join(problems) or "ok"))
+        unasked = gate_problems(rendered, node_pins) if res.returncode == 0 else []
+        wants = ([P_CONCURRENCY] if switches.get(CANCEL_SUPERSEDED) else []) + ([P_PR_TYPES, P_LEG_IF] if switches.get(SKIP_DRAFT) else [])
+        check(all(any(w in pr for pr in unasked) for w in wants),
+              "%s, %s: the same file is refused for a project that did not ask for it (%s)" % (shape, label, "; ".join(unasked) or "passed"))
+        wf = load(rendered)
+        wjobs = jobs_of(wf)
+        leg = "gate-shard" if shards else "gate"
+        others = [n for n in wjobs if n not in (leg, "gate", "flake-check")]
+        check(all("if" not in wjobs[n] for n in others) and wjobs["flake-check"].get("if") == FLAKE_IF
+              and (not shards or wjobs["gate"].get("if") == "${{ always() }}"),
+              "%s, %s: harness and action pins carry no if, the flake check keeps its own, the aggregator its always()" % (shape, label))
+        SWITCHED[(shape, label)] = (rendered.read_text(), node_pins, switches)
+
+def switched_mutant(shape, label, name, old, new):
+    text, node_pins, switches = SWITCHED[(shape, label)]
+    assert old in text, (shape, label, name)
+    out = TMP / ("sw-%s.yml" % re.sub(r"\W+", "-", "%s-%s-%s" % (shape, label, name)))
+    out.write_text(text.replace(old, new, 1))
+    return gate_problems(out, node_pins, switches)
+
+GROUP = SUPERSEDED_CONCURRENCY["group"]
+CANCEL = SUPERSEDED_CONCURRENCY["cancel-in-progress"]
+LEG_IF_LINE = "    if: " + DRAFT_SKIP_IF + "\n"
+TYPES_LINE = "    types: [opened, synchronize, reopened, ready_for_review]\n"
+SWITCH_MUTANTS = (
+    ("both", "a group without the run-id fallback", "  group: " + GROUP,
+     "  group: ${{ format('gate-pr-{0}', github.event.pull_request.number) }}", P_CONCURRENCY_SHAPE),
+    ("both", "a pull request group not prefixed with the workflow", "format('gate-pr-{0}'", "format('pr-{0}'", P_CONCURRENCY_SHAPE),
+    ("both", "a fallback shared by every push","format('run-{0}', github.run_id)", "'main'", P_CONCURRENCY_SHAPE),
+    ("both", "a fallback on the ref", "format('run-{0}', github.run_id)", "github.ref", P_CONCURRENCY_SHAPE),
+    ("both", "one fixed group", "  group: " + GROUP, "  group: gate", P_CONCURRENCY_SHAPE),
+    ("both", "cancel-in-progress unconditional", "  cancel-in-progress: " + CANCEL, "  cancel-in-progress: true", P_CONCURRENCY_SHAPE),
+    ("both", "cancel-in-progress true on push", "  cancel-in-progress: " + CANCEL, "  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}", P_CONCURRENCY_SHAPE),
+    ("both", "the concurrency dropped though asked for", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\n", "", P_CONCURRENCY_SHAPE),
+    ("both", "a job-level concurrency beside it", "  harness:\n    name: make harness\n",
+     "  harness:\n    name: make harness\n    concurrency: harness\n", P_CONCURRENCY),
+    ("cancel alone", "the group moved onto the gate job", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\n", "", P_CONCURRENCY_SHAPE),
+    ("both", "ready_for_review dropped", TYPES_LINE, "    types: [opened, synchronize, reopened]\n", P_PR_TYPES),
+    ("both", "an extra pull request type", TYPES_LINE, "    types: [opened, synchronize, reopened, ready_for_review, edited]\n", P_PR_TYPES),
+    ("both", "the types dropped though asked for", TYPES_LINE, "", P_PR_TYPES),
+    ("cancel alone", "types nobody asked for", "  pull_request:\n", "  pull_request:\n" + TYPES_LINE, P_PR_TYPES),
+    ("both", "the draft if on the harness job", "    name: make harness\n", "    name: make harness\n" + LEG_IF_LINE, P_HARNESS_JOB),
+    ("both", "the draft if on the action pins job", "    name: action pins\n", "    name: action pins\n" + LEG_IF_LINE, P_PINS_IF),
+    ("both", "the draft if on the flake check", "    if: github.event_name == 'pull_request'\n", LEG_IF_LINE, P_FLAKE_JOB),
+    ("both", "the draft if dropped from the make all job", LEG_IF_LINE, "", P_LEG_IF),
+    ("both", "the draft if without its push guard", LEG_IF_LINE, "    if: github.event.pull_request.draft != true\n", P_LEG_IF),
+    ("both", "the make all job under if: always()", LEG_IF_LINE, "    if: always()\n", P_LEG_IF),
+    ("cancel alone", "a draft if nobody asked for", "    name: make all\n", "    name: make all\n" + LEG_IF_LINE, P_LEG_IF),
+)
+for shape in ("unsharded", "sharded"):
+    for label, name, old, new, want in SWITCH_MUTANTS:
+        if name == "a draft if nobody asked for" and shape == "sharded":
+            old, new = '    name: "gate-shard (${{ matrix.shard }})"\n', '    name: "gate-shard (${{ matrix.shard }})"\n' + LEG_IF_LINE
+        problems = switched_mutant(shape, label, name, old, new)
+        check(any(want in pr for pr in problems), "%s, %s with %s reports %r (%s)" % (shape, label, name, want, "; ".join(problems) or "passed"))
+
+DRAFT_ENV_LINE = "          DRAFT_PULL_REQUEST: " + DRAFT_AGGREGATE_ENV["DRAFT_PULL_REQUEST"] + "\n"
+SKIP_BRANCH = 'if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then'
+AGG_MUTANTS = (
+    ("the draft flag always true", DRAFT_ENV_LINE, "          DRAFT_PULL_REQUEST: ${{ true }}\n"),
+    ("the draft flag read off the pull request alone", DRAFT_ENV_LINE,
+     "          DRAFT_PULL_REQUEST: ${{ github.event.pull_request.draft }}\n"),
+    ("the draft flag dropped", DRAFT_ENV_LINE, ""),
+    ("a skip passing on either condition", SKIP_BRANCH, 'if [ "$SHARDS_RESULT" = skipped ] || [ "$DRAFT_PULL_REQUEST" = true ]; then'),
+    ("any result passing on a draft", SKIP_BRANCH, 'if [ "$DRAFT_PULL_REQUEST" = true ]; then'),
+    ("a skip passing without the draft flag", SKIP_BRANCH, 'if [ "$SHARDS_RESULT" = skipped ]; then'),
+    ("the draft flag interpolated into run", '[ "$DRAFT_PULL_REQUEST" = true ]', '[ "${{ github.event.pull_request.draft }}" = true ]'),
+    ("the failing branch accepting any result", 'if [ "$SHARDS_RESULT" != success ]; then', 'if [ "$SHARDS_RESULT" = failure ]; then'),
+)
+for name, old, new in AGG_MUTANTS:
+    for label in ("both", "draft alone"):
+        problems = switched_mutant("sharded", label, name, old, new)
+        check(any(P_AGG_FAIL in pr for pr in problems), "sharded, %s: the aggregator with %s reports %r (%s)" % (label, name, P_AGG_FAIL, "; ".join(problems) or "passed"))
+text = SWITCHED[("sharded", "both")][0]
+plain_text = SWITCHED[("sharded", "cancel alone")][0]
+draft_step = steps(jobs_of(yaml.safe_load(text))["gate"])[0]
+plain_step = steps(jobs_of(yaml.safe_load(plain_text))["gate"])[0]
+FAIL_BRANCH = '          if [ "$SHARDS_RESULT" != success ]; then\n'
+problems = switched_mutant("sharded", "cancel alone", "a draft skip nobody asked for", FAIL_BRANCH,
+                           "          " + SKIP_BRANCH + "\n            exit 0\n          fi\n" + FAIL_BRANCH)
+check(any(P_AGG_FAIL in pr for pr in problems), "sharded, cancel alone: a draft skip in the aggregator nobody asked for is refused (%s)" % ("; ".join(problems) or "passed"))
+
+def aggregate_exit(step, result, draft):
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "SHARDS_RESULT": result}
+    if draft is not None:
+        env["DRAFT_PULL_REQUEST"] = draft
+    return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True).returncode
+for result, draft, passes, why in (("skipped", "true", True, "legs skipped on a draft pull request pass"),
+                                   ("success", "false", True, "legs that succeeded pass"),
+                                   ("skipped", "false", False, "legs skipped on a pull request that is no draft fail"),
+                                   ("failure", "true", False, "a failed leg on a draft fails"),
+                                   ("failure", "false", False, "a failed leg fails"),
+                                   ("cancelled", "true", False, "a cancelled leg on a draft fails")):
+    got = aggregate_exit(draft_step, result, draft)
+    check((got == 0) == passes, "the production aggregator under skip_draft_gate: %s (exit %d)" % (why, got))
+check(aggregate_exit(plain_step, "skipped", "true") != 0 and aggregate_exit(plain_step, "success", None) == 0,
+      "the production aggregator without skip_draft_gate fails on skipped legs, draft or not")
+
+print("gate switches: off, the files carry none of it")
+SHARDED_PINS = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"]) for st in SHARDED["toolchain"]["profiles"]["base"] if "uses" in st}
+for shape, text_, base_pins in (("unsharded", GATE_TEXT, {}), ("sharded", SHARDED_TEXT, SHARDED_PINS)):
+    off = TMP / ("off-%s.yml" % shape)
+    off.write_text(text_)
+    check(not gate_problems(off, base_pins, {CANCEL_SUPERSEDED: False, SKIP_DRAFT: False}),
+          "%s, both switches off: the render passes (must remain allowed)" % shape)
+    parsed = json.dumps(load(off))
+    check(not any(k in parsed for k in ('"concurrency"', "ready_for_review", DRAFT_SKIP_IF, "DRAFT_PULL_REQUEST")),
+          "%s, both switches off: no concurrency, no pull request types, no draft if, no draft flag" % shape)
+for name, old, new, want in (
+        ("the superseded-run group nobody asked for", "jobs:\n  harness:", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\njobs:\n  harness:", P_CONCURRENCY),
+        ("ready_for_review nobody asked for", "  pull_request:\n", "  pull_request:\n" + TYPES_LINE, P_PR_TYPES),
+        ("the draft if nobody asked for", "    name: make all\n", "    name: make all\n" + LEG_IF_LINE, P_LEG_IF),
+        ("an if: false on the make all job", "    name: make all\n", "    name: make all\n    if: false\n", P_LEG_IF),
+        ("an if on the action pins job", "    name: action pins\n", "    name: action pins\n    if: github.event_name == 'push'\n", P_PINS_IF)):
+    problems = gate_problems(mutant(re.sub(r"\W+", "-", "off " + name), old, new))
+    check(any(want in pr for pr in problems), "unsharded, both off, with %s reports %r (%s)" % (name, want, "; ".join(problems) or "passed"))
+problems = gate_problems(smutant("off a leg if", '    name: "gate-shard (${{ matrix.shard }})"\n',
+                                 '    name: "gate-shard (${{ matrix.shard }})"\n' + LEG_IF_LINE), SHARDED_PINS)
+check(any(P_LEG_IF in pr for pr in problems), "sharded, both off, with the draft if on the legs reports %r (%s)" % (P_LEG_IF, "; ".join(problems) or "passed"))
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
