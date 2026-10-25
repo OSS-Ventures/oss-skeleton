@@ -50,9 +50,17 @@ Bash(../../../.claude/bin/tf-apply check:*)
 
 **`plan` and `check` only, never `run`** — `run` always prompts, which is what
 makes the digest confirmation a dialog and not a formality. The skeleton ships
-neither line, because it cannot know a project's depth; add both to
+neither allow line, because it cannot know a project's depth; add both to
 `.claude/settings.json` `permissions.allow`, and the matching `prefix_rule`
 pair to `.codex/rules/default.rules` below its end marker.
+
+The prompt for `run` is the other way round: the skeleton ships it for this
+depth (`Bash(../../../.claude/bin/tf-apply run:*)` in `permissions.ask`, and the
+form in its Codex `run` rule), so `terraform/envs/<env>` owes nothing more. A
+root at any other depth owes the same pair for its own `../` prefix:
+`allowlist-reach --check`, in `make harness`, finds each directory holding a
+`*.tf` or `*.tf.json` and names the entry and the rule that are missing
+(`docs/guards.md`).
 
 An optional wrapper, for a project with several environments:
 

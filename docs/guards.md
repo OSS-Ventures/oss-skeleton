@@ -221,6 +221,19 @@ check runs where `codex` is not installed, CI included, and also asks
 argument of a rule as a literal, so a rule with a computed argument is refused,
 whether or not Codex would accept it: a file Codex cannot load must not pass.
 
+It also follows the tree: a directory more than one level below the root that holds a
+`*.tf` or `*.tf.json` reaches `tf-apply` as `<../ per level>.claude/bin/tf-apply`. The
+skeleton ships the documented depth, `../../../` (`terraform/envs/<env>/`), plus `./` and
+`../`; every other depth is the project's. For each such directory the check refuses until
+`.claude/settings.json` `permissions.ask` has `Bash(<that path> run:*)` and the Codex
+rules, outside the skeleton block, a `prompt` rule for `<that path> run`. It reads the files
+git knows (tracked, or new and not ignored: a cache or a database volume under an ignored
+directory is no project root), and walks the directory when it is not a git tree. Nothing
+under `node_modules`, `.terraform`, `worktrees/` or a `modules` directory (child modules
+are consumed from a root, never applied in place) counts. A listing that fails (no `git`
+and no `find`, an unreadable directory in the walk) refuses rather than pass on a
+partial list.
+
 **What it does not cover**, by design, because no permission rule can:
 
 - **another spelling of the executable** — `/usr/bin/terraform apply`, the
