@@ -1,6 +1,9 @@
 # Render fixture: the gate job's shape slots, in a workflow's shape.
 name: render fixture gate shape
-on: workflow_dispatch
+on:
+  pull_request:
+    # oss-skeleton:insert pull-request-types
+# oss-skeleton:insert gate-concurrency
 jobs:
   setup:
     # oss-skeleton:insert runs-on

@@ -1,0 +1,89 @@
+# Render fixture: the gate job's shape slots, in a workflow's shape.
+name: render fixture gate shape
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo setup
+
+  # One leg per shard, each running only its own targets (`make gate-shard`).
+  gate-shard:
+    name: "gate-shard (${{ matrix.shard }})"
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: "web"
+            targets: "lint types"
+          - shard: "api"
+            targets: "coverage"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make gate-shard
+        env:
+          SKELETON_GATE_TARGETS: ${{ matrix.targets }}
+
+  # The one required check: it keeps the name `make all`, and succeeds only when every
+  # leg did, which an unfilled gate's legs do, having skipped their steps.
+  # On a draft pull request the legs are skipped, and that skip alone passes too.
+  gate:
+    name: make all
+    needs: gate-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS_RESULT: ${{ needs.gate-shard.result }}
+          DRAFT_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}
+        run: |
+          if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then
+            echo "gate-shard skipped on a draft pull request: it runs once the pull request is ready for review"
+            exit 0
+          fi
+          if [ "$SHARDS_RESULT" != success ]; then
+            echo "gate-shard finished as $SHARDS_RESULT" >&2
+            exit 1
+          fi
+
+  flake:
+    runs-on: ubuntu-24.04
+    steps:
+      - id: targets
+        run: |
+          not_ready=
+          echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+
+  last:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo last

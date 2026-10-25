@@ -48,6 +48,7 @@ no key anywhere that this header does not list:
       }},
       "runs_on": "<label>",                    optional
       "shards": [{"name": "<name>", "targets": ["<target>", ...]}, ...]   optional
+      "gate": {"cancel_superseded_pr_runs": <bool>, "skip_draft_gate": <bool>}   optional
       "preview": {...}                         optional
       "action_pins": {...}                     optional
       "features": {...}                        optional
@@ -63,6 +64,16 @@ appears twice, in a shard or across shards. Whether the shards partition
 PARALLEL exactly is the Makefile's to say, and `.github/scripts/gate-partition`
 checks it. Absent, the one `gate` job runs `make all`; the profiles `base` and
 `gate` are installed on every leg either way.
+
+`gate` holds two switches, each `true` or `false`, absent meaning `false`, and
+no other key; the block may be `{}`. Both off, gate.yml is what it was before
+the block existed, byte for byte. `cancel_superseded_pr_runs` renders a
+workflow-level `concurrency` whose group is `pr-<number>` for a pull request,
+cancelled in progress by a newer run of it, and `run-<run id>` for every other
+run, a group of its own that nothing can queue behind or cancel.
+`skip_draft_gate` renders the pull request `types` with `ready_for_review` and
+puts DRAFT_SKIP_IF on the job that runs `make all` (each gate-shard leg),
+never on another job. Their rules live in render_gate.py.
 
 `preview` is validated and never rendered: no template reads it. Its schema
 lives in render_preview.py, loaded beside this file like render_gate.py.
@@ -145,7 +156,7 @@ line per dropped key on stderr, exit 0. It is an envelope migration: from v1
 the top-level `command_permissions` and the profiles `implementer`, `opencode`
 and `referee` are dropped whatever they hold, `version` becomes 3, and the
 remainder must then validate as v3 — so a malformed `base` or `gate`, an
-unknown key, a cache in `base` or `gate`, `runs_on`, `shards`, `preview`, `action_pins` or `features` in a file that
+unknown key, a cache in `base` or `gate`, `runs_on`, `shards`, `gate`, `preview`, `action_pins` or `features` in a file that
 predates them, NaN, a duplicate key or any other version exits 2 naming the
 JSON path and the rule, with nothing on stdout. A v3 file that validates comes
 back byte for byte with an empty stderr; one that does not exits 2.
@@ -186,21 +197,29 @@ test, one line when a step carries `packages_token` —
 `not_ready="private packages need a token this job never holds"` — so that job
 skips with that summary line rather than fail its install; nothing otherwise.
 
-The other four place the gate job's shape (render_gate.py). Without `shards`
-they render exactly today's single job, so a project that sets none keeps its bytes.
+The other six place the gate job's shape (render_gate.py). Without `shards`
+or `gate` they render exactly today's single job, so a project that sets none keeps its bytes.
 
 `runs-on`: `runs-on: <label>`, one line, in every job of gate.yml.
+`pull-request-types`: under `pull_request:`, with `skip_draft_gate` the line
+`types: [opened, synchronize, reopened, ready_for_review]`; nothing otherwise.
+`gate-concurrency`: at the workflow's top level, with
+`cancel_superseded_pr_runs` the `concurrency` block above (CONCURRENCY_GROUP,
+CONCURRENCY_CANCEL); nothing otherwise.
 `gate-head`: the gate job's id and name — `gate:` named `make all`, or with
 shards the `gate-shard` job, its `name`, and its `strategy` (fail-fast off, a
 matrix `include` carrying each shard's name and its targets, space-joined,
-written literally) — then, when a step carries `packages_token`, its
+written literally) — with `skip_draft_gate` the job-level `if: <DRAFT_SKIP_IF>`
+right after the `name`, then, when a step carries `packages_token`, its
 `permissions` block. The template's `runs-on` and `steps` follow it.
 `gate-run`: the job's last step, `make all` under the readiness condition —
 with shards `make gate-shard`, the leg's targets handed over in the step's
 `env` (`SKELETON_GATE_TARGETS`), never interpolated into `run`.
 `gate-aggregate`: nothing without shards; with them the `gate` job, still
 named `make all`, which fails unless every leg succeeded — the one check a
-branch protection names.
+branch protection names. With `skip_draft_gate` it also passes when the legs
+were skipped and the run is a draft pull request's (DRAFT_PULL_REQUEST, read
+through env), and on nothing else.
 """
 
 import argparse
@@ -240,7 +259,7 @@ ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
 
-TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "preview", "action_pins", "features")
+TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "preview", "action_pins", "features")
 RUN_STEP_KEYS = ("run", "cwd", "name", "packages_token")
 USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
 FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
@@ -506,7 +525,7 @@ def _check_version(data, path):
 
 
 def validate_config(data, path):
-    """Schema v3, as the header states it; returns the read-only profiles, runner and shards.
+    """Schema v3, as the header states it; returns the read-only profiles, runner, shards and gate switches.
 
     The optional `preview`, `action_pins` and `features` blocks are validated by render_preview.py,
     render_pins.py and render_features.py and never rendered."""
@@ -519,6 +538,8 @@ def validate_config(data, path):
     profiles = _validate_profiles(data["toolchain"], path)
     runs_on = GATE.validate_runs_on(data["runs_on"], path) if "runs_on" in data else GATE.DEFAULT_RUNS_ON
     shards = GATE.validate_shards(data["shards"], path) if "shards" in data else ()
+    switches = (GATE.validate_gate_switches(data[GATE.GATE_BLOCK], path) if GATE.GATE_BLOCK in data
+                else GATE.DEFAULT_GATE_SWITCHES)
     if "preview" in data:
         PREVIEW.validate_preview(data["preview"], path)
     if PINS.BLOCK in data:
@@ -527,7 +548,7 @@ def validate_config(data, path):
         FEATURES.validate_features(data[FEATURES.BLOCK], path)
     packages_token = any(step.get("packages_token") for steps in profiles.values() for step in steps)
     return types.MappingProxyType({"profiles": profiles, "runs_on": runs_on, "shards": shards,
-                                   "packages_token": packages_token})
+                                   "gate": types.MappingProxyType(dict(switches)), "packages_token": packages_token})
 
 
 # --- generators ---------------------------------------------------------------
@@ -614,7 +635,8 @@ def _build_slots():
     slots["toolchain-flake"] = lambda c: toolchain_lines(c, "gate", token=False)
     slots.update({"runs-on": GATE.runs_on_lines, "gate-head": GATE.gate_head_lines,
                   "gate-run": GATE.gate_run_lines, "gate-aggregate": GATE.gate_aggregate_lines,
-                  "flake-packages-skip": GATE.flake_packages_skip_lines})
+                  "flake-packages-skip": GATE.flake_packages_skip_lines,
+                  "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines})
     return types.MappingProxyType(dict(sorted(slots.items())))
 
 
