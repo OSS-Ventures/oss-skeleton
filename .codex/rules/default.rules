@@ -56,6 +56,11 @@ prefix_rule(pattern = ["../.claude/bin/tf-apply", "check"], decision = "allow", 
 # applies — but it is worth knowing that the plan half of the deferred destroy
 # question (the oss-skeleton decision history (OSS-Ventures/oss-skeleton, docs/decisions.md)) is already auto-approved.
 
+# The gcloud read wrapper runs a closed set of gcloud reads and refuses the rest
+# before gcloud starts (docs/guards.md § The gcloud read wrapper); raw `gcloud`
+# keeps its prompt rule below, which this rule never matches.
+prefix_rule(pattern = [[".claude/bin/gcloud-read", "./.claude/bin/gcloud-read"]], decision = "allow", justification = "Closed-grammar gcloud reads; raw gcloud still prompts")
+
 # Infrastructure writes prompt, and a prompt rule outranks any allow a project
 # adds below the end marker. Mirrors settings.json permissions.ask; a
 # `terraform -chdir=x apply` (an option before the verb) is not matched here.

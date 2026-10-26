@@ -76,6 +76,7 @@ ctree() {
         '{permissions: ({allow: [], ask: $a} + (if $m == "" then {} else {defaultMode: $m} end))}' \
         > "$TMP/$name/.claude/settings.json"
     [ -z "$5" ] || cp "$5" "$TMP/$name/.codex/rules/default.rules"
+    cp "$HERE/gcloud-read" "$TMP/$name/.claude/bin/gcloud-read"
 }
 
 # chk <name> <args...>: output in $TMP/chk.out, status in $rc.
@@ -240,6 +241,40 @@ done
 ctree deep5 "$REQ" "$ASK4" "" "$TMP/deep4.rules"; tfdir deep5 infra/terraform/envs/prod
 PATH="$NOFIND" chk deep5 --check
 verdict "without git or find the Terraform directories cannot be located: refused, never a quiet pass" 1 "could not list the Terraform directories"
+# The gcloud read wrapper: no ask entry or prompt rule may reach it, raw gcloud must stay asked, and the
+# project's narrowing file is judged by the wrapper itself.
+echo "allowlist-reach --check: the gcloud read wrapper"
+GR='Bash(.claude/bin/gcloud-read:*)'
+ctree gr0 "$REQ" "[\"Bash(terraform apply:*)\",\"Bash(gcloud:*)\",\"$GR\"]" "" "$REAL_RULES"
+PATH="$NOCODEX" chk gr0 --check
+verdict "the wrapper added to the ask list is refused: every read would prompt" 1 "'.claude/bin/gcloud-read logging read' is ask via $GR, want none"
+ctree gr1 "$REQ" '["Bash(terraform apply:*)","Bash(gcloud:*)","Bash(.claude/bin/*)"]' "" "$REAL_RULES"
+PATH="$NOCODEX" chk gr1 --check
+verdict "an ask entry wide enough to reach the wrapper is refused too" 1 "'.claude/bin/gcloud-read logging read' is ask via Bash(.claude/bin/*)"
+ctree gr2 '["Bash(terraform apply:*)"]' '["Bash(terraform apply:*)"]' "" "$REAL_RULES"
+PATH="$NOCODEX" chk gr2 --check
+verdict "raw gcloud asked by no entry is refused, even with the required list edited to match" 1 "'gcloud projects list' is none, want ask"
+ctree gr3 '["Bash(terraform apply:*)"]' '["Bash(terraform apply:*)","Bash(gcloud *)"]' "" "$REAL_RULES"
+PATH="$NOCODEX" chk gr3 --check
+verdict "  …and any spelling that asks for raw gcloud passes (must remain allowed)" 0 "OK"
+printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = [".claude/bin/gcloud-read"], decision = "prompt")' > "$TMP/grprompt.rules"
+ctree gr4 "$REQ" "$REQ" "" "$TMP/grprompt.rules"
+PATH="$NOCODEX" chk gr4 --check
+verdict "a Codex prompt rule on the wrapper is refused" 1 "rules: '.claude/bin/gcloud-read logging read' is prompt, want allow"
+grep -v 'gcloud-read' "$REAL_RULES" > "$TMP/grnone.rules"
+ctree gr5 "$REQ" "$REQ" "" "$TMP/grnone.rules"
+PATH="$NOCODEX" chk gr5 --check
+verdict "a Codex rules file that does not allow the wrapper is refused" 1 "rules: '.claude/bin/gcloud-read logging read' is none, want allow"
+ctree gr6 "$REQ" "$REQ" "" "$REAL_RULES"; printf '%s\n' 'compute instances delete' > "$TMP/gr6/.skeleton/gcloud-read-narrow"
+PATH="$NOCODEX" chk gr6 --check
+verdict "a narrowing line that names no form (an attempt to add one) is refused, naming it" 1 "compute instances delete"
+ctree gr7 "$REQ" "$REQ" "" "$REAL_RULES"; printf '%s\n' '# reads no logs' 'logging read' 'compute' > "$TMP/gr7/.skeleton/gcloud-read-narrow"
+PATH="$NOCODEX" chk gr7 --check
+verdict "  …and a file that only removes forms passes (must remain allowed)" 0 "OK"
+ctree gr8 "$REQ" "$REQ" "" "$REAL_RULES"; rm "$TMP/gr8/.claude/bin/gcloud-read"
+PATH="$NOCODEX" chk gr8 --check
+verdict "a tree without the wrapper is refused: its narrowing cannot be checked" 1 "gcloud-read is missing"
+
 printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = [".claude/bin/tf-apply"], decision = "prompt")' > "$TMP/broad.rules"
 ctree broad0 "$REQ" "$REQ" "" "$TMP/broad.rules"
 PATH="$NOCODEX" chk broad0 --check

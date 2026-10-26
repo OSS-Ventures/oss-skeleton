@@ -1,0 +1,15 @@
+# The gcloud read forms this project removes from .claude/bin/gcloud-read, one per
+# line; blank lines and lines starting with `#` are ignored. Nothing is removed
+# while this holds only comments.
+#
+# A line is a form the wrapper runs, spelled as its FORMS list spells it, or the
+# leading words of several, which removes every form under them:
+#
+#   logging read          this project's logs carry data an agent must not read
+#   storage objects       object names here are customer data
+#
+# The file only removes. A line that names no form the wrapper runs — a group it
+# does not list, a mutation verb, anything spelled differently — is refused, and
+# while it is, every gcloud-read call refuses (raw gcloud still runs, and asks).
+# `.claude/bin/allowlist-reach --check` refuses it too. It must be a regular file,
+# never a symlink. docs/guards.md § The gcloud read wrapper.

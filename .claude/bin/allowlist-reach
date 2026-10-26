@@ -37,7 +37,39 @@ allow|terraform show
 allow|.claude/bin/tf-apply plan
 allow|.claude/bin/tf-apply check
 allow|../.claude/bin/tf-apply plan
-allow|../.claude/bin/tf-apply check'
+allow|../.claude/bin/tf-apply check
+prompt|gcloud logging read
+allow|.claude/bin/gcloud-read logging read
+allow|./.claude/bin/gcloud-read projects list'
+
+# The Claude half of the same split, read semantically rather than by entry: the
+# gcloud read wrapper is matched by no ask entry (an ask outranks its allow, so
+# one would make every read prompt), and raw gcloud still is, whatever spelling
+# the project's ask list uses. <want ask|none> <command>, one per line.
+ASK_PROBES='ask|gcloud projects list
+ask|gcloud logging read
+none|.claude/bin/gcloud-read logging read
+none|./.claude/bin/gcloud-read projects list'
+
+# Claude Code's reading of a Bash rule: a trailing `:*` is the command alone or
+# followed by a space and anything; every other `*` is any text, the rest literal.
+EVAL_ASK='
+import json, re, sys
+ask = json.load(open(sys.argv[1], encoding="utf-8")).get("permissions", {}).get("ask", [])
+rules = [e[5:-1] for e in ask if isinstance(e, str) and e.startswith("Bash(") and e.endswith(")")]
+def compiled(rule):
+    if rule.endswith(":*"):
+        return re.compile(re.escape(rule[:-2]) + r"( .*)?\Z", re.S)
+    return re.compile(".*".join(re.escape(part) for part in rule.split("*")) + r"\Z", re.S)
+matchers = [(rule, compiled(rule)) for rule in rules]
+for line in sys.stdin:
+    want, _, probe = line.rstrip("\n").partition("|")
+    hits = [rule for rule, matcher in matchers if matcher.match(probe)]
+    got = "ask" if hits else "none"
+    if got != want:
+        via = " via Bash(%s)" % hits[0] if hits else ""
+        print("settings: %r is %s%s, want %s" % (probe, got, via, want))
+'
 
 # Codex is not on CI's PATH, so the probes also run through this evaluator of the
 # rules file: every prefix_rule(), a pattern element a token or a list of
@@ -145,6 +177,20 @@ check_mode() {
         problems+=("cannot evaluate $rules: ${out##*$'\n'}")
     elif [ -n "$out" ]; then
         while IFS= read -r entry; do problems+=("$entry"); done <<< "$out"
+    fi
+    if command -v python3 >/dev/null 2>&1 && jq -e . "$settings" >/dev/null 2>&1; then
+        if ! out=$(printf '%s\n' "$ASK_PROBES" | python3 -I -c "$EVAL_ASK" "$settings" 2>&1); then
+            problems+=("cannot evaluate $settings permissions.ask: ${out##*$'\n'}")
+        elif [ -n "$out" ]; then
+            while IFS= read -r entry; do problems+=("$entry"); done <<< "$out"
+        fi
+    fi
+    # The project's narrowing of the wrapper, judged by the wrapper itself: one
+    # reading of that file, never a second one here that could drift from it.
+    if [ ! -f .claude/bin/gcloud-read ]; then
+        problems+=(".claude/bin/gcloud-read is missing: its narrowing file cannot be checked")
+    elif ! out=$(bash .claude/bin/gcloud-read --check-narrow 2>&1); then
+        problems+=("$out")
     fi
     if command -v codex >/dev/null 2>&1; then
         codex_note="codex execpolicy agrees"

@@ -268,6 +268,7 @@ HARNESS_SUITES = \
 	"bash .claude/hooks/block-secret-dump.test.sh" \
 	"bash .claude/bin/codex-run.test.sh" \
 	"bash .claude/bin/tf-apply.test.sh" \
+	"bash .claude/bin/gcloud-read.test.sh" \
 	"bash .claude/bin/allowlist-reach.test.sh" \
 	"bash .claude/bin/allowlist-reach --check" \
 	"bash .claude/bin/docs-check.test.sh" \

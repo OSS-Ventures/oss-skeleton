@@ -11,6 +11,8 @@
       "Bash(rg:*)",
       "Bash(gh pr:*)",
       "Bash(gh issue:*)",
+      "Bash(.claude/bin/gcloud-read:*)",
+      "Bash(./.claude/bin/gcloud-read:*)",
       "Bash(terraform plan:*)",
       "Bash(terraform validate:*)",
       "Bash(terraform fmt:*)",
