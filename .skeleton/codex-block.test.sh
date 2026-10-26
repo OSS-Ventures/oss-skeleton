@@ -136,42 +136,78 @@ run_block "$TMP/guard-skel.rules" "$TMP/guard.rules"
 check "a forbidden rule the new skeleton block still carries is not dropped (must remain allowed)" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
 
-# --- a widened guard is a replaced guard, not a dropped one ---------------------------
+# --- a widened skeleton guard is a replaced guard, not a dropped one -------------------
+# The previous skeleton file tells the skeleton's own earlier lines from the project's.
 TF_OLD3='prefix_rule(pattern = [["tf-apply", "run"], ["./.claude/bin/tf-apply", "run"], ["../.claude/bin/tf-apply", "run"]], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
 TF_NEW4='prefix_rule(pattern = [["tf-apply", "run"], ["./.claude/bin/tf-apply", "run"], ["../.claude/bin/tf-apply", "run"], ["../../../.claude/bin/tf-apply", "run"]], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
-replaced_case() {   # replaced_case <new skeleton line> <old project line>
-    printf '%s\n' '# skeleton:begin' "$1" '# skeleton:end' >"$TMP/rep-skel.rules"
-    printf '%s\n' '# project header' '# skeleton:begin' "$2" '# skeleton:end' '# project footer' >"$TMP/rep.rules"
-    cp "$TMP/rep.rules" "$TMP/rep-before"
+TF_PLAN='prefix_rule(pattern = [["tf-apply", "plan"]], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
+TAINT='prefix_rule(pattern = ["terraform", "taint"], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
+block_file() {   # block_file <path> <lines...>
+    local f=$1; shift
+    printf '%s\n' '# skeleton:begin' "$@" '# skeleton:end' >"$f"
 }
-replaced_case "$TF_NEW4" "$TF_OLD3"
-run_block "$TMP/rep-skel.rules" "$TMP/rep.rules"
-check "a guard widened by the new block (same decision and justification) composes, exit 0 (must remain allowed)" \
-    '[ "$rc" -eq 0 ] && grep -qF "../../../.claude/bin/tf-apply" "$TMP/out" && ! grep -qF "[\"../.claude/bin/tf-apply\", \"run\"]]," "$TMP/out"'
-check "the replaced guard is still listed on stderr, as replaced" \
+rep_run() {   # builds on rep-skel / rep-prev (optional) / rep.rules
+    cp "$TMP/rep.rules" "$TMP/rep-before"
+    if [ -f "$TMP/rep-prev.rules" ]; then run_block "$@" --previous "$TMP/rep-prev.rules" "$TMP/rep-skel.rules" "$TMP/rep.rules"
+    else run_block "$@" "$TMP/rep-skel.rules" "$TMP/rep.rules"; fi
+}
+refused() { [ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "non-allow" "$TMP/err" && cmp -s "$TMP/rep.rules" "$TMP/rep-before"; }
+block_file "$TMP/rep-skel.rules" "$TF_NEW4"; block_file "$TMP/rep-prev.rules" "$TF_OLD3"; block_file "$TMP/rep.rules" "$TF_OLD3"
+rep_run
+check "the real upgrade (old line in the block and in the previous skeleton, widened in the new) composes, exit 0 (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && grep -qF "../../../.claude/bin/tf-apply" "$TMP/out" && [ "$(grep -c "tf-apply" "$TMP/out")" -eq 1 ]'
+check "the replaced guard is listed on stderr as replaced, not refused" \
     'grep -q "replaced in the block" "$TMP/err" && ! grep -q "non-allow" "$TMP/err"'
-run_block --check "$TMP/rep-skel.rules" "$TMP/rep.rules"
-check "--check on the widened guard reports a difference (exit 1), not a refusal" '[ "$rc" -eq 1 ]'
+rep_run --check
+check "--check on the widened guard agrees: exit 1 (a difference), not a refusal" '[ "$rc" -eq 1 ]'
 
-replaced_case "$TF_NEW4" 'prefix_rule(pattern = ["terraform", "destroy"], decision = "prompt", justification = "Destroys infrastructure")'
-run_block "$TMP/rep-skel.rules" "$TMP/rep.rules"
-check "a guard with no counterpart in the new block is still refused" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "non-allow" "$TMP/err"'
+rm -f "$TMP/rep-prev.rules"
+rep_run
+check "(D) no previous file: the same widened guard is refused" 'refused'
+check "(D) the refusal says why" 'grep -q "no previous skeleton file" "$TMP/err"'
 
-replaced_case "${TF_NEW4/decision = \"prompt\"/decision = \"allow\"}" "$TF_OLD3"
-run_block "$TMP/rep-skel.rules" "$TMP/rep.rules"
-check "a counterpart with the same justification but decision prompt turned allow is still refused" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "non-allow" "$TMP/err"'
+block_file "$TMP/rep-prev.rules" "$TF_OLD3"
+block_file "$TMP/rep.rules" 'prefix_rule(pattern = ["terraform", "destroy"], decision = "prompt", justification = "Destroys infrastructure")'
+rep_run
+check "a guard with no counterpart in the new block is refused" 'refused'
 
-replaced_case "${TF_NEW4/a human confirms/anyone confirms}" "$TF_OLD3"
-run_block "$TMP/rep-skel.rules" "$TMP/rep.rules"
-check "a counterpart with a different justification is still refused" \
-    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -q "non-allow" "$TMP/err"'
+block_file "$TMP/rep.rules" "$TF_OLD3"
+block_file "$TMP/rep-skel.rules" "${TF_NEW4/decision = \"prompt\"/decision = \"allow\"}"
+rep_run
+check "a counterpart with the same justification but decision prompt turned allow is refused" 'refused'
 
-replaced_case "${TF_NEW4/decision = \"prompt\"/decision = \"forbidden\"}" "$TF_OLD3"
-run_block "$TMP/rep-skel.rules" "$TMP/rep.rules"
-check "a counterpart whose decision changed to another guard is still refused" \
-    '[ "$rc" -eq 2 ] && grep -q "non-allow" "$TMP/err"'
+block_file "$TMP/rep-skel.rules" "${TF_NEW4/a human confirms/anyone confirms}"
+rep_run
+check "a counterpart with a different justification is refused" 'refused'
+
+block_file "$TMP/rep-skel.rules" "${TF_NEW4/decision = \"prompt\"/decision = \"forbidden\"}"
+rep_run
+check "a counterpart whose decision changed to another guard is refused" 'refused'
+
+block_file "$TMP/rep-skel.rules" "$TF_OLD3"; block_file "$TMP/rep.rules" "$TF_OLD3" "$TAINT"
+rep_run
+check "(A) the project's own guard in the block, with a copied skeleton justification, beside the unchanged skeleton line, is refused" \
+    'refused && grep -qF "terraform\", \"taint" "$TMP/err"'
+
+block_file "$TMP/rep-skel.rules" "$TF_NEW4"; block_file "$TMP/rep-prev.rules" "$TF_OLD3" "$TF_PLAN"
+block_file "$TMP/rep.rules" "$TF_OLD3" "$TF_PLAN"
+rep_run
+check "(A2) one new line replaces one old line, never two: the second old line is refused" 'refused && grep -qF "tf-apply\", \"plan" "$TMP/err"'
+
+block_file "$TMP/rep-prev.rules" "$TF_OLD3"
+block_file "$TMP/rep.rules" 'prefix_rule(pattern = [["tf-apply", "run"]], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
+rep_run
+check "(B) a copy of the skeleton guard the project narrowed (not in the previous skeleton file) is refused" 'refused'
+
+C_LINE='prefix_rule(pattern = ["tf-apply", "run"], decision = "prompt") # justification = "Applies a plan; a human confirms the digest"'
+block_file "$TMP/rep-prev.rules" "$C_LINE"; block_file "$TMP/rep.rules" "$C_LINE"
+rep_run
+check "(C) a guard whose only justification is in a trailing comment never matches" 'refused'
+
+S_LINE='prefix_rule(pattern = ["a justification = \"Applies a plan; a human confirms the digest\""], decision = "prompt")'
+block_file "$TMP/rep-prev.rules" "$S_LINE"; block_file "$TMP/rep.rules" "$S_LINE"
+rep_run
+check "(C) a justification text inside another string never matches" 'refused'
 
 if [ "$HAS_CODEX" -eq 1 ]; then
     check "codex execpolicy parses the replaced file and allows a skeleton command" \
