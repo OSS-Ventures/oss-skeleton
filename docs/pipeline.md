@@ -254,6 +254,11 @@ it lands, in a concurrency group no push to `main` ever shares, and
 `skip_draft_gate` skips the `make all` job (each `gate-shard` leg) on a draft
 pull request and runs it when the draft is marked ready for review; `make
 harness`, `action pins` and the flake check run on a draft as on anything else.
+A third setting, `skip_paths`, empty by default, a list of anchored globs, skips that job's toolchain and
+`make all` when every file a pull request into the default branch changes
+matches one; a push, another base, a protected path (`.github/`, `.skeleton/`,
+`.maestro.yml`, a make file), a path outside printable ASCII or anything its
+decision step cannot prove runs the gate.
 Why each is safe for a required check: `docs/sync.md` § Cheaper pull request
 runs.
 

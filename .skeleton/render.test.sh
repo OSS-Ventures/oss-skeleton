@@ -48,7 +48,8 @@ echo "skeleton render"
 check "the renderer exists and is executable" '[ -x "$RENDER" ]'
 
 # --- golden outputs ----------------------------------------------------------
-for name in placeholder node multi tricky shards-two runs-on packages packages-shards gate-switches gate-switches-shards; do
+for name in placeholder node multi tricky shards-two runs-on packages packages-shards gate-switches gate-switches-shards \
+            gate-skip-paths gate-skip-paths-shards; do
     render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config" '[ "$rc" -eq 0 ]'
     check "the $name render is byte-equal to its golden output" \
@@ -108,7 +109,8 @@ render_to "$FX/configs/node.json" "$TMP/check-extra" --check
 check "--check ignores a file no template produces" '[ "$rc" -eq 0 ]'
 
 # --- validate ------------------------------------------------------------------
-for name in placeholder node multi tricky node-reordered shards-two runs-on packages packages-shards gate-switches gate-switches-shards; do
+for name in placeholder node multi tricky node-reordered shards-two runs-on packages packages-shards gate-switches gate-switches-shards \
+            gate-skip-paths gate-skip-paths-shards; do
     "$RENDER" validate --config "$FX/configs/$name.json" >/dev/null 2>&1; rc=$?
     check "validate accepts the $name config" '[ "$rc" -eq 0 ]'
 done
@@ -188,14 +190,19 @@ render_to "$FX/configs/placeholder.json" "$TMP/features-placeholder"
 check "features is never rendered: the output equals the same config without it" \
     'diff -r "$TMP/features-out" "$TMP/features-placeholder" >/dev/null'
 
-# --- gate: two opt-in switches, and off is the bytes of no block at all ----------------
+# --- gate: opt-in switches and skip_paths, and off is the bytes of no block at all ----------
 # with_gate <config> <gate block json> <out> — the config with its `gate` block set.
 with_gate() {
     python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])); c["gate"] = json.loads(sys.argv[2]); print(json.dumps(c))' "$1" "$2" > "$3"
 }
 for name in node shards-two; do
-    for label in empty both-false; do
-        case $label in empty) block='{}' ;; both-false) block='{"cancel_superseded_pr_runs": false, "skip_draft_gate": false}' ;; esac
+    for label in empty both-false skip-paths-empty all-off; do
+        case $label in
+            empty) block='{}' ;;
+            both-false) block='{"cancel_superseded_pr_runs": false, "skip_draft_gate": false}' ;;
+            skip-paths-empty) block='{"skip_paths": []}' ;;
+            all-off) block='{"cancel_superseded_pr_runs": false, "skip_draft_gate": false, "skip_paths": []}' ;;
+        esac
         with_gate "$FX/configs/$name.json" "$block" "$TMP/gate-off-$name-$label.json"
         render_to "$TMP/gate-off-$name-$label.json" "$TMP/gate-off-$name-$label"
         check "gate $label on $name: the output is byte-equal to the same config without the block" \
@@ -209,6 +216,9 @@ for name in node shards-two; do
     with_gate "$FX/configs/$name.json" '{"skip_draft_gate": true}' "$TMP/gate-draft-$name.json"
     render_to "$TMP/gate-draft-$name.json" "$TMP/golden-gate-draft-$name"
     check "gate.skip_draft_gate alone renders on $name" '[ "$rc" -eq 0 ]'
+    with_gate "$FX/configs/$name.json" '{"skip_paths": ["docs/**"], "skip_draft_gate": true}' "$TMP/gate-skip-draft-$name.json"
+    render_to "$TMP/gate-skip-draft-$name.json" "$TMP/golden-gate-skip-draft-$name"
+    check "gate.skip_paths beside skip_draft_gate renders on $name" '[ "$rc" -eq 0 ]'
 done
 
 printf '\xef\xbb\xbf{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/bom.json"
@@ -649,6 +659,37 @@ for name in ("shards-two", "gate-cancel-shards-two"):
     expect(plain_agg["env"] == {"SHARDS_RESULT": "${{ needs.gate-shard.result }}"} and verdict(plain_agg, "skipped", "true") != 0
            and verdict(plain_agg, "success", None) == 0,
            "%s, no skip_draft_gate: the aggregator fails on skipped legs, draft or not" % name)
+
+# --- gate: skip_paths, one decision step and one condition on the job that runs make all --
+import json
+READY = "steps.targets.outputs.filled == 'true'"
+SKIP_READY = READY + " && steps.skip.outputs.skip != 'true'"
+for name, verdict, globs in (("gate-skip-paths", "gate", "docs/** README.md CHANGELOG.md site/content/**/*.md"),
+                             ("gate-skip-paths-shards", "gate-shard", "docs/** README.md"),
+                             ("gate-skip-draft-node", "gate", "docs/**"), ("gate-skip-draft-shards-two", "gate-shard", "docs/**")):
+    j = jobs(name)
+    st = j[verdict]["steps"]
+    expect(st[0].get("with") == {"persist-credentials": False, "fetch-depth": 2},
+           "%s: the %s checkout fetches depth 2, the merge commit and both its parents" % (name, verdict))
+    expect(st[1].get("id") == "skip" and set(st[1]) == {"id", "name", "env", "run"}
+           and st[1]["env"] == {"SKELETON_EVENT_NAME": "${{ github.event_name }}", "SKELETON_BASE_REF": "${{ github.base_ref }}",
+                                "SKELETON_DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}", "SKELETON_SKIP_PATHS": globs}
+           and "${{" not in st[1]["run"],
+           "%s: the decision step follows the checkout, reads the event, the base, the default branch and the globs through env alone, and carries no if" % name)
+    expect(st[2].get("id") == "targets" and len(st) > 3 and all(s.get("if") == SKIP_READY for s in st[3:]),
+           "%s: every toolchain step and the final run carry the readiness and skip_paths condition" % name)
+    expect(all(s.get("if") == READY for s in j["flake"]["steps"] if "if" in s)
+           and not any("steps.skip" in json.dumps(job) for n, job in j.items() if n != verdict),
+           "%s: no other job reads the decision; the flake check keeps the plain readiness condition" % name)
+    expect(j[verdict].get("if") == (DRAFT_IF if "draft" in name or name.endswith("shards") else None),
+           "%s: skip_paths adds no job-level if; skip_draft_gate's stays its own" % name)
+expect(aggregator(doc("gate-skip-paths-shards"))["env"] == AGG_ENV_DRAFT,
+       "gate-skip-paths-shards: the aggregator is skip_draft_gate's, unchanged by skip_paths")
+for name, verdict in (("node", "gate"), ("shards-two", "gate-shard"), ("gate-switches", "gate"), ("gate-switches-shards", "gate-shard")):
+    st = jobs(name)[verdict]["steps"]
+    expect(st[0].get("with") == {"persist-credentials": False} and st[1].get("id") == "targets"
+           and all(s.get("if") == READY for s in st[2:]),
+           "%s, no skip_paths: a shallow checkout, no decision step, the plain readiness condition" % name)
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; esac
