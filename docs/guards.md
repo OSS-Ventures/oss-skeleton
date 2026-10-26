@@ -236,14 +236,36 @@ directory is no project root), and walks the directory when it is not a git tree
 under `node_modules`, `.terraform`, `worktrees/` or a `modules` directory (child modules
 are consumed from a root, never applied in place) counts. A listing that fails (no `git`
 and no `find`, an unreadable directory in the walk) refuses rather than pass on a
-partial list.
+partial list. A tracked file deleted from the disk, deletion not yet staged, is no
+longer there and does not count.
+
+It reads the allow side as well: **no allow grant may reach `tf-apply` in a mode
+other than `plan` or `check`**. Each `permissions.allow` entry of
+`.claude/settings.json` and, when the tree has one, `.claude/settings.local.json`,
+and each `decision = "allow"` rule of the Codex rules, is judged on its own, even
+where an ask entry or a prompt rule outranks it, two ways. Against candidate
+commands — the launcher as `.claude/bin/tf-apply`, `./`, every `../` level up to
+ten and those the tree's Terraform directories need, and the absolute path
+`tf-apply plan` prints, each bare and behind `bash`, `sh` and `env`, in modes
+`run`, `apply` and none — with the same matcher the ask half uses (`:*` a prefix
+at a word boundary, any other `*` any text; Codex's argv prefixes): that catches a
+wildcard, so `Bash(*)`, `Bash(bash:*)` or `Bash(../*)` is refused. And by reading
+the entry: a literal launcher path at any spelling, another checkout's absolute
+path included, must be followed by `plan` or `check`. The skeleton's own grants and
+a `tf-apply plan` or `check` allow at any spelling pass. Where `codex` is installed,
+`codex execpolicy check` must find an allow rule reaching the same candidates. A
+project needs no local guard of its own for this.
+
+Its bound: a wrapper or interpreter that takes the command as one string (`sh -c`,
+`bash -c`, `xargs`, a script of the project's) is not a candidate, so a grant on
+one is not read as reaching `tf-apply`; nor is a grant at user or managed level.
 
 **What it does not cover**, by design, because no permission rule can:
 
 - **another spelling of the executable** — `/usr/bin/terraform apply`, the
   absolute `tf-apply run` line `plan` prints (`docs/terraform.md` § The
   allowlisted forms): matched by no ask rule, it prompts unless the project
-  allows that exact path;
+  allows that path, which the allow-side read above refuses for `run`;
 - **an option order the rules do not spell** — `terraform state -lock=false rm`
   on the Claude side, and on the Codex side any option before the verb, since
   its rules are exact argv prefixes;
