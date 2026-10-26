@@ -34,8 +34,8 @@ path).
 Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 `base`, required, and `gate`, optional, each a list of typed steps, a `run` list
 of shell lines or a `uses` action pinned by SHA with its tag — and optional
-keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches
-(§ Cheaper pull request runs), and the `preview`, `action_pins` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
+keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches and
+`skip_paths` (§ Cheaper pull request runs), and the `preview`, `action_pins` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -83,9 +83,10 @@ described in its own rows below the profiles.
 | `shards` | list of objects | no | `gate.yml`'s `gate-shard` matrix | one matrix leg per shard, at least one and at most `MAX_SHARDS`; absent, the one `gate` job runs `make all`. § Runners and shards |
 | `shards[].name` | string | yes | the leg's name and `matrix.shard` | matches `SHARD_NAME_RE`, unique among the shards |
 | `shards[].targets` | list of strings | yes | the leg's `SKELETON_GATE_TARGETS` | at least one plain make target name (`TARGET_RE`), never `all`, and no target in two places, within a shard or across them |
-| `gate` | object | no | — | the switches below and no other key; may be `{}`. Absent, `{}` or both `false`, `gate.yml` is what it was before the block existed, comments apart. § Cheaper pull request runs |
+| `gate` | object | no | — | the switches and `skip_paths` below and no other key; may be `{}`. Absent, `{}`, or both switches `false` and `skip_paths` absent or `[]`, `gate.yml` is what it was before the block existed, comments apart. § Cheaper pull request runs |
 | `gate.cancel_superseded_pr_runs` | boolean | no, default `false` | `gate.yml`'s workflow-level `concurrency` | a newer push to a pull request cancels the run it supersedes; a push to `main` is never queued, replaced or cancelled |
 | `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types` and the job-level `if` of the `make all` job (each `gate-shard` leg) | a draft pull request skips `make all`, and marking it ready for review runs it |
+| `gate.skip_paths` | list of globs | no, default `[]` | the `make all` job's checkout depth, its decision step, and the condition on its toolchain and final steps | a pull request whose every changed file matches a glob skips `make all`; at most `MAX_SKIP_PATHS`, each anchored and naming no protected path: § Skipping `make all` on listed paths |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
 | `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES`, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
 | `toolchain.profiles.base` | list of steps | yes (may be `[]`) | `gate.yml`'s `gate` job | installs what the gate needs, ahead of `gate`'s own steps. Its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
@@ -147,9 +148,10 @@ environment (the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/d
 
 Every push to a pull request runs the whole gate, drafts included, and a run
 the next push supersedes runs to its end. Two switches in the `gate` block cut
-that, each off unless the project turns it on, and each rendered into
-`gate.yml` by `make skeleton-render` (`.skeleton/render_gate.py` owns both
-shapes, and `.github/scripts/workflows.test.sh` accepts exactly them, only in
+that, and `skip_paths` (§ Skipping `make all` on listed paths) cuts a pull
+request that changes only listed files. Each is off unless the project turns it
+on, and each is rendered into `gate.yml` by `make skeleton-render`
+(`.skeleton/render_gate.py` owns every shape, and `.github/scripts/workflows.test.sh` accepts exactly them, only in
 a project whose `project.json` asks for them).
 
 **`cancel_superseded_pr_runs`** renders, at the workflow's top level:
@@ -199,6 +201,66 @@ draft as on anything else.
 - **Maestro drafts pull requests** in some outcomes (`docs/maestro.md`); with
   this switch on, CI runs no `make all` on them until they are marked ready.
   Maestro's own gate runs the same `make all` before it publishes either way.
+
+#### Skipping `make all` on listed paths
+
+**`skip_paths`** lists globs; when every file a pull request changes matches
+one, the `make all` job (each `gate-shard` leg) skips its toolchain and its
+`make all`, and reports success with a summary line naming the globs that
+matched. Anything else runs the gate as before. Absent or `[]`, nothing of it
+is rendered.
+
+```json
+"gate": {"skip_paths": ["docs/**", "README.md", "site/content/**/*.md"]}
+```
+
+A glob is relative to the repository root, its segments split on `/`: `**` is
+a whole segment and matches any number of segments, `*` matches within one
+segment and never a `/`, every other character is literal, and the glob
+matches the whole path, case-sensitively. The renderer
+(`.skeleton/render_gate.py`) refuses anything else: a character outside
+letters, digits, `.`, `_`, `-`, `*` and `/` (so no `!` negation, class, brace,
+escape or space), an absolute path, an empty, `.` or `..` segment, `**` inside
+a segment or repeated, a first segment that is not literal (`*.md`, `**/x`:
+every glob is anchored under a named entry), more than `MAX_SKIP_PATHS` globs,
+a repeat, and any glob naming a path that always runs the gate.
+
+**What always runs the gate, whatever the list says**, fixed in the renderer
+and never configurable:
+
+- **A push.** The decision skips on `pull_request` alone; `main` always gates.
+- **A protected path**: `.github/`, `.skeleton/`, `.maestro.yml`, and any
+  `Makefile`, `GNUmakefile` or `*.mk` at any depth, matched case-insensitively.
+  The renderer refuses a glob naming one, and the decision step treats a
+  changed file there as unlisted, so a pull request that edits `skip_paths`
+  itself (`project.json` and the re-rendered `gate.yml`) runs the gate.
+- **`make harness`, `action pins` and the flake check.** Only the `make all`
+  job decides; the harness job's allowlist and the hand-off to it are unchanged.
+- **Anything the decision cannot prove.** The decision step runs right after
+  the checkout, before any of the pull request's code. It lists the changed
+  files itself, from `git diff` of the merge commit against its first parent,
+  renames split into both paths and names NUL-separated, never from the event;
+  the event name and the globs reach it through its `env`. The job's other
+  steps are skipped only on an output of exactly `skip=true`. An empty diff, a
+  checkout that is not a merge commit with both parents fetched, a failed `git`
+  or no usable glob writes `skip=false`.
+
+It assumes what GitHub does on a `pull_request` run: the checkout is the merge
+commit, its first parent the base branch's tip and its second the pull
+request's head. The checkout fetches depth 2 for it, and the decision checks
+both parents are there before it reads the diff. A rename counts as both of its
+paths, so moving a file from `src/` into `docs/` runs the gate.
+
+- **A skipped `make all` reads as passing**, the same trust as
+  `skip_draft_gate`: the check passes on a commit whose every changed file is
+  listed. A later push that adds an unlisted path is a `synchronize` event, and
+  its run executes `make all`.
+  **A residual it leaves**: the passing check stays on the commit it ran for
+  until the next run reports, so never merge before the latest push's `make
+  all` reports. And a glob is a claim: a file the gate reads (a doc a test
+  parses, a config kept under `docs/`) does not belong in the list.
+- **With shards**, every leg makes the same decision on the same merge commit,
+  so all skip or all run, and the aggregator sees `success` either way.
 
 ### Getting a `uses` SHA
 

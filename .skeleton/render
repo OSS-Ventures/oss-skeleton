@@ -48,7 +48,8 @@ no key anywhere that this header does not list:
       }},
       "runs_on": "<label>",                    optional
       "shards": [{"name": "<name>", "targets": ["<target>", ...]}, ...]   optional
-      "gate": {"cancel_superseded_pr_runs": <bool>, "skip_draft_gate": <bool>}   optional
+      "gate": {"cancel_superseded_pr_runs": <bool>, "skip_draft_gate": <bool>,
+               "skip_paths": ["<glob>", ...]}   optional
       "preview": {...}                         optional
       "action_pins": {...}                     optional
       "features": {...}                        optional
@@ -65,15 +66,23 @@ PARALLEL exactly is the Makefile's to say, and `.github/scripts/gate-partition`
 checks it. Absent, the one `gate` job runs `make all`; the profiles `base` and
 `gate` are installed on every leg either way.
 
-`gate` holds two switches, each `true` or `false`, absent meaning `false`, and
-no other key; the block may be `{}`. Both off, gate.yml is what it was before
-the block existed, comments apart. `cancel_superseded_pr_runs` renders a
+`gate` holds two switches, each `true` or `false`, absent meaning `false`,
+and `skip_paths`, and no other key; the block may be `{}`. Both switches off
+and `skip_paths` absent or `[]`, gate.yml is what it was before the block
+existed, comments apart. `cancel_superseded_pr_runs` renders a
 workflow-level `concurrency` whose group is `gate-pr-<number>` for a pull request,
 cancelled in progress by a newer run of it, and `run-<run id>` for every other
 run, a group of its own that nothing can queue behind or cancel.
 `skip_draft_gate` renders the pull request `types` with `ready_for_review` and
 puts DRAFT_SKIP_IF on the job that runs `make all` (each gate-shard leg),
-never on another job. Their rules live in render_gate.py.
+never on another job. `skip_paths` is a list of at most MAX_SKIP_PATHS globs,
+each relative to the repository root and anchored by a literal first segment:
+`**` a whole segment, `*` within one, nothing but [A-Za-z0-9._-], `*` and `/`,
+no `.` or `..` segment, none naming PROTECTED_ROOTS or a make file
+(MAKE_FILE_NAMES, MAKE_FILE_SUFFIX). It renders `fetch-depth: 2` on the make
+all job's checkout, the decision step (SKIP_DECISION_SCRIPT) right after it,
+and SKIP_CONDITION on that job's toolchain steps and final run. Their rules
+live in render_gate.py.
 
 `preview` is validated and never rendered: no template reads it. Its schema
 lives in render_preview.py, loaded beside this file like render_gate.py.
@@ -102,7 +111,8 @@ exactly what gate.yml's gate job runs. `gate` adds to `base` and replaces
 nothing, and an absent one means `base` alone. The profiles of the retired
 agent lane (`implementer`, `opencode`, `referee`) and of its final gate
 (`final`, `fallback`) are refused by name (RETIRED_PROFILES). ROLE_IF is the
-`if:` the renderer puts on every step of a role (the config can never set one).
+`if:` the renderer puts on every step of a role (the config can never set one);
+in the make all job, `skip_paths` extends it with SKIP_CONDITION (gate_step_if).
 
 A schema v1 or v2 file is refused, naming its migration: `.skeleton/sync`
 rewrites it as part of a sync, and `render migrate --config P` writes the v3
@@ -173,7 +183,7 @@ indented by zero. Per step, keys in this order, each present only when it
 applies:
 
     - name: "<name>"
-      if: "<ROLE_IF[role]>"
+      if: "<ROLE_IF[role]>"           + SKIP_CONDITION with skip_paths
       uses: <owner/repo[/path]>@<sha> # <tag>
       with:
         "<key>": "<value>"            keys sorted
@@ -197,7 +207,7 @@ test, one line when a step carries `packages_token` —
 `not_ready="private packages need a token this job never holds"` — so that job
 skips with that summary line rather than fail its install; nothing otherwise.
 
-The other six place the gate job's shape (render_gate.py). Without `shards`
+The other eight place the gate job's shape (render_gate.py). Without `shards`
 or `gate` they render exactly today's single job, so a project that sets none keeps its bytes.
 
 `runs-on`: `runs-on: <label>`, one line, in every job of gate.yml.
@@ -212,7 +222,14 @@ matrix `include` carrying each shard's name and its targets, space-joined,
 written literally) — with `skip_draft_gate` the job-level `if: <DRAFT_SKIP_IF>`
 right after the `name`, then, when a step carries `packages_token`, its
 `permissions` block. The template's `runs-on` and `steps` follow it.
-`gate-run`: the job's last step, `make all` under the readiness condition —
+`gate-fetch-depth`: under the make all job's checkout `with`, with
+`skip_paths` the line `fetch-depth: 2` and its comment; nothing otherwise.
+`gate-skip-paths`: right after that checkout, with `skip_paths` the decision
+step, id `skip`, reading `github.event_name` and the space-joined globs
+through its `env` and writing `skip=true` only when every changed file matches
+one; nothing otherwise.
+`gate-run`: the job's last step, `make all` under the readiness condition (and
+SKIP_CONDITION with `skip_paths`) —
 with shards `make gate-shard`, the leg's targets handed over in the step's
 `env` (`SKELETON_GATE_TARGETS`), never interpolated into `run`.
 `gate-aggregate`: nothing without shards; with them the `gate` job, still
@@ -619,10 +636,11 @@ def _step_fields(step, condition, token=True):
     return fields
 
 
-def toolchain_lines(config, role, token=True):
+def toolchain_lines(config, role, token=True, condition=None):
+    """`condition` replaces ROLE_IF[role], for the make all job, whose steps gate.skip_paths also conditions."""
     lines = []
     for step in role_steps(config, role):
-        fields = _step_fields(step, ROLE_IF.get(role), token)
+        fields = _step_fields(step, condition or ROLE_IF.get(role), token)
         lines.append("- " + fields[0])
         lines.extend(("  " + f) if f else "" for f in fields[1:])
     return tuple(lines)
@@ -633,10 +651,13 @@ def _build_slots():
     # The flake check job sets up the gate's own toolchain, under the same readiness condition, but never
     # receives the packages token: it is no verdict job, and only the verdict job may read packages.
     slots["toolchain-flake"] = lambda c: toolchain_lines(c, "gate", token=False)
+    # The make all job's own steps take its condition, readiness and, with skip_paths, the decision's.
+    slots["toolchain-gate"] = lambda c: toolchain_lines(c, "gate", condition=GATE.gate_step_if(c))
     slots.update({"runs-on": GATE.runs_on_lines, "gate-head": GATE.gate_head_lines,
                   "gate-run": GATE.gate_run_lines, "gate-aggregate": GATE.gate_aggregate_lines,
                   "flake-packages-skip": GATE.flake_packages_skip_lines,
-                  "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines})
+                  "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines,
+                  "gate-fetch-depth": GATE.gate_fetch_depth_lines, "gate-skip-paths": GATE.gate_skip_paths_lines})
     return types.MappingProxyType(dict(sorted(slots.items())))
 
 

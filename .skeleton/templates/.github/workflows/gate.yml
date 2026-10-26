@@ -84,6 +84,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # oss-skeleton:insert gate-fetch-depth
+      # oss-skeleton:insert gate-skip-paths
       - id: targets
         name: Is the gate filled in?
         run: |

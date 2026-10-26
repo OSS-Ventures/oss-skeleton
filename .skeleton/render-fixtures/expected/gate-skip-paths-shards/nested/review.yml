@@ -1,0 +1,27 @@
+# Render fixture: the slot at a nested path, with bytes the renderer must
+# leave alone — non-ASCII (é, ≥) and ${{ }}.
+name: render fixture — review
+on: workflow_dispatch
+jobs:
+  second-gate:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: ${{ fromJSON(needs.select.outputs.units) }}
+    steps:
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        run: |
+          npm ci
+      - id: apply
+        run: git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
+      - id: gate
+        if: matrix.target != 'harness'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make "$TARGET"

@@ -37,7 +37,10 @@ Required, and it must be configured rather than merely switched on:
   § Runners and shards). With `gate.skip_draft_gate`, `make all` reports
   skipped, or its aggregator success, on a draft pull request, and runs when
   the draft is marked ready for review (`docs/sync.md` § Cheaper pull request
-  runs);
+  runs). With `gate.skip_paths`, `make all` reports success without running
+  on a pull request whose every changed file matches a listed glob, never on a
+  push or a protected path (`docs/sync.md` § Skipping `make all` on listed
+  paths);
 - **no bypass for apps or administrators** — the box most often left ticked;
   any app whose token can write contents is one of those apps;
 - block force pushes.

@@ -45,6 +45,134 @@ CONCURRENCY_CANCEL = "${{ github.event_name == 'pull_request' }}"
 DRAFT_SKIP_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
 DRAFT_PULL_REQUEST = "${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}"
 PULL_REQUEST_TYPES = ("opened", "synchronize", "reopened", "ready_for_review")
+# skip_paths: the `gate` block's one list, absent or [] meaning never skip. Each glob is relative to the
+# repository root, `/`-separated; a segment is `**` (any number of segments) or literal characters with `*`
+# (any characters but `/`); the first segment is literal, so every glob is anchored under a named entry.
+SKIP_PATHS = "skip_paths"
+GATE_KEYS = GATE_SWITCHES + (SKIP_PATHS,)
+MAX_SKIP_PATHS = 32
+MAX_SKIP_PATH_LENGTH = 128
+SKIP_GLOB_CHAR_RE = re.compile(r"[A-Za-z0-9._*/-]")
+DOUBLE_STAR = "**"
+DOT_SEGMENTS = (".", "..")
+# What always runs the gate, whatever the project lists: the renderer refuses a glob naming one (case folded),
+# and the decision step treats a changed path under one as unlisted (SKIP_DECISION_SCRIPT, its `case`).
+PROTECTED_ROOTS = (".github", ".skeleton", ".maestro.yml")
+MAKE_FILE_NAMES = ("makefile", "gnumakefile")
+MAKE_FILE_SUFFIX = ".mk"
+SKIP_STEP_ID = "skip"
+SKIP_STEP_NAME = "Does this pull request change only gate.skip_paths?"
+# The readiness condition, plus the decision's: only an output of exactly `true` skips, so a decision step
+# that wrote nothing leaves every step to run.
+SKIP_CONDITION = " && steps.%s.outputs.skip != 'true'" % SKIP_STEP_ID
+# The decision, run before any of the pull request's code (only the checkout precedes it). It reads the event
+# and the globs from env, and lists the changed files itself, from the merge commit GitHub checks out against
+# its first parent, the base branch's tip. Every path but one proven skip writes skip=false and runs the gate;
+# a changed file's name reaches only the log, quoted, never an output or the summary.
+SKIP_DECISION_SCRIPT = r'''# Fail closed: make all is skipped only when every file this pull request changes
+# matches a glob of gate.skip_paths and none is a path that always runs the gate.
+export LC_ALL=C
+skip=false
+why=
+count=0
+path=
+globs=()
+regexes=()
+hits=()
+read -ra listed <<<"$SKELETON_SKIP_PATHS"
+for glob in "${listed[@]}"; do
+  regex=^
+  sep=
+  rest=$glob/
+  while [ -n "$rest" ]; do
+    segment=${rest%%/*}
+    rest=${rest#*/}
+    if [ "$segment" = '**' ]; then
+      if [ -n "$rest" ]; then regex+='(/.*)?'; else regex+='/.*'; fi
+      sep=/
+      continue
+    fi
+    regex+=$sep
+    sep=/
+    while [ -n "$segment" ]; do
+      char=${segment:0:1}
+      segment=${segment:1}
+      case $char in
+        [A-Za-z0-9_-]) regex+=$char ;;
+        .) regex+='\.' ;;
+        '*') regex+='[^/]*' ;;
+        *) regex=; break 2 ;;
+      esac
+    done
+  done
+  if [ -n "$regex" ]; then
+    globs+=("$glob")
+    regexes+=("$regex\$")
+  fi
+done
+changed=$RUNNER_TEMP/skeleton-skip-paths-changed
+if [ "$SKELETON_EVENT_NAME" != pull_request ]; then
+  why="a $SKELETON_EVENT_NAME run always runs it"
+elif [ "${#regexes[@]}" -eq 0 ]; then
+  why="gate.skip_paths holds no usable glob"
+elif ! git rev-parse --quiet --verify 'HEAD^1^{commit}' >/dev/null 2>&1 ||
+    ! git rev-parse --quiet --verify 'HEAD^2^{commit}' >/dev/null 2>&1; then
+  why="the checkout is not a pull request merge commit with both parents fetched"
+elif ! git diff --no-renames --no-ext-diff --no-textconv --name-only -z 'HEAD^1' HEAD -- >"$changed" 2>/dev/null; then
+  why="git diff could not list the changed files"
+else
+  while IFS= read -r -d '' path; do
+    count=$((count + 1))
+    shopt -s nocasematch
+    case $path in
+      .github | .github/* | .skeleton | .skeleton/* | .maestro.yml | makefile | */makefile | gnumakefile | */gnumakefile | *.mk)
+        why="it changes a path that always runs the gate" ;;
+    esac
+    shopt -u nocasematch
+    if [ -n "$why" ]; then
+      printf 'always runs the gate: %q\n' "$path"
+      break
+    fi
+    hit=
+    i=0
+    while [ "$i" -lt "${#regexes[@]}" ]; do
+      if [[ $path =~ ${regexes[i]} ]]; then
+        hit=${globs[i]}
+        break
+      fi
+      i=$((i + 1))
+    done
+    if [ -z "$hit" ]; then
+      why="a changed file matches no glob of gate.skip_paths"
+      printf 'matches no glob: %q\n' "$path"
+      break
+    fi
+    case " ${hits[*]} " in
+      *" $hit "*) ;;
+      *) hits+=("$hit") ;;
+    esac
+  done <"$changed"
+  if [ -n "$why" ]; then
+    :
+  elif [ -n "$path" ]; then
+    why="the changed-file list ended inside a name"
+  elif [ "$count" -eq 0 ]; then
+    why="git diff listed no changed file"
+  else
+    skip=true
+  fi
+fi
+echo "skip=$skip" >>"$GITHUB_OUTPUT"
+if [ "$skip" = true ]; then
+  summary="⏭️ \`make all\` skipped: every file this pull request changes ($count) matches gate.skip_paths in .skeleton/project.json, through"
+  for hit in "${hits[@]}"; do
+    summary+=" \`$hit\`"
+  done
+else
+  summary="▶️ \`make all\` runs: $why (gate.skip_paths)."
+fi
+echo "$summary"
+echo "$summary" >>"$GITHUB_STEP_SUMMARY"'''
 
 
 def validate_runs_on(value, path):
@@ -105,17 +233,76 @@ def validate_shards(shards, path):
     return tuple(result)
 
 
+def _refuse_protected(segments, path, where):
+    """A glob that names what always runs the gate: a protected root entry, or a make file at any depth."""
+    first = segments[0].lower()
+    if first in PROTECTED_ROOTS:
+        _fail(path, where, "names `%s`, a path that always runs the gate: the decision step runs `make all` "
+                           "for it whatever the project lists" % segments[0])
+    for segment in segments:
+        folded = segment.lower()
+        if folded in MAKE_FILE_NAMES or folded.endswith(MAKE_FILE_SUFFIX):
+            _fail(path, where, "names `%s`, a path that always runs the gate: a make file decides what `make all` "
+                               "runs" % segment)
+
+
+def _validate_skip_glob(glob, path, where):
+    if not isinstance(glob, str):
+        _fail(path, where, "must be a string")
+    if not glob:
+        _fail(path, where, "must not be empty")
+    if len(glob) > MAX_SKIP_PATH_LENGTH:
+        _fail(path, where, "is longer than %d characters (MAX_SKIP_PATH_LENGTH)" % MAX_SKIP_PATH_LENGTH)
+    bad = next((char for char in glob if not SKIP_GLOB_CHAR_RE.fullmatch(char)), None)
+    if bad is not None:
+        _fail(path, where, "`%s` is refused: a glob holds only letters, digits, `.`, `_`, `-`, `*` and `/` — "
+                           "no negation, class, brace, escape or space" % (bad if bad.isprintable() and bad != " " else repr(bad)))
+    if glob.startswith("/"):
+        _fail(path, where, "is absolute: a glob is relative to the repository root")
+    segments = glob.split("/")
+    if "" in segments:
+        _fail(path, where, "holds an empty segment (`//` or a trailing `/`)")
+    if any(segment in DOT_SEGMENTS for segment in segments):
+        _fail(path, where, "holds a `.` or `..` segment")
+    if any(DOUBLE_STAR in segment and segment != DOUBLE_STAR for segment in segments):
+        _fail(path, where, "`**` stands alone as a whole segment")
+    if "*" in segments[0]:
+        _fail(path, where, "must open with a literal directory or file name, never `*` or `**`: an unanchored "
+                           "glob could match a path that always runs the gate")
+    if any(a == b == DOUBLE_STAR for a, b in zip(segments, segments[1:])):
+        _fail(path, where, "repeats `**`")
+    _refuse_protected(segments, path, where)
+    return glob
+
+
+def validate_skip_paths(globs, path):
+    where = "%s.%s" % (GATE_BLOCK, SKIP_PATHS)
+    _require_list(globs, path, where)
+    if len(globs) > MAX_SKIP_PATHS:
+        _fail(path, where, "holds %d globs, more than the %d a project may list (MAX_SKIP_PATHS)" % (len(globs), MAX_SKIP_PATHS))
+    seen = {}
+    for i, glob in enumerate(globs):
+        here = "%s[%d]" % (where, i)
+        _validate_skip_glob(glob, path, here)
+        if glob in seen:
+            _fail(path, here, "`%s` is already listed at %s" % (glob, seen[glob]))
+        seen[glob] = here
+    return tuple(globs)
+
+
 def validate_gate_switches(block, path):
-    """The `gate` block: an object of GATE_SWITCHES, each `true` or `false`; an absent switch is `false`."""
+    """The `gate` block: GATE_SWITCHES, each `true` or `false`, an absent switch `false`; and SKIP_PATHS,
+    a list of globs, absent meaning none."""
     _require_object(block, path, GATE_BLOCK)
-    _refuse_unknown(block, GATE_SWITCHES, path, GATE_BLOCK)
+    _refuse_unknown(block, GATE_KEYS, path, GATE_BLOCK)
     for key in GATE_SWITCHES:
         if key in block and type(block[key]) is not bool:
             _fail(path, "%s.%s" % (GATE_BLOCK, key), "must be `true` or `false`")
-    return {key: block.get(key, False) for key in GATE_SWITCHES}
+    globs = validate_skip_paths(block[SKIP_PATHS], path) if SKIP_PATHS in block else ()
+    return dict({key: block.get(key, False) for key in GATE_SWITCHES}, **{SKIP_PATHS: globs})
 
 
-DEFAULT_GATE_SWITCHES = dict.fromkeys(GATE_SWITCHES, False)
+DEFAULT_GATE_SWITCHES = dict(dict.fromkeys(GATE_SWITCHES, False), **{SKIP_PATHS: ()})
 
 
 def gate_concurrency_lines(config):
@@ -128,6 +315,36 @@ def pull_request_types_lines(config):
     if not config["gate"][SKIP_DRAFT]:
         return ()
     return ("types: [%s]" % ", ".join(PULL_REQUEST_TYPES),)
+
+
+def gate_step_if(config):
+    """The `if` of every toolchain step and of the final run in the job that runs `make all`: the readiness
+    condition, and with skip_paths the decision's too. The flake check keeps the readiness condition alone."""
+    ready = _role_if["gate"]
+    return ready + SKIP_CONDITION if config["gate"][SKIP_PATHS] else ready
+
+
+def gate_fetch_depth_lines(config):
+    """Under the make all job's checkout `with`: the merge commit and both its parents, for the decision."""
+    if not config["gate"][SKIP_PATHS]:
+        return ()
+    return ("# Depth 2: the merge commit GitHub checks out and both its parents, so the",
+            "# gate.skip_paths decision below can list what the pull request changes.",
+            "fetch-depth: 2")
+
+
+def gate_skip_paths_lines(config):
+    """The decision step, right after the checkout, before any of the pull request's code runs."""
+    globs = config["gate"][SKIP_PATHS]
+    if not globs:
+        return ()
+    head = ("# gate.skip_paths (.skeleton/project.json, docs/sync.md § Cheaper pull request runs):",
+            "# the steps under its condition below are skipped only when every file this pull",
+            "# request changes, listed from git here and never from the event, matches a glob.",
+            "- id: " + SKIP_STEP_ID, "  name: " + _yaml_quote(SKIP_STEP_NAME), "  env:",
+            "    SKELETON_EVENT_NAME: ${{ github.event_name }}",
+            "    SKELETON_SKIP_PATHS: " + _yaml_quote(" ".join(globs)), "  run: |")
+    return head + tuple(("    " + line) if line else "" for line in SKIP_DECISION_SCRIPT.split("\n"))
 
 
 def _draft_skip(config):
@@ -161,10 +378,10 @@ def gate_head_lines(config):
 
 def gate_run_lines(config):
     if not config["shards"]:
-        return ("- if: " + _role_if["gate"], "  run: make all")
+        return ("- if: " + gate_step_if(config), "  run: make all")
     # The leg's targets go through env, never into `run`: a matrix value
     # interpolated into a script is a script the matrix writes.
-    return ("- if: " + _role_if["gate"], "  run: make gate-shard",
+    return ("- if: " + gate_step_if(config), "  run: make gate-shard",
             "  env:", "    SKELETON_GATE_TARGETS: ${{ matrix.targets }}")
 
 

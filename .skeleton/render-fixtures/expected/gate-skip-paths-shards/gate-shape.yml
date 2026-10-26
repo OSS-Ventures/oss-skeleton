@@ -1,0 +1,207 @@
+# Render fixture: the gate job's shape slots, in a workflow's shape.
+name: render fixture gate shape
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo setup
+
+  # One leg per shard, each running only its own targets (`make gate-shard`).
+  gate-shard:
+    name: "gate-shard (${{ matrix.shard }})"
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: "web"
+            targets: "lint types"
+          - shard: "api"
+            targets: "coverage"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Depth 2: the merge commit GitHub checks out and both its parents, so the
+          # gate.skip_paths decision below can list what the pull request changes.
+          fetch-depth: 2
+      # gate.skip_paths (.skeleton/project.json, docs/sync.md § Cheaper pull request runs):
+      # the steps under its condition below are skipped only when every file this pull
+      # request changes, listed from git here and never from the event, matches a glob.
+      - id: skip
+        name: "Does this pull request change only gate.skip_paths?"
+        env:
+          SKELETON_EVENT_NAME: ${{ github.event_name }}
+          SKELETON_SKIP_PATHS: "docs/** README.md"
+        run: |
+          # Fail closed: make all is skipped only when every file this pull request changes
+          # matches a glob of gate.skip_paths and none is a path that always runs the gate.
+          export LC_ALL=C
+          skip=false
+          why=
+          count=0
+          path=
+          globs=()
+          regexes=()
+          hits=()
+          read -ra listed <<<"$SKELETON_SKIP_PATHS"
+          for glob in "${listed[@]}"; do
+            regex=^
+            sep=
+            rest=$glob/
+            while [ -n "$rest" ]; do
+              segment=${rest%%/*}
+              rest=${rest#*/}
+              if [ "$segment" = '**' ]; then
+                if [ -n "$rest" ]; then regex+='(/.*)?'; else regex+='/.*'; fi
+                sep=/
+                continue
+              fi
+              regex+=$sep
+              sep=/
+              while [ -n "$segment" ]; do
+                char=${segment:0:1}
+                segment=${segment:1}
+                case $char in
+                  [A-Za-z0-9_-]) regex+=$char ;;
+                  .) regex+='\.' ;;
+                  '*') regex+='[^/]*' ;;
+                  *) regex=; break 2 ;;
+                esac
+              done
+            done
+            if [ -n "$regex" ]; then
+              globs+=("$glob")
+              regexes+=("$regex\$")
+            fi
+          done
+          changed=$RUNNER_TEMP/skeleton-skip-paths-changed
+          if [ "$SKELETON_EVENT_NAME" != pull_request ]; then
+            why="a $SKELETON_EVENT_NAME run always runs it"
+          elif [ "${#regexes[@]}" -eq 0 ]; then
+            why="gate.skip_paths holds no usable glob"
+          elif ! git rev-parse --quiet --verify 'HEAD^1^{commit}' >/dev/null 2>&1 ||
+              ! git rev-parse --quiet --verify 'HEAD^2^{commit}' >/dev/null 2>&1; then
+            why="the checkout is not a pull request merge commit with both parents fetched"
+          elif ! git diff --no-renames --no-ext-diff --no-textconv --name-only -z 'HEAD^1' HEAD -- >"$changed" 2>/dev/null; then
+            why="git diff could not list the changed files"
+          else
+            while IFS= read -r -d '' path; do
+              count=$((count + 1))
+              shopt -s nocasematch
+              case $path in
+                .github | .github/* | .skeleton | .skeleton/* | .maestro.yml | makefile | */makefile | gnumakefile | */gnumakefile | *.mk)
+                  why="it changes a path that always runs the gate" ;;
+              esac
+              shopt -u nocasematch
+              if [ -n "$why" ]; then
+                printf 'always runs the gate: %q\n' "$path"
+                break
+              fi
+              hit=
+              i=0
+              while [ "$i" -lt "${#regexes[@]}" ]; do
+                if [[ $path =~ ${regexes[i]} ]]; then
+                  hit=${globs[i]}
+                  break
+                fi
+                i=$((i + 1))
+              done
+              if [ -z "$hit" ]; then
+                why="a changed file matches no glob of gate.skip_paths"
+                printf 'matches no glob: %q\n' "$path"
+                break
+              fi
+              case " ${hits[*]} " in
+                *" $hit "*) ;;
+                *) hits+=("$hit") ;;
+              esac
+            done <"$changed"
+            if [ -n "$why" ]; then
+              :
+            elif [ -n "$path" ]; then
+              why="the changed-file list ended inside a name"
+            elif [ "$count" -eq 0 ]; then
+              why="git diff listed no changed file"
+            else
+              skip=true
+            fi
+          fi
+          echo "skip=$skip" >>"$GITHUB_OUTPUT"
+          if [ "$skip" = true ]; then
+            summary="⏭️ \`make all\` skipped: every file this pull request changes ($count) matches gate.skip_paths in .skeleton/project.json, through"
+            for hit in "${hits[@]}"; do
+              summary+=" \`$hit\`"
+            done
+          else
+            summary="▶️ \`make all\` runs: $why (gate.skip_paths)."
+          fi
+          echo "$summary"
+          echo "$summary" >>"$GITHUB_STEP_SUMMARY"
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'
+        run: make gate-shard
+        env:
+          SKELETON_GATE_TARGETS: ${{ matrix.targets }}
+
+  # The one required check: it keeps the name `make all`, and succeeds only when every
+  # leg did, which an unfilled gate's legs do, having skipped their steps.
+  # On a draft pull request the legs are skipped, and that skip alone passes too.
+  gate:
+    name: make all
+    needs: gate-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS_RESULT: ${{ needs.gate-shard.result }}
+          DRAFT_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}
+        run: |
+          if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then
+            echo "gate-shard skipped on a draft pull request: it runs once the pull request is ready for review"
+            exit 0
+          fi
+          if [ "$SHARDS_RESULT" != success ]; then
+            echo "gate-shard finished as $SHARDS_RESULT" >&2
+            exit 1
+          fi
+
+  flake:
+    runs-on: ubuntu-24.04
+    steps:
+      - id: targets
+        run: |
+          not_ready=
+          echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+
+  last:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo last
