@@ -311,6 +311,9 @@ P_RECORDER = "the tested tree job is not exactly what gate.skip_tested_tree asks
 P_UPLOAD_PIN = "the tested tree upload is not pinned to actions/upload-artifact at %s with its # %s comment" % (UPLOAD_SHA, UPLOAD_TAG)
 P_SCHEDULE = "the schedule is not exactly gate.skip_tested_tree's nightly"
 P_HARNESS_STEPS = "the harness job's tree, route, full or doc steps are not exactly what its gate switches ask for"
+P_WF_KEYS = "the workflow carries a key beyond name, on, permissions, concurrency and jobs"
+P_JOB_KEYS = "a required job (harness, make all, action pins) carries a job-level env, defaults or continue-on-error"
+P_STEP_KEYS = "a step of a required job carries a key beyond what the render gives it (a shell, say)"
 P_RAN = "the make all job's ran step is not exactly what gate.skip_tested_tree asks for, right after its final run"
 P_LEG_OUTPUTS = "the make all job (each gate-shard leg) carries outputs other than what gate.skip_tested_tree asks for"
 
@@ -598,6 +601,28 @@ def step_cache(st, pin_tags):
             return "uses %s without %s: \"false\"" % (pin, off)
     return None
 
+WORKFLOW_KEYS = {"name", "on", True, "permissions", "concurrency", "jobs"}
+REQUIRED_JOB_IDS = ("harness", "gate", "gate-shard", "action-pins")
+LEG_STEP_KEYS = {"if", "run", "env"}
+
+def required_surface_problems(wf, jobs, leg_name):
+    """What turns every required check green with nothing run: a workflow `env` or `defaults` (a shell that
+    exits 0, MAKEFLAGS=-n, a verdict input injected into the decision), a job-level `env`, `defaults` or
+    `continue-on-error` on a required job, a `shell:` on any of its steps, and any step key of the make all
+    step beyond what the render gives it (allowlisted, never denylisted)."""
+    bad = []
+    if set(wf) - WORKFLOW_KEYS:
+        bad.append(P_WF_KEYS)
+    required = [jobs[n] or {} for n in REQUIRED_JOB_IDS if n in jobs]
+    if any({"env", "defaults", "continue-on-error"} & set(j) for j in required):
+        bad.append(P_JOB_KEYS)
+    if any("shell" in s for j in required for s in steps(j)):
+        bad.append(P_STEP_KEYS)
+    final = "make gate-shard" if leg_name == "gate-shard" else "make all"
+    if any(set(s) - LEG_STEP_KEYS for s in steps(jobs.get(leg_name)) if norm(s.get("run", "")) == final):
+        bad.append(P_STEP_KEYS)
+    return bad
+
 def gate_problems(path, pin_tags=None, switches=None, project=None):
     """Every way the gate workflow at `path` breaks its structural contract; [] when none. `switches` are the
     project's `gate` switches (project_switches), all off when not given; with `project` (project_toolchain),
@@ -655,6 +680,7 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     if set(jobs) not in ((UNSHARDED_JOBS - {"flake-check"}) | flake_job | proof_jobs,
                          (SHARDED_JOBS - {"flake-check"}) | flake_job | proof_jobs):
         bad.append("jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree")
+    bad.extend(required_surface_problems(wf, jobs, leg_name))
     labels = {str((j or {}).get("runs-on")) for j in jobs.values()}
     if len(labels) != 1 or not labels <= RUNNERS:
         bad.append("the jobs do not all run on one GitHub-hosted runner label of ubuntu-latest, ubuntu-24.04, ubuntu-22.04 and ubuntu-24.04-arm")
@@ -866,6 +892,8 @@ def harness_problems(job, switches=None):
     want_if = {"if": ROUTE_RUN_IF} if route else {}
     if not runs_harness or any({k: v for k, v in s.items() if k in ("if", "continue-on-error")} != want_if for s in runs_harness):
         bad.append("the harness job has no step running exactly `make harness`%s" % (" under the route's condition" if route else ""))
+    elif any(set(s) - ({"run"} | set(want_if)) for s in runs_harness):
+        bad.append(P_STEP_KEYS)
     bad.extend(harness_step_problems(hsteps, tested, route, runs_harness))
     return bad
 
@@ -1182,12 +1210,13 @@ check(FLAKE_PACKAGES_SKIP not in GATE_TEXT and FLAKE_PACKAGES_SKIP not in GATE.r
       "no packages_token: the flake check's readiness carries no skip, so it runs (must remain allowed)")
 check("flake check" not in REQUIRED_NAMES and "flake-check" not in REQUIRED_JOBS,
       "the flake check is never a name a branch protection requires")
-check(not gate_problems(mutant("harness-step-env", HARNESS_RUN, HARNESS_RUN + "        env:\n          CI: '1'\n")),
-      "an ordinary env on the harness step passes")
-check(not gate_problems(mutant("harness-github-event", HARNESS_RUN, HARNESS_RUN + "        env:\n          E: ${{ github.event_name }}\n")),
-      "an unrelated github context on the harness step passes")
-check(not gate_problems(mutant("harness-secrets-word", HARNESS_RUN, HARNESS_RUN + "        env:\n          NOTE: hide your secrets\n")),
-      "the word secrets outside an expression passes")
+# An env on the make harness step is no key the render gives it (MAKEFLAGS=-n would turn the job green with nothing
+# run): refused as a step key, and by nothing else — the secret and token rules stay quiet on an unrelated env.
+for label, name, env in (("an ordinary env", "harness-step-env", "          CI: '1'\n"),
+                         ("an unrelated github context", "harness-github-event", "          E: ${{ github.event_name }}\n"),
+                         ("the word secrets outside an expression", "harness-secrets-word", "          NOTE: hide your secrets\n")):
+    problems = gate_problems(mutant(name, HARNESS_RUN, HARNESS_RUN + "        env:\n" + env))
+    check(problems == [P_STEP_KEYS], "%s on the harness step is refused as a step key alone (%s)" % (label, "; ".join(problems) or "passed"))
 
 print("isolation, a checkout-level yaml.py must not shadow PyYAML")
 if os.environ.get("WORKFLOWS_TEST_NESTED"):
@@ -1580,7 +1609,7 @@ for name, old, new in QUOTED_MUTANTS:
 bad = gate_problems(mutant("quoted-secret", HARNESS_RUN, HARNESS_RUN + "        env:\n          X: ${{ format('}}', secrets.SOME_PAT) }}\n"))
 check(any(P_SECRET in pr for pr in bad), "a secret read after a quoted }} reports %r (%s)" % (P_SECRET, "; ".join(bad) or "passed"))
 bad = gate_problems(mutant("quoted-sha", HARNESS_RUN, HARNESS_RUN + "        env:\n          X: ${{ format('}}', github.sha) }}\n"))
-check(not bad, "…while a quoted }} before a read of nothing sensitive passes (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
+check(bad == [P_STEP_KEYS], "…while a quoted }} before a read of nothing sensitive trips only the step-key rule (%s)" % ("; ".join(bad) or "ok"))
 path = TMP / "p-strategy-plain.yml"
 path.write_text(PROFILED_TEXT.replace("      - id: targets\n", "      - if: steps.targets.outputs.filled != 'true'\n        run: echo unfilled\n      - id: targets\n", 1))
 bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
@@ -1953,7 +1982,7 @@ PROOF_MUTANTS = (
     # the harness's steps
     ("tested", "a tree step reading the pull request head", "t=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || t=", "t=${{ github.event.pull_request.head.sha }}", P_HARNESS_STEPS),
     ("tested", "the full step before make harness", "      - run: make harness\n", "      - id: full\n        run: echo \"full=true\" >> \"$GITHUB_OUTPUT\"\n      - run: make harness\n", P_HARNESS_STEPS),
-    ("tested", "full recorded though make harness is skipped", "      - run: make harness\n", "      - run: make harness\n        continue-on-error: true\n", P_HARNESS),
+    ("tested", "continue-on-error on the make harness step", "      - run: make harness\n", "      - run: make harness\n        continue-on-error: true\n", P_HARNESS),
     ("tested", "a make harness step under an if without route_harness", "      - run: make harness\n",
      "      - run: make harness\n        if: steps.route.outputs.scope != 'none'\n", P_HARNESS),
     ("tested", "make harness under if: false", "      - run: make harness\n", "      - run: make harness\n        if: false\n", P_HARNESS),
@@ -1983,19 +2012,67 @@ PROOF_MUTANTS = (
     ("noop", "an off make all job under another if", "    if: ${{ false }}\n", "    if: ${{ always() }}\n", P_LEG_IF),
     ("noop", "an off make all job dropped from the file", "  gate:\n    name: make all\n", "  gate-off:\n    name: make all\n", P_JOBS),
 )
+# The mutants whose unsharded anchor reads otherwise when sharded: the sharded one.
+SHARDED_ANCHORS = {"the recorder not waiting for make all": ("needs: [harness, gate-shard, gate, action-pins]", "needs: [harness, gate-shard, action-pins]")}
+SKIPPED_SHARDED = []
 for label_shape in ("unsharded", "sharded"):
     for label, name, old, new, want in PROOF_MUTANTS:
         if label_shape == "sharded" and label == "noop":
             continue
         if label_shape == "sharded" and label not in ("all", "tested", "route"):
             continue
+        if label_shape == "sharded" and name in SHARDED_ANCHORS:
+            old, new = SHARDED_ANCHORS[name]
         try:
             problems = proof_mutant(label_shape, label, name, old, new)
         except AssertionError:
             if label_shape == "sharded":
-                continue  # an anchor of the unsharded job
+                SKIPPED_SHARDED.append(name)  # an anchor of the unsharded job
+                continue
             raise
         check(any(want in pr for pr in problems), "%s, %s, with %s reports %r (%s)" % (label_shape, label, name, want[:70], "; ".join(problems)[:160] or "passed"))
+print("proof switches: an anchor that vanishes is a failure, never a silent skip")
+# Mutants whose anchor lives only in the unsharded make all job; each is exercised unsharded above. A renderer change
+# that makes another mutant's anchor vanish must fail here, never leave the run green with a mutant gone.
+EXPECTED_SKIPPED_SHARDED = {"the make all job without always()", "the make all job under !cancelled()", "the ran step dropped",
+                            "the ran step unconditional", "the make all job's ran output dropped"}
+check(set(SKIPPED_SHARDED) <= EXPECTED_SKIPPED_SHARDED and not [n for n in SKIPPED_SHARDED if "recorder" in n],
+      "the sharded proof mutants skip only the expected anchors (skipped beyond them: %s)" % (sorted(set(SKIPPED_SHARDED) - EXPECTED_SKIPPED_SHARDED) or "none"))
+print("proof switches: an unasked schedule, and the keys that would turn a required check green with nothing run")
+SCHEDULE_BLOCK = "  push:\n    branches: [main]\n"
+for shape in ("unsharded", "sharded"):
+    for label in ("app", "route"):
+        problems = proof_mutant(shape, label, "an unasked schedule", SCHEDULE_BLOCK, SCHEDULE_BLOCK + "  schedule:\n    - cron: '23 4 * * *'\n")
+        check(any(P_TRIGGERS in pr for pr in problems), "%s, %s: a schedule without gate.skip_tested_tree reports %r (%s)" % (shape, label, P_TRIGGERS, "; ".join(problems)[:160] or "passed"))
+LEG_ANCHOR = {"unsharded": "    name: make all\n", "sharded": '    name: "gate-shard (${{ matrix.shard }})"\n'}
+LEG_RUN_ANCHOR = {"unsharded": "        run: make all\n", "sharded": "        run: make gate-shard\n"}
+SHELL_NOOP = '        shell: "true {0}"\n'
+HARDEN_MUTANTS = (
+    ("workflow env VERDICT_APP_ID", "\non:\n", '\nenv:\n  VERDICT_APP_ID: "1"\n  VERDICT_APP_CHECK: "x"\n\non:\n', P_WF_KEYS),
+    ("workflow env MAKEFLAGS", "\non:\n", "\nenv:\n  MAKEFLAGS: -n\n\non:\n", P_WF_KEYS),
+    ("workflow defaults.run.shell", "\non:\n", '\ndefaults:\n  run:\n    shell: "true {0}"\n\non:\n', P_WF_KEYS),
+    ("job defaults on the make all job", "LEG", "LEG    defaults:\n      run:\n        shell: \"true {0}\"\n", P_JOB_KEYS),
+    ("job env on the make all job", "LEG", "LEG    env:\n      MAKEFLAGS: -n\n", P_JOB_KEYS),
+    ("job continue-on-error on the make all job", "LEG", "LEG    continue-on-error: true\n", P_JOB_KEYS),
+    ("job defaults on the action pins job", "    name: action pins\n", '    name: action pins\n    defaults:\n      run:\n        shell: "true {0}"\n', P_JOB_KEYS),
+    ("job env on the action pins job", "    name: action pins\n", "    name: action pins\n    env:\n      MAKEFLAGS: -n\n", P_JOB_KEYS),
+    ("job continue-on-error on the action pins job", "    name: action pins\n", "    name: action pins\n    continue-on-error: true\n", P_JOB_KEYS),
+    ("job continue-on-error on the harness job", "    name: make harness\n", "    name: make harness\n    continue-on-error: true\n", P_JOB_KEYS),
+    ("job env on the harness job", "    name: make harness\n", "    name: make harness\n    env:\n      MAKEFLAGS: -n\n", P_JOB_KEYS),
+    ("a shell on the make harness step", "      - run: make harness\n", "      - run: make harness\n" + SHELL_NOOP, P_STEP_KEYS),
+    ("a name on the make harness step", "      - run: make harness\n", "      - run: make harness\n        name: harness\n", P_STEP_KEYS),
+    ("a shell on the make all step", "RUN", "RUN" + SHELL_NOOP, P_STEP_KEYS),
+    ("a shell on the action pins verifier", "      - run: bash .github/scripts/verify-action-pins.test.sh\n",
+     "      - run: bash .github/scripts/verify-action-pins.test.sh\n" + SHELL_NOOP, P_STEP_KEYS),
+)
+for shape, label in (("unsharded", "tested"), ("sharded", "tested")):
+    for name, old, new, want in HARDEN_MUTANTS:
+        if old == "LEG":
+            old, new = LEG_ANCHOR[shape], new.replace("LEG", LEG_ANCHOR[shape], 1)
+        elif old == "RUN":
+            old, new = LEG_RUN_ANCHOR[shape], new.replace("RUN", LEG_RUN_ANCHOR[shape], 1)
+        problems = proof_mutant(shape, label, name, old, new)
+        check(any(want in pr for pr in problems), "%s, %s with %s reports %r (%s)" % (shape, label, name, want[:60], "; ".join(problems)[:160] or "passed"))
 print("proof switches: the shapes that must remain allowed")
 for shape in ("unsharded", "sharded"):
     for label in ("tested", "all", "route"):
