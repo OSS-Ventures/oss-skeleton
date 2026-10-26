@@ -215,6 +215,21 @@ else
 fi
 echo "$summary"
 echo "$summary" >>"$GITHUB_STEP_SUMMARY"'''
+# gate.cache (.skeleton/render_cache.py): the one cache gate.yml holds, the renderer's. Each entry renders one
+# actions/cache/restore step right after the make all job's readiness step, under that job's condition, and one
+# actions/cache/save step after its final run, under that condition and a push's, both pinned here and compared
+# whole, so neither may read anything else, the matrix included. Mirrors CACHE_ACTION_SHA, CACHE_ACTION_TAG,
+# KEY_TOKENS, HASH_EXPRESSION, RUN_KEY_SUFFIX and SAVE_CONDITION; no other job holds a cache step.
+CACHE = "cache"
+CACHE_SHA = "5a3ec84eff668545956fd18022155c47e93e2684"
+CACHE_TAG = "v4.2.3"
+CACHE_KEY_TOKEN = re.compile(r"\{(os|shard|hash:[^}]*)\}")
+CACHE_KEY_EXPRESSIONS = {"os": "${{ runner.os }}", "shard": "${{ matrix.shard }}"}
+CACHE_SAVE_IF = " && github.event_name == 'push'"
+P_CACHE_RESTORE = "the make all job does not restore exactly gate.cache's entries right after its readiness step"
+P_CACHE_SAVE = "the make all job does not end with exactly gate.cache's saves, after its final run, on a push alone"
+P_CACHE_ELSEWHERE = "a job other than the make all job holds a cache step"
+P_CACHE_PIN = "a gate.cache step is not pinned to actions/cache at %s with its # %s comment" % (CACHE_SHA, CACHE_TAG)
 CACHE_INPUTS = ("cache", "cache-dependency-path")
 # action -> (input turning its default cache off, first major whose default is on; None: every one)
 DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("package-manager-cache", 5),
@@ -223,13 +238,44 @@ DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("p
 def load(path):
     return yaml.safe_load(Path(path).read_text()) or {}
 
-def project_switches(root):
-    """The `gate` switches of the project.json under `root`; each False when absent (render validates the rest)."""
-    path = Path(root) / ".skeleton/project.json"
-    block = (json.loads(path.read_text()) if path.is_file() else {}).get("gate") or {}
-    globs = block.get(SKIP_PATHS)
+def switches_of(data):
+    """The `gate` switches of a parsed project.json; each False or empty when absent (render validates the rest)."""
+    block = (data if isinstance(data, dict) else {}).get("gate") or {}
+    globs, cache = block.get(SKIP_PATHS), block.get(CACHE)
     return dict({key: block.get(key) is True for key in (CANCEL_SUPERSEDED, SKIP_DRAFT)},
-                **{SKIP_PATHS: tuple(globs) if isinstance(globs, list) else ()})
+                **{SKIP_PATHS: tuple(globs) if isinstance(globs, list) else (),
+                   CACHE: tuple(cache) if isinstance(cache, list) else ()})
+
+def project_switches(root):
+    """The `gate` switches of the project.json under `root` (switches_of)."""
+    path = Path(root) / ".skeleton/project.json"
+    return switches_of(json.loads(path.read_text()) if path.is_file() else {})
+
+def cache_prefix(key):
+    """A gate.cache key as gate.yml writes it: each token its expression, the rest literal."""
+    def expand(m):
+        token = m.group(1)
+        return "${{ hashFiles('%s') }}" % token[len("hash:"):] if token.startswith("hash:") else CACHE_KEY_EXPRESSIONS[token]
+    return CACHE_KEY_TOKEN.sub(expand, str(key))
+
+def cache_steps_for(cache, condition):
+    """(restores, saves): the steps gate.cache's entries render to under the make all job's `condition`."""
+    restores, saves = [], []
+    for entry in cache:
+        entry = entry if isinstance(entry, dict) else {}
+        prefix = cache_prefix(entry.get("key", ""))
+        paths = "".join(str(p) + "\n" for p in entry.get("paths") or [])
+        key = prefix + "-${{ github.run_id }}"
+        restores.append({"name": "Restore the %s cache" % entry.get("name"), "if": condition,
+                         "uses": "actions/cache/restore@" + CACHE_SHA,
+                         "with": {"key": key, "path": paths, "restore-keys": prefix + "-"}})
+        saves.append({"name": "Save the %s cache" % entry.get("name"), "if": condition + CACHE_SAVE_IF,
+                      "uses": "actions/cache/save@" + CACHE_SHA, "with": {"key": key, "path": paths}})
+    return restores, saves
+
+def is_cache_step(st):
+    uses = str(st.get("uses", "")).partition("@")[0].lower()
+    return uses == "actions/cache" or uses.startswith("actions/cache/")
 
 def project_toolchain(root):
     """The profiles and the shards of the project.json under `root`, for the per-leg comparison; None when the file
@@ -368,6 +414,8 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     cancel, draft = bool(switches.get(CANCEL_SUPERSEDED)), bool(switches.get(SKIP_DRAFT))
     globs = tuple(switches.get(SKIP_PATHS) or ())
     ready_if = SKIP_READY_IF if globs else READY_IF
+    restores, saves = cache_steps_for(tuple(switches.get(CACHE) or ()), ready_if)
+    cache_steps = restores + saves
     wf, bad = load(path), []
     jobs = jobs_of(wf)
     on = wf.get("on", wf.get(True)) or {}
@@ -435,10 +483,11 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
         bad.append("`make -s gate-ready` does not precede `%s`" % final)
     if not all(s.get("if") == ready_if for s, r in zip(gate_steps, runs) if r == final):
         bad.append("`%s` does not run under the readiness condition" % final)
-    bad.extend(skip_problems(jobs, leg_name, globs))
-    bad.extend(leg_problems(jobs, leg_name, ready_if, project))
+    bad.extend(skip_problems(jobs, leg_name, globs, cache_steps))
+    bad.extend(leg_problems(jobs, leg_name, ready_if, project, cache_steps))
+    bad.extend(cache_problems(jobs, leg_name, restores, saves, Path(path).read_text()))
     for st in gate_steps:
-        why = step_cache(st, pin_tags)
+        why = None if st in cache_steps else step_cache(st, pin_tags)
         if why:
             bad.append("the gate job caches (%s)" % why)
     if sharded:
@@ -446,7 +495,30 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     bad.extend(flake_problems(jobs.get("flake-check"), pin_tags))
     return bad
 
-def skip_problems(jobs, leg_name, globs):
+def cache_problems(jobs, leg_name, restores, saves, text):
+    """gate.cache: the make all job (each leg) holds exactly its restores, right after `targets`, and ends with
+    exactly its saves, right after the final run; no other job holds a cache step; every one is pinned with its
+    tag comment. Without entries, none of it, and nothing runs after the final run."""
+    leg = steps(jobs.get(leg_name))
+    final_run = "make gate-shard" if leg_name == "gate-shard" else "make all"
+    targets = next((i for i, s in enumerate(leg) if s.get("id") == "targets"), None)
+    final = next((i for i, s in enumerate(leg) if norm(s.get("run", "")) == final_run), None)
+    bad = []
+    elsewhere = sorted(n for n, j in jobs.items() if n != leg_name and any(is_cache_step(s) for s in steps(j)))
+    if elsewhere:
+        bad.append("%s (%s)" % (P_CACHE_ELSEWHERE, ", ".join(elsewhere)))
+    before = [s for s in leg[:final] if is_cache_step(s)] if final is not None else None
+    if targets is None or leg[targets + 1:targets + 1 + len(restores)] != restores or before != restores:
+        bad.append(P_CACHE_RESTORE)
+    if final is None or leg[final + 1:] != saves:
+        bad.append(P_CACHE_SAVE)
+    for action, want in (("restore", restores), ("save", saves)):
+        if text.count("uses: actions/cache/%s@%s # %s\n" % (action, CACHE_SHA, CACHE_TAG)) != len(want):
+            bad.append(P_CACHE_PIN)
+            break
+    return bad
+
+def skip_problems(jobs, leg_name, globs, cache_steps=()):
     """gate.skip_paths: with globs, the make all job (each leg) opens with a checkout of depth 2 then exactly the
     decision step, no `if` on it, the globs and the event through env alone; every step after `targets` but the
     harness hand-off carries SKIP_READY_IF. Without globs, none of it. Nothing outside that job reads the decision."""
@@ -468,7 +540,7 @@ def skip_problems(jobs, leg_name, globs):
     if not (len(lsteps) > 2 and first == {"persist-credentials": False, "fetch-depth": 2}
             and lsteps[1] == want and deciding == [lsteps[1]] and lsteps[2].get("id") == "targets"):
         bad.append("the make all job does not open with a checkout of depth 2 then exactly the skip_paths decision step gate.skip_paths asks for")
-    gated = [s for s in lsteps[3:] if s != HAND_OFF_STEP]
+    gated = [s for s in lsteps[3:] if s != HAND_OFF_STEP and s not in cache_steps]
     if not gated or not all(legs_of(s, SKIP_READY_IF) is not None for s in gated):
         bad.append("a toolchain or make all step of the make all job does not run under the readiness and skip_paths condition")
     return bad
@@ -480,7 +552,7 @@ def reads_matrix(x, condition=None):
     an `if`, which is an expression whole. The word in a name, a path or a package is no read."""
     return any(MATRIX_READ.search(e) for e in expressions(x)) or bool(condition and MATRIX_READ.search(str(condition)))
 
-def leg_problems(jobs, leg_name, ready_if, project=None):
+def leg_problems(jobs, leg_name, ready_if, project=None, cache_steps=()):
     """A shard's profile: a step on some legs only sits between `targets` and the final run, under the job's
     condition then SHARD_IF naming each shard once, every one in the matrix; no other step of the make all job
     reads the matrix but the final run's env, and no job-level key but the leg's name and its strategy. With
@@ -502,6 +574,9 @@ def leg_problems(jobs, leg_name, ready_if, project=None):
             or (not sharded and "strategy" in leg)):
         bad.append(P_JOB_MATRIX)
     for i, st in enumerate(lsteps):
+        # gate.cache's steps, compared whole by cache_problems, read matrix.shard in their key alone.
+        if st in cache_steps:
+            continue
         if reads_matrix({k: v for k, v in st.items() if k != "if" and not (i == last and k == "env")}):
             bad.append(P_SHARD_IF)
             break
@@ -519,7 +594,7 @@ def leg_problems(jobs, leg_name, ready_if, project=None):
         bad.append(P_INCLUDE)
     if targets is None or last is None:
         return bad
-    window = [s for s in lsteps[targets + 1:last] if s != HAND_OFF_STEP]
+    window = [s for s in lsteps[targets + 1:last] if s != HAND_OFF_STEP and s not in cache_steps]
     for shard in names or [None]:
         got = [s for s in window if legs_of(s, ready_if) in ((), None) or shard in legs_of(s, ready_if)]
         if got != leg_toolchain(project, shard, ready_if):
@@ -874,14 +949,15 @@ else:
     (tree / ".skeleton/project.json").write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": [],
         "tools": [{"name": "Install shard tools", "run": ["make tools"]}]}},
         "shards": [{"name": "a", "targets": ["harness-linux", "lint"], "profile": "tools"}, {"name": "b", "targets": ["types", "coverage", "iac"]}],
-        "gate": {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_PATHS: ["docs/**", "README.md"]}}))
+        "gate": {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_PATHS: ["docs/**", "README.md"],
+                 CACHE: [{"name": "go", "paths": ["~/go/pkg/mod"], "key": "go-{os}-{shard}-{hash:**/go.sum}"}]}}))
     res = subprocess.run([str(tree / ".skeleton/render"), "--template-dir", str(tree / ".skeleton/templates"),
                           "--config", str(tree / ".skeleton/project.json"), "--output-dir", str(tree)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
     nested = subprocess.run(["bash", str(tree / ".github/scripts/workflows.test.sh")],
                             cwd=shadow, env=dict(os.environ, WORKFLOWS_TEST_NESTED="1"), capture_output=True, text=True)
     check(re.search(r"\d+ passed, 0 failed", nested.stdout) is not None and nested.returncode == 0,
-          "the suite run from a directory holding a yaml.py, on a project with shards, a shard's profile, both gate switches and skip_paths, still runs its checks (exit %d)" % nested.returncode)
+          "the suite run from a directory holding a yaml.py, on a project with shards, a shard's profile, both gate switches, skip_paths and a cache, still runs its checks (exit %d)" % nested.returncode)
 
 print("workflow permissions, repo-wide")
 wfdir = ROOT / ".github/workflows"
@@ -926,7 +1002,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["pull-request-types", "gate-concurrency", "runs-on", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
+SLOT_ORDER = ["pull-request-types", "gate-concurrency", "runs-on", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-cache-save", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -1703,6 +1779,153 @@ expect_decision("docs/** on docs-old/a.md: a segment matches whole", prefix, Fal
 broken = REPOS / "not-a-repo"
 broken.mkdir()
 expect_decision("a directory that is no git repository", broken, False, summary_has=("not a pull request merge commit",))
+
+print("gate.cache: restored on every run, saved after make all on a push alone, each step compared whole")
+GO_CACHE = {"name": "go", "paths": ["~/go/pkg/mod", "~/.cache/go-build"], "key": "go-{os}-{hash:**/go.sum}"}
+NPM_CACHE = {"name": "npm", "paths": ["~/.npm"], "key": "npm-{os}"}
+SHARD_GO_CACHE = dict(GO_CACHE, key="go-{os}-{shard}-{hash:**/go.sum}")
+def cache_config(base, gate_block):
+    cfg = json.loads(json.dumps(base))
+    cfg["gate"] = gate_block
+    return cfg
+CACHE_CASES = {
+    "unsharded": (cache_config(json.loads(NODE_FIXTURE.read_text()), {CACHE: [GO_CACHE]}), NODE_PINS),
+    "sharded": (cache_config(SHARDED, {CACHE: [SHARD_GO_CACHE, NPM_CACHE]}), NODE_PINS),
+    "skip_paths": (cache_config(json.loads(NODE_FIXTURE.read_text()), {SKIP_PATHS: ["docs/**"], SKIP_DRAFT: True, CACHE: [GO_CACHE]}), NODE_PINS),
+    "shard profiles": (cache_config(PROFILED, {SKIP_PATHS: ["docs/**"], CACHE: [SHARD_GO_CACHE, NPM_CACHE]}), PROFILED_PINS),
+}
+CACHE_TEXT = {}
+for shape, (cfg, case_pins) in CACHE_CASES.items():
+    path = TMP / ("cache-%s.json" % re.sub(r"\W+", "-", shape))
+    path.write_text(json.dumps(cfg))
+    res, rendered = render("cache-" + re.sub(r"\W+", "-", shape), path)
+    problems = gate_problems(rendered, case_pins, switches_of(cfg), project=cfg) if res.returncode == 0 else [res.stderr.strip()]
+    check(not problems, "gate.cache, %s: the production template renders and passes every check, the per-leg comparison included (%s)"
+          % (shape, "; ".join(problems) or "ok"))
+    text = rendered.read_text() if res.returncode == 0 else ""
+    CACHE_TEXT[shape] = text
+    unasked = gate_problems(rendered, case_pins, dict(switches_of(cfg), **{CACHE: ()})) if res.returncode == 0 else []
+    check(any(P_CACHE_RESTORE in pr for pr in unasked) and any(P_CACHE_SAVE in pr for pr in unasked),
+          "gate.cache, %s: the same file is refused for a project that lists no cache (%s)" % (shape, "; ".join(unasked) or "passed"))
+    other = dict(switches_of(cfg), **{CACHE: tuple(dict(e, key="other-" + e["key"]) for e in cfg["gate"][CACHE])})
+    elsewise = gate_problems(rendered, case_pins, other) if res.returncode == 0 else []
+    check(any(P_CACHE_RESTORE in pr for pr in elsewise), "gate.cache, %s: the same file is refused for a project whose key differs (%s)"
+          % (shape, "; ".join(elsewise) or "passed"))
+    flake = steps(jobs_of(load(rendered)).get("flake-check")) if res.returncode == 0 else []
+    check(res.returncode == 0 and not any(is_cache_step(st) for st in flake),
+          "gate.cache, %s: the flake check installs base and gate alone and holds no cache step" % shape)
+
+def cache_block(text, head):
+    """One rendered cache step's lines, from its `- name:` line to the next step."""
+    start = text.index(head)
+    return text[start:text.index("      - ", start + 1)] if text.find("      - ", start + 1) >= 0 else text[start:]
+def final_run_at(text):
+    at = text.index("run: make gate-shard\n") if "run: make gate-shard\n" in text else text.index("run: make all\n")
+    return text.rfind("      - if: ", 0, at)
+RESTORE_GO = '      - name: "Restore the go cache"\n'
+SAVE_GO = '      - name: "Save the go cache"\n'
+SAVE_COMMENT = "      # gate.cache: saved by a push to main alone"
+def save_moved_before_final(text):
+    start, end = text.index(SAVE_COMMENT), text.index("\n\n", text.index(SAVE_COMMENT)) + 1
+    block, rest = text[start:end], text[:start] + text[end:]
+    at = final_run_at(rest)
+    return rest[:at] + block + rest[at:]
+def step_after_saves(text):
+    at = text.index("\n\n", text.rindex('      - name: "Save the ')) + 1
+    return text[:at] + "      - run: echo after\n" + text[at:]
+def cache_in(anchor):
+    return lambda t: t.replace(anchor, anchor + cache_block(t, RESTORE_GO), 1)
+CACHE_MUTANTS = (
+    ("a save without the push condition", lambda t: t.replace(" && github.event_name == 'push'\"", "\"", 1), P_CACHE_SAVE),
+    ("a save on any event but a pull request", lambda t: t.replace("github.event_name == 'push'", "github.event_name != 'pull_request'", 1), P_CACHE_SAVE),
+    ("a save on pull_request_target", lambda t: t.replace("github.event_name == 'push'", "github.event_name == 'pull_request_target'", 1), P_CACHE_SAVE),
+    ("a save under always()", lambda t: t.replace(SAVE_GO + '        if: "', SAVE_GO + '        if: "always() && ', 1), P_CACHE_SAVE),
+    ("a save under a bare always()", lambda t: re.sub(r'(      - name: "Save the go cache"\n        if: )"[^"\n]*"', r'\1"always()"', t, count=1), P_CACHE_SAVE),
+    ("a save before make all", save_moved_before_final, P_CACHE_SAVE),
+    ("the saves dropped though asked for", lambda t: t.replace(cache_block(t, SAVE_GO), "", 1), P_CACHE_SAVE),
+    ("a step after the saves", step_after_saves, P_CACHE_SAVE),
+    ("a restore failing the job on a miss", lambda t: re.sub(r'(          restore-keys: "[^"\n]*"\n)', r'\1          fail-on-cache-miss: "true"\n', t, count=1), P_CACHE_RESTORE),
+    ("a restore with an extra path", lambda t: t.replace("            ~/go/pkg/mod\n", "            ~/go/pkg/mod\n            ./node_modules\n", 1), P_CACHE_RESTORE),
+    ("a restore key built on github.head_ref", lambda t: t.replace("${{ runner.os }}", "${{ github.head_ref }}", 1), P_CACHE_RESTORE),
+    ("a restore key built on the pull request's head", lambda t: t.replace("${{ runner.os }}", "${{ github.event.pull_request.head.sha }}", 1), P_CACHE_RESTORE),
+    ("a restore-keys prefix widened to anything", lambda t: re.sub(r'restore-keys: "[^"\n]*"', 'restore-keys: "go-"', t, count=1), P_CACHE_RESTORE),
+    ("a restore under no condition", lambda t: t.replace(RESTORE_GO + "        if: ", RESTORE_GO + "        x-if: ", 1), P_CACHE_RESTORE),
+    ("a restore moved after the toolchain", lambda t: t.replace(cache_block(t, RESTORE_GO), "", 1).replace(
+        "      - if: steps.targets.outputs.filled == 'true'\n        name: Leave the harness",
+        cache_block(t, RESTORE_GO) + "      - if: steps.targets.outputs.filled == 'true'\n        name: Leave the harness", 1), P_CACHE_RESTORE),
+    ("the combined actions/cache in place of restore", lambda t: t.replace("actions/cache/restore@", "actions/cache@", 1), P_CACHE_RESTORE),
+    ("the combined actions/cache in place of save", lambda t: t.replace("actions/cache/save@", "actions/cache@", 1), P_CACHE_SAVE),
+    ("a restore pinned to another SHA", lambda t: t.replace("actions/cache/restore@" + CACHE_SHA, "actions/cache/restore@" + "a" * 40, 1), P_CACHE_RESTORE),
+    ("a restore pinned by tag", lambda t: t.replace("actions/cache/restore@" + CACHE_SHA + " # " + CACHE_TAG, "actions/cache/restore@" + CACHE_TAG, 1), P_PINNED),
+    ("a restore without its tag comment", lambda t: t.replace("actions/cache/restore@" + CACHE_SHA + " # " + CACHE_TAG, "actions/cache/restore@" + CACHE_SHA, 1), P_CACHE_PIN),
+    ("a cache step in the harness job", cache_in(HARNESS_RUN), P_CACHE_ELSEWHERE),
+    ("a cache step in the flake job", lambda t: t.replace(FLAKE_TAIL, cache_block(t, RESTORE_GO) + FLAKE_TAIL, 1), P_CACHE_ELSEWHERE),
+    ("a cache step in the action pins job", cache_in("      - run: bash .github/scripts/verify-action-pins.test.sh\n"), P_CACHE_ELSEWHERE),
+    ("permissions widened to actions: write", lambda t: t.replace("permissions:\n  contents: read\n", "permissions:\n  contents: read\n  actions: write\n", 1), P_PERMISSIONS),
+)
+for shape, (cfg, case_pins) in CACHE_CASES.items():
+    for name, mutate, want in CACHE_MUTANTS:
+        text = CACHE_TEXT[shape]
+        out_text = mutate(text) if text else ""
+        out = TMP / ("cache-m-%s.yml" % re.sub(r"\W+", "-", shape + " " + name))
+        out.write_text(out_text)
+        problems = gate_problems(out, case_pins, switches_of(cfg), project=cfg) if text else []
+        check(out_text != text and any(want in pr for pr in problems),
+              "gate.cache, %s, with %s, reports %r (%s)" % (shape, name, want, "; ".join(problems) or "passed"))
+for shape in ("sharded", "shard profiles"):
+    cfg, case_pins = CACHE_CASES[shape]
+    text = CACHE_TEXT[shape]
+    for name, old, new, want in (
+            ("a restore reading the matrix in its path", "            ~/go/pkg/mod\n", "            ~/go/${{ matrix.shard }}\n", P_SHARD_IF),
+            ("a save keyed on the shard dropped", "-${{ matrix.shard }}-", "-", P_CACHE_SAVE)):
+        if name.startswith("a save"):
+            at = text.index(SAVE_GO)
+            out_text = text[:at] + text[at:].replace(old, new, 1)
+        else:
+            out_text = text.replace(old, new, 1)
+        out = TMP / ("cache-ms-%s.yml" % re.sub(r"\W+", "-", shape + " " + name))
+        out.write_text(out_text)
+        problems = gate_problems(out, case_pins, switches_of(cfg), project=cfg)
+        check(out_text != text and any(want in pr for pr in problems),
+              "gate.cache, %s, with %s, reports %r (%s)" % (shape, name, want, "; ".join(problems) or "passed"))
+# A key reading the shard without shards: the renderer refuses it; a hand-written one is refused here too.
+cfg, case_pins = CACHE_CASES["unsharded"]
+text = CACHE_TEXT["unsharded"].replace("go-${{ runner.os }}-", "go-${{ runner.os }}-${{ matrix.shard }}-")
+out = TMP / "cache-unsharded-shard-key.yml"
+out.write_text(text)
+problems = gate_problems(out, case_pins, switches_of(cfg), project=cfg)
+check(any(P_SHARD_IF in pr for pr in problems) and any(P_CACHE_RESTORE in pr for pr in problems),
+      "gate.cache, unsharded, a key reading matrix.shard reports the matrix read and the restore (%s)" % ("; ".join(problems) or "passed"))
+# Without gate.cache, nothing may follow the final run, cache or not (must remain allowed: the plain renders).
+check(not gate_problems(mutant("no-cache-plain", "\n", "\n", 0)), "no gate.cache: the plain render passes (must remain allowed)")
+problems = gate_problems(mutant("no-cache-after-final", GATE_TAIL, GATE_TAIL + "      - run: echo after\n"))
+check(any(P_CACHE_SAVE in pr for pr in problems), "no gate.cache: a step after make all reports %r (%s)" % (P_CACHE_SAVE, "; ".join(problems) or "passed"))
+
+print("gate.cache: every action of a cache render is pinned, its tag resolving to its SHA (verify-action-pins.sh, offline)")
+PIN_VERIFIER = ROOT / ".github/scripts/verify-action-pins.sh"
+pin_stub = TMP / "pin-resolver"
+checkout_sha = re.search(r"actions/checkout@([0-9a-f]{40}) # (\S+)", GATE_TEXT)
+node_sha = json.loads(NODE_FIXTURE.read_text())["toolchain"]["profiles"]["base"][0]
+pin_stub.write_text("#!/usr/bin/env bash\ncase \"$1\" in\n"
+                    "  repos/actions/cache/git/ref/tags/%s) echo \"commit %s\" ;;\n" % (CACHE_TAG, CACHE_SHA)
+                    + "  repos/actions/checkout/git/ref/tags/%s) echo \"commit %s\" ;;\n" % (checkout_sha.group(2), checkout_sha.group(1))
+                    + "  repos/actions/setup-node/git/ref/tags/%s) echo \"commit %s\" ;;\n" % (node_sha["tag"], node_sha["sha"])
+                    + "  *) echo \"gh: Not Found (HTTP 404)\"; exit 1 ;;\nesac\n")
+pin_stub.chmod(0o755)
+def verify_pins(text, name):
+    out = TMP / ("pins-%s.yml" % name)
+    out.write_text(text)
+    env = dict(os.environ, PIN_RESOLVER=str(pin_stub), PIN_PROJECT_JSON=str(TMP / "no-project.json"))
+    return subprocess.run(["bash", str(PIN_VERIFIER), "--require-resolution", str(out)], env=env, capture_output=True, text=True)
+for shape in ("unsharded", "sharded"):
+    text = CACHE_TEXT[shape]
+    res = verify_pins(text, shape)
+    check(res.returncode == 0 and text.count("actions/cache/") > 0,
+          "gate.cache, %s: verify-action-pins.sh --require-resolution passes the render (exit %d %s)" % (shape, res.returncode, res.stdout.strip()[-200:]))
+    for name, old, new in (("restore pinned to another SHA", "actions/cache/restore@" + CACHE_SHA, "actions/cache/restore@" + "a" * 40),
+                           ("save pinned by tag alone", "actions/cache/save@" + CACHE_SHA + " # " + CACHE_TAG, "actions/cache/save@" + CACHE_TAG)):
+        res = verify_pins(text.replace(old, new, 1), re.sub(r"\W+", "-", shape + " " + name))
+        check(res.returncode != 0, "gate.cache, %s: the verifier refuses a %s (exit %d)" % (shape, name, res.returncode))
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

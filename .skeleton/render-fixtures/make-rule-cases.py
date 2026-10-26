@@ -638,6 +638,84 @@ gt_add("skip-paths-mk-root", PROTECTED % "skeleton.mk", gt(skip_paths=["skeleton
 gt_add("skip-paths-nested-makefile", PROTECTED % "makefile", gt(skip_paths=["web/makefile"]), gt(skip_paths=["web/**"]))
 gt_add("skip-paths-nested-mk", PROTECTED % "*.mk", gt(skip_paths=["docs/*.mk"]), gt(skip_paths=["docs/*.md"]))
 gt_add("skip-paths-mk-dir", PROTECTED % "rules.MK", gt(skip_paths=["rules.MK/**"]), gt(skip_paths=["rules.mkd/**"]))
+# cache: restore-only toolchain caches, a closed key grammar and a closed list of home cache directories (render_cache.py).
+CA = "gate.cache"
+CA0 = CA + "[0]"
+GO_CACHE = {"name": "go", "paths": ["~/go/pkg/mod", "~/.cache/go-build"], "key": "go-{os}-{hash:**/go.sum}"}
+def gc(*entries, **top):
+    c = gt(cache=list(entries))
+    c.update(top)
+    return c
+def ce(**kw):
+    e = dict(GO_CACHE)
+    e.update(kw)
+    return e
+def ce_without(key):
+    return {k: v for k, v in GO_CACHE.items() if k != key}
+NPM = ce(name="npm", paths=["~/.npm"], key="npm-{os}")
+PIP = ce(name="pip", paths=["~/.cache/pip"], key="pip-{os}")
+UV = ce(name="uv", paths=["~/.cache/uv"], key="uv-{os}")
+CACHE_DIR_RULE = "is not a cache directory the gate may restore"
+TOKEN_RULE = "is not a key token: {os}, {shard} or {hash:<glob>}"
+gt_add("cache-not-list", CA + ": must be a list", gt(cache=GO_CACHE), gc(GO_CACHE))
+gt_add("cache-null", CA + ": must be a list", gt(cache=None), gt(cache=[]))
+gt_add("cache-entry-not-object", CA0 + ": must be an object", gc("go"), gc(GO_CACHE))
+gt_add("cache-entry-unknown-key", CA0 + ": unknown key `restore_keys`", gc(ce(restore_keys=["go-"])), gc(GO_CACHE))
+gt_add("cache-entry-empty", CA0 + ": `name` is required", gc({}), gc(GO_CACHE))
+for missing in ("name", "paths", "key"):
+    gt_add("cache-%s-missing" % missing, CA0 + ": `%s` is required" % missing, gc(ce_without(missing)), gc(GO_CACHE))
+gt_add("cache-too-many", CA + ": holds 5 entries, more than the 4 a gate may restore (MAX_CACHE_ENTRIES)",
+       gc(GO_CACHE, NPM, PIP, UV, ce(name="cargo", paths=["~/.cargo/registry"], key="cargo-{os}")), gc(GO_CACHE, NPM, PIP, UV))
+gt_add("cache-name-not-string", CA0 + ".name: must be a string", gc(ce(name=1)), gc(ce(name="go1")))
+gt_add("cache-name-uppercase", CA0 + ".name: 'Go' must match [a-z0-9][a-z0-9-]{0,29}", gc(ce(name="Go")), gc(ce(name="go-1")))
+gt_add("cache-name-duplicate", "gate.cache[1].name: `go` is already the name of gate.cache[0]",
+       gc(GO_CACHE, ce(name="go", paths=["~/.npm"], key="npm-{os}")), gc(GO_CACHE, NPM))
+gt_add("cache-paths-not-list", CA0 + ".paths: must be a list", gc(ce(paths="~/go/pkg/mod")), gc(ce(paths=["~/go/pkg/mod"])))
+gt_add("cache-paths-empty", CA0 + ".paths: must hold at least one path", gc(ce(paths=[])), gc(ce(paths=["~/go/pkg/mod"])))
+gt_add("cache-path-not-string", CA0 + ".paths[0]: must be a string", gc(ce(paths=[1])), gc(ce(paths=["~/.npm"])))
+for rule, bad, near in (("workspace", "node_modules", "~/.npm"), ("dot", ".", "~/.cache/pip"), ("dotdot", "~/../etc", "~/.cache/uv"),
+                        ("absolute", "/home/runner/.npm", "~/.npm"), ("glob", "~/.cache/*", "~/.cache/go-build"),
+                        ("cargo-bin", "~/.cargo/bin", "~/.cargo/registry"), ("go-bin", "~/go/bin", "~/go/pkg/mod"),
+                        ("trailing-slash", "~/.npm/", "~/.npm"), ("home", "~", "~/.m2/repository"),
+                        ("workspace-var", "$GITHUB_WORKSPACE/.cache", "~/.gradle/caches")):
+    gt_add("cache-path-" + rule, CA0 + ".paths[0]: `%s` %s" % (bad, CACHE_DIR_RULE), gc(ce(paths=[bad])), gc(ce(paths=[near])))
+gt_add("cache-path-duplicate", CA0 + ".paths[1]: `~/.npm` is already listed at gate.cache[0].paths[0]",
+       gc(ce(paths=["~/.npm", "~/.npm"])), gc(ce(paths=["~/.npm", "~/.cache/yarn"])))
+gt_add("cache-path-in-two-entries", "gate.cache[1].paths[0]: `~/go/pkg/mod` is already listed at gate.cache[0].paths[0]",
+       gc(GO_CACHE, ce(name="mod", paths=["~/go/pkg/mod"], key="mod-{os}")), gc(ce(paths=["~/.cache/go-build"]), ce(name="mod", paths=["~/go/pkg/mod"], key="mod-{os}")))
+gt_add("cache-key-not-string", CA0 + ".key: must be a string", gc(ce(key=["go"])), gc(ce(key="go")))
+gt_add("cache-key-empty", CA0 + ".key: must not be empty", gc(ce(key="")), gc(ce(key="g")))
+gt_add("cache-key-expression", CA0 + ".key: `${{` is refused", gc(ce(key="go-${{ github.head_ref }}")), gc(ce(key="go-{os}")))
+gt_add("cache-key-dollar", CA0 + ".key: `$` is refused", gc(ce(key="go-$HOME")), gc(ce(key="go-HOME")))
+gt_add("cache-key-unknown-token", CA0 + ".key: `{date}` " + TOKEN_RULE, gc(ce(key="go-{date}")), gc(ce(key="go-{os}")))
+gt_add("cache-key-head-ref-token", CA0 + ".key: `{github.head_ref}` " + TOKEN_RULE, gc(ce(key="go-{github.head_ref}")), gc(ce(key="go-{os}")))
+gt_add("cache-key-token-case", CA0 + ".key: `{OS}` " + TOKEN_RULE, gc(ce(key="go-{OS}")), gc(ce(key="go-OS-{os}")))
+gt_add("cache-key-shard-without-shards", CA0 + ".key: `{shard}` needs `shards`", gc(ce(key="go-{shard}")),
+       dict(gc(ce(key="go-{shard}")), shards=[shard("a", "lint"), shard("b", "types")]))
+gt_add("cache-key-space", CA0 + ".key: `' '` is refused", gc(ce(key="go {os}")), gc(ce(key="go-{os}")))
+gt_add("cache-key-quote", CA0 + ".key: `'` is refused", gc(ce(key="go-'x'")), gc(ce(key="go-x")))
+gt_add("cache-key-close-brace", CA0 + ".key: `}` is refused", gc(ce(key="go-}")), gc(ce(key="go-{os}")))
+gt_add("cache-key-unclosed", CA0 + ".key: an unclosed `{`", gc(ce(key="go-{os")), gc(ce(key="go-{os}")))
+gt_add("cache-key-opens-with-token", CA0 + ".key: must open with a letter or digit", gc(ce(key="{os}-go")), gc(ce(key="go-{os}")))
+gt_add("cache-key-opens-with-dot", CA0 + ".key: must open with a letter or digit", gc(ce(key=".go")), gc(ce(key="go.")))
+gt_add("cache-key-too-long", CA0 + ".key: is longer than 128 characters", gc(ce(key="g" * 129)), gc(ce(key="g" * 128)))
+gt_add("cache-key-too-many-hashes", CA0 + ".key: holds 5 {hash:<glob>} tokens, more than the 4",
+       gc(ce(key="go" + "-{hash:a%d}" % 0 + "".join("-{hash:a%d}" % i for i in range(1, 5)))),
+       gc(ce(key="go" + "".join("-{hash:a%d}" % i for i in range(4)))))
+gt_add("cache-key-duplicate", "gate.cache[1].key: `go-{os}` is already the key of gate.cache[0]",
+       gc(ce(key="go-{os}"), ce(name="npm", paths=["~/.npm"], key="go-{os}")), gc(ce(key="go-{os}"), ce(name="npm", paths=["~/.npm"], key="npm-{os}")))
+for rule, glob, why, near in (("hash-empty", "", "holds an empty glob", "go.sum"),
+                              ("hash-quote", "go'.sum", "`'` is refused", "go.sum"),
+                              ("hash-backslash", "go\\x.sum", "`\\` is refused", "go/x.sum"),
+                              ("hash-brace", "go{.sum", "`{` is refused", "go.sum"),
+                              ("hash-absolute", "/etc/passwd", "is absolute", "etc/passwd"),
+                              ("hash-dotdot", "../go.sum", "holds a `.` or `..` segment", "a..b/go.sum"),
+                              ("hash-dot", "./go.sum", "holds a `.` or `..` segment", ".go/go.sum"),
+                              ("hash-empty-segment", "api//go.sum", "holds an empty segment", "api/go.sum"),
+                              ("hash-partial-double-star", "a**/go.sum", "`**` stands alone", "a*/go.sum"),
+                              ("hash-too-long", "a" * 65, "is longer than 64 characters", "a" * 64)):
+    gt_add("cache-key-" + rule, CA0 + ".key: the glob of `{hash:%s}` %s" % (glob, why),
+           gc(ce(key="go-{hash:%s}" % glob)), gc(ce(key="go-{hash:%s}" % near)))
 
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):

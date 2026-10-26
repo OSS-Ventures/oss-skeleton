@@ -259,6 +259,10 @@ A third setting, `skip_paths`, empty by default, a list of anchored globs, skips
 matches one; a push, another base, a protected path (`.github/`, `.skeleton/`,
 `.maestro.yml`, a make file), a path outside printable ASCII or anything its
 decision step cannot prove runs the gate.
+A fourth, `cache`, empty by default, restores toolchain caches (home cache
+directories only, a closed key grammar) in that job on every run, and saves
+them only on a push to `main` after `make all` passed: a pull request's run
+never writes one (`docs/sync.md` § Restoring a toolchain cache in the gate).
 Why each is safe for a required check: `docs/sync.md` § Cheaper pull request
 runs.
 
