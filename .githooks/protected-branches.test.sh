@@ -144,6 +144,26 @@ else
     echo "  FAIL a project with no lock was checked off the manifest fallback: $(tr '\n' ' ' <<<"$out")"
     fail=$((fail + 1))
 fi
+# A lockless tree whose origin is the skeleton is the skeleton: the check runs,
+# and catches the pre-push that lost its x bit above.
+git -C "$MODES" init -q && git -C "$MODES" remote add origin https://github.com/OSS-Ventures/oss-skeleton
+out=$(exec_bit_checks "$MODES")
+if grep -q "^  FAIL .githooks/pre-push is not executable" <<<"$out" && ! grep -q "^  skip" <<<"$out"; then
+    echo "  ok   a lockless tree whose origin is the skeleton runs the x-bit check, never skips it"
+    pass=$((pass + 1))
+else
+    echo "  FAIL a lockless skeleton tree did not run the x-bit check: $(tr '\n' ' ' <<<"$out")"
+    fail=$((fail + 1))
+fi
+git -C "$MODES" remote set-url origin https://github.com/someone/other-project
+out=$(exec_bit_checks "$MODES")
+if grep -q "^  skip .*first sync writes it" <<<"$out" && ! grep -qE "^  (ok|FAIL)" <<<"$out"; then
+    echo "  ok   …while a lockless tree with another origin still skips (must remain)"
+    pass=$((pass + 1))
+else
+    echo "  FAIL a lockless tree with another origin was checked: $(tr '\n' ' ' <<<"$out")"
+    fail=$((fail + 1))
+fi
 
 echo "push guard (refs on stdin):"
 check_stdin 1 "push to main blocked"          "refs/heads/x sha refs/heads/main sha"    "$PRE_PUSH"

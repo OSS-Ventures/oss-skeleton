@@ -745,6 +745,15 @@ rm "$OWNP/.skeleton/lock"
 out=$(suite_coverage "$OWNP")
 check "a project with no lock is skipped, uncounted, never failed on its own suite" \
     'grep -q "^  skip .*first sync writes it" <<<"$out" && ! grep -qE "^  (ok|FAIL)" <<<"$out"'
+# A lockless tree whose origin is the skeleton is the skeleton: the check runs.
+git -C "$OWNP" init -q && git -C "$OWNP" remote add origin https://github.com/OSS-Ventures/oss-skeleton
+out=$(suite_coverage "$OWNP")
+check "a lockless tree whose origin is the skeleton runs the check, never skips it" \
+    'grep -qE "^  (ok|FAIL) HARNESS_SUITES lists" <<<"$out" && ! grep -q "^  skip" <<<"$out"'
+git -C "$OWNP" remote set-url origin https://github.com/someone/other-project
+out=$(suite_coverage "$OWNP")
+check "…while a lockless tree with another origin still skips (must remain)" \
+    'grep -q "^  skip .*first sync writes it" <<<"$out" && ! grep -qE "^  (ok|FAIL)" <<<"$out"'
 # The launcher is stood in for by a counter: it prints each argument it is given.
 mkdir -p "$TMP/launch"
 printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done\n' > "$TMP/launch/count"

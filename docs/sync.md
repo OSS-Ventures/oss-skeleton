@@ -915,8 +915,15 @@ fixture of its own, passes what `sync --check` passes (the project's
 names, or checks the skeleton's own shipped file
 only where `.github/scripts/is-skeleton` says the tree is the skeleton. A
 project's own file beside the owned ones, a suite under `.github/scripts/` or a
-helper in `.githooks/`, is its own business. The narrowing needs the lock:
-without one, `owned-files` falls back to the manifest's owned directories,
-which hold the project's own files too, so a project with no lock skips those
-checks (`skeleton-mk.test.sh`'s suite list, `protected-branches.test.sh`'s x
-bit) with a `skip` line until its first sync writes the lock.
+helper in `.githooks/`, is its own business.
+
+The narrowing needs the lock. With `.skeleton/lock`, the scans of owned files
+narrow to the lock's list. Without one — a template copy before its first
+sync, which is supported — `.github/scripts/owned-files` falls back to the
+manifest's directory entries, and those include any file the project tracked
+inside an owned directory. There `skeleton-mk.test.sh`'s suite list and
+`protected-branches.test.sh`'s x-bit check skip, each with a printed `skip`
+line, but `ruff-check` and `pipefail-pipes` still scan those files, so a
+project script under `.github/scripts/` can fail them until the first sync
+writes the lock. Sync, or write the lock, before adding project files beside
+owned ones.
