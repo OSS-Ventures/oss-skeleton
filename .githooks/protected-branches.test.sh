@@ -49,9 +49,9 @@ echo "executable bit (every skeleton hook in .githooks/):"
 # fresh clone and in CI, where nothing has wired it yet.
 #
 # hook_scope <root>: all (the skeleton), owned (a project with a .skeleton/lock),
-# none (a project with no lock: owned-files would fall back to the manifest's
-# `.githooks/` directory, which holds the project's own files too, so the x-bit
-# check is skipped until the first sync writes the lock).
+# none (a project with no lock: owned-files refuses, since nothing tells the skeleton's
+# hooks from the project's own, so the x-bit check is skipped until the first sync
+# writes the lock).
 hook_scope() {
     if bash "$ROOT/.github/scripts/is-skeleton" "$1"; then echo all
     elif [ -f "$1/.skeleton/lock" ]; then echo owned

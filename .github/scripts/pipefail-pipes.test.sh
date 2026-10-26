@@ -249,8 +249,13 @@ check "with a lock, the scripts it lists are checked and a project script in an 
 
 # This repository's own owned scripts.
 out=$(python3 "$HERE/pipefail-pipes" 2>&1); rc=$?
-check "this repository's owned pipefail scripts feed no early-exit reader by a pipe" '[ "$rc" = 0 ]'
-[ "$rc" = 0 ] || printf '%s\n' "$out"
+if grep -q '^  skip ' <<<"$out"; then
+    # A project with no lock yet: pipefail-pipes skipped aloud and checked nothing.
+    echo "  skip this checkout's own scripts: $(grep -m1 '^  skip ' <<<"$out" | sed 's/^  skip //')"
+else
+    check "this repository's owned pipefail scripts feed no early-exit reader by a pipe" '[ "$rc" = 0 ]'
+    [ "$rc" = 0 ] || printf '%s\n' "$out"
+fi
 
 echo "pipefail-pipes: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
