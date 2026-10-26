@@ -1464,7 +1464,6 @@ def switched_mutant(shape, label, name, old, new):
 
 GROUP = SPLIT_CONCURRENCY["group"]
 PLAIN_GROUP = SUPERSEDED_CONCURRENCY["group"]
-SUFFIX = "github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || ''"
 CANCEL = SUPERSEDED_CONCURRENCY["cancel-in-progress"]
 LEG_IF_LINE = "    if: " + DRAFT_SKIP_IF + "\n"
 TYPES_LINE = "    types: [opened, synchronize, reopened, ready_for_review]\n"

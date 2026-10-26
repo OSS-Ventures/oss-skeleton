@@ -283,11 +283,15 @@ draft as on anything else.
   **The price**: a push whose payload already says ready no longer cancels a
   `ready_for_review` run in progress, so a second full run happens when that
   push lands while the first runs.
-  **A residual it does not solve**: a consumer's merge queue that keeps only the
-  highest check-run id per check name can still read the `skipped` of a
-  draft-era run that started after an earlier real run over that real run.
-  The safe use is to mark a pull request ready only after its last push, and
-  never to re-run a run from the draft era.
+  **A residual it does not solve**: a reader that keeps only the highest
+  check-run id per check name (a consumer's merge queue does; whether GitHub's
+  own required-check evaluation does too is not verified here) can still read
+  the `skipped` of a draft-era run that started after an earlier real run over
+  that real run. It exists with `skip_draft_gate` alone too. A push to a draft
+  followed seconds later by "Ready for review" is exactly the sequence that
+  triggers it: mark a pull request ready only once the draft-era run of its
+  last push has appeared (or finished), and never re-run a run from the draft
+  era.
 - **The sharded aggregator** (still named `make all`, the one required check)
   runs under `always()` either way. It reads the legs' result and a draft flag,
   `${{ github.event_name == 'pull_request' && github.event.pull_request.draft
