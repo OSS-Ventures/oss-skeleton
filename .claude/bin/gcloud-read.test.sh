@@ -23,17 +23,22 @@ STUBDIR="$TMP/stub-bin"; mkdir -p "$STUBDIR"
 cat > "$STUBDIR/gcloud" <<'STUB'
 #!/bin/bash
 for a in "$@"; do printf '%s\n' "$a"; done >> "$STUB_ARGV"
+# What gcloud would read from its environment: every CLOUDSDK_* variable, and HOME.
+env | grep -E '^(CLOUDSDK_|HOME=)' | sort > "$STUB_ENV"
 echo "stub gcloud ran"
 STUB
 chmod +x "$STUBDIR/gcloud"
 
-# run <root> <args...>: status in $rc, output in $out, the stub's argv log in $argv.
+# run <root> <args...>: status in $rc, output in $out, the stub's argv log in $argv,
+# its CLOUDSDK_* and HOME environment in $genv. INHERIT: `NAME=value` words the
+# caller's shell already holds when it runs the wrapper.
+INHERIT=()
 run() {
     local name=$1; shift
-    STUB_ARGV="$TMP/argv"; : > "$STUB_ARGV"
-    out=$(cd "$TMP" && env PATH="$STUBDIR:$PATH" STUB_ARGV="$STUB_ARGV" \
-            bash "$TMP/$name/.claude/bin/gcloud-read" "$@" 2>&1); rc=$?
-    argv=$(cat "$STUB_ARGV")
+    STUB_ARGV="$TMP/argv"; : > "$STUB_ARGV"; STUB_ENV="$TMP/env"; : > "$STUB_ENV"
+    out=$(cd "$TMP" && env PATH="$STUBDIR:$PATH" STUB_ARGV="$STUB_ARGV" STUB_ENV="$STUB_ENV" \
+            ${INHERIT[@]+"${INHERIT[@]}"} bash "$TMP/$name/.claude/bin/gcloud-read" "$@" 2>&1); rc=$?
+    argv=$(cat "$STUB_ARGV"); genv=$(cat "$STUB_ENV")
 }
 
 ok()   { echo "  ok   $1"; PASS=$((PASS + 1)); }
@@ -57,10 +62,23 @@ refused_in() {
 }
 refused() { refused_in main "$@"; }
 
+# allowed_plain <label> <args...>: exit 0, and gcloud received <args...> followed by
+# the one --format the wrapper pins for a form whose full resource leaks: a table of
+# names and states, never a field that holds env values, substitutions or headers.
+allowed_plain() {
+    local label=$1; shift
+    run main "$@"
+    local head last
+    head=$(sed '$d' <<<"$argv"); last=$(sed -n '$p' <<<"$argv")
+    if [ "$rc" -eq 0 ] && [ "$head" = "$(printf '%s\n' "$@")" ] && [[ $last == --format=table\(* ]] \
+        && ! grep -iE 'env|substitution|annotation|spec|header|metadata\.items|masterauth|httptarget' <<<"${last#--format=}" >/dev/null
+    then ok "$label"; else bad "$label"; fi
+}
+
 echo "gcloud-read: allowed shapes reach gcloud with exactly their argv"
 allowed "logging read with a filter and options" logging read 'severity>=ERROR AND resource.type="cloud_run_revision"' --freshness=1d --limit=50 --format=json
 allowed "logging read, options spelled --opt value" logging read --freshness 2h --limit 10 --order desc --project my-proj
-allowed "a list" run services list --region=europe-west1 --project=my-proj
+allowed_plain "a list whose full resource leaks: the wrapper pins a projection" run services list --region=europe-west1 --project=my-proj
 allowed "a describe with a resource id" sql instances describe main-db --project=my-proj
 allowed "a list with a positional path" artifacts docker images list europe-west1-docker.pkg.dev/my-proj/repo --limit=5
 allowed "a list with a filter and a format" compute firewall-rules list '--filter=network:default' '--format=table(name, sourceRanges.list())'
@@ -68,7 +86,7 @@ allowed "a describe with --zone" compute disks list --zone=europe-west1-b
 allowed "a projects describe" projects describe my-proj
 allowed "a describe with --location" pubsub subscriptions describe sub-1 --project=my-proj
 allowed "storage objects list with a gs:// path" storage objects list gs://bucket/prefix/
-allowed "run revisions list in its default format (must remain allowed)" run revisions list --region=europe-west1
+allowed_plain "run revisions list under its pinned projection (must remain allowed)" run revisions list --region=europe-west1
 
 echo "gcloud-read: groups that leak are refused, naming why"
 refused "secrets" "secret" secrets versions access latest --secret=x
@@ -87,6 +105,41 @@ refused "app describe" "environment variable" app describe
 refused "a list whose full resource prints env values refuses --format" "environment variable" run services list --format=json
 refused "  …in either spelling" "environment variable" run services list --format json
 refused "alpha" "pre-release" alpha run services list
+
+echo "gcloud-read: a plain form's hidden fields stay hidden from --filter and from the format configuration"
+refused "--filter on a plain form is an oracle over the hidden fields" "--filter" run services list '--filter=spec.template.spec.containers[0].env.value:abc*'
+refused "  …on scheduler jobs list too" "--filter" scheduler jobs list --filter=name:x
+refused "  …and on compute instances list" "--filter" compute instances list --filter=name:x
+INHERIT=(CLOUDSDK_CORE_FORMAT=json)
+allowed_plain "an inherited CLOUDSDK_CORE_FORMAT cannot replace the pinned projection" run services list
+if ! grep '^CLOUDSDK_CORE_FORMAT=' <<<"$genv" >/dev/null; then ok "  …and gcloud never sees it"; else bad "  …and gcloud never sees it"; fi
+INHERIT=()
+allowed_plain "builds list runs under its projection" builds list --limit=5
+allowed_plain "builds triggers list runs under its projection" builds triggers list
+refused "builds list cannot print step env" "environment" builds list '--format=value(steps.env)'
+refused "builds triggers list cannot print substitutions" "environment" builds triggers list '--format=json(substitutions)'
+refused "builds describe prints step env and substitutions" "substitution" builds describe 1234-abcd
+refused "builds triggers describe prints substitutions" "substitution" builds triggers describe trig
+refused "tasks queues describe prints the headers it sends" "headers" tasks queues describe q --location=europe-west1
+allowed_plain "tasks queues list runs under its projection" tasks queues list --location=europe-west1
+
+echo "gcloud-read: CLOUDSDK_* variables that pick identity, configuration, format or proxy never reach gcloud"
+INHERIT=(CLOUDSDK_CORE_ACCOUNT=a@b.c CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT=sa@p.iam.gserviceaccount.com
+         CLOUDSDK_AUTH_ACCESS_TOKEN_FILE=/nonexistent/t CLOUDSDK_CONFIG=/nonexistent/cfg CLOUDSDK_ACTIVE_CONFIG_NAME=prod
+         CLOUDSDK_PROXY_ADDRESS=proxy.example CLOUDSDK_CORE_LOG_HTTP=true CLOUDSDK_CORE_PROJECT=my-proj HOME=/home/someone)
+allowed "a non-plain form runs with the inherited environment scrubbed" projects describe my-proj
+if [ "$genv" = "$(printf '%s\n' CLOUDSDK_CORE_PROJECT=my-proj HOME=/home/someone)" ]; then
+    ok "  …gcloud sees CLOUDSDK_CORE_PROJECT and HOME, and none of the others (must remain allowed)"
+else bad "  …gcloud sees CLOUDSDK_CORE_PROJECT and HOME, and none of the others (must remain allowed) [env: $(tr '\n' ' ' <<<"$genv")]"; fi
+INHERIT=()
+
+echo "gcloud-read: firestore databases describe takes no positional, and --database"
+allowed "firestore databases describe with no positional" firestore databases describe --project=my-proj
+allowed "  …with --database=(default)" firestore databases describe '--database=(default)'
+allowed "  …with a named database, space spelling" firestore databases describe --database named-db
+refused "  …with a positional" "no positional" firestore databases describe mydb
+refused "--database on another form" "not in the allowed set" sql instances describe main-db --database=x
+refused "a malformed --database" "--database" firestore databases describe '--database=Bad_Name'
 refused "beta" "pre-release" beta compute instances list
 
 echo "gcloud-read: identity options and unknown options are refused"

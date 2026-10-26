@@ -285,10 +285,34 @@ is an allowlist instead, and what it refuses it refuses before gcloud starts.
   `--filter`, `--region`, `--location`, `--zone` and `--order`, each at most
   once, as `--opt=value` or `--opt value`, each value matching its own pattern
   and never starting with `-`. `--zone` joins the set because a zonal
-  `describe` or `list` cannot be read without it.
+  `describe` or `list` cannot be read without it. One form takes one more:
+  `firestore databases describe` takes no positional and selects the database
+  with `--database` (`(default)` included).
 
 The argv reaches gcloud unchanged and never through a shell, so what was checked
-is what gcloud parses. gcloud is the first one on `PATH`.
+is what gcloud parses. gcloud is the first one on `PATH`. Two things change on
+the way:
+
+- **A pinned form gets its projection.** The `list` forms whose full resource
+  holds environment variable values, build substitutions, headers, node metadata
+  or credentials (Cloud Run services, revisions, jobs and executions, functions,
+  compute instances, GKE clusters and node pools, scheduler jobs, task queues,
+  builds and build triggers) run under a table of names and states that the
+  wrapper appends as the last `--format`. gcloud takes a command-line format over
+  the `core/format` property of the active configuration and over
+  `CLOUDSDK_CORE_FORMAT`, so neither can bring the full resource back. `--format`
+  and `--filter` are refused on these forms: a filter over the hidden fields,
+  `--filter='…env.value:abc*'`, answers yes or no about their values, and enough
+  of those rebuild one.
+- **The `CLOUDSDK_*` environment is scrubbed.** Every exported `CLOUDSDK_*`
+  variable is unset before gcloud starts except the default project, region and
+  zone (`--project`, `--region` and `--zone` override them anyway),
+  `CLOUDSDK_PYTHON` and `CLOUDSDK_PYTHON_SITEPACKAGES`, which some installs need
+  to start, and `CLOUDSDK_CORE_DISABLE_PROMPTS`. So the account, an impersonated
+  identity, a token or credential file, `CLOUDSDK_CONFIG` and
+  `CLOUDSDK_ACTIVE_CONFIG_NAME`, the format, a proxy and HTTP logging never come
+  from the environment. `HOME` and `PATH` stay. Without `CLOUDSDK_CONFIG`, gcloud
+  reads the configuration under `HOME`, the human's own.
 
 **What it refuses**, each with its reason in the message and a pointer to raw
 gcloud:
@@ -297,9 +321,10 @@ gcloud:
   `iam service-accounts keys`, and `app`;
 - **a describe that prints secrets**: a Cloud Run service, revision, job or
   execution and a function print their environment variable values; an instance
-  its metadata, where startup scripts and keys live; a GKE cluster its master
-  auth; a scheduler job the headers it sends. Their `list` forms run in the
-  default format only, since `--format=json` would print the same resource;
+  or a GKE node pool its metadata, where startup scripts and keys live; a GKE
+  cluster its master auth; a scheduler job, and a task queue's HTTP target, the
+  headers they send; a build and a build trigger their steps' environment and
+  their substitutions. Their `list` forms are the pinned ones above;
 - **pre-release components**: `alpha`, `beta`, `preview`;
 - **identity options**: `--impersonate-service-account`, `--access-token-file`,
   `--credential-file-override`, `--account`, `--configuration`: a read runs as
@@ -326,12 +351,28 @@ and a narrowing file the wrapper refuses.
 
 **The bound.** `logging read` and `describe` are reads of data, and a project's
 logs and resources can make that data sensitive: a request body in a log line, a
-token in a push endpoint's URL. The refusals above are the leaks the skeleton
-knows of, not every one a project can make. The project's narrowing file is its
-lever, and the prompt on raw gcloud stays for everything outside the grammar.
-The environment is the caller's: a variable already set in the human's shell
-(`CLOUDSDK_CORE_ACCOUNT`, say) is theirs, and an assignment typed in front of
-the command is not one the matcher strips, so it prompts.
+token in a push endpoint's URL (`pubsub subscriptions describe`), a database flag
+(`sql instances describe`), a custom metadata field on a storage object. The
+refusals and pins above are the leaks the skeleton knows of, not every one a
+project can make; reviewed and kept as they are: `sql`, `redis` (its auth
+string is a separate command), `artifacts`, `dns`, `services`, `storage`, `iam`
+roles and service accounts, the compute network forms (a backend service's IAP
+client secret is input-only, its digest is what prints), and `firestore`. The
+project's narrowing file is its lever, and the prompt on raw gcloud stays for
+everything outside the grammar. What the scrub cannot reach is the human's gcloud
+configuration under `HOME`: its account, impersonation, proxy and format
+properties apply, the format one beaten by a pinned form's projection. Those are
+the human's own choices, made outside the agent's command line.
+
+**The wrapper's own files are the boundary.** The allow entry matches a path
+relative to the working directory, so an agent with edit rights to the tree it
+runs in (a lot's worktree included) can edit that copy of
+`.claude/bin/gcloud-read` and then run it unprompted, and it can delete
+`.skeleton/gcloud-read-narrow`, which removes every narrowing at once: an absent
+file narrows nothing. That is the same class as `tf-apply`, whose script is
+equally the agent's to edit. What holds it is the review of the diff that
+touches either file, `.skeleton/sync --check` (the wrapper is an owned file), and
+the real boundary above: whoever holds the credentials.
 
 ## What each hook does, and what fails open
 

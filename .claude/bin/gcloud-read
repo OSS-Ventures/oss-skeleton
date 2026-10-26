@@ -20,7 +20,9 @@
 # that impossible.
 #
 # The argv is handed to gcloud unchanged, never through a shell: what the
-# grammar checked is what gcloud parses.
+# grammar checked is what gcloud parses. The one addition is a PINNED form's
+# --format, appended last; the one subtraction is the CLOUDSDK_* environment
+# scrub_cloudsdk_env unsets.
 set -uo pipefail
 
 # Resolved without dirname: nothing outside bash runs before gcloud itself.
@@ -32,9 +34,7 @@ NARROW="$ROOT/$NARROW_REL"
 # --- the grammar, as data -------------------------------------------------------
 #
 # FORMS: every command path gcloud-read runs, groups then verb (list, describe, or
-# logging's read). `plain` after the path: the form runs in gcloud's default
-# format only, because its full resource prints environment variable values or
-# credentials and `--format` would print them.
+# logging's read). PINNED below narrows some of them further.
 read -r -d '' FORMS <<'EOF'
 logging read
 logging logs list
@@ -46,12 +46,12 @@ logging metrics describe
 projects list
 projects describe
 services list
-run services list plain
-run revisions list plain
-run jobs list plain
-run jobs executions list plain
-functions list plain
-compute instances list plain
+run services list
+run revisions list
+run jobs list
+run jobs executions list
+functions list
+compute instances list
 compute zones list
 compute regions list
 compute disks list
@@ -89,11 +89,9 @@ artifacts docker images list
 artifacts docker images describe
 artifacts docker tags list
 builds list
-builds describe
 builds triggers list
-container clusters list plain
+container clusters list
 container node-pools list
-container node-pools describe
 container operations list
 iam roles list
 iam roles describe
@@ -104,12 +102,39 @@ dns managed-zones describe
 dns record-sets list
 redis instances list
 redis instances describe
-scheduler jobs list plain
+scheduler jobs list
 tasks queues list
-tasks queues describe
 firestore databases list
 firestore databases describe
 EOF
+
+# PINNED: the list forms whose full resource prints environment variable values,
+# build substitutions, headers, node metadata or credentials. Each runs under the
+# projection given here, appended as the last --format, which gcloud takes over the
+# core/format property and CLOUDSDK_CORE_FORMAT alike; `--format` and `--filter`
+# are refused on them, since a filter over the hidden fields answers yes or no about
+# their values. Their describe forms are refused outright in REFUSED.
+read -r -d '' PINNED <<'EOF'
+run services list|table(metadata.name,status.url,status.latestReadyRevisionName)
+run revisions list|table(metadata.name,status.conditions[0].status,metadata.creationTimestamp)
+run jobs list|table(metadata.name,status.latestCreatedExecution.name,metadata.creationTimestamp)
+run jobs executions list|table(metadata.name,status.completionTime,status.succeededCount,status.failedCount)
+functions list|table(name,state,updateTime)
+compute instances list|table(name,zone.basename(),machineType.basename(),status)
+container clusters list|table(name,location,currentMasterVersion,status)
+container node-pools list|table(name,config.machineType,version,status)
+scheduler jobs list|table(name.basename(),schedule,state)
+tasks queues list|table(name.basename(),state)
+builds list|table(id,createTime,status)
+builds triggers list|table(name,id,createTime)
+EOF
+
+# FORM_OPTIONS: an option one form takes beyond OPTIONS, with its value's pattern.
+# NO_POSITIONAL: describe forms that select their resource by option, not positional.
+read -r -d '' FORM_OPTIONS <<'EOF'
+firestore databases describe|--database ^[a-z0-9(][a-z0-9)-]{0,62}$
+EOF
+NO_POSITIONAL="firestore databases describe"
 
 # REFUSED: command-word prefixes refused with their reason, so the message says why
 # rather than only "not a read form". Checked before FORMS.
@@ -128,6 +153,10 @@ functions describe|a function prints its environment variable values
 compute instances describe|an instance prints its metadata, where startup scripts and keys live
 container clusters describe|a cluster prints its master auth, which can hold a client key
 scheduler jobs describe|a scheduler job prints the headers it sends, which can carry credentials
+tasks queues describe|a queue prints the headers its HTTP target sends, which can carry credentials
+container node-pools describe|a node pool prints its node metadata, where startup scripts and keys live
+builds describe|a build prints its steps' environment variables and its substitutions
+builds triggers describe|a trigger prints its substitutions and its build steps' environment variables
 alpha|alpha is a pre-release component, outside this closed grammar
 beta|beta is a pre-release component, outside this closed grammar
 preview|preview is a pre-release component, outside this closed grammar
@@ -154,6 +183,10 @@ EOF
 # Options that choose who gcloud runs as: a read must run as the caller, never as
 # an identity the command line picked. Refused by name so the message says so.
 IDENTITY_OPTIONS="--impersonate-service-account --access-token-file --credential-file-override --account --configuration"
+# The CLOUDSDK_* variables gcloud may still see: the default project, region and
+# zone, which --project, --region and --zone override anyway, the interpreter gcloud
+# itself needs on some installs, and prompts off. Every other one is unset.
+CLOUDSDK_KEEP="CLOUDSDK_CORE_PROJECT CLOUDSDK_COMPUTE_REGION CLOUDSDK_COMPUTE_ZONE CLOUDSDK_PYTHON CLOUDSDK_PYTHON_SITEPACKAGES CLOUDSDK_CORE_DISABLE_PROMPTS"
 
 # A plain resource id: a name, a full resource path, a gs:// URL, an image path.
 # logging read's positional is its log filter, held to --filter's pattern instead.
@@ -180,11 +213,10 @@ starts_with_words() {
     [ "$1" = "$2" ] || case "$1" in "$2 "*) return 0 ;; *) return 1 ;; esac
 }
 
-# form_paths: every FORMS path, without its `plain` flag.
-form_paths() {
+form_paths() {  # every FORMS path, blank lines dropped
     local line
     while IFS= read -r line; do
-        [ -n "$line" ] && printf '%s\n' "${line% plain}"
+        [ -n "$line" ] && printf '%s\n' "$line"
     done <<< "$FORMS"
 }
 
@@ -230,21 +262,35 @@ narrowed_away() {  # <path>
 
 # --- parsing ----------------------------------------------------------------------
 
-option_pattern() {  # <name>: prints the value pattern, or fails for an unknown option
-    local name re
+# option_pattern <name>: prints the value pattern, or fails for an option neither
+# OPTIONS nor the matched form's FORM_OPTIONS lists.
+option_pattern() {
+    local name re path spec
     while read -r name re; do
         [ "$name" = "$1" ] && { printf '%s' "$re"; return 0; }
     done <<< "$OPTIONS"
+    while IFS='|' read -r path spec; do
+        [ "$path" = "$FORM_PATH" ] || continue
+        read -r name re <<< "$spec"
+        [ "$name" = "$1" ] && { printf '%s' "$re"; return 0; }
+    done <<< "$FORM_OPTIONS"
     return 1
 }
 
-# match_form <args...>: sets FORM_PATH, FORM_PLAIN and FORM_LEN for the listed form
-# argv starts with, or fails.
+pinned_projection() {  # <path>: prints the form's PINNED projection, or nothing
+    local path projection
+    while IFS='|' read -r path projection; do
+        [ "$path" = "$1" ] && { printf '%s' "$projection"; return 0; }
+    done <<< "$PINNED"
+    return 0
+}
+
+# match_form <args...>: sets FORM_PATH, FORM_PROJECTION and FORM_LEN for the listed
+# form argv starts with, or fails.
 match_form() {
-    local line path n i words
-    while IFS= read -r line; do
-        [ -n "$line" ] || continue
-        path=${line% plain}
+    local path n i words
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
         read -r -a words <<< "$path"
         n=${#words[@]}
         [ "$#" -ge "$n" ] || continue
@@ -254,8 +300,8 @@ match_form() {
             i=$((i + 1))
         done
         [ "$i" -eq "$n" ] || continue
-        FORM_PATH=$path; FORM_LEN=$n; FORM_PLAIN=false
-        [ "$line" = "$path" ] || FORM_PLAIN=true
+        FORM_PATH=$path; FORM_LEN=$n
+        FORM_PROJECTION=$(pinned_projection "$path")
         return 0
     done <<< "$FORMS"
     return 1
@@ -308,13 +354,17 @@ check_rest() {
         option_pattern "$name" >/dev/null || refuse "option '$name' is not in the allowed set"
         case "$seen" in *" $name "*) refuse "$name is given twice" ;; esac
         seen="$seen$name "
-        if [ "$name" = "--format" ] && $FORM_PLAIN; then
-            refuse "'$FORM_PATH' runs in its default format only: its full resource prints environment variable values or credentials"
+        if [ -n "$FORM_PROJECTION" ]; then
+            [ "$name" != "--format" ] || refuse "'$FORM_PATH' runs under its pinned projection only: its full resource prints environment variable values, substitutions or credentials"
+            [ "$name" != "--filter" ] || refuse "--filter is refused on '$FORM_PATH': its full resource holds environment variable values, substitutions or credentials, and a filter over them answers yes or no about their values"
         fi
         check_value "$name" "$value"
     done
-    [ "$verb" != describe ] || [ "$positionals" -eq 1 ] \
-        || refuse "'$FORM_PATH' takes exactly one resource id"
+    if [ "$FORM_PATH" = "$NO_POSITIONAL" ]; then
+        [ "$positionals" -eq 0 ] || refuse "'$FORM_PATH' takes no positional: --database selects the database"
+    elif [ "$verb" = describe ] && [ "$positionals" -ne 1 ]; then
+        refuse "'$FORM_PATH' takes exactly one resource id"
+    fi
 }
 
 check_positional() {  # <verb> <arg> <count so far>
@@ -325,6 +375,20 @@ check_positional() {  # <verb> <arg> <count so far>
     else
         [[ $2 =~ $RESOURCE_RE ]] || refuse "'$2' is not a plain resource id"
     fi
+}
+
+# scrub_cloudsdk_env: every exported CLOUDSDK_* variable but CLOUDSDK_KEEP is unset
+# before gcloud starts. The rest choose the account, an impersonated identity, a
+# token or credential file, the configuration directory or the active
+# configuration, the output format, a proxy, or HTTP logging: what the command
+# line is refused, the environment is refused too. HOME and PATH stay.
+scrub_cloudsdk_env() {
+    local v
+    for v in $(compgen -e); do
+        case "$v" in CLOUDSDK_*) ;; *) continue ;; esac
+        case " $CLOUDSDK_KEEP " in *" $v "*) continue ;; esac
+        unset "$v"
+    done
 }
 
 # --- main ---------------------------------------------------------------------------
@@ -345,10 +409,12 @@ case "$1" in -*) refuse "the first argument '$1' is an option: the command words
 
 WORDS=$(leading_words "$@")
 check_refused "$WORDS"
-FORM_PATH=""; FORM_LEN=0; FORM_PLAIN=false
+FORM_PATH=""; FORM_LEN=0; FORM_PROJECTION=""
 match_form "$@" || refuse "'$WORDS' is not a read form this wrapper runs"
 ! narrowed_away "$FORM_PATH" || refuse "'$FORM_PATH' is removed by this project's $NARROW_REL"
 check_rest "${FORM_PATH##* }" "${@:$((FORM_LEN + 1))}"
 
 GCLOUD=$(type -P gcloud) || die "gcloud not found on PATH"
+scrub_cloudsdk_env
+[ -z "$FORM_PROJECTION" ] || set -- "$@" "--format=$FORM_PROJECTION"
 exec "$GCLOUD" "$@"
