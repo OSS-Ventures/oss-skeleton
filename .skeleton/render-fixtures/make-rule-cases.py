@@ -238,6 +238,54 @@ add("shard-target-all", "shards[1].targets[0]: `all` is refused", shards(shard("
 add("shard-target-duplicate-in-shard", "shards[0].targets[1]: `lint` is already listed in shards[0].targets", shards(shard("a", "lint", "lint")), shards(shard("a", "lint", "Lint")))
 add("shard-target-duplicate-across", "shards[1].targets[0]: `lint` is already listed in shards[0].targets", shards(shard("a", "lint"), shard("b", "lint")), shards(shard("a", "lint"), shard("b", "lint2")))
 
+# A shard's `profile`: a key of toolchain.profiles of its own, installed on its leg between `base` and `gate`.
+GO_STEP = {"name": "Set up Go", "uses": "actions/setup-go", "sha": SHA, "tag": "v5.0.0", "with": {"go-version": "1.23", "cache": "false"}}
+def profiled(*items, **profiles):
+    c = shards(*items)
+    c["toolchain"]["profiles"].update({k: v for k, v in profiles.items()})
+    return c
+def pshard(name, target, profile):
+    return dict(shard(name, target), profile=profile)
+SP0_ = "shards[0].profile"
+# Two shards may share a profile: the near miss of a shard naming one that does not exist.
+add("shard-profile-unknown", "shards[1].profile: `node` is not a key of toolchain.profiles",
+    profiled(pshard("a", "lint", "go"), pshard("b", "types", "node"), go=[GO_STEP]),
+    profiled(pshard("a", "lint", "go"), pshard("b", "types", "go"), go=[GO_STEP]))
+for rule, reserved in (("shard-profile-base", "base"), ("shard-profile-gate", "gate")):
+    add(rule, SP0_ + ": `%s` is refused: every leg installs `base` and `gate` already" % reserved,
+        profiled(pshard("a", "lint", reserved), shard("b", "types"), gate=[run_step()]),
+        profiled(pshard("a", "lint", "go"), shard("b", "types"), gate=[run_step()], go=[GO_STEP]))
+add("shard-profile-retired", SP0_ + ": `final` is a retired profile",
+    profiled(pshard("a", "lint", "final")), profiled(pshard("a", "lint", "finals"), finals=[run_step()]))
+add("shard-profile-not-string", SP0_ + ": must be a string",
+    profiled(pshard("a", "lint", ["go"]), go=[GO_STEP]), profiled(pshard("a", "lint", "go"), go=[GO_STEP]))
+add("shard-profile-empty", SP0_ + ": must not be empty",
+    profiled(pshard("a", "lint", ""), go=[GO_STEP]), profiled(shard("a", "lint")))
+# A profile no shard names would render nowhere: an unknown key, as `deploy` is without shards.
+add("profile-unused", "toolchain.profiles: unknown key `node`: no shard names it as its `profile`",
+    profiled(pshard("a", "lint", "go"), shard("b", "types"), go=[GO_STEP], node=[run_step()]),
+    profiled(pshard("a", "lint", "go"), pshard("b", "types", "node"), go=[GO_STEP], node=[run_step()]))
+add("profile-name-uppercase", "toolchain.profiles: unknown key `Go`: a shard's profile is named like a shard",
+    profiled(pshard("a", "lint", "Go"), Go=[GO_STEP]), profiled(pshard("a", "lint", "go-1"), **{"go-1": [GO_STEP]}))
+# A shard's profile runs in the gate job, on the candidate's code: the same step rules as `gate`, no cache.
+add("shard-profile-step-if", "toolchain.profiles.go[0]: forbidden key `if`",
+    profiled(pshard("a", "lint", "go"), go=[dict(run_step(), **{"if": "always()"})]), profiled(pshard("a", "lint", "go"), go=[run_step()]))
+add("shard-profile-step-env", "toolchain.profiles.go[0]: forbidden key `env`",
+    profiled(pshard("a", "lint", "go"), go=[dict(run_step(), env={"GOFLAGS": "-mod=mod"})]),
+    profiled(pshard("a", "lint", "go"), go=[run_step(run=["GOFLAGS=-mod=mod go mod download"])]))
+add("shard-profile-expr", "toolchain.profiles.go[0].run[0]: `${{` is refused",
+    profiled(pshard("a", "lint", "go"), go=[run_step(run=["echo ${{ matrix.shard }}"])]), profiled(pshard("a", "lint", "go"), go=[run_step(run=["echo $SHARD"])]))
+add("shard-profile-cache-action", "toolchain.profiles.go[0].uses: `actions/cache` " + CACHE_RULE,
+    profiled(pshard("a", "lint", "go"), go=[uses_step(uses="actions/cache", **{"with": {"path": "~/go", "key": "go"}})]),
+    profiled(pshard("a", "lint", "go"), go=[GO_STEP]))
+add("shard-profile-cache-default", "toolchain.profiles.go[0].uses: `actions/setup-go` turns on a cache by default",
+    profiled(pshard("a", "lint", "go"), go=[dict(GO_STEP, **{"with": {"go-version": "1.23"}})]),
+    profiled(pshard("a", "lint", "go"), go=[GO_STEP]))
+# One step at most receives the packages token, across `base`, `gate` and every shard's profile.
+add("packages-token-twice-shard-profile", "toolchain.profiles.go[0].packages_token: `packages_token` is already on " + B2,
+    profiled(pshard("a", "lint", "go"), go=[run_step(packages_token=True)], base=base()["toolchain"]["profiles"]["base"] + [run_step(packages_token=True)]),
+    profiled(pshard("a", "lint", "go"), go=[run_step(packages_token=True)]))
+
 # --- preview: every refusal beside the nearest config that must keep validating ----
 RESERVED = ("PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION", "PREVIEW_PR")
 def pv_neon():

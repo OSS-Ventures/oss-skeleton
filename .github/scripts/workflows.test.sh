@@ -29,7 +29,7 @@ def check(ok, label):
 
 # Contexts are read inside `${{ }}` only, case-insensitively (GitHub folds them), in dotted and index
 # syntax alike; a bare `secrets` or `github` (toJSON(secrets)) is every secret, or the token among them.
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+EXPRESSION_OPEN, EXPRESSION_CLOSE = "${{", "}}"
 SECRET_USE = re.compile(r"(?<![\w.-])secrets\b\s*(?:\.\s*([\w-]+)|\[\s*(['\"])([^'\"]*)\2\s*\])?", re.I)
 GITHUB_TOKEN_USE = re.compile(r"(?<![\w.-])github\b\s*(?:\.\s*token\b|\[\s*(['\"])token\1\s*\]|(?![\s.\[]))", re.I)
 READY_IF = "steps.targets.outputs.filled == 'true'"
@@ -88,6 +88,17 @@ fi''' + AGGREGATE_SCRIPT
 # without, none of it. The script is SKIP_DECISION_SCRIPT, mirrored whole: the guard accepts no other.
 SKIP_PATHS = "skip_paths"
 SKIP_READY_IF = READY_IF + " && steps.skip.outputs.skip != 'true'"
+# A shard's profile (.skeleton/render, the toolchain-gate slot): its steps take the job's condition, then the shards
+# whose legs install it, written as exactly this disjunction; no other `if` of the make all job reads the matrix.
+SHARD_TERM = r"matrix\.shard == '([a-z0-9][a-z0-9-]{0,29})'"
+SHARD_IF = re.compile(r" && \((%s(?: \|\| %s)*)\)" % (SHARD_TERM, SHARD_TERM))
+# A read of a per-leg context, matrix or strategy (job-index, job-total, fail-fast): case-insensitive, as GitHub
+# folds contexts, in dotted, index or toJSON form. needs, steps and github are the same on every leg.
+MATRIX_READ = re.compile(r"(?<![\w.-])(?:matrix|strategy)(?![\w-])", re.I)
+LEG_NAME = "gate-shard (${{ matrix.shard }})"
+P_INCLUDE = "the gate-shard matrix does not carry the project's shards, each with its targets, in order"
+P_JOB_MATRIX = "the make all job reads the matrix in a job-level key other than a leg's name and strategy"
+P_SHARD_IF = "a step of the make all job reads the matrix other than through a toolchain step's readiness condition and list of shards"
 SKIP_STEP_NAME = "Does this pull request change only gate.skip_paths?"
 SKIP_EVENT = "${{ github.event_name }}"
 SKIP_BASE_REF = "${{ github.base_ref }}"
@@ -220,6 +231,60 @@ def project_switches(root):
     return dict({key: block.get(key) is True for key in (CANCEL_SUPERSEDED, SKIP_DRAFT)},
                 **{SKIP_PATHS: tuple(globs) if isinstance(globs, list) else ()})
 
+def project_toolchain(root):
+    """The profiles and the shards of the project.json under `root`, for the per-leg comparison; None when the file
+    holds neither in the shape render validates (render refuses it there)."""
+    path = Path(root) / ".skeleton/project.json"
+    data = json.loads(path.read_text()) if path.is_file() else {}
+    profiles = ((data.get("toolchain") or {}).get("profiles")) if isinstance(data, dict) else None
+    shards = data.get("shards", []) if isinstance(data, dict) else None
+    if not isinstance(profiles, dict) or not isinstance(shards, list):
+        return None
+    return {"toolchain": {"profiles": profiles}, "shards": shards}
+
+def expected_step(step, condition=READY_IF):
+    """The gate-job step a profile step must render to: what .skeleton/render's step layout says, read off the config."""
+    want = {"if": condition}
+    if "name" in step:
+        want["name"] = step["name"]
+    if "uses" in step:
+        want["uses"] = "%s@%s" % (step["uses"], step["sha"])
+        if step.get("with"):
+            want["with"] = {k: str(v) for k, v in step["with"].items()}
+    else:
+        # A `|` block scalar keeps one final line break and drops the blank lines before it.
+        want["run"] = "\n".join(step["run"]).rstrip("\n") + "\n"
+        if "cwd" in step:
+            want["working-directory"] = step["cwd"]
+        if step.get("packages_token"):
+            want["env"] = dict(PACKAGES_TOKEN_ENV)
+    return want
+
+def shard_if(names):
+    return " && (%s)" % " || ".join("matrix.shard == '%s'" % n for n in names)
+
+def leg_toolchain(project, shard, condition):
+    """The steps one leg (`shard`, or the single make all job for None) must install, in order, each under its
+    `if`: `base`, the shard's own `profile` under `condition` and every shard naming it, then `gate`
+    (.skeleton/render, the toolchain-gate slot)."""
+    profiles, shards = project["toolchain"]["profiles"], project.get("shards") or []
+    own = next((s.get("profile") for s in shards if s.get("name") == shard), None) if shard else None
+    sharing = shard_if([s.get("name") for s in shards if own and s.get("profile") == own])
+    return ([expected_step(st, condition) for st in profiles.get("base") or []]
+            + [expected_step(st, condition + sharing) for st in (profiles.get(own) or [] if own else [])]
+            + [expected_step(st, condition) for st in profiles.get("gate") or []])
+
+def legs_of(st, condition):
+    """() when a step's `if` is `condition`, the legs it runs on when SHARD_IF follows it, None otherwise."""
+    cond = st.get("if")
+    if cond == condition:
+        return ()
+    if isinstance(cond, str) and cond.startswith(condition):
+        found = SHARD_IF.fullmatch(cond[len(condition):])
+        if found:
+            return tuple(re.findall(SHARD_TERM, found.group(1)))
+    return None
+
 def jobs_of(wf):
     return wf.get("jobs") or {}
 
@@ -229,10 +294,34 @@ def steps(job):
 def norm(s):
     return " ".join(str(s).split())
 
+def expression_bodies(text):
+    """Every `${{ }}` body in `text`, read as GitHub reads it: the closing `}}` is the first one outside a
+    single-quoted string, `''` an escaped quote inside one. An unterminated string or expression makes the whole
+    remainder its body, so more text counts as read, never less."""
+    bodies, at = [], 0
+    while (start := text.find(EXPRESSION_OPEN, at)) >= 0:
+        i, quoted, end = start + len(EXPRESSION_OPEN), False, None
+        while i < len(text):
+            if quoted and text.startswith("''", i):
+                i += 2
+                continue
+            if text[i] == "'":
+                quoted = not quoted
+            elif not quoted and text.startswith(EXPRESSION_CLOSE, i):
+                end = i
+                break
+            i += 1
+        if end is None:
+            bodies.append(text[start + len(EXPRESSION_OPEN):])
+            break
+        bodies.append(text[start + len(EXPRESSION_OPEN):end])
+        at = end + len(EXPRESSION_CLOSE)
+    return bodies
+
 def expressions(x):
     """Every `${{ }}` body in every string, key or value, of a parsed YAML value."""
     if isinstance(x, str):
-        yield from EXPRESSION.findall(x)
+        yield from expression_bodies(x)
     elif isinstance(x, dict):
         for k, v in x.items():
             yield from expressions(k)
@@ -270,9 +359,10 @@ def step_cache(st, pin_tags):
             return "uses %s without %s: \"false\"" % (pin, off)
     return None
 
-def gate_problems(path, pin_tags=None, switches=None):
+def gate_problems(path, pin_tags=None, switches=None, project=None):
     """Every way the gate workflow at `path` breaks its structural contract; [] when none. `switches` are the
-    project's `gate` switches (project_switches), all off when not given."""
+    project's `gate` switches (project_switches), all off when not given; with `project` (project_toolchain),
+    each leg's toolchain is also compared with what its shard's profile renders to."""
     pin_tags = pin_tags or {}
     switches = switches or {}
     cancel, draft = bool(switches.get(CANCEL_SUPERSEDED)), bool(switches.get(SKIP_DRAFT))
@@ -346,6 +436,7 @@ def gate_problems(path, pin_tags=None, switches=None):
     if not all(s.get("if") == ready_if for s, r in zip(gate_steps, runs) if r == final):
         bad.append("`%s` does not run under the readiness condition" % final)
     bad.extend(skip_problems(jobs, leg_name, globs))
+    bad.extend(leg_problems(jobs, leg_name, ready_if, project))
     for st in gate_steps:
         why = step_cache(st, pin_tags)
         if why:
@@ -378,8 +469,61 @@ def skip_problems(jobs, leg_name, globs):
             and lsteps[1] == want and deciding == [lsteps[1]] and lsteps[2].get("id") == "targets"):
         bad.append("the make all job does not open with a checkout of depth 2 then exactly the skip_paths decision step gate.skip_paths asks for")
     gated = [s for s in lsteps[3:] if s != HAND_OFF_STEP]
-    if not gated or not all(s.get("if") == SKIP_READY_IF for s in gated):
+    if not gated or not all(legs_of(s, SKIP_READY_IF) is not None for s in gated):
         bad.append("a toolchain or make all step of the make all job does not run under the readiness and skip_paths condition")
+    return bad
+
+P_LEG_TOOLCHAIN = "does not install exactly `base`, its shard's profile, then `gate`, each under its condition"
+
+def reads_matrix(x, condition=None):
+    """Whether `x` reads a per-leg context (MATRIX_READ): inside a `${{ }}` of any string in it, or anywhere in `condition`,
+    an `if`, which is an expression whole. The word in a name, a path or a package is no read."""
+    return any(MATRIX_READ.search(e) for e in expressions(x)) or bool(condition and MATRIX_READ.search(str(condition)))
+
+def leg_problems(jobs, leg_name, ready_if, project=None):
+    """A shard's profile: a step on some legs only sits between `targets` and the final run, under the job's
+    condition then SHARD_IF naming each shard once, every one in the matrix; no other step of the make all job
+    reads the matrix but the final run's env, and no job-level key but the leg's name and its strategy. With
+    `project`, the matrix is the project's shards, in order, and each leg (the single job for none) installs exactly
+    `base`, its shard's profile, then `gate`, compared step for step, `if` included."""
+    leg = jobs.get(leg_name) or {}
+    lsteps = steps(leg)
+    final = "make gate-shard" if leg_name == "gate-shard" else "make all"
+    strategy = leg.get("strategy") if leg_name == "gate-shard" else None
+    include = ((strategy.get("matrix") or {}).get("include") if isinstance(strategy, dict) else None) or []
+    names = [i.get("shard") for i in include if isinstance(i, dict)]
+    targets = next((i for i, s in enumerate(lsteps) if s.get("id") == "targets"), None)
+    last = next((i for i, s in enumerate(lsteps) if norm(s.get("run", "")) == final), None)
+    bad = []
+    sharded = leg_name == "gate-shard"
+    job_keys = {k: v for k, v in leg.items() if k not in ("steps", "if") and not (k == "strategy" and sharded)
+                and not (k == "name" and sharded and v == LEG_NAME)}
+    if (reads_matrix(job_keys, leg.get("if")) or (sharded and leg.get("name") != LEG_NAME)
+            or (not sharded and "strategy" in leg)):
+        bad.append(P_JOB_MATRIX)
+    for i, st in enumerate(lsteps):
+        if reads_matrix({k: v for k, v in st.items() if k != "if" and not (i == last and k == "env")}):
+            bad.append(P_SHARD_IF)
+            break
+        if not reads_matrix(None, st.get("if")):
+            continue
+        legs = legs_of(st, ready_if)
+        if not (legs and len(set(legs)) == len(legs) and set(legs) <= set(names)
+                and targets is not None and last is not None and targets < i < last):
+            bad.append(P_SHARD_IF)
+            break
+    if project is None:
+        return bad
+    if leg_name == "gate-shard" and include != [{"shard": s.get("name"), "targets": " ".join(s.get("targets") or [])}
+                                                for s in project.get("shards") or []]:
+        bad.append(P_INCLUDE)
+    if targets is None or last is None:
+        return bad
+    window = [s for s in lsteps[targets + 1:last] if s != HAND_OFF_STEP]
+    for shard in names or [None]:
+        got = [s for s in window if legs_of(s, ready_if) in ((), None) or shard in legs_of(s, ready_if)]
+        if got != leg_toolchain(project, shard, ready_if):
+            bad.append("%s %s" % ("the gate-shard leg `%s`" % shard if shard else "the make all job", P_LEG_TOOLCHAIN))
     return bad
 
 def flake_problems(job, pin_tags):
@@ -449,7 +593,7 @@ def packages_problems(jobs, leg_name, holders, ready_if=READY_IF):
         bad.append("the packages token is held outside the %s job" % leg_name)
         return bad
     if not (step.get("env") == PACKAGES_TOKEN_ENV and set(step) <= PACKAGES_STEP_KEYS and "run" in step
-            and step.get("if") == ready_if and "${{" not in str(step.get("run", ""))):
+            and legs_of(step, ready_if) is not None and "${{" not in str(step.get("run", ""))):
         bad.append("the packages token step is not a run step under the readiness condition, with exactly GITHUB_PACKAGES_TOKEN in env")
     final = "make gate-shard" if leg_name == "gate-shard" else "make all"
     index = next(i for i, s in enumerate(leg_steps) if s is step)
@@ -680,7 +824,7 @@ MUTANTS.update({
 })
 
 print("gate.yml structure, on the real file")
-real = gate_problems(GATE, switches=project_switches(ROOT))
+real = gate_problems(GATE, switches=project_switches(ROOT), project=project_toolchain(ROOT))
 check(not real, "the checked-in gate.yml passes every structural check (%s)" % "; ".join(real or ["none"]))
 
 print("gate.yml structure, each mutant must produce its own problem")
@@ -726,9 +870,10 @@ else:
     tree = TMP / "sharded-tree"
     for part in (".github", ".skeleton"):
         shutil.copytree(ROOT / part, tree / part, symlinks=True)
-    # …with both gate switches on, so its real-file check reads them off its own project.json.
-    (tree / ".skeleton/project.json").write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": []}},
-        "shards": [{"name": "a", "targets": ["harness-linux", "lint"]}, {"name": "b", "targets": ["types", "coverage", "iac"]}],
+    # …with both gate switches on and a shard's profile, so its real-file check reads them off its own project.json.
+    (tree / ".skeleton/project.json").write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": [],
+        "tools": [{"name": "Install shard tools", "run": ["make tools"]}]}},
+        "shards": [{"name": "a", "targets": ["harness-linux", "lint"], "profile": "tools"}, {"name": "b", "targets": ["types", "coverage", "iac"]}],
         "gate": {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_PATHS: ["docs/**", "README.md"]}}))
     res = subprocess.run([str(tree / ".skeleton/render"), "--template-dir", str(tree / ".skeleton/templates"),
                           "--config", str(tree / ".skeleton/project.json"), "--output-dir", str(tree)], capture_output=True, text=True)
@@ -736,7 +881,7 @@ else:
     nested = subprocess.run(["bash", str(tree / ".github/scripts/workflows.test.sh")],
                             cwd=shadow, env=dict(os.environ, WORKFLOWS_TEST_NESTED="1"), capture_output=True, text=True)
     check(re.search(r"\d+ passed, 0 failed", nested.stdout) is not None and nested.returncode == 0,
-          "the suite run from a directory holding a yaml.py, on a project with shards, both gate switches and skip_paths, still runs its checks (exit %d)" % nested.returncode)
+          "the suite run from a directory holding a yaml.py, on a project with shards, a shard's profile, both gate switches and skip_paths, still runs its checks (exit %d)" % nested.returncode)
 
 print("workflow permissions, repo-wide")
 wfdir = ROOT / ".github/workflows"
@@ -755,23 +900,6 @@ check(bool(workflow_perm_problems(perms_dir("pj", "permissions:\n  contents: rea
       "a job widening to contents: write is refused")
 check(not workflow_perm_problems(perms_dir("pk", "permissions:\n  contents: read\n  actions: read\n" + BODY)),
       "contents: read with actions: read is allowed")
-
-READY_IF = "steps.targets.outputs.filled == 'true'"
-
-def expected_step(step):
-    """The gate-job step a profile step must render to: what .skeleton/render's step layout says, read off the config."""
-    want = {"if": READY_IF}
-    if "name" in step:
-        want["name"] = step["name"]
-    if "uses" in step:
-        want["uses"] = "%s@%s" % (step["uses"], step["sha"])
-        if step.get("with"):
-            want["with"] = {k: str(v) for k, v in step["with"].items()}
-    else:
-        want["run"] = "\n".join(step["run"]) + "\n"
-        if "cwd" in step:
-            want["working-directory"] = step["cwd"]
-    return want
 
 def check_render(label, cfg, rendered):
     profiles = cfg["toolchain"]["profiles"]
@@ -923,6 +1051,107 @@ lone = TMP / "s-lone.yml"
 lone.write_text(GATE_TEXT.replace("  action-pins:\n", "  gate-shard:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  action-pins:\n", 1))
 check(any(P_AGG in p for p in gate_problems(lone)) or any(P_MATRIX in p for p in gate_problems(lone)),
       "a gate-shard job beside a gate that is no aggregator is refused")
+print("a shard's profile: each leg installs base, its own profile, then gate")
+SETUP_GO_STEP = {"name": "Set up Go", "uses": "actions/setup-go", "sha": "c" * 40, "tag": "v5.5.0", "with": {"go-version": "1.23", "cache": "false"}}
+PROFILED = json.loads(NODE_FIXTURE.read_text())
+PROFILED["toolchain"]["profiles"]["gate"] = [{"name": "Install gate tools", "run": ["make tools"]}]
+PROFILED["toolchain"]["profiles"]["go"] = [SETUP_GO_STEP, {"name": "Download Go modules", "run": ["go mod download"], "cwd": "api"}]
+PROFILED["toolchain"]["profiles"]["py"] = [{"name": "Sync Python", "run": ["uv sync --frozen"]}]
+PROFILED["shards"] = [{"name": "api", "targets": ["go-test"], "profile": "go"}, {"name": "web", "targets": ["lint", "types"]},
+                      {"name": "data", "targets": ["py-test"], "profile": "py"}, {"name": "worker", "targets": ["worker-test"], "profile": "go"}]
+profiled_path = TMP / "profiled.json"
+profiled_path.write_text(json.dumps(PROFILED))
+res, profiled_gate = render("profiled", profiled_path)
+PROFILED_TEXT = profiled_gate.read_text() if res.returncode == 0 else ""
+PROFILED_PINS = {(str(s["uses"]).lower(), s["sha"]): str(s["tag"]) for p in PROFILED["toolchain"]["profiles"].values() for s in p if "uses" in s}
+problems = gate_problems(profiled_gate, PROFILED_PINS, project=PROFILED) if res.returncode == 0 else [res.stderr.strip()]
+check(not problems, "shard profiles: the production template renders and every leg passes the per-leg comparison (%s)" % ("; ".join(problems) or "ok"))
+pjob = jobs_of(load(profiled_gate)).get("gate-shard") or {}
+def leg_names(shard):
+    """The names of the steps one leg runs, read off the conditions as GitHub would evaluate them."""
+    return [s.get("name") for s in steps(pjob) if "name" in s and s.get("id") != "targets"
+            and (legs_of(s, READY_IF) == () or shard in (legs_of(s, READY_IF) or ()))]
+NODE_BASE = ["Set up Node", "Install dependencies"]
+HAND_OFF_NAME = "Leave the harness to the make harness job"
+for shard, own in (("api", ["Set up Go", "Download Go modules"]), ("web", []), ("data", ["Sync Python"]), ("worker", ["Set up Go", "Download Go modules"])):
+    check(leg_names(shard) == NODE_BASE + own + ["Install gate tools", HAND_OFF_NAME],
+          "shard profiles: the %s leg installs base, %s, then gate" % (shard, "its own profile" if own else "no profile of its own"))
+check(pjob.get("strategy", {}).get("matrix", {}).get("include") == [{"shard": s["name"], "targets": " ".join(s["targets"])} for s in PROFILED["shards"]],
+      "shard profiles: the matrix carries each shard's name and targets alone, as without profiles")
+check(PROFILED_TEXT.count('name: "Set up Go"') == 1 and "matrix.shard == 'api' || matrix.shard == 'worker'" in PROFILED_TEXT,
+      "shard profiles: a profile two shards share renders once, under both shards' condition")
+flake_names = [s.get("name") for s in steps(jobs_of(load(profiled_gate)).get("flake-check")) if s.get("if") == READY_IF and "name" in s]
+check(flake_names == NODE_BASE + ["Install gate tools"], "shard profiles: the flake check installs base then gate, never a shard's profile")
+# Without profiles the per-leg comparison holds too: every leg installs base then gate (must remain allowed).
+problems = gate_problems(sharded_gate, pins, project=SHARDED)
+check(not problems, "no shard profile: the sharded render passes the per-leg comparison (%s)" % ("; ".join(problems) or "ok"))
+NODE_PINS = {(str(s["uses"]).lower(), s["sha"]): str(s["tag"]) for s in json.loads(NODE_FIXTURE.read_text())["toolchain"]["profiles"]["base"] if "uses" in s}
+problems = gate_problems(render("profile-free", NODE_FIXTURE)[1], NODE_PINS, project=json.loads(NODE_FIXTURE.read_text()))
+check(not problems, "no shards: the single make all job passes the comparison with base then gate (%s)" % ("; ".join(problems) or "ok"))
+
+def pmutant(name, old, new, count=1):
+    assert old in PROFILED_TEXT, name
+    path = TMP / ("p-" + re.sub(r"\W+", "-", name) + ".yml")
+    path.write_text(PROFILED_TEXT.replace(old, new, count))
+    return path
+GO_IF = "        if: \"steps.targets.outputs.filled == 'true' && (matrix.shard == 'api' || matrix.shard == 'worker')\"\n"
+PY_IF = "        if: \"steps.targets.outputs.filled == 'true' && (matrix.shard == 'data')\"\n"
+READY_LINE = "        if: \"steps.targets.outputs.filled == 'true'\"\n"
+NODE_SETUP = '      - name: "Set up Node"\n' + READY_LINE
+PY_STEP = '      - name: "Sync Python"\n' + PY_IF + "        run: |\n          uv sync --frozen\n"
+P_LEG = lambda shard: "the gate-shard leg `%s` %s" % (shard, P_LEG_TOOLCHAIN)
+PROFILE_MUTANTS = {
+    "a leg installing another shard's profile": (PY_IF, PY_IF.replace("'data'", "'web'"), P_LEG("data")),
+    "a shard's profile on every leg": (PY_IF, READY_LINE, P_LEG("web")),
+    "a shard's profile dropped from its leg": (GO_IF, GO_IF.replace(" || matrix.shard == 'worker'", ""), P_LEG("worker")),
+    "a leg missing base": (NODE_SETUP, NODE_SETUP.replace(READY_LINE, PY_IF), P_LEG("api")),
+    "a profile step under an if of its own": (PY_IF, "        if: \"matrix.shard == 'data'\"\n", P_SHARD_IF),
+    "a profile step whose readiness is dropped": (PY_IF, "        if: \"always() && (matrix.shard == 'data')\"\n", P_SHARD_IF),
+    "a profile step naming a shard outside the matrix": (PY_IF, PY_IF.replace("'data'", "'ghost'"), P_SHARD_IF),
+    "a profile step naming a shard twice": (PY_IF, PY_IF.replace("(matrix.shard == 'data')", "(matrix.shard == 'data' || matrix.shard == 'data')"), P_SHARD_IF),
+    "a profile step written as an expression": (PY_IF, "        if: ${{ steps.targets.outputs.filled == 'true' && matrix.shard == 'data' }}\n", P_SHARD_IF),
+    "a shard's profile step deleted": (PY_STEP, "", P_LEG("data")),
+    "a matrix value in a profile step's run": ("          uv sync --frozen\n", "          uv sync --frozen --group ${{ matrix.shard }}\n", P_SHARD_IF),
+    "a profile key in the matrix": ('          - shard: "api"\n', '          - shard: "api"\n            profile: "go"\n', P_MATRIX),
+    "a profile step with a cache": (PY_STEP, uses_step("actions/cache", "v4.0.0", "        with:\n          path: x\n          key: y\n").replace(
+        "      - uses:", "      - if: \"steps.targets.outputs.filled == 'true' && (matrix.shard == 'data')\"\n        uses:") + PY_STEP,
+        "the gate job caches (uses actions/cache@"),
+}
+for name, (old, new, want) in PROFILE_MUTANTS.items():
+    bad = gate_problems(pmutant(name, old, new), PROFILED_PINS, project=PROFILED)
+    check(any(want in problem for problem in bad), "shard profiles, with %s, reports %r (%s)" % (name, want, "; ".join(bad) or "passed"))
+moved_path = TMP / "p-moved.yml"
+moved_path.write_text(PROFILED_TEXT.replace(PY_STEP, "", 1).replace("        run: |\n          make tools\n", "        run: |\n          make tools\n" + PY_STEP, 1))
+bad = gate_problems(moved_path, PROFILED_PINS, project=PROFILED)
+check(any(P_LEG("data") in problem for problem in bad), "shard profiles, a profile installed after gate reports %r (%s)" % (P_LEG("data"), "; ".join(bad) or "passed"))
+other = json.loads(json.dumps(PROFILED))
+other["shards"][2]["profile"] = "go"
+other["toolchain"]["profiles"].pop("py")
+bad = gate_problems(profiled_gate, PROFILED_PINS, project=other)
+check(any(P_LEG("data") in problem for problem in bad), "shard profiles: the render is refused against a project whose shard names another profile (%s)" % ("; ".join(bad) or "passed"))
+plain_steps = TMP / "p-unsharded.yml"
+plain_steps.write_text(GATE_TEXT.replace(GATE_TAIL, '      - name: "Sync Python"\n' + PY_IF + "        run: |\n          uv sync --frozen\n" + GATE_TAIL, 1))
+bad = gate_problems(plain_steps)
+check(any(P_SHARD_IF in problem for problem in bad), "unsharded: a step conditioned on a shard, which no matrix sets, reports %r (%s)" % (P_SHARD_IF, "; ".join(bad) or "passed"))
+# Every gate switch and a packages token in a shared profile: the token step keeps its env, under the profile's condition.
+switched = json.loads(json.dumps(PROFILED))
+switched["gate"] = {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_PATHS: ["docs/**"]}
+switched["toolchain"]["profiles"]["go"][1]["packages_token"] = True
+switched_path = TMP / "profiled-switched.json"
+switched_path.write_text(json.dumps(switched))
+res, switched_gate = render("profiled-switched", switched_path)
+switches = {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_PATHS: ("docs/**",)}
+problems = gate_problems(switched_gate, PROFILED_PINS, switches, project=switched) if res.returncode == 0 else [res.stderr.strip()]
+text = switched_gate.read_text() if res.returncode == 0 else ""
+check(not problems and text.count("        env:\n          GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n") == 1
+      and "&& steps.skip.outputs.skip != 'true' && (matrix.shard == 'api' || matrix.shard == 'worker')" in text,
+      "shard profiles with every switch and a packages token: renders, passes, the profile under the skip_paths condition too (%s)" % ("; ".join(problems) or "ok"))
+sw_path = TMP / "p-switched-noskip.yml"
+sw_path.write_text(text.replace("'true' && steps.skip.outputs.skip != 'true' && (matrix.shard == 'data')", "'true' && (matrix.shard == 'data')", 1))
+bad = gate_problems(sw_path, PROFILED_PINS, switches, project=switched)
+check(any("does not run under the readiness and skip_paths condition" in pr for pr in bad),
+      "shard profiles with skip_paths, a profile step without the decision's condition, is refused (%s)" % ("; ".join(bad) or "passed"))
+
 # runs_on reaches every job of gate.yml, the aggregator and the unsharded job alike.
 for label in sorted(RUNNERS):
     for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
@@ -947,6 +1176,86 @@ bad_runner["runs_on"] = "self-hosted"
 (TMP / "self-hosted.json").write_text(json.dumps(bad_runner))
 res, _ = render("self-hosted", TMP / "self-hosted.json")
 check(res.returncode == 2 and "runs_on" in res.stderr, "a self-hosted runner never reaches gate.yml: the renderer refuses it")
+
+# The word matrix outside a `${{ }}` read of the matrix context is no read of it (must remain allowed): a step
+# named for a matrix in a project with no shards, a shard profile's cwd, a base step installing a package.
+def unsharded_matrix_step(c):
+    c.pop("shards")
+    for name in ("go", "py"):
+        c["toolchain"]["profiles"].pop(name)
+    c["toolchain"]["profiles"]["gate"] = [{"name": "Build the matrix", "run": ["make matrix"]}]
+for label, mutate in (
+        ("no shards, a step named Build the matrix", unsharded_matrix_step),
+        ("a shard profile step whose cwd is services/matrix", lambda c: c["toolchain"]["profiles"]["py"][0].__setitem__("cwd", "services/matrix")),
+        ("a base step installing matrix-js-sdk", lambda c: c["toolchain"]["profiles"]["base"].append({"name": "Install the client", "run": ["npm install matrix-js-sdk"]}))):
+    cfg = json.loads(json.dumps(PROFILED))
+    mutate(cfg)
+    path = TMP / ("matrix-word-%s.json" % re.sub(r"\W+", "-", label))
+    path.write_text(json.dumps(cfg))
+    res, rendered = render("matrix-word-" + re.sub(r"\W+", "-", label), path)
+    problems = gate_problems(rendered, PROFILED_PINS, project=cfg) if res.returncode == 0 else [res.stderr.strip()]
+    check(not problems, "%s: the word matrix, read nowhere as the context, passes (%s)" % (label, "; ".join(problems) or "ok"))
+# The matrix is the project's shards, in order: names and targets swapped between legs are refused.
+for name, one, two in (("targets swapped between legs", 'targets: "go-test"', 'targets: "py-test"'),
+                       ("names swapped between legs", 'shard: "api"', 'shard: "data"')):
+    text = PROFILED_TEXT.replace(one, "\0").replace(two, one).replace("\0", two)
+    path = TMP / ("p-include-%s.yml" % re.sub(r"\W+", "-", name))
+    path.write_text(text)
+    bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+    check(text != PROFILED_TEXT and any(P_INCLUDE in pr for pr in bad), "shard profiles, the matrix with %s reports %r (%s)" % (name, P_INCLUDE, "; ".join(bad) or "passed"))
+    check(not any(P_INCLUDE in pr for pr in gate_problems(path, PROFILED_PINS)), "…which no project-free check can see (%s)" % name)
+# The job's own keys read no matrix but its name: a leg cannot vary what it may do or how long it runs.
+LEG_HEAD = '    name: "gate-shard (${{ matrix.shard }})"\n'
+for name, extra in (("continue-on-error", "    continue-on-error: ${{ matrix.shard == 'data' }}\n"),
+                    ("env", "    env:\n      SHARD: ${{ matrix.shard }}\n"),
+                    ("defaults.run.working-directory", "    defaults:\n      run:\n        working-directory: ${{ matrix.shard }}\n"),
+                    ("timeout-minutes", "    timeout-minutes: ${{ matrix.shard == 'data' && 5 || 60 }}\n"),
+                    ("a renamed job", None)):
+    text = PROFILED_TEXT.replace(LEG_HEAD, LEG_HEAD.replace("gate-shard (", "leg (") if extra is None else LEG_HEAD + extra, 1)
+    path = TMP / ("p-job-%s.yml" % re.sub(r"\W+", "-", name))
+    path.write_text(text)
+    bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+    check(any(P_JOB_MATRIX in pr for pr in bad), "shard profiles, the matrix read in the job's %s reports %r (%s)" % (name, P_JOB_MATRIX, "; ".join(bad) or "passed"))
+path = TMP / "p-job-timeout-plain.yml"
+path.write_text(PROFILED_TEXT.replace(LEG_HEAD, LEG_HEAD + "    timeout-minutes: 30\n", 1))
+bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+check(not bad, "…while a job-level key reading no matrix passes (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
+
+# GitHub finds an expression's closing `}}` outside its single-quoted strings (`''` an escaped quote): a quoted
+# `}}` does not end it, so what follows is still read.
+CHECKOUT_WITH = "          persist-credentials: false\n      - id: targets\n"
+QUOTED_MUTANTS = (
+    ("a matrix read after a quoted }} in the checkout's with", CHECKOUT_WITH,
+     "          persist-credentials: false\n          ref: ${{ format('}}', matrix.shard) }}\n      - id: targets\n"),
+    ("a matrix read after a quoted }} in a working-directory before targets", "      - id: targets\n",
+     "      - run: echo ready\n        working-directory: ${{ format('}}', matrix.shard) }}\n      - id: targets\n"),
+    ("an escaped quote then a quoted }} before a matrix read", "      - id: targets\n",
+     "      - run: echo ready\n        working-directory: ${{ format('it''s }}', matrix.shard) }}\n      - id: targets\n"),
+    ("an unterminated expression reading the matrix", "      - id: targets\n",
+     "      - run: echo ready\n        working-directory: \"${{ format('}}, matrix.shard\"\n      - id: targets\n"),
+    ("strategy.job-index in the if of a step before targets", "      - id: targets\n",
+     "      - if: strategy.job-index == 0\n        run: echo first\n      - id: targets\n"),
+    ("strategy.job-total read in a run", "      - id: targets\n",
+     "      - run: echo ${{ strategy.job-total }}\n      - id: targets\n"),
+)
+for name, old, new in QUOTED_MUTANTS:
+    assert PROFILED_TEXT.count(old) >= 1, name
+    path = TMP / ("p-quoted-%s.yml" % re.sub(r"\W+", "-", name))
+    path.write_text(PROFILED_TEXT.replace(old, new, 1))
+    bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+    check(any(P_SHARD_IF in pr for pr in bad), "shard profiles, with %s, reports %r (%s)" % (name, P_SHARD_IF, "; ".join(bad) or "passed"))
+bad = gate_problems(mutant("quoted-secret", HARNESS_RUN, HARNESS_RUN + "        env:\n          X: ${{ format('}}', secrets.SOME_PAT) }}\n"))
+check(any(P_SECRET in pr for pr in bad), "a secret read after a quoted }} reports %r (%s)" % (P_SECRET, "; ".join(bad) or "passed"))
+bad = gate_problems(mutant("quoted-sha", HARNESS_RUN, HARNESS_RUN + "        env:\n          X: ${{ format('}}', github.sha) }}\n"))
+check(not bad, "…while a quoted }} before a read of nothing sensitive passes (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
+path = TMP / "p-strategy-plain.yml"
+path.write_text(PROFILED_TEXT.replace("      - id: targets\n", "      - if: steps.targets.outputs.filled != 'true'\n        run: echo unfilled\n      - id: targets\n", 1))
+bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+check(not any(P_SHARD_IF in pr for pr in bad), "…and a step reading only steps, never matrix or strategy, is no per-leg read (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
+# The unsharded make all job is no matrix: a strategy there is refused, matrix or not.
+for name, extra in (("a strategy matrix", "    strategy:\n      matrix:\n        os: [a, b]\n"), ("a strategy without matrix", "    strategy:\n      fail-fast: false\n")):
+    bad = gate_problems(mutant("unsharded-" + re.sub(r"\W+", "-", name), "    name: make all\n", "    name: make all\n" + extra))
+    check(any(P_JOB_MATRIX in pr for pr in bad), "unsharded, %s on the make all job reports %r (%s)" % (name, P_JOB_MATRIX, "; ".join(bad) or "passed"))
 
 print("packages_token: the one widening, in both shapes, and every way out of it")
 PACKAGES_FIXTURE = ROOT / ".skeleton/render-fixtures/configs/packages.json"
