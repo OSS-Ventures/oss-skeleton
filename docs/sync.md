@@ -439,8 +439,10 @@ writes.
   without `shards`. A key without it is shared by every leg: each leg saves
   the same key, the first to finish wins and the others log that it exists.
   A restore matches by prefix, so with shards named `api` and `api-e2e` a key
-  that ends at `{shard}`, or goes on with `-`, lets the `api` leg restore
-  `api-e2e`'s entry: follow `{shard}` with `.` or `_`, which no shard name holds
+  that ends at `{shard}`, or goes on with a literal a shard name can start
+  with (`-v1` against a shard `api-v1`), lets the `api` leg restore
+  `api-e2e`'s entry; a `{hash:…}` right after `{shard}-` is safe, a hash holds
+  no `-`. Follow `{shard}` with `.` or `_`, which no shard name holds
   (`go-{os}-{shard}.{hash:**/go.sum}`), or name no shard as a prefix of
   another;
 - `{hash:<glob>}` renders `${{ hashFiles('<glob>') }}`, a hash of files in
@@ -503,8 +505,8 @@ across every entry.
   `refs/pull/<n>/merge`, which only that pull request's own later runs
   restore, never `main` nor a sibling branch.
 - **What a run restores from.** A push run restores from its own branch, here
-  `main`. A `pull_request` run restores from its own merge ref and also from
-  its base branch; `gate.yml` takes pull requests into any base, but saves on
+  `main`. A `pull_request` run restores from its own merge ref, from its base
+  branch and from the default branch; `gate.yml` takes pull requests into any base, but saves on
   a push to `main` alone, so a base branch other than `main` holds nothing
   this workflow wrote: its scope is empty here, unless another workflow saves
   there under the same prefix.
