@@ -911,8 +911,12 @@ against what the skeleton ships, never against a file the project fills in: a
 seeded, rendered or merged file, or `AGENTS.md` § Project. A suite reads the
 owned copy instead (`.skeleton/seeded/`, `.skeleton/templates/`), builds a
 fixture of its own, passes what `sync --check` passes (the project's
-`--lift`), narrows a scan of an owned directory to what
-`.github/scripts/owned-files` names, or checks the skeleton's own shipped file
+`--lift`), narrows a scan of an owned directory to the files `.skeleton/lock`
+names, or checks the skeleton's own shipped file
 only where `.github/scripts/is-skeleton` says the tree is the skeleton. A
 project's own file beside the owned ones, a suite under `.github/scripts/` or a
-helper in `.githooks/`, is its own business.
+helper in `.githooks/`, is its own business. The narrowing needs the lock:
+without one, `owned-files` falls back to the manifest's owned directories,
+which hold the project's own files too, so a project with no lock skips those
+checks (`skeleton-mk.test.sh`'s suite list, `protected-branches.test.sh`'s x
+bit) with a `skip` line until its first sync writes the lock.

@@ -699,11 +699,18 @@ check "HARNESS_SUITES holds no #: make carries a comment across a continuation, 
     '[ -n "$SUITES_BLOCK" ] && ! grep -q "#" <<<"$SUITES_BLOCK"'
 # The tree itself, globbed as the files lie, never asked of git: a tree git cannot read
 # (no .git, a dubious owner) would list nothing and pass. Off the skeleton, only the
-# suites owned-files names: a project's own suite beside them is legitimate, and
-# skeleton.mk, being owned, cannot list it. owned-files failing is a missing line.
-suites_on_disk() {  # <root>
+# suites the lock names: a project's own suite beside them is legitimate, and
+# skeleton.mk, being owned, cannot list it. With no lock, owned-files falls back to the
+# manifest's directories, which hold the project's suites too, so the check is skipped
+# until the first sync writes one. owned-files failing is a missing line.
+suite_scope() {  # <root>: all (the skeleton), owned (a project with a lock), none (no lock)
+    if bash "$HERE/is-skeleton" "$1"; then echo all
+    elif [ -f "$1/.skeleton/lock" ]; then echo owned
+    else echo none; fi
+}
+suites_on_disk() {  # <root>, whose scope is all or owned
     local owned="" narrow=""
-    if ! bash "$HERE/is-skeleton" "$1"; then
+    if [ "$(suite_scope "$1")" != all ]; then
         narrow=1; owned=$(bash "$1/.github/scripts/owned-files") || { echo "(owned-files failed)"; return; }
     fi
     (cd "$1" && for suite in .github/agent-*.test.sh .github/scripts/*.test.sh; do
@@ -712,19 +719,32 @@ suites_on_disk() {  # <root>
         echo "$suite"; done)
 }
 unlisted() { while read -r suite; do [ -z "$suite" ] || grep -qF "bash $suite\"" <<<"$SUITES_BLOCK" || echo "$suite"; done <<<"$1"; }
-on_disk=$(suites_on_disk "$ROOT")
-missing=$(unlisted "$on_disk")
-check "HARNESS_SUITES lists every agent-*.test.sh and scripts/*.test.sh on disk (missing: ${missing:-none})" \
-    '[ -n "$on_disk" ] && [ -z "$missing" ]'
+suite_coverage() {  # <root>: the check, or an uncounted skip line in a project with no lock
+    if [ "$(suite_scope "$1")" = none ]; then
+        echo "  skip HARNESS_SUITES lists every skeleton suite: no .skeleton/lock to tell the project's own suites from the skeleton's (the first sync writes it)"
+        return 0
+    fi
+    local on_disk missing; on_disk=$(suites_on_disk "$1"); missing=$(unlisted "$on_disk")
+    check "HARNESS_SUITES lists every agent-*.test.sh and scripts/*.test.sh on disk (missing: ${missing:-none})" \
+        '[ -n "$on_disk" ] && [ -z "$missing" ]'
+}
+suite_coverage "$ROOT"
+# Fixture projects over a fixed list of suite names HARNESS_SUITES lists, never this
+# tree's own listing.
+FIXED_SUITES=".github/agent-write-boundary.test.sh .github/scripts/skeleton-mk.test.sh"
 OWNP=$TMP/own-suites; mkdir -p "$OWNP/.github/scripts" "$OWNP/.skeleton" && cp "$HERE/owned-files" "$OWNP/.github/scripts/"
-while read -r suite; do : > "$OWNP/$suite"; echo "0 $suite"; done <<<"$on_disk" > "$OWNP/.skeleton/lock"
+for suite in $FIXED_SUITES; do : > "$OWNP/$suite"; echo "0 $suite"; done > "$OWNP/.skeleton/lock"
 : > "$OWNP/.github/scripts/project-own.test.sh"
-missing=$(unlisted "$(suites_on_disk "$OWNP")")
-check "a project's own suite, outside the lock, need not be listed (missing: ${missing:-none})" '[ -z "$missing" ]'
+out=$(suite_coverage "$OWNP")
+check "a project's own suite, outside the lock, need not be listed" 'grep -q "^  ok .*(missing: none)" <<<"$out"'
 : > "$OWNP/.github/scripts/new-owned.test.sh"; echo "0 .github/scripts/new-owned.test.sh" >> "$OWNP/.skeleton/lock"
-missing=$(unlisted "$(suites_on_disk "$OWNP")")
+out=$(suite_coverage "$OWNP")
 check "…while an owned suite HARNESS_SUITES lacks is still missing (must remain refused)" \
-    '[ "$missing" = ".github/scripts/new-owned.test.sh" ]'
+    'grep -q "^  FAIL .*(missing: .github/scripts/new-owned.test.sh)" <<<"$out"'
+rm "$OWNP/.skeleton/lock"
+out=$(suite_coverage "$OWNP")
+check "a project with no lock is skipped, uncounted, never failed on its own suite" \
+    'grep -q "^  skip .*first sync writes it" <<<"$out" && ! grep -qE "^  (ok|FAIL)" <<<"$out"'
 # The launcher is stood in for by a counter: it prints each argument it is given.
 mkdir -p "$TMP/launch"
 printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done\n' > "$TMP/launch/count"
