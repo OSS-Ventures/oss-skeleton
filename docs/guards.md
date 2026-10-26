@@ -41,7 +41,10 @@ Required, and it must be configured rather than merely switched on:
   on a pull request into the default branch whose every changed file matches a
   listed glob, never on a push, another base, a protected path or a path
   outside printable ASCII (`docs/sync.md` § Skipping `make all` on listed
-  paths);
+  paths). `gate.cache` changes no check: `make all` restores its caches and
+  only a push to `main` saves them, a guard `workflows.test.sh` holds by
+  comparing every cache step whole (`docs/sync.md` § Restoring a toolchain
+  cache in the gate);
 - **no bypass for apps or administrators** — the box most often left ticked;
   any app whose token can write contents is one of those apps;
 - block force pushes.

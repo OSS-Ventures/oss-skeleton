@@ -1,0 +1,80 @@
+# Render fixture: the gate job's shape slots, in a workflow's shape.
+# required check reads as green. The harness, action pins and flake check jobs
+# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
+# `concurrency` below.
+name: render fixture gate shape
+on:
+  pull_request:
+jobs:
+  # setup stands in for gate.yml's harness job.
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo setup
+
+  gate:
+    name: make all
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
+      # each cache is restored here, on every run, from the newest entry main saved;
+      # only a push to main saves one, after this job's own run passed (the steps at the end).
+      - name: "Restore the go cache"
+        id: restore-go
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}"
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          restore-keys: "go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}-"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+      # gate.cache: saved by a push to main alone, after this job's own run passed (with
+      # shards, this leg's alone: another leg may still fail), under the key its restore
+      # computed; a pull request's run reaches no save step.
+      - name: "Save the go cache"
+        if: "steps.targets.outputs.filled == 'true' && github.event_name == 'push'"
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "${{ steps.restore-go.outputs.cache-primary-key }}"
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+
+  flake:
+    runs-on: ubuntu-latest
+    steps:
+      - id: targets
+        run: |
+          not_ready=
+          echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+
+  last:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo last

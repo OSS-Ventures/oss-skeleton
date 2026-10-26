@@ -49,7 +49,8 @@ check "the renderer exists and is executable" '[ -x "$RENDER" ]'
 
 # --- golden outputs ----------------------------------------------------------
 for name in placeholder node multi tricky shards-two runs-on packages packages-shards gate-switches gate-switches-shards \
-            gate-skip-paths gate-skip-paths-shards shards-profiles shards-profiles-switches; do
+            gate-skip-paths gate-skip-paths-shards shards-profiles shards-profiles-switches \
+            gate-cache gate-cache-shards gate-cache-skip-paths gate-cache-shards-profiles; do
     render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config" '[ "$rc" -eq 0 ]'
     check "the $name render is byte-equal to its golden output" \
@@ -110,7 +111,8 @@ check "--check ignores a file no template produces" '[ "$rc" -eq 0 ]'
 
 # --- validate ------------------------------------------------------------------
 for name in placeholder node multi tricky node-reordered shards-two runs-on packages packages-shards gate-switches gate-switches-shards \
-            gate-skip-paths gate-skip-paths-shards shards-profiles shards-profiles-switches; do
+            gate-skip-paths gate-skip-paths-shards shards-profiles shards-profiles-switches \
+            gate-cache gate-cache-shards gate-cache-skip-paths gate-cache-shards-profiles; do
     "$RENDER" validate --config "$FX/configs/$name.json" >/dev/null 2>&1; rc=$?
     check "validate accepts the $name config" '[ "$rc" -eq 0 ]'
 done
@@ -270,12 +272,13 @@ with_gate() {
     python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])); c["gate"] = json.loads(sys.argv[2]); print(json.dumps(c))' "$1" "$2" > "$3"
 }
 for name in node shards-two; do
-    for label in empty both-false skip-paths-empty all-off; do
+    for label in empty both-false skip-paths-empty cache-empty all-off; do
         case $label in
             empty) block='{}' ;;
             both-false) block='{"cancel_superseded_pr_runs": false, "skip_draft_gate": false}' ;;
             skip-paths-empty) block='{"skip_paths": []}' ;;
-            all-off) block='{"cancel_superseded_pr_runs": false, "skip_draft_gate": false, "skip_paths": []}' ;;
+            cache-empty) block='{"cache": []}' ;;
+            all-off) block='{"cancel_superseded_pr_runs": false, "skip_draft_gate": false, "skip_paths": [], "cache": []}' ;;
         esac
         with_gate "$FX/configs/$name.json" "$block" "$TMP/gate-off-$name-$label.json"
         render_to "$TMP/gate-off-$name-$label.json" "$TMP/gate-off-$name-$label"
@@ -813,6 +816,54 @@ for name, verdict in (("node", "gate"), ("shards-two", "gate-shard"), ("gate-swi
     expect(st[0].get("with") == {"persist-credentials": False} and st[1].get("id") == "targets"
            and all(s.get("if") == READY for s in st[2:]),
            "%s, no skip_paths: a shallow checkout, no decision step, the plain readiness condition" % name)
+
+# --- gate: cache, restored after the readiness step on every run, saved after make all on a push alone --
+CACHE_PIN = "5a3ec84eff668545956fd18022155c47e93e2684"
+GO_PATHS = "~/go/pkg/mod\n~/.cache/go-build\n"
+def cache_pair(name, prefix, paths, cond):
+    # The save takes the key its restore computed: make all may create or rewrite a hashed file.
+    restore = {"id": "restore-" + name, "name": "Restore the %s cache" % name, "if": cond, "uses": "actions/cache/restore@" + CACHE_PIN,
+               "with": {"key": prefix + "-${{ github.run_id }}", "path": paths, "restore-keys": prefix + "-"}}
+    save = {"name": "Save the %s cache" % name, "if": cond + " && github.event_name == 'push'",
+            "uses": "actions/cache/save@" + CACHE_PIN,
+            "with": {"key": "${{ steps.restore-%s.outputs.cache-primary-key }}" % name, "path": paths}}
+    return restore, save
+GO_OS = "go-${{ runner.os }}-"
+NPM = ("npm", "npm-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}", "~/.npm\n")
+for name, verdict, cond, wanted in (
+        ("gate-cache", "gate", READY, [("go", GO_OS + "${{ hashFiles('**/go.sum') }}", GO_PATHS)]),
+        ("gate-cache-shards", "gate-shard", READY, [("go", GO_OS + "${{ matrix.shard }}-${{ hashFiles('**/go.sum') }}", GO_PATHS), NPM]),
+        ("gate-cache-skip-paths", "gate", SKIP_READY, [("go", GO_OS + "${{ hashFiles('**/go.sum') }}", GO_PATHS)]),
+        ("gate-cache-shards-profiles", "gate-shard", SKIP_READY, [("go", GO_OS + "${{ matrix.shard }}-${{ hashFiles('api/go.sum') }}", GO_PATHS), NPM])):
+    j = jobs(name)
+    st = j[verdict]["steps"]
+    pairs = [cache_pair(n, p, paths, cond) for n, p, paths in wanted]
+    targets = next(i for i, s in enumerate(st) if s.get("id") == "targets")
+    final = next(i for i, s in enumerate(st) if s.get("run") in ("make all", "make gate-shard"))
+    n = len(pairs)
+    expect(st[targets + 1:targets + 1 + n] == [r for r, _ in pairs],
+           "%s: one restore per entry right after the readiness step, before the toolchain, under the job's condition" % name)
+    expect(st[final + 1:] == [s for _, s in pairs],
+           "%s: one save per entry right after the final run, the job's last steps, on a push alone" % name)
+    expect(all("fail-on-cache-miss" not in r["with"] for r, _ in pairs),
+           "%s: no restore fails the job on a miss" % name)
+    saves = st[final + 1:]
+    expect(saves and all("hashFiles" not in s["with"]["key"] and "steps.restore-" in s["with"]["key"] for s in saves),
+           "%s: no save re-derives its key after make all; each takes its restore's cache-primary-key" % name)
+    got_restores = st[targets + 1:targets + 1 + n]
+    expect(got_restores and any("hashFiles" in r.get("with", {}).get("key", "") for r in got_restores) and
+           all(r.get("with", {}).get("key", "").endswith("-${{ github.run_id }}") for r in got_restores),
+           "%s: the restore still computes the key, the run id included (must remain allowed)" % name)
+    others = [s for jn, job in j.items() for s in job["steps"] if jn != verdict and "actions/cache" in str(s.get("uses", "")).lower()]
+    expect(not others, "%s: no job but the %s job holds a cache step, the flake check included" % (name, verdict))
+    raw = open("%s/golden-%s/gate-shape.yml" % (tmp, name), encoding="utf-8").read()
+    expect(raw.count("uses: actions/cache/restore@%s # v4.2.3\n" % CACHE_PIN) == n
+           and raw.count("uses: actions/cache/save@%s # v4.2.3\n" % CACHE_PIN) == n,
+           "%s: every cache step is pinned by SHA with its tag comment" % name)
+for name in ("node", "shards-two", "gate-skip-paths", "shards-profiles"):
+    j = jobs(name)
+    expect(not any("actions/cache" in str(s.get("uses", "")).lower() for job in j.values() for s in job["steps"]),
+           "%s, no gate.cache: no cache step anywhere" % name)
 PY
     while IFS= read -r line; do
         case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; esac
