@@ -1198,5 +1198,67 @@ check "flake-check: test-changed sees the project's BASE and neither interface v
 check "flake-check: …and it still ran the requested number of times (must remain allowed)" '[ "$(wc -l < "$TMP/fl_leak/seen" | tr -d " ")" = 2 ]'
 check "flake-check and flake-ready are never gate targets" '! grep -q "^PARALLEL.*flake" "$ROOT/Makefile"'
 
+# gate-attest: `make all` brackets the gate with `begin` and `record` when
+# .github/scripts/gate-attest exists, and the verdict never depends on it.
+attest_fixture() {  # <name> <PARALLEL>: a stub gate-attest that logs its subcommand
+    fixture "$1" "include skeleton.mk
+PARALLEL = $2
+ok:
+	@echo ran-ok
+bad:
+	@echo ran-bad; false
+"
+    printf '#!/usr/bin/env bash\necho "$1" >> attest.log\nexit "${STUB_ATTEST_RC:-0}"\n' > "$TMP/$1/.github/scripts/gate-attest"
+}
+attest_fixture att_ok ok
+inner "$TMP/att_ok" -s all
+check "make all records on success: begin, then record, once each" \
+    '[ "$rc" = 0 ] && [ "$(cat "$TMP/att_ok/attest.log")" = "$(printf "begin\nrecord")" ]'
+attest_fixture att_bad bad
+inner "$TMP/att_bad" -s all
+check "make all records nothing when a target fails, and still exits non-zero" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && ! grep -qx record "$TMP/att_bad/attest.log"'
+fixture att_absent "include skeleton.mk
+PARALLEL = ok
+ok:
+	@echo ran-ok
+"
+inner "$TMP/att_absent" -s all
+check "make all passes when .github/scripts/gate-attest is absent (must remain allowed)" \
+    '[ "$rc" = 0 ] && grep -q "gate: all steps passed" <<<"$out"'
+INNER_ENV=(STUB_ATTEST_RC=1)
+inner "$TMP/att_ok" -s all
+INNER_ENV=()
+check "make all passes when record exits 1: the verdict never depends on gate-attest" \
+    '[ "$rc" = 0 ] && grep -q "gate: all steps passed" <<<"$out"'
+rm -f "$TMP/att_ok/attest.log"
+inner "$TMP/att_ok" -n all
+check "make -n all runs neither begin nor record" '[ ! -e "$TMP/att_ok/attest.log" ]'
+
+# harness-docs: the two doc checks alone.
+docs_fixture() {  # <name> <links rc> <docs-check rc>
+    fixture "$1" "include skeleton.mk
+PARALLEL = a
+a:
+	@echo ran-a
+"
+    mkdir -p "$TMP/$1/.claude/bin"
+    printf 'import sys\nopen("docs.log", "a").write("links\\n")\nsys.exit(%s)\n' "$2" > "$TMP/$1/.github/scripts/check-doc-links.py"
+    printf '#!/usr/bin/env bash\necho docscheck >> docs.log\nexit %s\n' "$3" > "$TMP/$1/.claude/bin/docs-check"
+}
+docs_fixture hd_ok 0 0
+inner "$TMP/hd_ok" -s harness-docs
+check "harness-docs runs both doc checks and passes" \
+    '[ "$rc" = 0 ] && [ "$(cat "$TMP/hd_ok/docs.log")" = "$(printf "links\ndocscheck")" ]'
+docs_fixture hd_links 1 0
+inner "$TMP/hd_links" -s harness-docs
+check "harness-docs fails when the link check fails" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+docs_fixture hd_docs 0 1
+inner "$TMP/hd_docs" -s harness-docs
+check "harness-docs fails when docs-check fails" '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qx docscheck "$TMP/hd_docs/docs.log"'
+inner "$TMP/hd_ok" -s help
+check "harness-docs is in make help" 'grep -q "^harness-docs " <<<"$out"'
+check "harness-docs is in .PHONY" 'grep -E "^\.PHONY:" "$ROOT/skeleton.mk" | grep -qw harness-docs'
+
 echo "skeleton-mk: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

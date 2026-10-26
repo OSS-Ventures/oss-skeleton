@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions catalogue-profiles
+.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-docs harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions catalogue-profiles
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -91,7 +91,9 @@ need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: 
 all:
 	$(need_parallel)
 	$(need_fresh)
+	@[ ! -f .github/scripts/gate-attest ] || bash .github/scripts/gate-attest begin || :
 	@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)
+	@[ ! -f .github/scripts/gate-attest ] || bash .github/scripts/gate-attest record || :
 	@printf '\033[32mgate: all steps passed\033[0m\n'
 
 # One shard of the gate: gate.yml's gate-shard legs each run a slice of what
@@ -349,6 +351,13 @@ else
 	$(need_features)
 	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(HARNESS_SUITES)) || exit 1; eval "set -- $$list"; $(HARNESS_RUN) "$$@",$(HARNESS_RUN) $(HARNESS_SUITES))
 endif
+
+## harness-docs: the doc checks alone — what gate.yml's harness job runs when gate.route_harness finds
+## a change that touches no harness input but a doc (docs/sync.md)
+harness-docs:
+	$(need_features)
+	@python3 -I .github/scripts/check-doc-links.py
+	@bash .claude/bin/docs-check
 
 ## lot: an isolated worktree for one lot — name=<slug> n=<1..9> [base=HEAD]
 ## (AGENTS.md pipeline step 1; .claude/bin/lot does the work)

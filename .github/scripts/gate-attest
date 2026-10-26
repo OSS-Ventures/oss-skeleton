@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# gate-attest — the developer side of "this tree already passed make all".
+#
+#   gate-attest tree          print the worktree's tree (tracked and untracked,
+#                             never ignored), without touching the real index
+#   gate-attest begin         note the tree before make all starts
+#   gate-attest record        after make all passed: if the tree did not move,
+#                             write <common-dir>/skeleton-gate-attest/<tree>
+#   gate-attest post [<sha>]  publish that record as the `skeleton/local-gate`
+#                             commit status on a pushed commit (needs gh)
+#
+# `begin` and `record` never fail the gate: they exit 0 whatever happens, and
+# say on stderr why they recorded nothing. Under GITHUB_ACTIONS=true they do
+# nothing, since CI's own run is the evidence there. `post` exits 1 when it
+# refuses, so `land` can read it as "CI runs everything". Needs git; gh for post.
+set -u
+
+CONTEXT=skeleton/local-gate
+BEGIN_NAME=skeleton-gate-attest-begin
+DIR_NAME=skeleton-gate-attest
+RETENTION_DAYS=30
+MAX_DESCRIPTION=140
+
+say() { printf 'gate-attest: %s\n' "$*" >&2; }
+
+# The tree of the worktree as it stands, through a copy of the index.
+worktree_tree() {
+    local top idx tmp tree
+    top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+    idx=$(git rev-parse --path-format=absolute --git-path index 2>/dev/null) || return 1
+    tmp=$(mktemp "${TMPDIR:-/tmp}/gate-attest-index.XXXXXX") || return 1
+    [ ! -f "$idx" ] || cp "$idx" "$tmp" || { rm -f "$tmp"; return 1; }
+    [ -f "$idx" ] || rm -f "$tmp"
+    tree=$(cd "$top" && GIT_INDEX_FILE=$tmp git add -A -- . >/dev/null 2>&1 && GIT_INDEX_FILE=$tmp git write-tree 2>/dev/null)
+    local rc=$?
+    rm -f "$tmp"
+    [ "$rc" = 0 ] && [ -n "$tree" ] || return 1
+    printf '%s\n' "$tree"
+}
+
+in_ci() { [ "${GITHUB_ACTIONS:-}" = true ]; }
+
+cmd_tree() {
+    worktree_tree || { say "not a git worktree, or git failed"; return 1; }
+}
+
+cmd_begin() {
+    in_ci && { say "begin: running in GitHub Actions, nothing to note"; return 0; }
+    local gd tree
+    gd=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null) || { say "begin: not a git worktree, nothing noted"; return 0; }
+    tree=$(worktree_tree) || { say "begin: could not compute the tree, nothing noted"; return 0; }
+    printf '%s\n' "$tree" > "$gd/$BEGIN_NAME" || say "begin: could not write the begin file"
+    return 0
+}
+
+prune_old() {
+    local dir=$1 f
+    find "$dir" -maxdepth 1 -type f -mtime +"$RETENTION_DAYS" 2>/dev/null | while IFS= read -r f; do rm -f "$f"; done
+}
+
+cmd_record() {
+    in_ci && { say "record: running in GitHub Actions, nothing recorded"; return 0; }
+    local gd cd begin_file before now rec_dir tmp
+    gd=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null) || { say "record: not a git worktree, nothing recorded"; return 0; }
+    cd=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { say "record: no common git dir, nothing recorded"; return 0; }
+    begin_file=$gd/$BEGIN_NAME
+    [ -f "$begin_file" ] || { say "record: no begin note, nothing recorded"; return 0; }
+    before=$(cat "$begin_file"); rm -f "$begin_file"
+    now=$(worktree_tree) || { say "record: could not compute the tree, nothing recorded"; return 0; }
+    [ "$before" = "$now" ] || { say "record: the tree changed while the gate ran, nothing recorded"; return 0; }
+    rec_dir=$cd/$DIR_NAME
+    mkdir -p "$rec_dir" || { say "record: cannot create $rec_dir"; return 0; }
+    tmp=$(mktemp "$rec_dir/.tmp.XXXXXX") || { say "record: cannot write in $rec_dir"; return 0; }
+    {
+        printf 'tree=%s\n' "$now"
+        printf 'head=%s\n' "$(git rev-parse HEAD 2>/dev/null)"
+        printf 'os=%s\n' "$(uname -s)"
+        printf 'arch=%s\n' "$(uname -m)"
+        printf 'at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    } > "$tmp" && mv "$tmp" "$rec_dir/$now" || { rm -f "$tmp"; say "record: could not write the record"; return 0; }
+    prune_old "$rec_dir"
+    return 0
+}
+
+cmd_post() {
+    local sha=${1:-HEAD} full want now cd rec repo os arch at desc
+    full=$(git rev-parse --verify --quiet "$sha^{commit}") || { say "post: $sha is not a commit"; return 1; }
+    want=$(git rev-parse --verify --quiet "$sha^{tree}") || { say "post: no tree for $sha"; return 1; }
+    now=$(worktree_tree) || { say "post: not a git worktree"; return 1; }
+    [ "$now" = "$want" ] || { say "post: the worktree is not clean at $sha (its tree differs from the commit's)"; return 1; }
+    cd=$(git rev-parse --path-format=absolute --git-common-dir) || return 1
+    rec=$cd/$DIR_NAME/$want
+    [ -f "$rec" ] || { say "post: no local make all record for this tree"; return 1; }
+    command -v gh >/dev/null 2>&1 || { say "post: gh is not installed"; return 1; }
+    repo=$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) && [ -n "$repo" ] || { say "post: cannot tell which repository this is"; return 1; }
+    gh api "repos/$repo/commits/$full" >/dev/null 2>&1 || { say "post: $full is not on GitHub (push it first)"; return 1; }
+    os=$(sed -n 's/^os=//p' "$rec"); arch=$(sed -n 's/^arch=//p' "$rec"); at=$(sed -n 's/^at=//p' "$rec")
+    desc="make all passed locally ($os/$arch, $at)"
+    desc=${desc:0:$MAX_DESCRIPTION}
+    gh api -X POST "repos/$repo/statuses/$full" -f state=success -f "context=$CONTEXT" -f "description=$desc" >/dev/null \
+        || { say "post: the status was not accepted"; return 1; }
+    say "posted $CONTEXT on $full"
+}
+
+case "${1:-}" in
+    tree) cmd_tree ;;
+    begin) cmd_begin ;;
+    record) cmd_record ;;
+    post) shift; cmd_post "$@" ;;
+    *) say "usage: gate-attest tree | begin | record | post [<sha>]"; exit 2 ;;
+esac
