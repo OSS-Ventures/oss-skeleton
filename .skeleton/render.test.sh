@@ -49,7 +49,7 @@ check "the renderer exists and is executable" '[ -x "$RENDER" ]'
 
 # --- golden outputs ----------------------------------------------------------
 for name in placeholder node multi tricky shards-two runs-on packages packages-shards gate-switches gate-switches-shards \
-            gate-skip-paths gate-skip-paths-shards; do
+            gate-skip-paths gate-skip-paths-shards shards-profiles shards-profiles-switches; do
     render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config" '[ "$rc" -eq 0 ]'
     check "the $name render is byte-equal to its golden output" \
@@ -110,7 +110,7 @@ check "--check ignores a file no template produces" '[ "$rc" -eq 0 ]'
 
 # --- validate ------------------------------------------------------------------
 for name in placeholder node multi tricky node-reordered shards-two runs-on packages packages-shards gate-switches gate-switches-shards \
-            gate-skip-paths gate-skip-paths-shards; do
+            gate-skip-paths gate-skip-paths-shards shards-profiles shards-profiles-switches; do
     "$RENDER" validate --config "$FX/configs/$name.json" >/dev/null 2>&1; rc=$?
     check "validate accepts the $name config" '[ "$rc" -eq 0 ]'
 done
@@ -592,6 +592,35 @@ for name, verdict in (("packages", "gate"), ("packages-shards", "gate-shard")):
            "%s: flake-packages-skip makes the flake readiness skip, naming why" % name)
 expect(all("private packages" not in st.get("run", "") for st in jobs("node")["flake"]["steps"]),
        "no packages_token: flake-packages-skip renders nothing")
+
+# --- a shard's profile: installed on its own leg alone, between `base` and `gate` --------------
+READY = "steps.targets.outputs.filled == 'true'"
+SKIP_READY = READY + " && steps.skip.outputs.skip != 'true'"
+def named(job):
+    return [(st.get("name"), st.get("if")) for st in job["steps"] if "name" in st and st.get("id") != "targets"]
+pr = jobs("shards-profiles")
+expect(named(pr["gate-shard"]) == [
+    ("Show the runner", READY),
+    ("Set up Go", READY + " && (matrix.shard == 'api')"), ("Download Go modules", READY + " && (matrix.shard == 'api')"),
+    ("Set up Node", READY + " && (matrix.shard == 'web')"), ("Install dependencies", READY + " && (matrix.shard == 'web')"),
+    ("Install gate tools", READY)],
+       "shard profiles: base, then each profile under its own shards' condition in the order shards first name it, then gate")
+expect(pr["gate-shard"]["strategy"]["matrix"]["include"] == [
+    {"shard": "api", "targets": "go-test"}, {"shard": "web", "targets": "lint types"}, {"shard": "docs", "targets": "docs-check"}],
+       "shard profiles: the matrix carries each shard's name and targets alone, never its profile")
+expect(named(pr["flake"]) == [("Show the runner", READY), ("Install gate tools", READY)],
+       "shard profiles: the flake check installs base then gate, never a shard's profile")
+expect(pr["gate-shard"]["steps"][-1] == leg, "shard profiles: a leg still ends with make gate-shard, its targets in env")
+sw = jobs("shards-profiles-switches")
+GO_IF = SKIP_READY + " && (matrix.shard == 'api' || matrix.shard == 'worker')"
+expect(named(sw["gate-shard"]) == [("Does this pull request change only gate.skip_paths?", None), ("Show the runner", SKIP_READY),
+                                   ("Set up Go", GO_IF), ("Download private Go modules", GO_IF)],
+       "a profile two shards share: one copy of its steps, under the readiness, skip_paths and both shards' condition")
+(holder,) = [st for st in sw["gate-shard"]["steps"] if "GITHUB_PACKAGES_TOKEN" in st.get("env", {})]
+expect(holder["env"] == TOKEN_ENV and holder["name"] == "Download private Go modules" and sw["gate-shard"]["permissions"] == WIDENED,
+       "packages_token in a shard's profile: that step holds the token and the legs read packages")
+expect(sw["gate-shard"].get("if") == "github.event_name != 'pull_request' || github.event.pull_request.draft != true",
+       "shard profiles beside skip_draft_gate: the legs keep the job-level draft if")
 
 # --- gate: cancel_superseded_pr_runs and skip_draft_gate, each alone and together ---------
 import subprocess

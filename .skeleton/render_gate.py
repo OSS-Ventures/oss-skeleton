@@ -1,4 +1,5 @@
-"""The gate job's shape in .skeleton/project.json: `runs_on`, `shards` and `gate`, validated and rendered.
+"""The gate job's shape in .skeleton/project.json: `runs_on`, `shards` (each with its optional `profile`) and
+`gate`, validated and rendered.
 
 Loaded by `.skeleton/render` from its own directory, which hands over the
 helpers this module shares with the rest of the schema through `bind` — one
@@ -7,17 +8,21 @@ derivation of a refusal's shape and of a quoted scalar, never a second copy here
 import re
 
 _fail = _require_list = _require_object = _refuse_unknown = _yaml_quote = _role_if = None
+_role_profiles = _retired_profiles = None
 
 
 def bind(host):
     """Take the renderer's shared helpers; called once, before anything here is used."""
     global _fail, _require_list, _require_object, _refuse_unknown, _yaml_quote, _role_if
+    global _role_profiles, _retired_profiles
     _fail = host["_fail"]
     _require_list = host["_require_list"]
     _require_object = host["_require_object"]
     _refuse_unknown = host["_refuse_unknown"]
     _yaml_quote = host["yaml_quote"]
     _role_if = host["ROLE_IF"]
+    _role_profiles = host["PROFILES"]
+    _retired_profiles = host["RETIRED_PROFILES"]
 
 
 DEFAULT_RUNS_ON = "ubuntu-latest"
@@ -25,7 +30,11 @@ RUNS_ON_LABELS = (DEFAULT_RUNS_ON, "ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04
 SHARD_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,29}")
 TARGET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 ALL_TARGET = "all"
-SHARD_KEYS = ("name", "targets")
+SHARD_REQUIRED_KEYS = ("name", "targets")
+# A shard's optional `profile`: a key of toolchain.profiles of its own, named like a shard (SHARD_NAME_RE),
+# installed on that shard's leg alone, after `base` and before `gate` (the renderer's toolchain-gate slot).
+SHARD_PROFILE = "profile"
+SHARD_KEYS = SHARD_REQUIRED_KEYS + (SHARD_PROFILE,)
 GATE_BLOCK = "gate"
 V3_TOP_KEYS = ("runs_on", "shards", GATE_BLOCK)
 # One matrix leg per shard, and GitHub refuses a matrix of more than 256: held well under it.
@@ -217,7 +226,23 @@ def _validate_shard_targets(targets, path, where, taken):
     return tuple(checked)
 
 
-def validate_shards(shards, path):
+def _validate_shard_profile(value, path, where, profiles):
+    if not isinstance(value, str):
+        _fail(path, where, "must be a string")
+    if not value:
+        _fail(path, where, "must not be empty")
+    if value in _role_profiles:
+        _fail(path, where, "`%s` is refused: every leg installs `base` and `gate` already; a shard's profile is "
+                           "one of its own, installed on its leg between them" % value)
+    if value in _retired_profiles:
+        _fail(path, where, "`%s` is a retired profile: %s" % (value, _retired_profiles[value]))
+    if value not in profiles:
+        _fail(path, where, "`%s` is not a key of toolchain.profiles" % value)
+    return value
+
+
+def validate_shards(shards, path, profiles):
+    """((name, targets, profile or None), ...); `profiles` holds the validated toolchain profiles' names."""
     _require_list(shards, path, "shards")
     if not shards:
         _fail(path, "shards", "must hold at least one shard: omit `shards` for the single `make all` job")
@@ -228,7 +253,7 @@ def validate_shards(shards, path):
         where = "shards[%d]" % i
         _require_object(shard, path, where)
         _refuse_unknown(shard, SHARD_KEYS, path, where)
-        for key in SHARD_KEYS:
+        for key in SHARD_REQUIRED_KEYS:
             if key not in shard:
                 _fail(path, where, "`%s` is required" % key)
         name = shard["name"]
@@ -239,8 +264,26 @@ def validate_shards(shards, path):
         if name in names:
             _fail(path, where + ".name", "`%s` is already the name of %s" % (name, names[name]))
         names[name] = where
-        result.append((name, _validate_shard_targets(shard["targets"], path, where + ".targets", taken)))
+        targets = _validate_shard_targets(shard["targets"], path, where + ".targets", taken)
+        profile = (_validate_shard_profile(shard[SHARD_PROFILE], path, where + "." + SHARD_PROFILE, profiles)
+                   if SHARD_PROFILE in shard else None)
+        result.append((name, targets, profile))
     return tuple(result)
+
+
+def shard_profiles(shards):
+    """((profile, (shard name, ...)), ...): each profile a shard names, in the order shards first name it."""
+    named = {}
+    for name, _, profile in shards:
+        if profile is not None:
+            named.setdefault(profile, []).append(name)
+    return tuple((profile, tuple(names)) for profile, names in named.items())
+
+
+def shard_condition(names):
+    """What a shard profile's steps add to the job's condition: run on the legs of these shards alone. A name
+    matches SHARD_NAME_RE, so it needs no quoting inside the expression's single quotes."""
+    return " && (%s)" % " || ".join("matrix.shard == '%s'" % name for name in names)
 
 
 def _refuse_protected(segments, path, where):

@@ -1,0 +1,101 @@
+# Render fixture: the gate job's shape slots, in a workflow's shape.
+name: render fixture gate shape
+on:
+  pull_request:
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo setup
+
+  # One leg per shard, each running only its own targets (`make gate-shard`).
+  gate-shard:
+    name: "gate-shard (${{ matrix.shard }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: "api"
+            targets: "go-test"
+          - shard: "web"
+            targets: "lint types"
+          - shard: "docs"
+            targets: "docs-check"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Show the runner"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          uname -a
+      - name: "Set up Go"
+        if: "steps.targets.outputs.filled == 'true' && (matrix.shard == 'api')"
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          "cache": "false"
+          "go-version": "1.23"
+      - name: "Download Go modules"
+        if: "steps.targets.outputs.filled == 'true' && (matrix.shard == 'api')"
+        run: |
+          go mod download
+        working-directory: "api"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true' && (matrix.shard == 'web')"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true' && (matrix.shard == 'web')"
+        run: |
+          npm ci
+        working-directory: "web"
+      - name: "Install gate tools"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          make tools
+      - if: steps.targets.outputs.filled == 'true'
+        run: make gate-shard
+        env:
+          SKELETON_GATE_TARGETS: ${{ matrix.targets }}
+
+  # The one required check: it keeps the name `make all`, and succeeds only when every
+  # leg did, which an unfilled gate's legs do, having skipped their steps.
+  gate:
+    name: make all
+    needs: gate-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS_RESULT: ${{ needs.gate-shard.result }}
+        run: |
+          if [ "$SHARDS_RESULT" != success ]; then
+            echo "gate-shard finished as $SHARDS_RESULT" >&2
+            exit 1
+          fi
+
+  flake:
+    runs-on: ubuntu-latest
+    steps:
+      - id: targets
+        run: |
+          not_ready=
+          echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Show the runner"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          uname -a
+      - name: "Install gate tools"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          make tools
+
+  last:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo last

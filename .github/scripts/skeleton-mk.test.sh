@@ -237,16 +237,18 @@ inner "$TMP/filled" doctor
 check "but not a symlink to another file without the import" 'grep -qF "✗ $CLAUDE_MSG" <<<"$out"'
 rm "$TMP/filled/CLAUDE.md" "$TMP/filled/OTHER.md" "$TMP/filled/AGENTS.md"
 
-# doctor and the gate's toolchain: a filled gate whose project.json installs
-# nothing on CI's runner is a · line; a profile with a step, or a gate still
-# unfilled, says nothing about it.
-TOOLCHAIN_MSG="base and gate profiles are empty"
+# doctor and the gate's toolchain: a filled gate one of whose jobs installs
+# nothing on CI's runner (the one make all job, or a shard's leg: base, its
+# profile, gate) is a · line, read through the renderer; every job installing a
+# step, or a gate still unfilled, says nothing about it.
+TOOLCHAIN_MSG="installs nothing on a job that runs it"
 fixture unfilled "include skeleton.mk
 PARALLEL = a
 a:
 	\$(call todo,<a cmd>)
 "
 mkdir -p "$TMP/filled/.skeleton" "$TMP/unfilled/.skeleton"
+for d in filled unfilled; do cp "$ROOT/.skeleton/render" "$ROOT"/.skeleton/render_*.py "$TMP/$d/.skeleton/"; done
 EMPTY_CONFIG='{"version": 3, "toolchain": {"profiles": {"base": []}}}'
 printf '%s\n' "$EMPTY_CONFIG" > "$TMP/filled/.skeleton/project.json"
 inner "$TMP/filled" doctor
@@ -256,6 +258,17 @@ printf '{"version": 3, "toolchain": {"profiles": {"base": [], "gate": [{"name": 
     > "$TMP/filled/.skeleton/project.json"
 inner "$TMP/filled" doctor
 check "…and says nothing once a profile holds a step (must remain allowed)" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
+GO_PROFILE='"go": [{"name": "Set up Go", "run": ["true"]}], "node": [{"name": "Set up Node", "run": ["true"]}]'
+printf '{"version": 3, "toolchain": {"profiles": {"base": [], "gate": [], %s}}, "shards": [%s, %s]}\n' "$GO_PROFILE" \
+    '{"name": "api", "targets": ["a"], "profile": "go"}' '{"name": "web", "targets": ["b"], "profile": "node"}' \
+    > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…nor when base and gate are empty but every shard's leg installs its own profile (must remain allowed)" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
+printf '{"version": 3, "toolchain": {"profiles": {"base": [], "gate": [], %s}}, "shards": [%s, %s, %s]}\n' "$GO_PROFILE" \
+    '{"name": "api", "targets": ["a"], "profile": "go"}' '{"name": "web", "targets": ["b"], "profile": "node"}' '{"name": "docs", "targets": ["c"]}' \
+    > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…but notes a shard with no profile whose leg, base and gate empty, installs nothing" 'grep -q "^· .*$TOOLCHAIN_MSG" <<<"$out"'
 for bad in '' '{' '{"version": 3}' '[]'; do
     if [ -n "$bad" ]; then printf '%s\n' "$bad" > "$TMP/filled/.skeleton/project.json"; else rm -f "$TMP/filled/.skeleton/project.json"; fi
     inner "$TMP/filled" doctor

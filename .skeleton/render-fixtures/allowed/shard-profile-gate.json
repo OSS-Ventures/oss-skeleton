@@ -1,0 +1,59 @@
+{
+  "version": 3,
+  "toolchain": {
+    "profiles": {
+      "base": [
+        {
+          "name": "Set up Node",
+          "uses": "actions/setup-node",
+          "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "tag": "v4.4.0",
+          "with": {
+            "node-version": "22"
+          }
+        },
+        {
+          "name": "Install",
+          "run": [
+            "npm ci"
+          ],
+          "cwd": "web"
+        }
+      ],
+      "gate": [
+        {
+          "run": [
+            "npm ci"
+          ]
+        }
+      ],
+      "go": [
+        {
+          "name": "Set up Go",
+          "uses": "actions/setup-go",
+          "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "tag": "v5.0.0",
+          "with": {
+            "go-version": "1.23",
+            "cache": "false"
+          }
+        }
+      ]
+    }
+  },
+  "shards": [
+    {
+      "name": "a",
+      "targets": [
+        "lint"
+      ],
+      "profile": "go"
+    },
+    {
+      "name": "b",
+      "targets": [
+        "types"
+      ]
+    }
+  ]
+}
