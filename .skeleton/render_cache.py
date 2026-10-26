@@ -90,7 +90,7 @@ CACHE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,29}")
 # home, never the workspace (the checkout a later step runs), never a directory of executables on PATH
 # (`~/.cargo/bin`, `~/go/bin`), never a glob. Compared as exact strings.
 CACHE_DIRS = (
-    "~/.cache/go-build", "~/go/pkg/mod",
+    "~/.cache/go-build", "~/go/pkg/mod", "~/.cache/golangci-lint",
     "~/.npm", "~/.cache/yarn", "~/.local/share/pnpm/store",
     "~/.cache/pip", "~/.cache/uv",
     "~/.cargo/registry", "~/.cargo/git",

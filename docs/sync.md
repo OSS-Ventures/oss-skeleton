@@ -432,7 +432,7 @@ space. Names and keys are unique among the entries.
 
 **The paths are a closed list** (`CACHE_DIRS`), package managers' and
 compilers' own directories under the runner's home: `~/.cache/go-build`,
-`~/go/pkg/mod`, `~/.npm`, `~/.cache/yarn`, `~/.local/share/pnpm/store`,
+`~/go/pkg/mod`, `~/.cache/golangci-lint`, `~/.npm`, `~/.cache/yarn`, `~/.local/share/pnpm/store`,
 `~/.cache/pip`, `~/.cache/uv`, `~/.cargo/registry`, `~/.cargo/git`,
 `~/.m2/repository`, `~/.gradle/caches` and `~/.gradle/wrapper`. Anything else
 is refused: a workspace path (`node_modules`, `.`, `$GITHUB_WORKSPACE/…`), an
