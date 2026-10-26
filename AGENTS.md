@@ -405,7 +405,7 @@ The review goes to the tier the diff earns (§ Reviewer tiers). <!-- module:revi
 
 - Research and fan-out (step 0): **Sonnet**, `medium` effort.
 - Plan (step 1): `oss-spec-planner`, whose file sets model and effort. <!-- module:maestro -->
-- Plan (step 1): the main agent, on the most capable model. <!-- module:!maestro -->
+- Plan (step 1): the main agent, on Opus at `xhigh` effort. <!-- module:!maestro -->
 - Build (step 2): **delegated**, a **Sonnet** sub-agent per lot. <!-- module:lots -->
 - Build (step 2): **delegated**, a **Sonnet** sub-agent. <!-- module:!lots -->
 - Review (step 4): **never the agent that built it**; `oss-reviewer`, with Codex under `full-review`. <!-- module:codex -->

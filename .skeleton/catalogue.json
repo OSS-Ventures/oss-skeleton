@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "1838902a1e03a0ae2390a589f0bdb9bf0495c6f75480e51effa7659d65eb49f9",
+      "meaning": "49082abc8b2f137231deef1e05db326cd09416c8d22214fa1b8036b9f23596e5",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -238,7 +238,7 @@
     },
     "maestro": {
       "rev": 1,
-      "meaning": "17578f20364dd33d7c5fe3bec8c1de432e775e21c044acd2f73e4542d816fbc1",
+      "meaning": "c8a99f53b4ebed7878d4655efeb7c7d0c538c92948ebd9bf9ba3486b0c068390",
       "name_fr": "Maestro et /specify",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est un service qui prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne. La commande `/specify` transforme une idée en plan, puis en tickets au format que Maestro accepte.",
