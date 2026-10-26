@@ -7,7 +7,7 @@ set -uo pipefail
 LOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lot"
 PASS=0; FAIL=0
 TMPROOT=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$TMPROOT"' EXIT
-unset LOT_ENV_STRIP LOT_HOOK_CREATE LOT_HOOK_REMOVE LOT_INDEX_WAIT CI
+unset LOT_ENV_STRIP LOT_HOOK_CREATE LOT_HOOK_REMOVE LOT_INDEX_WAIT CI CODEGRAPH_DIR CODEGRAPH_FORCE_WATCH CODEGRAPH_NO_WATCH
 
 # The real codegraph never runs here: every PATH entry holding one is dropped,
 # and the cases that want an indexer put the fake below in front.
@@ -30,17 +30,23 @@ cat >"$FAKEBIN/codegraph" <<'FAKE'
 #   CG_PARTIAL    leave .codegraph/ without a database, exit 1
 #   CG_DB_FAIL    leave a database, exit 1
 #   CG_HOOK       install the hooks whatever the env says
-#   CG_HANG       write the pid to $CG_HANG, then block until killed
+#   CG_DIRTY      leave an untracked file in the tree, outside any hooks dir
+#   CG_HANG       write the pid to $CG_HANG, then block until killed; an init
+#                 first writes its database, as the real one does before indexing
 printf '%s\n' "$*" >>"$CG_LOG"
 [ -z "${CG_FAIL:-}" ] || { echo "fake codegraph failing" >&2; exit 3; }
 for last; do :; done
-if [ -n "${CG_HANG:-}" ]; then echo $$ >"$CG_HANG.tmp" && mv "$CG_HANG.tmp" "$CG_HANG"; exec sleep 300; fi
+if [ -n "${CG_HANG:-}" ]; then
+    [ "$1" != init ] || { mkdir -p "$last/.codegraph" && : >"$last/.codegraph/codegraph.db"; }
+    echo $$ >"$CG_HANG.tmp" && mv "$CG_HANG.tmp" "$CG_HANG"; exec sleep 300
+fi
 [ "$1" = init ] || exit 0
 printf 'env force=%s nowatch=%s\n' "${CODEGRAPH_FORCE_WATCH-unset}" "${CODEGRAPH_NO_WATCH-unset}" >>"$CG_LOG"
 mkdir -p "$last/.codegraph"
 [ -z "${CG_PARTIAL:-}" ] || exit 1
 : >"$last/.codegraph/codegraph.db"
 [ -z "${CG_DB_FAIL:-}" ] || exit 1
+[ -z "${CG_DIRTY:-}" ] || : >"$last/stray.txt"
 if [ -n "${CG_HOOK:-}" ] || [ "${CODEGRAPH_NO_WATCH:-}" = 1 ] \
    || { [ -n "${CG_WSL:-}" ] && [ "${CODEGRAPH_FORCE_WATCH:-}" != 1 ]; }; then
     hooks=$(cd "$last" && git rev-parse --git-path hooks)
@@ -346,9 +352,14 @@ rm -f "$HOOKS/post-commit"
 git -C "$REPO" worktree add -q --detach "$REPO/worktrees/tracked" HEAD
 git -C "$REPO/worktrees/tracked" config core.hooksPath .githooks
 CG_HOOK=1 PATH="$CG_PATH" run index "$REPO/worktrees/tracked"
-check "hooks written into a tracked hooks dir are reported as the tree's status changing" \
-    'grep -qF "status" <<<"$OUT" && [ -e "$REPO/worktrees/tracked/.githooks/post-commit" ]'
+check "hooks written into a tracked hooks dir dirty the tree, and the note names that hooks dir" \
+    'grep -qF "codegraph changed" <<<"$OUT" && grep -qF "$REPO/worktrees/tracked/.githooks" <<<"$OUT" \
+     && grep -qx "?? .githooks/" <<<"$(git -C "$REPO/worktrees/tracked" status --porcelain)"'
 git -C "$REPO/worktrees/tracked" config --unset core.hooksPath
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/dirty" HEAD
+CG_DIRTY=1 PATH="$CG_PATH" run index "$REPO/worktrees/dirty"
+check "a status change with the hooks dir untouched is reported on its own" \
+    '[ "$RC" -eq 0 ] && grep -qF "codegraph changed" <<<"$OUT" && [ ! -e "$HOOKS/post-commit" ]'
 
 # A partial .codegraph/ (no database) is no index: rebuilt, never synced.
 new_repo cgpartial; cg_reset
@@ -375,7 +386,7 @@ check "with CODEGRAPH_DIR set, create skips the index with a one-line note" \
     '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && [ "$(grep -c "CODEGRAPH_DIR" <<<"$OUT")" -eq 1 ]'
 CODEGRAPH_DIR=.codegraph-alt PATH="$CG_PATH" run index "$REPO/worktrees/c1"
 check "with CODEGRAPH_DIR set, lot index refuses" '[ "$RC" -ne 0 ] && grep -qF "CODEGRAPH_DIR" <<<"$OUT" && [ -z "$(cg_log)" ]'
-PATH="$CG_PATH" run index "$REPO/worktrees/c1"
+CODEGRAPH_DIR= PATH="$CG_PATH" run index "$REPO/worktrees/c1"
 check "an empty CODEGRAPH_DIR is no obstacle" '[ "$RC" -eq 0 ] && [ -f "$REPO/worktrees/c1/.codegraph/codegraph.db" ]'
 CODEGRAPH_DIR=.codegraph-alt PATH="$CG_PATH" run sync "$REPO/worktrees/c1"
 check "with CODEGRAPH_DIR set, lot sync refuses" '[ "$RC" -ne 0 ] && grep -qF "CODEGRAPH_DIR" <<<"$OUT"'
@@ -404,6 +415,16 @@ for _ in $(seq 1 500); do kill -0 "$CGPID" 2>/dev/null || break; sleep 0.02; don
 check "TERM during an index exits non-zero" '[ "$LOTRC" -ne 0 ]'
 check "and kills the codegraph child" '[ -n "$CGPID" ] && ! kill -0 "$CGPID" 2>/dev/null'
 check "and releases the lock" '[ ! -e "$REPO/.git/codegraph-index.lock" ]'
+check "and drops the half-built database, so a retry indexes again" '[ ! -e "$REPO/worktrees/t/.codegraph/codegraph.db" ]'
+PATH="$CG_PATH" run index "$REPO/worktrees/t"
+echo good >"$REPO/worktrees/t/.codegraph/codegraph.db"
+rm -f "$HANG"
+( cd "$REPO" && CG_HANG="$HANG" PATH="$CG_PATH" exec bash "$LOT" sync "$REPO/worktrees/t" ) >/dev/null 2>&1 &
+LOTPID=$!
+for _ in $(seq 1 500); do [ -s "$HANG" ] && break; sleep 0.02; done
+kill -TERM "$LOTPID"; wait "$LOTPID"; LOTRC=$?
+check "TERM during a sync leaves the existing index intact" \
+    '[ "$LOTRC" -ne 0 ] && [ "$(cat "$REPO/worktrees/t/.codegraph/codegraph.db")" = good ] && [ ! -e "$REPO/.git/codegraph-index.lock" ]'
 
 # --- docs/lots.md owns the lots rules AGENTS.md points at ---------------------
 ROOT=$(cd "$(dirname "$LOT")/../.." && pwd)

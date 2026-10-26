@@ -168,15 +168,29 @@ index_blocker() {                         # index_blocker <root> <dir>
 
 LOCK_HELD=""
 CG_CHILD=""
+CG_VERB=""                                # what CG_CHILD is running, for the signal path
+CG_DIR=""
 release_index_lock() {
     [ -n "$LOCK_HELD" ] || return 0
     [ "$(cat "$LOCK_HELD/pid" 2>/dev/null)" != "$$" ] || { rm -f "$LOCK_HELD/pid"; rmdir "$LOCK_HELD" 2>/dev/null || true; }
     LOCK_HELD=""
 }
 
-# A signal must not leave codegraph running outside the lock it was started under.
+# A database left by an init that did not finish is no index: drop it, so
+# has_index stays honest and the retry builds it again. Only an init's: the init
+# only ran with none there, while a sync's database is a good index.
+drop_unfinished_index() {                 # drop_unfinished_index <dir>
+    rm -f "$1/.codegraph/codegraph.db" "$1/.codegraph/codegraph.db-wal" "$1/.codegraph/codegraph.db-shm"
+}
+
+# A signal must not leave codegraph running outside the lock it was started
+# under, nor an interrupted init's database passing for an index.
 on_index_signal() {                       # on_index_signal <exit status>
-    [ -z "$CG_CHILD" ] || kill "$CG_CHILD" 2>/dev/null || true
+    if [ -n "$CG_CHILD" ]; then
+        kill "$CG_CHILD" 2>/dev/null || true
+        wait "$CG_CHILD" 2>/dev/null || true
+        [ "$CG_VERB" != init ] || drop_unfinished_index "$CG_DIR"
+    fi
     release_index_lock
     exit "$1"
 }
@@ -240,9 +254,9 @@ codegraph_quiet() {                       # codegraph_quiet init|sync <dir>; its
         init) nice env -u CODEGRAPH_NO_WATCH CODEGRAPH_FORCE_WATCH=1 codegraph init -y "$2" >/dev/null 2>&1 & ;;
         sync) nice codegraph sync -q "$2" >/dev/null 2>&1 & ;;
     esac
-    CG_CHILD=$!
+    CG_CHILD=$! CG_VERB="$1" CG_DIR="$2"
     wait "$CG_CHILD" || rc=$?
-    CG_CHILD=""
+    CG_CHILD="" CG_VERB="" CG_DIR=""
     return "$rc"
 }
 
@@ -263,9 +277,7 @@ run_codegraph() {                         # run_codegraph init|sync <dir>
     before=$(tree_fingerprint "$dir")
     codegraph_quiet "$verb" "$dir" || rc=$?
     after=$(tree_fingerprint "$dir")
-    # A database left by a failed init is no index: drop it, so has_index stays
-    # honest and the retry builds it again (the init only ran with none there).
-    [ "$rc" -eq 0 ] || [ "$verb" != init ] || rm -f "$dir/.codegraph/codegraph.db" "$dir/.codegraph/codegraph.db-wal" "$dir/.codegraph/codegraph.db-shm"
+    [ "$rc" -eq 0 ] || [ "$verb" != init ] || drop_unfinished_index "$dir"
     release_index_lock
     [ "$before" = "$after" ] || INDEX_CHANGED="codegraph changed $dir's git status or its hooks in $(hooks_dir "$dir") — look before '$SELF remove'"
     [ "$rc" -eq 0 ] || { INDEX_FAILURE="codegraph $verb exited $rc"; return 1; }

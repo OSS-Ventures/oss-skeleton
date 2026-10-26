@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "7e8d3785d4d48f64e506ce82f0c190b5b850c27baa27b3700d5fce3a93a6c176",
+      "meaning": "628dde6623d8b22206c061f8432fbd126b647a21a849c32b32819af26349a514",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -515,7 +515,7 @@
     },
     "codegraph": {
       "rev": 1,
-      "meaning": "902adb7f5e16dbfb5acf3dca559db8d02c4e10fed6990a4874bf1769c385cb55",
+      "meaning": "54329adb4109a8e714c17aed9e2ceb5eba6f334c8a9de8d17f82c6372e23f495",
       "name_fr": "CodeGraph",
       "accroche": "un index pour chercher dans le code",
       "c_est_quoi": "CodeGraph construit une carte du code (qui appelle quoi, où est défini quoi) que l'agent interroge au lieu de parcourir les fichiers un par un.",
