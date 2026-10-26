@@ -288,23 +288,68 @@ case "$out" in *shasum*) check 'and says which tools it looked for' true ;;
 # --- the reaper, which had no test at all --------------------------------
 # -mtime +1 matched only beyond two whole days, so a 24-48h plan survived a
 # guarantee written as one day. Bracketed here rather than asserted loosely.
-scenario reap
-run 'plan' 0 -- plan
-D=$(digest_of_last)
-P=$(find "$STATEDIR/plans" -name "$D.tfplan" -print -quit)
-PD=$(dirname "$P")
-# LOCAL time: `touch -t` reads local, and a first version fed it `date -u`,
-# which on a UTC+2 box aged the fixture 49h instead of 47 and stopped it
-# distinguishing the two predicates at all.
-age() { printf '%s' "$(date -v-"$1"H +%Y%m%d%H%M 2>/dev/null || date -d "$1 hours ago" +%Y%m%d%H%M)"; }
-cp "$P" "$PD/h23.tfplan"; touch -t "$(age 23)" "$PD/h23.tfplan"
-cp "$P" "$PD/h25.tfplan"; touch -t "$(age 25)" "$PD/h25.tfplan"
-run 'a second plan reaps what aged past a day' 0 -- plan
-# 25h is the case that separates the predicates: -mmin +1440 reaps it, and
-# -mtime +1 keeps it because it only matches beyond two whole days.
-check 'the 25-hour plan is gone, which -mtime +1 would have kept' [ ! -f "$PD/h25.tfplan" ]
-check 'and the 23-hour one survives, so the reaper is not simply deleting everything' \
-    [ -f "$PD/h23.tfplan" ]
+# The reaper's `find -mmin` measures real elapsed seconds against the epoch,
+# so the fixtures are aged the same way: `now - N*3600`, never "N hours ago" on
+# the wall clock. A wall-clock age, formatted without its zone, lands in the
+# repeated hour the morning after a DST fall-back, and `touch -t` then picks
+# the later reading: the 23-hour fixture became 24 real hours and was reaped.
+# `touch -t` reads LOCAL time, and a first version fed it `date -u`, which on a
+# UTC+2 box aged the fixture 49h instead of 47 and stopped it distinguishing
+# the two predicates at all. So the stamp is formatted and read under one zone,
+# UTC, which has no repeated hour. BSD `date -r` takes an epoch where GNU's
+# takes a file, hence the probe.
+HOUR_S=3600
+if date --version >/dev/null 2>&1; then
+    stamp_of() { TZ=UTC0 date -d "@$1" +%Y%m%d%H%M.%S; }
+else
+    stamp_of() { TZ=UTC0 date -r "$1" +%Y%m%d%H%M.%S; }
+fi
+age_to() { TZ=UTC0 touch -t "$(stamp_of $(( $3 - $2 * HOUR_S )))" "$1"; }  # age_to <file> <hours> <now-epoch>
+mtime_of() { stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1" 2>/dev/null; }
+
+# A zone the machine cannot resolve (no tzdata) silently behaves as UTC, so
+# its reaper case would pass while testing nothing: it fails instead, by name.
+zone_resolves() { local abbr; abbr=$(TZ="$1" date +%Z); [ "$abbr" != UTC ] && [ "$abbr" != GMT ]; }
+
+ORIG_TZ_SET=${TZ+set}; ORIG_TZ=${TZ-}
+for zone in UTC Europe/Paris America/New_York; do
+    scenario "reap-${zone//\//-}"
+    [ "$zone" = UTC ] || check "TZ=$zone resolves on this machine, so its case is not UTC in disguise" \
+        zone_resolves "$zone"
+    export TZ="$zone"
+    run "plan, under TZ=$zone" 0 -- plan
+    D=$(digest_of_last)
+    P=$(find "$STATEDIR/plans" -name "$D.tfplan" -print -quit)
+    PD=$(dirname "$P")
+    NOW=$(date +%s)
+    cp "$P" "$PD/h23.tfplan"; age_to "$PD/h23.tfplan" 23 "$NOW"
+    cp "$P" "$PD/h25.tfplan"; age_to "$PD/h25.tfplan" 25 "$NOW"
+    run "a second plan reaps what aged past a day, under TZ=$zone" 0 -- plan
+    # 25h is the case that separates the predicates: -mmin +1440 reaps it, and
+    # -mtime +1 keeps it because it only matches beyond two whole days.
+    check "the 25-hour plan is gone, which -mtime +1 would have kept (TZ=$zone)" \
+        [ ! -f "$PD/h25.tfplan" ]
+    check "and the 23-hour one survives, so the reaper is not simply deleting everything (TZ=$zone)" \
+        [ -f "$PD/h23.tfplan" ]
+done
+if [ -n "$ORIG_TZ_SET" ]; then export TZ="$ORIG_TZ"; else unset TZ; fi
+
+# The helper's own arithmetic, at a pinned `now`: the mtime it sets is exactly
+# pinned - N*3600. It formats and reads under TZ=UTC0, so this is
+# zone-independent by construction and no zone is set here; the zone-sensitive
+# proof is the real-reaper loop above together with the reaper's contract
+# (`find -mmin`, elapsed seconds). The instants are the DST-adjacent ones where
+# the old wall-clock helper put the 23-hour fixture in the repeated hour: Paris
+# 2026-10-26 01:08 CET (where this first failed) and New York 2026-11-02
+# 00:30 EST.
+F="$TMPROOT/dst-age"; : >"$F"
+for pinned in 1792973280 1793597400; do
+    for h in 23 25; do
+        age_to "$F" "$h" "$pinned"
+        check "the helper sets a ${h}-hour fixture's mtime to exactly ${h}*3600s before a pinned now ($pinned)" \
+            [ "$(( pinned - $(mtime_of "$F") ))" -eq "$(( h * HOUR_S ))" ]
+    done
+done
 
 # --- the default state dir: TF_APPLY_DIR is set on every other invocation,
 # so the branch every real user takes was never executed. Mutating that default
