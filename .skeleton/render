@@ -82,8 +82,8 @@ workflow-level `concurrency` whose group is `gate-pr-<number>` for a pull reques
 cancelled in progress by a newer run of it, and `run-<run id>` for every other
 run, a group of its own that nothing can queue behind or cancel.
 `skip_draft_gate` renders the pull request `types` with `ready_for_review` and
-puts DRAFT_SKIP_IF on the job that runs `make all` (each gate-shard leg),
-never on another job. `skip_paths` is a list of at most MAX_SKIP_PATHS globs,
+puts DRAFT_SKIP_IF on the job that runs `make all` (each gate-shard leg) and on
+the `harness` job, which skip together, never on another job. `skip_paths` is a list of at most MAX_SKIP_PATHS globs,
 each relative to the repository root and anchored by a literal first segment:
 `**` a whole segment, `*` within one, nothing but [A-Za-z0-9._-], `*` and `/`,
 no `.` or `..` segment, none naming PROTECTED_ROOTS or a make file
