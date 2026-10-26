@@ -646,6 +646,16 @@ def role_steps(config, role):
     return tuple(step for profile in ROLE_PROFILES[role] for step in config["profiles"][profile])
 
 
+def gate_leg_steps(config):
+    """((leg, steps), ...): what each job running `make all` installs — one leg per shard, its name, or the single
+    job, None — `base`, the shard's own profile, then `gate`. The one reading of it `make doctor` (a job
+    installing nothing) and `.skeleton/sync` (a project.json installing anything) share."""
+    own = {name: profile for profile, names in config["shard_profiles"] for name in names}
+    legs = [name for name, _ in config["shards"]] or [None]
+    return tuple((leg, config["profiles"][BASE_PROFILE] + (config["profiles"][own[leg]] if leg in own else ())
+                  + config["profiles"]["gate"]) for leg in legs)
+
+
 def _step_fields(step, condition, token=True):
     """A step's lines, relative to its key column; the caller adds `- ` and `  `. `token` False leaves out
     the packages token, for a job that never holds it."""

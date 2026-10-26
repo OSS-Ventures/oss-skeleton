@@ -92,6 +92,11 @@ SKIP_READY_IF = READY_IF + " && steps.skip.outputs.skip != 'true'"
 # whose legs install it, written as exactly this disjunction; no other `if` of the make all job reads the matrix.
 SHARD_TERM = r"matrix\.shard == '([a-z0-9][a-z0-9-]{0,29})'"
 SHARD_IF = re.compile(r" && \((%s(?: \|\| %s)*)\)" % (SHARD_TERM, SHARD_TERM))
+# A read of the matrix context: case-insensitive, as GitHub folds contexts, in dotted, index or toJSON form.
+MATRIX_READ = re.compile(r"(?<![\w.-])matrix(?![\w-])", re.I)
+LEG_NAME = "gate-shard (${{ matrix.shard }})"
+P_INCLUDE = "the gate-shard matrix does not carry the project's shards, each with its targets, in order"
+P_JOB_MATRIX = "the make all job reads the matrix in a job-level key other than its name and strategy"
 P_SHARD_IF = "a step of the make all job reads the matrix other than through a toolchain step's readiness condition and list of shards"
 SKIP_STEP_NAME = "Does this pull request change only gate.skip_paths?"
 SKIP_EVENT = "${{ github.event_name }}"
@@ -445,10 +450,16 @@ def skip_problems(jobs, leg_name, globs):
 
 P_LEG_TOOLCHAIN = "does not install exactly `base`, its shard's profile, then `gate`, each under its condition"
 
+def reads_matrix(x, condition=None):
+    """Whether `x` reads the matrix context: inside a `${{ }}` of any string in it, or anywhere in `condition`,
+    an `if`, which is an expression whole. The word in a name, a path or a package is no read."""
+    return any(MATRIX_READ.search(e) for e in expressions(x)) or bool(condition and MATRIX_READ.search(str(condition)))
+
 def leg_problems(jobs, leg_name, ready_if, project=None):
     """A shard's profile: a step on some legs only sits between `targets` and the final run, under the job's
     condition then SHARD_IF naming each shard once, every one in the matrix; no other step of the make all job
-    reads the matrix but the final run's env. With `project`, each leg (the single job for none) installs exactly
+    reads the matrix but the final run's env, and no job-level key but the leg's name and its strategy. With
+    `project`, the matrix is the project's shards, in order, and each leg (the single job for none) installs exactly
     `base`, its shard's profile, then `gate`, compared step for step, `if` included."""
     leg = jobs.get(leg_name) or {}
     lsteps = steps(leg)
@@ -459,18 +470,27 @@ def leg_problems(jobs, leg_name, ready_if, project=None):
     targets = next((i for i, s in enumerate(lsteps) if s.get("id") == "targets"), None)
     last = next((i for i, s in enumerate(lsteps) if norm(s.get("run", "")) == final), None)
     bad = []
+    job_keys = {k: v for k, v in leg.items() if k not in ("steps", "strategy", "if")
+                and not (k == "name" and leg_name == "gate-shard" and v == LEG_NAME)}
+    if reads_matrix(job_keys, leg.get("if")) or (leg_name == "gate-shard" and leg.get("name") != LEG_NAME):
+        bad.append(P_JOB_MATRIX)
     for i, st in enumerate(lsteps):
-        if "matrix" in json.dumps({k: v for k, v in st.items() if k != "if" and not (i == last and k == "env")}):
+        if reads_matrix({k: v for k, v in st.items() if k != "if" and not (i == last and k == "env")}):
             bad.append(P_SHARD_IF)
             break
-        if "matrix" not in str(st.get("if", "")):
+        if not reads_matrix(None, st.get("if")):
             continue
         legs = legs_of(st, ready_if)
         if not (legs and len(set(legs)) == len(legs) and set(legs) <= set(names)
                 and targets is not None and last is not None and targets < i < last):
             bad.append(P_SHARD_IF)
             break
-    if project is None or targets is None or last is None:
+    if project is None:
+        return bad
+    if leg_name == "gate-shard" and include != [{"shard": s.get("name"), "targets": " ".join(s.get("targets") or [])}
+                                                for s in project.get("shards") or []]:
+        bad.append(P_INCLUDE)
+    if targets is None or last is None:
         return bad
     window = [s for s in lsteps[targets + 1:last] if s != HAND_OFF_STEP]
     for shard in names or [None]:
@@ -1129,6 +1149,50 @@ bad_runner["runs_on"] = "self-hosted"
 (TMP / "self-hosted.json").write_text(json.dumps(bad_runner))
 res, _ = render("self-hosted", TMP / "self-hosted.json")
 check(res.returncode == 2 and "runs_on" in res.stderr, "a self-hosted runner never reaches gate.yml: the renderer refuses it")
+
+# The word matrix outside a `${{ }}` read of the matrix context is no read of it (must remain allowed): a step
+# named for a matrix in a project with no shards, a shard profile's cwd, a base step installing a package.
+def unsharded_matrix_step(c):
+    c.pop("shards")
+    for name in ("go", "py"):
+        c["toolchain"]["profiles"].pop(name)
+    c["toolchain"]["profiles"]["gate"] = [{"name": "Build the matrix", "run": ["make matrix"]}]
+for label, mutate in (
+        ("no shards, a step named Build the matrix", unsharded_matrix_step),
+        ("a shard profile step whose cwd is services/matrix", lambda c: c["toolchain"]["profiles"]["py"][0].__setitem__("cwd", "services/matrix")),
+        ("a base step installing matrix-js-sdk", lambda c: c["toolchain"]["profiles"]["base"].append({"name": "Install the client", "run": ["npm install matrix-js-sdk"]}))):
+    cfg = json.loads(json.dumps(PROFILED))
+    mutate(cfg)
+    path = TMP / ("matrix-word-%s.json" % re.sub(r"\W+", "-", label))
+    path.write_text(json.dumps(cfg))
+    res, rendered = render("matrix-word-" + re.sub(r"\W+", "-", label), path)
+    problems = gate_problems(rendered, PROFILED_PINS, project=cfg) if res.returncode == 0 else [res.stderr.strip()]
+    check(not problems, "%s: the word matrix, read nowhere as the context, passes (%s)" % (label, "; ".join(problems) or "ok"))
+# The matrix is the project's shards, in order: names and targets swapped between legs are refused.
+for name, one, two in (("targets swapped between legs", 'targets: "go-test"', 'targets: "py-test"'),
+                       ("names swapped between legs", 'shard: "api"', 'shard: "data"')):
+    text = PROFILED_TEXT.replace(one, "\0").replace(two, one).replace("\0", two)
+    path = TMP / ("p-include-%s.yml" % re.sub(r"\W+", "-", name))
+    path.write_text(text)
+    bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+    check(text != PROFILED_TEXT and any(P_INCLUDE in pr for pr in bad), "shard profiles, the matrix with %s reports %r (%s)" % (name, P_INCLUDE, "; ".join(bad) or "passed"))
+    check(not any(P_INCLUDE in pr for pr in gate_problems(path, PROFILED_PINS)), "…which no project-free check can see (%s)" % name)
+# The job's own keys read no matrix but its name: a leg cannot vary what it may do or how long it runs.
+LEG_HEAD = '    name: "gate-shard (${{ matrix.shard }})"\n'
+for name, extra in (("continue-on-error", "    continue-on-error: ${{ matrix.shard == 'data' }}\n"),
+                    ("env", "    env:\n      SHARD: ${{ matrix.shard }}\n"),
+                    ("defaults.run.working-directory", "    defaults:\n      run:\n        working-directory: ${{ matrix.shard }}\n"),
+                    ("timeout-minutes", "    timeout-minutes: ${{ matrix.shard == 'data' && 5 || 60 }}\n"),
+                    ("a renamed job", None)):
+    text = PROFILED_TEXT.replace(LEG_HEAD, LEG_HEAD.replace("gate-shard (", "leg (") if extra is None else LEG_HEAD + extra, 1)
+    path = TMP / ("p-job-%s.yml" % re.sub(r"\W+", "-", name))
+    path.write_text(text)
+    bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+    check(any(P_JOB_MATRIX in pr for pr in bad), "shard profiles, the matrix read in the job's %s reports %r (%s)" % (name, P_JOB_MATRIX, "; ".join(bad) or "passed"))
+path = TMP / "p-job-timeout-plain.yml"
+path.write_text(PROFILED_TEXT.replace(LEG_HEAD, LEG_HEAD + "    timeout-minutes: 30\n", 1))
+bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+check(not bad, "…while a job-level key reading no matrix passes (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
 
 print("packages_token: the one widening, in both shapes, and every way out of it")
 PACKAGES_FIXTURE = ROOT / ".skeleton/render-fixtures/configs/packages.json"

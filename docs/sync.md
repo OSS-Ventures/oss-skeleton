@@ -187,11 +187,22 @@ the key existed, and so does every project naming none.
   `gate` (every leg installs those already), a retired profile, or not a key of
   `toolchain.profiles`; and a profile no shard names is an unknown key.
 - **The `flake check` job installs `base` then `gate` only**, never a shard's
-  profile, since it is no leg: a tool `make flake-check` needs goes in `gate`.
+  profile, since it is no leg. The example above leaves both empty, so a
+  `make flake-check` that re-runs Go or Node tests would find neither: such a
+  project keeps that toolchain in `gate` instead, installed on every leg, or
+  accepts a red flake check, which is never a required one. That is the
+  trade-off: a shard's profile saves its install on the other legs and costs it
+  in the flake check.
+- **`make doctor` notes a job that installs nothing**: the single `make all`
+  job, or a leg whose `base`, own profile and `gate` are all empty. It reads
+  the legs as the renderer does (`gate_leg_steps`), as `.skeleton/sync` does
+  to tell a filled `project.json` from a placeholder.
 - **`workflows.test.sh` compares each leg with its own profile**: it reads the
   project's profiles and shards and checks that the steps each leg runs, read
   off their conditions, are `base`, its profile, then `gate`, `if` included,
-  and that no other step of the job reads the matrix.
+  and that nothing else in the job reads the matrix context (a step, or a
+  job-level key but the leg's name and strategy); its `include` must be the
+  project's shards, names and targets, in order.
 
 ### Cheaper pull request runs
 
