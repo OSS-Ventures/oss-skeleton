@@ -286,7 +286,7 @@ is an allowlist instead, and what it refuses it refuses before gcloud starts.
   once, as `--opt=value` or `--opt value`, each value matching its own pattern
   and never starting with `-`. `--zone` joins the set because a zonal
   `describe` or `list` cannot be read without it. A few forms take one more,
-  the parent resource gcloud requires for them, refused on every other form:
+  the one selector gcloud needs for them (a parent resource, or the database a describe names), refused on every other form:
   `firestore databases describe` takes no positional and selects the database
   with `--database` (`(default)` included); `sql databases list`,
   `sql operations list` and `sql backups list` take `--instance` (a Cloud SQL

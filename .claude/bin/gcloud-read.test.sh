@@ -176,7 +176,7 @@ echo "gcloud-read: the sql forms that need an instance take --instance, and only
 allowed "sql databases list with --instance=" sql databases list --instance=x --project p
 allowed "sql operations list with --instance, space spelling" sql operations list --instance x --limit 5
 allowed "sql backups list with --instance" sql backups list --instance=main-db
-allowed "sql databases list without --instance still reaches gcloud, which then asks for it (must remain allowed)" sql databases list --project=my-proj
+allowed "sql databases list without --instance still reaches gcloud, which then refuses it (must remain allowed)" sql databases list --project=my-proj
 refused "--instance on projects list" "not in the allowed set" projects list --instance=x
 refused "--instance on a pinned form" "not in the allowed set" run services list --instance=x
 refused "--instance on sql instances list" "not in the allowed set" sql instances list --instance x
