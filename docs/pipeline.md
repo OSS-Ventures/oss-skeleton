@@ -13,8 +13,12 @@ each, with the detail under the same step's heading here.
 `AGENTS.md` § Setup installs CodeGraph with two commands.
 
 Two separate steps, and the first indexes nothing: `install` only writes agent
-config, `init` builds the graph. A file watcher then keeps it current, so there
-is no re-index command.
+config, `init` builds the graph. A file watcher keeps it current only under an
+MCP server serving that path. Anything else queried from the command line — a
+worktree above all — is as fresh as
+its last `codegraph sync <path>`, and `codegraph status` does not say when it is
+stale: `docs/lots.md` § The code index has the measurement, and the
+`.claude/bin/lot` verbs that build and refresh a worktree's index.
 
 ## LLM Docs
 
@@ -384,7 +388,8 @@ docs/decisions.md) has the reasoning behind this section's rules.
 Fan-out is cheap by cost policy, not by a measured claim about what a dearer
 model would return. Say which model you picked when it is not obvious; an agent with no sub-agent
 mechanism does every phase itself. The picks in `AGENTS.md` are the current instantiation, not the
-rule; research fan-out passes the `Agent` tool `model: "sonnet"`.
+rule; research fan-out passes the `Agent` tool `model: "haiku"` to find, list or quote, and
+`model: "sonnet"` when its result feeds a decision.
 
 ### What is not worth delegating
 

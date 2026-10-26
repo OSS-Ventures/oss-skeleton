@@ -99,7 +99,7 @@ Only the plan challenge and `full-review` need it (`docs/codex.md` § The versio
 
 ### The code index
 
-`codegraph install` once per machine, `codegraph init` once per clone; otherwise grep.
+`codegraph install` per machine; `init` each clone or worktree queried, `sync` after edits; else `-p <path>` or grep.
 <!-- /module -->
 <!-- module:ecc -->
 
@@ -148,7 +148,7 @@ Before writing anything new:
 
 <!-- /module -->
 <!-- module:pipeline+codegraph -->
-- **Search this repo first** — **CodeGraph** (§ Setup): `codegraph explore "<q>"`, `codegraph node <symbol>`, `codegraph impact <symbol>` before a signature change; else grep.
+- **Search this repo first** (§ Setup): `codegraph explore "<q>"`, `codegraph node <symbol>`, `codegraph impact <symbol>` before a signature change.
 <!-- /module -->
 <!-- module:pipeline -->
 - **Search this repo first** — grep and read. <!-- module:!codegraph -->
@@ -400,10 +400,10 @@ prompt (`docs/guards.md` § Infrastructure writes prompt).
 
 ## Sub-agents `[Claude Code]`
 
-Capability tiers, not model names: fan-out and the build to the cheapest model that can do it, the plan and the judgement to the most capable one (`docs/pipeline.md` § Sub-agents).
+Capability tiers, not model names: fan-out and build to the cheapest model that works, plan and judgement to the most capable (`docs/pipeline.md` § Sub-agents).
 The review goes to the tier the diff earns (§ Reviewer tiers). <!-- module:review -->
 
-- Research and fan-out (step 0): **Sonnet**, `medium` effort.
+- Research and fan-out (step 0): **Haiku** to find or list, **Sonnet** to weigh.
 - Plan (step 1): `oss-spec-planner`, whose file sets model and effort. <!-- module:maestro -->
 - Plan (step 1): the main agent, on Opus at `xhigh` effort. <!-- module:!maestro -->
 - Build (step 2): **delegated**, a **Sonnet** sub-agent per lot. <!-- module:lots -->

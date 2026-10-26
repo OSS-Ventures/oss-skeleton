@@ -134,6 +134,66 @@ isolation — a database per lot, ports from the offset — goes in
 - Give each live lot its own `n`: `make lot-list` warns when two share one.
 - Run every command from inside the worktree, and **hand the developer the
   absolute path** `make lot` prints: `cd /abs/path/to/worktree && …`.
+- **`make lot` also builds the lot's code index** when it can (§ The code index
+  below), and the brief then names the `sync` command that keeps it fresh.
+
+## The code index
+
+`.codegraph/` is gitignored, so a new worktree has no index of its own, and
+`codegraph status` run there reads the main clone's index, of another branch,
+with a warning. **`make lot` runs `nice codegraph init -y <worktree>`** when the
+codegraph module is on, `codegraph` is on `PATH`, `CI` is unset, the repository
+ignores `.codegraph/` and the worktree has no index yet. Otherwise it says
+nothing, except a one-line note in two cases: `.codegraph/` is not ignored,
+since an index there would read as uncommitted work and `make lot-remove` would
+refuse the lot; or `CODEGRAPH_DIR` is set, since codegraph then writes its data
+somewhere none of these checks look. An index that fails, or that waits too long
+for another, never fails the lot: a one-line note names the retry.
+
+**An index is `.codegraph/codegraph.db`**, which is what codegraph's own
+`isInitialized` reads: an init that dies half-way leaves `.codegraph/` without
+it. Such a partial directory is rebuilt by `create` and `lot index`, and refused
+by `lot sync`, since a `codegraph sync` there walks up to the main clone's
+index. A failed init's database is removed, so the retry starts clean.
+
+**The init never installs git hooks.** When codegraph believes its file watcher
+is off (`CODEGRAPH_NO_WATCH=1`, a WSL `/mnt` drive), `codegraph init -y`
+installs `post-commit`, `post-merge` and `post-checkout` sync hooks into
+`git rev-parse --git-path hooks`; with this repository's `core.hooksPath` that
+is the worktree's own tracked `.githooks/`. Reproduced with CodeGraph 1.6.0:
+`CODEGRAPH_NO_WATCH=1 codegraph init -y <worktree>` left three untracked hooks
+there, which makes the lot dirty and runs syncs outside the lock below. So the
+script runs init with `CODEGRAPH_NO_WATCH` unset and `CODEGRAPH_FORCE_WATCH=1`,
+which turns that fallback into a no-op; the same command through
+`.claude/bin/lot index` left the tree clean. As a safety net, a change to the
+worktree's `git status` or to its hooks directory across a run is reported in
+one line.
+
+**One codegraph run at a time per repository**: `.claude/bin/lot` takes the lock
+`codegraph-index.lock` in the git common dir (`git rev-parse --git-common-dir`),
+waits up to `LOT_INDEX_WAIT` seconds (default `DEFAULT_INDEX_WAIT` in the
+script) for another run, and takes over a lock whose process is dead, or which
+has had no pid for `LOCK_NO_PID_STALE` seconds. A `TERM`, `INT` or `HUP` kills
+the running codegraph before the lock is released.
+
+A worktree `make lot` did not make — a reviewer's detached tree, an agent's
+own — gets the same through **`.claude/bin/lot index <path>`**, which refuses,
+with the reason, where `make lot` would have stayed silent.
+
+**The index is only as fresh as its last `init` or `sync`.** Measured with
+CodeGraph 1.6.0 on a detached worktree of this repository, by committing a new
+file, then checking out the commit before it, and querying after each step
+(`codegraph query <symbol> -p <tree>`): no watcher runs for a worktree (one runs
+only under an MCP server serving that path), the query missed the new symbol
+after the commit and still found it after the checkout had removed it, and
+`codegraph status -j <tree>` reported `pendingChanges` at zero throughout, so
+the status is no evidence of freshness. `codegraph sync <tree>` fixed both. So
+**run `.claude/bin/lot sync <path>` after a commit, a rebase, a checkout or an
+edit you want to query**, under the same lock and guards. The index itself is
+ignored, so it never counts as uncommitted work: a lot indexed this way still
+goes with `make lot-remove`, and a reviewer's tree with a plain
+`git worktree remove`. Hooks codegraph wrote into a tracked hooks directory
+would count, which is why the init above never lets it.
 
 ## Building a wave
 
