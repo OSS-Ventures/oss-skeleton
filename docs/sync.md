@@ -202,7 +202,7 @@ the key existed, and so does every project naming none.
   off their conditions, are `base`, its profile, then `gate`, `if` included,
   and that nothing else in the job reads a per-leg context, `matrix` or
   `strategy` (a step, or a job-level key but the leg's name and strategy),
-  an expression ending at the first `}}` outside a quoted string, as GitHub
+  an expression ending at the first `}}` outside a single-quoted string, as GitHub
   reads it; its `include` must be the project's shards, names and targets, in
   order, and the unsharded `make all` job carries no `strategy`.
 
