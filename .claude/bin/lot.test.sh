@@ -425,6 +425,7 @@ for _ in $(seq 1 500); do [ -s "$HANG" ] && break; sleep 0.02; done
 kill -TERM "$LOTPID"; wait "$LOTPID"; LOTRC=$?
 check "TERM during a sync leaves the existing index intact" \
     '[ "$LOTRC" -ne 0 ] && [ "$(cat "$REPO/worktrees/t/.codegraph/codegraph.db")" = good ] && [ ! -e "$REPO/.git/codegraph-index.lock" ]'
+check "…and the sync really ran, so that is not a refusal read as a pass" '[ -s "$HANG" ]'
 
 # --- docs/lots.md owns the lots rules AGENTS.md points at ---------------------
 ROOT=$(cd "$(dirname "$LOT")/../.." && pwd)
