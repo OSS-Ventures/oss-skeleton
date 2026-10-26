@@ -71,13 +71,14 @@ allowed_plain() {
     local head last
     head=$(sed '$d' <<<"$argv"); last=$(sed -n '$p' <<<"$argv")
     if [ "$rc" -eq 0 ] && [ "$head" = "$(printf '%s\n' "$@")" ] && [[ $last == --format=table\(* ]] \
-        && ! grep -iE 'env|substitution|annotation|spec|header|metadata\.items|masterauth|httptarget' <<<"${last#--format=}" >/dev/null
+        && ! grep -iE 'env|substitution|annotation|spec|header|metadata\.items|masterauth|httptarget|protopayload' <<<"${last#--format=}" >/dev/null
     then ok "$label"; else bad "$label"; fi
 }
 
 echo "gcloud-read: allowed shapes reach gcloud with exactly their argv"
-allowed "logging read with a filter and options" logging read 'severity>=ERROR AND resource.type="cloud_run_revision"' --freshness=1d --limit=50 --format=json
-allowed "logging read, options spelled --opt value" logging read --freshness 2h --limit 10 --order desc --project my-proj
+allowed_plain "logging read with a filter and options, under its pinned projection" logging read 'severity>=ERROR AND resource.type="cloud_run_revision"' --freshness=1d --limit=50
+allowed_plain "logging read, options spelled --opt value" logging read --freshness 2h --limit 10 --order desc --project my-proj
+allowed_plain "logging read keeps --filter, unlike the other pinned forms (must remain allowed)" logging read '--filter=severity>=WARNING'
 allowed_plain "a list whose full resource leaks: the wrapper pins a projection" run services list --region=europe-west1 --project=my-proj
 allowed "a describe with a resource id" sql instances describe main-db --project=my-proj
 allowed "a list with a positional path" artifacts docker images list europe-west1-docker.pkg.dev/my-proj/repo --limit=5
@@ -156,7 +157,11 @@ refused "a positional filter on protoPayload" "audit" logging read 'protoPayload
 refused "  …in any case" "audit" logging read 'PROTOPAYLOAD.serviceName="run.googleapis.com"'
 refused "a filter naming the audit log" "audit" logging read 'logName:"cloudaudit.googleapis.com"'
 refused "  …through --filter, naming why" "audit logs carry request bodies" logging read '--filter=logName:"projects/p/logs/cloudaudit.googleapis.com"'
-allowed "application logs stay readable (must remain allowed)" logging read 'resource.type="cloud_run_revision" AND severity>=ERROR AND textPayload:"timeout" AND jsonPayload.code=500 AND labels.env="prod"'
+refused "logging read refuses --format: the pinned projection leaves out protoPayload" "pinned projection" logging read '--format=value(protoPayload.request)'
+refused "  …in the space spelling too" "pinned projection" logging read --format json
+allowed_plain "a filter that selects audit logs without naming them still runs, but under the projection" logging read 'logName:"activity"'
+allowed_plain "no filter at all runs under the projection" logging read --limit=5
+allowed_plain "application logs stay readable (must remain allowed)" logging read 'resource.type="cloud_run_revision" AND severity>=ERROR AND textPayload:"timeout" AND jsonPayload.code=500 AND labels.env="prod"'
 
 echo "gcloud-read: firestore databases describe takes no positional, and --database"
 allowed "firestore databases describe with no positional" firestore databases describe --project=my-proj

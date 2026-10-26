@@ -298,10 +298,11 @@ the way:
   or credentials (Cloud Run services, revisions, jobs and executions, functions,
   compute instances, GKE clusters and node pools, scheduler jobs, task queues,
   builds and build triggers) run under a table of names and states that the
-  wrapper appends as the last `--format`. gcloud takes a command-line format over
+  wrapper appends as the last `--format`; so does `logging read`, under its own
+  projection (below). gcloud takes a command-line format over
   the `core/format` property of the active configuration and over
   `CLOUDSDK_CORE_FORMAT`, so neither can bring the full resource back. `--format`
-  and `--filter` are refused on these forms: a filter over the hidden fields,
+  and `--filter` are refused on the `list` forms: a filter over the hidden fields,
   `--filter='…env.value:abc*'`, answers yes or no about their values, and enough
   of those rebuild one.
 - **`CLOUDSDK_*` output settings are dropped, and identity settings refuse.**
@@ -364,7 +365,7 @@ rules file that does not allow the wrapper or still lets raw `gcloud` through,
 and a narrowing file the wrapper refuses.
 
 **The bound.** `logging read` and `describe` are reads of data, and a project's
-logs and resources can make that data sensitive: a request body in a log line, a
+logs and resources can make that data sensitive: a value in an application log line, a
 token in a push endpoint's URL (`pubsub subscriptions describe`), a database flag
 (`sql instances describe`), a custom metadata field on a storage object. The
 refusals and pins above are the leaks the skeleton knows of, not every one a
@@ -375,16 +376,31 @@ client secret is input-only, its digest is what prints), and `firestore`. The
 project's narrowing file is its lever, and the prompt on raw gcloud stays for
 everything outside the grammar.
 
-`logging read` refuses a positional filter or `--filter` that names `protoPayload`
-or `cloudaudit`, in any case: Admin Activity audit entries carry request bodies,
-such as a Cloud Run service's environment variable values on a `ReplaceService`,
-a build's substitutions or a scheduler job's headers. Audit logs are for raw
-gcloud, which asks. Application logs (`textPayload`, `jsonPayload`,
-`resource.type`, `severity`, `labels`) stay readable, and what a project's own log
-lines carry remains a read of data that can be sensitive. The check reads the
-filter's words, not gcloud's result: a filter that names neither word, a bare
-`severity>=NOTICE` say, can still match audit entries. A project that must not
-expose them removes `logging read` in its narrowing file.
+**`logging read` is pinned, and the projection is its boundary.** Admin Activity
+audit entries carry request bodies in `protoPayload`, such as a Cloud Run
+service's environment variable values on a `ReplaceService`, a build's
+substitutions or a scheduler job's headers. `logging read` runs under
+`table(timestamp,severity,resource.type,logName.basename(),textPayload,jsonPayload)`,
+appended last, and refuses `--format` in both spellings, so the wrapper never
+prints `protoPayload`. Unlike the other pinned forms it keeps `--filter`, the one
+way to choose which logs to read.
+
+What stays true:
+
+- **Audit entries can still be selected.** A filter like `logName:"activity"`, or
+  no filter at all, matches them; their rows print with the columns above and
+  without their request bodies. The refusal of a filter naming `protoPayload` or
+  `cloudaudit`, in any case, is a speed bump, not a boundary: it stops the
+  obvious request and nothing more.
+- **A filter is still a question.** A filter on a field the projection leaves
+  out, or a bare text term, which the logging query language matches against
+  every field, answers yes or no about whether some entry holds that value.
+- **Application logs are a read of sensitive data.** What a project's own
+  `textPayload` and `jsonPayload` lines carry prints as it is.
+- **The field names are unverified** against a real gcloud: a wrong path prints
+  an empty column, never a hidden field.
+
+A project that cannot accept this removes `logging read` in its narrowing file.
 
 What the wrapper cannot reach is the human's gcloud configuration under `HOME`:
 its account, impersonation, proxy and format properties apply, the format one

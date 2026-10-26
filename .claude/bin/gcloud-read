@@ -114,7 +114,12 @@ EOF
 # core/format property and CLOUDSDK_CORE_FORMAT alike; `--format` and `--filter`
 # are refused on them, since a filter over the hidden fields answers yes or no about
 # their values. Their describe forms are refused outright in REFUSED.
+# `logging read` is pinned too, to a projection without protoPayload, where audit
+# entries carry request bodies: that projection is its boundary. It keeps --filter
+# (PINNED_FILTER_OK), the one way to choose which logs to read; docs/guards.md
+# § The gcloud read wrapper says what a filter can still ask.
 read -r -d '' PINNED <<'EOF'
+logging read|table(timestamp,severity,resource.type,logName.basename(),textPayload,jsonPayload)
 run services list|table(metadata.name,status.url,status.latestReadyRevisionName)
 run revisions list|table(metadata.name,status.conditions[0].status,metadata.creationTimestamp)
 run jobs list|table(metadata.name,status.latestCreatedExecution.name,metadata.creationTimestamp)
@@ -192,8 +197,11 @@ IDENTITY_OPTIONS="--impersonate-service-account --access-token-file --credential
 # know: the call refuses, naming it, rather than run as someone or somewhere else.
 CLOUDSDK_KEEP="CLOUDSDK_CORE_PROJECT CLOUDSDK_COMPUTE_REGION CLOUDSDK_COMPUTE_ZONE CLOUDSDK_PYTHON CLOUDSDK_PYTHON_SITEPACKAGES CLOUDSDK_CORE_DISABLE_PROMPTS"
 CLOUDSDK_UNSET="CLOUDSDK_CORE_FORMAT CLOUDSDK_CORE_LOG_HTTP CLOUDSDK_CORE_VERBOSITY CLOUDSDK_CORE_SHOW_STRUCTURED_LOGS"
+PINNED_FILTER_OK="logging read"
 # A logging read that names an audit log: Admin Activity entries carry request
-# bodies (a service's env values, a build's substitutions, a job's headers).
+# bodies (a service's env values, a build's substitutions, a job's headers). A speed
+# bump, not a boundary: `logName:"activity"` or no filter at all selects audit
+# entries without either word. The boundary is logging read's pinned projection.
 AUDIT_LOG_WORDS="protopayload cloudaudit"
 
 # A plain resource id: a name, a full resource path, a gs:// URL, an image path.
@@ -363,8 +371,8 @@ check_rest() {
         case "$seen" in *" $name "*) refuse "$name is given twice" ;; esac
         seen="$seen$name "
         if [ -n "$FORM_PROJECTION" ]; then
-            [ "$name" != "--format" ] || refuse "'$FORM_PATH' runs under its pinned projection only: its full resource prints environment variable values, substitutions or credentials"
-            [ "$name" != "--filter" ] || refuse "--filter is refused on '$FORM_PATH': its full resource holds environment variable values, substitutions or credentials, and a filter over them answers yes or no about their values"
+            [ "$name" != "--format" ] || refuse "'$FORM_PATH' runs under its pinned projection only: its full resource prints environment variable values, substitutions, credentials or audit request bodies"
+            [ "$name" != "--filter" ] || [ "$FORM_PATH" = "$PINNED_FILTER_OK" ] || refuse "--filter is refused on '$FORM_PATH': its full resource holds environment variable values, substitutions or credentials, and a filter over them answers yes or no about their values"
         fi
         check_value "$name" "$value"
         [ "$verb" != read ] || [ "$name" != "--filter" ] || check_log_filter "$value"
@@ -387,7 +395,9 @@ check_positional() {  # <verb> <arg> <count so far>
     fi
 }
 
-check_log_filter() {  # <filter>: refuses one that names an audit log, in any case
+# check_log_filter <filter>: refuses one that names an audit log, in any case. A
+# speed bump (AUDIT_LOG_WORDS says why); logging read's projection is the boundary.
+check_log_filter() {
     local word
     shopt -s nocasematch  # in bash itself: nothing outside bash runs before gcloud
     for word in $AUDIT_LOG_WORDS; do
