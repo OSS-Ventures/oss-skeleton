@@ -11,8 +11,9 @@ integer (a boolean or a float is refused) from its docs-check default up to
 CEILING_LIMIT, since a derogation raises a ceiling and never lowers one, and
 `outside_max` is at most `root_max`, the outside being part of the root.
 `reason` and `accepted_by` are non-blank text of at most REASON_MAX and
-ACCEPTED_BY_MAX characters, through render's `check_text`; `accepted_on` is a
-real date. Schema v3 only.
+ACCEPTED_BY_MAX characters, through render's `check_text`, and carry no
+format character (Unicode category Cf: bidi controls, zero-width characters);
+`accepted_on` is a real date. Schema v3 only.
 
 DEFAULT_ROOT_MAX and DEFAULT_OUTSIDE_MAX mirror ROOT_MAX and OUTSIDE_MAX in
 .claude/bin/docs-check, which owns them; its test pins the two equal.
@@ -38,6 +39,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 _fail = _check_text = _require_object = _refuse_unknown = None
 
@@ -75,6 +77,12 @@ def _ceiling(value, floor, path, where):
 
 def _words(value, limit, path, where):
     _check_text(value, path, where, allow_empty=False)
+    for char in value:
+        # A bidi control or zero-width character makes the signed text read
+        # otherwise than it is written, in a diff and in docs-check's message.
+        if unicodedata.category(char) == "Cf":
+            _fail(path, where, "U+%04X is a format character (bidi control or zero-width), refused in signed text"
+                  % ord(char))
     if not value.strip():
         _fail(path, where, "must not be blank")
     if len(value) > limit:

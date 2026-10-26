@@ -502,6 +502,19 @@ routed rtable "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton
 mkdir -p "$TMP/rtable/.codex" && printf 'model = "m"\n[profiles.x]\nproject_doc_max_bytes = 65536\n' > "$TMP/rtable/.codex/config.toml"
 check "…but a project_doc_max_bytes inside a [table] is not the top-level one" \
     fails rtable "ends at byte 32769 of AGENTS.md, past the 32768 Codex reads"
+routed rsep "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
+mkdir -p "$TMP/rsep/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65_536   # raised\n' > "$TMP/rsep/.codex/config.toml"
+cp "$LOOSE" "$TMP/rsep/.claude/bin/docs-check"
+check "…and one written with TOML digit separators and a trailing comment (65_536) is read as 65536" passes rsep
+for bad in 0x10000 +65536 65536.0 '"65536"' 6__5536 _65536; do
+    tree "rbad$bad" "$SCRIPT" 'short' 'readme'
+    mkdir -p "$TMP/rbad$bad/.codex" && printf 'model = "m"\nproject_doc_max_bytes = %s\n' "$bad" > "$TMP/rbad$bad/.codex/config.toml"
+    check "a project_doc_max_bytes of $bad fails, naming its line, rather than read as the default" \
+        fails "rbad$bad" ".codex/config.toml line 2: project_doc_max_bytes = $bad: project_doc_max_bytes is not a plain decimal integer"
+done
+tree rplain "$SCRIPT" 'short' 'readme'
+mkdir -p "$TMP/rplain/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65536\n[profiles.x]\nproject_doc_max_bytes = 0x1\n' > "$TMP/rplain/.codex/config.toml"
+check "…while a plain integer passes, and a bad value inside a [table] is not read (must remain allowed)" passes rplain
 
 echo "docs-check module features, in a composed tree:"
 # stubfeatures <name> <rules-off ids> <withheld paths> [<exit>]: a stand-in for

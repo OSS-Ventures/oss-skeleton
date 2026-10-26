@@ -197,7 +197,8 @@ DOCTOR_FLAKE = [ -z "$(FLAKE_PROBLEM)" ] || echo "· flake check: $(FLAKE_PROBLE
 DOCTOR_ECC = [ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC";
 # A signed docs_check derogation in .skeleton/project.json, named while it holds;
 # one that does not read is docs-check's to fail, so doctor says nothing of it.
-DOCTOR_DOCS_CEILINGS = docs_notice=$$(python3 -I .skeleton/render_docs.py --notice .skeleton/project.json 2>/dev/null) || docs_notice=; [ -z "$$docs_notice" ] || echo "· $$docs_notice";
+# printf, not echo: a sh whose echo expands backslashes would rewrite the reason.
+DOCTOR_DOCS_CEILINGS = docs_notice=$$(python3 -I .skeleton/render_docs.py --notice .skeleton/project.json 2>/dev/null) || docs_notice=; [ -z "$$docs_notice" ] || printf '· %s\n' "$$docs_notice";
 # A selection that reads but does not hold together — a missing dependency, a
 # revision ahead of the catalogue — is a ✗ with features check's last line.
 DOCTOR_FEATURES = python3 -I $(FEATURES_CLI) check >/dev/null 2>&1 || { echo "✗ module selection: $$(python3 -I $(FEATURES_CLI) check 2>&1 | tail -1)"; fail=1; };

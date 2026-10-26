@@ -1268,6 +1268,50 @@ check "…and a whole file within ROOT_MAX draws no root line (must remain allow
 make_project
 "$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
 check "a § Project within the budget draws no budget line (must remain allowed)" '! grep -q "bytes outside the skeleton block" "$TMP/out"'
+# A signed docs_check derogation in the project's project.json raises the
+# ceilings the sync measures against, through the reader the skeleton ships.
+cp "$ROOT/.skeleton/render" "$ROOT"/.skeleton/render_*.py "$TMP/skel/.skeleton/" && commit_all "$TMP/skel"
+# derog_project <§ Project bytes> <docs_check json, or empty for no project.json>
+derog_project() {
+    make_project
+    { printf '# AGENTS.md\n\n## Project\n\n'; head -c "$1" /dev/zero | tr '\0' x; printf '\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n'; } \
+        > "$TMP/proj/AGENTS.md"
+    if [ -n "$2" ]; then
+        mkdir -p "$TMP/proj/.skeleton"
+        printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "docs_check": %s}\n' "$2" > "$TMP/proj/.skeleton/project.json"
+    fi
+    commit_all "$TMP/proj"
+}
+dcj() { printf '{"root_max": %s, "outside_max": %s, "reason": "long project", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}' "$1" "$2"; }
+derog_project 300 "$(dcj 32768 8000)"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a derogated § Project over the default but under its raised ceiling draws no --preview budget line" \
+    '! grep -q "bytes outside the skeleton block" "$TMP/out" && ! grep -q "docs_check" "$TMP/out"'
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…nor a line from the sync itself" '[ $rc -eq 0 ] && ! grep -q "bytes outside the skeleton block" "$TMP/out"'
+derog_project 8100 "$(dcj 32768 8000)"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "…while one over its own raised ceiling still draws one, naming the derogation" \
+    'grep -q "^sync: AGENTS.md holds [0-9]* bytes outside the skeleton block .*over the 8000 its docs_check derogation allows" "$TMP/out"'
+derog_project 300 "$(dcj 32768 100)"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a derogation that does not read is named, and the default budget holds under it" \
+    'grep -qF "would fail docs-check: .skeleton/project.json'"'"'s docs_check derogation does not read" "$TMP/out" && grep -qF "docs_check.outside_max: 100 is outside" "$TMP/out" && grep -q "bytes outside the skeleton block .*over the 200 docs-check allows" "$TMP/out"'
+derog_project 300 ''
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; grep -E 'bytes outside the skeleton block|AGENTS.md is [0-9]+ bytes|docs_check' "$TMP/out" > "$TMP/budget-nofile"
+derog_project 300 x; printf '{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; grep -E 'bytes outside the skeleton block|AGENTS.md is [0-9]+ bytes|docs_check' "$TMP/out" > "$TMP/budget-noblock"
+check "no derogation: a project.json without docs_check gives the budget lines no project.json does, byte for byte" \
+    'cmp -s "$TMP/budget-nofile" "$TMP/budget-noblock" && grep -q "over the 200 docs-check allows" "$TMP/budget-noblock"'
+printf 'OUTSIDE_MAX=200 # stand-in\nROOT_MAX=1000\n' > "$TMP/skel/.claude/bin/docs-check" && commit_all "$TMP/skel"
+derog_project 5000 "$(dcj 32768 8000)"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a derogation raises the root ceiling too: a 5000-byte file under root_max 32768 draws no root line" '! grep -q "AGENTS.md is [0-9]* bytes" "$TMP/out"'
+derog_project 33000 "$(dcj 32768 32768)"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "…and a file over its raised root ceiling draws one, naming the derogation" \
+    'grep -q "^sync: AGENTS.md is [0-9]* bytes, over the 32768 its docs_check derogation allows" "$TMP/out"'
+git -C "$TMP/skel" rm -q .skeleton/render .skeleton/render_*.py && commit_all "$TMP/skel"
 git -C "$TMP/skel" rm -q .claude/bin/docs-check && commit_all "$TMP/skel"
 
 # Turning codex off in a project that had it on.

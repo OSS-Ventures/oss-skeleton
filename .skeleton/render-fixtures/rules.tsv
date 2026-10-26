@@ -294,6 +294,12 @@ docs-check-reason-not-string	docs_check.reason: must be a string
 docs-check-accepted-by-empty	docs_check.accepted_by: must not be empty
 docs-check-accepted-by-escape	docs_check.accepted_by: control character U+001B is refused
 docs-check-accepted-by-too-long	docs_check.accepted_by: is 101 characters, over the 100 allowed
+docs-check-reason-zero-width	docs_check.reason: U+200B is a format character (bidi control or zero-width), refused in signed text
+docs-check-reason-bidi-override	docs_check.reason: U+202E is a format character (bidi control or zero-width), refused in signed text
+docs-check-reason-bidi-isolate	docs_check.reason: U+2066 is a format character (bidi control or zero-width), refused in signed text
+docs-check-reason-soft-hyphen	docs_check.reason: U+00AD is a format character (bidi control or zero-width), refused in signed text
+docs-check-accepted-by-rlm	docs_check.accepted_by: U+200F is a format character (bidi control or zero-width), refused in signed text
+docs-check-accepted-by-word-joiner	docs_check.accepted_by: U+2060 is a format character (bidi control or zero-width), refused in signed text
 docs-check-date-not-real	docs_check.accepted_on: '2026-02-30' is not a date written YYYY-MM-DD
 docs-check-date-shape	docs_check.accepted_on: '26/10/2026' is not a date written YYYY-MM-DD
 docs-check-date-not-string	docs_check.accepted_on: must be a string

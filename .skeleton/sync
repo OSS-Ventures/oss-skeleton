@@ -336,12 +336,29 @@ budget_of() {  # <NAME_MAX> — nothing when that docs-check is absent
     sed -n "/^$1=[0-9]/{s/^$1=\([0-9][0-9]*\).*/\1/p;q;}" "$TREE/.claude/bin/docs-check"
 }
 # The budget lines for an AGENTS.md of <outside> bytes outside the markers and
-# <total> bytes in all, each prefixed by <lead>; nothing when both fit.
+# <total> bytes in all, each prefixed by <lead>; nothing when both fit. The
+# ceilings are docs-check's: its defaults, raised (never lowered) by the
+# project's signed docs_check derogation, read through the reader this sync
+# ships (docs/sync.md § Raising the `AGENTS.md` ceilings). A derogation that
+# does not read leaves the defaults, and is named: docs-check fails on it.
 say_budgets() {  # <lead> <outside> <total>
-    local omax rmax
+    local omax rmax limits notice err owho='docs-check allows' rwho='Codex reads of it'
     omax=$(budget_of OUTSIDE_MAX) rmax=$(budget_of ROOT_MAX)
-    [ -z "$omax" ] || [ "$2" -le "$omax" ] || echo "$1AGENTS.md holds $2 bytes outside the skeleton block (§ Project and any tail), over the $omax docs-check allows: make harness fails until they shrink (docs/sync.md § What a sync says)"
-    [ -z "$rmax" ] || [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax Codex reads of it: make harness fails until it shrinks (docs/sync.md § What a sync says)"
+    if [ -n "$omax$rmax" ] && [ -f "$DST/$PROJECT_JSON" ] && [ -f "$TREE/.skeleton/render_docs.py" ]; then
+        err=$(mktemp)
+        # --limits prints render_docs.py's defaults when there is no block: only a
+        # derogation (a --notice line) raises anything.
+        if ! limits=$(python3 -I "$TREE/.skeleton/render_docs.py" --limits "$DST/$PROJECT_JSON" 2>"$err") \
+            || ! notice=$(python3 -I "$TREE/.skeleton/render_docs.py" --notice "$DST/$PROJECT_JSON" 2>"$err"); then
+            echo "$1$PROJECT_JSON's docs_check derogation does not read, so the default ceilings hold and docs-check fails on it: $(tr '\n' ' ' < "$err")"
+        elif [ -n "$notice" ] && [[ "$limits" =~ ^ROOT_MAX=([0-9]+)\ OUTSIDE_MAX=([0-9]+)$ ]]; then
+            if [ -n "$rmax" ] && [ "${BASH_REMATCH[1]}" -gt "$rmax" ]; then rmax=${BASH_REMATCH[1]} rwho='its docs_check derogation allows'; fi
+            if [ -n "$omax" ] && [ "${BASH_REMATCH[2]}" -gt "$omax" ]; then omax=${BASH_REMATCH[2]} owho='its docs_check derogation allows'; fi
+        fi
+        rm -f "$err"
+    fi
+    [ -z "$omax" ] || [ "$2" -le "$omax" ] || echo "$1AGENTS.md holds $2 bytes outside the skeleton block (§ Project and any tail), over the $omax $owho: make harness fails until they shrink (docs/sync.md § What a sync says)"
+    [ -z "$rmax" ] || [ "$3" -le "$rmax" ] || echo "$1AGENTS.md is $3 bytes, over the $rmax $rwho: make harness fails until it shrinks (docs/sync.md § What a sync says)"
 }
 # `<slug>\t<path>` for each path on stdin: the module whose `active` patterns
 # match it (a trailing `/` is a prefix, anything else an fnmatch), or `?`.

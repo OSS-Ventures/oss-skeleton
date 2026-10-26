@@ -530,6 +530,13 @@ dc_add("accepted-by-empty", "docs_check.accepted_by: must not be empty", dc(acce
 dc_add("accepted-by-escape", "docs_check.accepted_by: control character U+001B is refused", dc(accepted_by="Jo\x1byd"), dc(accepted_by="Joyd"))
 dc_add("accepted-by-too-long", "docs_check.accepted_by: is 101 characters, over the 100 allowed",
        dc(accepted_by="a" * 101), dc(accepted_by="a" * 100))
+DC_CF = "is a format character (bidi control or zero-width), refused in signed text"
+dc_add("reason-zero-width", "docs_check.reason: U+200B " + DC_CF, dc(reason="long\u200bproject"), dc(reason="long projeté"))
+dc_add("reason-bidi-override", "docs_check.reason: U+202E " + DC_CF, dc(reason="long \u202eproject"), dc(reason="éé"))
+dc_add("reason-bidi-isolate", "docs_check.reason: U+2066 " + DC_CF, dc(reason="\u2066long\u2069"), dc(reason="long"))
+dc_add("reason-soft-hyphen", "docs_check.reason: U+00AD " + DC_CF, dc(reason="pro\u00adject"), dc(reason="pro-ject"))
+dc_add("accepted-by-rlm", "docs_check.accepted_by: U+200F " + DC_CF, dc(accepted_by="Jo\u200fyd"), dc(accepted_by="Joé"))
+dc_add("accepted-by-word-joiner", "docs_check.accepted_by: U+2060 " + DC_CF, dc(accepted_by="Jo\u2060yd"), dc(accepted_by="Jo yd"))
 DC_DATE = "is not a date written YYYY-MM-DD"
 dc_add("date-not-real", "docs_check.accepted_on: '2026-02-30' " + DC_DATE, dc(accepted_on="2026-02-30"), dc(accepted_on="2028-02-29"))
 dc_add("date-shape", "docs_check.accepted_on: '26/10/2026' " + DC_DATE, dc(accepted_on="26/10/2026"), dc(accepted_on="2026-10-26"))

@@ -473,13 +473,23 @@ rm -f "$MARKS" "$IDS"
 # How many bytes of AGENTS.md Codex reads: the derogation below and the routing
 # table (6) are both measured against it.
 CODEX_DOC_MAX=32768   # Codex's default project_doc_max_bytes
-# A top-level `project_doc_max_bytes = N` in .codex/config.toml, before any table.
+# A top-level `project_doc_max_bytes = N` in .codex/config.toml, before any table:
+# a decimal integer, TOML's `_` digit separators allowed. A value present but
+# not read that way (hex, a sign, a float, a string) fails, naming its line,
+# rather than leave the default standing for a number someone meant.
 if [ -f .codex/config.toml ]; then
     raised=$(awk '/^[[:space:]]*\[/ { exit }
         /^[[:space:]]*project_doc_max_bytes[[:space:]]*=/ {
             v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*(#.*)?$/, "", v)
-            if (v ~ /^[0-9]+$/) print v; exit }' .codex/config.toml)
-    [ -n "$raised" ] && CODEX_DOC_MAX=$raised
+            if (v ~ /^[0-9]+(_[0-9]+)*$/) { gsub(/_/, "", v); print "ok " v } else print "bad " NR ": " $0
+            exit }' .codex/config.toml)
+    case $raised in
+        ok\ *) CODEX_DOC_MAX=${raised#ok } ;;
+        bad\ *)
+            echo "  FAIL .codex/config.toml line ${raised#bad }: project_doc_max_bytes is not a plain decimal integer,"
+            echo "       so docs-check cannot tell how many bytes of AGENTS.md Codex reads. Write it as digits, e.g. 65536 or 65_536."
+            FAIL=$((FAIL + 1)) ;;
+    esac
 fi
 # A signed derogation, `docs_check` in .skeleton/project.json (docs/sync.md
 # § Raising the AGENTS.md ceilings), raises ROOT_MAX and OUTSIDE_MAX, never

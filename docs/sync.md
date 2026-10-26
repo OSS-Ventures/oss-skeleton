@@ -100,7 +100,7 @@ described in its own rows below the profiles.
 | a step: `name` | non-empty string | no | `name:` | either kind of step |
 | `preview` | object | no | nothing: read by the preview workflows from the default branch | per-PR previews; `.skeleton/render_preview.py` validates it and refuses an unknown key at every level. Its fields, bounds and the cpu/memory table are in `docs/previews.md` § The `preview` block, the one place they are written |
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
-| `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 8000) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank; `accepted_on` a real `YYYY-MM-DD`. All five or no block; any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
+| `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 8000) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank, with no format character (bidi controls, zero-width characters); `accepted_on` a real `YYYY-MM-DD`. All five or no block; any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
 
 A step is a run step or a uses step, never both, and `RUN_STEP_KEYS` and
 `USES_STEP_KEYS` are the only keys either accepts. `FORBIDDEN_STEP_KEYS` (`env`,
@@ -277,9 +277,13 @@ those two in `.skeleton/project.json`:
 - **A block that does not validate fails `docs-check`**, and the defaults hold
   under it: a bad derogation neither passes nor lowers anything. So does a
   `project.json` that does not parse.
-- **The sync's budget lines** (§ What a sync says) measure against the defaults
-  it reads from `docs-check`, so a derogated project still sees them;
-  `docs-check` is the judge.
+- **The sync's budget lines** (§ What a sync says) measure against the same
+  ceilings, read through the `render_docs.py` the sync ships: a derogated
+  project within its raised ceilings draws none, and one that does not read is
+  named, the defaults holding.
+- **`project_doc_max_bytes` is read as a decimal integer**, `_` separators
+  allowed (`65_536`); a value written any other way (hex, a sign, a float, a
+  string) fails `docs-check`, naming its line.
 
 ### What `make skeleton-render` writes
 
@@ -581,7 +585,9 @@ the markers — § Project and any tail, together — pass `OUTSIDE_MAX`, or the
 whole file passes `ROOT_MAX`; `--preview` says it before writing for an
 `AGENTS.md` that already holds the markers (one without them gets the template
 appended, measured once written). It reads both
-numbers from the `docs-check` it ships, the one owner. The sync still writes:
+numbers from the `docs-check` it ships, the one owner, raised by the project's
+signed `docs_check` derogation when it has one (§ Raising the `AGENTS.md`
+ceilings). The sync still writes:
 the next `make harness` fails, naming the budget and the fix.
 
 **A project's own file on a skeleton-only path.** A path the skeleton keeps for
