@@ -198,7 +198,23 @@ hand (`.claude/rules/skeleton-hooks.md` § Codex — `.codex/rules/`). The sync 
 `.skeleton/codex-block`, prints every line it drops, and refuses — writing
 nothing — when a dropped line is a guard, a rule whose decision is set to
 anything but `"allow"`, since a forbidden or prompt rule put inside the block would
-otherwise vanish. A file with no markers is converted once: each line identical
+otherwise vanish. A guard line of the old block is replaced, not dropped, only when
+the previous skeleton file holds that same line, so it was the skeleton's own
+earlier version and never the project's, and the new block holds a guard line the
+previous one did not, with the same decision literals and the same
+`justification = "..."` argument, read outside comments and strings. Each new
+line replaces one old line. The previous file is `.skeleton/upstream/.codex/rules/default.rules`,
+handed over as `--previous` only while it is byte-identical to a blob of some
+revision of the skeleton's rules file and is a regular file, not a link (binding
+it to the lock stamp is a possible hardening, not done). A replaced line is
+listed as replaced. Anything else refuses as above: a project's own guard that
+copies a skeleton justification, a narrowed copy, and every guard when no previous
+file exists (a project synced before it was kept). **Any skeleton edit to its own
+non-allow line other than a change that keeps its decision and justification**
+(a pattern changed, widened or narrowed, is taken; a reworded justification, a
+changed decision, a removal is not) refuses every synced project, by design; when
+the refused lines are all the skeleton's own earlier lines the message says so and
+tells the project not to move them, and the fix is upstream. A file with no markers is converted once: each line identical
 to a line of the skeleton's block moves into it, every other line stays below,
 and both lists are printed. `make harness`, through `.skeleton/sync --check`,
 fails while the block differs from the skeleton's copy the last sync kept at
