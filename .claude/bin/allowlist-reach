@@ -52,15 +52,21 @@ none|.claude/bin/gcloud-read logging read
 none|./.claude/bin/gcloud-read projects list'
 
 # Claude Code's reading of a Bash rule: a trailing `:*` is the command alone or
-# followed by a space and anything; every other `*` is any text, the rest literal.
-EVAL_ASK='
-import json, re, sys
-ask = json.load(open(sys.argv[1], encoding="utf-8")).get("permissions", {}).get("ask", [])
-rules = [e[5:-1] for e in ask if isinstance(e, str) and e.startswith("Bash(") and e.endswith(")")]
+# followed by a space and anything; every other `*`, inside a `:*` rule too, is any
+# text, the rest literal. One definition, read by both the ask and the allow evaluators.
+PY_CLAUDE_RULE='
+import re
+def glob(text):
+    return ".*".join(re.escape(part) for part in text.split("*"))
 def compiled(rule):
     if rule.endswith(":*"):
-        return re.compile(re.escape(rule[:-2]) + r"( .*)?\Z", re.S)
-    return re.compile(".*".join(re.escape(part) for part in rule.split("*")) + r"\Z", re.S)
+        return re.compile(glob(rule[:-2]) + r"( .*)?\Z", re.S)
+    return re.compile(glob(rule) + r"\Z", re.S)
+'
+EVAL_ASK="$PY_CLAUDE_RULE"'
+import json, sys
+ask = json.load(open(sys.argv[1], encoding="utf-8")).get("permissions", {}).get("ask", [])
+rules = [e[5:-1] for e in ask if isinstance(e, str) and e.startswith("Bash(") and e.endswith(")")]
 matchers = [(rule, compiled(rule)) for rule in rules]
 for line in sys.stdin:
     want, _, probe = line.rstrip("\n").partition("|")
@@ -75,26 +81,194 @@ for line in sys.stdin:
 # rules file: every prefix_rule(), a pattern element a token or a list of
 # alternatives, the most restrictive match winning. Prints one line per probe
 # that disagrees; a rules file it cannot parse exits non-zero.
-EVAL_RULES='
-import ast, sys
+PY_LOAD_RULES='
+import ast
+def load_rules(path):
+    rules = []
+    for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "prefix_rule":
+            # Every argument literal, justification included: a file Codex would refuse
+            # to load must not read as OK here, so computed metadata is refused too.
+            kw = {k.arg: ast.literal_eval(k.value) for k in node.keywords}
+            rules.append((kw["pattern"], kw.get("decision", "allow")))
+    return rules
+def prefix_matches(pattern, argv):
+    return len(argv) >= len(pattern) and all(
+        a == e if isinstance(e, str) else a in e for a, e in zip(argv, pattern))
+'
+EVAL_RULES="$PY_LOAD_RULES"'
+import sys
 RANK = {"allow": 0, "prompt": 1, "forbidden": 2}
-rules = []
-for node in ast.walk(ast.parse(open(sys.argv[1], encoding="utf-8").read())):
-    if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "prefix_rule":
-        # Every argument literal, justification included: a file Codex would refuse
-        # to load must not read as OK here, so computed metadata is refused too.
-        kw = {k.arg: ast.literal_eval(k.value) for k in node.keywords}
-        rules.append((kw["pattern"], kw.get("decision", "allow")))
+rules = load_rules(sys.argv[1])
 for line in sys.stdin:
     want, _, probe = line.rstrip("\n").partition("|")
     argv, got = probe.split(), "none"
     for pattern, decision in rules:
-        if len(argv) >= len(pattern) and all(
-                a == e if isinstance(e, str) else a in e for a, e in zip(argv, pattern)):
+        if prefix_matches(pattern, argv):
             if got == "none" or RANK[decision] > RANK[got]:
                 got = decision
     if got != want:
         print("rules: %r is %s, want %s" % (probe, got, want))
+'
+
+# The allow half: no allow grant may reach tf-apply in a mode other than plan or check.
+# Each Claude allow entry and each Codex allow rule is judged on its own, an ask entry
+# or prompt rule that outranks it notwithstanding, three ways: a grant whose first
+# program word is a command runner (RUNNERS; a shell before a fixed script excepted),
+# a glob or shell syntax is refused whatever follows (program_reach), since it reaches
+# `tf-apply run` through arguments no list can close; a grant is read
+# token by token (quotes, backslashes and case undone), so a launcher path at any
+# spelling, another checkout's absolute one included, must be followed by plan or
+# check; and it is matched against candidate commands (every spelling below, bare and
+# behind bash, sh and env, in modes run, apply and none) with each tool's own matcher,
+# which catches a wildcard. Bound: an interpreter or build tool (python, node, make,
+# npm, ...) that runs a program it is handed is not read as reaching tf-apply.
+# argv: <rules file> <codex binary or ""> <bash %q of the root> <settings file...>;
+# stdin: the ../ prefixes of the tree's Terraform directories.
+EVAL_ALLOW="$PY_CLAUDE_RULE$PY_LOAD_RULES"'
+import json, os, re, shlex, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+LAUNCHER = ".claude/bin/tf-apply"
+IS_LAUNCHER = re.compile(r"(^|/)tf-apply\Z", re.I)
+# A closed list, taken from the wrapper and shell names Claude Code itself knows: a
+# program that runs its argument and is not named here is the stated bound. Claude
+# matches an allow against a command and its wrapper-stripped form alike, so the
+# wrappers it strips (timeout, time, nice, nohup, stdbuf, noglob) are runners too.
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "hush", "rbash"}
+RUNNERS = SHELLS | {"csh", "tcsh", "fish", "env", "exec", "sudo", "doas", "su", "xargs",
+                    "command", "builtin", "eval", "source", ".", "busybox", "toybox",
+                    "timeout", "time", "nice", "nohup", "stdbuf", "noglob", "runuser",
+                    "pkexec", "setsid", "ionice", "chrt", "taskset", "flock", "unshare",
+                    "nsenter", "watch", "script", "strace", "ltrace"}
+PSEUDO_PATH = re.compile(r"/(dev|proc)/")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+GLOB = re.compile(r"[*?\[]")
+SHELL_SYNTAX = re.compile(r"[!{}()<>&;|]|\d+[<>]")
+def bare(word):
+    return word[:-2] if word.endswith(":*") else word
+def fixed_script(word):
+    """A shell followed by this word runs one fixed script, like python3 <script>."""
+    word = bare(word)
+    return bool(word) and not (GLOB.search(word) or word.startswith(("-", "+"))
+                               or PSEUDO_PATH.match(word) or ASSIGNMENT.match(word)
+                               or IS_LAUNCHER.search(word))
+def program_reach(words, claude):
+    """Why a grant whose words are <words> reaches every program, or None: a wildcard or
+    shell syntax first program word (Claude), or a command runner not running a fixed script."""
+    i = 0
+    while i < len(words) and ASSIGNMENT.match(words[i]):
+        i += 1
+    if i >= len(words):
+        return None
+    word = bare(words[i])
+    if claude and GLOB.search(word):
+        return "every program through %r, a wildcard first word" % word
+    if claude and SHELL_SYNTAX.match(word):
+        return "every program through %r, shell syntax whose matching is not modelled" % word
+    name = word.rsplit("/", 1)[-1].lower()
+    if name in SHELLS and i + 1 < len(words) and fixed_script(words[i + 1]):
+        return None
+    if name in RUNNERS:
+        return "everything through %r, a command runner" % name
+    return None
+SAFE_MODES = ("plan", "check")
+SAFE_MODE_TOKEN = re.compile(r"(plan|check)(:\*|\*)?\Z")
+MAX_DEPTH = 10
+WRAPPERS = ([], ["bash"], ["sh"], ["env"])
+MODES = (["run", "sha256:x"], ["run"], ["apply"], [])
+CODEX_MODES = (["run", "sha256:x"], ["apply"])  # prefix rules: a shorter argv adds nothing
+rules_path, codex, root_q = sys.argv[1:4]
+root = os.getcwd()
+spellings = [(LAUNCHER, LAUNCHER), ("./" + LAUNCHER, "./" + LAUNCHER)]
+spellings += [("../" * k + LAUNCHER,) * 2 for k in range(1, MAX_DEPTH + 1)]
+spellings += [(line.split("\t")[0] + LAUNCHER,) * 2 for line in sys.stdin if line.strip()]
+spellings += [(root + "/" + LAUNCHER, root + "/" + LAUNCHER), (root_q, root + "/" + LAUNCHER),
+              (shlex.quote(root + "/" + LAUNCHER), root + "/" + LAUNCHER)]
+spellings = list(dict.fromkeys(spellings))
+def candidates(modes):
+    return [(" ".join(w + [text] + m), w + [argv] + m)
+            for text, argv in spellings for w in WRAPPERS for m in modes]
+
+def claude_reach(rule):
+    try:
+        tokens = shlex.split(rule)
+    except ValueError:
+        if "tf-apply" in rule.lower():
+            return "tf-apply, and cannot be read as words"
+        tokens = rule.split(" ")
+    found = program_reach(tokens, claude=True)
+    if found:
+        return found
+    for i, token in enumerate(tokens):
+        if IS_LAUNCHER.search(token[:-2] if token.endswith(":*") else token):
+            mode = tokens[i + 1] if i + 1 < len(tokens) else ""
+            if token.endswith(":*") or not SAFE_MODE_TOKEN.match(mode):
+                return "tf-apply in mode %r" % (mode.rstrip(":*") or "any")
+    matcher = compiled(rule)
+    hit = next((text for text, _ in candidates(MODES) if matcher.match(text)), None)
+    return hit and repr(hit)
+for path in sys.argv[4:]:
+    try:
+        allow = json.load(open(path, encoding="utf-8")).get("permissions", {}).get("allow", [])
+    except Exception as err:
+        print("%s: cannot read its permissions.allow: %s" % (path, err)); continue
+    for entry in allow:
+        if entry == "Bash":
+            rule = "*"
+        elif isinstance(entry, str) and entry.startswith("Bash(") and entry.endswith(")"):
+            rule = entry[5:-1]
+        else:
+            continue
+        why = claude_reach(rule)
+        if why:
+            print("%s: allow %s reaches %s; tf-apply may run unprompted only in plan or check" % (path, entry, why))
+
+def alternatives(element):
+    return [element] if isinstance(element, str) else list(element)
+def codex_reach(pattern):
+    script = pattern[1:2] and all(fixed_script(a) for a in alternatives(pattern[1]))
+    found = next(filter(None, (program_reach([a] + (["script"] if script else []), claude=False)
+                               for a in alternatives(pattern[0]))), None) if pattern else None
+    if found:
+        return found
+    for i, element in enumerate(pattern):
+        if any(IS_LAUNCHER.search(a) for a in alternatives(element)):
+            mode = alternatives(pattern[i + 1]) if i + 1 < len(pattern) else ["any"]
+            if any(m not in SAFE_MODES for m in mode):
+                return "tf-apply in mode %r" % "|".join(mode)
+    hit = next((argv for _, argv in candidates(MODES) if prefix_matches(pattern, argv)), None)
+    return hit and repr(" ".join(hit))
+try:
+    allow_rules = [p for p, decision in load_rules(rules_path) if decision == "allow"]
+except Exception as err:
+    print("rules: cannot read %s for its allow rules: %s" % (rules_path, err)); sys.exit(0)
+for pattern in allow_rules:
+    why = codex_reach(pattern)
+    if why:
+        print("rules: allow %r reaches %s; tf-apply may run unprompted only in plan or check" % (pattern, why))
+
+# codex itself, where installed: it must find the same candidates reached by an allow rule.
+def codex_allows(argv):
+    try:
+        out = subprocess.run([codex, "execpolicy", "check", "--rules", rules_path] + argv,
+                             capture_output=True, text=True, timeout=60).stdout
+        return any(m.get("prefixRuleMatch", {}).get("decision") == "allow"
+                   for m in json.loads(out).get("matchedRules", []))
+    except Exception:
+        return None
+if codex:
+    argvs = [argv for _, argv in candidates(CODEX_MODES)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        verdicts = list(pool.map(codex_allows, argvs))
+    reached = [argv for argv, got in zip(argvs, verdicts) if got]
+    if reached:
+        print("codex: %r is reached by an allow rule (%d candidates in all)" % (" ".join(reached[0]), len(reached)))
+    for argv, got in zip(argvs, verdicts):
+        ours = any(prefix_matches(p, argv) for p in allow_rules)
+        if got is None:
+            print("codex: %r: execpolicy output unparsed" % " ".join(argv)); break
+        if got != ours:
+            print("codex: %r: execpolicy and this evaluator disagree on an allow rule" % " ".join(argv)); break
 '
 
 # A Terraform directory more than one level down reaches tf-apply as `../../../.claude/bin/tf-apply`.
@@ -114,7 +288,12 @@ deep_terraform_dirs() {
         command -v "$tool" >/dev/null 2>&1 || return 1
     done
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        listing=$(git ls-files --cached --others --exclude-standard -z -- '*.tf' '*.tf.json' | tr '\0' '\n') || return 1
+        # --cached still lists a tracked file deleted from the disk until the deletion is staged: keep
+        # only what the tree has (a dangling symlink is still there).
+        listing=$(git ls-files --cached --others --exclude-standard -z -- '*.tf' '*.tf.json' |
+            while IFS= read -r -d '' file; do
+                if [ -e "$file" ] || [ -L "$file" ]; then printf '%s\n' "$file"; fi
+            done) || return 1
         # git lists a submodule, or an untracked nested repository, as one entry and never its files, yet
         # `../` from inside one reaches this repository's tf-apply: walk those directories too.
         nested=$({ git ls-files --stage | awk '$1 == "160000" { sub(/^[^\t]*\t/, ""); print }'
@@ -181,6 +360,15 @@ check_mode() {
     if command -v python3 >/dev/null 2>&1 && jq -e . "$settings" >/dev/null 2>&1; then
         if ! out=$(printf '%s\n' "$ASK_PROBES" | python3 -I -c "$EVAL_ASK" "$settings" 2>&1); then
             problems+=("cannot evaluate $settings permissions.ask: ${out##*$'\n'}")
+        elif [ -n "$out" ]; then
+            while IFS= read -r entry; do problems+=("$entry"); done <<< "$out"
+        fi
+        local allow_files=("$settings") codex_bin
+        [ ! -e .claude/settings.local.json ] || allow_files+=(.claude/settings.local.json)
+        codex_bin=$(command -v codex 2>/dev/null) || codex_bin=""
+        if ! out=$(printf '%s\n' "$deep_dirs" | python3 -I -c "$EVAL_ALLOW" "$rules" "$codex_bin" \
+                "$(printf '%q' "$(pwd -P)/.claude/bin/tf-apply")" "${allow_files[@]}" 2>&1); then
+            problems+=("cannot evaluate the allow grants: ${out##*$'\n'}")
         elif [ -n "$out" ]; then
             while IFS= read -r entry; do problems+=("$entry"); done <<< "$out"
         fi
