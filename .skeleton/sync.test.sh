@@ -1318,6 +1318,14 @@ check "a root_max past Codex's default project_doc_max_bytes draws docs-check's 
 derog_project 300 "$(dcj 65536 8000)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 65_536\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
 check "…and none once project_doc_max_bytes reaches it (must remain allowed)" '! grep -q "Codex reads of AGENTS.md\|AGENTS.md is [0-9]* bytes" "$TMP/out"'
+derog_project 2000 "$(dcj 65536 8000)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 500\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a Codex cap under docs-check's default is the figure the root line gives for what Codex reads, never the default" \
+    'grep -qF "past the 500 bytes Codex reads of AGENTS.md" "$TMP/out" && grep -q "AGENTS.md is [0-9]* bytes, over the 1000 docs-check allows (Codex reads only 500 of it)" "$TMP/out" && ! grep -q "over the 1000 Codex reads of it" "$TMP/out"'
+derog_project 33000 "$(dcj 65536 32768)"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "…while a cap above the default keeps the root line's wording (must remain allowed)" \
+    'grep -q "AGENTS.md is [0-9]* bytes, over the 32768 Codex reads of it" "$TMP/out"'
 derog_project 300 "$(dcj 65536 8000)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 0x10000\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
 "$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
 check "…and a project_doc_max_bytes the reader refuses is named, not read as a number" \

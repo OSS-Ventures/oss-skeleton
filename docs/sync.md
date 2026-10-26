@@ -280,14 +280,21 @@ those two in `.skeleton/project.json`:
 - **The sync's budget lines** (§ What a sync says) measure against the same
   ceilings, read through the `render_docs.py` the sync ships: a derogated
   project within its raised ceilings draws none, and one that does not read
-  (a dangling symlink included) is named, the defaults holding. The sync caps a
-  raised `root_max` at Codex's `project_doc_max_bytes` as `docs-check` does,
-  and says so in the same words.
+  (a dangling symlink included) is named, the defaults holding. A raised
+  `root_max` past Codex's `project_doc_max_bytes` draws the line `docs-check`
+  fails with, in the same words. What each then measures the file against
+  differs: `docs-check` keeps the raised `root_max`, the sync lowers its own
+  ceiling to Codex's figure, never under the default, and its root line names
+  both figures when Codex reads less than the default.
 - **`project_doc_max_bytes` has one reader**, `render_docs.py --codex-cap`,
   which `docs-check` and the sync both call: a TOML decimal integer, `_`
   between digits allowed (`65_536`), no leading zero, at most
   9223372036854775807. A value written any other way (hex, a sign, a float, a
   string, a leading zero, a larger number) fails `docs-check`, naming its line.
+  The reader is line-based, not a TOML parser, and has one known gap, which
+  errs high: a `project_doc_max_bytes = …` line inside a multi-line `"""`
+  string, in a file with no real top-level key, is read as the value. It errs
+  only for a file Codex itself would not read as the project wrote it.
 
 ### What `make skeleton-render` writes
 

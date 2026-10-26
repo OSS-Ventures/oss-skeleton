@@ -243,6 +243,9 @@ codex_cap $'[t]\nproject_doc_max_bytes = 65536\n'
 check "render_docs --codex-cap: a value inside a table is not Codex's" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 32768 ]'
 codex_cap $'project_doc_max_bytes = 9223372036854775807\n'
 check "render_docs --codex-cap: the largest signed 64-bit integer is read whole" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 9223372036854775807 ]'
+codex_cap "project_doc_max_bytes = $(printf '9%.0s' $(seq 5000))"$'\n'
+check "render_docs --codex-cap: a 5000-digit value exits 2 naming its line, without a traceback" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "line 1: project_doc_max_bytes = 999" "$TMP/err" && ! grep -q Traceback "$TMP/err"'
 for bad in 9223372036854775808 065536 0x10000 +65536 '"65536"' 65536.0; do
     codex_cap "project_doc_max_bytes = $bad"$'\n'
     check "render_docs --codex-cap: $bad exits 2, naming its line, printing no number" \

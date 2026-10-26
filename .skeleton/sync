@@ -338,7 +338,7 @@ budget_of() {  # <NAME_MAX> — nothing when that docs-check is absent
 # Caps a raised root ceiling at Codex's project_doc_max_bytes, read from the
 # project's .codex/config.toml by render_docs.py --codex-cap, the reader
 # docs-check uses: says so in docs-check's words, sets rmax to the cap (never
-# under docs-check's default) and
+# under docs-check's default) and rwho to name it, and
 # succeeds when it bites; fails when it does not. A raised ceiling is at most
 # 1048576, seven digits, so a longer cap never bites and no `[ -lt ]` ever sees
 # a number past 64 bits.
@@ -353,8 +353,10 @@ codex_cap_of() {  # <lead> <raised root ceiling> <docs-check's default root ceil
     rm -f "$cerr"
     [ "${#cap}" -le 7 ] && [ "$cap" -lt "$2" ] || return 1
     echo "$1the docs_check derogation raises ROOT_MAX to $2, past the $cap bytes Codex reads of AGENTS.md: Codex would drop the tail silently. Raise project_doc_max_bytes in .codex/config.toml to at least $2 too (docs/sync.md § Raising the AGENTS.md ceilings)"
-    rmax=$cap
-    [ "$rmax" -ge "$3" ] || rmax=$3
+    rmax=$cap rwho='Codex reads of it'
+    # Under docs-check's default, the sync still measures against the default:
+    # the line then names the default as docs-check's, and the cap as Codex's.
+    [ "$rmax" -ge "$3" ] || rmax=$3 rwho="docs-check allows (Codex reads only $cap of it)"
 }
 # The budget lines for an AGENTS.md of <outside> bytes outside the markers and
 # <total> bytes in all, each prefixed by <lead>; nothing when both fit. The
@@ -378,7 +380,7 @@ say_budgets() {  # <lead> <outside> <total>
             if [ -n "$rmax" ] && [ "${BASH_REMATCH[1]}" -gt "$rmax" ]; then
                 local base=$rmax
                 rmax=${BASH_REMATCH[1]} rwho='its docs_check derogation allows'
-                codex_cap_of "$1" "$rmax" "$base" && rwho='Codex reads of it'
+                codex_cap_of "$1" "$rmax" "$base" || :   # a cap that does not bite is no failure under set -e
             fi
         fi
         rm -f "$err"

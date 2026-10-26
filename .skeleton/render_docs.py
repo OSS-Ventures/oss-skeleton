@@ -197,10 +197,14 @@ def codex_cap(path):
             continue
         value = line[key.end():].lstrip()
         value = value[:re.search(r"\s*(#.*)?$", value).start()]
-        if not TOML_DECIMAL_RE.fullmatch(value) or int(value.replace("_", "")) > INT64_MAX:
+        digits = value.replace("_", "")
+        # The length check comes first: int() refuses a string past its digit
+        # limit with a traceback, and no value of more than 19 digits fits.
+        if (not TOML_DECIMAL_RE.fullmatch(value) or len(digits) > len(str(INT64_MAX))
+                or int(digits) > INT64_MAX):
             raise CodexCapError("%s line %d: %s: project_doc_max_bytes is not a plain decimal integer of at most %d"
                                 % (path, number, line, INT64_MAX))
-        return int(value.replace("_", ""))
+        return int(digits)
     return CODEX_DEFAULT_DOC_MAX
 
 
