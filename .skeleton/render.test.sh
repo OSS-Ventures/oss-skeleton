@@ -57,6 +57,20 @@ for name in placeholder node multi tricky shards-two runs-on packages packages-s
         'diff -r "$FX/expected/$name" "$TMP/golden-$name" >/dev/null'
 done
 
+# The proof switches' shapes, through a fixture laid out like gate.yml (templates-proof/): a slot that writes a
+# whole job (decide-job, tested-tree-job, flake-check-job) needs a job's place to go.
+PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree gate-tested-tree-shards gate-verdict-app
+               gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards"
+for name in $PROOF_CONFIGS; do
+    TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
+    check "renders the $name config through the proof fixture" '[ "$rc" -eq 0 ]'
+    check "the $name render is byte-equal to its golden output" \
+        'diff -r "$FX/expected/$name" "$TMP/golden-$name" >/dev/null'
+done
+TEMPLATES=$FX/templates-proof render_to "$FX/configs/node.json" "$TMP/proof-node"
+check "every proof key off renders the proof fixture as no gate block at all does" \
+    '[ "$rc" -eq 0 ] && diff -r "$FX/expected/gate-proofs-off" "$TMP/proof-node" >/dev/null'
+
 render_to "$FX/configs/node-reordered.json" "$TMP/reordered"
 check "key order in the config does not change a byte of the output" \
     'diff -r "$FX/expected/node" "$TMP/reordered" >/dev/null'
@@ -112,7 +126,7 @@ check "--check ignores a file no template produces" '[ "$rc" -eq 0 ]'
 # --- validate ------------------------------------------------------------------
 for name in placeholder node multi tricky node-reordered shards-two runs-on packages packages-shards gate-switches gate-switches-shards \
             gate-skip-paths gate-skip-paths-shards shards-profiles shards-profiles-switches \
-            gate-cache gate-cache-shards gate-cache-skip-paths gate-cache-shards-profiles; do
+            gate-cache gate-cache-shards gate-cache-skip-paths gate-cache-shards-profiles $PROOF_CONFIGS; do
     "$RENDER" validate --config "$FX/configs/$name.json" >/dev/null 2>&1; rc=$?
     check "validate accepts the $name config" '[ "$rc" -eq 0 ]'
 done
@@ -272,13 +286,16 @@ with_gate() {
     python3 -I -c 'import json, sys; c = json.load(open(sys.argv[1])); c["gate"] = json.loads(sys.argv[2]); print(json.dumps(c))' "$1" "$2" > "$3"
 }
 for name in node shards-two; do
-    for label in empty both-false skip-paths-empty cache-empty all-off; do
+    for label in empty both-false skip-paths-empty cache-empty all-off proofs-off harness-inputs-empty; do
         case $label in
             empty) block='{}' ;;
             both-false) block='{"cancel_superseded_pr_runs": false, "skip_draft_gate": false}' ;;
             skip-paths-empty) block='{"skip_paths": []}' ;;
             cache-empty) block='{"cache": []}' ;;
             all-off) block='{"cancel_superseded_pr_runs": false, "skip_draft_gate": false, "skip_paths": [], "cache": []}' ;;
+            proofs-off) block='{"skip_tested_tree": false, "skip_make_all_job": false, "skip_flake_check_job": false,
+                                "skip_when_attested": false, "route_harness": false, "harness_inputs": []}' ;;
+            harness-inputs-empty) block='{"harness_inputs": []}' ;;
         esac
         with_gate "$FX/configs/$name.json" "$block" "$TMP/gate-off-$name-$label.json"
         render_to "$TMP/gate-off-$name-$label.json" "$TMP/gate-off-$name-$label"
@@ -732,9 +749,10 @@ OFF_NOTE = "The harness, action pins and flake check jobs\n# run on a draft as o
 for name in ("node", "shards-two", "gate-cancel-node", "gate-cancel-shards-two"):
     expect(OFF_NOTE in header(name) and "skips on a draft too" not in header(name),
            "%s, no skip_draft_gate: the header says the harness runs on a draft" % name)
+DRAFT_NOTE = "so the harness,\n# action pins and flake check jobs skip on a draft too"
 for name in ("gate-draft-node", "gate-draft-shards-two", "gate-switches", "gate-switches-shards"):
-    expect(OFF_NOTE not in header(name) and "skips on a draft too" in header(name),
-           "%s, skip_draft_gate: the header says the harness job skips on a draft too" % name)
+    expect(OFF_NOTE not in header(name) and DRAFT_NOTE in header(name),
+           "%s, skip_draft_gate: the header says the harness, action pins and flake check jobs skip on a draft too" % name)
 for name in ("node", "shards-two"):
     for shape, d, cancel, draft in (("cancel alone", doc("gate-cancel-" + name), True, False),
                                     ("draft alone", doc("gate-draft-" + name), False, True),
@@ -873,8 +891,139 @@ else
     nok "the gate shape check needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
 fi
 
+# --- the proof switches: each shape only under its switch, read off the goldens with a YAML parser ----------
+if python3 -c 'import yaml' 2>/dev/null; then
+    python3 - "$TMP" <<'PY' > "$TMP/proof.out" 2>&1
+import json, subprocess, sys, yaml
+tmp = sys.argv[1]
+def expect(cond, what):
+    print(("ok   " if cond else "FAIL ") + what)
+def doc(name):
+    with open("%s/golden-%s/gate-proof.yml" % (tmp, name), encoding="utf-8") as f:
+        return yaml.safe_load(f)
+def on(d):
+    return d.get("on", d.get(True))
+DRAFT_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
+FLAKE_IF = "github.event_name == 'pull_request'"
+OFF_IF = "${{ false }}"
+def decided(output, draft):
+    return "${{ always()%s && needs.decide.outputs.%s != 'true' }}" % (" && (%s)" % DRAFT_IF if draft else "", output)
+def head(job, output, draft, decide):
+    """(needs, if) a heavy job must carry."""
+    if decide:
+        return "decide", decided(output, draft)
+    return None, DRAFT_IF if draft else None
+# name -> the switches it sets (draft, tested, checked, attested, route, flake off, make all off, sharded)
+CASES = {
+    "gate-proofs-off": "", "gate-noop-jobs": "make-all-off flake-off", "gate-draft-all": "draft",
+    "gate-tested-tree": "tested", "gate-tested-tree-shards": "tested sharded", "gate-verdict-app": "checked",
+    "gate-verdict-attest": "draft attested", "gate-route": "route",
+    "gate-proofs-all": "draft tested checked attested route flake-off",
+    "gate-proofs-all-shards": "draft tested checked attested route sharded",
+}
+for name, words in CASES.items():
+    s = set(words.split())
+    d, draft, tested, sharded = doc(name), "draft" in s, "tested" in s, "sharded" in s
+    verdict = "checked" in s or "attested" in s
+    decide = tested or verdict
+    jobs = d["jobs"]
+    want = {"harness", "gate", "action-pins"} | ({"gate-shard"} if sharded else set()) | (set() if "flake-off" in s else {"flake-check"}) \
+        | ({"decide"} if decide else set()) | ({"tested-tree"} if tested else set())
+    expect(set(jobs) == want, "%s: the jobs are exactly %s" % (name, ", ".join(sorted(want))))
+    expect(list(jobs)[0] == ("decide" if decide else "harness") and (not tested or list(jobs)[-1] == "tested-tree"),
+           "%s: the gate decision comes first and the recorder last, each only when rendered" % name)
+    expect(on(d).get("schedule") == ([{"cron": "23 4 * * *"}] if tested else None),
+           "%s: the nightly schedule %s" % (name, "is there" if tested else "is absent"))
+    h = jobs["harness"]
+    expect((h.get("needs"), h.get("if")) == head(h, "skip_harness", draft, decide)
+           and h.get("outputs") == ({"tree": "${{ steps.tree.outputs.tree }}", "full": "${{ steps.full.outputs.full }}"} if tested else None),
+           "%s: the harness job's needs, if and outputs are its switches' alone" % name)
+    leg = jobs["gate-shard" if sharded else "gate"]
+    want_leg = (None, OFF_IF) if "make-all-off" in s else head(leg, "skip_make_all", draft, decide)
+    expect((leg.get("needs"), leg.get("if")) == want_leg
+           and leg.get("outputs") == ({"ran": "${{ steps.ran.outputs.ran }}"} if tested else None),
+           "%s: the make all job's needs, if and outputs are its switches' alone (an off job: if: ${{ false }}, nothing else)" % name)
+    ran = [st for st in leg["steps"] if st.get("id") == "ran"]
+    expect(len(ran) == (1 if tested else 0) and (not ran or leg["steps"][leg["steps"].index(ran[0]) - 1].get("run") in ("make all", "make gate-shard")),
+           "%s: the make all job %s" % (name, "marks that make all ran, right after it" if tested else "marks nothing"))
+    p = jobs["action-pins"]
+    expect((p.get("needs"), p.get("if")) == head(p, "skip_pins", draft, tested),
+           "%s: the action pins job takes the draft if, and the decision only with skip_tested_tree" % name)
+    if "flake-check" in jobs:
+        expect(jobs["flake-check"]["if"] == FLAKE_IF + (" && github.event.pull_request.draft != true" if draft else ""),
+               "%s: the flake check runs on pull requests%s" % (name, ", never a draft" if draft else ""))
+    ids = [st.get("id") for st in h["steps"]]
+    expect(("tree" in ids) == tested and ("full" in ids) == tested and ("route" in ids) == ("route" in s)
+           and any(st.get("run") == "make harness-docs" for st in h["steps"]) == ("route" in s),
+           "%s: the harness job's tree, full, route and doc steps are its switches' alone" % name)
+    text = json.dumps(d)
+    expect("!cancelled()" not in text and all(j.get("if", "").startswith("${{ always() && ") for n, j in jobs.items()
+                                                 if j.get("needs") == "decide"),
+           "%s: every job needing the decision opens its if with always(), never !cancelled()" % name)
+    if decide:
+        dj = jobs["decide"]
+        perms = {"contents": "read"}
+        perms.update({"actions": "read", "pull-requests": "read"} if tested else {})
+        perms.update({"checks": "read"} if "checked" in s else {})
+        perms.update({"statuses": "read"} if "attested" in s else {})
+        expect(dj["permissions"] == perms and dj["name"] == "gate decision",
+               "%s: the gate decision reads exactly what its switches need, and writes nothing" % name)
+        both = verdict and tested
+        want_if = (DRAFT_IF if draft else None) if both else (
+            ("github.event_name == 'pull_request'" + (" && github.event.pull_request.draft != true" if draft else "")) if verdict
+            else "github.event_name != 'pull_request'")
+        expect(dj.get("if") == want_if, "%s: the gate decision runs on the events its halves read (%s)" % (name, want_if))
+        runs = [st.get("run") for st in dj["steps"] if "run" in st]
+        expect(runs == (["bash .github/scripts/gate-verdict"] if verdict else []) + (["bash .github/scripts/tested-tree"] if tested else []),
+               "%s: the gate decision runs its scripts and nothing else" % name)
+        if verdict:
+            (co,) = [st for st in dj["steps"] if st.get("if") == "github.event_name == 'pull_request'" and "uses" in st]
+            env = next(st for st in dj["steps"] if st.get("id") == "verdict")["env"]
+            expect(co["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
+                   and env["VERDICT_BASE_SHA"] == "${{ github.event.pull_request.base.sha }}",
+                   "%s: the verdict reads its script at the event's base commit, and is told that commit" % name)
+            expect(("VERDICT_APP_ID" in env) == ("checked" in s) and ("VERDICT_ATTEST" in env) == ("attested" in s),
+                   "%s: the verdict's sources are its switches' alone" % name)
+        if tested:
+            rec = jobs["tested-tree"]
+            expect(rec["needs"] == (["harness", "gate-shard", "gate", "action-pins"] if sharded else ["harness", "gate", "action-pins"])
+                   and rec["continue-on-error"] is True and "needs.harness.outputs.full == 'true'" in rec["if"],
+                   "%s: the recorder needs the jobs it reads, never fails the run, and records only a harness run in full" % name)
+saves = [st for st in doc("gate-tested-tree")["jobs"]["gate"]["steps"] if str(st.get("uses", "")).startswith("actions/cache/save@")]
+expect(len(saves) == 1 and saves[0]["if"].endswith(" && github.event_name != 'pull_request'"),
+       "skip_tested_tree with gate.cache: the nightly saves the cache too, a pull request still never")
+
+def aggregator(name):
+    (st,) = doc(name)["jobs"]["gate"]["steps"]
+    return st
+def verdict_of(st, result, draft, decided_skip):
+    env = {"PATH": "/usr/bin:/bin", "SHARDS_RESULT": result}
+    for key, value in (("DRAFT_PULL_REQUEST", draft), ("DECIDED_SKIP", decided_skip)):
+        if value is not None:
+            env[key] = value
+    return subprocess.run(["bash", "-c", st["run"]], env=env, capture_output=True).returncode
+for name, draft_on in (("gate-proofs-all-shards", True), ("gate-tested-tree-shards", False)):
+    st = aggregator(name)
+    expect(doc(name)["jobs"]["gate"]["needs"] == ["gate-shard", "decide"]
+           and st["env"].get("DECIDED_SKIP") == "${{ needs.decide.outputs.skip_make_all == 'true' }}" and "${{" not in st["run"],
+           "%s: the aggregator needs the decision and reads its skip through env alone" % name)
+    for result in ("success", "skipped", "failure", "cancelled"):
+        for draft in (("true", "false", None) if draft_on else (None,)):
+            for decided_skip in ("true", "false", "", "TRUE", None):
+                passes = result == "success" or (result == "skipped" and (draft == "true" or decided_skip == "true"))
+                got = verdict_of(st, result, draft, decided_skip)
+                expect((got == 0) == passes, "%s aggregator: legs %s, draft %r, decided skip %r %s (exit %d)"
+                       % (name, result, draft, decided_skip, "passes" if passes else "fails", got))
+PY
+    while IFS= read -r line; do
+        case "$line" in "ok   "*) ok "${line#ok   }" ;; "FAIL "*) nok "${line#FAIL }" ;; *) nok "proof shapes: $line" ;; esac
+    done < "$TMP/proof.out"
+else
+    nok "the proof shape check needs PyYAML, as make harness does (python3 -m pip install pyyaml)"
+fi
+
 # --- every slot is exercised and documented ------------------------------------
-python3 - "$RENDER" "$FX/templates" <<'PY' > "$TMP/slots.out" 2>&1
+python3 - "$RENDER" "$FX/templates" "$FX/templates-proof" <<'PY' > "$TMP/slots.out" 2>&1
 import importlib.machinery, importlib.util, os, re, sys
 sys.dont_write_bytecode = True  # never leave a .pyc beside the renderer
 loader = importlib.machinery.SourceFileLoader("render", sys.argv[1])
@@ -882,7 +1031,7 @@ spec = importlib.util.spec_from_loader("render", loader)
 mod = importlib.util.module_from_spec(spec)
 loader.exec_module(mod)
 used = set()
-for d, _, files in os.walk(sys.argv[2]):
+for d, _, files in (entry for root in sys.argv[2:] for entry in os.walk(root)):
     for f in files:
         for line in open(os.path.join(d, f), encoding="utf-8"):
             m = re.fullmatch(r" *# oss-skeleton:insert ([a-z0-9-]+)\n?", line)
