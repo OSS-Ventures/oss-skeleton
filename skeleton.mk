@@ -88,11 +88,13 @@ need_features = $(if $(findstring __FEATURES_ERROR__,$(SKELETON_FEATURES)),@pyth
 need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: module `$(1)` is deselected in .skeleton/project.json (docs/sync.md § Modules)' >&2; exit 1)
 
 # The gate is attested (gate-attest) only when the whole of it truly ran: the
-# project's own PARALLEL, not one given on the command line or overridden by the
-# environment (-e), and no -i, which would let a failed target exit 0 (the short
-# flags are the words of MAKEFLAGS that are neither a --long option nor a VAR=value). $$PPID in
-# both recipe lines is this make process, one run id for begin and record.
-ATTEST_WHOLE_GATE = $(and $(filter file,$(origin PARALLEL)),$(if $(findstring i,$(filter-out --% %=%,$(MAKEFLAGS))),,y))
+# project's own PARALLEL, not one overridden by the environment (-e), no variable
+# at all on the command line (MAKEOVERRIDES: `COVERAGE_MIN=0` reaches the project's
+# targets as surely as PARALLEL=), and no -i, which would let a failed target exit 0
+# (the short flags are the words of MAKEFLAGS that are neither a --long option nor a
+# VAR=value). $$PPID in both recipe lines is this make process, one run id for begin
+# and record.
+ATTEST_WHOLE_GATE = $(and $(filter file,$(origin PARALLEL)),$(if $(strip $(MAKEOVERRIDES)),,y),$(if $(findstring i,$(filter-out --% %=%,$(MAKEFLAGS))),,y))
 
 ## all: the gate — every step, in parallel where possible
 all:

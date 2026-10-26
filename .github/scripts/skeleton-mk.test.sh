@@ -1254,6 +1254,11 @@ check "a full make all over several targets still records (must remain allowed)"
 rm -f "$TMP/att_two/attest.log"
 inner "$TMP/att_two" -s all PARALLEL=ok
 check "make all PARALLEL=<subset> records nothing, still exits 0" '[ "$rc" = 0 ] && [ ! -e "$TMP/att_two/attest.log" ]'
+inner "$TMP/att_two" -s all FOO=1
+check "make all FOO=1 (any command-line variable) records nothing, still exits 0" '[ "$rc" = 0 ] && grep -q "ran-ok2$" <<<"$out" && [ ! -e "$TMP/att_two/attest.log" ]'
+inner "$TMP/att_two" -s all
+check "a plain make all after it still records (must remain allowed)" '[ "$rc" = 0 ] && [ "$(cat "$TMP/att_two/attest.log")" = "$(printf "begin\nrecord")" ]'
+rm -f "$TMP/att_two/attest.log"
 INNER_ENV=(PARALLEL=ok)
 inner "$TMP/att_two" -s -e all
 INNER_ENV=()
