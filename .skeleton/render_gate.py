@@ -48,9 +48,9 @@ GATE_SWITCHES = (CANCEL_SUPERSEDED, SKIP_DRAFT)
 CONCURRENCY_GROUP = ("${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number)"
                      " || format('run-{0}', github.run_id) }}")
 CONCURRENCY_CANCEL = "${{ github.event_name == 'pull_request' }}"
-# skip_draft_gate: the job-level `if` of the jobs that run `make all`, and the pull request types that bring a
-# draft back when it is marked ready — without `ready_for_review` a job skipped on a draft stays skipped, which a
-# required check reads as green.
+# skip_draft_gate: the job-level `if` of the jobs that run `make all` and of the harness job, and the pull request
+# types that bring a draft back when it is marked ready — without `ready_for_review` a job skipped on a draft stays
+# skipped, which a required check reads as green.
 DRAFT_SKIP_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
 DRAFT_PULL_REQUEST = "${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}"
 PULL_REQUEST_TYPES = ("opened", "synchronize", "reopened", "ready_for_review")
@@ -405,6 +405,27 @@ def gate_skip_paths_lines(config):
 def _draft_skip(config):
     """The job-level `if` of a job that runs `make all`: on the gate job, or on every gate-shard leg."""
     return ("  if: " + DRAFT_SKIP_IF,) if config["gate"][SKIP_DRAFT] else ()
+
+
+def harness_draft_skip_lines(config):
+    """The harness job takes the make all job's own draft `if`, under the same switch: the make all job hands the
+    guard suites to it (SKELETON_HARNESS_JOB), so the two skip together on a draft, for the same cause, and both
+    run again at ready_for_review; one skipped without the other would leave suites unrun."""
+    return ("if: " + DRAFT_SKIP_IF,) if config["gate"][SKIP_DRAFT] else ()
+
+
+# The header's sentence on what runs on a draft, which the switch changes; switch off, today's bytes.
+DRAFT_NOTE_OFF = ("# required check reads as green. The harness, action pins and flake check jobs",
+                  "# run on a draft as on anything else. `cancel_superseded_pr_runs` is the",
+                  "# `concurrency` below.")
+DRAFT_NOTE_ON = ("# required check reads as green. This project turns it on, so the harness job",
+                 "# skips on a draft too, under the same `if`, and both run again when the draft",
+                 "# is marked ready. The action pins and flake check jobs run on a draft as on",
+                 "# anything else. `cancel_superseded_pr_runs` is the `concurrency` below.")
+
+
+def draft_skip_note_lines(config):
+    return DRAFT_NOTE_ON if config["gate"][SKIP_DRAFT] else DRAFT_NOTE_OFF
 
 
 def runs_on_lines(config):

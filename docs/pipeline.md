@@ -251,9 +251,10 @@ from `.skeleton/project.json`'s `base` and `gate` profiles.
 `.skeleton/project.json`'s `gate` block, both off by default:
 `cancel_superseded_pr_runs` cancels a pull request's run when a newer push to
 it lands, in a concurrency group no push to `main` ever shares, and
-`skip_draft_gate` skips the `make all` job (each `gate-shard` leg) on a draft
-pull request and runs it when the draft is marked ready for review; `make
-harness`, `action pins` and the flake check run on a draft as on anything else.
+`skip_draft_gate` skips the `make all` job (each `gate-shard` leg) and the
+`make harness` job together on a draft pull request and runs both when the
+draft is marked ready for review; `action pins` and the flake check run on a
+draft as on anything else.
 A third setting, `skip_paths`, empty by default, a list of anchored globs, skips that job's toolchain and
 `make all` when every file a pull request into the default branch changes
 matches one; a push, another base, a protected path (`.github/`, `.skeleton/`,

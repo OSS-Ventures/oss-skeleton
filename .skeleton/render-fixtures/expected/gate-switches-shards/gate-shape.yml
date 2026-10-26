@@ -1,4 +1,8 @@
 # Render fixture: the gate job's shape slots, in a workflow's shape.
+# required check reads as green. This project turns it on, so the harness job
+# skips on a draft too, under the same `if`, and both run again when the draft
+# is marked ready. The action pins and flake check jobs run on a draft as on
+# anything else. `cancel_superseded_pr_runs` is the `concurrency` below.
 name: render fixture gate shape
 on:
   pull_request:
@@ -7,7 +11,9 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # setup stands in for gate.yml's harness job.
   setup:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     steps:
       - run: echo setup
