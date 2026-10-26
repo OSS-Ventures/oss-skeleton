@@ -185,7 +185,7 @@ jobs:
   tested-tree:
     name: tested tree
     needs: [harness, gate, action-pins]
-    if: ${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success' && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success' }}
+    if: ${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success' && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success' && needs.gate.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true

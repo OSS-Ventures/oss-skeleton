@@ -264,8 +264,15 @@ ARTIFACT_RETENTION_DAYS = 7
 RECORDER_TIMEOUT_MINUTES = 5
 # Only a pull request whose harness ran in full and whose action pins passed leaves a record: anything less, and
 # the push to main runs everything. `== 'true'` here, never `!= 'false'`: recording needs positive proof.
-RECORD_IF = ("${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success'"
-             " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success' }}")
+# make all must have passed too (the sharded form: its legs as well): a "Re-run failed jobs" after a red make all
+# would otherwise leave this attempt's `-a1` beside the first attempt's `-a0`, and the push needs exactly one record.
+RECORD_IF_HEAD = ("${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success'"
+                  " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success'"
+                  " && needs.gate.result == 'success'")
+
+
+def record_if(config):
+    return RECORD_IF_HEAD + (" && needs.gate-shard.result == 'success'" if config["shards"] else "") + " }}"
 
 
 def schedule_trigger_lines(config):
@@ -293,7 +300,7 @@ def tested_tree_job_lines(config):
             RECORDER_JOB + ":",
             "  name: " + RECORDER_NAME,
             "  needs: " + needs,
-            "  if: " + RECORD_IF,
+            "  if: " + record_if(config),
             "  " + _gate.runs_on_lines(config)[0],
             "  timeout-minutes: %d" % RECORDER_TIMEOUT_MINUTES,
             "  continue-on-error: true",

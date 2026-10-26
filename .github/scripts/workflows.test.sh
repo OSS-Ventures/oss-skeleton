@@ -272,7 +272,7 @@ TESTED_ENV = {"GH_TOKEN": TOKEN, "BEFORE": "${{ github.event.before }}",
               "SKELETON_SKIP_TESTED_TREE": "${{ vars.SKELETON_SKIP_TESTED_TREE }}"}
 UPLOAD_SHA, UPLOAD_TAG = "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", "v7.0.1"
 RECORD_IF = ("${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success'"
-             " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success' }}")
+             " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success' && needs.gate.result == 'success'")
 RECORD_SCRIPT = """[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
 case $RAN in 1) ;; *) RAN=0 ;; esac
 echo "name=gate-tested-$TREE-a$RAN" >> "$GITHUB_OUTPUT"
@@ -409,7 +409,7 @@ def recorder_expected(sw, sharded):
     leg = "gate-shard" if sharded else "gate"
     ran = "${{ needs.gate.result == 'success' && needs.%s.outputs.ran == 'true' && '1' || '0' }}" % leg
     return {"name": "tested tree", "needs": ["harness"] + (["gate-shard"] if sharded else []) + ["gate", "action-pins"],
-            "if": RECORD_IF, "timeout-minutes": 5, "continue-on-error": True,
+            "if": RECORD_IF + (" && needs.gate-shard.result == 'success'" if sharded else "") + " }}", "timeout-minutes": 5, "continue-on-error": True,
             "steps": [{"id": "name", "name": "Name the record", "run": RECORD_SCRIPT,
                        "env": {"TREE": "${{ needs.harness.outputs.tree }}", "RAN": ran}},
                       {"uses": "actions/upload-artifact@" + UPLOAD_SHA,
@@ -1970,6 +1970,7 @@ PROOF_MUTANTS = (
     ("tested", "the recorder recording on a push", "&& github.event_name == 'pull_request' && needs.harness.result", "&& needs.harness.result", P_RECORDER),
     ("tested", "the recorder not waiting for action pins", " && needs.action-pins.result == 'success'", "", P_RECORDER),
     ("tested", "the recorder not waiting for make all", "needs: [harness, gate, action-pins]", "needs: [harness, action-pins]", P_RECORDER),
+    ("tested", "the recorder recording whatever make all ended as", " && needs.gate.result == 'success' }}", " }}", P_RECORDER),
     ("tested", "the upload pinned to another SHA", UPLOAD_SHA, OTHER_SHA, P_RECORDER),
     ("tested", "the upload pinned by tag alone", "uses: actions/upload-artifact@" + UPLOAD_SHA + " # " + UPLOAD_TAG + "\n", "uses: actions/upload-artifact@v7\n", P_RECORDER),
     ("tested", "the upload's tag comment changed", UPLOAD_LINE, UPLOAD_LINE.replace(UPLOAD_TAG, "v7.0.2"), P_UPLOAD_PIN),
@@ -2013,7 +2014,8 @@ PROOF_MUTANTS = (
     ("noop", "an off make all job dropped from the file", "  gate:\n    name: make all\n", "  gate-off:\n    name: make all\n", P_JOBS),
 )
 # The mutants whose unsharded anchor reads otherwise when sharded: the sharded one.
-SHARDED_ANCHORS = {"the recorder not waiting for make all": ("needs: [harness, gate-shard, gate, action-pins]", "needs: [harness, gate-shard, action-pins]")}
+SHARDED_ANCHORS = {"the recorder not waiting for make all": ("needs: [harness, gate-shard, gate, action-pins]", "needs: [harness, gate-shard, action-pins]"),
+                   "the recorder recording whatever make all ended as": (" && needs.gate.result == 'success' && needs.gate-shard.result == 'success' }}", " }}")}
 SKIPPED_SHARDED = []
 for label_shape in ("unsharded", "sharded"):
     for label, name, old, new, want in PROOF_MUTANTS:
@@ -2038,6 +2040,8 @@ EXPECTED_SKIPPED_SHARDED = {"the make all job without always()", "the make all j
                             "the ran step unconditional", "the make all job's ran output dropped"}
 check(set(SKIPPED_SHARDED) <= EXPECTED_SKIPPED_SHARDED and not [n for n in SKIPPED_SHARDED if "recorder" in n],
       "the sharded proof mutants skip only the expected anchors (skipped beyond them: %s)" % (sorted(set(SKIPPED_SHARDED) - EXPECTED_SKIPPED_SHARDED) or "none"))
+problems = proof_mutant("sharded", "tested", "the recorder not requiring its shard legs' success", " && needs.gate-shard.result == 'success' }}", " }}")
+check(any(P_RECORDER in pr for pr in problems), "sharded, tested, with the recorder not requiring its shard legs' success reports %r (%s)" % (P_RECORDER[:70], "; ".join(problems)[:160] or "passed"))
 print("proof switches: an unasked schedule, and the keys that would turn a required check green with nothing run")
 SCHEDULE_BLOCK = "  push:\n    branches: [main]\n"
 for shape in ("unsharded", "sharded"):
