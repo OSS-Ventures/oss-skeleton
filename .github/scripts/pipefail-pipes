@@ -43,7 +43,8 @@ alternation, but is read as a pipe. Mark such a line `# pipefail-ok: <reason>`.
 
 With no argument, the skeleton's owned files (.github/scripts/owned-files) that
 are shell scripts turning pipefail on; with arguments, those files. Exit 0
-clean, 1 a refusal, 2 a file or the owned list that could not be read.
+clean, or a printed skip where a project has no lock yet (owned-files exits 3),
+1 a refusal, 2 a file or the owned list that could not be read.
 """
 
 import bisect
@@ -395,10 +396,18 @@ def findings_in(src):
     return [(line, stage) for line, stage in scanner.findings if line not in scanner.marked]
 
 
+NO_LOCK_EXIT = 3  # owned-files: no lock outside the skeleton, so no list to trust
+NO_LOCK = "no lock"
+
+
 def owned_files():
+    """(paths, root); NO_LOCK when owned-files cannot tell the skeleton's files
+    from a lockless project's own; None when it fails."""
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(os.path.dirname(here))
     result = subprocess.run(["bash", os.path.join(here, "owned-files")], capture_output=True, text=True)
+    if result.returncode == NO_LOCK_EXIT:
+        return NO_LOCK
     if result.returncode != 0:
         sys.stderr.write(result.stderr)
         return None
@@ -411,6 +420,10 @@ def main(argv):
         paths, root = argv, None
     else:
         listed = owned_files()
+        if listed == NO_LOCK:
+            print("  skip pipefail-pipes: no .skeleton/lock to tell the skeleton's scripts from the project's own"
+                  " in its owned directories — nothing was checked (the first sync writes it)")
+            return 0
         if listed is None:
             print("pipefail-pipes: could not list the skeleton's owned files", file=sys.stderr)
             return 2
