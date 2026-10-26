@@ -172,6 +172,31 @@ refused "--database on another form" "not in the allowed set" sql instances desc
 refused "a malformed --database" "--database" firestore databases describe '--database=Bad_Name'
 refused "beta" "pre-release" beta compute instances list
 
+echo "gcloud-read: the sql forms that need an instance take --instance, and only they do"
+allowed "sql databases list with --instance=" sql databases list --instance=x --project p
+allowed "sql operations list with --instance, space spelling" sql operations list --instance x --limit 5
+allowed "sql backups list with --instance" sql backups list --instance=main-db
+allowed "sql databases list without --instance still reaches gcloud, which then asks for it (must remain allowed)" sql databases list --project=my-proj
+refused "--instance on projects list" "not in the allowed set" projects list --instance=x
+refused "--instance on a pinned form" "not in the allowed set" run services list --instance=x
+refused "--instance on sql instances list" "not in the allowed set" sql instances list --instance x
+refused "--instance on sql operations describe" "not in the allowed set" sql operations describe op-1 --instance=x
+refused "an --instance value starting with -" "starts with -" sql databases list --instance=-x
+refused "  …in the space spelling" "starts with -" sql databases list --instance -x
+refused "an empty --instance" "needs a value" sql databases list --instance=
+refused "--instance given twice" "twice" sql operations list --instance=a --instance=b
+refused "an upper-case --instance" "--instance" sql databases list --instance=Main
+refused "an --instance not starting with a letter" "--instance" sql databases list --instance=1db
+
+echo "gcloud-read: container node-pools list takes --cluster, under its pinned projection"
+allowed_plain "node-pools list with --cluster and a location" container node-pools list --cluster=prod-1 --region=europe-west1
+allowed_plain "  …space spelling" container node-pools list --cluster prod-1 --zone europe-west1-b
+refused "--cluster on container clusters list" "not in the allowed set" container clusters list --cluster=prod-1
+refused "--cluster on node-pools describe, which stays refused" "node metadata" container node-pools describe p --cluster=prod-1
+refused "an --cluster value starting with -" "starts with -" container node-pools list --cluster=-x
+refused "an upper-case --cluster" "--cluster" container node-pools list --cluster=Prod
+refused "--cluster given twice" "twice" container node-pools list --cluster=a --cluster=b
+
 echo "gcloud-read: identity options and unknown options are refused"
 refused "--impersonate-service-account" "identity" projects list --impersonate-service-account=a@b.iam.gserviceaccount.com
 refused "--access-token-file" "identity" projects list --access-token-file=/tmp/t

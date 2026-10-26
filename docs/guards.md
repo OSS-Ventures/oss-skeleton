@@ -285,9 +285,16 @@ is an allowlist instead, and what it refuses it refuses before gcloud starts.
   `--filter`, `--region`, `--location`, `--zone` and `--order`, each at most
   once, as `--opt=value` or `--opt value`, each value matching its own pattern
   and never starting with `-`. `--zone` joins the set because a zonal
-  `describe` or `list` cannot be read without it. One form takes one more:
+  `describe` or `list` cannot be read without it. A few forms take one more,
+  the parent resource gcloud requires for them, refused on every other form:
   `firestore databases describe` takes no positional and selects the database
-  with `--database` (`(default)` included).
+  with `--database` (`(default)` included); `sql databases list`,
+  `sql operations list` and `sql backups list` take `--instance` (a Cloud SQL
+  instance id: lower case, a letter first); `container node-pools list` takes
+  `--cluster` (a GKE cluster name, the same shape) and keeps its pinned
+  projection. The regional and global `compute` describes are partly reachable:
+  a regional one reads with `--region`, but the valueless `--global` its global
+  twin needs is outside the set.
 
 The argv reaches gcloud unchanged and never through a shell, so what was checked
 is what gcloud parses. gcloud is the first one on `PATH`. Two things change on

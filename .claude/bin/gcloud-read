@@ -134,10 +134,16 @@ builds list|table(id,createTime,status)
 builds triggers list|table(name,id,createTime)
 EOF
 
-# FORM_OPTIONS: an option one form takes beyond OPTIONS, with its value's pattern.
+# FORM_OPTIONS: an option one form takes beyond OPTIONS, with its value's pattern;
+# each is the parent resource gcloud requires to run that form at all, and is
+# refused on every other form like any option outside the set.
 # NO_POSITIONAL: describe forms that select their resource by option, not positional.
 read -r -d '' FORM_OPTIONS <<'EOF'
 firestore databases describe|--database ^[a-z0-9(][a-z0-9)-]{0,62}$
+sql databases list|--instance ^[a-z][a-z0-9-]{0,97}$
+sql operations list|--instance ^[a-z][a-z0-9-]{0,97}$
+sql backups list|--instance ^[a-z][a-z0-9-]{0,97}$
+container node-pools list|--cluster ^[a-z][a-z0-9-]{0,39}$
 EOF
 NO_POSITIONAL="firestore databases describe"
 
