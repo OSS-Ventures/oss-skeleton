@@ -262,11 +262,13 @@ where an ask entry or a prompt rule outranks it, three ways:
   `Bash($EMPTY:*)`; its matching is not modelled, so it is refused rather than guessed.
   Its first program word, leading plain `NAME=value` words skipped (a word with shell
   syntax, `$` or a backtick in it is no assignment), is then judged as written; a rule of
-  assignments only (`Bash(CI=1:*)`) has no program word and reaches every program, so it is
-  refused. The grant is refused when that word:
+  assignments only (`Bash(CI=1:*)`), or one whose program word is empty (`Bash(:*)`,
+  `Bash(CI=1 :*)`, `Bash(A=1 "":*)`), has no program word and reaches every program, so it
+  is refused. The grant is refused when that word:
   - on the Claude side, holds a glob character (`*`, `?`, `[`) — `Bash(/usr/bin/*:*)`,
-    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — (the Codex side takes argv
-    tokens literally, so only globs and runners apply there);
+    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — (on the Codex side, where a
+    rule's tokens are literal argv, this glob check, the shell-syntax check and the
+    assignments-only and empty-word refusals do not apply: only runners do);
   - is, path, quotes and case removed, a command runner. The class is a closed
     list taken from the wrapper and shell names Claude Code itself knows: the
     shells `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `ash`, `hush`, `rbash`,
@@ -294,6 +296,13 @@ where an ask entry or a prompt rule outranks it, three ways:
   without the wrapper (`Bash(make test:*)`; Claude still matches the wrapped
   command against it), or to keep it out of `.claude/settings.local.json`, the
   file "don't ask again" writes to.
+
+  **A second known false positive**: a rule whose text contains shell syntax is
+  refused whole even when it is exact and harmless — `Bash(make test 2>&1)`,
+  `Bash(echo $HOME)`, `Bash(python3 -c "import a; a.b()")`,
+  `Bash(npm test -- --grep "a|b")` — with the message that the rule contains shell
+  syntax whose matching is not modelled. The remedy is to write the rule without
+  the syntax, or to run the command through a script path and grant that.
 - **The entry is read word by word**, quotes, backslash escapes and case undone
   (a case-insensitive file system runs `TF-APPLY`): a word whose last path
   component is `tf-apply` — the launcher at any spelling, another checkout's

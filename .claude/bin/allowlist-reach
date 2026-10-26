@@ -167,6 +167,8 @@ def program_reach(words, claude):
     if i >= len(words):
         return "every program, a rule of assignments only" if claude else None
     word = bare(words[i])
+    if claude and not word:
+        return "every program, a rule with an empty program word"
     if claude and GLOB.search(word):
         return "every program through %r, a wildcard first word" % word
     if claude and SHELL_SYNTAX.search(word):
@@ -197,7 +199,7 @@ def candidates(modes):
 
 def claude_reach(rule):
     if RAW_SYNTAX.search(rule):
-        return "every program through %r, shell syntax whose matching is not modelled" % rule
+        return "the rule %r, which contains shell syntax whose matching is not modelled" % rule
     try:
         tokens = shlex.split(rule)
     except ValueError:

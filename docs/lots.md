@@ -182,8 +182,8 @@ with the reason, where `make lot` would have stayed silent. The path must be the
 root of a working tree of this repository, the main clone included: a tree whose
 `git rev-parse --git-common-dir` differs from the caller's is refused, by `index`
 and `sync` alike, before the lock is taken or codegraph runs. The script unsets
-`GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` first, since a hook
-or `rebase --exec` exports them and they would make every tree answer as this one.
+`GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` first, since git exports
+some of them to its hooks (`GIT_INDEX_FILE`, and `GIT_DIR` in a linked worktree) and they would make every tree answer as this one.
 
 **The index is only as fresh as its last `init` or `sync`.** Measured with
 CodeGraph 1.6.0 on a detached worktree of this repository, by committing a new

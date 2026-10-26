@@ -330,6 +330,12 @@ for verb in index sync; do
     check "an exported GIT_DIR does not let lot $verb take another repository's tree" \
         '[ "$RC" -ne 0 ] && grep -qF "another repository" <<<"$OUT" && [ -z "$(cg_log)" ]'
 done
+cg_reset
+for verb in index sync; do
+    OUT=$(cd "$REPO" && GIT_COMMON_DIR="$REPO/.git" PATH="$CG_PATH" bash "$LOT" "$verb" "$OTHER_REPO" 2>&1); RC=$?
+    check "an exported GIT_COMMON_DIR does not let lot $verb take another repository's tree" \
+        '[ "$RC" -ne 0 ] && grep -qF "another repository" <<<"$OUT" && [ -z "$(cg_log)" ]'
+done
 git -C "$REPO" worktree add -q --detach "$REPO/worktrees/gd" HEAD; cg_reset
 OUT=$(cd "$REPO" && GIT_DIR="$REPO/.git" PATH="$CG_PATH" bash "$LOT" index "$REPO/worktrees/gd" 2>&1); RC=$?
 check "  …and with GIT_DIR exported lot index still accepts a worktree of this repository" '[ "$RC" -eq 0 ] && grep -qxF "init -y $REPO/worktrees/gd" <<<"$(cg_log)"'
