@@ -81,7 +81,9 @@ names it, since it would render nowhere. The flake check never installs it.
 switches off and `skip_paths` and `cache` absent or `[]`, gate.yml is what it
 was before the block existed, comments apart. `cancel_superseded_pr_runs` renders a
 workflow-level `concurrency` whose group is `gate-pr-<number>` for a pull request,
-cancelled in progress by a newer run of it, and `run-<run id>` for every other
+cancelled in progress by a newer run of it (with `skip_draft_gate` also on, split
+three ways by the payload: `-draft`, `-ready` for `ready_for_review`, and plain),
+and `run-<run id>` for every other
 run, a group of its own that nothing can queue behind or cancel.
 `skip_draft_gate` renders the pull request `types` with `ready_for_review` and
 puts DRAFT_SKIP_IF on the job that runs `make all` (each gate-shard leg) and on

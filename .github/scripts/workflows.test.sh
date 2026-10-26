@@ -68,6 +68,8 @@ CANCEL_SUPERSEDED, SKIP_DRAFT = "cancel_superseded_pr_runs", "skip_draft_gate"
 SUPERSEDED_CONCURRENCY = {
     "group": "${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
     "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+# Both switches on: the group is split by the payload (draft run, ready_for_review run, every other run).
+SPLIT_CONCURRENCY = dict(SUPERSEDED_CONCURRENCY, group="${{ github.event_name == 'pull_request' && format('gate-pr-{0}{1}', github.event.pull_request.number, github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || '') || format('run-{0}', github.run_id) }}")
 DRAFT_TYPES = {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
 DRAFT_SKIP_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
 DRAFT_AGGREGATE_ENV = dict(AGGREGATE_ENV, DRAFT_PULL_REQUEST="${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}")
@@ -429,7 +431,7 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
         bad.append("the pull_request trigger is not exactly what gate.skip_draft_gate asks for")
     if any("concurrency" in (j or {}) for j in jobs.values()) or ("concurrency" in wf and not cancel):
         bad.append("declares a concurrency group")
-    elif cancel and wf.get("concurrency") != SUPERSEDED_CONCURRENCY:
+    elif cancel and wf.get("concurrency") != (SPLIT_CONCURRENCY if draft else SUPERSEDED_CONCURRENCY):
         bad.append("the concurrency is not exactly the superseded pull request run group")
     every = [s for j in jobs.values() for s in steps(j)]
     checkouts = [s for s in every if str(s.get("uses", "")).startswith("actions/checkout@")]
@@ -1460,7 +1462,9 @@ def switched_mutant(shape, label, name, old, new):
     out.write_text(text.replace(old, new, 1))
     return gate_problems(out, node_pins, switches)
 
-GROUP = SUPERSEDED_CONCURRENCY["group"]
+GROUP = SPLIT_CONCURRENCY["group"]
+PLAIN_GROUP = SUPERSEDED_CONCURRENCY["group"]
+SUFFIX = "github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || ''"
 CANCEL = SUPERSEDED_CONCURRENCY["cancel-in-progress"]
 LEG_IF_LINE = "    if: " + DRAFT_SKIP_IF + "\n"
 TYPES_LINE = "    types: [opened, synchronize, reopened, ready_for_review]\n"
@@ -1470,7 +1474,15 @@ LEG_HEAD = {"unsharded": "    name: make all\n", "sharded": '    name: "gate-sha
 SWITCH_MUTANTS = (
     ("both", "a group without the run-id fallback", "  group: " + GROUP,
      "  group: ${{ format('gate-pr-{0}', github.event.pull_request.number) }}", P_CONCURRENCY_SHAPE),
-    ("both", "a pull request group not prefixed with the workflow", "format('gate-pr-{0}'", "format('pr-{0}'", P_CONCURRENCY_SHAPE),
+    ("both", "a pull request group not prefixed with the workflow", "format('gate-pr-{0}{1}'", "format('pr-{0}{1}'", P_CONCURRENCY_SHAPE),
+    ("both", "the unsplit group with both switches on", "  group: " + GROUP, "  group: " + PLAIN_GROUP, P_CONCURRENCY_SHAPE),
+    ("both", "a different suffix", "'-draft'", "'-wip'", P_CONCURRENCY_SHAPE),
+    ("both", "the draft and ready suffixes swapped", "draft && '-draft' || github.event.action == 'ready_for_review' && '-ready'",
+     "draft && '-ready' || github.event.action == 'ready_for_review' && '-draft'", P_CONCURRENCY_SHAPE),
+    ("both", "the ready_for_review run left in the plain group", "github.event.action == 'ready_for_review' && '-ready' || ''", "''", P_CONCURRENCY_SHAPE),
+    ("both", "a ready-payload push in the ready_for_review group", "github.event.action == 'ready_for_review' && '-ready'",
+     "github.event.pull_request.draft != true && '-ready'", P_CONCURRENCY_SHAPE),
+    ("cancel alone", "the split group with only cancel on", "  group: " + PLAIN_GROUP, "  group: " + GROUP, P_CONCURRENCY_SHAPE),
     ("both", "a fallback shared by every push","format('run-{0}', github.run_id)", "'main'", P_CONCURRENCY_SHAPE),
     ("both", "a fallback on the ref", "format('run-{0}', github.run_id)", "github.ref", P_CONCURRENCY_SHAPE),
     ("both", "one fixed group", "  group: " + GROUP, "  group: gate", P_CONCURRENCY_SHAPE),
@@ -1479,7 +1491,7 @@ SWITCH_MUTANTS = (
     ("both", "the concurrency dropped though asked for", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\n", "", P_CONCURRENCY_SHAPE),
     ("both", "a job-level concurrency beside it", "  harness:\n    name: make harness\n",
      "  harness:\n    name: make harness\n    concurrency: harness\n", P_CONCURRENCY),
-    ("cancel alone", "the group moved onto the gate job", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\n", "", P_CONCURRENCY_SHAPE),
+    ("cancel alone", "the group moved onto the gate job", "concurrency:\n  group: " + PLAIN_GROUP + "\n  cancel-in-progress: " + CANCEL + "\n", "", P_CONCURRENCY_SHAPE),
     ("both", "ready_for_review dropped", TYPES_LINE, "    types: [opened, synchronize, reopened]\n", P_PR_TYPES),
     ("both", "an extra pull request type", TYPES_LINE, "    types: [opened, synchronize, reopened, ready_for_review, edited]\n", P_PR_TYPES),
     ("both", "the types dropped though asked for", TYPES_LINE, "", P_PR_TYPES),
@@ -1573,7 +1585,7 @@ for shape, text_, base_pins in (("unsharded", GATE_TEXT, {}), ("sharded", SHARDE
     check(not any(k in parsed for k in ('"concurrency"', "ready_for_review", DRAFT_SKIP_IF, "DRAFT_PULL_REQUEST")),
           "%s, both switches off: no concurrency, no pull request types, no draft if, no draft flag" % shape)
 for name, old, new, want in (
-        ("the superseded-run group nobody asked for", "jobs:\n  harness:", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\njobs:\n  harness:", P_CONCURRENCY),
+        ("the superseded-run group nobody asked for", "jobs:\n  harness:", "concurrency:\n  group: " + PLAIN_GROUP + "\n  cancel-in-progress: " + CANCEL + "\njobs:\n  harness:", P_CONCURRENCY),
         ("ready_for_review nobody asked for", "  pull_request:\n", "  pull_request:\n" + TYPES_LINE, P_PR_TYPES),
         ("the draft if nobody asked for", "    name: make all\n", "    name: make all\n" + LEG_IF_LINE, P_LEG_IF),
         ("the draft if on the harness job nobody asked for", "    name: make harness\n", HARNESS_IF, P_HARNESS_JOB),

@@ -718,6 +718,7 @@ DRAFT_IF = "github.event_name != 'pull_request' || github.event.pull_request.dra
 TYPES = {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
 CONCURRENCY = {"group": "${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
                "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+SPLIT_CONCURRENCY = dict(CONCURRENCY, group="${{ github.event_name == 'pull_request' && format('gate-pr-{0}{1}', github.event.pull_request.number, github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || '') || format('run-{0}', github.run_id) }}")
 VERDICT = {"node": "gate", "shards-two": "gate-shard"}
 for name in ("node", "shards-two"):
     d = doc(name)
@@ -740,8 +741,8 @@ for name in ("node", "shards-two"):
                                     ("both", doc("gate-switches" if name == "node" else "gate-switches-shards"), True, True)):
         jobs_ = d["jobs"]
         verdict = VERDICT[name]
-        expect(d.get("concurrency") == (CONCURRENCY if cancel else None) and not any("concurrency" in j for j in jobs_.values()),
-               "%s, %s: the workflow-level concurrency is %s, and no job has one" % (name, shape, "exactly the superseded-run shape" if cancel else "absent"))
+        expect(d.get("concurrency") == ((SPLIT_CONCURRENCY if draft else CONCURRENCY) if cancel else None) and not any("concurrency" in j for j in jobs_.values()),
+               "%s, %s: the workflow-level concurrency is %s, and no job has one" % (name, shape, ("the superseded-run shape split by draft state" if draft else "exactly the superseded-run shape") if cancel else "absent"))
         expect(on(d) == {"pull_request": TYPES if draft else None},
                "%s, %s: pull_request %s" % (name, shape, "lists opened, synchronize, reopened and ready_for_review" if draft else "takes no types"))
         expect(jobs_[verdict].get("if") == (DRAFT_IF if draft else None),

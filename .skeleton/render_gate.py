@@ -50,6 +50,12 @@ GATE_SWITCHES = (CANCEL_SUPERSEDED, SKIP_DRAFT)
 CONCURRENCY_GROUP = ("${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number)"
                      " || format('run-{0}', github.run_id) }}")
 CONCURRENCY_CANCEL = "${{ github.event_name == 'pull_request' }}"
+# With skip_draft_gate on too, a run whose payload says draft (it skips both jobs) must not cancel the
+# `ready_for_review` run, nor a push whose payload already says ready: three groups, the suffix after the number.
+CONCURRENCY_GROUP_SPLIT = (
+    "${{ github.event_name == 'pull_request' && format('gate-pr-{0}{1}', github.event.pull_request.number,"
+    " github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || '')"
+    " || format('run-{0}', github.run_id) }}")
 # skip_draft_gate: the job-level `if` of the jobs that run `make all` and of the harness job, and the pull request
 # types that bring a draft back when it is marked ready — without `ready_for_review` a job skipped on a draft stays
 # skipped, which a required check reads as green.
@@ -365,7 +371,8 @@ DEFAULT_GATE_SWITCHES = dict(dict.fromkeys(GATE_SWITCHES, False), **{SKIP_PATHS:
 def gate_concurrency_lines(config):
     if not config["gate"][CANCEL_SUPERSEDED]:
         return ()
-    return ("concurrency:", "  group: " + CONCURRENCY_GROUP, "  cancel-in-progress: " + CONCURRENCY_CANCEL)
+    group = CONCURRENCY_GROUP_SPLIT if config["gate"][SKIP_DRAFT] else CONCURRENCY_GROUP
+    return ("concurrency:", "  group: " + group, "  cancel-in-progress: " + CONCURRENCY_CANCEL)
 
 
 def pull_request_types_lines(config):

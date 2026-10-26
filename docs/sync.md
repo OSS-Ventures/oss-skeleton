@@ -267,6 +267,27 @@ draft as on anything else.
   and `make harness` report (a fork pull request's run waits for approval),
   and never re-run a run from the draft era: a re-run keeps the draft payload
   and skips both again.
+- **With both switches on, the concurrency group is split by the payload.**
+  Under `cancel_superseded_pr_runs` alone a pull request's runs share
+  `gate-pr-<number>`; with `skip_draft_gate` too, a run whose payload says
+  draft (it skips both jobs) could start after the `ready_for_review` run and
+  cancel it, leaving a required check green with nothing run. The renderer then
+  appends a suffix to the number, from one expression:
+  `github.event.pull_request.draft && '-draft' || github.event.action ==
+  'ready_for_review' && '-ready' || ''`. A draft-payload run is in
+  `gate-pr-<n>-draft`, a `ready_for_review` run in `gate-pr-<n>-ready`, every
+  other pull request run in plain `gate-pr-<n>`, and a newer run of the same
+  group still cancels the older. With only one switch on, the group is
+  byte-for-byte what it was; job names never change; `run-<run id>` for every
+  other event is unchanged.
+  **The price**: a push whose payload already says ready no longer cancels a
+  `ready_for_review` run in progress, so a second full run happens when that
+  push lands while the first runs.
+  **A residual it does not solve**: a consumer's merge queue that keeps only the
+  highest check-run id per check name can still read the `skipped` of a
+  draft-era run that started after an earlier real run over that real run.
+  The safe use is to mark a pull request ready only after its last push, and
+  never to re-run a run from the draft era.
 - **The sharded aggregator** (still named `make all`, the one required check)
   runs under `always()` either way. It reads the legs' result and a draft flag,
   `${{ github.event_name == 'pull_request' && github.event.pull_request.draft
@@ -654,6 +675,8 @@ It rewrites `.github/workflows/gate.yml` in full, from the template in
 `.skeleton/templates/` and this file. A hand edit of it is lost the next time it
 runs, and fails `make harness` until then. The change goes in `project.json`,
 followed by `make skeleton-render`, and the two files are committed together.
+A project whose `Makefile` does not include `skeleton.mk` has no
+`skeleton-render` target of its own: run `make -f skeleton.mk skeleton-render`.
 
 ## A database for the gate
 
