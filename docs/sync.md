@@ -293,8 +293,11 @@ those two in `.skeleton/project.json`:
   string, a leading zero, a larger number) fails `docs-check`, naming its line.
   The reader is line-based, not a TOML parser, and has one known gap, which
   errs high: a `project_doc_max_bytes = …` line inside a multi-line `"""`
-  string, in a file with no real top-level key, is read as the value. It errs
-  only for a file Codex itself would not read as the project wrote it.
+  string, in a file with no real top-level key, is read as the value, while
+  Codex (a valid TOML reader) sees a string and keeps its default 32768: the
+  check then believes Codex reads more than it does and can pass a file Codex
+  truncates. The file is unlikely, but the gap is real: keep the key at the top
+  level of the file.
 
 ### What `make skeleton-render` writes
 
