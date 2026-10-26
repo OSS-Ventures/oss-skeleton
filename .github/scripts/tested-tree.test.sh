@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# .github/scripts/tested-tree against a throwaway git repository and a fake `gh` on the
+# PATH that answers from files. No network, no sleep. One case per condition (C1 to
+# C5), the shadow mode, and every failure that must fall back to the full run.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+REPO=acme/proj
+repo=$tmp/repo
+fake=$tmp/fake
+mkdir -p "$tmp/bin" "$fake" "$repo"
+
+# The fake gh: `gh api <endpoint>` answers from $FAKE_DIR; a missing file is a failed call.
+cat > "$tmp/bin/gh" <<'F'
+#!/usr/bin/env bash
+[[ $1 == api ]] || exit 2
+ep=$2
+echo "$ep" >> "$FAKE_DIR/calls"
+case $ep in
+  */commits/*/pulls) f=pulls.json ;;
+  */actions/workflows/gate.yml/runs\?*) f=runs.json ;;
+  */actions/runs/*/artifacts\?*) id=${ep#*/actions/runs/}; f=artifacts-${id%%/*}.json ;;
+  *) exit 1 ;;
+esac
+[[ -f $FAKE_DIR/$f ]] || exit 1
+cat "$FAKE_DIR/$f"
+F
+chmod +x "$tmp/bin/gh"
+
+git -C "$repo" init -q -b main
+git -C "$repo" config user.email t@t
+git -C "$repo" config user.name t
+git -C "$repo" config commit.gpgsign false
+commit() { # commit <file> : a commit that changes <file>
+  mkdir -p "$repo/$(dirname "$1")"
+  echo "$RANDOM$RANDOM" >> "$repo/$1"
+  git -C "$repo" add "$1"
+  git -C "$repo" commit -q -m "change $1"
+  git -C "$repo" rev-parse HEAD
+}
+commit base.txt >/dev/null
+S=$(commit internal/x.go)              # an ordinary squash
+S_CI=$(commit .github/workflows/gate.yml)
+S_SUM=$(commit go.sum)       # a lockfile is no longer sensitive
+S_SCRIPT=$(commit .github/scripts/tested-tree)
+S_PROJ=$(commit .skeleton/project.json)
+S_MD=$(commit docs/a.md)
+git -C "$repo" commit -q --allow-empty -m "empty"
+S_EMPTY=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" checkout -q -b side
+commit side.txt >/dev/null
+git -C "$repo" checkout -q main
+commit main2.txt >/dev/null
+git -C "$repo" merge -q --no-ff -m "merge side" side
+S_MERGE=$(git -C "$repo" rev-parse HEAD)
+before_of() { git -C "$repo" rev-parse "$1^1" 2>/dev/null || true; }
+tree_of() { git -C "$repo" rev-parse "$1^{tree}"; }
+T=$(tree_of "$S")
+OTHER_TREE=8315a3e000000000000000000000000000000000   # #235: the tree a rerun tested, not the squash's
+HEAD_SHA=c5d5ebbc5d5ebbc5d5ebbc5d5ebbc5d5ebbc5d5e
+RUN_ID=40311158294
+
+good_pulls() { # good_pulls <merge sha> : one merged PR from this repository
+  jq -n --arg s "$1" --arg r "$REPO" --arg h "$HEAD_SHA" \
+    '[{number: 235, merged_at: "2026-10-26T11:01:00Z", merge_commit_sha: $s, base: {ref: "main"}, head: {sha: $h, repo: {full_name: $r}}}]'
+}
+good_runs() {
+  jq -n --arg r "$REPO" --argjson id "$RUN_ID" \
+    '{total_count: 1, workflow_runs: [{id: $id, status: "completed", conclusion: "success", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}]}'
+}
+artifacts() { # artifacts <name>... : the run's artifacts, not expired
+  printf '%s\n' "$@" | jq -R '{name: ., expired: false}' | jq -s '{total_count: length, artifacts: .}'
+}
+reset() { # the good state for sha $1 (default: the ordinary squash)
+  rm -rf "$fake"; mkdir -p "$fake"
+  good_pulls "${1:-$S}" > "$fake/pulls.json"
+  good_runs > "$fake/runs.json"
+  artifacts "gate-tested-$T-a1" > "$fake/artifacts-$RUN_ID.json"
+}
+
+fails=0
+# check <name> <expected skip> <expected skip_make_all> <reason substring> [VAR=value ...]
+check() {
+  local name=$1 want=$2 want_bo=$3 sub=$4; shift 4
+  local out sha=$S a
+  for a in "$@"; do [[ $a == GITHUB_SHA=* ]] && sha=${a#GITHUB_SHA=}; done
+  out=$(cd "$repo" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" FAKE_DIR="$fake" \
+    GITHUB_SHA="$sha" BEFORE="$(before_of "$sha")" GITHUB_REPOSITORY="$REPO" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main SKELETON_DEFAULT_BRANCH=main \
+    SKELETON_SKIP_TESTED_TREE=true GITHUB_OUTPUT="$tmp/output" GITHUB_STEP_SUMMARY="$tmp/summary" "$@" \
+    "$here/tested-tree" 2>&1) || { echo "FAIL $name: the script failed (it must never)"; fails=$((fails + 1)); return; }
+  if [[ $out != *"skip=$want"* || $out != *"skip_make_all=$want_bo"* || $out != *"$sub"* ]]; then
+    echo "FAIL $name: wanted skip=$want skip_make_all=$want_bo and '$sub', got:"; echo "$out" | sed 's/^/    /'
+    fails=$((fails + 1))
+  fi
+}
+
+# 1. Everything holds: skip, back-office tested too.
+reset; check "green PR, same tree, back-office tested" true true "tested green by run $RUN_ID of PR #235"
+# 2. Shards only (the PR's back-office did not run).
+reset; artifacts "gate-tested-$T-a0" > "$fake/artifacts-$RUN_ID.json"
+check "shards only (bo0)" true false "the make all job still runs"
+# 3. The real case of #235: a rerun kept the old GITHUB_SHA, its artifact names another tree.
+reset; artifacts "gate-tested-$OTHER_TREE-a1" > "$fake/artifacts-$RUN_ID.json"
+check "rerun of #235 tested another tree" false false "C5"
+# 4. A base that moved is the same thing: the artifact is for another tree.
+reset; artifacts "gate-tested-$(printf 'a%.0s' $(seq 40))-a1" > "$fake/artifacts-$RUN_ID.json"
+check "base moved, other tree" false false "C5"
+# 5. No pull request (a direct push).
+reset; echo '[]' > "$fake/pulls.json"
+check "no pull request" false false "C3"
+# 6. Two pull requests.
+reset; jq -s 'add' "$fake/pulls.json" "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"
+check "two pull requests" false false "C3"
+# 7. merge_commit_sha is another commit.
+reset; good_pulls "$S_MD" > "$fake/pulls.json"
+check "merge_commit_sha differs" false false "merge_commit_sha"
+# 8. A fork.
+reset; jq '.[0].head.repo.full_name = "evil/proj"' "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"
+check "fork" false false "another repository"
+# 9. A deleted head repository.
+reset; jq '.[0].head.repo = null' "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"
+check "head repository gone" false false "another repository"
+# 10. The pull request is not merged.
+reset; jq '.[0].merged_at = null' "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"
+check "not merged" false false "not merged"
+# 11. The pull request targets another branch.
+reset; jq '.[0].base.ref = "dev"' "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"
+check "base is not main" false false "does not target main"
+# 12. The run failed.
+reset; jq '.workflow_runs[0].conclusion = "failure"' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "run failed (flake-guard red)" false false "C4"
+# 13. The run is still going.
+reset; jq '.workflow_runs[0].status = "in_progress" | .workflow_runs[0].conclusion = null' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "run in progress" false false "C4"
+# 14. The run is another workflow's path.
+reset; jq '.workflow_runs[0].path = ".github/workflows/evil.yml"' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "run of another workflow file" false false "C4"
+# 15. More than 100 runs: truncated.
+reset; jq '.total_count = 101' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "runs truncated" false false "more than 100"
+# 16. No artifact.
+reset; echo '{"total_count":0,"artifacts":[]}' > "$fake/artifacts-$RUN_ID.json"
+check "no artifact (docs-only PR run)" false false "C5"
+# 17. Two ci-tested artifacts (one could be forged).
+reset; artifacts "gate-tested-$T-a1" "gate-tested-$T-a0" > "$fake/artifacts-$RUN_ID.json"
+check "two ci-tested artifacts" false false "C5"
+# 18. An invalid artifact name.
+reset; artifacts "gate-tested-$T-a1; rm -rf" > "$fake/artifacts-$RUN_ID.json"
+check "invalid artifact name" false false "C5"
+reset; artifacts "gate-tested-${T:0:39}Z-a1" > "$fake/artifacts-$RUN_ID.json"
+check "non-hex tree in the artifact name" false false "C5"
+# 19. An expired artifact.
+reset; jq '.artifacts[0].expired = true' "$fake/artifacts-$RUN_ID.json" > "$fake/a2" && mv "$fake/a2" "$fake/artifacts-$RUN_ID.json"
+check "expired artifact" false false "C5"
+# 20. gh fails (no file: exit 1), at each of the three calls.
+reset; rm "$fake/pulls.json"
+check "gh fails on the pull requests" false false "C3"
+reset; rm "$fake/runs.json"
+check "gh fails on the runs" false false "C4"
+reset; rm "$fake/artifacts-$RUN_ID.json"
+check "gh fails on the artifacts" false false "C5"
+# 21. Invalid JSON.
+reset; echo 'not json' > "$fake/pulls.json"
+check "invalid JSON from the pulls" false false "C3"
+reset; echo '{"total_count": "many"}' > "$fake/runs.json"
+check "wrong shape from the runs" false false "C4"
+# 22. A non-hex sha in the API answer.
+reset; jq '.[0].merge_commit_sha = "zzzz"' "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"
+check "non-hex merge_commit_sha" false false "merge_commit_sha"
+reset; jq '.[0].head.sha = "main; echo pwned"' "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"
+check "invalid head sha" false false "invalid head"
+reset; jq '.[0].number = "1; id"' "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"
+check "invalid pull request number" false false "invalid pull request number"
+# 23. A sensitive file in the diff.
+for pair in "gate.yml:$S_CI:.github/workflows/gate.yml" "the script:$S_SCRIPT:.github/scripts/tested-tree" "project.json:$S_PROJ:.skeleton/project.json"; do
+  IFS=: read -r label sha file <<<"$pair"
+  reset "$sha"
+  artifacts "gate-tested-$(tree_of "$sha")-a1" > "$fake/artifacts-$RUN_ID.json"
+  out=$(cd "$repo" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" FAKE_DIR="$fake" GITHUB_SHA="$sha" BEFORE="$(before_of "$sha")" GITHUB_REPOSITORY="$REPO" \
+    GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main SKELETON_DEFAULT_BRANCH=main SKELETON_SKIP_TESTED_TREE=true GITHUB_OUTPUT="$tmp/output2" "$here/tested-tree" 2>&1)
+  [[ $out == *"skip=false"* && $out == *"C2"* && $out == *"$file"* ]] || { echo "FAIL sensitive $label: $out"; fails=$((fails + 1)); }
+done
+# 23b. A push of several commits (a rebase merge): an earlier one touched go.sum.
+reset "$S_MD"; artifacts "gate-tested-$(tree_of "$S_MD")-a1" > "$fake/artifacts-$RUN_ID.json"
+check "rebase merge hiding go.sum" false false "not exactly one commit" GITHUB_SHA="$S_MD" BEFORE="$S_SUM"
+reset; check "BEFORE absent" false false "not exactly one commit" BEFORE=
+reset; check "BEFORE not hex" false false "not exactly one commit" "BEFORE=x;y"
+# 23c. A commit that changes no file.
+reset "$S_EMPTY"; check "empty commit" false false "changes no file" GITHUB_SHA="$S_EMPTY"
+# 23d. A merge commit (two parents) whose tree was tested: the tree is what counts.
+reset "$S_MERGE"; artifacts "gate-tested-$(tree_of "$S_MERGE")-a0" > "$fake/artifacts-$RUN_ID.json"
+check "merge commit with a tested tree" true false "make all job still runs" GITHUB_SHA="$S_MERGE"
+# 23e. More than 100 artifacts.
+reset; jq '.total_count = 101' "$fake/artifacts-$RUN_ID.json" > "$fake/a2" && mv "$fake/a2" "$fake/artifacts-$RUN_ID.json"
+check "artifacts truncated" false false "C5"
+# 24. Events that are not a push to main.
+reset; check "pull_request event" false false "C1" GITHUB_EVENT_NAME=pull_request
+reset; check "push to another branch" false false "C1" GITHUB_REF=refs/heads/dev
+# 25. The switch: absent or empty is shadow (decides, skips nothing), another value is off.
+reset; out=$(cd "$repo" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" FAKE_DIR="$fake" GITHUB_SHA="$S" BEFORE="$(before_of "$S")" GITHUB_REPOSITORY="$REPO" \
+  GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main SKELETON_DEFAULT_BRANCH=main "$here/tested-tree" 2>&1)
+[[ $out == *"skip=false"* && $out == *"SHADOW"* && $out == *"would skip"* ]] || { echo "FAIL shadow (absent): $out"; fails=$((fails + 1)); }
+reset; check "shadow when empty" false false "SHADOW" SKELETON_SKIP_TESTED_TREE=
+reset; rm "$fake/runs.json"; check "shadow still says why it would not skip" false false "full run: C4" SKELETON_SKIP_TESTED_TREE=
+reset; check "switch false" false false "switch off" SKELETON_SKIP_TESTED_TREE=false
+reset; check "switch TRUE (case) is off" false false "switch off" SKELETON_SKIP_TESTED_TREE=TRUE
+reset; : > "$fake/calls"; check "switch off makes no call" false false "switch off" SKELETON_SKIP_TESTED_TREE=false
+[[ ! -s $fake/calls ]] || { echo "FAIL switch off called the API"; fails=$((fails + 1)); }
+# 26. Bad inputs.
+reset; check "empty GITHUB_SHA" false false "not a commit id" GITHUB_SHA=
+reset; check "uppercase GITHUB_SHA" false false "not a commit id" GITHUB_SHA="$(tr a-f A-F <<<"$S")"
+reset; check "a sha git does not know" false false "cannot read" GITHUB_SHA=0000000000000000000000000000000000000001
+reset; check "malformed repository" false false "not owner/name" "GITHUB_REPOSITORY=a b/c;d"
+# 27. The first commit has no parent.
+root=$(git -C "$repo" rev-list --max-parents=0 HEAD)
+reset "$root"; check "root commit" false false "cannot read the parent" GITHUB_SHA="$root"
+# 28. The outputs reach $GITHUB_OUTPUT and the summary.
+reset; : > "$tmp/output"; : > "$tmp/summary"; check "outputs written" true true "SKIP"
+grep -qx 'skip=true' "$tmp/output" && grep -qx 'skip_make_all=true' "$tmp/output" && grep -q 'gate-tested-tree' "$tmp/summary" \
+  || { echo "FAIL outputs or summary not written"; fails=$((fails + 1)); }
+# 29. Several runs on the head: the second one holds the artifact.
+reset
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs += [{id: 7, status: "completed", conclusion: "success", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}]' \
+  "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+mv "$fake/artifacts-$RUN_ID.json" "$fake/artifacts-7.json"
+check "the artifact is in the second green run" true true "run 7"
+
+# 30. A lockfile is no longer sensitive (the nightly saves the cache).
+reset "$S_SUM"; artifacts "gate-tested-$(tree_of "$S_SUM")-a1" > "$fake/artifacts-$RUN_ID.json"
+check "go.sum is an ordinary change" true true "tested green" GITHUB_SHA="$S_SUM"
+# 31. The suffix letter is the make all flag; a1 and a0 are in cases 1 and 2 above.
+# 32. Every case exits 0 (check fails otherwise) and writes both keys; one per verdict here.
+reset; rm "$fake/runs.json"; : > "$tmp/output"; check "keys on a full run" false false "full run"
+grep -qx 'skip=false' "$tmp/output" && grep -qx 'skip_make_all=false' "$tmp/output" || { echo "FAIL full run keys not written"; fails=$((fails + 1)); }
+reset; artifacts "gate-tested-$T-a0" > "$fake/artifacts-$RUN_ID.json"; : > "$tmp/output"; check "keys on a0" true false "make all job still runs"
+grep -qx 'skip=true' "$tmp/output" && grep -qx 'skip_make_all=false' "$tmp/output" || { echo "FAIL a0 keys not written"; fails=$((fails + 1)); }
+# 33. The default branch is a parameter, validated.
+run_with() { # run_with <ref> <default> [VAR=value ...]: the ordinary squash on that ref
+  local ref=$1 def=$2; shift 2
+  (cd "$repo" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" FAKE_DIR="$fake" GITHUB_SHA="$S" BEFORE="$(before_of "$S")" GITHUB_REPOSITORY="$REPO" \
+    GITHUB_EVENT_NAME=push GITHUB_REF="$ref" SKELETON_DEFAULT_BRANCH="$def" SKELETON_SKIP_TESTED_TREE=true GITHUB_OUTPUT="$tmp/output" "$@" "$here/tested-tree" 2>&1)
+}
+reset; out=$(run_with refs/heads/dev main)
+[[ $out == *"skip=false"* && $out == *"C1"* ]] || { echo "FAIL a ref that is not the default branch: $out"; fails=$((fails + 1)); }
+reset; out=$(run_with refs/heads/main trunk)
+[[ $out == *"skip=false"* && $out == *"C1"* ]] || { echo "FAIL main with default trunk: $out"; fails=$((fails + 1)); }
+for bad in "" "a..b" "x y" 'm;id'; do
+  reset; out=$(run_with refs/heads/main "$bad")
+  [[ $out == *"skip=false"* && $out == *"skip_make_all=false"* ]] || { echo "FAIL invalid default branch '$bad': $out"; fails=$((fails + 1)); }
+done
+# a pull request that targets another branch than the default is refused (C3) whatever C1 said
+reset; jq '.[0].base.ref = "dev"' "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"
+out=$(run_with refs/heads/main main); [[ $out == *"skip=false"* && $out == *"does not target main"* ]] || { echo "FAIL base vs default: $out"; fails=$((fails + 1)); }
+# 34. The schedule: the nightly, which reads neither the default branch nor BEFORE.
+sched() { # sched <switch value or UNSET>
+  local -a sw=(); [[ $1 == UNSET ]] || sw=("SKELETON_SKIP_TESTED_TREE=$1")
+  (cd "$repo" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" FAKE_DIR="$fake" GITHUB_REPOSITORY="$REPO" GITHUB_EVENT_NAME=schedule \
+    GITHUB_REF=refs/heads/main GITHUB_OUTPUT="$tmp/output" ${sw[@]+"${sw[@]}"} "$here/tested-tree" 2>&1)
+}
+reset; : > "$tmp/output"; out=$(sched true)
+[[ $out == *"skip=false"* && $out == *"skip_make_all=false"* && $out == *"nightly: full run"* ]] || { echo "FAIL schedule, switch true: $out"; fails=$((fails + 1)); }
+grep -qx 'skip=false' "$tmp/output" && grep -qx 'skip_make_all=false' "$tmp/output" || { echo "FAIL schedule keys (true)"; fails=$((fails + 1)); }
+for v in "" false yes UNSET; do
+  reset; : > "$tmp/output"; out=$(sched "$v")
+  [[ $out == *"skip=true"* && $out == *"skip_make_all=true"* && $out == *"nightly: the skip is not live"* ]] || { echo "FAIL schedule idles with '$v': $out"; fails=$((fails + 1)); }
+  grep -qx 'skip=true' "$tmp/output" && grep -qx 'skip_make_all=true' "$tmp/output" || { echo "FAIL schedule keys ('$v')"; fails=$((fails + 1)); }
+done
+# 35. The switch `yes` is off on a push too.
+reset; : > "$fake/calls"; check "switch yes is off" false false "switch off" SKELETON_SKIP_TESTED_TREE=yes
+[[ ! -s $fake/calls ]] || { echo "FAIL switch yes called the API"; fails=$((fails + 1)); }
+# 36. A push on the default branch with GITHUB_OUTPUT unset still prints both keys and exits 0.
+reset; out=$(cd "$repo" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" FAKE_DIR="$fake" GITHUB_SHA="$S" BEFORE="$(before_of "$S")" GITHUB_REPOSITORY="$REPO" \
+  GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main SKELETON_DEFAULT_BRANCH=main SKELETON_SKIP_TESTED_TREE=true "$here/tested-tree"); rc=$?
+[[ $rc == 0 && $out == *"skip=true"* && $out == *"skip_make_all=true"* ]] || { echo "FAIL no GITHUB_OUTPUT: rc=$rc $out"; fails=$((fails + 1)); }
+
+[[ $fails == 0 ]] || { echo "tested-tree.test: $fails failed"; exit 1; }
+echo "tested-tree.test: ok"
