@@ -19,6 +19,16 @@ trap 'rm -rf "$TMPROOT"' EXIT
 STUBDIR="$TMPROOT/bin"
 mkdir -p "$STUBDIR"
 
+# The runner needs a repository, and gets its own: run from the checkout, every
+# case read the checkout's .git, which the host keeps rewriting. Under
+# harness-linux that .git is a Docker bind mount, where the host's atomic
+# replace of .git/config can show as missing for an instant, and git dies
+# with "unknown error occurred while reading the configuration files".
+# pwd -P: git reports the physical path, and macOS's temp dir is a symlink.
+mkdir -p "$TMPROOT/repo"
+git init -q "$TMPROOT/repo"
+REPO=$(cd "$TMPROOT/repo" && pwd -P)
+
 # The stub records its argv for the caller to assert on, then behaves as
 # STUB_MODE dictates. `-o FILE` is honoured so the happy path looks real.
 cat >"$STUBDIR/codex" <<'STUBEOF'
@@ -62,7 +72,7 @@ run() {
     : >"$STUB_ARGV"
     local out rc
     # Unset unless the case sets OUTER_CODEX_RUN (empty included): this suite may itself run under codex-run.
-    out=$(env -u CODEX_RUN_ACTIVE ${OUTER_CODEX_RUN+CODEX_RUN_ACTIVE=$OUTER_CODEX_RUN} \
+    out=$(cd "${RUN_CWD:-$REPO}" && env -u CODEX_RUN_ACTIVE ${OUTER_CODEX_RUN+CODEX_RUN_ACTIVE=$OUTER_CODEX_RUN} \
             PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$runs" STUB_ARGV="$STUB_ARGV" \
             STUB_MODE="${STUB_MODE:-ok}" STUB_VERSION="${STUB_VERSION:-0.146.0}" \
             STUB_THREAD="${STUB_THREAD:-$GOOD_THREAD}" \
@@ -115,7 +125,7 @@ else
     RO_RUNS="$TMPROOT/runs-readonly"
     mkdir -p "$RO_RUNS/receipts"
     chmod 500 "$RO_RUNS/receipts"
-    ro_out=$(env -u CODEX_RUN_ACTIVE PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$RO_RUNS" \
+    ro_out=$(cd "$REPO" && env -u CODEX_RUN_ACTIVE PATH="$PATH_WITH_STUB" CODEX_RUNS_DIR="$RO_RUNS" \
         STUB_ARGV="$TMPROOT/argv-ro" STUB_MODE=ok STUB_VERSION=0.146.0 STUB_THREAD="$GOOD_THREAD" \
         bash "$RUNNER" ask "hi" 2>&1)
     ro_rc=$?
@@ -128,6 +138,27 @@ else
         FAIL=$((FAIL + 1))
     fi
 fi
+
+# --- no repository: say git's own reason ----------------------------------
+# the one failure in harness-linux printed only "not inside a git
+# repository" while git had said why — a config file it could not read. The
+# refusal carries git's stderr, so the next one names its cause.
+mkdir -p "$TMPROOT/norepo"
+GIT_CEILING_DIRECTORIES="$TMPROOT" RUN_CWD="$TMPROOT/norepo" STUB_MODE=ok \
+    run 'outside any repository refuses' nonzero -- ask "hi"
+case "$LAST_OUT" in *"not inside a git repository: "*"not a git repository"*) echo "  ok   and repeats git's own reason"; PASS=$((PASS+1));;
+  *) echo "  FAIL git's reason was dropped: ${LAST_OUT:0:160}"; FAIL=$((FAIL+1));; esac
+
+git init -q "$TMPROOT/badcfg"
+chmod 000 "$TMPROOT/badcfg/.git/config"
+if [ -r "$TMPROOT/badcfg/.git/config" ]; then
+    echo "  skip unreadable .git/config: the file stays readable here (running as root), chmod would not bite"
+else
+    RUN_CWD="$TMPROOT/badcfg" STUB_MODE=ok run 'a repository whose config git cannot read refuses' nonzero -- ask "hi"
+    case "$LAST_OUT" in *"not inside a git repository: "*".git/config"*) echo "  ok   and names the file git could not read"; PASS=$((PASS+1));;
+      *) echo "  FAIL the config failure was not named: ${LAST_OUT:0:160}"; FAIL=$((FAIL+1));; esac
+fi
+chmod 600 "$TMPROOT/badcfg/.git/config"
 
 STUB_MODE=ok run 'an unknown mode shows usage' nonzero -- frobnicate
 STUB_MODE=ok run 'ask with no prompt refuses' nonzero -- ask
@@ -156,7 +187,7 @@ STUB_MODE=ok run 'a finished ask succeeds' 0 -- ask "hi"
 check 'and writes exactly one receipt' [ "$(receipts_count)" = "1" ]
 RECEIPT="$LAST_RUNS/receipts/$GOOD_THREAD"
 check 'named by thread id, so the gate needs no glob' [ -f "$RECEIPT" ]
-check 'recording cwd'  grep -q "^cwd=$(git rev-parse --show-toplevel)$" "$RECEIPT"
+check 'recording cwd, the repository it ran in'  grep -qxF "cwd=$REPO" "$RECEIPT"
 check 'recording kind' grep -q '^kind=ask$' "$RECEIPT"
 check 'recording a finished_at' grep -qE '^finished_at=[0-9]+$' "$RECEIPT"
 case "$LAST_OUT" in *"thread_id=$GOOD_THREAD"*) echo "  ok   and prints the thread id"; PASS=$((PASS+1));;
@@ -223,6 +254,7 @@ OUTER_CODEX_RUN=1 STUB_MODE=ok run 'ask refuses to start under another codex-run
 check 'and never launches codex exec' bash -c "! grep -q '^exec' '$LAST_ARGV'"
 OUTER_CODEX_RUN= STUB_MODE=ok run 'an empty CODEX_RUN_ACTIVE is no outer run' 0 -- ask "hello"
 check 'and ask, like review, hands CODEX_RUN_ACTIVE=1 to the codex it launches' test "$(cat "$LAST_ARGV.seen")" = 1
+TMPDIR="$TMPROOT/no-such-dir" STUB_VERSION=0.146.0 run 'check answers with an unusable TMPDIR, for make doctor' 0 -- check
 OUTER_CODEX_RUN=1 STUB_VERSION=0.146.0 run 'check still answers under another codex-run, for make doctor' 0 -- check
 
 # --- check mode: presence AND the version floor, which is what make doctor asks
