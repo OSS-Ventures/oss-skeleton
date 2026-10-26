@@ -371,3 +371,59 @@ gate-skip-paths-mk-root	gate.skip_paths[0]: names `skeleton.mk`, a path that alw
 gate-skip-paths-nested-makefile	gate.skip_paths[0]: names `makefile`, a path that always runs the gate
 gate-skip-paths-nested-mk	gate.skip_paths[0]: names `*.mk`, a path that always runs the gate
 gate-skip-paths-mk-dir	gate.skip_paths[0]: names `rules.MK`, a path that always runs the gate
+gate-cache-not-list	gate.cache: must be a list
+gate-cache-null	gate.cache: must be a list
+gate-cache-entry-not-object	gate.cache[0]: must be an object
+gate-cache-entry-unknown-key	gate.cache[0]: unknown key `restore_keys`
+gate-cache-entry-empty	gate.cache[0]: `name` is required
+gate-cache-name-missing	gate.cache[0]: `name` is required
+gate-cache-paths-missing	gate.cache[0]: `paths` is required
+gate-cache-key-missing	gate.cache[0]: `key` is required
+gate-cache-too-many	gate.cache: holds 5 entries, more than the 4 a gate may restore (MAX_CACHE_ENTRIES)
+gate-cache-name-not-string	gate.cache[0].name: must be a string
+gate-cache-name-uppercase	gate.cache[0].name: 'Go' must match [a-z0-9][a-z0-9-]{0,29}
+gate-cache-name-duplicate	gate.cache[1].name: `go` is already the name of gate.cache[0]
+gate-cache-paths-not-list	gate.cache[0].paths: must be a list
+gate-cache-paths-empty	gate.cache[0].paths: must hold at least one path
+gate-cache-path-not-string	gate.cache[0].paths[0]: must be a string
+gate-cache-path-workspace	gate.cache[0].paths[0]: `node_modules` is not a cache directory the gate may restore
+gate-cache-path-dot	gate.cache[0].paths[0]: `.` is not a cache directory the gate may restore
+gate-cache-path-dotdot	gate.cache[0].paths[0]: `~/../etc` is not a cache directory the gate may restore
+gate-cache-path-absolute	gate.cache[0].paths[0]: `/home/runner/.npm` is not a cache directory the gate may restore
+gate-cache-path-glob	gate.cache[0].paths[0]: `~/.cache/*` is not a cache directory the gate may restore
+gate-cache-path-cargo-bin	gate.cache[0].paths[0]: `~/.cargo/bin` is not a cache directory the gate may restore
+gate-cache-path-go-bin	gate.cache[0].paths[0]: `~/go/bin` is not a cache directory the gate may restore
+gate-cache-path-trailing-slash	gate.cache[0].paths[0]: `~/.npm/` is not a cache directory the gate may restore
+gate-cache-path-home	gate.cache[0].paths[0]: `~` is not a cache directory the gate may restore
+gate-cache-path-workspace-var	gate.cache[0].paths[0]: `$GITHUB_WORKSPACE/.cache` is not a cache directory the gate may restore
+gate-cache-path-duplicate	gate.cache[0].paths[1]: `~/.npm` is already listed at gate.cache[0].paths[0]
+gate-cache-path-in-two-entries	gate.cache[1].paths[0]: `~/go/pkg/mod` is already listed at gate.cache[0].paths[0]
+gate-cache-key-not-string	gate.cache[0].key: must be a string
+gate-cache-key-empty	gate.cache[0].key: must not be empty
+gate-cache-key-expression	gate.cache[0].key: `${{` is refused
+gate-cache-key-dollar	gate.cache[0].key: `$` is refused
+gate-cache-key-unknown-token	gate.cache[0].key: `{date}` is not a key token: {os}, {shard} or {hash:<glob>}
+gate-cache-key-head-ref-token	gate.cache[0].key: `{github.head_ref}` is not a key token: {os}, {shard} or {hash:<glob>}
+gate-cache-key-token-case	gate.cache[0].key: `{OS}` is not a key token: {os}, {shard} or {hash:<glob>}
+gate-cache-key-shard-without-shards	gate.cache[0].key: `{shard}` needs `shards`
+gate-cache-key-space	gate.cache[0].key: `' '` is refused
+gate-cache-key-quote	gate.cache[0].key: `'` is refused
+gate-cache-key-close-brace	gate.cache[0].key: `}` is refused
+gate-cache-key-unclosed	gate.cache[0].key: an unclosed `{`
+gate-cache-key-opens-with-token	gate.cache[0].key: must open with a letter or digit
+gate-cache-key-opens-with-dot	gate.cache[0].key: must open with a letter or digit
+gate-cache-key-too-long	gate.cache[0].key: is longer than 128 characters
+gate-cache-key-expands-too-long	gate.cache[0].key: expands to at most 562 characters at run time, more than the 512 actions/cache accepts
+gate-cache-key-expands-one-over	gate.cache[0].key: expands to at most 513 characters at run time, more than the 512 actions/cache accepts
+gate-cache-key-too-many-hashes	gate.cache[0].key: holds 5 {hash:<glob>} tokens, more than the 4
+gate-cache-key-duplicate	gate.cache[1].key: `go-{os}` is already the key of gate.cache[0]
+gate-cache-key-hash-empty	gate.cache[0].key: the glob of `{hash:}` holds an empty glob
+gate-cache-key-hash-quote	gate.cache[0].key: the glob of `{hash:go'.sum}` `'` is refused
+gate-cache-key-hash-backslash	gate.cache[0].key: the glob of `{hash:go\x.sum}` `\` is refused
+gate-cache-key-hash-brace	gate.cache[0].key: the glob of `{hash:go{.sum}` `{` is refused
+gate-cache-key-hash-absolute	gate.cache[0].key: the glob of `{hash:/etc/passwd}` is absolute
+gate-cache-key-hash-dotdot	gate.cache[0].key: the glob of `{hash:../go.sum}` holds a `.` or `..` segment
+gate-cache-key-hash-dot	gate.cache[0].key: the glob of `{hash:./go.sum}` holds a `.` or `..` segment
+gate-cache-key-hash-empty-segment	gate.cache[0].key: the glob of `{hash:api//go.sum}` holds an empty segment
+gate-cache-key-hash-partial-double-star	gate.cache[0].key: the glob of `{hash:a**/go.sum}` `**` stands alone
+gate-cache-key-hash-too-long	gate.cache[0].key: the glob of `{hash:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}` is longer than 64 characters

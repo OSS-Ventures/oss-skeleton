@@ -1,0 +1,271 @@
+# Render fixture: the gate job's shape slots, in a workflow's shape.
+# required check reads as green. The harness, action pins and flake check jobs
+# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
+# `concurrency` below.
+name: render fixture gate shape
+on:
+  pull_request:
+jobs:
+  # setup stands in for gate.yml's harness job.
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo setup
+
+  # One leg per shard, each running only its own targets (`make gate-shard`).
+  gate-shard:
+    name: "gate-shard (${{ matrix.shard }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: "api"
+            targets: "go-test"
+          - shard: "web"
+            targets: "lint types"
+          - shard: "docs"
+            targets: "docs-check"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Depth 2: the merge commit GitHub checks out and both its parents, so the
+          # gate.skip_paths decision below can list what the pull request changes.
+          fetch-depth: 2
+      # gate.skip_paths (.skeleton/project.json, docs/sync.md § Cheaper pull request runs):
+      # the steps under its condition below are skipped only when every file this pull
+      # request changes, listed from git here and never from the event, matches a glob.
+      - id: skip
+        name: "Does this pull request change only gate.skip_paths?"
+        env:
+          SKELETON_EVENT_NAME: ${{ github.event_name }}
+          SKELETON_BASE_REF: ${{ github.base_ref }}
+          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SKELETON_SKIP_PATHS: "docs/**"
+        run: |
+          # Fail closed: make all is skipped only when every file this pull request changes
+          # matches a glob of gate.skip_paths and none is a path that always runs the gate.
+          export LC_ALL=C
+          skip=false
+          why=
+          count=0
+          path=
+          globs=()
+          regexes=()
+          hits=()
+          read -ra listed <<<"$SKELETON_SKIP_PATHS"
+          for glob in "${listed[@]}"; do
+            regex=^
+            sep=
+            rest=$glob/
+            while [ -n "$rest" ]; do
+              segment=${rest%%/*}
+              rest=${rest#*/}
+              if [ "$segment" = '**' ]; then
+                if [ -n "$rest" ]; then regex+='(/.*)?'; else regex+='/.*'; fi
+                sep=/
+                continue
+              fi
+              regex+=$sep
+              sep=/
+              while [ -n "$segment" ]; do
+                char=${segment:0:1}
+                segment=${segment:1}
+                case $char in
+                  [A-Za-z0-9_-]) regex+=$char ;;
+                  .) regex+='\.' ;;
+                  '*') regex+='[^/]*' ;;
+                  *) regex=; break 2 ;;
+                esac
+              done
+            done
+            if [ -n "$regex" ]; then
+              globs+=("$glob")
+              regexes+=("$regex\$")
+            fi
+          done
+          changed=$RUNNER_TEMP/skeleton-skip-paths-changed
+          if [ "$SKELETON_EVENT_NAME" != pull_request ]; then
+            why="a $SKELETON_EVENT_NAME run always runs it"
+          elif [ -z "$SKELETON_BASE_REF" ] || [ "$SKELETON_BASE_REF" != "$SKELETON_DEFAULT_BRANCH" ]; then
+            why="the pull request's base is not the default branch, and retargeting it later runs nothing"
+          elif [ "${#regexes[@]}" -eq 0 ]; then
+            why="gate.skip_paths holds no usable glob"
+          elif ! git rev-parse --quiet --verify 'HEAD^1^{commit}' >/dev/null 2>&1 ||
+              ! git rev-parse --quiet --verify 'HEAD^2^{commit}' >/dev/null 2>&1; then
+            why="the checkout is not a pull request merge commit with both parents fetched"
+          elif ! git diff --no-renames --no-ext-diff --no-textconv --name-only -z 'HEAD^1' HEAD -- >"$changed" 2>/dev/null; then
+            why="git diff could not list the changed files"
+          else
+            while IFS= read -r -d '' path; do
+              count=$((count + 1))
+              case $path in
+                *[![:print:]]*)
+                  why="a changed path holds a byte outside printable ASCII, which a case-insensitive file system could fold onto a path that always runs the gate"
+                  printf 'outside printable ASCII: %q\n' "$path"
+                  break ;;
+              esac
+              shopt -s nocasematch
+              case $path in
+                .github | .github/* | .skeleton | .skeleton/* | .maestro.yml | makefile | */makefile | gnumakefile | */gnumakefile | *.mk)
+                  why="it changes a path that always runs the gate" ;;
+              esac
+              shopt -u nocasematch
+              if [ -n "$why" ]; then
+                printf 'always runs the gate: %q\n' "$path"
+                break
+              fi
+              hit=
+              i=0
+              while [ "$i" -lt "${#regexes[@]}" ]; do
+                if [[ $path =~ ${regexes[i]} ]]; then
+                  hit=${globs[i]}
+                  break
+                fi
+                i=$((i + 1))
+              done
+              if [ -z "$hit" ]; then
+                why="a changed file matches no glob of gate.skip_paths"
+                printf 'matches no glob: %q\n' "$path"
+                break
+              fi
+              case " ${hits[*]} " in
+                *" $hit "*) ;;
+                *) hits+=("$hit") ;;
+              esac
+            done <"$changed"
+            if [ -n "$why" ]; then
+              :
+            elif [ -n "$path" ]; then
+              why="the changed-file list ended inside a name"
+            elif [ "$count" -eq 0 ]; then
+              why="git diff listed no changed file"
+            else
+              skip=true
+            fi
+          fi
+          echo "skip=$skip" >>"$GITHUB_OUTPUT"
+          if [ "$skip" = true ]; then
+            summary="⏭️ \`make all\` skipped: every file this pull request changes ($count) matches gate.skip_paths in .skeleton/project.json, through"
+            for hit in "${hits[@]}"; do
+              summary+=" \`$hit\`"
+            done
+          else
+            summary="▶️ \`make all\` runs: $why (gate.skip_paths)."
+          fi
+          echo "$summary"
+          echo "$summary" >>"$GITHUB_STEP_SUMMARY"
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
+      # each cache is restored here, on every run, from the newest entry main saved;
+      # only a push to main saves one, after this job's own run passed (the steps at the end).
+      - name: "Restore the go cache"
+        id: restore-go
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "go-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('api/go.sum') }}-${{ github.run_id }}"
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          restore-keys: "go-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('api/go.sum') }}-"
+      - name: "Restore the npm cache"
+        id: restore-npm
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "npm-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}-${{ github.run_id }}"
+          path: |
+            ~/.npm
+          restore-keys: "npm-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}-"
+      - name: "Show the runner"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        run: |
+          uname -a
+      - name: "Set up Go"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true' && (matrix.shard == 'api')"
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          "cache": "false"
+          "go-version": "1.23"
+      - name: "Download Go modules"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true' && (matrix.shard == 'api')"
+        run: |
+          go mod download
+        working-directory: "api"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true' && (matrix.shard == 'web')"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true' && (matrix.shard == 'web')"
+        run: |
+          npm ci
+        working-directory: "web"
+      - name: "Install gate tools"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        run: |
+          make tools
+      - if: steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'
+        run: make gate-shard
+        env:
+          SKELETON_GATE_TARGETS: ${{ matrix.targets }}
+      # gate.cache: saved by a push to main alone, after this job's own run passed (with
+      # shards, this leg's alone: another leg may still fail), under the key its restore
+      # computed; a pull request's run reaches no save step.
+      - name: "Save the go cache"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true' && github.event_name == 'push'"
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "${{ steps.restore-go.outputs.cache-primary-key }}"
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+      - name: "Save the npm cache"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true' && github.event_name == 'push'"
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "${{ steps.restore-npm.outputs.cache-primary-key }}"
+          path: |
+            ~/.npm
+
+  # The one required check: it keeps the name `make all`, and succeeds only when every
+  # leg did, which an unfilled gate's legs do, having skipped their steps.
+  gate:
+    name: make all
+    needs: gate-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        env:
+          SHARDS_RESULT: ${{ needs.gate-shard.result }}
+        run: |
+          if [ "$SHARDS_RESULT" != success ]; then
+            echo "gate-shard finished as $SHARDS_RESULT" >&2
+            exit 1
+          fi
+
+  flake:
+    runs-on: ubuntu-latest
+    steps:
+      - id: targets
+        run: |
+          not_ready=
+          echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Show the runner"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          uname -a
+      - name: "Install gate tools"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          make tools
+
+  last:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo last
