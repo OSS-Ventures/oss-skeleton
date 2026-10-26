@@ -20,14 +20,19 @@ Replacing a block drops every line of the project's old block that the new one
 does not carry. Each dropped line is listed on stderr, and when one is a guard
 (is_guard: a decision other than the string literal "allow"), nothing is printed
 on stdout and the helper exits 2 — a forbidden or prompt rule a project put
-inside the block would otherwise vanish on the next sync. `--previous <file>` names the previous skeleton file (what the last sync kept), read for its
-block. An old guard line is replaced, not dropped, only when (1) it is a line of
+inside the block would otherwise vanish on the next sync. `--previous <file>` names the previous skeleton file, a blob of some revision
+of the skeleton's rules file (.skeleton/sync passes the kept upstream copy only while
+it is byte-identical to one; binding it to the lock stamp would harden that further),
+read for its block. An old guard line is replaced, not dropped, only when (1) it is a line of
 the previous block, so the skeleton's own earlier version and never the
 project's, and (2) the new block holds a guard line the previous block did not,
 with the same decision literals and the same `justification = "..."` argument,
 read by a tokenizer outside comments and strings; each new line replaces at
 most one old line. The notice then reads "replaced in the block". Everything
-else is dropped as before, so with no previous file nothing is replaced. A rule with no
+else is dropped as before, so with no previous file nothing is replaced. When every
+refused guard is a line of the previous block (the skeleton's own earlier line that
+it changed other than by a widening, reworded, tightened or removed), the refusal
+says so and tells the project not to move it; the exit code is the same. A rule with no
 decision is Codex's default, allow, and is only listed.
 
 A project file with no marker at all is converted, once: every line identical
@@ -247,7 +252,9 @@ def compose(block, project_lines, project_path, gitignore=False, previous=None):
         replaced = replaced_guards(tuple((n, l) for n, l in dropped if is_guard(l)), block, previous)
         notices = tuple(("replaced in the block" if n in replaced else "dropped from the block", n, line)
                         for n, line in dropped)
-        guards = tuple((n, line) for n, line in dropped if is_guard(line) and n not in replaced)
+        earlier = set(previous or ())
+        guards = tuple((n, line, line in earlier) for n, line in dropped
+                       if is_guard(line) and n not in replaced)
         return project_lines[:begin] + wrapped + project_lines[end + 1:], notices, guards
     if gitignore:
         return append_block(wrapped, project_lines)
@@ -290,9 +297,15 @@ def run(argv):
         raise BlockError(USAGE)
     output, current, notices, guards = build(*args, previous_path=previous, gitignore=gitignore)
     if guards:
-        for number, line in guards:
+        for number, line, _ in guards:
             print("codex-block: %s:%d: a non-allow rule inside the block would be dropped: %s"
                   % (args[1], number, line), file=sys.stderr)
+        if all(own for _, _, own in guards):
+            raise BlockError("%s: refusing to drop a non-allow rule from the skeleton block: each line above is the "
+                             "skeleton's own earlier line, which the skeleton has since changed (other than a pattern "
+                             "widening) or removed. Do not move it below %r; this sync cannot take the change until "
+                             "the skeleton side widens the rule instead: report it upstream"
+                             % (args[1], END_MARKER))
         why = "" if previous else " (no previous skeleton file was given, so none of these can be told from the skeleton's own earlier line)"
         raise BlockError("%s: refusing to drop a non-allow rule from the skeleton block; move it below %r first%s"
                          % (args[1], END_MARKER, why))

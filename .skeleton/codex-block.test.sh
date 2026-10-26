@@ -189,6 +189,23 @@ rep_run
 check "(A) the project's own guard in the block, with a copied skeleton justification, beside the unchanged skeleton line, is refused" \
     'refused && grep -qF "terraform\", \"taint" "$TMP/err"'
 
+block_file "$TMP/rep-skel.rules" "$TF_NEW4"; block_file "$TMP/rep-prev.rules" "$TF_OLD3"; block_file "$TMP/rep.rules" "$TAINT"
+rep_run
+check "(A, only membership) a project guard the previous block lacks is refused though the new block holds a fresh counterpart for its key" \
+    'refused && grep -q "; move it below" "$TMP/err"'
+
+block_file "$TMP/rep-skel.rules" "$TF_PLAN"; block_file "$TMP/rep-prev.rules" "$TF_OLD3" "$TF_PLAN"; block_file "$TMP/rep.rules" "$TF_OLD3" "$TF_PLAN"
+rep_run
+check "an unchanged line of the previous block is no fresh counterpart: the skeleton removed the old line, so it is refused" 'refused'
+
+block_file "$TMP/rep-skel.rules" "${TF_OLD3/a human confirms/anyone confirms}"; block_file "$TMP/rep-prev.rules" "$TF_OLD3"; block_file "$TMP/rep.rules" "$TF_OLD3"
+rep_run
+check "a skeleton rewording of its own guard refuses, saying it is the skeleton's own earlier line" \
+    'refused && grep -q "skeleton.s own earlier line" "$TMP/err" && grep -q "Do not move it" "$TMP/err" && ! grep -q "; move it below" "$TMP/err"'
+block_file "$TMP/rep-skel.rules" "$TF_NEW4"; block_file "$TMP/rep-prev.rules" "$TF_OLD3"; block_file "$TMP/rep.rules" "$TF_OLD3" "$TAINT"
+rep_run
+check "a mix of the skeleton's own line and a project's own guard keeps the move-it-below advice" 'refused && grep -q "; move it below" "$TMP/err"'
+
 block_file "$TMP/rep-skel.rules" "$TF_NEW4"; block_file "$TMP/rep-prev.rules" "$TF_OLD3" "$TF_PLAN"
 block_file "$TMP/rep.rules" "$TF_OLD3" "$TF_PLAN"
 rep_run
