@@ -51,7 +51,9 @@ no key anywhere that this header does not list:
       "shards": [{"name": "<name>", "targets": ["<target>", ...],
                   "profile": "<profile>"}, ...]   optional; `profile` optional
       "gate": {"cancel_superseded_pr_runs": <bool>, "skip_draft_gate": <bool>,
-               "skip_paths": ["<glob>", ...]}   optional
+               "skip_paths": ["<glob>", ...],
+               "cache": [{"name": "<name>", "paths": ["<dir>", ...],
+                          "key": "<key>"}, ...]}   optional
       "preview": {...}                         optional
       "action_pins": {...}                     optional
       "docs_check": {...}                      optional
@@ -75,9 +77,9 @@ step rules of every profile, and is refused as an unknown key when no shard
 names it, since it would render nowhere. The flake check never installs it.
 
 `gate` holds two switches, each `true` or `false`, absent meaning `false`,
-and `skip_paths`, and no other key; the block may be `{}`. Both switches off
-and `skip_paths` absent or `[]`, gate.yml is what it was before the block
-existed, comments apart. `cancel_superseded_pr_runs` renders a
+`skip_paths` and `cache`, and no other key; the block may be `{}`. Both
+switches off and `skip_paths` and `cache` absent or `[]`, gate.yml is what it
+was before the block existed, comments apart. `cancel_superseded_pr_runs` renders a
 workflow-level `concurrency` whose group is `gate-pr-<number>` for a pull request,
 cancelled in progress by a newer run of it, and `run-<run id>` for every other
 run, a group of its own that nothing can queue behind or cancel.
@@ -90,7 +92,17 @@ no `.` or `..` segment, none naming PROTECTED_ROOTS or a make file
 (MAKE_FILE_NAMES, MAKE_FILE_SUFFIX). It renders `fetch-depth: 2` on the make
 all job's checkout, the decision step (SKIP_DECISION_SCRIPT) right after it,
 and SKIP_CONDITION on that job's toolchain steps and final run. Their rules
-live in render_gate.py.
+live in render_gate.py. `cache` is a list of at most MAX_CACHE_ENTRIES
+entries, each exactly `name` (CACHE_NAME_RE, unique), `paths` (at least one,
+each one of CACHE_DIRS, home cache directories only, none listed twice across
+entries) and `key` (unique): literal [A-Za-z0-9._-], opening with a letter or
+digit, and the tokens `{os}`, `{shard}` (only with `shards`) and
+`{hash:<glob>}` (at most MAX_KEY_HASHES), expanded to their expressions by
+the renderer, never written by the project, and at most
+MAX_EXPANDED_KEY_LENGTH characters at run time at its worst (each `{shard}`
+at MAX_SHARD_NAME_LENGTH, the run id included). It renders the
+`gate-cache-restore` and `gate-cache-save` slots below; its rules live in
+render_cache.py.
 
 `preview` is validated and never rendered: no template reads it. Its schema
 lives in render_preview.py, loaded beside this file like render_gate.py.
@@ -228,7 +240,7 @@ test, one line when a step carries `packages_token` —
 `not_ready="private packages need a token this job never holds"` — so that job
 skips with that summary line rather than fail its install; nothing otherwise.
 
-The others place the gate job's shape (render_gate.py). Without `shards`
+The others place the gate job's shape (render_gate.py; render_cache.py for `cache`). Without `shards`
 or `gate` they render exactly today's single job, so a project that sets none keeps its bytes.
 
 `draft-skip-note`: the header's sentence on which jobs run on a draft pull
@@ -262,6 +274,15 @@ changed file is printable ASCII and matches one; nothing otherwise.
 SKIP_CONDITION with `skip_paths`) —
 with shards `make gate-shard`, the leg's targets handed over in the step's
 `env` (`SKELETON_GATE_TARGETS`), never interpolated into `run`.
+`gate-cache-restore`: after the make all job's readiness step, before its
+toolchain, with `cache` one `actions/cache/restore` step per entry, pinned by
+render_cache.py, under that job's condition: `id` RESTORE_STEP_ID, `key` the
+expanded prefix and `-${{ github.run_id }}`, `path` its paths, `restore-keys`
+the prefix and `-`; nothing otherwise.
+`gate-cache-save`: after `gate-run`, with `cache` one `actions/cache/save`
+step per entry, same paths, `key` its restore's `cache-primary-key` output
+(the key computed once, before make all could change a hashed file), under
+that job's condition and SAVE_CONDITION (a push); nothing otherwise.
 `gate-aggregate`: nothing without shards; with them the `gate` job, still
 named `make all`, which fails unless every leg succeeded — the one check a
 branch protection names. With `skip_draft_gate` it also passes when the legs
@@ -597,6 +618,11 @@ def validate_config(data, path):
     _refuse_unnamed_profiles(profiles, shard_profiles, path)
     switches = (GATE.validate_gate_switches(data[GATE.GATE_BLOCK], path) if GATE.GATE_BLOCK in data
                 else GATE.DEFAULT_GATE_SWITCHES)
+    if GATE.GATE_CACHE in data.get(GATE.GATE_BLOCK, {}):
+        cache = CACHE.validate_gate_cache(data[GATE.GATE_BLOCK][GATE.GATE_CACHE], path,
+                                          "%s.%s" % (GATE.GATE_BLOCK, GATE.GATE_CACHE), bool(shards),
+                                          GATE.MAX_SHARD_NAME_LENGTH)
+        switches = dict(switches, **{GATE.GATE_CACHE: cache})
     if "preview" in data:
         PREVIEW.validate_preview(data["preview"], path)
     if PINS.BLOCK in data:
@@ -728,6 +754,16 @@ def gate_toolchain_lines(config):
     return lines
 
 
+def gate_cache_restore_lines(config):
+    """gate.cache's restores, under the make all job's condition (render_cache.py)."""
+    return CACHE.cache_restore_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config))
+
+
+def gate_cache_save_lines(config):
+    """gate.cache's saves, under the make all job's condition and a push's (render_cache.py)."""
+    return CACHE.cache_save_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config))
+
+
 def _build_slots():
     slots = {"toolchain-" + role: (lambda r: lambda c: toolchain_lines(c, r))(role) for role in ROLES}
     # The flake check job sets up the gate's own toolchain, under the same readiness condition, but never
@@ -740,7 +776,8 @@ def _build_slots():
                   "flake-packages-skip": GATE.flake_packages_skip_lines,
                   "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines,
                   "gate-fetch-depth": GATE.gate_fetch_depth_lines, "gate-skip-paths": GATE.gate_skip_paths_lines,
-                  "harness-draft-skip": GATE.harness_draft_skip_lines, "draft-skip-note": GATE.draft_skip_note_lines})
+                  "harness-draft-skip": GATE.harness_draft_skip_lines, "draft-skip-note": GATE.draft_skip_note_lines,
+                  "gate-cache-restore": gate_cache_restore_lines, "gate-cache-save": gate_cache_save_lines})
     return types.MappingProxyType(dict(sorted(slots.items())))
 
 

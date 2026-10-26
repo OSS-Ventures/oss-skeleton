@@ -27,7 +27,9 @@ def bind(host):
 
 DEFAULT_RUNS_ON = "ubuntu-latest"
 RUNS_ON_LABELS = (DEFAULT_RUNS_ON, "ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04-arm")
-SHARD_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,29}")
+# A shard's name is matrix.shard, which a gate.cache key may expand to (render_cache.py bounds it by this length).
+MAX_SHARD_NAME_LENGTH = 30
+SHARD_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,%d}" % (MAX_SHARD_NAME_LENGTH - 1))
 TARGET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 ALL_TARGET = "all"
 SHARD_REQUIRED_KEYS = ("name", "targets")
@@ -58,7 +60,9 @@ PULL_REQUEST_TYPES = ("opened", "synchronize", "reopened", "ready_for_review")
 # repository root, `/`-separated; a segment is `**` (any number of segments) or literal characters with `*`
 # (any characters but `/`); the first segment is literal, so every glob is anchored under a named entry.
 SKIP_PATHS = "skip_paths"
-GATE_KEYS = GATE_SWITCHES + (SKIP_PATHS,)
+# cache: the restore-only toolchain caches, validated and rendered by render_cache.py, which needs `shards`.
+GATE_CACHE = "cache"
+GATE_KEYS = GATE_SWITCHES + (SKIP_PATHS, GATE_CACHE)
 MAX_SKIP_PATHS = 32
 MAX_SKIP_PATH_LENGTH = 128
 SKIP_GLOB_CHAR_RE = re.compile(r"[A-Za-z0-9._*/-]")
@@ -345,17 +349,17 @@ def validate_skip_paths(globs, path):
 
 def validate_gate_switches(block, path):
     """The `gate` block: GATE_SWITCHES, each `true` or `false`, an absent switch `false`; and SKIP_PATHS,
-    a list of globs, absent meaning none."""
+    a list of globs, absent meaning none. GATE_CACHE is render_cache.py's to validate, once shards are known."""
     _require_object(block, path, GATE_BLOCK)
     _refuse_unknown(block, GATE_KEYS, path, GATE_BLOCK)
     for key in GATE_SWITCHES:
         if key in block and type(block[key]) is not bool:
             _fail(path, "%s.%s" % (GATE_BLOCK, key), "must be `true` or `false`")
     globs = validate_skip_paths(block[SKIP_PATHS], path) if SKIP_PATHS in block else ()
-    return dict({key: block.get(key, False) for key in GATE_SWITCHES}, **{SKIP_PATHS: globs})
+    return dict({key: block.get(key, False) for key in GATE_SWITCHES}, **{SKIP_PATHS: globs, GATE_CACHE: ()})
 
 
-DEFAULT_GATE_SWITCHES = dict(dict.fromkeys(GATE_SWITCHES, False), **{SKIP_PATHS: ()})
+DEFAULT_GATE_SWITCHES = dict(dict.fromkeys(GATE_SWITCHES, False), **{SKIP_PATHS: (), GATE_CACHE: ()})
 
 
 def gate_concurrency_lines(config):
