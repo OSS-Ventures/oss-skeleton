@@ -326,6 +326,12 @@ accept_allow "  …and a launcher whose name only starts with tf-apply passes" '
 for e in '*:*' '* run:*' '*tf-apply run:*' '.claude/bin/tf-* run:*' '../*:*' './*:*'; do
     refuse_allow "an inner * in a :* rule is any text: Bash($e) is refused" "Bash($e)" "Bash($e)"
 done
+# A rule of assignments only reaches every program; so does shell syntax anywhere in the rule text.
+for e in 'CI=1:*' 'NODE_ENV=test:*' 'A=1;bash:*' 'A=$(true):*' 'git status;bash:*' 'echo x;bash:*' \
+         'echo x && bash:*' 'echo x | bash:*' '`true`:*' '$EMPTY:*' 'echo\nbash:*'; do
+    refuse_allow "shell syntax or assignments alone are refused: Bash($e)" "Bash($e)" "every program"
+done
+accept_allow "  …and an assignment before a real program passes" '["Bash(CI=1 npm test:*)","Bash(NODE_ENV=test make check:*)"]'
 accept_allow "  …and a first word with a dot, hyphen or slash passes: shell syntax is searched, not just at its start" '["Bash(git status:*)","Bash(.claude/bin/lot list:*)","Bash(docs-check:*)","Bash(./a-b.c/d:*)"]'
 accept_allow "  …and an inner * that cannot reach the launcher passes" '["Bash(git log *:*)","Bash(.claude/bin/tf-apply plan:*)","Bash(gh * view:*)"]'
 # A command runner reaches tf-apply run whatever its arguments: the first program word decides.

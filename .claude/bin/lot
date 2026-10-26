@@ -33,6 +33,9 @@
 # unignored `.codegraph/`) gets a one-line note, and an index that fails never
 # fails the lot. One codegraph run at a time per repository (the lock).
 set -euo pipefail
+# A GIT_DIR a hook or `rebase --exec` exports would make every `git -C <dir>` answer for
+# that repository, defeating tree_root's same-repository check.
+unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 LOT_ENV_FILE=".env.lot"
 DEFAULT_STRIP="PORT DATABASE_URL"

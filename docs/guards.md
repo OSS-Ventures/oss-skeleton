@@ -256,13 +256,17 @@ and each `decision = "allow"` rule of the Codex rules, is judged on its own, eve
 where an ask entry or a prompt rule outranks it, three ways:
 
 - **A grant that reaches every program is refused as a class**, whatever follows.
-  Its first program word, leading `NAME=value` assignments skipped, is judged as
-  written. The grant is refused when that word:
+  On the Claude side the whole rule text is refused first when it holds shell syntax
+  anywhere (`!`, `{`, `}`, `(`, `)`, `<`, `>`, `;`, `|`, `&`, a backtick, `$`, a newline, a
+  redirection such as `2>/dev/null`) — `Bash(git status;bash:*)`, `Bash(echo x | bash:*)`,
+  `Bash($EMPTY:*)`; its matching is not modelled, so it is refused rather than guessed.
+  Its first program word, leading plain `NAME=value` words skipped (a word with shell
+  syntax, `$` or a backtick in it is no assignment), is then judged as written; a rule of
+  assignments only (`Bash(CI=1:*)`) has no program word and reaches every program, so it is
+  refused. The grant is refused when that word:
   - on the Claude side, holds a glob character (`*`, `?`, `[`) — `Bash(/usr/bin/*:*)`,
-    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — or holds shell syntax anywhere in it
-    rather than being a program (`!`, `{`, `(`, `<`, `>`, `;`, `|`, `&`, a redirection such as
-    `2>/dev/null`, mid-word as in `echo;bash`): the
-    matching of either is not modelled here, so it is refused rather than guessed;
+    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — (the Codex side takes argv
+    tokens literally, so only globs and runners apply there);
   - is, path, quotes and case removed, a command runner. The class is a closed
     list taken from the wrapper and shell names Claude Code itself knows: the
     shells `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `ash`, `hush`, `rbash`,

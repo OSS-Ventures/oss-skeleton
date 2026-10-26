@@ -325,6 +325,15 @@ for verb in index sync; do
         '[ "$RC" -ne 0 ] && grep -qF "another repository" <<<"$OUT" && [ -z "$(cg_log)" ] && [ ! -e "$REPO/.git/codegraph-index.lock" ]'
 done
 cg_reset
+for verb in index sync; do
+    OUT=$(cd "$REPO" && GIT_DIR="$REPO/.git" PATH="$CG_PATH" bash "$LOT" "$verb" "$OTHER_REPO" 2>&1); RC=$?
+    check "an exported GIT_DIR does not let lot $verb take another repository's tree" \
+        '[ "$RC" -ne 0 ] && grep -qF "another repository" <<<"$OUT" && [ -z "$(cg_log)" ]'
+done
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/gd" HEAD; cg_reset
+OUT=$(cd "$REPO" && GIT_DIR="$REPO/.git" PATH="$CG_PATH" bash "$LOT" index "$REPO/worktrees/gd" 2>&1); RC=$?
+check "  …and with GIT_DIR exported lot index still accepts a worktree of this repository" '[ "$RC" -eq 0 ] && grep -qxF "init -y $REPO/worktrees/gd" <<<"$(cg_log)"'
+cg_reset
 PATH="$CG_PATH" run index "$REPO"
 check "lot index still accepts the main clone itself" '[ "$RC" -eq 0 ] && grep -qxF "init -y $REPO" <<<"$(cg_log)"'
 cg_reset
