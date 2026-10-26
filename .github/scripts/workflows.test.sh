@@ -83,6 +83,127 @@ if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then
   echo "gate-shard skipped on a draft pull request: it runs once the pull request is ready for review"
   exit 0
 fi''' + AGGREGATE_SCRIPT
+# skip_paths (render_gate.py): with globs, the make all job (each gate-shard leg) opens with a checkout of depth 2
+# and exactly this decision step, and every step of it under the readiness condition takes the decision's too;
+# without, none of it. The script is SKIP_DECISION_SCRIPT, mirrored whole: the guard accepts no other.
+SKIP_PATHS = "skip_paths"
+SKIP_READY_IF = READY_IF + " && steps.skip.outputs.skip != 'true'"
+SKIP_STEP_NAME = "Does this pull request change only gate.skip_paths?"
+SKIP_EVENT = "${{ github.event_name }}"
+SKIP_BASE_REF = "${{ github.base_ref }}"
+SKIP_DEFAULT_BRANCH = "${{ github.event.repository.default_branch }}"
+SKIP_SCRIPT = r'''# Fail closed: make all is skipped only when every file this pull request changes
+# matches a glob of gate.skip_paths and none is a path that always runs the gate.
+export LC_ALL=C
+skip=false
+why=
+count=0
+path=
+globs=()
+regexes=()
+hits=()
+read -ra listed <<<"$SKELETON_SKIP_PATHS"
+for glob in "${listed[@]}"; do
+  regex=^
+  sep=
+  rest=$glob/
+  while [ -n "$rest" ]; do
+    segment=${rest%%/*}
+    rest=${rest#*/}
+    if [ "$segment" = '**' ]; then
+      if [ -n "$rest" ]; then regex+='(/.*)?'; else regex+='/.*'; fi
+      sep=/
+      continue
+    fi
+    regex+=$sep
+    sep=/
+    while [ -n "$segment" ]; do
+      char=${segment:0:1}
+      segment=${segment:1}
+      case $char in
+        [A-Za-z0-9_-]) regex+=$char ;;
+        .) regex+='\.' ;;
+        '*') regex+='[^/]*' ;;
+        *) regex=; break 2 ;;
+      esac
+    done
+  done
+  if [ -n "$regex" ]; then
+    globs+=("$glob")
+    regexes+=("$regex\$")
+  fi
+done
+changed=$RUNNER_TEMP/skeleton-skip-paths-changed
+if [ "$SKELETON_EVENT_NAME" != pull_request ]; then
+  why="a $SKELETON_EVENT_NAME run always runs it"
+elif [ -z "$SKELETON_BASE_REF" ] || [ "$SKELETON_BASE_REF" != "$SKELETON_DEFAULT_BRANCH" ]; then
+  why="the pull request's base is not the default branch, and retargeting it later runs nothing"
+elif [ "${#regexes[@]}" -eq 0 ]; then
+  why="gate.skip_paths holds no usable glob"
+elif ! git rev-parse --quiet --verify 'HEAD^1^{commit}' >/dev/null 2>&1 ||
+    ! git rev-parse --quiet --verify 'HEAD^2^{commit}' >/dev/null 2>&1; then
+  why="the checkout is not a pull request merge commit with both parents fetched"
+elif ! git diff --no-renames --no-ext-diff --no-textconv --name-only -z 'HEAD^1' HEAD -- >"$changed" 2>/dev/null; then
+  why="git diff could not list the changed files"
+else
+  while IFS= read -r -d '' path; do
+    count=$((count + 1))
+    case $path in
+      *[![:print:]]*)
+        why="a changed path holds a byte outside printable ASCII, which a case-insensitive file system could fold onto a path that always runs the gate"
+        printf 'outside printable ASCII: %q\n' "$path"
+        break ;;
+    esac
+    shopt -s nocasematch
+    case $path in
+      .github | .github/* | .skeleton | .skeleton/* | .maestro.yml | makefile | */makefile | gnumakefile | */gnumakefile | *.mk)
+        why="it changes a path that always runs the gate" ;;
+    esac
+    shopt -u nocasematch
+    if [ -n "$why" ]; then
+      printf 'always runs the gate: %q\n' "$path"
+      break
+    fi
+    hit=
+    i=0
+    while [ "$i" -lt "${#regexes[@]}" ]; do
+      if [[ $path =~ ${regexes[i]} ]]; then
+        hit=${globs[i]}
+        break
+      fi
+      i=$((i + 1))
+    done
+    if [ -z "$hit" ]; then
+      why="a changed file matches no glob of gate.skip_paths"
+      printf 'matches no glob: %q\n' "$path"
+      break
+    fi
+    case " ${hits[*]} " in
+      *" $hit "*) ;;
+      *) hits+=("$hit") ;;
+    esac
+  done <"$changed"
+  if [ -n "$why" ]; then
+    :
+  elif [ -n "$path" ]; then
+    why="the changed-file list ended inside a name"
+  elif [ "$count" -eq 0 ]; then
+    why="git diff listed no changed file"
+  else
+    skip=true
+  fi
+fi
+echo "skip=$skip" >>"$GITHUB_OUTPUT"
+if [ "$skip" = true ]; then
+  summary="⏭️ \`make all\` skipped: every file this pull request changes ($count) matches gate.skip_paths in .skeleton/project.json, through"
+  for hit in "${hits[@]}"; do
+    summary+=" \`$hit\`"
+  done
+else
+  summary="▶️ \`make all\` runs: $why (gate.skip_paths)."
+fi
+echo "$summary"
+echo "$summary" >>"$GITHUB_STEP_SUMMARY"'''
 CACHE_INPUTS = ("cache", "cache-dependency-path")
 # action -> (input turning its default cache off, first major whose default is on; None: every one)
 DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("package-manager-cache", 5),
@@ -95,7 +216,9 @@ def project_switches(root):
     """The `gate` switches of the project.json under `root`; each False when absent (render validates the rest)."""
     path = Path(root) / ".skeleton/project.json"
     block = (json.loads(path.read_text()) if path.is_file() else {}).get("gate") or {}
-    return {key: block.get(key) is True for key in (CANCEL_SUPERSEDED, SKIP_DRAFT)}
+    globs = block.get(SKIP_PATHS)
+    return dict({key: block.get(key) is True for key in (CANCEL_SUPERSEDED, SKIP_DRAFT)},
+                **{SKIP_PATHS: tuple(globs) if isinstance(globs, list) else ()})
 
 def jobs_of(wf):
     return wf.get("jobs") or {}
@@ -153,6 +276,8 @@ def gate_problems(path, pin_tags=None, switches=None):
     pin_tags = pin_tags or {}
     switches = switches or {}
     cancel, draft = bool(switches.get(CANCEL_SUPERSEDED)), bool(switches.get(SKIP_DRAFT))
+    globs = tuple(switches.get(SKIP_PATHS) or ())
+    ready_if = SKIP_READY_IF if globs else READY_IF
     wf, bad = load(path), []
     jobs = jobs_of(wf)
     on = wf.get("on", wf.get(True)) or {}
@@ -199,7 +324,7 @@ def gate_problems(path, pin_tags=None, switches=None):
             and verifiers[0][1].get("env") == {"GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
             and len(packages) <= 1):
         bad.append("the token is not held by exactly the action-pin verifier step")
-    bad.extend(packages_problems(jobs, leg_name, [s for _, s in packages]))
+    bad.extend(packages_problems(jobs, leg_name, [s for _, s in packages], ready_if))
     scopes = [{k: v for k, v in j.items() if k != "steps"} for j in jobs.values()] + [{k: v for k, v in wf.items() if k != "jobs"}]
     if any(secret_names(s) or holds_token(s) for s in scopes):
         bad.append("the token is set at job or workflow scope")
@@ -218,8 +343,9 @@ def gate_problems(path, pin_tags=None, switches=None):
         bad.append("the `targets` step does not branch on the exit status of `make -s gate-ready`")
     elif full is None or targets[0] >= full:
         bad.append("`make -s gate-ready` does not precede `%s`" % final)
-    if not all(s.get("if") == READY_IF for s, r in zip(gate_steps, runs) if r == final):
+    if not all(s.get("if") == ready_if for s, r in zip(gate_steps, runs) if r == final):
         bad.append("`%s` does not run under the readiness condition" % final)
+    bad.extend(skip_problems(jobs, leg_name, globs))
     for st in gate_steps:
         why = step_cache(st, pin_tags)
         if why:
@@ -227,6 +353,33 @@ def gate_problems(path, pin_tags=None, switches=None):
     if sharded:
         bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full, draft))
     bad.extend(flake_problems(jobs.get("flake-check"), pin_tags))
+    return bad
+
+def skip_problems(jobs, leg_name, globs):
+    """gate.skip_paths: with globs, the make all job (each leg) opens with a checkout of depth 2 then exactly the
+    decision step, no `if` on it, the globs and the event through env alone; every step after `targets` but the
+    harness hand-off carries SKIP_READY_IF. Without globs, none of it. Nothing outside that job reads the decision."""
+    leg = jobs.get(leg_name) or {}
+    lsteps = steps(leg)
+    others = json.dumps({n: j for n, j in jobs.items() if n != leg_name})
+    bad = []
+    if "steps.skip" in others or "SKELETON_SKIP_PATHS" in others:
+        bad.append("the skip_paths decision is read outside the make all job (each gate-shard leg)")
+    first = (lsteps[0].get("with") or {}) if lsteps else {}
+    deciding = [s for s in lsteps if s.get("id") == "skip" or "SKELETON_SKIP_PATHS" in json.dumps(s)]
+    if not globs:
+        if deciding or "fetch-depth" in first or "steps.skip" in json.dumps(leg):
+            bad.append("the make all job carries a skip_paths decision gate.skip_paths does not ask for")
+        return bad
+    want = {"id": "skip", "name": SKIP_STEP_NAME, "run": SKIP_SCRIPT + "\n",
+            "env": {"SKELETON_EVENT_NAME": SKIP_EVENT, "SKELETON_BASE_REF": SKIP_BASE_REF,
+                    "SKELETON_DEFAULT_BRANCH": SKIP_DEFAULT_BRANCH, "SKELETON_SKIP_PATHS": " ".join(globs)}}
+    if not (len(lsteps) > 2 and first == {"persist-credentials": False, "fetch-depth": 2}
+            and lsteps[1] == want and deciding == [lsteps[1]] and lsteps[2].get("id") == "targets"):
+        bad.append("the make all job does not open with a checkout of depth 2 then exactly the skip_paths decision step gate.skip_paths asks for")
+    gated = [s for s in lsteps[3:] if s != HAND_OFF_STEP]
+    if not gated or not all(s.get("if") == SKIP_READY_IF for s in gated):
+        bad.append("a toolchain or make all step of the make all job does not run under the readiness and skip_paths condition")
     return bad
 
 def flake_problems(job, pin_tags):
@@ -278,7 +431,7 @@ def hand_off_problems(wf, jobs):
         elsewhere += [s for s in steps(job) if not (job_id in ("gate", "gate-shard") and s == HAND_OFF_STEP)]
     return ["%s is named outside the make all job's hand-off step" % HAND_OFF_VAR] if HAND_OFF_VAR in json.dumps(elsewhere) else []
 
-def packages_problems(jobs, leg_name, holders):
+def packages_problems(jobs, leg_name, holders, ready_if=READY_IF):
     """`packages_token`: the verdict job reads packages if and only if one of its steps, before the
     gate's last run, receives the token through exactly the one env key — and nothing else holds it."""
     leg = jobs.get(leg_name) or {}
@@ -296,7 +449,7 @@ def packages_problems(jobs, leg_name, holders):
         bad.append("the packages token is held outside the %s job" % leg_name)
         return bad
     if not (step.get("env") == PACKAGES_TOKEN_ENV and set(step) <= PACKAGES_STEP_KEYS and "run" in step
-            and step.get("if") == READY_IF and "${{" not in str(step.get("run", ""))):
+            and step.get("if") == ready_if and "${{" not in str(step.get("run", ""))):
         bad.append("the packages token step is not a run step under the readiness condition, with exactly GITHUB_PACKAGES_TOKEN in env")
     final = "make gate-shard" if leg_name == "gate-shard" else "make all"
     index = next(i for i, s in enumerate(leg_steps) if s is step)
@@ -576,14 +729,14 @@ else:
     # …with both gate switches on, so its real-file check reads them off its own project.json.
     (tree / ".skeleton/project.json").write_text(json.dumps({"version": 3, "toolchain": {"profiles": {"base": []}},
         "shards": [{"name": "a", "targets": ["harness-linux", "lint"]}, {"name": "b", "targets": ["types", "coverage", "iac"]}],
-        "gate": {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True}}))
+        "gate": {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_PATHS: ["docs/**", "README.md"]}}))
     res = subprocess.run([str(tree / ".skeleton/render"), "--template-dir", str(tree / ".skeleton/templates"),
                           "--config", str(tree / ".skeleton/project.json"), "--output-dir", str(tree)], capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
     nested = subprocess.run(["bash", str(tree / ".github/scripts/workflows.test.sh")],
                             cwd=shadow, env=dict(os.environ, WORKFLOWS_TEST_NESTED="1"), capture_output=True, text=True)
     check(re.search(r"\d+ passed, 0 failed", nested.stdout) is not None and nested.returncode == 0,
-          "the suite run from a directory holding a yaml.py, on a project with shards and both gate switches, still runs its checks (exit %d)" % nested.returncode)
+          "the suite run from a directory holding a yaml.py, on a project with shards, both gate switches and skip_paths, still runs its checks (exit %d)" % nested.returncode)
 
 print("workflow permissions, repo-wide")
 wfdir = ROOT / ".github/workflows"
@@ -645,7 +798,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["pull-request-types", "gate-concurrency", "runs-on", "gate-head", "runs-on", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
+SLOT_ORDER = ["pull-request-types", "gate-concurrency", "runs-on", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "toolchain-gate", "gate-run", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -1008,6 +1161,239 @@ for name, old, new, want in (
 problems = gate_problems(smutant("off a leg if", '    name: "gate-shard (${{ matrix.shard }})"\n',
                                  '    name: "gate-shard (${{ matrix.shard }})"\n' + LEG_IF_LINE), SHARDED_PINS)
 check(any(P_LEG_IF in pr for pr in problems), "sharded, both off, with the draft if on the legs reports %r (%s)" % (P_LEG_IF, "; ".join(problems) or "passed"))
+
+print("gate.skip_paths: exactly its shape, only when the project lists globs")
+P_SKIP_STEP = "the make all job does not open with a checkout of depth 2 then exactly the skip_paths decision step gate.skip_paths asks for"
+P_SKIP_IF = "a toolchain or make all step of the make all job does not run under the readiness and skip_paths condition"
+P_SKIP_OUTSIDE = "the skip_paths decision is read outside the make all job (each gate-shard leg)"
+P_SKIP_UNASKED = "the make all job carries a skip_paths decision gate.skip_paths does not ask for"
+GLOBS = ("docs/**", "README.md")
+SKIP_SHAPES = (("skip alone", {SKIP_PATHS: GLOBS}), ("skip and draft", {SKIP_DRAFT: True, SKIP_PATHS: GLOBS}),
+               ("all three", dict(BOTH, **{SKIP_PATHS: GLOBS})))
+for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
+    for label, switches in SKIP_SHAPES:
+        cfg = json.loads(NODE_FIXTURE.read_text())
+        cfg["gate"] = dict(switches, **{SKIP_PATHS: list(GLOBS)})
+        cfg["toolchain"]["profiles"]["gate"] = [{"name": "Install gate tools", "run": ["make tools"]}]
+        if shards:
+            cfg["shards"] = shards
+        tag = re.sub(r"\W+", "-", "%s-%s" % (shape, label))
+        path = TMP / ("skip-%s.json" % tag)
+        path.write_text(json.dumps(cfg))
+        res, rendered = render("skip-" + tag, path)
+        node_pins = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"]) for st in cfg["toolchain"]["profiles"]["base"] if "uses" in st}
+        problems = gate_problems(rendered, node_pins, switches) if res.returncode == 0 else [res.stderr.strip()]
+        check(not problems, "%s, %s: the production template renders and passes the structural check (%s)" % (shape, label, "; ".join(problems) or "ok"))
+        unasked = gate_problems(rendered, node_pins, dict(switches, **{SKIP_PATHS: ()})) if res.returncode == 0 else []
+        check(any(P_SKIP_UNASKED in pr for pr in unasked), "%s, %s: the same file is refused for a project that lists no glob (%s)" % (shape, label, "; ".join(unasked) or "passed"))
+        other = gate_problems(rendered, node_pins, dict(switches, **{SKIP_PATHS: ("docs/**", "src/**")})) if res.returncode == 0 else []
+        check(any(P_SKIP_STEP in pr for pr in other), "%s, %s: the same file is refused for a project listing other globs (%s)" % (shape, label, "; ".join(other) or "passed"))
+        SWITCHED[(shape, label)] = (rendered.read_text(), node_pins, switches)
+
+for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
+    cfg = json.loads(PACKAGES_FIXTURE.read_text())
+    cfg["gate"] = {SKIP_PATHS: list(GLOBS)}
+    if shards:
+        cfg["shards"] = shards
+    path = TMP / ("skip-packages-%s.json" % shape)
+    path.write_text(json.dumps(cfg))
+    res, rendered = render("skip-packages-" + shape, path)
+    pins = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"]) for st in cfg["toolchain"]["profiles"]["base"] if "uses" in st}
+    problems = gate_problems(rendered, pins, {SKIP_PATHS: GLOBS}) if res.returncode == 0 else [res.stderr.strip()]
+    check(not problems and rendered.read_text().count(TOKEN_LINES) == 1,
+          "skip_paths with packages_token, %s: the token step takes the decision's condition too and passes (%s)" % (shape, "; ".join(problems) or "ok"))
+
+SKIP_TAIL = "      - if: steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'\n        run: make "
+SKIP_IF_LINE = "        if: \"steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'\"\n"
+DECIDE = "      - id: skip\n"
+EVENT_LINE = "          SKELETON_EVENT_NAME: ${{ github.event_name }}\n"
+BASE_LINE = "          SKELETON_BASE_REF: ${{ github.base_ref }}\n"
+DEFAULT_LINE = "          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n"
+BASE_GUARD = 'elif [ -z "$SKELETON_BASE_REF" ] || [ "$SKELETON_BASE_REF" != "$SKELETON_DEFAULT_BRANCH" ]; then'
+ASCII_CASE = "*[![:print:]]*)"
+PUSH_GUARD = '          if [ "$SKELETON_EVENT_NAME" != pull_request ]; then\n'
+PARENT_GUARD = "! git rev-parse --quiet --verify 'HEAD^2^{commit}' >/dev/null 2>&1; then"
+PROTECTED_CASE = ".github | .github/* | .skeleton | .skeleton/* | .maestro.yml | makefile | */makefile | gnumakefile | */gnumakefile | *.mk)"
+EMPTY_BRANCH = 'elif [ "$count" -eq 0 ]; then'
+SKIP_MUTANTS = (
+    ("a skip on push", PUSH_GUARD, '          if false; then\n', P_SKIP_STEP),
+    ("the base check dropped", BASE_GUARD, 'elif false; then', P_SKIP_STEP),
+    ("the default branch hard-coded", DEFAULT_LINE, "          SKELETON_DEFAULT_BRANCH: main\n", P_SKIP_STEP),
+    ("the base read off the head instead", BASE_LINE, "          SKELETON_BASE_REF: ${{ github.head_ref }}\n", P_SKIP_STEP),
+    ("the base compared case-insensitively", BASE_GUARD,
+     'elif [ -z "$SKELETON_BASE_REF" ] || ! { shopt -s nocasematch; [[ $SKELETON_BASE_REF == "$SKELETON_DEFAULT_BRANCH" ]]; }; then', P_SKIP_STEP),
+    ("the base compared by prefix", BASE_GUARD,
+     'elif [ -z "$SKELETON_BASE_REF" ] || [[ $SKELETON_BASE_REF != "$SKELETON_DEFAULT_BRANCH"* ]]; then', P_SKIP_STEP),
+    ("the non-ASCII check dropped", ASCII_CASE, "*[![:print:][:cntrl:]]*)", P_SKIP_STEP),
+    ("the event read as a constant", EVENT_LINE, "          SKELETON_EVENT_NAME: ${{ 'pull_request' }}\n", P_SKIP_STEP),
+    ("the event interpolated into run", '"$SKELETON_EVENT_NAME" != pull_request', '"${{ github.event_name }}" != pull_request', P_SKIP_STEP),
+    ("the globs interpolated into run", '<<<"$SKELETON_SKIP_PATHS"', "<<<'${{ env.SKIP }}'", P_SKIP_STEP),
+    ("the changed files read off the event", "git diff --no-renames --no-ext-diff --no-textconv --name-only -z 'HEAD^1' HEAD --",
+     "printf '%s\\0' \"$CHANGED\"", P_SKIP_STEP),
+    ("renames folded into one name", "--no-renames ", "", P_SKIP_STEP),
+    ("the second parent unchecked", PARENT_GUARD, "false; then", P_SKIP_STEP),
+    ("the empty diff skipping", EMPTY_BRANCH, 'elif false; then', P_SKIP_STEP),
+    ("the protected paths unchecked", PROTECTED_CASE, ".nothing-protected)", P_SKIP_STEP),
+    ("Makefile no longer protected", " | makefile | */makefile", "", P_SKIP_STEP),
+    ("a step if on the decision", DECIDE, DECIDE + "        if: github.event_name == 'pull_request'\n", P_SKIP_STEP),
+    ("the decision made optional", DECIDE, DECIDE + "        continue-on-error: true\n", P_SKIP_STEP),
+    ("the depth dropped", "          fetch-depth: 2\n", "", P_SKIP_STEP),
+    ("a second decision step", DECIDE, DECIDE.replace("skip", "skip-again") + "        run: echo skip=true >> \"$GITHUB_OUTPUT\"\n" + DECIDE, P_SKIP_STEP),
+    ("make all failing open on a missing decision", SKIP_TAIL, SKIP_TAIL.replace("!= 'true'", "== 'false'"), "does not run under the readiness condition"),
+    ("make all without the decision", SKIP_TAIL, SKIP_TAIL.replace(" && steps.skip.outputs.skip != 'true'", ""), "does not run under the readiness condition"),
+    ("a toolchain step without the decision", SKIP_IF_LINE, SKIP_IF_LINE.replace(" && steps.skip.outputs.skip != 'true'", ""), P_SKIP_IF),
+    ("the decision on the harness step", "      - run: make harness\n",
+     "      - run: make harness\n        if: steps.skip.outputs.skip != 'true'\n", P_SKIP_OUTSIDE),
+    ("the decision on the action pin suite", "      - run: bash .github/scripts/verify-action-pins.test.sh\n",
+     "      - if: steps.skip.outputs.skip != 'true'\n        run: bash .github/scripts/verify-action-pins.test.sh\n", P_SKIP_OUTSIDE),
+    ("the decision on the flake check", "      - if: steps.targets.outputs.filled == 'true'\n        run: " + FLAKE_RUN,
+     "      - if: steps.skip.outputs.skip != 'true'\n        run: " + FLAKE_RUN, P_SKIP_OUTSIDE),
+)
+for shape in ("unsharded", "sharded"):
+    for label in ("skip alone", "all three"):
+        for name, old, new, want in SKIP_MUTANTS:
+            problems = switched_mutant(shape, label, name, old, new)
+            check(any(want in pr for pr in problems), "%s, %s with %s reports %r (%s)" % (shape, label, name, want, "; ".join(problems) or "passed"))
+for shape, text_, base_pins in (("unsharded", GATE_TEXT, {}), ("sharded", SHARDED_TEXT, SHARDED_PINS)):
+    off = TMP / ("skip-off-%s.yml" % shape)
+    off.write_text(text_)
+    problems = gate_problems(off, base_pins, {SKIP_PATHS: ()})
+    check(not problems and "steps.skip" not in text_ and "SKELETON_SKIP_PATHS" not in text_,
+          "%s, no skip_paths: the render passes and carries no decision (must remain allowed; %s)" % (shape, "; ".join(problems) or "ok"))
+    skip_text = SWITCHED[(shape, "skip alone")][0]
+    decision = skip_text[skip_text.index("      # gate.skip_paths (.skeleton"):skip_text.index("      - id: targets\n")]
+    planted = TMP / ("skip-unasked-%s.yml" % shape)
+    planted.write_text(text_.replace("      - id: targets\n", decision + "      - id: targets\n", 1))
+    problems = gate_problems(planted, base_pins)
+    check(any(P_SKIP_UNASKED in pr for pr in problems), "%s, no skip_paths, with a decision step nobody asked for reports %r (%s)" % (shape, P_SKIP_UNASKED, "; ".join(problems) or "passed"))
+
+print("gate.skip_paths: the production decision step, run against real git repositories")
+SKIP_STEP = next(s for s in steps(jobs_of(yaml.safe_load(SWITCHED[("unsharded", "skip alone")][0]))["gate"]) if s.get("id") == "skip")
+GIT_ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid", GIT_AUTHOR_DATE="2026-01-01T00:00:00Z",
+               GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
+REPOS = TMP / "skip-repos"
+REPOS.mkdir()
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], env=GIT_ENV, capture_output=True, check=True).stdout
+def write(repo, rel, text="x\n"):
+    target = Path(repo) / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+def pr_repo(name, change, base_files=("src/app.py", "docs/a.md", "Makefile")):
+    """A base commit, a pull request commit made by `change(repo)`, and the merge GitHub checks out: HEAD^1 the
+    base, HEAD^2 the pull request's head."""
+    repo = REPOS / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    for rel in base_files:
+        write(repo, rel)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    change(repo)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "change")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge", "pr")
+    return repo
+def decide(repo, globs="docs/** README.md", event="pull_request", base="main", default="main"):
+    """(exit status, the skip output, the summary) of the production decision step in `repo`; `base` and
+    `default` are github.base_ref and the repository's default branch, None leaving the variable unset."""
+    run_dir = Path(tempfile.mkdtemp(prefix=Path(repo).name + "-run-", dir=str(REPOS)))
+    out, summary = run_dir / "output", run_dir / "summary"
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(run_dir), "SKELETON_EVENT_NAME": event,
+           "SKELETON_SKIP_PATHS": globs, "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary),
+           "RUNNER_TEMP": str(run_dir), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    env.update({k: v for k, v in (("SKELETON_BASE_REF", base), ("SKELETON_DEFAULT_BRANCH", default)) if v is not None})
+    res = subprocess.run(["bash", "-e", "-c", SKIP_STEP["run"]], cwd=str(repo), env=env, capture_output=True, text=True)
+    lines = out.read_text().splitlines() if out.exists() else []
+    return res.returncode, lines, summary.read_text() if summary.exists() else ""
+def expect_decision(label, repo, skip, globs="docs/** README.md", event="pull_request", summary_has=(), base="main", default="main"):
+    rc, lines, summary = decide(repo, globs, event, base, default)
+    check(rc == 0 and lines == ["skip=%s" % ("true" if skip else "false")] and all(s in summary for s in summary_has),
+          "the decision step: %s %s (exit %d, %s, summary %r)" % (label, "skips make all" if skip else "runs make all", rc, lines, summary.strip()))
+
+docs_only = pr_repo("docs-only", lambda r: (write(r, "docs/a.md", "changed\n"), write(r, "docs/new/b.md"), write(r, "README.md")))
+expect_decision("a pull request changing only listed paths", docs_only, True, summary_has=("skipped", "`docs/**`", "`README.md`", "changes (3)"))
+expect_decision("the same diff on a push", docs_only, False, event="push", summary_has=("a push run always runs it",))
+NOT_DEFAULT = "base is not the default branch"
+expect_decision("the same diff into another base", docs_only, False, base="release", summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff with no base", docs_only, False, base=None, summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff with an empty base and default", docs_only, False, base="", default="", summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff when the default branch is unknown", docs_only, False, default=None, summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff into a base differing only by case", docs_only, False, base="Main", summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff into a base that only starts like the default", docs_only, False, base="main-old", summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff into a default branch of another name", docs_only, True, base="trunk", default="trunk")
+expect_decision("the same diff with no glob listed", docs_only, False, globs="", summary_has=("no usable glob",))
+expect_decision("the same diff when only one glob is listed", docs_only, False, globs="docs/**", summary_has=("matches no glob",))
+expect_decision("the same diff under a glob of an unusable character", docs_only, False, globs="docs/[a]/**", summary_has=("no usable glob",))
+mixed = pr_repo("docs-and-makefile", lambda r: (write(r, "docs/a.md", "changed\n"), write(r, "Makefile", "all:\n")))
+expect_decision("a pull request changing docs and the Makefile", mixed, False, summary_has=("always runs the gate",))
+for name, rel in (("github", ".github/x.yml"), ("github-case", ".GitHub/x.yml"), ("skeleton", ".skeleton/project.json"),
+                  ("maestro", ".maestro.yml"), ("nested-makefile", "docs/sub/Makefile"), ("gnumakefile", "GNUmakefile"),
+                  ("mk", "docs/rules.mk"), ("mk-case", "docs/rules.MK")):
+    repo = pr_repo("protected-" + name, lambda r, rel=rel: write(r, rel))
+    expect_decision("a pull request touching %s even under a glob that lists it" % rel, repo, False,
+                    globs="docs/** .github/** .GitHub/** .skeleton/** .maestro.yml GNUmakefile", summary_has=("always runs the gate",))
+unlisted = pr_repo("src", lambda r: write(r, "src/app.py", "changed\n"))
+expect_decision("a pull request changing an unlisted path", unlisted, False, summary_has=("matches no glob",))
+empty = pr_repo("empty", lambda r: None)
+expect_decision("a pull request whose diff is empty", empty, False, summary_has=("listed no changed file",))
+plain = REPOS / "no-merge"
+plain.mkdir()
+git(plain, "init", "-q", "-b", "main")
+write(plain, "docs/a.md")
+git(plain, "add", "-A")
+git(plain, "commit", "-q", "-m", "one")
+write(plain, "docs/a.md", "two\n")
+git(plain, "commit", "-q", "-am", "two")
+expect_decision("a checkout that is no merge commit", plain, False, summary_has=("not a pull request merge commit",))
+shallow = REPOS / "shallow"
+subprocess.run(["git", "clone", "-q", "--depth", "1", "file://" + str(docs_only), str(shallow)], env=GIT_ENV, capture_output=True, check=True)
+expect_decision("a shallow checkout missing the merge commit's parents", shallow, False, summary_has=("not a pull request merge commit",))
+depth2 = REPOS / "depth-two"
+subprocess.run(["git", "clone", "-q", "--depth", "2", "file://" + str(docs_only), str(depth2)], env=GIT_ENV, capture_output=True, check=True)
+expect_decision("a checkout of depth 2, as the job fetches", depth2, True)
+# A byte outside printable ASCII runs the gate: a case-insensitive file system folds more than ASCII, so the
+# Kelvin sign (U+212A) in docs/MaKefile, or the long s (U+017F) in a .mk name, could write a make file.
+UNPRINTABLE = "outside printable ASCII"
+spaced = pr_repo("spaced", lambda r: (write(r, "docs/with space.md"), write(r, "docs/a-b_c.d~e.md")))
+expect_decision("listed paths named with a space and ASCII punctuation", spaced, True)
+odd = pr_repo("odd-names", lambda r: write(r, "docs/caf\u00e9-\u65e5\u672c.md"))
+expect_decision("a listed path named with non-ASCII letters", odd, False, summary_has=(UNPRINTABLE,))
+kelvin = pr_repo("kelvin", lambda r: write(r, "docs/Ma\u212aefile"), base_files=("src/app.py",))
+expect_decision("docs/MaKefile with a Kelvin sign, a make file on a folding file system", kelvin, False, summary_has=(UNPRINTABLE,))
+long_s = pr_repo("long-s", lambda r: write(r, "docs/rule\u017f.mk.md"), base_files=("src/app.py",))
+expect_decision("a docs name holding a long s (U+017F)", long_s, False, summary_has=(UNPRINTABLE,))
+newline_in = pr_repo("newline-in", lambda r: write(r, "docs/line\nbreak.md"))
+expect_decision("a listed path whose name holds a newline", newline_in, False, summary_has=(UNPRINTABLE,))
+odd_out = pr_repo("odd-outside", lambda r: write(r, "src/docs/line\nbreak.md"))
+expect_decision("a newline-named path outside every glob", odd_out, False, summary_has=(UNPRINTABLE,))
+newline_dodge = pr_repo("newline-dodge", lambda r: write(r, "docs/x\nMakefile"))
+expect_decision("a docs file whose name holds a newline then Makefile", newline_dodge, False, summary_has=(UNPRINTABLE,))
+renamed_in = pr_repo("rename-in", lambda r: (git(r, "mv", "src/app.py", "docs/app.py")))
+expect_decision("a rename from an unlisted path into a listed one", renamed_in, False, summary_has=("matches no glob",))
+renamed_within = pr_repo("rename-within", lambda r: ((Path(r) / "docs/moved").mkdir(), git(r, "mv", "docs/a.md", "docs/moved/a.md")))
+expect_decision("a rename within a listed path", renamed_within, True)
+deleted = pr_repo("delete-makefile", lambda r: git(r, "rm", "-q", "Makefile"))
+expect_decision("a pull request deleting the Makefile", deleted, False, summary_has=("always runs the gate",))
+nested = pr_repo("nested-md", lambda r: (write(r, "site/content/a.md"), write(r, "site/content/x/y/b.md")))
+expect_decision("site/content/**/*.md matching at any depth below", nested, True, globs="site/content/**/*.md")
+star = pr_repo("star-depth", lambda r: write(r, "docs/sub/a.md"))
+expect_decision("docs/*.md, whose * never crosses a /, on docs/sub/a.md", star, False, globs="docs/*.md", summary_has=("matches no glob",))
+dot = pr_repo("dot-literal", lambda r: write(r, "READMEXmd"))
+expect_decision("README.md, whose dot is literal, on READMEXmd", dot, False, globs="README.md", summary_has=("matches no glob",))
+longer = pr_repo("anchored-end", lambda r: write(r, "README.md.bak"))
+expect_decision("README.md on README.md.bak: a glob matches the whole path", longer, False, globs="README.md", summary_has=("matches no glob",))
+# No docs/ in the base: on a case-insensitive file system DOCS/ would land in it.
+case = pr_repo("case", lambda r: write(r, "DOCS/a.md"), base_files=("src/app.py",))
+expect_decision("docs/** on DOCS/a.md: matching is case-sensitive", case, False, summary_has=("matches no glob",))
+prefix = pr_repo("prefix", lambda r: write(r, "docs-old/a.md"))
+expect_decision("docs/** on docs-old/a.md: a segment matches whole", prefix, False, summary_has=("matches no glob",))
+broken = REPOS / "not-a-repo"
+broken.mkdir()
+expect_decision("a directory that is no git repository", broken, False, summary_has=("not a pull request merge commit",))
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
