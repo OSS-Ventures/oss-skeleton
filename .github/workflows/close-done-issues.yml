@@ -21,6 +21,15 @@ name: Close done issues
 # starts a run and the job's `if` keeps only a merge into the default branch.
 # An issue closed by hand or by GitHub's own keyword starts one too, so its
 # epic closes once its last lot does.
+#
+# The `if` is also a prefilter, so a run that cannot close anything is skipped
+# at job level and bills nothing. An epic needs every sub-issue closed as
+# `completed` (epic_done), so an issue closed otherwise starts nothing. A
+# merged pull request closes through `refs`, which reads only a body holding a
+# `#` and a keyword; `close`, `fix` and `resolve` are substrings of every verb
+# it accepts (KEYWORD), and `contains()` ignores case. Both are supersets of
+# what the script acts on: a term added there is added here, and the suite
+# holds the two together.
 on:
   pull_request:
     types: [closed]
@@ -38,7 +47,7 @@ concurrency:
 
 jobs:
   close:
-    if: github.event_name == 'issues' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == github.event.repository.default_branch)
+    if: (github.event_name == 'issues' && github.event.issue.state_reason == 'completed') || (github.event_name == 'pull_request' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == github.event.repository.default_branch && contains(github.event.pull_request.body, '#') && (contains(github.event.pull_request.body, 'close') || contains(github.event.pull_request.body, 'fix') || contains(github.event.pull_request.body, 'resolve')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
