@@ -254,6 +254,7 @@ OUTER_CODEX_RUN=1 STUB_MODE=ok run 'ask refuses to start under another codex-run
 check 'and never launches codex exec' bash -c "! grep -q '^exec' '$LAST_ARGV'"
 OUTER_CODEX_RUN= STUB_MODE=ok run 'an empty CODEX_RUN_ACTIVE is no outer run' 0 -- ask "hello"
 check 'and ask, like review, hands CODEX_RUN_ACTIVE=1 to the codex it launches' test "$(cat "$LAST_ARGV.seen")" = 1
+TMPDIR="$TMPROOT/no-such-dir" STUB_VERSION=0.146.0 run 'check answers with an unusable TMPDIR, for make doctor' 0 -- check
 OUTER_CODEX_RUN=1 STUB_VERSION=0.146.0 run 'check still answers under another codex-run, for make doctor' 0 -- check
 
 # --- check mode: presence AND the version floor, which is what make doctor asks

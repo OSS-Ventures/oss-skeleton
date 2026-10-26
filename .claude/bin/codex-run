@@ -49,15 +49,12 @@ usage() {
     exit 2
 }
 
-# git's stderr goes into the refusal: "not a git repository" is one reason among
-# several, and an unreadable .git/config is another.
-GIT_ERR=$(mktemp "${TMPDIR:-/tmp}/codex-run.XXXXXX") || die "cannot create a temporary file"
-if ! REPO_ROOT=$(git rev-parse --show-toplevel 2>"$GIT_ERR"); then
-    WHY=$(tr '\n' ' ' <"$GIT_ERR")
-    rm -f "$GIT_ERR"
+# git's stderr goes into the refusal, on the failure path alone: "not a git
+# repository" is one reason among several, and an unreadable .git/config is another.
+if ! REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); then
+    WHY=$(git rev-parse --show-toplevel 2>&1 >/dev/null | tr '\n' ' ')
     die "not inside a git repository: ${WHY% }"
 fi
-rm -f "$GIT_ERR"
 RUNS_DIR="${CODEX_RUNS_DIR:-$REPO_ROOT/.codex-runs}"
 RECEIPTS_DIR="$RUNS_DIR/receipts"
 
