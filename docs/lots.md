@@ -140,8 +140,8 @@ isolation — a database per lot, ports from the offset — goes in
 **One builder per lot, and a wave's lots all run at the same time**, each in its
 own worktree and on its own branch: exclusive file ownership does not make a
 shared tree safe, since formatters, generators, snapshots, lockfiles and
-whole-repo test runs all cross lot lines. The builder is the most capable model
-available; the Claude Code picks are in AGENTS.md § Sub-agents. A wave is spawned
+whole-repo test runs all cross lot lines. The builder is a cheaper model than the
+planner and the reviewer; the Claude Code picks are in AGENTS.md § Sub-agents. A wave is spawned
 in a single message — sub-agents launched one call at a time run one at a time.
 
 **An agent that cannot run lots at once does not pay for them.** It builds them

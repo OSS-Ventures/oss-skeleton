@@ -409,7 +409,7 @@ ordinary fan-out, on Sonnet like step 0.
 **Any code-writing sub-agent works in its own worktree**, from an explicit base (`AGENTS.md` § 1.
 Spec), and is merged back as a narrative-free commit on its own branch, folded by you into the
 branch you are working on. **The tiers** are capability tiers, not model names: fan-out goes to the
-cheapest model that can do it, the work and the judgement to the most capable one available, and
+cheapest model that can do it (the build included), the plan and the judgement to the most capable one available, and
 names date fast.
 
 ## Review cycle

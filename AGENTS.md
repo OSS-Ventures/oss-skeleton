@@ -400,7 +400,7 @@ prompt (`docs/guards.md` § Infrastructure writes prompt).
 
 ## Sub-agents `[Claude Code]`
 
-Capability tiers, not model names: fan-out to the cheapest model that can do it, the work and the judgement to the most capable one (`docs/pipeline.md` § Sub-agents).
+Capability tiers, not model names: fan-out and the build to the cheapest model that can do it, the plan and the judgement to the most capable one (`docs/pipeline.md` § Sub-agents).
 The review goes to the tier the diff earns (§ Reviewer tiers). <!-- module:review -->
 
 - Research and fan-out (step 0): **Sonnet**, `medium` effort.
