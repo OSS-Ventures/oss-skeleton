@@ -1052,11 +1052,9 @@ helper in `.githooks/`, is its own business.
 
 The narrowing needs the lock. With `.skeleton/lock`, the scans of owned files
 narrow to the lock's list. Without one — a template copy before its first
-sync, which is supported — `.github/scripts/owned-files` falls back to the
-manifest's directory entries, and those include any file the project tracked
-inside an owned directory. There `skeleton-mk.test.sh`'s suite list and
-`protected-branches.test.sh`'s x-bit check skip, each with a printed `skip`
-line, but `ruff-check` and `pipefail-pipes` still scan those files, so a
-project script under `.github/scripts/` can fail them until the first sync
-writes the lock. Sync, or write the lock, before adding project files beside
-owned ones.
+sync, which is supported — nothing separates the skeleton's files from the
+project's inside an owned directory, so `.github/scripts/owned-files` refuses
+(exit 3) outside the skeleton itself, and `skeleton-mk.test.sh`'s suite list,
+`protected-branches.test.sh`'s x-bit check, `ruff-check` and `pipefail-pipes`
+each skip with a printed `skip` line. Sync, or write the lock, to get those
+checks back.
