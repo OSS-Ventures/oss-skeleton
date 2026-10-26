@@ -101,7 +101,7 @@ The objections are claims. Spawn `oss-spec-planner` again (`subagent_type: "oss-
 
 **The challenge attacks the design; this audits the coverage**, on the plan as it stands after step 4. A plan can survive every objection and still drop a requirement from the third message, an error path, or a file no lot owns.
 
-Spawn `Agent` with `subagent_type: "oss-spec-auditor"`, **one spawn that runs both of its sections**, Completeness and Seams and ownership. Two sections of one pass see each other's findings (a guarantee that no lot owns is both), and two Opus passes at maximum effort cost twice as much. Spawn two instances in one message, each told which single section to run, only when the plan has more than about ten lots, where one pass loses depth; that threshold is a judgement, not a measurement. Give it, inline and nothing else:
+Spawn `Agent` with `subagent_type: "oss-spec-auditor"`, **one spawn that runs both of its sections**, Completeness and Seams and ownership. Two sections of one pass see each other's findings (a guarantee that no lot owns is both), and two Opus passes at xhigh effort cost twice as much. Spawn two instances in one message, each told which single section to run, only when the plan has more than about ten lots, where one pass loses depth; that threshold is a judgement, not a measurement. Give it, inline and nothing else:
 
 1. the human's messages verbatim;
 2. the ledger;

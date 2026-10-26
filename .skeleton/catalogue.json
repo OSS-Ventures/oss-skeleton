@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "15afb6dd8a0b4659f0250cd16cf44617bf1ad1aadebecebf740166197295108a",
+      "meaning": "e863f75f60607cef1f9f3d9b56275b2c2d72fdf614e3ec72d06ece265a2b9444",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -201,7 +201,7 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "63499222807be6c6f1ab98b8b7b84b5fe300b59fadd82f0a11591d8725bf7a64",
+      "meaning": "8481090929bf869bff33989b8292ea49ab800272f008210517b90e65f37a6f89",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",
@@ -238,7 +238,7 @@
     },
     "maestro": {
       "rev": 1,
-      "meaning": "17578f20364dd33d7c5fe3bec8c1de432e775e21c044acd2f73e4542d816fbc1",
+      "meaning": "c8a99f53b4ebed7878d4655efeb7c7d0c538c92948ebd9bf9ba3486b0c068390",
       "name_fr": "Maestro et /specify",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est un service qui prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne. La commande `/specify` transforme une idée en plan, puis en tickets au format que Maestro accepte.",
@@ -515,7 +515,7 @@
     },
     "codegraph": {
       "rev": 1,
-      "meaning": "13c36318fc81a0ef3014a0404e6966269c1b5091c09ae742990d4d343ddfc51b",
+      "meaning": "54329adb4109a8e714c17aed9e2ceb5eba6f334c8a9de8d17f82c6372e23f495",
       "name_fr": "CodeGraph",
       "accroche": "un index pour chercher dans le code",
       "c_est_quoi": "CodeGraph construit une carte du code (qui appelle quoi, où est défini quoi) que l'agent interroge au lieu de parcourir les fichiers un par un.",
