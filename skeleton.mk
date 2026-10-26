@@ -87,13 +87,20 @@ need_features = $(if $(findstring __FEATURES_ERROR__,$(SKELETON_FEATURES)),@pyth
 # need_module <slug>: a target that belongs to one module refuses while it is off.
 need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: module `$(1)` is deselected in .skeleton/project.json (docs/sync.md § Modules)' >&2; exit 1)
 
+# The gate is attested (gate-attest) only when the whole of it truly ran: the
+# project's own PARALLEL, not one given on the command line or overridden by the
+# environment (-e), and no -i, which would let a failed target exit 0 (the short
+# flags are the words of MAKEFLAGS that are neither a --long option nor a VAR=value). $$PPID in
+# both recipe lines is this make process, one run id for begin and record.
+ATTEST_WHOLE_GATE = $(and $(filter file,$(origin PARALLEL)),$(if $(findstring i,$(filter-out --% %=%,$(MAKEFLAGS))),,y))
+
 ## all: the gate — every step, in parallel where possible
 all:
 	$(need_parallel)
 	$(need_fresh)
-	@[ ! -f .github/scripts/gate-attest ] || bash .github/scripts/gate-attest begin || :
+	@$(if $(ATTEST_WHOLE_GATE),[ ! -f .github/scripts/gate-attest ] || bash .github/scripts/gate-attest begin --run $$PPID || :,:)
 	@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)
-	@[ ! -f .github/scripts/gate-attest ] || bash .github/scripts/gate-attest record || :
+	@$(if $(ATTEST_WHOLE_GATE),[ ! -f .github/scripts/gate-attest ] || bash .github/scripts/gate-attest record --run $$PPID || :,:)
 	@printf '\033[32mgate: all steps passed\033[0m\n'
 
 # One shard of the gate: gate.yml's gate-shard legs each run a slice of what
