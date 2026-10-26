@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# gate-verdict: is this pull request's head already gated? The CI side of "do not replay what is
+# already proven" (gate.skip_when_checked_by, gate.skip_when_attested; docs/sync.md). On a pull
+# request it says whether the head carries a proof that `make all` already passed on it, so the
+# caller may skip its own `make all` (and `make harness`). A public seam: gate.yml's `decide` job
+# runs it, and a project's own workflow may (vela, oss-maestro, discover.y). Any doubt is
+# `gated=false`, which runs everything.
+#
+# EXPERIMENTAL: both sources rest on GitHub API behaviour taken from its documentation and not yet
+# observed: the test merge commit's parents, the compare file cap, check runs listing re-runs with
+# their app id, statuses newest first with their creator, the permission endpoint under the job
+# token. They stay experimental until a downstream canary has seen each acceptance and each
+# refusal on real GitHub; Vela, which already reads maestro/gate, is the first.
+#
+# Usage: gate-verdict           no argument: every input comes from the environment
+#        gate-verdict --help    this text
+#
+# Inputs, from the environment only, never an expression inside a `run:`:
+#   GH_TOKEN                the job token: contents: read, plus checks: read for (a), statuses: read for (b)
+#   GITHUB_REPOSITORY       owner/name (the runner's)
+#   GITHUB_EVENT_NAME       the runner's; only pull_request can be gated
+#   GITHUB_SHA              the runner's: on a pull request, the test merge commit
+#   VERDICT_HEAD_SHA        github.event.pull_request.head.sha
+#   VERDICT_HEAD_REPO       github.event.pull_request.head.repo.full_name
+#   VERDICT_BASE_REF        github.base_ref
+#   VERDICT_BASE_SHA        github.event.pull_request.base.sha: the base the event names, never the
+#                           moving default branch
+#   VERDICT_DEFAULT_BRANCH  github.event.repository.default_branch
+#   VERDICT_APP_ID          source (a): a GitHub App's numeric id, 1 to 2147483647 ...
+#   VERDICT_APP_CHECK       ... and the check name it posts, [A-Za-z0-9][A-Za-z0-9 ._/()-]{0,99}
+#                           with no trailing space; both or neither
+#   VERDICT_ATTEST          source (b) when exactly `true`: the status `skeleton/local-gate` that
+#                           `gate-attest post` writes; any other value leaves (b) off
+#   VERDICT_EXTRA_INPUTS    optional: space-separated globs (the skip_paths grammar) that count as
+#                           harness inputs too, handed whole to `harness-inputs classify --extra`
+# Needs gh, jq and python3, and reads <root>/.github/scripts/harness-inputs, root being two levels
+# above this script: the copy the caller checked out, never the pull request's.
+#
+# Outputs: `gated=true|false` and `source=app|attest|none`, one per line on stdout and appended to
+# $GITHUB_OUTPUT when it is set. The reason follows on stdout, and goes under `### gate-verdict` to
+# $GITHUB_STEP_SUMMARY when that is set. The caller skips only on an exact `gated=true`.
+#
+# Exit: 0 whenever it ran, whatever the verdict; 2 on a usage error (any argument but a lone
+# --help), with nothing written.
+#
+# gated=true only when every condition holds, checked in this order; the first that fails is the
+# reason printed, numbered as here:
+#   1. GITHUB_EVENT_NAME is pull_request, and a source is on: (a) with both variables valid, or
+#      (b). A half-set or invalid (a) refuses the whole verdict, (b) included.
+#   2. VERDICT_BASE_REF is non-empty and equals VERDICT_DEFAULT_BRANCH.
+#   3. VERDICT_HEAD_REPO equals GITHUB_REPOSITORY: a fork is refused.
+#   4. GITHUB_REPOSITORY is owner/name, GITHUB_SHA, VERDICT_HEAD_SHA and VERDICT_BASE_SHA are 40
+#      lower-case hex, and GH_TOKEN is set.
+#   5. GET repos/R/commits/GITHUB_SHA is that commit, with exactly two parents: the second is
+#      VERDICT_HEAD_SHA, the first VERDICT_BASE_SHA. A first parent other than the event's base
+#      (the default branch moved) is refused.
+#   6. GET repos/R/compare/VERDICT_BASE_SHA...VERDICT_HEAD_SHA: behind_by 0, status `ahead`
+#      (`identical` is an empty change), and 1 to 299 files: GitHub lists at most 300 with no
+#      truncation flag, so 300 is read as truncated.
+#   7. Every filename and previous_filename is a non-empty string of printable ASCII (0x20-0x7e),
+#      and `harness-inputs classify --root <root> [--extra VERDICT_EXTRA_INPUTS]`, fed them
+#      NUL-separated on stdin, exits 0: no harness input. Its exit 1 (an input) or any other exit,
+#      a missing classifier included, is refused.
+#   8. A source holds; `source` names the one that held (both held: app). Each configured source
+#      is read, (a) then (b), and yields one of three answers: green, absent (it has NO matching
+#      record at all) or red (a matching record that is not green: a failure, in progress, any
+#      other state, an unreadable answer, an API error, a creator who cannot write). VETO: one red
+#      source makes the whole verdict gated=false, whatever the other says; a green source is
+#      never covering for a red one. A source's absence falls through to the other: absent (a)
+#      with green (b) is gated by attest, and absent with absent is refused. Sources:
+#      (a) GET repos/R/commits/HEAD/check-runs?check_name=<check>&filter=all&per_page=100 has a
+#          total_count of at most 100, and among its runs named <check> from app VERDICT_APP_ID
+#          there is at least one, and every one is completed, success, on VERDICT_HEAD_SHA: a red,
+#          pending or neutral run among them, a re-run's earlier failure included, is red. No run
+#          from that app named <check> is absent (another app's run of the same name is ignored);
+#          a total_count over 100 or an unreadable answer is red.
+#      (b) GET repos/R/commits/HEAD/statuses?per_page=100 (newest first): the first status of
+#          context skeleton/local-gate has state success; its creator is a user login (a bot is
+#          refused); and GET repos/R/collaborators/<login>/permission answers `.permission` admin
+#          or write (GitHub maps maintain to write, triage to read). `.role_name` never decides,
+#          since a custom role can carry any name: it is printed for diagnostics only. A 403 or
+#          404 there is red. No status of that context on the head is absent.
+# Any API error, an answer of the wrong shape, or a decision that fails is gated=false too.
+set -uo pipefail
+LC_ALL=C   # byte ranges in every bracket expression below
+
+CONTEXT='skeleton/local-gate'   # the status `gate-attest post` writes (its own copy of this string, gate-attest:31): move both together
+HEX40='^[0-9a-f]{40}$'
+REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
+APP_ID_RE='^[1-9][0-9]{0,9}$'
+APP_ID_MAX=2147483647
+CHECK_RE='^[A-Za-z0-9][A-Za-z0-9 ._/()-]{0,99}$'
+LOGIN_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
+SAFE_RE='^[A-Za-z0-9 ._/()-]{1,64}$'
+MAX_FILES=299       # the compare lists at most 300 files and flags no truncation
+MAX_CHECK_RUNS=100  # one page
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd) || ROOT=''
+
+usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"; }
+
+if [[ $# -gt 0 ]]; then
+  if [[ $# -eq 1 && $1 == --help ]]; then usage; exit 0; fi
+  echo "usage: gate-verdict [--help]   (every input comes from the environment)" >&2
+  exit 2
+fi
+
+no() { echo "no|none|$1"; }
+safe() { if [[ $1 =~ $SAFE_RE ]]; then echo "$1"; else echo '(unreadable)'; fi; }   # API text fit to print
+
+# (a): prints its reason; returns 0 when the app's check is green on the head, 2 when it has no
+# matching run (absent), 1 for anything else (red).
+app_holds() {
+  local q out total runs n bad
+  # CHECK_RE leaves four characters to encode; jq's @uri is not used, since jq before 1.7 keeps ( and ).
+  q=${check// /%20}; q=${q//\//%2F}; q=${q//"("/%28}; q=${q//")"/%29}
+  out=$(gh api "repos/$repo/commits/$head/check-runs?check_name=$q&filter=all&per_page=100" 2>/dev/null) \
+    || { echo "cannot list the check runs of the head"; return 1; }
+  jq -e '(.total_count | type) == "number" and (.check_runs | type) == "array"' <<<"$out" >/dev/null 2>&1 \
+    || { echo "the check runs answer is not a count and a list"; return 1; }
+  total=$(jq '.total_count' <<<"$out")
+  [[ $total =~ ^[0-9]+$ ]] && [ "$total" -le "$MAX_CHECK_RUNS" ] \
+    || { echo "$(safe "$total") check runs named $check: more than one page"; return 1; }
+  runs=$(jq -c --arg c "$check" --argjson app "$app_id" \
+    '[.check_runs[] | select(.name == $c and .app.id == $app)]' <<<"$out" 2>/dev/null) \
+    || { echo "unreadable check runs"; return 1; }
+  n=$(jq 'length' <<<"$runs")
+  [[ $n =~ ^[0-9]+$ && $n -ge 1 ]] || { echo "no $check check run from app $app_id on the head"; return 2; }
+  bad=$(jq --arg h "$head" \
+    '[.[] | select(.status != "completed" or .conclusion != "success" or .head_sha != $h)] | length' <<<"$runs")
+  [[ $bad == 0 ]] || { echo "$bad of $n $check check runs from app $app_id are not completed green on the head"; return 1; }
+  echo "$check from app $app_id is green on the head ($n run(s))"
+}
+
+# (b): prints its reason; returns 0 when the newest attestation is green and its creator can write,
+# 2 when the head has no status of that context (absent), 1 for anything else (red).
+attest_holds() {
+  local out first state login perm p role
+  out=$(gh api "repos/$repo/commits/$head/statuses?per_page=100" 2>/dev/null) \
+    || { echo "cannot list the statuses of the head"; return 1; }
+  jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "the statuses answer is not a list"; return 1; }
+  first=$(jq -c --arg c "$CONTEXT" 'first(.[] | select(type == "object" and .context == $c)) // empty' <<<"$out" 2>/dev/null) \
+    || { echo "unreadable statuses"; return 1; }
+  [[ -n $first ]] || { echo "no $CONTEXT status on the head"; return 2; }
+  state=$(jq -r '.state // ""' <<<"$first")
+  [[ $state == success ]] || { echo "the newest $CONTEXT status is $(safe "$state"), not success"; return 1; }
+  login=$(jq -r '.creator.login // ""' <<<"$first")
+  [[ $login =~ $LOGIN_RE ]] || { echo "the newest $CONTEXT status's creator is not a user login"; return 1; }
+  perm=$(gh api "repos/$repo/collaborators/$login/permission" 2>/dev/null) \
+    || { echo "cannot read the permission of $login (refused, or not a collaborator)"; return 1; }
+  p=$(jq -r '.permission // ""' <<<"$perm" 2>/dev/null)
+  role=$(jq -r '.role_name // "-"' <<<"$perm" 2>/dev/null)
+  case $p in
+    admin | write) ;;
+    *) echo "$login, who posted $CONTEXT, has permission $(safe "$p") (role $(safe "$role")), not admin or write"; return 1 ;;
+  esac
+  echo "$CONTEXT is success on the head, posted by $login with permission $p (role $(safe "$role"))"
+}
+
+# Prints one line, `yes|<source>|<reason>` or `no|none|<reason>`. Called in a subshell: a `return`
+# is the whole story, and anything that dies on the way leaves no line, read as a refusal.
+decide() {
+  local repo=${GITHUB_REPOSITORY:-} event=${GITHUB_EVENT_NAME:-} merge=${GITHUB_SHA:-}
+  local head=${VERDICT_HEAD_SHA:-} head_repo=${VERDICT_HEAD_REPO:-} base=${VERDICT_BASE_SHA:-}
+  local base_ref=${VERDICT_BASE_REF:-} default=${VERDICT_DEFAULT_BRANCH:-}
+  local app_id=${VERDICT_APP_ID:-} check=${VERDICT_APP_CHECK:-} extra=${VERDICT_EXTRA_INPUTS:-}
+  local app_on='' attest_on='' out n p0 p1 s status behind names classifier cls rc line why_a='' why_b='' why='' r
+  local -a args
+
+  [[ $event == pull_request ]] || { no "1: not a pull request (${event:-no event}): nothing to trust"; return; }
+  if [[ -n $app_id || -n $check ]]; then
+    [[ -n $app_id && -n $check ]] || { no "1: VERDICT_APP_ID and VERDICT_APP_CHECK come together"; return; }
+    [[ $app_id =~ $APP_ID_RE ]] && [ "$app_id" -le "$APP_ID_MAX" ] \
+      || { no "1: VERDICT_APP_ID is not an app id from 1 to $APP_ID_MAX"; return; }
+    [[ $check =~ $CHECK_RE && $check != *' ' ]] || { no "1: VERDICT_APP_CHECK is not a check name"; return; }
+    app_on=1
+  fi
+  [[ ${VERDICT_ATTEST:-} == true ]] && attest_on=1
+  [[ -n $app_on || -n $attest_on ]] || { no "1: no source configured (VERDICT_APP_ID/VERDICT_APP_CHECK, VERDICT_ATTEST=true)"; return; }
+
+  [[ -n $base_ref && $base_ref == "$default" ]] \
+    || { no "2: the base ${base_ref:-(none)} is not the default branch ${default:-(none)}"; return; }
+  [[ $head_repo == "$repo" ]] || { no "3: the head comes from another repository (a fork)"; return; }
+
+  [[ $repo =~ $REPO_RE && ${repo#*/} != . && ${repo#*/} != .. ]] || { no "4: GITHUB_REPOSITORY is not owner/name"; return; }
+  [[ $merge =~ $HEX40 ]] || { no "4: GITHUB_SHA is not a commit id"; return; }
+  [[ $head =~ $HEX40 ]] || { no "4: VERDICT_HEAD_SHA is not a commit id"; return; }
+  [[ $base =~ $HEX40 ]] || { no "4: VERDICT_BASE_SHA is not a commit id"; return; }
+  [[ -n ${GH_TOKEN:-} ]] || { no "4: GH_TOKEN is not set"; return; }
+
+  out=$(gh api "repos/$repo/commits/$merge" 2>/dev/null) || { no "5: cannot read the merge commit $merge"; return; }
+  jq -e '(.parents | type) == "array"' <<<"$out" >/dev/null 2>&1 || { no "5: the merge commit answer has no parents list"; return; }
+  s=$(jq -r '.sha // ""' <<<"$out")
+  [[ $s == "$merge" ]] || { no "5: the commit answered is not $merge"; return; }
+  n=$(jq '.parents | length' <<<"$out")
+  [[ $n == 2 ]] || { no "5: the merge commit has $(safe "$n") parent(s), not 2"; return; }
+  p1=$(jq -r '.parents[1].sha // ""' <<<"$out")
+  [[ $p1 == "$head" ]] || { no "5: the merge commit's second parent is not the head $head"; return; }
+  p0=$(jq -r '.parents[0].sha // ""' <<<"$out")
+  [[ $p0 == "$base" ]] || { no "5: the merge commit's first parent is not the event's base $base (the default branch moved)"; return; }
+
+  out=$(gh api "repos/$repo/compare/$base...$head" 2>/dev/null) || { no "6: cannot compare the base with the head"; return; }
+  jq -e '(.status | type) == "string" and (.behind_by | type) == "number" and (.files | type) == "array"' <<<"$out" >/dev/null 2>&1 \
+    || { no "6: the compare answer has no status, behind_by and files"; return; }
+  behind=$(jq '.behind_by' <<<"$out")
+  [[ $behind == 0 ]] || { no "6: the head is behind its base by $(safe "$behind"): the merge brings code the proof never saw"; return; }
+  status=$(jq -r '.status' <<<"$out")
+  [[ $status == ahead ]] || { no "6: the compare status is $(safe "$status"), not ahead"; return; }
+  n=$(jq '.files | length' <<<"$out")
+  [[ $n =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le "$MAX_FILES" ] \
+    || { no "6: $(safe "$n") changed files: none, or the list may be truncated (at most $MAX_FILES)"; return; }
+
+  jq -e 'def printable: type == "string" and length > 0 and (explode | all(.[]; . >= 32 and . <= 126));
+         all(.files[]; type == "object" and (.filename | printable)
+             and (.previous_filename == null or (.previous_filename | printable)))' <<<"$out" >/dev/null 2>&1 \
+    || { no "7: a changed name is not printable ASCII"; return; }
+  names=$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<<"$out") \
+    || { no "7: cannot list the changed names"; return; }
+  classifier=$ROOT/.github/scripts/harness-inputs
+  [[ -n $ROOT && -f $classifier ]] || { no "7: no classifier at .github/scripts/harness-inputs"; return; }
+  args=(classify --root "$ROOT")
+  [[ -z $extra ]] || args+=(--extra "$extra")
+  # Printable ASCII holds no newline, so one name per line is exact; no trailing NUL.
+  cls=$(python3 -I "$classifier" "${args[@]}" < <(printf '%s' "$names" | tr '\n' '\0') 2>/dev/null)
+  rc=$?
+  case $rc in
+    0) ;;
+    1) line=$(head -n 1 <<<"$cls"); line=${line//$'\t'/ }
+       no "7: the change touches a harness input: $(tr -cd ' -~' <<<"${line:0:200}")"; return ;;
+    *) no "7: the classifier could not classify (exit $rc)"; return ;;
+  esac
+
+  # Both sources are read even when the first is green: a red one vetoes the other's green.
+  local rc_a='' rc_b=''
+  if [[ -n $app_on ]]; then r=$(app_holds); rc_a=$?; why_a="(a) $r"; fi
+  if [[ -n $attest_on ]]; then r=$(attest_holds); rc_b=$?; why_b="(b) $r"; fi
+  why="${why_a}${why_a:+${why_b:+; }}${why_b}"
+  if [[ $rc_a == 1 || $rc_b == 1 ]]; then no "8: a source answers red, and no other source covers it: $why"; return; fi
+  if [[ $rc_a == 0 ]]; then echo "yes|app|${why_a#(a) }"; return; fi
+  if [[ $rc_b == 0 ]]; then echo "yes|attest|${why_b#(b) }"; return; fi
+  no "8: no source holds: $why"
+}
+
+verdict=$(decide 2>/dev/null) || verdict=''
+IFS='|' read -r answer source reason <<<"$verdict"
+if [[ $answer == yes && ( $source == app || $source == attest ) ]]; then
+  gated=true
+  text="gated by $source: $reason"
+else
+  gated=false
+  source=none
+  [[ $answer == no ]] || reason="the decision failed"
+  text="not gated, the full run: $reason"
+fi
+
+echo "gated=$gated"
+echo "source=$source"
+echo "$text"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+  printf 'gated=%s\nsource=%s\n' "$gated" "$source" >>"$GITHUB_OUTPUT" \
+    || echo "gate-verdict: cannot write GITHUB_OUTPUT: the caller reads no verdict and runs everything" >&2
+fi
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  printf '### gate-verdict\n%s\n' "$text" >>"$GITHUB_STEP_SUMMARY" \
+    || echo "gate-verdict: cannot write GITHUB_STEP_SUMMARY" >&2
+fi
+exit 0
