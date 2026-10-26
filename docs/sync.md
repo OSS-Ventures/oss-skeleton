@@ -509,6 +509,45 @@ image and exact version:
 - **Put it in `gate`, not in both profiles**: both render into the gate job, and
   a second `docker run` fails on the container name and the port.
 
+### Temporal for a shard's tests
+
+Workflow tests that talk to a Temporal server follow the same recipe, with the
+dev server in a shard's own profile (§ A toolchain per shard) so only the leg
+that needs it starts it, and `gate` stays free of the container name and port
+(the leg installs `base`, its profile, then `gate`, so the server is up before
+`make all` runs that leg's targets):
+
+```json
+{"toolchain": {"profiles": {"base": [], "gate": [],
+  "workflows": [{"name": "Start Temporal", "run": [
+    "docker run -d --name gate-temporal -p 127.0.0.1:7233:7233 temporalio/temporal:<version>@sha256:<digest> server start-dev --ip 0.0.0.0",
+    "for attempt in $(seq 1 30); do",
+    "  if (exec 3<>/dev/tcp/127.0.0.1/7233) 2>/dev/null; then",
+    "    echo \"TEMPORAL_ADDRESS=127.0.0.1:7233\" >> \"$GITHUB_ENV\"",
+    "    exit 0",
+    "  fi",
+    "  sleep 2",
+    "done",
+    "docker logs gate-temporal",
+    "echo \"Temporal did not accept connections within 60 seconds\" >&2",
+    "exit 1"
+  ]}]}},
+ "shards": [{"name": "workflows", "targets": ["workflow-test"], "profile": "workflows"}]}
+```
+
+- **Everything above holds here**: the digest pin, the bounded loop that ends in
+  a non-zero exit, the throwaway server on loopback only, and the variable named
+  for the project's config module.
+- **`--ip 0.0.0.0` is inside the container**: the dev server binds the
+  container's own interface so the published port reaches it, and `-p
+  127.0.0.1:` keeps the host side on loopback.
+- **There is no stop step**: a step cannot run after `make all`, which the
+  renderer writes last, and the runner is discarded when the job ends, taking
+  the container with it. A test that needs a clean server starts its own
+  namespace instead of restarting the container.
+- **Add a database the same way** when the leg needs both: a second step in the
+  same profile, under another container name and port.
+
 ## Private packages for the gate
 
 A dependency on a private npm package on GitHub Packages needs a token for
