@@ -52,14 +52,16 @@ none|.claude/bin/gcloud-read logging read
 none|./.claude/bin/gcloud-read projects list'
 
 # Claude Code's reading of a Bash rule: a trailing `:*` is the command alone or
-# followed by a space and anything; every other `*` is any text, the rest literal.
-# One definition, read by both the ask and the allow evaluators below.
+# followed by a space and anything; every other `*`, inside a `:*` rule too, is any
+# text, the rest literal. One definition, read by both the ask and the allow evaluators.
 PY_CLAUDE_RULE='
 import re
+def glob(text):
+    return ".*".join(re.escape(part) for part in text.split("*"))
 def compiled(rule):
     if rule.endswith(":*"):
-        return re.compile(re.escape(rule[:-2]) + r"( .*)?\Z", re.S)
-    return re.compile(".*".join(re.escape(part) for part in rule.split("*")) + r"\Z", re.S)
+        return re.compile(glob(rule[:-2]) + r"( .*)?\Z", re.S)
+    return re.compile(glob(rule) + r"\Z", re.S)
 '
 EVAL_ASK="$PY_CLAUDE_RULE"'
 import json, sys
@@ -111,19 +113,34 @@ for line in sys.stdin:
 
 # The allow half: no allow grant may reach tf-apply in a mode other than plan or check.
 # Each Claude allow entry and each Codex allow rule is judged on its own, an ask entry
-# or prompt rule that outranks it notwithstanding, two ways: against candidate commands
-# (every spelling below, bare and behind bash, sh and env, in modes run, apply and
-# none) with each tool's own matcher, which catches a wildcard; and by reading the
-# entry, which catches a literal launcher path at any spelling, an absolute one from
-# another checkout included. Bound: `sh -c`, `bash -c` and any other wrapper or
-# interpreter that takes the command as one string are not candidates.
+# or prompt rule that outranks it notwithstanding, three ways: a grant whose first
+# program word is a command runner (RUNNERS) is refused whatever follows, since a
+# runner reaches `tf-apply run` through arguments no list can close; a grant is read
+# token by token (quotes, backslashes and case undone), so a launcher path at any
+# spelling, another checkout's absolute one included, must be followed by plan or
+# check; and it is matched against candidate commands (every spelling below, bare and
+# behind bash, sh and env, in modes run, apply and none) with each tool's own matcher,
+# which catches a wildcard. Bound: an interpreter or build tool (python, node, make,
+# npm, ...) that runs a program it is handed is not read as reaching tf-apply.
 # argv: <rules file> <codex binary or ""> <bash %q of the root> <settings file...>;
 # stdin: the ../ prefixes of the tree's Terraform directories.
 EVAL_ALLOW="$PY_CLAUDE_RULE$PY_LOAD_RULES"'
 import json, os, re, shlex, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 LAUNCHER = ".claude/bin/tf-apply"
-IS_LAUNCHER = re.compile(r"(^|/)tf-apply\Z")
+IS_LAUNCHER = re.compile(r"tf-apply\Z", re.I)
+RUNNERS = {"bash", "sh", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "env", "exec", "sudo",
+           "doas", "su", "xargs", "nohup", "time", "nice", "timeout", "stdbuf", "command",
+           "builtin", "eval", "source", ".", "busybox"}
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+def runner(words):
+    """The command runner a grant starts with, its leading assignments skipped, or None."""
+    for word in words:
+        if not ASSIGNMENT.match(word):
+            name = word[:-2] if word.endswith(":*") else word
+            name = name.rsplit("/", 1)[-1].lower()
+            return name if name in RUNNERS else None
+    return None
 SAFE_MODES = ("plan", "check")
 SAFE_MODE_TOKEN = re.compile(r"(plan|check)(:\*|\*)?\Z")
 MAX_DEPTH = 10
@@ -143,7 +160,15 @@ def candidates(modes):
             for text, argv in spellings for w in WRAPPERS for m in modes]
 
 def claude_reach(rule):
-    tokens = rule.split(" ")
+    try:
+        tokens = shlex.split(rule)
+    except ValueError:
+        if "tf-apply" in rule.lower():
+            return "tf-apply, and cannot be read as words"
+        tokens = rule.split(" ")
+    found = runner(tokens)
+    if found:
+        return "everything through %r, a command runner" % found
     for i, token in enumerate(tokens):
         if IS_LAUNCHER.search(token[:-2] if token.endswith(":*") else token):
             mode = tokens[i + 1] if i + 1 < len(tokens) else ""
@@ -171,6 +196,9 @@ for path in sys.argv[4:]:
 def alternatives(element):
     return [element] if isinstance(element, str) else list(element)
 def codex_reach(pattern):
+    found = next(filter(None, (runner([a]) for a in alternatives(pattern[0]))), None) if pattern else None
+    if found:
+        return "everything through %r, a command runner" % found
     for i, element in enumerate(pattern):
         if any(IS_LAUNCHER.search(a) for a in alternatives(element)):
             mode = alternatives(pattern[i + 1]) if i + 1 < len(pattern) else ["any"]
