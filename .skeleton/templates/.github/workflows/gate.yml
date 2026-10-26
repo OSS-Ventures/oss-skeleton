@@ -21,9 +21,7 @@
 # gate-shard leg) on a draft pull request, and lists `ready_for_review` among
 # the pull request types, so the gate runs the moment the draft is marked
 # ready: without it, a job skipped on a draft would stay skipped, which a
-# required check reads as green. The harness, action pins and flake check jobs
-# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
-# `concurrency` below.
+# oss-skeleton:insert draft-skip-note
 name: gate
 
 # Least privilege, declared here rather than inherited: this file is copied into
@@ -57,6 +55,7 @@ on:
 jobs:
   harness:
     name: make harness
+    # oss-skeleton:insert harness-draft-skip
     # oss-skeleton:insert runs-on
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

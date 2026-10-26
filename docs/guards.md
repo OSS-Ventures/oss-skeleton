@@ -35,9 +35,9 @@ Required, and it must be configured rather than merely switched on:
   the `make all` job is the aggregator over the `gate-shard` legs and keeps its
   name, so the legs themselves are never required checks (`docs/sync.md`
   § Runners and shards). With `gate.skip_draft_gate`, `make all` reports
-  skipped, or its aggregator success, on a draft pull request, and runs when
-  the draft is marked ready for review (`docs/sync.md` § Cheaper pull request
-  runs). With `gate.skip_paths`, `make all` reports success without running
+  skipped, or its aggregator success, and `make harness` skipped, on a draft
+  pull request, and both run when the draft is marked ready for review
+  (`docs/sync.md` § Cheaper pull request runs). With `gate.skip_paths`, `make all` reports success without running
   on a pull request into the default branch whose every changed file matches a
   listed glob, never on a push, another base, a protected path or a path
   outside printable ASCII (`docs/sync.md` § Skipping `make all` on listed

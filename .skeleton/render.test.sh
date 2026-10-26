@@ -721,6 +721,16 @@ for name in ("node", "shards-two"):
     expect(on(d) == {"pull_request": None} and "concurrency" not in d and not any("if" in j and n != "gate" for n, j in d["jobs"].items())
            and "if" not in d["jobs"][VERDICT[name]],
            "%s, no gate block: pull_request takes no types, no concurrency, and the verdict job no if" % name)
+def header(name):
+    with open("%s/golden-%s/gate-shape.yml" % (tmp, name), encoding="utf-8") as f:
+        return f.read().split("\nname:", 1)[0]
+OFF_NOTE = "The harness, action pins and flake check jobs\n# run on a draft as on anything else."
+for name in ("node", "shards-two", "gate-cancel-node", "gate-cancel-shards-two"):
+    expect(OFF_NOTE in header(name) and "skips on a draft too" not in header(name),
+           "%s, no skip_draft_gate: the header says the harness runs on a draft" % name)
+for name in ("gate-draft-node", "gate-draft-shards-two", "gate-switches", "gate-switches-shards"):
+    expect(OFF_NOTE not in header(name) and "skips on a draft too" in header(name),
+           "%s, skip_draft_gate: the header says the harness job skips on a draft too" % name)
 for name in ("node", "shards-two"):
     for shape, d, cancel, draft in (("cancel alone", doc("gate-cancel-" + name), True, False),
                                     ("draft alone", doc("gate-draft-" + name), False, True),
@@ -733,7 +743,9 @@ for name in ("node", "shards-two"):
                "%s, %s: pull_request %s" % (name, shape, "lists opened, synchronize, reopened and ready_for_review" if draft else "takes no types"))
         expect(jobs_[verdict].get("if") == (DRAFT_IF if draft else None),
                "%s, %s: the %s job %s" % (name, shape, verdict, "skips on a draft pull request" if draft else "carries no if"))
-        expect(all("if" not in jobs_[j] for j in ("setup", "flake", "last")),
+        expect(jobs_["setup"].get("if") == jobs_[verdict].get("if"),
+               "%s, %s: the harness stand-in carries exactly the %s job's if, so the two skip together" % (name, shape, verdict))
+        expect(all("if" not in jobs_[j] for j in ("flake", "last")),
                "%s, %s: no other job carries a job-level if" % (name, shape))
         if verdict == "gate-shard":
             agg = jobs_["gate"]

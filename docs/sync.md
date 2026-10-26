@@ -86,7 +86,7 @@ described in its own rows below the profiles.
 | `shards[].profile` | string | no | that leg's toolchain, between `base` and `gate` | a key of `toolchain.profiles` other than `base` and `gate`, never a retired one; two shards may name the same. Absent, the leg installs `base` and `gate` alone, as without the key. § A toolchain per shard |
 | `gate` | object | no | — | the switches and `skip_paths` below and no other key; may be `{}`. Absent, `{}`, or both switches `false` and `skip_paths` absent or `[]`, `gate.yml` is what it was before the block existed, comments apart. § Cheaper pull request runs |
 | `gate.cancel_superseded_pr_runs` | boolean | no, default `false` | `gate.yml`'s workflow-level `concurrency` | a newer push to a pull request cancels the run it supersedes; a push to `main` is never queued, replaced or cancelled |
-| `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types` and the job-level `if` of the `make all` job (each `gate-shard` leg) | a draft pull request skips `make all`, and marking it ready for review runs it |
+| `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types`, the job-level `if` of the `make all` job (each `gate-shard` leg) and of the `harness` job, and the header's sentence on what runs on a draft | a draft pull request skips `make all` and `make harness` together, and marking it ready for review runs both |
 | `gate.skip_paths` | list of globs | no, default `[]` | the `make all` job's checkout depth, its decision step, and the condition on its toolchain and final steps | a pull request whose every changed file matches a glob skips `make all`; at most `MAX_SKIP_PATHS`, each anchored and naming no protected path: § Skipping `make all` on listed paths |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
 | `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES` and the profiles shards name, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
@@ -238,21 +238,30 @@ the legs as cancelled, a failure, on that superseded commit only.
 **`skip_draft_gate`** renders `types: [opened, synchronize, reopened,
 ready_for_review]` under `pull_request`, and one job-level `if: github.event_name
 != 'pull_request' || github.event.pull_request.draft != true` on the job that
-runs `make all`, or on each `gate-shard` leg, and on no other job: `make
-harness` stays unconditional, since the `make all` job hands the guard suites
-to it (`docs/pipeline.md` § Gate), and `action pins` and `flake check` run on a
+runs `make all`, or on each `gate-shard` leg, and the same `if` on the
+`harness` job, and on no other job: `action pins` and `flake check` run on a
 draft as on anything else.
+
+- **`make harness` skips with `make all`, never alone.** The `make all` job
+  hands the guard suites to the harness job (`docs/pipeline.md` § Gate), so a
+  harness skipped while `make all` runs would leave them unrun. Both carry one
+  `if`, for one cause, and both run again at `ready_for_review`, so nothing
+  goes unrun on a pull request that can merge. `.github/scripts/workflows.test.sh`
+  accepts that exact `if` on the harness job only when the switch is on, and
+  refuses any other `if`, a `continue-on-error` or a `needs` there, the `if`
+  without the switch, and either job skipping on a draft without the other.
 
 - **`ready_for_review` is the half that makes it safe.** A job skipped by its
   `if` reports `skipped`, which a required check reads as passing. Without that
   type, a draft marked ready with no new push would keep its skipped `make all`
   and could merge ungated; with it, marking it ready starts a run whose `make
   all` executes. A draft itself cannot merge.
-  **A residual it leaves**: the draft run's passing `make all` stays on the
-  head commit until the ready run creates its own, so never merge before that
-  run's `make all` reports (a fork pull request's run waits for approval), and
-  never re-run a run from the draft era: a re-run keeps the draft payload and
-  skips the legs again.
+  **A residual it leaves**: the draft run's passing `make all` and `make
+  harness` stay on the head commit until the ready run creates its own, since
+  a skipped job reads as passing, so never merge before that run's `make all`
+  and `make harness` report (a fork pull request's run waits for approval),
+  and never re-run a run from the draft era: a re-run keeps the draft payload
+  and skips both again.
 - **The sharded aggregator** (still named `make all`, the one required check)
   runs under `always()` either way. It reads the legs' result and a draft flag,
   `${{ github.event_name == 'pull_request' && github.event.pull_request.draft
@@ -262,7 +271,8 @@ draft as on anything else.
   skipped on a pull request that is no draft — fails. The legs share one `if`,
   so on a draft they are all skipped, and only there.
 - **Maestro drafts pull requests** in some outcomes (`docs/maestro.md`); with
-  this switch on, CI runs no `make all` on them until they are marked ready.
+  this switch on, CI runs neither `make all` nor `make harness` on them until
+  they are marked ready.
   Maestro's own gate runs the same `make all` before it publishes either way.
 
 #### Skipping `make all` on listed paths
