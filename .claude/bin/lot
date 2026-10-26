@@ -302,13 +302,22 @@ index_new_lot() {                         # index_new_lot <root> <dir>; 0 when b
     return 1
 }
 
-tree_root() {                             # tree_root <path>: its absolute path, if a working tree's root
-    local abs top
+common_dir() {                            # common_dir <dir>: its repository's git common dir, absolute
+    local c
+    c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+    (cd "$c" && pwd -P)
+}
+
+tree_root() {                             # tree_root <path>: its absolute path, if the root of a working tree of this repository
+    local abs top ours theirs
     [ -d "$1" ] || die "$1 is not a directory"
     abs=$(cd "$1" && pwd -P)
     top=$(git -C "$abs" rev-parse --show-toplevel 2>/dev/null) || die "$abs is not inside a git working tree"
     top=$(cd "$top" && pwd -P)
     [ "$top" = "$abs" ] || die "$abs is not the root of a working tree (that is $top)"
+    ours=$(common_dir "$PWD") || die "not inside a git repository"
+    theirs=$(common_dir "$abs") || die "$abs is not inside a git working tree"
+    [ "$ours" = "$theirs" ] || die "$abs is a working tree of another repository (its git dir is $theirs, this one's is $ours)"
     printf '%s' "$abs"
 }
 

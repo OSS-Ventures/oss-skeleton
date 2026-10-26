@@ -326,6 +326,7 @@ accept_allow "  …and a launcher whose name only starts with tf-apply passes" '
 for e in '*:*' '* run:*' '*tf-apply run:*' '.claude/bin/tf-* run:*' '../*:*' './*:*'; do
     refuse_allow "an inner * in a :* rule is any text: Bash($e) is refused" "Bash($e)" "Bash($e)"
 done
+accept_allow "  …and a first word with a dot, hyphen or slash passes: shell syntax is searched, not just at its start" '["Bash(git status:*)","Bash(.claude/bin/lot list:*)","Bash(docs-check:*)","Bash(./a-b.c/d:*)"]'
 accept_allow "  …and an inner * that cannot reach the launcher passes" '["Bash(git log *:*)","Bash(.claude/bin/tf-apply plan:*)","Bash(gh * view:*)"]'
 # A command runner reaches tf-apply run whatever its arguments: the first program word decides.
 for e in '/bin/bash:*' '/usr/bin/env:*' 'env -i:*' 'env FOO=1:*' 'env TF_IN_AUTOMATION=1:*' 'bash -e:*' \
@@ -334,7 +335,8 @@ for e in '/bin/bash:*' '/usr/bin/env:*' 'env -i:*' 'env FOO=1:*' 'env TF_IN_AUTO
 done
 # A wildcard or shell syntax as the first program word is refused as a class: its matching is not modelled.
 for e in '/usr/bin/*:*' '/bin/*:*' 'sudo*:*' 'su*:*' 'z*:*' '*/bash:*' '*/env:*' 'b?sh:*' '[bz]sh:*' \
-         '2>/dev/null bash:*' '(bash:*' '!:*' '{ bash:*' '<in bash:*'; do
+         '2>/dev/null bash:*' '(bash:*' '!:*' '{ bash:*' '<in bash:*' 'echo;bash:*' 'echo&bash:*' 'echo|bash:*' \
+         'echo(bash:*' 'echo$(bash:*'; do
     refuse_allow "a wildcard or shell syntax first word is refused: Bash($e)" "Bash($e)" "Bash($e)"
 done
 # Claude matches an allow against the command and its wrapper-stripped form alike, so a grant on a

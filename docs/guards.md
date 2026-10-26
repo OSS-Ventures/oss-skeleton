@@ -259,8 +259,9 @@ where an ask entry or a prompt rule outranks it, three ways:
   Its first program word, leading `NAME=value` assignments skipped, is judged as
   written. The grant is refused when that word:
   - on the Claude side, holds a glob character (`*`, `?`, `[`) — `Bash(/usr/bin/*:*)`,
-    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — or is shell syntax rather than a
-    program (`!`, `{`, `(`, `<`, `>`, a redirection such as `2>/dev/null`): the
+    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — or holds shell syntax anywhere in it
+    rather than being a program (`!`, `{`, `(`, `<`, `>`, `;`, `|`, `&`, a redirection such as
+    `2>/dev/null`, mid-word as in `echo;bash`): the
     matching of either is not modelled here, so it is refused rather than guessed;
   - is, path, quotes and case removed, a command runner. The class is a closed
     list taken from the wrapper and shell names Claude Code itself knows: the

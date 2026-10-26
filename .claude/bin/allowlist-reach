@@ -163,7 +163,7 @@ def program_reach(words, claude):
     word = bare(words[i])
     if claude and GLOB.search(word):
         return "every program through %r, a wildcard first word" % word
-    if claude and SHELL_SYNTAX.match(word):
+    if claude and SHELL_SYNTAX.search(word):
         return "every program through %r, shell syntax whose matching is not modelled" % word
     name = word.rsplit("/", 1)[-1].lower()
     if name in SHELLS and i + 1 < len(words) and fixed_script(words[i + 1]):
