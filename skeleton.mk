@@ -195,6 +195,9 @@ DOCTOR_CODEGRAPH = [ -d .codegraph ] || echo "· codegraph init not run — pipe
 DOCTOR_TERRAFORM = .claude/bin/tf-apply check >/dev/null 2>&1 || echo "· terraform or a sha256 tool missing — § Applying cannot run here";
 DOCTOR_FLAKE = [ -z "$(FLAKE_PROBLEM)" ] || echo "· flake check: $(FLAKE_PROBLEM) — CI's flake check skips until it is";
 DOCTOR_ECC = [ -d "$$HOME/.claude/rules/ecc" ] || echo "· ECC not installed — recommended, AGENTS.md § Install ECC";
+# A signed docs_check derogation in .skeleton/project.json, named while it holds;
+# one that does not read is docs-check's to fail, so doctor says nothing of it.
+DOCTOR_DOCS_CEILINGS = docs_notice=$$(python3 -I .skeleton/render_docs.py --notice .skeleton/project.json 2>/dev/null) || docs_notice=; [ -z "$$docs_notice" ] || echo "· $$docs_notice";
 # A selection that reads but does not hold together — a missing dependency, a
 # revision ahead of the catalogue — is a ✗ with features check's last line.
 DOCTOR_FEATURES = python3 -I $(FEATURES_CLI) check >/dev/null 2>&1 || { echo "✗ module selection: $$(python3 -I $(FEATURES_CLI) check 2>&1 | tail -1)"; fail=1; };
@@ -231,6 +234,7 @@ doctor:
 	$(if $(call module_on,maestro),$(DOCTOR_MAESTRO_SPEC)) \
 	$(if $(call module_on,codex),$(DOCTOR_CODEX)) \
 	$(if $(FEATURES_PRESENT),$(DOCTOR_FEATURES)) \
+	$(DOCTOR_DOCS_CEILINGS) \
 	[ -z "$(UNFILLED_IN_GATE)" ] || echo "· gate targets still unfilled: $(UNFILLED_IN_GATE) — make all is red until they are"; \
 	[ -z "$(filter-out $(PARALLEL) $(FLAKE_TARGET),$(UNFILLED))" ] || echo "· unfilled outside the gate: $(filter-out $(PARALLEL) $(FLAKE_TARGET),$(UNFILLED))"; \
 	$(if $(call module_on,tdd),$(DOCTOR_FLAKE)) \

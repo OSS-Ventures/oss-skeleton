@@ -488,6 +488,53 @@ ap_add("date-not-string", AP0 + ".accepted_on: must be a string", ap(ap_entry(ac
 ap_add("list-null", "action_pins.accepted_unverifiable: must be a list",
        dict(base(), action_pins={"accepted_unverifiable": None}), dict(base(), action_pins={"accepted_unverifiable": []}))
 
+# --- docs_check: every refusal beside the nearest config that must keep validating ----
+def dc(**kw):
+    block = {"root_max": 131072, "outside_max": 98304, "reason": "a long § Project, split pending",
+             "accepted_by": "Joyd", "accepted_on": "2026-10-26"}
+    for key, value in kw.items():
+        if value is None:
+            del block[key]
+        else:
+            block[key] = value
+    return dict(base(), docs_check=block)
+def dc_add(rule, frag, bad, good):
+    add("docs-check-" + rule, frag, bad, good)
+DC_RANGE = "a derogation raises docs-check's default of"
+dc_add("not-object", "docs_check: must be an object", dict(base(), docs_check=[]), dc())
+dc_add("null", "docs_check: must be an object", dict(base(), docs_check=None), dc())
+dc_add("empty", "docs_check: `root_max` is required", dict(base(), docs_check={}), dc())
+dc_add("unknown-key", "docs_check: unknown key `block_max`", dc(block_max=48000), dc())
+for key in ("root_max", "outside_max", "reason", "accepted_by", "accepted_on"):
+    dc_add(key.replace("_", "-") + "-missing", "docs_check: `%s` is required" % key, dc(**{key: None}), dc())
+dc_add("root-zero", "docs_check.root_max: 0 is outside 32768..1048576: " + DC_RANGE, dc(root_max=0), dc(root_max=98304))
+dc_add("root-negative", "docs_check.root_max: -1 is outside 32768..1048576", dc(root_max=-1), dc(root_max=1048576))
+dc_add("root-lowers", "docs_check.root_max: 32767 is outside 32768..1048576", dc(root_max=32767, outside_max=8000),
+       dc(root_max=32768, outside_max=8000))
+dc_add("root-huge", "docs_check.root_max: 1048577 is outside 32768..1048576", dc(root_max=1048577), dc(root_max=1048576))
+dc_add("root-float", "docs_check.root_max: must be an integer", dc(root_max=131072.0), dc(root_max=131072))
+dc_add("root-bool", "docs_check.root_max: must be an integer", dc(root_max=True), dc(root_max=131072))
+dc_add("root-string", "docs_check.root_max: must be an integer", dc(root_max="131072"), dc(root_max=131072))
+dc_add("outside-lowers", "docs_check.outside_max: 7999 is outside 8000..1048576", dc(outside_max=7999), dc(outside_max=8000))
+dc_add("outside-negative", "docs_check.outside_max: -8000 is outside 8000..1048576", dc(outside_max=-8000), dc(outside_max=8001))
+dc_add("outside-bool", "docs_check.outside_max: must be an integer", dc(outside_max=False), dc(outside_max=8000))
+dc_add("outside-over-root", "docs_check.outside_max: 131073 is over `root_max` 131072",
+       dc(outside_max=131073), dc(outside_max=131072))
+dc_add("reason-empty", "docs_check.reason: must not be empty", dc(reason=""), dc(reason="x"))
+dc_add("reason-blank", "docs_check.reason: must not be blank", dc(reason="   "), dc(reason=" x "))
+dc_add("reason-tab", "docs_check.reason: control character U+0009 is refused", dc(reason="long\tproject"), dc(reason="long project"))
+dc_add("reason-newline", "docs_check.reason: control character U+000A is refused", dc(reason="long\nproject"), dc(reason="long project"))
+dc_add("reason-too-long", "docs_check.reason: is 301 characters, over the 300 allowed", dc(reason="r" * 301), dc(reason="r" * 300))
+dc_add("reason-not-string", "docs_check.reason: must be a string", dc(reason=["x"]), dc(reason="x"))
+dc_add("accepted-by-empty", "docs_check.accepted_by: must not be empty", dc(accepted_by=""), dc(accepted_by="J"))
+dc_add("accepted-by-escape", "docs_check.accepted_by: control character U+001B is refused", dc(accepted_by="Jo\x1byd"), dc(accepted_by="Joyd"))
+dc_add("accepted-by-too-long", "docs_check.accepted_by: is 101 characters, over the 100 allowed",
+       dc(accepted_by="a" * 101), dc(accepted_by="a" * 100))
+DC_DATE = "is not a date written YYYY-MM-DD"
+dc_add("date-not-real", "docs_check.accepted_on: '2026-02-30' " + DC_DATE, dc(accepted_on="2026-02-30"), dc(accepted_on="2028-02-29"))
+dc_add("date-shape", "docs_check.accepted_on: '26/10/2026' " + DC_DATE, dc(accepted_on="26/10/2026"), dc(accepted_on="2026-10-26"))
+dc_add("date-not-string", "docs_check.accepted_on: must be a string", dc(accepted_on=20261026), dc(accepted_on="2026-10-26"))
+
 # --- features: every refusal beside the nearest config that must keep validating ----
 # The slugs, their order, revs and requires come from the real catalogue: regenerate after it changes.
 CATALOGUE = json.load(open(os.path.join(root, "..", "catalogue.json"), encoding="utf-8"))["modules"]

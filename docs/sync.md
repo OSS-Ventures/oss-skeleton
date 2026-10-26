@@ -35,7 +35,7 @@ Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 `base`, required, and `gate`, optional, each a list of typed steps, a `run` list
 of shell lines or a `uses` action pinned by SHA with its tag — and optional
 keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches
-(§ Cheaper pull request runs), and the `preview`, `action_pins` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
+(§ Cheaper pull request runs), and the `preview`, `action_pins`, `docs_check` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -46,7 +46,7 @@ the config the workflow is rendered from.
 Schema v1 also carried the retired agent lane's keys: the `implementer`,
 `opencode` and `referee` profiles and `command_permissions`. The renderer
 refuses a v1 file (`version` 1 is the retired lane's schema) and a v2 file
-(`version` 2 predates `runs_on`, `shards`, `gate`, `preview` and `action_pins`), and the sync migrates both
+(`version` 2 predates `runs_on`, `shards`, `gate`, `preview`, `action_pins` and `docs_check`), and the sync migrates both
 instead of leaving that to the project:
 
 - **What it strips** is exactly those four keys, whatever they hold, and it sets
@@ -54,7 +54,7 @@ instead of leaving that to the project:
   validate as v3, so a malformed `base` or `gate` is refused, and a v1 `final`
   or `fallback` profile or an unknown key still is. A v2 file loses nothing:
   only `version` becomes 3.
-- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview` or `action_pins` is refused**, since those
+- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview`, `action_pins` or `docs_check` is refused**, since those
   keys exist only from v3: set `version` to 3 by hand to use them.
 - **It is shown, never silent.** The rewrite is a generated write like the
   merged settings: it is made before the first write, refused through a symlink,
@@ -100,6 +100,7 @@ described in its own rows below the profiles.
 | a step: `name` | non-empty string | no | `name:` | either kind of step |
 | `preview` | object | no | nothing: read by the preview workflows from the default branch | per-PR previews; `.skeleton/render_preview.py` validates it and refuses an unknown key at every level. Its fields, bounds and the cpu/memory table are in `docs/previews.md` § The `preview` block, the one place they are written |
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
+| `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 8000) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank; `accepted_on` a real `YYYY-MM-DD`. All five or no block; any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
 
 A step is a run step or a uses step, never both, and `RUN_STEP_KEYS` and
 `USES_STEP_KEYS` are the only keys either accepts. `FORBIDDEN_STEP_KEYS` (`env`,
@@ -246,6 +247,39 @@ place: a plain `uses: owner/repo@<tag>` line becomes `…@<sha> # <tag>`. Tags
 only — a branch is refused — and a flow-style or quoted line, or one whose
 comment mentions `uses`, is left for you to pin by hand. It exits non-zero while
 anything stays unpinned or unchecked.
+
+### Raising the `AGENTS.md` ceilings
+
+`docs-check` holds `AGENTS.md` to three byte budgets (`docs/instructions.md`
+§ Who reads `AGENTS.md`, and why it stays lean). A project whose own § Project
+cannot fit `OUTSIDE_MAX`, or whose whole file cannot fit `ROOT_MAX`, raises
+those two in `.skeleton/project.json`:
+
+```json
+"docs_check": {"root_max": 131072, "outside_max": 98304,
+               "reason": "<why it cannot shrink yet>", "accepted_by": "<who>", "accepted_on": "YYYY-MM-DD"}
+```
+
+- **It is the human's to accept**, like an unverifiable action org: `accepted_by`
+  is an assertion, and the reviewed commit that adds the block is the evidence.
+  An agent never adds or raises one to make the gate pass.
+- **It only raises.** `BLOCK_MAX`, the skeleton's own block, is never derogated,
+  and a value under the default is refused, so a derogation cannot lower a
+  ceiling either.
+- **Codex truncates past `project_doc_max_bytes`** (32768 unless
+  `.codex/config.toml` raises it), dropping the tail of the file silently.
+  `docs-check` fails a `root_max` above it, so raise `project_doc_max_bytes` to
+  at least `root_max` in the same commit. Every agent still pays for the bytes
+  in every session.
+- **It is never silent.** Every `docs-check` message that uses a raised ceiling
+  names the derogation, its values, reason, who and when, and so does its passing
+  line; `make doctor` prints it as a `·` line.
+- **A block that does not validate fails `docs-check`**, and the defaults hold
+  under it: a bad derogation neither passes nor lowers anything. So does a
+  `project.json` that does not parse.
+- **The sync's budget lines** (§ What a sync says) measure against the defaults
+  it reads from `docs-check`, so a derogated project still sees them;
+  `docs-check` is the judge.
 
 ### What `make skeleton-render` writes
 

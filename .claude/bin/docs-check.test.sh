@@ -193,6 +193,68 @@ tree passline "$SCRIPT" 'short' 'readme'
 check "the passing line reports all three budgets" \
     bash -c "bash '$TMP/passline/.claude/bin/docs-check' | grep -q 'block 0/24000, outside .*/8000, root .*/32768 bytes'"
 
+echo "docs-check AGENTS.md budgets, derogated (docs_check in .skeleton/project.json):"
+SKEL="$(cd "$HERE/../.." && pwd)/.skeleton"
+# derog <name> <docs_check json, or empty for none>: the tree <name> gets the
+# real reader (render and its siblings) and a project.json carrying the block.
+derog() {
+    mkdir -p "$TMP/$1/.skeleton"
+    cp "$SKEL/render" "$SKEL"/render_*.py "$TMP/$1/.skeleton/"
+    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}%s}\n' "${2:+, \"docs_check\": $2}" > "$TMP/$1/.skeleton/project.json"
+}
+codexmax() { mkdir -p "$TMP/$1/.codex" && printf 'project_doc_max_bytes = %s\n' "$2" > "$TMP/$1/.codex/config.toml"; }
+dcj() {  # <root_max> <outside_max>: a valid docs_check block
+    printf '{"root_max": %s, "outside_max": %s, "reason": "long project", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}' "$1" "$2"
+}
+NOTICE65='docs-check ceilings raised: root 65536, outside 40000 — long project (Joyd, 2026-10-26)'
+tree dcoutok "$SCRIPT" 'short' 'readme'; derog dcoutok "$(dcj 65536 40000)"; codexmax dcoutok 65536; fill dcoutok 40000
+check "a derogation raises OUTSIDE_MAX: 40000 bytes outside the markers pass under outside_max 40000" passes dcoutok
+check "…and the passing line reports the raised ceilings and names the derogation" \
+    bash -c "bash '$TMP/dcoutok/.claude/bin/docs-check' | grep -qF 'outside 40000/40000, root 40000/65536 bytes; derogated: $NOTICE65'"
+tree dcoutover "$SCRIPT" 'short' 'readme'; derog dcoutover "$(dcj 65536 40000)"; codexmax dcoutover 65536; fill dcoutover 40001
+check "…one byte over the raised OUTSIDE_MAX fails, naming it" \
+    fails dcoutover "40001 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 40000"
+check "…and names it as derogated: value, reason, who and when" fails dcoutover "OUTSIDE_MAX is derogated: $NOTICE65"
+padblock dcrootok 20000; derog dcrootok "$(dcj 40000 30000)"; codexmax dcrootok 40000; fill dcrootok 40000
+check "a derogation raises ROOT_MAX: a 40000-byte root (block 20000) passes under root_max 40000" passes dcrootok
+padblock dcrootover 20000; derog dcrootover "$(dcj 40000 30000)"; codexmax dcrootover 40000; fill dcrootover 40001
+check "…one byte over the raised ROOT_MAX fails, naming it and the derogation" \
+    fails dcrootover "the root AGENTS.md is 40001 bytes as a project holds it, over the ROOT_MAX budget of 40000"
+check "…naming it as derogated" fails dcrootover "ROOT_MAX is derogated: docs-check ceilings raised: root 40000, outside 30000"
+padblock dcblock 24001; derog dcblock "$(dcj 1048576 1048576)"; codexmax dcblock 1048576
+check "a derogation never raises BLOCK_MAX: a 24001-byte block still fails at 24000" \
+    fails dcblock "the skeleton block is 24001 bytes, over the BLOCK_MAX budget of 24000"
+padblock dcblockok 24000; derog dcblockok "$(dcj 1048576 1048576)"; codexmax dcblockok 1048576
+check "…while a 24000-byte block beside the same derogation passes (must remain allowed)" passes dcblockok
+tree dccodex "$SCRIPT" 'short' 'readme'; derog dccodex "$(dcj 65536 40000)"
+check "a root_max past Codex's default project_doc_max_bytes fails, naming both numbers" \
+    fails dccodex "raises ROOT_MAX to 65536, past the 32768 bytes Codex reads of AGENTS.md"
+check "…and says to raise project_doc_max_bytes too" fails dccodex "Raise project_doc_max_bytes in .codex/config.toml to at least 65536 too"
+tree dccodexlow "$SCRIPT" 'short' 'readme'; derog dccodexlow "$(dcj 65536 40000)"; codexmax dccodexlow 65535
+check "…and so does one a byte past a raised project_doc_max_bytes" \
+    fails dccodexlow "raises ROOT_MAX to 65536, past the 65535 bytes Codex reads"
+tree dccodexok "$SCRIPT" 'short' 'readme'; derog dccodexok "$(dcj 65536 40000)"; codexmax dccodexok 65536
+check "…while project_doc_max_bytes equal to root_max passes (must remain allowed)" passes dccodexok
+tree dcbad "$SCRIPT" 'short' 'readme'; derog dcbad "$(dcj 1000 8000)"
+check "an invalid derogation fails, naming the refusal" \
+    fails dcbad "the docs_check derogation in .skeleton/project.json cannot be read, so the default ceilings hold"
+check "…with the JSON path the reader refused" fails dcbad "docs_check.root_max: 1000 is outside 32768..1048576"
+tree dcbadover "$SCRIPT" 'short' 'readme'; derog dcbadover "$(printf '{"root_max": 65536, "outside_max": 40000}')"; codexmax dcbadover 65536; fill dcbadover 8001
+check "…and the defaults hold under it: 8001 bytes outside still fail at 8000" \
+    fails dcbadover "8001 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 8000"
+tree dcbroken "$SCRIPT" 'short' 'readme'; derog dcbroken ''; printf '{"version": 3,\n' > "$TMP/dcbroken/.skeleton/project.json"
+check "a project.json that does not parse fails docs-check" fails dcbroken "invalid JSON"
+tree dcnoreader "$SCRIPT" 'short' 'readme'; derog dcnoreader "$(dcj 65536 40000)"; rm "$TMP/dcnoreader/.skeleton/render_docs.py"
+check "a project.json with no reader beside it fails rather than skip the derogation" \
+    fails dcnoreader "the docs_check derogation in .skeleton/project.json cannot be read"
+tree dcnone "$SCRIPT" 'short' 'readme'; derog dcnone ''; fill dcnone 8001
+tree dcnofile "$SCRIPT" 'short' 'readme'; fill dcnofile 8001
+check "no derogation: a project.json without docs_check prints what no project.json does, byte for byte" \
+    bash -c "a=\$(bash '$TMP/dcnone/.claude/bin/docs-check' 2>&1); b=\$(bash '$TMP/dcnofile/.claude/bin/docs-check' 2>&1); [ \"\$a\" = \"\$b\" ] && grep -qF 'over the OUTSIDE_MAX budget of 8000' <<<\"\$a\" && ! grep -q derogat <<<\"\$a\""
+tree dcnonepass "$SCRIPT" 'short' 'readme'; derog dcnonepass ''
+check "…and its passing line says nothing of a derogation" \
+    bash -c "bash '$TMP/dcnonepass/.claude/bin/docs-check' | grep -q 'block 0/24000, outside .*/8000, root .*/32768 bytes\$'"
+
 echo "docs-check wider scan:"
 tree rulesdangling "$SCRIPT" "$HEADINGS" 'plain'
 mkdir -p "$TMP/rulesdangling/.claude/rules" && printf 'See § Nowhere rules.\n' > "$TMP/rulesdangling/.claude/rules/r.md"

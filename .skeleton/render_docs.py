@@ -1,0 +1,178 @@
+"""The optional `docs_check` block of .skeleton/project.json: validated, never rendered.
+
+    "docs_check": {"root_max": <int>, "outside_max": <int>,
+                   "reason": "<why>", "accepted_by": "<who>", "accepted_on": "YYYY-MM-DD"}
+
+A signed derogation from two of .claude/bin/docs-check's AGENTS.md budgets:
+ROOT_MAX, the whole root file, and OUTSIDE_MAX, the bytes outside the skeleton
+markers. BLOCK_MAX, the skeleton's own block, is never derogated. Every key is
+required once the block is present, and no other is accepted. Each ceiling is an
+integer (a boolean or a float is refused) from its docs-check default up to
+CEILING_LIMIT, since a derogation raises a ceiling and never lowers one, and
+`outside_max` is at most `root_max`, the outside being part of the root.
+`reason` and `accepted_by` are non-blank text of at most REASON_MAX and
+ACCEPTED_BY_MAX characters, through render's `check_text`; `accepted_on` is a
+real date. Schema v3 only.
+
+DEFAULT_ROOT_MAX and DEFAULT_OUTSIDE_MAX mirror ROOT_MAX and OUTSIDE_MAX in
+.claude/bin/docs-check, which owns them; its test pins the two equal.
+
+The one validator of the block, and its one reader. `.skeleton/render` loads this
+module from its own directory and hands over its shared helpers through `bind`.
+docs-check and `make doctor` run it on its own:
+
+    python3 -I .skeleton/render_docs.py --limits <project.json>
+    python3 -I .skeleton/render_docs.py --notice <project.json>
+
+`--limits` prints `ROOT_MAX=<n> OUTSIDE_MAX=<n>`, the defaults when there is no
+block; `--notice` prints the one line naming the derogation, and nothing when
+there is none. An absent file is no block. A file that does not parse, a block
+that does not validate, and a block in a file whose `version` is not 3 exit 2,
+the problem on stderr and nothing on stdout.
+"""
+import argparse
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sys
+
+_fail = _check_text = _require_object = _refuse_unknown = None
+
+
+def bind(host):
+    """Take the renderer's shared helpers; called once, before `validate_docs_check`."""
+    global _fail, _check_text, _require_object, _refuse_unknown
+    _fail = host["_fail"]
+    _check_text = host["check_text"]
+    _require_object = host["_require_object"]
+    _refuse_unknown = host["_refuse_unknown"]
+
+
+BLOCK = "docs_check"
+BLOCK_KEYS = ("root_max", "outside_max", "reason", "accepted_by", "accepted_on")
+DEFAULT_ROOT_MAX = 32768
+DEFAULT_OUTSIDE_MAX = 8000
+# One mebibyte: far past any AGENTS.md worth loading, small enough that a typo is caught.
+CEILING_LIMIT = 1048576
+REASON_MAX = 300
+ACCEPTED_BY_MAX = 100
+DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+REQUIRED_VERSION = 3
+EXIT_OK, EXIT_ERROR = 0, 2
+
+
+def _ceiling(value, floor, path, where):
+    if type(value) is not int:
+        _fail(path, where, "must be an integer")
+    if not floor <= value <= CEILING_LIMIT:
+        _fail(path, where, "%d is outside %d..%d: a derogation raises docs-check's default of %d, never lowers it"
+              % (value, floor, CEILING_LIMIT, floor))
+    return value
+
+
+def _words(value, limit, path, where):
+    _check_text(value, path, where, allow_empty=False)
+    if not value.strip():
+        _fail(path, where, "must not be blank")
+    if len(value) > limit:
+        _fail(path, where, "is %d characters, over the %d allowed" % (len(value), limit))
+    return value
+
+
+def _date(value, path, where):
+    _check_text(value, path, where)
+    try:
+        if not DATE_RE.fullmatch(value):
+            raise ValueError
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        _fail(path, where, "%r is not a date written YYYY-MM-DD" % value)
+    return value
+
+
+def validate_docs_check(block, path):
+    """The block, validated; returns {root_max, outside_max, reason, accepted_by, accepted_on}."""
+    _require_object(block, path, BLOCK)
+    _refuse_unknown(block, BLOCK_KEYS, path, BLOCK)
+    for key in BLOCK_KEYS:
+        if key not in block:
+            _fail(path, BLOCK, "`%s` is required: a derogation names both ceilings, why, who and when" % key)
+    root_max = _ceiling(block["root_max"], DEFAULT_ROOT_MAX, path, BLOCK + ".root_max")
+    outside_max = _ceiling(block["outside_max"], DEFAULT_OUTSIDE_MAX, path, BLOCK + ".outside_max")
+    if outside_max > root_max:
+        _fail(path, BLOCK + ".outside_max", "%d is over `root_max` %d: the bytes outside the markers are part "
+                                            "of the root file" % (outside_max, root_max))
+    return {"root_max": root_max, "outside_max": outside_max,
+            "reason": _words(block["reason"], REASON_MAX, path, BLOCK + ".reason"),
+            "accepted_by": _words(block["accepted_by"], ACCEPTED_BY_MAX, path, BLOCK + ".accepted_by"),
+            "accepted_on": _date(block["accepted_on"], path, BLOCK + ".accepted_on")}
+
+
+def _load_render():
+    """`.skeleton/render` beside this file, loaded by path, as it loads this module."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render")
+    loader = importlib.machinery.SourceFileLoader("skeleton_render", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = keep
+    return module
+
+
+def derogation(render, path):
+    """The validated block of project.json at `path`, or None when the file or the block is absent.
+
+    Raises render.RenderError naming the file, the JSON path and the rule."""
+    if not os.path.lexists(path):
+        return None
+    data = render.read_config(path)[1]
+    _require_object(data, path, "(top level)")
+    if BLOCK not in data:
+        return None
+    version = data.get("version")
+    if type(version) is not int or version != REQUIRED_VERSION:
+        _fail(path, BLOCK, "`%s` needs `version` %d, and this file is version %s: run the skeleton's "
+                           "`.skeleton/sync` first" % (BLOCK, REQUIRED_VERSION, json.dumps(version)))
+    return validate_docs_check(data[BLOCK], path)
+
+
+def limits_line(found):
+    if found is None:
+        return "ROOT_MAX=%d OUTSIDE_MAX=%d" % (DEFAULT_ROOT_MAX, DEFAULT_OUTSIDE_MAX)
+    return "ROOT_MAX=%d OUTSIDE_MAX=%d" % (found["root_max"], found["outside_max"])
+
+
+def notice_line(found):
+    if found is None:
+        return None
+    return "docs-check ceilings raised: root %d, outside %d — %s (%s, %s)" % (
+        found["root_max"], found["outside_max"], found["reason"], found["accepted_by"], found["accepted_on"])
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="render_docs", description="Read project.json's docs_check derogation.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--limits", metavar="PROJECT_JSON")
+    mode.add_argument("--notice", metavar="PROJECT_JSON")
+    args = parser.parse_args(argv)
+    render = _load_render()
+    bind(vars(render))
+    try:
+        found = derogation(render, args.limits or args.notice)
+    except render.RenderError as err:
+        print("render_docs: %s" % err, file=sys.stderr)
+        return EXIT_ERROR
+    if args.limits:
+        print(limits_line(found))
+    elif found is not None:
+        print(notice_line(found))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
