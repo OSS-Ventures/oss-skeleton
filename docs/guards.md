@@ -245,38 +245,55 @@ other than `plan` or `check`**. Each `permissions.allow` entry of
 and each `decision = "allow"` rule of the Codex rules, is judged on its own, even
 where an ask entry or a prompt rule outranks it, three ways:
 
-- **A command runner is refused as a class**, whatever its arguments: a grant
-  whose first program word (leading `NAME=value` assignments skipped, its path,
-  quotes and case removed) is `bash`, `sh`, `zsh`, `dash`, `ksh`, `csh`, `tcsh`,
-  `fish`, `env`, `exec`, `sudo`, `doas`, `su`, `xargs`, `nohup`, `time`, `nice`,
-  `timeout`, `stdbuf`, `command`, `builtin`, `eval`, `source`, `.` or `busybox`.
-  A runner reaches `tf-apply run` through arguments no list can close
-  (`env -i`, `bash -e`, `/bin/bash`, `bash -c "<one string>"`), so
-  `Bash(bash:*)`, `Bash(env FOO=1:*)` or a Codex `["/bin/bash"]` is refused,
-  and so is `bash <path> plan`.
+- **A grant that reaches every program is refused as a class**, whatever follows.
+  Its first program word is found by skipping leading `NAME=value` assignments
+  and, on the Claude side, the wrappers Claude strips before matching
+  (`timeout`, `time`, `nice`, `nohup`, `stdbuf`, with their options): the
+  command behind them is what is judged, so `timeout 60 make test` passes and
+  `timeout 60 bash` does not. Codex strips nothing, so for it those five are
+  runners like the rest. Then the grant is refused when that word:
+  - on the Claude side, holds a glob character (`*`, `?`, `[`) — `Bash(/usr/bin/*:*)`,
+    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — or is shell syntax rather than a
+    program (`!`, `{`, `(`, `<`, `>`, a redirection such as `2>/dev/null`): the
+    matching of either is not modelled here, so it is refused rather than guessed;
+  - is, path, quotes and case removed, a command runner: `env`, `exec`, `sudo`,
+    `doas`, `su`, `xargs`, `eval`, `source`, `.`, `busybox`, `command`,
+    `builtin`, `csh`, `tcsh`, `fish`, and the shells `bash`, `sh`, `zsh`, `dash`
+    and `ksh`. A runner reaches `tf-apply run` through arguments no list can
+    close (`env -i`, `bash -e`, `/bin/bash`, `bash -c "<one string>"`).
+  A shell followed by a fixed script — a literal word, no glob, no leading `-`,
+  no assignment, not the launcher — runs that one script and passes, with or
+  without a trailing `:*`: `Bash(bash scripts/test.sh:*)`, a Codex
+  `["bash", "scripts/test.sh"]`. That is the same standing as `python3 <script>`
+  in the bound below. `bash:*`, `bash -c:*`, `bash --:*` and `bash <launcher> plan`
+  stay refused, and so does every other runner whatever follows it.
 - **The entry is read word by word**, quotes, backslash escapes and case undone
-  (a case-insensitive file system runs `TF-APPLY`): a word ending in `tf-apply`
-  — the launcher at any spelling, another checkout's absolute path included —
-  must be followed by `plan` or `check`. An entry that mentions `tf-apply` and
-  cannot be split into words is refused.
+  (a case-insensitive file system runs `TF-APPLY`): a word whose last path
+  component is `tf-apply` — the launcher at any spelling, another checkout's
+  absolute path included, but not `scripts/mytf-apply` — must be followed by
+  `plan` or `check`. An entry that mentions `tf-apply` and cannot be split into
+  words is refused.
 - **Against candidate commands** — the launcher as `.claude/bin/tf-apply`, `./`,
   every `../` level up to ten and those the tree's Terraform directories need,
   and the absolute path `tf-apply plan` prints, each bare and behind `bash`, `sh`
   and `env`, in modes `run`, `apply` and none — with the same matcher the ask
   half uses (`:*` a prefix at a word boundary, every other `*`, one inside a `:*`
-  rule included, any text; Codex's argv prefixes). That catches a wildcard:
-  `Bash(*)`, `Bash(*:*)`, `Bash(* run:*)` or `Bash(../*)` is refused.
+  rule included, any text; Codex's argv prefixes). That catches a wildcard later
+  in the entry: `Bash(* run:*)` or `Bash(../*)` is refused.
 
-The skeleton's own grants, ordinary programs (`git`, `make`, `npm`, …) and a
-`tf-apply plan` or `check` allow without a runner pass. Where `codex` is
-installed, `codex execpolicy check` must find an allow rule reaching the same
-candidates. A project needs no local guard of its own for this.
+The skeleton's own grants, ordinary programs (`git`, `make`, `npm`, …), a shell
+before a fixed script, and a `tf-apply plan` or `check` allow without a runner
+pass. Where `codex` is installed, `codex execpolicy check` must find an allow
+rule reaching the same candidates. A project needs no local guard of its own for
+this.
 
 Its bound: an interpreter or build tool that runs whatever program it is handed —
-`python`, `perl`, `ruby`, `node`, `make`, `npm`, a script of the project's — is
-not a runner of the class above, so a grant on one is not read as reaching
-`tf-apply`: refusing it would refuse `python3 -m pytest` and every build. Nor is
-a grant at user or managed level read.
+`python`, `perl`, `ruby`, `node`, `make`, `npm`, a script of the project's, the
+fixed script a shell grant names — is not a runner of the class above, so a grant
+on one is not read as reaching `tf-apply`: refusing it would refuse
+`python3 -m pytest` and every build. On the Claude side a grant on a stripped
+wrapper alone (`Bash(timeout:*)`) is judged by the command behind it, which it
+does not name, so it passes. Nor is a grant at user or managed level read.
 
 **What it does not cover**, by design, because no permission rule can:
 

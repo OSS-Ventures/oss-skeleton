@@ -114,8 +114,9 @@ for line in sys.stdin:
 # The allow half: no allow grant may reach tf-apply in a mode other than plan or check.
 # Each Claude allow entry and each Codex allow rule is judged on its own, an ask entry
 # or prompt rule that outranks it notwithstanding, three ways: a grant whose first
-# program word is a command runner (RUNNERS) is refused whatever follows, since a
-# runner reaches `tf-apply run` through arguments no list can close; a grant is read
+# program word is a command runner (RUNNERS; a shell before a fixed script excepted),
+# a glob or shell syntax is refused whatever follows (program_reach), since it reaches
+# `tf-apply run` through arguments no list can close; a grant is read
 # token by token (quotes, backslashes and case undone), so a launcher path at any
 # spelling, another checkout's absolute one included, must be followed by plan or
 # check; and it is matched against candidate commands (every spelling below, bare and
@@ -128,18 +129,46 @@ EVAL_ALLOW="$PY_CLAUDE_RULE$PY_LOAD_RULES"'
 import json, os, re, shlex, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 LAUNCHER = ".claude/bin/tf-apply"
-IS_LAUNCHER = re.compile(r"tf-apply\Z", re.I)
-RUNNERS = {"bash", "sh", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "env", "exec", "sudo",
-           "doas", "su", "xargs", "nohup", "time", "nice", "timeout", "stdbuf", "command",
-           "builtin", "eval", "source", ".", "busybox"}
+IS_LAUNCHER = re.compile(r"(^|/)tf-apply\Z", re.I)
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+RUNNERS = SHELLS | {"csh", "tcsh", "fish", "env", "exec", "sudo", "doas", "su", "xargs",
+                    "command", "builtin", "eval", "source", ".", "busybox"}
+# Claude strips these before matching, so it judges the command behind them; Codex
+# strips nothing, so for it they are runners like the rest.
+STRIPPED = {"timeout", "time", "nice", "nohup", "stdbuf"}
+STRIPPED_ARG = re.compile(r"-|\d+(\.\d+)?[smhd]?\Z")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-def runner(words):
-    """The command runner a grant starts with, its leading assignments skipped, or None."""
-    for word in words:
-        if not ASSIGNMENT.match(word):
-            name = word[:-2] if word.endswith(":*") else word
-            name = name.rsplit("/", 1)[-1].lower()
-            return name if name in RUNNERS else None
+GLOB = re.compile(r"[*?\[]")
+SHELL_SYNTAX = re.compile(r"[!{}()<>&;|]|\d+[<>]")
+def bare(word):
+    return word[:-2] if word.endswith(":*") else word
+def fixed_script(word):
+    """A shell followed by this word runs one fixed script, like python3 <script>."""
+    word = bare(word)
+    return bool(word) and not (GLOB.search(word) or word.startswith("-")
+                               or ASSIGNMENT.match(word) or IS_LAUNCHER.search(word))
+def program_reach(words, claude):
+    """Why a grant whose words are <words> reaches every program, or None: a wildcard or
+    shell syntax first program word (Claude), or a command runner not running a fixed script."""
+    i = 0
+    while i < len(words) and ASSIGNMENT.match(words[i]):
+        i += 1
+    while claude and i < len(words) and bare(words[i]).lower() in STRIPPED:
+        i += 1
+        while i < len(words) and STRIPPED_ARG.match(bare(words[i])):
+            i += 1
+    if i >= len(words):
+        return None
+    word = bare(words[i])
+    if claude and GLOB.search(word):
+        return "every program through %r, a wildcard first word" % word
+    if claude and SHELL_SYNTAX.match(word):
+        return "every program through %r, shell syntax whose matching is not modelled" % word
+    name = word.rsplit("/", 1)[-1].lower()
+    if name in SHELLS and i + 1 < len(words) and fixed_script(words[i + 1]):
+        return None
+    if name in RUNNERS or (not claude and name in STRIPPED):
+        return "everything through %r, a command runner" % name
     return None
 SAFE_MODES = ("plan", "check")
 SAFE_MODE_TOKEN = re.compile(r"(plan|check)(:\*|\*)?\Z")
@@ -166,9 +195,9 @@ def claude_reach(rule):
         if "tf-apply" in rule.lower():
             return "tf-apply, and cannot be read as words"
         tokens = rule.split(" ")
-    found = runner(tokens)
+    found = program_reach(tokens, claude=True)
     if found:
-        return "everything through %r, a command runner" % found
+        return found
     for i, token in enumerate(tokens):
         if IS_LAUNCHER.search(token[:-2] if token.endswith(":*") else token):
             mode = tokens[i + 1] if i + 1 < len(tokens) else ""
@@ -196,9 +225,11 @@ for path in sys.argv[4:]:
 def alternatives(element):
     return [element] if isinstance(element, str) else list(element)
 def codex_reach(pattern):
-    found = next(filter(None, (runner([a]) for a in alternatives(pattern[0]))), None) if pattern else None
+    script = pattern[1:2] and all(fixed_script(a) for a in alternatives(pattern[1]))
+    found = next(filter(None, (program_reach([a] + (["script"] if script else []), claude=False)
+                               for a in alternatives(pattern[0]))), None) if pattern else None
     if found:
-        return "everything through %r, a command runner" % found
+        return found
     for i, element in enumerate(pattern):
         if any(IS_LAUNCHER.search(a) for a in alternatives(element)):
             mode = alternatives(pattern[i + 1]) if i + 1 < len(pattern) else ["any"]

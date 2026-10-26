@@ -306,7 +306,7 @@ refuse_allow "an allow on the absolute launcher path tf-apply plan prints, mode 
 refuse_allow "  …and so is one on another checkout's absolute path, no candidate of this tree" "Bash($OTHER run:*)" "Bash($OTHER run:*)"
 accept_allow "  …and the same path in mode plan or check passes" "[\"Bash($ABS plan:*)\",\"Bash($ABS check:*)\"]"
 refuse_allow "an allow on bash <path> with no mode is refused" "Bash(bash ../../../.claude/bin/tf-apply:*)" "bash ../../../.claude/bin/tf-apply"
-refuse_allow "  …and so is bash <path> plan: bash is a command runner, refused whatever follows" "Bash(bash ../../../.claude/bin/tf-apply plan:*)" "command runner"
+refuse_allow "  …and so is bash <launcher> plan: a shell is accepted only before a fixed script, never the launcher" "Bash(bash ../../../.claude/bin/tf-apply plan:*)" "command runner"
 accept_allow "  …while <path> plan with no runner passes" '["Bash(../../../.claude/bin/tf-apply plan:*)"]'
 refuse_allow "an allow on ./ with no mode is refused" "Bash(./.claude/bin/tf-apply:*)" "Bash(./.claude/bin/tf-apply:*)"
 refuse_allow "an allow on env <path> run is refused" "Bash(env ../.claude/bin/tf-apply run:*)" "Bash(env ../.claude/bin/tf-apply run:*)"
@@ -321,7 +321,7 @@ refuse_allow "a bare Bash grant is refused the same way" "Bash" "Bash"
 refuse_allow "a wildcard over ../ is refused" "Bash(../*)" "Bash(../*)"
 refuse_allow "a wildcard over the root path is refused" "Bash($(absroot al)/*)" "/*)"
 refuse_allow "a bash prefix allow is refused: bash <path> run is under it" "Bash(bash:*)" "Bash(bash:*)"
-accept_allow "  …and a launcher whose name only starts with tf-apply passes" '["Bash(shellcheck .claude/bin/tf-apply.test.sh)","Bash(.claude/bin/tf-apply-lint:*)","Bash(.claude/bin/TF-APPLY.test.sh)"]'
+accept_allow "  …and a launcher whose name only starts with tf-apply passes" '["Bash(bash .claude/bin/tf-apply.test.sh)","Bash(shellcheck .claude/bin/tf-apply.test.sh)","Bash(.claude/bin/tf-apply-lint:*)","Bash(.claude/bin/TF-APPLY.test.sh)"]'
 # An inner * in a :* rule is any text, as in every other rule: these reach the absolute run line.
 for e in '*:*' '* run:*' '*tf-apply run:*' '.claude/bin/tf-* run:*' '../*:*' './*:*'; do
     refuse_allow "an inner * in a :* rule is any text: Bash($e) is refused" "Bash($e)" "Bash($e)"
@@ -332,6 +332,19 @@ for e in '/bin/bash:*' '/usr/bin/env:*' 'env -i:*' 'env FOO=1:*' 'env TF_IN_AUTO
          'bash --:*' 'bash -c:*' 'exec:*' 'zsh:*' 'dash:*' 'ksh:*' 'sudo:*' 'xargs:*' 'FOO=1 bash:*' '\"/bin/BASH\":*'; do
     refuse_allow "a command runner is refused whatever its arguments: Bash($e)" "Bash($e)" "command runner"
 done
+# A wildcard or shell syntax as the first program word is refused as a class: its matching is not modelled.
+for e in '/usr/bin/*:*' '/bin/*:*' 'sudo*:*' 'su*:*' 'z*:*' '*/bash:*' '*/env:*' 'b?sh:*' '[bz]sh:*' \
+         '2>/dev/null bash:*' '(bash:*' '!:*' '{ bash:*' '<in bash:*'; do
+    refuse_allow "a wildcard or shell syntax first word is refused: Bash($e)" "Bash($e)" "Bash($e)"
+done
+# Claude strips timeout, time, nice, nohup and stdbuf before matching: the command behind them is judged.
+refuse_allow "a shell behind a stripped wrapper is still a runner: Bash(timeout 60 bash:*)" "Bash(timeout 60 bash:*)" "command runner"
+refuse_allow "  …and so is env behind one: Bash(nice -n 5 env:*)" "Bash(nice -n 5 env:*)" "command runner"
+for e in 'bash -c:*' 'bash --:*' 'sh:*' 'bash *:*' 'bash FOO=1:*'; do
+    refuse_allow "a shell not followed by a fixed script is refused: Bash($e)" "Bash($e)" "Bash($e)"
+done
+accept_allow "a shell before a fixed script, and a program behind a stripped wrapper, pass" \
+    '["Bash(bash .githooks/protected-branches.test.sh)","Bash(bash scripts/test.sh:*)","Bash(timeout 60 make test:*)","Bash(nice -n 5 make:*)","Bash(/usr/bin/make:*)","Bash(scripts/mytf-apply run:*)","Bash(bash scripts/mytf-apply:*)"]'
 accept_allow "  …and ordinary programs, interpreters and names that only start like a runner pass" \
     '["Bash(make test:*)","Bash(npm run build:*)","Bash(git commit:*)","Bash(python3 -m pytest:*)","Bash(shellcheck:*)","Bash(envsubst:*)","Bash(bashate:*)"]'
 # The launcher read sees through quotes, backslashes and case (APFS runs TF-APPLY).
@@ -373,6 +386,10 @@ for pat in '["/bin/bash"]' '["env", "-i"]' '["bash", "-x"]' '[["make", "zsh"]]';
 done
 codex_allow cxc '[".claude/bin/TF-APPLY"]'; PATH="$NOCODEX" chk cxc --check
 verdict "a Codex allow on the launcher in another case is refused" 1 "tf-apply in mode"
+codex_allow cxn '["nohup"]'; PATH="$NOCODEX" chk cxn --check
+verdict "a Codex allow on nohup is refused: Codex strips no wrapper, so it runs whatever follows" 1 "command runner"
+codex_allow cxs '["bash", "scripts/test.sh"]'; PATH="$NOCODEX" chk cxs --check
+verdict "  …and a Codex allow on a shell before a fixed script passes" 0 "OK"
 codex_allow cxm '["make", "test"]'; PATH="$NOCODEX" chk cxm --check
 verdict "  …and a Codex allow on an ordinary program passes" 0 "OK"
 codex_allow cx4 '["../../.claude/bin/tf-apply", ["plan", "check"]]'
