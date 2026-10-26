@@ -8,7 +8,7 @@ on:
 jobs:
   # setup stands in for gate.yml's harness job.
   setup:
-    # oss-skeleton:insert harness-draft-skip
+    # oss-skeleton:insert harness-head
     # oss-skeleton:insert runs-on
     steps:
       - run: echo setup

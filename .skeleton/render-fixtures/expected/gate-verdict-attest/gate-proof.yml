@@ -1,0 +1,140 @@
+# Render fixture: the proof switches' slots, in gate.yml's job layout.
+# required check reads as green. This project turns it on, so the harness,
+# action pins and flake check jobs skip on a draft too, under the same
+# condition, and all four run again when the draft is marked ready.
+# `cancel_superseded_pr_runs` is the `concurrency` below.
+name: render fixture gate proof
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+jobs:
+  # gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,
+  # docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It
+  # reads the change, never runs it. Never a required check, and only an output of exactly `true`
+  # skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every
+  # job reading them runs (each opens its condition with always()).
+  decide:
+    name: gate decision
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A job's permissions replace the workflow's: each read below only with the switch that needs it.
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      skip_harness: ${{ steps.verdict.outputs.gated }}
+      skip_make_all: ${{ steps.verdict.outputs.gated }}
+    steps:
+      # A pull request: is its head already gated (.github/scripts/gate-verdict)? The script and
+      # what it classifies by come from the event's base commit, never from the pull request.
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: |
+            .github/scripts/gate-verdict
+            .github/scripts/harness-inputs
+            .skeleton/manifest
+            .skeleton/project.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: verdict
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bash .github/scripts/gate-verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERDICT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          VERDICT_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          VERDICT_BASE_REF: ${{ github.base_ref }}
+          VERDICT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          VERDICT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERDICT_ATTEST: "true"
+
+  harness:
+    name: make harness
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_harness != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo install
+      - run: make harness
+
+  gate:
+    name: make all
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_make_all != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+
+  # The tests a pull request adds or changes, re-run SKELETON_FLAKE_RUNS times (`make
+  # flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs
+  # is caught before it reaches main. Pull requests only, and never a required
+  # check. One job whatever the gate's shards: it runs only the changed tests.
+  # fetch-depth 2 holds the merge commit GitHub tests and its first parent, the
+  # base branch's tip, so HEAD^1 is the pull request's base. No token: it is no
+  # verdict job, so a project installing private packages skips it.
+  flake-check:
+    name: flake check
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: targets
+        name: Is the flake check filled in?
+        run: |
+          # `make flake-ready` says whether the project's `test-changed` is filled
+          # in; a project synced before it existed has none, and skips here. A
+          # project installing private packages skips too: this job never holds
+          # the token, so its install could only fail.
+          not_ready=
+          if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then
+            echo "filled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "filled=false" >> "$GITHUB_OUTPUT"
+            echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"
+
+  action-pins:
+    name: action pins
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo pins
