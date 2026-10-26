@@ -21,9 +21,10 @@
 # gate-shard leg) on a draft pull request, and lists `ready_for_review` among
 # the pull request types, so the gate runs the moment the draft is marked
 # ready: without it, a job skipped on a draft would stay skipped, which a
-# required check reads as green. The harness, action pins and flake check jobs
-# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
-# `concurrency` below.
+# required check reads as green. This project turns it on, so the harness,
+# action pins and flake check jobs skip on a draft too, under the same
+# condition, and all four run again when the draft is marked ready.
+# `cancel_superseded_pr_runs` is the `concurrency` below.
 name: gate
 
 # Least privilege, declared here rather than inherited: this file is copied into
@@ -35,8 +36,13 @@ permissions:
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # gate.skip_tested_tree: a nightly run of main, a full run once pushes skip a tested tree
+  # and nothing while that skip is not live (.github/scripts/tested-tree).
+  schedule:
+    - cron: '23 4 * * *'
 
 # No `concurrency:` unless the project sets `cancel_superseded_pr_runs`. A
 # group keeps at most one pending run and cancels any other pending one
@@ -46,6 +52,9 @@ on:
 # so no other run ever joins it, and only a pull request's runs share a group,
 # `gate-pr-<number>`, where a newer push cancels the run it supersedes. Every commit
 # on main still gets its gate.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('gate-pr-{0}{1}', github.event.pull_request.number, github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || '') || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Every checkout persists no credential: this workflow runs a pull request's
 # branch with no approval click, and a test on it could otherwise read this
@@ -53,13 +62,62 @@ on:
 # commit: a moving tag is code this run would execute holding the token,
 # chosen by whoever moves the tag.
 jobs:
+  # gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,
+  # docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It
+  # reads the change, never runs it. Never a required check, and only an output of exactly `true`
+  # skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every
+  # job reading them runs (each opens its condition with always()).
+  decide:
+    name: gate decision
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A job's permissions replace the workflow's: each read below only with the switch that needs it.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      skip_harness: ${{ steps.tested.outputs.skip }}
+      skip_make_all: ${{ steps.tested.outputs.skip_make_all }}
+      skip_pins: ${{ steps.tested.outputs.skip }}
+    steps:
+      # A push or the nightly: was this exact tree tested in full by its pull request (.github/scripts/
+      # tested-tree)? The pushed commit's own copy, which refuses a commit changing the mechanism.
+      - if: github.event_name != 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: tested
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bash .github/scripts/tested-tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SKELETON_SKIP_TESTED_TREE: ${{ vars.SKELETON_SKIP_TESTED_TREE }}
+
   harness:
     name: make harness
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_harness != 'true' }}
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+      full: ${{ steps.full.outputs.full }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full.
+      - id: tree
+        name: Which tree does this run test?
+        run: |
+          t=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || t=
+          if [[ $t =~ ^[0-9a-f]{40}$ ]]; then echo "tree=$t" >> "$GITHUB_OUTPUT"; fi
       # `make harness` reads YAML (the write boundary, the workflow suites) with
       # PyYAML, which is not in the standard library and is not something this
       # repo can assume a runner image ships. The suite fails closed without it, so the install is what
@@ -75,9 +133,16 @@ jobs:
           echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
         working-directory: ${{ runner.temp }}
       - run: make harness
+      - id: full
+        name: The harness ran in full
+        run: echo "full=true" >> "$GITHUB_OUTPUT"
 
   gate:
     name: make all
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_make_all != 'true' }}
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,6 +175,10 @@ jobs:
       # this job installs nothing for it (no PyYAML, no ruff).
       - if: steps.targets.outputs.filled == 'true'
         run: make all
+      - id: ran
+        if: steps.targets.outputs.filled == 'true'
+        name: make all ran
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
 
   # The tests a pull request adds or changes, re-run SKELETON_FLAKE_RUNS times (`make
   # flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs
@@ -120,7 +189,7 @@ jobs:
   # verdict job, so a project installing private packages skips it.
   flake-check:
     name: flake check
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -159,6 +228,8 @@ jobs:
   # so a change to .github/scripts/ is trusted only through review.
   action-pins:
     name: action pins
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_pins != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -168,3 +239,34 @@ jobs:
       - run: bash .github/scripts/verify-action-pins.sh --require-resolution
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # gate.skip_tested_tree: what this pull request run tested in full — the tree its harness checked
+  # out, and whether make all ran green on it — kept as an artifact the push to main reads back
+  # (.github/scripts/tested-tree) to skip a run that would only repeat this one. It checks nothing
+  # out and runs no code of the pull request. Never a required check: continue-on-error keeps the
+  # run's conclusion, and no record only means the push runs everything.
+  tested-tree:
+    name: tested tree
+    needs: [harness, gate, action-pins]
+    if: ${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success' && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - id: name
+        name: Name the record
+        run: |
+          [[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
+          case $RAN in 1) ;; *) RAN=0 ;; esac
+          echo "name=gate-tested-$TREE-a$RAN" >> "$GITHUB_OUTPUT"
+          echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"
+        env:
+          TREE: ${{ needs.harness.outputs.tree }}
+          RAN: ${{ needs.gate.result == 'success' && needs.gate.outputs.ran == 'true' && '1' || '0' }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: ${{ runner.temp }}/gate-tested-tree.txt
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
