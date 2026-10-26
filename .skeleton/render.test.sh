@@ -672,9 +672,10 @@ for name, verdict, globs in (("gate-skip-paths", "gate", "docs/** README.md CHAN
     expect(st[0].get("with") == {"persist-credentials": False, "fetch-depth": 2},
            "%s: the %s checkout fetches depth 2, the merge commit and both its parents" % (name, verdict))
     expect(st[1].get("id") == "skip" and set(st[1]) == {"id", "name", "env", "run"}
-           and st[1]["env"] == {"SKELETON_EVENT_NAME": "${{ github.event_name }}", "SKELETON_SKIP_PATHS": globs}
+           and st[1]["env"] == {"SKELETON_EVENT_NAME": "${{ github.event_name }}", "SKELETON_BASE_REF": "${{ github.base_ref }}",
+                                "SKELETON_DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}", "SKELETON_SKIP_PATHS": globs}
            and "${{" not in st[1]["run"],
-           "%s: the decision step follows the checkout, reads the event and the globs through env alone, and carries no if" % name)
+           "%s: the decision step follows the checkout, reads the event, the base, the default branch and the globs through env alone, and carries no if" % name)
     expect(st[2].get("id") == "targets" and len(st) > 3 and all(s.get("if") == SKIP_READY for s in st[3:]),
            "%s: every toolchain step and the final run carry the readiness and skip_paths condition" % name)
     expect(all(s.get("if") == READY for s in j["flake"]["steps"] if "if" in s)

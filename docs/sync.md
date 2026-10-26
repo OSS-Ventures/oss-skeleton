@@ -229,6 +229,22 @@ a repeat, and any glob naming a path that always runs the gate.
 and never configurable:
 
 - **A push.** The decision skips on `pull_request` alone; `main` always gates.
+- **A pull request whose base is not the default branch.** The verdict
+  depends on the base, and changing a pull request's base (an `edited` event)
+  starts no run of this workflow, so a docs-only pull request skipped against
+  another branch would keep its passing check once retargeted to `main`. The
+  decision compares `github.base_ref` with the repository's default branch,
+  both through `env`, as exact strings; either empty or the two unequal runs
+  the gate. A pull request opened against another base therefore always runs
+  the full gate, and its check holds wherever it is retargeted. No `edited`
+  trigger was added: it would re-run every job, the harness included, on
+  every title edit.
+- **A path holding a byte outside printable ASCII** (0x20 to 0x7e): a
+  non-ASCII letter, a newline, any control byte. A case-insensitive file system
+  folds more than ASCII, so `docs/MaKefile` spelled with the Kelvin sign
+  (U+212A) lands on `docs/Makefile` there, and the protected check, which folds
+  ASCII only, cannot see it. Such a path is never skippable, whatever glob it
+  matches.
 - **A protected path**: `.github/`, `.skeleton/`, `.maestro.yml`, and any
   `Makefile`, `GNUmakefile` or `*.mk` at any depth, matched case-insensitively.
   The renderer refuses a glob naming one, and the decision step treats a
@@ -240,7 +256,8 @@ and never configurable:
   the checkout, before any of the pull request's code. It lists the changed
   files itself, from `git diff` of the merge commit against its first parent,
   renames split into both paths and names NUL-separated, never from the event;
-  the event name and the globs reach it through its `env`. The job's other
+  the event name, the base, the default branch and the globs reach it through
+  its `env`. The job's other
   steps are skipped only on an output of exactly `skip=true`. An empty diff, a
   checkout that is not a merge commit with both parents fetched, a failed `git`
   or no usable glob writes `skip=false`.
@@ -257,7 +274,10 @@ paths, so moving a file from `src/` into `docs/` runs the gate.
   its run executes `make all`.
   **A residual it leaves**: the passing check stays on the commit it ran for
   until the next run reports, so never merge before the latest push's `make
-  all` reports. And a glob is a claim: a file the gate reads (a doc a test
+  all` reports. The base rule narrows retargeting, it does not close it: the
+  check belongs to the head commit, so a pull request into the default branch
+  that is skipped, retargeted to another branch and back keeps the same
+  passing check with no new run. And a glob is a claim: a file the gate reads (a doc a test
   parses, a config kept under `docs/`) does not belong in the list.
 - **With shards**, every leg makes the same decision on the same merge commit,
   so all skip or all run, and the aggregator sees `success` either way.

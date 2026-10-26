@@ -66,7 +66,9 @@ SKIP_STEP_NAME = "Does this pull request change only gate.skip_paths?"
 # that wrote nothing leaves every step to run.
 SKIP_CONDITION = " && steps.%s.outputs.skip != 'true'" % SKIP_STEP_ID
 # The decision, run before any of the pull request's code (only the checkout precedes it). It reads the event
-# and the globs from env, and lists the changed files itself, from the merge commit GitHub checks out against
+# name, the base, the default branch and the globs from env, skips only into the default branch (a retarget
+# starts no run) and never over a path with a byte outside printable ASCII (a case-insensitive file system
+# folds more than ASCII onto a protected name), and lists the changed files itself, from the merge commit GitHub checks out against
 # its first parent, the base branch's tip. Every path but one proven skip writes skip=false and runs the gate;
 # a changed file's name reaches only the log, quoted, never an output or the summary.
 SKIP_DECISION_SCRIPT = r'''# Fail closed: make all is skipped only when every file this pull request changes
@@ -113,6 +115,8 @@ done
 changed=$RUNNER_TEMP/skeleton-skip-paths-changed
 if [ "$SKELETON_EVENT_NAME" != pull_request ]; then
   why="a $SKELETON_EVENT_NAME run always runs it"
+elif [ -z "$SKELETON_BASE_REF" ] || [ "$SKELETON_BASE_REF" != "$SKELETON_DEFAULT_BRANCH" ]; then
+  why="the pull request's base is not the default branch, and retargeting it later runs nothing"
 elif [ "${#regexes[@]}" -eq 0 ]; then
   why="gate.skip_paths holds no usable glob"
 elif ! git rev-parse --quiet --verify 'HEAD^1^{commit}' >/dev/null 2>&1 ||
@@ -123,6 +127,12 @@ elif ! git diff --no-renames --no-ext-diff --no-textconv --name-only -z 'HEAD^1'
 else
   while IFS= read -r -d '' path; do
     count=$((count + 1))
+    case $path in
+      *[![:print:]]*)
+        why="a changed path holds a byte outside printable ASCII, which a case-insensitive file system could fold onto a path that always runs the gate"
+        printf 'outside printable ASCII: %q\n' "$path"
+        break ;;
+    esac
     shopt -s nocasematch
     case $path in
       .github | .github/* | .skeleton | .skeleton/* | .maestro.yml | makefile | */makefile | gnumakefile | */gnumakefile | *.mk)
@@ -343,6 +353,8 @@ def gate_skip_paths_lines(config):
             "# request changes, listed from git here and never from the event, matches a glob.",
             "- id: " + SKIP_STEP_ID, "  name: " + _yaml_quote(SKIP_STEP_NAME), "  env:",
             "    SKELETON_EVENT_NAME: ${{ github.event_name }}",
+            "    SKELETON_BASE_REF: ${{ github.base_ref }}",
+            "    SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}",
             "    SKELETON_SKIP_PATHS: " + _yaml_quote(" ".join(globs)), "  run: |")
     return head + tuple(("    " + line) if line else "" for line in SKIP_DECISION_SCRIPT.split("\n"))
 

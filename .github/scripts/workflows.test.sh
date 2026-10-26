@@ -90,6 +90,8 @@ SKIP_PATHS = "skip_paths"
 SKIP_READY_IF = READY_IF + " && steps.skip.outputs.skip != 'true'"
 SKIP_STEP_NAME = "Does this pull request change only gate.skip_paths?"
 SKIP_EVENT = "${{ github.event_name }}"
+SKIP_BASE_REF = "${{ github.base_ref }}"
+SKIP_DEFAULT_BRANCH = "${{ github.event.repository.default_branch }}"
 SKIP_SCRIPT = r'''# Fail closed: make all is skipped only when every file this pull request changes
 # matches a glob of gate.skip_paths and none is a path that always runs the gate.
 export LC_ALL=C
@@ -134,6 +136,8 @@ done
 changed=$RUNNER_TEMP/skeleton-skip-paths-changed
 if [ "$SKELETON_EVENT_NAME" != pull_request ]; then
   why="a $SKELETON_EVENT_NAME run always runs it"
+elif [ -z "$SKELETON_BASE_REF" ] || [ "$SKELETON_BASE_REF" != "$SKELETON_DEFAULT_BRANCH" ]; then
+  why="the pull request's base is not the default branch, and retargeting it later runs nothing"
 elif [ "${#regexes[@]}" -eq 0 ]; then
   why="gate.skip_paths holds no usable glob"
 elif ! git rev-parse --quiet --verify 'HEAD^1^{commit}' >/dev/null 2>&1 ||
@@ -144,6 +148,12 @@ elif ! git diff --no-renames --no-ext-diff --no-textconv --name-only -z 'HEAD^1'
 else
   while IFS= read -r -d '' path; do
     count=$((count + 1))
+    case $path in
+      *[![:print:]]*)
+        why="a changed path holds a byte outside printable ASCII, which a case-insensitive file system could fold onto a path that always runs the gate"
+        printf 'outside printable ASCII: %q\n' "$path"
+        break ;;
+    esac
     shopt -s nocasematch
     case $path in
       .github | .github/* | .skeleton | .skeleton/* | .maestro.yml | makefile | */makefile | gnumakefile | */gnumakefile | *.mk)
@@ -362,7 +372,8 @@ def skip_problems(jobs, leg_name, globs):
             bad.append("the make all job carries a skip_paths decision gate.skip_paths does not ask for")
         return bad
     want = {"id": "skip", "name": SKIP_STEP_NAME, "run": SKIP_SCRIPT + "\n",
-            "env": {"SKELETON_EVENT_NAME": SKIP_EVENT, "SKELETON_SKIP_PATHS": " ".join(globs)}}
+            "env": {"SKELETON_EVENT_NAME": SKIP_EVENT, "SKELETON_BASE_REF": SKIP_BASE_REF,
+                    "SKELETON_DEFAULT_BRANCH": SKIP_DEFAULT_BRANCH, "SKELETON_SKIP_PATHS": " ".join(globs)}}
     if not (len(lsteps) > 2 and first == {"persist-credentials": False, "fetch-depth": 2}
             and lsteps[1] == want and deciding == [lsteps[1]] and lsteps[2].get("id") == "targets"):
         bad.append("the make all job does not open with a checkout of depth 2 then exactly the skip_paths decision step gate.skip_paths asks for")
@@ -1196,12 +1207,24 @@ SKIP_TAIL = "      - if: steps.targets.outputs.filled == 'true' && steps.skip.ou
 SKIP_IF_LINE = "        if: \"steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'\"\n"
 DECIDE = "      - id: skip\n"
 EVENT_LINE = "          SKELETON_EVENT_NAME: ${{ github.event_name }}\n"
+BASE_LINE = "          SKELETON_BASE_REF: ${{ github.base_ref }}\n"
+DEFAULT_LINE = "          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n"
+BASE_GUARD = 'elif [ -z "$SKELETON_BASE_REF" ] || [ "$SKELETON_BASE_REF" != "$SKELETON_DEFAULT_BRANCH" ]; then'
+ASCII_CASE = "*[![:print:]]*)"
 PUSH_GUARD = '          if [ "$SKELETON_EVENT_NAME" != pull_request ]; then\n'
 PARENT_GUARD = "! git rev-parse --quiet --verify 'HEAD^2^{commit}' >/dev/null 2>&1; then"
 PROTECTED_CASE = ".github | .github/* | .skeleton | .skeleton/* | .maestro.yml | makefile | */makefile | gnumakefile | */gnumakefile | *.mk)"
 EMPTY_BRANCH = 'elif [ "$count" -eq 0 ]; then'
 SKIP_MUTANTS = (
     ("a skip on push", PUSH_GUARD, '          if false; then\n', P_SKIP_STEP),
+    ("the base check dropped", BASE_GUARD, 'elif false; then', P_SKIP_STEP),
+    ("the default branch hard-coded", DEFAULT_LINE, "          SKELETON_DEFAULT_BRANCH: main\n", P_SKIP_STEP),
+    ("the base read off the head instead", BASE_LINE, "          SKELETON_BASE_REF: ${{ github.head_ref }}\n", P_SKIP_STEP),
+    ("the base compared case-insensitively", BASE_GUARD,
+     'elif [ -z "$SKELETON_BASE_REF" ] || ! { shopt -s nocasematch; [[ $SKELETON_BASE_REF == "$SKELETON_DEFAULT_BRANCH" ]]; }; then', P_SKIP_STEP),
+    ("the base compared by prefix", BASE_GUARD,
+     'elif [ -z "$SKELETON_BASE_REF" ] || [[ $SKELETON_BASE_REF != "$SKELETON_DEFAULT_BRANCH"* ]]; then', P_SKIP_STEP),
+    ("the non-ASCII check dropped", ASCII_CASE, "*[![:print:][:cntrl:]]*)", P_SKIP_STEP),
     ("the event read as a constant", EVENT_LINE, "          SKELETON_EVENT_NAME: ${{ 'pull_request' }}\n", P_SKIP_STEP),
     ("the event interpolated into run", '"$SKELETON_EVENT_NAME" != pull_request', '"${{ github.event_name }}" != pull_request', P_SKIP_STEP),
     ("the globs interpolated into run", '<<<"$SKELETON_SKIP_PATHS"', "<<<'${{ env.SKIP }}'", P_SKIP_STEP),
@@ -1274,25 +1297,34 @@ def pr_repo(name, change, base_files=("src/app.py", "docs/a.md", "Makefile")):
     git(repo, "checkout", "-q", "main")
     git(repo, "merge", "-q", "--no-ff", "-m", "merge", "pr")
     return repo
-def decide(repo, globs="docs/** README.md", event="pull_request"):
-    """(exit status, the skip output, the summary) of the production decision step in `repo`."""
-    run_dir = REPOS / (Path(repo).name + "-run-" + re.sub(r"\W+", "-", event + globs))
-    run_dir.mkdir()
+def decide(repo, globs="docs/** README.md", event="pull_request", base="main", default="main"):
+    """(exit status, the skip output, the summary) of the production decision step in `repo`; `base` and
+    `default` are github.base_ref and the repository's default branch, None leaving the variable unset."""
+    run_dir = Path(tempfile.mkdtemp(prefix=Path(repo).name + "-run-", dir=str(REPOS)))
     out, summary = run_dir / "output", run_dir / "summary"
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(run_dir), "SKELETON_EVENT_NAME": event,
            "SKELETON_SKIP_PATHS": globs, "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary),
            "RUNNER_TEMP": str(run_dir), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    env.update({k: v for k, v in (("SKELETON_BASE_REF", base), ("SKELETON_DEFAULT_BRANCH", default)) if v is not None})
     res = subprocess.run(["bash", "-e", "-c", SKIP_STEP["run"]], cwd=str(repo), env=env, capture_output=True, text=True)
     lines = out.read_text().splitlines() if out.exists() else []
     return res.returncode, lines, summary.read_text() if summary.exists() else ""
-def expect_decision(label, repo, skip, globs="docs/** README.md", event="pull_request", summary_has=()):
-    rc, lines, summary = decide(repo, globs, event)
+def expect_decision(label, repo, skip, globs="docs/** README.md", event="pull_request", summary_has=(), base="main", default="main"):
+    rc, lines, summary = decide(repo, globs, event, base, default)
     check(rc == 0 and lines == ["skip=%s" % ("true" if skip else "false")] and all(s in summary for s in summary_has),
           "the decision step: %s %s (exit %d, %s, summary %r)" % (label, "skips make all" if skip else "runs make all", rc, lines, summary.strip()))
 
 docs_only = pr_repo("docs-only", lambda r: (write(r, "docs/a.md", "changed\n"), write(r, "docs/new/b.md"), write(r, "README.md")))
 expect_decision("a pull request changing only listed paths", docs_only, True, summary_has=("skipped", "`docs/**`", "`README.md`", "changes (3)"))
 expect_decision("the same diff on a push", docs_only, False, event="push", summary_has=("a push run always runs it",))
+NOT_DEFAULT = "base is not the default branch"
+expect_decision("the same diff into another base", docs_only, False, base="release", summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff with no base", docs_only, False, base=None, summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff with an empty base and default", docs_only, False, base="", default="", summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff when the default branch is unknown", docs_only, False, default=None, summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff into a base differing only by case", docs_only, False, base="Main", summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff into a base that only starts like the default", docs_only, False, base="main-old", summary_has=(NOT_DEFAULT,))
+expect_decision("the same diff into a default branch of another name", docs_only, True, base="trunk", default="trunk")
 expect_decision("the same diff with no glob listed", docs_only, False, globs="", summary_has=("no usable glob",))
 expect_decision("the same diff when only one glob is listed", docs_only, False, globs="docs/**", summary_has=("matches no glob",))
 expect_decision("the same diff under a glob of an unusable character", docs_only, False, globs="docs/[a]/**", summary_has=("no usable glob",))
@@ -1323,12 +1355,23 @@ expect_decision("a shallow checkout missing the merge commit's parents", shallow
 depth2 = REPOS / "depth-two"
 subprocess.run(["git", "clone", "-q", "--depth", "2", "file://" + str(docs_only), str(depth2)], env=GIT_ENV, capture_output=True, check=True)
 expect_decision("a checkout of depth 2, as the job fetches", depth2, True)
-odd = pr_repo("odd-names", lambda r: (write(r, "docs/with space.md"), write(r, "docs/café-日本.md"), write(r, "docs/line\nbreak.md")))
-expect_decision("listed paths named with a space, non-ASCII letters and a newline", odd, True)
+# A byte outside printable ASCII runs the gate: a case-insensitive file system folds more than ASCII, so the
+# Kelvin sign (U+212A) in docs/MaKefile, or the long s (U+017F) in a .mk name, could write a make file.
+UNPRINTABLE = "outside printable ASCII"
+spaced = pr_repo("spaced", lambda r: (write(r, "docs/with space.md"), write(r, "docs/a-b_c.d~e.md")))
+expect_decision("listed paths named with a space and ASCII punctuation", spaced, True)
+odd = pr_repo("odd-names", lambda r: write(r, "docs/caf\u00e9-\u65e5\u672c.md"))
+expect_decision("a listed path named with non-ASCII letters", odd, False, summary_has=(UNPRINTABLE,))
+kelvin = pr_repo("kelvin", lambda r: write(r, "docs/Ma\u212aefile"), base_files=("src/app.py",))
+expect_decision("docs/MaKefile with a Kelvin sign, a make file on a folding file system", kelvin, False, summary_has=(UNPRINTABLE,))
+long_s = pr_repo("long-s", lambda r: write(r, "docs/rule\u017f.mk.md"), base_files=("src/app.py",))
+expect_decision("a docs name holding a long s (U+017F)", long_s, False, summary_has=(UNPRINTABLE,))
+newline_in = pr_repo("newline-in", lambda r: write(r, "docs/line\nbreak.md"))
+expect_decision("a listed path whose name holds a newline", newline_in, False, summary_has=(UNPRINTABLE,))
 odd_out = pr_repo("odd-outside", lambda r: write(r, "src/docs/line\nbreak.md"))
-expect_decision("a newline-named path outside every glob", odd_out, False, summary_has=("matches no glob",))
+expect_decision("a newline-named path outside every glob", odd_out, False, summary_has=(UNPRINTABLE,))
 newline_dodge = pr_repo("newline-dodge", lambda r: write(r, "docs/x\nMakefile"))
-expect_decision("a docs file whose name holds a newline then Makefile, which is no make file", newline_dodge, True)
+expect_decision("a docs file whose name holds a newline then Makefile", newline_dodge, False, summary_has=(UNPRINTABLE,))
 renamed_in = pr_repo("rename-in", lambda r: (git(r, "mv", "src/app.py", "docs/app.py")))
 expect_decision("a rename from an unlisted path into a listed one", renamed_in, False, summary_has=("matches no glob",))
 renamed_within = pr_repo("rename-within", lambda r: ((Path(r) / "docs/moved").mkdir(), git(r, "mv", "docs/a.md", "docs/moved/a.md")))

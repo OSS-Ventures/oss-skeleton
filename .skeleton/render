@@ -225,9 +225,10 @@ right after the `name`, then, when a step carries `packages_token`, its
 `gate-fetch-depth`: under the make all job's checkout `with`, with
 `skip_paths` the line `fetch-depth: 2` and its comment; nothing otherwise.
 `gate-skip-paths`: right after that checkout, with `skip_paths` the decision
-step, id `skip`, reading `github.event_name` and the space-joined globs
-through its `env` and writing `skip=true` only when every changed file matches
-one; nothing otherwise.
+step, id `skip`, reading `github.event_name`, `github.base_ref`, the
+repository's default branch and the space-joined globs through its `env`, and
+writing `skip=true` only on a pull request into the default branch whose every
+changed file is printable ASCII and matches one; nothing otherwise.
 `gate-run`: the job's last step, `make all` under the readiness condition (and
 SKIP_CONDITION with `skip_paths`) —
 with shards `make gate-shard`, the leg's targets handed over in the step's
