@@ -175,11 +175,11 @@ check "the attest path, permission write and no role_name: gated by attest" gate
 
 reset; E_ATTEST=true; run
 check "both sources on, the app check green: gated by app" gated app
-check "  …and the statuses never read" not_called statuses
+check "  …and the statuses read too: a red attestation would veto the green check" called statuses
 reset; E_ATTEST=true; edit checks '.check_runs = [] | .total_count = 0'; run
 check "both sources on, no app check, the attestation good: gated by attest" gated attest
-reset; E_ATTEST=true; echo 'Server Error (HTTP 502)' >"$FIX/checks.err"; run
-check "both sources on, the check runs unreadable, the attestation good: gated by attest" gated attest
+reset; E_ATTEST=true; edit checks '.check_runs[0].app.id = 42'; run
+check "both sources on, only another app's check, the attestation good: gated by attest (absent falls through)" gated attest
 
 reset; edit compare '.files = [range(299) | {filename: "src/f\(.).py", status: "modified"}]'; run
 check "299 changed files: gated" gated app
@@ -243,6 +243,11 @@ reset; E_REPO=acme; E_HEAD_REPO=acme; run
 check "a repository that is not owner/name: refused" refused "GITHUB_REPOSITORY"
 reset; E_REPO=acme/..; E_HEAD_REPO=acme/..; run
 check "a repository named ..: refused" refused "GITHUB_REPOSITORY"
+for odd in acme/. acme/ /widgets acme/a/b 'acme/wid gets'; do
+    reset; E_REPO=$odd; E_HEAD_REPO=$odd; run
+    check "a repository '$odd': refused" refused "GITHUB_REPOSITORY"
+    check "  …with no API call" no_api
+done
 reset; E_HEAD=${HEAD_SHA:0:39}; run
 check "a head sha of 39 hex: refused" refused "VERDICT_HEAD_SHA"
 reset; E_SHA=$(sha A); run
@@ -258,6 +263,9 @@ check "no GH_TOKEN: refused" refused "GH_TOKEN"
 echo " refused on the merge commit and the compare"
 reset; edit commit '.parents = [.parents[1]]'; run
 check "the merge commit has one parent: refused" refused "1 parent"
+reset; edit commit '.parents += [{sha: $o}]' --arg o "$OTHER"; run
+check "the merge commit has three parents: refused" refused "3 parent"
+check "  …before any compare" not_called compare
 reset; edit commit '.parents[1].sha = $o' --arg o "$OTHER"; run
 check "the merge commit's second parent is not the head: refused" refused "second parent"
 reset; edit commit '.parents[0].sha = $o' --arg o "$OTHER"; run
@@ -293,7 +301,7 @@ check "a harness input changed: refused" refused "harness input"
 check "  …naming it" has ".github/workflows/gate.yml"
 reset; edit compare '.files = [{filename: "docs/new.md", previous_filename: ".github/scripts/old", status: "renamed"}]'; run
 check "a rename away from a harness input: refused" refused "harness input"
-for name in 'docs/café.md' 'docs/a\tb.md' 'docs/a.md\n' '' ; do
+for name in 'docs/café.md' 'docs/a\tb.md' 'docs/a.md\n' 'docs/a\u007f.md' '' ; do
     reset; edit compare ".files = [{filename: \"$name\", status: \"added\"}]"; run
     check "a changed name '$name', not printable ASCII: refused" refused "printable ASCII"
     check "  …before the classifier" not_classified
@@ -322,6 +330,32 @@ reset; edit checks '.total_count = 101'; run
 check "total_count 101, more than one page: refused" refused "101 check runs"
 reset; echo '{"check_runs":[]}' >"$FIX/checks.json"; run
 check "a check runs answer with no total_count: refused" refused "check runs answer"
+
+echo " both sources on: a red source vetoes the other's green"
+RED_STATUS='[{context: "skeleton/local-gate", state: "failure", creator: {login: "dev1"}}]'
+reset; E_ATTEST=true; edit checks '.check_runs[0].conclusion = "failure"'; run
+check "app check red, attestation green: refused" refused "answers red"
+check "  …the red one named" has "1 of 1"
+reset; E_ATTEST=true; edit statuses "$RED_STATUS"; run
+check "app check green, the newest attestation red: refused" refused "answers red"
+check "  …the red one named" has "failure, not success"
+reset; E_ATTEST=true; edit statuses '[{context: "skeleton/local-gate", state: "failure", creator: {login: "dev1"}},
+    {context: "skeleton/local-gate", state: "success", creator: {login: "dev1"}}]'; run
+check "app check green, attestation newer red over an older green: refused" refused "answers red"
+reset; E_ATTEST=true; edit checks '.check_runs[0].status = "in_progress" | .check_runs[0].conclusion = null'; run
+check "app check in progress, attestation green: refused" refused "answers red"
+reset; E_ATTEST=true; echo 'Server Error (HTTP 502)' >"$FIX/checks.err"; run
+check "app check unreadable, attestation green: refused" refused "answers red"
+reset; E_ATTEST=true; echo 'Server Error (HTTP 502)' >"$FIX/statuses.err"; run
+check "attestation unreadable, app check green: refused" refused "answers red"
+reset; E_ATTEST=true; echo 'Server Error (HTTP 502)' >"$FIX/perm.err"; run
+check "app check green, the attestation's creator unreadable: refused" refused "answers red"
+reset; E_ATTEST=true; edit checks '.check_runs = [] | .total_count = 0'; edit statuses "$RED_STATUS"; run
+check "app check absent, attestation red: refused" refused "failure, not success"
+reset; E_ATTEST=true; edit checks '.check_runs = [] | .total_count = 0'; echo '[]' >"$FIX/statuses.json"; run
+check "both sources absent: refused" refused "no source holds"
+reset; E_ATTEST=true; echo '[]' >"$FIX/statuses.json"; run
+check "app check green, no attestation at all: gated by app (absent falls through)" gated app
 
 echo " refused on the attestation"
 reset; attest_only; edit statuses '[{context: "skeleton/local-gate", state: "failure", creator: {login: "dev1"}},

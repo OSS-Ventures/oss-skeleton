@@ -61,23 +61,30 @@
 #      and `harness-inputs classify --root <root> [--extra VERDICT_EXTRA_INPUTS]`, fed them
 #      NUL-separated on stdin, exits 0: no harness input. Its exit 1 (an input) or any other exit,
 #      a missing classifier included, is refused.
-#   8. A source holds, (a) tried first; `source` names the one that held:
+#   8. A source holds; `source` names the one that held (both held: app). Each configured source
+#      is read, (a) then (b), and yields one of three answers: green, absent (it has NO matching
+#      record at all) or red (a matching record that is not green: a failure, in progress, any
+#      other state, an unreadable answer, an API error, a creator who cannot write). VETO: one red
+#      source makes the whole verdict gated=false, whatever the other says; a green source is
+#      never covering for a red one. A source's absence falls through to the other: absent (a)
+#      with green (b) is gated by attest, and absent with absent is refused. Sources:
 #      (a) GET repos/R/commits/HEAD/check-runs?check_name=<check>&filter=all&per_page=100 has a
 #          total_count of at most 100, and among its runs named <check> from app VERDICT_APP_ID
 #          there is at least one, and every one is completed, success, on VERDICT_HEAD_SHA: a red,
-#          pending or neutral run among them, a re-run's earlier failure included, refuses.
-#          Another app's run of the same name is ignored.
+#          pending or neutral run among them, a re-run's earlier failure included, is red. No run
+#          from that app named <check> is absent (another app's run of the same name is ignored);
+#          a total_count over 100 or an unreadable answer is red.
 #      (b) GET repos/R/commits/HEAD/statuses?per_page=100 (newest first): the first status of
 #          context skeleton/local-gate has state success; its creator is a user login (a bot is
 #          refused); and GET repos/R/collaborators/<login>/permission answers `.permission` admin
 #          or write (GitHub maps maintain to write, triage to read). `.role_name` never decides,
 #          since a custom role can carry any name: it is printed for diagnostics only. A 403 or
-#          404 there is refused.
+#          404 there is red. No status of that context on the head is absent.
 # Any API error, an answer of the wrong shape, or a decision that fails is gated=false too.
 set -uo pipefail
 LC_ALL=C   # byte ranges in every bracket expression below
 
-CONTEXT='skeleton/local-gate'   # the status gate-attest post writes; one string on both sides
+CONTEXT='skeleton/local-gate'   # the status `gate-attest post` writes (its own copy of this string, gate-attest:31): move both together
 HEX40='^[0-9a-f]{40}$'
 REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
 APP_ID_RE='^[1-9][0-9]{0,9}$'
@@ -100,7 +107,8 @@ fi
 no() { echo "no|none|$1"; }
 safe() { if [[ $1 =~ $SAFE_RE ]]; then echo "$1"; else echo '(unreadable)'; fi; }   # API text fit to print
 
-# (a): prints its reason; returns 0 when the app's check is green on the head.
+# (a): prints its reason; returns 0 when the app's check is green on the head, 2 when it has no
+# matching run (absent), 1 for anything else (red).
 app_holds() {
   local q out total runs n bad
   # CHECK_RE leaves four characters to encode; jq's @uri is not used, since jq before 1.7 keeps ( and ).
@@ -116,14 +124,15 @@ app_holds() {
     '[.check_runs[] | select(.name == $c and .app.id == $app)]' <<<"$out" 2>/dev/null) \
     || { echo "unreadable check runs"; return 1; }
   n=$(jq 'length' <<<"$runs")
-  [[ $n =~ ^[0-9]+$ && $n -ge 1 ]] || { echo "no $check check run from app $app_id on the head"; return 1; }
+  [[ $n =~ ^[0-9]+$ && $n -ge 1 ]] || { echo "no $check check run from app $app_id on the head"; return 2; }
   bad=$(jq --arg h "$head" \
     '[.[] | select(.status != "completed" or .conclusion != "success" or .head_sha != $h)] | length' <<<"$runs")
   [[ $bad == 0 ]] || { echo "$bad of $n $check check runs from app $app_id are not completed green on the head"; return 1; }
   echo "$check from app $app_id is green on the head ($n run(s))"
 }
 
-# (b): prints its reason; returns 0 when the newest attestation is green and its creator can write.
+# (b): prints its reason; returns 0 when the newest attestation is green and its creator can write,
+# 2 when the head has no status of that context (absent), 1 for anything else (red).
 attest_holds() {
   local out first state login perm p role
   out=$(gh api "repos/$repo/commits/$head/statuses?per_page=100" 2>/dev/null) \
@@ -131,7 +140,7 @@ attest_holds() {
   jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "the statuses answer is not a list"; return 1; }
   first=$(jq -c --arg c "$CONTEXT" 'first(.[] | select(type == "object" and .context == $c)) // empty' <<<"$out" 2>/dev/null) \
     || { echo "unreadable statuses"; return 1; }
-  [[ -n $first ]] || { echo "no $CONTEXT status on the head"; return 1; }
+  [[ -n $first ]] || { echo "no $CONTEXT status on the head"; return 2; }
   state=$(jq -r '.state // ""' <<<"$first")
   [[ $state == success ]] || { echo "the newest $CONTEXT status is $(safe "$state"), not success"; return 1; }
   login=$(jq -r '.creator.login // ""' <<<"$first")
@@ -154,7 +163,7 @@ decide() {
   local head=${VERDICT_HEAD_SHA:-} head_repo=${VERDICT_HEAD_REPO:-} base=${VERDICT_BASE_SHA:-}
   local base_ref=${VERDICT_BASE_REF:-} default=${VERDICT_DEFAULT_BRANCH:-}
   local app_id=${VERDICT_APP_ID:-} check=${VERDICT_APP_CHECK:-} extra=${VERDICT_EXTRA_INPUTS:-}
-  local app_on='' attest_on='' out n p0 p1 s status behind names classifier cls rc line why_a='' why_b='' r
+  local app_on='' attest_on='' out n p0 p1 s status behind names classifier cls rc line why_a='' why_b='' why='' r
   local -a args
 
   [[ $event == pull_request ]] || { no "1: not a pull request (${event:-no event}): nothing to trust"; return; }
@@ -220,15 +229,15 @@ decide() {
     *) no "7: the classifier could not classify (exit $rc)"; return ;;
   esac
 
-  if [[ -n $app_on ]]; then
-    if r=$(app_holds); then echo "yes|app|$r"; return; fi
-    why_a="(a) $r"
-  fi
-  if [[ -n $attest_on ]]; then
-    if r=$(attest_holds); then echo "yes|attest|$r"; return; fi
-    why_b="(b) $r"
-  fi
-  no "8: no source holds: ${why_a}${why_a:+${why_b:+; }}${why_b}"
+  # Both sources are read even when the first is green: a red one vetoes the other's green.
+  local rc_a='' rc_b=''
+  if [[ -n $app_on ]]; then r=$(app_holds); rc_a=$?; why_a="(a) $r"; fi
+  if [[ -n $attest_on ]]; then r=$(attest_holds); rc_b=$?; why_b="(b) $r"; fi
+  why="${why_a}${why_a:+${why_b:+; }}${why_b}"
+  if [[ $rc_a == 1 || $rc_b == 1 ]]; then no "8: a source answers red, and no other source covers it: $why"; return; fi
+  if [[ $rc_a == 0 ]]; then echo "yes|app|${why_a#(a) }"; return; fi
+  if [[ $rc_b == 0 ]]; then echo "yes|attest|${why_b#(b) }"; return; fi
+  no "8: no source holds: $why"
 }
 
 verdict=$(decide 2>/dev/null) || verdict=''
