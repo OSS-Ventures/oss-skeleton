@@ -66,7 +66,7 @@ def check_event(env):
 def changed_paths():
     """Every changed path as bytes, refusing any entry that is not a plain add or modify."""
     raw = git("-c", "core.quotePath=false", "diff", "--raw", "-z", "--no-renames", "--no-ext-diff",
-              "--no-textconv", "HEAD^1", "HEAD")
+              "--no-textconv", "--ignore-submodules=none", "HEAD^1", "HEAD")
     fields = raw.split(b"\0")
     if fields and fields[-1] == b"":
         fields.pop()

@@ -4,9 +4,14 @@
 # Every case builds real commits in a temp repository. stdout is always exactly one word, `full` on doubt.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-ROUTE="$HERE/harness-route"
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
+# The router and its classifier run from a temp root holding a copy of the real manifest and a project.json
+# with no extras, so no case reads the live project's own gate.harness_inputs.
+ROUTE="$TMP/real/.github/scripts/harness-route"
+mkdir -p "$TMP/real/.github/scripts" "$TMP/real/.skeleton"
+cp "$HERE/harness-route" "$HERE/harness-inputs" "$TMP/real/.github/scripts/"
+cp "$HERE/../../.skeleton/manifest" "$TMP/real/.skeleton/manifest"; echo '{"version": 3}' > "$TMP/real/.skeleton/project.json"
 # The temp repositories read no user or system git configuration (hooks, signing, aliases).
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
 passed=0; failed=0
@@ -67,8 +72,25 @@ pr typechg 'rm src/app.go; ln -s docs src/app.go'
 check "a file turned into a symlink routes full" "pr_word full"
 pr nonascii "echo x > \$'src/caf\\303\\251.go'"
 check "a non-ASCII path routes full" "pr_word full"
+pr attrs 'echo "* text eol=crlf" > .gitattributes'
+check "a PR adding only .gitattributes routes full, not none" "pr_word full"
+pr attrs2 'mkdir -p src/sub; echo "*.sh eol=lf" > src/sub/.gitattributes'
+check "a nested .gitattributes routes full" "pr_word full"
+pr pymod 'echo x > json.py'
+check "a root-level json.py routes full" "pr_word full"
+pr pymod2 'echo x > src/json.py'
+check "a nested .py file still routes none" "pr_word none"
 pr empty ':'
 check "an empty diff routes full" "pr_word full"
+
+# A base .gitmodules with `ignore = all` must not hide a gitlink change from the diff.
+repo subign
+printf '[submodule "v"]\n\tpath = v\n\turl = ./nowhere\n\tignore = all\n' > "$R/.gitmodules"
+g -C "$R" add .gitmodules; g -C "$R" update-index --add --cacheinfo "160000,$(repeat a 40),v"; g -C "$R" commit -q -m sub
+g -C "$R" checkout -q -b feature; echo b >> "$R/src/app.go"; g -C "$R" add src/app.go
+g -C "$R" update-index --cacheinfo "160000,$(repeat b 40),v"; g -C "$R" commit -q -m bump
+g -C "$R" checkout -q main; g -C "$R" merge -q --no-ff -m merge feature
+check "a gitlink change routes full though the base .gitmodules sets ignore = all" "pr_word full"
 
 pr app2 'echo b >> src/app.go'
 check "a base that is not the default branch routes full" "route pull_request '' release; word full"
