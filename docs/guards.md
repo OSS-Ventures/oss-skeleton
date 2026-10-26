@@ -240,14 +240,83 @@ directory is no project root), and walks the directory when it is not a git tree
 under `node_modules`, `.terraform`, `worktrees/` or a `modules` directory (child modules
 are consumed from a root, never applied in place) counts. A listing that fails (no `git`
 and no `find`, an unreadable directory in the walk) refuses rather than pass on a
-partial list.
+partial list. A tracked file deleted from the disk, deletion not yet staged, is no
+longer there and does not count.
+
+It reads the allow side as well: **no allow grant may reach `tf-apply` in a mode
+other than `plan` or `check`**. Each `permissions.allow` entry of
+`.claude/settings.json` and, when the tree has one, `.claude/settings.local.json`,
+and each `decision = "allow"` rule of the Codex rules, is judged on its own, even
+where an ask entry or a prompt rule outranks it, three ways:
+
+- **A grant that reaches every program is refused as a class**, whatever follows.
+  Its first program word, leading `NAME=value` assignments skipped, is judged as
+  written. The grant is refused when that word:
+  - on the Claude side, holds a glob character (`*`, `?`, `[`) — `Bash(/usr/bin/*:*)`,
+    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — or is shell syntax rather than a
+    program (`!`, `{`, `(`, `<`, `>`, a redirection such as `2>/dev/null`): the
+    matching of either is not modelled here, so it is refused rather than guessed;
+  - is, path, quotes and case removed, a command runner. The class is a closed
+    list taken from the wrapper and shell names Claude Code itself knows: the
+    shells `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `ash`, `hush`, `rbash`,
+    `csh`, `tcsh` and `fish`; `env`, `exec`, `sudo`, `doas`, `su`, `runuser`,
+    `pkexec`, `xargs`, `eval`, `source`, `.`, `command`, `builtin`, `busybox`,
+    `toybox`, `setsid`, `ionice`, `chrt`, `taskset`, `flock`, `unshare`,
+    `nsenter`, `watch`, `script`, `strace`, `ltrace`; and the wrappers Claude
+    strips before matching, `timeout`, `time`, `nice`, `nohup`, `stdbuf` and
+    `noglob`. Claude matches an allow against a command and its wrapper-stripped
+    form alike, so `Bash(nohup:*)` or `Bash(timeout 60:*)` still covers
+    `nohup <launcher> run`. A runner reaches `tf-apply run` through arguments no
+    list can close (`env -i`, `bash -e`, `/bin/bash`, `bash -c "<one string>"`,
+    `timeout -s KILL 60 env`). Codex judges the same list.
+  A shell followed by a fixed script — a literal word, no glob, not starting with
+  `-` or `+`, no assignment, not under `/dev/` or `/proc/`, not the launcher —
+  runs that one script and passes, with or without a trailing `:*`:
+  `Bash(bash scripts/test.sh:*)`, a Codex `["bash", "scripts/test.sh"]`. That is
+  the same standing as `python3 <script>` in the bound below. `bash:*`,
+  `bash -c:*`, `bash +x:*`, `bash /dev/stdin:*` and `bash <launcher> plan` stay
+  refused, and so does every other runner whatever follows it.
+
+  **A known false positive**: a grant written behind a wrapper,
+  `Bash(timeout 60 make test:*)` or `Bash(nice -n 5 make:*)`, is refused although
+  the command it names cannot reach `tf-apply`. The remedy is to write the grant
+  without the wrapper (`Bash(make test:*)`; Claude still matches the wrapped
+  command against it), or to keep it out of `.claude/settings.local.json`, the
+  file "don't ask again" writes to.
+- **The entry is read word by word**, quotes, backslash escapes and case undone
+  (a case-insensitive file system runs `TF-APPLY`): a word whose last path
+  component is `tf-apply` — the launcher at any spelling, another checkout's
+  absolute path included, but not `scripts/mytf-apply` — must be followed by
+  `plan` or `check`. An entry that mentions `tf-apply` and cannot be split into
+  words is refused.
+- **Against candidate commands** — the launcher as `.claude/bin/tf-apply`, `./`,
+  every `../` level up to ten and those the tree's Terraform directories need,
+  and the absolute path `tf-apply plan` prints, each bare and behind `bash`, `sh`
+  and `env`, in modes `run`, `apply` and none — with the same matcher the ask
+  half uses (`:*` a prefix at a word boundary, every other `*`, one inside a `:*`
+  rule included, any text; Codex's argv prefixes). That catches a wildcard later
+  in the entry: `Bash(* run:*)` or `Bash(../*)` is refused.
+
+The skeleton's own grants, ordinary programs (`git`, `make`, `npm`, …), a shell
+before a fixed script, and a `tf-apply plan` or `check` allow without a runner
+pass. Where `codex` is installed, `codex execpolicy check` must find an allow
+rule reaching the same candidates. A project needs no local guard of its own for
+this.
+
+Its bound: an interpreter or build tool that runs whatever program it is handed —
+`python`, `perl`, `ruby`, `node`, `make`, `npm`, a script of the project's, the
+fixed script a shell grant names — is not a runner of the class above, so a grant
+on one is not read as reaching `tf-apply`: refusing it would refuse
+`python3 -m pytest` and every build. So is a program that runs its argument and
+is not in the closed runner list above. Nor is a grant at user or managed level
+read.
 
 **What it does not cover**, by design, because no permission rule can:
 
 - **another spelling of the executable** — `/usr/bin/terraform apply`, the
   absolute `tf-apply run` line `plan` prints (`docs/terraform.md` § The
   allowlisted forms): matched by no ask rule, it prompts unless the project
-  allows that exact path;
+  allows that path, which the allow-side read above refuses for `run`;
 - **an option order the rules do not spell** — `terraform state -lock=false rm`
   on the Claude side, and on the Codex side any option before the verb, since
   its rules are exact argv prefixes;
