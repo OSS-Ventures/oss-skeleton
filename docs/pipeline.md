@@ -288,6 +288,8 @@ three jobs with or without shards. The shards must be an exact partition of `PAR
 words — a target in none stops running, one in two runs twice — which `make harness` checks
 (`.github/scripts/gate-partition`). A leg's targets reach `make gate-shard` through the environment
 only (`SKELETON_GATE_TARGETS`), never as a command-line value, which it refuses.
+A shard may name a toolchain `profile` of its own, which only its leg installs,
+between `base` and `gate` (`docs/sync.md` § A toolchain per shard).
 
 **New or changed tests are re-run, on pull requests.** `gate.yml`'s `flake
 check` job (`docs/standards.md` § TDD, `no-flaky-tests`) checks out the merge

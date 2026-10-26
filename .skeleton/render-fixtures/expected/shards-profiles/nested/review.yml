@@ -1,0 +1,47 @@
+# Render fixture: the slot at a nested path, with bytes the renderer must
+# leave alone — non-ASCII (é, ≥) and ${{ }}.
+name: render fixture — review
+on: workflow_dispatch
+jobs:
+  second-gate:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: ${{ fromJSON(needs.select.outputs.units) }}
+    steps:
+      - name: "Show the runner"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          uname -a
+      - name: "Set up Go"
+        if: "steps.targets.outputs.filled == 'true' && (matrix.shard == 'api')"
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          "cache": "false"
+          "go-version": "1.23"
+      - name: "Download Go modules"
+        if: "steps.targets.outputs.filled == 'true' && (matrix.shard == 'api')"
+        run: |
+          go mod download
+        working-directory: "api"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true' && (matrix.shard == 'web')"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true' && (matrix.shard == 'web')"
+        run: |
+          npm ci
+        working-directory: "web"
+      - name: "Install gate tools"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          make tools
+      - id: apply
+        run: git apply --whitespace=nowarn "$RUNNER_TEMP/aside/gated.patch"
+      - id: gate
+        if: matrix.target != 'harness'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make "$TARGET"

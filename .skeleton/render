@@ -44,10 +44,12 @@ no key anywhere that this header does not list:
       "version": 3,
       "toolchain": {"profiles": {
         "base": [<step>, ...],                 required
-        "gate": [<step>, ...]                  optional
+        "gate": [<step>, ...],                 optional
+        "<profile>": [<step>, ...]             optional, each one a shard names
       }},
       "runs_on": "<label>",                    optional
-      "shards": [{"name": "<name>", "targets": ["<target>", ...]}, ...]   optional
+      "shards": [{"name": "<name>", "targets": ["<target>", ...],
+                  "profile": "<profile>"}, ...]   optional; `profile` optional
       "gate": {"cancel_superseded_pr_runs": <bool>, "skip_draft_gate": <bool>,
                "skip_paths": ["<glob>", ...]}   optional
       "preview": {...}                         optional
@@ -64,7 +66,12 @@ plain make target names (TARGET_RE), at least one, never `all`, and no target
 appears twice, in a shard or across shards. Whether the shards partition
 PARALLEL exactly is the Makefile's to say, and `.github/scripts/gate-partition`
 checks it. Absent, the one `gate` job runs `make all`; the profiles `base` and
-`gate` are installed on every leg either way.
+`gate` are installed on every leg either way. A shard's `profile` names a
+key of `toolchain.profiles` other than `base` and `gate` (and no retired
+one), installed on that shard's leg alone, between them; two shards may
+share one. Such a profile is named like a shard (SHARD_NAME_RE), follows the
+step rules of every profile, and is refused as an unknown key when no shard
+names it, since it would render nowhere. The flake check never installs it.
 
 `gate` holds two switches, each `true` or `false`, absent meaning `false`,
 and `skip_paths`, and no other key; the block may be `{}`. Both switches off
@@ -112,16 +119,17 @@ nothing, and an absent one means `base` alone. The profiles of the retired
 agent lane (`implementer`, `opencode`, `referee`) and of its final gate
 (`final`, `fallback`) are refused by name (RETIRED_PROFILES). ROLE_IF is the
 `if:` the renderer puts on every step of a role (the config can never set one);
-in the make all job, `skip_paths` extends it with SKIP_CONDITION (gate_step_if).
+in the make all job, `skip_paths` extends it with SKIP_CONDITION (gate_step_if),
+and a shard's profile with the legs that install it (shard_condition).
 
 A schema v1 or v2 file is refused, naming its migration: `.skeleton/sync`
 rewrites it as part of a sync, and `render migrate --config P` writes the v3
 file to stdout (see Migrating below).
 
-The profiles the gate job renders (NO_CACHE_PROFILES, `base` and `gate`) turn
-on no cache — no `uses` of `actions/cache` or a sub-action of it, in any letter
-case, and no `with` key in CACHE_WITH_KEYS (`cache`, `cache-dependency-path`,
-matched case-insensitively) — since a cache saved after the candidate's code
+The profiles the gate job renders (NO_CACHE_PROFILES, `base` and `gate`, and
+every shard's profile) turn on no cache — no `uses` of `actions/cache` or a
+sub-action of it, in any letter case, and no `with` key in CACHE_WITH_KEYS
+(`cache`, `cache-dependency-path`, matched case-insensitively) — since a cache saved after the candidate's code
 ran would be restored by later runs. `cache: "false"`, which turns a default
 cache off, passes. An action that caches with no input asking for it is
 refused there too unless the step turns it off: CACHE_ON_BY_DEFAULT names each,
@@ -136,8 +144,8 @@ A <step> is exactly one of:
     {"uses": "owner/repo[/path]", "sha": "<40 lowercase hex>", "tag": "<tag>",
      "with": {"key": "string", ...}?, "name": "text"?}
 
-`packages_token: true` (run steps only, one step at most across `base` and
-`gate`) gives that step `env: PACKAGES_TOKEN_ENV: PACKAGES_TOKEN_VALUE`, the
+`packages_token: true` (run steps only, one step at most across every
+profile) gives that step `env: PACKAGES_TOKEN_ENV: PACKAGES_TOKEN_VALUE`, the
 run's GITHUB_TOKEN, and the gate job (each gate-shard leg) `permissions:
 contents: read, packages: read` — the one widening gate.yml allows
 (docs/sync.md § Private packages for the gate).
@@ -177,13 +185,15 @@ Every scalar the renderer emits goes through yaml_quote (a YAML double-quoted
 string) except a `run` body, emitted as a `|` block scalar, and the `uses`
 value, whose parts USES_RE, SHA_RE and TAG_RE already confine. The slots are
 
-`toolchain-gate`: the gate role's steps — its ROLE_PROFILES, in order — as
+`toolchain-gate`: the gate role's steps — its ROLE_PROFILES, in order, with
+each shard's profile after `base`, in the order shards first name it — as
 YAML sequence items, put the marker where a step would go, shown at a marker
 indented by zero. Per step, keys in this order, each present only when it
 applies:
 
     - name: "<name>"
-      if: "<ROLE_IF[role]>"           + SKIP_CONDITION with skip_paths
+      if: "<ROLE_IF[role]>"           + SKIP_CONDITION with skip_paths, then on
+                                      a shard's profile ` && (matrix.shard == '<name>' || …)`
       uses: <owner/repo[/path]>@<sha> # <tag>
       with:
         "<key>": "<value>"            keys sorted
@@ -196,7 +206,7 @@ applies:
 
 No line at all when the role has no step.
 
-`toolchain-flake`: the same steps as `toolchain-gate`, for gate.yml's flake
+`toolchain-flake`: the gate role's steps, `base` then `gate`, for gate.yml's flake
 check job, whose readiness step has the same id and output, so the same
 condition holds; a `packages_token` step renders without its `env`, since that
 job never holds the token; with one, `flake-packages-skip` below makes the job
@@ -479,13 +489,18 @@ def validate_step(step, path, where):
     return types.MappingProxyType(result)
 
 
+def _holds_no_cache(name):
+    """NO_CACHE_PROFILES, and every shard's profile: each renders in the gate job (each gate-shard leg)."""
+    return name in NO_CACHE_PROFILES or name not in PROFILES
+
+
 def _check_profile_rules(name, step, path, where):
-    problem = CACHE.cache_problem(step) if name in NO_CACHE_PROFILES else None
+    problem = CACHE.cache_problem(step) if _holds_no_cache(name) else None
     if problem:
         _fail(path, "%s.%s" % (where, problem[0]),
               "`%s` turns on a cache, refused in a profile the gate job runs: a cache saved after the "
               "candidate's code ran would be restored by later runs (only `cache: \"false\"` passes)" % problem[1])
-    default = CACHE.default_cache_problem(step) if name in NO_CACHE_PROFILES else None
+    default = CACHE.default_cache_problem(step) if _holds_no_cache(name) else None
     if default:
         _fail(path, "%s.%s" % (where, default[0]),
               "`%s` turns on a cache by default, refused in a profile the gate job runs unless the step sets "
@@ -502,11 +517,14 @@ def _validate_profiles(toolchain, path):
     for key in sorted(profiles):
         if key in RETIRED_PROFILES:
             _fail(path, "toolchain.profiles", "unknown key `%s`: %s" % (key, RETIRED_PROFILES[key]))
-    _refuse_unknown(profiles, PROFILES, path, "toolchain.profiles")
+    for key in sorted(profiles):
+        if key not in PROFILES and not GATE.SHARD_NAME_RE.fullmatch(key):
+            _fail(path, "toolchain.profiles", "unknown key `%s`: a shard's profile is named like a shard, "
+                                              "[a-z0-9][a-z0-9-]{0,29}" % key)
     if BASE_PROFILE not in profiles:
         _fail(path, "toolchain.profiles", "`base` is required")
     result = {}
-    for name in PROFILES:
+    for name in PROFILES + tuple(sorted(key for key in profiles if key not in PROFILES)):
         steps = profiles.get(name, [])
         where = "toolchain.profiles." + name
         _require_list(steps, path, where)
@@ -524,7 +542,7 @@ def _validate_profiles(toolchain, path):
 def _check_one_packages_token(profiles, path):
     """At most one step receives the token: every other one runs without it."""
     holders = ["toolchain.profiles.%s[%d]" % (name, i)
-               for name in PROFILES for i, step in enumerate(profiles[name]) if step.get("packages_token")]
+               for name in profiles for i, step in enumerate(profiles[name]) if step.get("packages_token")]
     if len(holders) > 1:
         _fail(path, holders[1] + ".packages_token",
               "`packages_token` is already on %s: one step at most receives the token" % holders[0])
@@ -555,7 +573,9 @@ def validate_config(data, path):
         _fail(path, "(top level)", "`toolchain` is required")
     profiles = _validate_profiles(data["toolchain"], path)
     runs_on = GATE.validate_runs_on(data["runs_on"], path) if "runs_on" in data else GATE.DEFAULT_RUNS_ON
-    shards = GATE.validate_shards(data["shards"], path) if "shards" in data else ()
+    shards = GATE.validate_shards(data["shards"], path, profiles) if "shards" in data else ()
+    shard_profiles = GATE.shard_profiles(shards)
+    _refuse_unnamed_profiles(profiles, shard_profiles, path)
     switches = (GATE.validate_gate_switches(data[GATE.GATE_BLOCK], path) if GATE.GATE_BLOCK in data
                 else GATE.DEFAULT_GATE_SWITCHES)
     if "preview" in data:
@@ -565,8 +585,20 @@ def validate_config(data, path):
     if FEATURES.BLOCK in data:
         FEATURES.validate_features(data[FEATURES.BLOCK], path)
     packages_token = any(step.get("packages_token") for steps in profiles.values() for step in steps)
-    return types.MappingProxyType({"profiles": profiles, "runs_on": runs_on, "shards": shards,
+    return types.MappingProxyType({"profiles": profiles, "runs_on": runs_on,
+                                   "shards": tuple((name, targets) for name, targets, _ in shards),
+                                   "shard_profiles": shard_profiles,
                                    "gate": types.MappingProxyType(dict(switches)), "packages_token": packages_token})
+
+
+def _refuse_unnamed_profiles(profiles, shard_profiles, path):
+    """A profile beside `base` and `gate` renders only on the legs of the shards naming it: one no shard names
+    would render nowhere, so it is refused as the unknown key it is."""
+    named = {profile for profile, _ in shard_profiles}
+    for key in profiles:
+        if key not in PROFILES and key not in named:
+            _fail(path, "toolchain.profiles", "unknown key `%s`: no shard names it as its `profile`, and a "
+                                              "profile beside `base` and `gate` renders only on the legs that do" % key)
 
 
 # --- generators ---------------------------------------------------------------
@@ -637,14 +669,31 @@ def _step_fields(step, condition, token=True):
     return fields
 
 
-def toolchain_lines(config, role, token=True, condition=None):
-    """`condition` replaces ROLE_IF[role], for the make all job, whose steps gate.skip_paths also conditions."""
+def _steps_lines(steps, condition, token=True):
     lines = []
-    for step in role_steps(config, role):
-        fields = _step_fields(step, condition or ROLE_IF.get(role), token)
+    for step in steps:
+        fields = _step_fields(step, condition, token)
         lines.append("- " + fields[0])
         lines.extend(("  " + f) if f else "" for f in fields[1:])
     return tuple(lines)
+
+
+def toolchain_lines(config, role, token=True):
+    return _steps_lines(role_steps(config, role), ROLE_IF.get(role), token)
+
+
+def gate_toolchain_lines(config):
+    """The make all job's steps, under its condition: readiness and, with skip_paths, the decision's. With
+    shards, each shard's profile follows `base`, its steps also conditioned on the legs of the shards naming it,
+    so every leg installs `base`, its own profile, then `gate`."""
+    condition = GATE.gate_step_if(config)
+    lines = ()
+    for profile in ROLE_PROFILES["gate"]:
+        lines += _steps_lines(config["profiles"][profile], condition)
+        if profile == BASE_PROFILE:
+            for named, shards in config["shard_profiles"]:
+                lines += _steps_lines(config["profiles"][named], condition + GATE.shard_condition(shards))
+    return lines
 
 
 def _build_slots():
@@ -653,7 +702,7 @@ def _build_slots():
     # receives the packages token: it is no verdict job, and only the verdict job may read packages.
     slots["toolchain-flake"] = lambda c: toolchain_lines(c, "gate", token=False)
     # The make all job's own steps take its condition, readiness and, with skip_paths, the decision's.
-    slots["toolchain-gate"] = lambda c: toolchain_lines(c, "gate", condition=GATE.gate_step_if(c))
+    slots["toolchain-gate"] = gate_toolchain_lines
     slots.update({"runs-on": GATE.runs_on_lines, "gate-head": GATE.gate_head_lines,
                   "gate-run": GATE.gate_run_lines, "gate-aggregate": GATE.gate_aggregate_lines,
                   "flake-packages-skip": GATE.flake_packages_skip_lines,

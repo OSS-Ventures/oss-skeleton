@@ -83,14 +83,16 @@ described in its own rows below the profiles.
 | `shards` | list of objects | no | `gate.yml`'s `gate-shard` matrix | one matrix leg per shard, at least one and at most `MAX_SHARDS`; absent, the one `gate` job runs `make all`. § Runners and shards |
 | `shards[].name` | string | yes | the leg's name and `matrix.shard` | matches `SHARD_NAME_RE`, unique among the shards |
 | `shards[].targets` | list of strings | yes | the leg's `SKELETON_GATE_TARGETS` | at least one plain make target name (`TARGET_RE`), never `all`, and no target in two places, within a shard or across them |
+| `shards[].profile` | string | no | that leg's toolchain, between `base` and `gate` | a key of `toolchain.profiles` other than `base` and `gate`, never a retired one; two shards may name the same. Absent, the leg installs `base` and `gate` alone, as without the key. § A toolchain per shard |
 | `gate` | object | no | — | the switches and `skip_paths` below and no other key; may be `{}`. Absent, `{}`, or both switches `false` and `skip_paths` absent or `[]`, `gate.yml` is what it was before the block existed, comments apart. § Cheaper pull request runs |
 | `gate.cancel_superseded_pr_runs` | boolean | no, default `false` | `gate.yml`'s workflow-level `concurrency` | a newer push to a pull request cancels the run it supersedes; a push to `main` is never queued, replaced or cancelled |
 | `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types` and the job-level `if` of the `make all` job (each `gate-shard` leg) | a draft pull request skips `make all`, and marking it ready for review runs it |
 | `gate.skip_paths` | list of globs | no, default `[]` | the `make all` job's checkout depth, its decision step, and the condition on its toolchain and final steps | a pull request whose every changed file matches a glob skips `make all`; at most `MAX_SKIP_PATHS`, each anchored and naming no protected path: § Skipping `make all` on listed paths |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
-| `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES`, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
+| `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES` and the profiles shards name, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
 | `toolchain.profiles.base` | list of steps | yes (may be `[]`) | `gate.yml`'s `gate` job | installs what the gate needs, ahead of `gate`'s own steps. Its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
 | `toolchain.profiles.gate` | list of steps | no | `gate.yml`'s `gate` job | what `make all` needs beyond `base`; its steps are skipped until the gate is filled (`ROLE_IF`). `base` and `gate` may cache nothing (`NO_CACHE_PROFILES`). A database for the tests goes here: § A database for the gate |
+| `toolchain.profiles.<profile>` | list of steps | only when a shard names it | the `gate-shard` legs of the shards naming it | a shard's own toolchain, named like a shard (`SHARD_NAME_RE`); the same step rules as `gate`, no cache either. One no shard names would render nowhere, so it is refused as an unknown key. § A toolchain per shard |
 | a run step: `run` | list of strings | yes | a `run: \|` block scalar | the shell lines, one per element; the first is non-empty and does not start with a space |
 | a run step: `cwd` | relative path | no | `working-directory:` | segments of `[A-Za-z0-9._-]`, never `.` or `..` |
 | a run step: `packages_token` | `true` | no | the step's `env: GITHUB_PACKAGES_TOKEN`, and `packages: read` on the gate job | the one step that may read GitHub Packages; one step at most, run steps only: § Private packages for the gate |
@@ -129,9 +131,9 @@ was before the key existed, byte for byte. With them it has:
 
 An unfilled gate's legs skip their install and run steps and succeed, as the
 single job does. The `flake check` job is not sharded: it runs once, beside
-the legs, whatever `shards` says. Every leg installs both `base` and `gate`: a shard has no
-toolchain of its own, because nothing yet says in what order a shard's
-profile would install against the shared one.
+the legs, whatever `shards` says. Every leg installs both `base` and `gate`,
+and a shard naming a `profile` installs that one too, between them (§ A
+toolchain per shard).
 
 The shards must be an exact partition of `PARALLEL`'s literal words: every word
 in exactly one shard, and no shard holding a word `PARALLEL` lacks. The schema
@@ -143,6 +145,53 @@ not expanded. `make gate-shard` itself refuses a selector that is empty, holds
 `all` or a word that is not a plain target name, names a target `PARALLEL` does
 not list, or repeats one, and refuses one that did not come from the
 environment (the oss-skeleton decision history, OSS-Ventures/oss-skeleton docs/decisions/2026-10-15-gate-shards-as-a-matrix.md).
+
+### A toolchain per shard
+
+A shard whose targets need only Go, beside one that needs only Node, need not
+install both. Each shard may name a `profile`, a key of `toolchain.profiles`
+beside `base` and `gate`; its leg installs `base`, that profile, then `gate`,
+and no other leg installs it:
+
+```json
+{"version": 3,
+ "toolchain": {"profiles": {
+   "base": [],
+   "go": [{"name": "Set up Go", "uses": "actions/setup-go", "sha": "<40 hex>", "tag": "v5.5.0",
+           "with": {"go-version": "1.23", "cache": "false"}},
+          {"name": "Download Go modules", "run": ["go mod download"], "cwd": "api"}],
+   "node": [{"name": "Set up Node", "uses": "actions/setup-node", "sha": "<40 hex>", "tag": "v4.4.0",
+             "with": {"node-version": "22"}},
+            {"name": "Install dependencies", "run": ["npm ci"], "cwd": "web"}]}},
+ "shards": [{"name": "api", "targets": ["go-test", "go-lint"], "profile": "go"},
+            {"name": "web", "targets": ["lint", "types", "web-test"], "profile": "node"},
+            {"name": "docs", "targets": ["docs-check"]}]}
+```
+
+The matrix stays one job, its `include` exactly what it is without profiles
+(each shard's name and targets, never its profile). A profile's steps render
+once, after `base`, in the order shards first name them, each under the job's
+condition (the readiness, and `gate.skip_paths`'s when set) and the legs that
+install it: `steps.targets.outputs.filled == 'true' && (matrix.shard == 'api')`,
+or `… && (matrix.shard == 'api' || matrix.shard == 'worker')` when two shards
+share one. A shard naming no profile renders exactly what it rendered before
+the key existed, and so does every project naming none.
+
+- **Every rule of `gate` holds**: no `env`, `if`, `${{` or other forbidden
+  key in a step, and no cache, since the legs run the pull request's code. One
+  step at most, across every profile, carries `packages_token`; in a shard's
+  profile it widens the `gate-shard` job as it would from `base` or `gate`, the
+  job holding the grant for every leg (`permissions` cannot vary by leg), and
+  the `flake check` skips as it does for any `packages_token` step.
+- **A shard's profile is refused** when it is not a string, empty, `base` or
+  `gate` (every leg installs those already), a retired profile, or not a key of
+  `toolchain.profiles`; and a profile no shard names is an unknown key.
+- **The `flake check` job installs `base` then `gate` only**, never a shard's
+  profile, since it is no leg: a tool `make flake-check` needs goes in `gate`.
+- **`workflows.test.sh` compares each leg with its own profile**: it reads the
+  project's profiles and shards and checks that the steps each leg runs, read
+  off their conditions, are `base`, its profile, then `gate`, `if` included,
+  and that no other step of the job reads the matrix.
 
 ### Cheaper pull request runs
 
@@ -398,8 +447,8 @@ image and exact version:
 ## Private packages for the gate
 
 A dependency on a private npm package on GitHub Packages needs a token for
-every install, and the gate job holds none. One `run` step of `base` or `gate`
-may ask for it with `"packages_token": true`:
+every install, and the gate job holds none. One `run` step of `base`, `gate`
+or a shard's profile may ask for it with `"packages_token": true`:
 
 ```json
 {"name": "Install dependencies", "packages_token": true, "run": [
@@ -861,16 +910,17 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   `--adopt-rendered`, which needs the project's own `project.json` and names the
   file it adopted. A shallow skeleton clone
   cannot prove a file is a skeleton copy, and says so.
-- **Schema v3 is one root, one runner label, one toolchain.** The gate is one
-  list of steps on one GitHub-hosted label (`runs_on`); the only matrix is the
-  shard split of `make all`, and every leg installs the same profiles. A project
-  needing another matrix, a self-hosted runner, a toolchain per shard or per
-  subdirectory beyond a step's `cwd` is outside it, and the schema is versioned
-  to grow. No step may set `env`, `if`, `permissions`,
+- **Schema v3 is one root, one runner label, one toolchain per leg.** The gate
+  is one list of steps on one GitHub-hosted label (`runs_on`); the only matrix
+  is the shard split of `make all`, and every leg installs `base` and `gate`,
+  plus its shard's own profile when it names one (§ A toolchain per shard). A
+  project needing another matrix, a runner per shard, a self-hosted runner, or
+  a toolchain per subdirectory beyond a step's `cwd` is outside it, and the
+  schema is versioned to grow. No step may set `env`, `if`, `permissions`,
   `continue-on-error`, `shell` or `working-directory`, or carry a `${{`
   expression: the renderer writes every condition itself.
-- **The gate job caches nothing.** `base` and `gate` are what `gate.yml`'s gate
-  job runs, on a pull request's branch, which may be model-written code: a cache
+- **The gate job caches nothing.** `base`, `gate` and every shard's profile are
+  what `gate.yml`'s gate job runs, on a pull request's branch, which may be model-written code: a cache
   saved by one run would be restored by later runs, so those profiles refuse
   `actions/cache`, a `cache` or `cache-dependency-path` input, and an action
   known to cache by default unless the step turns it off. That last list

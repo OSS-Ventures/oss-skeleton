@@ -909,8 +909,8 @@ lock_stamp_of() {  # <path> → its stamp in the previous lock, or nothing
     return 0
 }
 
-# A filled project.json renders a step into at least one role, as the
-# skeleton's renderer reads it (its ROLES and role_steps), base or not.
+# A filled project.json renders a step from at least one profile, as the
+# skeleton's renderer reads it, base, gate or a shard's own.
 is_configured() {  # <project.json>, already validated
     python3 - "$TREE/.skeleton/render" "$1" 2>/dev/null <<'PY'
 import importlib.machinery, importlib.util, sys
@@ -919,7 +919,7 @@ loader = importlib.machinery.SourceFileLoader("render", sys.argv[1])
 mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("render", loader))
 loader.exec_module(mod)
 config = mod.load_config(sys.argv[2])
-sys.exit(0 if any(mod.role_steps(config, role) for role in mod.ROLES) else 1)
+sys.exit(0 if any(config["profiles"].values()) else 1)
 PY
 }
 

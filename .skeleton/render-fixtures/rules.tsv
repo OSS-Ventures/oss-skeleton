@@ -121,6 +121,20 @@ shard-target-space	shards[0].targets[0]: 'lint types' is not a plain target name
 shard-target-all	shards[1].targets[0]: `all` is refused
 shard-target-duplicate-in-shard	shards[0].targets[1]: `lint` is already listed in shards[0].targets
 shard-target-duplicate-across	shards[1].targets[0]: `lint` is already listed in shards[0].targets
+shard-profile-unknown	shards[1].profile: `node` is not a key of toolchain.profiles
+shard-profile-base	shards[0].profile: `base` is refused: every leg installs `base` and `gate` already
+shard-profile-gate	shards[0].profile: `gate` is refused: every leg installs `base` and `gate` already
+shard-profile-retired	shards[0].profile: `final` is a retired profile
+shard-profile-not-string	shards[0].profile: must be a string
+shard-profile-empty	shards[0].profile: must not be empty
+profile-unused	toolchain.profiles: unknown key `node`: no shard names it as its `profile`
+profile-name-uppercase	toolchain.profiles: unknown key `Go`: a shard's profile is named like a shard
+shard-profile-step-if	toolchain.profiles.go[0]: forbidden key `if`
+shard-profile-step-env	toolchain.profiles.go[0]: forbidden key `env`
+shard-profile-expr	toolchain.profiles.go[0].run[0]: `${{` is refused
+shard-profile-cache-action	toolchain.profiles.go[0].uses: `actions/cache` turns on a cache, refused in a profile the gate job runs
+shard-profile-cache-default	toolchain.profiles.go[0].uses: `actions/setup-go` turns on a cache by default
+packages-token-twice-shard-profile	toolchain.profiles.go[0].packages_token: `packages_token` is already on toolchain.profiles.base[2]
 preview-not-object	preview: must be an object
 preview-unknown-key	preview: unknown key `extra`
 preview-neon-missing	preview: `neon` is required
