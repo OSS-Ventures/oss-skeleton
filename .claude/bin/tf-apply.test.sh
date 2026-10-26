@@ -307,9 +307,15 @@ fi
 age_to() { TZ=UTC0 touch -t "$(stamp_of $(( $3 - $2 * HOUR_S )))" "$1"; }  # age_to <file> <hours> <now-epoch>
 mtime_of() { stat -c '%Y' "$1" 2>/dev/null || stat -f '%m' "$1" 2>/dev/null; }
 
+# A zone the machine cannot resolve (no tzdata) silently behaves as UTC, so
+# its reaper case would pass while testing nothing: it fails instead, by name.
+zone_resolves() { local abbr; abbr=$(TZ="$1" date +%Z); [ "$abbr" != UTC ] && [ "$abbr" != GMT ]; }
+
 ORIG_TZ_SET=${TZ+set}; ORIG_TZ=${TZ-}
 for zone in UTC Europe/Paris America/New_York; do
     scenario "reap-${zone//\//-}"
+    [ "$zone" = UTC ] || check "TZ=$zone resolves on this machine, so its case is not UTC in disguise" \
+        zone_resolves "$zone"
     export TZ="$zone"
     run "plan, under TZ=$zone" 0 -- plan
     D=$(digest_of_last)
@@ -326,22 +332,24 @@ for zone in UTC Europe/Paris America/New_York; do
     check "and the 23-hour one survives, so the reaper is not simply deleting everything (TZ=$zone)" \
         [ -f "$PD/h23.tfplan" ]
 done
+if [ -n "$ORIG_TZ_SET" ]; then export TZ="$ORIG_TZ"; else unset TZ; fi
 
-# The reaper reads the real clock, so a fall-back morning cannot be replayed
-# through it; the ages it would see can. Each `now` is a morning after a
-# fall-back where 23 wall-clock hours back lands in the repeated hour: Paris
+# The helper's own arithmetic, at a pinned `now`: the mtime it sets is exactly
+# pinned - N*3600. It formats and reads under TZ=UTC0, so this is
+# zone-independent by construction and no zone is set here; the zone-sensitive
+# proof is the real-reaper loop above together with the reaper's contract
+# (`find -mmin`, elapsed seconds). The instants are the DST-adjacent ones where
+# the old wall-clock helper put the 23-hour fixture in the repeated hour: Paris
 # 2026-10-26 01:08 CET (where this first failed) and New York 2026-11-02
-# 00:30 EST. An age must come out as exactly N real hours there, and anywhere.
+# 00:30 EST.
 F="$TMPROOT/dst-age"; : >"$F"
-for case in UTC:1792973280 Europe/Paris:1792973280 America/New_York:1793597400; do
-    export TZ="${case%%:*}"; pinned="${case#*:}"
+for pinned in 1792973280 1793597400; do
     for h in 23 25; do
         age_to "$F" "$h" "$pinned"
-        check "a ${h}-hour fixture is ${h} real hours old the morning after a fall-back (TZ=$TZ)" \
+        check "the helper sets a ${h}-hour fixture's mtime to exactly ${h}*3600s before a pinned now ($pinned)" \
             [ "$(( pinned - $(mtime_of "$F") ))" -eq "$(( h * HOUR_S ))" ]
     done
 done
-if [ -n "$ORIG_TZ_SET" ]; then export TZ="$ORIG_TZ"; else unset TZ; fi
 
 # --- the default state dir: TF_APPLY_DIR is set on every other invocation,
 # so the branch every real user takes was never executed. Mutating that default
