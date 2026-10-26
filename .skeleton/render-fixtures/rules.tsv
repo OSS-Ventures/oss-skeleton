@@ -279,6 +279,44 @@ action-pins-date-not-real	action_pins.accepted_unverifiable[0].accepted_on: '202
 action-pins-date-time	action_pins.accepted_unverifiable[0].accepted_on: '2026-10-19T10:00' is not a date written YYYY-MM-DD
 action-pins-date-not-string	action_pins.accepted_unverifiable[0].accepted_on: must be a string
 action-pins-list-null	action_pins.accepted_unverifiable: must be a list
+docs-check-not-object	docs_check: must be an object
+docs-check-null	docs_check: must be an object
+docs-check-empty	docs_check: `root_max` is required
+docs-check-unknown-key	docs_check: unknown key `block_max`
+docs-check-root-max-missing	docs_check: `root_max` is required
+docs-check-outside-max-missing	docs_check: `outside_max` is required
+docs-check-reason-missing	docs_check: `reason` is required
+docs-check-accepted-by-missing	docs_check: `accepted_by` is required
+docs-check-accepted-on-missing	docs_check: `accepted_on` is required
+docs-check-root-zero	docs_check.root_max: 0 is outside 32768..1048576: a derogation raises docs-check's default of
+docs-check-root-negative	docs_check.root_max: -1 is outside 32768..1048576
+docs-check-root-lowers	docs_check.root_max: 32767 is outside 32768..1048576
+docs-check-root-huge	docs_check.root_max: 1048577 is outside 32768..1048576
+docs-check-root-float	docs_check.root_max: must be an integer
+docs-check-root-bool	docs_check.root_max: must be an integer
+docs-check-root-string	docs_check.root_max: must be an integer
+docs-check-outside-lowers	docs_check.outside_max: 7999 is outside 8000..1048576
+docs-check-outside-negative	docs_check.outside_max: -8000 is outside 8000..1048576
+docs-check-outside-bool	docs_check.outside_max: must be an integer
+docs-check-outside-over-root	docs_check.outside_max: 131073 is over `root_max` 131072
+docs-check-reason-empty	docs_check.reason: must not be empty
+docs-check-reason-blank	docs_check.reason: must not be blank
+docs-check-reason-tab	docs_check.reason: control character U+0009 is refused
+docs-check-reason-newline	docs_check.reason: control character U+000A is refused
+docs-check-reason-too-long	docs_check.reason: is 301 characters, over the 300 allowed
+docs-check-reason-not-string	docs_check.reason: must be a string
+docs-check-accepted-by-empty	docs_check.accepted_by: must not be empty
+docs-check-accepted-by-escape	docs_check.accepted_by: control character U+001B is refused
+docs-check-accepted-by-too-long	docs_check.accepted_by: is 101 characters, over the 100 allowed
+docs-check-reason-zero-width	docs_check.reason: U+200B is a format character (bidi control or zero-width), refused in signed text
+docs-check-reason-bidi-override	docs_check.reason: U+202E is a format character (bidi control or zero-width), refused in signed text
+docs-check-reason-bidi-isolate	docs_check.reason: U+2066 is a format character (bidi control or zero-width), refused in signed text
+docs-check-reason-soft-hyphen	docs_check.reason: U+00AD is a format character (bidi control or zero-width), refused in signed text
+docs-check-accepted-by-rlm	docs_check.accepted_by: U+200F is a format character (bidi control or zero-width), refused in signed text
+docs-check-accepted-by-word-joiner	docs_check.accepted_by: U+2060 is a format character (bidi control or zero-width), refused in signed text
+docs-check-date-not-real	docs_check.accepted_on: '2026-02-30' is not a date written YYYY-MM-DD
+docs-check-date-shape	docs_check.accepted_on: '26/10/2026' is not a date written YYYY-MM-DD
+docs-check-date-not-string	docs_check.accepted_on: must be a string
 features-not-object	features: must be an object of modules, or absent
 features-unknown-slug	features.delta: unknown module `delta`: not in the catalogue
 features-core	features.core: `core` is never a choice: it is always on

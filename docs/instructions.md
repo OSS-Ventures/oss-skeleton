@@ -224,7 +224,10 @@ closed; in a composed tree it measures the block as it stands. `OUTSIDE_MAX`
 (8 000) bounds the bytes outside the markers, § Project in a project. `ROOT_MAX`
 (32 768) bounds the whole root file. Each failure names its budget, the bytes and
 the fix. Raising a limit is never the fix: move detail into the docs or skills the
-section links.
+section links. A project that cannot fit yet takes a signed derogation in
+`.skeleton/project.json`, which raises `OUTSIDE_MAX` and `ROOT_MAX`, never
+`BLOCK_MAX`, and is named in every message that uses it (`docs/sync.md`
+§ Raising the `AGENTS.md` ceilings).
 
 `AGENTS.md` is a cross-tool
 convention — [agents.md](https://agents.md) lists Codex, Cursor, Gemini CLI,

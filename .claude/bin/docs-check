@@ -36,7 +36,11 @@
 #      when that fails; in a composed tree, the block as it stands), OUTSIDE_MAX
 #      the bytes outside the markers (§ Project), ROOT_MAX the whole root file as
 #      a project holds it (in the source: composed block + outside). A tree with
-#      no markers is all outside, no block. Bytes, not characters: `wc -m` is locale-dependent, and bytes are always
+#      no markers is all outside, no block. A signed `docs_check` derogation
+#      in .skeleton/project.json raises ROOT_MAX and OUTSIDE_MAX, never
+#      BLOCK_MAX, and fails when it raises ROOT_MAX past the bytes Codex reads
+#      (item 6's `project_doc_max_bytes`); one that does not validate fails,
+#      the defaults holding. Bytes, not characters: `wc -m` is locale-dependent, and bytes are always
 #      the larger, so the gate can ask for a trim just under the limit and never
 #      wave through a file over it.
 #
@@ -466,6 +470,57 @@ fi
 rm -f "$MARKS" "$IDS"
 
 # --- 5. AGENTS.md fits the budgets every session pays ----------------------
+# How many bytes of AGENTS.md Codex reads: the derogation below and the routing
+# table (6) are both measured against it.
+CODEX_DOC_MAX=32768   # Codex's default project_doc_max_bytes
+# A top-level `project_doc_max_bytes` in .codex/config.toml, read by
+# render_docs.py --codex-cap, its one reader (the sync calls it too): a TOML
+# decimal integer of at most 2^63-1. A value it cannot read that way fails here,
+# naming its line, rather than leave the default standing for a number someone
+# meant; the default holds under it. Whatever it prints is checked to be digits
+# before any `[ -gt ]` sees it.
+if [ -f .codex/config.toml ] || [ -L .codex/config.toml ]; then
+    CERR=$(mktemp)
+    if ! cap=$(python3 -I .skeleton/render_docs.py --codex-cap .codex/config.toml 2>"$CERR"); then
+        echo "  FAIL $(sed 's/^render_docs: //' "$CERR" | tr '\n' ' ')"
+        echo "       so docs-check cannot tell how many bytes of AGENTS.md Codex reads. Write it as digits, e.g. 65536 or 65_536."
+        FAIL=$((FAIL + 1))
+    elif [[ "$cap" =~ ^(0|[1-9][0-9]{0,17})$ ]] || { [[ "$cap" =~ ^[1-9][0-9]{18}$ ]] && [[ ! "$cap" > 9223372036854775807 ]]; }; then
+        CODEX_DOC_MAX=$cap
+    else
+        echo "  FAIL .skeleton/render_docs.py --codex-cap printed '$cap', not a byte count, so Codex's default of $CODEX_DOC_MAX holds"
+        FAIL=$((FAIL + 1))
+    fi
+    rm -f "$CERR"
+fi
+# A signed derogation, `docs_check` in .skeleton/project.json (docs/sync.md
+# § Raising the AGENTS.md ceilings), raises ROOT_MAX and OUTSIDE_MAX, never
+# BLOCK_MAX, and never lowers either. render_docs.py is its one reader; a
+# derogation it cannot read is a failure, and the defaults hold.
+DEROGATION= ROOT_RAISED= OUTSIDE_RAISED=
+if [ -f .skeleton/project.json ] || [ -L .skeleton/project.json ]; then
+    DERR=$(mktemp)
+    if ! LIMITS=$(python3 -I .skeleton/render_docs.py --limits .skeleton/project.json 2>"$DERR") \
+        || ! NOTICE=$(python3 -I .skeleton/render_docs.py --notice .skeleton/project.json 2>"$DERR"); then
+        echo "  FAIL the docs_check derogation in .skeleton/project.json cannot be read, so the default ceilings hold: $(tr '\n' ' ' < "$DERR")"
+        FAIL=$((FAIL + 1))
+    elif [[ ! "$LIMITS" =~ ^ROOT_MAX=([0-9]+)\ OUTSIDE_MAX=([0-9]+)$ ]]; then
+        echo "  FAIL .skeleton/render_docs.py --limits printed '$LIMITS', not ROOT_MAX=<n> OUTSIDE_MAX=<n>, so the default ceilings hold"
+        FAIL=$((FAIL + 1))
+    elif [ -n "$NOTICE" ]; then
+        DEROGATION=$NOTICE
+        if [ "${BASH_REMATCH[1]}" -gt "$ROOT_MAX" ]; then ROOT_MAX=${BASH_REMATCH[1]}; ROOT_RAISED=1; fi
+        if [ "${BASH_REMATCH[2]}" -gt "$OUTSIDE_MAX" ]; then OUTSIDE_MAX=${BASH_REMATCH[2]}; OUTSIDE_RAISED=1; fi
+    fi
+    rm -f "$DERR"
+fi
+# Codex truncates past project_doc_max_bytes: a ceiling above it lets the tail drop silently.
+if [ -n "$ROOT_RAISED" ] && [ "$ROOT_MAX" -gt "$CODEX_DOC_MAX" ]; then
+    echo "  FAIL the docs_check derogation raises ROOT_MAX to $ROOT_MAX, past the $CODEX_DOC_MAX bytes Codex reads of AGENTS.md:"
+    echo "       Codex would drop the tail silently. Raise project_doc_max_bytes in .codex/config.toml to at least $ROOT_MAX too."
+    echo "       Derogated: $DEROGATION"
+    FAIL=$((FAIL + 1))
+fi
 AGENTS_LEN=$(wc -c < AGENTS.md | tr -d ' ')
 BLOCK_LEN=$(sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p' AGENTS.md | wc -c | tr -d ' ')
 OUTSIDE_LEN=$((AGENTS_LEN - BLOCK_LEN))
@@ -498,26 +553,19 @@ if [ -n "$BUDGET_OK" ]; then
     if [ "$OUTSIDE_LEN" -gt "$OUTSIDE_MAX" ]; then
         echo "  FAIL AGENTS.md has $OUTSIDE_LEN bytes outside the skeleton markers, over the OUTSIDE_MAX budget of $OUTSIDE_MAX."
         echo "       Move reference detail from § Project into a project doc § Project lists."
+        [ -z "$OUTSIDE_RAISED" ] || echo "       OUTSIDE_MAX is derogated: $DEROGATION"
         FAIL=$((FAIL + 1))
     fi
     if [ "$ROOT_LEN" -gt "$ROOT_MAX" ]; then
         echo "  FAIL the root AGENTS.md is $ROOT_LEN bytes as a project holds it, over the ROOT_MAX budget of $ROOT_MAX (Codex reads no more)."
         echo "       Shrink the block or § Project until both budgets above hold."
+        [ -z "$ROOT_RAISED" ] || echo "       ROOT_MAX is derogated: $DEROGATION"
         FAIL=$((FAIL + 1))
     fi
 fi
 
 # --- 6. the path rules route -----------------------------------------------
 ROUTE_HEADING='## Before you touch a tree'
-CODEX_DOC_MAX=32768   # Codex's default project_doc_max_bytes
-# A top-level `project_doc_max_bytes = N` in .codex/config.toml, before any table.
-if [ -f .codex/config.toml ]; then
-    raised=$(awk '/^[[:space:]]*\[/ { exit }
-        /^[[:space:]]*project_doc_max_bytes[[:space:]]*=/ {
-            v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*(#.*)?$/, "", v)
-            if (v ~ /^[0-9]+$/) print v; exit }' .codex/config.toml)
-    [ -n "$raised" ] && CODEX_DOC_MAX=$raised
-fi
 # The frontmatter of each skeleton path rule, parsed as YAML, since Claude Code
 # ignores frontmatter it cannot parse and then loads the rule everywhere. One
 # line per rule that fails, `<file>\t<why>`; exit 2 without PyYAML. Run from /,
@@ -712,7 +760,7 @@ if [ -n "$HAS_MODULES" ]; then
 fi
 
 if [ "$FAIL" -eq 0 ]; then
-    echo "docs-check: pointers, paths and scripts all resolve; AGENTS.md block ${BLOCK_LEN:-0}/$BLOCK_MAX, outside $OUTSIDE_LEN/$OUTSIDE_MAX, root ${ROOT_LEN:-0}/$ROOT_MAX bytes${ROUTE_END:+; routing table ends at byte $ROUTE_END/$CODEX_DOC_MAX}"
+    echo "docs-check: pointers, paths and scripts all resolve; AGENTS.md block ${BLOCK_LEN:-0}/$BLOCK_MAX, outside $OUTSIDE_LEN/$OUTSIDE_MAX, root ${ROOT_LEN:-0}/$ROOT_MAX bytes${ROUTE_END:+; routing table ends at byte $ROUTE_END/$CODEX_DOC_MAX}${DEROGATION:+; derogated: $DEROGATION}"
 else
     echo "docs-check: $FAIL problem(s)"
     exit 1
