@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Tests for harness-inputs: the one classifier of which changed paths are harness inputs, shared by
+# harness-route and gate-verdict. Exit 0 none, 1 at least one (stdout names each), 2 cannot classify.
+# Its two matchers are mirrored from their owners and held equal here: the glob grammar of
+# SKIP_DECISION_SCRIPT (render_gate.py) and render_features.matches.
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+IN="$HERE/harness-inputs"
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+passed=0; failed=0
+check() {
+    if eval "$2"; then echo "  ok   $1"; passed=$((passed + 1)); else echo "  FAIL $1"; failed=$((failed + 1)); fi
+}
+
+# cls <path>…: classify against the repository this script sits in; sets rc and out.
+cls() { out=$(printf '%s\0' "$@" | python3 -I "$IN" classify); rc=$?; }
+# clsr <root> <extra args> -- <path>…
+clsr() {
+    local root=$1 extra=$2; shift 3
+    # shellcheck disable=SC2086
+    out=$(printf '%s\0' "$@" | python3 -I "$IN" classify --root "$root" $extra 2>/dev/null); rc=$?
+}
+input() { cls "$1"; [ "$rc" = 1 ] && [ "$(printf '%s' "$out" | cut -f1)" = input ]; }
+allowed() { cls "$1"; [ "$rc" = 0 ] && [ -z "$out" ]; }
+
+# mkroot <dir> <manifest text> <project.json text>
+mkroot() {
+    mkdir -p "$1/.skeleton"
+    printf '%s\n' "$2" > "$1/.skeleton/manifest"
+    printf '%s\n' "$3" > "$1/.skeleton/project.json"
+}
+
+echo "harness-inputs"
+
+# --- the manifest, every kind ------------------------------------------------
+check "an owned directory prefix is an input" "input .skeleton/sync && input docs/pipeline.md"
+check "an owned glob (.claude/rules/skeleton-*.md) is an input" \
+    "input .claude/rules/skeleton-github.md"
+check "a seeded file is an input" "input .maestro.yml && input .skeleton/project.json"
+check "a merged file (.gitignore) is an input" "input .gitignore"
+check "an owned file (docs/pipeline.md) is an input" "input docs/pipeline.md"
+check "the output names the path repr-quoted and a reason" \
+    "cls 'docs/pipeline.md'; [ \"\$out\" = \"\$(printf 'input\t%s\t%s' \"\$(printf '%s' \"\$out\" | cut -f2)\" \"'docs/pipeline.md'\")\" ] && [ -n \"\$(printf '%s' \"\$out\" | cut -f2)\" ]"
+
+# --- case folding -----------------------------------------------------------
+check "paths fold case: .GitHub/x, MAKEFILE, Docs/Pipeline.MD" \
+    "input .GitHub/x && input MAKEFILE && input Docs/Pipeline.MD"
+
+# --- fixed defaults ----------------------------------------------------------
+check "root-only files: AGENTS.md is an input, docs/AGENTS.md is not" "input AGENTS.md && allowed docs/AGENTS.md"
+check "CLAUDE.md, GEMINI.md, .maestro.yml and .gitmodules at the root are inputs" \
+    "input CLAUDE.md && input GEMINI.md && input .maestro.yml && input .gitmodules"
+check "a Makefile at any depth, any of its spellings, is an input" \
+    "input a/b/Makefile && input x/GNUmakefile && input y/makefile"
+check "a *.mk at any depth is an input" "input a/b/c.mk && input rules.mk"
+check "a *.tf and a *.tf.json at any depth are inputs" \
+    "input infra/x/main.tf && input x.tf.json && input a/b/c/d.tf && input a/b/c.tf.json"
+check "the .agents and .codex trees are inputs" "input .agents/skills/x/SKILL.md && input .codex/config.toml"
+check "an entry named like a prefix with no slash (.github as a file) is an input" "input .github"
+check "a lookalike basename is not an input (Makefile.md? no; Makefiles, x.tfx)" \
+    "allowed docs/Makefiles && allowed src/x.tfx && allowed src/notmk"
+
+# --- not inputs (must remain allowed) ---------------------------------------
+check "application code and a guide are not inputs" "allowed src/app.go && allowed docs/guide.md && allowed README.md"
+
+# --- paths that cannot be trusted --------------------------------------------
+check "a path with a byte outside printable ASCII is an input" \
+    "input 'caf'\$'\\303\\251'.txt && input \$'a\\tb' && input \$'a\\nb.txt'"
+check "an empty path, an absolute path and a .. segment are inputs" "input '' && input /etc/x && input a/../b"
+
+# --- the exit codes and the multi-path output --------------------------------
+check "one input among many: exit 1, one line per input only" \
+    "cls src/a.go docs/pipeline.md src/b.go .github/x; [ \$rc = 1 ] && [ \$(printf '%s\n' \"\$out\" | wc -l) = 2 ]"
+check "no paths at all: exit 0" "out=\$(printf '' | python3 -I \"\$IN\" classify); rc=\$?; [ \$rc = 0 ] && [ -z \"\$out\" ]"
+check "a final path without a trailing NUL is still read" \
+    "out=\$(printf 'src/a.go\0.github/x' | python3 -I \"\$IN\" classify); rc=\$?; [ \$rc = 1 ]"
+
+# --- extras --------------------------------------------------------------------
+R="$TMP/root"
+mkroot "$R" "owned owned-only/" '{"version": 3, "gate": {"harness_inputs": ["tools/**", "scripts/*.sh"]}}'
+check "an owned-only manifest entry from --root is an input" "clsr \"\$R\" '' -- owned-only/x; [ \$rc = 1 ]"
+check "gate.harness_inputs from project.json extend the list" \
+    "clsr \"\$R\" '' -- tools/a/b.py; [ \$rc = 1 ] && clsr \"\$R\" '' -- scripts/x.sh; [ \$rc = 1 ] && clsr \"\$R\" '' -- scripts/a/x.sh; [ \$rc = 0 ]"
+check "--extra extends the list in the same grammar" \
+    "clsr \"\$R\" '--extra svc/*/cfg.json' -- svc/a/cfg.json; [ \$rc = 1 ] && clsr \"\$R\" '--extra svc/*/cfg.json' -- svc/a/b/cfg.json; [ \$rc = 0 ]"
+check "a project.json without a gate block adds nothing" \
+    "mkroot \"$TMP/r2\" 'owned x/' '{\"version\": 3}'; clsr \"$TMP/r2\" '' -- src/a.go; [ \$rc = 0 ]"
+check "list names every pattern with its source" \
+    "out=\$(python3 -I \"\$IN\" list --root \"\$R\" --extra 'k/*.x'); [ \$? = 0 ] && grep -q \$'^manifest\towned-only/\$' <<<\"\$out\" && grep -q \$'^project.json\ttools/\*\*\$' <<<\"\$out\" && grep -q \$'^extra\tk/\*.x\$' <<<\"\$out\" && grep -q \$'\t\.github/\$' <<<\"\$out\""
+
+# --- fail closed: exit 2 ------------------------------------------------------
+check "exit 2 when the manifest is missing" \
+    "mkdir -p \"$TMP/r3/.skeleton\"; echo '{}' > \"$TMP/r3/.skeleton/project.json\"; clsr \"$TMP/r3\" '' -- src/a.go; [ \$rc = 2 ]"
+check "exit 2 when the manifest holds a malformed line" \
+    "mkroot \"$TMP/r4\" 'owned' '{}'; clsr \"$TMP/r4\" '' -- src/a.go; [ \$rc = 2 ]"
+check "exit 2 on a bad --extra glob" "clsr \"\$R\" '--extra a?b' -- src/a.go; [ \$rc = 2 ]"
+check "exit 2 on a bad gate.harness_inputs entry" \
+    "mkroot \"$TMP/r5\" 'owned x/' '{\"gate\": {\"harness_inputs\": [\"a b\"]}}'; clsr \"$TMP/r5\" '' -- src/a.go; [ \$rc = 2 ]"
+check "exit 2 when gate.harness_inputs is not a list of strings" \
+    "mkroot \"$TMP/r6\" 'owned x/' '{\"gate\": {\"harness_inputs\": \"tools/**\"}}'; clsr \"$TMP/r6\" '' -- src/a.go; [ \$rc = 2 ] && mkroot \"$TMP/r7\" 'owned x/' '{\"gate\": {\"harness_inputs\": [1]}}'; clsr \"$TMP/r7\" '' -- src/a.go; [ \$rc = 2 ]"
+check "exit 2 on a project.json that is not JSON, or missing" \
+    "mkroot \"$TMP/r8\" 'owned x/' 'not json'; clsr \"$TMP/r8\" '' -- src/a.go; [ \$rc = 2 ] && rm \"$TMP/r8/.skeleton/project.json\"; clsr \"$TMP/r8\" '' -- src/a.go; [ \$rc = 2 ]"
+check "exit 2 on an unknown subcommand and on a missing --root directory" \
+    "python3 -I \"\$IN\" nope </dev/null >/dev/null 2>&1; [ \$? = 2 ] && clsr \"$TMP/nowhere\" '' -- a; [ \$rc = 2 ]"
+check "a bad project.json never yields exit 0 even for an app path" "clsr \"$TMP/r4\" '' -- src/a.go; [ \$rc != 0 ]"
+
+# --- mirror: the glob grammar equals SKIP_DECISION_SCRIPT's -------------------
+# Only the glob-to-regex half of the script runs (everything before `changed=`), then each corpus path is
+# matched against the one glob the way its loop does.
+python3 -I - "$ROOT/.skeleton" > "$TMP/skip-prefix.sh" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from render_gate import SKIP_DECISION_SCRIPT
+head = SKIP_DECISION_SCRIPT.split("\nchanged=", 1)[0]
+sys.stdout.write(head + "\n")
+PY
+GLOBS=('src/**' 'src/*.go' '**/x.go' 'a/**/b' 'docs/*.md' '*' '**' 'a/*/c/*' 'lib-1/x_y.txt' 'a?b' 'é/x' 'src/**/**' '[ab]/x' 'a.b/c')
+CORPUS=(src/a.go src/a/b.go src x.go a/x.go /x.go /a/x.go a/b a/x/b a/x/y/b ab docs/g.md docs/a/g.md a b/c a/q/c/d a/q/c a/q/c/d/e lib-1/x_y.txt axb 'a b' a.b/c aXb a/b/c src/ docs/g.mdx)
+mirror_glob() {
+    local glob=$1 path want got root
+    root="$TMP/mirror"; mkroot "$root" 'owned zz-never/' '{}'
+    for path in "${CORPUS[@]}"; do
+        want=$(SKELETON_SKIP_PATHS="$glob" CP="$path" bash -c '
+            . "$0"
+            if [ "${#regexes[@]}" -eq 0 ]; then echo unusable; elif [[ $CP =~ ${regexes[0]} ]]; then echo hit; else echo miss; fi' "$TMP/skip-prefix.sh" 2>/dev/null)
+        # a path the classifier would call an input for its own reasons (empty, absolute, ..) is out of scope
+        case $path in /* | '' | *[![:print:]]*) continue ;; esac
+        out=$(printf '%s\0' "$path" | python3 -I "$IN" classify --root "$root" --extra "$glob" 2>/dev/null); rc=$?
+        case $want in
+            unusable) got=unusable; [ "$rc" = 2 ] || { echo "    glob '$glob' path '$path': script unusable, classifier rc=$rc" >&2; return 1; } ;;
+            hit) [ "$rc" = 1 ] || { echo "    glob '$glob' path '$path': script hit, classifier rc=$rc" >&2; return 1; } ;;
+            miss) [ "$rc" = 0 ] || { echo "    glob '$glob' path '$path': script miss, classifier rc=$rc" >&2; return 1; } ;;
+            *) echo "    glob '$glob': the extracted script gave '$want'" >&2; return 1 ;;
+        esac
+    done
+}
+for g in "${GLOBS[@]}"; do
+    check "glob '$g' matches the way SKIP_DECISION_SCRIPT matches" "mirror_glob \"\$g\""
+done
+
+# --- mirror: the manifest semantics equal render_features.matches --------------
+mirror_manifest() {
+    local pattern=$1 path want root
+    root="$TMP/mmirror"; mkroot "$root" "owned $pattern" '{}'
+    for path in "${MCORPUS[@]}"; do
+        want=$(python3 -I - "$ROOT/.skeleton" "$pattern" "$path" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from render_features import matches
+print("hit" if matches(sys.argv[2], sys.argv[3]) else "miss")
+PY
+)
+        out=$(printf '%s\0' "$path" | python3 -I "$IN" classify --root "$root" 2>/dev/null); rc=$?
+        if [ "$want" = hit ]; then [ "$rc" = 1 ] || { echo "    pattern '$pattern' path '$path': matches() hit, rc=$rc" >&2; return 1; }
+        else [ "$rc" = 0 ] || { echo "    pattern '$pattern' path '$path': matches() miss, rc=$rc" >&2; return 1; }; fi
+    done
+}
+MCORPUS=(zz/a zz/a/b zz zz/ zy/a x/y.md x/y.txt a/b/c/skeleton-x.md zz-skeleton-1.md zz-skeleton-.md q/zz-skeleton-1.md data/f1 data/f12 data/f.)
+for p in 'zz/' 'zz' 'zz/*' 'zz/*.md' '*/y.md' 'zz-skeleton-*.md' '*skeleton-*.md' 'data/f?' 'data/f[0-9]' 'data/f*' 'zz/a'; do
+    check "manifest pattern '$p' matches the way render_features.matches does" "mirror_manifest \"\$p\""
+done
+
+# --- audit: every path a HARNESS_SUITES entry names is an input ---------------
+suite_paths() {
+    python3 -I - "$ROOT/skeleton.mk" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+block = re.search(r"^HARNESS_SUITES = \\\n(.*?)\n\n", text, re.S | re.M).group(1)
+seen = []
+for entry in re.findall(r'"((?:[^"\\]|\\.)*)"', block):
+    for word in entry.split():
+        if "/" in word and word not in seen:
+            seen.append(word)
+print("\n".join(seen))
+PY
+}
+check "HARNESS_SUITES yields paths to audit (the audit is not vacuous)" "[ \$(suite_paths | wc -l) -ge 40 ]"
+audit_all() {
+    local path bad=0
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        cls "$path"
+        [ "$rc" = 1 ] || { echo "    HARNESS_SUITES names $path, not an input (rc=$rc)" >&2; bad=1; }
+    done < <(suite_paths)
+    return $bad
+}
+check "every path a HARNESS_SUITES entry names is a harness input" "audit_all"
+check "every path a HARNESS_SUITES entry names exists in this tree" \
+    "while IFS= read -r p; do [ -e \"\$ROOT/\$p\" ] || { echo \"    missing \$p\" >&2; exit 1; }; done < <(suite_paths)"
+check "allowlist-reach --check scans every *.tf at any depth, and so does the classifier" \
+    "grep -q 'deep_terraform_dirs' \"\$ROOT/.claude/bin/allowlist-reach\" && grep -q 'allowlist-reach --check' \"\$ROOT/skeleton.mk\" && input a/b/c/main.tf && input a/b/c/d/e/vars.tf.json"
+check "a docs-check budget path (docs-check, AGENTS.md, CLAUDE.md) is an input" \
+    "input .claude/bin/docs-check && input AGENTS.md && input CLAUDE.md"
+
+echo "passed: $passed, failed: $failed"
+[ "$failed" = 0 ]

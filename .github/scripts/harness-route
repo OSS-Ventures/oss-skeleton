@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""harness-route: what the harness job must run for this change.
+
+Run with the checkout as its working directory (HEAD is the pull request's merge commit, or the pushed
+commit). stdout is exactly one word and the exit code is 0 whenever a word was printed:
+  full  the whole harness (every doubt lands here);
+  docs  only documentation files changed (the doc checks alone);
+  none  only files that are neither a harness input nor documentation changed.
+The reason goes to stderr. Environment: SKELETON_EVENT_NAME, SKELETON_BASE_REF, SKELETON_DEFAULT_BRANCH,
+SKELETON_BEFORE.
+
+Only a pull request into the default branch (HEAD^1 and HEAD^2 both present) or a push of exactly one
+commit (SKELETON_BEFORE is 40 hex and equals HEAD^1) is classified. The diff is `HEAD^1 HEAD`; a status other
+than A or M, a symlink or a gitlink on either side, and any path the sibling harness-inputs calls an input,
+cannot classify or does not parse, all route full. See docs/sync.md.
+"""
+import os
+import re
+import subprocess
+import sys
+
+FULL, DOCS, NONE = "full", "docs", "none"
+SYMLINK_MODE, GITLINK_MODE = "120000", "160000"
+ALLOWED_STATUS = ("A", "M")
+HEX40 = re.compile(r"[0-9a-f]{40}\Z")
+CLASSIFIER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness-inputs")
+GIT_TIMEOUT = 120
+
+
+class Doubt(Exception):
+    """Raised with the reason the change is routed full."""
+
+
+def git(*args):
+    done = subprocess.run(("git",) + args, capture_output=True, timeout=GIT_TIMEOUT)
+    if done.returncode != 0:
+        raise Doubt("git %s failed" % args[0])
+    return done.stdout
+
+
+def rev(name):
+    try:
+        return git("rev-parse", "--verify", "--quiet", name + "^{commit}").decode().strip()
+    except Doubt:
+        raise Doubt("%s does not exist" % name)
+
+
+def check_event(env):
+    event = env.get("SKELETON_EVENT_NAME", "")
+    if event == "pull_request":
+        base = env.get("SKELETON_BASE_REF", "")
+        if not base or base != env.get("SKELETON_DEFAULT_BRANCH", ""):
+            raise Doubt("the pull request's base is not the default branch")
+        rev("HEAD^1")
+        rev("HEAD^2")
+    elif event == "push":
+        before = env.get("SKELETON_BEFORE", "")
+        if not HEX40.match(before):
+            raise Doubt("the push has no 40-hex before")
+        if rev("HEAD^1") != before:
+            raise Doubt("the push is not exactly one commit")
+    else:
+        raise Doubt("a %s run always runs the harness in full" % (event or "nameless"))
+
+
+def changed_paths():
+    """Every changed path as bytes, refusing any entry that is not a plain add or modify."""
+    raw = git("-c", "core.quotePath=false", "diff", "--raw", "-z", "--no-renames", "--no-ext-diff",
+              "--no-textconv", "HEAD^1", "HEAD")
+    fields = raw.split(b"\0")
+    if fields and fields[-1] == b"":
+        fields.pop()
+    if not fields or len(fields) % 2:
+        raise Doubt("the diff is empty or does not parse")
+    paths = []
+    for meta, path in zip(fields[0::2], fields[1::2]):
+        match = re.match(rb":(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z])\Z", meta)
+        if not match:
+            raise Doubt("a diff entry does not parse")
+        old_mode, new_mode, status = (part.decode() for part in match.groups())
+        if status not in ALLOWED_STATUS:
+            raise Doubt("a path is %s, not added or modified" % status)
+        if SYMLINK_MODE in (old_mode, new_mode) or GITLINK_MODE in (old_mode, new_mode):
+            raise Doubt("a symlink or a gitlink changed")
+        paths.append(path)
+    return paths
+
+
+def classify(paths):
+    try:
+        done = subprocess.run((sys.executable, "-I", CLASSIFIER, "classify"),
+                              input=b"".join(path + b"\0" for path in paths), capture_output=True,
+                              timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Doubt("the classifier did not run: %s" % error)
+    if done.returncode != 0:
+        raise Doubt("the classifier exited %d" % done.returncode)
+
+
+def route(env):
+    check_event(env)
+    paths = changed_paths()
+    classify(paths)
+    if any(path.lower().endswith(b".md") for path in paths):
+        sys.stderr.write("only documentation and non-harness files changed\n")
+        return DOCS
+    sys.stderr.write("no harness input and no documentation changed\n")
+    return NONE
+
+
+def main():
+    try:
+        word = route(os.environ)
+    except Doubt as reason:
+        sys.stderr.write("%s\n" % reason)
+        word = FULL
+    except Exception as error:  # any internal failure is a doubt
+        sys.stderr.write("internal failure: %r\n" % error)
+        word = FULL
+    sys.stdout.write(word + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
