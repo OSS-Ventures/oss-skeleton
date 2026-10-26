@@ -178,7 +178,7 @@ Every gate target, in full:
 | Tests    | `make test`                    |
 | Coverage | `make coverage`                |
 | IaC      | `make iac` — `terraform fmt -check -recursive` only, and a missing terraform CLI fails it: a warning exits 0, so CI's job reports green over a check that never ran. `validate` needs `init`, which downloads providers, so it stays out of the gate (§ Infrastructure) |
-| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the Python the skeleton owns — `.py` files and python-shebang scripts, by its lock or manifest, never the project's own — under ruff's default rules when `ruff` is on `PATH` or `HARNESS_RUFF` names one — CI and the `harness-linux` image install a pinned one there — a skip line when neither, and the skeleton's own pipefail shell scripts, which `.github/scripts/pipefail-pipes` refuses to let feed an early-exit reader (`grep -q`, `head`, `sed …q`, `awk … exit`) through a pipe: the reader's early exit kills the writer with SIGPIPE, and pipefail turns that into a failure that comes and goes with timing; native, and the target CI's `harness` job runs |
+| Harness  | `make harness` — the guard suites, filled in already, the doc-link check among them, all at once through `.github/scripts/run-parallel`, the Python the skeleton owns — `.py` files and python-shebang scripts, by its lock, or the manifest in the skeleton itself, never the project's own, a skip line in a project with no lock yet — under ruff's default rules when `ruff` is on `PATH` or `HARNESS_RUFF` names one — CI and the `harness-linux` image install a pinned one there — a skip line when neither, and the skeleton's own pipefail shell scripts, which `.github/scripts/pipefail-pipes` refuses to let feed an early-exit reader (`grep -q`, `head`, `sed …q`, `awk … exit`) through a pipe: the reader's early exit kills the writer with SIGPIPE, and pipefail turns that into a failure that comes and goes with timing; native, and the target CI's `harness` job runs |
 | Harness under Linux | `make harness-linux` — `make harness` natively on a Linux host, and elsewhere in a digest-pinned `ubuntu:24.04` container: Docker required on a Mac, a refusal without it |
 | Doc links | `make check-docs` — every relative markdown link resolves, case-checked; anchors are not checked |
 | Action pins | `make check-actions` — every action pinned to a commit SHA with a `# <tag>` comment, the tag resolved when `gh` is logged in and said when it is not |
@@ -251,9 +251,10 @@ from `.skeleton/project.json`'s `base` and `gate` profiles.
 `.skeleton/project.json`'s `gate` block, both off by default:
 `cancel_superseded_pr_runs` cancels a pull request's run when a newer push to
 it lands, in a concurrency group no push to `main` ever shares, and
-`skip_draft_gate` skips the `make all` job (each `gate-shard` leg) on a draft
-pull request and runs it when the draft is marked ready for review; `make
-harness`, `action pins` and the flake check run on a draft as on anything else.
+`skip_draft_gate` skips the `make all` job (each `gate-shard` leg) and the
+`make harness` job together on a draft pull request and runs both when the
+draft is marked ready for review; `action pins` and the flake check run on a
+draft as on anything else.
 A third setting, `skip_paths`, empty by default, a list of anchored globs, skips that job's toolchain and
 `make all` when every file a pull request into the default branch changes
 matches one; a push, another base, a protected path (`.github/`, `.skeleton/`,

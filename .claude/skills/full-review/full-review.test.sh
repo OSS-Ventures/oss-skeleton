@@ -38,11 +38,28 @@ check "…a row under both offer: and run: is an offer, and the field's own cont
     bash -c 'tr "\n" " " < "$1" | grep -q "treated as an offer, and the report says the field contradicts itself"' _ "$SKILL"
 check "…the rows made offers are offers for a bot pull request too" \
     bash -c 'tr "\n" " " < "$1" | grep -q "offers for a bot pull request too"' _ "$SKILL"
-check "…and the field line says it overrides the block's three doors" \
-    bash -c 'grep -q "overrides the three doors of the block above" "$1"' _ "$ROOT/AGENTS.md"
 check "the Codex adapter reads the same field" bash -c 'grep -q "Full-review doors" "$1"' _ "$ADAPTER"
-check "AGENTS.md § Project carries the field, so the sync tells a project it lacks it" \
-    bash -c 'grep -q "^- \*\*Full-review doors\*\*" "$1"' _ "$ROOT/AGENTS.md"
+# § Project is read only in the skeleton itself: in a project it is the
+# project's, free to fill in or delete the field, and the sync's project-fields
+# tells it what it lacks.
+project_field_checks() {  # <root>
+    if ! bash "$ROOT/.github/scripts/is-skeleton" "$1"; then
+        echo "  skip AGENTS.md § Project's Full-review doors field: this tree's § Project is the project's own"; return 0
+    fi
+    check "AGENTS.md § Project's field line says it overrides the block's three doors" \
+        bash -c 'grep -q "overrides the three doors of the block above" "$1"' _ "$1/AGENTS.md"
+    check "AGENTS.md § Project carries the field, so the sync tells a project it lacks it" \
+        bash -c 'grep -q "^- \*\*Full-review doors\*\*" "$1"' _ "$1/AGENTS.md"
+}
+project_field_checks "$ROOT"
+FIELDLESS=$(mktemp -d); trap 'rm -f "$REFS"; rm -rf "$FIELDLESS"' EXIT
+git -C "$FIELDLESS" init -q && printf '# AGENTS.md\n\n## Project\n\n- **Stack**: Go\n' > "$FIELDLESS/AGENTS.md"
+out=$(project_field_checks "$FIELDLESS")
+check "a project that deleted the field is skipped, never failed" bash -c 'grep -q "^  skip" <<<"$1" && ! grep -q FAIL <<<"$1"' _ "$out"
+git -C "$FIELDLESS" remote add origin git@github.com:OSS-Ventures/oss-skeleton.git
+out=$(project_field_checks "$FIELDLESS")
+check "…while the skeleton's own § Project without it still fails (must remain refused)" \
+    bash -c '[ "$(grep -c "^  FAIL" <<<"$1")" = 2 ]' _ "$out"
 
 echo "full-review: the Codex adapter"
 check "the adapter exists at .agents/skills/full-review/SKILL.md" test -f "$ADAPTER"

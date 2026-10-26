@@ -182,6 +182,80 @@ check "render_pins --orgs: a file that is not an object fails" '[ "$rc" -ne 0 ] 
 python3 -I "$PINS" >"$TMP/out" 2>&1; rc=$?
 check "render_pins with no --orgs is a usage error" '[ "$rc" -eq 2 ]'
 
+# --- docs_check: the signed derogation, and render_docs.py's --limits and --notice -----
+DOCS=$ROOT/.skeleton/render_docs.py
+DC='"docs_check": {"root_max": 131072, "outside_max": 98304, "reason": "a long § Project, split pending", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}'
+printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, %s}\n' "$DC" > "$TMP/docs.json"
+"$RENDER" validate --config "$TMP/docs.json" >/dev/null 2>&1; rc=$?
+check "validate accepts a docs_check derogation" '[ "$rc" -eq 0 ]'
+render_to "$TMP/docs.json" "$TMP/docs-out"
+render_to "$FX/configs/placeholder.json" "$TMP/docs-placeholder"
+check "docs_check is never rendered: the output equals the same config without it" \
+    'diff -r "$TMP/docs-out" "$TMP/docs-placeholder" >/dev/null'
+python3 -I "$DOCS" --limits "$TMP/docs.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_docs --limits prints the derogated ceilings" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=131072 OUTSIDE_MAX=98304" ] && [ ! -s "$TMP/err" ]'
+python3 -I "$DOCS" --notice "$TMP/docs.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_docs --notice names both ceilings, why, who and when, on one line" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "docs-check ceilings raised: root 131072, outside 98304 — a long § Project, split pending (Joyd, 2026-10-26)" ]'
+python3 -I "$DOCS" --limits "$FX/configs/node.json" >"$TMP/out" 2>&1; rc=$?
+check "render_docs --limits: a project with no block prints the defaults, exit 0" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
+python3 -I "$DOCS" --notice "$FX/configs/node.json" >"$TMP/out" 2>&1; rc=$?
+check "render_docs --notice: a project with no block prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+python3 -I "$DOCS" --limits "$TMP/absent.json" >"$TMP/out" 2>&1; rc=$?
+check "render_docs --limits: an absent file prints the defaults, exit 0" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
+python3 -I "$DOCS" --limits "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_docs --limits: a file that does not parse fails, naming it, and prints no limits" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "pins-broken.json" "$TMP/err" && grep -qF "invalid JSON" "$TMP/err"'
+for mode in --limits --notice; do
+    python3 -I "$DOCS" "$mode" "$FX/invalid/docs-check-root-lowers.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+    check "render_docs $mode: a derogation that would lower a ceiling fails, naming the JSON path" \
+        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.root_max: 32767 is outside" "$TMP/err"'
+    python3 -I "$DOCS" "$mode" "$FX/allowed/docs-check-root-lowers.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+    check "render_docs $mode: …while one at exactly the defaults is read (must remain allowed)" '[ "$rc" -eq 0 ] && [ -s "$TMP/out" ]'
+done
+sed 's/"version": 3/"version": 2/' "$TMP/docs.json" > "$TMP/docs-v2.json"
+python3 -I "$DOCS" --limits "$TMP/docs-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_docs --limits: a version 2 file carrying the block fails" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
+python3 -I "$DOCS" --limits "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
+check "render_docs --limits: a version 2 file with no block prints the defaults (the rest is render's)" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "ROOT_MAX=32768 OUTSIDE_MAX=8000" ]'
+python3 -I "$DOCS" --limits "$TMP/pins-array.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_docs --limits: a file that is not an object fails" '[ "$rc" -eq 2 ] && grep -qF "must be an object" "$TMP/err"'
+python3 -I "$DOCS" >"$TMP/out" 2>&1; rc=$?
+check "render_docs with neither --limits nor --notice is a usage error" '[ "$rc" -eq 2 ]'
+python3 -I "$DOCS" --limits "$TMP/docs.json" --notice "$TMP/docs.json" >"$TMP/out" 2>&1; rc=$?
+check "render_docs with both is a usage error" '[ "$rc" -eq 2 ]'
+check "render_docs.py's defaults mirror docs-check's ROOT_MAX and OUTSIDE_MAX" \
+    'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "OUTSIDE_MAX=8000" "$ROOT/.claude/bin/docs-check" \
+     && grep -qx "DEFAULT_ROOT_MAX = 32768" "$DOCS" && grep -qx "DEFAULT_OUTSIDE_MAX = 8000" "$DOCS"'
+check "render_docs.py's Codex default mirrors docs-check's CODEX_DOC_MAX" \
+    'grep -q "^CODEX_DOC_MAX=32768 " "$ROOT/.claude/bin/docs-check" && grep -qx "CODEX_DEFAULT_DOC_MAX = 32768" "$DOCS"'
+# --codex-cap: the one reader of Codex's project_doc_max_bytes, needing no render.
+codex_cap() {  # <config.toml text, or empty for no file>
+    rm -f "$TMP/config.toml"; [ -z "$1" ] || printf '%s' "$1" > "$TMP/config.toml"
+    python3 -I "$DOCS" --codex-cap "$TMP/config.toml" >"$TMP/out" 2>"$TMP/err"; rc=$?
+}
+codex_cap ''
+check "render_docs --codex-cap: no config.toml prints Codex's default" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 32768 ]'
+codex_cap $'model = "m"\nproject_doc_max_bytes = 65_536  # raised\n[t]\nproject_doc_max_bytes = 1\n'
+check "render_docs --codex-cap: a top-level value, digit separators and comment, before any table" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 65536 ]'
+codex_cap $'[t]\nproject_doc_max_bytes = 65536\n'
+check "render_docs --codex-cap: a value inside a table is not Codex's" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 32768 ]'
+codex_cap $'project_doc_max_bytes = 9223372036854775807\n'
+check "render_docs --codex-cap: the largest signed 64-bit integer is read whole" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 9223372036854775807 ]'
+codex_cap "project_doc_max_bytes = $(printf '9%.0s' $(seq 5000))"$'\n'
+check "render_docs --codex-cap: a 5000-digit value exits 2 naming its line, without a traceback" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "line 1: project_doc_max_bytes = 999" "$TMP/err" && ! grep -q Traceback "$TMP/err"'
+for bad in 9223372036854775808 065536 0x10000 +65536 '"65536"' 65536.0; do
+    codex_cap "project_doc_max_bytes = $bad"$'\n'
+    check "render_docs --codex-cap: $bad exits 2, naming its line, printing no number" \
+        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "line 1: project_doc_max_bytes = $bad: " "$TMP/err"'
+done
+
 # --- features: validated against .skeleton/catalogue.json, never rendered -----------------
 FT=$(python3 -I -c 'import json,sys; print(json.dumps({s: {"on": True, "rev": m["rev"]} for s, m in json.load(open(sys.argv[1]))["modules"].items()}))' "$ROOT/.skeleton/catalogue.json")
 printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "features": %s}\n' "$FT" > "$TMP/features.json"
@@ -423,6 +497,14 @@ check "migrate: a v2 file holding a valid action_pins exits 2, naming the key an
     '[ "$rc" -eq 2 ] && grep -qF "unknown key \`action_pins\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v1pins '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$AP"'}'
 check "migrate: a v1 file holding a valid action_pins exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`action_pins\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v3docs '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$DC"'}'
+check "migrate: a v3 file holding a valid docs_check comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3docs.json"'
+migrate_case v2docs '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$DC"'}'
+check "migrate: a v2 file holding a valid docs_check exits 2, naming the key and the version (it predates it)" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`docs_check\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v1docs '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$DC"'}'
+check "migrate: a v1 file holding a valid docs_check exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`docs_check\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3features '{"version":3,"toolchain":{"profiles":{"base":[]}},"features":'"$FT"'}'
 check "migrate: a v3 file holding a valid features block comes back byte for byte" \
     '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3features.json"'
@@ -642,6 +724,16 @@ for name in ("node", "shards-two"):
     expect(on(d) == {"pull_request": None} and "concurrency" not in d and not any("if" in j and n != "gate" for n, j in d["jobs"].items())
            and "if" not in d["jobs"][VERDICT[name]],
            "%s, no gate block: pull_request takes no types, no concurrency, and the verdict job no if" % name)
+def header(name):
+    with open("%s/golden-%s/gate-shape.yml" % (tmp, name), encoding="utf-8") as f:
+        return f.read().split("\nname:", 1)[0]
+OFF_NOTE = "The harness, action pins and flake check jobs\n# run on a draft as on anything else."
+for name in ("node", "shards-two", "gate-cancel-node", "gate-cancel-shards-two"):
+    expect(OFF_NOTE in header(name) and "skips on a draft too" not in header(name),
+           "%s, no skip_draft_gate: the header says the harness runs on a draft" % name)
+for name in ("gate-draft-node", "gate-draft-shards-two", "gate-switches", "gate-switches-shards"):
+    expect(OFF_NOTE not in header(name) and "skips on a draft too" in header(name),
+           "%s, skip_draft_gate: the header says the harness job skips on a draft too" % name)
 for name in ("node", "shards-two"):
     for shape, d, cancel, draft in (("cancel alone", doc("gate-cancel-" + name), True, False),
                                     ("draft alone", doc("gate-draft-" + name), False, True),
@@ -654,7 +746,9 @@ for name in ("node", "shards-two"):
                "%s, %s: pull_request %s" % (name, shape, "lists opened, synchronize, reopened and ready_for_review" if draft else "takes no types"))
         expect(jobs_[verdict].get("if") == (DRAFT_IF if draft else None),
                "%s, %s: the %s job %s" % (name, shape, verdict, "skips on a draft pull request" if draft else "carries no if"))
-        expect(all("if" not in jobs_[j] for j in ("setup", "flake", "last")),
+        expect(jobs_["setup"].get("if") == jobs_[verdict].get("if"),
+               "%s, %s: the harness stand-in carries exactly the %s job's if, so the two skip together" % (name, shape, verdict))
+        expect(all("if" not in jobs_[j] for j in ("flake", "last")),
                "%s, %s: no other job carries a job-level if" % (name, shape))
         if verdict == "gate-shard":
             agg = jobs_["gate"]

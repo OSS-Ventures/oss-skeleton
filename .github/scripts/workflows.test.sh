@@ -63,7 +63,7 @@ REQUIRED_JOBS = {"harness": "make harness", "gate": "make all", "action-pins": "
 REQUIRED_NAMES = tuple(REQUIRED_JOBS.values())
 # .skeleton/project.json's `gate` switches, each off unless the project turns it on, and exactly what each may add
 # (render_gate.py): cancel_superseded_pr_runs a workflow-level concurrency whose group no push to main shares,
-# skip_draft_gate the ready_for_review type and one job-level if on the jobs that run `make all`, nowhere else.
+# skip_draft_gate the ready_for_review type and one job-level if on the jobs that run `make all` and on the harness job, nowhere else.
 CANCEL_SUPERSEDED, SKIP_DRAFT = "cancel_superseded_pr_runs", "skip_draft_gate"
 SUPERSEDED_CONCURRENCY = {
     "group": "${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
@@ -440,7 +440,8 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     sharded = "gate-shard" in jobs
     leg_name = "gate-shard" if sharded else "gate"
     # The one job-level `if` the jobs that run `make all` may carry, and only when the project asked for it;
-    # the aggregator keeps its always() (shard_problems), the harness job takes none (harness_problems).
+    # the aggregator keeps its always() (shard_problems), and the harness job takes the same one under the same
+    # switch, or none (harness_problems): each is pinned to the switch, so neither skips on a draft without the other.
     if (jobs.get(leg_name) or {}).get("if", None) != (DRAFT_SKIP_IF if draft else None):
         bad.append("the make all job (each gate-shard leg) carries a job-level if other than what gate.skip_draft_gate asks for")
     if "if" in (jobs.get("action-pins") or {}):
@@ -473,7 +474,7 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     pip = [s for s in every if re.search(r"(?:-m\s*|(?<![\w-]))pip3?(?![\w-])", str(s.get("run", "")))]
     if not pip or any(norm(s.get("working-directory", "")) != "${{ runner.temp }}" for s in pip):
         bad.append("a pip install does not run from runner.temp")
-    bad.extend(harness_problems(jobs.get("harness")))
+    bad.extend(harness_problems(jobs.get("harness"), draft))
     bad.extend(hand_off_problems(wf, jobs))
     leg = jobs.get("gate-shard" if sharded else "gate")
     final = "make gate-shard" if sharded else "make all"
@@ -632,14 +633,19 @@ def flake_problems(job, pin_tags):
             bad.append("the flake check job caches (%s)" % why)
     return bad
 
-def harness_problems(job):
+def harness_problems(job, draft=False):
     """The required `make harness` job always runs it: gate.yml's make all job hands the harness to it
-    (SKELETON_HARNESS_JOB), so nothing may let this job report green without running every step."""
+    (SKELETON_HARNESS_JOB), so nothing may let this job report green without running every step. The one
+    exception is gate.skip_draft_gate's: the make all job's own draft `if`, exactly, so on a draft the two skip
+    together for the same cause and both run again at ready_for_review, leaving no suite unrun."""
     bad = []
     # Allowlisted, never denylisted: a job-level if, needs or continue-on-error lets the job report green
     # without running its steps.
-    if not isinstance(job, dict) or not set(job) <= HARNESS_JOB_KEYS:
-        bad.append("the harness job carries a key beyond %s" % ", ".join(sorted(HARNESS_JOB_KEYS)))
+    allowed = HARNESS_JOB_KEYS | ({"if"} if draft else set())
+    if not isinstance(job, dict) or not set(job) <= allowed:
+        bad.append("the harness job carries a key beyond %s" % ", ".join(sorted(allowed)))
+    elif draft and job.get("if") != DRAFT_SKIP_IF:
+        bad.append(P_HARNESS_IF)
     if not any(norm(s.get("run", "")) == "make harness" and not {"if", "continue-on-error"} & set(s) for s in steps(job)):
         bad.append("the harness job has no step running exactly `make harness`")
     return bad
@@ -788,6 +794,7 @@ P_TARGETS = "the `targets` step does not branch on the exit status of `make -s g
 P_READY_IF = "`make all` does not run under the readiness condition"
 P_HARNESS = "the harness job has no step running exactly `make harness`"
 P_HARNESS_JOB = "the harness job carries a key beyond"
+P_HARNESS_IF = "the harness job does not carry exactly the make all job's draft if gate.skip_draft_gate asks for"
 P_HAND_OFF = "SKELETON_HARNESS_JOB is named outside the make all job's hand-off step"
 P_AGG = "the gate aggregator is not named make all, needing gate-shard, under if: ${{ always() }}"
 P_AGG_FAIL = "the gate aggregator does not fail unless every shard succeeded, reading the result through env"
@@ -1006,7 +1013,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["pull-request-types", "gate-concurrency", "runs-on", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-cache-save", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
+SLOT_ORDER = ["draft-skip-note", "pull-request-types", "gate-concurrency", "harness-draft-skip", "runs-on", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-cache-save", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -1438,10 +1445,12 @@ for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
         wf = load(rendered)
         wjobs = jobs_of(wf)
         leg = "gate-shard" if shards else "gate"
-        others = [n for n in wjobs if n not in (leg, "gate", "flake-check")]
-        check(all("if" not in wjobs[n] for n in others) and wjobs["flake-check"].get("if") == FLAKE_IF
+        draft_if = DRAFT_SKIP_IF if switches.get(SKIP_DRAFT) else None
+        check("if" not in wjobs["action-pins"] and wjobs["flake-check"].get("if") == FLAKE_IF
+              and wjobs["harness"].get("if") == draft_if == wjobs[leg].get("if")
               and (not shards or wjobs["gate"].get("if") == "${{ always() }}"),
-              "%s, %s: harness and action pins carry no if, the flake check keeps its own, the aggregator its always()" % (shape, label))
+              "%s, %s: the harness job carries the make all job's if (%s), action pins none, the flake check its own, the aggregator its always()"
+              % (shape, label, "the draft if" if draft_if else "none"))
         SWITCHED[(shape, label)] = (rendered.read_text(), node_pins, switches)
 
 def switched_mutant(shape, label, name, old, new):
@@ -1455,6 +1464,9 @@ GROUP = SUPERSEDED_CONCURRENCY["group"]
 CANCEL = SUPERSEDED_CONCURRENCY["cancel-in-progress"]
 LEG_IF_LINE = "    if: " + DRAFT_SKIP_IF + "\n"
 TYPES_LINE = "    types: [opened, synchronize, reopened, ready_for_review]\n"
+HARNESS_IF = "    name: make harness\n" + LEG_IF_LINE
+# The make all job's own `if`, anchored on the line above it: the harness job's, the same line, comes first.
+LEG_HEAD = {"unsharded": "    name: make all\n", "sharded": '    name: "gate-shard (${{ matrix.shard }})"\n'}
 SWITCH_MUTANTS = (
     ("both", "a group without the run-id fallback", "  group: " + GROUP,
      "  group: ${{ format('gate-pr-{0}', github.event.pull_request.number) }}", P_CONCURRENCY_SHAPE),
@@ -1472,10 +1484,18 @@ SWITCH_MUTANTS = (
     ("both", "an extra pull request type", TYPES_LINE, "    types: [opened, synchronize, reopened, ready_for_review, edited]\n", P_PR_TYPES),
     ("both", "the types dropped though asked for", TYPES_LINE, "", P_PR_TYPES),
     ("cancel alone", "types nobody asked for", "  pull_request:\n", "  pull_request:\n" + TYPES_LINE, P_PR_TYPES),
-    ("both", "the draft if on the harness job", "    name: make harness\n", "    name: make harness\n" + LEG_IF_LINE, P_HARNESS_JOB),
+    ("both", "the draft if dropped from the harness job, make all still skipping", HARNESS_IF, "    name: make harness\n", P_HARNESS_IF),
+    ("draft alone", "the draft if dropped from the harness job, make all still skipping", HARNESS_IF, "    name: make harness\n", P_HARNESS_IF),
+    ("both", "another if on the harness job", HARNESS_IF, "    name: make harness\n    if: github.event.pull_request.draft != true\n", P_HARNESS_IF),
+    ("both", "the harness job under if: always()", HARNESS_IF, "    name: make harness\n    if: always()\n", P_HARNESS_IF),
+    ("both", "the harness job under if: false", HARNESS_IF, "    name: make harness\n    if: false\n", P_HARNESS_IF),
+    ("both", "continue-on-error beside the harness job's draft if", HARNESS_IF, HARNESS_IF + "    continue-on-error: true\n", P_HARNESS_JOB),
+    ("both", "needs beside the harness job's draft if", HARNESS_IF, HARNESS_IF + "    needs: action-pins\n", P_HARNESS_JOB),
+    ("cancel alone", "the draft if on the harness job nobody asked for", "    name: make harness\n", HARNESS_IF, P_HARNESS_JOB),
     ("both", "the draft if on the action pins job", "    name: action pins\n", "    name: action pins\n" + LEG_IF_LINE, P_PINS_IF),
     ("both", "the draft if on the flake check", "    if: github.event_name == 'pull_request'\n", LEG_IF_LINE, P_FLAKE_JOB),
-    ("both", "the draft if dropped from the make all job", LEG_IF_LINE, "", P_LEG_IF),
+    ("both", "the draft if dropped from the make all job, the harness still skipping", LEG_IF_LINE, "", P_LEG_IF),
+    ("draft alone", "the draft if dropped from the make all job, the harness still skipping", LEG_IF_LINE, "", P_LEG_IF),
     ("both", "the draft if without its push guard", LEG_IF_LINE, "    if: github.event.pull_request.draft != true\n", P_LEG_IF),
     ("both", "the make all job under if: always()", LEG_IF_LINE, "    if: always()\n", P_LEG_IF),
     ("cancel alone", "a draft if nobody asked for", "    name: make all\n", "    name: make all\n" + LEG_IF_LINE, P_LEG_IF),
@@ -1484,8 +1504,21 @@ for shape in ("unsharded", "sharded"):
     for label, name, old, new, want in SWITCH_MUTANTS:
         if name == "a draft if nobody asked for" and shape == "sharded":
             old, new = '    name: "gate-shard (${{ matrix.shard }})"\n', '    name: "gate-shard (${{ matrix.shard }})"\n' + LEG_IF_LINE
+        elif old.startswith(LEG_IF_LINE):
+            old, new = LEG_HEAD[shape] + old, LEG_HEAD[shape] + new
         problems = switched_mutant(shape, label, name, old, new)
         check(any(want in pr for pr in problems), "%s, %s with %s reports %r (%s)" % (shape, label, name, want, "; ".join(problems) or "passed"))
+for shape in ("unsharded", "sharded"):
+    for label in ("both", "draft alone"):
+        problems = switched_mutant(shape, label, "the harness job's draft if as rendered", HARNESS_IF, HARNESS_IF)
+        check(not problems, "%s, %s: the harness job under exactly the make all job's draft if passes (must remain allowed; %s)"
+              % (shape, label, "; ".join(problems) or "ok"))
+# The same allowed input by hand, off the switch-off file, so the guard is judged apart from the renderer.
+by_hand = GATE_TEXT.replace("  pull_request:\n", "  pull_request:\n" + TYPES_LINE, 1).replace(
+    "    name: make all\n", "    name: make all\n" + LEG_IF_LINE, 1).replace("    name: make harness\n", HARNESS_IF, 1)
+problems = gate_problems(mutant("by-hand-harness-draft-if", GATE_TEXT, by_hand), switches={SKIP_DRAFT: True})
+check(not problems, "unsharded, draft alone, by hand: the draft if on both the harness and the make all job passes (must remain allowed; %s)"
+      % ("; ".join(problems) or "ok"))
 
 DRAFT_ENV_LINE = "          DRAFT_PULL_REQUEST: " + DRAFT_AGGREGATE_ENV["DRAFT_PULL_REQUEST"] + "\n"
 SKIP_BRANCH = 'if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then'
@@ -1543,6 +1576,7 @@ for name, old, new, want in (
         ("the superseded-run group nobody asked for", "jobs:\n  harness:", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\njobs:\n  harness:", P_CONCURRENCY),
         ("ready_for_review nobody asked for", "  pull_request:\n", "  pull_request:\n" + TYPES_LINE, P_PR_TYPES),
         ("the draft if nobody asked for", "    name: make all\n", "    name: make all\n" + LEG_IF_LINE, P_LEG_IF),
+        ("the draft if on the harness job nobody asked for", "    name: make harness\n", HARNESS_IF, P_HARNESS_JOB),
         ("an if: false on the make all job", "    name: make all\n", "    name: make all\n    if: false\n", P_LEG_IF),
         ("an if on the action pins job", "    name: action pins\n", "    name: action pins\n    if: github.event_name == 'push'\n", P_PINS_IF)):
     problems = gate_problems(mutant(re.sub(r"\W+", "-", "off " + name), old, new))

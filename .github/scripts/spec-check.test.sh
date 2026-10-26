@@ -693,7 +693,21 @@ check "…and exits 0" eq "$RC" 0
 newrc; rv "$CHECK" --doctor
 check "--doctor prints nothing when no checker is committed" eq "$OUT" ""
 check "…and exits 0" eq "$RC" 0
-check "the checker the skeleton ships passes any body" sh -c "printf x | sh '$HERE/../../.skeleton/project-spec-check' --issue 1 --ref abc"
+# The shipped checker is read only in the skeleton itself: in a project
+# .skeleton/project-spec-check is seeded, the project's own check, and refusing
+# a body is its job.
+shipped_checker() {  # <root>: skip in a project, else pass or refused for the body "x"
+    bash "$HERE/is-skeleton" "$1" || { echo skip; return; }
+    if printf x | sh "$1/.skeleton/project-spec-check" --issue 1 --ref abc >/dev/null 2>&1; then echo pass; else echo refused; fi
+}
+verdict=$(shipped_checker "$HERE/../..")
+if [ "$verdict" = skip ]; then echo "  skip the checker the skeleton ships: this tree's .skeleton/project-spec-check is the project's own"
+else check "the checker the skeleton ships passes any body" eq "$verdict" pass; fi
+CKPROJ=$TMP/ckproj; mkdir -p "$CKPROJ/.skeleton" && git -C "$CKPROJ" init -q
+printf '#!/bin/sh\necho "refused: no How to test" >&2\nexit 1\n' > "$CKPROJ/.skeleton/project-spec-check"
+check "a project whose own checker refuses the body is skipped, never failed" eq "$(shipped_checker "$CKPROJ")" skip
+git -C "$CKPROJ" remote add origin https://github.com/OSS-Ventures/oss-skeleton.git
+check "…while the skeleton's own checker refusing it is still caught (must remain refused)" eq "$(shipped_checker "$CKPROJ")" refused
 unset RUNREPO
 
 echo "spec-check: the snapshot refuses what it cannot extract faithfully"

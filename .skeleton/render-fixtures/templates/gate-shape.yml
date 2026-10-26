@@ -1,11 +1,14 @@
 # Render fixture: the gate job's shape slots, in a workflow's shape.
+# oss-skeleton:insert draft-skip-note
 name: render fixture gate shape
 on:
   pull_request:
     # oss-skeleton:insert pull-request-types
 # oss-skeleton:insert gate-concurrency
 jobs:
+  # setup stands in for gate.yml's harness job.
   setup:
+    # oss-skeleton:insert harness-draft-skip
     # oss-skeleton:insert runs-on
     steps:
       - run: echo setup

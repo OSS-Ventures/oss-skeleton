@@ -36,7 +36,7 @@ Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 of shell lines or a `uses` action pinned by SHA with its tag — and optional
 keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches and
 `skip_paths` (§ Cheaper pull request runs), `gate.cache` (§ Restoring a toolchain
-cache in the gate), and the `preview`, `action_pins` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
+cache in the gate), and the `preview`, `action_pins`, `docs_check` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -47,7 +47,7 @@ the config the workflow is rendered from.
 Schema v1 also carried the retired agent lane's keys: the `implementer`,
 `opencode` and `referee` profiles and `command_permissions`. The renderer
 refuses a v1 file (`version` 1 is the retired lane's schema) and a v2 file
-(`version` 2 predates `runs_on`, `shards`, `gate`, `preview` and `action_pins`), and the sync migrates both
+(`version` 2 predates `runs_on`, `shards`, `gate`, `preview`, `action_pins` and `docs_check`), and the sync migrates both
 instead of leaving that to the project:
 
 - **What it strips** is exactly those four keys, whatever they hold, and it sets
@@ -55,7 +55,7 @@ instead of leaving that to the project:
   validate as v3, so a malformed `base` or `gate` is refused, and a v1 `final`
   or `fallback` profile or an unknown key still is. A v2 file loses nothing:
   only `version` becomes 3.
-- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview` or `action_pins` is refused**, since those
+- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview`, `action_pins` or `docs_check` is refused**, since those
   keys exist only from v3: set `version` to 3 by hand to use them.
 - **It is shown, never silent.** The rewrite is a generated write like the
   merged settings: it is made before the first write, refused through a symlink,
@@ -87,7 +87,7 @@ described in its own rows below the profiles.
 | `shards[].profile` | string | no | that leg's toolchain, between `base` and `gate` | a key of `toolchain.profiles` other than `base` and `gate`, never a retired one; two shards may name the same. Absent, the leg installs `base` and `gate` alone, as without the key. § A toolchain per shard |
 | `gate` | object | no | — | the switches, `skip_paths` and `cache` below and no other key; may be `{}`. Absent, `{}`, or both switches `false` and `skip_paths` and `cache` absent or `[]`, `gate.yml` is what it was before the block existed, comments apart. § Cheaper pull request runs |
 | `gate.cancel_superseded_pr_runs` | boolean | no, default `false` | `gate.yml`'s workflow-level `concurrency` | a newer push to a pull request cancels the run it supersedes; a push to `main` is never queued, replaced or cancelled |
-| `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types` and the job-level `if` of the `make all` job (each `gate-shard` leg) | a draft pull request skips `make all`, and marking it ready for review runs it |
+| `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types`, the job-level `if` of the `make all` job (each `gate-shard` leg) and of the `harness` job, and the header's sentence on what runs on a draft | a draft pull request skips `make all` and `make harness` together, and marking it ready for review runs both |
 | `gate.skip_paths` | list of globs | no, default `[]` | the `make all` job's checkout depth, its decision step, and the condition on its toolchain and final steps | a pull request whose every changed file matches a glob skips `make all`; at most `MAX_SKIP_PATHS`, each anchored and naming no protected path: § Skipping `make all` on listed paths |
 | `gate.cache` | list of objects | no, default `[]` | one `actions/cache/restore` step per entry after the `make all` job's readiness step, one `actions/cache/save` step per entry after its final run | at most `MAX_CACHE_ENTRIES`; each exactly `name`, `paths` and `key`. Restored on every run, saved by a push to `main` alone: § Restoring a toolchain cache in the gate |
 | `gate.cache[].name` | string | yes | the steps' names | matches `CACHE_NAME_RE` (`[a-z0-9][a-z0-9-]{0,29}`), unique among the entries |
@@ -108,6 +108,7 @@ described in its own rows below the profiles.
 | a step: `name` | non-empty string | no | `name:` | either kind of step |
 | `preview` | object | no | nothing: read by the preview workflows from the default branch | per-PR previews; `.skeleton/render_preview.py` validates it and refuses an unknown key at every level. Its fields, bounds and the cpu/memory table are in `docs/previews.md` § The `preview` block, the one place they are written |
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
+| `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 8000) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank, with no format character (bidi controls, zero-width characters); `accepted_on` a real `YYYY-MM-DD`. All five or no block; any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
 
 A step is a run step or a uses step, never both, and `RUN_STEP_KEYS` and
 `USES_STEP_KEYS` are the only keys either accepts. `FORBIDDEN_STEP_KEYS` (`env`,
@@ -242,21 +243,30 @@ the legs as cancelled, a failure, on that superseded commit only.
 **`skip_draft_gate`** renders `types: [opened, synchronize, reopened,
 ready_for_review]` under `pull_request`, and one job-level `if: github.event_name
 != 'pull_request' || github.event.pull_request.draft != true` on the job that
-runs `make all`, or on each `gate-shard` leg, and on no other job: `make
-harness` stays unconditional, since the `make all` job hands the guard suites
-to it (`docs/pipeline.md` § Gate), and `action pins` and `flake check` run on a
+runs `make all`, or on each `gate-shard` leg, and the same `if` on the
+`harness` job, and on no other job: `action pins` and `flake check` run on a
 draft as on anything else.
+
+- **`make harness` skips with `make all`, never alone.** The `make all` job
+  hands the guard suites to the harness job (`docs/pipeline.md` § Gate), so a
+  harness skipped while `make all` runs would leave them unrun. Both carry one
+  `if`, for one cause, and both run again at `ready_for_review`, so nothing
+  goes unrun on a pull request that can merge. `.github/scripts/workflows.test.sh`
+  accepts that exact `if` on the harness job only when the switch is on, and
+  refuses any other `if`, a `continue-on-error` or a `needs` there, the `if`
+  without the switch, and either job skipping on a draft without the other.
 
 - **`ready_for_review` is the half that makes it safe.** A job skipped by its
   `if` reports `skipped`, which a required check reads as passing. Without that
   type, a draft marked ready with no new push would keep its skipped `make all`
   and could merge ungated; with it, marking it ready starts a run whose `make
   all` executes. A draft itself cannot merge.
-  **A residual it leaves**: the draft run's passing `make all` stays on the
-  head commit until the ready run creates its own, so never merge before that
-  run's `make all` reports (a fork pull request's run waits for approval), and
-  never re-run a run from the draft era: a re-run keeps the draft payload and
-  skips the legs again.
+  **A residual it leaves**: the draft run's passing `make all` and `make
+  harness` stay on the head commit until the ready run creates its own, since
+  a skipped job reads as passing, so never merge before that run's `make all`
+  and `make harness` report (a fork pull request's run waits for approval),
+  and never re-run a run from the draft era: a re-run keeps the draft payload
+  and skips both again.
 - **The sharded aggregator** (still named `make all`, the one required check)
   runs under `always()` either way. It reads the legs' result and a draft flag,
   `${{ github.event_name == 'pull_request' && github.event.pull_request.draft
@@ -266,7 +276,8 @@ draft as on anything else.
   skipped on a pull request that is no draft — fails. The legs share one `if`,
   so on a draft they are all skipped, and only there.
 - **Maestro drafts pull requests** in some outcomes (`docs/maestro.md`); with
-  this switch on, CI runs no `make all` on them until they are marked ready.
+  this switch on, CI runs neither `make all` nor `make harness` on them until
+  they are marked ready.
   Maestro's own gate runs the same `make all` before it publishes either way.
 
 #### Skipping `make all` on listed paths
@@ -586,6 +597,57 @@ only — a branch is refused — and a flow-style or quoted line, or one whose
 comment mentions `uses`, is left for you to pin by hand. It exits non-zero while
 anything stays unpinned or unchecked.
 
+### Raising the `AGENTS.md` ceilings
+
+`docs-check` holds `AGENTS.md` to three byte budgets (`docs/instructions.md`
+§ Who reads `AGENTS.md`, and why it stays lean). A project whose own § Project
+cannot fit `OUTSIDE_MAX`, or whose whole file cannot fit `ROOT_MAX`, raises
+those two in `.skeleton/project.json`:
+
+```json
+"docs_check": {"root_max": 131072, "outside_max": 98304,
+               "reason": "<why it cannot shrink yet>", "accepted_by": "<who>", "accepted_on": "YYYY-MM-DD"}
+```
+
+- **It is the human's to accept**, like an unverifiable action org: `accepted_by`
+  is an assertion, and the reviewed commit that adds the block is the evidence.
+  An agent never adds or raises one to make the gate pass.
+- **It only raises.** `BLOCK_MAX`, the skeleton's own block, is never derogated,
+  and a value under the default is refused, so a derogation cannot lower a
+  ceiling either.
+- **Codex truncates past `project_doc_max_bytes`** (32768 unless
+  `.codex/config.toml` raises it), dropping the tail of the file silently.
+  `docs-check` fails a `root_max` above it, so raise `project_doc_max_bytes` to
+  at least `root_max` in the same commit. Every agent still pays for the bytes
+  in every session.
+- **It is never silent.** Every `docs-check` message that uses a raised ceiling
+  names the derogation, its values, reason, who and when, and so does its passing
+  line; `make doctor` prints it as a `·` line.
+- **A block that does not validate fails `docs-check`**, and the defaults hold
+  under it: a bad derogation neither passes nor lowers anything. So does a
+  `project.json` that does not parse.
+- **The sync's budget lines** (§ What a sync says) measure against the same
+  ceilings, read through the `render_docs.py` the sync ships: a derogated
+  project within its raised ceilings draws none, and one that does not read
+  (a dangling symlink included) is named, the defaults holding. A raised
+  `root_max` past Codex's `project_doc_max_bytes` draws the line `docs-check`
+  fails with, in the same words. What each then measures the file against
+  differs: `docs-check` keeps the raised `root_max`, the sync lowers its own
+  ceiling to Codex's figure, never under the default, and its root line names
+  both figures when Codex reads less than the default.
+- **`project_doc_max_bytes` has one reader**, `render_docs.py --codex-cap`,
+  which `docs-check` and the sync both call: a TOML decimal integer, `_`
+  between digits allowed (`65_536`), no leading zero, at most
+  9223372036854775807. A value written any other way (hex, a sign, a float, a
+  string, a leading zero, a larger number) fails `docs-check`, naming its line.
+  The reader is line-based, not a TOML parser, and has one known gap, which
+  errs high: a `project_doc_max_bytes = …` line inside a multi-line `"""`
+  string, in a file with no real top-level key, is read as the value, while
+  Codex (a valid TOML reader) sees a string and keeps its default 32768: the
+  check then believes Codex reads more than it does and can pass a file Codex
+  truncates. The file is unlikely, but the gap is real: keep the key at the top
+  level of the file.
+
 ### What `make skeleton-render` writes
 
 It rewrites `.github/workflows/gate.yml` in full, from the template in
@@ -644,6 +706,45 @@ image and exact version:
   so it runs only once the gate is filled (`make gate-ready`).
 - **Put it in `gate`, not in both profiles**: both render into the gate job, and
   a second `docker run` fails on the container name and the port.
+
+### Temporal for a shard's tests
+
+Workflow tests that talk to a Temporal server follow the same recipe, with the
+dev server in a shard's own profile (§ A toolchain per shard) so only the leg
+that needs it starts it, and `gate` stays free of the container name and port
+(the leg installs `base`, its profile, then `gate`, so the server is up before
+`make all` runs that leg's targets):
+
+```json
+{"toolchain": {"profiles": {"base": [], "gate": [],
+  "workflows": [{"name": "Start Temporal", "run": [
+    "docker run -d --name gate-temporal -p 127.0.0.1:7233:7233 temporalio/temporal:<version>@sha256:<digest> server start-dev --ip 0.0.0.0",
+    "for attempt in $(seq 1 30); do",
+    "  if (exec 3<>/dev/tcp/127.0.0.1/7233) 2>/dev/null; then",
+    "    echo \"TEMPORAL_ADDRESS=127.0.0.1:7233\" >> \"$GITHUB_ENV\"",
+    "    exit 0",
+    "  fi",
+    "  sleep 2",
+    "done",
+    "docker logs gate-temporal",
+    "echo \"Temporal did not accept connections within 60 seconds\" >&2",
+    "exit 1"
+  ]}]}},
+ "shards": [{"name": "workflows", "targets": ["workflow-test"], "profile": "workflows"}]}
+```
+
+- **Everything above holds here**: the digest pin, the bounded loop that ends in
+  a non-zero exit, the throwaway server on loopback only, and the variable named
+  for the project's config module.
+- **`--ip 0.0.0.0` is inside the container**: the dev server binds the
+  container's own interface so the published port reaches it, and `-p
+  127.0.0.1:` keeps the host side on loopback.
+- **There is no stop step**: a step cannot run after `make all`, which the
+  renderer writes last, and the runner is discarded when the job ends, taking
+  the container with it. A test that needs a clean server starts its own
+  namespace instead of restarting the container.
+- **Add a database the same way** when the leg needs both: a second step in the
+  same profile, under another container name and port.
 
 ## Private packages for the gate
 
@@ -874,6 +975,22 @@ edits too.
 A template copy carries no lock, so its first sync is what turns the owned-file
 check on; the generated files are checked from the first copy.
 
+**Which files are the skeleton's.** `.github/scripts/owned-files` is the one
+derivation: the lock's list once a sync wrote one. Without a lock it lists the
+manifest's owned entries as git tracks them only in the skeleton itself, as
+`.github/scripts/is-skeleton` reads it off the origin remote, where every
+tracked file in an owned directory is the skeleton's. Anywhere else without a
+lock — a template copy before its first sync — it refuses with exit 3 and
+lists nothing: an owned entry is a whole directory (`.github/scripts/`,
+`.githooks/`, `.claude/bin/`), a project's own script there would be counted
+as the skeleton's, and no shipped file names the skeleton's apart from it (a
+copy's root commit is not one: a downloaded or squashed copy's holds the
+project's files too). So `ruff-check` and `pipefail-pipes` print a `skip`
+line and pass there, checking nothing, until the first sync writes the lock;
+a fork of the skeleton under another origin is read as a project and skips
+the same way. `owned-files --manifest` is unchanged everywhere: docs-check
+reads the manifest's entries on purpose, and only where a lock exists.
+
 ## What a sync says
 
 Beyond the files it refuses or lists for a hand diff, a sync names what it
@@ -886,7 +1003,9 @@ the markers — § Project and any tail, together — pass `OUTSIDE_MAX`, or the
 whole file passes `ROOT_MAX`; `--preview` says it before writing for an
 `AGENTS.md` that already holds the markers (one without them gets the template
 appended, measured once written). It reads both
-numbers from the `docs-check` it ships, the one owner. The sync still writes:
+numbers from the `docs-check` it ships, the one owner, raised by the project's
+signed `docs_check` derogation when it has one (§ Raising the `AGENTS.md`
+ceilings). The sync still writes:
 the next `make harness` fails, naming the budget and the fix.
 
 **A project's own file on a skeleton-only path.** A path the skeleton keeps for
@@ -1157,3 +1276,25 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
 
 `make harness` runs `.skeleton/sync
 --check`, which fails on any edit the next sync would silently revert.
+
+## A harness suite reads no file the project owns
+
+`make harness` runs in every project, so its suites test the skeleton's tools
+against what the skeleton ships, never against a file the project fills in: a
+seeded, rendered or merged file, or `AGENTS.md` § Project. A suite reads the
+owned copy instead (`.skeleton/seeded/`, `.skeleton/templates/`), builds a
+fixture of its own, passes what `sync --check` passes (the project's
+`--lift`), narrows a scan of an owned directory to the files `.skeleton/lock`
+names, or checks the skeleton's own shipped file
+only where `.github/scripts/is-skeleton` says the tree is the skeleton. A
+project's own file beside the owned ones, a suite under `.github/scripts/` or a
+helper in `.githooks/`, is its own business.
+
+The narrowing needs the lock. With `.skeleton/lock`, the scans of owned files
+narrow to the lock's list. Without one — a template copy before its first
+sync, which is supported — nothing separates the skeleton's files from the
+project's inside an owned directory, so `.github/scripts/owned-files` refuses
+(exit 3) outside the skeleton itself, and `skeleton-mk.test.sh`'s suite list,
+`protected-branches.test.sh`'s x-bit check, `ruff-check` and `pipefail-pipes`
+each skip with a printed `skip` line. Sync, or write the lock, to get those
+checks back.

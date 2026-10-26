@@ -39,7 +39,7 @@ check_stdin() {
     fi
 }
 
-echo "executable bit (every hook in .githooks/):"
+echo "executable bit (every skeleton hook in .githooks/):"
 # Git silently skips a hook it cannot execute, so a mode lost in a copy, a move
 # or a checkout with core.fileMode=false is invisible: no error, no guard. Three
 # of these are called by Git alone, never by this suite, so nothing else here
@@ -48,49 +48,120 @@ echo "executable bit (every hook in .githooks/):"
 # is `make doctor`'s question, not this suite's: `make harness` runs this on a
 # fresh clone and in CI, where nothing has wired it yet.
 #
-# non_executable_hooks <dir>: print every hook in <dir> lacking the x bit.
-non_executable_hooks() {
-    local h
-    for h in "$1"/*; do
-        [ -f "$h" ] || continue
-        case "$h" in *.test.sh) continue ;; esac
-        [ -x "$h" ] || echo "${h##*/}"
-    done
+# hook_scope <root>: all (the skeleton), owned (a project with a .skeleton/lock),
+# none (a project with no lock: owned-files refuses, since nothing tells the skeleton's
+# hooks from the project's own, so the x-bit check is skipped until the first sync
+# writes the lock).
+hook_scope() {
+    if bash "$ROOT/.github/scripts/is-skeleton" "$1"; then echo all
+    elif [ -f "$1/.skeleton/lock" ]; then echo owned
+    else echo none; fi
 }
-# Copies only the skeleton's own hook files into $1: never a project's own
-# pre-commit.local (it would run in a scratch repo, or dangle) and never a suite.
-copy_skeleton_hooks() {
-    local h
-    for h in "$ROOT"/.githooks/*; do
-        case "${h##*/}" in *.test.sh | pre-commit.local) continue ;; esac
-        [ -f "$h" ] || continue
-        cp -p "$h" "$1/"
-    done
-}
-NOT_EXEC=$(non_executable_hooks "$ROOT/.githooks")
-for h in "$ROOT"/.githooks/*; do
-    case "$h" in *.test.sh) continue ;; esac
-    [ -f "$h" ] || continue
-    name=${h##*/}
-    if printf '%s\n' "$NOT_EXEC" | grep -qxF "$name"; then
-        echo "  FAIL .githooks/$name is not executable — Git would skip it silently"
-        fail=$((fail + 1))
-    else
-        echo "  ok   .githooks/$name is executable"
-        pass=$((pass + 1))
+# skeleton_hooks <root>: the skeleton's own hook files in <root>/.githooks/, one
+# name per line — never a suite, never a project's pre-commit.local (run-local
+# refuses a non-executable one aloud, below), and under a lock only the files it
+# names: any other file there is the project's own business. An owned-files
+# failure prints a name no file has, so it reads as a missing x bit.
+skeleton_hooks() {
+    local h owned="" narrow=""
+    if [ "$(hook_scope "$1")" = owned ]; then
+        narrow=1; owned=$(bash "$1/.github/scripts/owned-files") || { echo "(owned-files failed)"; return; }
     fi
-done
-# The check itself must be able to fail: a scratch copy with one hook's x bit
-# removed has to be reported, or the loop above passes vacuously.
+    for h in "$1"/.githooks/*; do
+        [ -f "$h" ] || continue
+        case "${h##*/}" in *.test.sh | pre-commit.local) continue ;; esac
+        [ -z "$narrow" ] || grep -qxF ".githooks/${h##*/}" <<<"$owned" || continue
+        echo "${h##*/}"
+    done
+}
+# non_executable_hooks <root>: print every skeleton hook in <root> lacking the x bit.
+non_executable_hooks() {
+    local name
+    skeleton_hooks "$1" | while read -r name; do [ -x "$1/.githooks/$name" ] || echo "$name"; done
+}
+# Copies the skeleton's hook files into $1, never a suite or a pre-commit.local
+# (it would run in a scratch repo, or dangle).
+copy_skeleton_hooks() {
+    local name
+    skeleton_hooks "$ROOT" | while read -r name; do cp -p "$ROOT/.githooks/$name" "$1/"; done
+}
+# exec_bit_checks <root>: one ok or FAIL line per skeleton hook, or one uncounted
+# skip line in a project with no lock.
+exec_bit_checks() {
+    if [ "$(hook_scope "$1")" = none ]; then
+        echo "  skip the x bit of every skeleton hook: no .skeleton/lock to tell the project's own files in .githooks/ from the skeleton's (the first sync writes it)"
+        return 0
+    fi
+    local names not_exec name
+    names=$(skeleton_hooks "$1"); not_exec=$(non_executable_hooks "$1")
+    [ -n "$names" ] || { echo "  FAIL no skeleton hook found in .githooks/"; fail=$((fail + 1)); }
+    while read -r name; do
+        [ -n "$name" ] || continue
+        if printf '%s\n' "$not_exec" | grep -qxF "$name"; then
+            echo "  FAIL .githooks/$name is not executable — Git would skip it silently"
+            fail=$((fail + 1))
+        else
+            echo "  ok   .githooks/$name is executable"
+            pass=$((pass + 1))
+        fi
+    done <<<"$names"
+}
+exec_bit_checks "$ROOT"
+# The check itself must be able to fail: a fixture project, its lock a fixed list
+# of hook names, never this tree's listing, with one hook's x bit removed has to
+# be reported, or the loop above passes vacuously; the project's own files beside
+# it, not executable, are not.
 MODES="$TMP_ROOT/modes"
-mkdir -p "$MODES"
-copy_skeleton_hooks "$MODES"
-chmod -x "$MODES/pre-push"
+FIXED_HOOKS="pre-commit pre-merge-commit pre-push protected-branches run-local"
+mkdir -p "$MODES/.githooks" "$MODES/.github/scripts" "$MODES/.skeleton"
+cp "$ROOT/.github/scripts/owned-files" "$MODES/.github/scripts/"
+for name in $FIXED_HOOKS; do
+    printf '#!/bin/sh\n' > "$MODES/.githooks/$name"; chmod +x "$MODES/.githooks/$name"; echo "0 .githooks/$name"
+done > "$MODES/.skeleton/lock"
+printf '#!/bin/sh\n' > "$MODES/.githooks/pre-commit.local"
+printf 'helpers\n' > "$MODES/.githooks/lib.sh"
+if [ -z "$(non_executable_hooks "$MODES")" ]; then
+    echo "  ok   a project's own non-executable files in .githooks/ are not the skeleton's to report"
+    pass=$((pass + 1))
+else
+    echo "  FAIL a project's own file in .githooks/ was reported: $(non_executable_hooks "$MODES" | tr '\n' ' ')"
+    fail=$((fail + 1))
+fi
+chmod -x "$MODES/.githooks/pre-push"
 if [ "$(non_executable_hooks "$MODES")" = "pre-push" ]; then
-    echo "  ok   a hook copied without its x bit is reported, and only that one"
+    echo "  ok   a hook copied without its x bit is reported, and only that one (must remain refused)"
     pass=$((pass + 1))
 else
     echo "  FAIL a hook copied without its x bit was not reported"
+    fail=$((fail + 1))
+fi
+rm "$MODES/.skeleton/lock"
+out=$(exec_bit_checks "$MODES")
+if grep -q "^  skip .*first sync writes it" <<<"$out" && ! grep -qE "^  (ok|FAIL)" <<<"$out"; then
+    echo "  ok   a project with no lock skips the x-bit check, uncounted, never failing on its own files"
+    pass=$((pass + 1))
+else
+    echo "  FAIL a project with no lock was checked off the manifest fallback: $(tr '\n' ' ' <<<"$out")"
+    fail=$((fail + 1))
+fi
+# A lockless tree whose origin is the skeleton is the skeleton: the check runs,
+# and catches the pre-push that lost its x bit above.
+git -C "$MODES" init -q && git -C "$MODES" remote add origin https://github.com/OSS-Ventures/oss-skeleton
+out=$(exec_bit_checks "$MODES")
+if grep -q "^  FAIL .githooks/pre-push is not executable" <<<"$out" && ! grep -q "^  skip" <<<"$out"; then
+    echo "  ok   a lockless tree whose origin is the skeleton runs the x-bit check, never skips it"
+    pass=$((pass + 1))
+else
+    echo "  FAIL a lockless skeleton tree did not run the x-bit check: $(tr '\n' ' ' <<<"$out")"
+    fail=$((fail + 1))
+fi
+git -C "$MODES" remote set-url origin https://github.com/someone/other-project
+out=$(exec_bit_checks "$MODES")
+if grep -q "^  skip .*first sync writes it" <<<"$out" && ! grep -qE "^  (ok|FAIL)" <<<"$out"; then
+    echo "  ok   …while a lockless tree with another origin still skips (must remain)"
+    pass=$((pass + 1))
+else
+    echo "  FAIL a lockless tree with another origin was checked: $(tr '\n' ' ' <<<"$out")"
     fail=$((fail + 1))
 fi
 

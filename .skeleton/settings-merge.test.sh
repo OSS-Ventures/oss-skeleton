@@ -3,7 +3,8 @@
 #
 # Hermetic: every input is written under mktemp from the heredocs below; the
 # one exception is the last block, which reads the owned
-# .skeleton/required-settings.json and the real .claude/settings.json, and
+# .skeleton/required-settings.json and the real .claude/settings.json (with
+# the project's .skeleton/settings-lift, as sync --check reads it), and
 # writes only mutated copies of the latter under mktemp.
 #
 # "Unchanged" means byte-equal to the project file normalised to the helper's
@@ -370,11 +371,34 @@ if [ -f "$ROOT/.skeleton/features" ]; then
     on=$(cd "$ROOT" && python3 -I .skeleton/features selected) || { echo "  FAIL features selected: $on"; exit 1; }
     SEL=(--features "$(printf '%s' "$on" | tr ' ' ',')")
 fi
-run --check ${SEL[@]+"${SEL[@]}"} "$REQ" "$REAL"
+# A project's lifted denies too, passed as `sync --check` passes them: a lift
+# file present is --lift, read relative to the tree's root as the helper requires.
+# realrun <root> [args…] — run, from <root>, with its lift file when it has one.
+realrun() {
+    local root=$1; shift
+    local lift=(); [ -e "$root/.skeleton/settings-lift" ] && lift=(--lift .skeleton/settings-lift)
+    (cd "$root" && "$MERGE" ${lift[@]+"${lift[@]}"} "$@") >"$TMP/out" 2>"$TMP/err"; rc=$?
+}
+same_value() { python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])) else 1)" "$1" "$2"; }
+realrun "$ROOT" --check ${SEL[@]+"${SEL[@]}"} "$REQ" "$REAL"
 check "the real .claude/settings.json passes --check against the required file, for this tree's modules" '[ "$rc" -eq 0 ]'
-run ${SEL[@]+"${SEL[@]}"} "$REQ" "$REAL"
-check "the real settings merged with the required file are unchanged in value" \
-    '[ "$rc" -eq 0 ] && python3 -c "import json,sys; sys.exit(0 if json.load(open(sys.argv[1])) == json.load(open(sys.argv[2])) else 1)" "$TMP/out" "$REAL"'
+realrun "$ROOT" ${SEL[@]+"${SEL[@]}"} "$REQ" "$REAL"
+check "the real settings merged with the required file are unchanged in value" '[ "$rc" -eq 0 ] && same_value "$TMP/out" "$REAL"'
+# A fixture project that lifted one required deny: green, as `sync --check` is;
+# the same settings with nothing lifted still fail (must remain refused).
+LP=$TMP/liftproj; mkdir -p "$LP/.skeleton" "$LP/.claude"
+lifted=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["permissions"]["deny"][-1])' "$REQ")
+run "$REQ" "$REAL"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["permissions"]["deny"].remove(sys.argv[3]); json.dump(d, open(sys.argv[2], "w"), indent=2)' \
+    "$TMP/out" "$LP/.claude/settings.json" "$lifted"
+printf '# the fixture project lifts one required deny\n%s\n' "$lifted" > "$LP/.skeleton/settings-lift"
+realrun "$LP" --check "$REQ" "$LP/.claude/settings.json"
+check "a project's settings with a lifted required deny pass --check, as sync --check passes them" '[ "$rc" -eq 0 ]'
+realrun "$LP" "$REQ" "$LP/.claude/settings.json"
+check "…and merge unchanged in value" '[ "$rc" -eq 0 ] && same_value "$TMP/out" "$LP/.claude/settings.json"'
+rm "$LP/.skeleton/settings-lift"
+realrun "$LP" --check "$REQ" "$LP/.claude/settings.json"
+check "…while the same settings with nothing lifted still fail --check (must remain refused)" '[ "$rc" -eq 1 ]'
 # The checks below need every module's entries: the real settings merged with
 # every module on, which in the skeleton itself is the real file unchanged.
 run "$REQ" "$REAL"; cp "$TMP/out" "$TMP/real-all-on.json"; REAL=$TMP/real-all-on.json

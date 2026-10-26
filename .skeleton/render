@@ -56,6 +56,7 @@ no key anywhere that this header does not list:
                           "key": "<key>"}, ...]}   optional
       "preview": {...}                         optional
       "action_pins": {...}                     optional
+      "docs_check": {...}                      optional
       "features": {...}                        optional
     }
 
@@ -83,8 +84,8 @@ workflow-level `concurrency` whose group is `gate-pr-<number>` for a pull reques
 cancelled in progress by a newer run of it, and `run-<run id>` for every other
 run, a group of its own that nothing can queue behind or cancel.
 `skip_draft_gate` renders the pull request `types` with `ready_for_review` and
-puts DRAFT_SKIP_IF on the job that runs `make all` (each gate-shard leg),
-never on another job. `skip_paths` is a list of at most MAX_SKIP_PATHS globs,
+puts DRAFT_SKIP_IF on the job that runs `make all` (each gate-shard leg) and on
+the `harness` job, which skip together, never on another job. `skip_paths` is a list of at most MAX_SKIP_PATHS globs,
 each relative to the repository root and anchored by a literal first segment:
 `**` a whole segment, `*` within one, nothing but [A-Za-z0-9._-], `*` and `/`,
 no `.` or `..` segment, none naming PROTECTED_ROOTS or a make file
@@ -115,6 +116,16 @@ unverifiable rather than failed —
 
 Its schema, and the one reader the verifier runs (`render_pins.py --orgs`),
 live in render_pins.py, loaded the same way.
+
+`docs_check` is validated and never rendered: a signed derogation raising two
+of .claude/bin/docs-check's AGENTS.md budgets —
+
+    "docs_check": {"root_max": <int>, "outside_max": <int>,
+                   "reason": "<why>", "accepted_by": "<who>", "accepted_on": "YYYY-MM-DD"}
+
+Its schema, and the reader docs-check and `make doctor` run
+(`render_docs.py --limits` and `--notice`), live in render_docs.py, loaded the
+same way.
 
 `features` is validated and never rendered: the modules this project turned on
 or off, against .skeleton/catalogue.json —
@@ -229,8 +240,16 @@ test, one line when a step carries `packages_token` —
 `not_ready="private packages need a token this job never holds"` — so that job
 skips with that summary line rather than fail its install; nothing otherwise.
 
-The rest place the gate job's shape (render_gate.py; render_cache.py for `cache`). Without `shards`
+The others place the gate job's shape (render_gate.py; render_cache.py for `cache`). Without `shards`
 or `gate` they render exactly today's single job, so a project that sets none keeps its bytes.
+
+`draft-skip-note`: the header's sentence on which jobs run on a draft pull
+request, DRAFT_NOTE_OFF, or with `skip_draft_gate` DRAFT_NOTE_ON, which says
+the harness job skips on a draft too.
+`harness-draft-skip`: in the harness job, right after its `name`, with
+`skip_draft_gate` the same job-level `if: <DRAFT_SKIP_IF>` as the make all job
+(each `gate-shard` leg), so the two skip together on a draft and both run
+again at `ready_for_review`; nothing otherwise.
 
 `runs-on`: `runs-on: <label>`, one line, in every job of gate.yml.
 `pull-request-types`: under `pull_request:`, with `skip_draft_gate` the line
@@ -308,7 +327,7 @@ ROLE_IF = types.MappingProxyType({
     "gate": "steps.targets.outputs.filled == 'true'",
 })
 
-TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "preview", "action_pins", "features")
+TOP_KEYS = ("version", "toolchain", "runs_on", "shards", "gate", "preview", "action_pins", "docs_check", "features")
 RUN_STEP_KEYS = ("run", "cwd", "name", "packages_token")
 USES_STEP_KEYS = ("uses", "sha", "tag", "with", "name")
 FORBIDDEN_STEP_KEYS = ("env", "if", "permissions", "continue-on-error", "shell", "working-directory")
@@ -584,8 +603,8 @@ def _check_version(data, path):
 def validate_config(data, path):
     """Schema v3, as the header states it; returns the read-only profiles, runner, shards and gate switches.
 
-    The optional `preview`, `action_pins` and `features` blocks are validated by render_preview.py,
-    render_pins.py and render_features.py and never rendered."""
+    The optional `preview`, `action_pins`, `docs_check` and `features` blocks are validated by
+    render_preview.py, render_pins.py, render_docs.py and render_features.py and never rendered."""
     if not isinstance(data, dict):
         _fail(path, "(top level)", "must be an object")
     _check_version(data, path)
@@ -608,6 +627,8 @@ def validate_config(data, path):
         PREVIEW.validate_preview(data["preview"], path)
     if PINS.BLOCK in data:
         PINS.validate_action_pins(data[PINS.BLOCK], path)
+    if DOCS.BLOCK in data:
+        DOCS.validate_docs_check(data[DOCS.BLOCK], path)
     if FEATURES.BLOCK in data:
         FEATURES.validate_features(data[FEATURES.BLOCK], path)
     packages_token = any(step.get("packages_token") for steps in profiles.values() for step in steps)
@@ -663,9 +684,10 @@ GATE = _load_sibling("render_gate")
 CACHE = _load_sibling("render_cache")
 PREVIEW = _load_sibling("render_preview")
 PINS = _load_sibling("render_pins")
+DOCS = _load_sibling("render_docs")
 FEATURES = _load_sibling("render_features")
 # The top-level keys a v1 or v2 file predates: refused there, so a migration never invents them.
-V3_TOP_KEYS = GATE.V3_TOP_KEYS + ("preview", PINS.BLOCK, FEATURES.BLOCK)
+V3_TOP_KEYS = GATE.V3_TOP_KEYS + ("preview", PINS.BLOCK, DOCS.BLOCK, FEATURES.BLOCK)
 
 
 def role_steps(config, role):
@@ -754,6 +776,7 @@ def _build_slots():
                   "flake-packages-skip": GATE.flake_packages_skip_lines,
                   "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines,
                   "gate-fetch-depth": GATE.gate_fetch_depth_lines, "gate-skip-paths": GATE.gate_skip_paths_lines,
+                  "harness-draft-skip": GATE.harness_draft_skip_lines, "draft-skip-note": GATE.draft_skip_note_lines,
                   "gate-cache-restore": gate_cache_restore_lines, "gate-cache-save": gate_cache_save_lines})
     return types.MappingProxyType(dict(sorted(slots.items())))
 

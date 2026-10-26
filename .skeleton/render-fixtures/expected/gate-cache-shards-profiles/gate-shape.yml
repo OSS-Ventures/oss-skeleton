@@ -1,8 +1,12 @@
 # Render fixture: the gate job's shape slots, in a workflow's shape.
+# required check reads as green. The harness, action pins and flake check jobs
+# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
+# `concurrency` below.
 name: render fixture gate shape
 on:
   pull_request:
 jobs:
+  # setup stands in for gate.yml's harness job.
   setup:
     runs-on: ubuntu-latest
     steps:
