@@ -236,7 +236,8 @@ and never configurable:
   decision compares `github.base_ref` with the repository's default branch,
   both through `env`, as exact strings; either empty or the two unequal runs
   the gate. A pull request opened against another base therefore always runs
-  the full gate, and its check holds wherever it is retargeted. No `edited`
+  the full gate, and its check holds when it is retargeted to the default
+  branch. The reverse is not closed (see the residual below). No `edited`
   trigger was added: it would re-run every job, the harness included, on
   every title edit.
 - **A path holding a byte outside printable ASCII** (0x20 to 0x7e): a
@@ -275,9 +276,15 @@ paths, so moving a file from `src/` into `docs/` runs the gate.
   **A residual it leaves**: the passing check stays on the commit it ran for
   until the next run reports, so never merge before the latest push's `make
   all` reports. The base rule narrows retargeting, it does not close it: the
-  check belongs to the head commit, so a pull request into the default branch
-  that is skipped, retargeted to another branch and back keeps the same
-  passing check with no new run. And a glob is a claim: a file the gate reads (a doc a test
+  check belongs to the head commit, and a base change starts no run. **The
+  dangerous case is a retarget away from the default branch**: a pull request
+  branched from `main` that changes only listed paths is skipped against
+  `main`; retargeted to `release`, it now carries every commit of `main` that
+  `release` lacks, code included, with the skipped check still passing. A
+  protected branch other than the default that requires `make all` must
+  therefore not take a pull request that was opened against another base
+  without a new push or a re-run. (The way back, to the default branch, is
+  harmless: the diff is the one the skip was granted for.) And a glob is a claim: a file the gate reads (a doc a test
   parses, a config kept under `docs/`) does not belong in the list.
 - **With shards**, every leg makes the same decision on the same merge commit,
   so all skip or all run, and the aggregator sees `success` either way.
