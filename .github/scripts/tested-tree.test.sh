@@ -68,7 +68,7 @@ good_pulls() { # good_pulls <merge sha> : one merged PR from this repository
 }
 good_runs() {
   jq -n --arg r "$REPO" --argjson id "$RUN_ID" \
-    '{total_count: 1, workflow_runs: [{id: $id, status: "completed", conclusion: "success", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}]}'
+    '{total_count: 1, workflow_runs: [{id: $id, status: "completed", conclusion: "success", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}, pull_requests: [{number: 235, base: {ref: "main"}}]}]}'
 }
 artifacts() { # artifacts <name>... : the run's artifacts, not expired
   printf '%s\n' "$@" | jq -R '{name: ., expired: false}' | jq -s '{total_count: length, artifacts: .}'
@@ -222,24 +222,24 @@ grep -qx 'skip=true' "$tmp/output" && grep -qx 'skip_make_all=true' "$tmp/output
   || { echo "FAIL outputs or summary not written"; fails=$((fails + 1)); }
 # 29. Several runs on the head: the second one holds the artifact.
 reset
-jq --arg r "$REPO" '.total_count = 2 | .workflow_runs += [{id: 7, status: "completed", conclusion: "success", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}]' \
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs += [{id: 7, status: "completed", conclusion: "success", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}, pull_requests: [{number: 235, base: {ref: "main"}}]}]' \
   "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
 mv "$fake/artifacts-$RUN_ID.json" "$fake/artifacts-7.json"
 check "the artifact is in the second green run" true true "run 7"
 
 # 29b. A newer red run after an older green one that left the artifact (the API lists newest first).
 reset
-jq --arg r "$REPO" '.total_count = 2 | .workflow_runs = [{id: 9, status: "completed", conclusion: "failure", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}] + .workflow_runs' \
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs = [{id: 9, status: "completed", conclusion: "failure", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}, pull_requests: [{number: 235, base: {ref: "main"}}]}] + .workflow_runs' \
   "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
 check "newer red run after an older green one" false false "C4"
 # ... a newer run still in progress is doubt too
 reset
-jq --arg r "$REPO" '.total_count = 2 | .workflow_runs = [{id: 9, status: "in_progress", conclusion: null, path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}] + .workflow_runs' \
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs = [{id: 9, status: "in_progress", conclusion: null, path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}, pull_requests: [{number: 235, base: {ref: "main"}}]}] + .workflow_runs' \
   "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
 check "newer run in progress after an older green one" false false "C4"
 # ... and a newer green run over an older red one stays allowed
 reset
-jq --arg r "$REPO" '.total_count = 2 | .workflow_runs += [{id: 3, status: "completed", conclusion: "failure", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}]' \
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs += [{id: 3, status: "completed", conclusion: "failure", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}, pull_requests: [{number: 235, base: {ref: "main"}}]}]' \
   "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
 check "newest run green, an older one red" true true "tested green by run $RUN_ID"
 # 29c. A run from a fork: head_repository or repository is not this repository.
@@ -295,6 +295,30 @@ reset; : > "$fake/calls"; check "switch yes is off" false false "switch off" SKE
 reset; out=$(cd "$repo" && env -i PATH="$tmp/bin:$PATH" HOME="$tmp" FAKE_DIR="$fake" GITHUB_SHA="$S" BEFORE="$(before_of "$S")" GITHUB_REPOSITORY="$REPO" \
   GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main SKELETON_DEFAULT_BRANCH=main SKELETON_SKIP_TESTED_TREE=true "$here/tested-tree"); rc=$?
 [[ $rc == 0 && $out == *"skip=true"* && $out == *"skip_make_all=true"* ]] || { echo "FAIL no GITHUB_OUTPUT: rc=$rc $out"; fails=$((fails + 1)); }
+
+# 37. The run must belong to THIS pull request: a second PR with the same head (into a
+# base its author controls) can upload a forged gate-tested-<tree> artifact, and its
+# green run must neither prove nor mask.
+reset
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs = [{id: 7, status: "completed", conclusion: "success", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}, pull_requests: [{number: 999, base: {ref: "main"}}]}]' \
+  "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+mv "$fake/artifacts-$RUN_ID.json" "$fake/artifacts-7.json"
+check "green run of ANOTHER pull request with the same head" false false "C4"
+# ... a newer run of another PR does not mask this PR's older green run
+reset
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs = [{id: 7, status: "completed", conclusion: "failure", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}, pull_requests: [{number: 999, base: {ref: "main"}}]}] + .workflow_runs' \
+  "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "a red run of another pull request does not mask this one's green run" true true "run $RUN_ID"
+# ... a run that lists both pull requests still counts for this one
+reset; jq '.workflow_runs[0].pull_requests += [{number: 999, base: {ref: "main"}}]' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "run listing both pull requests" true true "tested green by run $RUN_ID"
+# ... an empty pull_requests array, a missing key or a base that is not the default branch is refused
+reset; jq '.workflow_runs[0].pull_requests = []' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "run with an empty pull_requests" false false "C4"
+reset; jq 'del(.workflow_runs[0].pull_requests)' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "run without pull_requests" false false "C4"
+reset; jq '.workflow_runs[0].pull_requests[0].base.ref = "dev"' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "run of this pull request into another base" false false "C4"
 
 [[ $fails == 0 ]] || { echo "tested-tree.test: $fails failed"; exit 1; }
 echo "tested-tree.test: ok"

@@ -78,7 +78,9 @@ decide() {
   [[ $pr_head =~ $HEX40 ]] || { no "C3: PR #$pr_n has an invalid head"; return; }
 
   # C4: the NEWEST pull_request run of gate.yml on the PR's head (the API lists newest
-  # first), from this repository, must be completed and green: a red rerun after an
+  # first), from this repository and bound to THIS pull request (its `pull_requests`
+  # lists this number into the default branch: a second PR with the same head, into a
+  # base its author controls, neither proves nor masks), must be completed and green: a red rerun after an
   # older green run is a failed retest of the same head, so the full run. A newer run
   # still in progress is refused too: its verdict is unknown, and any doubt is the
   # full run. Only then do the green runs (at most MAX_RUNS) get searched for the artifact.
@@ -86,14 +88,16 @@ decide() {
     && jq -e '(.total_count | type) == "number" and (.workflow_runs | type) == "array"' <<<"$out" >/dev/null 2>&1 \
     || { no "C4: cannot list the runs of PR #$pr_n"; return; }
   [[ $(jq '.total_count' <<<"$out") -le 100 ]] || { no "C4: more than 100 runs on the head of PR #$pr_n"; return; }
-  newest=$(jq -r --arg repo "$REPO" --arg path "$CI_PATH" '[.workflow_runs[]
-    | select(.path == $path and .head_repository.full_name == $repo and .repository.full_name == $repo)][0]
+  newest=$(jq -r --arg repo "$REPO" --arg path "$CI_PATH" --argjson n "$pr_n" --arg base "$DEFAULT" '[.workflow_runs[]
+    | select(.path == $path and .head_repository.full_name == $repo and .repository.full_name == $repo
+      and any(.pull_requests[]?; .number == $n and .base.ref == $base))][0]
     | if . == null then "-" else "\(.status) \(.conclusion // "-")" end' <<<"$out" 2>/dev/null) \
     || { no "C4: unreadable runs"; return; }
   [[ $newest == "completed success" ]] || { no "C4: the newest run of gate.yml on the head of PR #$pr_n is not completed and green ($newest)"; return; }
-  runs=$(jq -r --arg repo "$REPO" --arg path "$CI_PATH" --argjson max "$MAX_RUNS" 'limit($max; .workflow_runs[]
+  runs=$(jq -r --arg repo "$REPO" --arg path "$CI_PATH" --argjson n "$pr_n" --arg base "$DEFAULT" --argjson max "$MAX_RUNS" 'limit($max; .workflow_runs[]
     | select(.status == "completed" and .conclusion == "success" and .path == $path
-      and .head_repository.full_name == $repo and .repository.full_name == $repo) | .id)' <<<"$out" 2>/dev/null) \
+      and .head_repository.full_name == $repo and .repository.full_name == $repo
+      and any(.pull_requests[]?; .number == $n and .base.ref == $base)) | .id)' <<<"$out" 2>/dev/null) \
     || { no "C4: unreadable runs"; return; }
   [[ -n $runs ]] || { no "C4: no green completed run of gate.yml on the head of PR #$pr_n"; return; }
 
