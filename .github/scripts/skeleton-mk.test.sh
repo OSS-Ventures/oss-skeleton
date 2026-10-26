@@ -280,6 +280,27 @@ inner "$TMP/unfilled" doctor
 check "…nor while the gate is still unfilled" '! grep -q "$TOOLCHAIN_MSG" <<<"$out"'
 rm -rf "$TMP/filled/.skeleton"
 
+# doctor and the docs_check derogation: one · line naming it, nothing without one.
+mkdir -p "$TMP/filled/.skeleton"
+cp "$ROOT/.skeleton/render" "$ROOT"/.skeleton/render_*.py "$TMP/filled/.skeleton/"
+DOCS_CONFIG='{"version": 3, "toolchain": {"profiles": {"base": [{"name": "x", "run": ["true"]}]}}'
+DOCS_BLOCK='"docs_check": {"root_max": 65536, "outside_max": 40000, "reason": "long project", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}'
+printf '%s, %s}\n' "$DOCS_CONFIG" "$DOCS_BLOCK" > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "make doctor names a docs_check derogation in one · line: both ceilings, why, who and when" \
+    '[ "$(grep -c "docs-check ceilings raised" <<<"$out")" = 1 ] && grep -qxF "· docs-check ceilings raised: root 65536, outside 40000 — long project (Joyd, 2026-10-26)" <<<"$out"'
+printf '%s, %s}\n' "$DOCS_CONFIG" "${DOCS_BLOCK/long project/a\\\\nb\\\\c rest}" > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…printing a reason that holds backslash sequences as written, on one line, its tail intact" \
+    'grep -qxF "· docs-check ceilings raised: root 65536, outside 40000 — a\\nb\\c rest (Joyd, 2026-10-26)" <<<"$out"'
+printf '%s}\n' "$DOCS_CONFIG" > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…and says nothing of it without one (must remain allowed)" '! grep -q "docs-check ceilings" <<<"$out"'
+printf '%s, %s}\n' "$DOCS_CONFIG" "${DOCS_BLOCK/65536/1000}" > "$TMP/filled/.skeleton/project.json"
+inner "$TMP/filled" doctor
+check "…nor of one that does not validate, which docs-check fails instead" '! grep -q "docs-check ceilings" <<<"$out"'
+rm -rf "$TMP/filled/.skeleton"
+
 # doctor and .skeleton/settings-lift: nothing, one · line, a ✗ line, a refused link.
 mkdir -p "$TMP/filled/.skeleton" "$TMP/filled/.claude"
 cp "$ROOT/.skeleton/settings-merge" "$TMP/filled/.skeleton/settings-merge"
