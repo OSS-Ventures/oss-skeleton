@@ -698,12 +698,33 @@ SUITES_BLOCK=$(awk '/^HARNESS_SUITES =/ { on = 1 } on { print } on && !/\\$/ { e
 check "HARNESS_SUITES holds no #: make carries a comment across a continuation, dropping every entry after it" \
     '[ -n "$SUITES_BLOCK" ] && ! grep -q "#" <<<"$SUITES_BLOCK"'
 # The tree itself, globbed as the files lie, never asked of git: a tree git cannot read
-# (no .git, a dubious owner) would list nothing and pass.
-on_disk=$(cd "$ROOT" && for suite in .github/agent-*.test.sh .github/scripts/*.test.sh; do
-    [ -f "$suite" ] && echo "$suite"; done)
-missing=$(while read -r suite; do [ -z "$suite" ] || grep -qF "bash $suite\"" <<<"$SUITES_BLOCK" || echo "$suite"; done <<<"$on_disk")
+# (no .git, a dubious owner) would list nothing and pass. Off the skeleton, only the
+# suites owned-files names: a project's own suite beside them is legitimate, and
+# skeleton.mk, being owned, cannot list it. owned-files failing is a missing line.
+suites_on_disk() {  # <root>
+    local owned="" narrow=""
+    if ! bash "$HERE/is-skeleton" "$1"; then
+        narrow=1; owned=$(bash "$1/.github/scripts/owned-files") || { echo "(owned-files failed)"; return; }
+    fi
+    (cd "$1" && for suite in .github/agent-*.test.sh .github/scripts/*.test.sh; do
+        [ -f "$suite" ] || continue
+        [ -z "$narrow" ] || grep -qxF "$suite" <<<"$owned" || continue
+        echo "$suite"; done)
+}
+unlisted() { while read -r suite; do [ -z "$suite" ] || grep -qF "bash $suite\"" <<<"$SUITES_BLOCK" || echo "$suite"; done <<<"$1"; }
+on_disk=$(suites_on_disk "$ROOT")
+missing=$(unlisted "$on_disk")
 check "HARNESS_SUITES lists every agent-*.test.sh and scripts/*.test.sh on disk (missing: ${missing:-none})" \
     '[ -n "$on_disk" ] && [ -z "$missing" ]'
+OWNP=$TMP/own-suites; mkdir -p "$OWNP/.github/scripts" "$OWNP/.skeleton" && cp "$HERE/owned-files" "$OWNP/.github/scripts/"
+while read -r suite; do : > "$OWNP/$suite"; echo "0 $suite"; done <<<"$on_disk" > "$OWNP/.skeleton/lock"
+: > "$OWNP/.github/scripts/project-own.test.sh"
+missing=$(unlisted "$(suites_on_disk "$OWNP")")
+check "a project's own suite, outside the lock, need not be listed (missing: ${missing:-none})" '[ -z "$missing" ]'
+: > "$OWNP/.github/scripts/new-owned.test.sh"; echo "0 .github/scripts/new-owned.test.sh" >> "$OWNP/.skeleton/lock"
+missing=$(unlisted "$(suites_on_disk "$OWNP")")
+check "…while an owned suite HARNESS_SUITES lacks is still missing (must remain refused)" \
+    '[ "$missing" = ".github/scripts/new-owned.test.sh" ]'
 # The launcher is stood in for by a counter: it prints each argument it is given.
 mkdir -p "$TMP/launch"
 printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done\n' > "$TMP/launch/count"

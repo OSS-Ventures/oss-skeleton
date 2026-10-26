@@ -186,8 +186,22 @@ cfg '[]' '[]'
 "$BOUNDARY" --print "$TMP/c.yml" | grep -q 'write_paths is empty'; ok "--print says an empty write_paths grants nothing" 0 "$?"
 
 echo "agent-write-boundary: the template"
-printf 'src/a.py\0' | "$BOUNDARY" "$ROOT/.maestro.yml" >/dev/null 2>&1
+# The owned seeded copy, never the tree's .maestro.yml: that one is the
+# project's once seeded, and a project fills write_paths.
+template_grants() {  # <root>: the boundary's verdict on src/a.py under <root>'s shipped template
+    printf 'src/a.py\0' | "$BOUNDARY" "$1/.skeleton/seeded/maestro.yml" >/dev/null 2>&1
+}
+template_grants "$ROOT"
 ok "the shipped template grants nothing (empty write_paths)" 1 "$?"
+mkdir -p "$TMP/proj/.skeleton/seeded"
+cp "$ROOT/.skeleton/seeded/maestro.yml" "$TMP/proj/.skeleton/seeded/"
+sed 's/^write_paths: \[\]$/write_paths: ["src\/**"]/' "$ROOT/.skeleton/seeded/maestro.yml" > "$TMP/proj/.maestro.yml"
+grep -qx 'write_paths: \["src/\*\*"\]' "$TMP/proj/.maestro.yml"; ok "…the fixture project fills its write_paths" 0 "$?"
+template_grants "$TMP/proj"
+ok "…and a project's filled .maestro.yml is never read as the template" 1 "$?"
+cp "$TMP/proj/.maestro.yml" "$TMP/proj/.skeleton/seeded/maestro.yml"
+template_grants "$TMP/proj"
+ok "…while a template that grants src/a.py is still caught (must remain refused)" 0 "$?"
 
 echo "agent-write-boundary: module API"
 api() {  # <python over `b`>

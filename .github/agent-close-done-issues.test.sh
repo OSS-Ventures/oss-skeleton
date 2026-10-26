@@ -337,11 +337,23 @@ if old not in real:
     sys.exit("mutant does not apply: %r" % old)
 sys.exit(0 if problems(real.replace(old, new, 1), gate) else 1)
 PY
-structure() { (cd / && python3 "$TMP/structure.py" "$WORKFLOW" "$HERE/workflows/gate.yml" "$@"); }
+# The skeleton's own checkout pin is read off the owned gate template, never the
+# rendered gate.yml: a project's .skeleton/project.json may add steps that check
+# out another repository at another pin.
+gate_template() { printf '%s/.skeleton/templates/.github/workflows/gate.yml' "$1"; }  # <root>
+structure_in() { local root=$1; shift; (cd / && python3 "$TMP/structure.py" "$WORKFLOW" "$(gate_template "$root")" "$@"); }
+structure() { structure_in "$ROOT" "$@"; }
 mutant() {  # <label> <old> <new>
     check "refused: $1" structure mutant "$2" "$3"
 }
 check "the workflow as shipped passes every structure rule" structure real
+GP=$TMP/gproj; mkdir -p "$GP/.github/workflows" "$(dirname "$(gate_template "$GP")")"
+cp "$(gate_template "$ROOT")" "$(gate_template "$GP")"
+SECOND_PIN='        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0'
+{ cat "$HERE/workflows/gate.yml"; printf '%s\n' "$SECOND_PIN"; } > "$GP/.github/workflows/gate.yml"
+check "a project's rendered gate.yml checking out another repository at another pin leaves the verdict alone" structure_in "$GP" real
+printf '%s\n' "$SECOND_PIN" >> "$(gate_template "$GP")"
+check "…while a gate template with a second checkout pin is still refused (must remain refused)" eval '! structure_in "$GP" real'
 if [ -f "$WORKFLOW" ]; then
 mutant "a branch filter naming main" $'    types: [closed]\n  issues:' $'    types: [closed]\n    branches: [main]\n  issues:'
 mutant "a dispatch trigger" $'  issues:\n    types: [closed]' $'  issues:\n    types: [closed]\n  workflow_dispatch:'

@@ -302,7 +302,22 @@ check "…the lot then carries the section and its spec in Owns, or the No reade
 check "the auditor makes a missing required section a gap" eq "$(flat "$AUDITOR" | grep -c 'how-to-test: required')" 1
 check "the skill says the section is optional unless the project requires it" eq "$(flat "$SKILL" | grep -c 'how-to-test: required')" 1
 check "an absent keyword leaves the section optional (must remain allowed)" eq "$(flat "$PLANNER" | grep -c 'Without the keyword, the section stays optional')" 1
-check "AGENTS.md § Project says where the keyword goes" bash -c 'grep -q "how-to-test: required" "$1"' _ "$ROOT/AGENTS.md"
+# § Project is read only in the skeleton itself: in a project it is the
+# project's, free to rewrite or delete the Spec checker field.
+keyword_field_check() {  # <root>
+    if ! bash "$ROOT/.github/scripts/is-skeleton" "$1"; then
+        echo "  skip AGENTS.md § Project's Spec checker field: this tree's § Project is the project's own"; return 0
+    fi
+    check "AGENTS.md § Project says where the keyword goes" bash -c 'grep -q "how-to-test: required" "$1"' _ "$1/AGENTS.md"
+}
+keyword_field_check "$ROOT"
+REWRITTEN=$(mktemp -d); trap 'rm -rf "$REWRITTEN"' EXIT
+git -C "$REWRITTEN" init -q && printf '# AGENTS.md\n\n## Project\n\n- **Spec checker**: Owns paths exist\n' > "$REWRITTEN/AGENTS.md"
+out=$(keyword_field_check "$REWRITTEN")
+check "a project that rewrote the field is skipped, never failed" bash -c 'grep -q "^  skip" <<<"$1" && ! grep -q FAIL <<<"$1"' _ "$out"
+git -C "$REWRITTEN" remote add origin https://github.com/OSS-Ventures/oss-skeleton
+out=$(keyword_field_check "$REWRITTEN")
+check "…while the skeleton's own § Project without the keyword still fails (must remain refused)" bash -c 'grep -q "^  FAIL" <<<"$1"' _ "$out"
 
 echo
 echo "specify: $PASS passed, $FAIL failed"

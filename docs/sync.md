@@ -903,3 +903,16 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
 
 `make harness` runs `.skeleton/sync
 --check`, which fails on any edit the next sync would silently revert.
+
+## A harness suite reads no file the project owns
+
+`make harness` runs in every project, so its suites test the skeleton's tools
+against what the skeleton ships, never against a file the project fills in: a
+seeded, rendered or merged file, or `AGENTS.md` § Project. A suite reads the
+owned copy instead (`.skeleton/seeded/`, `.skeleton/templates/`), builds a
+fixture of its own, passes what `sync --check` passes (the project's
+`--lift`), narrows a scan of an owned directory to what
+`.github/scripts/owned-files` names, or checks the skeleton's own shipped file
+only where `.github/scripts/is-skeleton` says the tree is the skeleton. A
+project's own file beside the owned ones, a suite under `.github/scripts/` or a
+helper in `.githooks/`, is its own business.
