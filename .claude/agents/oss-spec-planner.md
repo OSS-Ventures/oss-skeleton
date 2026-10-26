@@ -58,6 +58,10 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   default branch invalid or behaviourally incomplete in a way that cannot be made inert; a
   dependency or a preferred order alone gives standalone units. Say, for each epic, which lot
   would break the default branch alone and why it cannot be made inert.
+- **A unit is not too small either.** A standalone unit carries at least one task of about 150
+  expected changed lines, tests included; a session's smaller standalone units in one area are
+  grouped into one unit, their tasks listed together. A shared seam other units are blocked by is
+  exempt (`docs/lots.md` § Delivery units).
 - **A shared seam ships first, as one standalone issue** that the units reading it are blocked by.
 - **The units form one graph across the session**: the real-seam edges between them, and the order
   they ship in. Number nothing: a blocker is a `LOT-<slug>` placeholder the skill resolves.
