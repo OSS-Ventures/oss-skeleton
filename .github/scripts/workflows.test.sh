@@ -29,7 +29,7 @@ def check(ok, label):
 
 # Contexts are read inside `${{ }}` only, case-insensitively (GitHub folds them), in dotted and index
 # syntax alike; a bare `secrets` or `github` (toJSON(secrets)) is every secret, or the token among them.
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+EXPRESSION_OPEN, EXPRESSION_CLOSE = "${{", "}}"
 SECRET_USE = re.compile(r"(?<![\w.-])secrets\b\s*(?:\.\s*([\w-]+)|\[\s*(['\"])([^'\"]*)\2\s*\])?", re.I)
 GITHUB_TOKEN_USE = re.compile(r"(?<![\w.-])github\b\s*(?:\.\s*token\b|\[\s*(['\"])token\1\s*\]|(?![\s.\[]))", re.I)
 READY_IF = "steps.targets.outputs.filled == 'true'"
@@ -92,11 +92,12 @@ SKIP_READY_IF = READY_IF + " && steps.skip.outputs.skip != 'true'"
 # whose legs install it, written as exactly this disjunction; no other `if` of the make all job reads the matrix.
 SHARD_TERM = r"matrix\.shard == '([a-z0-9][a-z0-9-]{0,29})'"
 SHARD_IF = re.compile(r" && \((%s(?: \|\| %s)*)\)" % (SHARD_TERM, SHARD_TERM))
-# A read of the matrix context: case-insensitive, as GitHub folds contexts, in dotted, index or toJSON form.
-MATRIX_READ = re.compile(r"(?<![\w.-])matrix(?![\w-])", re.I)
+# A read of a per-leg context, matrix or strategy (job-index, job-total, fail-fast): case-insensitive, as GitHub
+# folds contexts, in dotted, index or toJSON form. needs, steps and github are the same on every leg.
+MATRIX_READ = re.compile(r"(?<![\w.-])(?:matrix|strategy)(?![\w-])", re.I)
 LEG_NAME = "gate-shard (${{ matrix.shard }})"
 P_INCLUDE = "the gate-shard matrix does not carry the project's shards, each with its targets, in order"
-P_JOB_MATRIX = "the make all job reads the matrix in a job-level key other than its name and strategy"
+P_JOB_MATRIX = "the make all job reads the matrix in a job-level key other than a leg's name and strategy"
 P_SHARD_IF = "a step of the make all job reads the matrix other than through a toolchain step's readiness condition and list of shards"
 SKIP_STEP_NAME = "Does this pull request change only gate.skip_paths?"
 SKIP_EVENT = "${{ github.event_name }}"
@@ -293,10 +294,34 @@ def steps(job):
 def norm(s):
     return " ".join(str(s).split())
 
+def expression_bodies(text):
+    """Every `${{ }}` body in `text`, read as GitHub reads it: the closing `}}` is the first one outside a
+    single-quoted string, `''` an escaped quote inside one. An unterminated string or expression makes the whole
+    remainder its body, so more text counts as read, never less."""
+    bodies, at = [], 0
+    while (start := text.find(EXPRESSION_OPEN, at)) >= 0:
+        i, quoted, end = start + len(EXPRESSION_OPEN), False, None
+        while i < len(text):
+            if quoted and text.startswith("''", i):
+                i += 2
+                continue
+            if text[i] == "'":
+                quoted = not quoted
+            elif not quoted and text.startswith(EXPRESSION_CLOSE, i):
+                end = i
+                break
+            i += 1
+        if end is None:
+            bodies.append(text[start + len(EXPRESSION_OPEN):])
+            break
+        bodies.append(text[start + len(EXPRESSION_OPEN):end])
+        at = end + len(EXPRESSION_CLOSE)
+    return bodies
+
 def expressions(x):
     """Every `${{ }}` body in every string, key or value, of a parsed YAML value."""
     if isinstance(x, str):
-        yield from EXPRESSION.findall(x)
+        yield from expression_bodies(x)
     elif isinstance(x, dict):
         for k, v in x.items():
             yield from expressions(k)
@@ -451,7 +476,7 @@ def skip_problems(jobs, leg_name, globs):
 P_LEG_TOOLCHAIN = "does not install exactly `base`, its shard's profile, then `gate`, each under its condition"
 
 def reads_matrix(x, condition=None):
-    """Whether `x` reads the matrix context: inside a `${{ }}` of any string in it, or anywhere in `condition`,
+    """Whether `x` reads a per-leg context (MATRIX_READ): inside a `${{ }}` of any string in it, or anywhere in `condition`,
     an `if`, which is an expression whole. The word in a name, a path or a package is no read."""
     return any(MATRIX_READ.search(e) for e in expressions(x)) or bool(condition and MATRIX_READ.search(str(condition)))
 
@@ -470,9 +495,11 @@ def leg_problems(jobs, leg_name, ready_if, project=None):
     targets = next((i for i, s in enumerate(lsteps) if s.get("id") == "targets"), None)
     last = next((i for i, s in enumerate(lsteps) if norm(s.get("run", "")) == final), None)
     bad = []
-    job_keys = {k: v for k, v in leg.items() if k not in ("steps", "strategy", "if")
-                and not (k == "name" and leg_name == "gate-shard" and v == LEG_NAME)}
-    if reads_matrix(job_keys, leg.get("if")) or (leg_name == "gate-shard" and leg.get("name") != LEG_NAME):
+    sharded = leg_name == "gate-shard"
+    job_keys = {k: v for k, v in leg.items() if k not in ("steps", "if") and not (k == "strategy" and sharded)
+                and not (k == "name" and sharded and v == LEG_NAME)}
+    if (reads_matrix(job_keys, leg.get("if")) or (sharded and leg.get("name") != LEG_NAME)
+            or (not sharded and "strategy" in leg)):
         bad.append(P_JOB_MATRIX)
     for i, st in enumerate(lsteps):
         if reads_matrix({k: v for k, v in st.items() if k != "if" and not (i == last and k == "env")}):
@@ -1193,6 +1220,42 @@ path = TMP / "p-job-timeout-plain.yml"
 path.write_text(PROFILED_TEXT.replace(LEG_HEAD, LEG_HEAD + "    timeout-minutes: 30\n", 1))
 bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
 check(not bad, "…while a job-level key reading no matrix passes (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
+
+# GitHub finds an expression's closing `}}` outside its single-quoted strings (`''` an escaped quote): a quoted
+# `}}` does not end it, so what follows is still read.
+CHECKOUT_WITH = "          persist-credentials: false\n      - id: targets\n"
+QUOTED_MUTANTS = (
+    ("a matrix read after a quoted }} in the checkout's with", CHECKOUT_WITH,
+     "          persist-credentials: false\n          ref: ${{ format('}}', matrix.shard) }}\n      - id: targets\n"),
+    ("a matrix read after a quoted }} in a working-directory before targets", "      - id: targets\n",
+     "      - run: echo ready\n        working-directory: ${{ format('}}', matrix.shard) }}\n      - id: targets\n"),
+    ("an escaped quote then a quoted }} before a matrix read", "      - id: targets\n",
+     "      - run: echo ready\n        working-directory: ${{ format('it''s }}', matrix.shard) }}\n      - id: targets\n"),
+    ("an unterminated expression reading the matrix", "      - id: targets\n",
+     "      - run: echo ready\n        working-directory: \"${{ format('}}, matrix.shard\"\n      - id: targets\n"),
+    ("strategy.job-index in the if of a step before targets", "      - id: targets\n",
+     "      - if: strategy.job-index == 0\n        run: echo first\n      - id: targets\n"),
+    ("strategy.job-total read in a run", "      - id: targets\n",
+     "      - run: echo ${{ strategy.job-total }}\n      - id: targets\n"),
+)
+for name, old, new in QUOTED_MUTANTS:
+    assert PROFILED_TEXT.count(old) >= 1, name
+    path = TMP / ("p-quoted-%s.yml" % re.sub(r"\W+", "-", name))
+    path.write_text(PROFILED_TEXT.replace(old, new, 1))
+    bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+    check(any(P_SHARD_IF in pr for pr in bad), "shard profiles, with %s, reports %r (%s)" % (name, P_SHARD_IF, "; ".join(bad) or "passed"))
+bad = gate_problems(mutant("quoted-secret", HARNESS_RUN, HARNESS_RUN + "        env:\n          X: ${{ format('}}', secrets.SOME_PAT) }}\n"))
+check(any(P_SECRET in pr for pr in bad), "a secret read after a quoted }} reports %r (%s)" % (P_SECRET, "; ".join(bad) or "passed"))
+bad = gate_problems(mutant("quoted-sha", HARNESS_RUN, HARNESS_RUN + "        env:\n          X: ${{ format('}}', github.sha) }}\n"))
+check(not bad, "…while a quoted }} before a read of nothing sensitive passes (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
+path = TMP / "p-strategy-plain.yml"
+path.write_text(PROFILED_TEXT.replace("      - id: targets\n", "      - if: steps.targets.outputs.filled != 'true'\n        run: echo unfilled\n      - id: targets\n", 1))
+bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+check(not any(P_SHARD_IF in pr for pr in bad), "…and a step reading only steps, never matrix or strategy, is no per-leg read (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
+# The unsharded make all job is no matrix: a strategy there is refused, matrix or not.
+for name, extra in (("a strategy matrix", "    strategy:\n      matrix:\n        os: [a, b]\n"), ("a strategy without matrix", "    strategy:\n      fail-fast: false\n")):
+    bad = gate_problems(mutant("unsharded-" + re.sub(r"\W+", "-", name), "    name: make all\n", "    name: make all\n" + extra))
+    check(any(P_JOB_MATRIX in pr for pr in bad), "unsharded, %s on the make all job reports %r (%s)" % (name, P_JOB_MATRIX, "; ".join(bad) or "passed"))
 
 print("packages_token: the one widening, in both shapes, and every way out of it")
 PACKAGES_FIXTURE = ROOT / ".skeleton/render-fixtures/configs/packages.json"
