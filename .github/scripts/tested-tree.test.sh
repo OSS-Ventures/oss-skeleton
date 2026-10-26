@@ -58,7 +58,7 @@ S_MERGE=$(git -C "$repo" rev-parse HEAD)
 before_of() { git -C "$repo" rev-parse "$1^1" 2>/dev/null || true; }
 tree_of() { git -C "$repo" rev-parse "$1^{tree}"; }
 T=$(tree_of "$S")
-OTHER_TREE=8315a3e000000000000000000000000000000000   # #235: the tree a rerun tested, not the squash's
+OTHER_TREE=8315a3e000000000000000000000000000000000   # the tree a rerun tested, not the squash's
 HEAD_SHA=c5d5ebbc5d5ebbc5d5ebbc5d5ebbc5d5ebbc5d5e
 RUN_ID=40311158294
 
@@ -101,9 +101,9 @@ reset; check "green PR, same tree, back-office tested" true true "tested green b
 # 2. Shards only (the PR's back-office did not run).
 reset; artifacts "gate-tested-$T-a0" > "$fake/artifacts-$RUN_ID.json"
 check "shards only (bo0)" true false "the make all job still runs"
-# 3. The real case of #235: a rerun kept the old GITHUB_SHA, its artifact names another tree.
+# 3. A rerun kept the old GITHUB_SHA, its artifact names another tree.
 reset; artifacts "gate-tested-$OTHER_TREE-a1" > "$fake/artifacts-$RUN_ID.json"
-check "rerun of #235 tested another tree" false false "C5"
+check "rerun tested another tree" false false "C5"
 # 4. A base that moved is the same thing: the artifact is for another tree.
 reset; artifacts "gate-tested-$(printf 'a%.0s' $(seq 40))-a1" > "$fake/artifacts-$RUN_ID.json"
 check "base moved, other tree" false false "C5"
@@ -182,9 +182,9 @@ for pair in "gate.yml:$S_CI:.github/workflows/gate.yml" "the script:$S_SCRIPT:.g
     GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main SKELETON_DEFAULT_BRANCH=main SKELETON_SKIP_TESTED_TREE=true GITHUB_OUTPUT="$tmp/output2" "$here/tested-tree" 2>&1)
   [[ $out == *"skip=false"* && $out == *"C2"* && $out == *"$file"* ]] || { echo "FAIL sensitive $label: $out"; fails=$((fails + 1)); }
 done
-# 23b. A push of several commits (a rebase merge): an earlier one touched go.sum.
+# 23b. A push of several commits (a rebase merge): earlier ones touched the script and project.json.
 reset "$S_MD"; artifacts "gate-tested-$(tree_of "$S_MD")-a1" > "$fake/artifacts-$RUN_ID.json"
-check "rebase merge hiding go.sum" false false "not exactly one commit" GITHUB_SHA="$S_MD" BEFORE="$S_SUM"
+check "rebase merge hiding sensitive files in earlier commits" false false "not exactly one commit" GITHUB_SHA="$S_MD" BEFORE="$S_SUM"
 reset; check "BEFORE absent" false false "not exactly one commit" BEFORE=
 reset; check "BEFORE not hex" false false "not exactly one commit" "BEFORE=x;y"
 # 23c. A commit that changes no file.
@@ -218,7 +218,7 @@ root=$(git -C "$repo" rev-list --max-parents=0 HEAD)
 reset "$root"; check "root commit" false false "cannot read the parent" GITHUB_SHA="$root"
 # 28. The outputs reach $GITHUB_OUTPUT and the summary.
 reset; : > "$tmp/output"; : > "$tmp/summary"; check "outputs written" true true "SKIP"
-grep -qx 'skip=true' "$tmp/output" && grep -qx 'skip_make_all=true' "$tmp/output" && grep -q 'gate-tested-tree' "$tmp/summary" \
+grep -qx 'skip=true' "$tmp/output" && grep -qx 'skip_make_all=true' "$tmp/output" && grep -q '^### tested-tree$' "$tmp/summary" \
   || { echo "FAIL outputs or summary not written"; fails=$((fails + 1)); }
 # 29. Several runs on the head: the second one holds the artifact.
 reset
@@ -226,6 +226,27 @@ jq --arg r "$REPO" '.total_count = 2 | .workflow_runs += [{id: 7, status: "compl
   "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
 mv "$fake/artifacts-$RUN_ID.json" "$fake/artifacts-7.json"
 check "the artifact is in the second green run" true true "run 7"
+
+# 29b. A newer red run after an older green one that left the artifact (the API lists newest first).
+reset
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs = [{id: 9, status: "completed", conclusion: "failure", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}] + .workflow_runs' \
+  "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "newer red run after an older green one" false false "C4"
+# ... a newer run still in progress is doubt too
+reset
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs = [{id: 9, status: "in_progress", conclusion: null, path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}] + .workflow_runs' \
+  "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "newer run in progress after an older green one" false false "C4"
+# ... and a newer green run over an older red one stays allowed
+reset
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs += [{id: 3, status: "completed", conclusion: "failure", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}]' \
+  "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "newest run green, an older one red" true true "tested green by run $RUN_ID"
+# 29c. A run from a fork: head_repository or repository is not this repository.
+reset; jq '.workflow_runs[0].head_repository.full_name = "evil/proj"' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "run whose head_repository is a fork" false false "C4"
+reset; jq '.workflow_runs[0].repository.full_name = "evil/proj"' "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "run whose repository is another" false false "C4"
 
 # 30. A lockfile is no longer sensitive (the nightly saves the cache).
 reset "$S_SUM"; artifacts "gate-tested-$(tree_of "$S_SUM")-a1" > "$fake/artifacts-$RUN_ID.json"
@@ -248,7 +269,7 @@ reset; out=$(run_with refs/heads/main trunk)
 [[ $out == *"skip=false"* && $out == *"C1"* ]] || { echo "FAIL main with default trunk: $out"; fails=$((fails + 1)); }
 for bad in "" "a..b" "x y" 'm;id'; do
   reset; out=$(run_with refs/heads/main "$bad")
-  [[ $out == *"skip=false"* && $out == *"skip_make_all=false"* ]] || { echo "FAIL invalid default branch '$bad': $out"; fails=$((fails + 1)); }
+  [[ $out == *"skip=false"* && $out == *"skip_make_all=false"* && $out == *"not a branch name"* ]] || { echo "FAIL invalid default branch '$bad': $out"; fails=$((fails + 1)); }
 done
 # a pull request that targets another branch than the default is refused (C3) whatever C1 said
 reset; jq '.[0].base.ref = "dev"' "$fake/pulls.json" > "$fake/p2" && mv "$fake/p2" "$fake/pulls.json"

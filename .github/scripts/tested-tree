@@ -3,8 +3,8 @@
 # pins check and, when the pull request ran it, `make all`: the exact git tree was
 # already tested green by the pull request that made it. The PR's run leaves an
 # artifact `gate-tested-<tree>-a<0|1>` (job `tested-tree` of gate.yml); this script
-# reads it back. Conditions C1 to C5, ported from oss-maestro's scripts/gate-tested-tree.sh
-# (docs/decisions/2026-10-26-gate-tested-tree.md there). Any doubt, error or invalid
+# reads it back. Conditions C1 to C5, ported from oss-maestro's scripts/ci-tested-tree.sh
+# (docs/decisions/2026-10-26-ci-tested-tree.md there). Any doubt, error or invalid
 # value is `skip=false` (the full run); the script never fails its job.
 #
 # Inputs, all from the environment (never an expression inside a `run:`):
@@ -46,7 +46,7 @@ no() { echo "no|0|$1"; }
 # `no|0|<reason>`. Called in a subshell: a `return` is the whole story.
 decide() {
   local out tree parent changed f a s n i
-  local pr pr_n pr_merged pr_merge_sha pr_base pr_head_repo pr_head runs
+  local pr pr_n pr_merged pr_merge_sha pr_base pr_head_repo pr_head runs newest
   [[ $DEFAULT =~ $BRANCH_RE && $DEFAULT != *..* ]] || { no "SKELETON_DEFAULT_BRANCH is not a branch name"; return; }
   [[ $EVENT == push && $REF == "refs/heads/$DEFAULT" ]] || { no "C1: not a push to $DEFAULT ($EVENT $REF)"; return; }
   [[ $SHA =~ $HEX40 ]] || { no "GITHUB_SHA is not a commit id"; return; }
@@ -77,11 +77,20 @@ decide() {
   [[ $pr_head_repo == "$REPO" ]] || { no "C3: PR #$pr_n comes from another repository"; return; }
   [[ $pr_head =~ $HEX40 ]] || { no "C3: PR #$pr_n has an invalid head"; return; }
 
-  # C4: a completed, successful pull_request run of gate.yml on the PR's head, from this repository.
+  # C4: the NEWEST pull_request run of gate.yml on the PR's head (the API lists newest
+  # first), from this repository, must be completed and green: a red rerun after an
+  # older green run is a failed retest of the same head, so the full run. A newer run
+  # still in progress is refused too: its verdict is unknown, and any doubt is the
+  # full run. Only then do the green runs (at most MAX_RUNS) get searched for the artifact.
   out=$(gh api "repos/$REPO/actions/workflows/gate.yml/runs?event=pull_request&head_sha=$pr_head&per_page=100" 2>/dev/null) \
     && jq -e '(.total_count | type) == "number" and (.workflow_runs | type) == "array"' <<<"$out" >/dev/null 2>&1 \
     || { no "C4: cannot list the runs of PR #$pr_n"; return; }
   [[ $(jq '.total_count' <<<"$out") -le 100 ]] || { no "C4: more than 100 runs on the head of PR #$pr_n"; return; }
+  newest=$(jq -r --arg repo "$REPO" --arg path "$CI_PATH" '[.workflow_runs[]
+    | select(.path == $path and .head_repository.full_name == $repo and .repository.full_name == $repo)][0]
+    | if . == null then "-" else "\(.status) \(.conclusion // "-")" end' <<<"$out" 2>/dev/null) \
+    || { no "C4: unreadable runs"; return; }
+  [[ $newest == "completed success" ]] || { no "C4: the newest run of gate.yml on the head of PR #$pr_n is not completed and green ($newest)"; return; }
   runs=$(jq -r --arg repo "$REPO" --arg path "$CI_PATH" --argjson max "$MAX_RUNS" 'limit($max; .workflow_runs[]
     | select(.status == "completed" and .conclusion == "success" and .path == $path
       and .head_repository.full_name == $repo and .repository.full_name == $repo) | .id)' <<<"$out" 2>/dev/null) \
@@ -142,6 +151,6 @@ if [[ -n ${GITHUB_OUTPUT:-} ]]; then
   { echo "skip=$skip"; echo "skip_make_all=$skip_bo"; } >> "$GITHUB_OUTPUT" 2>/dev/null
 fi
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-  printf '### gate-tested-tree\n\n%s\n' "$reason" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null
+  printf '### tested-tree\n\n%s\n' "$reason" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null
 fi
 exit 0
