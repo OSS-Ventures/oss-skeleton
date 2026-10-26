@@ -7,6 +7,8 @@
 #   .claude/bin/lot create <name> <n> [base]   n = 1..9, base defaults to HEAD
 #   .claude/bin/lot list
 #   .claude/bin/lot remove <name>
+#   .claude/bin/lot index <path>    a CodeGraph index for a worktree make lot did not make
+#   .claude/bin/lot sync <path>     refresh one after a commit, rebase or checkout
 #
 # `n` is passed, never derived from the name: a hash that collides once a year is
 # worse than a number in the brief that anyone can check against `lot list`.
@@ -22,18 +24,32 @@
 # after an inherited one is dead: the lot's own value has to be the ONLY
 # occurrence, which the create hook (or the project's loader reading .env.lot)
 # then supplies.
+#
+# The code index (docs/lots.md § The code index): `codegraph` indexes nothing a
+# worktree does not build itself, since `.codegraph/` is gitignored, and nothing
+# re-indexes it on a commit or a checkout. `create` builds one when the
+# codegraph module is on, `codegraph` is on PATH and CI is unset, and says
+# nothing otherwise; a setup that would index the wrong thing (CODEGRAPH_DIR, an
+# unignored `.codegraph/`) gets a one-line note, and an index that fails never
+# fails the lot. One codegraph run at a time per repository (the lock).
 set -euo pipefail
 
 LOT_ENV_FILE=".env.lot"
 DEFAULT_STRIP="PORT DATABASE_URL"
 SELF=".claude/bin/lot"
+INDEX_LOCK="codegraph-index.lock"
+DEFAULT_INDEX_WAIT=120                    # seconds a run waits for another to finish
+CODEGRAPH_MODULE="codegraph"
+LOCK_NO_PID_STALE=10                      # seconds a lock may sit without its pid
 
 die() { printf '%s\n' "$@" >&2; exit 1; }
 
 usage() {
     die "usage: $SELF create <name> <n> [base]" \
         "       $SELF list" \
-        "       $SELF remove <name>"
+        "       $SELF remove <name>" \
+        "       $SELF index <path>" \
+        "       $SELF sync <path>"
 }
 
 repo_root() {
@@ -109,9 +125,228 @@ run_hook() {                              # run_hook <command> <root> <name> <n>
         sh -c "$1")
 }
 
+# --- the code index -----------------------------------------------------------
+
+# What codegraph's own isInitialized reads: the directory alone is what an init
+# that died half-way leaves, and a sync there walks up to the main clone's index.
+has_index() { [ -f "$1/.codegraph/codegraph.db" ]; }
+
+# No .skeleton/features is every module on, as skeleton.mk reads it; a reader
+# that fails is the module off, so a broken catalogue never starts an index.
+codegraph_module_on() {                   # codegraph_module_on <root>
+    local selected
+    [ -f "$1/.skeleton/features" ] || return 0
+    selected=$(cd "$1" && python3 -I .skeleton/features selected 2>/dev/null) || return 1
+    case " $selected " in *" $CODEGRAPH_MODULE "*) return 0 ;; esac
+    return 1
+}
+
+# Why the index may not run anywhere here; create stays silent on these.
+index_unavailable() {                     # index_unavailable <root>
+    if [ -n "${CI:-}" ]; then echo "CI is set, and the index never runs in CI"
+    elif ! command -v codegraph >/dev/null 2>&1; then echo "codegraph is not on PATH"
+    elif ! codegraph_module_on "$1"; then echo "the $CODEGRAPH_MODULE module is off in .skeleton/project.json"
+    fi
+}
+
+# Why this setup would index the wrong thing; create says so in one line.
+# CODEGRAPH_DIR moves the data away from the .codegraph/ every check here reads,
+# and an index the repository does not ignore reads as uncommitted work, which
+# makes `remove` refuse the lot.
+index_misconfigured() {                   # index_misconfigured <dir>
+    if [ -n "${CODEGRAPH_DIR:-}" ]; then echo "CODEGRAPH_DIR is set, so the index would not be .codegraph/"
+    elif ! git -C "$1" check-ignore -q --no-index -- .codegraph/; then echo "this repository does not ignore .codegraph/"
+    fi
+}
+
+index_blocker() {                         # index_blocker <root> <dir>
+    local why
+    why=$(index_unavailable "$1")
+    [ -n "$why" ] || why=$(index_misconfigured "$2")
+    printf '%s' "$why"
+}
+
+LOCK_HELD=""
+CG_CHILD=""
+CG_VERB=""                                # what CG_CHILD is running, for the signal path
+CG_DIR=""
+release_index_lock() {
+    [ -n "$LOCK_HELD" ] || return 0
+    [ "$(cat "$LOCK_HELD/pid" 2>/dev/null)" != "$$" ] || { rm -f "$LOCK_HELD/pid"; rmdir "$LOCK_HELD" 2>/dev/null || true; }
+    LOCK_HELD=""
+}
+
+# A database left by an init that did not finish is no index: drop it, so
+# has_index stays honest and the retry builds it again. Only an init's: the init
+# only ran with none there, while a sync's database is a good index.
+drop_unfinished_index() {                 # drop_unfinished_index <dir>
+    rm -f "$1/.codegraph/codegraph.db" "$1/.codegraph/codegraph.db-wal" "$1/.codegraph/codegraph.db-shm"
+}
+
+# A signal must not leave codegraph running outside the lock it was started
+# under, nor an interrupted init's database passing for an index.
+on_index_signal() {                       # on_index_signal <exit status>
+    if [ -n "$CG_CHILD" ]; then
+        kill "$CG_CHILD" 2>/dev/null || true
+        wait "$CG_CHILD" 2>/dev/null || true
+        [ "$CG_VERB" != init ] || drop_unfinished_index "$CG_DIR"
+    fi
+    release_index_lock
+    exit "$1"
+}
+
+lock_age() {                              # lock_age <lock>: seconds since it was made
+    python3 -I -c 'import os, sys, time; print(int(time.time() - os.stat(sys.argv[1]).st_mtime))' "$1" 2>/dev/null \
+        || echo 0
+}
+
+# A lock is stale when its pid is dead, or when it has none past the few
+# milliseconds between the owner's mkdir and its pid write.
+lock_is_stale() {                         # lock_is_stale <lock>
+    local pid
+    pid=$(cat "$1/pid" 2>/dev/null || true)
+    if [ -n "$pid" ]; then ! kill -0 "$pid" 2>/dev/null; return; fi
+    [ "$(lock_age "$1")" -ge "$LOCK_NO_PID_STALE" ]
+}
+
+# mkdir is the atomic test-and-set. Two runs taking over the same stale lock at
+# once can both proceed, which costs load, never a corrupt index (each run
+# writes its own tree's .codegraph/).
+acquire_index_lock() {                    # acquire_index_lock <lock> <seconds>; 1 when the wait ran out
+    local lock="$1" wait="$2" waited=0
+    while ! mkdir "$lock" 2>/dev/null; do
+        if lock_is_stale "$lock"; then
+            rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
+            continue
+        fi
+        [ "$waited" -lt "$wait" ] || return 1
+        sleep 1; waited=$((waited + 1))
+    done
+    printf '%s\n' "$$" >"$lock/pid"
+    LOCK_HELD="$lock"
+    trap release_index_lock EXIT
+    trap 'on_index_signal 129' HUP
+    trap 'on_index_signal 130' INT
+    trap 'on_index_signal 143' TERM
+}
+
+hooks_dir() {                             # hooks_dir <dir>: the git hooks dir it uses, absolute
+    local h
+    h=$(cd "$1" && git rev-parse --git-path hooks)
+    case "$h" in /*) printf '%s' "$h" ;; *) printf '%s/%s' "$1" "$h" ;; esac
+}
+
+# What an init must leave as it found: the tree's status and its hooks.
+tree_fingerprint() {                      # tree_fingerprint <dir>
+    local h
+    h=$(hooks_dir "$1")
+    printf 'status\n'; git -C "$1" status --porcelain
+    printf 'hooks\n'; [ ! -d "$h" ] || find "$h" -type f -exec cksum {} + | sort
+}
+
+# codegraph's init installs post-commit/merge/checkout hooks when it believes
+# the file watcher is off (CODEGRAPH_NO_WATCH=1, a WSL /mnt drive). Those hooks
+# make a lot dirty and run syncs outside the lock, so the one-shot init runs
+# with the watcher forced on, which turns that fallback into a no-op.
+codegraph_quiet() {                       # codegraph_quiet init|sync <dir>; its status
+    local rc=0
+    case "$1" in
+        init) nice env -u CODEGRAPH_NO_WATCH CODEGRAPH_FORCE_WATCH=1 codegraph init -y "$2" >/dev/null 2>&1 & ;;
+        sync) nice codegraph sync -q "$2" >/dev/null 2>&1 & ;;
+    esac
+    CG_CHILD=$! CG_VERB="$1" CG_DIR="$2"
+    wait "$CG_CHILD" || rc=$?
+    CG_CHILD="" CG_VERB="" CG_DIR=""
+    return "$rc"
+}
+
+# Runs one codegraph under the lock. On failure INDEX_FAILURE says why; a change
+# to the tree's status or hooks is INDEX_CHANGED, reported but not a failure.
+INDEX_FAILURE=""
+INDEX_CHANGED=""
+run_codegraph() {                         # run_codegraph init|sync <dir>
+    local verb="$1" dir="$2" wait="${LOT_INDEX_WAIT:-$DEFAULT_INDEX_WAIT}" lock before after rc=0
+    case "$wait" in
+        *[!0-9]*) INDEX_FAILURE="LOT_INDEX_WAIT must be a whole number of seconds (got '$wait')"; return 1 ;;
+    esac
+    lock="$(git rev-parse --path-format=absolute --git-common-dir)/$INDEX_LOCK"
+    if ! acquire_index_lock "$lock" "$wait"; then
+        INDEX_FAILURE="another codegraph run held $lock for ${wait}s"
+        return 1
+    fi
+    before=$(tree_fingerprint "$dir")
+    codegraph_quiet "$verb" "$dir" || rc=$?
+    after=$(tree_fingerprint "$dir")
+    [ "$rc" -eq 0 ] || [ "$verb" != init ] || drop_unfinished_index "$dir"
+    release_index_lock
+    [ "$before" = "$after" ] || INDEX_CHANGED="codegraph changed $dir's git status or its hooks in $(hooks_dir "$dir") — look before '$SELF remove'"
+    [ "$rc" -eq 0 ] || { INDEX_FAILURE="codegraph $verb exited $rc"; return 1; }
+}
+
+report_index_change() {
+    [ -z "$INDEX_CHANGED" ] || printf 'note: %s\n' "$INDEX_CHANGED" >&2
+}
+
+# create's index: silent when it cannot run, one stderr line otherwise.
+index_new_lot() {                         # index_new_lot <root> <dir>; 0 when built
+    local why rc=0
+    ! has_index "$2" || return 1
+    [ -z "$(index_unavailable "$1")" ] || return 1
+    why=$(index_misconfigured "$2")
+    [ -z "$why" ] || { printf 'note: no code index: %s\n' "$why" >&2; return 1; }
+    run_codegraph init "$2" || rc=$?
+    report_index_change
+    [ "$rc" -ne 0 ] || return 0
+    printf 'note: no code index (%s); the lot is fine — retry with %s index %s\n' \
+        "$INDEX_FAILURE" "$SELF" "$2" >&2
+    return 1
+}
+
+tree_root() {                             # tree_root <path>: its absolute path, if a working tree's root
+    local abs top
+    [ -d "$1" ] || die "$1 is not a directory"
+    abs=$(cd "$1" && pwd -P)
+    top=$(git -C "$abs" rev-parse --show-toplevel 2>/dev/null) || die "$abs is not inside a git working tree"
+    top=$(cd "$top" && pwd -P)
+    [ "$top" = "$abs" ] || die "$abs is not the root of a working tree (that is $top)"
+    printf '%s' "$abs"
+}
+
+cmd_index() {
+    [ $# -eq 1 ] || usage
+    local root dir why
+    root=$(repo_root)
+    dir=$(tree_root "$1")
+    why=$(index_blocker "$root" "$dir")
+    [ -z "$why" ] || die "no code index for $dir: $why — grep it instead"
+    if has_index "$dir"; then
+        printf '%s already has a code index — %s sync %s refreshes it\n' "$dir" "$SELF" "$dir"
+        return 0
+    fi
+    run_codegraph init "$dir" || { report_index_change; die "no code index for $dir: $INDEX_FAILURE"; }
+    report_index_change
+    printf 'code index built for %s — %s sync %s after a commit, rebase or checkout\n' "$dir" "$SELF" "$dir"
+}
+
+cmd_sync() {
+    [ $# -eq 1 ] || usage
+    local root dir why
+    root=$(repo_root)
+    dir=$(tree_root "$1")
+    why=$(index_blocker "$root" "$dir")
+    [ -z "$why" ] || die "code index of $dir not refreshed: $why"
+    if ! has_index "$dir"; then
+        [ ! -d "$dir/.codegraph" ] || die "$dir has only a partial .codegraph/ (no codegraph.db) — $SELF index $dir rebuilds it"
+        die "$dir has no code index — $SELF index $dir builds one"
+    fi
+    run_codegraph sync "$dir" || { report_index_change; die "code index of $dir not refreshed: $INDEX_FAILURE"; }
+    report_index_change
+    printf 'code index of %s refreshed\n' "$dir"
+}
+
 cmd_create() {
     [ $# -ge 2 ] && [ $# -le 3 ] || usage
-    local name="$1" n="$2" base="${3:-HEAD}" root dir branch sha alternation copied rc
+    local name="$1" n="$2" base="${3:-HEAD}" root dir branch sha alternation copied rc indexed
     validate_name "$name"
     validate_n "$n"
     alternation=$(strip_keys)
@@ -146,6 +381,8 @@ cmd_create() {
         fi
     fi
 
+    indexed=0; index_new_lot "$root" "$dir" && indexed=1
+
     printf '\nlot %s ready. Brief the builder with these:\n' "$name"
     printf '  cd %s\n' "$dir"
     printf '  branch       %s   (base %s)\n' "$branch" "$(git rev-parse --short "$sha")"
@@ -156,6 +393,9 @@ cmd_create() {
         printf '  warning      no LOT_HOOK_CREATE: the stripped keys are absent, so the app falls back to its defaults — not isolated\n'
     fi
     printf '  reviewer     path %s, base %s\n' "$dir" "$sha"
+    if [ "$indexed" -eq 1 ]; then
+        printf '  code index   %s/.codegraph — %s sync %s after a commit, rebase or checkout\n' "$dir" "$SELF" "$dir"
+    fi
 }
 
 lot_value() {                             # lot_value <dir> <KEY>
@@ -243,6 +483,8 @@ main() {
         create) cmd_create "$@" ;;
         list)   cmd_list "$@" ;;
         remove) cmd_remove "$@" ;;
+        index)  cmd_index "$@" ;;
+        sync)   cmd_sync "$@" ;;
         *)      usage ;;
     esac
 }

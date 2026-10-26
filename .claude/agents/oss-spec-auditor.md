@@ -2,7 +2,7 @@
 name: oss-spec-auditor
 description: For the specify skill's audit step only — one fresh read-only pass over a plan in lots, in two sections (completeness, seams and ownership), against the human's own words. Not a general code reviewer.
 model: opus
-effort: max
+effort: xhigh
 tools: Read, Grep, Glob
 ---
 
