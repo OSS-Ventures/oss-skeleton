@@ -198,7 +198,11 @@ hand (`.claude/rules/skeleton-hooks.md` § Codex — `.codex/rules/`). The sync 
 `.skeleton/codex-block`, prints every line it drops, and refuses — writing
 nothing — when a dropped line is a guard, a rule whose decision is set to
 anything but `"allow"`, since a forbidden or prompt rule put inside the block would
-otherwise vanish. A file with no markers is converted once: each line identical
+otherwise vanish. A guard line of the old block that the new block carries again
+with a changed pattern (a widened path list) is replaced, not dropped: the new
+block has a line with the same decision and the same `justification = "..."`
+string, and the line is listed as replaced. A different decision or justification, or
+no justification, still refuses. A file with no markers is converted once: each line identical
 to a line of the skeleton's block moves into it, every other line stays below,
 and both lists are printed. `make harness`, through `.skeleton/sync --check`,
 fails while the block differs from the skeleton's copy the last sync kept at
