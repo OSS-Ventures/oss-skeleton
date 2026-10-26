@@ -246,27 +246,39 @@ and each `decision = "allow"` rule of the Codex rules, is judged on its own, eve
 where an ask entry or a prompt rule outranks it, three ways:
 
 - **A grant that reaches every program is refused as a class**, whatever follows.
-  Its first program word is found by skipping leading `NAME=value` assignments
-  and, on the Claude side, the wrappers Claude strips before matching
-  (`timeout`, `time`, `nice`, `nohup`, `stdbuf`, with their options): the
-  command behind them is what is judged, so `timeout 60 make test` passes and
-  `timeout 60 bash` does not. Codex strips nothing, so for it those five are
-  runners like the rest. Then the grant is refused when that word:
+  Its first program word, leading `NAME=value` assignments skipped, is judged as
+  written. The grant is refused when that word:
   - on the Claude side, holds a glob character (`*`, `?`, `[`) — `Bash(/usr/bin/*:*)`,
     `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — or is shell syntax rather than a
     program (`!`, `{`, `(`, `<`, `>`, a redirection such as `2>/dev/null`): the
     matching of either is not modelled here, so it is refused rather than guessed;
-  - is, path, quotes and case removed, a command runner: `env`, `exec`, `sudo`,
-    `doas`, `su`, `xargs`, `eval`, `source`, `.`, `busybox`, `command`,
-    `builtin`, `csh`, `tcsh`, `fish`, and the shells `bash`, `sh`, `zsh`, `dash`
-    and `ksh`. A runner reaches `tf-apply run` through arguments no list can
-    close (`env -i`, `bash -e`, `/bin/bash`, `bash -c "<one string>"`).
-  A shell followed by a fixed script — a literal word, no glob, no leading `-`,
-  no assignment, not the launcher — runs that one script and passes, with or
-  without a trailing `:*`: `Bash(bash scripts/test.sh:*)`, a Codex
-  `["bash", "scripts/test.sh"]`. That is the same standing as `python3 <script>`
-  in the bound below. `bash:*`, `bash -c:*`, `bash --:*` and `bash <launcher> plan`
-  stay refused, and so does every other runner whatever follows it.
+  - is, path, quotes and case removed, a command runner. The class is a closed
+    list taken from the wrapper and shell names Claude Code itself knows: the
+    shells `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `ash`, `hush`, `rbash`,
+    `csh`, `tcsh` and `fish`; `env`, `exec`, `sudo`, `doas`, `su`, `runuser`,
+    `pkexec`, `xargs`, `eval`, `source`, `.`, `command`, `builtin`, `busybox`,
+    `toybox`, `setsid`, `ionice`, `chrt`, `taskset`, `flock`, `unshare`,
+    `nsenter`, `watch`, `script`, `strace`, `ltrace`; and the wrappers Claude
+    strips before matching, `timeout`, `time`, `nice`, `nohup`, `stdbuf` and
+    `noglob`. Claude matches an allow against a command and its wrapper-stripped
+    form alike, so `Bash(nohup:*)` or `Bash(timeout 60:*)` still covers
+    `nohup <launcher> run`. A runner reaches `tf-apply run` through arguments no
+    list can close (`env -i`, `bash -e`, `/bin/bash`, `bash -c "<one string>"`,
+    `timeout -s KILL 60 env`). Codex judges the same list.
+  A shell followed by a fixed script — a literal word, no glob, not starting with
+  `-` or `+`, no assignment, not under `/dev/` or `/proc/`, not the launcher —
+  runs that one script and passes, with or without a trailing `:*`:
+  `Bash(bash scripts/test.sh:*)`, a Codex `["bash", "scripts/test.sh"]`. That is
+  the same standing as `python3 <script>` in the bound below. `bash:*`,
+  `bash -c:*`, `bash +x:*`, `bash /dev/stdin:*` and `bash <launcher> plan` stay
+  refused, and so does every other runner whatever follows it.
+
+  **A known false positive**: a grant written behind a wrapper,
+  `Bash(timeout 60 make test:*)` or `Bash(nice -n 5 make:*)`, is refused although
+  the command it names cannot reach `tf-apply`. The remedy is to write the grant
+  without the wrapper (`Bash(make test:*)`; Claude still matches the wrapped
+  command against it), or to keep it out of `.claude/settings.local.json`, the
+  file "don't ask again" writes to.
 - **The entry is read word by word**, quotes, backslash escapes and case undone
   (a case-insensitive file system runs `TF-APPLY`): a word whose last path
   component is `tf-apply` — the launcher at any spelling, another checkout's
@@ -291,9 +303,9 @@ Its bound: an interpreter or build tool that runs whatever program it is handed 
 `python`, `perl`, `ruby`, `node`, `make`, `npm`, a script of the project's, the
 fixed script a shell grant names — is not a runner of the class above, so a grant
 on one is not read as reaching `tf-apply`: refusing it would refuse
-`python3 -m pytest` and every build. On the Claude side a grant on a stripped
-wrapper alone (`Bash(timeout:*)`) is judged by the command behind it, which it
-does not name, so it passes. Nor is a grant at user or managed level read.
+`python3 -m pytest` and every build. So is a program that runs its argument and
+is not in the closed runner list above. Nor is a grant at user or managed level
+read.
 
 **What it does not cover**, by design, because no permission rule can:
 

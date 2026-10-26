@@ -130,13 +130,17 @@ import json, os, re, shlex, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 LAUNCHER = ".claude/bin/tf-apply"
 IS_LAUNCHER = re.compile(r"(^|/)tf-apply\Z", re.I)
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+# A closed list, taken from the wrapper and shell names Claude Code itself knows: a
+# program that runs its argument and is not named here is the stated bound. Claude
+# matches an allow against a command and its wrapper-stripped form alike, so the
+# wrappers it strips (timeout, time, nice, nohup, stdbuf, noglob) are runners too.
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "hush", "rbash"}
 RUNNERS = SHELLS | {"csh", "tcsh", "fish", "env", "exec", "sudo", "doas", "su", "xargs",
-                    "command", "builtin", "eval", "source", ".", "busybox"}
-# Claude strips these before matching, so it judges the command behind them; Codex
-# strips nothing, so for it they are runners like the rest.
-STRIPPED = {"timeout", "time", "nice", "nohup", "stdbuf"}
-STRIPPED_ARG = re.compile(r"-|\d+(\.\d+)?[smhd]?\Z")
+                    "command", "builtin", "eval", "source", ".", "busybox", "toybox",
+                    "timeout", "time", "nice", "nohup", "stdbuf", "noglob", "runuser",
+                    "pkexec", "setsid", "ionice", "chrt", "taskset", "flock", "unshare",
+                    "nsenter", "watch", "script", "strace", "ltrace"}
+PSEUDO_PATH = re.compile(r"/(dev|proc)/")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 GLOB = re.compile(r"[*?\[]")
 SHELL_SYNTAX = re.compile(r"[!{}()<>&;|]|\d+[<>]")
@@ -145,18 +149,15 @@ def bare(word):
 def fixed_script(word):
     """A shell followed by this word runs one fixed script, like python3 <script>."""
     word = bare(word)
-    return bool(word) and not (GLOB.search(word) or word.startswith("-")
-                               or ASSIGNMENT.match(word) or IS_LAUNCHER.search(word))
+    return bool(word) and not (GLOB.search(word) or word.startswith(("-", "+"))
+                               or PSEUDO_PATH.match(word) or ASSIGNMENT.match(word)
+                               or IS_LAUNCHER.search(word))
 def program_reach(words, claude):
     """Why a grant whose words are <words> reaches every program, or None: a wildcard or
     shell syntax first program word (Claude), or a command runner not running a fixed script."""
     i = 0
     while i < len(words) and ASSIGNMENT.match(words[i]):
         i += 1
-    while claude and i < len(words) and bare(words[i]).lower() in STRIPPED:
-        i += 1
-        while i < len(words) and STRIPPED_ARG.match(bare(words[i])):
-            i += 1
     if i >= len(words):
         return None
     word = bare(words[i])
@@ -167,7 +168,7 @@ def program_reach(words, claude):
     name = word.rsplit("/", 1)[-1].lower()
     if name in SHELLS and i + 1 < len(words) and fixed_script(words[i + 1]):
         return None
-    if name in RUNNERS or (not claude and name in STRIPPED):
+    if name in RUNNERS:
         return "everything through %r, a command runner" % name
     return None
 SAFE_MODES = ("plan", "check")

@@ -337,14 +337,28 @@ for e in '/usr/bin/*:*' '/bin/*:*' 'sudo*:*' 'su*:*' 'z*:*' '*/bash:*' '*/env:*'
          '2>/dev/null bash:*' '(bash:*' '!:*' '{ bash:*' '<in bash:*'; do
     refuse_allow "a wildcard or shell syntax first word is refused: Bash($e)" "Bash($e)" "Bash($e)"
 done
-# Claude strips timeout, time, nice, nohup and stdbuf before matching: the command behind them is judged.
-refuse_allow "a shell behind a stripped wrapper is still a runner: Bash(timeout 60 bash:*)" "Bash(timeout 60 bash:*)" "command runner"
-refuse_allow "  …and so is env behind one: Bash(nice -n 5 env:*)" "Bash(nice -n 5 env:*)" "command runner"
+# Claude matches an allow against the command and its wrapper-stripped form alike, so a grant on a
+# wrapper it strips (timeout, time, nice, nohup, stdbuf, noglob) still covers `<wrapper> <launcher> run`:
+# the wrapper is a runner, refused whatever follows. `timeout 60 make test` is a known false positive.
+for e in 'timeout 60 bash:*' 'nice -n 5 env:*' 'nohup:*' 'time:*' 'timeout:*' 'nice:*' 'stdbuf:*' 'noglob:*' \
+         'timeout 60:*' 'nice -n 5:*' 'timeout -s KILL 60 env:*' 'timeout --signal KILL 60 bash:*' \
+         'stdbuf -o L env:*' 'time -f %e bash:*' 'timeout 60 make test:*' 'nice -n 5 make:*'; do
+    refuse_allow "a wrapper Claude strips is a runner, refused whatever follows: Bash($e)" "Bash($e)" "command runner"
+done
+# More programs that exec their argument, from Claude's own wrapper and shell names.
+for e in 'setsid:*' 'mksh:*' 'ash -e:*' 'hush:*' 'rbash:*' 'toybox:*' 'runuser:*' 'pkexec:*' 'ionice:*' 'chrt:*' \
+         'taskset:*' 'flock:*' 'unshare:*' 'nsenter:*' 'watch:*' 'script:*' 'strace:*' 'ltrace:*'; do
+    refuse_allow "a program that execs its argument is a runner: Bash($e)" "Bash($e)" "command runner"
+done
+# A script word is a file: never a +option, never a stdin or descriptor pseudo-path.
+for e in 'bash +x:*' 'bash +e:*' 'bash +o posix:*' 'bash +O extglob:*' 'bash /dev/stdin:*' 'sh /dev/fd/0:*' 'bash /proc/self/fd/0:*'; do
+    refuse_allow "a shell before a +option or a pseudo-path is no fixed script: Bash($e)" "Bash($e)" "command runner"
+done
 for e in 'bash -c:*' 'bash --:*' 'sh:*' 'bash *:*' 'bash FOO=1:*'; do
     refuse_allow "a shell not followed by a fixed script is refused: Bash($e)" "Bash($e)" "Bash($e)"
 done
-accept_allow "a shell before a fixed script, and a program behind a stripped wrapper, pass" \
-    '["Bash(bash .githooks/protected-branches.test.sh)","Bash(bash scripts/test.sh:*)","Bash(timeout 60 make test:*)","Bash(nice -n 5 make:*)","Bash(/usr/bin/make:*)","Bash(scripts/mytf-apply run:*)","Bash(bash scripts/mytf-apply:*)"]'
+accept_allow "a shell before a fixed script, and ordinary programs, pass" \
+    '["Bash(bash .githooks/protected-branches.test.sh)","Bash(bash scripts/test.sh:*)","Bash(mksh scripts/test.sh)","Bash(make test:*)","Bash(/usr/bin/make:*)","Bash(scripts/mytf-apply run:*)","Bash(bash scripts/mytf-apply:*)","Bash(scripts/watchdog:*)"]'
 accept_allow "  …and ordinary programs, interpreters and names that only start like a runner pass" \
     '["Bash(make test:*)","Bash(npm run build:*)","Bash(git commit:*)","Bash(python3 -m pytest:*)","Bash(shellcheck:*)","Bash(envsubst:*)","Bash(bashate:*)"]'
 # The launcher read sees through quotes, backslashes and case (APFS runs TF-APPLY).
@@ -388,6 +402,10 @@ codex_allow cxc '[".claude/bin/TF-APPLY"]'; PATH="$NOCODEX" chk cxc --check
 verdict "a Codex allow on the launcher in another case is refused" 1 "tf-apply in mode"
 codex_allow cxn '["nohup"]'; PATH="$NOCODEX" chk cxn --check
 verdict "a Codex allow on nohup is refused: Codex strips no wrapper, so it runs whatever follows" 1 "command runner"
+for pat in '["bash", "+x"]' '["sh", "/dev/stdin"]' '["setsid"]' '["noglob"]'; do
+    codex_allow cxr2 "$pat"; PATH="$NOCODEX" chk cxr2 --check
+    verdict "a Codex allow on a runner without a fixed script is refused: $pat" 1 "command runner"
+done
 codex_allow cxs '["bash", "scripts/test.sh"]'; PATH="$NOCODEX" chk cxs --check
 verdict "  …and a Codex allow on a shell before a fixed script passes" 0 "OK"
 codex_allow cxm '["make", "test"]'; PATH="$NOCODEX" chk cxm --check
