@@ -18,7 +18,7 @@ none() { [ -z "$1" ]; }
 
 # The requested model and effort of each agent (frontmatter values are requested defaults, never proof of
 # what ran). None of them may hold Bash, Edit, Write, NotebookEdit or Agent.
-EXPECTED="oss-spec-planner opus max
+EXPECTED="oss-spec-planner opus xhigh
 oss-spec-auditor opus max
 oss-spec-filed-auditor sonnet high"
 

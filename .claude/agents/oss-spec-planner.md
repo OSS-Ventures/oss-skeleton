@@ -2,7 +2,7 @@
 name: oss-spec-planner
 description: For the specify skill's plan steps only — writes and revises a feature's plan in lots (seams, owners, waves, lot briefs) from inputs passed inline. Read-only; not a general-purpose planner.
 model: opus
-effort: max
+effort: xhigh
 tools: Read, Grep, Glob
 ---
 
