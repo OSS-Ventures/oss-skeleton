@@ -109,6 +109,6 @@ agents [agents.md](https://agents.md) lists. The guards are not portable:
 | `.github/scripts/` | The repository checks, the parallel runner `make harness` uses, the Linux harness and its Dockerfile, the ruff check, and the helpers the sync runs |
 | `.githooks/` | Protected-branch guard, enforced by Git for every client |
 | `.claude/hooks/` | Agent guards: destructive commands, commands that would print a credential file, and the plan challenge |
-| `.claude/bin/` | Launchers: `codex-run`, `tf-apply`, `lot`, and the `docs-check` and `allowlist-reach` checks |
+| `.claude/bin/` | Launchers: `codex-run`, `tf-apply`, `gcloud-read`, `lot`, and the `docs-check` and `allowlist-reach` checks |
 | `.claude/agents/`, `.claude/skills/` | The `oss-reviewer` agent, and the `full-review`, `specify` and `artifact-port` skills |
 | `.codex/` | Codex model, sandbox and permission defaults |
