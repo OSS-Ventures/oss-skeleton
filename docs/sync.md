@@ -738,6 +738,22 @@ edits too.
 A template copy carries no lock, so its first sync is what turns the owned-file
 check on; the generated files are checked from the first copy.
 
+**Which files are the skeleton's.** `.github/scripts/owned-files` is the one
+derivation: the lock's list once a sync wrote one. Without a lock it lists the
+manifest's owned entries as git tracks them only in the skeleton itself, as
+`.github/scripts/is-skeleton` reads it off the origin remote, where every
+tracked file in an owned directory is the skeleton's. Anywhere else without a
+lock — a template copy before its first sync — it refuses with exit 3 and
+lists nothing: an owned entry is a whole directory (`.github/scripts/`,
+`.githooks/`, `.claude/bin/`), a project's own script there would be counted
+as the skeleton's, and no shipped file names the skeleton's apart from it (a
+copy's root commit is not one: a downloaded or squashed copy's holds the
+project's files too). So `ruff-check` and `pipefail-pipes` print a `skip`
+line and pass there, checking nothing, until the first sync writes the lock;
+a fork of the skeleton under another origin is read as a project and skips
+the same way. `owned-files --manifest` is unchanged everywhere: docs-check
+reads the manifest's entries on purpose, and only where a lock exists.
+
 ## What a sync says
 
 Beyond the files it refuses or lists for a hand diff, a sync names what it

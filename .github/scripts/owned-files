@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # owned-files: every path the skeleton owns in the repository beside this
-# script, one per line, relative to its root. The lock's list once a sync wrote
-# one; else the manifest's owned entries as git tracks them, its seeded and
-# generated entries left out — never a project's own file beside them. The one
-# derivation ruff-check, pipefail-pipes and docs-check share. Exit 1 when
-# neither the lock nor the manifest is there, or git cannot list the files.
+# script, one per line, relative to its root — never a project's own file
+# beside them. The lock's list once a sync wrote one. Without a lock, in the
+# skeleton itself (is-skeleton), the manifest's owned entries as git tracks
+# them, its seeded and generated entries left out: there every tracked file in
+# an owned directory is the skeleton's. Anywhere else without a lock — a
+# template copy before its first sync — it refuses with exit 3: the manifest's
+# owned directories hold the project's own files too, and nothing shipped
+# names the skeleton's apart from them, so a list would over-claim. The one
+# derivation ruff-check, pipefail-pipes and docs-check share; a caller skips
+# aloud on exit 3. Exit 1 when neither the lock nor the manifest is there, or
+# git cannot list the files.
 #
 # --manifest: the manifest's list even where a lock exists. The manifest is
 # owned and `sync --check` holds it to the skeleton's; the lock is the
@@ -14,6 +20,7 @@ set -uo pipefail   # a git that cannot list is a failure, never an empty list
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT" || exit 1
 
+NO_LOCK_EXIT=3   # callers read it as "skip aloud", never as a failure
 FROM_MANIFEST=""
 case "${1:-}" in
     --manifest) FROM_MANIFEST=1 ;;
@@ -25,6 +32,10 @@ if [ -z "$FROM_MANIFEST" ] && [ -f .skeleton/lock ]; then
     exit 0
 fi
 [ -f .skeleton/manifest ] || { echo "owned-files: neither .skeleton/lock nor .skeleton/manifest" >&2; exit 1; }
+if [ -z "$FROM_MANIFEST" ] && ! bash "$ROOT/.github/scripts/is-skeleton" "$ROOT"; then
+    echo "owned-files: no .skeleton/lock, and this is not the skeleton: its owned directories may hold the project's own files, so the skeleton's cannot be told apart (the first sync writes it)" >&2
+    exit "$NO_LOCK_EXIT"
+fi
 TMP_LIST=$(mktemp) || exit 1
 trap 'rm -f "$TMP_LIST.owned" "$TMP_LIST.other" "$TMP_LIST"' EXIT
 owned=() other=()

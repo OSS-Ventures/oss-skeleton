@@ -218,18 +218,34 @@ expect refused "…but awk printing a string, then exit, is refused" <<'SH'
 cat f | awk '{ print "x"; exit }'
 SH
 
-# Without arguments: the skeleton's owned files, never the project's own.
+# Without arguments: the skeleton's owned files, never the project's own — one
+# outside the owned entries (bin/mine), one inside an owned directory
+# (.github/scripts/project-bad), which only a lock tells from the skeleton's.
 P=$TMP/proj
 mkdir -p "$P/.github/scripts" "$P/.skeleton" "$P/bin"
-cp "$HERE/pipefail-pipes" "$HERE/owned-files" "$P/.github/scripts/"
+cp "$HERE/pipefail-pipes" "$HERE/owned-files" "$HERE/is-skeleton" "$P/.github/scripts/"
 printf 'owned .github/scripts/\n' > "$P/.skeleton/manifest"
 printf '#!/usr/bin/env bash\nset -euo pipefail\ncat f | head -1\n' > "$P/.github/scripts/owned-bad"
+printf '#!/usr/bin/env bash\nset -euo pipefail\ncat f | head -1\n' > "$P/.github/scripts/project-bad"
 printf '#!/usr/bin/env bash\nset -euo pipefail\ncat f | head -1\n' > "$P/bin/mine"
 git_q "$P" init -q && git_q "$P" add -A && git_q "$P" commit -qm p
+# A template copy before its first sync: no lock, an origin that is not the skeleton.
+git_q "$P" remote add origin https://github.com/someone/other-project
 out=$(python3 "$P/.github/scripts/pipefail-pipes" 2>&1); rc=$?
-check "with no argument, an owned script's pipe is refused" \
-    '[ "$rc" = 1 ] && grep -qF ".github/scripts/owned-bad:3:" <<<"$out"'
-check "…and the project's own script is never read" '! grep -qF "bin/mine" <<<"$out"'
+check "with no lock off the skeleton, it skips aloud and passes, never reading the project's script in an owned directory" \
+    '[ "$rc" = 0 ] && grep -q "^  skip pipefail-pipes: no .skeleton/lock" <<<"$out" && ! grep -qF "project-bad" <<<"$out"'
+# The skeleton itself, lockless too: every tracked file in an owned directory is its own.
+git_q "$P" remote set-url origin https://github.com/OSS-Ventures/oss-skeleton
+out=$(python3 "$P/.github/scripts/pipefail-pipes" 2>&1); rc=$?
+check "a lockless tree whose origin is the skeleton refuses an owned script's pipe (must remain refused)" \
+    '[ "$rc" = 1 ] && grep -qF ".github/scripts/owned-bad:3:" <<<"$out" && ! grep -q "^  skip" <<<"$out"'
+check "…and a script outside the owned entries is never read" '! grep -qF "bin/mine" <<<"$out"'
+# A synced project: the lock's list, the project's own script beside it unread.
+git_q "$P" remote set-url origin https://github.com/someone/other-project
+printf '# Written by .skeleton/sync\nsource 0123\n%064d .github/scripts/owned-bad\n' 0 > "$P/.skeleton/lock"
+out=$(python3 "$P/.github/scripts/pipefail-pipes" 2>&1); rc=$?
+check "with a lock, the scripts it lists are checked and a project script in an owned directory is not" \
+    '[ "$rc" = 1 ] && grep -qF ".github/scripts/owned-bad:3:" <<<"$out" && ! grep -qF "project-bad" <<<"$out"'
 
 # This repository's own owned scripts.
 out=$(python3 "$HERE/pipefail-pipes" 2>&1); rc=$?
