@@ -307,6 +307,11 @@ HARNESS_SUITES = \
 	"bash .github/scripts/spec-check.test.sh" \
 	"bash .github/scripts/recap.test.sh" \
 	"bash .github/scripts/issue-edit.test.sh" \
+	"bash .github/scripts/tested-tree.test.sh" \
+	"bash .github/scripts/gate-verdict.test.sh" \
+	"bash .github/scripts/gate-attest.test.sh" \
+	"bash .github/scripts/harness-inputs.test.sh" \
+	"bash .github/scripts/harness-route.test.sh" \
 	"bash .claude/skills/full-review/full-review.test.sh" \
 	"bash .claude/skills/specify/specify.test.sh" \
 	"bash .claude/skills/land/land.test.sh" \

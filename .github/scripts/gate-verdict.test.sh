@@ -409,6 +409,12 @@ check "  …and nothing written to GITHUB_OUTPUT" [ ! -e "$FIX/output" ]
 reset; run --help extra
 check "--help with another argument: exit 2" [ "$CODE" = 2 ]
 
+# The status context is spelled in two scripts (gate-verdict reads it, gate-attest writes it): one string.
+verdict_ctx=$(sed -n "s/^CONTEXT='\(.*\)'.*/\1/p" "$HERE/gate-verdict" | head -n 1)
+attest_ctx=$(sed -n 's/^CONTEXT=\([^ #]*\).*/\1/p' "$HERE/gate-attest" | head -n 1)
+check "the status context is the same string in gate-verdict and gate-attest" \
+    bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$verdict_ctx" "$attest_ctx"
+
 echo
 echo "gate-verdict: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
