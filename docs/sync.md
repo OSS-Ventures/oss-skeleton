@@ -777,6 +777,22 @@ edits too.
 A template copy carries no lock, so its first sync is what turns the owned-file
 check on; the generated files are checked from the first copy.
 
+**Which files are the skeleton's.** `.github/scripts/owned-files` is the one
+derivation: the lock's list once a sync wrote one. Without a lock it lists the
+manifest's owned entries as git tracks them only in the skeleton itself, as
+`.github/scripts/is-skeleton` reads it off the origin remote, where every
+tracked file in an owned directory is the skeleton's. Anywhere else without a
+lock — a template copy before its first sync — it refuses with exit 3 and
+lists nothing: an owned entry is a whole directory (`.github/scripts/`,
+`.githooks/`, `.claude/bin/`), a project's own script there would be counted
+as the skeleton's, and no shipped file names the skeleton's apart from it (a
+copy's root commit is not one: a downloaded or squashed copy's holds the
+project's files too). So `ruff-check` and `pipefail-pipes` print a `skip`
+line and pass there, checking nothing, until the first sync writes the lock;
+a fork of the skeleton under another origin is read as a project and skips
+the same way. `owned-files --manifest` is unchanged everywhere: docs-check
+reads the manifest's entries on purpose, and only where a lock exists.
+
 ## What a sync says
 
 Beyond the files it refuses or lists for a hand diff, a sync names what it
@@ -1075,11 +1091,9 @@ helper in `.githooks/`, is its own business.
 
 The narrowing needs the lock. With `.skeleton/lock`, the scans of owned files
 narrow to the lock's list. Without one — a template copy before its first
-sync, which is supported — `.github/scripts/owned-files` falls back to the
-manifest's directory entries, and those include any file the project tracked
-inside an owned directory. There `skeleton-mk.test.sh`'s suite list and
-`protected-branches.test.sh`'s x-bit check skip, each with a printed `skip`
-line, but `ruff-check` and `pipefail-pipes` still scan those files, so a
-project script under `.github/scripts/` can fail them until the first sync
-writes the lock. Sync, or write the lock, before adding project files beside
-owned ones.
+sync, which is supported — nothing separates the skeleton's files from the
+project's inside an owned directory, so `.github/scripts/owned-files` refuses
+(exit 3) outside the skeleton itself, and `skeleton-mk.test.sh`'s suite list,
+`protected-branches.test.sh`'s x-bit check, `ruff-check` and `pipefail-pipes`
+each skip with a printed `skip` line. Sync, or write the lock, to get those
+checks back.

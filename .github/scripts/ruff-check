@@ -6,7 +6,8 @@
 # is a python shebang. Selected explicitly and --isolated: a ruff release
 # that widens its defaults, or the project's ruff config, changes nothing
 # here. Without ruff on PATH it says so on a skip line and passes — make
-# harness runs hermetic, so it never fetches one. HARNESS_RUFF names another
+# harness runs hermetic, so it never fetches one — and so does a project with
+# no lock yet, where owned-files exits 3. HARNESS_RUFF names another
 # binary: the pinned one gate.yml and the harness-linux image install, or the
 # suite's fakes.
 set -u
@@ -25,7 +26,13 @@ is_python() {
 
 TMP_LIST=$(mktemp) || exit 1
 trap 'rm -f "$TMP_LIST"' EXIT
-bash "$ROOT/.github/scripts/owned-files" > "$TMP_LIST" || { echo "ruff-check: could not list the skeleton's owned files" >&2; exit 1; }
+NO_LOCK_EXIT=3   # owned-files: no lock outside the skeleton, so no list to trust
+bash "$ROOT/.github/scripts/owned-files" > "$TMP_LIST"; owned_rc=$?
+if [ "$owned_rc" = "$NO_LOCK_EXIT" ]; then
+    echo "  skip ruff: no .skeleton/lock to tell the skeleton's Python from the project's own in its owned directories — nothing was linted (the first sync writes it)"
+    exit 0
+fi
+[ "$owned_rc" = 0 ] || { echo "ruff-check: could not list the skeleton's owned files" >&2; exit 1; }
 files=()
 while IFS= read -r f; do
     [ -f "$f" ] && [ ! -L "$f" ] && is_python "$f" && files+=("$f")

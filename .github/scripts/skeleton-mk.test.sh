@@ -734,8 +734,8 @@ check "HARNESS_SUITES holds no #: make carries a comment across a continuation, 
 # The tree itself, globbed as the files lie, never asked of git: a tree git cannot read
 # (no .git, a dubious owner) would list nothing and pass. Off the skeleton, only the
 # suites the lock names: a project's own suite beside them is legitimate, and
-# skeleton.mk, being owned, cannot list it. With no lock, owned-files falls back to the
-# manifest's directories, which hold the project's suites too, so the check is skipped
+# skeleton.mk, being owned, cannot list it. With no lock, owned-files refuses (exit 3), since
+# nothing tells the skeleton's suites from the project's, so the check is skipped
 # until the first sync writes one. owned-files failing is a missing line.
 suite_scope() {  # <root>: all (the skeleton), owned (a project with a lock), none (no lock)
     if bash "$HERE/is-skeleton" "$1"; then echo all
