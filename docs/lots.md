@@ -134,6 +134,42 @@ isolation — a database per lot, ports from the offset — goes in
 - Give each live lot its own `n`: `make lot-list` warns when two share one.
 - Run every command from inside the worktree, and **hand the developer the
   absolute path** `make lot` prints: `cd /abs/path/to/worktree && …`.
+- **`make lot` also builds the lot's code index** when it can (§ The code index
+  below), and the brief then names the `sync` command that keeps it fresh.
+
+## The code index
+
+`.codegraph/` is gitignored, so a new worktree has no index of its own, and
+`codegraph status` run there reads the main clone's index, of another branch,
+with a warning. **`make lot` runs `nice codegraph init -y <worktree>`** when the
+codegraph module is on, `codegraph` is on `PATH`, `CI` is unset, the repository
+ignores `.codegraph/` and the worktree has none yet. Otherwise it says nothing,
+except a one-line note when `.codegraph/` is not ignored, since an index there
+would read as uncommitted work and `make lot-remove` would refuse the lot. An
+index that fails, or that waits too long for another, never fails the lot: a
+one-line note names the retry.
+
+**One codegraph run at a time per repository**: `.claude/bin/lot` takes the lock
+`codegraph-index.lock` in the git common dir (`git rev-parse --git-common-dir`),
+waits up to `LOT_INDEX_WAIT` seconds (default `DEFAULT_INDEX_WAIT` in the
+script) for another run, and takes over a lock whose process is dead.
+
+A worktree `make lot` did not make — a reviewer's detached tree, an agent's
+own — gets the same through **`.claude/bin/lot index <path>`**, which refuses,
+with the reason, where `make lot` would have stayed silent.
+
+**The index is only as fresh as its last `init` or `sync`.** Measured with
+CodeGraph 1.6.0 on a detached worktree of this repository, by committing a new
+file, then checking out the commit before it, and querying after each step
+(`codegraph query <symbol> -p <tree>`): no watcher runs for a worktree (one runs
+only under an MCP server serving that path), the query missed the new symbol
+after the commit and still found it after the checkout had removed it, and
+`codegraph status -j <tree>` reported `pendingChanges` at zero throughout, so
+the status is no evidence of freshness. `codegraph sync <tree>` fixed both. So
+**run `.claude/bin/lot sync <path>` after a commit, a rebase, a checkout or an
+edit you want to query**, under the same lock and guards. A worktree removed
+with its index in place goes with a plain `git worktree remove`: the index is
+ignored, so it does not count as uncommitted work.
 
 ## Building a wave
 

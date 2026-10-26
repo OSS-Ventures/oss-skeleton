@@ -13,8 +13,12 @@ each, with the detail under the same step's heading here.
 `AGENTS.md` § Setup installs CodeGraph with two commands.
 
 Two separate steps, and the first indexes nothing: `install` only writes agent
-config, `init` builds the graph. A file watcher then keeps it current, so there
-is no re-index command.
+config, `init` builds the graph. A file watcher keeps it current only under an
+MCP server serving that path. Anything else queried from the command line — a
+worktree above all — is as fresh as
+its last `codegraph sync <path>`, and `codegraph status` does not say when it is
+stale: `docs/lots.md` § The code index has the measurement, and the
+`.claude/bin/lot` verbs that build and refresh a worktree's index.
 
 ## LLM Docs
 

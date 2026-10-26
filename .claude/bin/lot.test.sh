@@ -7,7 +7,29 @@ set -uo pipefail
 LOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lot"
 PASS=0; FAIL=0
 TMPROOT=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$TMPROOT"' EXIT
-unset LOT_ENV_STRIP LOT_HOOK_CREATE LOT_HOOK_REMOVE
+unset LOT_ENV_STRIP LOT_HOOK_CREATE LOT_HOOK_REMOVE LOT_INDEX_WAIT CI
+
+# The real codegraph never runs here: every PATH entry holding one is dropped,
+# and the cases that want an indexer put the fake below in front.
+NOCG_PATH=""
+IFS=: read -ra PATH_DIRS <<<"$PATH"
+for d in "${PATH_DIRS[@]}"; do
+    # bash expands a leading ~ in a PATH entry at lookup, so the test must too.
+    [ -n "$d" ] && [ ! -x "${d/#\~/$HOME}/codegraph" ] && NOCG_PATH="${NOCG_PATH:+$NOCG_PATH:}$d"
+done
+export PATH="$NOCG_PATH"
+FAKEBIN="$TMPROOT/fakebin"; mkdir -p "$FAKEBIN"
+export CG_LOG="$TMPROOT/codegraph.log"
+cat >"$FAKEBIN/codegraph" <<'FAKE'
+#!/bin/sh
+# Fake codegraph: logs its argv; `init` makes <path>/.codegraph unless CG_FAIL is set.
+printf '%s\n' "$*" >>"$CG_LOG"
+[ -z "${CG_FAIL:-}" ] || { echo "fake codegraph failing" >&2; exit 3; }
+for last; do :; done
+[ "$1" != init ] || mkdir -p "$last/.codegraph"
+FAKE
+chmod +x "$FAKEBIN/codegraph"
+CG_PATH="$FAKEBIN:$NOCG_PATH"
 
 ok()   { PASS=$((PASS + 1)); }
 bad()  { FAIL=$((FAIL + 1)); printf 'FAIL: %s\n' "$1"; [ -n "${OUT:-}" ] && printf '  output: %s\n' "$OUT"; }
@@ -17,7 +39,7 @@ new_repo() {                              # new_repo <dir> [with-env]
     local d="$TMPROOT/$1"
     mkdir -p "$d" && git -C "$d" init -q -b main
     git -C "$d" config user.email t@example.invalid; git -C "$d" config user.name t
-    printf 'worktrees/\n.env\n.env.*\n!.env.example\n' >"$d/.gitignore"
+    printf 'worktrees/\n.env\n.env.*\n!.env.example\n.codegraph/\n' >"$d/.gitignore"
     printf 'PORT=1\n' >"$d/.env.example"
     git -C "$d" add .gitignore .env.example && git -C "$d" commit -qm init
     if [ "${2:-}" = with-env ]; then
@@ -181,6 +203,107 @@ new_repo nohook with-env
 run create h1 1
 check "stripping with no create hook warns that the defaults apply" \
     '[ "$RC" -eq 0 ] && grep -qi "no LOT_HOOK_CREATE" <<<"$OUT"'
+
+# --- the code index (docs/lots.md § Worktrees and isolation) ------------------
+cg_log() { cat "$CG_LOG" 2>/dev/null; }
+cg_reset() { rm -f "$CG_LOG"; }
+features_say() {                          # features_say <repo> <stdout> [exit]
+    mkdir -p "$1/.skeleton"
+    printf 'import sys\nprint(%s)\nsys.exit(%s)\n' "'$2'" "${3:-0}" >"$1/.skeleton/features"
+}
+
+check "the suite's PATH reaches no real codegraph" '! PATH="$NOCG_PATH" command -v codegraph >/dev/null'
+new_repo cgon; cg_reset
+PATH="$CG_PATH" run create c1 1
+W="$REPO/worktrees/c1"
+check "with codegraph on PATH, create indexes the new worktree" \
+    '[ "$RC" -eq 0 ] && [ -d "$W/.codegraph" ] && grep -qxF "init -y $W" <<<"$(cg_log)"'
+check "and the brief says how to keep the index fresh" 'grep -qF "lot sync $W" <<<"$OUT"'
+check "the index lock is released after the index" '[ ! -e "$REPO/.git/codegraph-index.lock" ]'
+check "an indexed lot still removes cleanly" 'run remove c1; [ "$RC" -eq 0 ] && [ ! -e "$W" ]'
+
+new_repo cgabsent; cg_reset
+run create c1 1
+check "without codegraph on PATH, create is unchanged and says nothing of it" \
+    '[ "$RC" -eq 0 ] && [ ! -e "$REPO/worktrees/c1/.codegraph" ] && ! grep -qi "codegraph\|code index" <<<"$OUT"'
+run index "$REPO/worktrees/c1"
+check "lot index without codegraph refuses, naming why" '[ "$RC" -ne 0 ] && grep -qF "not on PATH" <<<"$OUT"'
+
+new_repo cgoff; cg_reset
+features_say "$REPO" "core lots"
+PATH="$CG_PATH" run create c1 1
+check "with the codegraph module off, create neither indexes nor mentions it" \
+    '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && ! grep -qi "codegraph\|code index" <<<"$OUT"'
+features_say "$REPO" "" 1
+PATH="$CG_PATH" run create c2 2
+check "a features reader that fails reads as the module off" '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ]'
+features_say "$REPO" "core lots codegraph"
+PATH="$CG_PATH" run create c3 3
+check "a features reader listing codegraph indexes" '[ "$RC" -eq 0 ] && [ -d "$REPO/worktrees/c3/.codegraph" ]'
+
+new_repo cgci; cg_reset
+CI=true PATH="$CG_PATH" run create c1 1
+check "with CI set, create succeeds and never indexes" '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && [ ! -e "$REPO/worktrees/c1/.codegraph" ]'
+CI=true PATH="$CG_PATH" run index "$REPO/worktrees/c1"
+check "with CI set, lot index refuses" '[ "$RC" -ne 0 ] && grep -qF "CI" <<<"$OUT" && [ -z "$(cg_log)" ]'
+
+new_repo cgexist; cg_reset
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/rev" HEAD
+mkdir -p "$REPO/worktrees/rev/.codegraph" && echo mine >"$REPO/worktrees/rev/.codegraph/marker"
+PATH="$CG_PATH" run index "$REPO/worktrees/rev"
+check "an existing .codegraph is left untouched by lot index" \
+    '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && [ "$(cat "$REPO/worktrees/rev/.codegraph/marker")" = mine ]'
+
+new_repo cgfail; cg_reset
+CG_FAIL=1 PATH="$CG_PATH" run create c1 1
+check "a failing codegraph does not fail the lot" '[ "$RC" -eq 0 ] && [ -f "$REPO/worktrees/c1/.env.lot" ] && grep -q "lot c1 ready" <<<"$OUT"'
+check "and leaves a single line naming the retry" '[ "$(grep -c "lot index" <<<"$OUT")" -eq 1 ]'
+check "and releases the lock" '[ ! -e "$REPO/.git/codegraph-index.lock" ]'
+CG_FAIL=1 PATH="$CG_PATH" run index "$REPO/worktrees/c1"
+check "lot index with a failing codegraph fails" '[ "$RC" -ne 0 ]'
+
+new_repo cglock; cg_reset
+LOCK="$REPO/.git/codegraph-index.lock"
+mkdir "$LOCK" && echo "$$" >"$LOCK/pid"
+LOT_INDEX_WAIT=0 PATH="$CG_PATH" run create c1 1
+check "a lock held by a live process skips the index, not the lot" \
+    '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && [ ! -e "$REPO/worktrees/c1/.codegraph" ] && grep -q "lot index" <<<"$OUT"'
+check "and the live holder keeps its lock" '[ "$(cat "$LOCK/pid")" = "$$" ]'
+LOT_INDEX_WAIT=0 PATH="$CG_PATH" run index "$REPO/worktrees/c1"
+check "lot index refuses while a live process holds the lock" '[ "$RC" -ne 0 ] && [ -z "$(cg_log)" ]'
+sh -c 'exit 0' & DEAD=$!; wait "$DEAD"
+echo "$DEAD" >"$LOCK/pid"
+LOT_INDEX_WAIT=0 PATH="$CG_PATH" run index "$REPO/worktrees/c1"
+check "a lock left by a dead process is taken over" '[ "$RC" -eq 0 ] && [ -d "$REPO/worktrees/c1/.codegraph" ] && [ ! -e "$LOCK" ]'
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/w2" HEAD
+LOT_INDEX_WAIT=x PATH="$CG_PATH" run index "$REPO/worktrees/w2"
+check "a non-numeric LOT_INDEX_WAIT is refused" '[ "$RC" -ne 0 ] && grep -qF "LOT_INDEX_WAIT" <<<"$OUT" && [ ! -e "$REPO/worktrees/w2/.codegraph" ]'
+
+new_repo cgverbs; cg_reset
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/rev" HEAD
+PATH="$CG_PATH" run index "$REPO/worktrees/rev"
+check "lot index builds an index for a worktree make lot did not make" \
+    '[ "$RC" -eq 0 ] && grep -qxF "init -y $REPO/worktrees/rev" <<<"$(cg_log)"'
+PATH="$CG_PATH" run index "$REPO/worktrees/nope"
+check "lot index refuses a path that is not a directory" '[ "$RC" -ne 0 ]'
+mkdir -p "$REPO/worktrees/rev/sub"
+PATH="$CG_PATH" run index "$REPO/worktrees/rev/sub"
+check "lot index refuses a directory that is not a working tree's root" '[ "$RC" -ne 0 ] && [ ! -e "$REPO/worktrees/rev/sub/.codegraph" ]'
+cg_reset
+PATH="$CG_PATH" run sync "$REPO/worktrees/rev"
+check "lot sync refreshes an indexed tree" '[ "$RC" -eq 0 ] && grep -qxF "sync -q $REPO/worktrees/rev" <<<"$(cg_log)"'
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/bare" HEAD; cg_reset
+PATH="$CG_PATH" run sync "$REPO/worktrees/bare"
+check "lot sync refuses a tree with no index, naming lot index" '[ "$RC" -ne 0 ] && [ -z "$(cg_log)" ] && grep -qF "lot index" <<<"$OUT"'
+CI=1 PATH="$CG_PATH" run sync "$REPO/worktrees/rev"
+check "lot sync refuses in CI" '[ "$RC" -ne 0 ] && [ -z "$(cg_log)" ]'
+
+new_repo cgunignored; cg_reset
+printf 'worktrees/\n.env\n.env.*\n!.env.example\n' >"$REPO/.gitignore"
+git -C "$REPO" add .gitignore && git -C "$REPO" commit -qm "no codegraph ignore"
+PATH="$CG_PATH" run create c1 1
+check "a repo that does not ignore .codegraph/ gets no index, so the lot stays removable" \
+    '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && grep -qF ".codegraph/" <<<"$OUT"'
 
 # --- docs/lots.md owns the lots rules AGENTS.md points at ---------------------
 ROOT=$(cd "$(dirname "$LOT")/../.." && pwd)

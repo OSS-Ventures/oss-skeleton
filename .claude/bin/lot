@@ -7,6 +7,8 @@
 #   .claude/bin/lot create <name> <n> [base]   n = 1..9, base defaults to HEAD
 #   .claude/bin/lot list
 #   .claude/bin/lot remove <name>
+#   .claude/bin/lot index <path>    a CodeGraph index for a worktree make lot did not make
+#   .claude/bin/lot sync <path>     refresh one after a commit, rebase or checkout
 #
 # `n` is passed, never derived from the name: a hash that collides once a year is
 # worse than a number in the brief that anyone can check against `lot list`.
@@ -22,18 +24,30 @@
 # after an inherited one is dead: the lot's own value has to be the ONLY
 # occurrence, which the create hook (or the project's loader reading .env.lot)
 # then supplies.
+#
+# The code index (docs/lots.md § The code index): `codegraph` indexes nothing a
+# worktree does not build itself, since `.codegraph/` is gitignored, and nothing
+# re-indexes it on a commit or a checkout. `create` builds one when the
+# codegraph module is on, `codegraph` is on PATH, CI is unset and the worktree
+# ignores `.codegraph/`; otherwise it says nothing, and an index that fails
+# never fails the lot. One codegraph run at a time per repository (the lock).
 set -euo pipefail
 
 LOT_ENV_FILE=".env.lot"
 DEFAULT_STRIP="PORT DATABASE_URL"
 SELF=".claude/bin/lot"
+INDEX_LOCK="codegraph-index.lock"
+DEFAULT_INDEX_WAIT=120                    # seconds a run waits for another to finish
+CODEGRAPH_MODULE="codegraph"
 
 die() { printf '%s\n' "$@" >&2; exit 1; }
 
 usage() {
     die "usage: $SELF create <name> <n> [base]" \
         "       $SELF list" \
-        "       $SELF remove <name>"
+        "       $SELF remove <name>" \
+        "       $SELF index <path>" \
+        "       $SELF sync <path>"
 }
 
 repo_root() {
@@ -109,9 +123,131 @@ run_hook() {                              # run_hook <command> <root> <name> <n>
         sh -c "$1")
 }
 
+# --- the code index -----------------------------------------------------------
+
+# No .skeleton/features is every module on, as skeleton.mk reads it; a reader
+# that fails is the module off, so a broken catalogue never starts an index.
+codegraph_module_on() {                   # codegraph_module_on <root>
+    local selected
+    [ -f "$1/.skeleton/features" ] || return 0
+    selected=$(cd "$1" && python3 -I .skeleton/features selected 2>/dev/null) || return 1
+    case " $selected " in *" $CODEGRAPH_MODULE "*) return 0 ;; esac
+    return 1
+}
+
+# Why <dir> gets no index, or nothing when it may. A tree that does not ignore
+# `.codegraph/` is refused: the index would read as uncommitted work, and
+# `remove` would then refuse the lot.
+index_blocker() {                         # index_blocker <root> <dir>
+    if [ -n "${CI:-}" ]; then echo "CI is set, and the index never runs in CI"
+    elif ! command -v codegraph >/dev/null 2>&1; then echo "codegraph is not on PATH"
+    elif ! codegraph_module_on "$1"; then echo "the $CODEGRAPH_MODULE module is off in .skeleton/project.json"
+    elif ! git -C "$2" check-ignore -q --no-index -- .codegraph/; then echo "this repository does not ignore .codegraph/"
+    fi
+}
+
+LOCK_HELD=""
+release_index_lock() {
+    [ -n "$LOCK_HELD" ] || return 0
+    [ "$(cat "$LOCK_HELD/pid" 2>/dev/null)" != "$$" ] || { rm -f "$LOCK_HELD/pid"; rmdir "$LOCK_HELD" 2>/dev/null || true; }
+    LOCK_HELD=""
+}
+
+# mkdir is the atomic test-and-set. A lock whose pid is dead is taken over; two
+# runs taking over the same dead lock at once can both proceed, which costs load,
+# never a corrupt index (each run writes its own tree's .codegraph/).
+acquire_index_lock() {                    # acquire_index_lock <lock> <seconds>; 1 when the wait ran out
+    local lock="$1" wait="$2" waited=0 pid
+    while ! mkdir "$lock" 2>/dev/null; do
+        pid=$(cat "$lock/pid" 2>/dev/null || true)
+        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+            rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
+            continue
+        fi
+        [ "$waited" -lt "$wait" ] || return 1
+        sleep 1; waited=$((waited + 1))
+    done
+    printf '%s\n' "$$" >"$lock/pid"
+    LOCK_HELD="$lock"
+    trap release_index_lock EXIT
+}
+
+# Runs one `nice codegraph` under the lock; on failure INDEX_FAILURE says why.
+INDEX_FAILURE=""
+run_codegraph() {                         # run_codegraph init|sync <dir>
+    local verb="$1" dir="$2" wait="${LOT_INDEX_WAIT:-$DEFAULT_INDEX_WAIT}" lock rc=0
+    case "$wait" in
+        *[!0-9]*) INDEX_FAILURE="LOT_INDEX_WAIT must be a whole number of seconds (got '$wait')"; return 1 ;;
+    esac
+    lock="$(git rev-parse --path-format=absolute --git-common-dir)/$INDEX_LOCK"
+    if ! acquire_index_lock "$lock" "$wait"; then
+        INDEX_FAILURE="another codegraph run held $lock for ${wait}s"
+        return 1
+    fi
+    case "$verb" in
+        init) nice codegraph init -y "$dir" >/dev/null 2>&1 || rc=$? ;;
+        sync) nice codegraph sync -q "$dir" >/dev/null 2>&1 || rc=$? ;;
+    esac
+    release_index_lock
+    [ "$rc" -eq 0 ] || { INDEX_FAILURE="codegraph $verb exited $rc"; return 1; }
+}
+
+# create's index: silent when it may not run, one stderr line when it fails.
+index_new_lot() {                         # index_new_lot <root> <dir>; 0 when built
+    local why
+    [ ! -e "$2/.codegraph" ] || return 1
+    why=$(index_blocker "$1" "$2")
+    case "$why" in
+        "") ;;
+        *.codegraph/*) printf 'note: no code index: %s\n' "$why" >&2; return 1 ;;
+        *) return 1 ;;
+    esac
+    run_codegraph init "$2" && return 0
+    printf 'note: no code index (%s); the lot is fine — retry with %s index %s\n' \
+        "$INDEX_FAILURE" "$SELF" "$2" >&2
+    return 1
+}
+
+tree_root() {                             # tree_root <path>: its absolute path, if a working tree's root
+    local abs top
+    [ -d "$1" ] || die "$1 is not a directory"
+    abs=$(cd "$1" && pwd -P)
+    top=$(git -C "$abs" rev-parse --show-toplevel 2>/dev/null) || die "$abs is not inside a git working tree"
+    top=$(cd "$top" && pwd -P)
+    [ "$top" = "$abs" ] || die "$abs is not the root of a working tree (that is $top)"
+    printf '%s' "$abs"
+}
+
+cmd_index() {
+    [ $# -eq 1 ] || usage
+    local root dir why
+    root=$(repo_root)
+    dir=$(tree_root "$1")
+    if [ -e "$dir/.codegraph" ]; then
+        printf '%s already has a code index — %s sync %s refreshes it\n' "$dir" "$SELF" "$dir"
+        return 0
+    fi
+    why=$(index_blocker "$root" "$dir")
+    [ -z "$why" ] || die "no code index for $dir: $why — grep it instead"
+    run_codegraph init "$dir" || die "no code index for $dir: $INDEX_FAILURE"
+    printf 'code index built for %s — %s sync %s after a commit, rebase or checkout\n' "$dir" "$SELF" "$dir"
+}
+
+cmd_sync() {
+    [ $# -eq 1 ] || usage
+    local root dir why
+    root=$(repo_root)
+    dir=$(tree_root "$1")
+    [ -d "$dir/.codegraph" ] || die "$dir has no code index — $SELF index $dir builds one"
+    why=$(index_blocker "$root" "$dir")
+    [ -z "$why" ] || die "code index of $dir not refreshed: $why"
+    run_codegraph sync "$dir" || die "code index of $dir not refreshed: $INDEX_FAILURE"
+    printf 'code index of %s refreshed\n' "$dir"
+}
+
 cmd_create() {
     [ $# -ge 2 ] && [ $# -le 3 ] || usage
-    local name="$1" n="$2" base="${3:-HEAD}" root dir branch sha alternation copied rc
+    local name="$1" n="$2" base="${3:-HEAD}" root dir branch sha alternation copied rc indexed
     validate_name "$name"
     validate_n "$n"
     alternation=$(strip_keys)
@@ -146,6 +282,8 @@ cmd_create() {
         fi
     fi
 
+    indexed=0; index_new_lot "$root" "$dir" && indexed=1
+
     printf '\nlot %s ready. Brief the builder with these:\n' "$name"
     printf '  cd %s\n' "$dir"
     printf '  branch       %s   (base %s)\n' "$branch" "$(git rev-parse --short "$sha")"
@@ -156,6 +294,9 @@ cmd_create() {
         printf '  warning      no LOT_HOOK_CREATE: the stripped keys are absent, so the app falls back to its defaults — not isolated\n'
     fi
     printf '  reviewer     path %s, base %s\n' "$dir" "$sha"
+    if [ "$indexed" -eq 1 ]; then
+        printf '  code index   %s/.codegraph — %s sync %s after a commit, rebase or checkout\n' "$dir" "$SELF" "$dir"
+    fi
 }
 
 lot_value() {                             # lot_value <dir> <KEY>
@@ -243,6 +384,8 @@ main() {
         create) cmd_create "$@" ;;
         list)   cmd_list "$@" ;;
         remove) cmd_remove "$@" ;;
+        index)  cmd_index "$@" ;;
+        sync)   cmd_sync "$@" ;;
         *)      usage ;;
     esac
 }

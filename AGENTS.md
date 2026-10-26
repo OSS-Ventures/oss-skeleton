@@ -99,7 +99,7 @@ Only the plan challenge and `full-review` need it (`docs/codex.md` § The versio
 
 ### The code index
 
-`codegraph install` once per machine, `codegraph init` once per clone; otherwise grep.
+`codegraph install` per machine; `init` each clone or worktree queried, `sync` after edits; else `-p <path>` or grep.
 <!-- /module -->
 <!-- module:ecc -->
 
@@ -148,7 +148,7 @@ Before writing anything new:
 
 <!-- /module -->
 <!-- module:pipeline+codegraph -->
-- **Search this repo first** — **CodeGraph** (§ Setup): `codegraph explore "<q>"`, `codegraph node <symbol>`, `codegraph impact <symbol>` before a signature change; else grep.
+- **Search this repo first** — **CodeGraph** (§ Setup): `codegraph explore "<q>"`, `node <symbol>`, `impact <symbol>` before a signature change.
 <!-- /module -->
 <!-- module:pipeline -->
 - **Search this repo first** — grep and read. <!-- module:!codegraph -->
