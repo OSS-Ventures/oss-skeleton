@@ -254,6 +254,11 @@ it lands, in a concurrency group no push to `main` ever shares, and
 `skip_draft_gate` skips the `make all` job (each `gate-shard` leg) on a draft
 pull request and runs it when the draft is marked ready for review; `make
 harness`, `action pins` and the flake check run on a draft as on anything else.
+A third setting, `skip_paths`, empty by default, a list of anchored globs, skips that job's toolchain and
+`make all` when every file a pull request into the default branch changes
+matches one; a push, another base, a protected path (`.github/`, `.skeleton/`,
+`.maestro.yml`, a make file), a path outside printable ASCII or anything its
+decision step cannot prove runs the gate.
 Why each is safe for a required check: `docs/sync.md` § Cheaper pull request
 runs.
 
@@ -283,6 +288,8 @@ three jobs with or without shards. The shards must be an exact partition of `PAR
 words — a target in none stops running, one in two runs twice — which `make harness` checks
 (`.github/scripts/gate-partition`). A leg's targets reach `make gate-shard` through the environment
 only (`SKELETON_GATE_TARGETS`), never as a command-line value, which it refuses.
+A shard may name a toolchain `profile` of its own, which only its leg installs,
+between `base` and `gate` (`docs/sync.md` § A toolchain per shard).
 
 **New or changed tests are re-run, on pull requests.** `gate.yml`'s `flake
 check` job (`docs/standards.md` § TDD, `no-flaky-tests`) checks out the merge

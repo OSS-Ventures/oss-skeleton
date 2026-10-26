@@ -208,6 +208,15 @@ verdict "a tracked .tf at an uncovered depth is refused without its ask entry" 1
 gtree git4; tfdir git4 infra/terraform/envs/prod; git -C "$TMP/git4" add -A
 PATH="$GITBIN2" chk git4 --check
 verdict "  …and passes with the entry and the rule (must remain allowed)" 0 "OK"
+# a tracked root deleted from the disk, not yet staged: git still lists it, the tree no longer has it
+ctree gone1 "$REQ" "$ASK3" "" "$REAL_RULES"; git -C "$TMP/gone1" init -q; tfdir gone1 infra/terraform/envs/prod
+git -C "$TMP/gone1" add -A
+git -C "$TMP/gone1" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m x
+PATH="$GITBIN2" chk gone1 --check
+verdict "a tracked root at an uncovered depth, present on disk, still needs its ask entry (must remain refused)" 1 "infra/terraform/envs/prod"
+rm -rf "$TMP/gone1/infra"
+PATH="$GITBIN2" chk gone1 --check
+verdict "  …and once deleted from the disk, unstaged, its old prefix is no longer demanded" 0 "OK"
 # a directory called modules-prod, or my_modules, is no child module
 ctree filt0 "$REQ" "$REQ" "" "$REAL_RULES"; tfdir filt0 infra/modules-prod/envs/x; tfdir filt0 infra/my_modules/envs/y
 PATH="$NOCODEX" chk filt0 --check
@@ -275,6 +284,136 @@ ctree gr8 "$REQ" "$REQ" "" "$REAL_RULES"; rm "$TMP/gr8/.claude/bin/gcloud-read"
 PATH="$NOCODEX" chk gr8 --check
 verdict "a tree without the wrapper is refused: its narrowing cannot be checked" 1 "gcloud-read is missing"
 
+# The allow half: no allow grant, Claude's or Codex's, may reach tf-apply in a mode other than plan or
+# check, whatever its spelling. Each refusal has an input beside it that must remain allowed.
+echo "allowlist-reach --check: allow grants that reach tf-apply"
+REAL_ALLOW=$(jq -c '.permissions.allow' "$HERE/../settings.json")
+atree() {  # <name> <allow json> [rules file]: the skeleton's ask list and rules, this allow list
+    ctree "$1" "$REQ" "$REQ" "" "${3:-$REAL_RULES}"
+    jq --argjson a "$2" '.permissions.allow = $a' "$TMP/$1/.claude/settings.json" > "$TMP/$1/s.json" \
+        && mv "$TMP/$1/s.json" "$TMP/$1/.claude/settings.json"
+}
+absroot() { (cd "$TMP/$1" && pwd -P); }  # the root tf-apply plan prints its run line from
+refuse_allow() {  # <label> <allow entry> <pattern>
+    atree al "[\"$2\"]"; PATH="$NOCODEX" chk al --check; verdict "$1" 1 "$3"
+}
+accept_allow() {  # <label> <allow json>
+    atree al "$2"; PATH="$NOCODEX" chk al --check; verdict "$1" 0 "OK"
+}
+accept_allow "the skeleton's own shipped allow list passes, gcloud-read and tf-apply plan/check included" "$REAL_ALLOW"
+ABS="$(absroot al)/.claude/bin/tf-apply"; atree al0 '[]'; OTHER="$(absroot al0)/.claude/bin/tf-apply"
+refuse_allow "an allow on the absolute launcher path tf-apply plan prints, mode run, is refused" "Bash($ABS run:*)" "Bash($ABS run:*)"
+refuse_allow "  …and so is one on another checkout's absolute path, no candidate of this tree" "Bash($OTHER run:*)" "Bash($OTHER run:*)"
+accept_allow "  …and the same path in mode plan or check passes" "[\"Bash($ABS plan:*)\",\"Bash($ABS check:*)\"]"
+refuse_allow "an allow on bash <path> with no mode is refused" "Bash(bash ../../../.claude/bin/tf-apply:*)" "bash ../../../.claude/bin/tf-apply"
+refuse_allow "  …and so is bash <launcher> plan: a shell is accepted only before a fixed script, never the launcher" "Bash(bash ../../../.claude/bin/tf-apply plan:*)" "command runner"
+accept_allow "  …while <path> plan with no runner passes" '["Bash(../../../.claude/bin/tf-apply plan:*)"]'
+refuse_allow "an allow on ./ with no mode is refused" "Bash(./.claude/bin/tf-apply:*)" "Bash(./.claude/bin/tf-apply:*)"
+refuse_allow "an allow on env <path> run is refused" "Bash(env ../.claude/bin/tf-apply run:*)" "Bash(env ../.claude/bin/tf-apply run:*)"
+refuse_allow "an allow on sh <path> run is refused" "Bash(sh ../../.claude/bin/tf-apply run sha256:abc)" "sh ../../.claude/bin/tf-apply run"
+refuse_allow "an allow on a ../ depth the skeleton does not ship, mode run, is refused" "Bash(../../../../../.claude/bin/tf-apply run:*)" "tf-apply run:*)"
+accept_allow "  …and that depth in mode check passes" '["Bash(../../../../../.claude/bin/tf-apply check:*)"]'
+refuse_allow "a prefix allow on the launcher, every mode, is refused" "Bash(.claude/bin/tf-apply:*)" "Bash(.claude/bin/tf-apply:*)"
+refuse_allow "a space-star allow on the launcher is refused" "Bash(.claude/bin/tf-apply *)" "Bash(.claude/bin/tf-apply *)"
+refuse_allow "an allow on any other mode (apply) is refused" "Bash(.claude/bin/tf-apply apply)" "Bash(.claude/bin/tf-apply apply)"
+refuse_allow "Bash(*) is refused: it reaches the absolute run line no ask entry matches" "Bash(*)" "Bash(*)"
+refuse_allow "a bare Bash grant is refused the same way" "Bash" "Bash"
+refuse_allow "a wildcard over ../ is refused" "Bash(../*)" "Bash(../*)"
+refuse_allow "a wildcard over the root path is refused" "Bash($(absroot al)/*)" "/*)"
+refuse_allow "a bash prefix allow is refused: bash <path> run is under it" "Bash(bash:*)" "Bash(bash:*)"
+accept_allow "  …and a launcher whose name only starts with tf-apply passes" '["Bash(bash .claude/bin/tf-apply.test.sh)","Bash(shellcheck .claude/bin/tf-apply.test.sh)","Bash(.claude/bin/tf-apply-lint:*)","Bash(.claude/bin/TF-APPLY.test.sh)"]'
+# An inner * in a :* rule is any text, as in every other rule: these reach the absolute run line.
+for e in '*:*' '* run:*' '*tf-apply run:*' '.claude/bin/tf-* run:*' '../*:*' './*:*'; do
+    refuse_allow "an inner * in a :* rule is any text: Bash($e) is refused" "Bash($e)" "Bash($e)"
+done
+accept_allow "  …and an inner * that cannot reach the launcher passes" '["Bash(git log *:*)","Bash(.claude/bin/tf-apply plan:*)","Bash(gh * view:*)"]'
+# A command runner reaches tf-apply run whatever its arguments: the first program word decides.
+for e in '/bin/bash:*' '/usr/bin/env:*' 'env -i:*' 'env FOO=1:*' 'env TF_IN_AUTOMATION=1:*' 'bash -e:*' \
+         'bash --:*' 'bash -c:*' 'exec:*' 'zsh:*' 'dash:*' 'ksh:*' 'sudo:*' 'xargs:*' 'FOO=1 bash:*' '\"/bin/BASH\":*'; do
+    refuse_allow "a command runner is refused whatever its arguments: Bash($e)" "Bash($e)" "command runner"
+done
+# A wildcard or shell syntax as the first program word is refused as a class: its matching is not modelled.
+for e in '/usr/bin/*:*' '/bin/*:*' 'sudo*:*' 'su*:*' 'z*:*' '*/bash:*' '*/env:*' 'b?sh:*' '[bz]sh:*' \
+         '2>/dev/null bash:*' '(bash:*' '!:*' '{ bash:*' '<in bash:*'; do
+    refuse_allow "a wildcard or shell syntax first word is refused: Bash($e)" "Bash($e)" "Bash($e)"
+done
+# Claude matches an allow against the command and its wrapper-stripped form alike, so a grant on a
+# wrapper it strips (timeout, time, nice, nohup, stdbuf, noglob) still covers `<wrapper> <launcher> run`:
+# the wrapper is a runner, refused whatever follows. `timeout 60 make test` is a known false positive.
+for e in 'timeout 60 bash:*' 'nice -n 5 env:*' 'nohup:*' 'time:*' 'timeout:*' 'nice:*' 'stdbuf:*' 'noglob:*' \
+         'timeout 60:*' 'nice -n 5:*' 'timeout -s KILL 60 env:*' 'timeout --signal KILL 60 bash:*' \
+         'stdbuf -o L env:*' 'time -f %e bash:*' 'timeout 60 make test:*' 'nice -n 5 make:*'; do
+    refuse_allow "a wrapper Claude strips is a runner, refused whatever follows: Bash($e)" "Bash($e)" "command runner"
+done
+# More programs that exec their argument, from Claude's own wrapper and shell names.
+for e in 'setsid:*' 'mksh:*' 'ash -e:*' 'hush:*' 'rbash:*' 'toybox:*' 'runuser:*' 'pkexec:*' 'ionice:*' 'chrt:*' \
+         'taskset:*' 'flock:*' 'unshare:*' 'nsenter:*' 'watch:*' 'script:*' 'strace:*' 'ltrace:*'; do
+    refuse_allow "a program that execs its argument is a runner: Bash($e)" "Bash($e)" "command runner"
+done
+# A script word is a file: never a +option, never a stdin or descriptor pseudo-path.
+for e in 'bash +x:*' 'bash +e:*' 'bash +o posix:*' 'bash +O extglob:*' 'bash /dev/stdin:*' 'sh /dev/fd/0:*' 'bash /proc/self/fd/0:*'; do
+    refuse_allow "a shell before a +option or a pseudo-path is no fixed script: Bash($e)" "Bash($e)" "command runner"
+done
+for e in 'bash -c:*' 'bash --:*' 'sh:*' 'bash *:*' 'bash FOO=1:*'; do
+    refuse_allow "a shell not followed by a fixed script is refused: Bash($e)" "Bash($e)" "Bash($e)"
+done
+accept_allow "a shell before a fixed script, and ordinary programs, pass" \
+    '["Bash(bash .githooks/protected-branches.test.sh)","Bash(bash scripts/test.sh:*)","Bash(mksh scripts/test.sh)","Bash(make test:*)","Bash(/usr/bin/make:*)","Bash(scripts/mytf-apply run:*)","Bash(bash scripts/mytf-apply:*)","Bash(scripts/watchdog:*)"]'
+accept_allow "  …and ordinary programs, interpreters and names that only start like a runner pass" \
+    '["Bash(make test:*)","Bash(npm run build:*)","Bash(git commit:*)","Bash(python3 -m pytest:*)","Bash(shellcheck:*)","Bash(envsubst:*)","Bash(bashate:*)"]'
+# The launcher read sees through quotes, backslashes and case (APFS runs TF-APPLY).
+refuse_allow "a quoted launcher path in mode run is refused" 'Bash(\".claude/bin/tf-apply\" run:*)' "tf-apply in mode 'run'"
+refuse_allow "a launcher path in another case is refused" "Bash(.claude/bin/TF-APPLY run:*)" "tf-apply in mode 'run'"
+refuse_allow "a backslash-escaped launcher path is refused" 'Bash(\\.claude/bin/tf-apply run:*)' "tf-apply in mode 'run'"
+refuse_allow "an entry that mentions tf-apply and cannot be tokenised is refused" 'Bash(\".claude/bin/tf-apply run:*)' "cannot be read"
+accept_allow "  …and a quoted launcher path in mode plan passes" '["Bash(\".claude/bin/tf-apply\" plan:*)"]'
+atree loc0 "$REAL_ALLOW"; printf '%s\n' '{"permissions":{"allow":["Bash(../../.claude/bin/tf-apply run:*)"]}}' > "$TMP/loc0/.claude/settings.local.json"
+PATH="$NOCODEX" chk loc0 --check
+verdict "an allow in settings.local.json is read too, naming the file" 1 "settings.local.json"
+atree loc1 "$REAL_ALLOW"; printf '%s\n' '{"permissions":{"allow":["Bash(../../.claude/bin/tf-apply plan:*)","Bash(make test)"]}}' > "$TMP/loc1/.claude/settings.local.json"
+PATH="$NOCODEX" chk loc1 --check
+verdict "  …and a settings.local.json with only plan and unrelated grants passes" 0 "OK"
+atree loc2 "$REAL_ALLOW"; echo '{' > "$TMP/loc2/.claude/settings.local.json"
+PATH="$NOCODEX" chk loc2 --check
+verdict "an unparseable settings.local.json is refused, never skipped" 1 "settings.local.json"
+# Codex: the same spellings as allow rules below the end marker, read without codex.
+codex_allow() {  # <name> <pattern>: the skeleton's rules plus one project allow rule
+    printf '%s\n' "$(cat "$REAL_RULES")" "prefix_rule(pattern = $2, decision = \"allow\")" > "$TMP/$1.rules"
+    atree "$1" "$REAL_ALLOW" "$TMP/$1.rules"
+}
+mkdir -p "$TMP/cx0"; ABS0="$(absroot cx0)/.claude/bin/tf-apply"
+codex_allow cx0 "[\"$ABS0\"]"
+PATH="$NOCODEX" chk cx0 --check
+verdict "a Codex allow on the absolute launcher path is refused without codex" 1 "rules: allow"
+codex_allow cx1 '["bash", "../../../.claude/bin/tf-apply"]'
+PATH="$NOCODEX" chk cx1 --check
+verdict "a Codex allow on bash <path> is refused" 1 "bash"
+codex_allow cx2 '[["./.claude/bin/tf-apply", ".claude/bin/tf-apply"], "run"]'
+PATH="$NOCODEX" chk cx2 --check
+verdict "a Codex allow on run is refused even where a prompt rule outranks it" 1 "run"
+codex_allow cx3 '["env"]'
+PATH="$NOCODEX" chk cx3 --check
+verdict "a Codex allow on env alone is refused: env <path> run is under it" 1 "env"
+for pat in '["/bin/bash"]' '["env", "-i"]' '["bash", "-x"]' '[["make", "zsh"]]'; do
+    codex_allow cxr "$pat"; PATH="$NOCODEX" chk cxr --check
+    verdict "a Codex allow on a command runner is refused whatever follows: $pat" 1 "command runner"
+done
+codex_allow cxc '[".claude/bin/TF-APPLY"]'; PATH="$NOCODEX" chk cxc --check
+verdict "a Codex allow on the launcher in another case is refused" 1 "tf-apply in mode"
+codex_allow cxn '["nohup"]'; PATH="$NOCODEX" chk cxn --check
+verdict "a Codex allow on nohup is refused: Codex strips no wrapper, so it runs whatever follows" 1 "command runner"
+for pat in '["bash", "+x"]' '["sh", "/dev/stdin"]' '["setsid"]' '["noglob"]'; do
+    codex_allow cxr2 "$pat"; PATH="$NOCODEX" chk cxr2 --check
+    verdict "a Codex allow on a runner without a fixed script is refused: $pat" 1 "command runner"
+done
+codex_allow cxs '["bash", "scripts/test.sh"]'; PATH="$NOCODEX" chk cxs --check
+verdict "  …and a Codex allow on a shell before a fixed script passes" 0 "OK"
+codex_allow cxm '["make", "test"]'; PATH="$NOCODEX" chk cxm --check
+verdict "  …and a Codex allow on an ordinary program passes" 0 "OK"
+codex_allow cx4 '["../../.claude/bin/tf-apply", ["plan", "check"]]'
+PATH="$NOCODEX" chk cx4 --check
+verdict "  …and a Codex allow on plan and check at any depth passes" 0 "OK"
+
 printf '%s\n' "$(cat "$REAL_RULES")" 'prefix_rule(pattern = [".claude/bin/tf-apply"], decision = "prompt")' > "$TMP/broad.rules"
 ctree broad0 "$REQ" "$REQ" "" "$TMP/broad.rules"
 PATH="$NOCODEX" chk broad0 --check
@@ -334,6 +473,11 @@ if command -v codex >/dev/null 2>&1; then
     ctree overprompt "$REQ" "$REQ" "" "$TMP/over.rules"
     chk overprompt --check
     verdict "a read-only command that no longer comes back allow is refused" 1 "terraform plan"
+
+    chk cx0 --check
+    verdict "codex execpolicy also finds the absolute-path allow reaching run" 1 "codex: '$ABS0 run sha256:x' is reached by an allow rule"
+    chk cx4 --check
+    verdict "  …and agrees a plan/check allow reaches nothing" 0 "codex execpolicy agrees"
 else
     echo "  skip codex-backed --check tests: codex is not on PATH"
 fi

@@ -238,6 +238,54 @@ add("shard-target-all", "shards[1].targets[0]: `all` is refused", shards(shard("
 add("shard-target-duplicate-in-shard", "shards[0].targets[1]: `lint` is already listed in shards[0].targets", shards(shard("a", "lint", "lint")), shards(shard("a", "lint", "Lint")))
 add("shard-target-duplicate-across", "shards[1].targets[0]: `lint` is already listed in shards[0].targets", shards(shard("a", "lint"), shard("b", "lint")), shards(shard("a", "lint"), shard("b", "lint2")))
 
+# A shard's `profile`: a key of toolchain.profiles of its own, installed on its leg between `base` and `gate`.
+GO_STEP = {"name": "Set up Go", "uses": "actions/setup-go", "sha": SHA, "tag": "v5.0.0", "with": {"go-version": "1.23", "cache": "false"}}
+def profiled(*items, **profiles):
+    c = shards(*items)
+    c["toolchain"]["profiles"].update({k: v for k, v in profiles.items()})
+    return c
+def pshard(name, target, profile):
+    return dict(shard(name, target), profile=profile)
+SP0_ = "shards[0].profile"
+# Two shards may share a profile: the near miss of a shard naming one that does not exist.
+add("shard-profile-unknown", "shards[1].profile: `node` is not a key of toolchain.profiles",
+    profiled(pshard("a", "lint", "go"), pshard("b", "types", "node"), go=[GO_STEP]),
+    profiled(pshard("a", "lint", "go"), pshard("b", "types", "go"), go=[GO_STEP]))
+for rule, reserved in (("shard-profile-base", "base"), ("shard-profile-gate", "gate")):
+    add(rule, SP0_ + ": `%s` is refused: every leg installs `base` and `gate` already" % reserved,
+        profiled(pshard("a", "lint", reserved), shard("b", "types"), gate=[run_step()]),
+        profiled(pshard("a", "lint", "go"), shard("b", "types"), gate=[run_step()], go=[GO_STEP]))
+add("shard-profile-retired", SP0_ + ": `final` is a retired profile",
+    profiled(pshard("a", "lint", "final")), profiled(pshard("a", "lint", "finals"), finals=[run_step()]))
+add("shard-profile-not-string", SP0_ + ": must be a string",
+    profiled(pshard("a", "lint", ["go"]), go=[GO_STEP]), profiled(pshard("a", "lint", "go"), go=[GO_STEP]))
+add("shard-profile-empty", SP0_ + ": must not be empty",
+    profiled(pshard("a", "lint", ""), go=[GO_STEP]), profiled(shard("a", "lint")))
+# A profile no shard names would render nowhere: an unknown key, as `deploy` is without shards.
+add("profile-unused", "toolchain.profiles: unknown key `node`: no shard names it as its `profile`",
+    profiled(pshard("a", "lint", "go"), shard("b", "types"), go=[GO_STEP], node=[run_step()]),
+    profiled(pshard("a", "lint", "go"), pshard("b", "types", "node"), go=[GO_STEP], node=[run_step()]))
+add("profile-name-uppercase", "toolchain.profiles: unknown key `Go`: a shard's profile is named like a shard",
+    profiled(pshard("a", "lint", "Go"), Go=[GO_STEP]), profiled(pshard("a", "lint", "go-1"), **{"go-1": [GO_STEP]}))
+# A shard's profile runs in the gate job, on the candidate's code: the same step rules as `gate`, no cache.
+add("shard-profile-step-if", "toolchain.profiles.go[0]: forbidden key `if`",
+    profiled(pshard("a", "lint", "go"), go=[dict(run_step(), **{"if": "always()"})]), profiled(pshard("a", "lint", "go"), go=[run_step()]))
+add("shard-profile-step-env", "toolchain.profiles.go[0]: forbidden key `env`",
+    profiled(pshard("a", "lint", "go"), go=[dict(run_step(), env={"GOFLAGS": "-mod=mod"})]),
+    profiled(pshard("a", "lint", "go"), go=[run_step(run=["GOFLAGS=-mod=mod go mod download"])]))
+add("shard-profile-expr", "toolchain.profiles.go[0].run[0]: `${{` is refused",
+    profiled(pshard("a", "lint", "go"), go=[run_step(run=["echo ${{ matrix.shard }}"])]), profiled(pshard("a", "lint", "go"), go=[run_step(run=["echo $SHARD"])]))
+add("shard-profile-cache-action", "toolchain.profiles.go[0].uses: `actions/cache` " + CACHE_RULE,
+    profiled(pshard("a", "lint", "go"), go=[uses_step(uses="actions/cache", **{"with": {"path": "~/go", "key": "go"}})]),
+    profiled(pshard("a", "lint", "go"), go=[GO_STEP]))
+add("shard-profile-cache-default", "toolchain.profiles.go[0].uses: `actions/setup-go` turns on a cache by default",
+    profiled(pshard("a", "lint", "go"), go=[dict(GO_STEP, **{"with": {"go-version": "1.23"}})]),
+    profiled(pshard("a", "lint", "go"), go=[GO_STEP]))
+# One step at most receives the packages token, across `base`, `gate` and every shard's profile.
+add("packages-token-twice-shard-profile", "toolchain.profiles.go[0].packages_token: `packages_token` is already on " + B2,
+    profiled(pshard("a", "lint", "go"), go=[run_step(packages_token=True)], base=base()["toolchain"]["profiles"]["base"] + [run_step(packages_token=True)]),
+    profiled(pshard("a", "lint", "go"), go=[run_step(packages_token=True)]))
+
 # --- preview: every refusal beside the nearest config that must keep validating ----
 RESERVED = ("PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION", "PREVIEW_PR")
 def pv_neon():
@@ -602,6 +650,48 @@ gt_add("draft-not-bool", "gate.skip_draft_gate: must be `true` or `false`",
        gt(skip_draft_gate=1), gt(skip_draft_gate=True))
 gt_add("draft-object", "gate.skip_draft_gate: must be `true` or `false`",
        gt(skip_draft_gate={"on": True}), gt(skip_draft_gate=True, cancel_superseded_pr_runs=True))
+# skip_paths: a list of anchored globs, none naming a path that always runs the gate (render_gate.py).
+SP = "gate.skip_paths"
+SP0 = SP + "[0]"
+DOCS = ["docs/**"]
+gt_add("skip-paths-not-list", SP + ": must be a list", gt(skip_paths="docs/**"), gt(skip_paths=DOCS))
+gt_add("skip-paths-null", SP + ": must be a list", gt(skip_paths=None), gt(skip_paths=[]))
+gt_add("skip-paths-not-string", SP0 + ": must be a string", gt(skip_paths=[1]), gt(skip_paths=["1"]))
+gt_add("skip-paths-empty-string", SP0 + ": must not be empty", gt(skip_paths=[""]), gt(skip_paths=["CHANGELOG.md"]))
+gt_add("skip-paths-too-long", SP0 + ": is longer than 128 characters", gt(skip_paths=["docs/" + "a" * 124]),
+       gt(skip_paths=["docs/" + "a" * 123]))
+gt_add("skip-paths-too-many", SP + ": holds 33 globs, more than the 32", gt(skip_paths=["d%d/**" % i for i in range(33)]),
+       gt(skip_paths=["d%d/**" % i for i in range(32)]))
+gt_add("skip-paths-duplicate", "gate.skip_paths[1]: `docs/**` is already listed at gate.skip_paths[0]",
+       gt(skip_paths=["docs/**", "docs/**"]), gt(skip_paths=["docs/**", "docs/*"]))
+gt_add("skip-paths-negation", SP0 + ": `!` is refused", gt(skip_paths=["!docs/**"]), gt(skip_paths=DOCS))
+gt_add("skip-paths-backslash", SP0 + ": `\\` is refused", gt(skip_paths=["docs\\*.md"]), gt(skip_paths=["docs/*.md"]))
+gt_add("skip-paths-question", SP0 + ": `?` is refused", gt(skip_paths=["docs/?.md"]), gt(skip_paths=["docs/*.md"]))
+gt_add("skip-paths-class", SP0 + ": `[` is refused", gt(skip_paths=["docs/[ab].md"]), gt(skip_paths=["docs/a.md", "docs/b.md"]))
+gt_add("skip-paths-brace", SP0 + ": `{` is refused", gt(skip_paths=["docs/*.{md,txt}"]), gt(skip_paths=["docs/*.md", "docs/*.txt"]))
+gt_add("skip-paths-space", SP0 + ": `' '` is refused", gt(skip_paths=["docs/my notes.md"]), gt(skip_paths=["docs/my-notes.md"]))
+gt_add("skip-paths-absolute", SP0 + ": is absolute", gt(skip_paths=["/docs/**"]), gt(skip_paths=DOCS))
+gt_add("skip-paths-trailing-slash", SP0 + ": holds an empty segment", gt(skip_paths=["docs/"]), gt(skip_paths=DOCS))
+gt_add("skip-paths-double-slash", SP0 + ": holds an empty segment", gt(skip_paths=["docs//a.md"]), gt(skip_paths=["docs/a.md"]))
+gt_add("skip-paths-dotdot", SP0 + ": holds a `.` or `..` segment", gt(skip_paths=["docs/../Makefile"]), gt(skip_paths=["docs/..a.md"]))
+gt_add("skip-paths-dot", SP0 + ": holds a `.` or `..` segment", gt(skip_paths=["./docs/**"]), gt(skip_paths=[".docs/**"]))
+gt_add("skip-paths-partial-double-star", SP0 + ": `**` stands alone", gt(skip_paths=["docs/a**"]), gt(skip_paths=["docs/a*"]))
+gt_add("skip-paths-repeated-double-star", SP0 + ": repeats `**`", gt(skip_paths=["docs/**/**/a.md"]), gt(skip_paths=["docs/**/a.md"]))
+UNANCHORED = SP0 + ": must open with a literal directory or file name"
+gt_add("skip-paths-unanchored-star", UNANCHORED, gt(skip_paths=["*.md"]), gt(skip_paths=["README.md"]))
+gt_add("skip-paths-unanchored-double-star", UNANCHORED, gt(skip_paths=["**/*.md"]), gt(skip_paths=["docs/**/*.md"]))
+gt_add("skip-paths-unanchored-prefix", UNANCHORED, gt(skip_paths=["doc*/**"]), gt(skip_paths=["docs/**"]))
+PROTECTED = SP0 + ": names `%s`, a path that always runs the gate"
+gt_add("skip-paths-github", PROTECTED % ".github", gt(skip_paths=[".github/**"]), gt(skip_paths=[".gitlab/**"]))
+gt_add("skip-paths-github-case", PROTECTED % ".GitHub", gt(skip_paths=[".GitHub/workflows/*.yml"]), gt(skip_paths=["github-pages/**"]))
+gt_add("skip-paths-skeleton", PROTECTED % ".skeleton", gt(skip_paths=[".skeleton/project.json"]), gt(skip_paths=["skeleton-notes/**"]))
+gt_add("skip-paths-maestro", PROTECTED % ".maestro.yml", gt(skip_paths=[".maestro.yml"]), gt(skip_paths=[".maestro-notes.md"]))
+gt_add("skip-paths-makefile", PROTECTED % "Makefile", gt(skip_paths=["Makefile"]), gt(skip_paths=["Makefile.md"]))
+gt_add("skip-paths-gnumakefile", PROTECTED % "GNUmakefile", gt(skip_paths=["GNUmakefile"]), gt(skip_paths=["GNUmakefile-notes/**"]))
+gt_add("skip-paths-mk-root", PROTECTED % "skeleton.mk", gt(skip_paths=["skeleton.mk"]), gt(skip_paths=["skeleton.md"]))
+gt_add("skip-paths-nested-makefile", PROTECTED % "makefile", gt(skip_paths=["web/makefile"]), gt(skip_paths=["web/**"]))
+gt_add("skip-paths-nested-mk", PROTECTED % "*.mk", gt(skip_paths=["docs/*.mk"]), gt(skip_paths=["docs/*.md"]))
+gt_add("skip-paths-mk-dir", PROTECTED % "rules.MK", gt(skip_paths=["rules.MK/**"]), gt(skip_paths=["rules.mkd/**"]))
 
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):

@@ -121,6 +121,20 @@ shard-target-space	shards[0].targets[0]: 'lint types' is not a plain target name
 shard-target-all	shards[1].targets[0]: `all` is refused
 shard-target-duplicate-in-shard	shards[0].targets[1]: `lint` is already listed in shards[0].targets
 shard-target-duplicate-across	shards[1].targets[0]: `lint` is already listed in shards[0].targets
+shard-profile-unknown	shards[1].profile: `node` is not a key of toolchain.profiles
+shard-profile-base	shards[0].profile: `base` is refused: every leg installs `base` and `gate` already
+shard-profile-gate	shards[0].profile: `gate` is refused: every leg installs `base` and `gate` already
+shard-profile-retired	shards[0].profile: `final` is a retired profile
+shard-profile-not-string	shards[0].profile: must be a string
+shard-profile-empty	shards[0].profile: must not be empty
+profile-unused	toolchain.profiles: unknown key `node`: no shard names it as its `profile`
+profile-name-uppercase	toolchain.profiles: unknown key `Go`: a shard's profile is named like a shard
+shard-profile-step-if	toolchain.profiles.go[0]: forbidden key `if`
+shard-profile-step-env	toolchain.profiles.go[0]: forbidden key `env`
+shard-profile-expr	toolchain.profiles.go[0].run[0]: `${{` is refused
+shard-profile-cache-action	toolchain.profiles.go[0].uses: `actions/cache` turns on a cache, refused in a profile the gate job runs
+shard-profile-cache-default	toolchain.profiles.go[0].uses: `actions/setup-go` turns on a cache by default
+packages-token-twice-shard-profile	toolchain.profiles.go[0].packages_token: `packages_token` is already on toolchain.profiles.base[2]
 preview-not-object	preview: must be an object
 preview-unknown-key	preview: unknown key `extra`
 preview-neon-missing	preview: `neon` is required
@@ -324,3 +338,36 @@ gate-cancel-not-bool	gate.cancel_superseded_pr_runs: must be `true` or `false`
 gate-cancel-null	gate.cancel_superseded_pr_runs: must be `true` or `false`
 gate-draft-not-bool	gate.skip_draft_gate: must be `true` or `false`
 gate-draft-object	gate.skip_draft_gate: must be `true` or `false`
+gate-skip-paths-not-list	gate.skip_paths: must be a list
+gate-skip-paths-null	gate.skip_paths: must be a list
+gate-skip-paths-not-string	gate.skip_paths[0]: must be a string
+gate-skip-paths-empty-string	gate.skip_paths[0]: must not be empty
+gate-skip-paths-too-long	gate.skip_paths[0]: is longer than 128 characters
+gate-skip-paths-too-many	gate.skip_paths: holds 33 globs, more than the 32
+gate-skip-paths-duplicate	gate.skip_paths[1]: `docs/**` is already listed at gate.skip_paths[0]
+gate-skip-paths-negation	gate.skip_paths[0]: `!` is refused
+gate-skip-paths-backslash	gate.skip_paths[0]: `\` is refused
+gate-skip-paths-question	gate.skip_paths[0]: `?` is refused
+gate-skip-paths-class	gate.skip_paths[0]: `[` is refused
+gate-skip-paths-brace	gate.skip_paths[0]: `{` is refused
+gate-skip-paths-space	gate.skip_paths[0]: `' '` is refused
+gate-skip-paths-absolute	gate.skip_paths[0]: is absolute
+gate-skip-paths-trailing-slash	gate.skip_paths[0]: holds an empty segment
+gate-skip-paths-double-slash	gate.skip_paths[0]: holds an empty segment
+gate-skip-paths-dotdot	gate.skip_paths[0]: holds a `.` or `..` segment
+gate-skip-paths-dot	gate.skip_paths[0]: holds a `.` or `..` segment
+gate-skip-paths-partial-double-star	gate.skip_paths[0]: `**` stands alone
+gate-skip-paths-repeated-double-star	gate.skip_paths[0]: repeats `**`
+gate-skip-paths-unanchored-star	gate.skip_paths[0]: must open with a literal directory or file name
+gate-skip-paths-unanchored-double-star	gate.skip_paths[0]: must open with a literal directory or file name
+gate-skip-paths-unanchored-prefix	gate.skip_paths[0]: must open with a literal directory or file name
+gate-skip-paths-github	gate.skip_paths[0]: names `.github`, a path that always runs the gate
+gate-skip-paths-github-case	gate.skip_paths[0]: names `.GitHub`, a path that always runs the gate
+gate-skip-paths-skeleton	gate.skip_paths[0]: names `.skeleton`, a path that always runs the gate
+gate-skip-paths-maestro	gate.skip_paths[0]: names `.maestro.yml`, a path that always runs the gate
+gate-skip-paths-makefile	gate.skip_paths[0]: names `Makefile`, a path that always runs the gate
+gate-skip-paths-gnumakefile	gate.skip_paths[0]: names `GNUmakefile`, a path that always runs the gate
+gate-skip-paths-mk-root	gate.skip_paths[0]: names `skeleton.mk`, a path that always runs the gate
+gate-skip-paths-nested-makefile	gate.skip_paths[0]: names `makefile`, a path that always runs the gate
+gate-skip-paths-nested-mk	gate.skip_paths[0]: names `*.mk`, a path that always runs the gate
+gate-skip-paths-mk-dir	gate.skip_paths[0]: names `rules.MK`, a path that always runs the gate

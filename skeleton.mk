@@ -175,12 +175,13 @@ flake-check:
 # project's own CLAUDE.md without it leaves every rule unloaded, silently.
 # The rule, a symlink to AGENTS.md included, is .github/scripts/claude-md-imports.
 CLAUDE_MD_PROBLEM = CLAUDE.md is missing or does not import @AGENTS.md — Claude Code never loads this repo's rules: add a line holding @AGENTS.md to it (AGENTS.md § Which agents this supports)
-# A filled gate whose CI runner installs nothing: each gate job of gate.yml (the
-# one `make all` job, or every shard's leg) runs after project.json's base and gate profiles alone (Maestro's own
-# gate runs .maestro.yml's gate.setup, then gate.command). Exit 3 when both are empty; a project.json missing or not the
-# schema raises, exits 1 and says nothing here — make harness reports it.
-NO_GATE_TOOLCHAIN = { python3 -c 'import json, sys; p = json.load(open(".skeleton/project.json"))["toolchain"]["profiles"]; sys.exit(0 if p.get("base") or p.get("gate") else 3)' 2>/dev/null; [ $$? -ne 3 ]; }
-NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json's base and gate profiles are empty: CI runs the gate on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (AGENTS.md § Port the skeleton into a project)
+# A filled gate one of whose CI jobs installs nothing: each job of gate.yml that
+# runs make all (the one `make all` job, or every shard's leg) installs project.json's base, the shard's own
+# profile, then gate, as the renderer's gate_leg_steps reads it (Maestro's own gate runs .maestro.yml's
+# gate.setup, then gate.command). Exit 3 when one job installs nothing; a project.json missing or not the
+# schema, or no renderer, exits 1 and says nothing here — make harness reports it.
+NO_GATE_TOOLCHAIN = { python3 -I -c 'import importlib.machinery as m, importlib.util as u, sys; sys.dont_write_bytecode = True; l = m.SourceFileLoader("render", ".skeleton/render"); r = u.module_from_spec(u.spec_from_loader("render", l)); l.exec_module(r); sys.exit(3 if not all(s for _, s in r.gate_leg_steps(r.load_config(".skeleton/project.json"))) else 0)' 2>/dev/null; [ $$? -ne 3 ]; }
+NO_GATE_TOOLCHAIN_MSG = the gate is filled in, but .skeleton/project.json installs nothing on a job that runs it (a leg installs base, its shard's profile, then gate, and all are empty): CI runs the gate on a runner with no toolchain installed — add the setup steps there, then make skeleton-render (AGENTS.md § Port the skeleton into a project)
 # make all runs harness-linux, which off Linux needs Docker and refuses without
 # it; whether it can run is `harness-linux check`, the detection's one spelling.
 NO_DOCKER_MSG = Docker not available: make all will refuse here (harness-linux needs it off Linux); start Docker before committing
