@@ -213,8 +213,8 @@ def replaced_guards(dropped, block, previous):
     if previous is None:
         return set()
     earlier = set(previous)
-    fresh = [key for key in (guard_key(l) for l in block
-                             if l not in earlier and is_guard(l)) if key is not None]
+    fresh = [key for key in (guard_key(ln) for ln in block
+                             if ln not in earlier and is_guard(ln)) if key is not None]
     replaced = set()
     for number, line in dropped:
         key = guard_key(line) if line in earlier and is_guard(line) else None
@@ -250,7 +250,7 @@ def compose(block, project_lines, project_path, gitignore=False, previous=None):
         begin, end = markers
         old = numbered(project_lines[begin + 1:end], begin + 2)
         dropped = tuple((n, line) for n, line in old if line not in block_set and not is_trivia(line))
-        replaced = replaced_guards(tuple((n, l) for n, l in dropped if is_guard(l)), block, previous)
+        replaced = replaced_guards(tuple((n, ln) for n, ln in dropped if is_guard(ln)), block, previous)
         notices = tuple(("replaced in the block" if n in replaced else "dropped from the block", n, line)
                         for n, line in dropped)
         earlier = set(previous or ())
