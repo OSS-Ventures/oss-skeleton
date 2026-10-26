@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# On a push of the default branch, say whether gate.yml may skip its harness, its
+# pins check and, when the pull request ran it, `make all`: the exact git tree was
+# already tested green by the pull request that made it. The PR's run leaves an
+# artifact `gate-tested-<tree>-a<0|1>` (job `tested-tree` of gate.yml); this script
+# reads it back. Conditions C1 to C5, ported from oss-maestro's scripts/ci-tested-tree.sh
+# (docs/decisions/2026-10-26-ci-tested-tree.md there). Any doubt, error or invalid
+# value is `skip=false` (the full run); the script never fails its job.
+#
+# Inputs, all from the environment (never an expression inside a `run:`):
+#   GITHUB_SHA, GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_REF   the runner's
+#   BEFORE                   github.event.before: the tip of the branch before the push
+#   SKELETON_DEFAULT_BRANCH  the project's default branch (validated)
+#   SKELETON_SKIP_TESTED_TREE  vars.SKELETON_SKIP_TESTED_TREE: `true` turns the skip on;
+#                            absent or empty = shadow (decides and reports, never skips);
+#                            any other value = off (nothing computed)
+#   GH_TOKEN                 for `gh api` (actions: read, pull-requests: read)
+# A `schedule` event is the nightly, the catch-up of the skip: with the switch `true`
+# it is a full run, otherwise it idles (it reads neither the branch nor BEFORE).
+# Outputs (stdout, and $GITHUB_OUTPUT when set): skip=true|false (harness, action pins)
+# and skip_make_all=true|false. The reason goes to stdout and to $GITHUB_STEP_SUMMARY
+# when set. Needs git, gh, jq.
+set -uo pipefail
+
+SHA=${GITHUB_SHA:-}
+REPO=${GITHUB_REPOSITORY:-}
+EVENT=${GITHUB_EVENT_NAME:-}
+REF=${GITHUB_REF:-}
+SWITCH=${SKELETON_SKIP_TESTED_TREE:-}
+DEFAULT=${SKELETON_DEFAULT_BRANCH:-}
+BEFORE=${BEFORE:-}
+
+HEX40='^[0-9a-f]{40}$'
+REPO_RE='^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'
+ARTIFACT_RE='^gate-tested-[0-9a-f]{40}-a[01]$'
+BRANCH_RE='^[A-Za-z0-9._/-]+$'
+CI_PATH='.github/workflows/gate.yml'
+# Changes that force the full run: gate.yml, this script (the code that wrote the
+# artifact must be the default branch's own) and the project's gate configuration.
+SENSITIVE=(.github/workflows/gate.yml .github/scripts/tested-tree .skeleton/project.json)
+MAX_RUNS=5
+
+no() { echo "no|0|$1"; }
+
+# decide prints one line, `yes|<1 if make all was tested too>|<reason>` or
+# `no|0|<reason>`. Called in a subshell: a `return` is the whole story.
+decide() {
+  local out tree parent changed f a s n i
+  local pr pr_n pr_merged pr_merge_sha pr_base pr_head_repo pr_head runs newest
+  [[ $DEFAULT =~ $BRANCH_RE && $DEFAULT != *..* ]] || { no "SKELETON_DEFAULT_BRANCH is not a branch name"; return; }
+  [[ $EVENT == push && $REF == "refs/heads/$DEFAULT" ]] || { no "C1: not a push to $DEFAULT ($EVENT $REF)"; return; }
+  [[ $SHA =~ $HEX40 ]] || { no "GITHUB_SHA is not a commit id"; return; }
+  [[ $REPO =~ $REPO_RE ]] || { no "GITHUB_REPOSITORY is not owner/name"; return; }
+
+  tree=$(git rev-parse "$SHA^{tree}" 2>/dev/null) && [[ $tree =~ $HEX40 ]] || { no "cannot read the tree of $SHA"; return; }
+  parent=$(git rev-parse "$SHA^1" 2>/dev/null) && [[ $parent =~ $HEX40 ]] || { no "cannot read the parent of $SHA"; return; }
+  # C2 reads the push as one commit: a rebase merge of several commits would hide a
+  # sensitive file changed in an earlier one.
+  [[ $BEFORE =~ $HEX40 && $BEFORE == "$parent" ]] || { no "C2: the push is not exactly one commit on the previous tip"; return; }
+  changed=$(git diff --name-only "$parent" "$SHA" 2>/dev/null) || { no "C2: cannot diff the parent"; return; }
+  [[ -n $changed ]] || { no "C2: the commit changes no file"; return; }
+  for f in "${SENSITIVE[@]}"; do
+    if grep -Fxq -- "$f" <<<"$changed"; then no "C2: the commit changes $f"; return; fi
+  done
+
+  # C3: exactly one PR, merged as this commit, from this repository (no fork), into the default branch.
+  out=$(gh api "repos/$REPO/commits/$SHA/pulls" 2>/dev/null) && jq -e 'type == "array"' <<<"$out" >/dev/null 2>&1 \
+    || { no "C3: cannot list the pull requests of the commit"; return; }
+  [[ $(jq 'length' <<<"$out") == 1 ]] || { no "C3: the commit has not exactly one pull request"; return; }
+  pr=$(jq -r '.[0] | [(.number|tostring), (.merged_at // "-"), (.merge_commit_sha // "-"), (.base.ref // "-"), (.head.repo.full_name // "-"), (.head.sha // "-")] | join(" ")' <<<"$out" 2>/dev/null) \
+    || { no "C3: unreadable pull request"; return; }
+  read -r pr_n pr_merged pr_merge_sha pr_base pr_head_repo pr_head <<<"$pr"
+  [[ $pr_n =~ ^[0-9]+$ ]] || { no "C3: invalid pull request number"; return; }
+  [[ $pr_merged != - ]] || { no "C3: PR #$pr_n is not merged"; return; }
+  [[ $pr_merge_sha =~ $HEX40 && $pr_merge_sha == "$SHA" ]] || { no "C3: PR #$pr_n merge_commit_sha is not this commit"; return; }
+  [[ $pr_base == "$DEFAULT" ]] || { no "C3: PR #$pr_n does not target $DEFAULT"; return; }
+  [[ $pr_head_repo == "$REPO" ]] || { no "C3: PR #$pr_n comes from another repository"; return; }
+  [[ $pr_head =~ $HEX40 ]] || { no "C3: PR #$pr_n has an invalid head"; return; }
+
+  # C4: the NEWEST pull_request run of gate.yml on the PR's head (the API lists newest
+  # first), from this repository, must be completed and green: a red rerun after an
+  # older green run is a failed retest of the same head, so the full run. A newer run
+  # still in progress is refused too: its verdict is unknown, and any doubt is the
+  # full run. Only then do the green runs (at most MAX_RUNS) get searched for the artifact.
+  out=$(gh api "repos/$REPO/actions/workflows/gate.yml/runs?event=pull_request&head_sha=$pr_head&per_page=100" 2>/dev/null) \
+    && jq -e '(.total_count | type) == "number" and (.workflow_runs | type) == "array"' <<<"$out" >/dev/null 2>&1 \
+    || { no "C4: cannot list the runs of PR #$pr_n"; return; }
+  [[ $(jq '.total_count' <<<"$out") -le 100 ]] || { no "C4: more than 100 runs on the head of PR #$pr_n"; return; }
+  newest=$(jq -r --arg repo "$REPO" --arg path "$CI_PATH" '[.workflow_runs[]
+    | select(.path == $path and .head_repository.full_name == $repo and .repository.full_name == $repo)][0]
+    | if . == null then "-" else "\(.status) \(.conclusion // "-")" end' <<<"$out" 2>/dev/null) \
+    || { no "C4: unreadable runs"; return; }
+  [[ $newest == "completed success" ]] || { no "C4: the newest run of gate.yml on the head of PR #$pr_n is not completed and green ($newest)"; return; }
+  runs=$(jq -r --arg repo "$REPO" --arg path "$CI_PATH" --argjson max "$MAX_RUNS" 'limit($max; .workflow_runs[]
+    | select(.status == "completed" and .conclusion == "success" and .path == $path
+      and .head_repository.full_name == $repo and .repository.full_name == $repo) | .id)' <<<"$out" 2>/dev/null) \
+    || { no "C4: unreadable runs"; return; }
+  [[ -n $runs ]] || { no "C4: no green completed run of gate.yml on the head of PR #$pr_n"; return; }
+
+  # C5: in one such run, exactly one gate-tested-* artifact, not expired, naming this tree.
+  while read -r i; do
+    [[ $i =~ ^[0-9]+$ ]] || continue
+    out=$(gh api "repos/$REPO/actions/runs/$i/artifacts?per_page=100" 2>/dev/null) \
+      && jq -e '(.total_count | type) == "number" and (.artifacts | type) == "array"' <<<"$out" >/dev/null 2>&1 || continue
+    [[ $(jq '.total_count' <<<"$out") -le 100 ]] || continue
+    [[ $(jq '[.artifacts[] | select((.name // "") | startswith("gate-tested-"))] | length' <<<"$out" 2>/dev/null) == 1 ]] || continue
+    a=$(jq -r '.artifacts[] | select((.name // "") | startswith("gate-tested-")) | [.name, (.expired|tostring)] | join(" ")' <<<"$out" 2>/dev/null) || continue
+    read -r n s <<<"$a"
+    [[ $n =~ $ARTIFACT_RE && $s == false ]] || continue
+    [[ $n == "gate-tested-$tree-a"[01] ]] || continue
+    echo "yes|${n: -1}|tree $tree tested green by run $i of PR #$pr_n ($n)"
+    return
+  done <<<"$runs"
+  no "C5: no run of PR #$pr_n left exactly one live artifact for tree $tree"
+}
+
+if [[ $EVENT == schedule ]]; then
+  if [[ $SWITCH == true ]]; then
+    verdict="nightly|0|nightly: full run, the catch-up of the tested-tree skip"
+  else
+    verdict="nightly|1|nightly: the skip is not live; nothing to catch up"
+  fi
+elif [[ -n $SWITCH && $SWITCH != true ]]; then
+  verdict="no|0|SKELETON_SKIP_TESTED_TREE is set to something else than true: switch off"
+else
+  verdict=$(decide 2>/dev/null) || verdict=""
+fi
+IFS='|' read -r answer bo reason <<<"$verdict"
+[[ $answer == yes || $answer == no || $answer == nightly ]] || { answer=no; bo=0; reason="the decision failed"; }
+
+skip=false
+skip_bo=false
+if [[ $answer == nightly ]]; then
+  # bo is 1 when the nightly idles: both skips are true.
+  [[ $bo == 1 ]] && { skip=true; skip_bo=true; }
+elif [[ $answer == yes ]]; then
+  if [[ $SWITCH == true ]]; then
+    skip=true
+    if [[ $bo == 1 ]]; then skip_bo=true; reason="SKIP: $reason; make all was tested too"; else reason="SKIP: $reason; the make all job still runs"; fi
+  else
+    reason="SHADOW (SKELETON_SKIP_TESTED_TREE is not set, nothing skipped), would skip: $reason"
+  fi
+else
+  reason="full run: $reason"
+fi
+
+echo "skip=$skip"
+echo "skip_make_all=$skip_bo"
+echo "$reason"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+  { echo "skip=$skip"; echo "skip_make_all=$skip_bo"; } >> "$GITHUB_OUTPUT" 2>/dev/null
+fi
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  printf '### tested-tree\n\n%s\n' "$reason" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null
+fi
+exit 0
