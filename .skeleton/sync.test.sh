@@ -459,6 +459,11 @@ EOF
 #!/bin/bash
 echo "codex-block $*" >> "${STUB_LOG:-/dev/null}"
 check=0; [ "$1" = --check ] && { check=1; shift; }
+if [ "$1" = --previous ]; then
+    case "$2" in */.skeleton/upstream/.codex/rules/default.rules) ;; *) echo "codex-block stub: --previous is not the kept upstream copy: $2" >&2; exit 2 ;; esac
+    [ -f "$2" ] || { echo "codex-block stub: --previous file is missing: $2" >&2; exit 2; }
+    shift 2
+fi
 grep -q DENYRULE "$2" && { echo "codex-block: replacing the block would drop a deny rule in $2" >&2; exit 2; }
 out=$(awk '/^# skeleton:begin/{on=1} !on{print} /^# skeleton:end/{on=0}' "$2"
       echo "# skeleton:begin"; awk '/^# skeleton:end/{on=0} on{print} /^# skeleton:begin/{on=1}' "$1"; echo "# skeleton:end")
@@ -2353,6 +2358,46 @@ printf 'nobody\n' > "$TMP/skel/unlisted.txt" && commit_all "$TMP/skel"; audit_ma
 check "and still names a tracked file no manifest line covers" '[ "$stray" = unlisted.txt ]'
 printf 'rendered wf/gone.yml\n' >> "$TMP/skel/.skeleton/manifest" && commit_all "$TMP/skel"; audit_manifest "$TMP/skel"
 check "and a generated entry matching nothing" '[ "$bad" = " wf/gone.yml" ]'
+
+# --- a widened skeleton guard through the real helper and the real sync -------------
+# The block's guard lines are the skeleton's own; the kept upstream copy is what tells
+# them from the project's (--previous), and only while it is skeleton bytes.
+RG_OLD='prefix_rule(pattern = [["tf-apply", "run"], ["./.claude/bin/tf-apply", "run"]], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
+RG_NEW='prefix_rule(pattern = [["tf-apply", "run"], ["./.claude/bin/tf-apply", "run"], ["../.claude/bin/tf-apply", "run"]], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
+RG_OWN='prefix_rule(pattern = ["terraform", "taint"], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
+make_realrules_skeleton() {   # synced once with RG_OLD, then the skeleton widens it
+    make_gen_skeleton
+    local s=$TMP/skel
+    cp "$ROOT/.skeleton/codex-block" "$s/.skeleton/codex-block"
+    printf '# skeleton:begin\n%s\n# skeleton:end\n' "$RG_OLD" > "$s/.codex/rules/default.rules"
+    commit_all "$s"
+    make_project
+    SYNC "$TMP/proj"; commit_all "$TMP/proj"
+    printf '# skeleton:begin\n%s\n# skeleton:end\n' "$RG_NEW" > "$s/.codex/rules/default.rules"
+    commit_all "$s"
+}
+make_realrules_skeleton
+SYNC "$TMP/proj"; rc=$?
+check "a guard the skeleton widened syncs through the real helper, the replacement noted (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qF "../.claude/bin/tf-apply" "$TMP/proj/.codex/rules/default.rules" && grep -q "replaced in the block" "$TMP/out"'
+
+# An upstream copy edited to hold a project's guard is no skeleton bytes: no --previous, refused.
+make_realrules_skeleton
+RULES=$TMP/proj/.codex/rules/default.rules; UP=$TMP/proj/.skeleton/upstream/.codex/rules/default.rules
+printf '# skeleton:begin\n%s\n# skeleton:end\n' "$RG_OWN" > "$RULES"; cp "$RULES" "$UP"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an upstream copy edited to hold the project's own guard refuses the sync (no previous file is trusted)" \
+    '[ $rc -ne 0 ] && grep -q "non-allow" "$TMP/out" && grep -q "no previous skeleton file" "$TMP/out"'
+
+# A symlinked upstream copy is never read as the previous file.
+make_realrules_skeleton
+cp "$UP" "$TMP/real-upstream-copy"; rm "$UP"; ln -s "$TMP/real-upstream-copy" "$UP"
+printf '# skeleton:begin\n%s\n# skeleton:end\n' "$RG_OLD" > "$RULES"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+# The sync's own symlink check on owned paths (before the helper runs) refuses first, so the
+# `! -L` test at the helper call is a second line behind it, not separately reachable here.
+check "a symlinked upstream copy refuses the sync, no guard replaced" \
+    '[ $rc -ne 0 ] && grep -q "a symlink sits on its path" "$TMP/out" && ! grep -q "replaced in the block" "$TMP/out"'
 
 # --- the project's settings-lift: the real helper, a required deny it lifts -----
 make_lift_skeleton() {

@@ -3,7 +3,7 @@
 --gitignore, the .gitignore (.skeleton/sync's merged-codex and
 merged-gitignore).
 
-    codex-block [--gitignore] <skeleton-rules> <project-rules>
+    codex-block [--previous <previous-rules>] [--gitignore] <skeleton-rules> <project-rules>
     codex-block --check [--gitignore] <skeleton-rules> <project-rules>
 
 The skeleton's rules file carries its rules between a BEGIN_MARKER line and an
@@ -20,7 +20,20 @@ Replacing a block drops every line of the project's old block that the new one
 does not carry. Each dropped line is listed on stderr, and when one is a guard
 (is_guard: a decision other than the string literal "allow"), nothing is printed
 on stdout and the helper exits 2 — a forbidden or prompt rule a project put
-inside the block would otherwise vanish on the next sync. A rule with no
+inside the block would otherwise vanish on the next sync. `--previous <file>` names the previous skeleton file, a blob of some revision
+of the skeleton's rules file (.skeleton/sync passes the kept upstream copy only while
+it is byte-identical to one; binding it to the lock stamp would harden that further),
+read for its block. An old guard line is replaced, not dropped, only when (1) it is a line of
+the previous block, so the skeleton's own earlier version and never the
+project's, and (2) the new block holds a guard line the previous block did not,
+with the same decision literals and the same `justification = "..."` argument,
+read by a tokenizer outside comments and strings; each new line replaces at
+most one old line. The notice then reads "replaced in the block". Everything
+else is dropped as before, so with no previous file nothing is replaced. When every
+refused guard is a line of the previous block (the skeleton's own earlier line that
+it changed in a way that does not keep its decision and justification: a rewording of
+the justification, a changed decision, or a removal), the refusal
+says so and tells the project not to move it; the exit code is the same. A rule with no
 decision is Codex's default, allow, and is only listed.
 
 A project file with no marker at all is converted, once: every line identical
@@ -141,6 +154,76 @@ def is_guard(line):
     return any(match.group(1).strip() not in ALLOW_LITERALS for match in DECISION_RE.finditer(line))
 
 
+def tokens(line):
+    """Tokens of one rule line outside comments: ("str", literal as written),
+    ("id", name) or ("p", char). A `#` inside a string is not a comment, and
+    text inside a string or comment is never an identifier."""
+    out, i, n = [], 0, len(line)
+    while i < n:
+        c = line[i]
+        if c == "#":
+            break
+        if c in "\"'":
+            j = i + 1
+            while j < n and line[j] != c:
+                j += 2 if line[j] == "\\" else 1
+            if j >= n:
+                return None  # an unterminated string on this line: no key
+            out.append(("str", line[i:j + 1]))
+            i = j + 1
+        elif c.isalnum() or c == "_":
+            j = i
+            while j < n and (line[j].isalnum() or line[j] == "_"):
+                j += 1
+            out.append(("id", line[i:j]))
+            i = j
+        else:
+            if not c.isspace():
+                out.append(("p", c))
+            i += 1
+    return out
+
+
+def guard_key(line):
+    """(decision literals, justification literal) from the real arguments of a
+    one-line rule, or None without a `justification = "<string>"` argument."""
+    toks = tokens(line)
+    if toks is None:
+        return None
+    decisions, reason = [], None
+    for k in range(len(toks) - 2):
+        name, eq, value = toks[k], toks[k + 1], toks[k + 2]
+        if name[0] != "id" or eq != ("p", "="):
+            continue
+        if name[1] == "decision":
+            decisions.append(value[1] if value[0] == "str" else None)
+        elif name[1] == "justification" and value[0] == "str" and reason is None:
+            reason = value[1]
+    if reason is None or not decisions or None in decisions:
+        return None
+    return (tuple(decisions), reason)
+
+
+def replaced_guards(dropped, block, previous):
+    """Line numbers of dropped guard lines that are replaced, not dropped: the
+    line is one of the previous skeleton block (the skeleton's own earlier
+    version, never the project's) and the new block carries a guard line that
+    the previous block did not, with the same decisions and justification.
+    Each such new line replaces one old line."""
+    if previous is None:
+        return set()
+    earlier = set(previous)
+    fresh = [key for key in (guard_key(ln) for ln in block
+                             if ln not in earlier and is_guard(ln)) if key is not None]
+    replaced = set()
+    for number, line in dropped:
+        key = guard_key(line) if line in earlier and is_guard(line) else None
+        if key in fresh:
+            fresh.remove(key)
+            replaced.add(number)
+    return replaced
+
+
 def numbered(lines, first):
     return tuple((number, line) for number, line in enumerate(lines, first))
 
@@ -157,7 +240,7 @@ def append_block(wrapped, project_lines):
     return project_lines + gap + wrapped, notices, ()
 
 
-def compose(block, project_lines, project_path, gitignore=False):
+def compose(block, project_lines, project_path, gitignore=False, previous=None):
     """Return (output lines, notices, guards dropped)."""
     begin_marker, end_marker, _ = GITIGNORE_MARKERS if gitignore else CODEX_MARKERS
     wrapped = (begin_marker,) + block + (end_marker,)
@@ -167,8 +250,12 @@ def compose(block, project_lines, project_path, gitignore=False):
         begin, end = markers
         old = numbered(project_lines[begin + 1:end], begin + 2)
         dropped = tuple((n, line) for n, line in old if line not in block_set and not is_trivia(line))
-        notices = tuple(("dropped from the block", n, line) for n, line in dropped)
-        guards = tuple((n, line) for n, line in dropped if is_guard(line))
+        replaced = replaced_guards(tuple((n, ln) for n, ln in dropped if is_guard(ln)), block, previous)
+        notices = tuple(("replaced in the block" if n in replaced else "dropped from the block", n, line)
+                        for n, line in dropped)
+        earlier = set(previous or ())
+        guards = tuple((n, line, line in earlier) for n, line in dropped
+                       if is_guard(line) and n not in replaced)
         return project_lines[:begin] + wrapped + project_lines[end + 1:], notices, guards
     if gitignore:
         return append_block(wrapped, project_lines)
@@ -181,32 +268,48 @@ def compose(block, project_lines, project_path, gitignore=False):
     return wrapped + tuple(line for _, line in kept), notices, ()
 
 
-def build(skeleton_path, project_path, gitignore=False):
+def build(skeleton_path, project_path, previous_path=None, gitignore=False):
     block = skeleton_block(skeleton_path, GITIGNORE_MARKERS if gitignore else CODEX_MARKERS)
+    previous = skeleton_block(previous_path) if previous_path else None
     project_text = read_text(project_path)
-    lines, notices, guards = compose(block, split_lines(project_text), project_path, gitignore)
+    lines, notices, guards = compose(block, split_lines(project_text), project_path, gitignore, previous)
     return "".join(line + "\n" for line in lines), project_text, notices, guards
 
 
-USAGE = "usage: codex-block [--check] [--gitignore] <skeleton-file> <project-file>"
+USAGE = "usage: codex-block [--check] [--gitignore] [--previous <previous-skeleton-file>] <skeleton-file> <project-file>"
 FLAGS = ("--check", "--gitignore")
 
 
 def run(argv):
     flags = []
+    previous = None
     args = list(argv)
-    while args and args[0] in FLAGS and args[0] not in flags:
-        flags.append(args.pop(0))
+    while args and (args[0] in FLAGS and args[0] not in flags or args[0] == "--previous" and previous is None):
+        flag = args.pop(0)
+        if flag != "--previous":
+            flags.append(flag)
+        elif args:
+            previous = args.pop(0)
+        else:
+            raise BlockError(USAGE)
     check = "--check" in flags
-    if len(args) != 2 or any(a.startswith("-") for a in args):
+    gitignore = "--gitignore" in flags
+    if len(args) != 2 or (gitignore and previous) or any(a.startswith("-") for a in args):
         raise BlockError(USAGE)
-    output, current, notices, guards = build(*args, gitignore="--gitignore" in flags)
+    output, current, notices, guards = build(*args, previous_path=previous, gitignore=gitignore)
     if guards:
-        for number, line in guards:
+        for number, line, _ in guards:
             print("codex-block: %s:%d: a non-allow rule inside the block would be dropped: %s"
                   % (args[1], number, line), file=sys.stderr)
-        raise BlockError("%s: refusing to drop a non-allow rule from the skeleton block; move it below %r first"
-                         % (args[1], END_MARKER))
+        if all(own for _, _, own in guards):
+            raise BlockError("%s: refusing to drop a non-allow rule from the skeleton block: each line above is the "
+                             "skeleton's own earlier line, which the skeleton has since removed or changed in its "
+                             "decision or justification (a change that keeps both is taken by the sync). Do not move "
+                             "it below %r; this change has to come from the skeleton side: report it upstream"
+                             % (args[1], END_MARKER))
+        why = "" if previous else " (no previous skeleton file was given, so none of these can be told from the skeleton's own earlier line)"
+        raise BlockError("%s: refusing to drop a non-allow rule from the skeleton block; move it below %r first%s"
+                         % (args[1], END_MARKER, why))
     if check:
         if output == current:
             return EXIT_OK

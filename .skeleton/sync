@@ -1145,7 +1145,13 @@ if [ -n "$CODEX" ] && ! present "$CODEX"; then
     GEN_CODEX=$TREE/$CODEX
 elif [ -n "$CODEX" ]; then
     [ -x "$TREE/.skeleton/codex-block" ] || die "the skeleton has no executable .skeleton/codex-block"
-    "$TREE/.skeleton/codex-block" "$TREE/$CODEX" "$DST/$CODEX" >"$GEN/codex" 2>"$GEN/codex.report" \
+    # The skeleton's block the last sync kept tells a guard of the skeleton's own
+    # earlier version from the project's; given only while it holds bytes a
+    # skeleton commit shipped, and absent for a project synced before it existed.
+    prev=()
+    if [ -f "$DST/$UPSTREAM/$CODEX" ] && [ ! -L "$DST/$UPSTREAM/$CODEX" ] \
+        && skeleton_bytes "$UPSTREAM/$CODEX" "$CODEX"; then prev=(--previous "$DST/$UPSTREAM/$CODEX"); fi
+    "$TREE/.skeleton/codex-block" ${prev[@]+"${prev[@]}"} "$TREE/$CODEX" "$DST/$CODEX" >"$GEN/codex" 2>"$GEN/codex.report" \
         || die "$CODEX: the skeleton block could not be replaced — nothing was written:
 $(cat "$GEN/codex.report")"
     cmp -s "$GEN/codex" "$DST/$CODEX" || GEN_CODEX=$GEN/codex
