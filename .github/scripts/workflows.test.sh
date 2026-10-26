@@ -218,8 +218,10 @@ echo "$summary" >>"$GITHUB_STEP_SUMMARY"'''
 # gate.cache (.skeleton/render_cache.py): the one cache gate.yml holds, the renderer's. Each entry renders one
 # actions/cache/restore step right after the make all job's readiness step, under that job's condition, and one
 # actions/cache/save step after its final run, under that condition and a push's, both pinned here and compared
-# whole, so neither may read anything else, the matrix included. Mirrors CACHE_ACTION_SHA, CACHE_ACTION_TAG,
-# KEY_TOKENS, HASH_EXPRESSION, RUN_KEY_SUFFIX and SAVE_CONDITION; no other job holds a cache step.
+# whole, so neither may read anything else, the matrix included. The save takes its key from the restore's
+# cache-primary-key output, never a second hashFiles after make all rewrote a hashed file. Mirrors
+# CACHE_ACTION_SHA, CACHE_ACTION_TAG, KEY_TOKENS, HASH_EXPRESSION, RUN_KEY_SUFFIX, RESTORE_STEP_ID,
+# SAVED_KEY_EXPRESSION and SAVE_CONDITION; no other job holds a cache step.
 CACHE = "cache"
 CACHE_SHA = "5a3ec84eff668545956fd18022155c47e93e2684"
 CACHE_TAG = "v4.2.3"
@@ -266,11 +268,13 @@ def cache_steps_for(cache, condition):
         prefix = cache_prefix(entry.get("key", ""))
         paths = "".join(str(p) + "\n" for p in entry.get("paths") or [])
         key = prefix + "-${{ github.run_id }}"
-        restores.append({"name": "Restore the %s cache" % entry.get("name"), "if": condition,
+        step_id = "restore-%s" % entry.get("name")
+        restores.append({"id": step_id, "name": "Restore the %s cache" % entry.get("name"), "if": condition,
                          "uses": "actions/cache/restore@" + CACHE_SHA,
                          "with": {"key": key, "path": paths, "restore-keys": prefix + "-"}})
         saves.append({"name": "Save the %s cache" % entry.get("name"), "if": condition + CACHE_SAVE_IF,
-                      "uses": "actions/cache/save@" + CACHE_SHA, "with": {"key": key, "path": paths}})
+                      "uses": "actions/cache/save@" + CACHE_SHA,
+                      "with": {"key": "${{ steps.%s.outputs.cache-primary-key }}" % step_id, "path": paths}})
     return restores, saves
 
 def is_cache_step(st):
@@ -1833,6 +1837,16 @@ def save_moved_before_final(text):
 def step_after_saves(text):
     at = text.index("\n\n", text.rindex('      - name: "Save the ')) + 1
     return text[:at] + "      - run: echo after\n" + text[at:]
+SAVED_GO_KEY = '          key: "${{ steps.restore-go.outputs.cache-primary-key }}"\n'
+def save_rehashing(text):
+    """The go save keyed by the restore's own key expression, re-evaluated after make all."""
+    restore = cache_block(text, RESTORE_GO)
+    key_line = next(line + "\n" for line in restore.splitlines() if line.startswith("          key: "))
+    at = text.index(SAVE_GO)
+    return text[:at] + text[at:].replace(SAVED_GO_KEY, key_line, 1)
+def save_reading(other):
+    at_of = lambda t: t.index(SAVE_GO)
+    return lambda t: t[:at_of(t)] + t[at_of(t):].replace(SAVED_GO_KEY, SAVED_GO_KEY.replace("restore-go", other), 1)
 def cache_in(anchor):
     return lambda t: t.replace(anchor, anchor + cache_block(t, RESTORE_GO), 1)
 CACHE_MUTANTS = (
@@ -1844,12 +1858,15 @@ CACHE_MUTANTS = (
     ("a save before make all", save_moved_before_final, P_CACHE_SAVE),
     ("the saves dropped though asked for", lambda t: t.replace(cache_block(t, SAVE_GO), "", 1), P_CACHE_SAVE),
     ("a step after the saves", step_after_saves, P_CACHE_SAVE),
+    ("a save re-deriving its key after make all", save_rehashing, P_CACHE_SAVE),
+    ("a save reading a step output that is no restore's", save_reading("targets"), P_CACHE_SAVE),
+    ("a restore without its id", lambda t: t.replace(RESTORE_GO + "        id: restore-go\n", RESTORE_GO, 1), P_CACHE_RESTORE),
     ("a restore failing the job on a miss", lambda t: re.sub(r'(          restore-keys: "[^"\n]*"\n)', r'\1          fail-on-cache-miss: "true"\n', t, count=1), P_CACHE_RESTORE),
     ("a restore with an extra path", lambda t: t.replace("            ~/go/pkg/mod\n", "            ~/go/pkg/mod\n            ./node_modules\n", 1), P_CACHE_RESTORE),
     ("a restore key built on github.head_ref", lambda t: t.replace("${{ runner.os }}", "${{ github.head_ref }}", 1), P_CACHE_RESTORE),
     ("a restore key built on the pull request's head", lambda t: t.replace("${{ runner.os }}", "${{ github.event.pull_request.head.sha }}", 1), P_CACHE_RESTORE),
     ("a restore-keys prefix widened to anything", lambda t: re.sub(r'restore-keys: "[^"\n]*"', 'restore-keys: "go-"', t, count=1), P_CACHE_RESTORE),
-    ("a restore under no condition", lambda t: t.replace(RESTORE_GO + "        if: ", RESTORE_GO + "        x-if: ", 1), P_CACHE_RESTORE),
+    ("a restore under no condition", lambda t: t.replace(RESTORE_GO + "        id: restore-go\n        if: ", RESTORE_GO + "        id: restore-go\n        x-if: ", 1), P_CACHE_RESTORE),
     ("a restore moved after the toolchain", lambda t: t.replace(cache_block(t, RESTORE_GO), "", 1).replace(
         "      - if: steps.targets.outputs.filled == 'true'\n        name: Leave the harness",
         cache_block(t, RESTORE_GO) + "      - if: steps.targets.outputs.filled == 'true'\n        name: Leave the harness", 1), P_CACHE_RESTORE),
@@ -1877,7 +1894,7 @@ for shape in ("sharded", "shard profiles"):
     text = CACHE_TEXT[shape]
     for name, old, new, want in (
             ("a restore reading the matrix in its path", "            ~/go/pkg/mod\n", "            ~/go/${{ matrix.shard }}\n", P_SHARD_IF),
-            ("a save keyed on the shard dropped", "-${{ matrix.shard }}-", "-", P_CACHE_SAVE)):
+            ("a save reading the npm restore's key", "steps.restore-go.", "steps.restore-npm.", P_CACHE_SAVE)):
         if name.startswith("a save"):
             at = text.index(SAVE_GO)
             out_text = text[:at] + text[at:].replace(old, new, 1)

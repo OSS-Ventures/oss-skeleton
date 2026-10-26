@@ -375,6 +375,8 @@ gate-cache-key-unclosed	gate.cache[0].key: an unclosed `{`
 gate-cache-key-opens-with-token	gate.cache[0].key: must open with a letter or digit
 gate-cache-key-opens-with-dot	gate.cache[0].key: must open with a letter or digit
 gate-cache-key-too-long	gate.cache[0].key: is longer than 128 characters
+gate-cache-key-expands-too-long	gate.cache[0].key: expands to at most 562 characters at run time, more than the 512 actions/cache accepts
+gate-cache-key-expands-one-over	gate.cache[0].key: expands to at most 513 characters at run time, more than the 512 actions/cache accepts
 gate-cache-key-too-many-hashes	gate.cache[0].key: holds 5 {hash:<glob>} tokens, more than the 4
 gate-cache-key-duplicate	gate.cache[1].key: `go-{os}` is already the key of gate.cache[0]
 gate-cache-key-hash-empty	gate.cache[0].key: the glob of `{hash:}` holds an empty glob

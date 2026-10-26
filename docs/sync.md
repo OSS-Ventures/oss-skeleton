@@ -92,7 +92,7 @@ described in its own rows below the profiles.
 | `gate.cache` | list of objects | no, default `[]` | one `actions/cache/restore` step per entry after the `make all` job's readiness step, one `actions/cache/save` step per entry after its final run | at most `MAX_CACHE_ENTRIES`; each exactly `name`, `paths` and `key`. Restored on every run, saved by a push to `main` alone: § Restoring a toolchain cache in the gate |
 | `gate.cache[].name` | string | yes | the steps' names | matches `CACHE_NAME_RE` (`[a-z0-9][a-z0-9-]{0,29}`), unique among the entries |
 | `gate.cache[].paths` | list of strings | yes | the steps' `path` | at least one, each exactly one of `CACHE_DIRS`, home cache directories only; no path in two places, within an entry or across them |
-| `gate.cache[].key` | string | yes | the steps' `key` and `restore-keys` | the prefix: literal `[A-Za-z0-9._-]`, opening with a letter or digit, and the tokens `{os}`, `{shard}` (only with `shards`) and `{hash:<glob>}`; at most `MAX_CACHE_KEY_LENGTH` characters and `MAX_KEY_HASHES` hashes; unique among the entries |
+| `gate.cache[].key` | string | yes | the steps' `key` and `restore-keys` | the prefix: literal `[A-Za-z0-9._-]`, opening with a letter or digit, and the tokens `{os}`, `{shard}` (only with `shards`) and `{hash:<glob>}`; at most `MAX_CACHE_KEY_LENGTH` characters and `MAX_KEY_HASHES` hashes, and at most `MAX_EXPANDED_KEY_LENGTH` (512, what `actions/cache` accepts) once expanded at its worst, run id included; unique among the entries |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
 | `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES` and the profiles shards name, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
 | `toolchain.profiles.base` | list of steps | yes (may be `[]`) | `gate.yml`'s `gate` job | installs what the gate needs, ahead of `gate`'s own steps. Its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
@@ -365,7 +365,7 @@ only a push to `main` ever writes one:
 
 ```json
 "gate": {"cache": [
-  {"name": "go", "paths": ["~/go/pkg/mod", "~/.cache/go-build"], "key": "go-{os}-{shard}-{hash:**/go.sum}"},
+  {"name": "go", "paths": ["~/go/pkg/mod", "~/.cache/go-build"], "key": "go-{os}-{shard}.{hash:**/go.sum}"},
   {"name": "npm", "paths": ["~/.npm"], "key": "npm-{os}-{hash:web/package-lock.json}"}]}
 ```
 
@@ -374,14 +374,15 @@ step:
 
 ```yaml
       - name: "Restore the go cache"
+        id: restore-go
         if: "steps.targets.outputs.filled == 'true'"
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
-          key: "go-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}"
+          key: "go-${{ runner.os }}-${{ matrix.shard }}.${{ hashFiles('**/go.sum') }}-${{ github.run_id }}"
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          restore-keys: "go-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('**/go.sum') }}-"
+          restore-keys: "go-${{ runner.os }}-${{ matrix.shard }}.${{ hashFiles('**/go.sum') }}-"
 ```
 
 and, after `make gate-shard`, as its last steps:
@@ -391,7 +392,7 @@ and, after `make gate-shard`, as its last steps:
         if: "steps.targets.outputs.filled == 'true' && github.event_name == 'push'"
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
-          key: "go-${{ runner.os }}-${{ matrix.shard }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}"
+          key: "${{ steps.restore-go.outputs.cache-primary-key }}"
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
@@ -413,6 +414,22 @@ change misses and runs cold until `main` saves the new one; leave it out and
 the newest cache restores whatever changed, and the tool fetches the
 difference. A miss never fails the job: there is no `fail-on-cache-miss`.
 
+**The key is computed once, by the restore.** The save takes it from the
+restore's `cache-primary-key` output, through the restore's `id`
+(`restore-<name>`), and never evaluates `hashFiles` again: `make all` can
+create or rewrite a hashed file (an installed `node_modules/**/package.json`,
+a `Cargo.lock` that `cargo test` creates, a `go.sum` it rewrites), and a save
+that hashed afterwards would write under a prefix no restore asks for, every
+run a cold miss while the job stays green. The save's condition holds the
+restore's, so a save runs only where its restore ran and set that output.
+
+**The key's length is bounded where `actions/cache` bounds it**: 512
+characters, on the key at run time. The renderer refuses a key whose worst
+case passes `MAX_EXPANDED_KEY_LENGTH`, counting each `{shard}` at the longest
+shard name (`MAX_SHARD_NAME_LENGTH`), each `{hash:…}` at 64, `{os}` at 7 and
+the run id at 21, besides the `MAX_CACHE_KEY_LENGTH` cap on what the project
+writes.
+
 **The key grammar is closed**, and the project never writes `${{`:
 
 - literal characters `[A-Za-z0-9._-]`, the key opening with a letter or digit,
@@ -420,7 +437,12 @@ difference. A miss never fails the job: there is no `fail-on-cache-miss`.
 - `{os}` renders `${{ runner.os }}`;
 - `{shard}` renders `${{ matrix.shard }}`, one cache per leg, and is refused
   without `shards`. A key without it is shared by every leg: each leg saves
-  the same key, the first to finish wins and the others log that it exists;
+  the same key, the first to finish wins and the others log that it exists.
+  A restore matches by prefix, so with shards named `api` and `api-e2e` a key
+  that ends at `{shard}`, or goes on with `-`, lets the `api` leg restore
+  `api-e2e`'s entry: follow `{shard}` with `.` or `_`, which no shard name holds
+  (`go-{os}-{shard}.{hash:**/go.sum}`), or name no shard as a prefix of
+  another;
 - `{hash:<glob>}` renders `${{ hashFiles('<glob>') }}`, a hash of files in
   the checkout: the glob is relative and `/`-separated, `**` a whole segment
   and `*` within one, letters, digits, `.`, `_` and `-` otherwise (no quote,
@@ -451,9 +473,14 @@ across every entry.
   the decision's: an unfilled or skipped gate restores nothing.
 - The saves are the job's last steps, after `make all` (`make gate-shard`),
   under that condition and `github.event_name == 'push'`. An `if` naming no
-  status function is `success() &&` it, so a failed or cancelled run saves
-  nothing; `gate.yml` takes a push on `main` alone, and the `skip_paths`
-  decision never skips a push.
+  status function is `success() &&` it, so a job whose own run failed or was
+  cancelled saves nothing; `gate.yml` takes a push on `main` alone, and the
+  `skip_paths` decision never skips a push.
+- **With `shards`, a leg saves after this leg's run passed, not the whole
+  gate's.** The matrix runs `fail-fast: false`, and each leg's `success()` is
+  its own: a leg that passed saves although another leg, and with it the
+  aggregating `make all` check, is red. What it saves is still what the
+  commit pushed to `main` produced.
 - The `flake check` job gets no cache step, nor do `make harness` and `action
   pins`. `setup-go`, `setup-node` and `setup-uv` keep their own cache off: the
   profile rules are unchanged, and the renderer's steps are the only cache
@@ -465,19 +492,29 @@ across every entry.
 
 **The threat model.**
 
-- **A pull request's code never writes a cache another run restores.** Its run
+- **Only a push to `main` saves, and that is the boundary.** The path list is
+  not: `~/.gradle/wrapper` holds the Gradle distribution a build runs and
+  `~/.cache/go-build` compiled objects linked into the test binaries, so a
+  cache is exactly as trusted as the run that wrote it. A pull request's run
   reaches no save step: the event condition is in the rendered `if`, and the
-  guard pins it. And were a pull request to edit `gate.yml` itself (its run
-  executes its own copy), GitHub scopes a pull request run's cache to its merge
-  ref, `refs/pull/<n>/merge`: only that pull request's own runs restore it,
-  never `main` nor a sibling branch. A run restores from its own ref and the
-  default branch alone.
+  guard pins it.
+- **A pull request that edits `gate.yml` writes only its own merge ref.** Its
+  run executes its own copy, so it can save; GitHub scopes that save to
+  `refs/pull/<n>/merge`, which only that pull request's own later runs
+  restore, never `main` nor a sibling branch.
+- **What a run restores from.** A push run restores from its own branch, here
+  `main`. A `pull_request` run restores from its own merge ref and also from
+  its base branch; `gate.yml` takes pull requests into any base, but saves on
+  a push to `main` alone, so a base branch other than `main` holds nothing
+  this workflow wrote: its scope is empty here, unless another workflow saves
+  there under the same prefix.
 - **A poisoned `main` cache needs code already on `main`.** Only a push to
-  `main`, after a passing `make all`, saves, and what it saves is what merged,
-  reviewed code produced.
+  `main`, after that job's (or leg's) run passed, saves, and what it saves is
+  what merged, reviewed code produced.
 - **Nothing is restored into the workspace**: every path is a home cache
-  directory, so a restore cannot plant a file the checkout runs (a `Makefile`,
-  a script), and none sits on `PATH`.
+  directory, so a restore cannot plant a file the checkout holds (a
+  `Makefile`, a script), and none sits on `PATH`; what the directories
+  themselves hold is trusted because of who saves them, above.
 - **A pull request cannot force a key collision**: the prefix is project data,
   rendered from `project.json`, and a `{hash:…}` of the pull request's own
   lockfile only selects among `main`'s saved entries, all trusted.
@@ -1089,8 +1126,8 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   (`CACHE_ON_BY_DEFAULT` in `.skeleton/render_cache.py`) is the defaults the renderer
   knows, a bound and not proof that no other action caches. The one exception
   is the renderer's own: `gate.cache` restores on every run and saves on a push
-  to `main` alone, after `make all` passed (§ Restoring a toolchain cache in
-  the gate).
+  to `main` alone, after that job's (with shards, that leg's) run passed
+  (§ Restoring a toolchain cache in the gate).
 - **The `Makefile` and the seeded data stay the project's**, so a skeleton
   change to one arrives as a hand diff: the `PARALLEL` naming `harness-linux`
   in place of `harness` (`AGENTS.md` § Gate) is one, and the `test-changed`

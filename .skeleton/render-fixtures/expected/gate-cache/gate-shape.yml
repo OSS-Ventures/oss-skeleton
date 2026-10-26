@@ -19,8 +19,9 @@ jobs:
         run: echo "filled=true" >> "$GITHUB_OUTPUT"
       # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
       # each cache is restored here, on every run, from the newest entry main saved;
-      # only a push to main saves one, after make all passed (the steps at the end).
+      # only a push to main saves one, after this job's own run passed (the steps at the end).
       - name: "Restore the go cache"
+        id: restore-go
         if: "steps.targets.outputs.filled == 'true'"
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
@@ -40,13 +41,14 @@ jobs:
           npm ci
       - if: steps.targets.outputs.filled == 'true'
         run: make all
-      # gate.cache: saved by a push to main alone, after make all passed; a pull
-      # request's run reaches no save step.
+      # gate.cache: saved by a push to main alone, after this job's own run passed (with
+      # shards, this leg's alone: another leg may still fail), under the key its restore
+      # computed; a pull request's run reaches no save step.
       - name: "Save the go cache"
         if: "steps.targets.outputs.filled == 'true' && github.event_name == 'push'"
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
-          key: "go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}"
+          key: "${{ steps.restore-go.outputs.cache-primary-key }}"
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build

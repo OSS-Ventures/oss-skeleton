@@ -727,10 +727,12 @@ for name, verdict in (("node", "gate"), ("shards-two", "gate-shard"), ("gate-swi
 CACHE_PIN = "5a3ec84eff668545956fd18022155c47e93e2684"
 GO_PATHS = "~/go/pkg/mod\n~/.cache/go-build\n"
 def cache_pair(name, prefix, paths, cond):
-    restore = {"name": "Restore the %s cache" % name, "if": cond, "uses": "actions/cache/restore@" + CACHE_PIN,
+    # The save takes the key its restore computed: make all may create or rewrite a hashed file.
+    restore = {"id": "restore-" + name, "name": "Restore the %s cache" % name, "if": cond, "uses": "actions/cache/restore@" + CACHE_PIN,
                "with": {"key": prefix + "-${{ github.run_id }}", "path": paths, "restore-keys": prefix + "-"}}
     save = {"name": "Save the %s cache" % name, "if": cond + " && github.event_name == 'push'",
-            "uses": "actions/cache/save@" + CACHE_PIN, "with": {"key": prefix + "-${{ github.run_id }}", "path": paths}}
+            "uses": "actions/cache/save@" + CACHE_PIN,
+            "with": {"key": "${{ steps.restore-%s.outputs.cache-primary-key }}" % name, "path": paths}}
     return restore, save
 GO_OS = "go-${{ runner.os }}-"
 NPM = ("npm", "npm-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}", "~/.npm\n")
@@ -751,6 +753,13 @@ for name, verdict, cond, wanted in (
            "%s: one save per entry right after the final run, the job's last steps, on a push alone" % name)
     expect(all("fail-on-cache-miss" not in r["with"] for r, _ in pairs),
            "%s: no restore fails the job on a miss" % name)
+    saves = st[final + 1:]
+    expect(saves and all("hashFiles" not in s["with"]["key"] and "steps.restore-" in s["with"]["key"] for s in saves),
+           "%s: no save re-derives its key after make all; each takes its restore's cache-primary-key" % name)
+    got_restores = st[targets + 1:targets + 1 + n]
+    expect(got_restores and any("hashFiles" in r.get("with", {}).get("key", "") for r in got_restores) and
+           all(r.get("with", {}).get("key", "").endswith("-${{ github.run_id }}") for r in got_restores),
+           "%s: the restore still computes the key, the run id included (must remain allowed)" % name)
     others = [s for jn, job in j.items() for s in job["steps"] if jn != verdict and "actions/cache" in str(s.get("uses", "")).lower()]
     expect(not others, "%s: no job but the %s job holds a cache step, the flake check included" % (name, verdict))
     raw = open("%s/golden-%s/gate-shape.yml" % (tmp, name), encoding="utf-8").read()

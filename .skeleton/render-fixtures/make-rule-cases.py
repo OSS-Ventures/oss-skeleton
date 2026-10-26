@@ -699,6 +699,14 @@ gt_add("cache-key-unclosed", CA0 + ".key: an unclosed `{`", gc(ce(key="go-{os"))
 gt_add("cache-key-opens-with-token", CA0 + ".key: must open with a letter or digit", gc(ce(key="{os}-go")), gc(ce(key="go-{os}")))
 gt_add("cache-key-opens-with-dot", CA0 + ".key: must open with a letter or digit", gc(ce(key=".go")), gc(ce(key="go.")))
 gt_add("cache-key-too-long", CA0 + ".key: is longer than 128 characters", gc(ce(key="g" * 129)), gc(ce(key="g" * 128)))
+# The worst-case expansion, not the source, is what actions/cache bounds (512): {shard} at the longest shard
+# name (30), the run-id suffix at 21. One literal and 18 {shard} are 127 characters of source and 562 at run time.
+SHARDED = dict(shards=[shard("a", "lint"), shard("b", "types")])
+EXPANDED = "expands to at most %d characters at run time, more than the 512 actions/cache accepts"
+gt_add("cache-key-expands-too-long", CA0 + ".key: " + EXPANDED % 562,
+       dict(gc(ce(key="x" + "{shard}" * 18)), **SHARDED), dict(gc(ce(key="x" + "{shard}" * 16)), **SHARDED))
+gt_add("cache-key-expands-one-over", CA0 + ".key: " + EXPANDED % 513,
+       dict(gc(ce(key="x" * 12 + "{shard}" * 16)), **SHARDED), dict(gc(ce(key="x" * 11 + "{shard}" * 16)), **SHARDED))
 gt_add("cache-key-too-many-hashes", CA0 + ".key: holds 5 {hash:<glob>} tokens, more than the 4",
        gc(ce(key="go" + "-{hash:a%d}" % 0 + "".join("-{hash:a%d}" % i for i in range(1, 5)))),
        gc(ce(key="go" + "".join("-{hash:a%d}" % i for i in range(4)))))

@@ -27,7 +27,9 @@ def bind(host):
 
 DEFAULT_RUNS_ON = "ubuntu-latest"
 RUNS_ON_LABELS = (DEFAULT_RUNS_ON, "ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04-arm")
-SHARD_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,29}")
+# A shard's name is matrix.shard, which a gate.cache key may expand to (render_cache.py bounds it by this length).
+MAX_SHARD_NAME_LENGTH = 30
+SHARD_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,%d}" % (MAX_SHARD_NAME_LENGTH - 1))
 TARGET_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 ALL_TARGET = "all"
 SHARD_REQUIRED_KEYS = ("name", "targets")
