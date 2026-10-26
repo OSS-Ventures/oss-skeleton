@@ -22,11 +22,32 @@ FAKEBIN="$TMPROOT/fakebin"; mkdir -p "$FAKEBIN"
 export CG_LOG="$TMPROOT/codegraph.log"
 cat >"$FAKEBIN/codegraph" <<'FAKE'
 #!/bin/sh
-# Fake codegraph: logs its argv; `init` makes <path>/.codegraph unless CG_FAIL is set.
+# Fake codegraph. Logs its argv, and for `init` the watch env it was given.
+# `init` makes <path>/.codegraph/codegraph.db, as the real one's isInitialized
+# reads it, and follows the real watch fallback: hooks go into the git hooks
+# dir when CODEGRAPH_NO_WATCH=1, or CG_WSL is set without CODEGRAPH_FORCE_WATCH=1.
+#   CG_FAIL       exit 3 before anything
+#   CG_PARTIAL    leave .codegraph/ without a database, exit 1
+#   CG_DB_FAIL    leave a database, exit 1
+#   CG_HOOK       install the hooks whatever the env says
+#   CG_HANG       write the pid to $CG_HANG, then block until killed
 printf '%s\n' "$*" >>"$CG_LOG"
 [ -z "${CG_FAIL:-}" ] || { echo "fake codegraph failing" >&2; exit 3; }
 for last; do :; done
-[ "$1" != init ] || mkdir -p "$last/.codegraph"
+if [ -n "${CG_HANG:-}" ]; then echo $$ >"$CG_HANG.tmp" && mv "$CG_HANG.tmp" "$CG_HANG"; exec sleep 300; fi
+[ "$1" = init ] || exit 0
+printf 'env force=%s nowatch=%s\n' "${CODEGRAPH_FORCE_WATCH-unset}" "${CODEGRAPH_NO_WATCH-unset}" >>"$CG_LOG"
+mkdir -p "$last/.codegraph"
+[ -z "${CG_PARTIAL:-}" ] || exit 1
+: >"$last/.codegraph/codegraph.db"
+[ -z "${CG_DB_FAIL:-}" ] || exit 1
+if [ -n "${CG_HOOK:-}" ] || [ "${CODEGRAPH_NO_WATCH:-}" = 1 ] \
+   || { [ -n "${CG_WSL:-}" ] && [ "${CODEGRAPH_FORCE_WATCH:-}" != 1 ]; }; then
+    hooks=$(cd "$last" && git rev-parse --git-path hooks)
+    case "$hooks" in /*) ;; *) hooks="$last/$hooks" ;; esac
+    mkdir -p "$hooks" && printf '#!/bin/sh\ncodegraph sync\n' >"$hooks/post-commit"
+fi
+exit 0
 FAKE
 chmod +x "$FAKEBIN/codegraph"
 CG_PATH="$FAKEBIN:$NOCG_PATH"
@@ -217,7 +238,7 @@ new_repo cgon; cg_reset
 PATH="$CG_PATH" run create c1 1
 W="$REPO/worktrees/c1"
 check "with codegraph on PATH, create indexes the new worktree" \
-    '[ "$RC" -eq 0 ] && [ -d "$W/.codegraph" ] && grep -qxF "init -y $W" <<<"$(cg_log)"'
+    '[ "$RC" -eq 0 ] && [ -f "$W/.codegraph/codegraph.db" ] && grep -qxF "init -y $W" <<<"$(cg_log)"'
 check "and the brief says how to keep the index fresh" 'grep -qF "lot sync $W" <<<"$OUT"'
 check "the index lock is released after the index" '[ ! -e "$REPO/.git/codegraph-index.lock" ]'
 check "an indexed lot still removes cleanly" 'run remove c1; [ "$RC" -eq 0 ] && [ ! -e "$W" ]'
@@ -239,7 +260,7 @@ PATH="$CG_PATH" run create c2 2
 check "a features reader that fails reads as the module off" '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ]'
 features_say "$REPO" "core lots codegraph"
 PATH="$CG_PATH" run create c3 3
-check "a features reader listing codegraph indexes" '[ "$RC" -eq 0 ] && [ -d "$REPO/worktrees/c3/.codegraph" ]'
+check "a features reader listing codegraph indexes" '[ "$RC" -eq 0 ] && [ -f "$REPO/worktrees/c3/.codegraph/codegraph.db" ]'
 
 new_repo cgci; cg_reset
 CI=true PATH="$CG_PATH" run create c1 1
@@ -249,10 +270,10 @@ check "with CI set, lot index refuses" '[ "$RC" -ne 0 ] && grep -qF "CI" <<<"$OU
 
 new_repo cgexist; cg_reset
 git -C "$REPO" worktree add -q --detach "$REPO/worktrees/rev" HEAD
-mkdir -p "$REPO/worktrees/rev/.codegraph" && echo mine >"$REPO/worktrees/rev/.codegraph/marker"
+mkdir -p "$REPO/worktrees/rev/.codegraph" && echo mine >"$REPO/worktrees/rev/.codegraph/codegraph.db"
 PATH="$CG_PATH" run index "$REPO/worktrees/rev"
 check "an existing .codegraph is left untouched by lot index" \
-    '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && [ "$(cat "$REPO/worktrees/rev/.codegraph/marker")" = mine ]'
+    '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && [ "$(cat "$REPO/worktrees/rev/.codegraph/codegraph.db")" = mine ]'
 
 new_repo cgfail; cg_reset
 CG_FAIL=1 PATH="$CG_PATH" run create c1 1
@@ -274,7 +295,7 @@ check "lot index refuses while a live process holds the lock" '[ "$RC" -ne 0 ] &
 sh -c 'exit 0' & DEAD=$!; wait "$DEAD"
 echo "$DEAD" >"$LOCK/pid"
 LOT_INDEX_WAIT=0 PATH="$CG_PATH" run index "$REPO/worktrees/c1"
-check "a lock left by a dead process is taken over" '[ "$RC" -eq 0 ] && [ -d "$REPO/worktrees/c1/.codegraph" ] && [ ! -e "$LOCK" ]'
+check "a lock left by a dead process is taken over" '[ "$RC" -eq 0 ] && [ -f "$REPO/worktrees/c1/.codegraph/codegraph.db" ] && [ ! -e "$LOCK" ]'
 git -C "$REPO" worktree add -q --detach "$REPO/worktrees/w2" HEAD
 LOT_INDEX_WAIT=x PATH="$CG_PATH" run index "$REPO/worktrees/w2"
 check "a non-numeric LOT_INDEX_WAIT is refused" '[ "$RC" -ne 0 ] && grep -qF "LOT_INDEX_WAIT" <<<"$OUT" && [ ! -e "$REPO/worktrees/w2/.codegraph" ]'
@@ -304,6 +325,85 @@ git -C "$REPO" add .gitignore && git -C "$REPO" commit -qm "no codegraph ignore"
 PATH="$CG_PATH" run create c1 1
 check "a repo that does not ignore .codegraph/ gets no index, so the lot stays removable" \
     '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && grep -qF ".codegraph/" <<<"$OUT"'
+
+# --- review findings on the code index ---------------------------------------
+# codegraph's watch fallback installs git hooks when watching is off; the
+# one-shot init must never take it, and a change it makes anyway is reported.
+new_repo cghooks; cg_reset
+HOOKS="$REPO/.git/hooks"
+CODEGRAPH_NO_WATCH=1 PATH="$CG_PATH" run create c1 1
+check "init runs with the watch fallback forced off, whatever the caller's env" \
+    'grep -qx "env force=1 nowatch=unset" <<<"$(cg_log)"'
+check "so CODEGRAPH_NO_WATCH=1 installs no hook and the lot stays clean" \
+    '[ "$RC" -eq 0 ] && [ ! -e "$HOOKS/post-commit" ] && [ -z "$(git -C "$REPO/worktrees/c1" status --porcelain)" ]'
+CG_WSL=1 PATH="$CG_PATH" run create c2 2
+check "a WSL-style watch refusal installs no hook either" '[ "$RC" -eq 0 ] && [ ! -e "$HOOKS/post-commit" ]'
+check "and a clean index reports no change" '! grep -qF "codegraph changed" <<<"$OUT"'
+CG_HOOK=1 PATH="$CG_PATH" run create c3 3
+check "hooks codegraph installs anyway are reported in one line, the lot still made" \
+    '[ "$RC" -eq 0 ] && [ "$(grep -c "changed" <<<"$OUT")" -eq 1 ] && grep -qF "$HOOKS" <<<"$OUT"'
+rm -f "$HOOKS/post-commit"
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/tracked" HEAD
+git -C "$REPO/worktrees/tracked" config core.hooksPath .githooks
+CG_HOOK=1 PATH="$CG_PATH" run index "$REPO/worktrees/tracked"
+check "hooks written into a tracked hooks dir are reported as the tree's status changing" \
+    'grep -qF "status" <<<"$OUT" && [ -e "$REPO/worktrees/tracked/.githooks/post-commit" ]'
+git -C "$REPO/worktrees/tracked" config --unset core.hooksPath
+
+# A partial .codegraph/ (no database) is no index: rebuilt, never synced.
+new_repo cgpartial; cg_reset
+CG_PARTIAL=1 PATH="$CG_PATH" run create c1 1
+W="$REPO/worktrees/c1"
+check "an init that fails half-way does not fail the lot" '[ "$RC" -eq 0 ] && grep -q "lot index" <<<"$OUT" && [ -d "$W/.codegraph" ]'
+cg_reset
+PATH="$CG_PATH" run sync "$W"
+check "lot sync refuses a partial index instead of reporting it refreshed" \
+    '[ "$RC" -ne 0 ] && [ -z "$(cg_log)" ] && grep -qF "lot index" <<<"$OUT"'
+PATH="$CG_PATH" run index "$W"
+check "lot index rebuilds a partial index rather than calling it built" \
+    '[ "$RC" -eq 0 ] && grep -qxF "init -y $W" <<<"$(cg_log)" && [ -f "$W/.codegraph/codegraph.db" ]'
+CG_DB_FAIL=1 PATH="$CG_PATH" run create c2 2
+check "a failed init leaves no database to pass for an index" '[ "$RC" -eq 0 ] && [ ! -e "$REPO/worktrees/c2/.codegraph/codegraph.db" ]'
+cg_reset
+PATH="$CG_PATH" run index "$REPO/worktrees/c2"
+check "so the retry builds it" '[ "$RC" -eq 0 ] && [ -f "$REPO/worktrees/c2/.codegraph/codegraph.db" ]'
+
+# CODEGRAPH_DIR moves the data dir away from what the checks validate.
+new_repo cgdir; cg_reset
+CODEGRAPH_DIR=.codegraph-alt PATH="$CG_PATH" run create c1 1
+check "with CODEGRAPH_DIR set, create skips the index with a one-line note" \
+    '[ "$RC" -eq 0 ] && [ -z "$(cg_log)" ] && [ "$(grep -c "CODEGRAPH_DIR" <<<"$OUT")" -eq 1 ]'
+CODEGRAPH_DIR=.codegraph-alt PATH="$CG_PATH" run index "$REPO/worktrees/c1"
+check "with CODEGRAPH_DIR set, lot index refuses" '[ "$RC" -ne 0 ] && grep -qF "CODEGRAPH_DIR" <<<"$OUT" && [ -z "$(cg_log)" ]'
+PATH="$CG_PATH" run index "$REPO/worktrees/c1"
+check "an empty CODEGRAPH_DIR is no obstacle" '[ "$RC" -eq 0 ] && [ -f "$REPO/worktrees/c1/.codegraph/codegraph.db" ]'
+CODEGRAPH_DIR=.codegraph-alt PATH="$CG_PATH" run sync "$REPO/worktrees/c1"
+check "with CODEGRAPH_DIR set, lot sync refuses" '[ "$RC" -ne 0 ] && grep -qF "CODEGRAPH_DIR" <<<"$OUT"'
+
+# A lock with no pid: stale once old, held while fresh (its owner is writing it).
+new_repo cgnopid; cg_reset
+LOCK="$REPO/.git/codegraph-index.lock"
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/t" HEAD
+mkdir "$LOCK"
+LOT_INDEX_WAIT=0 PATH="$CG_PATH" run index "$REPO/worktrees/t"
+check "a fresh lock with no pid yet is respected" '[ "$RC" -ne 0 ] && [ -z "$(cg_log)" ] && [ -d "$LOCK" ]'
+touch -t 200001010000 "$LOCK"
+LOT_INDEX_WAIT=0 PATH="$CG_PATH" run index "$REPO/worktrees/t"
+check "an old lock with no pid is taken over" '[ "$RC" -eq 0 ] && [ -f "$REPO/worktrees/t/.codegraph/codegraph.db" ] && [ ! -e "$LOCK" ]'
+
+# A signal while codegraph runs kills it and frees the lock.
+new_repo cgsignal; cg_reset
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/t" HEAD
+HANG="$TMPROOT/hang.pid"; rm -f "$HANG"
+( cd "$REPO" && CG_HANG="$HANG" PATH="$CG_PATH" exec bash "$LOT" index "$REPO/worktrees/t" ) >/dev/null 2>&1 &
+LOTPID=$!
+for _ in $(seq 1 500); do [ -s "$HANG" ] && break; sleep 0.02; done
+kill -TERM "$LOTPID"; wait "$LOTPID"; LOTRC=$?
+CGPID=$(cat "$HANG" 2>/dev/null)
+for _ in $(seq 1 500); do kill -0 "$CGPID" 2>/dev/null || break; sleep 0.02; done
+check "TERM during an index exits non-zero" '[ "$LOTRC" -ne 0 ]'
+check "and kills the codegraph child" '[ -n "$CGPID" ] && ! kill -0 "$CGPID" 2>/dev/null'
+check "and releases the lock" '[ ! -e "$REPO/.git/codegraph-index.lock" ]'
 
 # --- docs/lots.md owns the lots rules AGENTS.md points at ---------------------
 ROOT=$(cd "$(dirname "$LOT")/../.." && pwd)

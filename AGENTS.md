@@ -148,7 +148,7 @@ Before writing anything new:
 
 <!-- /module -->
 <!-- module:pipeline+codegraph -->
-- **Search this repo first** — **CodeGraph** (§ Setup): `codegraph explore "<q>"`, `node <symbol>`, `impact <symbol>` before a signature change.
+- **Search this repo first** (§ Setup): `codegraph explore "<q>"`, `codegraph node <symbol>`, `codegraph impact <symbol>` before changing one.
 <!-- /module -->
 <!-- module:pipeline -->
 - **Search this repo first** — grep and read. <!-- module:!codegraph -->
