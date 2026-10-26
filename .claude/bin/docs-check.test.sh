@@ -235,6 +235,9 @@ check "…and so does one a byte past a raised project_doc_max_bytes" \
     fails dccodexlow "raises ROOT_MAX to 65536, past the 65535 bytes Codex reads"
 tree dccodexok "$SCRIPT" 'short' 'readme'; derog dccodexok "$(dcj 65536 40000)"; codexmax dccodexok 65536
 check "…while project_doc_max_bytes equal to root_max passes (must remain allowed)" passes dccodexok
+tree dcint64 "$SCRIPT" 'short' 'readme'; derog dcint64 "$(dcj 1048576 1048576)"; codexmax dcint64 9223372036854775807
+check "…and so does the largest root_max under the largest TOML integer, without an arithmetic error" \
+    bash -c "out=\$(bash '$TMP/dcint64/.claude/bin/docs-check' 2>&1) && grep -q 'root .*/1048576 bytes' <<<\"\$out\" && ! grep -q 'expression expected' <<<\"\$out\""
 tree dcbad "$SCRIPT" 'short' 'readme'; derog dcbad "$(dcj 1000 8000)"
 check "an invalid derogation fails, naming the refusal" \
     fails dcbad "the docs_check derogation in .skeleton/project.json cannot be read, so the default ceilings hold"
@@ -494,27 +497,37 @@ routed rpast "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-
 check "a routing table ending at byte 32769 fails, naming the offset" \
     fails rpast "ends at byte 32769 of AGENTS.md, past the 32768 Codex reads"
 check "…and names the fix" fails rpast "Shrink § Project above the skeleton block, or raise project_doc_max_bytes"
+# reader <name>: the one reader of project_doc_max_bytes, beside the tree's docs-check.
+reader() { mkdir -p "$TMP/$1/.skeleton" && cp "$HERE/../../.skeleton/render_docs.py" "$TMP/$1/.skeleton/"; }
 routed rraised "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
-mkdir -p "$TMP/rraised/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65536\n' > "$TMP/rraised/.codex/config.toml"
+mkdir -p "$TMP/rraised/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65536\n' > "$TMP/rraised/.codex/config.toml"; reader rraised
 cp "$LOOSE" "$TMP/rraised/.claude/bin/docs-check"
 check "…while a raised project_doc_max_bytes in .codex/config.toml lets it pass" passes rraised
 routed rtable "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
-mkdir -p "$TMP/rtable/.codex" && printf 'model = "m"\n[profiles.x]\nproject_doc_max_bytes = 65536\n' > "$TMP/rtable/.codex/config.toml"
+mkdir -p "$TMP/rtable/.codex" && printf 'model = "m"\n[profiles.x]\nproject_doc_max_bytes = 65536\n' > "$TMP/rtable/.codex/config.toml"; reader rtable
 check "…but a project_doc_max_bytes inside a [table] is not the top-level one" \
     fails rtable "ends at byte 32769 of AGENTS.md, past the 32768 Codex reads"
 routed rsep "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
-mkdir -p "$TMP/rsep/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65_536   # raised\n' > "$TMP/rsep/.codex/config.toml"
+mkdir -p "$TMP/rsep/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65_536   # raised\n' > "$TMP/rsep/.codex/config.toml"; reader rsep
 cp "$LOOSE" "$TMP/rsep/.claude/bin/docs-check"
 check "…and one written with TOML digit separators and a trailing comment (65_536) is read as 65536" passes rsep
-for bad in 0x10000 +65536 65536.0 '"65536"' 6__5536 _65536; do
+for bad in 0x10000 +65536 65536.0 '"65536"' 6__5536 _65536 065536 99999999999999999999 9223372036854775808; do
     tree "rbad$bad" "$SCRIPT" 'short' 'readme'
-    mkdir -p "$TMP/rbad$bad/.codex" && printf 'model = "m"\nproject_doc_max_bytes = %s\n' "$bad" > "$TMP/rbad$bad/.codex/config.toml"
+    mkdir -p "$TMP/rbad$bad/.codex" && printf 'model = "m"\nproject_doc_max_bytes = %s\n' "$bad" > "$TMP/rbad$bad/.codex/config.toml"; reader "rbad$bad"
     check "a project_doc_max_bytes of $bad fails, naming its line, rather than read as the default" \
         fails "rbad$bad" ".codex/config.toml line 2: project_doc_max_bytes = $bad: project_doc_max_bytes is not a plain decimal integer"
 done
 tree rplain "$SCRIPT" 'short' 'readme'
-mkdir -p "$TMP/rplain/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65536\n[profiles.x]\nproject_doc_max_bytes = 0x1\n' > "$TMP/rplain/.codex/config.toml"
+mkdir -p "$TMP/rplain/.codex" && printf 'model = "m"\nproject_doc_max_bytes = 65536\n[profiles.x]\nproject_doc_max_bytes = 0x1\n' > "$TMP/rplain/.codex/config.toml"; reader rplain
 check "…while a plain integer passes, and a bad value inside a [table] is not read (must remain allowed)" passes rplain
+routed rint64 "$(pad $((32769 - HEAD_LEN)))"$'\n'"$ROUTE${ROW_A%$'\n'}" skeleton-a.md "$GOODFM"
+mkdir -p "$TMP/rint64/.codex" && printf 'project_doc_max_bytes = 9223372036854775807\n' > "$TMP/rint64/.codex/config.toml"; reader rint64
+cp "$LOOSE" "$TMP/rint64/.claude/bin/docs-check"
+check "…and the largest TOML integer, 9223372036854775807, is read whole: the routing table past 32768 passes" \
+    bash -c "bash '$TMP/rint64/.claude/bin/docs-check' 2>&1 | grep -q 'routing table ends at byte 32769/9223372036854775807' && ! bash '$TMP/rint64/.claude/bin/docs-check' 2>&1 | grep -q 'expression expected'"
+tree rnoreader "$SCRIPT" 'short' 'readme'
+mkdir -p "$TMP/rnoreader/.codex" && printf 'project_doc_max_bytes = 65536\n' > "$TMP/rnoreader/.codex/config.toml"
+check "a config.toml with no reader beside it fails rather than read the default" fails rnoreader "render_docs.py"
 
 echo "docs-check module features, in a composed tree:"
 # stubfeatures <name> <rules-off ids> <withheld paths> [<exit>]: a stand-in for

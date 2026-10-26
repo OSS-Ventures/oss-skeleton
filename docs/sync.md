@@ -279,11 +279,15 @@ those two in `.skeleton/project.json`:
   `project.json` that does not parse.
 - **The sync's budget lines** (§ What a sync says) measure against the same
   ceilings, read through the `render_docs.py` the sync ships: a derogated
-  project within its raised ceilings draws none, and one that does not read is
-  named, the defaults holding.
-- **`project_doc_max_bytes` is read as a decimal integer**, `_` separators
-  allowed (`65_536`); a value written any other way (hex, a sign, a float, a
-  string) fails `docs-check`, naming its line.
+  project within its raised ceilings draws none, and one that does not read
+  (a dangling symlink included) is named, the defaults holding. The sync caps a
+  raised `root_max` at Codex's `project_doc_max_bytes` as `docs-check` does,
+  and says so in the same words.
+- **`project_doc_max_bytes` has one reader**, `render_docs.py --codex-cap`,
+  which `docs-check` and the sync both call: a TOML decimal integer, `_`
+  between digits allowed (`65_536`), no leading zero, at most
+  9223372036854775807. A value written any other way (hex, a sign, a float, a
+  string, a leading zero, a larger number) fails `docs-check`, naming its line.
 
 ### What `make skeleton-render` writes
 

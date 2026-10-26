@@ -228,6 +228,26 @@ check "render_docs with both is a usage error" '[ "$rc" -eq 2 ]'
 check "render_docs.py's defaults mirror docs-check's ROOT_MAX and OUTSIDE_MAX" \
     'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "OUTSIDE_MAX=8000" "$ROOT/.claude/bin/docs-check" \
      && grep -qx "DEFAULT_ROOT_MAX = 32768" "$DOCS" && grep -qx "DEFAULT_OUTSIDE_MAX = 8000" "$DOCS"'
+check "render_docs.py's Codex default mirrors docs-check's CODEX_DOC_MAX" \
+    'grep -q "^CODEX_DOC_MAX=32768 " "$ROOT/.claude/bin/docs-check" && grep -qx "CODEX_DEFAULT_DOC_MAX = 32768" "$DOCS"'
+# --codex-cap: the one reader of Codex's project_doc_max_bytes, needing no render.
+codex_cap() {  # <config.toml text, or empty for no file>
+    rm -f "$TMP/config.toml"; [ -z "$1" ] || printf '%s' "$1" > "$TMP/config.toml"
+    python3 -I "$DOCS" --codex-cap "$TMP/config.toml" >"$TMP/out" 2>"$TMP/err"; rc=$?
+}
+codex_cap ''
+check "render_docs --codex-cap: no config.toml prints Codex's default" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 32768 ]'
+codex_cap $'model = "m"\nproject_doc_max_bytes = 65_536  # raised\n[t]\nproject_doc_max_bytes = 1\n'
+check "render_docs --codex-cap: a top-level value, digit separators and comment, before any table" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 65536 ]'
+codex_cap $'[t]\nproject_doc_max_bytes = 65536\n'
+check "render_docs --codex-cap: a value inside a table is not Codex's" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 32768 ]'
+codex_cap $'project_doc_max_bytes = 9223372036854775807\n'
+check "render_docs --codex-cap: the largest signed 64-bit integer is read whole" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = 9223372036854775807 ]'
+for bad in 9223372036854775808 065536 0x10000 +65536 '"65536"' 65536.0; do
+    codex_cap "project_doc_max_bytes = $bad"$'\n'
+    check "render_docs --codex-cap: $bad exits 2, naming its line, printing no number" \
+        '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "line 1: project_doc_max_bytes = $bad: " "$TMP/err"'
+done
 
 # --- features: validated against .skeleton/catalogue.json, never rendered -----------------
 FT=$(python3 -I -c 'import json,sys; print(json.dumps({s: {"on": True, "rev": m["rev"]} for s, m in json.load(open(sys.argv[1]))["modules"].items()}))' "$ROOT/.skeleton/catalogue.json")

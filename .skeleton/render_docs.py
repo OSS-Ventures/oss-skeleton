@@ -24,12 +24,21 @@ docs-check and `make doctor` run it on its own:
 
     python3 -I .skeleton/render_docs.py --limits <project.json>
     python3 -I .skeleton/render_docs.py --notice <project.json>
+    python3 -I .skeleton/render_docs.py --codex-cap <.codex/config.toml>
 
 `--limits` prints `ROOT_MAX=<n> OUTSIDE_MAX=<n>`, the defaults when there is no
 block; `--notice` prints the one line naming the derogation, and nothing when
 there is none. An absent file is no block. A file that does not parse, a block
 that does not validate, and a block in a file whose `version` is not 3 exit 2,
 the problem on stderr and nothing on stdout.
+
+`--codex-cap` prints how many bytes of AGENTS.md Codex reads: a top-level
+`project_doc_max_bytes` of .codex/config.toml (before the first `[table]`), or
+CODEX_DEFAULT_DOC_MAX when the file or the key is absent. It is the one reader
+of that number, for docs-check and the sync alike, and it reads it strictly: a
+TOML decimal integer, `_` between digits allowed, no leading zero, no sign, at
+most a signed 64-bit integer. Any other value exits 2 naming its line, so a
+number someone meant is never read as the default. It needs no `.skeleton/render`.
 """
 import argparse
 import datetime
@@ -63,6 +72,11 @@ REASON_MAX = 300
 ACCEPTED_BY_MAX = 100
 DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 REQUIRED_VERSION = 3
+CODEX_DEFAULT_DOC_MAX = 32768
+CODEX_KEY_RE = re.compile(r"\s*project_doc_max_bytes\s*=")
+TABLE_RE = re.compile(r"\s*\[")
+TOML_DECIMAL_RE = re.compile(r"0|[1-9][0-9]*(_[0-9]+)*")
+INT64_MAX = 2 ** 63 - 1
 EXIT_OK, EXIT_ERROR = 0, 2
 
 
@@ -162,12 +176,48 @@ def notice_line(found):
         found["root_max"], found["outside_max"], found["reason"], found["accepted_by"], found["accepted_on"])
 
 
+class CodexCapError(Exception):
+    """A config.toml whose project_doc_max_bytes cannot be read as a decimal integer."""
+
+
+def codex_cap(path):
+    """Codex's project_doc_max_bytes from the config.toml at `path`; the default when absent."""
+    if not os.path.lexists(path):
+        return CODEX_DEFAULT_DOC_MAX
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().split("\n")
+    except (OSError, UnicodeDecodeError) as err:
+        raise CodexCapError("%s: cannot read: %s" % (path, err))
+    for number, line in enumerate(lines, 1):
+        if TABLE_RE.match(line):
+            break
+        key = CODEX_KEY_RE.match(line)
+        if not key:
+            continue
+        value = line[key.end():].lstrip()
+        value = value[:re.search(r"\s*(#.*)?$", value).start()]
+        if not TOML_DECIMAL_RE.fullmatch(value) or int(value.replace("_", "")) > INT64_MAX:
+            raise CodexCapError("%s line %d: %s: project_doc_max_bytes is not a plain decimal integer of at most %d"
+                                % (path, number, line, INT64_MAX))
+        return int(value.replace("_", ""))
+    return CODEX_DEFAULT_DOC_MAX
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="render_docs", description="Read project.json's docs_check derogation.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--limits", metavar="PROJECT_JSON")
     mode.add_argument("--notice", metavar="PROJECT_JSON")
+    mode.add_argument("--codex-cap", metavar="CONFIG_TOML")
     args = parser.parse_args(argv)
+    if args.codex_cap:
+        try:
+            print(codex_cap(args.codex_cap))
+        except CodexCapError as err:
+            print("render_docs: %s" % err, file=sys.stderr)
+            return EXIT_ERROR
+        return EXIT_OK
     render = _load_render()
     bind(vars(render))
     try:
