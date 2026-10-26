@@ -31,7 +31,8 @@ read by a tokenizer outside comments and strings; each new line replaces at
 most one old line. The notice then reads "replaced in the block". Everything
 else is dropped as before, so with no previous file nothing is replaced. When every
 refused guard is a line of the previous block (the skeleton's own earlier line that
-it changed other than by a widening, reworded, tightened or removed), the refusal
+it changed in a way that does not keep its decision and justification: a rewording of
+the justification, a changed decision, or a removal), the refusal
 says so and tells the project not to move it; the exit code is the same. A rule with no
 decision is Codex's default, allow, and is only listed.
 
@@ -302,9 +303,9 @@ def run(argv):
                   % (args[1], number, line), file=sys.stderr)
         if all(own for _, _, own in guards):
             raise BlockError("%s: refusing to drop a non-allow rule from the skeleton block: each line above is the "
-                             "skeleton's own earlier line, which the skeleton has since changed (other than a pattern "
-                             "widening) or removed. Do not move it below %r; this sync cannot take the change until "
-                             "the skeleton side widens the rule instead: report it upstream"
+                             "skeleton's own earlier line, which the skeleton has since removed or changed in its "
+                             "decision or justification (a change that keeps both is taken by the sync). Do not move "
+                             "it below %r; this change has to come from the skeleton side: report it upstream"
                              % (args[1], END_MARKER))
         why = "" if previous else " (no previous skeleton file was given, so none of these can be told from the skeleton's own earlier line)"
         raise BlockError("%s: refusing to drop a non-allow rule from the skeleton block; move it below %r first%s"

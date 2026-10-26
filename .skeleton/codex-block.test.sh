@@ -202,9 +202,10 @@ block_file "$TMP/rep-skel.rules" "${TF_OLD3/a human confirms/anyone confirms}"; 
 rep_run
 check "a skeleton rewording of its own guard refuses, saying it is the skeleton's own earlier line" \
     'refused && grep -q "skeleton.s own earlier line" "$TMP/err" && grep -q "Do not move it" "$TMP/err" && ! grep -q "; move it below" "$TMP/err"'
-block_file "$TMP/rep-skel.rules" "$TF_NEW4"; block_file "$TMP/rep-prev.rules" "$TF_OLD3"; block_file "$TMP/rep.rules" "$TF_OLD3" "$TAINT"
+block_file "$TMP/rep-skel.rules" '# none'; block_file "$TMP/rep-prev.rules" "$TF_OLD3"; block_file "$TMP/rep.rules" "$TF_OLD3" "$TAINT"
 rep_run
-check "a mix of the skeleton's own line and a project's own guard keeps the move-it-below advice" 'refused && grep -q "; move it below" "$TMP/err"'
+check "a mix (the skeleton's own removed line and a project's own guard, both refused) keeps the move-it-below advice" \
+    'refused && grep -q "terraform\", \"taint" "$TMP/err" && grep -q "tf-apply" "$TMP/err" && grep -q "; move it below" "$TMP/err" && ! grep -q "Do not move it" "$TMP/err"'
 
 block_file "$TMP/rep-skel.rules" "$TF_NEW4"; block_file "$TMP/rep-prev.rules" "$TF_OLD3" "$TF_PLAN"
 block_file "$TMP/rep.rules" "$TF_OLD3" "$TF_PLAN"
