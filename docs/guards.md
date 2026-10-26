@@ -304,15 +304,29 @@ the way:
   and `--filter` are refused on these forms: a filter over the hidden fields,
   `--filter='…env.value:abc*'`, answers yes or no about their values, and enough
   of those rebuild one.
-- **The `CLOUDSDK_*` environment is scrubbed.** Every exported `CLOUDSDK_*`
-  variable is unset before gcloud starts except the default project, region and
-  zone (`--project`, `--region` and `--zone` override them anyway),
-  `CLOUDSDK_PYTHON` and `CLOUDSDK_PYTHON_SITEPACKAGES`, which some installs need
-  to start, and `CLOUDSDK_CORE_DISABLE_PROMPTS`. So the account, an impersonated
-  identity, a token or credential file, `CLOUDSDK_CONFIG` and
-  `CLOUDSDK_ACTIVE_CONFIG_NAME`, the format, a proxy and HTTP logging never come
-  from the environment. `HOME` and `PATH` stay. Without `CLOUDSDK_CONFIG`, gcloud
-  reads the configuration under `HOME`, the human's own.
+- **`CLOUDSDK_*` output settings are dropped, and identity settings refuse.**
+  The environment as a whole is the human's and is trusted; the wrapper touches
+  only `CLOUDSDK_*` variables. It passes the default project, region and zone
+  (`--project`, `--region` and `--zone` override them anyway),
+  `CLOUDSDK_PYTHON`, `CLOUDSDK_PYTHON_SITEPACKAGES` and
+  `CLOUDSDK_CORE_DISABLE_PROMPTS`. It silently unsets the output ones:
+  `CLOUDSDK_CORE_FORMAT`, `CLOUDSDK_CORE_LOG_HTTP`, `CLOUDSDK_CORE_VERBOSITY`,
+  `CLOUDSDK_CORE_SHOW_STRUCTURED_LOGS`. Any other `CLOUDSDK_*` variable picks
+  the account, an impersonated identity, a token or credential file,
+  `CLOUDSDK_CONFIG`, `CLOUDSDK_ACTIVE_CONFIG_NAME`, a proxy or an API endpoint,
+  or is one the list does not know, and the call refuses before gcloud starts,
+  naming the variable but never its value. Dropping one would run the read as
+  another identity, or against another project, than the human chose; refusing
+  sends them to raw gcloud, which asks.
+
+  Still applying, untouched: the standard proxy and CA-bundle variables
+  (`HTTPS_PROXY`, `ALL_PROXY`, `REQUESTS_CA_BUNDLE`, `SSL_CERT_FILE`),
+  `CLOUDSDK_PYTHON`, `PYTHONPATH`, `BASH_ENV`, `PATH`, exported bash functions
+  (`BASH_FUNC_*`, which bash 3.2 imports), the gcloud configuration under `HOME`
+  and the installation-level properties file. None of them is reachable by an
+  agent without a prompt: the skeleton's settings allow no `env`, `export` or
+  `source` entry, and a command with an assignment in front of it does not match
+  the wrapper's allow rule.
 
 **What it refuses**, each with its reason in the message and a pointer to raw
 gcloud:
@@ -359,10 +373,29 @@ string is a separate command), `artifacts`, `dns`, `services`, `storage`, `iam`
 roles and service accounts, the compute network forms (a backend service's IAP
 client secret is input-only, its digest is what prints), and `firestore`. The
 project's narrowing file is its lever, and the prompt on raw gcloud stays for
-everything outside the grammar. What the scrub cannot reach is the human's gcloud
-configuration under `HOME`: its account, impersonation, proxy and format
-properties apply, the format one beaten by a pinned form's projection. Those are
-the human's own choices, made outside the agent's command line.
+everything outside the grammar.
+
+`logging read` refuses a positional filter or `--filter` that names `protoPayload`
+or `cloudaudit`, in any case: Admin Activity audit entries carry request bodies,
+such as a Cloud Run service's environment variable values on a `ReplaceService`,
+a build's substitutions or a scheduler job's headers. Audit logs are for raw
+gcloud, which asks. Application logs (`textPayload`, `jsonPayload`,
+`resource.type`, `severity`, `labels`) stay readable, and what a project's own log
+lines carry remains a read of data that can be sensitive. The check reads the
+filter's words, not gcloud's result: a filter that names neither word, a bare
+`severity>=NOTICE` say, can still match audit entries. A project that must not
+expose them removes `logging read` in its narrowing file.
+
+What the wrapper cannot reach is the human's gcloud configuration under `HOME`:
+its account, impersonation, proxy and format properties apply, the format one
+beaten by a pinned form's projection. Those are the human's own choices, made
+outside the agent's command line. **One property defeats the pins:**
+`core/log_http` (and debug verbosity), which makes gcloud write full HTTP
+response bodies to stderr whatever the format. The wrapper unsets
+`CLOUDSDK_CORE_LOG_HTTP`, but it cannot see the property in a configuration file,
+and no negating flag is passed because none has been verified here. Keep
+`log_http` off, and verbosity above debug, in any gcloud configuration an agent
+reads with.
 
 **The wrapper's own files are the boundary.** The allow entry matches a path
 relative to the working directory, so an agent with edit rights to the tree it

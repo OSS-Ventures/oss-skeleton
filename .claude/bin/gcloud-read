@@ -21,8 +21,8 @@
 #
 # The argv is handed to gcloud unchanged, never through a shell: what the
 # grammar checked is what gcloud parses. The one addition is a PINNED form's
-# --format, appended last; the one subtraction is the CLOUDSDK_* environment
-# scrub_cloudsdk_env unsets.
+# --format, appended last; the one subtraction is the CLOUDSDK_* output settings
+# scrub_cloudsdk_env unsets (it refuses the identity and configuration ones).
 set -uo pipefail
 
 # Resolved without dirname: nothing outside bash runs before gcloud itself.
@@ -183,10 +183,18 @@ EOF
 # Options that choose who gcloud runs as: a read must run as the caller, never as
 # an identity the command line picked. Refused by name so the message says so.
 IDENTITY_OPTIONS="--impersonate-service-account --access-token-file --credential-file-override --account --configuration"
-# The CLOUDSDK_* variables gcloud may still see: the default project, region and
-# zone, which --project, --region and --zone override anyway, the interpreter gcloud
-# itself needs on some installs, and prompts off. Every other one is unset.
+# The inherited CLOUDSDK_* variables, in three lots. KEEP reaches gcloud: the default
+# project, region and zone (--project, --region and --zone override them anyway), the
+# interpreter some installs need, and prompts off. UNSET is output only — the format
+# a pin must not lose to, HTTP logging, verbosity — and is dropped silently. Any
+# other CLOUDSDK_* variable picks the account, an identity, a token or credential
+# file, the configuration, a proxy or an endpoint, or is one this list does not
+# know: the call refuses, naming it, rather than run as someone or somewhere else.
 CLOUDSDK_KEEP="CLOUDSDK_CORE_PROJECT CLOUDSDK_COMPUTE_REGION CLOUDSDK_COMPUTE_ZONE CLOUDSDK_PYTHON CLOUDSDK_PYTHON_SITEPACKAGES CLOUDSDK_CORE_DISABLE_PROMPTS"
+CLOUDSDK_UNSET="CLOUDSDK_CORE_FORMAT CLOUDSDK_CORE_LOG_HTTP CLOUDSDK_CORE_VERBOSITY CLOUDSDK_CORE_SHOW_STRUCTURED_LOGS"
+# A logging read that names an audit log: Admin Activity entries carry request
+# bodies (a service's env values, a build's substitutions, a job's headers).
+AUDIT_LOG_WORDS="protopayload cloudaudit"
 
 # A plain resource id: a name, a full resource path, a gs:// URL, an image path.
 # logging read's positional is its log filter, held to --filter's pattern instead.
@@ -359,6 +367,7 @@ check_rest() {
             [ "$name" != "--filter" ] || refuse "--filter is refused on '$FORM_PATH': its full resource holds environment variable values, substitutions or credentials, and a filter over them answers yes or no about their values"
         fi
         check_value "$name" "$value"
+        [ "$verb" != read ] || [ "$name" != "--filter" ] || check_log_filter "$value"
     done
     if [ "$FORM_PATH" = "$NO_POSITIONAL" ]; then
         [ "$positionals" -eq 0 ] || refuse "'$FORM_PATH' takes no positional: --database selects the database"
@@ -372,22 +381,33 @@ check_positional() {  # <verb> <arg> <count so far>
     if [ "$1" = read ]; then
         local re; re=$(option_pattern --filter)
         [[ $2 =~ $re ]] || refuse "the log filter '$2' does not match the pattern this wrapper accepts"
+        check_log_filter "$2"
     else
         [[ $2 =~ $RESOURCE_RE ]] || refuse "'$2' is not a plain resource id"
     fi
 }
 
-# scrub_cloudsdk_env: every exported CLOUDSDK_* variable but CLOUDSDK_KEEP is unset
-# before gcloud starts. The rest choose the account, an impersonated identity, a
-# token or credential file, the configuration directory or the active
-# configuration, the output format, a proxy, or HTTP logging: what the command
-# line is refused, the environment is refused too. HOME and PATH stay.
+check_log_filter() {  # <filter>: refuses one that names an audit log, in any case
+    local word
+    shopt -s nocasematch  # in bash itself: nothing outside bash runs before gcloud
+    for word in $AUDIT_LOG_WORDS; do
+        case "$1" in *"$word"*) refuse "the log filter names audit logs ($word): audit logs carry request bodies, such as a service's environment variable values or a build's substitutions" ;; esac
+    done
+    shopt -u nocasematch
+}
+
+# scrub_cloudsdk_env: the three lots of CLOUDSDK_KEEP's comment. Refuses on a
+# variable outside KEEP and UNSET, naming it and never printing its value; unsets
+# the UNSET ones. The rest of the environment is the human's and passes as it is.
 scrub_cloudsdk_env() {
     local v
     for v in $(compgen -e); do
         case "$v" in CLOUDSDK_*) ;; *) continue ;; esac
         case " $CLOUDSDK_KEEP " in *" $v "*) continue ;; esac
-        unset "$v"
+        case " $CLOUDSDK_UNSET " in
+            *" $v "*) unset "$v" ;;
+            *) refuse "$v is set in the inherited environment: it picks the account, identity, configuration or route gcloud would use, and this wrapper will not run a read as anyone or anywhere but the default. Unset it, or run raw gcloud" ;;
+        esac
     done
 }
 
@@ -414,7 +434,7 @@ match_form "$@" || refuse "'$WORDS' is not a read form this wrapper runs"
 ! narrowed_away "$FORM_PATH" || refuse "'$FORM_PATH' is removed by this project's $NARROW_REL"
 check_rest "${FORM_PATH##* }" "${@:$((FORM_LEN + 1))}"
 
-GCLOUD=$(type -P gcloud) || die "gcloud not found on PATH"
 scrub_cloudsdk_env
+GCLOUD=$(type -P gcloud) || die "gcloud not found on PATH"
 [ -z "$FORM_PROJECTION" ] || set -- "$@" "--format=$FORM_PROJECTION"
 exec "$GCLOUD" "$@"

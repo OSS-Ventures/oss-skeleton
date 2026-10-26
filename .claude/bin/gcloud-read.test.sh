@@ -123,15 +123,40 @@ refused "builds triggers describe prints substitutions" "substitution" builds tr
 refused "tasks queues describe prints the headers it sends" "headers" tasks queues describe q --location=europe-west1
 allowed_plain "tasks queues list runs under its projection" tasks queues list --location=europe-west1
 
-echo "gcloud-read: CLOUDSDK_* variables that pick identity, configuration, format or proxy never reach gcloud"
-INHERIT=(CLOUDSDK_CORE_ACCOUNT=a@b.c CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT=sa@p.iam.gserviceaccount.com
-         CLOUDSDK_AUTH_ACCESS_TOKEN_FILE=/nonexistent/t CLOUDSDK_CONFIG=/nonexistent/cfg CLOUDSDK_ACTIVE_CONFIG_NAME=prod
-         CLOUDSDK_PROXY_ADDRESS=proxy.example CLOUDSDK_CORE_LOG_HTTP=true CLOUDSDK_CORE_PROJECT=my-proj HOME=/home/someone)
-allowed "a non-plain form runs with the inherited environment scrubbed" projects describe my-proj
-if [ "$genv" = "$(printf '%s\n' CLOUDSDK_CORE_PROJECT=my-proj HOME=/home/someone)" ]; then
-    ok "  …gcloud sees CLOUDSDK_CORE_PROJECT and HOME, and none of the others (must remain allowed)"
-else bad "  …gcloud sees CLOUDSDK_CORE_PROJECT and HOME, and none of the others (must remain allowed) [env: $(tr '\n' ' ' <<<"$genv")]"; fi
+echo "gcloud-read: a CLOUDSDK_* variable that picks identity, configuration or the route refuses; an output one is unset"
+# refused_env <VAR=value>: the call refuses, gcloud is never reached, the message names
+# the variable and never prints its value.
+refused_env() {
+    INHERIT=("$1")
+    run main projects describe my-proj
+    INHERIT=()
+    local var=${1%%=*} value=${1#*=}
+    if [ "$rc" -eq 2 ] && [ -z "$argv" ] && grep -qF "$var" <<<"$out" && ! grep -qF "$value" <<<"$out" \
+        && grep -qF "raw gcloud" <<<"$out"
+    then ok "$var set: refused, naming it without its value"; else bad "$var set: refused, naming it without its value"; fi
+}
+refused_env CLOUDSDK_ACTIVE_CONFIG_NAME=prod-config-xyz
+refused_env CLOUDSDK_CONFIG=/nonexistent/cfg-xyz
+refused_env CLOUDSDK_CORE_ACCOUNT=someone-xyz@example.com
+refused_env CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT=sa-xyz@p.iam.gserviceaccount.com
+refused_env CLOUDSDK_AUTH_ACCESS_TOKEN_FILE=/nonexistent/t-xyz
+refused_env CLOUDSDK_PROXY_ADDRESS=proxy-xyz.example
+refused_env CLOUDSDK_API_ENDPOINT_OVERRIDES_RUN=https://endpoint-xyz.example/
+refused_env CLOUDSDK_SOMETHING_UNKNOWN=value-xyz
+INHERIT=(CLOUDSDK_CORE_FORMAT=json CLOUDSDK_CORE_LOG_HTTP=true CLOUDSDK_CORE_VERBOSITY=debug
+         CLOUDSDK_CORE_PROJECT=my-proj HOME=/home/someone)
+allowed "output variables alone: the call runs (must remain allowed)" projects describe my-proj
 INHERIT=()
+if [ "$genv" = "$(printf '%s\n' CLOUDSDK_CORE_PROJECT=my-proj HOME=/home/someone)" ]; then
+    ok "  …with the format, HTTP logging and verbosity unset, and the project and HOME kept"
+else bad "  …with the format, HTTP logging and verbosity unset, and the project and HOME kept [env: $(tr '\n' ' ' <<<"$genv")]"; fi
+
+echo "gcloud-read: logging read refuses audit logs, which carry request bodies"
+refused "a positional filter on protoPayload" "audit" logging read 'protoPayload.methodName="ReplaceService"'
+refused "  …in any case" "audit" logging read 'PROTOPAYLOAD.serviceName="run.googleapis.com"'
+refused "a filter naming the audit log" "audit" logging read 'logName:"cloudaudit.googleapis.com"'
+refused "  …through --filter, naming why" "audit logs carry request bodies" logging read '--filter=logName:"projects/p/logs/cloudaudit.googleapis.com"'
+allowed "application logs stay readable (must remain allowed)" logging read 'resource.type="cloud_run_revision" AND severity>=ERROR AND textPayload:"timeout" AND jsonPayload.code=500 AND labels.env="prod"'
 
 echo "gcloud-read: firestore databases describe takes no positional, and --database"
 allowed "firestore databases describe with no positional" firestore databases describe --project=my-proj
