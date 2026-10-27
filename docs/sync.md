@@ -85,14 +85,23 @@ described in its own rows below the profiles.
 | `shards[].name` | string | yes | the leg's name and `matrix.shard` | matches `SHARD_NAME_RE`, unique among the shards |
 | `shards[].targets` | list of strings | yes | the leg's `SKELETON_GATE_TARGETS` | at least one plain make target name (`TARGET_RE`), never `all`, and no target in two places, within a shard or across them |
 | `shards[].profile` | string | no | that leg's toolchain, between `base` and `gate` | a key of `toolchain.profiles` other than `base` and `gate`, never a retired one; two shards may name the same. Absent, the leg installs `base` and `gate` alone, as without the key. § A toolchain per shard |
-| `gate` | object | no | — | the switches, `skip_paths` and `cache` below and no other key; may be `{}`. Absent, `{}`, or both switches `false` and `skip_paths` and `cache` absent or `[]`, `gate.yml` is what it was before the block existed, comments apart. § Cheaper pull request runs |
+| `gate` | object | no | — | the keys below and no other; may be `{}`. Absent, `{}`, or every switch `false` and every list and object key absent or empty, `gate.yml` is what it was before the block existed, comments apart. § Cheaper pull request runs |
 | `gate.cancel_superseded_pr_runs` | boolean | no, default `false` | `gate.yml`'s workflow-level `concurrency` | a newer push to a pull request cancels the run it supersedes; a push to `main` is never queued, replaced or cancelled |
-| `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types`, the job-level `if` of the `make all` job (each `gate-shard` leg) and of the `harness` job, and the header's sentence on what runs on a draft | a draft pull request skips `make all` and `make harness` together, and marking it ready for review runs both |
+| `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types`, the job-level `if` of the `make all` job (each `gate-shard` leg) and of the `harness`, `action pins` and `flake check` jobs, and the header's sentence on what runs on a draft | a draft pull request skips `make all`, `make harness`, `action pins` and `flake check` together, and marking it ready for review runs all four |
 | `gate.skip_paths` | list of globs | no, default `[]` | the `make all` job's checkout depth, its decision step, and the condition on its toolchain and final steps | a pull request whose every changed file matches a glob skips `make all`; at most `MAX_SKIP_PATHS`, each anchored and naming no protected path: § Skipping `make all` on listed paths |
 | `gate.cache` | list of objects | no, default `[]` | one `actions/cache/restore` step per entry after the `make all` job's readiness step, one `actions/cache/save` step per entry after its final run | at most `MAX_CACHE_ENTRIES`; each exactly `name`, `paths` and `key`. Restored on every run, saved by a push to `main` alone: § Restoring a toolchain cache in the gate |
 | `gate.cache[].name` | string | yes | the steps' names | matches `CACHE_NAME_RE` (`[a-z0-9][a-z0-9-]{0,29}`), unique among the entries |
 | `gate.cache[].paths` | list of strings | yes | the steps' `path` | at least one, each exactly one of `CACHE_DIRS`, home cache directories only; no path in two places, within an entry or across them |
 | `gate.cache[].key` | string | yes | the steps' `key` and `restore-keys` | the prefix: literal `[A-Za-z0-9._-]`, opening with a letter or digit, and the tokens `{os}`, `{shard}` (only with `shards`) and `{hash:<glob>}`; at most `MAX_CACHE_KEY_LENGTH` characters and `MAX_KEY_HASHES` hashes, and at most `MAX_EXPANDED_KEY_LENGTH` (512, what `actions/cache` accepts) once expanded at its worst, run id included; unique among the entries |
+| `gate.skip_tested_tree` | boolean | no, default `false` | the `gate decision` job's push half, the `tested tree` job, a `schedule` trigger, and the `always()` condition of the `make harness`, `make all` and `action pins` jobs | a push to the default branch whose tree a pull request run already tested in full skips those jobs; the repository variable `SKELETON_SKIP_TESTED_TREE` says whether it skips at all, and is empty (shadow) until set by hand: § Skipping a tree already tested on main |
+| `gate.skip_make_all_job` | boolean | no, default `false` | the `make all` job (the `gate` job, or each `gate-shard` leg) as `if: ${{ false }}` | the job stays and reports `skipped`, which a required check reads as passing, for a project that runs `make all` outside GitHub Actions. Refused beside `shards`, a non-empty `gate.skip_paths` and a non-empty `gate.cache`: § Jobs a project does not run in CI |
+| `gate.skip_flake_check_job` | boolean | no, default `false` | nothing: the `flake check` job is omitted | the job is not rendered at all, as it is never a required check: § Jobs a project does not run in CI |
+| `gate.skip_when_checked_by` | object | no, default absent | the `gate decision` job's pull request half, with `checks: read` | **experimental.** a pull request head carrying a green check run of one GitHub App skips `make harness` and `make all`; exactly `app_id` and `check`, any other key refused: § Trusting a gate already run on the head |
+| `gate.skip_when_checked_by.app_id` | integer | yes, with the object | the verdict's `VERDICT_APP_ID` | the GitHub App's numeric id, from 1 to 2147483647 (`MAX_APP_ID`); never a boolean, a float, a string or the app's name |
+| `gate.skip_when_checked_by.check` | string | yes, with the object | the verdict's `VERDICT_APP_CHECK` | the name of the check run that app posts on a head: `CHECK_NAME_RE`, a letter or digit then letters, digits, spaces and `._/()-`, at most `MAX_CHECK_NAME_LENGTH` (100) characters, no trailing space |
+| `gate.skip_when_attested` | boolean | no, default `false` | the same job, with `statuses: read` and `VERDICT_ATTEST` | **experimental.** a head carrying the status `skeleton/local-gate`, posted by a developer who can write, skips the same two jobs. Refused without `skip_draft_gate`: § Trusting a gate already run on the head |
+| `gate.route_harness` | boolean | no, default `false` | a router step, `fetch-depth: 2` and the `if` of the install and run steps of the `harness` job, and a `make harness-docs` step | a change touching no harness input runs the doc checks when it changes a doc and nothing otherwise; any doubt runs the whole harness: § Routing the harness |
+| `gate.harness_inputs` | list of globs | no, default `[]` | the verdict's `VERDICT_EXTRA_INPUTS`, and the classifier's reading of `project.json` | paths that count as harness inputs besides the defaults; at most `MAX_HARNESS_INPUTS` (32), the `skip_paths` grammar with protected roots accepted, no repeats; refused when none of `route_harness`, `skip_when_checked_by` and `skip_when_attested` is set: § Routing the harness |
 | `toolchain` | object | yes | — | holds `profiles` and nothing else |
 | `toolchain.profiles` | object | yes | — | steps per profile; the keys are `PROFILES` and the profiles shards name, and `final`, `fallback`, `implementer`, `opencode` or `referee` is refused by name (`RETIRED_PROFILES`) |
 | `toolchain.profiles.base` | list of steps | yes (may be `[]`) | `gate.yml`'s `gate` job | installs what the gate needs, ahead of `gate`'s own steps. Its steps, like `gate`'s, are skipped until the gate is filled (`ROLE_IF`, keyed by role) |
@@ -217,7 +226,10 @@ the key existed, and so does every project naming none.
 Every push to a pull request runs the whole gate, drafts included, and a run
 the next push supersedes runs to its end. Two switches in the `gate` block cut
 that, and `skip_paths` (§ Skipping `make all` on listed paths) cuts a pull
-request that changes only listed files. Each is off unless the project turns it
+request that changes only listed files. Further keys skip work a proof already
+covers (§ Skipping a tree already tested on main, § Trusting a gate already run
+on the head, § Routing the harness) or turn off a job the project runs elsewhere
+(§ Jobs a project does not run in CI). Each is off unless the project turns it
 on, and each is rendered into `gate.yml` by `make skeleton-render`
 (`.skeleton/render_gate.py` owns every shape, and `.github/scripts/workflows.test.sh` accepts exactly them, only in
 a project whose `project.json` asks for them).
@@ -244,8 +256,13 @@ the legs as cancelled, a failure, on that superseded commit only.
 ready_for_review]` under `pull_request`, and one job-level `if: github.event_name
 != 'pull_request' || github.event.pull_request.draft != true` on the job that
 runs `make all`, or on each `gate-shard` leg, and the same `if` on the
-`harness` job, and on no other job: `action pins` and `flake check` run on a
-draft as on anything else.
+`harness`, `action pins` and `flake check` jobs (the last only while rendered),
+and on no other job: `gate decision` and `tested tree` carry conditions of their
+own.
+
+- **`action pins` and `flake check` skip on a draft too**: neither hands anything
+  to another job, so each carries the same `if` alone and runs again at
+  `ready_for_review`. The residuals below hold for them as for the other two.
 
 - **`make harness` skips with `make all`, never alone.** The `make all` job
   hands the guard suites to the harness job (`docs/pipeline.md` § Gate), so a
@@ -267,6 +284,31 @@ draft as on anything else.
   and `make harness` report (a fork pull request's run waits for approval),
   and never re-run a run from the draft era: a re-run keeps the draft payload
   and skips both again.
+- **With both switches on, the concurrency group is split by the payload.**
+  Under `cancel_superseded_pr_runs` alone a pull request's runs share
+  `gate-pr-<number>`; with `skip_draft_gate` too, a run whose payload says
+  draft (it skips both jobs) could start after the `ready_for_review` run and
+  cancel it, leaving a required check green with nothing run. The renderer then
+  appends a suffix to the number, from one expression:
+  `github.event.pull_request.draft && '-draft' || github.event.action ==
+  'ready_for_review' && '-ready' || ''`. A draft-payload run is in
+  `gate-pr-<n>-draft`, a `ready_for_review` run in `gate-pr-<n>-ready`, every
+  other pull request run in plain `gate-pr-<n>`, and a newer run of the same
+  group still cancels the older. With only one switch on, the group is
+  byte-for-byte what it was; job names never change; `run-<run id>` for every
+  other event is unchanged.
+  **The price**: a push whose payload already says ready no longer cancels a
+  `ready_for_review` run in progress, so a second full run happens when that
+  push lands while the first runs.
+  **A residual it does not solve**: a reader that keeps only the highest
+  check-run id per check name (a consumer's merge queue does; whether GitHub's
+  own required-check evaluation does too is not verified here) can still read
+  the `skipped` of a draft-era run that started after an earlier real run over
+  that real run. It exists with `skip_draft_gate` alone too. A push to a draft
+  followed seconds later by "Ready for review" is exactly the sequence that
+  triggers it: mark a pull request ready only once the draft-era run of its
+  last push has appeared (or finished), and never re-run a run from the draft
+  era.
 - **The sharded aggregator** (still named `make all`, the one required check)
   runs under `always()` either way. It reads the legs' result and a draft flag,
   `${{ github.event_name == 'pull_request' && github.event.pull_request.draft
@@ -276,8 +318,8 @@ draft as on anything else.
   skipped on a pull request that is no draft — fails. The legs share one `if`,
   so on a draft they are all skipped, and only there.
 - **Maestro drafts pull requests** in some outcomes (`docs/maestro.md`); with
-  this switch on, CI runs neither `make all` nor `make harness` on them until
-  they are marked ready.
+  this switch on, CI runs none of `make all`, `make harness`, `action pins` and
+  `flake check` on them until they are marked ready.
   Maestro's own gate runs the same `make all` before it publishes either way.
 
 #### Skipping `make all` on listed paths
@@ -366,6 +408,251 @@ paths, so moving a file from `src/` into `docs/` runs the gate.
   parses, a config kept under `docs/`) does not belong in the list.
 - **With shards**, every leg makes the same decision on the same merge commit,
   so all skip or all run, and the aggregator sees `success` either way.
+
+#### Skipping a tree already tested on main
+
+**`skip_tested_tree`** lets the push that merges a pull request skip the run
+that would only repeat the pull request's own: the merge produced the very git
+tree the pull request's run already tested. It renders two jobs and a trigger,
+and gives the `make harness`, `make all` and `action pins` jobs a second
+reading of the decision (`.github/scripts/tested-tree` is the logic, and
+`.github/scripts/tested-tree.test.sh` its suite):
+
+- **On a pull request, `tested tree` records.** The job, never a required check
+  (`continue-on-error: true`), uploads an artifact `gate-tested-<tree>-a<0|1>`
+  with a 7-day retention, named by the git tree the `make harness` job checked
+  out. It runs only when `make harness` succeeded **and ran in full** (a harness
+  cut or skipped by `route_harness` leaves no record), `action pins` succeeded
+  and the `make all` job (each `gate-shard` leg, with shards) succeeded, and
+  only after that: a "Re-run failed jobs" after a red `make all` would otherwise
+  leave this attempt's `-a1` beside the first attempt's `-a0`, and the push needs
+  exactly one record. The suffix is `a1` when `make all` itself ran, `a0` when its
+  job passed without running it (an unfilled gate).
+- **On a push, `gate decision` reads it back.** The job runs `tested-tree` on the
+  pushed commit's own checkout and skips the harness and `action pins`, and
+  `make all` when the record says `a1`, only when every condition holds: **C1**
+  a push of the default branch; **C2** exactly one commit on the previous tip
+  (`github.event.before` is its first parent), changing at least one file and
+  none of `gate.yml`, `tested-tree` and `.skeleton/project.json`; **C3** exactly
+  one pull request for the commit, merged as this very commit, from this
+  repository, into the default branch; **C4** the newest `pull_request` run of
+  `gate.yml` on that pull request's head, from this repository, completed green
+  (a red re-run after an older green one, or a newer run still in progress, is
+  the full run); **C5** in one of the green runs (at most 5 are searched), exactly
+  one `gate-tested-*` artifact, not expired, named for the pushed tree. Anything
+  else, an API error or an invalid value included, is the full run, and the script
+  never fails its job.
+- **`schedule`** is the nightly (`23 4 * * *`), the catch-up of the skip: a full
+  run of the default branch once the skip is live, nothing at all while it is not
+  (below). A project without `skip_tested_tree` has no `schedule` trigger.
+
+**Every job that needs `decide` opens its `if` with `always()`**, then the draft
+term under `skip_draft_gate`, then `needs.decide.outputs.<skip> != 'true'`. A
+`needs` job with an `if` that holds no status function gets an implicit
+`success()`, so a decision that failed or was skipped would leave the heavy job
+skipped, which a required check reads as passing; `always()` runs the job
+instead, and only an output of exactly `true` skips it. It is `always()`, never
+`!cancelled()`: a cancelled `decide` must not skip a required job either.
+`workflows.test.sh` refuses `!cancelled()` and a missing `always()` on those jobs.
+**The price**: a run superseded while `decide` runs still starts its heavy jobs,
+which `always()` cannot tell from a live run; and what a heavy job whose steps
+are all skipped concludes in a cancelled run (cancelled, or success) is not
+verified. The sharded aggregator reads the decision's `skip_make_all` output as
+exactly `true` beside the draft flag, and passes a skip of the legs only on one
+of the two.
+
+**The repository variable `SKELETON_SKIP_TESTED_TREE`** decides whether any of
+it skips, and a pull request cannot change a repository variable:
+
+- exactly `true`: **live**. A push the script proves skips, and the nightly is a
+  full run;
+- absent or empty: **shadow**. The script decides, writes "would skip" with its
+  reason to the job summary and skips nothing; the nightly idles (it skips
+  everything, so only `gate decision` bills);
+- any other value: **off**. Nothing is computed, and the nightly idles.
+
+The skeleton's own `project.json` turns `skip_tested_tree` on, and that file is
+the seed of every template copy, so a new project is in shadow until its owner sets
+the variable. Set it by hand, in the repository's Settings, after two or three
+days of shadow in which no "would skip" sat on a push whose full run was red.
+
+**One CI run per landed tree, kept on purpose.** A pull request whose harness
+a verdict skipped (§ Trusting a gate already run on the head) or routing cut
+leaves no record, so its push runs everything: every tree that lands has at
+least one CI run on the project's runner, on the pull request or on the push.
+Stacking the two, so that a verdict-gated tree has no CI run at all, would need
+the recorder to accept the verdict as a source; this skeleton does not.
+**With `skip_make_all_job` the recorder waits for no `make all` result**: that
+job is rendered skipped and never runs, so the recorder drops it from its `needs`
+and its `if`, and always records `-a0` (the harness and the action pins were
+tested, `make all` was not): the push skips the harness and the pins, and the
+`make all` job, off anyway, stays off.
+
+**Residuals.**
+
+- **Provenance.** The artifact's run is selected by the head SHA and the
+  workflow path, and nothing binds that run to the pull request that merged.
+  A user with write access can open a second pull request with the same head
+  into a base branch they control and have that run upload a forged
+  `gate-tested-<tree>-a1` artifact, so the push of the real merge could skip.
+  GitHub lists only open pull requests in a run's `pull_requests`, so after the
+  merge the run cannot be bound to the merged pull request that way (a binding
+  through that field was tried and refuses every honest push). It is accepted at
+  the write-access trust level the local attestation has, and the feature is
+  shadow by default. A binding of the run to the pull request that survives the
+  merge is future work.
+- **Two copies of the mechanism.** The push half runs the pushed commit's own
+  `tested-tree`, so C2 refuses a commit that changes the mechanism, judged by
+  that same commit; the pull request half (`gate-verdict`, the router) reads the
+  base commit's scripts. A hostile pull request's own `gate.yml` is review's job,
+  as for every required job.
+- **`schedule` lives in the workflow that carries the required checks.** GitHub
+  disables the scheduled workflows of a public repository after 60 days without
+  repository activity; whether that disables `gate.yml` as a whole is not
+  verified, so check it at the first canary.
+- **`gate decision` bills about one minute a run it executes**, which is net
+  negative on a repository with little traffic; and while the skip is in shadow
+  it costs a new project about two billed minutes per merge (`gate decision` on
+  the push, `tested tree` on the pull request).
+- **The rendered header comment** of `gate.yml` is static template text and
+  still says pull requests and pushes only, and two switches: kept so that a
+  project that sets none keeps its bytes. This section is the reference.
+- **In this repository** every added path counts as a harness input: a suite
+  adds an untracked file no manifest entry covers (`sync.test.sh`), and another
+  reads any `**/.githooks/pre-commit.local`. That is harmless while this
+  skeleton keeps `route_harness`, `skip_when_checked_by` and `skip_when_attested`
+  off, and a retired owned doc added back later would route `docs`.
+
+#### Trusting a gate already run on the head
+
+**EXPERIMENTAL.** `skip_when_checked_by` and `skip_when_attested` rest on GitHub
+API behaviour read from its documentation and not yet observed: the test merge
+commit's parents, the compare file cap, check runs that list re-runs with their
+app id, statuses newest first with their creator, and the permission endpoint under
+the job token. Each acceptance and each refusal stays unvalidated until a
+downstream canary has seen it on real GitHub; treat both as unproven before
+turning one on.
+
+A pull request whose head already carries a proof that `make all` passed on it
+may skip its own `make harness` and `make all`. Two sources, each its own key,
+either or both, read by `.github/scripts/gate-verdict` in the `gate decision` job
+(a script a project's own workflow may run too; its header is the contract, and
+`.github/scripts/gate-verdict.test.sh` its suite):
+
+- **(a) `skip_when_checked_by`**: a GitHub App's check run, `{"app_id": <int>,
+  "check": "<name>"}`. The check run of that name from that app is green on the head.
+- **(b) `skip_when_attested`**: the commit status `skeleton/local-gate`, which
+  `.github/scripts/gate-attest post` writes after a developer's `make all` passed
+  on exactly that tree. It needs `skip_draft_gate`: the status is posted after
+  the push, so only the run that marking the pull request ready starts can read
+  it, and a draft run would already have run everything.
+
+**The verdict is `gated=true` only when all of it holds**, and any doubt is the
+full run: a pull request into the default branch from this repository (a fork is
+refused); the test merge commit has exactly two parents, the second the head and
+the first `github.event.pull_request.base.sha`, which the job passes as
+`VERDICT_BASE_SHA` and checks out its scripts at (never the moving default
+branch, which a merge in between would change); the compare of that base with the
+head is `ahead`, not behind, and lists 1 to 299 files (GitHub lists at most 300
+with no truncation flag, so 300 is read as truncated); every name is printable
+ASCII and `harness-inputs` finds none of them a harness input (§ Routing the
+harness: the list is the same, plus `harness_inputs`); and a source holds.
+
+**A source answers green, absent or red.** Absent means no matching record at
+all: no check run of that name from that app, no status of that context. Red is a
+matching record that is not green: a failure, in progress, neutral, on another
+sha, an unreadable answer or an API error, or an attestation whose creator is a
+bot or lacks permission (below). **Both sources are read, and one red vetoes the
+other's green**: with both set, one red makes the whole verdict `gated=false`
+even if the other is green, only an absent source falls through to the other, and
+two absent sources are refused. With one source configured the verdict is that
+source's alone. The jobs skip on an exact `gated=true` only (`skip_harness` and
+`skip_make_all`); `action pins` is skipped by `skip_tested_tree` alone, never by a
+verdict.
+
+**An attestation's creator must be able to write.** Its creator is a user login
+(a bot is refused) and `GET collaborators/<login>/permission` answers with
+`.permission` `admin` or `write` (GitHub maps `maintain` to `write` and `triage`
+to `read`). The role name never decides, since a custom role can carry any name;
+it is printed for diagnostics only, and a 403 or 404 there is red.
+
+**What a local attestation is not.** `gate-attest` records, under the common git
+dir, the tree a whole `make all` passed on, and `post` publishes it for a commit
+whose tree is the same. It does not see: ignored files and the targets of
+symlinks that point outside the repository; case-only renames on a
+case-insensitive filesystem; `core.fileMode=false`; clean filters; and
+environment variables (`COVERAGE_MIN=0 make all`, a `?=` knob, tool environment
+such as `PYTEST_ADDOPTS`). Only a command-line variable, `-i` and a
+command-line or `-e` `PARALLEL` are detected, by `ATTEST_WHOLE_GATE` in
+`skeleton.mk`, and `begin` and `record` then record nothing. A worktree whose
+index view could lie (assume-unchanged or skip-worktree entries, sparse
+checkout, `core.ignoreStat`, a gitlink) is refused. A Mac arm64 attestation is
+not a CI amd64 run: the push always runs CI unless `skip_tested_tree` proves a CI
+run of this tree. A local attestation is trusted at write-access level: anyone
+who can push can post the status, so the trust is the permission check above and
+no more. A verdict from an app is as strong as that app's gate configuration
+(`docs/maestro.md` § Skipping CI on what Maestro's gate already passed).
+
+#### Jobs a project does not run in CI
+
+**`skip_make_all_job`** is for a project that runs `make all` outside GitHub
+Actions. The job (`gate`, or every `gate-shard` leg) stays in `gate.yml` under
+`if: ${{ false }}` and a comment: a job that is not rendered leaves a required
+`make all` pending forever, a job skipped at job level reports `skipped`, which
+a required check reads as passing and which bills nothing. It is refused beside
+`shards`, a non-empty `gate.skip_paths` and a non-empty `gate.cache`, each of
+which shapes a job this switch never runs, and `make doctor` no longer says a
+toolchain is missing for a job that never runs. Never turn it on in a seed: this
+skeleton's own `project.json` is copied into every project, and on, a new project's
+`make all` would stay off even after it fills its placeholders.
+
+**`skip_flake_check_job`** omits the `flake check` job whole, with no `if: false`
+left behind: it is never a required check, and a kept skipped job would be noise.
+
+#### Routing the harness
+
+**`route_harness`** lets a change that touches no harness input run less of
+`make harness`. A step at the top of the harness job, `fetch-depth: 2`, reads
+`.github/scripts/harness-route` and `harness-inputs`, the manifest and
+`project.json` from `HEAD^1` (the base tip, or the pushed commit's parent), never
+from the change itself, and prints a scope. Only a pull request into the default
+branch, or a push of exactly one commit (`github.event.before` is `HEAD^1`), is
+routed; any other event, any doubt, any entry that is not a plain add or modify, a
+symlink, a gitlink, or a classifier that fails to run is `full`.
+
+- `full`: the whole harness, the install step included.
+- `docs`: an `.md` file changed and no input did, and the harness job runs
+  `make harness-docs` (the doc-link check and `docs-check`) after the install.
+- `none`: no input and no doc, and the job installs and runs nothing; it still
+  reports success, so the required `make harness` is green.
+
+**The input list is `harness-inputs`'s, one derivation for the router and the
+verdict** (`python3 -I .github/scripts/harness-inputs list` prints it): every
+manifest entry of any kind; the `.github`, `.claude`, `.githooks`, `.codex`,
+`.agents` and `.skeleton` trees; `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
+`.maestro.yml` and `.gitmodules` at the root; any `*.py` at the root (a planted
+`json.py` shadows a module for the harness's non-isolated Python); a `Makefile`,
+`GNUmakefile`, `makefile` or `.gitattributes` at any depth (an eol rule rewrites
+every harness file); and any `*.mk`, `*.tf` or `*.tf.json`, since
+`allowlist-reach --check` reads every `*.tf`, nested repositories included. A path
+outside printable ASCII or not normalised is an input. Matching is ASCII
+case-folded. `gate.harness_inputs` adds to it: at most 32 globs in the
+`skip_paths` grammar (a literal first segment, anchored, no repeat), protected
+roots accepted since each is an input already, and refused when none of
+`route_harness`, `skip_when_checked_by` and `skip_when_attested` is set, as
+nothing would read it. An extra, from `project.json` or the verdict's
+`VERDICT_EXTRA_INPUTS`, is validated like `skip_paths`, and an invalid one, or an
+empty list of paths on stdin, makes the classifier exit 2, which every caller
+reads as an input.
+
+**Residuals.** The input list misses a file the `Makefile` includes under a name
+other than `*.mk`, and a project suite that reads application files the project
+has not declared in `gate.harness_inputs`: declare them, or leave `route_harness`
+off. A project whose `Makefile` does not include `skeleton.mk` has no `harness-docs`
+target and must add one itself before turning `route_harness` on, or a `docs` scope
+fails. Environment drift (a floating runner image, an unpinned PyYAML) surfaces
+only at the next full harness, and with no `skip_tested_tree` nightly there is none
+of its own.
 
 ### Restoring a toolchain cache in the gate
 
@@ -654,6 +941,8 @@ It rewrites `.github/workflows/gate.yml` in full, from the template in
 `.skeleton/templates/` and this file. A hand edit of it is lost the next time it
 runs, and fails `make harness` until then. The change goes in `project.json`,
 followed by `make skeleton-render`, and the two files are committed together.
+A project whose `Makefile` does not include `skeleton.mk` has no
+`skeleton-render` target of its own: run `make -f skeleton.mk skeleton-render`.
 
 ## A database for the gate
 

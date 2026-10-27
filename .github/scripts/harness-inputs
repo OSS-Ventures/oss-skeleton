@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""harness-inputs: which changed paths are harness inputs, one derivation for every caller.
+
+    harness-inputs classify [--root DIR] [--extra "<glob> ..."]   NUL-separated paths on stdin
+    harness-inputs list     [--root DIR] [--extra "<glob> ..."]   the effective patterns
+
+classify exits 0 when no path is an input (nothing printed), 1 when at least one is (one line per input
+path: `input<TAB><why><TAB><path, repr-quoted>`), 2 when it cannot classify (a missing or unreadable
+manifest or project.json, an invalid gate.harness_inputs or --extra, an unreadable or EMPTY stdin list). A caller treats
+2 as 1: this is a security-relevant classifier and it fails closed. list prints `<source><TAB><pattern>`.
+
+An input is a path that
+  - holds a byte outside printable ASCII (0x20-0x7e), is empty, is absolute, or is unnormalised: a segment
+    that is empty, `.` or `..` (so `./x`, `a//b` and a trailing `/` are inputs);
+  - matches a manifest entry of any kind in <root>/.skeleton/manifest (render_features.matches: a trailing
+    `/` is a prefix, anything else an fnmatch over the whole path);
+  - is one of the fixed defaults: the .github, .claude, .githooks, .codex, .agents and .skeleton trees,
+    AGENTS.md, CLAUDE.md, GEMINI.md, .maestro.yml and .gitmodules at the root, any *.py at the root (a planted
+    json.py shadows a module for the harness's non-isolated Python), a Makefile, GNUmakefile, makefile or
+    .gitattributes at any depth (an eol rule rewrites every harness file), and any *.mk, *.tf or *.tf.json
+    (allowlist-reach --check reads every *.tf);
+  - matches gate.harness_inputs of <root>/.skeleton/project.json or an --extra glob, in the skip_paths
+    grammar of _validate_skip_glob (.skeleton/render_gate.py): a literal first segment, no empty, `.` or `..`
+    segment (so no leading or trailing `/`), `**` only as a whole segment and never twice in a row, `*`
+    within one segment, a character outside [A-Za-z0-9_.*-] refused; an invalid glob exits 2. The glob is
+    case-folded like the path.
+Matching is ASCII case-folded, path against pattern. --root defaults to the repository holding this script.
+"""
+import fnmatch
+import json
+import os
+import re
+import sys
+
+EXIT_NONE, EXIT_INPUT, EXIT_CANNOT = 0, 1, 2
+PREFIXES = (".github/", ".claude/", ".githooks/", ".codex/", ".agents/", ".skeleton/")
+ROOT_FILES = ("agents.md", "claude.md", "gemini.md", ".maestro.yml", ".gitmodules")
+BASENAMES = ("makefile", "gnumakefile", ".gitattributes")
+ROOT_SUFFIXES = (".py",)
+DOUBLE_STAR = "**"
+BAD_SEGMENTS = ("", ".", "..")
+SUFFIXES = (".mk", ".tf", ".tf.json")
+SEGMENT_CHARS = re.compile(r"[A-Za-z0-9_.*-]*\Z")
+MAX_EXTRAS = 256
+
+
+class CannotClassify(Exception):
+    pass
+
+
+def fold(text):
+    """ASCII case folding only: a byte above 0x7f never folds onto an ASCII letter here."""
+    return text.translate({c: c + 32 for c in range(ord("A"), ord("Z") + 1)})
+
+
+def glob_regex(glob):
+    """The case-folded regex for one extra glob, or None when _validate_skip_glob would refuse it."""
+    if not glob or not glob.isascii() or not glob.isprintable() or any(c.isspace() for c in glob):
+        return None
+    glob = fold(glob)
+    segments = glob.split("/")
+    if any(segment in BAD_SEGMENTS for segment in segments) or "*" in segments[0]:
+        return None
+    if any(DOUBLE_STAR in segment and segment != DOUBLE_STAR for segment in segments):
+        return None
+    if any(a == b == DOUBLE_STAR for a, b in zip(segments, segments[1:])):
+        return None
+    regex = "^"
+    for index, segment in enumerate(segments):
+        last = index == len(segments) - 1
+        if segment == DOUBLE_STAR:
+            regex += "/.*" if last else "(/.*)?"
+            continue
+        if not SEGMENT_CHARS.match(segment):
+            return None
+        regex += ("" if index == 0 else "/") + "".join("[^/]*" if c == "*" else re.escape(c) for c in segment)
+    return regex + "$"
+
+
+def read_manifest(root):
+    path = os.path.join(root, ".skeleton", "manifest")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise CannotClassify("manifest unreadable: %s" % error)
+    patterns = []
+    for number, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split()
+        if len(fields) != 2:
+            raise CannotClassify("manifest line %d is not `<kind> <path>`" % number)
+        patterns.append(fields[1])
+    return patterns
+
+
+def read_project_extras(root):
+    path = os.path.join(root, ".skeleton", "project.json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            config = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise CannotClassify("project.json unreadable: %s" % error)
+    if not isinstance(config, dict):
+        raise CannotClassify("project.json is not an object")
+    gate = config.get("gate", {})
+    if not isinstance(gate, dict):
+        raise CannotClassify("gate is not an object")
+    extras = gate.get("harness_inputs", [])
+    if not isinstance(extras, list) or len(extras) > MAX_EXTRAS or not all(isinstance(g, str) for g in extras):
+        raise CannotClassify("gate.harness_inputs is not a short list of strings")
+    return extras
+
+
+def build_globs(root, extra_arg):
+    """(source, glob, regex) for every extra, refusing an unusable one."""
+    entries = [("project.json", g) for g in read_project_extras(root)]
+    entries += [("extra", g) for g in extra_arg.split()]
+    built = []
+    for source, glob in entries:
+        regex = glob_regex(glob)
+        if regex is None:
+            raise CannotClassify("unusable glob %r from %s" % (glob, source))
+        built.append((source, glob, re.compile(regex)))
+    return built
+
+
+def classify_path(path, manifest, globs):
+    """The reason `path` is an input, or None."""
+    if not path or not all(0x20 <= ord(c) <= 0x7E for c in path):
+        return "unclassifiable path (empty or outside printable ASCII)"
+    if any(segment in BAD_SEGMENTS for segment in path.split("/")):
+        return "unnormalised path"
+    low = fold(path)
+    for pattern in manifest:
+        low_pattern = fold(pattern)
+        hit = low.startswith(low_pattern) if low_pattern.endswith("/") else fnmatch.fnmatchcase(low, low_pattern)
+        if hit:
+            return "manifest %s" % pattern
+    for prefix in PREFIXES:
+        if low.startswith(prefix) or low == prefix[:-1]:
+            return "default tree %s" % prefix
+    if low in ROOT_FILES:
+        return "default root file"
+    if low.rsplit("/", 1)[-1] in BASENAMES:
+        return "default makefile"
+    for suffix in SUFFIXES:
+        if low.endswith(suffix):
+            return "default suffix %s" % suffix
+    if "/" not in low and low.endswith(ROOT_SUFFIXES):
+        return "default root python module"
+    for source, glob, regex in globs:
+        if regex.match(low):
+            return "%s %s" % (source, glob)
+    return None
+
+
+def parse_args(argv):
+    if not argv or argv[0] not in ("classify", "list"):
+        raise CannotClassify("usage: harness-inputs classify|list [--root DIR] [--extra GLOBS]")
+    root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    extra = ""
+    rest = argv[1:]
+    while rest:
+        flag = rest.pop(0)
+        if flag not in ("--root", "--extra") or not rest:
+            raise CannotClassify("bad argument %r" % flag)
+        value = rest.pop(0)
+        if flag == "--root":
+            root = value
+        else:
+            extra = (extra + " " + value).strip()
+    if not os.path.isdir(root):
+        raise CannotClassify("--root is not a directory")
+    return argv[0], root, extra
+
+
+def command_list(root, extra):
+    manifest = read_manifest(root)
+    globs = build_globs(root, extra)
+    rows = [("manifest", p) for p in manifest]
+    rows += [("default", p) for p in PREFIXES + ROOT_FILES]
+    rows += [("default", "*" + s) for s in ROOT_SUFFIXES]
+    rows += [("default", "**/" + b) for b in BASENAMES] + [("default", "**/*" + s) for s in SUFFIXES]
+    rows += [(source, glob) for source, glob, _ in globs]
+    for source, pattern in rows:
+        print("%s\t%s" % (source, pattern))
+    return EXIT_NONE
+
+
+def command_classify(root, extra):
+    manifest = read_manifest(root)
+    globs = build_globs(root, extra)
+    try:
+        raw = sys.stdin.buffer.read()
+    except (OSError, ValueError) as error:
+        raise CannotClassify("stdin unreadable: %s" % error)
+    paths = raw.split(b"\0")
+    if paths and paths[-1] == b"":
+        paths.pop()
+    if not paths:
+        raise CannotClassify("the path list on stdin is empty")
+    found = 0
+    for blob in paths:
+        text = blob.decode("utf-8", "surrogateescape")
+        why = classify_path(text, manifest, globs)
+        if why is not None:
+            found += 1
+            print("input\t%s\t%s" % (why, repr(text)))
+    return EXIT_INPUT if found else EXIT_NONE
+
+
+def main(argv):
+    try:
+        command, root, extra = parse_args(argv)
+        return command_list(root, extra) if command == "list" else command_classify(root, extra)
+    except CannotClassify as error:
+        sys.stderr.write("harness-inputs: %s\n" % error)
+        return EXIT_CANNOT
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

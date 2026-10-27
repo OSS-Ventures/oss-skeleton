@@ -25,6 +25,16 @@ check "SKILL.md names the three doors" bash -c 'grep -q "three doors" "$1"' _ "$
 check "SKILL.md points at the review budgets, never restates them" \
     bash -c 'grep -q "docs/standards.md. § Review budgets" "$1"' _ "$SKILL"
 
+echo "full-review: fixes go to the draft, land marks it ready"
+for f in "$SKILL" "$ADAPTER"; do
+    check "$(basename "$(dirname "$f")") says the PR stays a draft" \
+        bash -c 'tr "\n" " " < "$1" | grep -qF "stays a draft"' _ "$f"
+    check "$(basename "$(dirname "$f")") never instructs gh pr ready" \
+        bash -c '! grep -F "gh pr ready" "$1" | grep -vqE "[Nn]ever"' _ "$f"
+done
+check "SKILL.md says to open one as a draft when there is no PR" grep -qF 'open one as a draft' "$SKILL"
+check "the adapter says to open one as a draft when there is no PR" grep -qF 'open one as a draft' "$ADAPTER"
+
 echo "full-review: the project narrows the doors in § Project"
 check "the skill reads § Project's Full-review doors field" bash -c 'grep -q "Full-review doors" "$1"' _ "$SKILL"
 check "…where no door 3 closes the agent's judgement" bash -c 'grep -q "no door 3" "$1"' _ "$SKILL"

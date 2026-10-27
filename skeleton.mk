@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions catalogue-profiles
+.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-docs harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions catalogue-profiles
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -87,11 +87,22 @@ need_features = $(if $(findstring __FEATURES_ERROR__,$(SKELETON_FEATURES)),@pyth
 # need_module <slug>: a target that belongs to one module refuses while it is off.
 need_module = $(if $(call module_on,$(1)),,@printf '%s\n' 'make $@ is off here: module `$(1)` is deselected in .skeleton/project.json (docs/sync.md § Modules)' >&2; exit 1)
 
+# The gate is attested (gate-attest) only when the whole of it truly ran: the
+# project's own PARALLEL, not one overridden by the environment (-e), no variable
+# at all on the command line (MAKEOVERRIDES: `COVERAGE_MIN=0` reaches the project's
+# targets as surely as PARALLEL=), and no -i, which would let a failed target exit 0
+# (the short flags are the words of MAKEFLAGS that are neither a --long option nor a
+# VAR=value). $$PPID in both recipe lines is this make process, one run id for begin
+# and record.
+ATTEST_WHOLE_GATE = $(and $(filter file,$(origin PARALLEL)),$(if $(strip $(MAKEOVERRIDES)),,y),$(if $(findstring i,$(filter-out --% %=%,$(MAKEFLAGS))),,y))
+
 ## all: the gate — every step, in parallel where possible
 all:
 	$(need_parallel)
 	$(need_fresh)
+	@$(if $(ATTEST_WHOLE_GATE),[ ! -f .github/scripts/gate-attest ] || bash .github/scripts/gate-attest begin --run $$PPID || :,:)
 	@SKELETON_IN_GATE=1 $(MAKE) $(OUTPUT_SYNC) -j$(JOBS) $(PARALLEL)
+	@$(if $(ATTEST_WHOLE_GATE),[ ! -f .github/scripts/gate-attest ] || bash .github/scripts/gate-attest record --run $$PPID || :,:)
 	@printf '\033[32mgate: all steps passed\033[0m\n'
 
 # One shard of the gate: gate.yml's gate-shard legs each run a slice of what
@@ -298,6 +309,11 @@ HARNESS_SUITES = \
 	"bash .github/scripts/spec-check.test.sh" \
 	"bash .github/scripts/recap.test.sh" \
 	"bash .github/scripts/issue-edit.test.sh" \
+	"bash .github/scripts/tested-tree.test.sh" \
+	"bash .github/scripts/gate-verdict.test.sh" \
+	"bash .github/scripts/gate-attest.test.sh" \
+	"bash .github/scripts/harness-inputs.test.sh" \
+	"bash .github/scripts/harness-route.test.sh" \
 	"bash .claude/skills/full-review/full-review.test.sh" \
 	"bash .claude/skills/specify/specify.test.sh" \
 	"bash .claude/skills/land/land.test.sh" \
@@ -349,6 +365,13 @@ else
 	$(need_features)
 	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(HARNESS_SUITES)) || exit 1; eval "set -- $$list"; $(HARNESS_RUN) "$$@",$(HARNESS_RUN) $(HARNESS_SUITES))
 endif
+
+## harness-docs: the doc checks alone — what gate.yml's harness job runs when gate.route_harness finds
+## a change that touches no harness input but a doc (docs/sync.md)
+harness-docs:
+	$(need_features)
+	@python3 -I .github/scripts/check-doc-links.py
+	@bash .claude/bin/docs-check
 
 ## lot: an isolated worktree for one lot — name=<slug> n=<1..9> [base=HEAD]
 ## (AGENTS.md pipeline step 1; .claude/bin/lot does the work)

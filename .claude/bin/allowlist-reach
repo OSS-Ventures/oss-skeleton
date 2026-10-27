@@ -144,6 +144,12 @@ PSEUDO_PATH = re.compile(r"/(dev|proc)/")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 GLOB = re.compile(r"[*?\[]")
 SHELL_SYNTAX = re.compile(r"[!{}()<>&;|]|\d+[<>]")
+# The whole rule text, before shlex splits it: a newline, backtick or $ is shell too.
+RAW_SYNTAX = re.compile(r"[!{}()<>&;|`$\n]|\d+[<>]")
+def is_assignment(word):
+    """A word that is entirely a plain NAME=value: no shell syntax, $ or backtick in it."""
+    word = bare(word)
+    return bool(ASSIGNMENT.match(word)) and not RAW_SYNTAX.search(word)
 def bare(word):
     return word[:-2] if word.endswith(":*") else word
 def fixed_script(word):
@@ -156,14 +162,16 @@ def program_reach(words, claude):
     """Why a grant whose words are <words> reaches every program, or None: a wildcard or
     shell syntax first program word (Claude), or a command runner not running a fixed script."""
     i = 0
-    while i < len(words) and ASSIGNMENT.match(words[i]):
+    while i < len(words) and is_assignment(words[i]):
         i += 1
     if i >= len(words):
-        return None
+        return "every program, a rule of assignments only" if claude else None
     word = bare(words[i])
+    if claude and not word:
+        return "every program, a rule with an empty program word"
     if claude and GLOB.search(word):
         return "every program through %r, a wildcard first word" % word
-    if claude and SHELL_SYNTAX.match(word):
+    if claude and SHELL_SYNTAX.search(word):
         return "every program through %r, shell syntax whose matching is not modelled" % word
     name = word.rsplit("/", 1)[-1].lower()
     if name in SHELLS and i + 1 < len(words) and fixed_script(words[i + 1]):
@@ -190,6 +198,8 @@ def candidates(modes):
             for text, argv in spellings for w in WRAPPERS for m in modes]
 
 def claude_reach(rule):
+    if RAW_SYNTAX.search(rule):
+        return "the rule %r, which contains shell syntax whose matching is not modelled" % rule
     try:
         tokens = shlex.split(rule)
     except ValueError:

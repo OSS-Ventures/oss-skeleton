@@ -36,6 +36,7 @@ on:
     # oss-skeleton:insert pull-request-types
   push:
     branches: [main]
+  # oss-skeleton:insert schedule-trigger
 
 # No `concurrency:` unless the project sets `cancel_superseded_pr_runs`. A
 # group keeps at most one pending run and cancels any other pending one
@@ -53,14 +54,18 @@ on:
 # commit: a moving tag is code this run would execute holding the token,
 # chosen by whoever moves the tag.
 jobs:
+  # oss-skeleton:insert decide-job
   harness:
     name: make harness
-    # oss-skeleton:insert harness-draft-skip
+    # oss-skeleton:insert harness-head
     # oss-skeleton:insert runs-on
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # oss-skeleton:insert harness-fetch-depth
+      # oss-skeleton:insert harness-tree
+      # oss-skeleton:insert harness-route
       # `make harness` reads YAML (the write boundary, the workflow suites) with
       # PyYAML, which is not in the standard library and is not something this
       # repo can assume a runner image ships. The suite fails closed without it, so the install is what
@@ -75,7 +80,11 @@ jobs:
           python3 -m pip install --quiet --disable-pip-version-check --target "$RUNNER_TEMP/harness-ruff" ruff==0.17.0
           echo "HARNESS_RUFF=$RUNNER_TEMP/harness-ruff/bin/ruff" >> "$GITHUB_ENV"
         working-directory: ${{ runner.temp }}
+        # oss-skeleton:insert harness-install-if
       - run: make harness
+        # oss-skeleton:insert harness-run-if
+      # oss-skeleton:insert harness-full
+      # oss-skeleton:insert harness-docs
 
   # oss-skeleton:insert gate-head
     # oss-skeleton:insert runs-on
@@ -113,44 +122,11 @@ jobs:
       # or named in PARALLEL, does not run it twice here (skeleton.mk), and
       # this job installs nothing for it (no PyYAML, no ruff).
       # oss-skeleton:insert gate-run
+      # oss-skeleton:insert gate-ran
       # oss-skeleton:insert gate-cache-save
   # oss-skeleton:insert gate-aggregate
 
-  # The tests a pull request adds or changes, re-run SKELETON_FLAKE_RUNS times (`make
-  # flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs
-  # is caught before it reaches main. Pull requests only, and never a required
-  # check. One job whatever the gate's shards: it runs only the changed tests.
-  # fetch-depth 2 holds the merge commit GitHub tests and its first parent, the
-  # base branch's tip, so HEAD^1 is the pull request's base. No token: it is no
-  # verdict job, so a project installing private packages skips it.
-  flake-check:
-    name: flake check
-    if: github.event_name == 'pull_request'
-    # oss-skeleton:insert runs-on
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - id: targets
-        name: Is the flake check filled in?
-        run: |
-          # `make flake-ready` says whether the project's `test-changed` is filled
-          # in; a project synced before it existed has none, and skips here. A
-          # project installing private packages skips too: this job never holds
-          # the token, so its install could only fail.
-          not_ready=
-          # oss-skeleton:insert flake-packages-skip
-          if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then
-            echo "filled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "filled=false" >> "$GITHUB_OUTPUT"
-            echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
-          fi
-      # oss-skeleton:insert toolchain-flake
-      - if: steps.targets.outputs.filled == 'true'
-        run: make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"
-
+  # oss-skeleton:insert flake-check-job
   # Every third-party action is pinned to a commit SHA, and the `# <tag>`
   # comment beside it must resolve to that SHA — a comment nobody checks is
   # decoration, and an attacker SHA beside a reassuring `# v7.0.1` reads as
@@ -166,6 +142,7 @@ jobs:
   # so a change to .github/scripts/ is trusted only through review.
   action-pins:
     name: action pins
+    # oss-skeleton:insert pins-head
     # oss-skeleton:insert runs-on
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,3 +152,4 @@ jobs:
       - run: bash .github/scripts/verify-action-pins.sh --require-resolution
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # oss-skeleton:insert tested-tree-job

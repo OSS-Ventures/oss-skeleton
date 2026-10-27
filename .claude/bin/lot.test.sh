@@ -316,6 +316,32 @@ check "lot index refuses a path that is not a directory" '[ "$RC" -ne 0 ]'
 mkdir -p "$REPO/worktrees/rev/sub"
 PATH="$CG_PATH" run index "$REPO/worktrees/rev/sub"
 check "lot index refuses a directory that is not a working tree's root" '[ "$RC" -ne 0 ] && [ ! -e "$REPO/worktrees/rev/sub/.codegraph" ]'
+# A working tree of another repository is no lot of this one: nothing runs, no lock is left.
+MAIN_REPO="$REPO"; new_repo cgother; OTHER_REPO="$REPO"; REPO="$MAIN_REPO"
+mkdir -p "$OTHER_REPO/.codegraph"; : >"$OTHER_REPO/.codegraph/codegraph.db"; cg_reset
+for verb in index sync; do
+    PATH="$CG_PATH" run "$verb" "$OTHER_REPO"
+    check "lot $verb refuses a working tree of another repository, running nothing" \
+        '[ "$RC" -ne 0 ] && grep -qF "another repository" <<<"$OUT" && [ -z "$(cg_log)" ] && [ ! -e "$REPO/.git/codegraph-index.lock" ]'
+done
+cg_reset
+for verb in index sync; do
+    OUT=$(cd "$REPO" && GIT_DIR="$REPO/.git" PATH="$CG_PATH" bash "$LOT" "$verb" "$OTHER_REPO" 2>&1); RC=$?
+    check "an exported GIT_DIR does not let lot $verb take another repository's tree" \
+        '[ "$RC" -ne 0 ] && grep -qF "another repository" <<<"$OUT" && [ -z "$(cg_log)" ]'
+done
+cg_reset
+for verb in index sync; do
+    OUT=$(cd "$REPO" && GIT_COMMON_DIR="$REPO/.git" PATH="$CG_PATH" bash "$LOT" "$verb" "$OTHER_REPO" 2>&1); RC=$?
+    check "an exported GIT_COMMON_DIR does not let lot $verb take another repository's tree" \
+        '[ "$RC" -ne 0 ] && grep -qF "another repository" <<<"$OUT" && [ -z "$(cg_log)" ]'
+done
+git -C "$REPO" worktree add -q --detach "$REPO/worktrees/gd" HEAD; cg_reset
+OUT=$(cd "$REPO" && GIT_DIR="$REPO/.git" PATH="$CG_PATH" bash "$LOT" index "$REPO/worktrees/gd" 2>&1); RC=$?
+check "  …and with GIT_DIR exported lot index still accepts a worktree of this repository" '[ "$RC" -eq 0 ] && grep -qxF "init -y $REPO/worktrees/gd" <<<"$(cg_log)"'
+cg_reset
+PATH="$CG_PATH" run index "$REPO"
+check "lot index still accepts the main clone itself" '[ "$RC" -eq 0 ] && grep -qxF "init -y $REPO" <<<"$(cg_log)"'
 cg_reset
 PATH="$CG_PATH" run sync "$REPO/worktrees/rev"
 check "lot sync refreshes an indexed tree" '[ "$RC" -eq 0 ] && grep -qxF "sync -q $REPO/worktrees/rev" <<<"$(cg_log)"'

@@ -50,6 +50,12 @@ GATE_SWITCHES = (CANCEL_SUPERSEDED, SKIP_DRAFT)
 CONCURRENCY_GROUP = ("${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number)"
                      " || format('run-{0}', github.run_id) }}")
 CONCURRENCY_CANCEL = "${{ github.event_name == 'pull_request' }}"
+# With skip_draft_gate on too, a run whose payload says draft (it skips both jobs) must not cancel the
+# `ready_for_review` run, nor a push whose payload already says ready: three groups, the suffix after the number.
+CONCURRENCY_GROUP_SPLIT = (
+    "${{ github.event_name == 'pull_request' && format('gate-pr-{0}{1}', github.event.pull_request.number,"
+    " github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || '')"
+    " || format('run-{0}', github.run_id) }}")
 # skip_draft_gate: the job-level `if` of the jobs that run `make all` and of the harness job, and the pull request
 # types that bring a draft back when it is marked ready — without `ready_for_review` a job skipped on a draft stays
 # skipped, which a required check reads as green.
@@ -62,7 +68,17 @@ PULL_REQUEST_TYPES = ("opened", "synchronize", "reopened", "ready_for_review")
 SKIP_PATHS = "skip_paths"
 # cache: the restore-only toolchain caches, validated and rendered by render_cache.py, which needs `shards`.
 GATE_CACHE = "cache"
-GATE_KEYS = GATE_SWITCHES + (SKIP_PATHS, GATE_CACHE)
+# The proof switches (render_proof.py validates the rest of them and renders their shapes): each `false`, absent
+# or empty when the project sets none, so a project that sets none keeps its bytes.
+SKIP_TESTED_TREE = "skip_tested_tree"
+SKIP_MAKE_ALL_JOB = "skip_make_all_job"
+SKIP_FLAKE_CHECK_JOB = "skip_flake_check_job"
+SKIP_WHEN_ATTESTED = "skip_when_attested"
+ROUTE_HARNESS = "route_harness"
+PROOF_SWITCHES = (SKIP_TESTED_TREE, SKIP_MAKE_ALL_JOB, SKIP_FLAKE_CHECK_JOB, SKIP_WHEN_ATTESTED, ROUTE_HARNESS)
+SKIP_WHEN_CHECKED_BY = "skip_when_checked_by"
+HARNESS_INPUTS = "harness_inputs"
+GATE_KEYS = GATE_SWITCHES + PROOF_SWITCHES + (SKIP_PATHS, GATE_CACHE, SKIP_WHEN_CHECKED_BY, HARNESS_INPUTS)
 MAX_SKIP_PATHS = 32
 MAX_SKIP_PATH_LENGTH = 128
 SKIP_GLOB_CHAR_RE = re.compile(r"[A-Za-z0-9._*/-]")
@@ -303,7 +319,9 @@ def _refuse_protected(segments, path, where):
                                "runs" % segment)
 
 
-def _validate_skip_glob(glob, path, where):
+def _validate_skip_glob(glob, path, where, protected=True):
+    """One glob of the skip_paths grammar; `protected` False accepts a path that always runs the gate, for a list
+    (gate.harness_inputs) that only ever adds to what does."""
     if not isinstance(glob, str):
         _fail(path, where, "must be a string")
     if not glob:
@@ -328,7 +346,8 @@ def _validate_skip_glob(glob, path, where):
                            "glob could match a path that always runs the gate")
     if any(a == b == DOUBLE_STAR for a, b in zip(segments, segments[1:])):
         _fail(path, where, "repeats `**`")
-    _refuse_protected(segments, path, where)
+    if protected:
+        _refuse_protected(segments, path, where)
     return glob
 
 
@@ -348,24 +367,39 @@ def validate_skip_paths(globs, path):
 
 
 def validate_gate_switches(block, path):
-    """The `gate` block: GATE_SWITCHES, each `true` or `false`, an absent switch `false`; and SKIP_PATHS,
-    a list of globs, absent meaning none. GATE_CACHE is render_cache.py's to validate, once shards are known."""
+    """The `gate` block: GATE_SWITCHES and PROOF_SWITCHES, each `true` or `false`, an absent switch `false`; and
+    SKIP_PATHS, a list of globs, absent meaning none. GATE_CACHE is render_cache.py's to validate, once shards are
+    known, and SKIP_WHEN_CHECKED_BY and HARNESS_INPUTS render_proof.py's, once the cache is."""
     _require_object(block, path, GATE_BLOCK)
     _refuse_unknown(block, GATE_KEYS, path, GATE_BLOCK)
-    for key in GATE_SWITCHES:
+    for key in GATE_SWITCHES + PROOF_SWITCHES:
         if key in block and type(block[key]) is not bool:
             _fail(path, "%s.%s" % (GATE_BLOCK, key), "must be `true` or `false`")
     globs = validate_skip_paths(block[SKIP_PATHS], path) if SKIP_PATHS in block else ()
-    return dict({key: block.get(key, False) for key in GATE_SWITCHES}, **{SKIP_PATHS: globs, GATE_CACHE: ()})
+    return dict({key: block.get(key, False) for key in GATE_SWITCHES + PROOF_SWITCHES},
+                **{SKIP_PATHS: globs, GATE_CACHE: (), SKIP_WHEN_CHECKED_BY: None, HARNESS_INPUTS: ()})
 
 
-DEFAULT_GATE_SWITCHES = dict(dict.fromkeys(GATE_SWITCHES, False), **{SKIP_PATHS: (), GATE_CACHE: ()})
+DEFAULT_GATE_SWITCHES = dict(dict.fromkeys(GATE_SWITCHES + PROOF_SWITCHES, False),
+                             **{SKIP_PATHS: (), GATE_CACHE: (), SKIP_WHEN_CHECKED_BY: None, HARNESS_INPUTS: ()})
+
+
+def verdict_rendered(config):
+    """The gate decision's pull request half: a proof that the head already passed another gate."""
+    gate = config["gate"]
+    return gate[SKIP_WHEN_CHECKED_BY] is not None or gate[SKIP_WHEN_ATTESTED]
+
+
+def decide_rendered(config):
+    """Whether gate.yml holds the gate decision job (render_proof.py), which the heavy jobs then need."""
+    return verdict_rendered(config) or config["gate"][SKIP_TESTED_TREE]
 
 
 def gate_concurrency_lines(config):
     if not config["gate"][CANCEL_SUPERSEDED]:
         return ()
-    return ("concurrency:", "  group: " + CONCURRENCY_GROUP, "  cancel-in-progress: " + CONCURRENCY_CANCEL)
+    group = CONCURRENCY_GROUP_SPLIT if config["gate"][SKIP_DRAFT] else CONCURRENCY_GROUP
+    return ("concurrency:", "  group: " + group, "  cancel-in-progress: " + CONCURRENCY_CANCEL)
 
 
 def pull_request_types_lines(config):
@@ -406,26 +440,67 @@ def gate_skip_paths_lines(config):
     return head + tuple(("    " + line) if line else "" for line in SKIP_DECISION_SCRIPT.split("\n"))
 
 
-def _draft_skip(config):
-    """The job-level `if` of a job that runs `make all`: on the gate job, or on every gate-shard leg."""
-    return ("  if: " + DRAFT_SKIP_IF,) if config["gate"][SKIP_DRAFT] else ()
+# The decision job's outputs (render_proof.py) each heavy job reads: only an exact `true` skips it.
+SKIP_HARNESS_OUTPUT = "skip_harness"
+SKIP_MAKE_ALL_OUTPUT = "skip_make_all"
+SKIP_PINS_OUTPUT = "skip_pins"
+# A job this project runs nowhere in CI: kept, so a branch protection requiring its name still finds it, and
+# skipped, which that protection reads as passing. It waits on nothing (no `needs`).
+OFF_IF = "${{ false }}"
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
 
 
-def harness_draft_skip_lines(config):
-    """The harness job takes the make all job's own draft `if`, under the same switch: the make all job hands the
-    guard suites to it (SKELETON_HARNESS_JOB), so the two skip together on a draft, for the same cause, and both
-    run again at ready_for_review; one skipped without the other would leave suites unrun."""
+def decided_if(config, output):
+    """A heavy job's `if` beside the gate decision: always(), so a decision that failed, was skipped or was
+    cancelled leaves the job to run (never skipped, which a required check reads as green); the draft term
+    under skip_draft_gate; then the decision's `output`, which skips the job only when exactly `true`."""
+    draft = " && (%s)" % DRAFT_SKIP_IF if config["gate"][SKIP_DRAFT] else ""
+    return "${{ always()%s && needs.decide.outputs.%s != 'true' }}" % (draft, output)
+
+
+def _job_head(config, output, decided):
+    """A heavy job's `needs` and `if`, relative to its key column: the decision's when `decided`, else the draft
+    `if` under skip_draft_gate, else nothing."""
+    if decided:
+        return ("needs: decide", "if: " + decided_if(config, output))
     return ("if: " + DRAFT_SKIP_IF,) if config["gate"][SKIP_DRAFT] else ()
+
+
+def _make_all_head(config):
+    """The job-level keys of a job that runs `make all` (the gate job, or every gate-shard leg), after its name."""
+    if config["gate"][SKIP_MAKE_ALL_JOB]:
+        return ("  if: " + OFF_IF,)
+    head = tuple("  " + line for line in _job_head(config, SKIP_MAKE_ALL_OUTPUT, decide_rendered(config)))
+    if config["gate"][SKIP_TESTED_TREE]:
+        head += ("  outputs:", "    ran: ${{ steps.ran.outputs.ran }}")
+    return head
+
+
+def harness_head_lines(config):
+    """The harness job's `needs`, `if` and `outputs`. It skips with the make all job, never alone: that job hands
+    the guard suites to it (SKELETON_HARNESS_JOB), so on a draft both skip for the same cause and both run again
+    at ready_for_review; beside the gate decision it reads its own output, and with skip_tested_tree it hands the
+    recorder the tree it tested and whether it ran in full."""
+    head = _job_head(config, SKIP_HARNESS_OUTPUT, decide_rendered(config))
+    if config["gate"][SKIP_TESTED_TREE]:
+        head += ("outputs:", "  tree: ${{ steps.tree.outputs.tree }}", "  full: ${{ steps.full.outputs.full }}")
+    return head
+
+
+def pins_head_lines(config):
+    """The action pins job's `needs` and `if`: the draft `if` under skip_draft_gate, and the decision's own output
+    with skip_tested_tree, whose push to main skips it beside the harness."""
+    return _job_head(config, SKIP_PINS_OUTPUT, config["gate"][SKIP_TESTED_TREE])
 
 
 # The header's sentence on what runs on a draft, which the switch changes; switch off, today's bytes.
 DRAFT_NOTE_OFF = ("# required check reads as green. The harness, action pins and flake check jobs",
                   "# run on a draft as on anything else. `cancel_superseded_pr_runs` is the",
                   "# `concurrency` below.")
-DRAFT_NOTE_ON = ("# required check reads as green. This project turns it on, so the harness job",
-                 "# skips on a draft too, under the same `if`, and both run again when the draft",
-                 "# is marked ready. The action pins and flake check jobs run on a draft as on",
-                 "# anything else. `cancel_superseded_pr_runs` is the `concurrency` below.")
+DRAFT_NOTE_ON = ("# required check reads as green. This project turns it on, so the harness,",
+                 "# action pins and flake check jobs skip on a draft too, under the same",
+                 "# condition, and all four run again when the draft is marked ready.",
+                 "# `cancel_superseded_pr_runs` is the `concurrency` below.")
 
 
 def draft_skip_note_lines(config):
@@ -444,11 +519,18 @@ def _packages_permissions(config):
     return ("  permissions:", "    contents: read", "    packages: read")
 
 
+# gate.skip_make_all_job: the comment above the job it keeps, skipped.
+MAKE_ALL_OFF_NOTE = ("# gate.skip_make_all_job (.skeleton/project.json, docs/sync.md § Cheaper pull request",
+                     "# runs): this project runs `make all` outside GitHub Actions, so this job never runs. It",
+                     "# stays, skipped, so a branch protection requiring `make all` still finds it.")
+
+
 def gate_head_lines(config):
     if not config["shards"]:
-        return ("gate:", "  name: make all") + _draft_skip(config) + _packages_permissions(config)
+        note = MAKE_ALL_OFF_NOTE if config["gate"][SKIP_MAKE_ALL_JOB] else ()
+        return note + ("gate:", "  name: make all") + _make_all_head(config) + _packages_permissions(config)
     lines = ["# One leg per shard, each running only its own targets (`make gate-shard`).",
-             "gate-shard:", '  name: "gate-shard (${{ matrix.shard }})"', *_draft_skip(config),
+             "gate-shard:", '  name: "gate-shard (${{ matrix.shard }})"', *_make_all_head(config),
              "  strategy:", "    fail-fast: false", "    matrix:", "      include:"]
     for name, targets in config["shards"]:
         lines.append("        - shard: " + _yaml_quote(name))
@@ -465,15 +547,23 @@ def gate_run_lines(config):
             "  env:", "    SKELETON_GATE_TARGETS: ${{ matrix.targets }}")
 
 
+# Beside the gate decision, the aggregator's second proof that a skip of the legs passes: the decision's own
+# output, read as exactly `true` (`== 'true'`, never `!= 'false'`: passing needs positive proof).
+DECIDED_SKIP = "${{ needs.decide.outputs.%s == 'true' }}" % SKIP_MAKE_ALL_OUTPUT
+
+
 def gate_aggregate_lines(config):
     if not config["shards"]:
         return ()
-    draft = config["gate"][SKIP_DRAFT]
+    draft, decided = config["gate"][SKIP_DRAFT], decide_rendered(config)
     head = ("", "# The one required check: it keeps the name `make all`, and succeeds only when every",
             "# leg did, which an unfilled gate's legs do, having skipped their steps.")
     if draft:
         # The legs share one `if`, so on a draft pull request they are all skipped, and only there.
         head += ("# On a draft pull request the legs are skipped, and that skip alone passes too.",)
+    if decided:
+        head += ("# A run the gate decision proved would only repeat a passing one skips the legs, and that",
+                 "# skip passes too.")
     env = ("      env:", "        SHARDS_RESULT: ${{ needs.gate-shard.result }}")
     run = ("      run: |",)
     if draft:
@@ -481,10 +571,16 @@ def gate_aggregate_lines(config):
         run += ('        if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then',
                 '          echo "gate-shard skipped on a draft pull request: it runs once the pull request is ready for review"',
                 "          exit 0", "        fi")
+    if decided:
+        env += ("        DECIDED_SKIP: " + DECIDED_SKIP,)
+        run += ('        if [ "$SHARDS_RESULT" = skipped ] && [ "$DECIDED_SKIP" = true ]; then',
+                '          echo "gate-shard skipped: the gate decision found this run would only repeat one that passed"',
+                "          exit 0", "        fi")
     run += ('        if [ "$SHARDS_RESULT" != success ]; then',
             '          echo "gate-shard finished as $SHARDS_RESULT" >&2',
             "          exit 1", "        fi")
-    return head + ("gate:", "  name: make all", "  needs: gate-shard", "  if: ${{ always() }}",
+    needs = "  needs: [gate-shard, decide]" if decided else "  needs: gate-shard"
+    return head + ("gate:", "  name: make all", needs, "  if: ${{ always() }}",
                    "  " + runs_on_lines(config)[0], "  steps:", "    - name: Every shard passed") + env + run
 
 
@@ -495,3 +591,56 @@ FLAKE_PACKAGES_SKIP = 'not_ready="private packages need a token this job never h
 
 def flake_packages_skip_lines(config):
     return (FLAKE_PACKAGES_SKIP,) if config["packages_token"] else ()
+
+
+# The flake check job, whole: gate.skip_flake_check_job omits it, since it is never a required check and a job
+# kept skipped would only be noise. Its lines are relative to the slot's marker, at the jobs' indentation.
+FLAKE_COMMENT = (
+    "# The tests a pull request adds or changes, re-run SKELETON_FLAKE_RUNS times (`make",
+    "# flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs",
+    "# is caught before it reaches main. Pull requests only, and never a required",
+    "# check. One job whatever the gate's shards: it runs only the changed tests.",
+    "# fetch-depth 2 holds the merge commit GitHub tests and its first parent, the",
+    "# base branch's tip, so HEAD^1 is the pull request's base. No token: it is no",
+    "# verdict job, so a project installing private packages skips it.",
+)
+FLAKE_IF = "github.event_name == 'pull_request'"
+# skip_draft_gate: the flake check skips a draft too, and runs at ready_for_review with the rest.
+FLAKE_DRAFT_IF = FLAKE_IF + " && github.event.pull_request.draft != true"
+FLAKE_STEPS = (
+    "  steps:",
+    "    - uses: " + CHECKOUT,
+    "      with:",
+    "        persist-credentials: false",
+    "        fetch-depth: 2",
+    "    - id: targets",
+    "      name: Is the flake check filled in?",
+    "      run: |",
+    "        # `make flake-ready` says whether the project's `test-changed` is filled",
+    "        # in; a project synced before it existed has none, and skips here. A",
+    "        # project installing private packages skips too: this job never holds",
+    "        # the token, so its install could only fail.",
+    "        not_ready=",
+)
+FLAKE_READY = (
+    '        if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then',
+    '          echo "filled=true" >> "$GITHUB_OUTPUT"',
+    "        else",
+    '          echo "filled=false" >> "$GITHUB_OUTPUT"',
+    '          echo "\u23ed\ufe0f Skipped \u2014 $not_ready" >> "$GITHUB_STEP_SUMMARY"',
+    "        fi",
+)
+FLAKE_RUN = ("    - if: steps.targets.outputs.filled == 'true'",
+             '      run: make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"')
+
+
+def flake_check_job_lines(config, toolchain):
+    """The flake check job and the blank line after it, or nothing under skip_flake_check_job. `toolchain` is the
+    toolchain-flake slot's lines (the gate's own toolchain, never the packages token), placed after readiness."""
+    if config["gate"][SKIP_FLAKE_CHECK_JOB]:
+        return ()
+    flake_if = FLAKE_DRAFT_IF if config["gate"][SKIP_DRAFT] else FLAKE_IF
+    head = FLAKE_COMMENT + ("flake-check:", "  name: flake check", "  if: " + flake_if, "  " + runs_on_lines(config)[0])
+    skip = tuple("        " + line for line in flake_packages_skip_lines(config))
+    tools = tuple(("    " + line) if line else "" for line in toolchain)
+    return head + FLAKE_STEPS + skip + FLAKE_READY + tools + FLAKE_RUN + ("",)

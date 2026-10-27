@@ -1,0 +1,108 @@
+# CI does not replay what a proof already covers
+
+Every push to a pull request and every merge to the default branch ran the whole
+gate, drafts included, on a tree the same project had already tested: the pull
+request's run, then the push of its merge, then a second review cycle's run of the
+same head. Billed minutes grew with the number of pushes, not with the amount of
+change, and a skeleton copied into every project multiplied it.
+
+## What was decided
+
+One change adds the keys of `docs/sync.md` § `project.json`, field by field, under
+`gate`, each off by default and each rendered into `gate.yml`: `skip_tested_tree`,
+`skip_when_checked_by`, `skip_when_attested`, `route_harness` with `harness_inputs`,
+`skip_make_all_job` and `skip_flake_check_job`; `skip_draft_gate` now also covers
+`action pins` and `flake check`. The pull request opens as a draft and `land` marks
+it ready once, after the gate. The rest of the decisions, in the order they were
+taken:
+
+- **No stacking: one CI run per landed tree.** A pull request whose harness a
+  verdict skipped or routing cut leaves no `gate-tested-*` record, so its push
+  runs the gate on the project's runner. Letting the recorder accept a verdict
+  would leave a tree with no CI run at all, and a Mac arm64 attestation is not
+  CI's amd64 run. The owner chose to keep the run.
+- **The draft-gate concurrency fix is folded in** (what had been its own pull
+  request): the three-branch concurrency group (`-draft`, `-ready` and plain) lands
+  with this change, and that pull request is closed once this one merges.
+- **`pipeline`'s `meaning` is refreshed with no rev bump.** The § 9 wording
+  changed, not the module, so projects are not asked again.
+- **`skip_tested_tree` stays in the seed, in shadow.** This repository's own
+  `project.json` is copied into every project, so the switch is on in each new
+  one, and `SKELETON_SKIP_TESTED_TREE` empty means it decides and skips nothing,
+  and the nightly idles. `skip_make_all_job` and `skip_flake_check_job` stay out
+  of the seed: on, they would leave a new project's `make all` or flake check off
+  forever.
+- **`always()`, never `!cancelled()`, on every job that needs `decide`.** A
+  cancelled `decide` must not leave a required job skipped, which reads as green;
+  `workflows.test.sh` refuses `!cancelled()` and a missing `always()`.
+- **The verdict classifies with the event's base commit** (`base.sha` as
+  `VERDICT_BASE_SHA`, and the checkout of its scripts), never the moving default
+  branch: a merge between the event and the checkout would make a verdict about a
+  base the pull request was not tested against.
+- **The attester's right to write is `.permission`**, `admin` or `write`, never
+  `role_name`: a custom role can carry any name.
+- **The veto rule.** With both sources set, `gate-verdict` reads both, and each
+  answers green, absent (no matching record at all) or red (a matching record that
+  is not green). One red makes the verdict `gated=false` even if the other is
+  green; only an absent source falls through; two absent are refused.
+- **Both sources are experimental.** They rest on API behaviour read from
+  documentation, so each acceptance and refusal waits for a downstream canary on
+  real GitHub.
+- **The recorder records only after a green gate.** The `tested tree` job needs
+  `make all` (and every leg) to have succeeded, so a "Re-run failed jobs" after a
+  red `make all` cannot leave this attempt's `-a1` beside the first attempt's `-a0`.
+
+## Why this shape
+
+- **A proof is read, never claimed.** Every skip is an output of exactly `true`
+  read from a script that treats any doubt as the full run, behind `always()`.
+- **Required names do not change.** A skipped job passes a required check, so the
+  jobs keep their names and are skipped rather than removed; only `flake check`,
+  never required, is omitted.
+- **The classifier is one derivation** for the router and the verdict, so the two
+  cannot disagree on what a harness input is.
+
+## What it costs
+
+- **The tested-tree provenance.** The artifact's run is selected by head SHA and
+  workflow path, and a user with write access can open a second pull request with
+  the same head into a base branch they control, have that run upload a forged
+  `gate-tested-<tree>-a1`, and let the push of the real merge skip. GitHub lists
+  only open pull requests in a run's `pull_requests`, so the run cannot be bound
+  to the merged one after the merge (a binding through that field refused every
+  honest push). Accepted at the write-access level the attestation has, and
+  shadow by default; a binding that survives the merge is future work.
+- **oss-maestro's `scripts/ci-tested-tree.sh` has the same exposure**, and the gap
+  this port closed: an old green run wins over a newer red one there, where
+  `tested-tree` judges the newest run. Maestro should take both.
+- **`gate-attest` sees the index's view of the tree**, not ignored files, symlink
+  targets outside the repository, case-only renames on a case-insensitive
+  filesystem, `core.fileMode=false`, clean filters or environment variables
+  (`COVERAGE_MIN=0 make all`, a `?=` knob, `PYTEST_ADDOPTS`). Only a command-line
+  variable, `-i` and a command-line or `-e` `PARALLEL` are detected.
+- **`always()` runs the heavy jobs of a superseded run** whose `decide` was still
+  running, and what a job with every step skipped concludes in a cancelled run is
+  not verified: it joins the canary list, with whether GitHub disables a public
+  repository's scheduled workflows, `gate.yml` included, after 60 days of
+  inactivity.
+- **The push half runs the pushed commit's own `tested-tree`**, so C2 refuses a
+  commit that changes the mechanism, judged by that same commit; the pull request
+  half reads the base commit's scripts, and a hostile pull request's own `gate.yml`
+  is review's job.
+- **The rendered header comment is stale by design**: static template text that
+  still says pull requests and pushes only, and two switches, kept so that a
+  project that sets none keeps its bytes.
+- **In this repository every added path is a harness input** (`sync.test.sh` adds
+  an untracked file no manifest entry covers, `protected-branches.test.sh` reads
+  any `**/.githooks/pre-commit.local`): harmless while it keeps `route_harness`
+  and `skip_when_*` off, and a retired owned doc would route its re-add `docs`.
+- **`close-done-issues.yml`'s prefilter is a superset by an ASCII proof**: Python's
+  `IGNORECASE` also equates `ı` and the long `ſ`, which GitHub's `contains()` may
+  not, and the effect is the safe one, an issue left open.
+- **`gate decision` bills about a minute a run it executes**, net negative on a
+  repository with little traffic, and while the skip is in shadow a new project
+  pays about two billed minutes per merge.
+- **`skip_tested_tree` and `skip_make_all_job` together record `-a0`**: the `make
+  all` job is skipped by design, so the recorder waits for no result of it
+  (neither in `needs` nor in `if`) and its `RAN` is the literal `'0'`; the push
+  skips the harness and the pins, never a `make all` that no pull request ran.

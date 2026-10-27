@@ -326,6 +326,19 @@ accept_allow "  …and a launcher whose name only starts with tf-apply passes" '
 for e in '*:*' '* run:*' '*tf-apply run:*' '.claude/bin/tf-* run:*' '../*:*' './*:*'; do
     refuse_allow "an inner * in a :* rule is any text: Bash($e) is refused" "Bash($e)" "Bash($e)"
 done
+# A rule of assignments only, or with an empty program word, reaches every program.
+for e in 'CI=1:*' 'NODE_ENV=test:*' 'A=1;bash:*' 'A=$(true):*' ':*' ' :*' 'CI=1 :*' 'A=1 \"\":*' "A=1 '':*"; do
+    refuse_allow "assignments alone or an empty program word are refused: Bash($e)" "Bash($e)" "Bash("
+done
+refuse_allow "  …named as such" "Bash(CI=1 :*)" "empty program word"
+refuse_allow "  …and an assignments-only rule says so" "Bash(CI=1:*)" "assignments only"
+# Shell syntax anywhere in the rule text is refused, fail closed, with its own message.
+for e in 'git status;bash:*' 'echo x;bash:*' 'echo x && bash:*' 'echo x | bash:*' '`true`:*' '$EMPTY:*' 'echo\nbash:*' \
+         'make test 2>&1' 'echo $HOME'; do
+    refuse_allow "shell syntax in the rule text is refused: Bash($e)" "Bash($e)" "shell syntax whose matching is not modelled"
+done
+accept_allow "  …and an assignment before a real program passes" '["Bash(CI=1 npm test:*)","Bash(NODE_ENV=test make check:*)"]'
+accept_allow "  …and a first word with a dot, hyphen or slash passes: shell syntax is searched, not just at its start" '["Bash(git status:*)","Bash(.claude/bin/lot list:*)","Bash(docs-check:*)","Bash(./a-b.c/d:*)"]'
 accept_allow "  …and an inner * that cannot reach the launcher passes" '["Bash(git log *:*)","Bash(.claude/bin/tf-apply plan:*)","Bash(gh * view:*)"]'
 # A command runner reaches tf-apply run whatever its arguments: the first program word decides.
 for e in '/bin/bash:*' '/usr/bin/env:*' 'env -i:*' 'env FOO=1:*' 'env TF_IN_AUTOMATION=1:*' 'bash -e:*' \
@@ -334,7 +347,8 @@ for e in '/bin/bash:*' '/usr/bin/env:*' 'env -i:*' 'env FOO=1:*' 'env TF_IN_AUTO
 done
 # A wildcard or shell syntax as the first program word is refused as a class: its matching is not modelled.
 for e in '/usr/bin/*:*' '/bin/*:*' 'sudo*:*' 'su*:*' 'z*:*' '*/bash:*' '*/env:*' 'b?sh:*' '[bz]sh:*' \
-         '2>/dev/null bash:*' '(bash:*' '!:*' '{ bash:*' '<in bash:*'; do
+         '2>/dev/null bash:*' '(bash:*' '!:*' '{ bash:*' '<in bash:*' 'echo;bash:*' 'echo&bash:*' 'echo|bash:*' \
+         'echo(bash:*' 'echo$(bash:*'; do
     refuse_allow "a wildcard or shell syntax first word is refused: Bash($e)" "Bash($e)" "Bash($e)"
 done
 # Claude matches an allow against the command and its wrapper-stripped form alike, so a grant on a

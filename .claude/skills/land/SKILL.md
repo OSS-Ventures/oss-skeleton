@@ -24,7 +24,7 @@ Before step 7 the source is frozen and the docs are written (`AGENTS.md` § 5. F
 
 ## 9. The PR
 
-`gh pr create --body-file <file>`, never an inline `--body` for anything multi-line. The title is meaningful and in English. The body is a plain French recap, then the detail in English only. The recap is for a human who reads no code: it is what they decide on.
+`gh pr create --draft --body-file <file>`, never an inline `--body` for anything multi-line. **The PR opens as a draft and is marked ready once** (§ Ready for review): a review cycle, a gate and any fixes all push to the draft. The title is meaningful and in English. The body is a plain French recap, then the detail in English only. The recap is for a human who reads no code: it is what they decide on.
 
 ### The recap
 
@@ -73,6 +73,21 @@ Refs #<n> — delivers "<one checklist item, in the issue's words>" and "<the ne
 ```
 
 One line, **never a copy of the checklist**: the issue holds the list, the PR says which of it just landed, and step 10 ticks from that line. A PR that delivers no whole task says that instead — a sign the task was cut too coarse.
+
+### Ready for review
+
+Run once, when no review cycle is owed. The order is: push to the draft, `make all`, commit, push, `gate-attest post`, then mark it ready. Update from the default branch and leave no untracked scratch file before the final `make all`, or its verdict cannot hold for the tree you push.
+
+1. **Wait for the draft-era run of the last push.** Never mark ready before it has appeared: poll until this prints 1 or more, for a few minutes at most; if no run appears, stop and report that no run of `.github/workflows/gate.yml` started for this head (the draft-era run is what keeps the ready run's checks from being masked), never mark ready past it.
+
+   ```bash
+   gh run list --workflow gate.yml --commit "$(git rev-parse HEAD)" --json databaseId --jq length
+   ```
+
+2. **Post the local gate's verdict** for that pushed commit: `bash .github/scripts/gate-attest post`. Exit 0 posted it. Exit 1 means there is nothing to attest, so CI runs everything: that is not an error, go on. `make all` recorded the verdict itself (`gate-attest begin` and `record`, which need `--run <id>`, are driven by `skeleton.mk`), and you never call them.
+3. **Mark it ready**: `gh pr ready <n>`. It is never undone, and nothing else marks it: `full-review` pushes its fixes to the draft.
+
+A config-only or docs-only chore (a `.maestro.yml` tweak, a typo) rides with the next pull request, or with one batch pull request a day, never a pull request of its own.
 
 ## 10. After the merge
 

@@ -66,6 +66,9 @@ marked as such.
   behaviourally incomplete if merged alone, in a way that cannot be made inert; an epic whose lots
   could each merge alone is a gap, as several standalone issues. A seam several units read ships
   first, as one standalone issue. Check the whole session: every epic and issue of the run.
+- **The size floor.** A standalone unit under about 150 expected changed lines, tests included, that
+  is not grouped with the session's other small units in its area is a gap; a shared seam other
+  units are blocked by is exempt (`docs/lots.md` § Delivery units).
 - **Hot files.** A file three or more standalone issues or lots own without creating it is in the
   plan's table with a split suggested, or the reason there is none; one missing from the table is
   a gap. Two lots of one epic owning one file is always a gap.

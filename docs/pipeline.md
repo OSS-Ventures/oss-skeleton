@@ -148,6 +148,14 @@ number.
 **`Closes` or `Refs`, and the task line**: the rules are in `.claude/skills/land/SKILL.md` § Linking the issue;
 the reason is that a closed issue is the record later PRs hang off, and step 10 ticks from that line.
 
+**The PR opens as a draft, and `land` marks it ready once, after the gate.** Every
+push of the review cycle, the gate and any fix goes to the draft, where a project
+with `skip_draft_gate` runs none of the gate's jobs; marking it ready runs the gate once, with
+`gate-attest post` having published the local verdict just before for a project
+that reads it (`.claude/skills/land/SKILL.md` § Ready for review). Mark it ready
+only after the draft-era run of the last push has appeared: a ready run that
+starts first can be masked by a later draft-era one.
+
 **The recap is for a human who reads no code**: it is what they decide on, so it never needs the
 English to be understood. What happens to a body in the old bilingual format is in
 `.claude/skills/land/SKILL.md` § The recap.
@@ -243,7 +251,9 @@ Linux.
 **CI calls `make all` too** — the same target, never a re-listing of its steps.
 `.github/workflows/gate.yml` runs `make harness`, `make all`, an `action
 pins` job that fails on a tag comment that does not resolve to its SHA, and,
-on pull requests, a `flake check` that is never required (below). The
+on pull requests, a `flake check` that is never required (below); under the
+proof keys below it also renders a `gate decision` and a `tested tree` job,
+never required either. The
 `make all` job **skips itself while `make gate-ready` says the gate is
 unfilled**, and says so in the job summary — a permanently red check is one
 people learn to scroll past, the same failure as an unrun gate reported green —
@@ -255,10 +265,9 @@ from `.skeleton/project.json`'s `base` and `gate` profiles.
 `.skeleton/project.json`'s `gate` block, both off by default:
 `cancel_superseded_pr_runs` cancels a pull request's run when a newer push to
 it lands, in a concurrency group no push to `main` ever shares, and
-`skip_draft_gate` skips the `make all` job (each `gate-shard` leg) and the
-`make harness` job together on a draft pull request and runs both when the
-draft is marked ready for review; `action pins` and the flake check run on a
-draft as on anything else.
+`skip_draft_gate` skips the `make all` job (each `gate-shard` leg), the
+`make harness` job, `action pins` and the flake check together on a draft pull
+request and runs them all when the draft is marked ready for review.
 A third setting, `skip_paths`, empty by default, a list of anchored globs, skips that job's toolchain and
 `make all` when every file a pull request into the default branch changes
 matches one; a push, another base, a protected path (`.github/`, `.skeleton/`,
@@ -272,6 +281,35 @@ and one that edits `gate.yml` to save writes only its own merge ref
 (`docs/sync.md` § Restoring a toolchain cache in the gate).
 Why each is safe for a required check: `docs/sync.md` § Cheaper pull request
 runs.
+
+**CI trusts a proof, never a claim.** A job may skip only on a proof it reads
+itself, never on a statement in a pull request or a commit message, and a proof
+that is absent, unreadable or doubtful is the full run: a skipped job reads as
+passing to a required check, so a skip needs positive evidence, an output of
+exactly `true`. Five keys of the `gate` block do it, each off by default:
+
+- `skip_tested_tree`: a push to the default branch whose tree a pull request
+  run already tested in full skips the harness, `action pins` and, when that run
+  ran it green, `make all`. A `gate decision` job reads the record and a `tested
+  tree` job writes it, and neither is ever a required check. The nightly
+  `schedule` is its catch-up: a full run once the skip is live, nothing while it
+  is shadow (`docs/sync.md` § Skipping a tree already tested on main);
+- `skip_when_checked_by` and `skip_when_attested`, experimental: a pull request
+  head already carrying a green check run of a named app, or the commit status
+  `skeleton/local-gate` that `.github/scripts/gate-attest post` writes after a
+  whole local `make all` passed on exactly that tree, skips `make harness` and
+  `make all`. `make all` records the tree itself through `gate-attest begin` and
+  `record`, and only when the whole gate ran: a command-line variable, `-i` or an
+  overridden `PARALLEL` records nothing (`docs/sync.md` § Trusting a gate already
+  run on the head);
+- `route_harness`: a change that touches no harness input runs the doc checks
+  or nothing (`docs/sync.md` § Routing the harness);
+- `skip_make_all_job` and `skip_flake_check_job`, for jobs a project runs
+  elsewhere or not at all (`docs/sync.md` § Jobs a project does not run in CI).
+
+A local attestation is not a CI run, and a Mac arm64 result is not CI's amd64
+one: unless a CI run of the tree is on record, the push to the default branch
+runs the gate.
 
 **In CI the guard suites run once, in the `make harness` job.** The `make all`
 job (each `gate-shard` leg too) sets `SKELETON_HARNESS_JOB=1`, and the

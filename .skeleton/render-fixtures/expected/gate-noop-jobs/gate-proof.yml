@@ -1,0 +1,50 @@
+# Render fixture: the proof switches' slots, in gate.yml's job layout.
+# required check reads as green. The harness, action pins and flake check jobs
+# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
+# `concurrency` below.
+name: render fixture gate proof
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  harness:
+    name: make harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo install
+      - run: make harness
+
+  # gate.skip_make_all_job (.skeleton/project.json, docs/sync.md § Cheaper pull request
+  # runs): this project runs `make all` outside GitHub Actions, so this job never runs. It
+  # stays, skipped, so a branch protection requiring `make all` still finds it.
+  gate:
+    name: make all
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+
+  action-pins:
+    name: action pins
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo pins

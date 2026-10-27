@@ -1,0 +1,121 @@
+# Render fixture: the proof switches' slots, in gate.yml's job layout.
+# required check reads as green. The harness, action pins and flake check jobs
+# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
+# `concurrency` below.
+name: render fixture gate proof
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  harness:
+    name: make harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Depth 2: the commit this run checks out and its first parent, which the router
+          # below reads its scripts from.
+          fetch-depth: 2
+      # gate.route_harness (.skeleton/project.json, docs/sync.md § Cheaper pull request runs): a change that
+      # touches no harness input runs the doc checks when it changes a doc, and nothing otherwise; any
+      # other change, or any doubt, runs the whole harness.
+      - id: route
+        name: "Does this change touch a harness input?"
+        env:
+          SKELETON_EVENT_NAME: ${{ github.event_name }}
+          SKELETON_BASE_REF: ${{ github.base_ref }}
+          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SKELETON_BEFORE: ${{ github.event.before }}
+        run: |
+          # gate.route_harness: the router, the classifier, the manifest and project.json are read
+          # from HEAD^1 (the base tip, or the pushed commit's parent), never from the change itself.
+          set -u
+          scope=full
+          dir=$RUNNER_TEMP/skeleton-route
+          for f in .github/scripts/harness-route .github/scripts/harness-inputs .skeleton/manifest .skeleton/project.json; do
+            mkdir -p "$dir/$(dirname "$f")" && git show "HEAD^1:$f" >"$dir/$f" 2>/dev/null || { dir=; break; }
+          done
+          if [ -n "$dir" ]; then
+            scope=$(python3 -I "$dir/.github/scripts/harness-route" 2>"$RUNNER_TEMP/skeleton-route.log") || scope=full
+          fi
+          case $scope in full | docs | none) ;; *) scope=full ;; esac
+          echo "scope=$scope" >>"$GITHUB_OUTPUT"
+          echo "harness scope: $scope ($(tail -n 1 "$RUNNER_TEMP/skeleton-route.log" 2>/dev/null))" >>"$GITHUB_STEP_SUMMARY"
+      - run: echo install
+        if: steps.route.outputs.scope != 'none'
+      - run: make harness
+        if: steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'
+      - if: steps.route.outputs.scope == 'docs'
+        name: The doc checks alone
+        run: make harness-docs
+
+  gate:
+    name: make all
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+
+  # The tests a pull request adds or changes, re-run SKELETON_FLAKE_RUNS times (`make
+  # flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs
+  # is caught before it reaches main. Pull requests only, and never a required
+  # check. One job whatever the gate's shards: it runs only the changed tests.
+  # fetch-depth 2 holds the merge commit GitHub tests and its first parent, the
+  # base branch's tip, so HEAD^1 is the pull request's base. No token: it is no
+  # verdict job, so a project installing private packages skips it.
+  flake-check:
+    name: flake check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: targets
+        name: Is the flake check filled in?
+        run: |
+          # `make flake-ready` says whether the project's `test-changed` is filled
+          # in; a project synced before it existed has none, and skips here. A
+          # project installing private packages skips too: this job never holds
+          # the token, so its install could only fail.
+          not_ready=
+          if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then
+            echo "filled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "filled=false" >> "$GITHUB_OUTPUT"
+            echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"
+
+  action-pins:
+    name: action pins
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo pins

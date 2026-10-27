@@ -16,7 +16,7 @@ check() {  # <label> <command...>
     if "$@" >/dev/null 2>&1; then echo "  ok   $label"; PASS=$((PASS + 1))
     else echo "  FAIL $label"; FAIL=$((FAIL + 1)); fi
 }
-refs() { printf '%s' "$1" | python3 -I "$SCRIPT" refs | tr '\n' ' ' | sed 's/ $//'; }
+refs() { printf '%s\0' "$1" >> "$TMP/corpus"; printf '%s' "$1" | python3 -I "$SCRIPT" refs | tr '\n' ' ' | sed 's/ $//'; }
 eq() { [ "$1" = "$2" ]; }
 
 echo "agent-close-done-issues refs"
@@ -263,9 +263,14 @@ try:
 except ImportError:
     sys.exit("needs PyYAML (pip install pyyaml); refusing to report green with no checks run")
 
-GATE_IF = ("github.event_name == 'issues' || (github.event_name == 'pull_request' "
+GATE_IF = ("(github.event_name == 'issues' && github.event.issue.state_reason == 'completed') "
+           "|| (github.event_name == 'pull_request' "
            "&& github.event.pull_request.merged == true "
-           "&& github.event.pull_request.base.ref == github.event.repository.default_branch)")
+           "&& github.event.pull_request.base.ref == github.event.repository.default_branch "
+           "&& contains(github.event.pull_request.body, '#') "
+           "&& (contains(github.event.pull_request.body, 'close') "
+           "|| contains(github.event.pull_request.body, 'fix') "
+           "|| contains(github.event.pull_request.body, 'resolve')))")
 GROUP = "close-done-issues-${{ github.event.pull_request.number || github.event.issue.number }}"
 # The script and what it loads by path: agent-issue-brief's `## Tasks` reader.
 SPARSE = ".github/agent-close-done-issues\n.github/agent-issue-brief\n"
@@ -358,6 +363,12 @@ if [ -f "$WORKFLOW" ]; then
 mutant "a branch filter naming main" $'    types: [closed]\n  issues:' $'    types: [closed]\n    branches: [main]\n  issues:'
 mutant "a dispatch trigger" $'  issues:\n    types: [closed]' $'  issues:\n    types: [closed]\n  workflow_dispatch:'
 mutant "no closed-issue trigger" $'  issues:\n    types: [closed]\n' ''
+mutant "the prefilter dropped" "&& contains(github.event.pull_request.body, '#') && (contains(github.event.pull_request.body, 'close') || contains(github.event.pull_request.body, 'fix') || contains(github.event.pull_request.body, 'resolve'))" ""
+mutant "the issue's state_reason dropped" "github.event_name == 'issues' && github.event.issue.state_reason == 'completed'" "github.event_name == 'issues'"
+mutant "the # term dropped" "&& contains(github.event.pull_request.body, '#') " ""
+mutant "the close verb dropped" "contains(github.event.pull_request.body, 'close') || " ""
+mutant "the fix verb dropped" "contains(github.event.pull_request.body, 'fix') || " ""
+mutant "the resolve verb dropped" " || contains(github.event.pull_request.body, 'resolve')" ""
 mutant "a merge into any branch" "&& github.event.pull_request.base.ref == github.event.repository.default_branch" ""
 mutant "a closed, unmerged pull request" "&& github.event.pull_request.merged == true" ""
 mutant "a cancelled run" "cancel-in-progress: false" "cancel-in-progress: true"
@@ -375,6 +386,29 @@ mutant "the pull request body in the run text" 'printf '"'"'%s'"'"' "$PR_BODY"' 
 mutant "a secret in the step" "GH_TOKEN: \${{ github.token }}" "GH_TOKEN: \${{ secrets.PAT }}"
 mutant "the script run without -I" "python3 -I .github/agent-close-done-issues close" "python3 .github/agent-close-done-issues close"
 fi
+
+# The prefilter is a superset of what refs reads: a body refs finds a number in
+# must pass the job-level `if`'s body terms, or a run the script would act on is
+# skipped. A Python model of those terms (contains() is case-insensitive) is run
+# over every body the refs checks above fed the script.
+cat > "$TMP/superset.py" <<'PY'
+import subprocess, sys
+script, corpus = sys.argv[1], sys.argv[2]
+def model(body):  # the `if`'s body terms; a null body is false
+    if body is None:
+        return False
+    b = body.lower()
+    return "#" in b and any(v in b for v in ("close", "fix", "resolve"))
+bodies = open(corpus, "rb").read().decode().split("\0")[:-1]
+bad = [b for b in bodies
+       if subprocess.run(["python3", "-I", script, "refs"], input=b.encode(),
+                         capture_output=True).stdout.strip() and not model(b)]
+assert len(bodies) > 40, "the corpus was not collected"
+assert not model("No issue.") and model("Fixes #12") and not model(None)
+assert model("CLOSES #5") and not model("Refs #5")
+sys.exit("prefilter would skip: %r" % bad if bad else 0)
+PY
+check "every body refs reads a number from passes the prefilter's body terms, and a null body does not" python3 -I "$TMP/superset.py" "$SCRIPT" "$TMP/corpus"
 
 # Then the glue: the close step's own `run:`, executed in a directory shaped
 # like its sparse checkout, against the fake gh.

@@ -175,7 +175,7 @@ Then **commit and push what survived, onto the branch under review** — the sam
 - **Only after the gate passed on the state being committed.** If a fix landed after the run, re-run it — the run that counts is the one covering the commit.
 - One commit for the review pass is usually right; split it when the fixes are unrelated to each other. The message says what the review found, not "address review comments".
 - Push to the same branch (`git push`), then update the PR body: the findings, and what was refuted or dropped and why. A reviewer reading the PR later should not have to reconstruct that from the commits. **Every edit of the body updates its `## Récap en français` too** (`AGENTS.md` pipeline step 9): a residual added to `## Limitations`, or anything a human must now act on, also goes under « À savoir » in plain words, since the recap alone is what a human decides on. Check the result with `python3 .github/scripts/recap.py --profile pr <body file>` before `gh pr edit --body-file`. An old-format body with no recap gains one the first time it is edited; the checker refuses it until it does.
-- If the branch has no PR yet, open one. If the work is not on a branch at all, say so and stop — do not commit to `main`.
+- **The PR stays a draft**: push the fixes to it and never run `gh pr ready` — `land` marks it ready, once (`.claude/skills/land/SKILL.md` § Ready for review). If the branch has no PR yet, open one as a draft. If the work is not on a branch at all, say so and stop — do not commit to `main`.
 
 **Do not merge**, and do not close the PR. Landing the fixes is the review finishing its job; deciding the change ships is the human's.
 
