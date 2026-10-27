@@ -482,8 +482,11 @@ leaves no record, so its push runs everything: every tree that lands has at
 least one CI run on the project's runner, on the pull request or on the push.
 Stacking the two, so that a verdict-gated tree has no CI run at all, would need
 the recorder to accept the verdict as a source; this skeleton does not.
-**With `skip_make_all_job` the recorder never records**: it requires the `make
-all` job to have succeeded, and that job is rendered skipped, so no push skips.
+**With `skip_make_all_job` the recorder waits for no `make all` result**: that
+job is rendered skipped and never runs, so the recorder drops it from its `needs`
+and its `if`, and always records `-a0` (the harness and the action pins were
+tested, `make all` was not): the push skips the harness and the pins, and the
+`make all` job, off anyway, stays off.
 
 **Residuals.**
 

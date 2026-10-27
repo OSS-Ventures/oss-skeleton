@@ -102,5 +102,7 @@ taken:
 - **`gate decision` bills about a minute a run it executes**, net negative on a
   repository with little traffic, and while the skip is in shadow a new project
   pays about two billed minutes per merge.
-- **`skip_tested_tree` and `skip_make_all_job` together never skip**: the recorder
-  needs the `make all` job to have succeeded, and that job is skipped by design.
+- **`skip_tested_tree` and `skip_make_all_job` together record `-a0`**: the `make
+  all` job is skipped by design, so the recorder waits for no result of it
+  (neither in `needs` nor in `if`) and its `RAN` is the literal `'0'`; the push
+  skips the harness and the pins, never a `make all` that no pull request ran.

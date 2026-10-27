@@ -272,7 +272,7 @@ TESTED_ENV = {"GH_TOKEN": TOKEN, "BEFORE": "${{ github.event.before }}",
               "SKELETON_SKIP_TESTED_TREE": "${{ vars.SKELETON_SKIP_TESTED_TREE }}"}
 UPLOAD_SHA, UPLOAD_TAG = "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", "v7.0.1"
 RECORD_IF = ("${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success'"
-             " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success' && needs.gate.result == 'success'")
+             " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success'")
 RECORD_SCRIPT = """[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
 case $RAN in 1) ;; *) RAN=0 ;; esac
 echo "name=gate-tested-$TREE-a$RAN" >> "$GITHUB_OUTPUT"
@@ -408,10 +408,13 @@ def decide_problems(jobs, sw):
 def recorder_expected(sw, sharded):
     leg = "gate-shard" if sharded else "gate"
     ran = "${{ needs.gate.result == 'success' && needs.%s.outputs.ran == 'true' && '1' || '0' }}" % leg
-    return {"name": "tested tree", "needs": ["harness"] + (["gate-shard"] if sharded else []) + ["gate", "action-pins"],
-            "if": RECORD_IF + (" && needs.gate-shard.result == 'success'" if sharded else "") + " }}", "timeout-minutes": 5, "continue-on-error": True,
+    # With skip_make_all_job the make all job never runs: the recorder does not wait for it and records `-a0`.
+    off = bool(sw.get(SKIP_MAKE_ALL_JOB))
+    gate_if = "" if off else " && needs.gate.result == 'success'" + (" && needs.gate-shard.result == 'success'" if sharded else "")
+    return {"name": "tested tree", "needs": ["harness"] + (["gate-shard"] if sharded else []) + ([] if off else ["gate"]) + ["action-pins"],
+            "if": RECORD_IF + gate_if + " }}", "timeout-minutes": 5, "continue-on-error": True,
             "steps": [{"id": "name", "name": "Name the record", "run": RECORD_SCRIPT,
-                       "env": {"TREE": "${{ needs.harness.outputs.tree }}", "RAN": ran}},
+                       "env": {"TREE": "${{ needs.harness.outputs.tree }}", "RAN": "0" if off else ran}},
                       {"uses": "actions/upload-artifact@" + UPLOAD_SHA,
                        "with": {"name": "${{ steps.name.outputs.name }}", "path": "${{ runner.temp }}/gate-tested-tree.txt",
                                 "retention-days": 7, "if-no-files-found": "error", "overwrite": True}}]}
@@ -1863,13 +1866,14 @@ PROOF_SHAPES = (
     ("all", {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_TESTED_TREE: True, SKIP_WHEN_CHECKED_BY: APP, SKIP_WHEN_ATTESTED: True,
              ROUTE_HARNESS: True, HARNESS_INPUTS: ("infra/**",), SKIP_PATHS: ("docs/**",)}),
     ("noop", {SKIP_MAKE_ALL_JOB: True, SKIP_FLAKE_CHECK_JOB: True}),
+    ("tested-noop", {SKIP_TESTED_TREE: True, SKIP_MAKE_ALL_JOB: True}),
 )
 # What each key asks for, dropped one at a time: the same file must then be refused.
 PROOF_KEYS = (SKIP_TESTED_TREE, SKIP_WHEN_CHECKED_BY, SKIP_WHEN_ATTESTED, ROUTE_HARNESS, SKIP_MAKE_ALL_JOB, SKIP_FLAKE_CHECK_JOB)
 PROOF_TEXT = {}
 for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
     for label, switches in PROOF_SHAPES:
-        if shards and label == "noop":
+        if shards and label in ("noop", "tested-noop"):
             continue  # skip_make_all_job is refused beside shards
         cfg = json.loads(NODE_FIXTURE.read_text())
         cfg["gate"] = {k: (list(v) if isinstance(v, tuple) else v) for k, v in switches.items()}
@@ -1971,6 +1975,11 @@ PROOF_MUTANTS = (
     ("tested", "the recorder not waiting for action pins", " && needs.action-pins.result == 'success'", "", P_RECORDER),
     ("tested", "the recorder not waiting for make all", "needs: [harness, gate, action-pins]", "needs: [harness, action-pins]", P_RECORDER),
     ("tested", "the recorder recording whatever make all ended as", " && needs.gate.result == 'success' }}", " }}", P_RECORDER),
+    # skip_tested_tree with skip_make_all_job: the off make all job never runs, so the recorder waits for no result of it
+    ("tested-noop", "the recorder still requiring the off make all job's result", "needs.action-pins.result == 'success' }}", "needs.action-pins.result == 'success' && needs.gate.result == 'success' }}", P_RECORDER),
+    ("tested-noop", "the recorder needing the off make all job", "needs: [harness, action-pins]", "needs: [harness, gate, action-pins]", P_RECORDER),
+    ("tested-noop", "the recorder reading the off make all job's ran", "RAN: '0'", "RAN: ${{ needs.gate.result == 'success' && needs.gate.outputs.ran == 'true' && '1' || '0' }}", P_RECORDER),
+    ("tested-noop", "the recorder recording a make all that never ran as a1", "RAN: '0'", "RAN: '1'", P_RECORDER),
     ("tested", "the upload pinned to another SHA", UPLOAD_SHA, OTHER_SHA, P_RECORDER),
     ("tested", "the upload pinned by tag alone", "uses: actions/upload-artifact@" + UPLOAD_SHA + " # " + UPLOAD_TAG + "\n", "uses: actions/upload-artifact@v7\n", P_RECORDER),
     ("tested", "the upload's tag comment changed", UPLOAD_LINE, UPLOAD_LINE.replace(UPLOAD_TAG, "v7.0.2"), P_UPLOAD_PIN),

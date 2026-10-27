@@ -266,13 +266,19 @@ RECORDER_TIMEOUT_MINUTES = 5
 # the push to main runs everything. `== 'true'` here, never `!= 'false'`: recording needs positive proof.
 # make all must have passed too (the sharded form: its legs as well): a "Re-run failed jobs" after a red make all
 # would otherwise leave this attempt's `-a1` beside the first attempt's `-a0`, and the push needs exactly one record.
+# Except with skip_make_all_job: that job never runs, so the recorder waits for nothing of it and records `-a0`.
 RECORD_IF_HEAD = ("${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success'"
-                  " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success'"
-                  " && needs.gate.result == 'success'")
+                  " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success'")
+
+
+def make_all_job_off(config):
+    return bool(config["gate"][_gate.SKIP_MAKE_ALL_JOB])
 
 
 def record_if(config):
-    return RECORD_IF_HEAD + (" && needs.gate-shard.result == 'success'" if config["shards"] else "") + " }}"
+    if make_all_job_off(config):
+        return RECORD_IF_HEAD + " }}"
+    return RECORD_IF_HEAD + " && needs.gate.result == 'success'" + (" && needs.gate-shard.result == 'success'" if config["shards"] else "") + " }}"
 
 
 def schedule_trigger_lines(config):
@@ -291,6 +297,8 @@ def tested_tree_job_lines(config):
     leg = "gate-shard" if config["shards"] else "gate"
     needs = "[harness, gate-shard, gate, action-pins]" if config["shards"] else "[harness, gate, action-pins]"
     ran = "${{ needs.gate.result == 'success' && needs.%s.outputs.ran == 'true' && '1' || '0' }}" % leg
+    if make_all_job_off(config):
+        needs, ran = "[harness, action-pins]", "'0'"
     return ("",
             "# gate.skip_tested_tree: what this pull request run tested in full — the tree its harness checked",
             "# out, and whether make all ran green on it — kept as an artifact the push to main reads back",

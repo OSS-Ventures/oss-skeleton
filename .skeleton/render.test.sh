@@ -59,7 +59,7 @@ done
 
 # The proof switches' shapes, through a fixture laid out like gate.yml (templates-proof/): a slot that writes a
 # whole job (decide-job, tested-tree-job, flake-check-job) needs a job's place to go.
-PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree gate-tested-tree-shards gate-verdict-app
+PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree gate-tested-tree-shards gate-tested-noop gate-verdict-app
                gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
@@ -916,7 +916,7 @@ def head(job, output, draft, decide):
 # name -> the switches it sets (draft, tested, checked, attested, route, flake off, make all off, sharded)
 CASES = {
     "gate-proofs-off": "", "gate-noop-jobs": "make-all-off flake-off", "gate-draft-all": "draft",
-    "gate-tested-tree": "tested", "gate-tested-tree-shards": "tested sharded", "gate-verdict-app": "checked",
+    "gate-tested-tree": "tested", "gate-tested-tree-shards": "tested sharded", "gate-tested-noop": "tested make-all-off", "gate-verdict-app": "checked",
     "gate-verdict-attest": "draft attested", "gate-route": "route",
     "gate-proofs-all": "draft tested checked attested route flake-off",
     "gate-proofs-all-shards": "draft tested checked attested route sharded",
@@ -939,13 +939,14 @@ for name, words in CASES.items():
            and h.get("outputs") == ({"tree": "${{ steps.tree.outputs.tree }}", "full": "${{ steps.full.outputs.full }}"} if tested else None),
            "%s: the harness job's needs, if and outputs are its switches' alone" % name)
     leg = jobs["gate-shard" if sharded else "gate"]
+    marks = tested and "make-all-off" not in s  # an off make all job never runs, so it marks nothing
     want_leg = (None, OFF_IF) if "make-all-off" in s else head(leg, "skip_make_all", draft, decide)
     expect((leg.get("needs"), leg.get("if")) == want_leg
-           and leg.get("outputs") == ({"ran": "${{ steps.ran.outputs.ran }}"} if tested else None),
+           and leg.get("outputs") == ({"ran": "${{ steps.ran.outputs.ran }}"} if marks else None),
            "%s: the make all job's needs, if and outputs are its switches' alone (an off job: if: ${{ false }}, nothing else)" % name)
     ran = [st for st in leg["steps"] if st.get("id") == "ran"]
-    expect(len(ran) == (1 if tested else 0) and (not ran or leg["steps"][leg["steps"].index(ran[0]) - 1].get("run") in ("make all", "make gate-shard")),
-           "%s: the make all job %s" % (name, "marks that make all ran, right after it" if tested else "marks nothing"))
+    expect(len(ran) == (1 if marks else 0) and (not ran or leg["steps"][leg["steps"].index(ran[0]) - 1].get("run") in ("make all", "make gate-shard")),
+           "%s: the make all job %s" % (name, "marks that make all ran, right after it" if marks else "marks nothing"))
     p = jobs["action-pins"]
     expect((p.get("needs"), p.get("if")) == head(p, "skip_pins", draft, tested),
            "%s: the action pins job takes the draft if, and the decision only with skip_tested_tree" % name)
@@ -986,9 +987,13 @@ for name, words in CASES.items():
                    "%s: the verdict's sources are its switches' alone" % name)
         if tested:
             rec = jobs["tested-tree"]
-            expect(rec["needs"] == (["harness", "gate-shard", "gate", "action-pins"] if sharded else ["harness", "gate", "action-pins"])
+            off = "make-all-off" in s
+            expect(rec["needs"] == (["harness", "action-pins"] if off else ["harness", "gate-shard", "gate", "action-pins"] if sharded else ["harness", "gate", "action-pins"])
                    and rec["continue-on-error"] is True and "needs.harness.outputs.full == 'true'" in rec["if"],
                    "%s: the recorder needs the jobs it reads, never fails the run, and records only a harness run in full" % name)
+            expect(("needs.gate.result" in rec["if"]) == (not off) and rec["steps"][0]["env"]["RAN"] == ("0" if off else rec["steps"][0]["env"]["RAN"])
+                   and (off or "needs.gate.result == 'success'" in rec["if"]),
+                   "%s: the recorder waits for make all's result, except with the make all job off, where it records -a0" % name)
 saves = [st for st in doc("gate-tested-tree")["jobs"]["gate"]["steps"] if str(st.get("uses", "")).startswith("actions/cache/save@")]
 expect(len(saves) == 1 and saves[0]["if"].endswith(" && github.event_name != 'pull_request'"),
        "skip_tested_tree with gate.cache: the nightly saves the cache too, a pull request still never")
