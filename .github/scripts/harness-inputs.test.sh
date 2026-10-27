@@ -23,8 +23,9 @@ cls() { out=$(printf '%s\0' "$@" | python3 -I "$IN" classify --root "$BASE"); rc
 # clsr <root> <extra args> -- <path>…
 clsr() {
     local root=$1 extra=$2; shift 3
+    # $extra is split into words on purpose, never expanded as a pattern against the current directory.
     # shellcheck disable=SC2086
-    out=$(printf '%s\0' "$@" | python3 -I "$IN" classify --root "$root" $extra 2>/dev/null); rc=$?
+    out=$(set -f; printf '%s\0' "$@" | python3 -I "$IN" classify --root "$root" $extra 2>/dev/null); rc=$?
 }
 input() { cls "$1"; [ "$rc" = 1 ] && [ "$(printf '%s' "$out" | cut -f1)" = input ]; }
 allowed() { cls "$1"; [ "$rc" = 0 ] && [ -z "$out" ]; }
@@ -117,6 +118,12 @@ refused_extra() { clsr "$R" "--extra $1" -- config/a.cfg; [ "$rc" = 2 ]; }
 for g in '**/*.cfg' '**' '*' '*/x' 'tools/' 'tools//run.sh' './tools/run.sh' '/tools/run.sh' 'tools/./x' 'tools/../x' 'a/**/**' 'a**' 'a/**b/c' '**/x.go' 'a/'; do
     check "--extra '$g' is refused (exit 2)" "refused_extra \"\$g\""
 done
+# A pattern is never expanded by the shell: from a directory holding app/ and a file, 'a**' must not become the valid glob 'app'.
+mkdir -p "$TMP/cwd/app"; : > "$TMP/cwd/file"
+check "--extra patterns are not expanded against the current directory (a** and * stay refused, exit 2)" \
+    "(cd \"$TMP/cwd\" && clsr \"\$R\" '--extra a**' -- config/a.cfg && [ \$rc = 2 ] && clsr \"\$R\" '--extra *' -- config/a.cfg && [ \$rc = 2 ])"
+check "a literal --extra still classifies from a directory holding app/ (config/*.cfg)" \
+    "(cd \"$TMP/cwd\" && clsr \"\$R\" '--extra config/*.cfg' -- config/a.cfg && [ \$rc = 1 ])"
 check "the same refusals apply to gate.harness_inputs values" \
     "for g in '**' '**/x' 'tools/' 'a//b' './a' 'a/**/**' '*.cfg'; do mkroot \"$TMP/rg\" 'owned x/' \"{\\\"gate\\\": {\\\"harness_inputs\\\": [\\\"\$g\\\"]}}\"; clsr \"$TMP/rg\" '' -- src/a.go; [ \$rc = 2 ] || exit 1; done"
 check "allowed extras beside the refusals: a literal root, a folded pattern, a trailing **" \
