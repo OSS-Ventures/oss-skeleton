@@ -185,7 +185,8 @@ grep -qx 'pr-workflows: PyYAML missing' "$dir/err" && ok "stderr says PyYAML mis
 
 echo "pr-workflows: this repository"
 if [ -x "$SCRIPT" ]; then ok "the helper is executable"; else bad "the helper is executable"; fi
-out=$(python3 -I "$SCRIPT" 2>/dev/null)
+# The base branch is passed: a CI checkout has no origin/HEAD, and the helper then refuses to guess.
+out=$(python3 -I "$SCRIPT" main 2>/dev/null)
 grep -qx 'gate.yml' <<<"$out" && ok "this repo's gate.yml is listed" || bad "gate.yml not listed: $out"
 
 echo
