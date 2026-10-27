@@ -74,6 +74,56 @@ out=$(run "$d"); rc=$?
 check "the unfilled template is one skip line that passes, though the fixture's lists differ from it" \
     '[ $rc = 0 ] && grep -q "^  skip maestro-config-check: .maestro.yml is the unfilled template" <<<"$out" && [ "$(wc -l <<<"$out")" -eq 1 ]'
 
+# --- gate.command beside gate.skip_when_checked_by ------------------------
+# A scratch repository with .skeleton/project.json holding $2 as its gate block, and gate.command $3.
+appgate() {
+    local d; d=$(fixture "$1"); fill "$d" "c[\"gate\"][\"command\"] = $3"
+    if [ -n "$2" ]; then mkdir -p "$d/.skeleton"; printf '{"version": 3, "gate": %s}\n' "$2" > "$d/.skeleton/project.json"; fi
+    echo "$d"
+}
+SKIPSET='{"skip_when_checked_by": {"app_id": 1, "check": "gate"}}'
+d=$(appgate app-gate '' '"make gate"'); out=$(run "$d"); rc=$?
+check "no project.json: gate.command is not looked at" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(appgate app-unset '{"skip_tested_tree": true}' '"make gate"'); out=$(run "$d"); rc=$?
+check "skip_when_checked_by unset: make gate stays allowed" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(appgate app-null '{"skip_when_checked_by": null}' '"make gate"'); out=$(run "$d"); rc=$?
+check "skip_when_checked_by null: make gate stays allowed" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(appgate app-all "$SKIPSET" '"make all"'); out=$(run "$d"); rc=$?
+check "skip_when_checked_by set with make all passes" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(appgate app-gate-set "$SKIPSET" '"make gate"'); out=$(run "$d"); rc=$?
+check "skip_when_checked_by set with make gate is refused, naming the command" \
+    '[ $rc = 1 ] && grep -q "gate.command is \"make gate\"" <<<"$out"'
+check "…says why and both ways out" \
+    'grep -q "harness-linux and iac" <<<"$out" && grep -q "exactly .make all. in .maestro.yml" <<<"$out" && grep -q "remove gate.skip_when_checked_by" <<<"$out"'
+for variant in '"make  all"' '"make all -j4"' '" make all"' '""' 'None' '5' '["make all"]'; do
+    d=$(appgate app-variant "$SKIPSET" "$variant"); out=$(run "$d"); rc=$?
+    check "skip_when_checked_by set with gate.command $variant is refused" '[ $rc = 1 ] && grep -q "gate.command is " <<<"$out"'
+done
+d=$(appgate app-nokey "$SKIPSET" 'None'); fill "$d" 'del c["gate"]["command"]'; out=$(run "$d"); rc=$?
+check "skip_when_checked_by set with no gate.command key is refused" '[ $rc = 1 ] && grep -q "gate.command is missing" <<<"$out"'
+d=$(appgate app-bad-json '' '"make gate"'); mkdir -p "$d/.skeleton"; echo '{not json' > "$d/.skeleton/project.json"
+out=$(run "$d"); rc=$?
+check "a malformed project.json reads as unset and does not crash the check" '[ $rc = 0 ] || { echo "$out"; false; }'
+for var in MAKEFLAGS GNUMAKEFLAGS MFLAGS MAKEFILES PARALLEL SKELETON_HARNESS_JOB GITHUB_ACTIONS; do
+    d=$(appgate "app-env-$var" "$SKIPSET" '"make all"'); fill "$d" "c[\"gate\"][\"env\"] = {\"$var\": \"PARALLEL=lint\"}"
+    out=$(run "$d"); rc=$?
+    check "skip_when_checked_by set, make all with gate.env $var is refused (it can narrow make all)" \
+        '[ $rc = 1 ] && grep -q "gate.env" <<<"$out" && grep -q "harness-linux and iac" <<<"$out"'
+done
+d=$(appgate app-env-ok "$SKIPSET" '"make all"'); fill "$d" 'c["gate"]["env"] = {"TZ": "UTC", "CI": "1"}'; out=$(run "$d"); rc=$?
+check "skip_when_checked_by set, make all with an unrelated gate.env stays allowed" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(appgate app-env-unset "" '"make all"'); fill "$d" 'c["gate"]["env"] = {"MAKEFLAGS": "PARALLEL=lint"}'; out=$(run "$d"); rc=$?
+check "skip_when_checked_by unset: gate.env MAKEFLAGS is not looked at" '[ $rc = 0 ] || { echo "$out"; false; }'
+d=$(appgate app-bad-bytes '' '"make gate"'); mkdir -p "$d/.skeleton"; printf '\xe9' > "$d/.skeleton/project.json"
+out=$(run "$d"); rc=$?
+check "an unreadable project.json is a problem of its own, refused (fail closed), not an abort of every check" \
+    '[ $rc = 1 ] && grep -q "project.json" <<<"$out" && ! grep -q "nothing was checked" <<<"$out"'
+d=$(appgate app-literal "$SKIPSET" '"make all\n"'); out=$(run "$d"); rc=$?
+check "a command with a trailing newline is refused and the message shows the newline escaped" \
+    '[ $rc = 1 ] && grep -qF "make all\n" <<<"$out"'
+d=$(appgate app-nomaestro "$SKIPSET" '"make gate"'); rm "$d/.maestro.yml"; out=$(run "$d"); rc=$?
+check "no .maestro.yml with skip_when_checked_by set: nothing to verify" '[ $rc = 0 ]'
+
 # --- the shipped template ------------------------------------------------
 cat > "$TMP/shape.py" <<'PY'
 import sys, yaml

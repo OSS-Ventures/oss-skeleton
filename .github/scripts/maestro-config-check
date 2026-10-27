@@ -62,6 +62,18 @@ What is checked:
     verify.test_paths.gate and .qa not empty; each glob passing `_glob_problem`
     and, read as a path, left alone by the boundary's `refusal` (its core,
     deny_paths, then write_paths). A blank verify.collect is the schema's.
+  * gate.command is exactly `make all` whenever .skeleton/project.json sets
+    gate.skip_when_checked_by (a null or absent key is unset; a project.json
+    that is absent or not a JSON object is read as unset, the renderer owning
+    its validation). The rendered gate then skips `make harness` and `make all`
+    on the App's check run, and an App running another command (`make gate`)
+    may not cover harness-linux and iac, which would run nowhere. A missing,
+    blank, non-string or differently spelled command is refused: its coverage
+    is unknown, and so is a gate.env naming a variable that changes what
+    `make all` runs (MAKE_NARROWING_ENV). A project.json that cannot be read is
+    a problem of its own, never a silent unset. Not checkable here, a residual:
+    gate.setup can shadow `make` or rewrite the Makefile. A project with no
+    .maestro.yml has nothing to verify.
   * publish_checks: the renumber, then the migration check, first and in that
     order, at most four in all. Both are no-ops while agent-migrations
     configures nothing, provided the refs Maestro passes are consistent: the
@@ -99,6 +111,13 @@ MIGRATION_CHECK = ".github/agent-migration-check"
 LANE_LISTS = (".github/agent-allowed-paths", ".github/agent-integrator-paths")
 LANE_DENIED_NAMES = ".github/agent-denied-names"
 SCHEMA = ".skeleton/maestro/schema.json"
+PROJECT_JSON = ".skeleton/project.json"
+APP_GATE_COMMAND = "make all"
+# What changes the run of `make all`: MAKEFLAGS and its spellings carry command-line overrides (PARALLEL=lint) and
+# dry-run flags, MAKEFILES reads extra makefiles, PARALLEL is the gate's own target list, and the pair
+# SKELETON_HARNESS_JOB + GITHUB_ACTIONS makes `make harness` hand off to a CI job this gate never runs (skeleton.mk).
+MAKE_NARROWING_ENV = frozenset(("MAKEFLAGS", "GNUMAKEFLAGS", "MFLAGS", "MAKEFILES", "PARALLEL",
+                                "SKELETON_HARNESS_JOB", "GITHUB_ACTIONS"))
 HOW_TO_TEST_DEFAULT = ".github/agent-how-to-test"
 SUPPORTED_KEYWORDS = {"type", "properties", "additionalProperties", "required", "items", "enum", "pattern",
                       "minimum", "maximum", "minItems", "title", "description", "$schema"}
@@ -534,6 +553,52 @@ def check_how_to_test(config, problems):
                         % (quote(path), why))
 
 
+def skip_when_checked_by_set():
+    """True when .skeleton/project.json sets gate.skip_when_checked_by. Absent or not a JSON object reads as
+    unset: the renderer validates that file, this check only needs one key of it."""
+    path = at(PROJECT_JSON)
+    if not os.path.isfile(path):
+        return False
+    text = read_text(PROJECT_JSON)
+    try:
+        project = json.loads(text)
+    except ValueError:
+        return False
+    gate = project.get("gate") if isinstance(project, dict) else None
+    return isinstance(gate, dict) and gate.get("skip_when_checked_by") is not None
+
+
+def check_app_gate(config, problems):
+    try:
+        is_set = skip_when_checked_by_set()
+    except Unreadable as error:
+        # Fail closed, and keep every other problem: this check needs one key of a file it does not validate.
+        problems.append("%s: cannot tell whether gate.skip_when_checked_by is set, so the App gate cannot be "
+                        "verified" % error)
+        return
+    if not is_set:
+        return
+    gate = config.get("gate")
+    narrowed = sorted(set(gate.get("env") or {}) & MAKE_NARROWING_ENV) if isinstance(gate, dict) \
+        and isinstance(gate.get("env"), dict) else []
+    if narrowed:
+        problems.append("gate.env sets %s, but .skeleton/project.json sets gate.skip_when_checked_by: these variables "
+                        "change what `%s` runs (a narrowed PARALLEL, a dry run), so the App's check may not cover "
+                        "harness-linux and iac, which would then run nowhere. Remove them from gate.env in "
+                        ".maestro.yml, or remove gate.skip_when_checked_by from .skeleton/project.json"
+                        % (", ".join(narrowed), APP_GATE_COMMAND))
+    command = gate.get("command") if isinstance(gate, dict) else None
+    if command == APP_GATE_COMMAND:
+        return
+    problems.append("gate.command is %s, but .skeleton/project.json sets gate.skip_when_checked_by: the rendered "
+                    "gate then skips `make harness` and `make all` on the App's check run, and an App running "
+                    "anything but `%s` may not cover harness-linux and iac, which would then run nowhere. Make "
+                    "gate.command exactly `%s` in .maestro.yml, or remove gate.skip_when_checked_by from "
+                    ".skeleton/project.json"
+                    % (json.dumps(command) if isinstance(command, str) else "missing or not a string (%r)" % (command,),
+                       APP_GATE_COMMAND, APP_GATE_COMMAND))
+
+
 def problems_of(config):
     # Maestro refuses only some placeholders at load (project, repo, the CLI
     # version, workdir, image family); a setup line or a machine left as one
@@ -555,6 +620,7 @@ def problems_of(config):
     check_merge(config.get("merge"), problems)
     check_epic(config.get("epic"), problems)
     check_verify(config, problems)
+    check_app_gate(config, problems)
     return problems
 
 

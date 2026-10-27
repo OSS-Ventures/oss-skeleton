@@ -38,6 +38,9 @@ jobs:
       skip_harness: ${{ steps.verdict.outputs.gated || steps.tested.outputs.skip }}
       skip_make_all: ${{ steps.verdict.outputs.gated || steps.tested.outputs.skip_make_all }}
       skip_pins: ${{ steps.tested.outputs.skip }}
+      gated: ${{ steps.verdict.outputs.gated }}
+      source: ${{ steps.verdict.outputs.source }}
+      tree: ${{ steps.verdict.outputs.tree }}
     steps:
       # A pull request: is its head already gated (.github/scripts/gate-verdict)? The script and
       # what it classifies by come from the event's base commit, never from the pull request.
@@ -101,7 +104,7 @@ jobs:
           # Depth 2: the commit this run checks out and its first parent, which the router
           # below reads its scripts from.
           fetch-depth: 2
-      # gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full.
+      # gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full; a head a proof gated is recorded from decide's tree instead.
       - id: tree
         name: Which tree does this run test?
         run: |
@@ -264,15 +267,16 @@ jobs:
     steps:
       - run: echo pins
 
-  # gate.skip_tested_tree: what this pull request run tested in full — the tree its harness checked
-  # out, and whether make all ran green on it — kept as an artifact the push to main reads back
+  # gate.skip_tested_tree: what this pull request run proved — the tree its harness tested in full, or
+  # the head an App check or an attestation proved (the source is in the name) — and whether make all ran
+  # green on it — kept as an artifact the push to main reads back
   # (.github/scripts/tested-tree) to skip a run that would only repeat this one. It checks nothing
   # out and runs no code of the pull request. Never a required check: continue-on-error keeps the
   # run's conclusion, and no record only means the push runs everything.
   tested-tree:
     name: tested tree
-    needs: [harness, gate-shard, gate, action-pins]
-    if: ${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success' && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success' && needs.gate.result == 'success' && needs.gate-shard.result == 'success' }}
+    needs: [harness, gate-shard, gate, action-pins, decide]
+    if: ${{ always() && github.event_name == 'pull_request' && needs.action-pins.result == 'success' && ((needs.harness.result == 'success' && needs.harness.outputs.full == 'true' && needs.gate.result == 'success' && needs.gate-shard.result == 'success') || (needs.decide.result == 'success' && needs.decide.outputs.gated == 'true' && needs.harness.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     continue-on-error: true
@@ -280,12 +284,19 @@ jobs:
       - id: name
         name: Name the record
         run: |
+          case $SOURCE in
+            ci) TREE=$CI_TREE; SUFFIX= ;;
+            app | attest) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;
+            *) echo "no valid source: nothing to record"; exit 1 ;;
+          esac
           [[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
           case $RAN in 1) ;; *) RAN=0 ;; esac
-          echo "name=gate-tested-$TREE-a$RAN" >> "$GITHUB_OUTPUT"
+          echo "name=gate-tested-$TREE-a$RAN$SUFFIX" >> "$GITHUB_OUTPUT"
           echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"
         env:
-          TREE: ${{ needs.harness.outputs.tree }}
+          SOURCE: ${{ needs.harness.outputs.full == 'true' && 'ci' || needs.decide.outputs.source }}
+          CI_TREE: ${{ needs.harness.outputs.tree }}
+          PROOF_TREE: ${{ needs.decide.outputs.tree }}
           RAN: ${{ needs.gate.result == 'success' && needs.gate-shard.outputs.ran == 'true' && '1' || '0' }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
