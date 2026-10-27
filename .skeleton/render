@@ -53,7 +53,12 @@ no key anywhere that this header does not list:
       "gate": {"cancel_superseded_pr_runs": <bool>, "skip_draft_gate": <bool>,
                "skip_paths": ["<glob>", ...],
                "cache": [{"name": "<name>", "paths": ["<dir>", ...],
-                          "key": "<key>"}, ...]}   optional
+                          "key": "<key>"}, ...],
+               "skip_tested_tree": <bool>, "skip_make_all_job": <bool>,
+               "skip_flake_check_job": <bool>, "route_harness": <bool>,
+               "skip_when_checked_by": {"app_id": <int>, "check": "<name>"},
+               "skip_when_attested": <bool>,
+               "harness_inputs": ["<glob>", ...]}   optional
       "preview": {...}                         optional
       "action_pins": {...}                     optional
       "docs_check": {...}                      optional
@@ -77,15 +82,18 @@ step rules of every profile, and is refused as an unknown key when no shard
 names it, since it would render nowhere. The flake check never installs it.
 
 `gate` holds two switches, each `true` or `false`, absent meaning `false`,
-`skip_paths` and `cache`, and no other key; the block may be `{}`. Both
-switches off and `skip_paths` and `cache` absent or `[]`, gate.yml is what it
-was before the block existed, comments apart. `cancel_superseded_pr_runs` renders a
+`skip_paths`, `cache` and the proof keys below, and no other key; the block may
+be `{}`. Both switches off, `skip_paths` and `cache` absent or `[]` and no
+proof key set, gate.yml is what it was before the block existed, comments apart. `cancel_superseded_pr_runs` renders a
 workflow-level `concurrency` whose group is `gate-pr-<number>` for a pull request,
-cancelled in progress by a newer run of it, and `run-<run id>` for every other
+cancelled in progress by a newer run of it (with `skip_draft_gate` also on, split
+three ways by the payload: `-draft`, `-ready` for `ready_for_review`, and plain),
+and `run-<run id>` for every other
 run, a group of its own that nothing can queue behind or cancel.
 `skip_draft_gate` renders the pull request `types` with `ready_for_review` and
-puts DRAFT_SKIP_IF on the job that runs `make all` (each gate-shard leg) and on
-the `harness` job, which skip together, never on another job. `skip_paths` is a list of at most MAX_SKIP_PATHS globs,
+puts DRAFT_SKIP_IF on the job that runs `make all` (each gate-shard leg), the
+`harness` job and the `action-pins` job, and FLAKE_DRAFT_IF on the flake check,
+so all four skip on a draft and run again at `ready_for_review`. `skip_paths` is a list of at most MAX_SKIP_PATHS globs,
 each relative to the repository root and anchored by a literal first segment:
 `**` a whole segment, `*` within one, nothing but [A-Za-z0-9._-], `*` and `/`,
 no `.` or `..` segment, none naming PROTECTED_ROOTS or a make file
@@ -103,6 +111,23 @@ MAX_EXPANDED_KEY_LENGTH characters at run time at its worst (each `{shard}`
 at MAX_SHARD_NAME_LENGTH, the run id included). It renders the
 `gate-cache-restore` and `gate-cache-save` slots below; its rules live in
 render_cache.py.
+
+The proof keys, each absent by default, are validated and rendered by
+render_proof.py (the scripts their steps run are .github/scripts/'s):
+`skip_tested_tree`, `skip_make_all_job`, `skip_flake_check_job`,
+`route_harness` and `skip_when_attested` are switches like the two above;
+`skip_when_checked_by` is exactly `app_id`, an integer from 1 to MAX_APP_ID,
+and `check`, a check run's name (CHECK_NAME_RE, no trailing space);
+`harness_inputs` is a list of at most MAX_HARNESS_INPUTS globs in the
+`skip_paths` grammar, a path that always runs the gate allowed, refused unless
+`route_harness`, `skip_when_checked_by` or `skip_when_attested` reads it.
+`skip_when_attested` needs `skip_draft_gate`, and `skip_make_all_job` is
+refused beside `shards`, `skip_paths` or `cache`, which shape the job it never
+runs. `skip_tested_tree`, `skip_when_checked_by` or `skip_when_attested`
+renders the `decide` job, `gate decision`, never a required check: every job it
+may skip `needs` it, and opens its `if` with `always()`, so a decision that
+failed, was skipped or was cancelled runs everything, and only an output of
+exactly `true` skips (decided_if).
 
 `preview` is validated and never rendered: no template reads it. Its schema
 lives in render_preview.py, loaded beside this file like render_gate.py.
@@ -245,11 +270,48 @@ or `gate` they render exactly today's single job, so a project that sets none ke
 
 `draft-skip-note`: the header's sentence on which jobs run on a draft pull
 request, DRAFT_NOTE_OFF, or with `skip_draft_gate` DRAFT_NOTE_ON, which says
-the harness job skips on a draft too.
-`harness-draft-skip`: in the harness job, right after its `name`, with
+the harness, action pins and flake check jobs skip on a draft too.
+`harness-head`: in the harness job, right after its `name`, with
 `skip_draft_gate` the same job-level `if: <DRAFT_SKIP_IF>` as the make all job
 (each `gate-shard` leg), so the two skip together on a draft and both run
-again at `ready_for_review`; nothing otherwise.
+again at `ready_for_review`; beside the `decide` job, `needs: decide` and
+decided_if on SKIP_HARNESS_OUTPUT instead; with `skip_tested_tree`, the
+`outputs` `tree` and `full` the recorder reads; nothing otherwise.
+`pins-head`: the same for the action pins job, after its `name`: the draft
+`if`, or with `skip_tested_tree` `needs: decide` and decided_if on
+SKIP_PINS_OUTPUT; nothing otherwise.
+`flake-check-job`: the flake check job whole, its comment and the blank line
+after it, its toolchain the `toolchain-flake` slot's and its readiness the
+`flake-packages-skip` slot's, under FLAKE_IF (FLAKE_DRAFT_IF with
+`skip_draft_gate`); nothing at all with `skip_flake_check_job`.
+`schedule-trigger`: under `on:`, with `skip_tested_tree` the nightly
+`schedule` (NIGHTLY_CRON); nothing otherwise.
+`decide-job`: first in `jobs`, the `decide` job — its `if` (the events its
+halves read, no draft under `skip_draft_gate`), read-only `permissions` each
+only with the switch that needs it, the outputs SKIP_HARNESS_OUTPUT,
+SKIP_MAKE_ALL_OUTPUT and (with `skip_tested_tree`) SKIP_PINS_OUTPUT, and its
+steps: on a pull request a sparse checkout of VERDICT_FILES at the event's base
+commit and `bash .github/scripts/gate-verdict`; on any other run a checkout of
+depth 2 and `bash .github/scripts/tested-tree`; each script step
+`continue-on-error`, its inputs through `env` alone. Nothing otherwise.
+`tested-tree-job`: last in `jobs`, with `skip_tested_tree` the recorder,
+`tested tree`, never required, `continue-on-error`: on a pull request whose
+harness ran in full and whose action pins passed (RECORD_IF), an artifact
+ARTIFACT_PREFIX<tree>-a<0|1> through UPLOAD_ARTIFACT; nothing otherwise.
+`harness-fetch-depth`: under the harness checkout's `with`, with
+`route_harness` `fetch-depth: 2` and its comment; nothing otherwise.
+`harness-tree`: right after that checkout, with `skip_tested_tree` the step
+`tree` writing the checked-out tree; nothing otherwise.
+`harness-route`: after it, with `route_harness` the step `route` running
+ROUTE_SCRIPT, whose output `scope` is `full`, `docs` or `none`; nothing
+otherwise.
+`harness-install-if`, `harness-run-if`: on the harness job's install step and
+on its `make harness` step, with `route_harness` ROUTE_INSTALL_IF and
+ROUTE_RUN_IF; nothing otherwise.
+`harness-full`: after `make harness`, with `skip_tested_tree` the step `full`,
+under ROUTE_RUN_IF with `route_harness`; nothing otherwise.
+`harness-docs`: last in the harness job, with `route_harness` `make
+harness-docs` under ROUTE_DOCS_IF; nothing otherwise.
 
 `runs-on`: `runs-on: <label>`, one line, in every job of gate.yml.
 `pull-request-types`: under `pull_request:`, with `skip_draft_gate` the line
@@ -261,8 +323,10 @@ CONCURRENCY_CANCEL); nothing otherwise.
 shards the `gate-shard` job, its `name`, and its `strategy` (fail-fast off, a
 matrix `include` carrying each shard's name and its targets, space-joined,
 written literally) — with `skip_draft_gate` the job-level `if: <DRAFT_SKIP_IF>`
-right after the `name`, then, when a step carries `packages_token`, its
-`permissions` block. The template's `runs-on` and `steps` follow it.
+right after the `name` (beside the `decide` job, `needs: decide` and decided_if
+on SKIP_MAKE_ALL_OUTPUT; with `skip_tested_tree`, the output `ran`; with
+`skip_make_all_job`, MAKE_ALL_OFF_NOTE above it and `if: ${{ false }}` alone),
+then, when a step carries `packages_token`, its `permissions` block. The template's `runs-on` and `steps` follow it.
 `gate-fetch-depth`: under the make all job's checkout `with`, with
 `skip_paths` the line `fetch-depth: 2` and its comment; nothing otherwise.
 `gate-skip-paths`: right after that checkout, with `skip_paths` the decision
@@ -274,6 +338,8 @@ changed file is printable ASCII and matches one; nothing otherwise.
 SKIP_CONDITION with `skip_paths`) —
 with shards `make gate-shard`, the leg's targets handed over in the step's
 `env` (`SKELETON_GATE_TARGETS`), never interpolated into `run`.
+`gate-ran`: right after it, with `skip_tested_tree` (and the job on) the step
+`ran`, under the same condition; nothing otherwise.
 `gate-cache-restore`: after the make all job's readiness step, before its
 toolchain, with `cache` one `actions/cache/restore` step per entry, pinned by
 render_cache.py, under that job's condition: `id` RESTORE_STEP_ID, `key` the
@@ -282,12 +348,16 @@ the prefix and `-`; nothing otherwise.
 `gate-cache-save`: after `gate-run`, with `cache` one `actions/cache/save`
 step per entry, same paths, `key` its restore's `cache-primary-key` output
 (the key computed once, before make all could change a hashed file), under
-that job's condition and SAVE_CONDITION (a push); nothing otherwise.
+that job's condition and SAVE_CONDITION (a push), or with `skip_tested_tree`
+NIGHTLY_SAVE_CONDITION (any run but a pull request's, the nightly included);
+nothing otherwise.
 `gate-aggregate`: nothing without shards; with them the `gate` job, still
 named `make all`, which fails unless every leg succeeded — the one check a
 branch protection names. With `skip_draft_gate` it also passes when the legs
 were skipped and the run is a draft pull request's (DRAFT_PULL_REQUEST, read
-through env), and on nothing else.
+through env); beside the `decide` job it also `needs` it, and passes when the
+legs were skipped and DECIDED_SKIP, read through env, is `true`; on nothing
+else.
 """
 
 import argparse
@@ -623,6 +693,8 @@ def validate_config(data, path):
                                           "%s.%s" % (GATE.GATE_BLOCK, GATE.GATE_CACHE), bool(shards),
                                           GATE.MAX_SHARD_NAME_LENGTH)
         switches = dict(switches, **{GATE.GATE_CACHE: cache})
+    if GATE.GATE_BLOCK in data:
+        switches = dict(switches, **PROOF.validate_proof(data[GATE.GATE_BLOCK], path, switches, bool(shards)))
     if "preview" in data:
         PREVIEW.validate_preview(data["preview"], path)
     if PINS.BLOCK in data:
@@ -682,6 +754,8 @@ def _load_sibling(name):
 
 GATE = _load_sibling("render_gate")
 CACHE = _load_sibling("render_cache")
+# After render_gate.py, whose shapes and key names it reads.
+PROOF = _load_sibling("render_proof")
 PREVIEW = _load_sibling("render_preview")
 PINS = _load_sibling("render_pins")
 DOCS = _load_sibling("render_docs")
@@ -697,7 +771,10 @@ def role_steps(config, role):
 def gate_leg_steps(config):
     """((leg, steps), ...): what each job running `make all` installs — one leg per shard, its name, or the single
     job, None — `base`, the shard's own profile, then `gate`. The one reading of it `make doctor` (a job
-    installing nothing) and `.skeleton/sync` (a project.json installing anything) share."""
+    installing nothing) and `.skeleton/sync` (a project.json installing anything) share. None under
+    gate.skip_make_all_job, whose make all job never runs."""
+    if config["gate"][GATE.SKIP_MAKE_ALL_JOB]:
+        return ()
     own = {name: profile for profile, names in config["shard_profiles"] for name in names}
     legs = [name for name, _ in config["shards"]] or [None]
     return tuple((leg, config["profiles"][BASE_PROFILE] + (config["profiles"][own[leg]] if leg in own else ())
@@ -756,12 +833,20 @@ def gate_toolchain_lines(config):
 
 def gate_cache_restore_lines(config):
     """gate.cache's restores, under the make all job's condition (render_cache.py)."""
-    return CACHE.cache_restore_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config))
+    return CACHE.cache_restore_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config),
+                                     nightly=config["gate"][GATE.SKIP_TESTED_TREE])
 
 
 def gate_cache_save_lines(config):
-    """gate.cache's saves, under the make all job's condition and a push's (render_cache.py)."""
-    return CACHE.cache_save_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config))
+    """gate.cache's saves, under the make all job's condition and a push's, or with skip_tested_tree any run but a
+    pull request's (render_cache.py)."""
+    return CACHE.cache_save_lines(config["gate"][GATE.GATE_CACHE], GATE.gate_step_if(config),
+                                  nightly=config["gate"][GATE.SKIP_TESTED_TREE])
+
+
+def flake_check_job_lines(config):
+    """The flake check job (render_gate.py), its toolchain the toolchain-flake slot's."""
+    return GATE.flake_check_job_lines(config, toolchain_lines(config, "gate", token=False))
 
 
 def _build_slots():
@@ -776,8 +861,16 @@ def _build_slots():
                   "flake-packages-skip": GATE.flake_packages_skip_lines,
                   "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines,
                   "gate-fetch-depth": GATE.gate_fetch_depth_lines, "gate-skip-paths": GATE.gate_skip_paths_lines,
-                  "harness-draft-skip": GATE.harness_draft_skip_lines, "draft-skip-note": GATE.draft_skip_note_lines,
+                  "harness-head": GATE.harness_head_lines, "draft-skip-note": GATE.draft_skip_note_lines,
+                  "pins-head": GATE.pins_head_lines, "flake-check-job": flake_check_job_lines,
                   "gate-cache-restore": gate_cache_restore_lines, "gate-cache-save": gate_cache_save_lines})
+    # The proof switches' shapes (render_proof.py).
+    slots.update({"schedule-trigger": PROOF.schedule_trigger_lines, "decide-job": PROOF.decide_job_lines,
+                  "tested-tree-job": PROOF.tested_tree_job_lines, "gate-ran": PROOF.gate_ran_lines,
+                  "harness-fetch-depth": PROOF.harness_fetch_depth_lines, "harness-tree": PROOF.harness_tree_lines,
+                  "harness-route": PROOF.harness_route_lines, "harness-install-if": PROOF.harness_install_if_lines,
+                  "harness-run-if": PROOF.harness_run_if_lines, "harness-full": PROOF.harness_full_lines,
+                  "harness-docs": PROOF.harness_docs_lines})
     return types.MappingProxyType(dict(sorted(slots.items())))
 
 

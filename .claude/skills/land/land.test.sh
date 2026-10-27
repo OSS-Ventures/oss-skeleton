@@ -91,6 +91,25 @@ check "every path and § pointer the adapter names resolves" none "$(unresolved 
 check "the adapter points at the Claude skill for the grammar" grep -qF '.claude/skills/land/SKILL.md' "$ADAPTER"
 check "the adapter says the human merges" grep -qi 'the human merges' "$ADAPTER"
 
+echo "land: the draft, then ready once"
+check "SKILL.md has the heading Ready for review" grep -qxF "Ready for review" <<<"$(headings "$SKILL")"
+check "SKILL.md quotes gh pr create --draft" grep -qF 'gh pr create --draft' "$SKILL"
+check "SKILL.md waits for the draft-era run of the last push before it marks ready" \
+    grep -qF 'gh run list --workflow gate.yml --commit' "$SKILL"
+POST_LINE=$(grep -nF -m 1 'gate-attest post' "$SKILL" | cut -d: -f1)
+READY_LINE=$(grep -nF -m 1 'gh pr ready' "$SKILL" | cut -d: -f1)
+check "gate-attest post appears in SKILL.md" test -n "$POST_LINE"
+check "gate-attest post comes before gh pr ready, by line order" \
+    bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" -lt "$2" ]' _ "$POST_LINE" "$READY_LINE"
+check "SKILL.md says exit 1 of gate-attest post is not an error" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "CI runs everything"' _ "$SKILL"
+check "SKILL.md says ready is never undone" grep -qF 'never undone' "$SKILL"
+check "SKILL.md carries the chore rule" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "rides with the next pull request, or with one batch pull request a day, never a pull request of its own"' _ "$SKILL"
+check "the adapter carries --draft" grep -qF -- '--draft' "$ADAPTER"
+check "the adapter carries gate-attest post" grep -qF 'gate-attest post' "$ADAPTER"
+check "the adapter carries gh pr ready" grep -qF 'gh pr ready' "$ADAPTER"
+
 echo "land: the safety markers stay in AGENTS.md"
 for id in gate-before-commit explicit-staging no-no-verify no-commit-on-main never-merge-unasked pr-body-recap-three-sections; do
     check "AGENTS.md carries the marker $id" grep -qF "<!-- rule:$id -->" "$ROOT/AGENTS.md"

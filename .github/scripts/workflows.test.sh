@@ -68,6 +68,8 @@ CANCEL_SUPERSEDED, SKIP_DRAFT = "cancel_superseded_pr_runs", "skip_draft_gate"
 SUPERSEDED_CONCURRENCY = {
     "group": "${{ github.event_name == 'pull_request' && format('gate-pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
     "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+# Both switches on: the group is split by the payload (draft run, ready_for_review run, every other run).
+SPLIT_CONCURRENCY = dict(SUPERSEDED_CONCURRENCY, group="${{ github.event_name == 'pull_request' && format('gate-pr-{0}{1}', github.event.pull_request.number, github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || '') || format('run-{0}', github.run_id) }}")
 DRAFT_TYPES = {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}
 DRAFT_SKIP_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft != true"
 DRAFT_AGGREGATE_ENV = dict(AGGREGATE_ENV, DRAFT_PULL_REQUEST="${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}")
@@ -78,11 +80,19 @@ if [ "$SHARDS_RESULT" != success ]; then
   echo "gate-shard finished as $SHARDS_RESULT" >&2
   exit 1
 fi'''
-DRAFT_AGGREGATE_SCRIPT = '''
+DRAFT_SKIP_BLOCK = '''
 if [ "$SHARDS_RESULT" = skipped ] && [ "$DRAFT_PULL_REQUEST" = true ]; then
   echo "gate-shard skipped on a draft pull request: it runs once the pull request is ready for review"
   exit 0
-fi''' + AGGREGATE_SCRIPT
+fi'''
+DRAFT_AGGREGATE_SCRIPT = DRAFT_SKIP_BLOCK + AGGREGATE_SCRIPT
+# Beside the gate decision (render_gate.py's DECIDED_SKIP): a skip passes too, only beside the decision's exact `true`.
+DECIDED_AGGREGATE_ENV = {"DECIDED_SKIP": "${{ needs.decide.outputs.skip_make_all == 'true' }}"}
+DECIDED_SKIP_BLOCK = '''
+if [ "$SHARDS_RESULT" = skipped ] && [ "$DECIDED_SKIP" = true ]; then
+  echo "gate-shard skipped: the gate decision found this run would only repeat one that passed"
+  exit 0
+fi'''
 # skip_paths (render_gate.py): with globs, the make all job (each gate-shard leg) opens with a checkout of depth 2
 # and exactly this decision step, and every step of it under the readiness condition takes the decision's too;
 # without, none of it. The script is SKIP_DECISION_SCRIPT, mirrored whole: the guard accepts no other.
@@ -228,6 +238,7 @@ CACHE_TAG = "v4.2.3"
 CACHE_KEY_TOKEN = re.compile(r"\{(os|shard|hash:[^}]*)\}")
 CACHE_KEY_EXPRESSIONS = {"os": "${{ runner.os }}", "shard": "${{ matrix.shard }}"}
 CACHE_SAVE_IF = " && github.event_name == 'push'"
+CACHE_NIGHTLY_SAVE_IF = " && github.event_name != 'pull_request'"
 P_CACHE_RESTORE = "the make all job does not restore exactly gate.cache's entries right after its readiness step"
 P_CACHE_SAVE = "the make all job does not end with exactly gate.cache's saves, after its final run, on a push alone"
 P_CACHE_ELSEWHERE = "a job other than the make all job holds a cache step"
@@ -237,16 +248,198 @@ CACHE_INPUTS = ("cache", "cache-dependency-path")
 DEFAULT_CACHES = {"actions/setup-go": ("cache", None), "actions/setup-node": ("package-manager-cache", 5),
                   "astral-sh/setup-uv": ("enable-cache", None)}
 
+# The proof switches (.skeleton/render_proof.py): each renders exactly its shape, and only when the project asks.
+# Mirrored whole here, never imported: the guard judges the renderer's output, not its intent.
+SKIP_TESTED_TREE, SKIP_MAKE_ALL_JOB, SKIP_FLAKE_CHECK_JOB = "skip_tested_tree", "skip_make_all_job", "skip_flake_check_job"
+SKIP_WHEN_CHECKED_BY, SKIP_WHEN_ATTESTED = "skip_when_checked_by", "skip_when_attested"
+ROUTE_HARNESS, HARNESS_INPUTS = "route_harness", "harness_inputs"
+PROOF_SWITCHES = (SKIP_TESTED_TREE, SKIP_MAKE_ALL_JOB, SKIP_FLAKE_CHECK_JOB, SKIP_WHEN_ATTESTED, ROUTE_HARNESS)
+NIGHTLY = [{"cron": "23 4 * * *"}]
+# A job the project runs nowhere in CI: kept under exactly this `if`, waiting on nothing.
+OFF_IF = "${{ false }}"
+FLAKE_DRAFT_IF = FLAKE_IF + " && github.event.pull_request.draft != true"
+PINNED_CHECKOUT = re.compile(r"actions/checkout@[0-9a-f]{40}")
+PR_EVENT, NOT_PR_EVENT = "github.event_name == 'pull_request'", "github.event_name != 'pull_request'"
+TOKEN = "${{ github.token }}"
+BASE_SHA = "${{ github.event.pull_request.base.sha }}"
+VERDICT_FILES = ".github/scripts/gate-verdict\n.github/scripts/harness-inputs\n.skeleton/manifest\n.skeleton/project.json\n"
+VERDICT_ENV = {"GH_TOKEN": TOKEN, "VERDICT_HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
+               "VERDICT_HEAD_REPO": "${{ github.event.pull_request.head.repo.full_name }}",
+               "VERDICT_BASE_REF": "${{ github.base_ref }}", "VERDICT_BASE_SHA": BASE_SHA,
+               "VERDICT_DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}"}
+TESTED_ENV = {"GH_TOKEN": TOKEN, "BEFORE": "${{ github.event.before }}",
+              "SKELETON_DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+              "SKELETON_SKIP_TESTED_TREE": "${{ vars.SKELETON_SKIP_TESTED_TREE }}"}
+UPLOAD_SHA, UPLOAD_TAG = "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", "v7.0.1"
+RECORD_IF = ("${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success'"
+             " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success'")
+RECORD_SCRIPT = """[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
+case $RAN in 1) ;; *) RAN=0 ;; esac
+echo "name=gate-tested-$TREE-a$RAN" >> "$GITHUB_OUTPUT"
+echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"
+"""
+TREE_STEP = {"id": "tree", "name": "Which tree does this run test?",
+             "run": "t=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || t=\n"
+                    'if [[ $t =~ ^[0-9a-f]{40}$ ]]; then echo "tree=$t" >> "$GITHUB_OUTPUT"; fi\n'}
+ROUTE_INSTALL_IF = "steps.route.outputs.scope != 'none'"
+ROUTE_RUN_IF = "steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'"
+ROUTE_DOCS_IF = "steps.route.outputs.scope == 'docs'"
+DOCS_STEP = {"if": ROUTE_DOCS_IF, "name": "The doc checks alone", "run": "make harness-docs"}
+RAN_RUN = 'echo "ran=true" >> "$GITHUB_OUTPUT"'
+FULL_RUN = 'echo "full=true" >> "$GITHUB_OUTPUT"'
+ROUTE_ENV = {"SKELETON_EVENT_NAME": "${{ github.event_name }}", "SKELETON_BASE_REF": "${{ github.base_ref }}",
+             "SKELETON_DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+             "SKELETON_BEFORE": "${{ github.event.before }}"}
+ROUTE_SCRIPT = r"""# gate.route_harness: the router, the classifier, the manifest and project.json are read
+# from HEAD^1 (the base tip, or the pushed commit's parent), never from the change itself.
+set -u
+scope=full
+dir=$RUNNER_TEMP/skeleton-route
+for f in .github/scripts/harness-route .github/scripts/harness-inputs .skeleton/manifest .skeleton/project.json; do
+  mkdir -p "$dir/$(dirname "$f")" && git show "HEAD^1:$f" >"$dir/$f" 2>/dev/null || { dir=; break; }
+done
+if [ -n "$dir" ]; then
+  scope=$(python3 -I "$dir/.github/scripts/harness-route" 2>"$RUNNER_TEMP/skeleton-route.log") || scope=full
+fi
+case $scope in full | docs | none) ;; *) scope=full ;; esac
+echo "scope=$scope" >>"$GITHUB_OUTPUT"
+echo "harness scope: $scope ($(tail -n 1 "$RUNNER_TEMP/skeleton-route.log" 2>/dev/null))" >>"$GITHUB_STEP_SUMMARY"
+"""
+ROUTE_STEP = {"id": "route", "name": "Does this change touch a harness input?", "env": ROUTE_ENV, "run": ROUTE_SCRIPT}
+P_DECIDE = "the gate decision job is not exactly what the project's proof switches ask for"
+P_RECORDER = "the tested tree job is not exactly what gate.skip_tested_tree asks for"
+P_UPLOAD_PIN = "the tested tree upload is not pinned to actions/upload-artifact at %s with its # %s comment" % (UPLOAD_SHA, UPLOAD_TAG)
+P_SCHEDULE = "the schedule is not exactly gate.skip_tested_tree's nightly"
+P_HARNESS_STEPS = "the harness job's tree, route, full or doc steps are not exactly what its gate switches ask for"
+P_WF_KEYS = "the workflow carries a key beyond name, on, permissions, concurrency and jobs"
+P_JOB_KEYS = "a required job (harness, make all, action pins) carries a job-level env, defaults or continue-on-error"
+P_STEP_KEYS = "a step of a required job carries a key beyond what the render gives it (a shell, say)"
+P_RAN = "the make all job's ran step is not exactly what gate.skip_tested_tree asks for, right after its final run"
+P_LEG_OUTPUTS = "the make all job (each gate-shard leg) carries outputs other than what gate.skip_tested_tree asks for"
+
+
 def load(path):
     return yaml.safe_load(Path(path).read_text()) or {}
+
+
+def verdict_on(sw):
+    return bool(sw.get(SKIP_WHEN_CHECKED_BY)) or bool(sw.get(SKIP_WHEN_ATTESTED))
+
+
+def decide_on(sw):
+    return verdict_on(sw) or bool(sw.get(SKIP_TESTED_TREE))
+
+
+def heavy_head(sw, output, decided):
+    """(needs, if) a job the gate decision may skip must carry: the decision's, opening with always() so a failed,
+    skipped or cancelled decision runs it, and skipping only on an exact `true`; else the draft if, else none."""
+    draft = bool(sw.get(SKIP_DRAFT))
+    if decided:
+        term = " && (%s)" % DRAFT_SKIP_IF if draft else ""
+        return "decide", "${{ always()%s && needs.decide.outputs.%s != 'true' }}" % (term, output)
+    return None, DRAFT_SKIP_IF if draft else None
+
+
+def leg_head(sw):
+    """(needs, if) of the job that runs make all (each gate-shard leg): an off job waits on nothing."""
+    return (None, OFF_IF) if sw.get(SKIP_MAKE_ALL_JOB) else heavy_head(sw, "skip_make_all", decide_on(sw))
+
+
+def decide_expected(sw):
+    """The gate decision job, every key but runs-on, as render_proof.py writes it for these switches."""
+    tested, verdict, draft = bool(sw.get(SKIP_TESTED_TREE)), verdict_on(sw), bool(sw.get(SKIP_DRAFT))
+    checked = sw.get(SKIP_WHEN_CHECKED_BY)
+    perms = {"contents": "read"}
+    perms.update({"actions": "read", "pull-requests": "read"} if tested else {})
+    perms.update({"checks": "read"} if checked else {})
+    perms.update({"statuses": "read"} if sw.get(SKIP_WHEN_ATTESTED) else {})
+    outputs = {}
+    for output, own in (("skip_harness", "skip"), ("skip_make_all", "skip_make_all")):
+        reads = (["steps.verdict.outputs.gated"] if verdict else []) + (["steps.tested.outputs." + own] if tested else [])
+        outputs[output] = "${{ %s }}" % " || ".join(reads)
+    if tested:
+        outputs["skip_pins"] = "${{ steps.tested.outputs.skip }}"
+    steps_ = []
+    if verdict:
+        env = dict(VERDICT_ENV)
+        if checked:
+            env.update(VERDICT_APP_ID=str(checked.get("app_id")), VERDICT_APP_CHECK=str(checked.get("check")))
+        if sw.get(SKIP_WHEN_ATTESTED):
+            env["VERDICT_ATTEST"] = "true"
+        if sw.get(HARNESS_INPUTS):
+            env["VERDICT_EXTRA_INPUTS"] = " ".join(sw[HARNESS_INPUTS])
+        steps_ += [{"if": PR_EVENT, "uses": "actions/checkout@<pinned>",
+                    "with": {"ref": BASE_SHA, "sparse-checkout": VERDICT_FILES, "sparse-checkout-cone-mode": False,
+                             "persist-credentials": False}},
+                   {"id": "verdict", "if": PR_EVENT, "continue-on-error": True, "timeout-minutes": 2,
+                    "run": "bash .github/scripts/gate-verdict", "env": env}]
+    if tested:
+        steps_ += [{"if": NOT_PR_EVENT, "uses": "actions/checkout@<pinned>", "with": {"fetch-depth": 2, "persist-credentials": False}},
+                   {"id": "tested", "if": NOT_PR_EVENT, "continue-on-error": True, "timeout-minutes": 2,
+                    "run": "bash .github/scripts/tested-tree", "env": dict(TESTED_ENV)}]
+    job = {"name": "gate decision", "timeout-minutes": 5, "permissions": perms, "outputs": outputs, "steps": steps_}
+    if verdict and tested:
+        condition = DRAFT_SKIP_IF if draft else None
+    elif verdict:
+        condition = PR_EVENT + (" && github.event.pull_request.draft != true" if draft else "")
+    else:
+        condition = NOT_PR_EVENT
+    if condition:
+        job["if"] = condition
+    return job
+
+
+def pin_free(job):
+    """The job, runs-on aside, with each checkout pinned to a commit written as `<pinned>`: the pin itself is
+    checked repo-wide (an action pinned to a SHA, its tag resolved by the action pins job)."""
+    out = {k: v for k, v in (job or {}).items() if k != "runs-on"}
+    out["steps"] = [dict(s, uses="actions/checkout@<pinned>") if PINNED_CHECKOUT.fullmatch(str(s.get("uses", ""))) else s
+                    for s in steps(job)]
+    return out
+
+
+def decide_problems(jobs, sw):
+    """The gate decision: exactly decide_expected for these switches when one reads a proof, absent otherwise."""
+    if not decide_on(sw):
+        return [P_DECIDE] if "decide" in jobs else []
+    return [] if pin_free(jobs.get("decide")) == decide_expected(sw) else [P_DECIDE]
+
+
+def recorder_expected(sw, sharded):
+    leg = "gate-shard" if sharded else "gate"
+    ran = "${{ needs.gate.result == 'success' && needs.%s.outputs.ran == 'true' && '1' || '0' }}" % leg
+    # With skip_make_all_job the make all job never runs: the recorder does not wait for it and records `-a0`.
+    off = bool(sw.get(SKIP_MAKE_ALL_JOB))
+    gate_if = "" if off else " && needs.gate.result == 'success'" + (" && needs.gate-shard.result == 'success'" if sharded else "")
+    return {"name": "tested tree", "needs": ["harness"] + (["gate-shard"] if sharded else []) + ([] if off else ["gate"]) + ["action-pins"],
+            "if": RECORD_IF + gate_if + " }}", "timeout-minutes": 5, "continue-on-error": True,
+            "steps": [{"id": "name", "name": "Name the record", "run": RECORD_SCRIPT,
+                       "env": {"TREE": "${{ needs.harness.outputs.tree }}", "RAN": "0" if off else ran}},
+                      {"uses": "actions/upload-artifact@" + UPLOAD_SHA,
+                       "with": {"name": "${{ steps.name.outputs.name }}", "path": "${{ runner.temp }}/gate-tested-tree.txt",
+                                "retention-days": 7, "if-no-files-found": "error", "overwrite": True}}]}
+
+
+def recorder_problems(jobs, sw, sharded, text):
+    """The tested tree recorder: exactly recorder_expected under skip_tested_tree, its upload pinned with its tag
+    comment; absent otherwise."""
+    if not sw.get(SKIP_TESTED_TREE):
+        return [P_RECORDER] if "tested-tree" in jobs else []
+    bad = [] if pin_free(jobs.get("tested-tree")) == recorder_expected(sw, sharded) else [P_RECORDER]
+    if text.count("uses: actions/upload-artifact@%s # %s\n" % (UPLOAD_SHA, UPLOAD_TAG)) != 1:
+        bad.append(P_UPLOAD_PIN)
+    return bad
 
 def switches_of(data):
     """The `gate` switches of a parsed project.json; each False or empty when absent (render validates the rest)."""
     block = (data if isinstance(data, dict) else {}).get("gate") or {}
-    globs, cache = block.get(SKIP_PATHS), block.get(CACHE)
-    return dict({key: block.get(key) is True for key in (CANCEL_SUPERSEDED, SKIP_DRAFT)},
+    globs, cache, inputs = block.get(SKIP_PATHS), block.get(CACHE), block.get(HARNESS_INPUTS)
+    checked = block.get(SKIP_WHEN_CHECKED_BY)
+    return dict({key: block.get(key) is True for key in (CANCEL_SUPERSEDED, SKIP_DRAFT) + PROOF_SWITCHES},
                 **{SKIP_PATHS: tuple(globs) if isinstance(globs, list) else (),
-                   CACHE: tuple(cache) if isinstance(cache, list) else ()})
+                   CACHE: tuple(cache) if isinstance(cache, list) else (),
+                   HARNESS_INPUTS: tuple(inputs) if isinstance(inputs, list) else (),
+                   SKIP_WHEN_CHECKED_BY: checked if isinstance(checked, dict) else None})
 
 def project_switches(root):
     """The `gate` switches of the project.json under `root` (switches_of)."""
@@ -260,8 +453,9 @@ def cache_prefix(key):
         return "${{ hashFiles('%s') }}" % token[len("hash:"):] if token.startswith("hash:") else CACHE_KEY_EXPRESSIONS[token]
     return CACHE_KEY_TOKEN.sub(expand, str(key))
 
-def cache_steps_for(cache, condition):
-    """(restores, saves): the steps gate.cache's entries render to under the make all job's `condition`."""
+def cache_steps_for(cache, condition, nightly=False):
+    """(restores, saves): the steps gate.cache's entries render to under the make all job's `condition`; with
+    `nightly` (skip_tested_tree), a save runs on any event but a pull request, the nightly included."""
     restores, saves = [], []
     for entry in cache:
         entry = entry if isinstance(entry, dict) else {}
@@ -272,7 +466,8 @@ def cache_steps_for(cache, condition):
         restores.append({"id": step_id, "name": "Restore the %s cache" % entry.get("name"), "if": condition,
                          "uses": "actions/cache/restore@" + CACHE_SHA,
                          "with": {"key": key, "path": paths, "restore-keys": prefix + "-"}})
-        saves.append({"name": "Save the %s cache" % entry.get("name"), "if": condition + CACHE_SAVE_IF,
+        save_if = CACHE_NIGHTLY_SAVE_IF if nightly else CACHE_SAVE_IF
+        saves.append({"name": "Save the %s cache" % entry.get("name"), "if": condition + save_if,
                       "uses": "actions/cache/save@" + CACHE_SHA,
                       "with": {"key": "${{ steps.%s.outputs.cache-primary-key }}" % step_id, "path": paths}})
     return restores, saves
@@ -409,6 +604,28 @@ def step_cache(st, pin_tags):
             return "uses %s without %s: \"false\"" % (pin, off)
     return None
 
+WORKFLOW_KEYS = {"name", "on", True, "permissions", "concurrency", "jobs"}
+REQUIRED_JOB_IDS = ("harness", "gate", "gate-shard", "action-pins")
+LEG_STEP_KEYS = {"if", "run", "env"}
+
+def required_surface_problems(wf, jobs, leg_name):
+    """What turns every required check green with nothing run: a workflow `env` or `defaults` (a shell that
+    exits 0, MAKEFLAGS=-n, a verdict input injected into the decision), a job-level `env`, `defaults` or
+    `continue-on-error` on a required job, a `shell:` on any of its steps, and any step key of the make all
+    step beyond what the render gives it (allowlisted, never denylisted)."""
+    bad = []
+    if set(wf) - WORKFLOW_KEYS:
+        bad.append(P_WF_KEYS)
+    required = [jobs[n] or {} for n in REQUIRED_JOB_IDS if n in jobs]
+    if any({"env", "defaults", "continue-on-error"} & set(j) for j in required):
+        bad.append(P_JOB_KEYS)
+    if any("shell" in s for j in required for s in steps(j)):
+        bad.append(P_STEP_KEYS)
+    final = "make gate-shard" if leg_name == "gate-shard" else "make all"
+    if any(set(s) - LEG_STEP_KEYS for s in steps(jobs.get(leg_name)) if norm(s.get("run", "")) == final):
+        bad.append(P_STEP_KEYS)
+    return bad
+
 def gate_problems(path, pin_tags=None, switches=None, project=None):
     """Every way the gate workflow at `path` breaks its structural contract; [] when none. `switches` are the
     project's `gate` switches (project_switches), all off when not given; with `project` (project_toolchain),
@@ -416,20 +633,24 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     pin_tags = pin_tags or {}
     switches = switches or {}
     cancel, draft = bool(switches.get(CANCEL_SUPERSEDED)), bool(switches.get(SKIP_DRAFT))
+    tested = bool(switches.get(SKIP_TESTED_TREE))
     globs = tuple(switches.get(SKIP_PATHS) or ())
     ready_if = SKIP_READY_IF if globs else READY_IF
-    restores, saves = cache_steps_for(tuple(switches.get(CACHE) or ()), ready_if)
+    restores, saves = cache_steps_for(tuple(switches.get(CACHE) or ()), ready_if, nightly=tested)
     cache_steps = restores + saves
     wf, bad = load(path), []
     jobs = jobs_of(wf)
     on = wf.get("on", wf.get(True)) or {}
-    if not (isinstance(on, dict) and set(on) == {"pull_request", "push"} and on.get("push") == {"branches": ["main"]}):
-        bad.append("triggers are not exactly pull_request and push to main")
+    triggers = {"pull_request", "push"} | ({"schedule"} if tested else set())
+    if not (isinstance(on, dict) and set(on) == triggers and on.get("push") == {"branches": ["main"]}):
+        bad.append("triggers are not exactly pull_request and push to main, and the nightly schedule with gate.skip_tested_tree")
     elif on.get("pull_request") != (DRAFT_TYPES if draft else None):
         bad.append("the pull_request trigger is not exactly what gate.skip_draft_gate asks for")
+    elif tested and on.get("schedule") != NIGHTLY:
+        bad.append(P_SCHEDULE)
     if any("concurrency" in (j or {}) for j in jobs.values()) or ("concurrency" in wf and not cancel):
         bad.append("declares a concurrency group")
-    elif cancel and wf.get("concurrency") != SUPERSEDED_CONCURRENCY:
+    elif cancel and wf.get("concurrency") != (SPLIT_CONCURRENCY if draft else SUPERSEDED_CONCURRENCY):
         bad.append("the concurrency is not exactly the superseded pull request run group")
     every = [s for j in jobs.values() for s in steps(j)]
     checkouts = [s for s in every if str(s.get("uses", "")).startswith("actions/checkout@")]
@@ -439,26 +660,38 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
         bad.append("an action is not pinned to a commit SHA")
     sharded = "gate-shard" in jobs
     leg_name = "gate-shard" if sharded else "gate"
-    # The one job-level `if` the jobs that run `make all` may carry, and only when the project asked for it;
-    # the aggregator keeps its always() (shard_problems), and the harness job takes the same one under the same
-    # switch, or none (harness_problems): each is pinned to the switch, so neither skips on a draft without the other.
-    if (jobs.get(leg_name) or {}).get("if", None) != (DRAFT_SKIP_IF if draft else None):
-        bad.append("the make all job (each gate-shard leg) carries a job-level if other than what gate.skip_draft_gate asks for")
-    if "if" in (jobs.get("action-pins") or {}):
-        bad.append("the action pins job carries a job-level if")
+    # The job-level `if` and `needs` the jobs that run `make all` may carry, and only what the project asked for
+    # (leg_head); the aggregator keeps its always() (shard_problems), and the harness job takes the same draft if,
+    # or the decision's own, under the same switches (harness_problems): neither skips without the other.
+    leg_job = jobs.get(leg_name) or {}
+    if (leg_job.get("needs"), leg_job.get("if")) != leg_head(switches):
+        bad.append(P_LEG_IF)
+    ran_out = {"ran": "${{ steps.ran.outputs.ran }}"} if tested and not switches.get(SKIP_MAKE_ALL_JOB) else None
+    if leg_job.get("outputs") != ran_out:
+        bad.append(P_LEG_OUTPUTS)
+    pins = jobs.get("action-pins") or {}
+    if (pins.get("needs"), pins.get("if")) != heavy_head(switches, "skip_pins", tested):
+        bad.append(P_PINS_IF)
     widened = [n for n, j in jobs.items() if "permissions" in (j or {})]
     if wf.get("permissions") != {"contents": "read"} or any(
-            n != leg_name or jobs[n]["permissions"] != PACKAGES_PERMISSIONS for n in widened):
+            not ((n == leg_name and jobs[n]["permissions"] == PACKAGES_PERMISSIONS) or n == "decide") for n in widened):
         bad.append("permissions are not contents: read, or a job widens them")
-    if set(jobs) not in (UNSHARDED_JOBS, SHARDED_JOBS):
-        bad.append("jobs are not exactly harness, gate, action-pins and flake-check, or harness, gate-shard, gate, action-pins and flake-check")
+    bad.extend(decide_problems(jobs, switches))
+    bad.extend(recorder_problems(jobs, switches, "gate-shard" in jobs, Path(path).read_text()))
+    proof_jobs = ({"decide"} if decide_on(switches) else set()) | ({"tested-tree"} if tested else set())
+    flake_job = set() if switches.get(SKIP_FLAKE_CHECK_JOB) else {"flake-check"}
+    if set(jobs) not in ((UNSHARDED_JOBS - {"flake-check"}) | flake_job | proof_jobs,
+                         (SHARDED_JOBS - {"flake-check"}) | flake_job | proof_jobs):
+        bad.append("jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree")
+    bad.extend(required_surface_problems(wf, jobs, leg_name))
     labels = {str((j or {}).get("runs-on")) for j in jobs.values()}
     if len(labels) != 1 or not labels <= RUNNERS:
         bad.append("the jobs do not all run on one GitHub-hosted runner label of ubuntu-latest, ubuntu-24.04, ubuntu-22.04 and ubuntu-24.04-arm")
     if not secret_names(wf) <= {"GITHUB_TOKEN"}:
         bad.append("a secret other than GITHUB_TOKEN is referenced")
+    # The gate decision's two script steps hold the run's read-only token: decide_problems compares them whole.
     holders = [(n, s) for n, j in jobs.items() for s in steps(j)
-               if secret_names(s) or holds_token(s)]
+               if (secret_names(s) or holds_token(s)) and not (n == "decide" and decide_on(switches))]
     verifiers = [h for h in holders if h[0] == "action-pins"]
     packages = [h for h in holders if h[0] != "action-pins"]
     if not (len(verifiers) == 1
@@ -474,7 +707,7 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     pip = [s for s in every if re.search(r"(?:-m\s*|(?<![\w-]))pip3?(?![\w-])", str(s.get("run", "")))]
     if not pip or any(norm(s.get("working-directory", "")) != "${{ runner.temp }}" for s in pip):
         bad.append("a pip install does not run from runner.temp")
-    bad.extend(harness_problems(jobs.get("harness"), draft))
+    bad.extend(harness_problems(jobs.get("harness"), switches))
     bad.extend(hand_off_problems(wf, jobs))
     leg = jobs.get("gate-shard" if sharded else "gate")
     final = "make gate-shard" if sharded else "make all"
@@ -490,20 +723,22 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
         bad.append("`%s` does not run under the readiness condition" % final)
     bad.extend(skip_problems(jobs, leg_name, globs, cache_steps))
     bad.extend(leg_problems(jobs, leg_name, ready_if, project, cache_steps))
-    bad.extend(cache_problems(jobs, leg_name, restores, saves, Path(path).read_text()))
+    ran_steps = [{"id": "ran", "if": ready_if, "name": "make all ran", "run": RAN_RUN}] if ran_out else []
+    bad.extend(cache_problems(jobs, leg_name, restores, saves, Path(path).read_text(), ran_steps))
     for st in gate_steps:
         why = None if st in cache_steps else step_cache(st, pin_tags)
         if why:
             bad.append("the gate job caches (%s)" % why)
     if sharded:
-        bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full, draft))
-    bad.extend(flake_problems(jobs.get("flake-check"), pin_tags))
+        bad.extend(shard_problems(jobs["gate-shard"], jobs.get("gate"), gate_steps, runs, full, draft, decide_on(switches)))
+    bad.extend(flake_problems(jobs.get("flake-check"), pin_tags, draft))
     return bad
 
-def cache_problems(jobs, leg_name, restores, saves, text):
+def cache_problems(jobs, leg_name, restores, saves, text, ran_steps=()):
     """gate.cache: the make all job (each leg) holds exactly its restores, right after `targets`, and ends with
-    exactly its saves, right after the final run; no other job holds a cache step; every one is pinned with its
-    tag comment. Without entries, none of it, and nothing runs after the final run."""
+    exactly its saves, right after the final run and skip_tested_tree's ran step (`ran_steps`); no other job holds
+    a cache step; every one is pinned with its tag comment. Without entries, none of it, and nothing but the ran
+    step runs after the final run."""
     leg = steps(jobs.get(leg_name))
     final_run = "make gate-shard" if leg_name == "gate-shard" else "make all"
     targets = next((i for i, s in enumerate(leg) if s.get("id") == "targets"), None)
@@ -515,8 +750,11 @@ def cache_problems(jobs, leg_name, restores, saves, text):
     before = [s for s in leg[:final] if is_cache_step(s)] if final is not None else None
     if targets is None or leg[targets + 1:targets + 1 + len(restores)] != restores or before != restores:
         bad.append(P_CACHE_RESTORE)
-    if final is None or leg[final + 1:] != saves:
+    if final is None:
         bad.append(P_CACHE_SAVE)
+    elif leg[final + 1:] != list(ran_steps) + saves:
+        ran_seen = [s for s in leg[final + 1:] if s.get("id") == "ran"]
+        bad.append(P_RAN if ran_seen != list(ran_steps) else P_CACHE_SAVE)
     for action, want in (("restore", restores), ("save", saves)):
         if text.count("uses: actions/cache/%s@%s # %s\n" % (action, CACHE_SHA, CACHE_TAG)) != len(want):
             bad.append(P_CACHE_PIN)
@@ -606,14 +844,14 @@ def leg_problems(jobs, leg_name, ready_if, project=None, cache_steps=()):
             bad.append("%s %s" % ("the gate-shard leg `%s`" % shard if shard else "the make all job", P_LEG_TOOLCHAIN))
     return bad
 
-def flake_problems(job, pin_tags):
+def flake_problems(job, pin_tags, draft=False):
     """The flake check job: named `flake check`, on pull requests only, never more than one run (no
     strategy, no needs: an allowlist of keys), a checkout of depth 2 so HEAD^1 is the base, no token,
     no cache, and `make flake-check` last, under the readiness condition `make -s flake-ready` sets."""
     if not isinstance(job, dict):
         return []  # its absence is the job set's problem
     bad = []
-    if not set(job) <= FLAKE_JOB_KEYS or job.get("name") != "flake check" or job.get("if") != FLAKE_IF:
+    if not set(job) <= FLAKE_JOB_KEYS or job.get("name") != "flake check" or job.get("if") != (FLAKE_DRAFT_IF if draft else FLAKE_IF):
         bad.append("the flake check job is not named flake check, on pull requests only, with no key beyond %s"
                    % ", ".join(sorted(FLAKE_JOB_KEYS)))
     fsteps = steps(job)
@@ -633,22 +871,55 @@ def flake_problems(job, pin_tags):
             bad.append("the flake check job caches (%s)" % why)
     return bad
 
-def harness_problems(job, draft=False):
+def harness_problems(job, switches=None):
     """The required `make harness` job always runs it: gate.yml's make all job hands the harness to it
-    (SKELETON_HARNESS_JOB), so nothing may let this job report green without running every step. The one
-    exception is gate.skip_draft_gate's: the make all job's own draft `if`, exactly, so on a draft the two skip
-    together for the same cause and both run again at ready_for_review, leaving no suite unrun."""
+    (SKELETON_HARNESS_JOB), so nothing may let this job report green without running every step. The exceptions
+    are the switches': gate.skip_draft_gate's draft `if`, the make all job's own, so on a draft the two skip
+    together and both run again at ready_for_review; the gate decision's `needs` and `if` (heavy_head), and
+    route_harness's conditions on its steps, each exactly as rendered, never another."""
+    sw = switches or {}
+    draft, decided, tested, route = bool(sw.get(SKIP_DRAFT)), decide_on(sw), bool(sw.get(SKIP_TESTED_TREE)), bool(sw.get(ROUTE_HARNESS))
     bad = []
     # Allowlisted, never denylisted: a job-level if, needs or continue-on-error lets the job report green
     # without running its steps.
-    allowed = HARNESS_JOB_KEYS | ({"if"} if draft else set())
+    allowed = (HARNESS_JOB_KEYS | ({"if"} if draft or decided else set()) | ({"needs"} if decided else set())
+               | ({"outputs"} if tested else set()))
     if not isinstance(job, dict) or not set(job) <= allowed:
         bad.append("the harness job carries a key beyond %s" % ", ".join(sorted(allowed)))
-    elif draft and job.get("if") != DRAFT_SKIP_IF:
+    elif (job.get("needs"), job.get("if")) != heavy_head(sw, "skip_harness", decided):
         bad.append(P_HARNESS_IF)
-    if not any(norm(s.get("run", "")) == "make harness" and not {"if", "continue-on-error"} & set(s) for s in steps(job)):
-        bad.append("the harness job has no step running exactly `make harness`")
+    elif job.get("outputs") != ({"tree": "${{ steps.tree.outputs.tree }}", "full": "${{ steps.full.outputs.full }}"} if tested else None):
+        bad.append(P_HARNESS_STEPS)
+    hsteps = steps(job)
+    runs_harness = [s for s in hsteps if norm(s.get("run", "")) == "make harness"]
+    want_if = {"if": ROUTE_RUN_IF} if route else {}
+    if not runs_harness or any({k: v for k, v in s.items() if k in ("if", "continue-on-error")} != want_if for s in runs_harness):
+        bad.append("the harness job has no step running exactly `make harness`%s" % (" under the route's condition" if route else ""))
+    elif any(set(s) - ({"run"} | set(want_if)) for s in runs_harness):
+        bad.append(P_STEP_KEYS)
+    bad.extend(harness_step_problems(hsteps, tested, route, runs_harness))
     return bad
+
+
+def harness_step_problems(hsteps, tested, route, runs_harness):
+    """The steps the proof switches add to the harness job, each exactly as rendered and only under its switch:
+    skip_tested_tree's `tree` (right after the checkout) and `full` (right after `make harness`, under its
+    condition); route_harness's checkout depth, `route` step, install condition and closing doc step."""
+    checkout = hsteps[0] if hsteps else {}
+    rest = hsteps[1:]
+    expected_head = ([TREE_STEP] if tested else []) + ([ROUTE_STEP] if route else [])
+    full = {"id": "full", "name": "The harness ran in full", "run": FULL_RUN}
+    if route:
+        full = dict(full, **{"if": ROUTE_RUN_IF})
+    after = hsteps[hsteps.index(runs_harness[0]) + 1:] if runs_harness else []
+    expected_after = ([full] if tested else []) + ([DOCS_STEP] if route else [])
+    pip = [s for s in hsteps if "pip install" in str(s.get("run", ""))]
+    ok = ((checkout.get("with") or {}) == dict({"persist-credentials": False}, **({"fetch-depth": 2} if route else {}))
+          and rest[:len(expected_head)] == expected_head and after == expected_after
+          and all(s.get("if") == (ROUTE_INSTALL_IF if route else None) for s in pip)
+          and not any(s.get("id") in ("tree", "route", "full") for s in rest[len(expected_head):] if s not in expected_after)
+          and ("steps.route" in json.dumps(hsteps)) == route)
+    return [] if ok else [P_HARNESS_STEPS]
 
 def hand_off_problems(wf, jobs):
     """SKELETON_HARNESS_JOB appears only in the make all job's one hand-off step: in any other scope GitHub
@@ -687,7 +958,7 @@ def packages_problems(jobs, leg_name, holders, ready_if=READY_IF):
         bad.append("the packages token step does not run before `%s`" % final)
     return bad
 
-def shard_problems(leg, aggregate, leg_steps, runs, full, draft=False):
+def shard_problems(leg, aggregate, leg_steps, runs, full, draft=False, decided=False):
     """What the matrix of gate-shard legs and the `make all` aggregator owe beside the per-step rules. Under
     skip_draft_gate the aggregator is DRAFT_AGGREGATE_SCRIPT exactly: a skip passes beside the draft flag alone."""
     bad = []
@@ -708,11 +979,13 @@ def shard_problems(leg, aggregate, leg_steps, runs, full, draft=False):
     if "make all" in runs:
         bad.append("a gate-shard leg runs `make all`")
     agg_steps = steps(aggregate)
-    if not (isinstance(aggregate, dict) and aggregate.get("name") == "make all" and aggregate.get("needs") == "gate-shard"
+    needs = ["gate-shard", "decide"] if decided else "gate-shard"
+    if not (isinstance(aggregate, dict) and aggregate.get("name") == "make all" and aggregate.get("needs") == needs
             and aggregate.get("if") == "${{ always() }}"):
         bad.append("the gate aggregator is not named make all, needing gate-shard, under if: ${{ always() }}")
     agg_run = norm(agg_steps[0].get("run", "")) if agg_steps else ""
-    want_env, want_run = (DRAFT_AGGREGATE_ENV, DRAFT_AGGREGATE_SCRIPT) if draft else (AGGREGATE_ENV, AGGREGATE_SCRIPT)
+    want_env = dict(DRAFT_AGGREGATE_ENV if draft else AGGREGATE_ENV, **(DECIDED_AGGREGATE_ENV if decided else {}))
+    want_run = ((DRAFT_SKIP_BLOCK if draft else "") + (DECIDED_SKIP_BLOCK if decided else "") + AGGREGATE_SCRIPT)
     if not (len(agg_steps) == 1 and agg_steps[0].get("env") == want_env and set(agg_steps[0]) <= {"name", "env", "run"}
             and agg_run == norm(want_run)):
         bad.append("the gate aggregator does not fail unless every shard succeeded, reading the result through env")
@@ -776,11 +1049,13 @@ def mutant(name, old, new, count=1):
     return path
 
 P_TRIGGERS = "triggers are not exactly pull_request and push to main"
+P_LEG_IF = "the make all job (each gate-shard leg) carries a job-level if or needs other than what its gate switches ask for"
+P_PINS_IF = "the action pins job carries a job-level if or needs other than what its gate switches ask for"
 P_CONCURRENCY = "declares a concurrency group"
 P_CHECKOUT = "a checkout persists credentials"
 P_PINNED = "an action is not pinned to a commit SHA"
 P_PERMISSIONS = "permissions are not contents: read, or a job widens them"
-P_JOBS = "jobs are not exactly harness, gate, action-pins and flake-check, or harness, gate-shard, gate, action-pins and flake-check"
+P_JOBS = "jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree"
 P_FLAKE_JOB = "the flake check job is not named flake check, on pull requests only"
 P_FLAKE_DEPTH = "the flake check job does not open with a checkout of fetch-depth 2"
 P_FLAKE_RUN = "the flake check job does not run `make flake-check` last"
@@ -794,7 +1069,7 @@ P_TARGETS = "the `targets` step does not branch on the exit status of `make -s g
 P_READY_IF = "`make all` does not run under the readiness condition"
 P_HARNESS = "the harness job has no step running exactly `make harness`"
 P_HARNESS_JOB = "the harness job carries a key beyond"
-P_HARNESS_IF = "the harness job does not carry exactly the make all job's draft if gate.skip_draft_gate asks for"
+P_HARNESS_IF = "the harness job does not carry exactly the needs and if its gate switches ask for"
 P_HAND_OFF = "SKELETON_HARNESS_JOB is named outside the make all job's hand-off step"
 P_AGG = "the gate aggregator is not named make all, needing gate-shard, under if: ${{ always() }}"
 P_AGG_FAIL = "the gate aggregator does not fail unless every shard succeeded, reading the result through env"
@@ -938,12 +1213,13 @@ check(FLAKE_PACKAGES_SKIP not in GATE_TEXT and FLAKE_PACKAGES_SKIP not in GATE.r
       "no packages_token: the flake check's readiness carries no skip, so it runs (must remain allowed)")
 check("flake check" not in REQUIRED_NAMES and "flake-check" not in REQUIRED_JOBS,
       "the flake check is never a name a branch protection requires")
-check(not gate_problems(mutant("harness-step-env", HARNESS_RUN, HARNESS_RUN + "        env:\n          CI: '1'\n")),
-      "an ordinary env on the harness step passes")
-check(not gate_problems(mutant("harness-github-event", HARNESS_RUN, HARNESS_RUN + "        env:\n          E: ${{ github.event_name }}\n")),
-      "an unrelated github context on the harness step passes")
-check(not gate_problems(mutant("harness-secrets-word", HARNESS_RUN, HARNESS_RUN + "        env:\n          NOTE: hide your secrets\n")),
-      "the word secrets outside an expression passes")
+# An env on the make harness step is no key the render gives it (MAKEFLAGS=-n would turn the job green with nothing
+# run): refused as a step key, and by nothing else — the secret and token rules stay quiet on an unrelated env.
+for label, name, env in (("an ordinary env", "harness-step-env", "          CI: '1'\n"),
+                         ("an unrelated github context", "harness-github-event", "          E: ${{ github.event_name }}\n"),
+                         ("the word secrets outside an expression", "harness-secrets-word", "          NOTE: hide your secrets\n")):
+    problems = gate_problems(mutant(name, HARNESS_RUN, HARNESS_RUN + "        env:\n" + env))
+    check(problems == [P_STEP_KEYS], "%s on the harness step is refused as a step key alone (%s)" % (label, "; ".join(problems) or "passed"))
 
 print("isolation, a checkout-level yaml.py must not shadow PyYAML")
 if os.environ.get("WORKFLOWS_TEST_NESTED"):
@@ -961,6 +1237,8 @@ else:
         "tools": [{"name": "Install shard tools", "run": ["make tools"]}]}},
         "shards": [{"name": "a", "targets": ["harness-linux", "lint"], "profile": "tools"}, {"name": "b", "targets": ["types", "coverage", "iac"]}],
         "gate": {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_PATHS: ["docs/**", "README.md"],
+                 SKIP_TESTED_TREE: True, SKIP_FLAKE_CHECK_JOB: True, ROUTE_HARNESS: True, SKIP_WHEN_ATTESTED: True,
+                 SKIP_WHEN_CHECKED_BY: {"app_id": 12345, "check": "ci/gate"}, HARNESS_INPUTS: ["config/**"],
                  CACHE: [{"name": "go", "paths": ["~/go/pkg/mod"], "key": "go-{os}-{shard}-{hash:**/go.sum}"}]}}))
     res = subprocess.run([str(tree / ".skeleton/render"), "--template-dir", str(tree / ".skeleton/templates"),
                           "--config", str(tree / ".skeleton/project.json"), "--output-dir", str(tree)], capture_output=True, text=True)
@@ -968,7 +1246,7 @@ else:
     nested = subprocess.run(["bash", str(tree / ".github/scripts/workflows.test.sh")],
                             cwd=shadow, env=dict(os.environ, WORKFLOWS_TEST_NESTED="1"), capture_output=True, text=True)
     check(re.search(r"\d+ passed, 0 failed", nested.stdout) is not None and nested.returncode == 0,
-          "the suite run from a directory holding a yaml.py, on a project with shards, a shard's profile, both gate switches, skip_paths and a cache, still runs its checks (exit %d)" % nested.returncode)
+          "the suite run from a directory holding a yaml.py, on a project with shards, a shard's profile, both gate switches, every proof switch, skip_paths and a cache, still runs its checks (exit %d)" % nested.returncode)
 
 print("workflow permissions, repo-wide")
 wfdir = ROOT / ".github/workflows"
@@ -1013,7 +1291,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["draft-skip-note", "pull-request-types", "gate-concurrency", "harness-draft-skip", "runs-on", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-cache-save", "gate-aggregate", "runs-on", "flake-packages-skip", "toolchain-flake", "runs-on"]
+SLOT_ORDER = ["draft-skip-note", "pull-request-types", "schedule-trigger", "gate-concurrency", "decide-job", "harness-head", "runs-on", "harness-fetch-depth", "harness-tree", "harness-route", "harness-install-if", "harness-run-if", "harness-full", "harness-docs", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-ran", "gate-cache-save", "gate-aggregate", "flake-check-job", "pins-head", "runs-on", "tested-tree-job"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -1334,7 +1612,7 @@ for name, old, new in QUOTED_MUTANTS:
 bad = gate_problems(mutant("quoted-secret", HARNESS_RUN, HARNESS_RUN + "        env:\n          X: ${{ format('}}', secrets.SOME_PAT) }}\n"))
 check(any(P_SECRET in pr for pr in bad), "a secret read after a quoted }} reports %r (%s)" % (P_SECRET, "; ".join(bad) or "passed"))
 bad = gate_problems(mutant("quoted-sha", HARNESS_RUN, HARNESS_RUN + "        env:\n          X: ${{ format('}}', github.sha) }}\n"))
-check(not bad, "…while a quoted }} before a read of nothing sensitive passes (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
+check(bad == [P_STEP_KEYS], "…while a quoted }} before a read of nothing sensitive trips only the step-key rule (%s)" % ("; ".join(bad) or "ok"))
 path = TMP / "p-strategy-plain.yml"
 path.write_text(PROFILED_TEXT.replace("      - id: targets\n", "      - if: steps.targets.outputs.filled != 'true'\n        run: echo unfilled\n      - id: targets\n", 1))
 bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
@@ -1419,8 +1697,7 @@ for shape, shards in (("unsharded", None), ("sharded", [{"name": "web", "targets
 print("gate switches: each renders exactly its shape, only when the project asked for it")
 P_PR_TYPES = "the pull_request trigger is not exactly what gate.skip_draft_gate asks for"
 P_CONCURRENCY_SHAPE = "the concurrency is not exactly the superseded pull request run group"
-P_LEG_IF = "the make all job (each gate-shard leg) carries a job-level if other than what gate.skip_draft_gate asks for"
-P_PINS_IF = "the action pins job carries a job-level if"
+
 BOTH = {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True}
 SWITCH_SHAPES = (("both", BOTH), ("cancel alone", {CANCEL_SUPERSEDED: True}), ("draft alone", {SKIP_DRAFT: True}))
 SWITCHED = {}
@@ -1446,10 +1723,11 @@ for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
         wjobs = jobs_of(wf)
         leg = "gate-shard" if shards else "gate"
         draft_if = DRAFT_SKIP_IF if switches.get(SKIP_DRAFT) else None
-        check("if" not in wjobs["action-pins"] and wjobs["flake-check"].get("if") == FLAKE_IF
+        flake_if = FLAKE_DRAFT_IF if draft_if else FLAKE_IF
+        check(wjobs["action-pins"].get("if") == draft_if and wjobs["flake-check"].get("if") == flake_if
               and wjobs["harness"].get("if") == draft_if == wjobs[leg].get("if")
               and (not shards or wjobs["gate"].get("if") == "${{ always() }}"),
-              "%s, %s: the harness job carries the make all job's if (%s), action pins none, the flake check its own, the aggregator its always()"
+              "%s, %s: the harness, make all and action pins jobs carry the draft if (%s), the flake check its draft form, the aggregator its always()"
               % (shape, label, "the draft if" if draft_if else "none"))
         SWITCHED[(shape, label)] = (rendered.read_text(), node_pins, switches)
 
@@ -1460,7 +1738,8 @@ def switched_mutant(shape, label, name, old, new):
     out.write_text(text.replace(old, new, 1))
     return gate_problems(out, node_pins, switches)
 
-GROUP = SUPERSEDED_CONCURRENCY["group"]
+GROUP = SPLIT_CONCURRENCY["group"]
+PLAIN_GROUP = SUPERSEDED_CONCURRENCY["group"]
 CANCEL = SUPERSEDED_CONCURRENCY["cancel-in-progress"]
 LEG_IF_LINE = "    if: " + DRAFT_SKIP_IF + "\n"
 TYPES_LINE = "    types: [opened, synchronize, reopened, ready_for_review]\n"
@@ -1470,7 +1749,15 @@ LEG_HEAD = {"unsharded": "    name: make all\n", "sharded": '    name: "gate-sha
 SWITCH_MUTANTS = (
     ("both", "a group without the run-id fallback", "  group: " + GROUP,
      "  group: ${{ format('gate-pr-{0}', github.event.pull_request.number) }}", P_CONCURRENCY_SHAPE),
-    ("both", "a pull request group not prefixed with the workflow", "format('gate-pr-{0}'", "format('pr-{0}'", P_CONCURRENCY_SHAPE),
+    ("both", "a pull request group not prefixed with the workflow", "format('gate-pr-{0}{1}'", "format('pr-{0}{1}'", P_CONCURRENCY_SHAPE),
+    ("both", "the unsplit group with both switches on", "  group: " + GROUP, "  group: " + PLAIN_GROUP, P_CONCURRENCY_SHAPE),
+    ("both", "a different suffix", "'-draft'", "'-wip'", P_CONCURRENCY_SHAPE),
+    ("both", "the draft and ready suffixes swapped", "draft && '-draft' || github.event.action == 'ready_for_review' && '-ready'",
+     "draft && '-ready' || github.event.action == 'ready_for_review' && '-draft'", P_CONCURRENCY_SHAPE),
+    ("both", "the ready_for_review run left in the plain group", "github.event.action == 'ready_for_review' && '-ready' || ''", "''", P_CONCURRENCY_SHAPE),
+    ("both", "a ready-payload push in the ready_for_review group", "github.event.action == 'ready_for_review' && '-ready'",
+     "github.event.pull_request.draft != true && '-ready'", P_CONCURRENCY_SHAPE),
+    ("cancel alone", "the split group with only cancel on", "  group: " + PLAIN_GROUP, "  group: " + GROUP, P_CONCURRENCY_SHAPE),
     ("both", "a fallback shared by every push","format('run-{0}', github.run_id)", "'main'", P_CONCURRENCY_SHAPE),
     ("both", "a fallback on the ref", "format('run-{0}', github.run_id)", "github.ref", P_CONCURRENCY_SHAPE),
     ("both", "one fixed group", "  group: " + GROUP, "  group: gate", P_CONCURRENCY_SHAPE),
@@ -1479,7 +1766,7 @@ SWITCH_MUTANTS = (
     ("both", "the concurrency dropped though asked for", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\n", "", P_CONCURRENCY_SHAPE),
     ("both", "a job-level concurrency beside it", "  harness:\n    name: make harness\n",
      "  harness:\n    name: make harness\n    concurrency: harness\n", P_CONCURRENCY),
-    ("cancel alone", "the group moved onto the gate job", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\n", "", P_CONCURRENCY_SHAPE),
+    ("cancel alone", "the group moved onto the gate job", "concurrency:\n  group: " + PLAIN_GROUP + "\n  cancel-in-progress: " + CANCEL + "\n", "", P_CONCURRENCY_SHAPE),
     ("both", "ready_for_review dropped", TYPES_LINE, "    types: [opened, synchronize, reopened]\n", P_PR_TYPES),
     ("both", "an extra pull request type", TYPES_LINE, "    types: [opened, synchronize, reopened, ready_for_review, edited]\n", P_PR_TYPES),
     ("both", "the types dropped though asked for", TYPES_LINE, "", P_PR_TYPES),
@@ -1492,8 +1779,13 @@ SWITCH_MUTANTS = (
     ("both", "continue-on-error beside the harness job's draft if", HARNESS_IF, HARNESS_IF + "    continue-on-error: true\n", P_HARNESS_JOB),
     ("both", "needs beside the harness job's draft if", HARNESS_IF, HARNESS_IF + "    needs: action-pins\n", P_HARNESS_JOB),
     ("cancel alone", "the draft if on the harness job nobody asked for", "    name: make harness\n", HARNESS_IF, P_HARNESS_JOB),
-    ("both", "the draft if on the action pins job", "    name: action pins\n", "    name: action pins\n" + LEG_IF_LINE, P_PINS_IF),
-    ("both", "the draft if on the flake check", "    if: github.event_name == 'pull_request'\n", LEG_IF_LINE, P_FLAKE_JOB),
+    ("both", "the draft if dropped from the action pins job", "    name: action pins\n" + LEG_IF_LINE, "    name: action pins\n", P_PINS_IF),
+    ("draft alone", "the draft if dropped from the action pins job", "    name: action pins\n" + LEG_IF_LINE, "    name: action pins\n", P_PINS_IF),
+    ("cancel alone", "the draft if on the action pins job nobody asked for", "    name: action pins\n", "    name: action pins\n" + LEG_IF_LINE, P_PINS_IF),
+    ("both", "the draft term dropped from the flake check", "    if: " + FLAKE_DRAFT_IF + "\n", "    if: " + FLAKE_IF + "\n", P_FLAKE_JOB),
+    ("draft alone", "the draft term dropped from the flake check", "    if: " + FLAKE_DRAFT_IF + "\n", "    if: " + FLAKE_IF + "\n", P_FLAKE_JOB),
+    ("both", "the flake check on a draft the same as a ready run", "    if: " + FLAKE_DRAFT_IF + "\n", LEG_IF_LINE, P_FLAKE_JOB),
+    ("cancel alone", "the flake check's draft term nobody asked for", "    if: " + FLAKE_IF + "\n", "    if: " + FLAKE_DRAFT_IF + "\n", P_FLAKE_JOB),
     ("both", "the draft if dropped from the make all job, the harness still skipping", LEG_IF_LINE, "", P_LEG_IF),
     ("draft alone", "the draft if dropped from the make all job, the harness still skipping", LEG_IF_LINE, "", P_LEG_IF),
     ("both", "the draft if without its push guard", LEG_IF_LINE, "    if: github.event.pull_request.draft != true\n", P_LEG_IF),
@@ -1515,9 +1807,11 @@ for shape in ("unsharded", "sharded"):
               % (shape, label, "; ".join(problems) or "ok"))
 # The same allowed input by hand, off the switch-off file, so the guard is judged apart from the renderer.
 by_hand = GATE_TEXT.replace("  pull_request:\n", "  pull_request:\n" + TYPES_LINE, 1).replace(
-    "    name: make all\n", "    name: make all\n" + LEG_IF_LINE, 1).replace("    name: make harness\n", HARNESS_IF, 1)
+    "    name: make all\n", "    name: make all\n" + LEG_IF_LINE, 1).replace("    name: make harness\n", HARNESS_IF, 1).replace(
+    "    name: action pins\n", "    name: action pins\n" + LEG_IF_LINE, 1).replace(
+    "    if: " + FLAKE_IF + "\n", "    if: " + FLAKE_DRAFT_IF + "\n", 1)
 problems = gate_problems(mutant("by-hand-harness-draft-if", GATE_TEXT, by_hand), switches={SKIP_DRAFT: True})
-check(not problems, "unsharded, draft alone, by hand: the draft if on both the harness and the make all job passes (must remain allowed; %s)"
+check(not problems, "unsharded, draft alone, by hand: the draft if on the harness, make all and action pins jobs, and its flake form, pass (must remain allowed; %s)"
       % ("; ".join(problems) or "ok"))
 
 DRAFT_ENV_LINE = "          DRAFT_PULL_REQUEST: " + DRAFT_AGGREGATE_ENV["DRAFT_PULL_REQUEST"] + "\n"
@@ -1562,6 +1856,297 @@ for result, draft, passes, why in (("skipped", "true", True, "legs skipped on a 
 check(aggregate_exit(plain_step, "skipped", "true") != 0 and aggregate_exit(plain_step, "success", None) == 0,
       "the production aggregator without skip_draft_gate fails on skipped legs, draft or not")
 
+print("proof switches: each shape accepted only under its switch, each mutant of a real render refused")
+APP = {"app_id": 5161763, "check": "maestro/gate"}
+PROOF_SHAPES = (
+    ("tested", {SKIP_TESTED_TREE: True}),
+    ("app", {SKIP_WHEN_CHECKED_BY: APP, HARNESS_INPUTS: ("infra/**",)}),
+    ("attest", {SKIP_DRAFT: True, SKIP_WHEN_ATTESTED: True}),
+    ("route", {ROUTE_HARNESS: True}),
+    ("all", {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_TESTED_TREE: True, SKIP_WHEN_CHECKED_BY: APP, SKIP_WHEN_ATTESTED: True,
+             ROUTE_HARNESS: True, HARNESS_INPUTS: ("infra/**",), SKIP_PATHS: ("docs/**",)}),
+    ("noop", {SKIP_MAKE_ALL_JOB: True, SKIP_FLAKE_CHECK_JOB: True}),
+    ("tested-noop", {SKIP_TESTED_TREE: True, SKIP_MAKE_ALL_JOB: True}),
+)
+# What each key asks for, dropped one at a time: the same file must then be refused.
+PROOF_KEYS = (SKIP_TESTED_TREE, SKIP_WHEN_CHECKED_BY, SKIP_WHEN_ATTESTED, ROUTE_HARNESS, SKIP_MAKE_ALL_JOB, SKIP_FLAKE_CHECK_JOB)
+PROOF_TEXT = {}
+for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
+    for label, switches in PROOF_SHAPES:
+        if shards and label in ("noop", "tested-noop"):
+            continue  # skip_make_all_job is refused beside shards
+        cfg = json.loads(NODE_FIXTURE.read_text())
+        cfg["gate"] = {k: (list(v) if isinstance(v, tuple) else v) for k, v in switches.items()}
+        if shards:
+            cfg["shards"] = shards
+        tag = re.sub(r"\W+", "-", "proof-%s-%s" % (shape, label))
+        path = TMP / (tag + ".json")
+        path.write_text(json.dumps(cfg))
+        res, rendered = render(tag, path)
+        pins = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"]) for st in cfg["toolchain"]["profiles"]["base"] if "uses" in st}
+        problems = gate_problems(rendered, pins, switches) if res.returncode == 0 else [res.stderr.strip()]
+        check(not problems, "%s, %s: the production template renders and passes the structural check (%s)" % (shape, label, "; ".join(problems) or "ok"))
+        if res.returncode != 0:
+            continue
+        for key in PROOF_KEYS:
+            if key in switches:
+                dropped = {k: v for k, v in switches.items() if k != key}
+                refused = gate_problems(rendered, pins, dropped)
+                check(bool(refused), "%s, %s: the same file is refused for a project without %s (%s)" % (shape, label, key, "; ".join(refused)[:120] or "passed"))
+        for key in PROOF_KEYS:
+            if key not in switches:
+                asked = gate_problems(rendered, pins, dict(switches, **{key: True if key != SKIP_WHEN_CHECKED_BY else APP}))
+                check(bool(asked), "%s, %s: the same file is refused for a project asking for %s too (%s)" % (shape, label, key, "; ".join(asked)[:120] or "passed"))
+        PROOF_TEXT[(shape, label)] = (rendered.read_text(), pins, switches)
+
+def proof_mutant(shape, label, name, old, new, count=1):
+    text, pins, switches = PROOF_TEXT[(shape, label)]
+    assert old in text, (shape, label, name)
+    out = TMP / ("pf-%s.yml" % re.sub(r"\W+", "-", "%s-%s-%s" % (shape, label, name)))
+    out.write_text(text.replace(old, new, count))
+    return gate_problems(out, pins, switches)
+
+HARNESS_COND = "needs.decide.outputs.skip_harness != 'true'"
+LEG_COND = "needs.decide.outputs.skip_make_all != 'true'"
+PINS_COND = "needs.decide.outputs.skip_pins != 'true'"
+ALWAYS = "${{ always() && "
+HARNESS_HEAD = "    name: make harness\n    needs: decide\n"
+RECORDER_HEAD = "    name: tested tree\n"
+UPLOAD_LINE = "uses: actions/upload-artifact@" + UPLOAD_SHA + " # " + UPLOAD_TAG + "\n"
+OTHER_SHA = "0" * 40
+ROUTE_FALLBACK = "|| scope=full\n"
+PERMS_HEAD = "    permissions:\n      contents: read\n"
+PROOF_MUTANTS = (
+    # decision 1 of the addendum: always(), never !cancelled(), never a bare condition
+    ("all", "a heavy job (harness) without always()", "if: " + ALWAYS + "(github.event_name != 'pull_request' || github.event.pull_request.draft != true) && " + HARNESS_COND,
+     "if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && " + HARNESS_COND, P_HARNESS_IF),
+    ("tested", "the harness job under !cancelled()", ALWAYS + HARNESS_COND, "${{ !cancelled() && " + HARNESS_COND, P_HARNESS_IF),
+    ("tested", "the make all job under !cancelled()", ALWAYS + LEG_COND, "${{ !cancelled() && " + LEG_COND, P_LEG_IF),
+    ("tested", "the action pins job under !cancelled()", ALWAYS + PINS_COND, "${{ !cancelled() && " + PINS_COND, P_PINS_IF),
+    ("tested", "the make all job without always()", ALWAYS + LEG_COND, "${{ " + LEG_COND, P_LEG_IF),
+    ("tested", "the action pins job without always()", ALWAYS + PINS_COND, "${{ " + PINS_COND, P_PINS_IF),
+    ("tested", "the harness skip read as == 'false' (a skip needs positive proof)", HARNESS_COND, "needs.decide.outputs.skip_harness == 'false'", P_HARNESS_IF),
+    ("tested", "the harness skip read as != 'false'", HARNESS_COND, "needs.decide.outputs.skip_harness != 'false'", P_HARNESS_IF),
+    ("tested", "the harness run read as == 'true'", HARNESS_COND, "needs.decide.outputs.skip_harness == 'true'", P_HARNESS_IF),
+    ("tested", "the make all skip read as != 'false'", LEG_COND, "needs.decide.outputs.skip_make_all != 'false'", P_LEG_IF),
+    ("tested", "the pins skip read as == 'false'", PINS_COND, "needs.decide.outputs.skip_pins == 'false'", P_PINS_IF),
+    ("tested", "the harness skipping on the make all output", HARNESS_COND, LEG_COND, P_HARNESS_IF),
+    ("tested", "the harness job without needs", HARNESS_HEAD, "    name: make harness\n", P_HARNESS_IF),
+    ("app", "the make all job without needs: decide", "    name: make all\n    needs: decide\n", "    name: make all\n", P_LEG_IF),
+    # the gate decision's own shape
+    ("all", "a write permission on decide", PERMS_HEAD, "    permissions:\n      contents: write\n", P_DECIDE),
+    ("tested", "a permission the switches do not need (checks)", PERMS_HEAD, PERMS_HEAD + "      checks: read\n", P_DECIDE),
+    ("tested", "packages: write on decide", PERMS_HEAD, PERMS_HEAD + "      packages: write\n", P_DECIDE),
+    ("all", "statuses: write on decide", "      statuses: read\n", "      statuses: write\n", P_DECIDE),
+    ("app", "a permission the app source does not need (statuses)", PERMS_HEAD, PERMS_HEAD + "      statuses: read\n", P_DECIDE),
+    ("all", "a decide checkout of the default branch, not the event's base commit", "ref: ${{ github.event.pull_request.base.sha }}\n",
+     "ref: ${{ github.event.repository.default_branch }}\n", P_DECIDE),
+    ("all", "a decide checkout of the pull request's own head", "ref: ${{ github.event.pull_request.base.sha }}\n",
+     "ref: ${{ github.event.pull_request.head.sha }}\n", P_DECIDE),
+    ("all", "a fifth file in the sparse checkout", "            .skeleton/project.json\n          sparse-checkout-cone-mode: false\n",
+     "            .skeleton/project.json\n            Makefile\n          sparse-checkout-cone-mode: false\n", P_DECIDE),
+    ("all", "the sparse checkout dropped", "          sparse-checkout-cone-mode: false\n", "", P_DECIDE),
+    ("all", "the push half at depth 1", "          fetch-depth: 2\n          persist-credentials: false\n      - id: tested\n",
+     "          fetch-depth: 1\n          persist-credentials: false\n      - id: tested\n", P_DECIDE),
+    ("all", "the push half persisting credentials", "          fetch-depth: 2\n          persist-credentials: false\n      - id: tested\n",
+     "          fetch-depth: 2\n      - id: tested\n", P_DECIDE),
+    ("all", "decide running another script after the verdict", "        run: bash .github/scripts/gate-verdict\n",
+     "        run: bash .github/scripts/gate-verdict && bash .github/scripts/harness-inputs\n", P_DECIDE),
+    ("all", "decide running the pull request's own script", "        run: bash .github/scripts/gate-verdict\n", "        run: bash ./gate-verdict\n", P_DECIDE),
+    ("all", "decide interpolating an expression into run", "        run: bash .github/scripts/tested-tree\n",
+     "        run: bash .github/scripts/tested-tree ${{ github.event.pull_request.title }}\n", P_DECIDE),
+    ("all", "a verdict without VERDICT_BASE_SHA", "          VERDICT_BASE_SHA: ${{ github.event.pull_request.base.sha }}\n", "", P_DECIDE),
+    ("all", "a verdict reading its base from the moving default branch", "          VERDICT_BASE_SHA: ${{ github.event.pull_request.base.sha }}\n",
+     "          VERDICT_BASE_SHA: ${{ github.event.repository.default_branch }}\n", P_DECIDE),
+    ("all", "a verdict that cannot fail soft", "        continue-on-error: true\n        timeout-minutes: 2\n        run: bash .github/scripts/gate-verdict\n",
+     "        timeout-minutes: 2\n        run: bash .github/scripts/gate-verdict\n", P_DECIDE),
+    ("all", "a verdict output read as the skip of pins", "      skip_pins: ${{ steps.tested.outputs.skip }}\n",
+     "      skip_pins: ${{ steps.verdict.outputs.gated || steps.tested.outputs.skip }}\n", P_DECIDE),
+    ("all", "a harness skip that ignores the tested tree", "skip_harness: ${{ steps.verdict.outputs.gated || steps.tested.outputs.skip }}",
+     "skip_harness: ${{ steps.verdict.outputs.gated }}", P_DECIDE),
+    ("tested", "a decide job on a pull request too", "    name: gate decision\n    if: github.event_name != 'pull_request'\n", "    name: gate decision\n", P_DECIDE),
+    ("tested", "the shared token read from a secret", "          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ${{ secrets.SOME_PAT }}\n", P_DECIDE),
+    # the recorder
+    ("tested", "the recorder without continue-on-error", "    timeout-minutes: 5\n    continue-on-error: true\n", "    timeout-minutes: 5\n", P_RECORDER),
+    ("tested", "the recorder recording on any harness output", "needs.harness.outputs.full == 'true'", "needs.harness.outputs.full != 'false'", P_RECORDER),
+    ("tested", "the recorder without the full condition", " && needs.harness.outputs.full == 'true'", "", P_RECORDER),
+    ("tested", "the recorder without always()", "if: ${{ always() && github.event_name == 'pull_request'", "if: ${{ github.event_name == 'pull_request'", P_RECORDER),
+    ("tested", "the recorder recording on a push", "&& github.event_name == 'pull_request' && needs.harness.result", "&& needs.harness.result", P_RECORDER),
+    ("tested", "the recorder not waiting for action pins", " && needs.action-pins.result == 'success'", "", P_RECORDER),
+    ("tested", "the recorder not waiting for make all", "needs: [harness, gate, action-pins]", "needs: [harness, action-pins]", P_RECORDER),
+    ("tested", "the recorder recording whatever make all ended as", " && needs.gate.result == 'success' }}", " }}", P_RECORDER),
+    # skip_tested_tree with skip_make_all_job: the off make all job never runs, so the recorder waits for no result of it
+    ("tested-noop", "the recorder still requiring the off make all job's result", "needs.action-pins.result == 'success' }}", "needs.action-pins.result == 'success' && needs.gate.result == 'success' }}", P_RECORDER),
+    ("tested-noop", "the recorder needing the off make all job", "needs: [harness, action-pins]", "needs: [harness, gate, action-pins]", P_RECORDER),
+    ("tested-noop", "the recorder reading the off make all job's ran", "RAN: '0'", "RAN: ${{ needs.gate.result == 'success' && needs.gate.outputs.ran == 'true' && '1' || '0' }}", P_RECORDER),
+    ("tested-noop", "the recorder recording a make all that never ran as a1", "RAN: '0'", "RAN: '1'", P_RECORDER),
+    ("tested", "the upload pinned to another SHA", UPLOAD_SHA, OTHER_SHA, P_RECORDER),
+    ("tested", "the upload pinned by tag alone", "uses: actions/upload-artifact@" + UPLOAD_SHA + " # " + UPLOAD_TAG + "\n", "uses: actions/upload-artifact@v7\n", P_RECORDER),
+    ("tested", "the upload's tag comment changed", UPLOAD_LINE, UPLOAD_LINE.replace(UPLOAD_TAG, "v7.0.2"), P_UPLOAD_PIN),
+    ("tested", "a record kept for 90 days", "retention-days: 7", "retention-days: 90", P_RECORDER),
+    ("tested", "a record written without overwrite", "          overwrite: true\n", "", P_RECORDER),
+    ("tested", "the record's tree read off the pull request", "TREE: ${{ needs.harness.outputs.tree }}", "TREE: ${{ github.event.pull_request.head.sha }}", P_RECORDER),
+    ("tested", "the recorder holding a write permission", RECORDER_HEAD, RECORDER_HEAD + "    permissions:\n      contents: write\n", P_RECORDER),
+    ("tested", "the recorder checking out the pull request", "    steps:\n      - id: name\n",
+     "    steps:\n      - uses: actions/checkout@" + SHA + " # v7.0.1\n      - id: name\n", P_RECORDER),
+    # the harness's steps
+    ("tested", "a tree step reading the pull request head", "t=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || t=", "t=${{ github.event.pull_request.head.sha }}", P_HARNESS_STEPS),
+    ("tested", "the full step before make harness", "      - run: make harness\n", "      - id: full\n        run: echo \"full=true\" >> \"$GITHUB_OUTPUT\"\n      - run: make harness\n", P_HARNESS_STEPS),
+    ("tested", "continue-on-error on the make harness step", "      - run: make harness\n", "      - run: make harness\n        continue-on-error: true\n", P_HARNESS),
+    ("tested", "a make harness step under an if without route_harness", "      - run: make harness\n",
+     "      - run: make harness\n        if: steps.route.outputs.scope != 'none'\n", P_HARNESS),
+    ("tested", "make harness under if: false", "      - run: make harness\n", "      - run: make harness\n        if: false\n", P_HARNESS),
+    ("route", "make harness without the route's condition", "      - run: make harness\n        if: steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'\n",
+     "      - run: make harness\n", P_HARNESS),
+    ("route", "make harness skipped on a doc scope only", "steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'",
+     "steps.route.outputs.scope != 'docs'", P_HARNESS),
+    ("route", "make harness run when the scope is full only", "steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'",
+     "steps.route.outputs.scope == 'full'", P_HARNESS),
+    ("route", "the route script's fallback edited", ROUTE_FALLBACK, "|| scope=none\n", P_HARNESS_STEPS),
+    ("route", "the route script reading the change itself", 'git show "HEAD^1:$f"', 'git show "HEAD:$f"', P_HARNESS_STEPS),
+    ("route", "the route script's default scope edited", "          scope=full\n          dir=", "          scope=none\n          dir=", P_HARNESS_STEPS),
+    ("route", "an unknown scope accepted", "case $scope in full | docs | none) ;; *) scope=full ;; esac", "case $scope in full | docs | none) ;; *) ;; esac", P_HARNESS_STEPS),
+    ("route", "the route's base read from the head", "SKELETON_BASE_REF: ${{ github.base_ref }}", "SKELETON_BASE_REF: ${{ github.head_ref }}", P_HARNESS_STEPS),
+    ("route", "the checkout at depth 1", "          fetch-depth: 2\n", "", P_HARNESS_STEPS),
+    ("route", "the doc checks under every scope", "      - if: steps.route.outputs.scope == 'docs'\n        name: The doc checks alone\n",
+     "      - name: The doc checks alone\n", P_HARNESS_STEPS),
+    ("route", "the install running on a none scope", "        if: steps.route.outputs.scope != 'none'\n", "", P_HARNESS_STEPS),
+    # the make all job's ran step, the trigger, the off jobs
+    ("tested", "the ran step dropped", "      - id: ran\n        if: steps.targets.outputs.filled == 'true'\n        name: make all ran\n        run: echo \"ran=true\" >> \"$GITHUB_OUTPUT\"\n",
+     "", P_RAN),
+    ("tested", "the ran step unconditional", "      - id: ran\n        if: steps.targets.outputs.filled == 'true'\n", "      - id: ran\n", P_RAN),
+    ("tested", "the make all job's ran output dropped", "    outputs:\n      ran: ${{ steps.ran.outputs.ran }}\n", "", P_LEG_OUTPUTS),
+    ("tested", "the nightly cron changed", "- cron: '23 4 * * *'", "- cron: '0 * * * *'", P_SCHEDULE),
+    ("tested", "the nightly dropped though asked for", "  schedule:\n    - cron: '23 4 * * *'\n", "", "triggers are not exactly"),
+    ("noop", "an off make all job waiting on another job", "    if: ${{ false }}\n    runs-on", "    if: ${{ false }}\n    needs: harness\n    runs-on", P_LEG_IF),
+    ("noop", "an off make all job under another if", "    if: ${{ false }}\n", "    if: ${{ always() }}\n", P_LEG_IF),
+    ("noop", "an off make all job dropped from the file", "  gate:\n    name: make all\n", "  gate-off:\n    name: make all\n", P_JOBS),
+)
+# The mutants whose unsharded anchor reads otherwise when sharded: the sharded one.
+SHARDED_ANCHORS = {"the recorder not waiting for make all": ("needs: [harness, gate-shard, gate, action-pins]", "needs: [harness, gate-shard, action-pins]"),
+                   "the recorder recording whatever make all ended as": (" && needs.gate.result == 'success' && needs.gate-shard.result == 'success' }}", " }}")}
+SKIPPED_SHARDED = []
+for label_shape in ("unsharded", "sharded"):
+    for label, name, old, new, want in PROOF_MUTANTS:
+        if label_shape == "sharded" and label == "noop":
+            continue
+        if label_shape == "sharded" and label not in ("all", "tested", "route"):
+            continue
+        if label_shape == "sharded" and name in SHARDED_ANCHORS:
+            old, new = SHARDED_ANCHORS[name]
+        try:
+            problems = proof_mutant(label_shape, label, name, old, new)
+        except AssertionError:
+            if label_shape == "sharded":
+                SKIPPED_SHARDED.append(name)  # an anchor of the unsharded job
+                continue
+            raise
+        check(any(want in pr for pr in problems), "%s, %s, with %s reports %r (%s)" % (label_shape, label, name, want[:70], "; ".join(problems)[:160] or "passed"))
+print("proof switches: an anchor that vanishes is a failure, never a silent skip")
+# Mutants whose anchor lives only in the unsharded make all job; each is exercised unsharded above. A renderer change
+# that makes another mutant's anchor vanish must fail here, never leave the run green with a mutant gone.
+EXPECTED_SKIPPED_SHARDED = {"the make all job without always()", "the make all job under !cancelled()", "the ran step dropped",
+                            "the ran step unconditional", "the make all job's ran output dropped"}
+check(set(SKIPPED_SHARDED) <= EXPECTED_SKIPPED_SHARDED and not [n for n in SKIPPED_SHARDED if "recorder" in n],
+      "the sharded proof mutants skip only the expected anchors (skipped beyond them: %s)" % (sorted(set(SKIPPED_SHARDED) - EXPECTED_SKIPPED_SHARDED) or "none"))
+problems = proof_mutant("sharded", "tested", "the recorder not requiring its shard legs' success", " && needs.gate-shard.result == 'success' }}", " }}")
+check(any(P_RECORDER in pr for pr in problems), "sharded, tested, with the recorder not requiring its shard legs' success reports %r (%s)" % (P_RECORDER[:70], "; ".join(problems)[:160] or "passed"))
+print("proof switches: an unasked schedule, and the keys that would turn a required check green with nothing run")
+SCHEDULE_BLOCK = "  push:\n    branches: [main]\n"
+for shape in ("unsharded", "sharded"):
+    for label in ("app", "route"):
+        problems = proof_mutant(shape, label, "an unasked schedule", SCHEDULE_BLOCK, SCHEDULE_BLOCK + "  schedule:\n    - cron: '23 4 * * *'\n")
+        check(any(P_TRIGGERS in pr for pr in problems), "%s, %s: a schedule without gate.skip_tested_tree reports %r (%s)" % (shape, label, P_TRIGGERS, "; ".join(problems)[:160] or "passed"))
+LEG_ANCHOR = {"unsharded": "    name: make all\n", "sharded": '    name: "gate-shard (${{ matrix.shard }})"\n'}
+LEG_RUN_ANCHOR = {"unsharded": "        run: make all\n", "sharded": "        run: make gate-shard\n"}
+SHELL_NOOP = '        shell: "true {0}"\n'
+HARDEN_MUTANTS = (
+    ("workflow env VERDICT_APP_ID", "\non:\n", '\nenv:\n  VERDICT_APP_ID: "1"\n  VERDICT_APP_CHECK: "x"\n\non:\n', P_WF_KEYS),
+    ("workflow env MAKEFLAGS", "\non:\n", "\nenv:\n  MAKEFLAGS: -n\n\non:\n", P_WF_KEYS),
+    ("workflow defaults.run.shell", "\non:\n", '\ndefaults:\n  run:\n    shell: "true {0}"\n\non:\n', P_WF_KEYS),
+    ("job defaults on the make all job", "LEG", "LEG    defaults:\n      run:\n        shell: \"true {0}\"\n", P_JOB_KEYS),
+    ("job env on the make all job", "LEG", "LEG    env:\n      MAKEFLAGS: -n\n", P_JOB_KEYS),
+    ("job continue-on-error on the make all job", "LEG", "LEG    continue-on-error: true\n", P_JOB_KEYS),
+    ("job defaults on the action pins job", "    name: action pins\n", '    name: action pins\n    defaults:\n      run:\n        shell: "true {0}"\n', P_JOB_KEYS),
+    ("job env on the action pins job", "    name: action pins\n", "    name: action pins\n    env:\n      MAKEFLAGS: -n\n", P_JOB_KEYS),
+    ("job continue-on-error on the action pins job", "    name: action pins\n", "    name: action pins\n    continue-on-error: true\n", P_JOB_KEYS),
+    ("job continue-on-error on the harness job", "    name: make harness\n", "    name: make harness\n    continue-on-error: true\n", P_JOB_KEYS),
+    ("job env on the harness job", "    name: make harness\n", "    name: make harness\n    env:\n      MAKEFLAGS: -n\n", P_JOB_KEYS),
+    ("a shell on the make harness step", "      - run: make harness\n", "      - run: make harness\n" + SHELL_NOOP, P_STEP_KEYS),
+    ("a name on the make harness step", "      - run: make harness\n", "      - run: make harness\n        name: harness\n", P_STEP_KEYS),
+    ("a shell on the make all step", "RUN", "RUN" + SHELL_NOOP, P_STEP_KEYS),
+    ("a shell on the action pins verifier", "      - run: bash .github/scripts/verify-action-pins.test.sh\n",
+     "      - run: bash .github/scripts/verify-action-pins.test.sh\n" + SHELL_NOOP, P_STEP_KEYS),
+)
+for shape, label in (("unsharded", "tested"), ("sharded", "tested")):
+    for name, old, new, want in HARDEN_MUTANTS:
+        if old == "LEG":
+            old, new = LEG_ANCHOR[shape], new.replace("LEG", LEG_ANCHOR[shape], 1)
+        elif old == "RUN":
+            old, new = LEG_RUN_ANCHOR[shape], new.replace("RUN", LEG_RUN_ANCHOR[shape], 1)
+        problems = proof_mutant(shape, label, name, old, new)
+        check(any(want in pr for pr in problems), "%s, %s with %s reports %r (%s)" % (shape, label, name, want[:60], "; ".join(problems)[:160] or "passed"))
+print("proof switches: the shapes that must remain allowed")
+for shape in ("unsharded", "sharded"):
+    for label in ("tested", "all", "route"):
+        text, pins, switches = PROOF_TEXT[(shape, label)]
+        out = TMP / ("pf-allowed-%s-%s.yml" % (shape, label))
+        out.write_text(text.replace("  harness:\n    name: make harness\n", "  # a comment between the jobs\n  harness:\n    name: make harness\n", 1))
+        problems = gate_problems(out, pins, switches)
+        check(not problems, "%s, %s: a comment between the jobs passes (must remain allowed; %s)" % (shape, label, "; ".join(problems) or "ok"))
+text, _pins, _switches = PROOF_TEXT[("unsharded", "noop")]
+check("flake-check:" not in text and "name: flake check" not in text, "skip_flake_check_job omits the flake check job entirely, not under an if")
+check("    name: make all\n    if: ${{ false }}\n" in text and "decide:" not in text and "tested-tree:" not in text,
+      "skip_make_all_job keeps make all under if: ${{ false }}, with no decide and no recorder")
+for shape in ("unsharded", "sharded"):
+    for label in ("tested", "app", "attest", "route", "all"):
+        if (shape, label) not in PROOF_TEXT:
+            continue
+        names = [j.get("name") for j in jobs_of(yaml.safe_load(PROOF_TEXT[(shape, label)][0])).values()]
+        check(all(n in names for n in ("make harness", "action pins")) and ("make all" in names or shape == "sharded")
+              and names.count("make harness") == 1 and names.count("action pins") == 1 and names.count("make all") <= 1,
+              "%s, %s: the required names make harness, make all and action pins are kept once, and decide and tested tree are named otherwise" % (shape, label))
+
+print("proof switches: the aggregator beside the gate decision")
+agg_text = PROOF_TEXT[("sharded", "all")][0]
+agg_step = steps(jobs_of(yaml.safe_load(agg_text))["gate"])[0]
+DECIDED_LINE = "          DECIDED_SKIP: ${{ needs.decide.outputs.skip_make_all == 'true' }}\n"
+DECIDED_BRANCH = 'if [ "$SHARDS_RESULT" = skipped ] && [ "$DECIDED_SKIP" = true ]; then'
+AGG_PROOF_MUTANTS = (
+    ("the decided flag read as != 'false'", DECIDED_LINE, "          DECIDED_SKIP: ${{ needs.decide.outputs.skip_make_all != 'false' }}\n"),
+    ("the decided flag always true", DECIDED_LINE, "          DECIDED_SKIP: ${{ true }}\n"),
+    ("the decided flag dropped", DECIDED_LINE, ""),
+    ("a skip passing on either condition", DECIDED_BRANCH, 'if [ "$SHARDS_RESULT" = skipped ] || [ "$DECIDED_SKIP" = true ]; then'),
+    ("any result passing when decided", DECIDED_BRANCH, 'if [ "$DECIDED_SKIP" = true ]; then'),
+    ("a skip passing without the flag", DECIDED_BRANCH, 'if [ "$SHARDS_RESULT" = skipped ]; then'),
+)
+for name, old, new in AGG_PROOF_MUTANTS:
+    problems = proof_mutant("sharded", "all", name, old, new)
+    check(any(P_AGG_FAIL in pr for pr in problems), "sharded, all: the aggregator with %s reports %r (%s)" % (name, P_AGG_FAIL, "; ".join(problems)[:160] or "passed"))
+P_AGG_NEEDS = "the gate aggregator is not named make all, needing gate-shard"
+problems = proof_mutant("sharded", "all", "the aggregator waiting for the shards alone", "    needs: [gate-shard, decide]\n", "    needs: gate-shard\n")
+check(any(P_AGG_NEEDS in pr for pr in problems), "sharded, all: the aggregator without needs: decide reports %r (%s)" % (P_AGG_NEEDS, "; ".join(problems)[:160] or "passed"))
+named = TMP / "proof-names"
+named.mkdir()
+(named / "gate.yml").write_text(PROOF_TEXT[("unsharded", "noop")][0].replace("    name: make all\n", "    name: all\n", 1))
+check(any("job `gate` is not named `make all`" in p for p in name_problems(named)), "an off make all job renamed is refused: the required name is kept")
+(named / "gate.yml").write_text(PROOF_TEXT[("unsharded", "all")][0].replace("    name: gate decision\n", "    name: make harness\n", 1))
+check(any("`make harness` names" in p for p in name_problems(named)), "a decide job named make harness is refused: the required names are never reused")
+(named / "gate.yml").write_text(PROOF_TEXT[("unsharded", "all")][0].replace("    name: tested tree\n", "    name: action pins\n", 1))
+check(any("`action pins` names" in p for p in name_problems(named)), "a recorder named action pins is refused: the required names are never reused")
+(named / "gate.yml").write_text(PROOF_TEXT[("unsharded", "all")][0])
+check(not name_problems(named), "…while decide and tested tree under their own names pass (must remain allowed)")
+
+def decided_exit(result, draft, decided):
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "SHARDS_RESULT": result, "DRAFT_PULL_REQUEST": draft, "DECIDED_SKIP": decided}
+    return subprocess.run(["bash", "-c", agg_step["run"]], env=env, capture_output=True).returncode
+for result in ("success", "failure", "cancelled", "skipped"):
+    for draft in ("true", "false"):
+        for decided in ("true", "false", ""):
+            want_pass = result == "success" or (result == "skipped" and (draft == "true" or decided == "true"))
+            got = decided_exit(result, draft, decided)
+            check((got == 0) == want_pass, "the aggregator beside the decision: result %s, draft %s, decided %r passes only on proof (exit %d)" % (result, draft, decided, got))
+
 print("gate switches: off, the files carry none of it")
 SHARDED_PINS = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"]) for st in SHARDED["toolchain"]["profiles"]["base"] if "uses" in st}
 for shape, text_, base_pins in (("unsharded", GATE_TEXT, {}), ("sharded", SHARDED_TEXT, SHARDED_PINS)):
@@ -1573,7 +2158,7 @@ for shape, text_, base_pins in (("unsharded", GATE_TEXT, {}), ("sharded", SHARDE
     check(not any(k in parsed for k in ('"concurrency"', "ready_for_review", DRAFT_SKIP_IF, "DRAFT_PULL_REQUEST")),
           "%s, both switches off: no concurrency, no pull request types, no draft if, no draft flag" % shape)
 for name, old, new, want in (
-        ("the superseded-run group nobody asked for", "jobs:\n  harness:", "concurrency:\n  group: " + GROUP + "\n  cancel-in-progress: " + CANCEL + "\njobs:\n  harness:", P_CONCURRENCY),
+        ("the superseded-run group nobody asked for", "jobs:\n  harness:", "concurrency:\n  group: " + PLAIN_GROUP + "\n  cancel-in-progress: " + CANCEL + "\njobs:\n  harness:", P_CONCURRENCY),
         ("ready_for_review nobody asked for", "  pull_request:\n", "  pull_request:\n" + TYPES_LINE, P_PR_TYPES),
         ("the draft if nobody asked for", "    name: make all\n", "    name: make all\n" + LEG_IF_LINE, P_LEG_IF),
         ("the draft if on the harness job nobody asked for", "    name: make harness\n", HARNESS_IF, P_HARNESS_JOB),

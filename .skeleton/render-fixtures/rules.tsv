@@ -427,3 +427,38 @@ gate-cache-key-hash-dot	gate.cache[0].key: the glob of `{hash:./go.sum}` holds a
 gate-cache-key-hash-empty-segment	gate.cache[0].key: the glob of `{hash:api//go.sum}` holds an empty segment
 gate-cache-key-hash-partial-double-star	gate.cache[0].key: the glob of `{hash:a**/go.sum}` `**` stands alone
 gate-cache-key-hash-too-long	gate.cache[0].key: the glob of `{hash:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}` is longer than 64 characters
+gate-tested-tree-not-bool	gate.skip_tested_tree: must be `true` or `false`
+gate-make-all-job-not-bool	gate.skip_make_all_job: must be `true` or `false`
+gate-flake-job-not-bool	gate.skip_flake_check_job: must be `true` or `false`
+gate-attested-not-bool	gate.skip_when_attested: must be `true` or `false`
+gate-route-not-bool	gate.route_harness: must be `true` or `false`
+gate-checked-by-not-object	gate.skip_when_checked_by: must be an object
+gate-checked-by-null	gate.skip_when_checked_by: must be an object
+gate-checked-by-unknown-key	gate.skip_when_checked_by: unknown key `name`
+gate-checked-by-app-missing	gate.skip_when_checked_by: `app_id` is required
+gate-checked-by-check-missing	gate.skip_when_checked_by: `check` is required
+gate-checked-by-app-bool	gate.skip_when_checked_by.app_id: must be an integer from 1 to 2147483647
+gate-checked-by-app-zero	gate.skip_when_checked_by.app_id: must be an integer from 1 to 2147483647
+gate-checked-by-app-too-big	gate.skip_when_checked_by.app_id: must be an integer from 1 to 2147483647
+gate-checked-by-app-string	gate.skip_when_checked_by.app_id: must be an integer from 1 to 2147483647
+gate-checked-by-app-float	gate.skip_when_checked_by.app_id: must be an integer from 1 to 2147483647
+gate-checked-by-check-not-string	gate.skip_when_checked_by.check: must be a string
+gate-checked-by-check-empty	gate.skip_when_checked_by.check: must not be empty
+gate-checked-by-check-too-long	gate.skip_when_checked_by.check: is longer than 100 characters
+gate-checked-by-check-expression	gate.skip_when_checked_by.check: `${{` is refused
+gate-checked-by-check-trailing-space	gate.skip_when_checked_by.check: ends with a space
+gate-checked-by-check-leading-space	gate.skip_when_checked_by.check: must open with a letter or digit
+gate-checked-by-check-colon	gate.skip_when_checked_by.check: `:` is refused
+gate-checked-by-check-newline	gate.skip_when_checked_by.check: control character U+000A is refused
+gate-attested-without-draft	gate.skip_when_attested: needs `skip_draft_gate`
+gate-make-all-job-with-shards	gate.skip_make_all_job: refused beside `shards`
+gate-make-all-job-with-skip-paths	gate.skip_make_all_job: refused beside `gate.skip_paths`
+gate-make-all-job-with-cache	gate.skip_make_all_job: refused beside `gate.cache`
+gate-harness-inputs-not-list	gate.harness_inputs: must be a list
+gate-harness-inputs-no-reader	gate.harness_inputs: nothing reads it
+gate-harness-inputs-no-reader-attested	gate.harness_inputs: nothing reads it
+gate-harness-inputs-unanchored	gate.harness_inputs[0]: must open with a literal directory or file name
+gate-harness-inputs-bad-char	gate.harness_inputs[0]: `{` is refused
+gate-harness-inputs-protected-is-allowed	gate.harness_inputs[0]: holds a `.` or `..` segment
+gate-harness-inputs-duplicate	gate.harness_inputs[1]: `infra/**` is already listed at gate.harness_inputs[0]
+gate-harness-inputs-too-many	gate.harness_inputs: holds 33 globs, more than the 32

@@ -35,8 +35,8 @@ Required, and it must be configured rather than merely switched on:
   the `make all` job is the aggregator over the `gate-shard` legs and keeps its
   name, so the legs themselves are never required checks (`docs/sync.md`
   § Runners and shards). With `gate.skip_draft_gate`, `make all` reports
-  skipped, or its aggregator success, and `make harness` skipped, on a draft
-  pull request, and both run when the draft is marked ready for review
+  skipped, or its aggregator success, and `make harness` and `action pins` skipped, on a draft
+  pull request, and all run when the draft is marked ready for review
   (`docs/sync.md` § Cheaper pull request runs). With `gate.skip_paths`, `make all` reports success without running
   on a pull request into the default branch whose every changed file matches a
   listed glob, never on a push, another base, a protected path or a path
@@ -45,6 +45,25 @@ Required, and it must be configured rather than merely switched on:
   only a push to `main` saves them, a guard `workflows.test.sh` holds by
   comparing every cache step whole (`docs/sync.md` § Restoring a toolchain
   cache in the gate);
+- **`gate decision` and `tested tree` are never required checks.** They exist
+  only under `gate.skip_tested_tree`, `skip_when_checked_by` or
+  `skip_when_attested`, and a required one that a run skips, or that is absent,
+  would block or pass for the wrong reason. **A skipped required check passes**,
+  and every skip rests on a proof: the heavy jobs open their condition with
+  `always()` and skip only on a decision output of exactly `true`, so a decision
+  that failed, was skipped or was cancelled leaves them running
+  (`docs/sync.md` § Skipping a tree already tested on main). `gate.skip_make_all_job`
+  keeps `make all` in the file under `if: ${{ false }}`, so a rule requiring it
+  still finds a check and reads it as passing: turn it on only for a project that
+  runs `make all` elsewhere and gates it there;
+- **a verdict is trusted as far as its source**: a check run is as strong as the
+  gate configuration of the app that posts it, and a local attestation as the
+  write permission of whoever posts the status. `gate-verdict` takes
+  `.permission` `admin` or `write`, never a role name, and refuses a bot, a fork
+  and a head whose merge brings code the proof never saw (`docs/sync.md` § Trusting
+  a gate already run on the head). Both sources are experimental until a canary
+  has seen them on real GitHub, and the tested-tree record has the residual
+  `docs/sync.md` § Skipping a tree already tested on main states;
 - **no bypass for apps or administrators** — the box most often left ticked;
   any app whose token can write contents is one of those apps;
 - block force pushes.
@@ -256,12 +275,19 @@ and each `decision = "allow"` rule of the Codex rules, is judged on its own, eve
 where an ask entry or a prompt rule outranks it, three ways:
 
 - **A grant that reaches every program is refused as a class**, whatever follows.
-  Its first program word, leading `NAME=value` assignments skipped, is judged as
-  written. The grant is refused when that word:
+  On the Claude side the whole rule text is refused first when it holds shell syntax
+  anywhere (`!`, `{`, `}`, `(`, `)`, `<`, `>`, `;`, `|`, `&`, a backtick, `$`, a newline, a
+  redirection such as `2>/dev/null`) — `Bash(git status;bash:*)`, `Bash(echo x | bash:*)`,
+  `Bash($EMPTY:*)`; its matching is not modelled, so it is refused rather than guessed.
+  Its first program word, leading plain `NAME=value` words skipped (a word with shell
+  syntax, `$` or a backtick in it is no assignment), is then judged as written; a rule of
+  assignments only (`Bash(CI=1:*)`), or one whose program word is empty (`Bash(:*)`,
+  `Bash(CI=1 :*)`, `Bash(A=1 "":*)`), has no program word and reaches every program, so it
+  is refused. The grant is refused when that word:
   - on the Claude side, holds a glob character (`*`, `?`, `[`) — `Bash(/usr/bin/*:*)`,
-    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — or is shell syntax rather than a
-    program (`!`, `{`, `(`, `<`, `>`, a redirection such as `2>/dev/null`): the
-    matching of either is not modelled here, so it is refused rather than guessed;
+    `Bash(sudo*:*)`, `Bash(z*:*)`, `Bash(*:*)` — (on the Codex side, where a
+    rule's tokens are literal argv, this glob check, the shell-syntax check and the
+    assignments-only and empty-word refusals do not apply: only runners do);
   - is, path, quotes and case removed, a command runner. The class is a closed
     list taken from the wrapper and shell names Claude Code itself knows: the
     shells `bash`, `sh`, `zsh`, `dash`, `ksh`, `mksh`, `ash`, `hush`, `rbash`,
@@ -289,6 +315,13 @@ where an ask entry or a prompt rule outranks it, three ways:
   without the wrapper (`Bash(make test:*)`; Claude still matches the wrapped
   command against it), or to keep it out of `.claude/settings.local.json`, the
   file "don't ask again" writes to.
+
+  **A second known false positive**: a rule whose text contains shell syntax is
+  refused whole even when it is exact and harmless — `Bash(make test 2>&1)`,
+  `Bash(echo $HOME)`, `Bash(python3 -c "import a; a.b()")`,
+  `Bash(npm test -- --grep "a|b")` — with the message that the rule contains shell
+  syntax whose matching is not modelled. The remedy is to write the rule without
+  the syntax, or to run the command through a script path and grant that.
 - **The entry is read word by word**, quotes, backslash escapes and case undone
   (a case-insensitive file system runs `TF-APPLY`): a word whose last path
   component is `tf-apply` — the launcher at any spelling, another checkout's

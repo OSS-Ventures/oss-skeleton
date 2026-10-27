@@ -779,6 +779,63 @@ for rule, glob, why, near in (("hash-empty", "", "holds an empty glob", "go.sum"
     gt_add("cache-key-" + rule, CA0 + ".key: the glob of `{hash:%s}` %s" % (glob, why),
            gc(ce(key="go-{hash:%s}" % glob)), gc(ce(key="go-{hash:%s}" % near)))
 
+# --- gate: the proof switches (render_proof.py), every refusal beside the nearest config that must keep rendering ----
+BOOL_RULE = ": must be `true` or `false`"
+for rule, key, bad, near in (("tested-tree-not-bool", "skip_tested_tree", "true", True),
+                             ("make-all-job-not-bool", "skip_make_all_job", 1, False),
+                             ("flake-job-not-bool", "skip_flake_check_job", None, True),
+                             ("attested-not-bool", "skip_when_attested", "yes", False),
+                             ("route-not-bool", "route_harness", 0, True)):
+    gt_add(rule, "gate." + key + BOOL_RULE, gt(**{key: bad}), gt(**{key: near}))
+CB = "gate.skip_when_checked_by"
+APP = {"app_id": 5161763, "check": "maestro/gate"}
+def cb(**kw):
+    return gt(skip_when_checked_by=dict(APP, **kw))
+APP_ID_RULE = CB + ".app_id: must be an integer from 1 to 2147483647"
+gt_add("checked-by-not-object", CB + ": must be an object", gt(skip_when_checked_by=["maestro/gate"]), gt(skip_when_checked_by=APP))
+gt_add("checked-by-null", CB + ": must be an object", gt(skip_when_checked_by=None), gt())
+gt_add("checked-by-unknown-key", CB + ": unknown key `name`", cb(name="maestro"), cb())
+gt_add("checked-by-app-missing", CB + ": `app_id` is required", gt(skip_when_checked_by={"check": "maestro/gate"}), cb())
+gt_add("checked-by-check-missing", CB + ": `check` is required", gt(skip_when_checked_by={"app_id": 5161763}), cb())
+gt_add("checked-by-app-bool", APP_ID_RULE, cb(app_id=True), cb(app_id=1))
+gt_add("checked-by-app-zero", APP_ID_RULE, cb(app_id=0), cb(app_id=1))
+gt_add("checked-by-app-too-big", APP_ID_RULE, cb(app_id=2 ** 31), cb(app_id=2 ** 31 - 1))
+gt_add("checked-by-app-string", APP_ID_RULE, cb(app_id="5161763"), cb(app_id=5161763))
+gt_add("checked-by-app-float", APP_ID_RULE, cb(app_id=5161763.0), cb(app_id=5161763))
+gt_add("checked-by-check-not-string", CB + ".check: must be a string", cb(check=7), cb(check="7"))
+gt_add("checked-by-check-empty", CB + ".check: must not be empty", cb(check=""), cb(check="m"))
+gt_add("checked-by-check-too-long", CB + ".check: is longer than 100 characters", cb(check="c" * 101), cb(check="c" * 100))
+gt_add("checked-by-check-expression", CB + ".check: `${{` is refused", cb(check="${{ github.sha }}"), cb(check="gate (sha)"))
+gt_add("checked-by-check-trailing-space", CB + ".check: ends with a space", cb(check="maestro/gate "), cb(check="maestro gate"))
+gt_add("checked-by-check-leading-space", CB + ".check: must open with a letter or digit", cb(check=" maestro/gate"), cb(check="0maestro/gate"))
+gt_add("checked-by-check-colon", CB + ".check: `:` is refused", cb(check="maestro:gate"), cb(check="maestro.gate"))
+gt_add("checked-by-check-newline", CB + ".check: control character U+000A is refused", cb(check="maestro\ngate"), cb(check="maestro gate"))
+gt_add("attested-without-draft", "gate.skip_when_attested: needs `skip_draft_gate`",
+       gt(skip_when_attested=True), gt(skip_when_attested=True, skip_draft_gate=True))
+NO_MAKE_ALL = "gate.skip_make_all_job: refused beside "
+gt_add("make-all-job-with-shards", NO_MAKE_ALL + "`shards`",
+       dict(gt(skip_make_all_job=True), shards=[shard("a", "lint")]), dict(gt(skip_make_all_job=False), shards=[shard("a", "lint")]))
+gt_add("make-all-job-with-skip-paths", NO_MAKE_ALL + "`gate.skip_paths`",
+       gt(skip_make_all_job=True, skip_paths=DOCS), gt(skip_make_all_job=True, skip_paths=[]))
+gt_add("make-all-job-with-cache", NO_MAKE_ALL + "`gate.cache`",
+       gt(skip_make_all_job=True, cache=[GO_CACHE]), gt(skip_make_all_job=True, cache=[]))
+HI = "gate.harness_inputs"
+HI0 = HI + "[0]"
+def hi(globs, **kw):
+    return gt(harness_inputs=globs, **dict({"route_harness": True}, **kw))
+gt_add("harness-inputs-not-list", HI + ": must be a list", hi("infra/**"), hi(["infra/**"]))
+gt_add("harness-inputs-no-reader", HI + ": nothing reads it", gt(harness_inputs=["infra/**"]),
+       gt(harness_inputs=["infra/**"], skip_when_checked_by=APP))
+gt_add("harness-inputs-no-reader-attested", HI + ": nothing reads it", gt(harness_inputs=["infra/**"], skip_draft_gate=True),
+       gt(harness_inputs=["infra/**"], skip_draft_gate=True, skip_when_attested=True))
+gt_add("harness-inputs-unanchored", HI0 + ": must open with a literal directory or file name", hi(["**/*.sql"]), hi(["db/**/*.sql"]))
+gt_add("harness-inputs-bad-char", HI0 + ": `{` is refused", hi(["db/*.{sql,sh}"]), hi(["db/*.sql", "db/*.sh"]))
+# A path that always runs the gate is already a harness input: harness_inputs accepts it, where skip_paths refuses it.
+gt_add("harness-inputs-protected-is-allowed", HI0 + ": holds a `.` or `..` segment", hi(["../.github/**"]), hi([".github/**", "Makefile"]))
+gt_add("harness-inputs-duplicate", HI + "[1]: `infra/**` is already listed at " + HI0, hi(["infra/**", "infra/**"]), hi(["infra/**", "infra/*"]))
+gt_add("harness-inputs-too-many", HI + ": holds 33 globs, more than the 32", hi(["d%d/**" % i for i in range(33)]),
+       hi(["d%d/**" % i for i in range(32)]))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

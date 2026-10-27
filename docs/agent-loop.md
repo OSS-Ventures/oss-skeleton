@@ -215,6 +215,15 @@ leave, on every merge into the default branch and every issue close. On a
 Maestro pull request it is a second, idempotent closer; its value is a human
 pull request's `Closes` list and an epic finished by hand.
 
+**The workflow's `if` is a prefilter, so a run that cannot close anything bills
+nothing.** An issue closed other than as `completed` starts no job (an epic needs
+every sub-issue completed), and a merged pull request starts one only when its
+body holds a `#` and one of `close`, `fix` and `resolve`, substrings of every verb
+the closer accepts. Both are supersets of what the script acts on, and the suite
+holds the two together. The superset proof is ASCII: `contains()` ignores case,
+and Python's `IGNORECASE` also equates the dotless `ı` and long `ſ` forms that
+GitHub's `contains()` may not, whose effect is the safe one, an issue left open.
+
 ### After the merge
 
 `.github/agent-close-done-issues` does the work, holding the job token alone

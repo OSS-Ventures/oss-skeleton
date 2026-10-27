@@ -1,0 +1,363 @@
+# Render fixture: the proof switches' slots, in gate.yml's job layout.
+# required check reads as green. This project turns it on, so the harness,
+# action pins and flake check jobs skip on a draft too, under the same
+# condition, and all four run again when the draft is marked ready.
+# `cancel_superseded_pr_runs` is the `concurrency` below.
+name: render fixture gate proof
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  # gate.skip_tested_tree: a nightly run of main, a full run once pushes skip a tested tree
+  # and nothing while that skip is not live (.github/scripts/tested-tree).
+  schedule:
+    - cron: '23 4 * * *'
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('gate-pr-{0}{1}', github.event.pull_request.number, github.event.pull_request.draft && '-draft' || github.event.action == 'ready_for_review' && '-ready' || '') || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  # gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,
+  # docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It
+  # reads the change, never runs it. Never a required check, and only an output of exactly `true`
+  # skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every
+  # job reading them runs (each opens its condition with always()).
+  decide:
+    name: gate decision
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A job's permissions replace the workflow's: each read below only with the switch that needs it.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    outputs:
+      skip_harness: ${{ steps.verdict.outputs.gated || steps.tested.outputs.skip }}
+      skip_make_all: ${{ steps.verdict.outputs.gated || steps.tested.outputs.skip_make_all }}
+      skip_pins: ${{ steps.tested.outputs.skip }}
+    steps:
+      # A pull request: is its head already gated (.github/scripts/gate-verdict)? The script and
+      # what it classifies by come from the event's base commit, never from the pull request.
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: |
+            .github/scripts/gate-verdict
+            .github/scripts/harness-inputs
+            .skeleton/manifest
+            .skeleton/project.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: verdict
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bash .github/scripts/gate-verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERDICT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          VERDICT_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          VERDICT_BASE_REF: ${{ github.base_ref }}
+          VERDICT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          VERDICT_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERDICT_APP_ID: "5161763"
+          VERDICT_APP_CHECK: "maestro/gate"
+          VERDICT_ATTEST: "true"
+          VERDICT_EXTRA_INPUTS: "infra/** db/*.sql"
+      # A push or the nightly: was this exact tree tested in full by its pull request (.github/scripts/
+      # tested-tree)? The pushed commit's own copy, which refuses a commit changing the mechanism.
+      - if: github.event_name != 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: tested
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bash .github/scripts/tested-tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SKELETON_SKIP_TESTED_TREE: ${{ vars.SKELETON_SKIP_TESTED_TREE }}
+
+  harness:
+    name: make harness
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_harness != 'true' }}
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+      full: ${{ steps.full.outputs.full }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Depth 2: the commit this run checks out and its first parent, which the router
+          # below reads its scripts from.
+          fetch-depth: 2
+      # gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full.
+      - id: tree
+        name: Which tree does this run test?
+        run: |
+          t=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || t=
+          if [[ $t =~ ^[0-9a-f]{40}$ ]]; then echo "tree=$t" >> "$GITHUB_OUTPUT"; fi
+      # gate.route_harness (.skeleton/project.json, docs/sync.md § Cheaper pull request runs): a change that
+      # touches no harness input runs the doc checks when it changes a doc, and nothing otherwise; any
+      # other change, or any doubt, runs the whole harness.
+      - id: route
+        name: "Does this change touch a harness input?"
+        env:
+          SKELETON_EVENT_NAME: ${{ github.event_name }}
+          SKELETON_BASE_REF: ${{ github.base_ref }}
+          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SKELETON_BEFORE: ${{ github.event.before }}
+        run: |
+          # gate.route_harness: the router, the classifier, the manifest and project.json are read
+          # from HEAD^1 (the base tip, or the pushed commit's parent), never from the change itself.
+          set -u
+          scope=full
+          dir=$RUNNER_TEMP/skeleton-route
+          for f in .github/scripts/harness-route .github/scripts/harness-inputs .skeleton/manifest .skeleton/project.json; do
+            mkdir -p "$dir/$(dirname "$f")" && git show "HEAD^1:$f" >"$dir/$f" 2>/dev/null || { dir=; break; }
+          done
+          if [ -n "$dir" ]; then
+            scope=$(python3 -I "$dir/.github/scripts/harness-route" 2>"$RUNNER_TEMP/skeleton-route.log") || scope=full
+          fi
+          case $scope in full | docs | none) ;; *) scope=full ;; esac
+          echo "scope=$scope" >>"$GITHUB_OUTPUT"
+          echo "harness scope: $scope ($(tail -n 1 "$RUNNER_TEMP/skeleton-route.log" 2>/dev/null))" >>"$GITHUB_STEP_SUMMARY"
+      - run: echo install
+        if: steps.route.outputs.scope != 'none'
+      - run: make harness
+        if: steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'
+      - id: full
+        name: The harness ran in full
+        if: steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'
+        run: echo "full=true" >> "$GITHUB_OUTPUT"
+      - if: steps.route.outputs.scope == 'docs'
+        name: The doc checks alone
+        run: make harness-docs
+
+  gate:
+    name: make all
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_make_all != 'true' }}
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Depth 2: the merge commit GitHub checks out and both its parents, so the
+          # gate.skip_paths decision below can list what the pull request changes.
+          fetch-depth: 2
+      # gate.skip_paths (.skeleton/project.json, docs/sync.md § Cheaper pull request runs):
+      # the steps under its condition below are skipped only when every file this pull
+      # request changes, listed from git here and never from the event, matches a glob.
+      - id: skip
+        name: "Does this pull request change only gate.skip_paths?"
+        env:
+          SKELETON_EVENT_NAME: ${{ github.event_name }}
+          SKELETON_BASE_REF: ${{ github.base_ref }}
+          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SKELETON_SKIP_PATHS: "docs/**"
+        run: |
+          # Fail closed: make all is skipped only when every file this pull request changes
+          # matches a glob of gate.skip_paths and none is a path that always runs the gate.
+          export LC_ALL=C
+          skip=false
+          why=
+          count=0
+          path=
+          globs=()
+          regexes=()
+          hits=()
+          read -ra listed <<<"$SKELETON_SKIP_PATHS"
+          for glob in "${listed[@]}"; do
+            regex=^
+            sep=
+            rest=$glob/
+            while [ -n "$rest" ]; do
+              segment=${rest%%/*}
+              rest=${rest#*/}
+              if [ "$segment" = '**' ]; then
+                if [ -n "$rest" ]; then regex+='(/.*)?'; else regex+='/.*'; fi
+                sep=/
+                continue
+              fi
+              regex+=$sep
+              sep=/
+              while [ -n "$segment" ]; do
+                char=${segment:0:1}
+                segment=${segment:1}
+                case $char in
+                  [A-Za-z0-9_-]) regex+=$char ;;
+                  .) regex+='\.' ;;
+                  '*') regex+='[^/]*' ;;
+                  *) regex=; break 2 ;;
+                esac
+              done
+            done
+            if [ -n "$regex" ]; then
+              globs+=("$glob")
+              regexes+=("$regex\$")
+            fi
+          done
+          changed=$RUNNER_TEMP/skeleton-skip-paths-changed
+          if [ "$SKELETON_EVENT_NAME" != pull_request ]; then
+            why="a $SKELETON_EVENT_NAME run always runs it"
+          elif [ -z "$SKELETON_BASE_REF" ] || [ "$SKELETON_BASE_REF" != "$SKELETON_DEFAULT_BRANCH" ]; then
+            why="the pull request's base is not the default branch, and retargeting it later runs nothing"
+          elif [ "${#regexes[@]}" -eq 0 ]; then
+            why="gate.skip_paths holds no usable glob"
+          elif ! git rev-parse --quiet --verify 'HEAD^1^{commit}' >/dev/null 2>&1 ||
+              ! git rev-parse --quiet --verify 'HEAD^2^{commit}' >/dev/null 2>&1; then
+            why="the checkout is not a pull request merge commit with both parents fetched"
+          elif ! git diff --no-renames --no-ext-diff --no-textconv --name-only -z 'HEAD^1' HEAD -- >"$changed" 2>/dev/null; then
+            why="git diff could not list the changed files"
+          else
+            while IFS= read -r -d '' path; do
+              count=$((count + 1))
+              case $path in
+                *[![:print:]]*)
+                  why="a changed path holds a byte outside printable ASCII, which a case-insensitive file system could fold onto a path that always runs the gate"
+                  printf 'outside printable ASCII: %q\n' "$path"
+                  break ;;
+              esac
+              shopt -s nocasematch
+              case $path in
+                .github | .github/* | .skeleton | .skeleton/* | .maestro.yml | makefile | */makefile | gnumakefile | */gnumakefile | *.mk)
+                  why="it changes a path that always runs the gate" ;;
+              esac
+              shopt -u nocasematch
+              if [ -n "$why" ]; then
+                printf 'always runs the gate: %q\n' "$path"
+                break
+              fi
+              hit=
+              i=0
+              while [ "$i" -lt "${#regexes[@]}" ]; do
+                if [[ $path =~ ${regexes[i]} ]]; then
+                  hit=${globs[i]}
+                  break
+                fi
+                i=$((i + 1))
+              done
+              if [ -z "$hit" ]; then
+                why="a changed file matches no glob of gate.skip_paths"
+                printf 'matches no glob: %q\n' "$path"
+                break
+              fi
+              case " ${hits[*]} " in
+                *" $hit "*) ;;
+                *) hits+=("$hit") ;;
+              esac
+            done <"$changed"
+            if [ -n "$why" ]; then
+              :
+            elif [ -n "$path" ]; then
+              why="the changed-file list ended inside a name"
+            elif [ "$count" -eq 0 ]; then
+              why="git diff listed no changed file"
+            else
+              skip=true
+            fi
+          fi
+          echo "skip=$skip" >>"$GITHUB_OUTPUT"
+          if [ "$skip" = true ]; then
+            summary="⏭️ \`make all\` skipped: every file this pull request changes ($count) matches gate.skip_paths in .skeleton/project.json, through"
+            for hit in "${hits[@]}"; do
+              summary+=" \`$hit\`"
+            done
+          else
+            summary="▶️ \`make all\` runs: $why (gate.skip_paths)."
+          fi
+          echo "$summary"
+          echo "$summary" >>"$GITHUB_STEP_SUMMARY"
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      # gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):
+      # each cache is restored here, on every run, from the newest entry main saved;
+      # only a push to main or its nightly run saves one, after this job's own run passed (the steps at the end).
+      - name: "Restore the go cache"
+        id: restore-go
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}"
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          restore-keys: "go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}-"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'
+        run: make all
+      - id: ran
+        if: steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true'
+        name: make all ran
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+      # gate.cache: saved by a push to main or its nightly run, after this job's own run passed (with
+      # shards, this leg's alone: another leg may still fail), under the key its restore
+      # computed; a pull request's run reaches no save step.
+      - name: "Save the go cache"
+        if: "steps.targets.outputs.filled == 'true' && steps.skip.outputs.skip != 'true' && github.event_name != 'pull_request'"
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          key: "${{ steps.restore-go.outputs.cache-primary-key }}"
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+
+  action-pins:
+    name: action pins
+    needs: decide
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) && needs.decide.outputs.skip_pins != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo pins
+
+  # gate.skip_tested_tree: what this pull request run tested in full — the tree its harness checked
+  # out, and whether make all ran green on it — kept as an artifact the push to main reads back
+  # (.github/scripts/tested-tree) to skip a run that would only repeat this one. It checks nothing
+  # out and runs no code of the pull request. Never a required check: continue-on-error keeps the
+  # run's conclusion, and no record only means the push runs everything.
+  tested-tree:
+    name: tested tree
+    needs: [harness, gate, action-pins]
+    if: ${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success' && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success' && needs.gate.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - id: name
+        name: Name the record
+        run: |
+          [[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
+          case $RAN in 1) ;; *) RAN=0 ;; esac
+          echo "name=gate-tested-$TREE-a$RAN" >> "$GITHUB_OUTPUT"
+          echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"
+        env:
+          TREE: ${{ needs.harness.outputs.tree }}
+          RAN: ${{ needs.gate.result == 'success' && needs.gate.outputs.ran == 'true' && '1' || '0' }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: ${{ runner.temp }}/gate-tested-tree.txt
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true

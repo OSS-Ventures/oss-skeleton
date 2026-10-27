@@ -319,6 +319,16 @@ git -C "$REWRITTEN" remote add origin https://github.com/OSS-Ventures/oss-skelet
 out=$(keyword_field_check "$REWRITTEN")
 check "…while the skeleton's own § Project without the keyword still fails (must remain refused)" bash -c 'grep -q "^  FAIL" <<<"$1"' _ "$out"
 
+echo "specify: the size floor mirrors docs/lots.md § Delivery units"
+FLOOR='about 150 expected changed lines'
+for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$AGENTS/oss-spec-auditor.md" "$AGENTS/oss-spec-filed-auditor.md"; do
+    check "$(basename "$f") carries the phrase: $FLOOR" bash -c 'tr -s " \n" " " < "$1" | grep -qF "$2"' _ "$f" "$FLOOR"
+    check "$(basename "$f") points at docs/lots.md § Delivery units" \
+        bash -c 'tr -s " \n" " " < "$1" | grep -qF "docs/lots.md\` § Delivery units"' _ "$f"
+done
+check "docs/lots.md § Delivery units carries the phrase (the integrator's edit)" \
+    bash -c 'tr -s " \n" " " < "$1" | grep -qF "$2"' _ "$ROOT/docs/lots.md" "$FLOOR"
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

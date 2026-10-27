@@ -1,0 +1,55 @@
+# Render fixture: the proof switches' slots, in gate.yml's job layout.
+# oss-skeleton:insert draft-skip-note
+name: render fixture gate proof
+on:
+  pull_request:
+    # oss-skeleton:insert pull-request-types
+  push:
+    branches: [main]
+  # oss-skeleton:insert schedule-trigger
+# oss-skeleton:insert gate-concurrency
+jobs:
+  # oss-skeleton:insert decide-job
+  harness:
+    name: make harness
+    # oss-skeleton:insert harness-head
+    # oss-skeleton:insert runs-on
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # oss-skeleton:insert harness-fetch-depth
+      # oss-skeleton:insert harness-tree
+      # oss-skeleton:insert harness-route
+      - run: echo install
+        # oss-skeleton:insert harness-install-if
+      - run: make harness
+        # oss-skeleton:insert harness-run-if
+      # oss-skeleton:insert harness-full
+      # oss-skeleton:insert harness-docs
+
+  # oss-skeleton:insert gate-head
+    # oss-skeleton:insert runs-on
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # oss-skeleton:insert gate-fetch-depth
+      # oss-skeleton:insert gate-skip-paths
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      # oss-skeleton:insert gate-cache-restore
+      # oss-skeleton:insert toolchain-gate
+      # oss-skeleton:insert gate-run
+      # oss-skeleton:insert gate-ran
+      # oss-skeleton:insert gate-cache-save
+  # oss-skeleton:insert gate-aggregate
+
+  # oss-skeleton:insert flake-check-job
+  action-pins:
+    name: action pins
+    # oss-skeleton:insert pins-head
+    # oss-skeleton:insert runs-on
+    steps:
+      - run: echo pins
+  # oss-skeleton:insert tested-tree-job

@@ -126,6 +126,9 @@ RUN_KEY_SUFFIX_LENGTH = len("-") + 20
 RESTORE_KEY_SUFFIX = "-"
 # What the save adds to the make all job's condition: only a push, which gate.yml takes on main alone.
 SAVE_CONDITION = " && github.event_name == 'push'"
+# With gate.skip_tested_tree a push that only repeats a tested tree skips this job, so the nightly run of main
+# (the one schedule gate.yml takes) saves too: any run but a pull request's.
+NIGHTLY_SAVE_CONDITION = " && github.event_name != 'pull_request'"
 DOUBLE_STAR = "**"
 DOT_SEGMENTS = (".", "..")
 
@@ -280,28 +283,32 @@ def _cache_step(verb, action, entry, condition, restore):
     return lines
 
 
-def cache_restore_lines(entries, condition):
+def cache_restore_lines(entries, condition, nightly=False):
     """After the readiness step (and the skip_paths decision), before the toolchain: one restore per entry,
     under the make all job's condition. No `fail-on-cache-miss`: a miss runs the gate cold."""
     if not entries:
         return ()
+    who = "a push to main or its nightly run" if nightly else "a push to main"
     lines = ["# gate.cache (.skeleton/project.json, docs/sync.md § Restoring a toolchain cache in the gate):",
              "# each cache is restored here, on every run, from the newest entry main saved;",
-             "# only a push to main saves one, after this job's own run passed (the steps at the end)."]
+             "# only %s saves one, after this job's own run passed (the steps at the end)." % who]
     for entry in entries:
         lines += _cache_step("Restore", RESTORE_ACTION, entry, condition, restore=True)
     return tuple(lines)
 
 
-def cache_save_lines(entries, condition):
-    """After the job's last run: one save per entry, on a push alone, and only when every step before it in
-    this job succeeded (an `if` holding no status function is `success() &&` it). With shards, `fail-fast:
-    false` leaves the other legs running: a leg saves on its own success, whatever another leg does."""
+def cache_save_lines(entries, condition, nightly=False):
+    """After the job's last run: one save per entry, on a push alone (or, `nightly`, on the nightly run of main
+    too), and only when every step before it in this job succeeded (an `if` holding no status function is
+    `success() &&` it). With shards, `fail-fast: false` leaves the other legs running: a leg saves on its own
+    success, whatever another leg does."""
     if not entries:
         return ()
-    lines = ["# gate.cache: saved by a push to main alone, after this job's own run passed (with",
+    who = "a push to main or its nightly run" if nightly else "a push to main alone"
+    lines = ["# gate.cache: saved by %s, after this job's own run passed (with" % who,
              "# shards, this leg's alone: another leg may still fail), under the key its restore",
              "# computed; a pull request's run reaches no save step."]
+    save = NIGHTLY_SAVE_CONDITION if nightly else SAVE_CONDITION
     for entry in entries:
-        lines += _cache_step("Save", SAVE_ACTION, entry, condition + SAVE_CONDITION, restore=False)
+        lines += _cache_step("Save", SAVE_ACTION, entry, condition + save, restore=False)
     return tuple(lines)

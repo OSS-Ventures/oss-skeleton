@@ -53,6 +53,10 @@ For every gap quote the line it comes from and name the issue.
   `Expected minimum reviewer tier: Sonnet — <reason>` or the same with `Opus`: a standalone issue
   and each lot its own minimum, the epic always Opus, a decision issue none. A missing line, a second
   one, another spelling, or a reason the body's own detail contradicts is a gap.
+- **A standalone issue meets the size floor.** It carries at least one task of about 150 expected
+  changed lines, tests included, or is grouped with the session's other small issues in its area, or
+  is a shared seam other issues are blocked by (`docs/lots.md` § Delivery units); a smaller one
+  standing alone is a gap.
 - **The epic's checklist matches its lots**, and its completeness record names the gaps found and
   what became of each.
 

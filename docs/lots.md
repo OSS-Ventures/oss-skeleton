@@ -49,6 +49,7 @@ issue it files in one run.
   standalone units.
 - **A shared seam ships first, as one standalone issue** that the units reading
   it are blocked by.
+- **A unit is not too small either**: a standalone unit carries at least one task of about 150 expected changed lines, tests included; a session's smaller standalone units in one area are grouped into one unit — one issue, one pull request — their tasks listed together. A shared seam other units are blocked by is exempt.
 - **`### Blocked by` names a real seam only**: the issue reads what the other
   creates. A human decision or a business question goes in the issue's
   `## Questions` section, which holds it back from `maestro:go` until it is
@@ -178,7 +179,12 @@ the running codegraph before the lock is released.
 
 A worktree `make lot` did not make — a reviewer's detached tree, an agent's
 own — gets the same through **`.claude/bin/lot index <path>`**, which refuses,
-with the reason, where `make lot` would have stayed silent.
+with the reason, where `make lot` would have stayed silent. The path must be the
+root of a working tree of this repository, the main clone included: a tree whose
+`git rev-parse --git-common-dir` differs from the caller's is refused, by `index`
+and `sync` alike, before the lock is taken or codegraph runs. The script unsets
+`GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` first, since git exports
+some of them to its hooks (`GIT_INDEX_FILE`, and `GIT_DIR` in a linked worktree) and they would make every tree answer as this one.
 
 **The index is only as fresh as its last `init` or `sync`.** Measured with
 CodeGraph 1.6.0 on a detached worktree of this repository, by committing a new
