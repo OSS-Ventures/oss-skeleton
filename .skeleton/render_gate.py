@@ -34,6 +34,12 @@ SMALL_RUNS_ON = "small_runs_on"
 SMALL_RUNS_ON_LABELS = ("ubuntu-slim",)
 # GitHub kills a job of that runner at 15 minutes: the jobs without a timeout of their own get half of that.
 SMALL_JOB_TIMEOUT_MINUTES = 10
+SMALL_RUNNER_MAX_TIMEOUT_MINUTES = 15
+# gate.timeouts: an optional `timeout-minutes` per heavy job, each key absent meaning none (GitHub's own default is 360
+# minutes, so a hung job bills for six hours). No default is imposed: a project picks from its own measurements.
+TIMEOUTS = "timeouts"
+TIMEOUT_KEYS = ("harness", "make_all", "action_pins")
+MAX_TIMEOUT_MINUTES = 360
 # A shard's name is matrix.shard, which a gate.cache key may expand to (render_cache.py bounds it by this length).
 MAX_SHARD_NAME_LENGTH = 30
 SHARD_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,%d}" % (MAX_SHARD_NAME_LENGTH - 1))
@@ -85,7 +91,7 @@ ROUTE_HARNESS = "route_harness"
 PROOF_SWITCHES = (SKIP_TESTED_TREE, SKIP_MAKE_ALL_JOB, SKIP_FLAKE_CHECK_JOB, SKIP_WHEN_ATTESTED, ROUTE_HARNESS)
 SKIP_WHEN_CHECKED_BY = "skip_when_checked_by"
 HARNESS_INPUTS = "harness_inputs"
-GATE_KEYS = GATE_SWITCHES + PROOF_SWITCHES + (SKIP_PATHS, GATE_CACHE, SKIP_WHEN_CHECKED_BY, HARNESS_INPUTS, SMALL_RUNS_ON)
+GATE_KEYS = GATE_SWITCHES + PROOF_SWITCHES + (SKIP_PATHS, GATE_CACHE, SKIP_WHEN_CHECKED_BY, HARNESS_INPUTS, SMALL_RUNS_ON, TIMEOUTS)
 MAX_SKIP_PATHS = 32
 MAX_SKIP_PATH_LENGTH = 128
 SKIP_GLOB_CHAR_RE = re.compile(r"[A-Za-z0-9._*/-]")
@@ -242,6 +248,23 @@ def validate_small_runs_on(value, path):
     return value
 
 
+def validate_timeouts(value, path, small):
+    """gate.timeouts: an object of the optional TIMEOUT_KEYS, each an integer from 1 to MAX_TIMEOUT_MINUTES (a bool
+    is no integer), `{}` meaning none. With gate.small_runs_on (`small`), action_pins is also the slim runner's, which
+    cuts a job at SMALL_RUNNER_MAX_TIMEOUT_MINUTES."""
+    where = "%s.%s" % (GATE_BLOCK, TIMEOUTS)
+    _require_object(value, path, where)
+    _refuse_unknown(value, TIMEOUT_KEYS, path, where)
+    for key, minutes in value.items():
+        here = "%s.%s" % (where, key)
+        if type(minutes) is not int or not 1 <= minutes <= MAX_TIMEOUT_MINUTES:
+            _fail(path, here, "must be an integer number of minutes from 1 to %d" % MAX_TIMEOUT_MINUTES)
+        if key == "action_pins" and small and minutes > SMALL_RUNNER_MAX_TIMEOUT_MINUTES:
+            _fail(path, here, "must be at most %d with gate.small_runs_on: the %s runner cuts a job at %d minutes"
+                  % (SMALL_RUNNER_MAX_TIMEOUT_MINUTES, small, SMALL_RUNNER_MAX_TIMEOUT_MINUTES))
+    return dict(value)
+
+
 def _validate_shard_targets(targets, path, where, taken):
     """One shard's targets, refusing a repeat; `taken` maps each target seen so far to its shard's JSON path."""
     _require_list(targets, path, where)
@@ -395,13 +418,15 @@ def validate_gate_switches(block, path):
             _fail(path, "%s.%s" % (GATE_BLOCK, key), "must be `true` or `false`")
     globs = validate_skip_paths(block[SKIP_PATHS], path) if SKIP_PATHS in block else ()
     small = validate_small_runs_on(block[SMALL_RUNS_ON], path) if SMALL_RUNS_ON in block else None
+    timeouts = validate_timeouts(block[TIMEOUTS], path, small) if TIMEOUTS in block else {}
     return dict({key: block.get(key, False) for key in GATE_SWITCHES + PROOF_SWITCHES},
-                **{SKIP_PATHS: globs, GATE_CACHE: (), SKIP_WHEN_CHECKED_BY: None, HARNESS_INPUTS: (), SMALL_RUNS_ON: small})
+                **{SKIP_PATHS: globs, GATE_CACHE: (), SKIP_WHEN_CHECKED_BY: None, HARNESS_INPUTS: (), SMALL_RUNS_ON: small,
+                   TIMEOUTS: timeouts})
 
 
 DEFAULT_GATE_SWITCHES = dict(dict.fromkeys(GATE_SWITCHES + PROOF_SWITCHES, False),
                              **{SKIP_PATHS: (), GATE_CACHE: (), SKIP_WHEN_CHECKED_BY: None, HARNESS_INPUTS: (),
-                                SMALL_RUNS_ON: None})
+                                SMALL_RUNS_ON: None, TIMEOUTS: {}})
 
 
 def verdict_rendered(config):
@@ -543,6 +568,27 @@ def small_job_lines(config):
     if not config["gate"][SMALL_RUNS_ON]:
         return runs_on_lines(config)
     return small_runs_on_lines(config) + ("timeout-minutes: %d" % SMALL_JOB_TIMEOUT_MINUTES,)
+
+
+def _timeout_lines(config, key):
+    minutes = config["gate"][TIMEOUTS].get(key)
+    return ("timeout-minutes: %d" % minutes,) if minutes is not None else ()
+
+
+def harness_timeout_lines(config):
+    """The harness job's gate.timeouts.harness line; nothing when the project sets none."""
+    return _timeout_lines(config, "harness")
+
+
+def gate_timeout_lines(config):
+    """The make all job's (each gate-shard leg's) gate.timeouts.make_all line; the shard aggregator has its own."""
+    return _timeout_lines(config, "make_all")
+
+
+def pins_runs_on_lines(config):
+    """The action pins job's runner and timeout: gate.timeouts.action_pins replaces the small runner's default."""
+    own = _timeout_lines(config, "action_pins")
+    return small_runs_on_lines(config) + own if own else small_job_lines(config)
 
 
 def _packages_permissions(config):

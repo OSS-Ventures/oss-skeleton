@@ -59,7 +59,9 @@ no key anywhere that this header does not list:
                "skip_when_checked_by": {"app_id": <int>, "check": "<name>"},
                "skip_when_attested": <bool>,
                "harness_inputs": ["<glob>", ...],
-               "small_runs_on": "ubuntu-slim"}      optional
+               "small_runs_on": "ubuntu-slim",
+               "timeouts": {"harness": <int>, "make_all": <int>,
+                            "action_pins": <int>}}      optional; each key optional
       "preview": {...}                         optional
       "action_pins": {...}                     optional
       "docs_check": {...}                      optional
@@ -129,7 +131,13 @@ runs. `small_runs_on` is a string, exactly one of SMALL_RUNS_ON_LABELS (`ubuntu-
 15-minute job limit, an unprivileged container with no Docker, no PyYAML), absent by default: it moves only
 `decide`, `action-pins`, the `tested-tree` recorder and, with `shards`, the aggregator to that runner, with a
 timeout of SMALL_JOB_TIMEOUT_MINUTES where they had none; `harness`, the `make all` job and `flake-check` stay
-on `runs_on`, which never accepts it. `skip_tested_tree`, `skip_when_checked_by` or `skip_when_attested`
+on `runs_on`, which never accepts it. `timeouts` is an object of the optional keys `harness`, `make_all`
+and `action_pins`, each an integer number of minutes from 1 to MAX_TIMEOUT_MINUTES (GitHub's own maximum; a
+boolean is no integer), `{}` meaning none: a key set puts `timeout-minutes` on that job (`make_all` on the `gate`
+job, or on each `gate-shard` leg), a key left out leaves the job with GitHub's default of 360 minutes, and no
+default is imposed. With `small_runs_on`, `action_pins` replaces SMALL_JOB_TIMEOUT_MINUTES on the action pins job
+and is at most SMALL_RUNNER_MAX_TIMEOUT_MINUTES, the slim runner's limit; the aggregator, `decide` and the
+`tested-tree` recorder keep their own. `skip_tested_tree`, `skip_when_checked_by` or `skip_when_attested`
 renders the `decide` job, `gate decision`, never a required check: every job it
 may skip `needs` it, and opens its `if` with `always()`, so a decision that
 failed, was skipped or was cancelled runs everything, and only an output of
@@ -321,7 +329,10 @@ harness-docs` under ROUTE_DOCS_IF; nothing otherwise.
 
 `runs-on`: `runs-on: <label>`, one line, in the harness job and the job that runs `make all`.
 `pins-runs-on`: the action pins job's runner: `runs-on: <label>`, and with `small_runs_on` also
-`timeout-minutes: 10` (SMALL_JOB_TIMEOUT_MINUTES), the runner's own limit being 15 minutes.
+`timeout-minutes: 10` (SMALL_JOB_TIMEOUT_MINUTES), the runner's own limit being 15 minutes; `timeouts.action_pins`
+sets that line itself, with or without `small_runs_on`.
+`harness-timeout`, `gate-timeout`: after `runs-on` in the harness job and in the job that runs `make all` (each
+gate-shard leg): with `timeouts.harness`, `timeouts.make_all` the line `timeout-minutes: <n>`; nothing otherwise.
 `pull-request-types`: under `pull_request:`, with `skip_draft_gate` the line
 `types: [opened, synchronize, reopened, ready_for_review]`; nothing otherwise.
 `gate-concurrency`: at the workflow's top level, with
@@ -864,7 +875,8 @@ def _build_slots():
     slots["toolchain-flake"] = lambda c: toolchain_lines(c, "gate", token=False)
     # The make all job's own steps take its condition, readiness and, with skip_paths, the decision's.
     slots["toolchain-gate"] = gate_toolchain_lines
-    slots.update({"runs-on": GATE.runs_on_lines, "pins-runs-on": GATE.small_job_lines, "gate-head": GATE.gate_head_lines,
+    slots.update({"runs-on": GATE.runs_on_lines, "pins-runs-on": GATE.pins_runs_on_lines,
+                  "harness-timeout": GATE.harness_timeout_lines, "gate-timeout": GATE.gate_timeout_lines, "gate-head": GATE.gate_head_lines,
                   "gate-run": GATE.gate_run_lines, "gate-aggregate": GATE.gate_aggregate_lines,
                   "flake-packages-skip": GATE.flake_packages_skip_lines,
                   "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines,
