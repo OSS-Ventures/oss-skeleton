@@ -97,7 +97,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full; a head a proof gated is recorded from decide's tree instead.
+      # gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full; a head the App's check gated is recorded from decide's tree instead.
       - id: tree
         name: Which tree does this run test?
         run: |
@@ -185,15 +185,15 @@ jobs:
       - run: echo pins
 
   # gate.skip_tested_tree: what this pull request run proved — the tree its harness tested in full, or
-  # the head an App check or an attestation proved (the source is in the name) — and whether make all ran
-  # green on it — kept as an artifact the push to main reads back
+  # the head an App check proved (the source is in the name; an attestation is never recorded) — and whether
+  # make all ran green on it — kept as an artifact the push to main reads back
   # (.github/scripts/tested-tree) to skip a run that would only repeat this one. It checks nothing
   # out and runs no code of the pull request. Never a required check: continue-on-error keeps the
   # run's conclusion, and no record only means the push runs everything.
   tested-tree:
     name: tested tree
     needs: [harness, action-pins, decide]
-    if: ${{ always() && github.event_name == 'pull_request' && needs.action-pins.result == 'success' && ((needs.harness.result == 'success' && needs.harness.outputs.full == 'true') || (needs.decide.result == 'success' && needs.decide.outputs.gated == 'true' && needs.harness.result == 'skipped')) }}
+    if: ${{ always() && github.event_name == 'pull_request' && needs.action-pins.result == 'success' && ((needs.harness.result == 'success' && needs.harness.outputs.full == 'true') || (needs.decide.result == 'success' && needs.decide.outputs.gated == 'true' && needs.decide.outputs.source == 'app' && needs.harness.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true
@@ -203,7 +203,7 @@ jobs:
         run: |
           case $SOURCE in
             ci) TREE=$CI_TREE; SUFFIX= ;;
-            app | attest) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;
+            app) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;
             *) echo "no valid source: nothing to record"; exit 1 ;;
           esac
           [[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }

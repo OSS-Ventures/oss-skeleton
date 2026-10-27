@@ -993,13 +993,15 @@ for name, words in CASES.items():
             expect(rec["needs"] == base_needs + (["decide"] if verdict else [])
                    and rec["continue-on-error"] is True and "needs.harness.outputs.full == 'true'" in rec["if"],
                    "%s: the recorder needs the jobs it reads, never fails the run, and records a harness run in full%s" % (name, " or one a proof gated" if verdict else ""))
-            proof_term = "needs.decide.result == 'success' && needs.decide.outputs.gated == 'true' && needs.harness.result == 'skipped'"
+            proof_term = "needs.decide.result == 'success' && needs.decide.outputs.gated == 'true' && needs.decide.outputs.source == 'app' && needs.harness.result == 'skipped'"
             env = rec["steps"][0]["env"]
             expect((proof_term in rec["if"]) == verdict
                    and (not verdict or (env["SOURCE"] == "${{ needs.harness.outputs.full == 'true' && 'ci' || needs.decide.outputs.source }}"
                                         and env["PROOF_TREE"] == "${{ needs.decide.outputs.tree }}" and "TREE" not in env
                                         and all(out in dj["outputs"] for out in ("gated", "source", "tree")))),
                    "%s: the recorder records a gated pull request only with a proof switch, its source and tree read from the decision" % name)
+            expect("attest" not in "\n".join(str(v) for v in (rec["if"], rec["steps"][0]["run"])),
+                   "%s: the recorder never records a local attestation (only ci and app are recordable sources)" % name)
             expect(verdict or ("SOURCE" not in env and "decide" not in rec["if"] and "gated" not in dj["outputs"]),
                    "%s: without a proof switch the recorder is the one that records a harness run in full alone" % name)
             expect(("needs.gate.result" in rec["if"]) == (not off) and rec["steps"][0]["env"]["RAN"] == ("0" if off else rec["steps"][0]["env"]["RAN"])
