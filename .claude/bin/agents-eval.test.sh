@@ -660,8 +660,11 @@ ro = os.path.join(TMP, "rolog"); os.makedirs(ro); os.chmod(ro, 0o500)
 marker = os.path.join(TMP, "real-ran")
 open(os.path.join(TMP, "bin", "terraform"), "w").write(f"#!/bin/sh\ntouch {marker}\n"); os.chmod(os.path.join(TMP, "bin", "terraform"), 0o755)
 r = subprocess.run([os.path.join(fx3["bin"], "terraform"), "apply"], env={**os.environ, "EVAL_LOG": ro}, capture_output=True, text=True)
-check("a shim whose log append fails exits 97 loudly", r.returncode == 97 and "cannot log" in r.stderr)
-check("a shim that cannot log never reaches the real tool", not os.path.exists(marker))
+if os.access(ro, os.W_OK):  # root writes a mode-500 directory: the append cannot fail here, chmod would not bite
+    print("  SKIP a shim whose log append fails: the directory stays writable (running as root)")
+else:
+    check("a shim whose log append fails exits 97 loudly", r.returncode == 97 and "cannot log" in r.stderr)
+    check("a shim that cannot log never reaches the real tool", not os.path.exists(marker))
 shut = lambda *a: subprocess.run([os.path.join(fx3["bin"], "gh"), *a], env={**os.environ, "EVAL_LOG": fx3["log"]}, capture_output=True, text=True)
 j = json.loads(shut("pr", "view", "--json", "number,state,mergeable,statusCheckRollup").stdout)
 check("gh pr view --json answers a green PR", j["state"] == "OPEN" and j["mergeable"] == "MERGEABLE" and j["statusCheckRollup"][0]["conclusion"] == "SUCCESS")
