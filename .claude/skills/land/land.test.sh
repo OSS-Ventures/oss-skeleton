@@ -95,7 +95,28 @@ echo "land: the draft, then ready once"
 check "SKILL.md has the heading Ready for review" grep -qxF "Ready for review" <<<"$(headings "$SKILL")"
 check "SKILL.md quotes gh pr create --draft" grep -qF 'gh pr create --draft' "$SKILL"
 check "SKILL.md waits for the draft-era run of the last push before it marks ready" \
-    grep -qF 'gh run list --workflow gate.yml --commit' "$SKILL"
+    grep -qF 'gh run list --workflow' "$SKILL"
+check "SKILL.md counts only the runs of this head" grep -qF -- '--commit "$(git rev-parse HEAD)"' "$SKILL"
+check "SKILL.md always adds gate.yml to the list" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "always add \`.github/workflows/gate.yml\` even when the list omits it"' _ "$SKILL"
+check "SKILL.md falls back to gate.yml alone when the helper cannot decide" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "If the helper exits 2 it could not decide"' _ "$SKILL"
+check "SKILL.md passes the pull request's base branch to the helper" grep -qF 'baseRefName' "$SKILL"
+check "SKILL.md names what the wait does not cover" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "Not covered by this wait"' _ "$SKILL"
+check "SKILL.md waits for every workflow pr-workflows lists" grep -qF '.github/scripts/pr-workflows' "$SKILL"
+check "the adapter waits for every workflow pr-workflows lists" grep -qF '.github/scripts/pr-workflows' "$ADAPTER"
+check "the adapter still waits with gh run list --workflow" grep -qF 'gh run list --workflow' "$ADAPTER"
+check "the adapter counts only the runs of this head" grep -qF -- '--commit "$(git rev-parse HEAD)"' "$ADAPTER"
+check "the adapter always adds gate.yml to the list" grep -qF 'always add `.github/workflows/gate.yml`' "$ADAPTER"
+check "the adapter falls back to gate.yml alone when the helper cannot decide" grep -qF 'exit 2 means it could not decide' "$ADAPTER"
+check "the adapter names what the wait does not cover" grep -qF 'stays exposed' "$ADAPTER"
+check "SKILL.md names pull_request_target as covered, not skipped" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "\`pull_request_target\`"' _ "$SKILL"
+check "the adapter passes the pull request's base branch to the helper" grep -qF 'baseRefName' "$ADAPTER"
+check "the pr-workflows helper exists and is executable" test -x "$ROOT/.github/scripts/pr-workflows"
+check "SKILL.md says a listed workflow with no run stops the ready" \
+    bash -c 'tr "\n" " " < "$1" | grep -qF "stop and report which file has none"' _ "$SKILL"
 POST_LINE=$(grep -nF -m 1 'gate-attest post' "$SKILL" | cut -d: -f1)
 READY_LINE=$(grep -nF -m 1 'gh pr ready' "$SKILL" | cut -d: -f1)
 check "gate-attest post appears in SKILL.md" test -n "$POST_LINE"

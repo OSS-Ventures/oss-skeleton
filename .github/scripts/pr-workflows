@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""pr-workflows: the workflow files that will start a run for every push to a pull request.
+
+Usage: pr-workflows [<default-branch>]   one base name per line, sorted
+
+The `land` skill waits, before it marks a pull request ready, for the draft-era run of each file
+listed here: a reader that keeps only the highest check-run id per check name can read the
+`skipped` of a draft-era run that starts after the ready run over that run, so a ready run that
+starts before a late draft-era one is masked (docs/sync.md). A workflow that mirrors drafts is
+exposed to the same masking as gate.yml.
+
+A file is listed when its `on:` triggers on `pull_request` or `pull_request_target` (the bare name, a
+list, or a mapping; both start a run for every push by default and mask alike) and a run is certain
+for a pull request opened or updated against the base branch whatever the change is, that is when.
+Known gap: GitHub runs a `pull_request_target` workflow from the BASE branch while this helper reads the
+checkout (the head), so a pull request that adds, edits or deletes one is judged from the wrong file.
+The conditions:
+  - the trigger has no `paths` and no `paths-ignore` filter. EXCLUDED on purpose: a path-filtered
+    workflow may legitimately never start for this head, and waiting for it would stall;
+  - no `branches` / `branches-ignore` filter keeps the base branch out (a `branches` list that
+    matches it is fine). Patterns follow GitHub's grammar for the characters the helper knows:
+    `*` matches any run of characters but `/`, `**` matches any run. A pattern with any other
+    special character (`!` ordered negation, `+`, `?`, `[`...) is not decided: exit 2, never read
+    as a literal;
+  - its `types` list, when there is one, includes `synchronize`: a workflow that only runs on
+    `opened`, `labeled` or `closed` does not start on every push.
+`workflow_run`, `push`, `schedule` and `workflow_dispatch` never count.
+
+The base branch is the argument (the `land` skill passes the pull request's own base; an argument that is
+not a branch name, such as an empty string from a failed `gh`, is not decided: exit 2), else the one
+    `origin/HEAD` names; with neither the helper cannot decide (exit 2). The repo root
+is the checkout holding this script. A workflow file that does not parse is named on stderr and
+left out; it would not run either. Workflow content is only read, never executed.
+
+Exit 0: the list, possibly empty. Exit 2: it cannot decide (PyYAML missing, unreadable directory,
+an unknown base branch, a branch pattern outside the grammar above).
+PR_WORKFLOWS_NO_YAML=1 simulates a missing PyYAML (the test seam of pr-workflows.test.sh).
+"""
+import os
+import re
+import subprocess
+import sys
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
+EVERY_PUSH_TYPE = "synchronize"
+# What a branch pattern may hold: names, dots, dashes, slashes and the two stars. Anything else (`!`, `+`, `?`,
+# `[`...) is GitHub grammar this helper does not model.
+PATTERN_RE = re.compile(r"[A-Za-z0-9_./*-]+\Z")
+BRANCH_RE = re.compile(r"[A-Za-z0-9_./-]+\Z")
+TRIGGER_NAMES = ("pull_request", "pull_request_target")
+ORIGIN_HEAD = "refs/remotes/origin/HEAD"
+ORIGIN_PREFIX = "refs/remotes/origin/"
+
+
+class Undecidable(Exception):
+    """The helper cannot say whether a workflow starts; the caller exits 2."""
+
+
+def default_branch():
+    """The branch origin/HEAD names; Undecidable when the clone does not say."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", ROOT, "symbolic-ref", ORIGIN_HEAD],
+            capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        raise Undecidable("the base branch is unknown (no origin/HEAD): pass it as an argument") from None
+    if not out.startswith(ORIGIN_PREFIX) or len(out) == len(ORIGIN_PREFIX):
+        raise Undecidable("the base branch is unknown (origin/HEAD reads %r): pass it as an argument" % out)
+    return out[len(ORIGIN_PREFIX):]
+
+
+def as_list(value):
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def pattern_regex(pattern):
+    """GitHub's `*` stops at a slash, `**` does not; any other special character is not modelled."""
+    text = str(pattern)
+    if not PATTERN_RE.match(text):
+        raise Undecidable("branch pattern %r is outside the grammar this helper models" % text)
+    parts = re.split(r"(\*\*|\*)", text)
+    return re.compile("".join(".*" if p == "**" else "[^/]*" if p == "*" else re.escape(p) for p in parts))
+
+
+def matches(patterns, branch):
+    # Every pattern is compiled first, so an unmodelled one is refused even after an earlier one matched.
+    regexes = [pattern_regex(p) for p in patterns]
+    return any(regex.fullmatch(branch) for regex in regexes)
+
+
+def pull_request_triggers(doc):
+    """The configs of the pull_request and pull_request_target triggers of `doc`: {} when a trigger carries none."""
+    # YAML 1.1 loads the key `on` as the boolean True.
+    triggers = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
+    if isinstance(triggers, str):
+        return [{}] if triggers in TRIGGER_NAMES else []
+    if isinstance(triggers, list):
+        return [{} for name in TRIGGER_NAMES if name in triggers]
+    if isinstance(triggers, dict):
+        return [triggers[name] if isinstance(triggers[name], dict) else {} for name in TRIGGER_NAMES if name in triggers]
+    return []
+
+
+def starts_for_every_push(config, branch):
+    if "paths" in config or "paths-ignore" in config:
+        return False
+    if "branches" in config and not matches(as_list(config["branches"]), branch):
+        return False
+    if "branches-ignore" in config and matches(as_list(config["branches-ignore"]), branch):
+        return False
+    return "types" not in config or EVERY_PUSH_TYPE in as_list(config["types"])
+
+
+def runs_on_every_push(doc, branch):
+    return any([starts_for_every_push(config, branch) for config in pull_request_triggers(doc)])
+
+
+def main(argv):
+    if yaml is None or os.environ.get("PR_WORKFLOWS_NO_YAML"):
+        print("pr-workflows: PyYAML missing", file=sys.stderr)
+        return 2
+    try:
+        branch = argv[1] if len(argv) > 1 else default_branch()
+        if not BRANCH_RE.match(branch):
+            raise Undecidable("%r is not a branch name" % branch)
+    except Undecidable as reason:
+        print(f"pr-workflows: {reason}", file=sys.stderr)
+        return 2
+    try:
+        names = sorted(os.listdir(WORKFLOWS))
+    except OSError as error:
+        print(f"pr-workflows: cannot read {WORKFLOWS}: {error.strerror}", file=sys.stderr)
+        return 2
+    listed_names = []
+    for name in names:
+        if not name.endswith((".yml", ".yaml")):
+            continue
+        try:
+            with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as handle:
+                doc = yaml.safe_load(handle)
+        except (OSError, yaml.YAMLError, UnicodeDecodeError) as error:
+            print(f"pr-workflows: {name} not read: {type(error).__name__}", file=sys.stderr)
+            continue
+        try:
+            listed = runs_on_every_push(doc, branch)
+        except Undecidable as reason:
+            print(f"pr-workflows: {name}: {reason}", file=sys.stderr)
+            return 2
+        if listed:
+            listed_names.append(name)
+    # The list is printed only once every file is decided: a half list is never an answer.
+    for name in listed_names:
+        print(name)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

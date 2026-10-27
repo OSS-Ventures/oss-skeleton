@@ -309,7 +309,12 @@ own.
   followed seconds later by "Ready for review" is exactly the sequence that
   triggers it: mark a pull request ready only once the draft-era run of its
   last push has appeared (or finished), and never re-run a run from the draft
-  era.
+  era. The `land` skill waits for that run of `gate.yml` and of every other
+  workflow that triggers on `pull_request` or `pull_request_target` and starts for
+  every push to the base branch (`.github/scripts/pr-workflows` lists them; a
+  `paths` filter, a `types` list without `synchronize`, a branch pattern outside
+  plain names and `*`/`**`, and a `pull_request_target` workflow the pull request
+  itself changes are not decided by it, and the skill says so).
 - **The sharded aggregator** (still named `make all`, the one required check)
   runs under `always()` either way. It reads the legs' result and a draft flag,
   `${{ github.event_name == 'pull_request' && github.event.pull_request.draft
