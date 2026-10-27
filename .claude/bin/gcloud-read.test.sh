@@ -270,7 +270,12 @@ printf '%s\n' 'compute' > "$TMP/link/real"; ln -s ../real "$TMP/link/.skeleton/g
 refused_in link "a symlinked narrowing file refuses every call" "symlink" projects list
 root unread
 printf '%s\n' 'compute' > "$TMP/unread/.skeleton/gcloud-read-narrow"; chmod 000 "$TMP/unread/.skeleton/gcloud-read-narrow"
-refused_in unread "an unreadable narrowing file refuses every call, never narrowing nothing" "cannot be read" compute disks list
+if [ -r "$TMP/unread/.skeleton/gcloud-read-narrow" ]; then
+    # Root reads a mode-000 file, so the read never fails here: the file narrows instead, and the call is still refused.
+    refused_in unread "an unreadable narrowing file is still refused where chmod cannot bite (running as root: refused by the narrowing)" "is removed by" compute disks list
+else
+    refused_in unread "an unreadable narrowing file refuses every call, never narrowing nothing" "cannot be read" compute disks list
+fi
 chmod 644 "$TMP/unread/.skeleton/gcloud-read-narrow"
 root none
 run none --check-narrow
