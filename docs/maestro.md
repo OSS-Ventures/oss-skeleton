@@ -261,6 +261,27 @@ over its limit.
 - **What it cannot see**: only the latest outcome of a run counts, and a draft
   set before the resync and kept counts as a draft after it.
 
+#### Skipping CI on what Maestro's gate already passed
+
+Maestro's gate runs `make all` before it publishes, and a project may let CI rely
+on it: `gate.skip_when_checked_by` in `.skeleton/project.json` takes
+`{"app_id": <the Maestro GitHub App's id>, "check": "maestro/gate"}`, and a
+pull request head carrying a green `maestro/gate` check run from that app then
+skips `make harness` and `make all` (`docs/sync.md` § Trusting a gate already run
+on the head). The app id is the project's own to supply, from its Maestro and
+GitHub App configuration: this repository does not know it, and ships no value.
+
+- **Experimental.** The check name and the app id are what a consuming project
+  reads today; that Maestro posts the check on the head under that name has not
+  been observed here, and `gate-verdict` is unvalidated on real GitHub until a
+  downstream canary has seen each acceptance and refusal.
+- **A red `maestro/gate` vetoes.** With `skip_when_attested` set too, a failed,
+  pending or neutral Maestro check makes the verdict `gated=false` whatever a
+  local attestation says; only an absent one falls through to it.
+- **Only a change touching no harness input is trusted.** The verdict refuses a
+  head whose change touches one (`.github/`, `.skeleton/`, `.claude/`, a make
+  file, …), so a pull request editing the gate itself always runs it.
+
 ### 2. The GitHub App
 
 Add the repository to the `oss-agent-lane` installation: organisation

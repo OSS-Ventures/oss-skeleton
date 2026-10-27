@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "e863f75f60607cef1f9f3d9b56275b2c2d72fdf614e3ec72d06ece265a2b9444",
+      "meaning": "da7f7f4e6f91e979c8f07d148263b9224dab3716b8223d7e00ca36dd4fe7d868",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -148,7 +148,7 @@
     },
     "codex": {
       "rev": 1,
-      "meaning": "b83b4e597eb164ec1830ffca010687e46935ea40f4ddf38b95a6ae0fb4c78173",
+      "meaning": "e7897a1eaea4a08519df0adf0ecb63880da9a89917c4720bccec6bf8464ca9d0",
       "name_fr": "Codex",
       "accroche": "un deuxième modèle d'IA qui conteste",
       "c_est_quoi": "Codex est l'outil d'IA d'OpenAI, différent de Claude. Le squelette l'utilise comme contradicteur : il attaque chaque plan avant qu'il vous soit présenté, et il double les relectures importantes.",

@@ -123,7 +123,7 @@ git -C ../oss-skeleton pull               # or clone OSS-Ventures/oss-skeleton t
 git diff                                  # review it, then commit it on a branch
 ```
 
-Every file has one owner (`.skeleton/manifest`): **owned** files are never edited here, a fix goes upstream; `gate.yml` is **rendered** from `.skeleton/project.json` (`make skeleton-render`); the rest is the project's. **Read what a sync prints**: an edit it put back, and every § Project field yours lacks. Import steps: `docs/sync.md` § Importing into an existing project; what it refuses and retires: the same doc.
+Every file has one owner (`.skeleton/manifest`): **owned** files are never edited here, a fix goes upstream; `gate.yml` is **rendered** from `.skeleton/project.json` (`make skeleton-render`); the rest is the project's. **Read what a sync prints**: an edit it put back, and every § Project field yours lacks. Import steps, and what a sync refuses and retires: `docs/sync.md` § Importing into an existing project.
 
 ## Docs map
 
@@ -139,7 +139,7 @@ Reference detail lives in `docs/`, indexed in `docs/instructions.md` § The docs
 
 ## Pipeline
 
-The end-to-end path for any non-trivial change; each step's detail is below, not re-derived here.
+The path for any non-trivial change; each step's detail is below.
 <!-- module:pipeline -->
 
 ### 0. Research & reuse
@@ -248,7 +248,7 @@ no issue-reference footer.
 
 ### 9. PR
 
-`gh pr create --body-file <file>`, never inline `--body`: English title, French recap, then the English detail with `## Next steps`, `## What you need to know` and `## Limitations`, each written out even when "None". The rest: `.claude/skills/land/SKILL.md` § 9. The PR.
+`gh pr create --draft --body-file <file>`, never inline `--body`: English title, French recap, then the English detail with `## Next steps`, `## What you need to know` and `## Limitations`, each written out even when "None". Marked ready once, after the gate (`land`). The rest: `.claude/skills/land/SKILL.md` § 9. The PR.
 
 `.github/scripts/recap.py` is the grammar, mirrored by Maestro's own check.
 It is enforced by `make spec-check` on issues and by `/specify` before it files. <!-- module:maestro -->
@@ -431,7 +431,7 @@ The depth itself is § full-review's to say. <!-- module:codex -->
 
 **Delegate work whose output is the work, not a claim about work** (`docs/pipeline.md` § What is not worth delegating): never the commits, pushes and PRs (a code-writing sub-agent's own narrative-free commit, in its own worktree, aside), nor running the gate and reporting what it printed.
   **A lot commit is outside this** (step 2). <!-- module:lots -->
-Bulk mechanical git with no narrative is ordinary fan-out, on Sonnet.
+Bulk mechanical git, no narrative, is fan-out, on Sonnet.
 <!-- /module -->
 <!-- module:review -->
 
@@ -477,7 +477,7 @@ Every finding is a claim to verify; never accept a fix that weakens a test, dele
 
 ## Codex `[Claude Code]` `[Codex]`
 
-Neither agent? Skip this section, and say the plan was not challenged.
+Neither agent? Skip this, and say the plan was not challenged.
 
 **`.claude/bin/codex-run` is the only way this repo calls Codex** (`docs/codex.md`), never `codex exec`; use it on your own initiative. `codex-run ask` is the free-form read-only turn, for refuting review findings and second opinions; **adversarial review is `ask`, not `review`**, never a sub-agent's Codex turn.
 

@@ -35,8 +35,8 @@ Required, and it must be configured rather than merely switched on:
   the `make all` job is the aggregator over the `gate-shard` legs and keeps its
   name, so the legs themselves are never required checks (`docs/sync.md`
   § Runners and shards). With `gate.skip_draft_gate`, `make all` reports
-  skipped, or its aggregator success, and `make harness` skipped, on a draft
-  pull request, and both run when the draft is marked ready for review
+  skipped, or its aggregator success, and `make harness` and `action pins` skipped, on a draft
+  pull request, and all run when the draft is marked ready for review
   (`docs/sync.md` § Cheaper pull request runs). With `gate.skip_paths`, `make all` reports success without running
   on a pull request into the default branch whose every changed file matches a
   listed glob, never on a push, another base, a protected path or a path
@@ -45,6 +45,25 @@ Required, and it must be configured rather than merely switched on:
   only a push to `main` saves them, a guard `workflows.test.sh` holds by
   comparing every cache step whole (`docs/sync.md` § Restoring a toolchain
   cache in the gate);
+- **`gate decision` and `tested tree` are never required checks.** They exist
+  only under `gate.skip_tested_tree`, `skip_when_checked_by` or
+  `skip_when_attested`, and a required one that a run skips, or that is absent,
+  would block or pass for the wrong reason. **A skipped required check passes**,
+  and every skip rests on a proof: the heavy jobs open their condition with
+  `always()` and skip only on a decision output of exactly `true`, so a decision
+  that failed, was skipped or was cancelled leaves them running
+  (`docs/sync.md` § Skipping a tree already tested on main). `gate.skip_make_all_job`
+  keeps `make all` in the file under `if: ${{ false }}`, so a rule requiring it
+  still finds a check and reads it as passing: turn it on only for a project that
+  runs `make all` elsewhere and gates it there;
+- **a verdict is trusted as far as its source**: a check run is as strong as the
+  gate configuration of the app that posts it, and a local attestation as the
+  write permission of whoever posts the status. `gate-verdict` takes
+  `.permission` `admin` or `write`, never a role name, and refuses a bot, a fork
+  and a head whose merge brings code the proof never saw (`docs/sync.md` § Trusting
+  a gate already run on the head). Both sources are experimental until a canary
+  has seen them on real GitHub, and the tested-tree record has the residual
+  `docs/sync.md` § Skipping a tree already tested on main states;
 - **no bypass for apps or administrators** — the box most often left ticked;
   any app whose token can write contents is one of those apps;
 - block force pushes.

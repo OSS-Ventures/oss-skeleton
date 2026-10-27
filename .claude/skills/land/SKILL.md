@@ -78,7 +78,7 @@ One line, **never a copy of the checklist**: the issue holds the list, the PR sa
 
 Run once, when no review cycle is owed. The order is: push to the draft, `make all`, commit, push, `gate-attest post`, then mark it ready. Update from the default branch and leave no untracked scratch file before the final `make all`, or its verdict cannot hold for the tree you push.
 
-1. **Wait for the draft-era run of the last push.** Never mark ready before it has appeared: poll until this prints 1 or more, for a few minutes at most; if no run appears, stop and report that no `gate.yml` run started for this head (the draft-era run is what keeps the ready run's checks from being masked), never mark ready past it.
+1. **Wait for the draft-era run of the last push.** Never mark ready before it has appeared: poll until this prints 1 or more, for a few minutes at most; if no run appears, stop and report that no run of `.github/workflows/gate.yml` started for this head (the draft-era run is what keeps the ready run's checks from being masked), never mark ready past it.
 
    ```bash
    gh run list --workflow gate.yml --commit "$(git rev-parse HEAD)" --json databaseId --jq length

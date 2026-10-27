@@ -49,6 +49,7 @@ issue it files in one run.
   standalone units.
 - **A shared seam ships first, as one standalone issue** that the units reading
   it are blocked by.
+- **A unit is not too small either**: a standalone unit carries at least one task of about 150 expected changed lines, tests included; a session's smaller standalone units in one area are grouped into one unit — one issue, one pull request — their tasks listed together. A shared seam other units are blocked by is exempt.
 - **`### Blocked by` names a real seam only**: the issue reads what the other
   creates. A human decision or a business question goes in the issue's
   `## Questions` section, which holds it back from `maestro:go` until it is
