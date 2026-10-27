@@ -36,7 +36,8 @@
 # Needs gh, jq and python3, and reads <root>/.github/scripts/harness-inputs, root being two levels
 # above this script: the copy the caller checked out, never the pull request's.
 #
-# Outputs: `gated=true|false` and `source=app|attest|none`, one per line on stdout and appended to
+# Outputs: `gated=true|false`, `source=app|attest|none` and `tree=<40 hex>` (the test merge commit's tree, the
+# one `tested-tree` reads back on the push; empty when not gated or unreadable), one per line on stdout and appended to
 # $GITHUB_OUTPUT when it is set. The reason follows on stdout, and goes under `### gate-verdict` to
 # $GITHUB_STEP_SUMMARY when that is set. The caller skips only on an exact `gated=true`.
 #
@@ -104,7 +105,7 @@ if [[ $# -gt 0 ]]; then
   exit 2
 fi
 
-no() { echo "no|none|$1"; }
+no() { echo "no|none||$1"; }
 safe() { if [[ $1 =~ $SAFE_RE ]]; then echo "$1"; else echo '(unreadable)'; fi; }   # API text fit to print
 
 # (a): prints its reason; returns 0 when the app's check is green on the head, 2 when it has no
@@ -156,14 +157,14 @@ attest_holds() {
   echo "$CONTEXT is success on the head, posted by $login with permission $p (role $(safe "$role"))"
 }
 
-# Prints one line, `yes|<source>|<reason>` or `no|none|<reason>`. Called in a subshell: a `return`
+# Prints one line, `yes|<source>|<tree>|<reason>` or `no|none||<reason>`. Called in a subshell: a `return`
 # is the whole story, and anything that dies on the way leaves no line, read as a refusal.
 decide() {
   local repo=${GITHUB_REPOSITORY:-} event=${GITHUB_EVENT_NAME:-} merge=${GITHUB_SHA:-}
   local head=${VERDICT_HEAD_SHA:-} head_repo=${VERDICT_HEAD_REPO:-} base=${VERDICT_BASE_SHA:-}
   local base_ref=${VERDICT_BASE_REF:-} default=${VERDICT_DEFAULT_BRANCH:-}
   local app_id=${VERDICT_APP_ID:-} check=${VERDICT_APP_CHECK:-} extra=${VERDICT_EXTRA_INPUTS:-}
-  local app_on='' attest_on='' out n p0 p1 s status behind names classifier cls rc line why_a='' why_b='' why='' r
+  local app_on='' attest_on='' tree out n p0 p1 s status behind names classifier cls rc line why_a='' why_b='' why='' r
   local -a args
 
   [[ $event == pull_request ]] || { no "1: not a pull request (${event:-no event}): nothing to trust"; return; }
@@ -196,6 +197,7 @@ decide() {
   p1=$(jq -r '.parents[1].sha // ""' <<<"$out")
   [[ $p1 == "$head" ]] || { no "5: the merge commit's second parent is not the head $head"; return; }
   p0=$(jq -r '.parents[0].sha // ""' <<<"$out")
+  tree=$(jq -r '.commit.tree.sha // ""' <<<"$out" 2>/dev/null); [[ $tree =~ $HEX40 ]] || tree=''
   [[ $p0 == "$base" ]] || { no "5: the merge commit's first parent is not the event's base $base (the default branch moved)"; return; }
 
   out=$(gh api "repos/$repo/compare/$base...$head" 2>/dev/null) || { no "6: cannot compare the base with the head"; return; }
@@ -235,28 +237,30 @@ decide() {
   if [[ -n $attest_on ]]; then r=$(attest_holds); rc_b=$?; why_b="(b) $r"; fi
   why="${why_a}${why_a:+${why_b:+; }}${why_b}"
   if [[ $rc_a == 1 || $rc_b == 1 ]]; then no "8: a source answers red, and no other source covers it: $why"; return; fi
-  if [[ $rc_a == 0 ]]; then echo "yes|app|${why_a#(a) }"; return; fi
-  if [[ $rc_b == 0 ]]; then echo "yes|attest|${why_b#(b) }"; return; fi
+  if [[ $rc_a == 0 ]]; then echo "yes|app|$tree|${why_a#(a) }"; return; fi
+  if [[ $rc_b == 0 ]]; then echo "yes|attest|$tree|${why_b#(b) }"; return; fi
   no "8: no source holds: $why"
 }
 
 verdict=$(decide 2>/dev/null) || verdict=''
-IFS='|' read -r answer source reason <<<"$verdict"
+IFS='|' read -r answer source tree reason <<<"$verdict"
 if [[ $answer == yes && ( $source == app || $source == attest ) ]]; then
   gated=true
   text="gated by $source: $reason"
 else
   gated=false
   source=none
+  tree=''
   [[ $answer == no ]] || reason="the decision failed"
   text="not gated, the full run: $reason"
 fi
 
 echo "gated=$gated"
 echo "source=$source"
+echo "tree=$tree"
 echo "$text"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then
-  printf 'gated=%s\nsource=%s\n' "$gated" "$source" >>"$GITHUB_OUTPUT" \
+  printf 'gated=%s\nsource=%s\ntree=%s\n' "$gated" "$source" "$tree" >>"$GITHUB_OUTPUT" \
     || echo "gate-verdict: cannot write GITHUB_OUTPUT: the caller reads no verdict and runs everything" >&2
 fi
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then

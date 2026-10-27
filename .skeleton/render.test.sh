@@ -60,7 +60,7 @@ done
 # The proof switches' shapes, through a fixture laid out like gate.yml (templates-proof/): a slot that writes a
 # whole job (decide-job, tested-tree-job, flake-check-job) needs a job's place to go.
 PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree gate-tested-tree-shards gate-tested-noop gate-verdict-app
-               gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards"
+               gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards gate-proofs-noop"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config through the proof fixture" '[ "$rc" -eq 0 ]'
@@ -920,6 +920,7 @@ CASES = {
     "gate-verdict-attest": "draft attested", "gate-route": "route",
     "gate-proofs-all": "draft tested checked attested route flake-off",
     "gate-proofs-all-shards": "draft tested checked attested route sharded",
+    "gate-proofs-noop": "draft tested checked attested make-all-off",
 }
 for name, words in CASES.items():
     s = set(words.split())
@@ -988,9 +989,19 @@ for name, words in CASES.items():
         if tested:
             rec = jobs["tested-tree"]
             off = "make-all-off" in s
-            expect(rec["needs"] == (["harness", "action-pins"] if off else ["harness", "gate-shard", "gate", "action-pins"] if sharded else ["harness", "gate", "action-pins"])
+            base_needs = ["harness", "action-pins"] if off else ["harness", "gate-shard", "gate", "action-pins"] if sharded else ["harness", "gate", "action-pins"]
+            expect(rec["needs"] == base_needs + (["decide"] if verdict else [])
                    and rec["continue-on-error"] is True and "needs.harness.outputs.full == 'true'" in rec["if"],
-                   "%s: the recorder needs the jobs it reads, never fails the run, and records only a harness run in full" % name)
+                   "%s: the recorder needs the jobs it reads, never fails the run, and records a harness run in full%s" % (name, " or one a proof gated" if verdict else ""))
+            proof_term = "needs.decide.result == 'success' && needs.decide.outputs.gated == 'true' && needs.harness.result == 'skipped'"
+            env = rec["steps"][0]["env"]
+            expect((proof_term in rec["if"]) == verdict
+                   and (not verdict or (env["SOURCE"] == "${{ needs.harness.outputs.full == 'true' && 'ci' || needs.decide.outputs.source }}"
+                                        and env["PROOF_TREE"] == "${{ needs.decide.outputs.tree }}" and "TREE" not in env
+                                        and all(out in dj["outputs"] for out in ("gated", "source", "tree")))),
+                   "%s: the recorder records a gated pull request only with a proof switch, its source and tree read from the decision" % name)
+            expect(verdict or ("SOURCE" not in env and "decide" not in rec["if"] and "gated" not in dj["outputs"]),
+                   "%s: without a proof switch the recorder is the one that records a harness run in full alone" % name)
             expect(("needs.gate.result" in rec["if"]) == (not off) and rec["steps"][0]["env"]["RAN"] == ("0" if off else rec["steps"][0]["env"]["RAN"])
                    and (off or "needs.gate.result == 'success'" in rec["if"]),
                    "%s: the recorder waits for make all's result, except with the make all job off, where it records -a0" % name)

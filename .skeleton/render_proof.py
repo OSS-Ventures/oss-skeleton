@@ -199,6 +199,9 @@ def _tested_steps():
     return lines + _env_lines(TESTED_ENV, "        ")
 
 
+PROOF_OUTPUTS = ("gated", "source", "tree")
+
+
 def decide_outputs(config):
     """((output, expression), ...): each skip the decision job hands the jobs that need it. A step that did not run
     leaves its output empty, so `||` takes the one that ran, and an empty value runs every job."""
@@ -209,6 +212,9 @@ def decide_outputs(config):
         outputs.append((output, "${{ %s }}" % " || ".join(reads)))
     if tested:
         outputs.append((_gate.SKIP_PINS_OUTPUT, "${{ steps.tested.outputs.skip }}"))
+    if tested and verdict:
+        # What the recorder reads when the harness was skipped behind a proof: the verdict, its source and the tree.
+        outputs += [(name, "${{ steps.verdict.outputs.%s }}" % name) for name in PROOF_OUTPUTS]
     return tuple(outputs)
 
 
@@ -275,10 +281,45 @@ def make_all_job_off(config):
     return bool(config["gate"][_gate.SKIP_MAKE_ALL_JOB])
 
 
-def record_if(config):
+def _make_all_ok(config):
     if make_all_job_off(config):
-        return RECORD_IF_HEAD + " }}"
-    return RECORD_IF_HEAD + " && needs.gate.result == 'success'" + (" && needs.gate-shard.result == 'success'" if config["shards"] else "") + " }}"
+        return ""
+    return " && needs.gate.result == 'success'" + (" && needs.gate-shard.result == 'success'" if config["shards"] else "")
+
+
+# With a proof switch (the decision reads one), a pull request whose harness was skipped behind that proof records its
+# tree too: decide succeeded, said `gated` with exactly `true`, and the harness did not run. `needs.decide.result`
+# is a job result, never PR-controlled; a decision that failed, was skipped or was cancelled records nothing.
+PROOF_RECORD = ("needs.decide.result == 'success' && needs.decide.outputs.gated == 'true'"
+                " && needs.harness.result == 'skipped'")
+RECORD_IF_PROOF_HEAD = ("${{ always() && github.event_name == 'pull_request' && needs.action-pins.result == 'success'"
+                        " && ((needs.harness.result == 'success' && needs.harness.outputs.full == 'true'")
+
+
+def record_if(config):
+    if not _gate.verdict_rendered(config):
+        return RECORD_IF_HEAD + _make_all_ok(config) + " }}"
+    return RECORD_IF_PROOF_HEAD + _make_all_ok(config) + ") || (" + PROOF_RECORD + ")) }}"
+
+
+# The record's source: `ci` when this run's harness ran in full (no suffix, the original name), `app` or `attest`
+# when a proof gated it, read from decide's output and checked against this closed set before it names anything.
+RECORD_SOURCES = ("ci", "app", "attest")
+NAME_SCRIPT_CI = (
+    '[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }',
+    "case $RAN in 1) ;; *) RAN=0 ;; esac",
+    'echo "name=%s$TREE-a$RAN" >> "$GITHUB_OUTPUT"' % ARTIFACT_PREFIX,
+    'echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"')
+NAME_SCRIPT_PROOF = (
+    "case $SOURCE in",
+    "  ci) TREE=$CI_TREE; SUFFIX= ;;",
+    "  app | attest) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;",
+    '  *) echo "no valid source: nothing to record"; exit 1 ;;',
+    "esac",
+    '[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }',
+    "case $RAN in 1) ;; *) RAN=0 ;; esac",
+    'echo "name=%s$TREE-a$RAN$SUFFIX" >> "$GITHUB_OUTPUT"' % ARTIFACT_PREFIX,
+    'echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"')
 
 
 def schedule_trigger_lines(config):
@@ -296,12 +337,27 @@ def tested_tree_job_lines(config):
         return ()
     leg = "gate-shard" if config["shards"] else "gate"
     needs = "[harness, gate-shard, gate, action-pins]" if config["shards"] else "[harness, gate, action-pins]"
+    proof = _gate.verdict_rendered(config)
     ran = "${{ needs.gate.result == 'success' && needs.%s.outputs.ran == 'true' && '1' || '0' }}" % leg
     if make_all_job_off(config):
         needs, ran = "[harness, action-pins]", "'0'"
-    return ("",
+    if proof:
+        needs = needs[:-1] + ", decide]"
+        script = NAME_SCRIPT_PROOF
+        env = ("        SOURCE: ${{ needs.harness.outputs.full == 'true' && 'ci' || needs.decide.outputs.source }}",
+               "        CI_TREE: ${{ needs.harness.outputs.tree }}",
+               "        PROOF_TREE: ${{ needs.decide.outputs.tree }}",
+               "        RAN: " + ran)
+    else:
+        script = NAME_SCRIPT_CI
+        env = ("        TREE: ${{ needs.harness.outputs.tree }}", "        RAN: " + ran)
+    what = ("# gate.skip_tested_tree: what this pull request run proved — the tree its harness tested in full, or",
+            "# the head an App check or an attestation proved (the source is in the name) — and whether make all ran",
+            "# green on it — kept as an artifact the push to main reads back") if proof else (
             "# gate.skip_tested_tree: what this pull request run tested in full — the tree its harness checked",
-            "# out, and whether make all ran green on it — kept as an artifact the push to main reads back",
+            "# out, and whether make all ran green on it — kept as an artifact the push to main reads back")
+    return ("",
+            *what,
             "# (.github/scripts/tested-tree) to skip a run that would only repeat this one. It checks nothing",
             "# out and runs no code of the pull request. Never a required check: continue-on-error keeps the",
             "# run's conclusion, and no record only means the push runs everything.",
@@ -315,14 +371,7 @@ def tested_tree_job_lines(config):
             "  steps:",
             "    - id: name",
             "      name: Name the record",
-            "      run: |",
-            '        [[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }',
-            "        case $RAN in 1) ;; *) RAN=0 ;; esac",
-            '        echo "name=%s$TREE-a$RAN" >> "$GITHUB_OUTPUT"' % ARTIFACT_PREFIX,
-            '        echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"',
-            "      env:",
-            "        TREE: ${{ needs.harness.outputs.tree }}",
-            "        RAN: " + ran,
+            "      run: |") + tuple("        " + line for line in script) + ("      env:",) + env + (
             "    - uses: " + UPLOAD_ARTIFACT,
             "      with:",
             "        name: ${{ steps.name.outputs.name }}",
@@ -336,7 +385,9 @@ def harness_tree_lines(config):
     """Right after the harness checkout: the tree this run tests, which the recorder names its artifact by."""
     if not config["gate"][_gate.SKIP_TESTED_TREE]:
         return ()
-    return ("# gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full.",
+    note = ("# gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full"
+            + ("; a head a proof gated is recorded from decide's tree instead." if _gate.verdict_rendered(config) else "."))
+    return (note,
             "- id: tree",
             "  name: Which tree does this run test?",
             "  run: |",

@@ -278,6 +278,24 @@ GitHub App configuration: this repository does not know it, and ships no value.
 - **A red `maestro/gate` vetoes.** With `skip_when_attested` set too, a failed,
   pending or neutral Maestro check makes the verdict `gated=false` whatever a
   local attestation says; only an absent one falls through to it.
+- **With `skip_tested_tree` set, the push skips the harness too.** A head the
+  `maestro/gate` check proved is recorded (`gate-tested-<tree>-a0-app`), so the
+  push that merges it skips the harness and `action pins` as well (`docs/sync.md`
+  § Skipping a tree already tested on main): the app's gate is then the only
+  place the guard suites run before `main`, until the nightly run.
+- **`make all` must be the command Maestro's gate runs.** `maestro-config-check`
+  (in `make harness`) refuses `gate.skip_when_checked_by` when a filled
+  `.maestro.yml` exists and its `gate.command` is not exactly `make all`, or its
+  `gate.env` sets `MAKEFLAGS`, `GNUMAKEFLAGS`, `MFLAGS`, `MAKEFILES`, `PARALLEL`,
+  `SKELETON_HARNESS_JOB` or `GITHUB_ACTIONS` (each changes what `make all` runs,
+  and the last two make `make harness` hand off to a CI job this gate never
+  runs), or `.skeleton/project.json` cannot be read. A Maestro gate running
+  `make gate` covers neither `harness-linux` nor `iac`, which the skip would then
+  leave running nowhere. **Not covered, residuals:** the check is not tied to
+  Maestro (a project whose `.maestro.yml` is still the unfilled template, or an
+  `app_id` that is not Maestro's, is not verified), `gate.setup` can shadow `make`
+  or rewrite the Makefile, and any other `gate.env` variable a project's own
+  targets read.
 - **Only a change touching no harness input is trusted.** The verdict refuses a
   head whose change touches one (`.github/`, `.skeleton/`, `.claude/`, a make
   file, …), so a pull request editing the gate itself always runs it.

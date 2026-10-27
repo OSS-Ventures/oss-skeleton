@@ -93,7 +93,7 @@ described in its own rows below the profiles.
 | `gate.cache[].name` | string | yes | the steps' names | matches `CACHE_NAME_RE` (`[a-z0-9][a-z0-9-]{0,29}`), unique among the entries |
 | `gate.cache[].paths` | list of strings | yes | the steps' `path` | at least one, each exactly one of `CACHE_DIRS`, home cache directories only; no path in two places, within an entry or across them |
 | `gate.cache[].key` | string | yes | the steps' `key` and `restore-keys` | the prefix: literal `[A-Za-z0-9._-]`, opening with a letter or digit, and the tokens `{os}`, `{shard}` (only with `shards`) and `{hash:<glob>}`; at most `MAX_CACHE_KEY_LENGTH` characters and `MAX_KEY_HASHES` hashes, and at most `MAX_EXPANDED_KEY_LENGTH` (512, what `actions/cache` accepts) once expanded at its worst, run id included; unique among the entries |
-| `gate.skip_tested_tree` | boolean | no, default `false` | the `gate decision` job's push half, the `tested tree` job, a `schedule` trigger, and the `always()` condition of the `make harness`, `make all` and `action pins` jobs | a push to the default branch whose tree a pull request run already tested in full skips those jobs; the repository variable `SKELETON_SKIP_TESTED_TREE` says whether it skips at all, and is empty (shadow) until set by hand: § Skipping a tree already tested on main |
+| `gate.skip_tested_tree` | boolean | no, default `false` | the `gate decision` job's push half, the `tested tree` job, a `schedule` trigger, and the `always()` condition of the `make harness`, `make all` and `action pins` jobs | a push to the default branch whose tree a pull request run already tested in full, or whose head an App check or a local attestation already proved, skips those jobs; the repository variable `SKELETON_SKIP_TESTED_TREE` says whether it skips at all, and is empty (shadow) until set by hand: § Skipping a tree already tested on main |
 | `gate.skip_make_all_job` | boolean | no, default `false` | the `make all` job (the `gate` job, or each `gate-shard` leg) as `if: ${{ false }}` | the job stays and reports `skipped`, which a required check reads as passing, for a project that runs `make all` outside GitHub Actions. Refused beside `shards`, a non-empty `gate.skip_paths` and a non-empty `gate.cache`: § Jobs a project does not run in CI |
 | `gate.skip_flake_check_job` | boolean | no, default `false` | nothing: the `flake check` job is omitted | the job is not rendered at all, as it is never a required check: § Jobs a project does not run in CI |
 | `gate.skip_when_checked_by` | object | no, default absent | the `gate decision` job's pull request half, with `checks: read` | **experimental.** a pull request head carrying a green check run of one GitHub App skips `make harness` and `make all`; exactly `app_id` and `check`, any other key refused: § Trusting a gate already run on the head |
@@ -428,6 +428,28 @@ reading of the decision (`.github/scripts/tested-tree` is the logic, and
   leave this attempt's `-a1` beside the first attempt's `-a0`, and the push needs
   exactly one record. The suffix is `a1` when `make all` itself ran, `a0` when its
   job passed without running it (an unfilled gate).
+- **A pull request a proof gated records too (`gate.skip_when_checked_by` or
+  `gate.skip_when_attested` set beside `skip_tested_tree`).** When `gate decision`
+  answers `gated=true`, the harness is skipped and the recorder, still never a
+  required check, records instead when `action pins` succeeded and `decide`
+  succeeded with `gated` exactly `true`: the artifact is
+  `gate-tested-<tree>-a0-app` or `gate-tested-<tree>-a0-attest`, the tree and the
+  source read from `decide`'s outputs only (`gate-verdict` prints `tree=`, the
+  test merge commit's tree, which equals the head's since the verdict requires
+  the head to be up to date), the source checked against the closed set
+  `ci|app|attest` before it names anything. `make all` is skipped on a gated head,
+  so the record is always `a0`: the push still runs `make all`, unless
+  `skip_make_all_job` is on, and skips only the harness and `action pins`. A draft
+  never records (`decide` does not run on one), and a push whose tree differs from
+  the recorded one (the default branch moved before the merge) finds no match and
+  runs everything. **The trust this changes:** a tree proven by an app or by a
+  local attestation can land on the default branch with no CI run of the harness
+  at all, where before the push always ran it. The owner accepted it; the net is the nightly run, once
+  `SKELETON_SKIP_TESTED_TREE` is `true`, and the shadow reads before that. It is
+  weakest for a local attestation, which is a Mac arm64 run, not CI's amd64 one.
+  The push side accepts the names `-ci`, `-app` and `-attest` (and none, meaning
+  `ci`) at `a0` or `a1`, wider than what the recorder writes; only a `gate.yml`
+  edit could write the rest, and C2 refuses that push.
 - **On a push, `gate decision` reads it back.** The job runs `tested-tree` on the
   pushed commit's own checkout and skips the harness and `action pins`, and
   `make all` when the record says `a1`, only when every condition holds: **C1**
@@ -587,8 +609,9 @@ command-line or `-e` `PARALLEL` are detected, by `ATTEST_WHOLE_GATE` in
 `skeleton.mk`, and `begin` and `record` then record nothing. A worktree whose
 index view could lie (assume-unchanged or skip-worktree entries, sparse
 checkout, `core.ignoreStat`, a gitlink) is refused. A Mac arm64 attestation is
-not a CI amd64 run: the push always runs CI unless `skip_tested_tree` proves a CI
-run of this tree. A local attestation is trusted at write-access level: anyone
+not a CI amd64 run: with `skip_tested_tree` set the push no longer runs the harness
+on a tree an attestation proved (§ Skipping a tree already tested on main), and the
+nightly run is the only CI net left for it. A local attestation is trusted at write-access level: anyone
 who can push can post the status, so the trust is the permission check above and
 no more. A verdict from an app is as strong as that app's gate configuration
 (`docs/maestro.md` § Skipping CI on what Maestro's gate already passed).
