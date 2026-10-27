@@ -151,6 +151,33 @@ reset; artifacts "gate-tested-$T-a1; rm -rf" > "$fake/artifacts-$RUN_ID.json"
 check "invalid artifact name" false false "C5"
 reset; artifacts "gate-tested-${T:0:39}Z-a1" > "$fake/artifacts-$RUN_ID.json"
 check "non-hex tree in the artifact name" false false "C5"
+# 18b. A tree a proof gated (an app's verdict or a local attestation) is recorded with its source: accepted for that
+# exact tree, the make all flag read as before.
+for src in app attest ci; do
+  reset; artifacts "gate-tested-$T-a0-$src" > "$fake/artifacts-$RUN_ID.json"
+  check "a tree proven by $src (a0)" true false "($(printf 'gate-tested-%s-a0-%s' "$T" "$src"))"
+  reset; artifacts "gate-tested-$T-a1-$src" > "$fake/artifacts-$RUN_ID.json"
+  check "a tree proven by $src (a1)" true true "tested green by run $RUN_ID of PR #235"
+done
+# ... never a source outside the closed set, a malformed suffix, or another tree's record.
+for bad in other App ATTEST app-extra app- "" "app;id" "app app" " app"; do
+  reset; artifacts "gate-tested-$T-a0-$bad" > "$fake/artifacts-$RUN_ID.json"
+  check "an artifact with the source '$bad': refused" false false "C5"
+done
+reset; artifacts "gate-tested-$OTHER_TREE-a0-app" > "$fake/artifacts-$RUN_ID.json"
+check "an app record for another tree" false false "C5"
+reset; artifacts "gate-tested-${T:0:39}Z-a0-attest" > "$fake/artifacts-$RUN_ID.json"
+check "an attest record with a non-hex tree" false false "C5"
+reset; artifacts "gate-tested-$T-a0-app" "gate-tested-$T-a1" > "$fake/artifacts-$RUN_ID.json"
+check "an app record beside a ci record: two records, none trusted" false false "C5"
+reset; artifacts "gate-tested-$T-a0-app" > "$fake/artifacts-$RUN_ID.json"
+jq --arg r "$REPO" '.total_count = 2 | .workflow_runs = [{id: 9, status: "completed", conclusion: "failure", path: ".github/workflows/gate.yml", head_repository: {full_name: $r}, repository: {full_name: $r}}] + .workflow_runs' \
+  "$fake/runs.json" > "$fake/r2" && mv "$fake/r2" "$fake/runs.json"
+check "a newer red run vetoes an older green run's app record" false false "C4"
+reset; artifacts "gate-tested-$T-a0-app" > "$fake/artifacts-$RUN_ID.json"
+check "an app record, the switch in shadow: reported, never skipped" false false "SHADOW" SKELETON_SKIP_TESTED_TREE=
+check "an app record, the switch off: nothing computed" false false "switch off" SKELETON_SKIP_TESTED_TREE=false
+check "an app record on a pull request event: C1" false false "C1" GITHUB_EVENT_NAME=pull_request
 # 19. An expired artifact.
 reset; jq '.artifacts[0].expired = true' "$fake/artifacts-$RUN_ID.json" > "$fake/a2" && mv "$fake/a2" "$fake/artifacts-$RUN_ID.json"
 check "expired artifact" false false "C5"

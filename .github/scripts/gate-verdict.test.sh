@@ -17,7 +17,7 @@ cp "$HERE/gate-verdict" "$SCRIPTS/gate-verdict" || { echo "  FAIL gate-verdict i
 
 sha() { printf '%040d' 0 | tr 0 "$1"; }
 REPO=acme/widgets
-MERGE=$(sha a); HEAD_SHA=$(sha b); BASE=$(sha c); OTHER=$(sha d)
+MERGE=$(sha a); HEAD_SHA=$(sha b); BASE=$(sha c); OTHER=$(sha d); TREE=$(sha e)
 APP=5161763
 CHECK=maestro/gate
 
@@ -33,10 +33,12 @@ called() { grep -qF -- "$1" "$FIX/calls.log" 2>/dev/null; }
 not_called() { ! called "$1"; }
 no_api() { [ ! -s "$FIX/calls.log" ]; }
 not_classified() { [ ! -e "$FIX/classify.args" ]; }
-verdict() {  # <gated> <source>: exit 0, both lines on stdout, exactly both in $GITHUB_OUTPUT, the summary headed
+verdict() {  # <gated> <source>: exit 0, the three lines on stdout, exactly the three in $GITHUB_OUTPUT, the summary headed
+    local tree=''
+    [ "$1" = true ] && tree=${WANT_TREE-$TREE}   # the merge commit's tree, only when gated
     [ "$CODE" = 0 ] || return 1
-    grep -qx "gated=$1" <<<"$OUT" && grep -qx "source=$2" <<<"$OUT" || return 1
-    [ "$(cat "$FIX/output" 2>/dev/null)" = "$(printf 'gated=%s\nsource=%s' "$1" "$2")" ] || return 1
+    grep -qx "gated=$1" <<<"$OUT" && grep -qx "source=$2" <<<"$OUT" && grep -qx "tree=$tree" <<<"$OUT" || return 1
+    [ "$(cat "$FIX/output" 2>/dev/null)" = "$(printf 'gated=%s\nsource=%s\ntree=%s' "$1" "$2" "$tree")" ] || return 1
     grep -qx '### gate-verdict' "$FIX/summary"
 }
 gated() { verdict true "$1"; }                  # <source>
@@ -99,7 +101,7 @@ export PATH="$BIN:$PATH" FIX T_REPO=$REPO T_MERGE=$MERGE T_HEAD=$HEAD_SHA T_BASE
 
 happy() {
     cat >"$FIX/commit.json" <<EOF
-{"sha":"$MERGE","parents":[{"sha":"$BASE"},{"sha":"$HEAD_SHA"}]}
+{"sha":"$MERGE","commit":{"tree":{"sha":"$TREE"}},"parents":[{"sha":"$BASE"},{"sha":"$HEAD_SHA"}]}
 EOF
     cat >"$FIX/compare.json" <<'EOF'
 {"status":"ahead","ahead_by":1,"behind_by":0,
@@ -203,6 +205,10 @@ reset; attest_only; edit statuses '[{context: "skeleton/local-gate", state: "suc
 check "the newest skeleton/local-gate success over an older failure: gated by attest" gated attest
 reset; attest_only; edit statuses '[{context: "ci/other", state: "failure", creator: {login: "x"}}] + .'; run
 check "a newer status of another context, failing: gated by attest" gated attest
+reset; edit commit '.commit.tree.sha = "not-a-tree"'; run
+WANT_TREE='' check "an unreadable merge tree leaves the tree empty, still gated (the recorder then records nothing)" gated app
+reset; edit commit 'del(.commit)'; run
+WANT_TREE='' check "a merge commit answer with no tree object: still gated, tree empty" gated app
 reset; E_OUTPUT=; run
 check "GITHUB_OUTPUT unset: exit 0, the verdict on stdout" bash -c '[ "$1" = 0 ] && grep -qx gated=true <<<"$2"' _ "$CODE" "$OUT"
 
