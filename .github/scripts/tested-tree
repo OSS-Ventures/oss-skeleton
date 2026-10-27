@@ -2,8 +2,8 @@
 # On a push of the default branch, say whether gate.yml may skip its harness, its
 # pins check and, when the pull request ran it, `make all`: the exact git tree was
 # already tested green by the pull request that made it. The PR's run leaves an
-# artifact `gate-tested-<tree>-a<0|1>[-<ci|app|attest>]` (job `tested-tree` of gate.yml;
-# a suffix names the proof that gated the pull request instead of a CI harness run); this
+# artifact `gate-tested-<tree>-a<0|1>[-<ci|app>]` (job `tested-tree` of gate.yml;
+# `-app` names the GitHub App's check that gated the pull request instead of a CI harness run); this
 # script reads it back. Conditions C1 to C5, ported from oss-maestro's scripts/ci-tested-tree.sh
 # (docs/decisions/2026-10-26-ci-tested-tree.md there). Any doubt, error or invalid
 # value is `skip=false` (the full run); the script never fails its job.
@@ -34,10 +34,11 @@ BEFORE=${BEFORE:-}
 HEX40='^[0-9a-f]{40}$'
 REPO_RE='^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'
 # The record's name: tree, whether make all ran green (a1/a0), and the proof source, a closed set: `ci` (the harness
-# ran in full; the original name carries no suffix), `app` or `attest` (a proof gated the pull request, and gate.yml's
-# tested-tree job recorded the tree it proved). Anything else is no record.
-ARTIFACT_RE='^gate-tested-[0-9a-f]{40}-a[01](-(ci|app|attest))?$'
-SUFFIX_RE='^([01])(-(ci|app|attest))?$'
+# ran in full; the original name carries no suffix), or `app` (the App's check gated the pull request, and gate.yml's
+# tested-tree job recorded the tree it proved). A local attestation is never recorded (a Mac arm64 run, not CI's
+# amd64 one), so `-attest`, like anything else, is no record.
+ARTIFACT_RE='^gate-tested-[0-9a-f]{40}-a[01](-(ci|app))?$'
+SUFFIX_RE='^([01])(-(ci|app))?$'
 BRANCH_RE='^[A-Za-z0-9._/-]+$'
 CI_PATH='.github/workflows/gate.yml'
 # Changes that force the full run: gate.yml, this script (the code that wrote the

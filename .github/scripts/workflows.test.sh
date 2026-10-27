@@ -274,14 +274,15 @@ UPLOAD_SHA, UPLOAD_TAG = "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", "v7.0.1"
 RECORD_IF = ("${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success'"
              " && needs.harness.outputs.full == 'true' && needs.action-pins.result == 'success'")
 # With a proof switch the recorder also records a pull request whose harness a proof skipped: decide's own result and
-# its `gated` output, exactly `true`, and a harness that did not run. Its source and tree come from decide's outputs.
+# its `gated` output, exactly `true`, its `source`, exactly `app` (a local attestation is never recorded), and a
+# harness that did not run. Its tree comes from decide's outputs.
 RECORD_IF_PROOF = ("${{ always() && github.event_name == 'pull_request' && needs.action-pins.result == 'success'"
                    " && ((needs.harness.result == 'success' && needs.harness.outputs.full == 'true'")
 RECORD_PROOF_TERM = ("needs.decide.result == 'success' && needs.decide.outputs.gated == 'true'"
-                     " && needs.harness.result == 'skipped'")
+                     " && needs.decide.outputs.source == 'app' && needs.harness.result == 'skipped'")
 RECORD_SCRIPT_PROOF = """case $SOURCE in
   ci) TREE=$CI_TREE; SUFFIX= ;;
-  app | attest) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;
+  app) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;
   *) echo "no valid source: nothing to record"; exit 1 ;;
 esac
 [[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
@@ -1888,6 +1889,7 @@ PROOF_SHAPES = (
     ("tested", {SKIP_TESTED_TREE: True}),
     ("app", {SKIP_WHEN_CHECKED_BY: APP, HARNESS_INPUTS: ("infra/**",)}),
     ("attest", {SKIP_DRAFT: True, SKIP_WHEN_ATTESTED: True}),
+    ("tested-attest", {SKIP_DRAFT: True, SKIP_TESTED_TREE: True, SKIP_WHEN_ATTESTED: True}),
     ("route", {ROUTE_HARNESS: True}),
     ("all", {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_TESTED_TREE: True, SKIP_WHEN_CHECKED_BY: APP, SKIP_WHEN_ATTESTED: True,
              ROUTE_HARNESS: True, HARNESS_INPUTS: ("infra/**",), SKIP_PATHS: ("docs/**",)}),
@@ -2009,7 +2011,11 @@ PROOF_MUTANTS = (
     ("all", "the recorder not waiting for action pins on a gated pull request", " && needs.action-pins.result == 'success'", "", P_RECORDER),
     ("all", "the recorder reading its source off the pull request", "|| needs.decide.outputs.source }}", "|| github.head_ref }}", P_RECORDER),
     ("all", "the recorder reading its tree off the pull request", "PROOF_TREE: ${{ needs.decide.outputs.tree }}", "PROOF_TREE: ${{ github.event.pull_request.head.sha }}", P_RECORDER),
-    ("all", "the recorder naming any source", "app | attest) TREE=", "app | attest | *) TREE=", P_RECORDER),
+    ("all", "the recorder naming any source", "app) TREE=", "app | *) TREE=", P_RECORDER),
+    ("all", "the recorder's closed set widened back to attest", "app) TREE=", "app | attest) TREE=", P_RECORDER),
+    ("all", "the recorder recording without checking the source is app", " && needs.decide.outputs.source == 'app'", "", P_RECORDER),
+    ("all", "the recorder recording an attest source", "needs.decide.outputs.source == 'app'", "needs.decide.outputs.source != 'none'", P_RECORDER),
+    ("tested-attest", "an attestation-only recorder recording on its source (attest)", "needs.decide.outputs.source == 'app'", "needs.decide.outputs.source == 'attest'", P_RECORDER),
     ("all", "the recorder dropping the source from the name", "SUFFIX=-$SOURCE", "SUFFIX=", P_RECORDER),
     ("all", "the recorder recording a proof as a harness run in full", "ci) TREE=$CI_TREE; SUFFIX= ;;", "ci) TREE=$CI_TREE; SUFFIX= ;;\n          app) TREE=$CI_TREE; SUFFIX= ;;", P_RECORDER),
     ("all", "the decision not handing the recorder its verdict", "      gated: ${{ steps.verdict.outputs.gated }}\n", "", P_DECIDE),

@@ -151,23 +151,27 @@ reset; artifacts "gate-tested-$T-a1; rm -rf" > "$fake/artifacts-$RUN_ID.json"
 check "invalid artifact name" false false "C5"
 reset; artifacts "gate-tested-${T:0:39}Z-a1" > "$fake/artifacts-$RUN_ID.json"
 check "non-hex tree in the artifact name" false false "C5"
-# 18b. A tree a proof gated (an app's verdict or a local attestation) is recorded with its source: accepted for that
-# exact tree, the make all flag read as before.
-for src in app attest ci; do
+# 18b. A tree the App's check gated is recorded with its source: accepted for that exact tree, the make all flag read
+# as before. A local attestation is never recorded, so an `-attest` record is refused whatever the make all flag.
+for src in app ci; do
   reset; artifacts "gate-tested-$T-a0-$src" > "$fake/artifacts-$RUN_ID.json"
   check "a tree proven by $src (a0)" true false "($(printf 'gate-tested-%s-a0-%s' "$T" "$src"))"
   reset; artifacts "gate-tested-$T-a1-$src" > "$fake/artifacts-$RUN_ID.json"
   check "a tree proven by $src (a1)" true true "tested green by run $RUN_ID of PR #235"
 done
 # ... never a source outside the closed set, a malformed suffix, or another tree's record.
-for bad in other App ATTEST app-extra app- "" "app;id" "app app" " app"; do
+for bad in attest other App ATTEST app-extra app- "" "app;id" "app app" " app"; do
   reset; artifacts "gate-tested-$T-a0-$bad" > "$fake/artifacts-$RUN_ID.json"
   check "an artifact with the source '$bad': refused" false false "C5"
 done
 reset; artifacts "gate-tested-$OTHER_TREE-a0-app" > "$fake/artifacts-$RUN_ID.json"
 check "an app record for another tree" false false "C5"
-reset; artifacts "gate-tested-${T:0:39}Z-a0-attest" > "$fake/artifacts-$RUN_ID.json"
-check "an attest record with a non-hex tree" false false "C5"
+reset; artifacts "gate-tested-${T:0:39}Z-a0-app" > "$fake/artifacts-$RUN_ID.json"
+check "an app record with a non-hex tree" false false "C5"
+for ran in 0 1; do
+  reset; artifacts "gate-tested-$T-a$ran-attest" > "$fake/artifacts-$RUN_ID.json"
+  check "an -a$ran-attest record (a local attestation): refused" false false "C5"
+done
 reset; artifacts "gate-tested-$T-a0-app" "gate-tested-$T-a1" > "$fake/artifacts-$RUN_ID.json"
 check "an app record beside a ci record: two records, none trusted" false false "C5"
 reset; artifacts "gate-tested-$T-a0-app" > "$fake/artifacts-$RUN_ID.json"
