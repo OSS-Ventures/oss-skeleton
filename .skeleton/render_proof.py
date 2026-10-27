@@ -1,8 +1,9 @@
 """The `gate` block's proof switches in .skeleton/project.json, validated and rendered: what lets gate.yml skip
 work a proof already covers, and the two jobs a project may turn off.
 
-`skip_tested_tree` — a push to main whose exact tree a pull request run tested in full skips its harness, action
-pins and (when that run ran it green) make all, and a nightly run catches up; `skip_when_checked_by` and
+`skip_tested_tree` — a push to main whose exact tree a pull request run tested in full, or whose head a GitHub
+App's check proved, skips its harness, action pins and (when that run ran it green) make all, and a nightly run
+catches up (a local attestation is a Mac arm64 run, so it is never recorded: its push runs the harness); `skip_when_checked_by` and
 `skip_when_attested` — a pull request head another gate already passed, read by a GitHub App's check run or a
 developer's local attestation, skips its harness and make all; `route_harness` and `harness_inputs` — a change
 touching no harness input runs the doc checks or nothing; `skip_make_all_job` and `skip_flake_check_job` — jobs a
@@ -268,8 +269,8 @@ UPLOAD_ARTIFACT = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6
 ARTIFACT_PREFIX = "gate-tested-"
 ARTIFACT_RETENTION_DAYS = 7
 RECORDER_TIMEOUT_MINUTES = 5
-# Only a pull request whose harness ran in full and whose action pins passed leaves a record: anything less, and
-# the push to main runs everything. `== 'true'` here, never `!= 'false'`: recording needs positive proof.
+# Only a pull request whose harness ran in full (or, with a proof switch, was skipped behind an App check) and whose
+# action pins passed leaves a record: anything less, and the push to main runs everything. `== 'true'` here, never `!= 'false'`: recording needs positive proof.
 # make all must have passed too (the sharded form: its legs as well): a "Re-run failed jobs" after a red make all
 # would otherwise leave this attempt's `-a1` beside the first attempt's `-a0`, and the push needs exactly one record.
 # Except with skip_make_all_job: that job never runs, so the recorder waits for nothing of it and records `-a0`.
@@ -287,11 +288,13 @@ def _make_all_ok(config):
     return " && needs.gate.result == 'success'" + (" && needs.gate-shard.result == 'success'" if config["shards"] else "")
 
 
-# With a proof switch (the decision reads one), a pull request whose harness was skipped behind that proof records its
-# tree too: decide succeeded, said `gated` with exactly `true`, and the harness did not run. `needs.decide.result`
-# is a job result, never PR-controlled; a decision that failed, was skipped or was cancelled records nothing.
+# With a proof switch (the decision reads one), a pull request whose harness was skipped behind the App's check records
+# its tree too: decide succeeded, said `gated` with exactly `true`, named `app` as its source, and the harness did not
+# run. A local attestation is never recorded (a Mac arm64 run, not CI's amd64 one): gate-verdict names `app` first when
+# both sources hold, so `source == 'app'` means the App's check really proved the head. `needs.decide.result` is a job
+# result, never PR-controlled; a decision that failed, was skipped or was cancelled records nothing.
 PROOF_RECORD = ("needs.decide.result == 'success' && needs.decide.outputs.gated == 'true'"
-                " && needs.harness.result == 'skipped'")
+                " && needs.decide.outputs.source == 'app' && needs.harness.result == 'skipped'")
 RECORD_IF_PROOF_HEAD = ("${{ always() && github.event_name == 'pull_request' && needs.action-pins.result == 'success'"
                         " && ((needs.harness.result == 'success' && needs.harness.outputs.full == 'true'")
 
@@ -302,9 +305,10 @@ def record_if(config):
     return RECORD_IF_PROOF_HEAD + _make_all_ok(config) + ") || (" + PROOF_RECORD + ")) }}"
 
 
-# The record's source: `ci` when this run's harness ran in full (no suffix, the original name), `app` or `attest`
-# when a proof gated it, read from decide's output and checked against this closed set before it names anything.
-RECORD_SOURCES = ("ci", "app", "attest")
+# The record's source: `ci` when this run's harness ran in full (no suffix, the original name), `app` when the App's
+# check gated it, read from decide's output and checked against this closed set before it names anything (`attest`,
+# or anything else, records nothing).
+RECORD_SOURCES = ("ci", "app")
 NAME_SCRIPT_CI = (
     '[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }',
     "case $RAN in 1) ;; *) RAN=0 ;; esac",
@@ -313,7 +317,7 @@ NAME_SCRIPT_CI = (
 NAME_SCRIPT_PROOF = (
     "case $SOURCE in",
     "  ci) TREE=$CI_TREE; SUFFIX= ;;",
-    "  app | attest) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;",
+    "  app) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;",
     '  *) echo "no valid source: nothing to record"; exit 1 ;;',
     "esac",
     '[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }',
@@ -332,7 +336,8 @@ def schedule_trigger_lines(config):
 
 
 def tested_tree_job_lines(config):
-    """The recorder, last in `jobs`: the tree a pull request run tested in full, as an artifact a push reads back."""
+    """The recorder, last in `jobs`: the tree a pull request run tested in full (or an App check proved), as an artifact
+    a push reads back."""
     if not config["gate"][_gate.SKIP_TESTED_TREE]:
         return ()
     leg = "gate-shard" if config["shards"] else "gate"
@@ -352,8 +357,8 @@ def tested_tree_job_lines(config):
         script = NAME_SCRIPT_CI
         env = ("        TREE: ${{ needs.harness.outputs.tree }}", "        RAN: " + ran)
     what = ("# gate.skip_tested_tree: what this pull request run proved — the tree its harness tested in full, or",
-            "# the head an App check or an attestation proved (the source is in the name) — and whether make all ran",
-            "# green on it — kept as an artifact the push to main reads back") if proof else (
+            "# the head an App check proved (the source is in the name; an attestation is never recorded) — and whether",
+            "# make all ran green on it — kept as an artifact the push to main reads back") if proof else (
             "# gate.skip_tested_tree: what this pull request run tested in full — the tree its harness checked",
             "# out, and whether make all ran green on it — kept as an artifact the push to main reads back")
     return ("",
@@ -386,7 +391,7 @@ def harness_tree_lines(config):
     if not config["gate"][_gate.SKIP_TESTED_TREE]:
         return ()
     note = ("# gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full"
-            + ("; a head a proof gated is recorded from decide's tree instead." if _gate.verdict_rendered(config) else "."))
+            + ("; a head the App's check gated is recorded from decide's tree instead." if _gate.verdict_rendered(config) else "."))
     return (note,
             "- id: tree",
             "  name: Which tree does this run test?",

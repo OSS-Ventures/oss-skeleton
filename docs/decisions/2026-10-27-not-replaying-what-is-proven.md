@@ -58,30 +58,33 @@ Measured on a project that already relied on its merge app's gate and on local
 attestations, the rule above left the saving almost untouched: the pull request
 skipped its harness behind a proof, nothing was recorded, so the push ran the
 harness again, and the two proofs cancelled out (about 19 dollars a month
-recoverable out of about 460). The owner reversed the choice above, so a tree
-proven by an app or by a local attestation may land on the default branch without
+recoverable out of about 460). The owner reversed the choice above for the app's
+proof only, so a tree an app's check proved may land on the default branch without
 a CI run of the harness:
 
-- **What changed.** The recorder also records a head `gate decision` gated
-  (`gated` exactly `true`, the harness skipped, `action pins` green), as
-  `gate-tested-<tree>-a0-app` or `-a0-attest`, the source read from `decide`'s
-  outputs and checked against `ci|app|attest`. `tested-tree` accepts those names.
-  Refused as before: a source `none`, a red harness, a `decide` that failed, was
-  skipped or was cancelled, a draft, another tree, an unknown suffix.
+- **What changed.** The recorder also records a head `gate decision` gated by the
+  app (`gated` exactly `true`, `source` exactly `app`, the harness skipped,
+  `action pins` green), as `gate-tested-<tree>-a0-app`, the source read from
+  `decide`'s outputs and checked against `ci|app`. `tested-tree` accepts that name.
+  Refused: a source `attest` or `none`, a red harness, a `decide` that failed, was
+  skipped or was cancelled, a draft, another tree, an unknown suffix, an `-attest`
+  record.
 - **What it costs.** The earlier safety net, "every landed tree ran the harness in
   CI once", is gone for those trees. What remains: the nightly run once
   `SKELETON_SKIP_TESTED_TREE` is `true`, the shadow reads before that, the vetoes
   (a red check or a red attestation, a head behind its base, a change touching a
   harness input is never gated), and the exact-tree match (a default branch that
-  moved before the merge changes the tree and runs everything). A local
-  attestation is a Mac arm64 run, so for it the net is thinnest.
+  moved before the merge changes the tree and runs everything).
 - **What guards the app source.** `maestro-config-check` refuses
   `gate.skip_when_checked_by` unless the Maestro gate runs exactly `make all`
   without a `gate.env` that narrows it (`docs/maestro.md` § Skipping CI on what
   Maestro's gate already passed), since the app's check is now the only run of the
   guard suites before the default branch. Its residuals are named there.
-- **An option left open.** Recording only `app` proofs and leaving a local
-  attestation out would keep a CI run for every attested tree.
+- **A local attestation is not recorded.** The first version of this change
+  recorded both sources (PR #214); Codex's review raised that a Mac arm64 run would
+  then stand for CI's amd64 one, and this follow-up narrows it to `app`.
+  A tree only an attestation proved keeps its CI harness run on the push, so the
+  attestation still saves the pull request's own run and nothing more.
 
 ## Why this shape
 
