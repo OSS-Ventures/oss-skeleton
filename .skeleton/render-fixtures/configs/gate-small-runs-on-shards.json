@@ -1,0 +1,57 @@
+{
+  "version": 3,
+  "toolchain": {
+    "profiles": {
+      "base": [
+        {
+          "name": "Set up Node",
+          "uses": "actions/setup-node",
+          "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "tag": "v4.4.0",
+          "with": {
+            "node-version": "22"
+          }
+        },
+        {
+          "name": "Install dependencies",
+          "run": [
+            "npm ci"
+          ]
+        }
+      ]
+    }
+  },
+  "shards": [
+    {
+      "name": "web",
+      "targets": [
+        "lint",
+        "types"
+      ]
+    },
+    {
+      "name": "api",
+      "targets": [
+        "coverage"
+      ]
+    }
+  ],
+  "runs_on": "ubuntu-24.04",
+  "gate": {
+    "cancel_superseded_pr_runs": true,
+    "skip_draft_gate": true,
+    "skip_tested_tree": true,
+    "skip_when_checked_by": {
+      "app_id": 5161763,
+      "check": "maestro/gate"
+    },
+    "skip_when_attested": true,
+    "route_harness": true,
+    "harness_inputs": [
+      "infra/**",
+      "db/*.sql"
+    ],
+    "skip_flake_check_job": false,
+    "small_runs_on": "ubuntu-slim"
+  }
+}

@@ -27,6 +27,13 @@ def bind(host):
 
 DEFAULT_RUNS_ON = "ubuntu-latest"
 RUNS_ON_LABELS = (DEFAULT_RUNS_ON, "ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04-arm")
+# gate.small_runs_on: the runner of the gate's one-minute jobs alone (the decision, the action pins, the tested tree
+# recorder, the shard aggregator). Never in RUNS_ON_LABELS: that runner has no Docker, so the harness job and the
+# jobs that run `make all` must never land on it.
+SMALL_RUNS_ON = "small_runs_on"
+SMALL_RUNS_ON_LABELS = ("ubuntu-slim",)
+# GitHub kills a job of that runner at 15 minutes: the jobs without a timeout of their own get half of that.
+SMALL_JOB_TIMEOUT_MINUTES = 10
 # A shard's name is matrix.shard, which a gate.cache key may expand to (render_cache.py bounds it by this length).
 MAX_SHARD_NAME_LENGTH = 30
 SHARD_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,%d}" % (MAX_SHARD_NAME_LENGTH - 1))
@@ -78,7 +85,7 @@ ROUTE_HARNESS = "route_harness"
 PROOF_SWITCHES = (SKIP_TESTED_TREE, SKIP_MAKE_ALL_JOB, SKIP_FLAKE_CHECK_JOB, SKIP_WHEN_ATTESTED, ROUTE_HARNESS)
 SKIP_WHEN_CHECKED_BY = "skip_when_checked_by"
 HARNESS_INPUTS = "harness_inputs"
-GATE_KEYS = GATE_SWITCHES + PROOF_SWITCHES + (SKIP_PATHS, GATE_CACHE, SKIP_WHEN_CHECKED_BY, HARNESS_INPUTS)
+GATE_KEYS = GATE_SWITCHES + PROOF_SWITCHES + (SKIP_PATHS, GATE_CACHE, SKIP_WHEN_CHECKED_BY, HARNESS_INPUTS, SMALL_RUNS_ON)
 MAX_SKIP_PATHS = 32
 MAX_SKIP_PATH_LENGTH = 128
 SKIP_GLOB_CHAR_RE = re.compile(r"[A-Za-z0-9._*/-]")
@@ -221,6 +228,17 @@ def validate_runs_on(value, path):
         _fail(path, "runs_on", "`%s` is not an allowed runner label (%s): GitHub-hosted runners only, so a "
                                "pull request's code never reaches a self-hosted host"
               % (value, ", ".join(RUNS_ON_LABELS)))
+    return value
+
+
+def validate_small_runs_on(value, path):
+    where = "%s.%s" % (GATE_BLOCK, SMALL_RUNS_ON)
+    if not isinstance(value, str):
+        _fail(path, where, "must be a string")
+    if value not in SMALL_RUNS_ON_LABELS:
+        _fail(path, where, "`%s` is not an allowed label (%s): a GitHub-hosted runner only, whose jobs are cut at 15 "
+                           "minutes and run in an unprivileged container with no Docker, so only the gate's "
+                           "one-minute jobs may use it" % (value, ", ".join(SMALL_RUNS_ON_LABELS)))
     return value
 
 
@@ -376,12 +394,14 @@ def validate_gate_switches(block, path):
         if key in block and type(block[key]) is not bool:
             _fail(path, "%s.%s" % (GATE_BLOCK, key), "must be `true` or `false`")
     globs = validate_skip_paths(block[SKIP_PATHS], path) if SKIP_PATHS in block else ()
+    small = validate_small_runs_on(block[SMALL_RUNS_ON], path) if SMALL_RUNS_ON in block else None
     return dict({key: block.get(key, False) for key in GATE_SWITCHES + PROOF_SWITCHES},
-                **{SKIP_PATHS: globs, GATE_CACHE: (), SKIP_WHEN_CHECKED_BY: None, HARNESS_INPUTS: ()})
+                **{SKIP_PATHS: globs, GATE_CACHE: (), SKIP_WHEN_CHECKED_BY: None, HARNESS_INPUTS: (), SMALL_RUNS_ON: small})
 
 
 DEFAULT_GATE_SWITCHES = dict(dict.fromkeys(GATE_SWITCHES + PROOF_SWITCHES, False),
-                             **{SKIP_PATHS: (), GATE_CACHE: (), SKIP_WHEN_CHECKED_BY: None, HARNESS_INPUTS: ()})
+                             **{SKIP_PATHS: (), GATE_CACHE: (), SKIP_WHEN_CHECKED_BY: None, HARNESS_INPUTS: (),
+                                SMALL_RUNS_ON: None})
 
 
 def verdict_rendered(config):
@@ -511,6 +531,20 @@ def runs_on_lines(config):
     return ("runs-on: " + config["runs_on"],)
 
 
+def small_runs_on_lines(config):
+    """The runner line of a one-minute job that already carries its own timeout: gate.small_runs_on or `runs_on`."""
+    label = config["gate"][SMALL_RUNS_ON]
+    return ("runs-on: " + label,) if label else runs_on_lines(config)
+
+
+def small_job_lines(config):
+    """The runner of a one-minute job with no timeout of its own: with gate.small_runs_on it also gets one, under
+    the runner's 15 minutes; without it, `runs_on` alone, the bytes of a project that sets nothing."""
+    if not config["gate"][SMALL_RUNS_ON]:
+        return runs_on_lines(config)
+    return small_runs_on_lines(config) + ("timeout-minutes: %d" % SMALL_JOB_TIMEOUT_MINUTES,)
+
+
 def _packages_permissions(config):
     """The one widening gate.yml allows: `packages: read`, on the job whose step holds `packages_token`.
     A job-level block replaces the workflow's, so `contents: read` is repeated."""
@@ -581,7 +615,7 @@ def gate_aggregate_lines(config):
             "          exit 1", "        fi")
     needs = "  needs: [gate-shard, decide]" if decided else "  needs: gate-shard"
     return head + ("gate:", "  name: make all", needs, "  if: ${{ always() }}",
-                   "  " + runs_on_lines(config)[0], "  steps:", "    - name: Every shard passed") + env + run
+                   *("  " + line for line in small_job_lines(config)), "  steps:", "    - name: Every shard passed") + env + run
 
 
 # The flake check job never holds the packages token (gate.yml), so a toolchain that installs private packages

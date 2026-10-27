@@ -246,7 +246,7 @@ def decide_job_lines(config):
     condition = _decide_if(config)
     if condition:
         lines.append("  if: " + condition)
-    lines += ["  " + _gate.runs_on_lines(config)[0],
+    lines += ["  " + _gate.small_runs_on_lines(config)[0],
               "  timeout-minutes: %d" % DECISION_TIMEOUT_MINUTES,
               "  # A job's permissions replace the workflow's: each read below only with the switch that needs it.",
               "  permissions:"]
@@ -370,7 +370,7 @@ def tested_tree_job_lines(config):
             "  name: " + RECORDER_NAME,
             "  needs: " + needs,
             "  if: " + record_if(config),
-            "  " + _gate.runs_on_lines(config)[0],
+            "  " + _gate.small_runs_on_lines(config)[0],
             "  timeout-minutes: %d" % RECORDER_TIMEOUT_MINUTES,
             "  continue-on-error: true",
             "  steps:",

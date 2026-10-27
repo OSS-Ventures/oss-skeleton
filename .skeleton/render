@@ -58,14 +58,16 @@ no key anywhere that this header does not list:
                "skip_flake_check_job": <bool>, "route_harness": <bool>,
                "skip_when_checked_by": {"app_id": <int>, "check": "<name>"},
                "skip_when_attested": <bool>,
-               "harness_inputs": ["<glob>", ...]}   optional
+               "harness_inputs": ["<glob>", ...],
+               "small_runs_on": "ubuntu-slim"}      optional
       "preview": {...}                         optional
       "action_pins": {...}                     optional
       "docs_check": {...}                      optional
       "features": {...}                        optional
     }
 
-`runs_on` is the runner label of every job of gate.yml, one of RUNS_ON_LABELS
+`runs_on` is the runner label of every job of gate.yml but the few small ones `gate.small_runs_on` may
+move (below), one of RUNS_ON_LABELS
 and nothing else — GitHub-hosted labels only, so a pull request's code never
 reaches a self-hosted host; absent means DEFAULT_RUNS_ON. `shards` splits the
 `make all` job into a matrix of legs, one per shard (at most MAX_SHARDS), each running its own
@@ -123,7 +125,11 @@ and `check`, a check run's name (CHECK_NAME_RE, no trailing space);
 `route_harness`, `skip_when_checked_by` or `skip_when_attested` reads it.
 `skip_when_attested` needs `skip_draft_gate`, and `skip_make_all_job` is
 refused beside `shards`, `skip_paths` or `cache`, which shape the job it never
-runs. `skip_tested_tree`, `skip_when_checked_by` or `skip_when_attested`
+runs. `small_runs_on` is a string, exactly one of SMALL_RUNS_ON_LABELS (`ubuntu-slim`: one CPU, a
+15-minute job limit, an unprivileged container with no Docker, no PyYAML), absent by default: it moves only
+`decide`, `action-pins`, the `tested-tree` recorder and, with `shards`, the aggregator to that runner, with a
+timeout of SMALL_JOB_TIMEOUT_MINUTES where they had none; `harness`, the `make all` job and `flake-check` stay
+on `runs_on`, which never accepts it. `skip_tested_tree`, `skip_when_checked_by` or `skip_when_attested`
 renders the `decide` job, `gate decision`, never a required check: every job it
 may skip `needs` it, and opens its `if` with `always()`, so a decision that
 failed, was skipped or was cancelled runs everything, and only an output of
@@ -313,7 +319,9 @@ under ROUTE_RUN_IF with `route_harness`; nothing otherwise.
 `harness-docs`: last in the harness job, with `route_harness` `make
 harness-docs` under ROUTE_DOCS_IF; nothing otherwise.
 
-`runs-on`: `runs-on: <label>`, one line, in every job of gate.yml.
+`runs-on`: `runs-on: <label>`, one line, in the harness job and the job that runs `make all`.
+`pins-runs-on`: the action pins job's runner: `runs-on: <label>`, and with `small_runs_on` also
+`timeout-minutes: 10` (SMALL_JOB_TIMEOUT_MINUTES), the runner's own limit being 15 minutes.
 `pull-request-types`: under `pull_request:`, with `skip_draft_gate` the line
 `types: [opened, synchronize, reopened, ready_for_review]`; nothing otherwise.
 `gate-concurrency`: at the workflow's top level, with
@@ -856,7 +864,7 @@ def _build_slots():
     slots["toolchain-flake"] = lambda c: toolchain_lines(c, "gate", token=False)
     # The make all job's own steps take its condition, readiness and, with skip_paths, the decision's.
     slots["toolchain-gate"] = gate_toolchain_lines
-    slots.update({"runs-on": GATE.runs_on_lines, "gate-head": GATE.gate_head_lines,
+    slots.update({"runs-on": GATE.runs_on_lines, "pins-runs-on": GATE.small_job_lines, "gate-head": GATE.gate_head_lines,
                   "gate-run": GATE.gate_run_lines, "gate-aggregate": GATE.gate_aggregate_lines,
                   "flake-packages-skip": GATE.flake_packages_skip_lines,
                   "gate-concurrency": GATE.gate_concurrency_lines, "pull-request-types": GATE.pull_request_types_lines,
