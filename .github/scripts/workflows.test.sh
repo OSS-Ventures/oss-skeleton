@@ -45,12 +45,17 @@ RUNNERS = {"ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04-arm"}
 SMALL_RUNS_ON = "small_runs_on"
 SMALL_RUNNER = "ubuntu-slim"
 SMALL_TIMEOUT_MAX = 15
+# gate.timeouts: a timeout-minutes on the harness, the make all job (each leg) and the action pins job, each only as
+# the project sets it (an integer from 1 to 360); the flake check, the decision and the recorder never take one of it.
+TIMEOUTS = "timeouts"
+MAX_TIMEOUT = 360
+P_TIMEOUT = "the harness, make all or action pins job carries a timeout-minutes other than exactly gate.timeouts' (an integer from 1 to 360), or a job it does not name does"
 P_SMALL_RUNNER = "a one-minute job is not on the gate.small_runs_on runner with a timeout of at most 15 minutes, or another job is"
 UNSHARDED_JOBS = {"harness", "gate", "action-pins", "flake-check"}
 SHARDED_JOBS = {"harness", "gate-shard", "gate", "action-pins", "flake-check"}
 # The flake check: pull requests only, never required, one job whatever the shards (no matrix, no needs),
 # no token, the changed tests re-run last under its own readiness step (docs/pipeline.md § Gate).
-FLAKE_JOB_KEYS = {"name", "if", "runs-on", "steps", "timeout-minutes"}
+FLAKE_JOB_KEYS = {"name", "if", "runs-on", "steps"}
 FLAKE_IF = "github.event_name == 'pull_request'"
 FLAKE_READY_BRANCH = 'if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then'
 # A project whose toolchain installs private packages: the flake check, which never holds the token, skips.
@@ -473,7 +478,31 @@ def switches_of(data):
                    CACHE: tuple(cache) if isinstance(cache, list) else (),
                    HARNESS_INPUTS: tuple(inputs) if isinstance(inputs, list) else (),
                    SKIP_WHEN_CHECKED_BY: checked if isinstance(checked, dict) else None,
-                   SMALL_RUNS_ON: block.get(SMALL_RUNS_ON) if isinstance(block.get(SMALL_RUNS_ON), str) else None})
+                   SMALL_RUNS_ON: block.get(SMALL_RUNS_ON) if isinstance(block.get(SMALL_RUNS_ON), str) else None,
+                   TIMEOUTS: dict(block[TIMEOUTS]) if isinstance(block.get(TIMEOUTS), dict) else {}})
+
+def timeout_problems(jobs, switches, leg_name):
+    """The timeout-minutes of the three jobs gate.timeouts names: exactly the project's integer when it sets one, and
+    absent when it does not (the action pins job, with the small runner and no key, has the small-job rule's own)."""
+    asked = switches.get(TIMEOUTS) or {}
+    small = switches.get(SMALL_RUNS_ON) == SMALL_RUNNER
+    for job_id, key in (("harness", "harness"), (leg_name, "make_all"), ("action-pins", "action_pins")):
+        job = jobs.get(job_id)
+        if not isinstance(job, dict):
+            continue
+        want = asked.get(key)
+        if type(want) is not int or not 1 <= want <= MAX_TIMEOUT:
+            want = None
+        if key == "action_pins" and small and want is None:
+            continue
+        got = job.get("timeout-minutes")
+        if (want is None and "timeout-minutes" in job) or (want is not None and not (type(got) is int and got == want)):
+            return [P_TIMEOUT]
+    # The shard aggregator is named by no key: it takes a timeout only on the small runner, whose own rule pins it.
+    aggregator = jobs.get("gate") if leg_name != "gate" else None
+    if isinstance(aggregator, dict) and not small and "timeout-minutes" in aggregator:
+        return [P_TIMEOUT]
+    return []
 
 def project_switches(root):
     """The `gate` switches of the project.json under `root` (switches_of)."""
@@ -729,6 +758,7 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
     if any(j.get("runs-on") != SMALL_RUNNER or type(j.get("timeout-minutes")) is not int
            or not 0 < j["timeout-minutes"] <= SMALL_TIMEOUT_MAX for j in small_jobs.values()):
         bad.append(P_SMALL_RUNNER)
+    bad.extend(timeout_problems(jobs, switches, "gate-shard" if sharded else "gate"))
     if not secret_names(wf) <= {"GITHUB_TOKEN"}:
         bad.append("a secret other than GITHUB_TOKEN is referenced")
     # The gate decision's two script steps hold the run's read-only token: decide_problems compares them whole.
@@ -1247,10 +1277,13 @@ check(not gate_problems(mutant("node5-off", *in_gate(uses_step("actions/setup-no
       'actions/setup-node v5 with package-manager-cache: "false" passes')
 check(not gate_problems(mutant("uv-off", *in_gate(uses_step("astral-sh/setup-uv", "v6.0.0", '        with:\n          enable-cache: "false"\n')))),
       'astral-sh/setup-uv with enable-cache: "false" passes')
-check(not gate_problems(mutant("harness-timeout", "    name: make harness\n", "    name: make harness\n    timeout-minutes: 30\n")),
-      "a harness job with a timeout-minutes passes")
-check(not gate_problems(mutant("flake-timeout", FLAKE_HEAD, FLAKE_HEAD + "    timeout-minutes: 30\n")),
-      "a flake check job with a timeout-minutes passes")
+check(not gate_problems(mutant("harness-timeout", "    name: make harness\n", "    name: make harness\n    timeout-minutes: 30\n"),
+                        switches={TIMEOUTS: {"harness": 30}}),
+      "a harness job with the timeout-minutes gate.timeouts.harness sets passes")
+check(bool(gate_problems(mutant("harness-timeout-unasked", "    name: make harness\n", "    name: make harness\n    timeout-minutes: 30\n"))),
+      "a harness job with a timeout-minutes no gate.timeouts key asks for is refused")
+check(bool(gate_problems(mutant("flake-timeout", FLAKE_HEAD, FLAKE_HEAD + "    timeout-minutes: 30\n"))),
+      "a flake check job with a timeout-minutes is refused")
 check(FLAKE_PACKAGES_SKIP not in GATE_TEXT and FLAKE_PACKAGES_SKIP not in GATE.read_text(),
       "no packages_token: the flake check's readiness carries no skip, so it runs (must remain allowed)")
 check("flake check" not in REQUIRED_NAMES and "flake-check" not in REQUIRED_JOBS,
@@ -1333,7 +1366,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["draft-skip-note", "pull-request-types", "schedule-trigger", "gate-concurrency", "decide-job", "harness-head", "runs-on", "harness-fetch-depth", "harness-tree", "harness-route", "harness-install-if", "harness-run-if", "harness-full", "harness-docs", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-ran", "gate-cache-save", "gate-aggregate", "flake-check-job", "pins-head", "pins-runs-on", "tested-tree-job"]
+SLOT_ORDER = ["draft-skip-note", "pull-request-types", "schedule-trigger", "gate-concurrency", "decide-job", "harness-head", "runs-on", "harness-timeout", "harness-fetch-depth", "harness-tree", "harness-route", "harness-install-if", "harness-run-if", "harness-full", "harness-docs", "gate-head", "runs-on", "gate-timeout", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-ran", "gate-cache-save", "gate-aggregate", "flake-check-job", "pins-head", "pins-runs-on", "tested-tree-job"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -1625,7 +1658,7 @@ for name, extra in (("continue-on-error", "    continue-on-error: ${{ matrix.sha
     check(any(P_JOB_MATRIX in pr for pr in bad), "shard profiles, the matrix read in the job's %s reports %r (%s)" % (name, P_JOB_MATRIX, "; ".join(bad) or "passed"))
 path = TMP / "p-job-timeout-plain.yml"
 path.write_text(PROFILED_TEXT.replace(LEG_HEAD, LEG_HEAD + "    timeout-minutes: 30\n", 1))
-bad = gate_problems(path, PROFILED_PINS, project=PROFILED)
+bad = gate_problems(path, PROFILED_PINS, {TIMEOUTS: {"make_all": 30}}, project=PROFILED)
 check(not bad, "…while a job-level key reading no matrix passes (must remain allowed; %s)" % ("; ".join(bad) or "ok"))
 
 # GitHub finds an expression's closing `}}` outside its single-quoted strings (`''` an escaped quote): a quoted
@@ -2687,6 +2720,83 @@ for shape in SMALL_TEXT:
     check(bool(small_mutant(shape, "foreign key", "action-pins", "runs-on: " + SMALL_RUNNER, "runs-on: " + SMALL_RUNNER,
                             switches={SKIP_TESTED_TREE: True, SMALL_RUNS_ON: "ubuntu-latest"})),
           "small_runs_on, %s: a key naming another runner is no ask for the small runner" % shape)
+
+print("gate.timeouts: a timeout-minutes on the harness, the make all job and the action pins job, as the project sets it")
+TIMEOUT_ASKED = {"harness": 40, "make_all": 90, "action_pins": 45}
+TIMEOUT_SHAPES = (("unsharded", None, False, TIMEOUT_ASKED), ("sharded", SHARDED["shards"], False, TIMEOUT_ASKED),
+                  ("sharded with the small runner", SHARDED["shards"], True, dict(TIMEOUT_ASKED, action_pins=12)))
+TIMEOUT_TEXT = {}
+for shape, shards, small, asked in TIMEOUT_SHAPES:
+    cfg = json.loads(NODE_FIXTURE.read_text())
+    sw = dict({SKIP_TESTED_TREE: True, TIMEOUTS: asked}, **({SMALL_RUNS_ON: SMALL_RUNNER} if small else {}))
+    cfg["gate"] = dict(sw)
+    if shards:
+        cfg["shards"] = shards
+    path = TMP / ("timeouts-%s.json" % re.sub(r"\W+", "-", shape))
+    path.write_text(json.dumps(cfg))
+    res, rendered = render("timeouts-" + re.sub(r"\W+", "-", shape), path)
+    pins = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"]) for st in cfg["toolchain"]["profiles"]["base"] if "uses" in st}
+    problems = gate_problems(rendered, pins, sw) if res.returncode == 0 else [res.stderr.strip()]
+    check(not problems, "gate.timeouts, %s: the render passes the structural check (%s)" % (shape, "; ".join(problems) or "ok"))
+    if res.returncode != 0:
+        continue
+    TIMEOUT_TEXT[shape] = (rendered.read_text(), pins, sw, "gate-shard" if shards else "gate")
+    timed = {n: j.get("timeout-minutes") for n, j in jobs_of(load(rendered)).items() if "timeout-minutes" in j}
+    leg = "gate-shard" if shards else "gate"
+    want = {"decide": 5, "tested-tree": 5, "harness": 40, leg: 90, "action-pins": asked["action_pins"]}
+    want.update({"gate": 10} if shards and small else {})
+    check(timed == want, "gate.timeouts, %s: exactly %s carry a timeout-minutes (got %s)" % (shape, sorted(want.items()), sorted(timed.items())))
+
+def timeout_mutant(shape, name, job, old, new, switches=None, keep_job_name=True):
+    text, pins, sw, _ = TIMEOUT_TEXT[shape]
+    start, end = job_block(text, job)
+    block = text[start:end]
+    assert old in block, (shape, name, job, old)
+    out = TMP / ("timeouts-mut-%s.yml" % re.sub(r"\W+", "-", shape + name + job))
+    out.write_text(text[:start] + block.replace(old, new, 1) + text[end:])
+    return gate_problems(out, pins, sw if switches is None else switches)
+
+for shape, text_info in TIMEOUT_TEXT.items():
+    text, pins, sw, leg = text_info
+    asked = sw[TIMEOUTS]
+    for job, key in (("harness", "harness"), (leg, "make_all"), ("action-pins", "action_pins")):
+        line = "timeout-minutes: %d" % asked[key]
+        for label, new in (("a value over 360", "timeout-minutes: 361"), ("a string", 'timeout-minutes: "%d"' % asked[key]),
+                           ("true", "timeout-minutes: true"), ("another value", "timeout-minutes: %d" % (asked[key] + 1)),
+                           ("an expression", "timeout-minutes: ${{ matrix.shard && 5 || 60 }}")):
+            check(bool(timeout_mutant(shape, label, job, line, new)), "gate.timeouts, %s: the %s job with %s is refused" % (shape, job, label))
+        check(bool(timeout_mutant(shape, "missing", job, "    " + line + "\n", "")),
+              "gate.timeouts, %s: the %s job without its timeout-minutes while the key is set is refused" % (shape, job))
+        only_others = dict(sw, **{TIMEOUTS: {k: v for k, v in asked.items() if k != key}})
+        if not (key == "action_pins" and sw.get(SMALL_RUNS_ON)):  # the small runner's own rule takes a timeout there
+            check(bool(timeout_mutant(shape, "unnamed", job, line, line, switches=only_others)),
+                  "gate.timeouts, %s: the %s job with a timeout-minutes its own key does not ask for is refused" % (shape, job))
+    check(bool(timeout_mutant(shape, "absent key", "harness", "timeout-minutes: 40", "timeout-minutes: 40", switches=dict(sw, **{TIMEOUTS: {}}))),
+          "gate.timeouts, %s: every timeout-minutes with no gate.timeouts key is refused" % shape)
+    flake = "\n    name: flake check\n"
+    check(bool(timeout_mutant(shape, "extra", "flake-check", flake, flake + "    timeout-minutes: 30\n")),
+          "gate.timeouts, %s: a timeout-minutes of 30 on the flake-check job is refused" % shape)
+    if leg == "gate-shard" and not sw.get(SMALL_RUNS_ON):  # the aggregator: no key names it, the small runner's rule is not in play
+        check(bool(timeout_mutant(shape, "aggregator", "gate", "    name: make all\n", "    name: make all\n    timeout-minutes: 30\n")),
+              "gate.timeouts, %s: a timeout-minutes on the shard aggregator, which no key names, is refused" % shape)
+    for job in ("decide", "tested-tree"):
+        check(bool(timeout_mutant(shape, "other", job, "    timeout-minutes: 5\n", "    timeout-minutes: 30\n")),
+              "gate.timeouts, %s: a timeout-minutes of 30 on the %s job, which has its own 5, is refused" % (shape, job))
+    for key, limit in (("harness", 360), ("make_all", 1)):
+        job = "harness" if key == "harness" else leg
+        check(not timeout_mutant(shape, "edge" + key, job, "timeout-minutes: %d" % asked[key], "timeout-minutes: %d" % limit,
+                                 switches=dict(sw, **{TIMEOUTS: dict(asked, **{key: limit})})),
+              "gate.timeouts, %s: the %s job at %d minutes with the key at %d remains allowed" % (shape, job, limit, limit))
+    check(bool(timeout_mutant(shape, "over", "harness", "timeout-minutes: 40", "timeout-minutes: 361",
+                              switches=dict(sw, **{TIMEOUTS: dict(asked, harness=361)}))),
+          "gate.timeouts, %s: 361 minutes is refused even when the key says it" % shape)
+small_shape = "sharded with the small runner"
+check(bool(timeout_mutant(small_shape, "slim 16", "action-pins", "timeout-minutes: 12", "timeout-minutes: 16",
+                          switches=dict(TIMEOUT_TEXT[small_shape][2], **{TIMEOUTS: dict(TIMEOUT_ASKED, action_pins=16)}))),
+      "gate.timeouts, with the small runner: an action pins timeout of 16 is refused")
+check(not timeout_mutant(small_shape, "slim 15", "action-pins", "timeout-minutes: 12", "timeout-minutes: 15",
+                         switches=dict(TIMEOUT_TEXT[small_shape][2], **{TIMEOUTS: dict(TIMEOUT_ASKED, action_pins=15)})),
+      "gate.timeouts, with the small runner: an action pins timeout of exactly 15 remains allowed")
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

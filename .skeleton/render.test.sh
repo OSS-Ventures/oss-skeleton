@@ -61,7 +61,7 @@ done
 # whole job (decide-job, tested-tree-job, flake-check-job) needs a job's place to go.
 PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree gate-tested-tree-shards gate-tested-noop gate-verdict-app
                gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards gate-proofs-noop
-               gate-small-runs-on gate-small-runs-on-shards"
+               gate-small-runs-on gate-small-runs-on-shards gate-timeouts gate-timeouts-shards"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config through the proof fixture" '[ "$rc" -eq 0 ]'
@@ -83,6 +83,17 @@ check "small_runs_on with shards: decide, the aggregator, action-pins and tested
 slim_untimed() { awk '/^  [a-z-]+:$/ {job = $1} /^    runs-on: ubuntu-slim$/ {need[job] = 1} /^    timeout-minutes: [0-9]+$/ {if ($2 <= 15) ok[job] = 1} END {for (j in need) if (!(j in ok)) print j}' "$@"; }
 check "small_runs_on: every job of the small runner has a timeout of at most 15 minutes" \
     '[ -z "$(slim_untimed "$TMP/golden-gate-small-runs-on-shards/gate-proof.yml")" ] && [ -z "$(slim_untimed "$TMP/golden-gate-small-runs-on/gate-proof.yml")" ]'
+# gate.timeouts: a `timeout-minutes` on the harness, the make all job (each leg) and the action pins job as the project
+# set them, replacing the slim runner's 10 on the pins; the aggregator, the decision and the recorder keep their own.
+timeout_of() { awk '/^  [a-z-]+:$/ {job = $1} /^    timeout-minutes:/ {print job, $2}' "$1"; }
+TIMEOUT_SOLO=$(printf '%s\n' 'decide: 5' 'harness: 40' 'gate: 90' 'action-pins: 45' 'tested-tree: 5')
+TIMEOUT_SHARDED=$(printf '%s\n' 'decide: 5' 'harness: 40' 'gate-shard: 90' 'gate: 10' 'action-pins: 12' 'tested-tree: 5')
+check "gate.timeouts without shards: the harness, the gate job and action-pins carry the project's minutes, nothing else is changed" \
+    '[ "$(timeout_of "$TMP/golden-gate-timeouts/gate-proof.yml")" = "$TIMEOUT_SOLO" ]'
+check "gate.timeouts with shards and small_runs_on: the harness, every leg and action-pins carry the project's minutes, the aggregator keeps 10" \
+    '[ "$(timeout_of "$TMP/golden-gate-timeouts-shards/gate-proof.yml")" = "$TIMEOUT_SHARDED" ]'
+check "no gate.timeouts: no job of the proof goldens but the ones the small runner and the proof jobs time has a timeout" \
+    '! grep -rE "^    timeout-minutes:" "$TMP/golden-gate-proofs-off" "$TMP/golden-node" "$TMP/golden-gate-draft-all" "$TMP/golden-gate-route" >/dev/null'
 check "no small_runs_on: no job of the proof goldens names ubuntu-slim" \
     '! grep -rqF ubuntu-slim "$TMP/golden-gate-proofs-all" "$TMP/golden-gate-proofs-all-shards" "$TMP/golden-gate-proofs-off" "$TMP/golden-node"'
 TEMPLATES=$FX/templates-proof render_to "$FX/configs/node.json" "$TMP/proof-node"

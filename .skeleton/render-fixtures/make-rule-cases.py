@@ -844,6 +844,28 @@ for rule, label in (("latest", "ubuntu-latest"), ("pinned", "ubuntu-24.04"), ("c
 gt_add("small-runs-on-number", SR + ": must be a string", gt(small_runs_on=1), gt(small_runs_on="ubuntu-slim"))
 gt_add("small-runs-on-list", SR + ": must be a string", gt(small_runs_on=["ubuntu-slim"]), gt(small_runs_on="ubuntu-slim"))
 
+TO = "gate.timeouts"
+TO_RULE = ": must be an integer number of minutes from 1 to 360"
+gt_add("timeouts-not-object", TO + ": must be an object", gt(timeouts=["harness"]), gt(timeouts={}))
+gt_add("timeouts-null", TO + ": must be an object", gt(timeouts=None), gt(timeouts={}))
+gt_add("timeouts-unknown-key", TO + ": unknown key `flake_check`", gt(timeouts={"flake_check": 5}), gt(timeouts={"harness": 5}))
+gt_add("timeouts-zero", TO + ".harness" + TO_RULE, gt(timeouts={"harness": 0}), gt(timeouts={"harness": 1}))
+gt_add("timeouts-too-big", TO + ".make_all" + TO_RULE, gt(timeouts={"make_all": 361}), gt(timeouts={"make_all": 360}))
+gt_add("timeouts-negative", TO + ".action_pins" + TO_RULE, gt(timeouts={"action_pins": -1}), gt(timeouts={"action_pins": 1}))
+gt_add("timeouts-float", TO + ".harness" + TO_RULE, gt(timeouts={"harness": 30.0}), gt(timeouts={"harness": 30}))
+gt_add("timeouts-bool", TO + ".make_all" + TO_RULE, gt(timeouts={"make_all": True}), gt(timeouts={"make_all": 1}))
+gt_add("timeouts-string", TO + ".action_pins" + TO_RULE, gt(timeouts={"action_pins": "10"}), gt(timeouts={"action_pins": 10}))
+gt_add("timeouts-null-value", TO + ".harness" + TO_RULE, gt(timeouts={"harness": None}), gt(timeouts={}))
+gt_add("timeouts-list-value", TO + ".make_all" + TO_RULE, gt(timeouts={"make_all": [30]}), gt(timeouts={"make_all": 30}))
+gt_add("timeouts-all-three", TO + ".harness" + TO_RULE, gt(timeouts={"harness": 361, "make_all": 360, "action_pins": 1}),
+       gt(timeouts={"harness": 360, "make_all": 1, "action_pins": 360}))
+gt_add("timeouts-pins-over-slim", TO + ".action_pins: must be at most 15 with gate.small_runs_on",
+       gt(small_runs_on="ubuntu-slim", timeouts={"action_pins": 16}), gt(small_runs_on="ubuntu-slim", timeouts={"action_pins": 15}))
+gt_add("timeouts-pins-16-without-slim", TO + ".action_pins: must be at most 15 with gate.small_runs_on",
+       gt(small_runs_on="ubuntu-slim", timeouts={"action_pins": 16}), gt(timeouts={"action_pins": 16}))
+gt_add("timeouts-others-over-slim", TO + ".harness" + TO_RULE, gt(small_runs_on="ubuntu-slim", timeouts={"harness": 361}),
+       gt(small_runs_on="ubuntu-slim", timeouts={"harness": 360, "make_all": 360}))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"
