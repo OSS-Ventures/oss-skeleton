@@ -630,8 +630,9 @@ symlink, a gitlink, or a classifier that fails to run is `full`.
 verdict** (`python3 -I .github/scripts/harness-inputs list` prints it): every
 manifest entry of any kind; the `.github`, `.claude`, `.githooks`, `.codex`,
 `.agents` and `.skeleton` trees; `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`,
-`.maestro.yml` and `.gitmodules` at the root; any `*.py` at the root (a planted
-`json.py` shadows a module for the harness's non-isolated Python); a `Makefile`,
+`.maestro.yml` and `.gitmodules` at the root; any `*.py` at the root and any
+`<dir>/__init__.py` one level down (a planted `json.py` or `json/` shadows a module for
+the harness's non-isolated Python); a `Makefile`,
 `GNUmakefile`, `makefile` or `.gitattributes` at any depth (an eol rule rewrites
 every harness file); and any `*.mk`, `*.tf` or `*.tf.json`, since
 `allowlist-reach --check` reads every `*.tf`, nested repositories included. A path
