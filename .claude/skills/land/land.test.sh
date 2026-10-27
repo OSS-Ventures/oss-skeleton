@@ -96,8 +96,8 @@ check "SKILL.md has the heading Ready for review" grep -qxF "Ready for review" <
 check "SKILL.md quotes gh pr create --draft" grep -qF 'gh pr create --draft' "$SKILL"
 check "SKILL.md waits for the draft-era run of the last push before it marks ready" \
     grep -qF 'gh run list --workflow gate.yml --commit' "$SKILL"
-POST_LINE=$(grep -nF 'gate-attest post' "$SKILL" | head -1 | cut -d: -f1)
-READY_LINE=$(grep -nF 'gh pr ready' "$SKILL" | head -1 | cut -d: -f1)
+POST_LINE=$(grep -nF -m 1 'gate-attest post' "$SKILL" | cut -d: -f1)
+READY_LINE=$(grep -nF -m 1 'gh pr ready' "$SKILL" | cut -d: -f1)
 check "gate-attest post appears in SKILL.md" test -n "$POST_LINE"
 check "gate-attest post comes before gh pr ready, by line order" \
     bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" -lt "$2" ]' _ "$POST_LINE" "$READY_LINE"
