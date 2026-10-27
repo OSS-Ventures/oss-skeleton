@@ -71,8 +71,10 @@ check ".gitattributes at any depth, any case, is an input; a lookalike is not" \
     "input .gitattributes && input a/b/.gitattributes && input .GitAttributes && input src/.GITATTRIBUTES && allowed src/gitattributes && allowed src/.gitattributes.md && allowed src/x.gitattributes"
 check "a root-level *.py is an input; a nested one and a lookalike are not" \
     "input json.py && input YAML.PY && input setup.py && allowed src/json.py && allowed tools/x.py && allowed src/pythonic && allowed py && allowed x.pyc"
-check "list names .gitattributes and the root *.py" \
-    "out=\$(python3 -I \"\$IN\" list --root \"\$BASE\"); grep -q \$'^default\t\\*\\*/.gitattributes\$' <<<\"\$out\" && grep -q \$'^default\t\\*.py\$' <<<\"\$out\""
+check "a top-level package (<dir>/__init__.py, any case) is an input; a nested one and a lookalike are not" \
+    "input json/__init__.py && input YAML/__INIT__.PY && input pkg/__init__.py && allowed src/pkg/__init__.py && allowed a/b/c/__init__.py && allowed json/__init__.pyc && allowed json/x__init__.py && allowed json/init.py && allowed __init__.pyx"
+check "list names .gitattributes, the root *.py and */__init__.py" \
+    "out=\$(python3 -I \"\$IN\" list --root \"\$BASE\"); grep -q \$'^default\t\\*\\*/.gitattributes\$' <<<\"\$out\" && grep -q \$'^default\t\\*.py\$' <<<\"\$out\" && grep -q \$'^default\t\\*/__init__.py\$' <<<\"\$out\""
 
 # --- not inputs (must remain allowed) ---------------------------------------
 check "application code and a guide are not inputs" "allowed src/app.go && allowed docs/guide.md && allowed README.md"

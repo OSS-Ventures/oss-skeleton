@@ -15,8 +15,9 @@ An input is a path that
   - matches a manifest entry of any kind in <root>/.skeleton/manifest (render_features.matches: a trailing
     `/` is a prefix, anything else an fnmatch over the whole path);
   - is one of the fixed defaults: the .github, .claude, .githooks, .codex, .agents and .skeleton trees,
-    AGENTS.md, CLAUDE.md, GEMINI.md, .maestro.yml and .gitmodules at the root, any *.py at the root (a planted
-    json.py shadows a module for the harness's non-isolated Python), a Makefile, GNUmakefile, makefile or
+    AGENTS.md, CLAUDE.md, GEMINI.md, .maestro.yml and .gitmodules at the root, any *.py at the root and any
+    <dir>/__init__.py one level down (a planted json.py or json/ shadows a module for the harness's
+    non-isolated Python), a Makefile, GNUmakefile, makefile or
     .gitattributes at any depth (an eol rule rewrites every harness file), and any *.mk, *.tf or *.tf.json
     (allowlist-reach --check reads every *.tf);
   - matches gate.harness_inputs of <root>/.skeleton/project.json or an --extra glob, in the skip_paths
@@ -37,6 +38,7 @@ PREFIXES = (".github/", ".claude/", ".githooks/", ".codex/", ".agents/", ".skele
 ROOT_FILES = ("agents.md", "claude.md", "gemini.md", ".maestro.yml", ".gitmodules")
 BASENAMES = ("makefile", "gnumakefile", ".gitattributes")
 ROOT_SUFFIXES = (".py",)
+PACKAGE_INIT = "__init__.py"
 DOUBLE_STAR = "**"
 BAD_SEGMENTS = ("", ".", "..")
 SUFFIXES = (".mk", ".tf", ".tf.json")
@@ -151,6 +153,8 @@ def classify_path(path, manifest, globs):
             return "default suffix %s" % suffix
     if "/" not in low and low.endswith(ROOT_SUFFIXES):
         return "default root python module"
+    if low.count("/") == 1 and low.endswith("/" + PACKAGE_INIT):
+        return "default root python package"
     for source, glob, regex in globs:
         if regex.match(low):
             return "%s %s" % (source, glob)
@@ -182,7 +186,7 @@ def command_list(root, extra):
     globs = build_globs(root, extra)
     rows = [("manifest", p) for p in manifest]
     rows += [("default", p) for p in PREFIXES + ROOT_FILES]
-    rows += [("default", "*" + s) for s in ROOT_SUFFIXES]
+    rows += [("default", "*" + s) for s in ROOT_SUFFIXES] + [("default", "*/" + PACKAGE_INIT)]
     rows += [("default", "**/" + b) for b in BASENAMES] + [("default", "**/*" + s) for s in SUFFIXES]
     rows += [(source, glob) for source, glob, _ in globs]
     for source, pattern in rows:
