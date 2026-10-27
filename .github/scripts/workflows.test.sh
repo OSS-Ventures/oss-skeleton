@@ -40,6 +40,12 @@ HAND_OFF_STEP = {"if": "steps.targets.outputs.filled == 'true'", "name": "Leave 
                  "run": 'echo "SKELETON_HARNESS_JOB=1" >> "$GITHUB_ENV"'}
 READ_VERIFIER = "bash .github/scripts/verify-action-pins.sh --require-resolution"
 RUNNERS = {"ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04", "ubuntu-24.04-arm"}
+# gate.small_runs_on: the one runner of the gate's one-minute jobs alone. It has no Docker and cuts a job at 15
+# minutes, so it never joins RUNNERS: the harness, the make all job and the flake check stay on the project's runner.
+SMALL_RUNS_ON = "small_runs_on"
+SMALL_RUNNER = "ubuntu-slim"
+SMALL_TIMEOUT_MAX = 15
+P_SMALL_RUNNER = "a one-minute job is not on the gate.small_runs_on runner with a timeout of at most 15 minutes, or another job is"
 UNSHARDED_JOBS = {"harness", "gate", "action-pins", "flake-check"}
 SHARDED_JOBS = {"harness", "gate-shard", "gate", "action-pins", "flake-check"}
 # The flake check: pull requests only, never required, one job whatever the shards (no matrix, no needs),
@@ -466,7 +472,8 @@ def switches_of(data):
                 **{SKIP_PATHS: tuple(globs) if isinstance(globs, list) else (),
                    CACHE: tuple(cache) if isinstance(cache, list) else (),
                    HARNESS_INPUTS: tuple(inputs) if isinstance(inputs, list) else (),
-                   SKIP_WHEN_CHECKED_BY: checked if isinstance(checked, dict) else None})
+                   SKIP_WHEN_CHECKED_BY: checked if isinstance(checked, dict) else None,
+                   SMALL_RUNS_ON: block.get(SMALL_RUNS_ON) if isinstance(block.get(SMALL_RUNS_ON), str) else None})
 
 def project_switches(root):
     """The `gate` switches of the project.json under `root` (switches_of)."""
@@ -711,9 +718,17 @@ def gate_problems(path, pin_tags=None, switches=None, project=None):
                          (SHARDED_JOBS - {"flake-check"}) | flake_job | proof_jobs):
         bad.append("jobs are not exactly the gate's jobs for its switches: harness, gate (and gate-shard), action-pins, flake-check, decide, tested-tree")
     bad.extend(required_surface_problems(wf, jobs, leg_name))
-    labels = {str((j or {}).get("runs-on")) for j in jobs.values()}
-    if len(labels) != 1 or not labels <= RUNNERS:
+    # The one-minute jobs (the decision, the action pins, the recorder, the shard aggregator) alone may take the
+    # small runner, and only when the project asks; every other job shares one label of RUNNERS.
+    small_on = switches.get(SMALL_RUNS_ON) == SMALL_RUNNER
+    small_ids = {"decide", "action-pins", "tested-tree"} | ({"gate"} if sharded else set())
+    small_jobs = {n: j or {} for n, j in jobs.items() if small_on and n in small_ids}
+    labels = {str((j or {}).get("runs-on")) for n, j in jobs.items() if n not in small_jobs}
+    if len(labels) > 1 or not labels <= RUNNERS:
         bad.append("the jobs do not all run on one GitHub-hosted runner label of ubuntu-latest, ubuntu-24.04, ubuntu-22.04 and ubuntu-24.04-arm")
+    if any(j.get("runs-on") != SMALL_RUNNER or type(j.get("timeout-minutes")) is not int
+           or not 0 < j["timeout-minutes"] <= SMALL_TIMEOUT_MAX for j in small_jobs.values()):
+        bad.append(P_SMALL_RUNNER)
     if not secret_names(wf) <= {"GITHUB_TOKEN"}:
         bad.append("a secret other than GITHUB_TOKEN is referenced")
     # The gate decision's two script steps hold the run's read-only token: decide_problems compares them whole.
@@ -1318,7 +1333,7 @@ for what, p in (("template", TEMPLATE), ("output", rendered), ("checked-in gate.
     first = p.read_text().split("\n", 1)[0] if p.exists() else "missing"
     check(first == banner, "the %s opens with its generated-file banner" % what)
 markers = [(i, l.strip()) for i, l in enumerate(TEMPLATE.read_text().split("\n")) if re.fullmatch(r" *# oss-skeleton:insert [a-z0-9-]+", l)]
-SLOT_ORDER = ["draft-skip-note", "pull-request-types", "schedule-trigger", "gate-concurrency", "decide-job", "harness-head", "runs-on", "harness-fetch-depth", "harness-tree", "harness-route", "harness-install-if", "harness-run-if", "harness-full", "harness-docs", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-ran", "gate-cache-save", "gate-aggregate", "flake-check-job", "pins-head", "runs-on", "tested-tree-job"]
+SLOT_ORDER = ["draft-skip-note", "pull-request-types", "schedule-trigger", "gate-concurrency", "decide-job", "harness-head", "runs-on", "harness-fetch-depth", "harness-tree", "harness-route", "harness-install-if", "harness-run-if", "harness-full", "harness-docs", "gate-head", "runs-on", "gate-fetch-depth", "gate-skip-paths", "gate-cache-restore", "toolchain-gate", "gate-run", "gate-ran", "gate-cache-save", "gate-aggregate", "flake-check-job", "pins-head", "pins-runs-on", "tested-tree-job"]
 check([m.rsplit(" ", 1)[1] for _, m in markers] == SLOT_ORDER,
       "the template holds exactly the slots %s, in that order" % ", ".join(SLOT_ORDER))
 tlines = TEMPLATE.read_text().split("\n")
@@ -2611,6 +2626,67 @@ for shape in ("unsharded", "sharded"):
                            ("save pinned by tag alone", "actions/cache/save@" + CACHE_SHA + " # " + CACHE_TAG, "actions/cache/save@" + CACHE_TAG)):
         res = verify_pins(text.replace(old, new, 1), re.sub(r"\W+", "-", shape + " " + name))
         check(res.returncode != 0, "gate.cache, %s: the verifier refuses a %s (exit %d)" % (shape, name, res.returncode))
+
+print("gate.small_runs_on: the one-minute jobs on the small runner, every other job refused on it")
+SMALL_JOBS = {"unsharded": ("decide", "action-pins", "tested-tree"), "sharded": ("decide", "action-pins", "tested-tree", "gate")}
+SMALL_TEXT = {}
+for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
+    cfg = json.loads(NODE_FIXTURE.read_text())
+    small_sw = {SKIP_TESTED_TREE: True, SMALL_RUNS_ON: SMALL_RUNNER}
+    cfg["gate"] = dict(small_sw)
+    if shards:
+        cfg["shards"] = shards
+    path = TMP / ("small-%s.json" % shape)
+    path.write_text(json.dumps(cfg))
+    res, rendered = render("small-" + shape, path)
+    pins = {(str(st["uses"]).lower(), st["sha"]): str(st["tag"]) for st in cfg["toolchain"]["profiles"]["base"] if "uses" in st}
+    problems = gate_problems(rendered, pins, small_sw) if res.returncode == 0 else [res.stderr.strip()]
+    check(not problems, "small_runs_on, %s: the render passes the structural check (%s)" % (shape, "; ".join(problems) or "ok"))
+    if res.returncode != 0:
+        continue
+    text = rendered.read_text()
+    SMALL_TEXT[shape] = (text, pins, small_sw)
+    on_small = {n for n, j in jobs_of(load(rendered)).items() if j.get("runs-on") == SMALL_RUNNER}
+    check(on_small == set(SMALL_JOBS[shape]), "small_runs_on, %s: exactly %s are on %s (got %s)" % (shape, sorted(SMALL_JOBS[shape]), SMALL_RUNNER, sorted(on_small)))
+    check(bool(gate_problems(rendered, pins, {SKIP_TESTED_TREE: True})),
+          "small_runs_on, %s: the same file is refused for a project that does not ask for it" % shape)
+
+def job_block(text, job):
+    """(start, end) of a job's lines in a rendered gate.yml."""
+    start = text.index("\n  %s:\n" % job) + 1
+    nxt = re.search(r"\n  [a-z-]+:\n|\n# ", text[start + 1:])
+    return start, (start + 1 + nxt.start()) if nxt else len(text)
+
+def small_mutant(shape, name, job, old, new, switches=None):
+    text, pins, sw = SMALL_TEXT[shape]
+    start, end = job_block(text, job)
+    block = text[start:end]
+    assert old in block, (shape, name, job)
+    out = TMP / ("small-mut-%s.yml" % re.sub(r"\W+", "-", shape + name))
+    out.write_text(text[:start] + block.replace(old, new, 1) + text[end:])
+    return gate_problems(out, pins, sw if switches is None else switches)
+
+for shape in SMALL_TEXT:
+    heavy = ("harness", "gate-shard" if shape == "sharded" else "gate", "flake-check")
+    for job in heavy:
+        check(bool(small_mutant(shape, "slim on " + job, job, "runs-on: ubuntu-latest", "runs-on: " + SMALL_RUNNER)),
+              "small_runs_on, %s: the %s job on %s is refused" % (shape, job, SMALL_RUNNER))
+    for job in SMALL_JOBS[shape]:
+        check(bool(small_mutant(shape, "latest on " + job, job, "runs-on: " + SMALL_RUNNER, "runs-on: ubuntu-latest")),
+              "small_runs_on, %s: the key set and the %s job still on ubuntu-latest is refused" % (shape, job))
+    for job in ("action-pins",) + (("gate",) if shape == "sharded" else ()):
+        check(bool(small_mutant(shape, "long " + job, job, "timeout-minutes: 10", "timeout-minutes: 16")),
+              "small_runs_on, %s: the %s job with a timeout over 15 minutes is refused" % (shape, job))
+        check(bool(small_mutant(shape, "no timeout " + job, job, "    timeout-minutes: 10\n", "")),
+              "small_runs_on, %s: the %s job on the small runner with no timeout is refused" % (shape, job))
+        check(not small_mutant(shape, "timeout 15 " + job, job, "timeout-minutes: 10", "timeout-minutes: 15"),
+              "small_runs_on, %s: the %s job with a timeout of exactly 15 minutes remains allowed" % (shape, job))
+    check(bool(small_mutant(shape, "slim without the key", "action-pins", "runs-on: " + SMALL_RUNNER, "runs-on: " + SMALL_RUNNER,
+                            switches={SKIP_TESTED_TREE: True})),
+          "small_runs_on, %s: a small runner with no key in project.json is refused" % shape)
+    check(bool(small_mutant(shape, "foreign key", "action-pins", "runs-on: " + SMALL_RUNNER, "runs-on: " + SMALL_RUNNER,
+                            switches={SKIP_TESTED_TREE: True, SMALL_RUNS_ON: "ubuntu-latest"})),
+          "small_runs_on, %s: a key naming another runner is no ask for the small runner" % shape)
 
 print("\n  %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

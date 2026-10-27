@@ -80,7 +80,7 @@ described in its own rows below the profiles.
 | Key | Type | Required | Renders into | Meaning |
 | --- | ---- | -------- | ------------ | ------- |
 | `version` | integer, `3` | yes | nothing | `SCHEMA_VERSION`; a v1 or v2 file is migrated by the sync (§ Earlier schemas, migrated), any other value is refused |
-| `runs_on` | string | no | every job's `runs-on:` of `gate.yml` | one of `RUNS_ON_LABELS` (`ubuntu-latest`, `ubuntu-24.04`, `ubuntu-22.04`, `ubuntu-24.04-arm`) and nothing else: GitHub-hosted labels only, so a pull request's code never reaches a self-hosted host. Absent, `DEFAULT_RUNS_ON` (`ubuntu-latest`) |
+| `runs_on` | string | no | every job's `runs-on:` of `gate.yml`, but the small jobs `gate.small_runs_on` may move | one of `RUNS_ON_LABELS` (`ubuntu-latest`, `ubuntu-24.04`, `ubuntu-22.04`, `ubuntu-24.04-arm`) and nothing else: GitHub-hosted labels only, so a pull request's code never reaches a self-hosted host. Absent, `DEFAULT_RUNS_ON` (`ubuntu-latest`) |
 | `shards` | list of objects | no | `gate.yml`'s `gate-shard` matrix | one matrix leg per shard, at least one and at most `MAX_SHARDS`; absent, the one `gate` job runs `make all`. § Runners and shards |
 | `shards[].name` | string | yes | the leg's name and `matrix.shard` | matches `SHARD_NAME_RE`, unique among the shards |
 | `shards[].targets` | list of strings | yes | the leg's `SKELETON_GATE_TARGETS` | at least one plain make target name (`TARGET_RE`), never `all`, and no target in two places, within a shard or across them |
@@ -96,6 +96,7 @@ described in its own rows below the profiles.
 | `gate.skip_tested_tree` | boolean | no, default `false` | the `gate decision` job's push half, the `tested tree` job, a `schedule` trigger, and the `always()` condition of the `make harness`, `make all` and `action pins` jobs | a push to the default branch whose tree a pull request run already tested in full, or whose head an App check already proved, skips those jobs; the repository variable `SKELETON_SKIP_TESTED_TREE` says whether it skips at all, and is empty (shadow) until set by hand: § Skipping a tree already tested on main |
 | `gate.skip_make_all_job` | boolean | no, default `false` | the `make all` job (the `gate` job, or each `gate-shard` leg) as `if: ${{ false }}` | the job stays and reports `skipped`, which a required check reads as passing, for a project that runs `make all` outside GitHub Actions. Refused beside `shards`, a non-empty `gate.skip_paths` and a non-empty `gate.cache`: § Jobs a project does not run in CI |
 | `gate.skip_flake_check_job` | boolean | no, default `false` | nothing: the `flake check` job is omitted | the job is not rendered at all, as it is never a required check: § Jobs a project does not run in CI |
+| `gate.small_runs_on` | string | no, default absent | `runs-on:` of the `gate decision`, `action pins`, `tested tree` and (with `shards`) aggregator jobs, and a `timeout-minutes` of 10 on the last two | exactly `ubuntu-slim`, which `runs_on` never accepts: GitHub's one-CPU runner at about a third of the price per minute, for jobs of about a minute that need only bash, git, gh, jq and python3. `make harness` (it runs `harness-linux`, which needs Docker), the `make all` job and `flake check` stay on `runs_on`. **Experimental:** the image, its 15-minute limit and its unprivileged container are read from GitHub's documentation, and the first run of a project that sets it is the one to watch. `close-done-issues.yml` is not rendered and stays on `ubuntu-latest` |
 | `gate.skip_when_checked_by` | object | no, default absent | the `gate decision` job's pull request half, with `checks: read` | **experimental.** a pull request head carrying a green check run of one GitHub App skips `make harness` and `make all`; exactly `app_id` and `check`, any other key refused: § Trusting a gate already run on the head |
 | `gate.skip_when_checked_by.app_id` | integer | yes, with the object | the verdict's `VERDICT_APP_ID` | the GitHub App's numeric id, from 1 to 2147483647 (`MAX_APP_ID`); never a boolean, a float, a string or the app's name |
 | `gate.skip_when_checked_by.check` | string | yes, with the object | the verdict's `VERDICT_APP_CHECK` | the name of the check run that app posts on a head: `CHECK_NAME_RE`, a letter or digit then letters, digits, spaces and `._/()-`, at most `MAX_CHECK_NAME_LENGTH` (100) characters, no trailing space |
@@ -1546,7 +1547,7 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   file it adopted. A shallow skeleton clone
   cannot prove a file is a skeleton copy, and says so.
 - **Schema v3 is one root, one runner label, one toolchain per leg.** The gate
-  is one list of steps on one GitHub-hosted label (`runs_on`); the only matrix
+  is one list of steps on one GitHub-hosted label (`runs_on`, but for the small jobs `gate.small_runs_on` moves); the only matrix
   is the shard split of `make all`, and every leg installs `base` and `gate`,
   plus its shard's own profile when it names one (§ A toolchain per shard). A
   project needing another matrix, a runner per shard, a self-hosted runner, or

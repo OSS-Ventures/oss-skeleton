@@ -143,7 +143,7 @@ jobs:
   action-pins:
     name: action pins
     # oss-skeleton:insert pins-head
-    # oss-skeleton:insert runs-on
+    # oss-skeleton:insert pins-runs-on
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
