@@ -469,3 +469,18 @@ gate-small-runs-on-empty	gate.small_runs_on: `` is not an allowed label (ubuntu-
 gate-small-runs-on-unknown	gate.small_runs_on: `ubuntu-slim-2` is not an allowed label (ubuntu-slim)
 gate-small-runs-on-number	gate.small_runs_on: must be a string
 gate-small-runs-on-list	gate.small_runs_on: must be a string
+gate-timeouts-not-object	gate.timeouts: must be an object
+gate-timeouts-null	gate.timeouts: must be an object
+gate-timeouts-unknown-key	gate.timeouts: unknown key `flake_check`
+gate-timeouts-zero	gate.timeouts.harness: must be an integer number of minutes from 1 to 360
+gate-timeouts-too-big	gate.timeouts.make_all: must be an integer number of minutes from 1 to 360
+gate-timeouts-negative	gate.timeouts.action_pins: must be an integer number of minutes from 1 to 360
+gate-timeouts-float	gate.timeouts.harness: must be an integer number of minutes from 1 to 360
+gate-timeouts-bool	gate.timeouts.make_all: must be an integer number of minutes from 1 to 360
+gate-timeouts-string	gate.timeouts.action_pins: must be an integer number of minutes from 1 to 360
+gate-timeouts-null-value	gate.timeouts.harness: must be an integer number of minutes from 1 to 360
+gate-timeouts-list-value	gate.timeouts.make_all: must be an integer number of minutes from 1 to 360
+gate-timeouts-all-three	gate.timeouts.harness: must be an integer number of minutes from 1 to 360
+gate-timeouts-pins-over-slim	gate.timeouts.action_pins: must be at most 15 with gate.small_runs_on
+gate-timeouts-pins-16-without-slim	gate.timeouts.action_pins: must be at most 15 with gate.small_runs_on
+gate-timeouts-others-over-slim	gate.timeouts.harness: must be an integer number of minutes from 1 to 360
