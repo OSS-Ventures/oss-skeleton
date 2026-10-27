@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Tests for .github/scripts/pr-workflows: which workflow files start a run for every push to a
+# pull request. Hermetic: each case copies the script into a throwaway checkout holding only the
+# fixture workflows, so the script finds its repo root there. No network.
+# Run: bash .github/scripts/pr-workflows.test.sh
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT=$HERE/pr-workflows
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAIL=0
+ok()  { echo "  ok   $1"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL $1"; FAIL=$((FAIL + 1)); }
+
+# fixture <dir>: a checkout with the script and no workflow yet.
+fixture() {
+    mkdir -p "$1/.github/scripts" "$1/.github/workflows"
+    cp "$SCRIPT" "$1/.github/scripts/pr-workflows" 2>/dev/null
+    chmod +x "$1/.github/scripts/pr-workflows" 2>/dev/null
+}
+# listed <label> <expected: yes|no> <on-block text> [default-branch]: one workflow `w.yml`, plus the
+# always-listed `ref.yml`, so an empty answer cannot pass for "not listed".
+listed() {
+    local label=$1 expect=$2 body=$3 branch=${4:-main} dir
+    dir=$(mktemp -d "$TMP/case.XXXXXX")
+    fixture "$dir"
+    printf 'name: ref\non: [pull_request]\njobs: {}\n' > "$dir/.github/workflows/ref.yml"
+    printf 'name: w\n%s\njobs: {}\n' "$body" > "$dir/.github/workflows/w.yml"
+    local out rc
+    out=$(python3 -I "$dir/.github/scripts/pr-workflows" "$branch" 2>"$dir/err"); rc=$?
+    if [ "$rc" -ne 0 ] || ! grep -qx 'ref.yml' <<<"$out"; then bad "$label (rc=$rc, reference file missing)"; return; fi
+    if grep -qx 'w.yml' <<<"$out"; then
+        [ "$expect" = yes ] && ok "$label" || bad "$label (listed, expected not)"
+    else
+        [ "$expect" = no ] && ok "$label" || bad "$label (not listed, expected listed)"
+    fi
+}
+
+echo "pr-workflows: what is listed"
+listed "gate.yml-like types with synchronize" yes 'on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]'
+listed "on: [pull_request]" yes 'on: [pull_request]'
+listed "on: pull_request (a string)" yes 'on: pull_request'
+listed "on: pull_request: with no mapping" yes 'on:
+  pull_request:'
+listed "no types at all" yes 'on:
+  pull_request:
+    branches: [main]'
+listed "types: [closed] only" no 'on:
+  pull_request:
+    types: [closed]'
+listed "types: [opened, labeled]" no 'on:
+  pull_request:
+    types: [opened, labeled]'
+listed "paths filter (near miss: the same workflow without paths is listed above)" no 'on:
+  pull_request:
+    paths: ["src/**"]'
+listed "paths-ignore filter" no 'on:
+  pull_request:
+    paths-ignore: ["docs/**"]'
+listed "branches: [main] when main is the default" yes 'on:
+  pull_request:
+    branches: [main]'
+listed "branches: [release] when main is the default" no 'on:
+  pull_request:
+    branches: [release]'
+listed "branches: [trunk] when trunk is the default" yes 'on:
+  pull_request:
+    branches: [trunk]' trunk
+listed "branches glob that matches the default" yes 'on:
+  pull_request:
+    branches: ["ma*"]'
+listed "branches-ignore: [main]" no 'on:
+  pull_request:
+    branches-ignore: [main]'
+listed "branches-ignore: [release] keeps the default" yes 'on:
+  pull_request:
+    branches-ignore: [release]'
+listed "push only" no 'on:
+  push:
+    branches: [main]'
+listed "workflow_run" no 'on:
+  workflow_run:
+    workflows: [gate]'
+listed "pull_request_target starts for every push too: listed" yes 'on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]'
+listed "pull_request_target with a paths filter is not listed (must stay out)" no 'on:
+  pull_request_target:
+    paths: ["src/**"]'
+listed "schedule" no 'on:
+  schedule:
+    - cron: "0 0 * * *"'
+listed "workflow_dispatch" no 'on: workflow_dispatch'
+listed "push and pull_request together" yes 'on:
+  push:
+  pull_request:'
+
+echo "pr-workflows: a bad file does not hide the others"
+dir=$(mktemp -d "$TMP/case.XXXXXX"); fixture "$dir"
+printf 'on: [pull_request]\njobs: {}\n' > "$dir/.github/workflows/good.yml"
+printf 'on: [pull_request\n  : : {\n' > "$dir/.github/workflows/broken.yml"
+out=$(python3 -I "$dir/.github/scripts/pr-workflows" main 2>"$dir/err"); rc=$?
+[ "$rc" -eq 0 ] && ok "a malformed file keeps exit 0" || bad "a malformed file gave exit $rc"
+[ "$out" = "good.yml" ] && ok "only the good file is listed" || bad "listing was: $out"
+grep -q 'broken.yml' "$dir/err" && ok "the malformed file is named on stderr" || bad "stderr: $(cat "$dir/err")"
+
+echo "pr-workflows: an empty list is exit 0"
+dir=$(mktemp -d "$TMP/case.XXXXXX"); fixture "$dir"
+printf 'on: push\njobs: {}\n' > "$dir/.github/workflows/p.yml"
+out=$(python3 -I "$dir/.github/scripts/pr-workflows" main 2>&1); rc=$?
+{ [ "$rc" -eq 0 ] && [ -z "$out" ]; } && ok "no pull_request workflow: empty, exit 0" || bad "rc=$rc out=$out"
+
+# undecidable <label> <on-block text> [default-branch]: exit 2 and a stderr line naming the file, never a list.
+undecidable() {
+    local label=$1 body=$2 branch=${3:-main} dir out rc
+    dir=$(mktemp -d "$TMP/case.XXXXXX")
+    fixture "$dir"
+    printf 'name: ref\non: [pull_request]\njobs: {}\n' > "$dir/.github/workflows/ref.yml"
+    printf 'name: w\n%s\njobs: {}\n' "$body" > "$dir/.github/workflows/w.yml"
+    out=$(python3 -I "$dir/.github/scripts/pr-workflows" "$branch" 2>"$dir/err"); rc=$?
+    if [ "$rc" -eq 2 ] && [ -z "$out" ] && grep -q 'w.yml' "$dir/err"; then ok "$label"; else bad "$label (rc=$rc out=$out)"; fi
+}
+
+echo "pr-workflows: GitHub's branch filter grammar"
+undecidable "an ordered negation in branches is undecidable, never read as a literal" 'on:
+  pull_request:
+    branches: ["**", "!main"]'
+undecidable "a + quantifier in branches is undecidable" 'on:
+  pull_request:
+    branches: ["release+"]'
+undecidable "a ? in branches-ignore is undecidable" 'on:
+  pull_request:
+    branches-ignore: ["rel?ase"]'
+listed "a * does not cross a slash: release* is not release/1" no 'on:
+  pull_request:
+    branches: ["release*"]' release/1
+listed "release/** matches release/1 (must stay listed)" yes 'on:
+  pull_request:
+    branches: ["release/**"]' release/1
+listed "** matches a slash branch (must stay listed)" yes 'on:
+  pull_request:
+    branches: ["**"]' release/1
+listed "a plain name with dots and dashes matches itself (must stay listed)" yes 'on:
+  pull_request:
+    branches: ["v1.2-x"]' v1.2-x
+
+echo "pr-workflows: the base branch argument"
+dir=$(mktemp -d "$TMP/case.XXXXXX"); fixture "$dir"
+printf 'on:\n  pull_request:\n    branches: [main]\n' > "$dir/.github/workflows/m.yml"
+for bad_arg in "" " " "main
+x" "ma in"; do
+    out=$(python3 -I "$dir/.github/scripts/pr-workflows" "$bad_arg" 2>"$dir/err"); rc=$?
+    if [ "$rc" -eq 2 ] && [ -z "$out" ] && grep -q 'not a branch name' "$dir/err"; then ok "a base argument that is not a branch name is undecidable: $(printf %q "$bad_arg")"
+    else bad "base argument $(printf %q "$bad_arg") gave rc=$rc out=$out"; fi
+done
+
+echo "pr-workflows: the default branch"
+dir=$(mktemp -d "$TMP/case.XXXXXX"); fixture "$dir"
+printf 'on:\n  pull_request:\n    branches: [main]\n' > "$dir/.github/workflows/m.yml"
+out=$(python3 -I "$dir/.github/scripts/pr-workflows" 2>&1); rc=$?
+{ [ "$rc" -eq 2 ] && grep -q 'base branch is unknown' <<<"$out"; } && ok "no argument and no origin/HEAD: undecidable, never a silent main" || bad "rc=$rc out=$out"
+out=$(python3 -I "$dir/.github/scripts/pr-workflows" main 2>&1); rc=$?
+{ [ "$rc" -eq 0 ] && [ "$out" = "m.yml" ]; } && ok "the base branch as an argument decides (must stay allowed)" || bad "rc=$rc out=$out"
+git -C "$dir" init -q -b trunk
+git -C "$dir" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m fixture
+git -C "$dir" update-ref refs/remotes/origin/trunk HEAD
+git -C "$dir" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+out=$(python3 -I "$dir/.github/scripts/pr-workflows" 2>&1); rc=$?
+{ [ "$rc" -eq 0 ] && [ -z "$out" ]; } && ok "origin/HEAD names trunk: branches [main] is not listed" || bad "rc=$rc out=$out"
+
+printf 'on:\n  pull_request:\n    branches: [trunk]\n' > "$dir/.github/workflows/t.yml"
+git -C "$dir" update-ref refs/heads/origin/trunk HEAD
+out=$(python3 -I "$dir/.github/scripts/pr-workflows" 2>&1); rc=$?
+{ [ "$rc" -eq 0 ] && [ "$out" = "t.yml" ]; } && ok "a local branch named origin/trunk does not shadow origin/HEAD" || bad "rc=$rc out=$out"
+
+echo "pr-workflows: PyYAML missing is exit 2, never an empty list"
+dir=$(mktemp -d "$TMP/case.XXXXXX"); fixture "$dir"
+printf 'on: [pull_request]\njobs: {}\n' > "$dir/.github/workflows/g.yml"
+out=$(PR_WORKFLOWS_NO_YAML=1 python3 -I "$dir/.github/scripts/pr-workflows" main 2>"$dir/err"); rc=$?
+[ "$rc" -eq 2 ] && ok "exit 2 (via the PR_WORKFLOWS_NO_YAML seam)" || bad "exit $rc"
+[ -z "$out" ] && ok "nothing on stdout" || bad "stdout: $out"
+grep -qx 'pr-workflows: PyYAML missing' "$dir/err" && ok "stderr says PyYAML missing" || bad "stderr: $(cat "$dir/err")"
+
+echo "pr-workflows: this repository"
+if [ -x "$SCRIPT" ]; then ok "the helper is executable"; else bad "the helper is executable"; fi
+out=$(python3 -I "$SCRIPT" 2>/dev/null)
+grep -qx 'gate.yml' <<<"$out" && ok "this repo's gate.yml is listed" || bad "gate.yml not listed: $out"
+
+echo
+echo "pr-workflows: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
