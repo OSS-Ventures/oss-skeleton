@@ -462,3 +462,10 @@ gate-harness-inputs-bad-char	gate.harness_inputs[0]: `{` is refused
 gate-harness-inputs-protected-is-allowed	gate.harness_inputs[0]: holds a `.` or `..` segment
 gate-harness-inputs-duplicate	gate.harness_inputs[1]: `infra/**` is already listed at gate.harness_inputs[0]
 gate-harness-inputs-too-many	gate.harness_inputs: holds 33 globs, more than the 32
+gate-small-runs-on-latest	gate.small_runs_on: `ubuntu-latest` is not an allowed label (ubuntu-slim)
+gate-small-runs-on-pinned	gate.small_runs_on: `ubuntu-24.04` is not an allowed label (ubuntu-slim)
+gate-small-runs-on-case	gate.small_runs_on: `Ubuntu-Slim` is not an allowed label (ubuntu-slim)
+gate-small-runs-on-empty	gate.small_runs_on: `` is not an allowed label (ubuntu-slim)
+gate-small-runs-on-unknown	gate.small_runs_on: `ubuntu-slim-2` is not an allowed label (ubuntu-slim)
+gate-small-runs-on-number	gate.small_runs_on: must be a string
+gate-small-runs-on-list	gate.small_runs_on: must be a string

@@ -49,7 +49,7 @@ jobs:
   action-pins:
     name: action pins
     # oss-skeleton:insert pins-head
-    # oss-skeleton:insert runs-on
+    # oss-skeleton:insert pins-runs-on
     steps:
       - run: echo pins
   # oss-skeleton:insert tested-tree-job

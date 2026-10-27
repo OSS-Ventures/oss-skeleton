@@ -836,6 +836,14 @@ gt_add("harness-inputs-duplicate", HI + "[1]: `infra/**` is already listed at " 
 gt_add("harness-inputs-too-many", HI + ": holds 33 globs, more than the 32", hi(["d%d/**" % i for i in range(33)]),
        hi(["d%d/**" % i for i in range(32)]))
 
+SR = "gate.small_runs_on"
+SR_REFUSED = SR + ": `%s` is not an allowed label (ubuntu-slim)"
+for rule, label in (("latest", "ubuntu-latest"), ("pinned", "ubuntu-24.04"), ("case", "Ubuntu-Slim"), ("empty", ""),
+                    ("unknown", "ubuntu-slim-2")):
+    gt_add("small-runs-on-" + rule, SR_REFUSED % label, gt(small_runs_on=label), gt(small_runs_on="ubuntu-slim"))
+gt_add("small-runs-on-number", SR + ": must be a string", gt(small_runs_on=1), gt(small_runs_on="ubuntu-slim"))
+gt_add("small-runs-on-list", SR + ": must be a string", gt(small_runs_on=["ubuntu-slim"]), gt(small_runs_on="ubuntu-slim"))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

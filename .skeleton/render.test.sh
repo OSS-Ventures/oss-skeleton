@@ -60,13 +60,31 @@ done
 # The proof switches' shapes, through a fixture laid out like gate.yml (templates-proof/): a slot that writes a
 # whole job (decide-job, tested-tree-job, flake-check-job) needs a job's place to go.
 PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree gate-tested-tree-shards gate-tested-noop gate-verdict-app
-               gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards gate-proofs-noop"
+               gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards gate-proofs-noop
+               gate-small-runs-on gate-small-runs-on-shards"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
     check "renders the $name config through the proof fixture" '[ "$rc" -eq 0 ]'
     check "the $name render is byte-equal to its golden output" \
         'diff -r "$FX/expected/$name" "$TMP/golden-$name" >/dev/null'
 done
+# gate.small_runs_on: the four one-minute jobs take ubuntu-slim, every other job keeps the project's runner, and a
+# project that sets nothing keeps its bytes (the goldens above).
+runner_of() { awk '/^  [a-z-]+:$/ {job = $1} /^    runs-on:/ {print job, $2}' "$1"; }
+SLIM_SOLO=$(printf '%s\n' 'decide: ubuntu-slim' 'harness: ubuntu-latest' 'gate: ubuntu-latest' 'flake-check: ubuntu-latest' \
+                           'action-pins: ubuntu-slim' 'tested-tree: ubuntu-slim')
+SLIM_SHARDED=$(printf '%s\n' 'decide: ubuntu-slim' 'harness: ubuntu-24.04' 'gate-shard: ubuntu-24.04' 'gate: ubuntu-slim' \
+                              'flake-check: ubuntu-24.04' 'action-pins: ubuntu-slim' 'tested-tree: ubuntu-slim')
+check "small_runs_on without shards: decide, action-pins and tested-tree are on ubuntu-slim, harness, gate and flake-check are not" \
+    '[ "$(runner_of "$TMP/golden-gate-small-runs-on/gate-proof.yml")" = "$SLIM_SOLO" ]'
+check "small_runs_on with shards: decide, the aggregator, action-pins and tested-tree are on ubuntu-slim, the harness and every leg keep runs_on" \
+    '[ "$(runner_of "$TMP/golden-gate-small-runs-on-shards/gate-proof.yml")" = "$SLIM_SHARDED" ]'
+# Prints each job on ubuntu-slim whose own timeout-minutes (a job-level key, four spaces in) is missing or over 15.
+slim_untimed() { awk '/^  [a-z-]+:$/ {job = $1} /^    runs-on: ubuntu-slim$/ {need[job] = 1} /^    timeout-minutes: [0-9]+$/ {if ($2 <= 15) ok[job] = 1} END {for (j in need) if (!(j in ok)) print j}' "$@"; }
+check "small_runs_on: every job of the small runner has a timeout of at most 15 minutes" \
+    '[ -z "$(slim_untimed "$TMP/golden-gate-small-runs-on-shards/gate-proof.yml")" ] && [ -z "$(slim_untimed "$TMP/golden-gate-small-runs-on/gate-proof.yml")" ]'
+check "no small_runs_on: no job of the proof goldens names ubuntu-slim" \
+    '! grep -rqF ubuntu-slim "$TMP/golden-gate-proofs-all" "$TMP/golden-gate-proofs-all-shards" "$TMP/golden-gate-proofs-off" "$TMP/golden-node"'
 TEMPLATES=$FX/templates-proof render_to "$FX/configs/node.json" "$TMP/proof-node"
 check "every proof key off renders the proof fixture as no gate block at all does" \
     '[ "$rc" -eq 0 ] && diff -r "$FX/expected/gate-proofs-off" "$TMP/proof-node" >/dev/null'
