@@ -311,6 +311,7 @@ HARNESS_SUITES = \
 	"bash .github/scripts/issue-edit.test.sh" \
 	"bash .github/scripts/tested-tree.test.sh" \
 	"bash .github/scripts/gate-verdict.test.sh" \
+	"bash .github/scripts/pr-workflows.test.sh" \
 	"bash .github/scripts/gate-attest.test.sh" \
 	"bash .github/scripts/harness-inputs.test.sh" \
 	"bash .github/scripts/harness-route.test.sh" \

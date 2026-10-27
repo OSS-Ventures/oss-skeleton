@@ -78,11 +78,13 @@ One line, **never a copy of the checklist**: the issue holds the list, the PR sa
 
 Run once, when no review cycle is owed. The order is: push to the draft, `make all`, commit, push, `gate-attest post`, then mark it ready. Update from the default branch and leave no untracked scratch file before the final `make all`, or its verdict cannot hold for the tree you push.
 
-1. **Wait for the draft-era run of the last push.** Never mark ready before it has appeared: poll until this prints 1 or more, for a few minutes at most; if no run appears, stop and report that no run of `.github/workflows/gate.yml` started for this head (the draft-era run is what keeps the ready run's checks from being masked), never mark ready past it.
+1. **Wait for the draft-era run of the last push, of every workflow that will run for this head.** Never mark ready before each has appeared: a workflow that mirrors drafts masks its ready run the same way `.github/workflows/gate.yml` does. List them with `python3 -I .github/scripts/pr-workflows "$(gh pr view --json baseRefName --jq .baseRefName)"` (one file name per line: the workflows that trigger on `pull_request` or `pull_request_target` and start for every push to that base branch); always add `.github/workflows/gate.yml` even when the list omits it. For each file, poll until this prints 1 or more, for a few minutes at most:
 
    ```bash
-   gh run list --workflow gate.yml --commit "$(git rev-parse HEAD)" --json databaseId --jq length
+   gh run list --workflow <file> --commit "$(git rev-parse HEAD)" --json databaseId --jq length
    ```
+
+   If the helper exits 2 it could not decide (it names why on stderr): say so and wait for `.github/workflows/gate.yml` alone. If any listed file shows no run after the wait, stop and report which file has none (the draft-era run is what keeps the ready run's checks from being masked), never mark ready past it. **Not covered by this wait**, said so rather than hidden: a workflow with a `paths` or `paths-ignore` filter, or whose `types` list lacks `synchronize`, may start for this head yet is not listed, so its draft-era run can still mask its ready run; and a `pull_request_target` workflow is judged from this branch's copy while GitHub runs the base branch's, so a pull request that adds, edits or deletes one is decided from the wrong file (a new one makes the wait stop, a weakened one is missed).
 
 2. **Post the local gate's verdict** for that pushed commit: `bash .github/scripts/gate-attest post`. Exit 0 posted it. Exit 1 means there is nothing to attest, so CI runs everything: that is not an error, go on. `make all` recorded the verdict itself (`gate-attest begin` and `record`, which need `--run <id>`, are driven by `skeleton.mk`), and you never call them.
 3. **Mark it ready**: `gh pr ready <n>`. It is never undone, and nothing else marks it: `full-review` pushes its fixes to the draft.

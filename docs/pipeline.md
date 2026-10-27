@@ -154,7 +154,13 @@ with `skip_draft_gate` runs none of the gate's jobs; marking it ready runs the g
 `gate-attest post` having published the local verdict just before for a project
 that reads it (`.claude/skills/land/SKILL.md` § Ready for review). Mark it ready
 only after the draft-era run of the last push has appeared: a ready run that
-starts first can be masked by a later draft-era one.
+starts first can be masked by a later draft-era one. The wait covers `gate.yml`
+and every project workflow that triggers on `pull_request` or `pull_request_target`
+and starts for every push to the pull request's base (`.github/scripts/pr-workflows`
+lists them, and exits 2 when it cannot decide, which falls back to `gate.yml` alone).
+Not covered, and said in the skill: a workflow with a `paths` or `paths-ignore`
+filter or without `synchronize` in its `types`, and a `pull_request_target` workflow
+the pull request itself adds, edits or deletes (GitHub runs the base branch's copy).
 
 **The recap is for a human who reads no code**: it is what they decide on, so it never needs the
 English to be understood. What happens to a body in the old bilingual format is in
