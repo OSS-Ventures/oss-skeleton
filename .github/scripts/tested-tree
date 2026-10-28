@@ -2,9 +2,11 @@
 # On a push of the default branch, say whether gate.yml may skip its harness, its
 # pins check and, when the pull request ran it, `make all`: the exact git tree was
 # already tested green by the pull request that made it. The PR's run leaves an
-# artifact `gate-tested-<tree>-a<0|1>[-<ci|app>]` (job `tested-tree` of gate.yml;
-# `-app` names the GitHub App's check that gated the pull request instead of a CI harness run); this
-# script reads it back. Conditions C1 to C5, ported from oss-maestro's scripts/ci-tested-tree.sh
+# artifact `gate-tested-<tree>-a<0|1>[-<ci|app|route>]` (job `tested-tree` of gate.yml;
+# `-app` names the GitHub App's check that gated the pull request instead of a CI harness run; `-route` a pull
+# request whose harness the router cut to scope none or docs, so only its `make all` proved the tree); this
+# script reads it back. A `-route` record skips `make all` alone (`skip_make_all=true`, never `skip=true`): the harness
+# and the action pins run on the push, where the router decides again, and an `-a0-route` record skips nothing. Conditions C1 to C5, ported from oss-maestro's scripts/ci-tested-tree.sh
 # (docs/decisions/2026-10-26-ci-tested-tree.md there). Any doubt, error or invalid
 # value is `skip=false` (the full run); the script never fails its job.
 #
@@ -35,10 +37,10 @@ HEX40='^[0-9a-f]{40}$'
 REPO_RE='^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'
 # The record's name: tree, whether make all ran green (a1/a0), and the proof source, a closed set: `ci` (the harness
 # ran in full; the original name carries no suffix), or `app` (the App's check gated the pull request, and gate.yml's
-# tested-tree job recorded the tree it proved). A local attestation is never recorded (a Mac arm64 run, not CI's
+# tested-tree job recorded the tree it proved), or `route` (the harness was cut by the router; only make all ran). A local attestation is never recorded (a Mac arm64 run, not CI's
 # amd64 one), so `-attest`, like anything else, is no record.
-ARTIFACT_RE='^gate-tested-[0-9a-f]{40}-a[01](-(ci|app))?$'
-SUFFIX_RE='^([01])(-(ci|app))?$'
+ARTIFACT_RE='^gate-tested-[0-9a-f]{40}-a[01](-(ci|app|route))?$'
+SUFFIX_RE='^([01])(-(ci|app|route))?$'
 BRANCH_RE='^[A-Za-z0-9._/-]+$'
 CI_PATH='.github/workflows/gate.yml'
 # Changes that force the full run: gate.yml, this script (the code that wrote the
@@ -48,8 +50,8 @@ MAX_RUNS=5
 
 no() { echo "no|0|$1"; }
 
-# decide prints one line, `yes|<1 if make all was tested too>|<reason>` or
-# `no|0|<reason>`. Called in a subshell: a `return` is the whole story.
+# decide prints one line, `yes|<1 if make all was tested too>|<reason>`, `route|1|<reason>` (a
+# `-a1-route` record: make all alone was proved, the harness and pins still run) or `no|0|<reason>`. Called in a subshell: a `return` is the whole story.
 decide() {
   local out tree parent changed f a s n i
   local pr pr_n pr_merged pr_merge_sha pr_base pr_head_repo pr_head runs newest
@@ -114,6 +116,15 @@ decide() {
     read -r n s <<<"$a"
     [[ $n =~ $ARTIFACT_RE && $s == false ]] || continue
     [[ $n == "gate-tested-$tree-a"* && ${n#"gate-tested-$tree-a"} =~ $SUFFIX_RE ]] || continue
+    # A route record proves make all alone: with it ran (a1) the answer is `route`, never `yes`; without, nothing.
+    if [[ ${BASH_REMATCH[3]} == route ]]; then
+      if [[ ${BASH_REMATCH[1]} == 1 ]]; then
+        echo "route|1|tree $tree tested green by run $i of PR #$pr_n ($n), its harness cut by the router"
+      else
+        no "C5: the route record $n proves nothing (make all did not run)"
+      fi
+      return
+    fi
     echo "yes|${BASH_REMATCH[1]}|tree $tree tested green by run $i of PR #$pr_n ($n)"
     return
   done <<<"$runs"
@@ -132,7 +143,7 @@ else
   verdict=$(decide 2>/dev/null) || verdict=""
 fi
 IFS='|' read -r answer bo reason <<<"$verdict"
-[[ $answer == yes || $answer == no || $answer == nightly ]] || { answer=no; bo=0; reason="the decision failed"; }
+[[ $answer == yes || $answer == route || $answer == no || $answer == nightly ]] || { answer=no; bo=0; reason="the decision failed"; }
 
 skip=false
 skip_bo=false
@@ -145,6 +156,14 @@ elif [[ $answer == yes ]]; then
     if [[ $bo == 1 ]]; then skip_bo=true; reason="SKIP: $reason; make all was tested too"; else reason="SKIP: $reason; the make all job still runs"; fi
   else
     reason="SHADOW (SKELETON_SKIP_TESTED_TREE is not set, nothing skipped), would skip: $reason"
+  fi
+elif [[ $answer == route ]]; then
+  # make all alone: the harness and the action pins run again on the push (skip stays false).
+  if [[ $SWITCH == true ]]; then
+    skip_bo=true
+    reason="SKIP make all only: $reason; the harness and action pins still run"
+  else
+    reason="SHADOW (SKELETON_SKIP_TESTED_TREE is not set, nothing skipped), would skip make all only: $reason"
   fi
 else
   reason="full run: $reason"
