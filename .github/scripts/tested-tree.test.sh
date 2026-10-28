@@ -172,6 +172,27 @@ for ran in 0 1; do
   reset; artifacts "gate-tested-$T-a$ran-attest" > "$fake/artifacts-$RUN_ID.json"
   check "an -a$ran-attest record (a local attestation): refused" false false "C5"
 done
+# 18c. A pull request whose harness the router cut (scope none or docs) is recorded `-route`: its make all proved the
+# tree, its harness proved nothing. A push reading it skips make all alone, and never the harness or the pins, which
+# decide again there. Without a make all run (a0) it proves nothing, and another live record makes two.
+reset; artifacts "gate-tested-$T-a1-route" > "$fake/artifacts-$RUN_ID.json"; : > "$tmp/output"
+check "an -a1-route record: make all skipped, harness and pins not" false true "tested green by run $RUN_ID of PR #235"
+[[ $(tr '\n' ' ' < "$tmp/output") == "skip=false skip_make_all=true " ]] || { echo "FAIL -a1-route keys not written, or a skip=true among them"; fails=$((fails + 1)); }
+check "an -a1-route record states the harness and pins still run" false true "harness and action pins still run"
+reset; artifacts "gate-tested-$T-a0-route" > "$fake/artifacts-$RUN_ID.json"
+check "an -a0-route record skips nothing" false false "proves nothing"
+reset; artifacts "gate-tested-$T-a1-route" > "$fake/artifacts-$RUN_ID.json"
+check "an -a1-route record, the switch in shadow: reported, never skipped" false false "SHADOW" SKELETON_SKIP_TESTED_TREE=
+reset; artifacts "gate-tested-$T-a1-route" "gate-tested-$T-a1" > "$fake/artifacts-$RUN_ID.json"
+check "a route record beside a ci record: two records, none trusted" false false "C5"
+reset; artifacts "gate-tested-$T-a1-route" "gate-tested-$T-a0-route" > "$fake/artifacts-$RUN_ID.json"
+check "two route records: none trusted" false false "C5"
+reset; artifacts "gate-tested-$OTHER_TREE-a1-route" > "$fake/artifacts-$RUN_ID.json"
+check "a route record for another tree" false false "C5"
+for bad in route-extra Route ROUTE "route;id" "-route" "routes" "route route"; do
+  reset; artifacts "gate-tested-$T-a1-$bad" > "$fake/artifacts-$RUN_ID.json"
+  check "an artifact with the source '$bad': refused" false false "C5"
+done
 reset; artifacts "gate-tested-$T-a0-app" "gate-tested-$T-a1" > "$fake/artifacts-$RUN_ID.json"
 check "an app record beside a ci record: two records, none trusted" false false "C5"
 reset; artifacts "gate-tested-$T-a0-app" > "$fake/artifacts-$RUN_ID.json"

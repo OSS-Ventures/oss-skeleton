@@ -61,6 +61,7 @@ done
 # whole job (decide-job, tested-tree-job, flake-check-job) needs a job's place to go.
 PROOF_CONFIGS="gate-proofs-off gate-noop-jobs gate-draft-all gate-tested-tree gate-tested-tree-shards gate-tested-noop gate-verdict-app
                gate-verdict-attest gate-route gate-proofs-all gate-proofs-all-shards gate-proofs-noop
+               gate-route-tested gate-route-tested-shards gate-route-tested-noop
                gate-small-runs-on gate-small-runs-on-shards gate-timeouts gate-timeouts-shards"
 for name in $PROOF_CONFIGS; do
     TEMPLATES=$FX/templates-proof render_to "$FX/configs/$name.json" "$TMP/golden-$name"
@@ -1012,6 +1013,7 @@ CASES = {
     "gate-proofs-all": "draft tested checked attested route flake-off",
     "gate-proofs-all-shards": "draft tested checked attested route sharded",
     "gate-proofs-noop": "draft tested checked attested make-all-off",
+    "gate-route-tested": "tested route", "gate-route-tested-shards": "tested route sharded", "gate-route-tested-noop": "tested route make-all-off",
 }
 for name, words in CASES.items():
     s = set(words.split())
@@ -1028,7 +1030,8 @@ for name, words in CASES.items():
            "%s: the nightly schedule %s" % (name, "is there" if tested else "is absent"))
     h = jobs["harness"]
     expect((h.get("needs"), h.get("if")) == head(h, "skip_harness", draft, decide)
-           and h.get("outputs") == ({"tree": "${{ steps.tree.outputs.tree }}", "full": "${{ steps.full.outputs.full }}"} if tested else None),
+           and h.get("outputs") == (dict({"tree": "${{ steps.tree.outputs.tree }}", "full": "${{ steps.full.outputs.full }}"},
+                                         **({"scope": "${{ steps.route.outputs.scope }}"} if "route" in s and "make-all-off" not in s else {})) if tested else None),
            "%s: the harness job's needs, if and outputs are its switches' alone" % name)
     leg = jobs["gate-shard" if sharded else "gate"]
     marks = tested and "make-all-off" not in s  # an off make all job never runs, so it marks nothing
@@ -1086,14 +1089,34 @@ for name, words in CASES.items():
                    "%s: the recorder needs the jobs it reads, never fails the run, and records a harness run in full%s" % (name, " or one a proof gated" if verdict else ""))
             proof_term = "needs.decide.result == 'success' && needs.decide.outputs.gated == 'true' && needs.decide.outputs.source == 'app' && needs.harness.result == 'skipped'"
             env = rec["steps"][0]["env"]
+            routed = "route" in s and not off  # a -route record needs make all to have run: an off job leaves none
+            want_source = "needs.harness.outputs.full == 'true' && 'ci' || " + (
+                "needs.decide.outputs.source == 'app' && 'app' || 'route'" if routed else "needs.decide.outputs.source")
             expect((proof_term in rec["if"]) == verdict
-                   and (not verdict or (env["SOURCE"] == "${{ needs.harness.outputs.full == 'true' && 'ci' || needs.decide.outputs.source }}"
+                   and (not verdict or (env["SOURCE"] == "${{ %s }}" % want_source
                                         and env["PROOF_TREE"] == "${{ needs.decide.outputs.tree }}" and "TREE" not in env
                                         and all(out in dj["outputs"] for out in ("gated", "source", "tree")))),
                    "%s: the recorder records a gated pull request only with a proof switch, its source and tree read from the decision" % name)
+            cut = "needs.harness.outputs.scope == 'none' || needs.harness.outputs.scope == 'docs'"
+            expect((cut in rec["if"]) == routed and rec["if"].count("needs.harness.outputs.scope") == (2 if routed else 0)
+                   and "scope !=" not in rec["if"] and "contains(" not in rec["if"] and "needs.harness.outputs.full == 'true'" in rec["if"]
+                   and ("route) TREE=$CI_TREE; SUFFIX=-route;" in rec["steps"][0]["run"] or "route) SUFFIX=-route;" in rec["steps"][0]["run"]) == routed
+                   and ("[[ $RAN == 1 ]]" in rec["steps"][0]["run"]) == routed
+                   and ("-route" in rec["steps"][0]["run"]) == routed
+                   and ("SOURCE" in env) == (verdict or routed),
+                   "%s: the recorder records a cut harness (scope exactly none or docs) as -route only with route_harness and a make all job, and never without make all having run" % name)
+            if routed:
+                ran_term = "needs.%s.outputs.ran == 'true'" % ("gate-shard" if sharded else "gate")
+                expect(rec["if"].count(ran_term) == 1
+                       and (ran_term in rec["if"].split("gated == 'false'")[1].split(") || (")[0] if verdict else "(" + cut + ") && " + ran_term in rec["if"]),
+                       "%s: a -route record also needs make all to have really run (its ran output), so a docs-only or unfilled run is skipped, never a red job" % name)
+                gate_term = "needs.gate.result == 'success'"
+                expect(rec["if"].count(gate_term) == (2 if verdict else 1)
+                       and (not verdict or ("needs.decide.outputs.gated == 'false'" in rec["if"] and "needs.harness.result == 'success' && (" + cut + ")" in rec["if"])),
+                       "%s: a -route record also waits for make all's result, and beside a decision only when it said exactly gated=false" % name)
             expect("attest" not in "\n".join(str(v) for v in (rec["if"], rec["steps"][0]["run"])),
                    "%s: the recorder never records a local attestation (only ci and app are recordable sources)" % name)
-            expect(verdict or ("SOURCE" not in env and "decide" not in rec["if"] and "gated" not in dj["outputs"]),
+            expect(verdict or ("decide" not in rec["if"] and "gated" not in dj["outputs"] and ("SOURCE" in env) == routed),
                    "%s: without a proof switch the recorder is the one that records a harness run in full alone" % name)
             expect(("needs.gate.result" in rec["if"]) == (not off) and rec["steps"][0]["env"]["RAN"] == ("0" if off else rec["steps"][0]["env"]["RAN"])
                    and (off or "needs.gate.result == 'success'" in rec["if"]),

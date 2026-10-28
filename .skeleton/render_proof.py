@@ -299,16 +299,41 @@ RECORD_IF_PROOF_HEAD = ("${{ always() && github.event_name == 'pull_request' && 
                         " && ((needs.harness.result == 'success' && needs.harness.outputs.full == 'true'")
 
 
+# gate.route_harness: a pull request whose harness the router cut (scope exactly `none` or `docs`, read off the harness
+# job's output, never PR-controlled) ran `make all` in full, which alone proves the tree: it records `-route`, and the push
+# skips make all alone. Only with the make all job on (an off job leaves no proof, so no `-a0-route` exists), only after a
+# harness job that succeeded, and never beside a gated App proof (decide said exactly `false`).
+ROUTE_CUT = "needs.harness.outputs.scope == 'none' || needs.harness.outputs.scope == 'docs'"
+ROUTE_DECIDED = "needs.decide.result == 'success' && needs.decide.outputs.gated == 'false'"
+
+
+def route_ran(config):
+    """make all really ran (not an unfilled gate, not a skip_paths run): the route record is only `-a1`, so a run where it did not
+    is skipped here rather than left to the name script's guard, which would fail the job."""
+    return "needs.%s.outputs.ran == 'true'" % ("gate-shard" if config["shards"] else "gate")
+
+
+def route_record_on(config):
+    return bool(config["gate"][_gate.ROUTE_HARNESS]) and not make_all_job_off(config)
+
+
 def record_if(config):
+    route = route_record_on(config)
     if not _gate.verdict_rendered(config):
+        if route:
+            return ("${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success'"
+                    " && (needs.harness.outputs.full == 'true' || ((" + ROUTE_CUT + ") && " + route_ran(config) + ")) && needs.action-pins.result == 'success'"
+                    + _make_all_ok(config) + " }}")
         return RECORD_IF_HEAD + _make_all_ok(config) + " }}"
-    return RECORD_IF_PROOF_HEAD + _make_all_ok(config) + ") || (" + PROOF_RECORD + ")) }}"
+    cut = (") || (needs.harness.result == 'success' && (" + ROUTE_CUT + ") && " + ROUTE_DECIDED + _make_all_ok(config)
+           + " && " + route_ran(config)) if route else ""
+    return RECORD_IF_PROOF_HEAD + _make_all_ok(config) + cut + ") || (" + PROOF_RECORD + ")) }}"
 
 
 # The record's source: `ci` when this run's harness ran in full (no suffix, the original name), `app` when the App's
 # check gated it, read from decide's output and checked against this closed set before it names anything (`attest`,
 # or anything else, records nothing).
-RECORD_SOURCES = ("ci", "app")
+RECORD_SOURCES = ("ci", "app", "route")
 NAME_SCRIPT_CI = (
     '[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }',
     "case $RAN in 1) ;; *) RAN=0 ;; esac",
@@ -324,6 +349,26 @@ NAME_SCRIPT_PROOF = (
     "case $RAN in 1) ;; *) RAN=0 ;; esac",
     'echo "name=%s$TREE-a$RAN$SUFFIX" >> "$GITHUB_OUTPUT"' % ARTIFACT_PREFIX,
     'echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"')
+
+
+# With gate.route_harness the closed set gains `route`: a cut harness proved nothing, so the record is only ever `-a1`
+# (make all ran green on the tree); the script refuses it otherwise, whatever the condition said.
+ROUTE_RAN_GUARD = '[[ $RAN == 1 ]] || { echo "make all did not run: no route record"; exit 1; }'
+NAME_SCRIPT_CI_ROUTE = (
+    "case $SOURCE in",
+    "  ci) SUFFIX= ;;",
+    "  route) SUFFIX=-route; " + ROUTE_RAN_GUARD + " ;;",
+    '  *) echo "no valid source: nothing to record"; exit 1 ;;',
+    "esac",) + NAME_SCRIPT_CI[:1] + NAME_SCRIPT_CI[1:2] + (
+    'echo "name=%s$TREE-a$RAN$SUFFIX" >> "$GITHUB_OUTPUT"' % ARTIFACT_PREFIX,
+    NAME_SCRIPT_CI[3])
+NAME_SCRIPT_PROOF_ROUTE = (
+    "case $SOURCE in",
+    "  ci) TREE=$CI_TREE; SUFFIX= ;;",
+    "  app) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;",
+    "  route) TREE=$CI_TREE; SUFFIX=-route; " + ROUTE_RAN_GUARD + " ;;",
+    '  *) echo "no valid source: nothing to record"; exit 1 ;;') + NAME_SCRIPT_PROOF[4:]
+SOURCE_ROUTE = "needs.harness.outputs.full == 'true' && 'ci' || "
 
 
 def schedule_trigger_lines(config):
@@ -346,13 +391,18 @@ def tested_tree_job_lines(config):
     ran = "${{ needs.gate.result == 'success' && needs.%s.outputs.ran == 'true' && '1' || '0' }}" % leg
     if make_all_job_off(config):
         needs, ran = "[harness, action-pins]", "'0'"
+    route = route_record_on(config)
     if proof:
         needs = needs[:-1] + ", decide]"
-        script = NAME_SCRIPT_PROOF
-        env = ("        SOURCE: ${{ needs.harness.outputs.full == 'true' && 'ci' || needs.decide.outputs.source }}",
+        script = NAME_SCRIPT_PROOF_ROUTE if route else NAME_SCRIPT_PROOF
+        source = SOURCE_ROUTE + "needs.decide.outputs.source == 'app' && 'app' || 'route'" if route else SOURCE_ROUTE + "needs.decide.outputs.source"
+        env = ("        SOURCE: ${{ %s }}" % source,
                "        CI_TREE: ${{ needs.harness.outputs.tree }}",
                "        PROOF_TREE: ${{ needs.decide.outputs.tree }}",
                "        RAN: " + ran)
+    elif route:
+        script = NAME_SCRIPT_CI_ROUTE
+        env = ("        SOURCE: ${{ %s'route' }}" % SOURCE_ROUTE, "        TREE: ${{ needs.harness.outputs.tree }}", "        RAN: " + ran)
     else:
         script = NAME_SCRIPT_CI
         env = ("        TREE: ${{ needs.harness.outputs.tree }}", "        RAN: " + ran)

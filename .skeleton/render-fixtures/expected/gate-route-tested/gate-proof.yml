@@ -1,0 +1,226 @@
+# Render fixture: the proof switches' slots, in gate.yml's job layout.
+# required check reads as green. The harness, action pins and flake check jobs
+# run on a draft as on anything else. `cancel_superseded_pr_runs` is the
+# `concurrency` below.
+name: render fixture gate proof
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # gate.skip_tested_tree: a nightly run of main, a full run once pushes skip a tested tree
+  # and nothing while that skip is not live (.github/scripts/tested-tree).
+  schedule:
+    - cron: '23 4 * * *'
+jobs:
+  # gate.skip_tested_tree, gate.skip_when_checked_by, gate.skip_when_attested (.skeleton/project.json,
+  # docs/sync.md § Cheaper pull request runs): may this run skip work a proof already covers? It
+  # reads the change, never runs it. Never a required check, and only an output of exactly `true`
+  # skips: a decision that failed, was skipped or was cancelled leaves its outputs empty, and every
+  # job reading them runs (each opens its condition with always()).
+  decide:
+    name: gate decision
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A job's permissions replace the workflow's: each read below only with the switch that needs it.
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      skip_harness: ${{ steps.tested.outputs.skip }}
+      skip_make_all: ${{ steps.tested.outputs.skip_make_all }}
+      skip_pins: ${{ steps.tested.outputs.skip }}
+    steps:
+      # A push or the nightly: was this exact tree tested in full by its pull request (.github/scripts/
+      # tested-tree)? The pushed commit's own copy, which refuses a commit changing the mechanism.
+      - if: github.event_name != 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: tested
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bash .github/scripts/tested-tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SKELETON_SKIP_TESTED_TREE: ${{ vars.SKELETON_SKIP_TESTED_TREE }}
+
+  harness:
+    name: make harness
+    needs: decide
+    if: ${{ always() && needs.decide.outputs.skip_harness != 'true' }}
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+      full: ${{ steps.full.outputs.full }}
+      scope: ${{ steps.route.outputs.scope }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Depth 2: the commit this run checks out and its first parent, which the router
+          # below reads its scripts from.
+          fetch-depth: 2
+      # gate.skip_tested_tree: the tree this run checks out, recorded below when the harness runs in full.
+      - id: tree
+        name: Which tree does this run test?
+        run: |
+          t=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || t=
+          if [[ $t =~ ^[0-9a-f]{40}$ ]]; then echo "tree=$t" >> "$GITHUB_OUTPUT"; fi
+      # gate.route_harness (.skeleton/project.json, docs/sync.md § Cheaper pull request runs): a change that
+      # touches no harness input runs the doc checks when it changes a doc, and nothing otherwise; any
+      # other change, or any doubt, runs the whole harness.
+      - id: route
+        name: "Does this change touch a harness input?"
+        env:
+          SKELETON_EVENT_NAME: ${{ github.event_name }}
+          SKELETON_BASE_REF: ${{ github.base_ref }}
+          SKELETON_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SKELETON_BEFORE: ${{ github.event.before }}
+        run: |
+          # gate.route_harness: the router, the classifier, the manifest and project.json are read
+          # from HEAD^1 (the base tip, or the pushed commit's parent), never from the change itself.
+          set -u
+          scope=full
+          dir=$RUNNER_TEMP/skeleton-route
+          for f in .github/scripts/harness-route .github/scripts/harness-inputs .skeleton/manifest .skeleton/project.json; do
+            mkdir -p "$dir/$(dirname "$f")" && git show "HEAD^1:$f" >"$dir/$f" 2>/dev/null || { dir=; break; }
+          done
+          if [ -n "$dir" ]; then
+            scope=$(python3 -I "$dir/.github/scripts/harness-route" 2>"$RUNNER_TEMP/skeleton-route.log") || scope=full
+          fi
+          case $scope in full | docs | none) ;; *) scope=full ;; esac
+          echo "scope=$scope" >>"$GITHUB_OUTPUT"
+          echo "harness scope: $scope ($(tail -n 1 "$RUNNER_TEMP/skeleton-route.log" 2>/dev/null))" >>"$GITHUB_STEP_SUMMARY"
+      - run: echo install
+        if: steps.route.outputs.scope != 'none'
+      - run: make harness
+        if: steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'
+      - id: full
+        name: The harness ran in full
+        if: steps.route.outputs.scope != 'docs' && steps.route.outputs.scope != 'none'
+        run: echo "full=true" >> "$GITHUB_OUTPUT"
+      - if: steps.route.outputs.scope == 'docs'
+        name: The doc checks alone
+        run: make harness-docs
+
+  gate:
+    name: make all
+    needs: decide
+    if: ${{ always() && needs.decide.outputs.skip_make_all != 'true' }}
+    outputs:
+      ran: ${{ steps.ran.outputs.ran }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: targets
+        run: echo "filled=true" >> "$GITHUB_OUTPUT"
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make all
+      - id: ran
+        if: steps.targets.outputs.filled == 'true'
+        name: make all ran
+        run: echo "ran=true" >> "$GITHUB_OUTPUT"
+
+  # The tests a pull request adds or changes, re-run SKELETON_FLAKE_RUNS times (`make
+  # flake-check`, docs/pipeline.md § Gate): a test that fails once in a few runs
+  # is caught before it reaches main. Pull requests only, and never a required
+  # check. One job whatever the gate's shards: it runs only the changed tests.
+  # fetch-depth 2 holds the merge commit GitHub tests and its first parent, the
+  # base branch's tip, so HEAD^1 is the pull request's base. No token: it is no
+  # verdict job, so a project installing private packages skips it.
+  flake-check:
+    name: flake check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: targets
+        name: Is the flake check filled in?
+        run: |
+          # `make flake-ready` says whether the project's `test-changed` is filled
+          # in; a project synced before it existed has none, and skips here. A
+          # project installing private packages skips too: this job never holds
+          # the token, so its install could only fail.
+          not_ready=
+          if [ -z "$not_ready" ] && not_ready=$(make -s flake-ready 2>&1); then
+            echo "filled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "filled=false" >> "$GITHUB_OUTPUT"
+            echo "⏭️ Skipped — $not_ready" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: "Set up Node"
+        if: "steps.targets.outputs.filled == 'true'"
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          "node-version": "22"
+      - name: "Install dependencies"
+        if: "steps.targets.outputs.filled == 'true'"
+        run: |
+          npm ci
+      - if: steps.targets.outputs.filled == 'true'
+        run: make flake-check SKELETON_FLAKE_BASE="$(git rev-parse HEAD^1)"
+
+  action-pins:
+    name: action pins
+    needs: decide
+    if: ${{ always() && needs.decide.outputs.skip_pins != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo pins
+
+  # gate.skip_tested_tree: what this pull request run tested in full — the tree its harness checked
+  # out, and whether make all ran green on it — kept as an artifact the push to main reads back
+  # (.github/scripts/tested-tree) to skip a run that would only repeat this one. It checks nothing
+  # out and runs no code of the pull request. Never a required check: continue-on-error keeps the
+  # run's conclusion, and no record only means the push runs everything.
+  tested-tree:
+    name: tested tree
+    needs: [harness, gate, action-pins]
+    if: ${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success' && (needs.harness.outputs.full == 'true' || ((needs.harness.outputs.scope == 'none' || needs.harness.outputs.scope == 'docs') && needs.gate.outputs.ran == 'true')) && needs.action-pins.result == 'success' && needs.gate.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - id: name
+        name: Name the record
+        run: |
+          case $SOURCE in
+            ci) SUFFIX= ;;
+            route) SUFFIX=-route; [[ $RAN == 1 ]] || { echo "make all did not run: no route record"; exit 1; } ;;
+            *) echo "no valid source: nothing to record"; exit 1 ;;
+          esac
+          [[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
+          case $RAN in 1) ;; *) RAN=0 ;; esac
+          echo "name=gate-tested-$TREE-a$RAN$SUFFIX" >> "$GITHUB_OUTPUT"
+          echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"
+        env:
+          SOURCE: ${{ needs.harness.outputs.full == 'true' && 'ci' || 'route' }}
+          TREE: ${{ needs.harness.outputs.tree }}
+          RAN: ${{ needs.gate.result == 'success' && needs.gate.outputs.ran == 'true' && '1' || '0' }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: ${{ runner.temp }}/gate-tested-tree.txt
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true

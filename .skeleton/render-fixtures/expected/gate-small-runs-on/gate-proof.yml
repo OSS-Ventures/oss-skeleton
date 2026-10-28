@@ -96,6 +96,7 @@ jobs:
     outputs:
       tree: ${{ steps.tree.outputs.tree }}
       full: ${{ steps.full.outputs.full }}
+      scope: ${{ steps.route.outputs.scope }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -386,7 +387,7 @@ jobs:
   tested-tree:
     name: tested tree
     needs: [harness, gate, action-pins, decide]
-    if: ${{ always() && github.event_name == 'pull_request' && needs.action-pins.result == 'success' && ((needs.harness.result == 'success' && needs.harness.outputs.full == 'true' && needs.gate.result == 'success') || (needs.decide.result == 'success' && needs.decide.outputs.gated == 'true' && needs.decide.outputs.source == 'app' && needs.harness.result == 'skipped')) }}
+    if: ${{ always() && github.event_name == 'pull_request' && needs.action-pins.result == 'success' && ((needs.harness.result == 'success' && needs.harness.outputs.full == 'true' && needs.gate.result == 'success') || (needs.harness.result == 'success' && (needs.harness.outputs.scope == 'none' || needs.harness.outputs.scope == 'docs') && needs.decide.result == 'success' && needs.decide.outputs.gated == 'false' && needs.gate.result == 'success' && needs.gate.outputs.ran == 'true') || (needs.decide.result == 'success' && needs.decide.outputs.gated == 'true' && needs.decide.outputs.source == 'app' && needs.harness.result == 'skipped')) }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     continue-on-error: true
@@ -397,6 +398,7 @@ jobs:
           case $SOURCE in
             ci) TREE=$CI_TREE; SUFFIX= ;;
             app) TREE=$PROOF_TREE; SUFFIX=-$SOURCE ;;
+            route) TREE=$CI_TREE; SUFFIX=-route; [[ $RAN == 1 ]] || { echo "make all did not run: no route record"; exit 1; } ;;
             *) echo "no valid source: nothing to record"; exit 1 ;;
           esac
           [[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
@@ -404,7 +406,7 @@ jobs:
           echo "name=gate-tested-$TREE-a$RAN$SUFFIX" >> "$GITHUB_OUTPUT"
           echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"
         env:
-          SOURCE: ${{ needs.harness.outputs.full == 'true' && 'ci' || needs.decide.outputs.source }}
+          SOURCE: ${{ needs.harness.outputs.full == 'true' && 'ci' || needs.decide.outputs.source == 'app' && 'app' || 'route' }}
           CI_TREE: ${{ needs.harness.outputs.tree }}
           PROOF_TREE: ${{ needs.decide.outputs.tree }}
           RAN: ${{ needs.gate.result == 'success' && needs.gate.outputs.ran == 'true' && '1' || '0' }}
