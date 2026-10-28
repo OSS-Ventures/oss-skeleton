@@ -44,6 +44,14 @@ check "…and door 1, the user asking, is never closable" bash -c 'tr "\n" " " <
 check "…an empty field leaves the three doors (must remain)" bash -c 'tr "\n" " " < "$1" | grep -q "leaves the three doors"' _ "$SKILL"
 check "…clauses by ; and items by , , rows by name without the article, extra rows adding to the table" \
     bash -c 'tr "\n" " " < "$1" | grep -q "separated by \`;\`" && tr "\n" " " < "$1" | grep -q "they never replace a row"' _ "$SKILL"
+check "…bot review: cross-family spares a threshold row's bot pull request only, never an epic" \
+    bash -c 'tr "\n" " " < "$1" | grep -q "bot review: cross-family" && tr "\n" " " < "$1" | grep -q "never spares an epic"' _ "$SKILL"
+check "…and not a run that reports a single-family review (must remain refused)" \
+    bash -c 'tr "\n" " " < "$1" | grep -q "reports a single-family review"' _ "$SKILL"
+check "…the skeleton does not read the bot's configuration to check the claim" \
+    bash -c 'tr "\n" " " < "$1" | grep -q "does not read the bot.s configuration"' _ "$SKILL"
+check "AGENTS.md § Before a bot pull request merges points at the field, and no longer names the bot" \
+    bash -c 'f=$(awk "/^### Before a bot pull request merges\$/ {f=1; next} f && /^##/ {exit} f" "$1"); grep -q "Full-review doors" <<<"$f" && ! grep -q Maestro <<<"$f"' _ "$ROOT/AGENTS.md"
 check "…a row under both offer: and run: is an offer, and the field's own contradiction is reported" \
     bash -c 'tr "\n" " " < "$1" | grep -q "treated as an offer, and the report says the field contradicts itself"' _ "$SKILL"
 check "…the rows made offers are offers for a bot pull request too" \
