@@ -26,6 +26,7 @@ check() {  # <label> <command...>
 tree() {
     mkdir -p "$TMP/$1/.claude/bin"
     cp "$2" "$TMP/$1/.claude/bin/docs-check"
+    cp "$HERE/instruction-sizes.py" "$TMP/$1/.claude/bin/" 2>/dev/null || true
     printf '%s\n' "$3" > "$TMP/$1/AGENTS.md"
     printf '%s\n' "$4" > "$TMP/$1/README.md"
 }
@@ -769,6 +770,22 @@ ptree pskelown "$PMANIFEST" "$PAGENTS" "$PREADME" nolock
 printf '# Mine\n' > "$TMP/pskelown/docs/mine.md"; printf '# Guide\n' > "$TMP/pskelown/docs/guide.md"; stage pskelown
 git -C "$TMP/pskelown" remote add upstream /some/local/oss-skeleton
 check "…and so is README's dangling pointer, owned or not" fails pskelown "pointer not in docs/mine.md: § Missing here"
+
+echo " the derogation's expiry, today injected by DOCS_CHECK_TODAY:"
+dce() {  # <name> <today> <extra keys>: a derogation at the defaults, signed 2026-10-26, plus them
+    tree "$1" "$SCRIPT" 'short' 'readme'
+    derog "$1" "$(printf '{"root_max": 32768, "outside_max": 8000, "reason": "r", "accepted_by": "Joyd", "accepted_on": "2026-10-26"%s}' "$3")"
+    DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=$2 bash "$TMP/$1/.claude/bin/docs-check" > "$TMP/$1.out" 2>&1; echo $? > "$TMP/$1.rc"
+}
+dce dcexp 2026-11-02 ', "expires_on": "2026-11-01", "remediation_owner": "Joyd"'
+check "an expired derogation fails docs-check, naming the expiry; the defaults hold" \
+    bash -c "[ \$(cat '$TMP/dcexp.rc') -eq 1 ] && grep -qF 'cannot be read, so the default ceilings hold' '$TMP/dcexp.out' && grep -qF 'expired on 2026-11-01' '$TMP/dcexp.out'"
+dce dcexpok 2026-11-01 ', "expires_on": "2026-11-01", "remediation_owner": "Joyd"'
+check "…while one expiring today still holds (must remain allowed)" bash -c "[ \$(cat '$TMP/dcexpok.rc') -eq 0 ]"
+dce dcexpold 2030-01-01 ''
+check "docs-check's own output says the clock is overridden" \
+    grep -qxF "docs-check: clock overridden to 2030-01-01 (DOCS_CHECK_TODAY)" "$TMP/dcexpold.out"
+check "a derogation with no expires_on never expires (back-compat)" bash -c "[ \$(cat '$TMP/dcexpold.rc') -eq 0 ]"
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

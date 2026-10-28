@@ -5,7 +5,7 @@
 
 A signed derogation from two of .claude/bin/docs-check's AGENTS.md budgets:
 ROOT_MAX, the whole root file, and OUTSIDE_MAX, the bytes outside the skeleton
-markers. BLOCK_MAX, the skeleton's own block, is never derogated. Every key is
+markers. BLOCK_MAX, the skeleton's own block, is never derogated. Every key but the two optional ones below is
 required once the block is present, and no other is accepted. Each ceiling is an
 integer (a boolean or a float is refused) from its docs-check default up to
 CEILING_LIMIT, since a derogation raises a ceiling and never lowers one, and
@@ -14,6 +14,16 @@ CEILING_LIMIT, since a derogation raises a ceiling and never lowers one, and
 ACCEPTED_BY_MAX characters, through render's `check_text`, and carry no
 format character (Unicode category Cf: bidi controls, zero-width characters);
 `accepted_on` is a real date. Schema v3 only.
+
+Two optional keys, for a derogation signed before they existed and for one that
+wants a deadline: `expires_on`, a real date from `accepted_on` to at most
+EXPIRY_MAX_DAYS days after it, and `remediation_owner`, text under the rule of
+`accepted_by`. Where the ceilings are read (`--limits`, `--notice`) an
+`expires_on` earlier than today is refused like any invalid block, so the
+defaults hold; `validate` does not read the clock. Today is the real date, unless
+DOCS_CHECK_TODAY (YYYY-MM-DD) is set together with DOCS_CHECK_TESTING=1, which
+tests do; either way a clock override puts a line on stderr, and
+DOCS_CHECK_TODAY alone is ignored with one.
 
 DEFAULT_ROOT_MAX and DEFAULT_OUTSIDE_MAX mirror ROOT_MAX and OUTSIDE_MAX in
 .claude/bin/docs-check, which owns them; its test pins the two equal.
@@ -64,6 +74,11 @@ def bind(host):
 
 BLOCK = "docs_check"
 BLOCK_KEYS = ("root_max", "outside_max", "reason", "accepted_by", "accepted_on")
+OPTIONAL_KEYS = ("expires_on", "remediation_owner")
+# A derogation lapses at most this many days after it was signed.
+EXPIRY_MAX_DAYS = 180
+TODAY_ENV = "DOCS_CHECK_TODAY"
+TESTING_ENV = "DOCS_CHECK_TESTING"
 DEFAULT_ROOT_MAX = 32768
 DEFAULT_OUTSIDE_MAX = 8000
 # One mebibyte: far past any AGENTS.md worth loading, small enough that a typo is caught.
@@ -118,7 +133,7 @@ def _date(value, path, where):
 def validate_docs_check(block, path):
     """The block, validated; returns {root_max, outside_max, reason, accepted_by, accepted_on}."""
     _require_object(block, path, BLOCK)
-    _refuse_unknown(block, BLOCK_KEYS, path, BLOCK)
+    _refuse_unknown(block, BLOCK_KEYS + OPTIONAL_KEYS, path, BLOCK)
     for key in BLOCK_KEYS:
         if key not in block:
             _fail(path, BLOCK, "`%s` is required: a derogation names both ceilings, why, who and when" % key)
@@ -127,10 +142,54 @@ def validate_docs_check(block, path):
     if outside_max > root_max:
         _fail(path, BLOCK + ".outside_max", "%d is over `root_max` %d: the bytes outside the markers are part "
                                             "of the root file" % (outside_max, root_max))
-    return {"root_max": root_max, "outside_max": outside_max,
-            "reason": _words(block["reason"], REASON_MAX, path, BLOCK + ".reason"),
-            "accepted_by": _words(block["accepted_by"], ACCEPTED_BY_MAX, path, BLOCK + ".accepted_by"),
-            "accepted_on": _date(block["accepted_on"], path, BLOCK + ".accepted_on")}
+    found = {"root_max": root_max, "outside_max": outside_max,
+             "reason": _words(block["reason"], REASON_MAX, path, BLOCK + ".reason"),
+             "accepted_by": _words(block["accepted_by"], ACCEPTED_BY_MAX, path, BLOCK + ".accepted_by"),
+             "accepted_on": _date(block["accepted_on"], path, BLOCK + ".accepted_on")}
+    if "remediation_owner" in block:
+        found["remediation_owner"] = _words(block["remediation_owner"], ACCEPTED_BY_MAX, path,
+                                            BLOCK + ".remediation_owner")
+    if "expires_on" in block:
+        found["expires_on"] = _expiry(block["expires_on"], found["accepted_on"], path)
+    return found
+
+
+def today():
+    """Today's date; DOCS_CHECK_TODAY (YYYY-MM-DD) stands in for it only under DOCS_CHECK_TESTING=1."""
+    override = os.environ.get(TODAY_ENV)
+    if override and os.environ.get(TESTING_ENV) == "1":
+        return datetime.date.fromisoformat(override)
+    return datetime.date.today()
+
+
+def clock_notice():
+    """The one stderr line a clock override or a refused one owes the reader, or None."""
+    override = os.environ.get(TODAY_ENV)
+    if not override:
+        return None
+    if os.environ.get(TESTING_ENV) != "1":
+        return "docs-check: %s ignored (%s=1 is not set)" % (TODAY_ENV, TESTING_ENV)
+    return "docs-check: clock overridden to %s (%s)" % (override, TODAY_ENV)
+
+
+def _expiry(value, accepted_on, path):
+    where = BLOCK + ".expires_on"
+    _date(value, path, where)
+    signed = datetime.date.fromisoformat(accepted_on)
+    last = datetime.date.fromisoformat(value)
+    if not signed <= last <= signed + datetime.timedelta(days=EXPIRY_MAX_DAYS):
+        _fail(path, where, "%s is outside %s..+%d days after `accepted_on`" % (value, accepted_on, EXPIRY_MAX_DAYS))
+    return value
+
+
+def refuse_expired(found, path):
+    """Where the ceilings are read: a derogation past its `expires_on` is refused, the defaults holding.
+
+    Not part of validate_docs_check: the schema must not depend on the clock, since render and the sync call it."""
+    if "expires_on" in found and datetime.date.fromisoformat(found["expires_on"]) < today():
+        _fail(path, BLOCK + ".expires_on", "the derogation expired on %s: remediate, or sign a new one"
+              % found["expires_on"])
+    return found
 
 
 def _load_render():
@@ -160,7 +219,7 @@ def derogation(render, path):
     if type(version) is not int or version != REQUIRED_VERSION:
         _fail(path, BLOCK, "`%s` needs `version` %d, and this file is version %s: run the skeleton's "
                            "`.skeleton/sync` first" % (BLOCK, REQUIRED_VERSION, json.dumps(version)))
-    return validate_docs_check(data[BLOCK], path)
+    return refuse_expired(validate_docs_check(data[BLOCK], path), path)
 
 
 def limits_line(found):
@@ -172,8 +231,13 @@ def limits_line(found):
 def notice_line(found):
     if found is None:
         return None
-    return "docs-check ceilings raised: root %d, outside %d — %s (%s, %s)" % (
-        found["root_max"], found["outside_max"], found["reason"], found["accepted_by"], found["accepted_on"])
+    extra = ""
+    if "expires_on" in found:
+        extra += ", expires %s" % found["expires_on"]
+    if "remediation_owner" in found:
+        extra += ", owner %s" % found["remediation_owner"]
+    return "docs-check ceilings raised: root %d, outside %d — %s (%s, %s%s)" % (
+        found["root_max"], found["outside_max"], found["reason"], found["accepted_by"], found["accepted_on"], extra)
 
 
 class CodexCapError(Exception):
@@ -208,12 +272,66 @@ def codex_cap(path):
     return CODEX_DEFAULT_DOC_MAX
 
 
+FALLBACK_KEY_RE = re.compile(r"\s*project_doc_fallback_filenames\s*=")
+
+
+def _array_strings(text):
+    """The string literals of the TOML array opening `text`, `#` comments outside strings skipped; [] if none."""
+    found, depth, quote, index, current = [], 0, None, 0, ""
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\" and quote == '"':
+                index += 1
+            elif char == quote:
+                quote = None
+                found.append(current)
+            else:
+                current += char
+        elif char in "\"'" and depth > 0:
+            quote, current = char, ""
+        elif char == "#":
+            index = text.find("\n", index) - 1 if "\n" in text[index:] else len(text)
+        elif char == "[":
+            depth += 1
+        elif char == "]":
+            return found
+        elif depth == 0 and not char.isspace():
+            return []
+        index += 1
+    return found
+
+
+def codex_fallbacks(path):
+    """Codex's project_doc_fallback_filenames from `path`: a top-level array of strings, else none.
+
+    The one reader, a plain scan rather than tomllib so every Python agrees; it stops at the first
+    `[table]` line, as codex_cap does."""
+    if not os.path.lexists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError):
+        return []
+    offset = 0
+    for line in text.split("\n"):
+        if TABLE_RE.match(line):
+            return []
+        key = FALLBACK_KEY_RE.match(line)
+        if key:
+            return _array_strings(text[offset + key.end():])
+        offset += len(line) + 1
+    return []
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="render_docs", description="Read project.json's docs_check derogation.")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--limits", metavar="PROJECT_JSON")
     mode.add_argument("--notice", metavar="PROJECT_JSON")
     mode.add_argument("--codex-cap", metavar="CONFIG_TOML")
+    mode.add_argument("--codex-fallbacks", metavar="CONFIG_TOML")
     args = parser.parse_args(argv)
     if args.codex_cap:
         try:
@@ -222,8 +340,15 @@ def main(argv):
             print("render_docs: %s" % err, file=sys.stderr)
             return EXIT_ERROR
         return EXIT_OK
+    if args.codex_fallbacks:
+        for name in codex_fallbacks(args.codex_fallbacks):
+            print(name)
+        return EXIT_OK
     render = _load_render()
     bind(vars(render))
+    notice = clock_notice()
+    if notice:
+        print(notice, file=sys.stderr)
     try:
         found = derogation(render, args.limits or args.notice)
     except render.RenderError as err:

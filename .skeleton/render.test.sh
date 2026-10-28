@@ -272,6 +272,68 @@ python3 -I "$DOCS" >"$TMP/out" 2>&1; rc=$?
 check "render_docs with neither --limits nor --notice is a usage error" '[ "$rc" -eq 2 ]'
 python3 -I "$DOCS" --limits "$TMP/docs.json" --notice "$TMP/docs.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs with both is a usage error" '[ "$rc" -eq 2 ]'
+# expires_on and remediation_owner: optional, and an expired derogation is refused.
+dcx() {  # <extra keys, `, "k": "v"` form>: a derogation signed 2026-10-26 plus them
+    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "docs_check": {"root_max": 65536, "outside_max": 40000, "reason": "r", "accepted_by": "Joyd", "accepted_on": "2026-10-26"%s}}\n' "$1" > "$TMP/dcx.json"
+    DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=${2:-2026-10-28} python3 -I "$DOCS" --limits "$TMP/dcx.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+}
+dcx ''
+check "render_docs: an existing five-key derogation still validates (back-compat)" '[ "$rc" -eq 0 ] && [ -s "$TMP/out" ]'
+dcx ', "expires_on": "2026-12-31", "remediation_owner": "Joyd"'
+check "render_docs: expires_on and remediation_owner are accepted together" '[ "$rc" -eq 0 ]'
+dcx ', "expires_on": "2027-04-24"'
+check "render_docs: expires_on exactly 180 days after accepted_on is accepted (must remain allowed)" '[ "$rc" -eq 0 ]'
+dcx ', "expires_on": "2027-04-25"'
+check "render_docs: expires_on 181 days after accepted_on is refused, naming the path" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "docs_check.expires_on" "$TMP/err" && grep -qF "180" "$TMP/err"'
+dcx ', "expires_on": "2026-10-25"'
+check "render_docs: expires_on before accepted_on is refused" '[ "$rc" -eq 2 ] && grep -qF "docs_check.expires_on" "$TMP/err"'
+dcx ', "expires_on": "2026-13-45"'
+check "render_docs: expires_on that is not a real date is refused" '[ "$rc" -eq 2 ] && grep -qF "docs_check.expires_on" "$TMP/err"'
+dcx ', "expires_on": "2026-11-01"' 2026-11-02
+check "render_docs: an expired derogation is refused, naming expires_on and the day" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "expired" "$TMP/err" && grep -qF "2026-11-01" "$TMP/err"'
+dcx ', "expires_on": "2026-11-01"' 2026-11-02
+DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-11-02 "$RENDER" validate --config "$TMP/dcx.json" >/dev/null 2>&1; rc=$?
+check "render validate: an expired derogation still validates (the schema does not read the clock)" '[ "$rc" -eq 0 ]'
+dcx ', "expires_on": "2027-04-25"' 2026-11-02
+DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-11-02 "$RENDER" validate --config "$TMP/dcx.json" >/dev/null 2>&1; rc=$?
+check "render validate: …while the 180-day bound is still a schema rule" '[ "$rc" -ne 0 ]'
+dcx ', "expires_on": "2026-11-01"' 2026-11-01
+check "render_docs: a derogation expiring today still holds (must remain allowed)" '[ "$rc" -eq 0 ]'
+dcx ', "expires_on": "2026-11-01"' 2026-11-02
+check "render_docs: with the clock overridden, a visible line on stderr says so" \
+    'grep -qxF "docs-check: clock overridden to 2026-11-02 (DOCS_CHECK_TODAY)" "$TMP/err"'
+dcx '' 2026-11-02
+check "…also when the derogation is valid (--limits)" 'grep -qxF "docs-check: clock overridden to 2026-11-02 (DOCS_CHECK_TODAY)" "$TMP/err" && [ "$rc" -eq 0 ]'
+DOCS_CHECK_TODAY=2099-01-01 python3 -I "$DOCS" --notice "$TMP/dcx.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "DOCS_CHECK_TODAY without DOCS_CHECK_TESTING=1 is ignored, with a one-line notice" \
+    '[ "$rc" -eq 0 ] && grep -qxF "docs-check: DOCS_CHECK_TODAY ignored (DOCS_CHECK_TESTING=1 is not set)" "$TMP/err" && ! grep -q "clock overridden" "$TMP/err"'
+DOCS_CHECK_TESTING=1 python3 -I "$DOCS" --notice "$TMP/dcx.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "…and DOCS_CHECK_TESTING=1 alone prints nothing about the clock (must remain allowed)" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/err" ]'
+# --codex-fallbacks: the one reader of project_doc_fallback_filenames, same on every Python.
+fb() {  # <config.toml text>
+    printf '%s' "$1" > "$TMP/fb.toml"; python3 -I "$DOCS" --codex-fallbacks "$TMP/fb.toml" >"$TMP/out" 2>"$TMP/err"; rc=$?
+}
+fb $'project_doc_fallback_filenames = ["A.md", \'B.md\']  # c\n'
+check "render_docs --codex-fallbacks: a top-level array, both quote styles, trailing comment" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "A.md\nB.md")" ]'
+fb $'[profiles.x] # my profile\nproject_doc_fallback_filenames = ["TEAM.md"]\n'
+check "render_docs --codex-fallbacks: a key after a table header (with a trailing comment) is not top-level" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+fb $'project_doc_fallback_filenames = ["A.md", # first ]\n  "TEAM.md"]\n'
+check "render_docs --codex-fallbacks: a comment holding ] inside the array does not end it" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$(printf "A.md\nTEAM.md")" ]'
+fb $'# project_doc_fallback_filenames = ["X.md"]\nproject_doc_fallback_filenames = ["Y#.md"]\n'
+check "render_docs --codex-fallbacks: a # inside a string is not a comment, a commented key is not read" '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "Y#.md" ]'
+fb ''
+check "render_docs --codex-fallbacks: no key prints nothing, exit 0" '[ "$rc" -eq 0 ] && [ ! -s "$TMP/out" ]'
+dcx ', "remediation_owner": "   "'
+check "render_docs: a blank remediation_owner is refused" '[ "$rc" -eq 2 ] && grep -qF "docs_check.remediation_owner" "$TMP/err"'
+dcx ', "remediation_owner": "'"$(printf 'x%.0s' $(seq 101))"'"'
+check "render_docs: a remediation_owner over 100 characters is refused" '[ "$rc" -eq 2 ] && grep -qF "docs_check.remediation_owner" "$TMP/err"'
+dcx ', "remediation_owner": "Jo\u200byd"'
+check "render_docs: a remediation_owner with a format character is refused" '[ "$rc" -eq 2 ] && grep -qF "format character" "$TMP/err"'
+dcx ', "remediation_owner": "Joyd", "expires_on": "2026-12-01"'
+check "render_docs --notice names the expiry and owner when present" \
+    'DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "expires 2026-12-01" && DOCS_CHECK_TESTING=1 DOCS_CHECK_TODAY=2026-10-28 python3 -I "$DOCS" --notice "$TMP/dcx.json" | grep -qF "owner Joyd"'
 check "render_docs.py's defaults mirror docs-check's ROOT_MAX and OUTSIDE_MAX" \
     'grep -qx "ROOT_MAX=32768" "$ROOT/.claude/bin/docs-check" && grep -qx "OUTSIDE_MAX=8000" "$ROOT/.claude/bin/docs-check" \
      && grep -qx "DEFAULT_ROOT_MAX = 32768" "$DOCS" && grep -qx "DEFAULT_OUTSIDE_MAX = 8000" "$DOCS"'
