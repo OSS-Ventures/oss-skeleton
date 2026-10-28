@@ -8,6 +8,38 @@ that stays red until the project fills it in.
 `AGENTS.md` is the source of truth for everything below; this page is the
 checklist that gets a clone to the point where those rules hold.
 
+## Modules: what a project can turn on or off
+
+Everything is delivered as **core** plus **optional modules**. Core is never
+asked. Each module below is a switch the project answers once, at its first
+sync and again when a module's `rev` changes. An off module's active files are withheld and its part of
+the `AGENTS.md` block is dropped; the answer is kept in `.skeleton/project.json`
+(`features`). The questions, with each module's plain-French card, come from
+`.skeleton/features questions --format text`; the `/skeleton-sync` skill asks them
+and writes the answers. `docs/sync.md` § Modules is the rule, and
+`.skeleton/catalogue.json` the source of this table.
+
+| Module | What it gives | Needs | On by default |
+| ------ | ------------- | ----- | ------------- |
+| `pipeline` | The fixed path of every change, and the plain-French recap on each PR and issue | | yes |
+| `conventions` | Code quality and security rules | | yes |
+| `tdd` | Test first, 80 % coverage | | yes |
+| `review` | A reviewer agent that did not write the code | `pipeline` | yes |
+| `codex` | A second model family that challenges plans and reviews diffs (`full-review`) | `review` | yes |
+| `lots` | Building a large feature in parallel lots, one worktree each | `pipeline` | yes |
+| `maestro` | `/specify` and `maestro:go` issues that an external agent builds into a pull request | `pipeline` | yes |
+| `guards` | Hooks that stop destructive commands and any print of a credential file | | yes |
+| `terraform` | All infrastructure as code, applied through `tf-apply` | | yes |
+| `post-deploy` | After a deploy, only the written runbook runs | `pipeline` | yes |
+| `codegraph` | A code index the agent searches before grep | | yes |
+| `ecc` | The ECC agents, skills and rules for Claude Code | | yes |
+| `previews` | One preview environment per pull request | `terraform` | **no** |
+| `agents-eval` | Scenarios that measure whether agents follow the rules (real model calls, so a cost per run) | | **no** |
+| `artifact-port` | Turning a Claude HTML artifact into real components | `pipeline` | **no** |
+
+The selection's dependencies are checked when the answers are applied. An off
+module's scripts and docs still ship, unused (`docs/sync.md` § Modules).
+
 ## Prerequisites, once per machine
 
 1. **git** and **GNU make** — the macOS `make` works; `brew install make` gives
