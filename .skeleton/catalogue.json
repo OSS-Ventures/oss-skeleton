@@ -148,7 +148,7 @@
     },
     "codex": {
       "rev": 1,
-      "meaning": "e7897a1eaea4a08519df0adf0ecb63880da9a89917c4720bccec6bf8464ca9d0",
+      "meaning": "d0ca31673b7ce9445d7128e520455ffbc3015f9474b812ccf0b4fe74d63e2543",
       "name_fr": "Codex",
       "accroche": "un deuxième modèle d'IA qui conteste",
       "c_est_quoi": "Codex est l'outil d'IA d'OpenAI, différent de Claude. Le squelette l'utilise comme contradicteur : il attaque chaque plan avant qu'il vous soit présenté, et il double les relectures importantes.",
@@ -238,7 +238,7 @@
     },
     "maestro": {
       "rev": 1,
-      "meaning": "c8a99f53b4ebed7878d4655efeb7c7d0c538c92948ebd9bf9ba3486b0c068390",
+      "meaning": "031f98ab2d69cb9b69da9dae92f7f988306eb0f486e36228a01defcaa3c8a899",
       "name_fr": "Maestro et /specify",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est un service qui prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne. La commande `/specify` transforme une idée en plan, puis en tickets au format que Maestro accepte.",
