@@ -289,6 +289,7 @@ HARNESS_SUITES = \
 	"bash .claude/bin/allowlist-reach.test.sh" \
 	"bash .claude/bin/allowlist-reach --check" \
 	"bash .claude/bin/docs-check.test.sh" \
+	"bash .claude/bin/instruction-sizes.test.sh" \
 	"bash .claude/bin/lot.test.sh" \
 	"bash .claude/bin/agents-eval.test.sh" \
 	"bash .github/agent-write-boundary.test.sh" \
