@@ -1,0 +1,12 @@
+{
+  "kind": "epic",
+  "title": "Epic: widgets",
+  "sub_issues": [
+    101
+  ],
+  "open_parent": false,
+  "verdict": "accepted",
+  "code": "accepted",
+  "reason": "",
+  "maestro": "e79f4a4"
+}

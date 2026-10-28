@@ -1,0 +1,12 @@
+{
+  "kind": "epic",
+  "title": "Epic: widgets",
+  "sub_issues": [
+    101
+  ],
+  "open_parent": false,
+  "verdict": "refused",
+  "code": "epic_reproduction",
+  "reason": "**Not ready:** `epic #100: a '## Reproduction' section (found '### Reproduction'); an epic's lots own theirs, so move it to the lot that owes the RED run`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
+  "maestro": "e79f4a4"
+}
