@@ -57,8 +57,7 @@ Read under § LLM Docs' rule: fetch before working with the library.
 ## Before you touch a tree
 
 **Every agent, Claude Code included, reads the named file before creating or
-changing anything in that tree**: Claude Code's own load comes with the write,
-too late to shape a new file.
+changing anything in that tree.**
 
 | Tree | Rules |
 | ---- | ----- |
@@ -68,13 +67,13 @@ too late to shape a new file.
 
 ## About this file
 
-Single source of truth: **an agent that does not read it gets none of these rules.** **Never write project instructions anywhere but § Project** — not in `CLAUDE.md`, `.codex/AGENTS.md` or `GEMINI.md` (`docs/instructions.md` § Where project instructions go).
+**An agent that does not read this file gets none of these rules.** **Never write project instructions anywhere but § Project**, not in `CLAUDE.md`, `.codex/AGENTS.md` or `GEMINI.md` (`docs/instructions.md` § Where project instructions go).
 
 ## Which agents this supports
 
-The rules travel everywhere; **the guards do not** (`docs/instructions.md` § Which agents get what). Claude Code reads this file through the one-line `CLAUDE.md`: keep it. **Sections marked `[Claude Code]` or `[Codex]` are tool-bound: skip them if you are neither.**
+The rules travel everywhere; **the guards do not** (`docs/instructions.md` § Which agents get what). **Sections marked `[Claude Code]` or `[Codex]` are tool-bound: skip them if you are neither.** Keep the one-line `CLAUDE.md`.
 
-**If the guards do not cover you, say so once at the start of a session**: `.githooks/` still stops a commit or push to `main`, and that is all.
+**If the guards do not cover you, say so once at the start of a session**: only `.githooks/` still stops a commit or push to `main`.
 
 ## Setup
 
@@ -83,18 +82,12 @@ Start a project with a template copy, not a clone; an existing project, or one u
 ```bash
 gh repo create <org>/<name> --template OSS-Ventures/oss-skeleton --private --clone
 cd <name>
-git config core.hooksPath .githooks   # once per clone, before anything else
-make doctor                           # says what is still missing; fails (exit 2) on a ✗ line
+git config core.hooksPath .githooks   # once per clone, first
+make doctor
 ```
 
-Every guard fails open, so `make doctor` is the check (`docs/sync.md` § Setting up a clone); `bash .githooks/protected-branches.test.sh` verifies the branch guard. Everything below is per-tool.
+Every guard fails open, so `make doctor` is the check, failing (exit 2) on a ✗ line (`docs/sync.md` § Setting up a clone).
 
-<!-- module:codex -->
-
-### The Codex CLI `[Claude Code]` `[Codex]`
-
-Only the plan challenge and `full-review` need it (`docs/codex.md` § The version floor).
-<!-- /module -->
 <!-- module:codegraph -->
 
 ### The code index
@@ -109,21 +102,9 @@ Only the plan challenge and `full-review` need it (`docs/codex.md` § The versio
 This repo's reviewer is **`oss-reviewer`** — never ECC's `code-reviewer` in its place. <!-- module:review -->
 <!-- /module -->
 
-### The project itself
-
-§ Project names the commands.
-
 ### Port the skeleton into a project
 
-Run the sync **from a skeleton checkout**, on a clean tree:
-
-```bash
-git -C ../oss-skeleton pull               # or clone OSS-Ventures/oss-skeleton there
-../oss-skeleton/.skeleton/sync .          # refuses a dirty tree, so the diff is only the sync
-git diff                                  # review it, then commit it on a branch
-```
-
-Every file has one owner (`.skeleton/manifest`): **owned** files are never edited here, a fix goes upstream; `gate.yml` is **rendered** from `.skeleton/project.json` (`make skeleton-render`); the rest is the project's. **Read what a sync prints**: an edit it put back, and every § Project field yours lacks. Import steps, and what a sync refuses and retires: `docs/sync.md` § Importing into an existing project.
+Run `.skeleton/sync` **from a skeleton checkout**, on a clean tree, and review its diff on a branch. **Owned** files are never edited here, a fix goes upstream; **read what a sync prints**. Commands, owners, what it refuses and retires: `docs/sync.md` § Importing into an existing project.
 
 ## Docs map
 
@@ -131,7 +112,7 @@ Reference detail lives in `docs/`, indexed in `docs/instructions.md` § The docs
 
 ## LLM Docs
 
-**Fetch and read the relevant URL before working with that library** — § Project libraries; an empty table there means every library task starts with a guess.
+**Fetch and read the relevant URL before working with that library** — § Project libraries.
 
 | Library | URL | Notes |
 | ------- | --- | ----- |
@@ -173,9 +154,7 @@ Its very first line is `## Récap en français`; anything a human must act on, o
 **A medium or large feature gets a GitHub issue once its plan is settled —
 signed off — <!-- module:!maestro -->
 signed off, or under `/specify` decided while brainstorming — <!-- module:maestro -->
-and that is where its plan lives.** A fix or a small feature does not: its PR body is the whole record.
-
-Open one for work spanning several PRs, decisions worth reading later, or a changed convention, public interface or infrastructure, else say so in the PR; its body carries an ordered `## Tasks` checklist (`docs/pipeline.md` § 1. Spec).
+and that is where its plan lives.** A fix or a small feature does not: its PR body is the whole record. When to open one, and its `## Tasks` checklist: `docs/pipeline.md` § 1. Spec.
 <!-- /module -->
 <!-- module:lots -->
 
@@ -192,13 +171,13 @@ own worktree, only under `<repo-root>/worktrees/<name>` — never `/tmp`, never 
 `~/.worktrees`.
 <!-- module:lots -->
 
-**`make lot name=<slug> n=<1..9>` makes the worktree** `worktrees/<slug>` (`docs/lots.md` § Worktrees and isolation); the `Agent` tool's `isolation:"worktree"` is no substitute.
+**`make lot name=<slug> n=<1..9>` makes the worktree** (`docs/lots.md` § Worktrees and isolation); the `Agent` tool's `isolation:"worktree"` is no substitute.
 <!-- /module -->
 <!-- module:pipeline -->
 
 ### 2. Build
 
-Implement the whole slice in one batch (§ TDD, § Conventions, § Project); if the plan is old, re-fetch and diff the default branch first.
+Implement the whole slice in one batch (§ TDD, § Conventions, § Project); an old plan is re-fetched and diffed first (`docs/pipeline.md` § 2. Build).
 <!-- /module -->
 <!-- module:lots -->
 
@@ -212,7 +191,7 @@ Implement the whole slice in one batch (§ TDD, § Conventions, § Project); if 
 
 ### 3. Verify locally — the fast loop
 
-Run the targets you touch, never `make all` (once per commit, step 7). **Assume CI gates nothing until you have read its workflow files** (`docs/pipeline.md` § 3. Verify locally).
+Run the targets you touch, never `make all` (step 7). **Assume CI gates nothing until you have read its workflow files** (`docs/pipeline.md` § 3. Verify locally).
 
 ### 4. Review and fix the source
 
@@ -237,18 +216,17 @@ record (§ Gate). Report what it printed. This holds on this skeleton too, where
 
 Commit on the feature branch — **never on `main`**. Stage explicit paths, never <!-- rule:explicit-staging -->
 `git add -A`. Never `--no-verify`: the hooks are the point. Conventional-commit <!-- rule:no-no-verify -->
-format; for a multi-line message write it to a temp file and use
-`git commit -F <file>` rather than stacking `-m` flags. No attribution trailer,
+format, a multi-line message through `git commit -F <file>`. No attribution trailer,
 no issue-reference footer.
 <!-- module:pipeline -->
 
 ### 8. Push
 
-`git push -u origin <branch>`; `.githooks/pre-push` blocks `main`, `master` and `develop` (§ Hooks) and is inert until `core.hooksPath` is set (§ Setup).
+`git push -u origin <branch>`; `.githooks/pre-push` blocks `main`, `master` and `develop`.
 
 ### 9. PR
 
-`gh pr create --draft --body-file <file>`, never inline `--body`: English title, French recap, then the English detail with `## Next steps`, `## What you need to know` and `## Limitations`, each written out even when "None". Marked ready once, after the gate (`land`). The rest: `.claude/skills/land/SKILL.md` § 9. The PR.
+`gh pr create --draft --body-file <file>`, never inline `--body`: English title, French recap, then the English detail with `## Next steps`, `## What you need to know` and `## Limitations`, each written out even when "None". Marked ready once, after the gate (`land`): `.claude/skills/land/SKILL.md` § 9. The PR.
 
 `.github/scripts/recap.py` is the grammar, mirrored by Maestro's own check.
 It is enforced by `make spec-check` on issues and by `/specify` before it files. <!-- module:maestro -->
@@ -267,14 +245,14 @@ too.
 The lot merges of step 2 are **not** this and need no permission: the line is `main`. <!-- module:lots -->
 <!-- module:pipeline -->
 
-**After the human merges, a delivered plan leaves no open issue**: its state, its ticked tasks, a comment on what landed — the `land` skill (`.claude/skills/land/`, Codex `.agents/skills/land/`).
+**After the human merges, a delivered plan leaves no open issue** — the `land` skill (`.claude/skills/land/`, Codex `.agents/skills/land/`).
   On a Maestro pull request the closing lines are Maestro's (`docs/agent-loop.md` § Closing the issue); reopening one it got wrong is still yours. <!-- module:maestro -->
 
 **Then clean up, in the same sitting, whoever merged**: `git push origin --delete <feature-branch>`.
 <!-- /module -->
 <!-- module:lots -->
 
-It also leaves every `lot/*` branch and worktree: `make lot-list`, then `make lot-remove name=<slug>` per lot (`docs/lots.md` § After the merge).
+It also leaves every `lot/*` branch and worktree: `make lot-remove name=<slug>` each (`docs/lots.md` § After the merge).
 <!-- /module -->
 <!-- module:post-deploy -->
 
@@ -288,15 +266,14 @@ running it twice is safe and how to roll it back does not run; a failed check
 stops the run and is reported. A step is a data operation against the deployed
 app, never a change to a Terraform-managed resource (§ Infrastructure). `none`, a
 missing field or a placeholder means nothing runs. The cleanup above does not
-wait for a deploy.
+wait for a deploy (`.claude/skills/land/SKILL.md` § After a deploy).
 <!-- /module -->
 
 ## Gate
 
 **`make all` is the gate**: one target that replays what CI replays. Fill it in
-first: an unrun gate reported as green is the failure this repo cares most about.
-The `Makefile` (`PARALLEL`, the step targets) is the project's and includes the
-skeleton's `skeleton.mk`; every target: `docs/pipeline.md` § Gate.
+first.
+Every target, and which file owns what: `docs/pipeline.md` § Gate.
 
 **`make all` runs once per commit, at step 7, on the tree being committed**; a
 second commit gets a second run. Report what it printed, coverage included;
@@ -306,7 +283,7 @@ never report a fix whose gate you did not run.
 **Building in lots is the one exception**: nothing on a lot branch is gated; the run of record is on the integrated tree at step 7.
 <!-- /module -->
 
-**`PARALLEL` is the project's whole say over `make all`**: plain target names, at least one, never `all`, none that contends for a real resource (a fixed port, a test database) — an intermittent gate is worse than a slow one. What the gate needs goes in `PARALLEL`, never in an extension of `all`.
+**`PARALLEL` is the project's whole say over `make all`**: plain target names, at least one, never `all`, none that contends for a real resource; what the gate needs goes in `PARALLEL`, never in an extension of `all`.
 
 **`make all` runs the guard suites under Linux; native `make harness` is a diagnostic, never the gate.** On this skeleton `make all` is red on its placeholders, and a commit is authorised when `harness-linux` inside it is green. **Where `make all` cannot run** — a Mac with no Docker — do not commit: tell the human.
 
@@ -345,11 +322,9 @@ change ships with that test; untested code first gets a characterization test.
   `process.env` / `os.environ` reads.
 <!-- module:conventions -->
 - **All outbound HTTP goes through one boundary client per outbound service.**
-- **A comment says a non-obvious why, or points to the rule's owner**, never the
-  conversation that produced it.
+- **A comment says a non-obvious why, or points to the rule's owner.**
 - **Generated code is never hand-edited**; **dead code is deleted**.
-- **One derivation owns a rule, and its named mirrors move with it**: write a
-  shared predicate once and call it, never re-spell it inline.
+- **One derivation owns a rule, and its named mirrors move with it**; never re-spell it inline.
 - **A surface that opens another hands over what it resolved.** **Rows are found
   by a stable handle, never by the label shown to a user**; two matches refuse.
 - Naming: `camelCase` values, `PascalCase` types, `UPPER_SNAKE_CASE` constants,
@@ -392,46 +367,35 @@ report it, never apply it away.
 
 **Apply through `.claude/bin/tf-apply`, never `terraform apply` directly** — <!-- rule:tf-apply-only -->
 you plan, the human confirms the digest, you run it. **Before asking, report
-every change, naming each destroy and replace** — a
-count is not what the human agrees to. Direct infrastructure writes always
-prompt (`docs/guards.md` § Infrastructure writes prompt).
+every change, naming each destroy and replace** (`docs/guards.md` § Infrastructure writes prompt).
 <!-- /module -->
 <!-- module:pipeline -->
 
 ## Sub-agents `[Claude Code]`
 
 Capability tiers, not model names: fan-out and build to the cheapest model that works, plan and judgement to the most capable (`docs/pipeline.md` § Sub-agents).
-The review goes to the tier the diff earns (§ Reviewer tiers). <!-- module:review -->
 
-- Research and fan-out (step 0): **Haiku** to find or list, **Sonnet** to weigh.
-- Plan (step 1): `oss-spec-planner`, whose file sets model and effort. <!-- module:maestro -->
-- Plan (step 1): the main agent, on Opus at `xhigh` effort. <!-- module:!maestro -->
-- Build (step 2): **delegated**, a **Sonnet** sub-agent per lot. <!-- module:lots -->
-- Build (step 2): **delegated**, a **Sonnet** sub-agent. <!-- module:!lots -->
+- The pick per step (research, plan, build): `docs/pipeline.md` § Sub-agents.
 - Review (step 4): **never the agent that built it**; `oss-reviewer`, with Codex under `full-review`. <!-- module:codex -->
 - Review (step 4): **never the agent that built it**; `oss-reviewer` on every diff. <!-- module:review+!codex -->
 
-**Build is delegated**: the main agent holds the plan, the seams, the diff and the decisions.
+**Build is delegated** to a **Sonnet** sub-agent, except a one-line or mechanical edit; the main agent holds the plan, the seams, the diff and the decisions.
 One sub-agent **per lot**, **a wave spawned in a single message**. <!-- module:lots -->
-Skip it for a one-line or mechanical edit.
 
 <!-- /module -->
 <!-- module:review -->
 
 **The review runs in a sub-agent; the judgement around it does not.** The
-main agent decides:
-
-- **which depth** — ordinary cycle or `full-review`; <!-- module:codex -->
-- **which tier**, **which findings survive** and **whether another cycle is owed**; the builder never reviews its own slice. Why: `docs/standards.md` § The review runs in a sub-agent.
-The depth itself is § full-review's to say. <!-- module:codex -->
+main agent decides **which depth** (§ full-review's to say), <!-- module:codex -->
+main agent decides <!-- module:!codex -->
+**which tier**, **which findings survive** and **whether another cycle is owed**; the builder never reviews its own slice (`docs/standards.md` § The review runs in a sub-agent).
 <!-- /module -->
 <!-- module:pipeline -->
 
 ### What is not worth delegating
 
-**Delegate work whose output is the work, not a claim about work** (`docs/pipeline.md` § What is not worth delegating): never the commits, pushes and PRs (a code-writing sub-agent's own narrative-free commit, in its own worktree, aside), nor running the gate and reporting what it printed.
+**Delegate work whose output is the work, not a claim about work**: never the commits, pushes and PRs (a code-writing sub-agent's own narrative-free commit, in its own worktree, aside), nor running the gate and reporting what it printed (`docs/pipeline.md` § What is not worth delegating).
   **A lot commit is outside this** (step 2). <!-- module:lots -->
-Bulk mechanical git, no narrative, is fan-out, on Sonnet.
 <!-- /module -->
 <!-- module:review -->
 
@@ -441,33 +405,32 @@ The ordinary cycle, for a change that was not built in lots. <!-- module:lots --
 The ordinary cycle, for every change. <!-- module:!lots -->
 Implement → spawn **oss-reviewer** on the complete diff → challenge its findings
 against the real code → fix what survives → repeat while a finished cycle still
-finds something → freeze → docs → gate (step 7, once — § Gate).
+finds something → freeze → docs → gate (§ Gate).
 
 **Docs are not in that loop.** They come after the source freezes, at pipeline <!-- rule:docs-after-freeze -->
-step 6: writing them earlier invalidates a paragraph per surviving finding.
+step 6.
 <!-- /module -->
 <!-- module:review+lots -->
 
-**Two budgets, and they do not share.** Each lot gets **one review, once**, before it merges, at its tier; not a cycle, and its fixes buy no second pass.
+**Two budgets, and they do not share.** Each lot gets **one review, once**, before it merges, at its tier; its fixes buy no second pass.
 The assembled diff gets **`full-review` on Opus, always**, then at most two more cycles, each owed by the re-review rule. <!-- module:codex -->
 The assembled diff gets **the ordinary cycle on Opus, always**, three cycles at most. <!-- module:!codex -->
-**Neither budget is spent from the other**, and the integrator, not the builder, fixes what a review finds. **A lot's review is given the worktree's absolute path and the lot's base commit, and a lot whose review never finishes does not merge.** Procedure: `docs/standards.md` § Review budgets.
+**Neither budget is spent from the other**; the integrator, not the builder, fixes what a review finds. **A lot's review is given the worktree's absolute path and the lot's base commit, and a lot whose review never finishes does not merge.** Procedure: `docs/standards.md` § Review budgets.
 <!-- /module -->
 <!-- module:review -->
 
-**Re-review only if the fixes touched real code**, read off the shape of the fix diff: docs, comments or a brand-new test file → **stop**; any production source file, **or any edit to a line of an existing test or fixture** → **one more cycle**.
+**Re-review only if the fixes touched real code**: docs, comments or a brand-new test file → **stop**; any production source file, **or any edit to a line of an existing test or fixture** → **one more cycle**.
 
-**A fix lands two inputs, not one.** The reviewer's reproducing input as a test <!-- rule:fix-lands-two-inputs -->
-case that fails before the fix, **and one input that must remain allowed** — in
-the same commit.
+**A fix lands two inputs, not one**: the reviewer's reproducing input as a <!-- rule:fix-lands-two-inputs -->
+test that fails before the fix, **and one input that must remain allowed**, in the same commit.
 
 **Three cycles maximum, and only a finished review counts as a cycle.** A run <!-- rule:review-cap -->
 that died, hit a rate limit, or fell back to a different model is a **retry**,
 not a cycle. Say which model actually ran.
 
-**Hitting the cap is never silent**: it writes a named residual into the PR's `## Limitations`, and an unresolved finding on a security boundary does not land.
+**Hitting the cap is never silent**: it writes a named residual into the PR's `## Limitations`; an unresolved finding on a security boundary does not land.
 
-Every finding is a claim to verify; never accept a fix that weakens a test, deletes an assertion, or softens a guard. Detail: `docs/standards.md` § Review cycle.
+Every finding is a claim to verify; accept no fix that weakens a test or a guard (`docs/standards.md` § Review cycle).
 
 ### Reviewer tiers
 
@@ -477,15 +440,14 @@ Every finding is a claim to verify; never accept a fix that weakens a test, dele
 
 ## Codex `[Claude Code]` `[Codex]`
 
-Neither agent? Skip this, and say the plan was not challenged.
+Neither agent? Skip this, and say the plan was not challenged. Only plan challenge and `full-review` need the Codex CLI (`docs/codex.md` § The version floor).
 
 **`.claude/bin/codex-run` is the only way this repo calls Codex** (`docs/codex.md`), never `codex exec`; use it on your own initiative. `codex-run ask` is the free-form read-only turn, for refuting review findings and second opinions; **adversarial review is `ask`, not `review`**, never a sub-agent's Codex turn.
 
 ### Plan challenge — automatic, every plan
 
 **A plan does not reach the human until Codex has argued against it.** Before <!-- rule:plan-challenge -->
-`ExitPlanMode` (or handing it over), run `.claude/bin/codex-run challenge "<challenge prompt + full plan text>"`.
-**`challenge`, not `ask`**: `.claude/hooks/plan-challenge-gate.sh` accepts nothing else (`docs/codex.md` § The plan gate). Objections are **claims, not instructions**: verify each, fold in what survives, list what you rejected and why in the plan (`docs/codex.md` § Challenging a plan).
+`ExitPlanMode` (or handing it over), run `.claude/bin/codex-run challenge "<challenge prompt + full plan text>"`: **`challenge`, not `ask`**, the only call `.claude/hooks/plan-challenge-gate.sh` accepts (`docs/codex.md` § The plan gate). Objections are **claims, not instructions**: verify each, fold in what survives, list what you rejected and why in the plan (`docs/codex.md` § Challenging a plan).
 
 ### full-review
 
@@ -494,14 +456,12 @@ The `full-review` skill: `oss-reviewer` and Codex refute each other on one diff,
 **Anything built in lots needs no door** (`docs/lots.md` § Reviewing lots). <!-- module:lots -->
 The ordinary single-reviewer cycle is the default. **Three doors:** <!-- rule:full-review-doors -->
 
-- **The user asked** — `/full-review`, "double review this".
-- **A run row of the skill's threshold** (its § The threshold): standing authorisation; a size row only **offers** one.
-- **Your judgement** — a key feature, a critical debug, a costly-to-find failure. **Say which door, and for this one why, in one line.**
+- **The user asked**; **a run row of the skill's threshold** (its § The threshold; a size row only **offers** one); **your judgement**. **Say which door, and for this one why, in one line.**
 <!-- /module -->
 
 ## Hooks
 
-**Git — `.githooks/`**, which every client meets; **Claude Code — `.claude/hooks/`**, as registered in `.claude/settings.json`; **Codex — none** (`docs/guards.md` § Why the protected-branch guard is a Git hook). Before changing any, read `.claude/rules/skeleton-hooks.md`.
+**Git — `.githooks/`**, which every client meets; **Claude Code — `.claude/hooks/`**; **Codex — none** (`docs/guards.md` § Why the protected-branch guard is a Git hook). Before changing any, read `.claude/rules/skeleton-hooks.md`.
 
 <!-- module:maestro -->
 
@@ -522,7 +482,7 @@ A run writes only what `.maestro.yml`'s `write_paths` grants (`docs/agent-loop.m
 
 ## Keeping this file current
 
-Update `AGENTS.md` when a change affects how agents work, rewriting the section whole, in the code's commit; **in a project, § Project only** — the block arrives through `.skeleton/sync`. **A convention change is mirrored where it is enforced** (`docs/instructions.md` § Mirroring a convention).
+Update `AGENTS.md` in the code's commit when a change affects how agents work; **in a project, § Project only** — the block arrives through `.skeleton/sync`. **A convention change is mirrored where it is enforced** (`docs/instructions.md` § Mirroring a convention).
 
 <!-- skeleton:end -->
 

@@ -3,7 +3,7 @@
   "modules": {
     "pipeline": {
       "rev": 2,
-      "meaning": "da7f7f4e6f91e979c8f07d148263b9224dab3716b8223d7e00ca36dd4fe7d868",
+      "meaning": "4b497ce3a1842bd6be262bd3ab39434db32de2e231fb1ee0571e02f7a58aa394",
       "name_fr": "Pipeline",
       "accroche": "le chemin de chaque changement",
       "c_est_quoi": "une marche à suivre fixe pour tout changement : chercher ce qui existe, planifier, construire, faire relire, valider, ouvrir une demande de fusion (PR), livrer. Chaque PR et chaque ticket commence par un court récap en français simple.",
@@ -46,7 +46,7 @@
     },
     "conventions": {
       "rev": 1,
-      "meaning": "fb89b672633e5ac7563764d5fce8b5b98ab4ea829a55db0578470b43b72059de",
+      "meaning": "3c3da18655e59c08bc6ce9d932e47bcbb9151e6ca730198926478c8e889cc60d",
       "name_fr": "Conventions",
       "accroche": "les règles d'écriture du code",
       "c_est_quoi": "un ensemble de règles de qualité et de sécurité : fichiers courts, erreurs toujours gérées, aucun secret dans le code, requêtes à la base toujours paramétrées.",
@@ -108,7 +108,7 @@
     },
     "review": {
       "rev": 1,
-      "meaning": "5a5ceca6b396e8cad406a5e3b17960df2f0b6f8bdbb615a42970bbafcdad27d8",
+      "meaning": "818dca73cdbaffa1b973990d40288dbc03fd76313d5a026ea97e63b500d8b3fb",
       "name_fr": "Relecture",
       "accroche": "un second regard sur chaque changement",
       "c_est_quoi": "un agent relecteur, qui n'a pas écrit le code, relit chaque changement et signale les défauts par gravité. On corrige et on relit au plus trois fois.",
@@ -148,7 +148,7 @@
     },
     "codex": {
       "rev": 1,
-      "meaning": "d0ca31673b7ce9445d7128e520455ffbc3015f9474b812ccf0b4fe74d63e2543",
+      "meaning": "89e5740d79d087ddc969ce5800e1bc67d093bea7f5ed5b178d2da01b9ca4fffc",
       "name_fr": "Codex",
       "accroche": "un deuxième modèle d'IA qui conteste",
       "c_est_quoi": "Codex est l'outil d'IA d'OpenAI, différent de Claude. Le squelette l'utilise comme contradicteur : il attaque chaque plan avant qu'il vous soit présenté, et il double les relectures importantes.",
@@ -201,7 +201,7 @@
     },
     "lots": {
       "rev": 1,
-      "meaning": "8481090929bf869bff33989b8292ea49ab800272f008210517b90e65f37a6f89",
+      "meaning": "f3a54de295b217ebd2ce83977aba543a09a84f1836d38d59d59dc956fb3187e9",
       "name_fr": "Lots",
       "accroche": "construire à plusieurs en parallèle",
       "c_est_quoi": "une grosse fonctionnalité est découpée en « lots », chacun confié à un agent qui travaille dans sa propre copie du dépôt (un « worktree »), avec ses ports et sa base de données. Un intégrateur assemble ensuite les lots.",
@@ -238,7 +238,7 @@
     },
     "maestro": {
       "rev": 1,
-      "meaning": "031f98ab2d69cb9b69da9dae92f7f988306eb0f486e36228a01defcaa3c8a899",
+      "meaning": "cea28e88310fa551b118f673310b94e9f286079368dd186fa38ab243bf276f42",
       "name_fr": "Maestro et /specify",
       "accroche": "des tickets que des agents construisent seuls",
       "c_est_quoi": "Maestro est un service qui prend un ticket GitHub validé et le fait construire par des agents, jusqu'à une PR qu'un humain fusionne. La commande `/specify` transforme une idée en plan, puis en tickets au format que Maestro accepte.",
@@ -339,7 +339,7 @@
     },
     "terraform": {
       "rev": 1,
-      "meaning": "3d70f4597a130b03905955c40298f54cfd3b3bd8441c69974c728dc2a0da351f",
+      "meaning": "9f0234586bb78094c0e6445155758c2699bb6d679d35de7c20d1abc1a33b2bdd",
       "name_fr": "Terraform",
       "accroche": "l'infrastructure décrite en code",
       "c_est_quoi": "Terraform décrit toute l'infrastructure cloud (serveurs, bases, droits) dans des fichiers, pour qu'elle soit relue et reproduite comme du code. Ici, tout changement passe par `tf-apply`, qui montre le plan exact et attend votre accord.",
@@ -381,7 +381,7 @@
     },
     "post-deploy": {
       "rev": 1,
-      "meaning": "79df434fac8cbcf1724ac863c4b4e2bddc8a2b957e5632e6615663b15db84a6c",
+      "meaning": "e9b4fee5e8f293bef74da314b82308a467eb28753ca9be9629b8b7a1b27844f9",
       "name_fr": "Après déploiement",
       "accroche": "seul le runbook s'exécute",
       "c_est_quoi": "un « runbook » est la liste écrite des opérations à faire après une mise en production (une migration de données, par exemple). Ce module impose qu'après un déploiement, seul ce runbook s'exécute, étape par étape.",

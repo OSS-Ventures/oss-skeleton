@@ -16,5 +16,5 @@ full-review-doors	AGENTS.md	full-review	core	a diff not built in lots	.claude/sk
 integrator-owns-registries	AGENTS.md	1. Spec	core	planning lots	.claude/skills/specify/SKILL.md,docs/agent-loop.md,docs/lots.md § Planning in lots	.github/scripts/spec-audit
 no-secrets-in-source	AGENTS.md	Conventions	core	always	AGENTS.md § Security,.claude/agents/oss-reviewer.md § Checklist	-
 deploy-queues	.claude/rules/skeleton-github.md	Deploy workflows	path-rule	writing a deploy workflow	docs/terraform.md § Deploy concurrency,.claude/agents/oss-reviewer.md	-
-post-deploy-runbook	AGENTS.md	10. Land	core	after a merge deploys	-	-
+post-deploy-runbook	AGENTS.md	10. Land	core	after a merge deploys	.claude/skills/land/SKILL.md § After a deploy	-
 no-flaky-tests	AGENTS.md	TDD — 80% coverage, enforced	core	writing or changing a test	docs/standards.md § TDD	skeleton.mk,.skeleton/templates/.github/workflows/gate.yml,.github/scripts/skeleton-mk.test.sh,.github/scripts/workflows.test.sh

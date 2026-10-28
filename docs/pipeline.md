@@ -204,7 +204,7 @@ Every gate target, in full:
 | Help     | `make help` — not part of the gate: lists every target with a `## target: description` comment, in `skeleton.mk` and the `Makefile` |
 | Flake check | `make flake-check SKELETON_FLAKE_BASE=<commit>` — not part of the gate: re-runs the tests added or changed since `SKELETON_FLAKE_BASE` `SKELETON_FLAKE_RUNS` times (1 to 10, default 3) through the project's `test-changed`; `make flake-ready` says whether `test-changed` is there and filled in. CI's `flake check` job runs it on pull requests (below) |
 | Agents eval | `make agents-eval` — not part of the gate: behavioural eval of Claude Code and Codex on the critical rules; real model calls, so run by hand (`docs/agents-eval.md`) |
-| Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` from `.skeleton/project.json` (§ Port the skeleton into a project); `make harness` fails while it differs from what it renders |
+| Workflows | `make skeleton-render` — not part of the gate: regenerates `gate.yml` from `.skeleton/project.json` (`docs/sync.md` § Importing into an existing project); `make harness` fails while it differs from what it renders |
 | **All**  | **`make all`** — the targets `PARALLEL` lists, in parallel: Lint, Types, Coverage, IaC and Harness under Linux as shipped |
 
 `Tests` is absent from `make all` on purpose: `Coverage` runs the same suite with
@@ -431,9 +431,16 @@ docs/decisions.md) has the reasoning behind this section's rules.
 
 Fan-out is cheap by cost policy, not by a measured claim about what a dearer
 model would return. Say which model you picked when it is not obvious; an agent with no sub-agent
-mechanism does every phase itself. The picks in `AGENTS.md` are the current instantiation, not the
+mechanism does every phase itself. The picks under § The pick per step are the current instantiation, not the
 rule; research fan-out passes the `Agent` tool `model: "haiku"` to find, list or quote, and
 `model: "sonnet"` when its result feeds a decision.
+
+### The pick per step
+
+- Research and fan-out (step 0): **Haiku** to find or list, **Sonnet** to weigh.
+- Plan (step 1): `oss-spec-planner`, whose file sets model and effort, with
+  Maestro on; otherwise the main agent, on Opus at `xhigh` effort.
+- Build (step 2): **delegated**, a **Sonnet** sub-agent, one per lot with lots on.
 
 ### What is not worth delegating
 
