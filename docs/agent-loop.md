@@ -27,17 +27,18 @@ points as `file:function`; as `/specify` writes them, it also carries:
   lot** (`AGENTS.md` § TDD). Maestro does not require the heading, so only a
   mechanical or docs-only lot may omit it, unless it changes untested code,
   which owes a characterization test.
-- **`## Reproduction`, exactly, when the change fixes a bug**, which Maestro
-  checks at admission (`docs/maestro.md`). That heading with
-  content under it owes a RED run: the bug reproduced as a failing test first. A
-  heading that only resembles it (`## Repro`, `### Reproduction`, `## Steps to
-  reproduce`), or a second one, is refused. Whether a RED run is owed is the
+- **A `Reproduction` heading, at `##` to `####` in any case, when the change
+  fixes a bug**, which Maestro checks at admission (`docs/maestro.md`). That
+  heading with content under it owes a RED run: the bug reproduced as a failing
+  test first. A heading that only resembles it (`## Repro`, `## Steps to
+  reproduce`), or a second one, is refused, and the refusal names the heading it
+  found. Whether a RED run is owed is the
   human's: nothing the model writes switches it off.
 
 **An epic is built by the same label.** An issue with GitHub sub-issues, or
 titled `epic:` with a `## Tasks` checklist of `#n` lines, builds every ready lot
 it names, in waves, as one pull request; each lot is its own issue carrying the
-brief above plus `### Owns`, and the epic's body carries no `## Reproduction`
+brief above plus `### Owns`, and the epic's body carries no Reproduction heading
 (§ Epic mode). **One `maestro:go` issue is one pull request.** A plan spanning
 several pull requests is several delivery units: standalone issues by default,
 and an epic only when merging any of its lots alone would leave the default
@@ -203,8 +204,8 @@ this repo enforces before an epic is labelled:
   `parent-unread` warning).
 - **The epic's own body** carries a non-empty `## Completeness check` and a
   `## Tasks` list Maestro can read in full (`make spec-check`, below). It carries
-  no `## Reproduction`: Maestro refuses an epic whose body has one, since it
-  belongs on the lot that fixes the bug.
+  no Reproduction heading with content: Maestro refuses an epic whose body has
+  one, since it belongs on the lot that fixes the bug.
 
 ## Closing the issue
 
