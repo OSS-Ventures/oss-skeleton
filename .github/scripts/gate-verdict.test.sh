@@ -45,7 +45,7 @@ gated() { verdict true "$1"; }                  # <source>
 refused() { verdict false none && has "$1"; }   # <the reason's fragment>: refused, and for that reason
 args_are() { [ "$(cat "$FIX/classify.args" 2>/dev/null)" = "$(printf '%s\n' "$@")" ]; }
 
-# The fake gh: `api <path>` answers $FIX/<name>.json for the five paths the verdict reads, and for
+# The fake gh: `api <path>` answers $FIX/<name>.json for the six paths the verdict reads, and for
 # $FIX/<name>.err prints a GitHub error body on stdout, the error on stderr, and exits 1, as gh does.
 # Any other path is a 404. Every call goes to $FIX/calls.log.
 cat >"$BIN/gh" <<'GH'
@@ -55,6 +55,7 @@ echo "$*" >>"$FIX/calls.log"
 r=repos/$T_REPO
 case $2 in
   "$r/commits/$T_MERGE") f=commit ;;
+  "$r/git/ref/heads/$T_REF") f=ref ;;
   "$r/compare/$T_BASE...$T_HEAD") f=compare ;;
   "$r/commits/$T_HEAD/check-runs?check_name="*"&filter=all&per_page=100") f=checks ;;
   "$r/commits/$T_HEAD/statuses?per_page=100") f=statuses ;;
@@ -97,11 +98,14 @@ for path in data.decode("ascii").split("\0"):
 sys.exit(0)
 PY
 
-export PATH="$BIN:$PATH" FIX T_REPO=$REPO T_MERGE=$MERGE T_HEAD=$HEAD_SHA T_BASE=$BASE
+export PATH="$BIN:$PATH" FIX T_REPO=$REPO T_MERGE=$MERGE T_HEAD=$HEAD_SHA T_BASE=$BASE T_REF=main
 
 happy() {
     cat >"$FIX/commit.json" <<EOF
 {"sha":"$MERGE","commit":{"tree":{"sha":"$TREE"}},"parents":[{"sha":"$BASE"},{"sha":"$HEAD_SHA"}]}
+EOF
+    cat >"$FIX/ref.json" <<EOF
+{"ref":"refs/heads/main","object":{"type":"commit","sha":"$BASE"}}
 EOF
     cat >"$FIX/compare.json" <<'EOF'
 {"status":"ahead","ahead_by":1,"behind_by":0,
@@ -265,6 +269,41 @@ reset; E_BASE=main; run
 check "a VERDICT_BASE_SHA that is a branch name: refused" refused "VERDICT_BASE_SHA"
 reset; E_TOKEN=; run
 check "no GH_TOKEN: refused" refused "GH_TOKEN"
+
+echo " refused on the base branch's live tip"
+reset; run
+check "the live tip is read from the base branch ref" called "api repos/$REPO/git/ref/heads/main"
+reset; edit ref '.object.sha = $o' --arg o "$OTHER"; run
+check "the live tip is not the event's base (a ready event with a stale payload base): refused" refused "base moved"
+check "  ...naming the tip" has "tip $OTHER"
+check "  ...before the merge commit" not_called "commits/$MERGE"
+check "  ...before any compare" not_called compare
+check "  ...before any check run" not_called check-runs
+check "  ...before any status" not_called statuses
+reset; attest_only; edit ref '.object.sha = $o' --arg o "$OTHER"; run
+check "the same on the attest path: refused" refused "base moved"
+check "  ...no status read" not_called statuses
+reset; echo 'Server Error (HTTP 502)' >"$FIX/ref.err"; run
+check "the ref read fails: refused" refused "cannot read the base branch tip"
+check "  ...before the merge commit" not_called "commits/$MERGE"
+reset; echo '{"message":"Not Found"}' >"$FIX/ref.json"; run
+check "no object in the answer: refused" refused "cannot read the base branch tip"
+reset; edit ref 'del(.object.sha)'; run
+check "no object.sha: refused" refused "cannot read the base branch tip"
+reset; edit ref '.object.sha = "not-hex"'; run
+check "an object.sha that is not hex: refused" refused "cannot read the base branch tip"
+reset; edit ref '.object.type = "tag"'; run
+check "an object.type that is not commit: refused" refused "cannot read the base branch tip"
+reset; echo '[]' >"$FIX/ref.json"; run
+check "an answer that is a list (a prefix match): refused" refused "cannot read the base branch tip"
+for bad in 'ma in' 'a..b' '-main' '/main' 'main/' 'a//b' 'ma;in' 'ma~in' 'ma%2Fin' 'ma?x'; do
+    reset; E_BASE_REF=$bad; E_DEFAULT=$bad; run
+    check "a base branch name '$bad': refused" refused "not a plain branch name"
+    check "  ...with no API call" no_api
+done
+reset; E_BASE_REF=release/1.2; E_DEFAULT=release/1.2; T_REF=release/1.2 run
+check "a base branch with a slash and a dot (release/1.2), tip equal to the base: gated" gated app
+check "  ...its ref read unencoded" called "api repos/$REPO/git/ref/heads/release/1.2"
 
 echo " refused on the merge commit and the compare"
 reset; edit commit '.parents = [.parents[1]]'; run

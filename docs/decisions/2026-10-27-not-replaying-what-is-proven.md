@@ -37,7 +37,7 @@ taken:
   `workflows.test.sh` refuses `!cancelled()` and a missing `always()`.
 - **The verdict classifies with the event's base commit** (`base.sha` as
   `VERDICT_BASE_SHA`, and the checkout of its scripts), never the moving default
-  branch: a merge between the event and the checkout would make a verdict about a
+  branch (condition 4b, amended below, also requires the event base to equal the live tip): a merge between the event and the checkout would make a verdict about a
   base the pull request was not tested against.
 - **The attester's right to write is `.permission`**, `admin` or `write`, never
   `role_name`: a custom role can carry any name.
@@ -86,7 +86,7 @@ a CI run of the harness:
   A tree only an attestation proved keeps its CI harness run on the push, so the
   attestation still saves the pull request's own run and nothing more.
 
-## Amended 28/10: a cut harness leaves a `-route` record
+## Amended 2026-10-28: a cut harness leaves a `-route` record
 
 Found by reading one pull request's runs on a project with `route_harness` and
 `skip_tested_tree` both on: the router cut the pull request to scope `none`, the
@@ -119,6 +119,24 @@ for every docs-only or no-input change.
 - **What it costs.** A tree that lands after a cut harness has its harness
   (router only) and pins run on the push rather than skipped: seconds, where the
   skip of `make all` is the saving.
+
+## Amended 2026-10-28: the base must be the live tip
+
+Found live on a project: the base branch had moved 22 minutes before the pull
+request was marked ready, the head was not a descendant of the new tip, yet
+`gate-verdict` printed `gated by app` and a tree record was written for the
+head's tree. Cause: `github.event.pull_request.base.sha` on a `ready_for_review`
+event is the base as of the last sync, and the test merge commit can be stale
+too, so condition 5 (first parent equals the event's base) and the compare's
+`behind_by 0` both agreed with a stale base. The proof never saw head plus the
+current base, and the backend tests were skipped behind it.
+
+Condition 4b now reads the base branch's current tip (`git/ref/heads/<base>`)
+and refuses unless it equals `VERDICT_BASE_SHA`; an unreadable answer is a
+refusal. It sits before the sources, so the app and the attestation are both
+covered, and the workflows are unchanged (the check is in the script). Cost: a
+pull request whose base moved between its last sync and ready runs the full
+gate, which is correct.
 
 ## Why this shape
 
