@@ -66,6 +66,13 @@
 #      that is a module's active file carries that module's line tag, so the
 #      row leaves with the file.
 #
+#   8. instruction sizes, warn-only (INSTRUCTION_CHECKS_ENFORCE=1 makes them FAIL),
+#      by .claude/bin/instruction-sizes.py: Codex's one byte budget along the
+#      chain root -> directory, on-demand files (path rules, nested CLAUDE.md and
+#      AGENTS.md with @imports) over 40,000 characters or 200 lines, and a nested
+#      AGENTS.md no sibling CLAUDE.md imports. `--instructions` runs item 5 and
+#      this alone; `--report` prints the sizes behind them and exits 0.
+#
 # A pointer written `<path> § Heading` resolves only against that file's own
 # headings, when the path is a scanned file; a bare `§ Heading` resolves against
 # every scanned file's.
@@ -94,8 +101,19 @@ BLOCK_MAX=24000
 # What a project writes outside the markers (§ Project): the rest of ROOT_MAX.
 OUTSIDE_MAX=8000
 
+# Item 8's size checks warn in this revision (0: WARN lines, exit code untouched);
+# 1 makes each a FAIL, once projects have trimmed what they carry.
+INSTRUCTION_CHECKS_ENFORCE=0
+
+MODE=; case "${1:-}" in --report) MODE=report ;; --instructions) MODE=instructions ;; "") ;;
+    *) echo "usage: docs-check [--report | --instructions]" >&2; exit 2 ;; esac
+
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
-FAIL=0
+FAIL=0; WARNED=0
+# Item 8 and --report: <root> <warn|report> <Codex bytes, or - to read the
+# config>, one reader run from /, so a module in this checkout cannot stand in.
+SIZES_PY="$PWD/.claude/bin/instruction-sizes.py"; size_py() { (cd / && python3 -I "$SIZES_PY" "$@"); }
+[ "$MODE" != report ] || { size_py "$PWD" report - || echo "docs-check --report: the size reader failed"; exit 0; }
 # Every file that carries a `§` pointer, not just the markdown ones. The
 # Makefile, the hooks and the launcher all cite AGENTS.md sections, and a
 # checker that skips them reports a clean pass while those go stale — measured:
@@ -229,6 +247,7 @@ if [ -n "$FILTERED" ]; then
     done < "$QREFS"
 fi
 
+if [ "$MODE" != instructions ]; then  # --instructions skips checks 1-4, 6 and 7
 # --- 1. section pointers ---------------------------------------------------
 # Headings from every doc, since a pointer may cross files.
 norm_headings "${FILES[@]}" > "$HEADINGS"
@@ -469,6 +488,8 @@ else
 fi
 rm -f "$MARKS" "$IDS"
 
+fi  # checks 1-4
+
 # --- 5. AGENTS.md fits the budgets every session pays ----------------------
 # How many bytes of AGENTS.md Codex reads: the derogation below and the routing
 # table (6) are both measured against it.
@@ -512,7 +533,7 @@ if [ -f .skeleton/project.json ] || [ -L .skeleton/project.json ]; then
         if [ "${BASH_REMATCH[1]}" -gt "$ROOT_MAX" ]; then ROOT_MAX=${BASH_REMATCH[1]}; ROOT_RAISED=1; fi
         if [ "${BASH_REMATCH[2]}" -gt "$OUTSIDE_MAX" ]; then OUTSIDE_MAX=${BASH_REMATCH[2]}; OUTSIDE_RAISED=1; fi
     fi
-    rm -f "$DERR"
+    grep '^docs-check: ' "$DERR"; rm -f "$DERR"  # a clock override or refusal is never silent
 fi
 # Codex truncates past project_doc_max_bytes: a ceiling above it lets the tail drop silently.
 if [ -n "$ROOT_RAISED" ] && [ "$ROOT_MAX" -gt "$CODEX_DOC_MAX" ]; then
@@ -562,6 +583,17 @@ if [ -n "$BUDGET_OK" ]; then
         [ -z "$ROOT_RAISED" ] || echo "       ROOT_MAX is derogated: $DEROGATION"
         FAIL=$((FAIL + 1))
     fi
+fi
+
+# --- 8. instruction sizes, warn-only (the reader's header says each rule) -----
+kind=WARN; [ "$INSTRUCTION_CHECKS_ENFORCE" -eq 1 ] && kind=FAIL
+out=$(size_py "$PWD" warn "$CODEX_DOC_MAX") || { out="the instruction-size reader failed, so no size was checked"; kind=FAIL; }
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    echo "  $kind $line"; [ "$kind" = FAIL ] && FAIL=$((FAIL + 1)) || WARNED=$((WARNED + 1))
+done <<< "$out"
+if [ "$MODE" = instructions ]; then
+    echo "docs-check --instructions: $FAIL problem(s), $WARNED size warning(s)"; [ "$FAIL" -eq 0 ]; exit
 fi
 
 # --- 6. the path rules route -----------------------------------------------
@@ -759,6 +791,7 @@ if [ -n "$HAS_MODULES" ]; then
     fi
 fi
 
+[ "$WARNED" -eq 0 ] || echo "docs-check: $WARNED instruction-size warning(s), warn-only: INSTRUCTION_CHECKS_ENFORCE=0"
 if [ "$FAIL" -eq 0 ]; then
     echo "docs-check: pointers, paths and scripts all resolve; AGENTS.md block ${BLOCK_LEN:-0}/$BLOCK_MAX, outside $OUTSIDE_LEN/$OUTSIDE_MAX, root ${ROOT_LEN:-0}/$ROOT_MAX bytes${ROUTE_END:+; routing table ends at byte $ROUTE_END/$CODEX_DOC_MAX}${DEROGATION:+; derogated: $DEROGATION}"
 else
