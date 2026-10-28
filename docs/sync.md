@@ -583,11 +583,21 @@ full run: a pull request into the default branch from this repository (a fork is
 refused); the test merge commit has exactly two parents, the second the head and
 the first `github.event.pull_request.base.sha`, which the job passes as
 `VERDICT_BASE_SHA` and checks out its scripts at (never the moving default
-branch, which a merge in between would change); the compare of that base with the
+branch, which a merge in between would change; condition 4b below also requires the event's base to be the branch's live tip); the compare of that base with the
 head is `ahead`, not behind, and lists 1 to 299 files (GitHub lists at most 300
 with no truncation flag, so 300 is read as truncated); every name is printable
 ASCII and `harness-inputs` finds none of them a harness input (§ Routing the
 harness: the list is the same, plus `harness_inputs`); and a source holds.
+
+**The base must be the base branch's live tip** (condition 4b). The event's base
+is the base as of the pull request's last sync: a `ready_for_review` event does
+not refresh it, and the test merge commit can be as stale, so the two-parent and
+compare checks alone pass a head that never met code merged since. The verdict
+reads `GET git/ref/heads/<base>` (a plain branch name only, else refused) and
+requires its commit to equal `VERDICT_BASE_SHA`; a moved tip, an API error or a
+malformed answer is `gated=false`, for both sources. The cost: a pull request
+whose base moved between its last sync and ready runs the full gate, which is
+the right outcome.
 
 **A source answers green, absent or red.** Absent means no matching record at
 all: no check run of that name from that app, no status of that context. Red is a
