@@ -429,7 +429,8 @@ reading of the decision (`.github/scripts/tested-tree` is the logic, and
   (`continue-on-error: true`), uploads an artifact `gate-tested-<tree>-a<0|1>`
   with a 7-day retention, named by the git tree the `make harness` job checked
   out. It runs only when `make harness` succeeded **and ran in full** (a harness
-  cut or skipped by `route_harness` leaves no record), `action pins` succeeded
+  skipped behind an app's check is the next item; one cut by `route_harness` is
+  the one after), `action pins` succeeded
   and the `make all` job (each `gate-shard` leg, with shards) succeeded, and
   only after that: a "Re-run failed jobs" after a red `make all` would otherwise
   leave this attempt's `-a1` beside the first attempt's `-a0`, and the push needs
@@ -443,7 +444,7 @@ reading of the decision (`.github/scripts/tested-tree` is the logic, and
   `gate-tested-<tree>-a0-app`, the tree and the source read from `decide`'s
   outputs only (`gate-verdict` prints `tree=`, the test merge commit's tree, which
   equals the head's since the verdict requires the head to be up to date), the
-  source checked against the closed set `ci|app` before it names anything.
+  source checked against the closed set `ci|app` (`ci|app|route` with `route_harness`, `skip_tested_tree` and the `make all` job on) before it names anything (on the route path the recorder `if`, which needs `gated == 'false'`, is the guard).
   `make all` is skipped on a gated head, so the record is always `a0`: the push
   still runs `make all`, unless `skip_make_all_job` is on, and skips only the
   harness and `action pins`. A draft never records (`decide` does not run on one),
@@ -455,10 +456,30 @@ reading of the decision (`.github/scripts/tested-tree` is the logic, and
   branch with no CI run of the harness at all, where before the push always ran
   it. The owner accepted it; the net is the nightly run, once
   `SKELETON_SKIP_TESTED_TREE` is `true`, and the shadow reads before that. The push
-  side accepts the names `-ci` and `-app` (and none, meaning `ci`) at `a0` or
-  `a1`, wider than what the recorder writes; only a `gate.yml` edit could write
+  side accepts the names `-ci`, `-app` and `-route` (and none, meaning `ci`) at `a0` or
+  `a1` (`-route` skips `make all` alone, and only at `a1`), wider than what the recorder writes; only a `gate.yml` edit could write
   the rest, and C2 refuses that push. An `-attest` record, such as one written
   before this rule, is refused.
+- **A pull request whose harness `route_harness` cut records `-route` (both
+  switches set, the `make all` job on).** The router's scope (`none` or `docs`)
+  leaves the harness job running only the router, so `full` stays empty and,
+  before this record, the push of that very tree ran `make all` in full although
+  the pull request's `make all` had just proved it. The `harness` job now
+  exposes the router's `scope` as an output, and the recorder also fires when
+  `make harness` succeeded, `scope` is **exactly** `none` or `docs` (anything
+  else, empty or junk included, records nothing), `action pins` and the `make all`
+  job (each leg) succeeded **and `make all` really ran** (its `ran` output: a
+  docs-only run under `skip_paths` or an unfilled gate is skipped, never a red
+  job), and, beside a proof switch, `decide` succeeded and
+  said `gated` exactly `false` (an app-gated head keeps its own record). The
+  artifact is `gate-tested-<tree>-a1-route`: never `a0` (without `make all` the
+  record would prove nothing, so the script refuses it, and with `skip_make_all_job`
+  the condition is not rendered at all). **It skips `make all` alone**: the push
+  reads `skip_make_all=true` and **never** `skip=true`, because the harness proved
+  nothing on the pull request; the harness and `action pins` run on the push,
+  where the router decides again (a few seconds for `none` or `docs`). An
+  `-a0-route` record skips nothing. Like every record, it needs C1 to C5, so one
+  live artifact, and `-attest` stays refused.
 - **On a push, `gate decision` reads it back.** The job runs `tested-tree` on the
   pushed commit's own checkout and skips the harness and `action pins`, and
   `make all` when the record says `a1`, only when every condition holds: **C1**
@@ -507,12 +528,23 @@ the seed of every template copy, so a new project is in shadow until its owner s
 the variable. Set it by hand, in the repository's Settings, after two or three
 days of shadow in which no "would skip" sat on a push whose full run was red.
 
-**One CI run per landed tree, kept on purpose.** A pull request whose harness
-a verdict skipped (§ Trusting a gate already run on the head) or routing cut
-leaves no record, so its push runs everything: every tree that lands has at
-least one CI run on the project's runner, on the pull request or on the push.
-Stacking the two, so that a verdict-gated tree has no CI run at all, would need
-the recorder to accept the verdict as a source; this skeleton does not.
+**One CI run per landed tree, kept on purpose; what each source skips on the
+push.** `ci` (the pull request's harness ran in full): the harness, the pins
+and, at `a1`, `make all`. `app` (a verdict skipped the pull request's harness,
+§ Trusting a gate already run on the head): the harness and the pins, and
+never `make all`, which the pull request skipped too (`a0`). `route` (the
+router cut the pull request's harness to `none` or `docs`): `make all` alone,
+at `a1`; the push runs the harness job again, whose router decides on the
+pushed commit and may cut it too, so the harness itself may run as nothing
+but the router, and the pins always run. A `ci` or `route` tree has at least
+one CI `make all` run on the project's runner, on the pull request or on the
+push, and a `ci` tree a harness run in full when a change touches a harness
+input. An `app`-gated tree relies on the App's check and the nightly run for
+its harness (the accepted trust change above), and a project with
+`skip_make_all_job` has no CI `make all` at all.
+Stacking the verdict and the push, so that a verdict-gated tree has no CI run
+at all, would need the recorder to accept the verdict as a source for
+`make all`; this skeleton does not.
 **With `skip_make_all_job` the recorder waits for no `make all` result**: that
 job is rendered skipped and never runs, so the recorder drops it from its `needs`
 and its `if`, and always records `-a0` (the harness and the action pins were

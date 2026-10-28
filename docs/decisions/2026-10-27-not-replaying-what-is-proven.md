@@ -86,6 +86,40 @@ a CI run of the harness:
   A tree only an attestation proved keeps its CI harness run on the push, so the
   attestation still saves the pull request's own run and nothing more.
 
+## Amended 28/10: a cut harness leaves a `-route` record
+
+Found by reading one pull request's runs on a project with `route_harness` and
+`skip_tested_tree` both on: the router cut the pull request to scope `none`, the
+`harness` job ran only the router (about 6 seconds), `harness.outputs.full` stayed
+empty, so the recorder was skipped, and the push of that very tree ran `make all`
+in full (about 7 minutes) although the pull request's own `make all` had just
+proved that exact tree. Until then a harness cut by `route_harness` left no
+record at all (the rule of `docs/sync.md` § Skipping a tree already tested on
+main), which was safe but paid the most expensive job twice
+for every docs-only or no-input change.
+
+- **What changed.** The `harness` job exposes the router's `scope` as an output
+  (only with `route_harness`, `skip_tested_tree` and the `make all` job on; no byte changes otherwise). The recorder also fires
+  when the harness succeeded, `scope` is exactly `none` or `docs`, `action pins` and
+  `make all` (every leg) succeeded and, beside a proof switch, `decide` succeeded and
+  said `gated` exactly `false`. It writes `gate-tested-<tree>-a1-route`; `a0` is
+  never written with `-route` (the condition is not rendered with
+  `skip_make_all_job`, and the script refuses it). `tested-tree` accepts
+  `-(ci|app|route)`; `-attest` stays refused.
+- **What it skips: `make all` alone.** A `-a1-route` record sets
+  `skip_make_all=true` and never `skip=true`. The harness proved nothing on that
+  pull request (the router chose not to run it), so the push still runs the harness
+  and `action pins`, where the router decides again in seconds. The record is a
+  proof of `make all` only, and a `-a0-route` record skips nothing.
+- **Why it is not trusting a harness that never ran.** The only claim recorded is
+  the one that was measured: `make all` green on this tree, on CI's runner. The
+  scope is read from the harness job's output, never from the pull request, compared
+  to exactly `none` or `docs` (empty or junk records nothing), and C1 to C5 are
+  unchanged, so one live artifact still decides.
+- **What it costs.** A tree that lands after a cut harness has its harness
+  (router only) and pins run on the push rather than skipped: seconds, where the
+  skip of `make all` is the saving.
+
 ## Why this shape
 
 - **A proof is read, never claimed.** Every skip is an output of exactly `true`

@@ -301,6 +301,23 @@ case $RAN in 1) ;; *) RAN=0 ;; esac
 echo "name=gate-tested-$TREE-a$RAN$SUFFIX" >> "$GITHUB_OUTPUT"
 echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"
 """
+# With route_harness (and the make all job on) a cut harness records `-route`: scope exactly none or docs, make all green,
+# and beside a decision only when it said exactly gated=false. `-route` is only ever `-a1`: the script refuses it otherwise.
+ROUTE_CUT = "needs.harness.outputs.scope == 'none' || needs.harness.outputs.scope == 'docs'"
+ROUTE_RAN = "needs.%s.outputs.ran == 'true'"
+ROUTE_GUARD = '[[ $RAN == 1 ]] || { echo "make all did not run: no route record"; exit 1; }'
+RECORD_SCRIPT_PROOF_ROUTE = RECORD_SCRIPT_PROOF.replace(
+    "  *) echo", "  route) TREE=$CI_TREE; SUFFIX=-route; " + ROUTE_GUARD + " ;;\n  *) echo", 1)
+RECORD_SCRIPT_ROUTE = """case $SOURCE in
+  ci) SUFFIX= ;;
+  route) SUFFIX=-route; """ + ROUTE_GUARD + """ ;;
+  *) echo "no valid source: nothing to record"; exit 1 ;;
+esac
+[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
+case $RAN in 1) ;; *) RAN=0 ;; esac
+echo "name=gate-tested-$TREE-a$RAN$SUFFIX" >> "$GITHUB_OUTPUT"
+echo "$TREE" > "$RUNNER_TEMP/gate-tested-tree.txt"
+"""
 RECORD_SCRIPT = """[[ $TREE =~ ^[0-9a-f]{40}$ ]] || { echo "no valid tree: nothing to record"; exit 1; }
 case $RAN in 1) ;; *) RAN=0 ;; esac
 echo "name=gate-tested-$TREE-a$RAN" >> "$GITHUB_OUTPUT"
@@ -442,11 +459,22 @@ def recorder_expected(sw, sharded):
     off = bool(sw.get(SKIP_MAKE_ALL_JOB))
     gate_if = "" if off else " && needs.gate.result == 'success'" + (" && needs.gate-shard.result == 'success'" if sharded else "")
     proof = verdict_on(sw)
+    route = bool(sw.get(ROUTE_HARNESS)) and not off
     if proof:
-        cond = RECORD_IF_PROOF + gate_if + ") || (" + RECORD_PROOF_TERM + ")) }}"
-        script = RECORD_SCRIPT_PROOF
-        env = {"SOURCE": "${{ needs.harness.outputs.full == 'true' && 'ci' || needs.decide.outputs.source }}",
+        cut = (") || (needs.harness.result == 'success' && (" + ROUTE_CUT + ") && needs.decide.result == 'success'"
+               " && needs.decide.outputs.gated == 'false'" + gate_if + " && " + ROUTE_RAN % leg) if route else ""
+        cond = RECORD_IF_PROOF + gate_if + cut + ") || (" + RECORD_PROOF_TERM + ")) }}"
+        script = RECORD_SCRIPT_PROOF_ROUTE if route else RECORD_SCRIPT_PROOF
+        source = "needs.harness.outputs.full == 'true' && 'ci' || " + (
+            "needs.decide.outputs.source == 'app' && 'app' || 'route'" if route else "needs.decide.outputs.source")
+        env = {"SOURCE": "${{ %s }}" % source,
                "CI_TREE": "${{ needs.harness.outputs.tree }}", "PROOF_TREE": "${{ needs.decide.outputs.tree }}", "RAN": "0" if off else ran}
+    elif route:
+        cond = ("${{ always() && github.event_name == 'pull_request' && needs.harness.result == 'success'"
+                " && (needs.harness.outputs.full == 'true' || ((" + ROUTE_CUT + ") && " + ROUTE_RAN % leg + ")) && needs.action-pins.result == 'success'" + gate_if + " }}")
+        script = RECORD_SCRIPT_ROUTE
+        env = {"SOURCE": "${{ needs.harness.outputs.full == 'true' && 'ci' || 'route' }}",
+               "TREE": "${{ needs.harness.outputs.tree }}", "RAN": ran}
     else:
         cond, script = RECORD_IF + gate_if + " }}", RECORD_SCRIPT
         env = {"TREE": "${{ needs.harness.outputs.tree }}", "RAN": "0" if off else ran}
@@ -960,7 +988,8 @@ def harness_problems(job, switches=None):
         bad.append("the harness job carries a key beyond %s" % ", ".join(sorted(allowed)))
     elif (job.get("needs"), job.get("if")) != heavy_head(sw, "skip_harness", decided):
         bad.append(P_HARNESS_IF)
-    elif job.get("outputs") != ({"tree": "${{ steps.tree.outputs.tree }}", "full": "${{ steps.full.outputs.full }}"} if tested else None):
+    elif job.get("outputs") != (dict({"tree": "${{ steps.tree.outputs.tree }}", "full": "${{ steps.full.outputs.full }}"},
+                                     **({"scope": "${{ steps.route.outputs.scope }}"} if route and not sw.get(SKIP_MAKE_ALL_JOB) else {})) if tested else None):
         bad.append(P_HARNESS_STEPS)
     hsteps = steps(job)
     runs_harness = [s for s in hsteps if norm(s.get("run", "")) == "make harness"]
@@ -1939,6 +1968,8 @@ PROOF_SHAPES = (
     ("attest", {SKIP_DRAFT: True, SKIP_WHEN_ATTESTED: True}),
     ("tested-attest", {SKIP_DRAFT: True, SKIP_TESTED_TREE: True, SKIP_WHEN_ATTESTED: True}),
     ("route", {ROUTE_HARNESS: True}),
+    ("route-tested", {SKIP_TESTED_TREE: True, ROUTE_HARNESS: True, HARNESS_INPUTS: ("infra/**",)}),
+    ("route-tested-noop", {SKIP_TESTED_TREE: True, ROUTE_HARNESS: True, SKIP_MAKE_ALL_JOB: True, HARNESS_INPUTS: ("infra/**",)}),
     ("all", {CANCEL_SUPERSEDED: True, SKIP_DRAFT: True, SKIP_TESTED_TREE: True, SKIP_WHEN_CHECKED_BY: APP, SKIP_WHEN_ATTESTED: True,
              ROUTE_HARNESS: True, HARNESS_INPUTS: ("infra/**",), SKIP_PATHS: ("docs/**",)}),
     ("noop", {SKIP_MAKE_ALL_JOB: True, SKIP_FLAKE_CHECK_JOB: True}),
@@ -1950,7 +1981,7 @@ PROOF_KEYS = (SKIP_TESTED_TREE, SKIP_WHEN_CHECKED_BY, SKIP_WHEN_ATTESTED, ROUTE_
 PROOF_TEXT = {}
 for shape, shards in (("unsharded", None), ("sharded", SHARDED["shards"])):
     for label, switches in PROOF_SHAPES:
-        if shards and label in ("noop", "tested-noop", "proof-noop"):
+        if shards and label in ("noop", "tested-noop", "proof-noop", "route-tested-noop"):
             continue  # skip_make_all_job is refused beside shards
         cfg = json.loads(NODE_FIXTURE.read_text())
         cfg["gate"] = {k: (list(v) if isinstance(v, tuple) else v) for k, v in switches.items()}
@@ -2057,7 +2088,7 @@ PROOF_MUTANTS = (
     ("all", "the recorder recording a gated pull request whose harness ran", " && needs.harness.result == 'skipped'", "", P_RECORDER),
     ("all", "the recorder not needing the decision", "needs: [harness, gate, action-pins, decide]", "needs: [harness, gate, action-pins]", P_RECORDER),
     ("all", "the recorder not waiting for action pins on a gated pull request", " && needs.action-pins.result == 'success'", "", P_RECORDER),
-    ("all", "the recorder reading its source off the pull request", "|| needs.decide.outputs.source }}", "|| github.head_ref }}", P_RECORDER),
+    ("all", "the recorder reading its source off the pull request", "|| needs.decide.outputs.source == 'app' && 'app' || 'route' }}", "|| github.head_ref }}", P_RECORDER),
     ("all", "the recorder reading its tree off the pull request", "PROOF_TREE: ${{ needs.decide.outputs.tree }}", "PROOF_TREE: ${{ github.event.pull_request.head.sha }}", P_RECORDER),
     ("all", "the recorder naming any source", "app) TREE=", "app | *) TREE=", P_RECORDER),
     ("all", "the recorder's closed set widened back to attest", "app) TREE=", "app | attest) TREE=", P_RECORDER),
@@ -2076,6 +2107,30 @@ PROOF_MUTANTS = (
     ("tested-noop", "the recorder needing the off make all job", "needs: [harness, action-pins]", "needs: [harness, gate, action-pins]", P_RECORDER),
     ("tested-noop", "the recorder reading the off make all job's ran", "RAN: '0'", "RAN: ${{ needs.gate.result == 'success' && needs.gate.outputs.ran == 'true' && '1' || '0' }}", P_RECORDER),
     ("tested-noop", "the recorder recording a make all that never ran as a1", "RAN: '0'", "RAN: '1'", P_RECORDER),
+    # gate.route_harness: a cut harness (scope exactly none or docs) records `-route`, with make all green, and only then
+    ("route-tested", "the recorder without the scope term (route_harness on)", " || ((" + ROUTE_CUT + ") && needs.gate.outputs.ran == 'true')", "", P_RECORDER),
+    ("route-tested", "the route record not needing make all to have really run", " && needs.gate.outputs.ran == 'true'", "", P_RECORDER),
+    ("all", "the route record not needing make all to have really run (proof)", " && needs.gate.result == 'success' && needs.gate.outputs.ran == 'true'", " && needs.gate.result == 'success'", P_RECORDER),
+    ("route-tested", "the recorder recording any scope but full", ROUTE_CUT, "needs.harness.outputs.scope != 'full'", P_RECORDER),
+    ("route-tested", "the recorder recording any non-empty scope", ROUTE_CUT, "needs.harness.outputs.scope != ''", P_RECORDER),
+    ("route-tested", "the recorder recording a docs scope only", " || needs.harness.outputs.scope == 'docs'", "", P_RECORDER),
+    ("route-tested", "the route recorder ignoring make all's result", " && needs.gate.result == 'success' }}", " }}", P_RECORDER),
+    ("route-tested", "the recorder not waiting for action pins", " && needs.action-pins.result == 'success'", "", P_RECORDER),
+    ("route-tested", "the recorder without the route source", "'ci' || 'route'", "'ci' || needs.harness.outputs.scope", P_RECORDER),
+    ("route-tested", "the route record without its make all guard", " " + ROUTE_GUARD, "", P_RECORDER),
+    ("route-tested", "the harness job not handing the recorder its scope", "      scope: ${{ steps.route.outputs.scope }}\n", "", P_HARNESS_STEPS),
+    ("route-tested", "the harness job handing the recorder another step's scope", "steps.route.outputs.scope }}\n    runs-on", "steps.full.outputs.scope }}\n    runs-on", P_HARNESS_STEPS),
+    ("tested", "a recorder carrying the scope term without route_harness", " && needs.harness.outputs.full == 'true'",
+     " && (needs.harness.outputs.full == 'true' || ((" + ROUTE_CUT + ") && needs.gate.outputs.ran == 'true'))", P_RECORDER),
+    ("tested", "a harness job carrying the scope output without route_harness", "      full: ${{ steps.full.outputs.full }}\n",
+     "      full: ${{ steps.full.outputs.full }}\n      scope: ${{ steps.route.outputs.scope }}\n", P_HARNESS_STEPS),
+    ("route-tested-noop", "an unused scope output with the make all job off", "      full: ${{ steps.full.outputs.full }}\n",
+     "      full: ${{ steps.full.outputs.full }}\n      scope: ${{ steps.route.outputs.scope }}\n", P_HARNESS_STEPS),
+    ("route-tested-noop", "a route record with the make all job off", " && needs.action-pins.result == 'success' }}",
+     " && needs.action-pins.result == 'success' && (" + ROUTE_CUT + ") }}", P_RECORDER),
+    ("all", "the route record beside a decision that did not say gated=false", "needs.decide.outputs.gated == 'false'", "needs.decide.outputs.gated != 'true'", P_RECORDER),
+    ("all", "the route record without the decision's result", "needs.decide.result == 'success' && needs.decide.outputs.gated == 'false'", "needs.decide.outputs.gated == 'false'", P_RECORDER),
+    ("all", "the route record without make all", "&& needs.decide.outputs.gated == 'false' && needs.gate.result == 'success'", "&& needs.decide.outputs.gated == 'false'", P_RECORDER),
     ("tested", "the upload pinned to another SHA", UPLOAD_SHA, OTHER_SHA, P_RECORDER),
     ("tested", "the upload pinned by tag alone", "uses: actions/upload-artifact@" + UPLOAD_SHA + " # " + UPLOAD_TAG + "\n", "uses: actions/upload-artifact@v7\n", P_RECORDER),
     ("tested", "the upload's tag comment changed", UPLOAD_LINE, UPLOAD_LINE.replace(UPLOAD_TAG, "v7.0.2"), P_UPLOAD_PIN),
@@ -2121,13 +2176,17 @@ PROOF_MUTANTS = (
 # The mutants whose unsharded anchor reads otherwise when sharded: the sharded one.
 SHARDED_ANCHORS = {"the recorder not needing the decision": ("needs: [harness, gate-shard, gate, action-pins, decide]", "needs: [harness, gate-shard, gate, action-pins]"),
                    "the recorder not waiting for make all": ("needs: [harness, gate-shard, gate, action-pins]", "needs: [harness, gate-shard, action-pins]"),
-                   "the recorder recording whatever make all ended as": (" && needs.gate.result == 'success' && needs.gate-shard.result == 'success' }}", " }}")}
+                   "the recorder recording whatever make all ended as": (" && needs.gate.result == 'success' && needs.gate-shard.result == 'success' }}", " }}"),
+                   "the recorder without the scope term (route_harness on)": (" || ((" + ROUTE_CUT + ") && needs.gate-shard.outputs.ran == 'true')", ""),
+                   "the route record not needing make all to have really run": (" && needs.gate-shard.outputs.ran == 'true'", ""),
+                   "the route record not needing make all to have really run (proof)": (" && needs.gate-shard.result == 'success' && needs.gate-shard.outputs.ran == 'true'", " && needs.gate-shard.result == 'success'"),
+                   "the route recorder ignoring make all's result": (" && needs.gate.result == 'success' && needs.gate-shard.result == 'success' }}", " }}")}
 SKIPPED_SHARDED = []
 for label_shape in ("unsharded", "sharded"):
     for label, name, old, new, want in PROOF_MUTANTS:
         if label_shape == "sharded" and label in ("noop", "proof-noop"):
             continue
-        if label_shape == "sharded" and label not in ("all", "tested", "route"):
+        if label_shape == "sharded" and label not in ("all", "tested", "route", "route-tested"):
             continue
         if label_shape == "sharded" and name in SHARDED_ANCHORS:
             old, new = SHARDED_ANCHORS[name]
