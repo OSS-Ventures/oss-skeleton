@@ -1,7 +1,7 @@
 # The skeleton sync — reference
 
-`AGENTS.md` § Port the skeleton into a project is the rule: the three commands
-and who owns what. The steps of an import are below. This is what
+`AGENTS.md` § Port the skeleton into a project is the rule; the three commands
+are in § Importing into an existing project, who owns what in § Who owns each file. This is what
 `.skeleton/sync` does underneath, what it refuses, what `--check` holds, and the
 bounds it states rather than leaves to be discovered.
 
@@ -1127,8 +1127,15 @@ targets, and step 1 once: a copy carries no `.skeleton/lock`, so until its first
 sync writes one, `make harness` checks only the rendered files and an edit to a
 skeleton-owned file goes unnoticed (§ The lock and `--check`).
 
-1. Run the sync (`AGENTS.md` § Port the skeleton into a project) and review its
-   diff.
+1. Run the sync **from a skeleton checkout**, on a clean tree, and review its
+   diff:
+
+   ```bash
+   git -C ../oss-skeleton pull               # or clone OSS-Ventures/oss-skeleton there
+   ../oss-skeleton/.skeleton/sync .          # refuses a dirty tree, so the diff is only the sync
+   git diff                                  # review it, then commit it on a branch
+   ```
+
 2. In the `Makefile`, delete the targets the sync says `skeleton.mk` now
    defines, and add `include skeleton.mk` and a `PARALLEL` (`AGENTS.md` § Gate).
 3. Fill in `AGENTS.md` § Project. A project that hand-merged these rules before
@@ -1155,6 +1162,7 @@ so those are yours to add (§ What a sync says).
 
 `make doctor` is the check that a clone is actually set up, and it exists
 because every guard in this repo fails open (`docs/guards.md` § `make doctor`).
+`bash .githooks/protected-branches.test.sh` verifies the branch guard alone.
 `✗` lines are blocking and fail it, make exiting 2; `·` lines are informational
 and leave it passing. A project adds its own checks with `DOCTOR_HOOK` in its
 `Makefile`: when non-empty, `doctor` runs it as its own `sh -c` program after its

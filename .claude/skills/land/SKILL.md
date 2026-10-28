@@ -118,4 +118,6 @@ git push origin --delete <feature-branch>
 
 If the project builds in lots, the merge also leaves every `lot/*` branch and worktree it spawned; `make lot-list` shows them and `make lot-remove name=<slug>` removes one (see `AGENTS.md` § 10. Land). A stale worktree holds real credentials.
 
-After a deploy, only the project's post-deploy runbook runs, when `AGENTS.md` § Project, in its post-deploy runbook field, names one; a merge, a green PR or a built image is not a deploy.
+### After a deploy
+
+After a deploy, only the project's post-deploy runbook runs, when `AGENTS.md` § Project, in its post-deploy runbook field, names one. A merge, a green PR or a built image is not a deploy: wait for that deploy's own success status on the environment the runbook names, and show it with the first request. Each state-changing step (a migration, a reseed, a cache purge, a rollback) runs only on the human's go for that step, unless the field lists that environment under `no go on:`. A step that does not say how to verify it, why running it twice is safe and how to roll it back does not run; a failed check stops the run and is reported. A step is a data operation against the deployed app, never a change to a Terraform-managed resource (the Infrastructure section of `AGENTS.md`). `none`, a missing field or a placeholder means nothing runs. The cleanup above does not wait for a deploy.
