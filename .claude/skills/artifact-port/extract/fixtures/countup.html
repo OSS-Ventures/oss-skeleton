@@ -1,0 +1,2 @@
+<!doctype html><html><body><main><h1>Revenue</h1><p>Total</p><p id="v">0</p></main>
+<script>const TARGET=1284;const start=Date.now();function tick(){const p=Math.min(1,(Date.now()-start)/500);document.getElementById('v').textContent=Math.round(TARGET*p);if(p<1)requestAnimationFrame(tick)}requestAnimationFrame(tick);</script></body></html>

@@ -1,0 +1,630 @@
+{
+  "data_unreachable": [
+    "MODULE_CONSTANT"
+  ],
+  "globals": {
+    "TABS": [
+      {
+        "id": "overview",
+        "label": "Overview",
+        "text": "Overview panel text"
+      },
+      {
+        "id": "sales",
+        "label": "Sales",
+        "text": "Sales panel text"
+      },
+      {
+        "id": "team",
+        "label": "Team",
+        "text": "Team panel text"
+      }
+    ],
+    "VERSION": 3,
+    "moduleLoaded": "object"
+  },
+  "nodes": [
+    {
+      "i": 0,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": null,
+      "role": "",
+      "state_path": [],
+      "tag": "body",
+      "visible": true
+    },
+    {
+      "i": 1,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 0,
+      "role": "generic",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 2,
+      "interactive": false,
+      "name": "Tabs fixture",
+      "own_text": "Tabs fixture",
+      "parent": 1,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h1",
+      "visible": true
+    },
+    {
+      "i": 3,
+      "interactive": false,
+      "name": "Sections",
+      "own_text": "",
+      "parent": 1,
+      "role": "tablist",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 4,
+      "interactive": true,
+      "name": "Overview",
+      "own_text": "Overview",
+      "parent": 3,
+      "role": "tab",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 5,
+      "interactive": true,
+      "name": "Sales",
+      "own_text": "Sales",
+      "parent": 3,
+      "role": "tab",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 6,
+      "interactive": true,
+      "name": "Team",
+      "own_text": "Team",
+      "parent": 3,
+      "role": "tab",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 7,
+      "interactive": false,
+      "name": "Overview",
+      "own_text": "",
+      "parent": 1,
+      "role": "tabpanel",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 8,
+      "interactive": false,
+      "name": "",
+      "own_text": "Overview panel text",
+      "parent": 7,
+      "role": "paragraph",
+      "state_path": [],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 9,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 1,
+      "role": "",
+      "state_path": [],
+      "tag": "div",
+      "visible": false
+    },
+    {
+      "i": 10,
+      "interactive": false,
+      "name": "",
+      "own_text": "Sales panel text",
+      "parent": 9,
+      "role": "",
+      "state_path": [],
+      "tag": "p",
+      "visible": false
+    },
+    {
+      "i": 11,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 1,
+      "role": "",
+      "state_path": [],
+      "tag": "div",
+      "visible": false
+    },
+    {
+      "i": 12,
+      "interactive": false,
+      "name": "",
+      "own_text": "Team panel text",
+      "parent": 11,
+      "role": "",
+      "state_path": [],
+      "tag": "p",
+      "visible": false
+    },
+    {
+      "i": 13,
+      "interactive": true,
+      "name": "Open details",
+      "own_text": "Open details",
+      "parent": 1,
+      "role": "button",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 14,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 1,
+      "role": "generic",
+      "state_path": [],
+      "tag": "form",
+      "visible": true
+    },
+    {
+      "i": 15,
+      "interactive": true,
+      "name": "Search term",
+      "own_text": "[input type=text placeholder=\"Search term\"]",
+      "parent": 14,
+      "role": "textbox",
+      "state_path": [],
+      "tag": "input",
+      "visible": true
+    },
+    {
+      "i": 16,
+      "interactive": true,
+      "name": "Range",
+      "own_text": "[select options=Day|Week|Month]",
+      "parent": 14,
+      "role": "combobox",
+      "state_path": [],
+      "tag": "select",
+      "visible": true
+    },
+    {
+      "i": 17,
+      "interactive": false,
+      "name": "Day",
+      "own_text": "Day",
+      "parent": 16,
+      "role": "option",
+      "state_path": [],
+      "tag": "option",
+      "visible": false
+    },
+    {
+      "i": 18,
+      "interactive": false,
+      "name": "Week",
+      "own_text": "Week",
+      "parent": 16,
+      "role": "option",
+      "state_path": [],
+      "tag": "option",
+      "visible": false
+    },
+    {
+      "i": 19,
+      "interactive": false,
+      "name": "Month",
+      "own_text": "Month",
+      "parent": 16,
+      "role": "option",
+      "state_path": [],
+      "tag": "option",
+      "visible": false
+    },
+    {
+      "i": 20,
+      "interactive": true,
+      "name": "Save",
+      "own_text": "Save",
+      "parent": 14,
+      "role": "button",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 21,
+      "interactive": false,
+      "name": "Sales",
+      "own_text": "",
+      "parent": 1,
+      "role": "tabpanel",
+      "state_path": [
+        5
+      ],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 22,
+      "interactive": false,
+      "name": "",
+      "own_text": "Sales panel text",
+      "parent": 21,
+      "role": "paragraph",
+      "state_path": [
+        5
+      ],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 23,
+      "interactive": false,
+      "name": "Team",
+      "own_text": "",
+      "parent": 1,
+      "role": "tabpanel",
+      "state_path": [
+        6
+      ],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 24,
+      "interactive": false,
+      "name": "",
+      "own_text": "Team panel text",
+      "parent": 23,
+      "role": "paragraph",
+      "state_path": [
+        6
+      ],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 25,
+      "interactive": false,
+      "name": "Details",
+      "own_text": "",
+      "parent": 1,
+      "role": "dialog",
+      "state_path": [
+        13
+      ],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 26,
+      "interactive": false,
+      "name": "Details",
+      "own_text": "Details",
+      "parent": 25,
+      "role": "heading",
+      "state_path": [
+        13
+      ],
+      "tag": "h2",
+      "visible": true
+    },
+    {
+      "i": 27,
+      "interactive": false,
+      "name": "",
+      "own_text": "Modal body text",
+      "parent": 25,
+      "role": "paragraph",
+      "state_path": [
+        13
+      ],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 28,
+      "interactive": true,
+      "name": "Close",
+      "own_text": "Close",
+      "parent": 25,
+      "role": "button",
+      "state_path": [
+        13
+      ],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 29,
+      "interactive": false,
+      "name": "Details",
+      "own_text": "",
+      "parent": 1,
+      "role": "dialog",
+      "state_path": [
+        13,
+        13
+      ],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 30,
+      "interactive": false,
+      "name": "Details",
+      "own_text": "Details",
+      "parent": 29,
+      "role": "heading",
+      "state_path": [
+        13,
+        13
+      ],
+      "tag": "h2",
+      "visible": true
+    },
+    {
+      "i": 31,
+      "interactive": false,
+      "name": "",
+      "own_text": "Modal body text",
+      "parent": 29,
+      "role": "paragraph",
+      "state_path": [
+        13,
+        13
+      ],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 32,
+      "interactive": true,
+      "name": "Close",
+      "own_text": "Close",
+      "parent": 29,
+      "role": "button",
+      "state_path": [
+        13,
+        13
+      ],
+      "tag": "button",
+      "visible": true
+    }
+  ],
+  "render": {
+    "artifact_unchanged": true,
+    "blocked_requests": [
+      "http://127.0.0.1:9/x"
+    ],
+    "clicks": 17,
+    "console_errors": [
+      "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector"
+    ],
+    "determinism": {
+      "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
+      "locale": "en-US",
+      "random_seed": 1,
+      "reduced_motion": true,
+      "timezone": "UTC"
+    },
+    "dialogs": [],
+    "document_click_listeners": false,
+    "dom_unchanged": true,
+    "downloads": [],
+    "popups": [],
+    "status": "ok",
+    "viewport": "1440x900"
+  },
+  "reveals": [
+    {
+      "control": 4,
+      "path": [],
+      "revealed": []
+    },
+    {
+      "control": 5,
+      "path": [],
+      "revealed": [
+        21,
+        22
+      ]
+    },
+    {
+      "control": 6,
+      "path": [],
+      "revealed": [
+        23,
+        24
+      ]
+    },
+    {
+      "control": 13,
+      "path": [],
+      "revealed": [
+        25,
+        26,
+        27,
+        28
+      ]
+    },
+    {
+      "control": 4,
+      "path": [
+        5
+      ],
+      "revealed": [
+        7,
+        8
+      ]
+    },
+    {
+      "control": 5,
+      "path": [
+        5
+      ],
+      "revealed": []
+    },
+    {
+      "control": 6,
+      "path": [
+        5
+      ],
+      "revealed": [
+        23,
+        24
+      ]
+    },
+    {
+      "control": 13,
+      "path": [
+        5
+      ],
+      "revealed": [
+        25,
+        26,
+        27,
+        28
+      ]
+    },
+    {
+      "control": 4,
+      "path": [
+        6
+      ],
+      "revealed": [
+        7,
+        8
+      ]
+    },
+    {
+      "control": 5,
+      "path": [
+        6
+      ],
+      "revealed": [
+        21,
+        22
+      ]
+    },
+    {
+      "control": 6,
+      "path": [
+        6
+      ],
+      "revealed": []
+    },
+    {
+      "control": 13,
+      "path": [
+        6
+      ],
+      "revealed": [
+        25,
+        26,
+        27,
+        28
+      ]
+    },
+    {
+      "control": 4,
+      "path": [
+        13
+      ],
+      "revealed": []
+    },
+    {
+      "control": 5,
+      "path": [
+        13
+      ],
+      "revealed": [
+        21,
+        22
+      ]
+    },
+    {
+      "control": 6,
+      "path": [
+        13
+      ],
+      "revealed": [
+        23,
+        24
+      ]
+    },
+    {
+      "control": 13,
+      "path": [
+        13
+      ],
+      "revealed": [
+        29,
+        30,
+        31,
+        32
+      ]
+    },
+    {
+      "control": 28,
+      "path": [
+        13
+      ],
+      "revealed": []
+    }
+  ],
+  "schema": "artifact-raw/0",
+  "scripts": [
+    {
+      "index": 0,
+      "kind": "classic",
+      "sha256": "502cb9ab34c00efc0e28774170798b9e0210b8a81b95ac62e5cfe98fc5b10f2e"
+    },
+    {
+      "index": 1,
+      "kind": "module",
+      "sha256": "e43b7efaffefd9a63c1eec95ef68cdfd5db23ef4a1faae15652f9f3480b6721f"
+    }
+  ],
+  "source": {
+    "sha256": "e5daa902efd95258edccbbb6aa7be8288141aff54dc455597754a9d050fda61d"
+  },
+  "unexplored": [
+    {
+      "control": 15,
+      "why": "input"
+    },
+    {
+      "control": 16,
+      "why": "input"
+    },
+    {
+      "control": 20,
+      "why": "submit"
+    }
+  ]
+}

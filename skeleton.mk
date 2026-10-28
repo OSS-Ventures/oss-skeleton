@@ -4,7 +4,7 @@
 # The project's half — PARALLEL and the targets it lists — is the Makefile that
 # includes this file (AGENTS.md § Gate).
 
-.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-docs harness-linux skeleton-render lot lot-list lot-remove agents-eval check-docs check-actions catalogue-profiles
+.PHONY: all gate-shard gate-targets help doctor gate-ready flake-ready flake-check harness harness-docs harness-linux skeleton-render lot lot-list lot-remove agents-eval artifact-port-browser check-docs check-actions catalogue-profiles
 
 todo = @printf '\033[31mmake %s is not configured yet.\033[0m\nFill it in: %s\nSee AGENTS.md § Gate.\n' "$@" "$(1)" >&2; exit 1
 
@@ -319,6 +319,7 @@ HARNESS_SUITES = \
 	"bash .claude/skills/full-review/full-review.test.sh" \
 	"bash .claude/skills/specify/specify.test.sh" \
 	"bash .claude/skills/land/land.test.sh" \
+	"bash .claude/skills/artifact-port/extract/units.test.sh" \
 	"bash .skeleton/sync.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
@@ -399,6 +400,14 @@ agents-eval:
 	$(need_features)
 	$(call need_module,agents-eval)
 	@.claude/bin/agents-eval $(args)
+
+## artifact-port-browser: the artifact-port extractor's browser suite — needs node, Playwright and
+## Chromium (PLAYWRIGHT_DIR=<dir holding node_modules>), so it is in no gate list (not `all`, not
+## `harness`, not PARALLEL); its own workflow runs it, advisory. With the module off it says so and
+## exits 0: there is nothing to run.
+artifact-port-browser:
+	$(need_features)
+	@$(if $(call module_on,artifact-port),bash .claude/skills/artifact-port/extract/collect.test.sh,printf '%s\n' 'make $@: nothing to run: module `artifact-port` is deselected in .skeleton/project.json (docs/sync.md § Modules)')
 
 ## spec-check: the filing audit on an issue already filed — issue=<n> [ref=<commit>];
 ## read-only, audits HEAD of this checkout, or the commit ref names (.github/scripts/spec-check)

@@ -1,0 +1,418 @@
+{
+  "coverage": {
+    "assigned": 37,
+    "complete": true,
+    "notes": [],
+    "renumbered_ties": [],
+    "rolled_up": {
+      "main/region:orders": 2
+    },
+    "unassigned": [],
+    "unexplored_controls": [
+      {
+        "control": "main/control:docs",
+        "why": "external-link"
+      }
+    ],
+    "visible_nodes": 39
+  },
+  "data_unreachable": [],
+  "render": {
+    "blocked_requests": [],
+    "chromium": "131.0",
+    "console_errors": [],
+    "playwright": "1.50.0",
+    "reason": "",
+    "status": "ok",
+    "viewport": "1440x900"
+  },
+  "schema": "artifact-units/0",
+  "source": {
+    "sha256": "abababababababababababababababababababababababababababababababab"
+  },
+  "units": [
+    {
+      "evidence": {
+        "bbox": null,
+        "nodes": [],
+        "tag": "",
+        "text": "Acme"
+      },
+      "fingerprint": "38add227313ce3cca79d86cb93e1eb175bd9e29790e67f6db28c3aae07d323b4",
+      "id": "data:orders-customer",
+      "key": "ORDERS[].customer",
+      "kind": "data",
+      "name": "ORDERS[].customer",
+      "parent": "",
+      "role": "data",
+      "sample": "Acme",
+      "shown_in": [
+        "main/region:orders/table:orders-table"
+      ],
+      "source": "global:ORDERS",
+      "type": "string"
+    },
+    {
+      "evidence": {
+        "bbox": null,
+        "nodes": [],
+        "tag": "",
+        "text": "A-1001"
+      },
+      "fingerprint": "d0b54a9ca990022caa74f603f28ad85ad99c4c23ae2ee65c14f599c94470b628",
+      "id": "data:orders-id",
+      "key": "ORDERS[].id",
+      "kind": "data",
+      "name": "ORDERS[].id",
+      "parent": "",
+      "role": "data",
+      "sample": "A-1001",
+      "shown_in": [
+        "main/region:activity/list:recent-activity",
+        "main/region:orders/table:orders-table"
+      ],
+      "source": "global:ORDERS",
+      "type": "string"
+    },
+    {
+      "evidence": {
+        "bbox": null,
+        "nodes": [],
+        "tag": "",
+        "text": "1284.5"
+      },
+      "fingerprint": "0aa13d5b4c59d216fd0d043e6aa06d53d3f2ef96523186437f87b1881444eef1",
+      "id": "data:orders-total",
+      "key": "ORDERS[].total",
+      "kind": "data",
+      "name": "ORDERS[].total",
+      "parent": "",
+      "role": "data",
+      "sample": 1284.5,
+      "shown_in": [
+        "main/region:orders/table:orders-table"
+      ],
+      "source": "global:ORDERS",
+      "type": "number"
+    },
+    {
+      "evidence": {
+        "bbox": null,
+        "nodes": [],
+        "tag": "",
+        "text": "Sales dashboard"
+      },
+      "fingerprint": "944f21b3c135c5a76fb37badc2e4ea349d19c35190537b5d4a58b0fa15b91867",
+      "id": "data:title",
+      "key": "TITLE",
+      "kind": "data",
+      "name": "TITLE",
+      "parent": "",
+      "role": "data",
+      "sample": "Sales dashboard",
+      "shown_in": [
+        "main/text:sales-dashboard"
+      ],
+      "source": "global:TITLE",
+      "type": "string"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          0,
+          1440,
+          900
+        ],
+        "nodes": [
+          0
+        ],
+        "tag": "main",
+        "text": ""
+      },
+      "fingerprint": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+      "id": "main",
+      "item_fields": [],
+      "kind": "region",
+      "name": "Sales dashboard",
+      "parent": "",
+      "role": "main"
+    },
+    {
+      "control": "link",
+      "evidence": {
+        "bbox": [
+          1200,
+          20,
+          80,
+          30
+        ],
+        "nodes": [
+          38
+        ],
+        "tag": "a",
+        "text": "Docs"
+      },
+      "fingerprint": "37fa680ddb7feb509b68895b3d379edf511366ce488df86e5d27207137d9e55b",
+      "id": "main/control:docs",
+      "kind": "control",
+      "name": "Docs",
+      "navigates": true,
+      "options": [],
+      "parent": "main",
+      "reveals": [],
+      "role": "link"
+    },
+    {
+      "control": "button",
+      "evidence": {
+        "bbox": [
+          1300,
+          20,
+          100,
+          30
+        ],
+        "nodes": [
+          36
+        ],
+        "tag": "button",
+        "text": "Export"
+      },
+      "fingerprint": "5047568560cf5b569626cad7ac8bd32462c6aa1df374a0357c00a22a2dbb5165",
+      "id": "main/control:export",
+      "kind": "control",
+      "name": "Export",
+      "navigates": false,
+      "options": [],
+      "parent": "main",
+      "reveals": [],
+      "role": "button"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          820,
+          1440,
+          80
+        ],
+        "nodes": [
+          28
+        ],
+        "tag": "section",
+        "text": "Activity"
+      },
+      "fingerprint": "70388fe2d9f1b01ce05e4461b7e8efb66ec9e3c44e300189ada1510789065bdb",
+      "id": "main/region:activity",
+      "item_fields": [],
+      "kind": "region",
+      "name": "Activity",
+      "parent": "main",
+      "role": "region"
+    },
+    {
+      "count": 2,
+      "evidence": {
+        "bbox": [
+          0,
+          830,
+          600,
+          60
+        ],
+        "nodes": [
+          29
+        ],
+        "tag": "ul",
+        "text": "Recent activity"
+      },
+      "fingerprint": "0c6e67b10bb8211d081dbf1a3ce7b6dfff45b08f9ab86b52434bec738375c5a9",
+      "id": "main/region:activity/list:recent-activity",
+      "item_fields": [
+        "span",
+        "span"
+      ],
+      "kind": "list",
+      "name": "Recent activity",
+      "parent": "main/region:activity",
+      "role": "list"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          80,
+          1440,
+          400
+        ],
+        "nodes": [
+          2
+        ],
+        "tag": "section",
+        "text": "Orders"
+      },
+      "fingerprint": "b2bbfd82ee0c2fe4b2151362915ea59da8655ecaecc11bf6a71187195ef2b771",
+      "id": "main/region:orders",
+      "item_fields": [],
+      "kind": "region",
+      "name": "Orders",
+      "parent": "main",
+      "role": "region"
+    },
+    {
+      "columns": [
+        {
+          "header": "Order",
+          "sample": "A-1001"
+        },
+        {
+          "header": "Customer",
+          "sample": "Acme"
+        },
+        {
+          "header": "Total",
+          "sample": "$1,284.50"
+        }
+      ],
+      "evidence": {
+        "bbox": [
+          0,
+          120,
+          600,
+          100
+        ],
+        "nodes": [
+          4
+        ],
+        "tag": "table",
+        "text": "Orders table"
+      },
+      "fingerprint": "37fe1f0015eef0df88541119892905a145af339f23cd62c254be71c069056399",
+      "id": "main/region:orders/table:orders-table",
+      "kind": "table",
+      "name": "Orders table",
+      "parent": "main/region:orders",
+      "role": "table",
+      "rows": 2
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          80,
+          200,
+          30
+        ],
+        "nodes": [
+          3
+        ],
+        "tag": "h2",
+        "text": "Orders"
+      },
+      "fingerprint": "c462fb3cd7a8655f1682a12228aa48bc2c6d4b1cc7b518449bb3a0f8ea438779",
+      "id": "main/region:orders/text:orders",
+      "kind": "text",
+      "name": "Orders",
+      "parent": "main/region:orders",
+      "role": "heading"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          500,
+          1440,
+          300
+        ],
+        "nodes": [
+          19
+        ],
+        "tag": "section",
+        "text": "Revenue"
+      },
+      "fingerprint": "4ad70deef14a8fb0627d6da857b773598e51a5766e7feda71680b4d39294847d",
+      "id": "main/region:revenue",
+      "item_fields": [],
+      "kind": "region",
+      "name": "Revenue",
+      "parent": "main",
+      "role": "region"
+    },
+    {
+      "axes": {
+        "x": "x: Month",
+        "y": null
+      },
+      "evidence": {
+        "bbox": [
+          0,
+          520,
+          600,
+          250
+        ],
+        "nodes": [
+          20
+        ],
+        "tag": "svg",
+        "text": "Revenue by month"
+      },
+      "fingerprint": "ac971751b2c7b30b756cc7a8513a7448625d9259d0cbc8152dadb75f141fef78",
+      "id": "main/region:revenue/chart:revenue-by-month",
+      "kind": "chart",
+      "legend": [
+        "2025",
+        "2026"
+      ],
+      "name": "Revenue by month",
+      "opaque": false,
+      "parent": "main/region:revenue",
+      "render": "svg",
+      "role": "img",
+      "series": [
+        "2025",
+        "2026"
+      ]
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          0,
+          400,
+          40
+        ],
+        "nodes": [
+          1
+        ],
+        "tag": "h1",
+        "text": "Sales dashboard"
+      },
+      "fingerprint": "a92bcede7d49c40d092143ba41aedbea779760851167fb96fbf0528386d7d3c9",
+      "id": "main/text:sales-dashboard",
+      "kind": "text",
+      "name": "Sales dashboard",
+      "parent": "main",
+      "role": "heading"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          50,
+          300,
+          20
+        ],
+        "nodes": [
+          37
+        ],
+        "tag": "p",
+        "text": "Total orders: 2"
+      },
+      "fingerprint": "ee7b449886188565d13ed1337b60e5d91064b3aac40933c470d826cc56947fd4",
+      "id": "main/text:total-orders",
+      "kind": "text",
+      "name": "Total orders: 2",
+      "parent": "main",
+      "role": "paragraph"
+    }
+  ]
+}

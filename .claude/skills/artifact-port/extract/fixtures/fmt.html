@@ -1,0 +1,6 @@
+<!doctype html><html><body><main><h1>Revenue</h1><p id="v"></p><p>Q3</p></main><script>
+const fmt = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD'});
+const TODAY = new Date();
+const REVENUE = 1284.5;
+document.getElementById('v').textContent = fmt.format(REVENUE) + ' on ' + TODAY.toISOString().slice(0,10);
+</script></body></html>

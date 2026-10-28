@@ -1,0 +1,10 @@
+<!doctype html><html><body><div id="root"><main><h1>Report</h1><p>Intro text</p><button id="b">Show more</button><div id="m" hidden>More content 9191</div>
+<div class="card" style="cursor:pointer">Card title</div><div id="cd" hidden>Card details 7373</div></main></div>
+<script>
+const root=document.getElementById('root');
+for (const t of ['click','mousedown','mouseup','keydown','keyup','pointerdown','input','change']) root.addEventListener(t,(e)=>{
+  if(t!=='click') return;
+  if(e.target.id==='b') document.getElementById('m').hidden=false;
+  if(e.target.closest('.card')) document.getElementById('cd').hidden=false;
+});
+</script></body></html>

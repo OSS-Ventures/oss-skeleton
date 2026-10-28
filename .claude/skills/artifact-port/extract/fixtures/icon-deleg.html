@@ -1,0 +1,7 @@
+<!doctype html><html><body><div id="app"><h1>Shop</h1><p>Intro paragraph</p>
+<button>Help</button>
+<span class="ic" data-act="more" aria-label="More info"><svg width="16" height="16"><rect width="16" height="16"/></svg></span>
+<p id="x" hidden>Extra info 5151</p></div>
+<script>
+document.getElementById('app').addEventListener('click',(e)=>{ if(e.target.closest('[data-act=more]')) document.getElementById('x').hidden=false });
+</script></body></html>

@@ -1,0 +1,8 @@
+<!doctype html><html><body><main><h1>Snippet</h1><pre>npm install thing</pre>
+<button id="c">Copy</button><button id="a">Help</button>
+<button id="d">Download CSV</button></main>
+<script>
+document.getElementById('c').addEventListener('click',()=>{ navigator.clipboard && navigator.clipboard.writeText('npm install thing').catch(()=>{}) });
+document.getElementById('a').addEventListener('click',()=>{ alert('Read the docs') });
+document.getElementById('d').addEventListener('click',()=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['x,y'])); a.download='t.csv'; document.body.append(a); a.click(); a.remove(); });
+</script></body></html>

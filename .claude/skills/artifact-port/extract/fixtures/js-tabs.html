@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tabs fixture</title>
+<style>
+  [hidden] { display: none !important; }
+  [role=dialog] { position: fixed; top: 80px; left: 80px; background: #fff; border: 2px solid #333; padding: 16px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+  const TABS = [
+    { id: "overview", label: "Overview", text: "Overview panel text" },
+    { id: "sales", label: "Sales", text: "Sales panel text" },
+    { id: "team", label: "Team", text: "Team panel text" }
+  ];
+  var VERSION = 3;
+  const root = document.getElementById("root");
+
+  function el(tag, attrs, text) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function selectTab(id) {
+    for (const t of TABS) {
+      document.getElementById("tab-" + t.id).setAttribute("aria-selected", String(t.id === id));
+      document.getElementById("panel-" + t.id).hidden = t.id !== id;
+    }
+  }
+
+  function openModal() {
+    const dialog = el("div", { role: "dialog", "aria-modal": "true", "aria-label": "Details" });
+    dialog.appendChild(el("h2", {}, "Details"));
+    dialog.appendChild(el("p", {}, "Modal body text"));
+    const close = el("button", { type: "button" }, "Close");
+    close.addEventListener("click", () => dialog.remove());
+    dialog.appendChild(close);
+    root.appendChild(dialog);
+  }
+
+  root.appendChild(el("h1", {}, "Tabs fixture"));
+  const list = el("div", { role: "tablist", "aria-label": "Sections" });
+  for (const t of TABS) {
+    const b = el("button", { role: "tab", id: "tab-" + t.id, "aria-controls": "panel-" + t.id, "aria-selected": "false" }, t.label);
+    b.addEventListener("click", () => selectTab(t.id));
+    list.appendChild(b);
+  }
+  root.appendChild(list);
+  for (const t of TABS) {
+    const p = el("div", { role: "tabpanel", id: "panel-" + t.id, "aria-label": t.label });
+    p.appendChild(el("p", {}, t.text));
+    root.appendChild(p);
+  }
+  const modalButton = el("button", { type: "button" }, "Open details");
+  modalButton.addEventListener("click", openModal);
+  root.appendChild(modalButton);
+
+  const form = el("form", { action: "/save", method: "post" });
+  form.appendChild(el("input", { type: "text", placeholder: "Search term" }));
+  const select = el("select", { "aria-label": "Range" });
+  for (const o of ["Day", "Week", "Month"]) select.appendChild(el("option", { value: o.toLowerCase() }, o));
+  form.appendChild(select);
+  form.appendChild(el("button", { type: "submit" }, "Save"));
+  root.appendChild(form);
+
+  selectTab("overview");
+  fetch("http://127.0.0.1:9/x").catch(() => {});
+</script>
+<script type="module">
+  const MODULE_CONSTANT = { hidden: "from a module" };
+  window.moduleLoaded = typeof MODULE_CONSTANT;
+</script>
+</body>
+</html>

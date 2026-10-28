@@ -1,0 +1,290 @@
+{
+  "coverage": {
+    "assigned": 11,
+    "complete": true,
+    "notes": [],
+    "renumbered_ties": [],
+    "rolled_up": {
+      "main": 1
+    },
+    "unassigned": [],
+    "unexplored_controls": [
+      {
+        "control": "main/control:overview",
+        "why": "submit"
+      }
+    ],
+    "visible_nodes": 12
+  },
+  "data_unreachable": [],
+  "render": {
+    "blocked_requests": [],
+    "chromium": "131.0",
+    "console_errors": [],
+    "playwright": "1.50.0",
+    "reason": "",
+    "status": "ok",
+    "viewport": "1440x900"
+  },
+  "schema": "artifact-units/0",
+  "source": {
+    "sha256": "abababababababababababababababababababababababababababababababab"
+  },
+  "units": [
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          0,
+          1440,
+          900
+        ],
+        "nodes": [
+          0
+        ],
+        "tag": "main",
+        "text": ""
+      },
+      "fingerprint": "6403203dd5a0867eb14d104ee8a73730bd72dd9ad92e78d996a6dba0a5dcfc01",
+      "id": "main",
+      "item_fields": [],
+      "kind": "region",
+      "name": "Settings",
+      "parent": "",
+      "role": "main"
+    },
+    {
+      "control": "tab",
+      "evidence": {
+        "bbox": [
+          100,
+          0,
+          100,
+          30
+        ],
+        "nodes": [
+          3
+        ],
+        "tag": "button",
+        "text": "Details"
+      },
+      "fingerprint": "8561cf6d03f682878cdc60956c3c09d0ecf433f62661fc43b0e8da9f8d800167",
+      "id": "main/control:details",
+      "kind": "control",
+      "name": "Details",
+      "navigates": false,
+      "options": [],
+      "parent": "main",
+      "reveals": [
+        "main/control:details/region:details"
+      ],
+      "role": "tab"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          40,
+          600,
+          200
+        ],
+        "nodes": [
+          6
+        ],
+        "tag": "div",
+        "text": "Details"
+      },
+      "fingerprint": "dac65ebb8c44074dacaec212bdc1c5acc87c4c157beff6a45cd9c3689706333b",
+      "id": "main/control:details/region:details",
+      "item_fields": [],
+      "kind": "region",
+      "name": "Details",
+      "parent": "main/control:details",
+      "role": "tabpanel"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          40,
+          200,
+          20
+        ],
+        "nodes": [
+          7
+        ],
+        "tag": "p",
+        "text": "Details body"
+      },
+      "fingerprint": "48b093c16d9e6ee269a080f8ab2e2b47621b85f96875f09249e428ef8f83a681",
+      "id": "main/control:details/region:details/text:details-body",
+      "kind": "text",
+      "name": "Details body",
+      "parent": "main/control:details/region:details",
+      "role": "paragraph"
+    },
+    {
+      "control": "button",
+      "evidence": {
+        "bbox": [
+          500,
+          0,
+          120,
+          30
+        ],
+        "nodes": [
+          8
+        ],
+        "tag": "button",
+        "text": "Open settings"
+      },
+      "fingerprint": "180a39690b5f1b19c83a17e0842d0c5d9b97883d05025deaa411d02f175d4966",
+      "id": "main/control:open-settings",
+      "kind": "control",
+      "name": "Open settings",
+      "navigates": false,
+      "options": [],
+      "parent": "main",
+      "reveals": [
+        "main/control:open-settings/region:settings"
+      ],
+      "role": "button"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          300,
+          200,
+          400,
+          300
+        ],
+        "nodes": [
+          9
+        ],
+        "tag": "div",
+        "text": "Settings"
+      },
+      "fingerprint": "85550213dcd7dc17f5282f4077bac4618a528d2df4a7eafdb350295de486e4ae",
+      "id": "main/control:open-settings/region:settings",
+      "item_fields": [],
+      "kind": "region",
+      "name": "Settings",
+      "parent": "main/control:open-settings",
+      "role": "dialog"
+    },
+    {
+      "control": "button",
+      "evidence": {
+        "bbox": [
+          600,
+          200,
+          80,
+          30
+        ],
+        "nodes": [
+          11
+        ],
+        "tag": "button",
+        "text": "Close"
+      },
+      "fingerprint": "c46cd4392fc4869a5925d01a498274b1ff4ce4d60dddc88bec0e24d2aaf832ad",
+      "id": "main/control:open-settings/region:settings/control:close",
+      "kind": "control",
+      "name": "Close",
+      "navigates": false,
+      "options": [],
+      "parent": "main/control:open-settings/region:settings",
+      "reveals": [],
+      "role": "button"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          300,
+          200,
+          100,
+          30
+        ],
+        "nodes": [
+          10
+        ],
+        "tag": "h2",
+        "text": "Settings"
+      },
+      "fingerprint": "7a642f16a222c6245f59d4492c45ff2908734d270dcaab9566bfe241ecc93f61",
+      "id": "main/control:open-settings/region:settings/text:settings",
+      "kind": "text",
+      "name": "Settings",
+      "parent": "main/control:open-settings/region:settings",
+      "role": "heading"
+    },
+    {
+      "control": "tab",
+      "evidence": {
+        "bbox": [
+          0,
+          0,
+          100,
+          30
+        ],
+        "nodes": [
+          2
+        ],
+        "tag": "button",
+        "text": "Overview"
+      },
+      "fingerprint": "5630f5e2355d20831f25b53c029db44c1c7cc29efef849ee9ce4ea337d0ea9bc",
+      "id": "main/control:overview",
+      "kind": "control",
+      "name": "Overview",
+      "navigates": false,
+      "options": [],
+      "parent": "main",
+      "reveals": [],
+      "role": "tab"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          40,
+          600,
+          200
+        ],
+        "nodes": [
+          4
+        ],
+        "tag": "div",
+        "text": "Overview"
+      },
+      "fingerprint": "0e49d4648c5b2d243e0027175603eba9a93041c83f255bd9fcbaacf67446f5f2",
+      "id": "main/region:overview",
+      "item_fields": [],
+      "kind": "region",
+      "name": "Overview",
+      "parent": "main",
+      "role": "tabpanel"
+    },
+    {
+      "evidence": {
+        "bbox": [
+          0,
+          40,
+          200,
+          20
+        ],
+        "nodes": [
+          5
+        ],
+        "tag": "p",
+        "text": "Welcome back"
+      },
+      "fingerprint": "205cd66b4c68ddccb8a8a009e033611974ad9c4d0ac2632d3bcbea953d1869eb",
+      "id": "main/region:overview/text:welcome-back",
+      "kind": "text",
+      "name": "Welcome back",
+      "parent": "main/region:overview",
+      "role": "paragraph"
+    }
+  ]
+}

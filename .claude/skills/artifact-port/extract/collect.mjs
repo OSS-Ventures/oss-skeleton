@@ -1,0 +1,301 @@
+#!/usr/bin/env node
+// Collects what a browser sees of ONE pinned artifact (artifact-raw/0, see
+// SCHEMA.md). The artifact is arbitrary third-party HTML, so the boundary is
+// mechanical (.claude/skills/artifact-port/SKILL.md § Security boundary): a
+// private temp copy loaded over file://, a fresh offline context per click path,
+// every other request blocked and recorded, a watchdog that kills the process.
+//
+//   node collect.mjs <artifact.html> --out raw.json [--viewport 1440x900]
+//     [--click-depth 2] [--max-clicks 150] [--timeout 120]
+//     [--playwright <dir containing node_modules>]   default: ./node_modules only, no parent walk
+// Exit: 0 collected, 1 render failed, 2 usage or internal error, 4 dependency missing.
+import { execFileSync, spawn } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRegistry, explore } from "./explore.mjs";
+import { createSession, FIXED_INSTANT, RANDOM_SEED, sha256 } from "./session.mjs";
+
+const SELF = fileURLToPath(import.meta.url);
+const EXIT = { OK: 0, FAILED: 1, USAGE: 2, MISSING: 4 };
+const DEFAULTS = { viewport: "1440x900", clickDepth: 2, maxClicks: 150, timeout: 120 };
+const MIN_VISIBLE_NODES = 3;
+const SOFT_DEADLINE_SHARE = 0.75;
+// Beyond `offline` and the route handler: WebRTC (STUN/TURN) opens its own sockets
+// and only these two close it. File URLs are never proxied, so the artifact still loads.
+const EGRESS_ARGS = [
+  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+  "--proxy-server=socks5://127.0.0.1:9",
+  "--proxy-bypass-list=<-loopback>",
+];
+
+class UsageError extends Error {}
+
+const say = (message) => process.stderr.write(`collect: ${message}\n`);
+
+// ------------------------------------------------------------------ arguments
+function parseArgs(argv) {
+  const opts = { ...DEFAULTS, artifact: null, out: null, playwright: null, worker: false, tmp: null };
+  const intFlags = { "--click-depth": "clickDepth", "--max-clicks": "maxClicks", "--timeout": "timeout" };
+  const strFlags = { "--out": "out", "--viewport": "viewport", "--playwright": "playwright", "--tmp": "tmp" };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--worker") { opts.worker = true; continue; }
+    if (arg in intFlags || arg in strFlags) {
+      const value = argv[i + 1];
+      if (value === undefined) throw new UsageError(`${arg} needs a value`);
+      i += 1;
+      if (arg in strFlags) { opts[strFlags[arg]] = value; continue; }
+      if (!/^\d+$/.test(value)) throw new UsageError(`${arg} needs a whole number`);
+      opts[intFlags[arg]] = Number(value);
+      continue;
+    }
+    if (arg.startsWith("--") || opts.artifact !== null) throw new UsageError(`unexpected argument ${arg}`);
+    opts.artifact = arg;
+  }
+  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--playwright <dir containing node_modules; default ./node_modules only>]");
+  if (!/^\d+x\d+$/.test(opts.viewport)) throw new UsageError("--viewport needs WIDTHxHEIGHT");
+  if (opts.timeout < 1) throw new UsageError("--timeout needs at least 1 second");
+  return opts;
+}
+
+// The same file by path, symlink or hard link: an output must never be the artifact.
+function sameFile(a, b) {
+  if (!existsSync(a) || !existsSync(b)) return false;
+  const sa = statSync(a);
+  const sb = statSync(b);
+  return realpathSync(a) === realpathSync(b) || (sa.dev === sb.dev && sa.ino === sb.ino);
+}
+
+// node_modules of <dir> (or of the cwd) only: no walk up the directory tree.
+function loadPlaywright(dir) {
+  const base = dir ? resolve(dir) : process.cwd();
+  const modules = basename(base) === "node_modules" ? base : join(base, "node_modules");
+  try {
+    const require = createRequire(join(modules, "noop.js"));
+    const { version } = require(join(modules, "playwright", "package.json"));
+    return { chromium: require(join(modules, "playwright")).chromium, version };
+  } catch (error) {
+    say(`playwright not found in ${modules}; install it there or pass --playwright <dir containing node_modules>`);
+    process.exit(EXIT.MISSING);
+  }
+}
+
+// ----------------------------------------------------------------------- raw
+function buildRaw({ sha, opts, versions, status, reason, parts }) {
+  const render = {
+    viewport: opts.viewport, playwright: versions.playwright, chromium: versions.chromium, status,
+    ...(reason ? { reason } : {}),
+    console_errors: [], blocked_requests: [], dialogs: [], popups: [], downloads: [],
+    determinism: {
+      clock: `playwright clock installed at ${FIXED_INSTANT}, then running in real time`,
+      random_seed: RANDOM_SEED, timezone: "UTC", locale: "en-US", reduced_motion: true,
+    },
+    dom_unchanged: true, artifact_unchanged: true, clicks: 0,
+    ...parts?.render,
+  };
+  return {
+    schema: "artifact-raw/0", source: { sha256: sha }, render,
+    nodes: [], scripts: [], globals: {}, data_unreachable: [], reveals: [], unexplored: [],
+    ...parts?.body,
+  };
+}
+
+const writeRaw = (path, raw) => writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`);
+
+// Chromium notices its dead parent a moment after the kill and may still write
+// into the temp dir: remove it until it stays gone (a counted retry, then exit).
+const REMOVE_ATTEMPTS = 50;
+const REMOVE_INTERVAL_MS = 100;
+// Chromium is in its own process group and outlives a killed worker for a moment.
+// A process is ours when the private temp dir is one of its arguments (the value of
+// --user-data-dir=<dir>, --tmp=<dir>, or a path under <dir>/), never merely somewhere
+// in its command line, and it descends from the worker, shares its group, or was
+// orphaned by it.
+const argUnder = (arg, dir) => {
+  const value = arg.replace(/^--[\w-]+=/, "");
+  return value === dir || value.startsWith(`${dir}/`);
+};
+
+function processTable() {
+  const listing = execFileSync("ps", ["-eo", "pid=,ppid=,pgid=,args="], { encoding: "utf8" });
+  return listing.split("\n").map((line) => {
+    const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/);
+    return m ? { pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), args: m[4] } : null;
+  }).filter(Boolean);
+}
+
+function killStragglers(dir, workerPid) {
+  try {
+    const table = processTable();
+    const pids = new Set(table.map((p) => p.pid));
+    const byPid = new Map(table.map((p) => [p.pid, p]));
+    const descends = (p) => {
+      for (let cur = p, hops = 0; cur && hops < 64; cur = byPid.get(cur.ppid), hops += 1) if (cur.pid === workerPid) return true;
+      return false;
+    };
+    for (const p of table) {
+      if (p.pid === process.pid || !p.args.split(/\s+/).some((arg) => argUnder(arg, dir))) continue;
+      const orphaned = p.ppid <= 1 || !pids.has(p.ppid);
+      if (descends(p) || p.pgid === workerPid || orphaned) {
+        try { process.kill(p.pid, "SIGKILL"); } catch (error) { /* already gone */ }
+      }
+    }
+  } catch (error) { /* no ps: the retries below still run */ }
+}
+
+function removeThenExit(dir, code, workerPid) {
+  let attempts = 0;
+  let gone = 0;
+  const timer = setInterval(() => {
+    killStragglers(dir, workerPid);
+    rmSync(dir, { recursive: true, force: true });
+    gone = existsSync(dir) ? 0 : gone + 1;
+    attempts += 1;
+    if (gone >= 3 || attempts >= REMOVE_ATTEMPTS) { clearInterval(timer); process.exit(code); }
+  }, REMOVE_INTERVAL_MS);
+}
+
+// ---------------------------------------------------------------- supervisor
+// The watchdog is a second process: a page stuck in a loop cannot stop it.
+function supervise(opts, argv) {
+  const source = readFileSync(opts.artifact);
+  const sha = sha256(source);
+  const tmp = mkdtempSync(join(tmpdir(), "artifact-collect-"));
+  copyFileSync(opts.artifact, join(tmp, "artifact.html"));
+  // The worker's own scratch (Chromium's profile) lives inside `tmp`, so a kill leaves nothing.
+  const scratch = join(tmp, "scratch");
+  mkdirSync(scratch);
+  const child = spawn(process.execPath, [SELF, ...argv, "--worker", "--tmp", tmp], {
+    stdio: "inherit", detached: true, env: { ...process.env, TMPDIR: scratch },
+  });
+  let fired = false;
+  let stopping = false;
+  const killGroup = () => { try { process.kill(-child.pid, "SIGKILL"); } catch (error) { /* already gone */ } };
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+    process.on(signal, () => { stopping = true; killGroup(); removeThenExit(tmp, code, child.pid); });
+  }
+  const timer = setTimeout(() => {
+    fired = true;
+    killGroup();
+  }, opts.timeout * 1000);
+  child.on("exit", (code) => {
+    clearTimeout(timer);
+    if (stopping) return;
+    if (!fired) { removeThenExit(tmp, code ?? EXIT.USAGE, child.pid); return; }
+    writeRaw(opts.out, buildRaw({ sha, opts, versions: { playwright: "", chromium: "" }, status: "failed", reason: "watchdog" }));
+    say(`watchdog fired after ${opts.timeout}s`);
+    removeThenExit(tmp, EXIT.FAILED, child.pid);
+  });
+}
+
+// -------------------------------------------------------------------- worker
+function failureReason(state, nodes) {
+  if (state.loadError) return `load error: ${state.loadError}`;
+  if (state.navigatedAway) return "navigated away during the first render";
+  if (state.early.length) return `uncaught error before first paint: ${state.early[0]}`;
+  const visible = nodes.filter((n) => n.visible).length;
+  if (visible < MIN_VISIBLE_NODES) return `empty render: ${visible} visible nodes (need ${MIN_VISIBLE_NODES})`;
+  return null;
+}
+
+const scriptEntries = (scripts) => scripts.map((s) => ({
+  index: s.index, kind: s.kind, sha256: sha256(s.src ? `src:${s.src}` : s.text),
+}));
+
+// The first context: a render that cannot be read is a failed render, never a crash.
+async function renderFirst(session) {
+  const first = await session.openPage();
+  const base = { first, nodes: [], domUnchanged: true, docClick: false, reason: null };
+  if (first.state.loadError) return { ...base, reason: failureReason(first.state, []) };
+  try {
+    const snap = await session.firstRender(first.page);
+    const reason = failureReason(first.state, snap.nodes);
+    return { ...base, nodes: snap.nodes, domUnchanged: snap.domUnchanged, docClick: snap.docClick, reason };
+  } catch (error) {
+    const reason = first.state.navigatedAway ? "navigated away during the first render" : `render error: ${error.message.split("\n")[0]}`;
+    return { ...base, reason };
+  }
+}
+
+async function launch(playwright) {
+  try {
+    return await playwright.chromium.launch({ headless: true, args: EGRESS_ARGS });
+  } catch (error) {
+    say(`chromium could not start (${error.message.split("\n")[0]}); run: npx playwright install chromium`);
+    return null;
+  }
+}
+
+async function work(opts, playwright) {
+  const started = Date.now();
+  const sha = sha256(readFileSync(join(opts.tmp, "artifact.html")));
+  const browser = await launch(playwright);
+  if (!browser) return EXIT.MISSING;
+  const versions = { playwright: playwright.version, chromium: browser.version() };
+  const session = createSession({ browser, opts, tmpDir: opts.tmp });
+  const softDeadline = started + opts.timeout * 1000 * SOFT_DEADLINE_SHARE;
+  try {
+    const { first, nodes, domUnchanged, docClick, reason } = await renderFirst(session);
+    let parts = { render: { dom_unchanged: domUnchanged, document_click_listeners: docClick }, body: { nodes: [] } };
+    if (reason) {
+      const registry = createRegistry();
+      registry.initial(nodes);
+      parts = { ...parts, body: { nodes: registry.records } };
+    } else {
+      const scripts = await session.readScripts(first.page);
+      const registry = createRegistry();
+      const explored = await explore({
+        registry, nodes, clickDepth: opts.clickDepth, maxClicks: opts.maxClicks,
+        expired: () => Date.now() > softDeadline, clickFrom: session.clickFrom, documentListener: docClick,
+      });
+      parts = {
+        render: { dom_unchanged: domUnchanged, document_click_listeners: docClick, clicks: explored.clicks },
+        body: {
+          nodes: registry.records, scripts: scriptEntries(scripts.scripts), globals: scripts.globals,
+          data_unreachable: scripts.data_unreachable, reveals: explored.reveals, unexplored: explored.unexplored,
+        },
+      };
+    }
+    await first.close();
+    const raw = buildRaw({ sha, opts, versions, status: reason ? "failed" : "ok", reason, parts });
+    const { rec } = session;
+    const render = {
+      ...raw.render, artifact_unchanged: sha256(readFileSync(join(opts.tmp, "artifact.html"))) === sha,
+      console_errors: Array.from(rec.errors).sort(), blocked_requests: Array.from(rec.blocked).sort(),
+      dialogs: rec.dialogs, popups: rec.popups, downloads: rec.downloads,
+    };
+    writeRaw(opts.out, { ...raw, render });
+    if (reason) say(reason);
+    else process.stdout.write(`collect: ${parts.body.nodes.length} nodes, ${parts.render.clicks} clicks -> ${opts.out}\n`);
+    return reason ? EXIT.FAILED : EXIT.OK;
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+// ---------------------------------------------------------------------- main
+async function main() {
+  const argv = process.argv.slice(2);
+  let opts;
+  try {
+    opts = parseArgs(argv);
+    readFileSync(opts.artifact);
+    if (sameFile(opts.artifact, opts.out)) throw new UsageError("--out is the artifact itself");
+  } catch (error) {
+    say(error instanceof UsageError ? error.message : `cannot read the artifact: ${error.message}`);
+    return EXIT.USAGE;
+  }
+  const playwright = loadPlaywright(opts.playwright);
+  if (!opts.worker) { supervise(opts, argv); return null; }
+  try {
+    return await work(opts, playwright);
+  } catch (error) {
+    say(`internal error: ${error.stack}`);
+    return EXIT.USAGE;
+  }
+}
+
+main().then((code) => { if (code !== null) process.exit(code); });

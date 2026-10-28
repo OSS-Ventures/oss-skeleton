@@ -14,8 +14,9 @@
 # and the generated kinds win over an owned pattern that also matches.
 # `skeleton-only <path>`: tracked in the skeleton, never shipped, never locked,
 #   never shipped to a project. Members today: the decision history (a project
-#   keeps its own), the preview example root and the agents-eval baselines (they
-#   measure the skeleton's own AGENTS.md).
+#   keeps its own), the preview example root, the agents-eval baselines (they
+#   measure the skeleton's own AGENTS.md) and the artifact-port extractor's
+#   browser workflow (advisory, run in the skeleton only).
 # AGENTS.md is handled apart: only its marked block is the skeleton's.
 
 owned .skeleton/
@@ -86,3 +87,4 @@ seeded .maestro.yml
 skeleton-only docs/decisions.md
 skeleton-only docs/decisions/
 skeleton-only .skeleton/eval/baselines/
+skeleton-only .github/workflows/artifact-port.yml
