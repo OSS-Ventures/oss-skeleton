@@ -1,0 +1,8 @@
+<!doctype html><html><body><main><h1>Pricing</h1>
+<label><input type="radio" name="p" checked onchange="u()"> Monthly</label>
+<label><input type="radio" name="p" id="y" onchange="u()"> Yearly</label>
+<p id="price">Pro 20 EUR per month</p>
+<label><input type="checkbox" id="adv" onchange="document.getElementById('a').hidden=!this.checked"> Show advanced</label>
+<section id="a" hidden aria-label="Advanced"><p>SSO and audit log</p></section>
+<script>function u(){document.getElementById('price').textContent=document.getElementById('y').checked?'Pro 192 EUR per year':'Pro 20 EUR per month'}</script>
+</main></body></html>

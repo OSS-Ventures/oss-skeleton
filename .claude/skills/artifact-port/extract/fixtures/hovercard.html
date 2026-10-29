@@ -1,0 +1,8 @@
+<!doctype html><html><body><main><h1>Cards</h1><p>Pick one</p>
+<div class="card" id="c"><h3>Apollo</h3><p>Plan A</p></div>
+<div id="d" hidden><p>Apollo details 48000</p></div>
+<script>
+const c=document.getElementById('c');
+for (const t of ['mouseenter','mouseleave','mouseover','mouseout']) c.addEventListener(t,()=>{});
+c.addEventListener('click',()=>{document.getElementById('d').hidden=false});
+</script></main></body></html>

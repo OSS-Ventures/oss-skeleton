@@ -1,0 +1,18 @@
+<!doctype html><html><head>
+<link rel="preconnect" href="http://127.0.0.1:PORT/preconnect">
+<link rel="dns-prefetch" href="//127.0.0.1:PORT">
+<link rel="prefetch" href="http://127.0.0.1:PORT/prefetch">
+</head><body><main><h1>Egress</h1><p id="o">x</p><p>y</p>
+<script>
+const run = (f) => { try { f(); } catch (e) {} };
+const turn = { iceServers: [{ urls: 'stun:127.0.0.1:PORT' }, { urls: 'turn:127.0.0.1:PORT?transport=tcp', username: 'u', credential: 'c' }] };
+run(() => { const pc = new RTCPeerConnection(turn); pc.createDataChannel('x'); pc.createOffer().then((o) => pc.setLocalDescription(o)); });
+run(() => { new WebTransport('https://127.0.0.1:PORT/wt').ready.catch(() => {}); });
+run(() => new WebSocket('ws://127.0.0.1:PORT/ws'));
+run(() => { new EventSource('http://127.0.0.1:PORT/es').onerror = () => {}; });
+run(() => navigator.sendBeacon('http://127.0.0.1:PORT/beacon', 'x'));
+run(() => { new Image().src = 'http://127.0.0.1:PORT/img'; });
+run(() => { const f = document.createElement('iframe'); f.src = 'http://127.0.0.1:PORT/frame'; document.body.append(f); });
+run(() => fetch('http://127.0.0.1:PORT/fetch').catch(() => {}));
+run(() => window.open('http://127.0.0.1:PORT/popup'));
+</script></main></body></html>

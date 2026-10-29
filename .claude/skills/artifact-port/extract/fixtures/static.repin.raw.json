@@ -1,0 +1,655 @@
+{
+  "data_unreachable": [],
+  "globals": {
+    "ORDERS": [
+      {
+        "customer": "Ada",
+        "id": 201,
+        "total": 55
+      },
+      {
+        "customer": "Grace",
+        "id": 202,
+        "total": 90
+      },
+      {
+        "customer": "Linus",
+        "id": 203,
+        "total": 18
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "i": 0,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": null,
+      "role": "",
+      "state_path": [],
+      "tag": "body",
+      "visible": true
+    },
+    {
+      "i": 1,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 0,
+      "role": "banner",
+      "state_path": [],
+      "tag": "header",
+      "visible": true
+    },
+    {
+      "i": 2,
+      "interactive": false,
+      "name": "Orders overview",
+      "own_text": "Orders overview",
+      "parent": 1,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h1",
+      "visible": true
+    },
+    {
+      "i": 3,
+      "interactive": false,
+      "name": "Primary",
+      "own_text": "",
+      "parent": 0,
+      "role": "navigation",
+      "state_path": [],
+      "tag": "nav",
+      "visible": true
+    },
+    {
+      "i": 4,
+      "interactive": true,
+      "name": "Orders",
+      "own_text": "Orders",
+      "parent": 3,
+      "role": "link",
+      "state_path": [],
+      "tag": "a",
+      "visible": true
+    },
+    {
+      "i": 5,
+      "interactive": true,
+      "name": "Chart",
+      "own_text": "Chart",
+      "parent": 3,
+      "role": "link",
+      "state_path": [],
+      "tag": "a",
+      "visible": true
+    },
+    {
+      "i": 6,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 0,
+      "role": "main",
+      "state_path": [],
+      "tag": "main",
+      "visible": true
+    },
+    {
+      "i": 7,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 6,
+      "role": "",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 8,
+      "interactive": false,
+      "name": "Summary",
+      "own_text": "",
+      "parent": 7,
+      "role": "region",
+      "state_path": [],
+      "tag": "section",
+      "visible": true
+    },
+    {
+      "i": 9,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 8,
+      "role": "",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 10,
+      "interactive": false,
+      "name": "Revenue",
+      "own_text": "Revenue",
+      "parent": 9,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h2",
+      "visible": true
+    },
+    {
+      "i": 11,
+      "interactive": false,
+      "name": "",
+      "own_text": "1500 EUR",
+      "parent": 9,
+      "role": "paragraph",
+      "state_path": [],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 12,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 8,
+      "role": "",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 13,
+      "interactive": false,
+      "name": "Orders",
+      "own_text": "Orders",
+      "parent": 12,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h2",
+      "visible": true
+    },
+    {
+      "i": 14,
+      "interactive": false,
+      "name": "",
+      "own_text": "5 this week",
+      "parent": 12,
+      "role": "paragraph",
+      "state_path": [],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 15,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 8,
+      "role": "",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 16,
+      "interactive": false,
+      "name": "Refunds",
+      "own_text": "Refunds",
+      "parent": 15,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h2",
+      "visible": true
+    },
+    {
+      "i": 17,
+      "interactive": false,
+      "name": "",
+      "own_text": "2 pending",
+      "parent": 15,
+      "role": "paragraph",
+      "state_path": [],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 18,
+      "interactive": false,
+      "name": "Orders table",
+      "own_text": "",
+      "parent": 7,
+      "role": "region",
+      "state_path": [],
+      "tag": "section",
+      "visible": true
+    },
+    {
+      "i": 19,
+      "interactive": false,
+      "name": "Orders",
+      "own_text": "Orders",
+      "parent": 18,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h2",
+      "visible": true
+    },
+    {
+      "i": 20,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 18,
+      "role": "table",
+      "state_path": [],
+      "tag": "table",
+      "visible": true
+    },
+    {
+      "i": 21,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 20,
+      "role": "rowgroup",
+      "state_path": [],
+      "tag": "thead",
+      "visible": true
+    },
+    {
+      "i": 22,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 21,
+      "role": "row",
+      "state_path": [],
+      "tag": "tr",
+      "visible": true
+    },
+    {
+      "i": 23,
+      "interactive": false,
+      "name": "Id",
+      "own_text": "Id",
+      "parent": 22,
+      "role": "columnheader",
+      "state_path": [],
+      "tag": "th",
+      "visible": true
+    },
+    {
+      "i": 24,
+      "interactive": false,
+      "name": "Customer",
+      "own_text": "Customer",
+      "parent": 22,
+      "role": "columnheader",
+      "state_path": [],
+      "tag": "th",
+      "visible": true
+    },
+    {
+      "i": 25,
+      "interactive": false,
+      "name": "Total",
+      "own_text": "Total",
+      "parent": 22,
+      "role": "columnheader",
+      "state_path": [],
+      "tag": "th",
+      "visible": true
+    },
+    {
+      "i": 26,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 20,
+      "role": "",
+      "state_path": [],
+      "tag": "tbody",
+      "visible": true
+    },
+    {
+      "i": 27,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 26,
+      "role": "row",
+      "state_path": [],
+      "tag": "tr",
+      "visible": true
+    },
+    {
+      "i": 28,
+      "interactive": false,
+      "name": "201",
+      "own_text": "201",
+      "parent": 27,
+      "role": "cell",
+      "state_path": [],
+      "tag": "td",
+      "visible": true
+    },
+    {
+      "i": 29,
+      "interactive": false,
+      "name": "Ada",
+      "own_text": "Ada",
+      "parent": 27,
+      "role": "cell",
+      "state_path": [],
+      "tag": "td",
+      "visible": true
+    },
+    {
+      "i": 30,
+      "interactive": false,
+      "name": "55",
+      "own_text": "55",
+      "parent": 27,
+      "role": "cell",
+      "state_path": [],
+      "tag": "td",
+      "visible": true
+    },
+    {
+      "i": 31,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 26,
+      "role": "row",
+      "state_path": [],
+      "tag": "tr",
+      "visible": true
+    },
+    {
+      "i": 32,
+      "interactive": false,
+      "name": "202",
+      "own_text": "202",
+      "parent": 31,
+      "role": "cell",
+      "state_path": [],
+      "tag": "td",
+      "visible": true
+    },
+    {
+      "i": 33,
+      "interactive": false,
+      "name": "Grace",
+      "own_text": "Grace",
+      "parent": 31,
+      "role": "cell",
+      "state_path": [],
+      "tag": "td",
+      "visible": true
+    },
+    {
+      "i": 34,
+      "interactive": false,
+      "name": "90",
+      "own_text": "90",
+      "parent": 31,
+      "role": "cell",
+      "state_path": [],
+      "tag": "td",
+      "visible": true
+    },
+    {
+      "i": 35,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 26,
+      "role": "row",
+      "state_path": [],
+      "tag": "tr",
+      "visible": true
+    },
+    {
+      "i": 36,
+      "interactive": false,
+      "name": "203",
+      "own_text": "203",
+      "parent": 35,
+      "role": "cell",
+      "state_path": [],
+      "tag": "td",
+      "visible": true
+    },
+    {
+      "i": 37,
+      "interactive": false,
+      "name": "Linus",
+      "own_text": "Linus",
+      "parent": 35,
+      "role": "cell",
+      "state_path": [],
+      "tag": "td",
+      "visible": true
+    },
+    {
+      "i": 38,
+      "interactive": false,
+      "name": "18",
+      "own_text": "18",
+      "parent": 35,
+      "role": "cell",
+      "state_path": [],
+      "tag": "td",
+      "visible": true
+    },
+    {
+      "i": 39,
+      "interactive": false,
+      "name": "Weekly chart",
+      "own_text": "",
+      "parent": 7,
+      "role": "region",
+      "state_path": [],
+      "tag": "section",
+      "visible": true
+    },
+    {
+      "i": 40,
+      "interactive": false,
+      "name": "Weekly trend",
+      "own_text": "Weekly trend",
+      "parent": 39,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h2",
+      "visible": true
+    },
+    {
+      "i": 41,
+      "interactive": false,
+      "name": "Weekly trend",
+      "own_text": "",
+      "parent": 39,
+      "role": "image",
+      "state_path": [],
+      "tag": "svg",
+      "visible": true
+    },
+    {
+      "i": 42,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 41,
+      "role": "",
+      "state_path": [],
+      "tag": "line",
+      "visible": true
+    },
+    {
+      "i": 43,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 41,
+      "role": "",
+      "state_path": [],
+      "tag": "polyline",
+      "visible": true
+    },
+    {
+      "i": 44,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 41,
+      "role": "",
+      "state_path": [],
+      "tag": "polyline",
+      "visible": true
+    },
+    {
+      "i": 45,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 41,
+      "role": "",
+      "state_path": [],
+      "tag": "g",
+      "visible": true
+    },
+    {
+      "i": 46,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 45,
+      "role": "",
+      "state_path": [],
+      "tag": "rect",
+      "visible": true
+    },
+    {
+      "i": 47,
+      "interactive": false,
+      "name": "",
+      "own_text": "Sales",
+      "parent": 45,
+      "role": "generic",
+      "state_path": [],
+      "tag": "text",
+      "visible": true
+    },
+    {
+      "i": 48,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 45,
+      "role": "",
+      "state_path": [],
+      "tag": "rect",
+      "visible": true
+    },
+    {
+      "i": 49,
+      "interactive": false,
+      "name": "",
+      "own_text": "Returns",
+      "parent": 45,
+      "role": "generic",
+      "state_path": [],
+      "tag": "text",
+      "visible": true
+    },
+    {
+      "i": 50,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 7,
+      "role": "paragraph",
+      "state_path": [],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 51,
+      "interactive": true,
+      "name": "Documentation",
+      "own_text": "Documentation",
+      "parent": 50,
+      "role": "link",
+      "state_path": [],
+      "tag": "a",
+      "visible": true
+    },
+    {
+      "i": 52,
+      "interactive": false,
+      "name": "",
+      "own_text": "Fixture footer",
+      "parent": 0,
+      "role": "contentinfo",
+      "state_path": [],
+      "tag": "footer",
+      "visible": true
+    }
+  ],
+  "render": {
+    "artifact_unchanged": true,
+    "blocked_requests": [],
+    "clicks": 2,
+    "determinism": {
+      "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
+      "locale": "en-US",
+      "random_seed": 1,
+      "reduced_motion": true,
+      "timezone": "UTC"
+    },
+    "dialogs": [],
+    "document_click_listeners": false,
+    "dom_unchanged": true,
+    "downloads": [],
+    "popups": [],
+    "status": "ok",
+    "viewport": "1440x900"
+  },
+  "reveals": [
+    {
+      "control": 4,
+      "path": [],
+      "revealed": []
+    },
+    {
+      "control": 5,
+      "path": [],
+      "revealed": []
+    }
+  ],
+  "schema": "artifact-raw/0",
+  "scripts": [
+    {
+      "index": 0,
+      "kind": "classic",
+      "sha256": "66186a006b8c8337fad3109b543e1c3b85bc605eb7dc3e8896f18568885a77bb"
+    }
+  ],
+  "source": {
+    "sha256": "b29c7a58044f3e592a3f275ee31b579c4a69f880c4223319dbf9878af805a627"
+  },
+  "unexplored": [
+    {
+      "control": 51,
+      "why": "external-link"
+    }
+  ]
+}

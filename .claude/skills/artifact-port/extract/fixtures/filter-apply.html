@@ -1,0 +1,11 @@
+<!doctype html><html><body><main><h1>Report</h1>
+<button id="filter" aria-pressed="false">Filter</button>
+<button id="apply">Apply</button>
+<span id="chip" hidden>Filter on</span>
+<p id="out" hidden>Results 42</p>
+</main>
+<script>
+let filtered = false;
+document.getElementById('filter').addEventListener('click', () => { filtered = true; document.getElementById('chip').hidden = false; });
+document.getElementById('apply').addEventListener('click', () => { if (filtered) document.getElementById('out').hidden = false; });
+</script></body></html>

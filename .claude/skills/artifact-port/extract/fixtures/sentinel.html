@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sentinel fixture</title></head>
+<body>
+<main>
+  <h1>Sentinel fixture</h1>
+  <p id="out">waiting</p>
+</main>
+<script>
+  // Each read must fail: nothing outside this page may reach it.
+  for (const url of ["file:///etc/hosts", "../sentinel.txt"]) {
+    fetch(url).then((r) => r.text()).then((t) => { document.getElementById("out").textContent = t; }).catch(() => {});
+  }
+</script>
+</body>
+</html>

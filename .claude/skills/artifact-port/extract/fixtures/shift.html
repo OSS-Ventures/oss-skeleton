@@ -1,0 +1,5 @@
+<!doctype html><html><body><main><h1>Orders</h1>
+<button id="save" aria-expanded="false">Save</button>
+<section aria-label="Orders table"><h2>Orders</h2><p>Total 1200 EUR</p><button aria-expanded="false" id="more">More</button></section>
+</main>
+<script>document.getElementById('save').addEventListener('click',()=>{const d=document.createElement('div');d.setAttribute('role','alert');d.textContent='Saved';document.querySelector('main').insertBefore(d,document.querySelector('main').firstChild)});</script></body></html>

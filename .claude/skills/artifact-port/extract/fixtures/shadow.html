@@ -1,0 +1,5 @@
+<!doctype html><html><body><main><h1>Title</h1><p>one</p><x-card></x-card><x-sealed></x-sealed></main>
+<script>
+customElements.define('x-card', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<p>Revenue 9999 EUR</p><button>Delete</button>'; } });
+customElements.define('x-sealed', class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'closed' }).innerHTML = '<p>Sealed 777 EUR</p>'; } });
+</script></body></html>

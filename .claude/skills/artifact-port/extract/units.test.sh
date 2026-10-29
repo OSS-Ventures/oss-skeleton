@@ -1,0 +1,395 @@
+#!/usr/bin/env bash
+# Hermetic tests of units.py (artifact-raw/0 -> artifact-units/0) and of artifact-extract's
+# exit-code propagation. Needs python3 and jq only: no Node, no browser; `node` is a stub on PATH.
+set -uo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+FX="$DIR/fixtures"
+TMP=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAIL=0
+
+ok() { PASS=$((PASS + 1)); }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1" >&2; }
+check() { local name=$1; shift; if "$@" >/dev/null 2>&1; then ok; else bad "$name"; fi; }
+units() { python3 -I "$DIR/units.py" "$@"; }
+rc_of() { local rc=0; "$@" >"$TMP/stdout" 2>"$TMP/stderr" || rc=$?; echo "$rc"; }
+expect_rc() { # name want cmd...
+  local name=$1 want=$2; shift 2
+  local got; got=$(rc_of "$@")
+  if [ "$got" = "$want" ]; then ok; else bad "$name: exit $got, wanted $want"; fi
+}
+jqe() { local name=$1 file=$2 expr=$3; check "$name" jq -e "$expr" "$file"; }
+
+BASE='{"schema":"artifact-raw/0","source":{"sha256":"00"},"render":{"viewport":"1440x900","playwright":"1","chromium":"1","status":"ok","reason":"","console_errors":[],"blocked_requests":[]},"nodes":[{"i":0,"parent":null,"tag":"main","role":"main","name":"","own_text":"","visible":true,"interactive":false,"bbox":[0,0,1440,900],"state_path":[]}],"scripts":[],"globals":{},"data_unreachable":[],"reveals":[],"unexplored":[]}'
+# mini <file> <extra nodes json array> [jq filter on the whole raw]
+mini() { printf '%s' "$BASE" | jq --argjson x "$2" ".nodes += \$x | ${3:-.}" >"$1"; }
+btn() { jq -nc --argjson i "$1" --arg n "$2" --argjson x "$3" '{i:$i,parent:0,tag:"button",role:"button",name:$n,own_text:$n,visible:true,interactive:true,bbox:[$x,10,80,30],state_path:[]}'; }
+txt() { jq -nc --argjson i "$1" --arg t "$2" --argjson sp "$3" '{i:$i,parent:0,tag:"p",role:"paragraph",name:"",own_text:$t,visible:true,interactive:false,bbox:[0,100,200,20],state_path:$sp}'; }
+
+# (1) static-like raw -> expected units; (--check alone stays allowed)
+expect_rc "static exits 0" 0 units "$FX/hand-static.raw.json" --out "$TMP/static.json"
+check "static matches expected" diff "$FX/hand-static.units.json" "$TMP/static.json"
+jqe "static kinds" "$TMP/static.json" '([.units[].kind]|unique) == ["chart","control","data","list","region","table","text"]'
+jqe "static table has 3 columns" "$TMP/static.json" '[.units[]|select(.kind=="table")][0] | (.columns|length) == 3 and .rows == 2 and .columns[2].sample == "$1,284.50"'
+jqe "static chart has 2 series" "$TMP/static.json" '[.units[]|select(.kind=="chart")][0] | .series == ["2025","2026"] and .render == "svg" and .opaque == false and .legend == ["2025","2026"]'
+jqe "static list counts items" "$TMP/static.json" '[.units[]|select(.kind=="list")][0] | .count == 2 and .item_fields == ["span","span"]'
+jqe "static data shown_in" "$TMP/static.json" '[.units[]|select(.key=="ORDERS[].total")][0] | .source == "global:ORDERS" and (.shown_in|length) == 1'
+jqe "static coverage adds up" "$TMP/static.json" '.coverage | .complete and .visible_nodes == (.assigned + ([.rolled_up[]]|add) + (.unassigned|length))'
+jqe "static rolls decorative nodes up" "$TMP/static.json" '.coverage.rolled_up["main/region:orders"] == 2'
+jqe "static hidden node ignored" "$TMP/static.json" '[.units[].evidence.text]|index("hidden text")|not'
+expect_rc "--check accepts a valid raw" 0 units --check "$FX/hand-static.raw.json"
+
+# (2) tabs and a modal revealed by clicks
+expect_rc "tabs exits 0" 0 units "$FX/hand-tabs.raw.json" --out "$TMP/tabs.json"
+check "tabs matches expected" diff "$FX/hand-tabs.units.json" "$TMP/tabs.json"
+jqe "revealed panel is a child of its tab" "$TMP/tabs.json" '[.units[]|select(.id=="main/control:details/region:details")][0].parent == "main/control:details"'
+jqe "control lists what it reveals" "$TMP/tabs.json" '[.units[]|select(.id=="main/control:details")][0].reveals == ["main/control:details/region:details"]'
+jqe "modal content nests under the dialog" "$TMP/tabs.json" '[.units[].id] | index("main/control:open-settings/region:settings/control:close") != null'
+jqe "unrevealing control has empty reveals" "$TMP/tabs.json" '[.units[]|select(.id=="main/control:overview")][0].reveals == []'
+
+# (3) re-pin: other numbers, an extra wrapper node: same ids, changed fingerprints
+expect_rc "repin exits 0" 0 units "$FX/hand-repin.raw.json" --out "$TMP/repin.json"
+check "repin keeps every id" test "$(jq -c '[.units[].id]' "$TMP/static.json")" = "$(jq -c '[.units[].id]' "$TMP/repin.json")"
+fp() { jq -r --arg id "$2" '.units[]|select(.id==$id)|.fingerprint' "$1"; }
+check "changed text changes its fingerprint" test "$(fp "$TMP/static.json" main/text:total-orders)" != "$(fp "$TMP/repin.json" main/text:total-orders)"
+check "unchanged table keeps its fingerprint" test "$(fp "$TMP/static.json" main/region:orders/table:orders-table)" = "$(fp "$TMP/repin.json" main/region:orders/table:orders-table)"
+check "repin shows up as a different file" bash -c '! cmp -s "$0" "$1"' "$TMP/static.json" "$TMP/repin.json"
+
+# (4) digits stay in control slugs
+mini "$TMP/q.raw" "[$(btn 1 Q1 10),$(btn 2 Q2 200)]"
+expect_rc "Q1/Q2 exit 0" 0 units "$TMP/q.raw" --out "$TMP/q.json"
+jqe "Q1 and Q2 stay distinct" "$TMP/q.json" '[.units[].id] == ["main","main/control:q1","main/control:q2"]'
+jqe "no tie noted for Q1/Q2" "$TMP/q.json" '.coverage.renumbered_ties == []'
+
+# (5) ties: ordered by fingerprint then position, never by node order
+mini "$TMP/save.raw" "[$(btn 1 Save 10),$(btn 2 Save 200)]"
+mini "$TMP/save-rev.raw" "[$(btn 2 Save 200),$(btn 1 Save 10)]"
+expect_rc "ties exit 0" 0 units "$TMP/save.raw" --out "$TMP/save.json"
+expect_rc "reversed ties exit 0" 0 units "$TMP/save-rev.raw" --out "$TMP/save-rev.json"
+check "node order does not move ids" cmp "$TMP/save.json" "$TMP/save-rev.json"
+jqe "left Save keeps the plain id" "$TMP/save.json" '[.units[]|select(.id=="main/control:save")][0].evidence.nodes == [1]'
+jqe "right Save is ~2" "$TMP/save.json" '[.units[]|select(.id=="main/control:save~2")][0].evidence.nodes == [2]'
+jqe "tie is listed, coverage complete" "$TMP/save.json" '.coverage.renumbered_ties == ["main/control:save~2"] and .coverage.complete'
+
+# (6) incompleteness, and what must stay allowed
+mini "$TMP/ghost.raw" "[$(btn 2 Go 10),$(txt 3 Ghost '[2]')]"
+expect_rc "unassigned text exits 3" 3 units "$TMP/ghost.raw" --out "$TMP/ghost.json"
+jqe "unassigned node is listed" "$TMP/ghost.json" '.coverage.unassigned == [{"node":3,"tag":"p","text":"Ghost"}] and (.coverage.complete|not)'
+mini "$TMP/revealed.raw" "[$(btn 2 Go 10),$(txt 3 Ghost '[2]')]" '.reveals = [{"control":2,"path":[],"revealed":[3]}]'
+expect_rc "the same text, revealed by a click, is complete" 0 units "$TMP/revealed.raw" --out "$TMP/revealed.json"
+mini "$TMP/budget.raw" "[$(btn 1 More 10)]" '.unexplored = [{"control":1,"why":"budget"}]'
+expect_rc "budget exits 3" 3 units "$TMP/budget.raw" --out "$TMP/budget.json"
+jqe "budget control is listed" "$TMP/budget.json" '.coverage.unexplored_controls == [{"control":"main/control:more","why":"budget"}]'
+mini "$TMP/depth.raw" "[$(btn 1 More 10)]" '.unexplored = [{"control":1,"why":"depth"}]'
+expect_rc "depth exits 3" 3 units "$TMP/depth.raw" --out "$TMP/depth.json"
+mini "$TMP/unreach.raw" "[]" '.data_unreachable = ["SECRET"]'
+expect_rc "data_unreachable exits 3" 3 units "$TMP/unreach.raw" --out "$TMP/unreach.json"
+jqe "unreachable passes through" "$TMP/unreach.json" '.data_unreachable == ["SECRET"] and (.coverage.complete|not)'
+mini "$TMP/ext.raw" "[$(btn 1 Docs 10)]" '.unexplored = [{"control":1,"why":"external-link"}]'
+expect_rc "external-link alone exits 0" 0 units "$TMP/ext.raw" --out "$TMP/ext.json"
+jqe "external-link is still inventoried" "$TMP/ext.json" '.coverage.unexplored_controls == [{"control":"main/control:docs","why":"external-link"}] and .coverage.complete'
+
+# (6b) round 2: ties by position first, wrappers roll up, more blocking reasons, extra render keys
+tie_top_is_plain() { # two text units whose numbers change: the top one keeps the plain id
+  local a=$1 b=$2
+  mini "$TMP/tt.raw" "[$(txt 1 "Q1 $a" '[]' | jq -c '.bbox=[0,100,200,20]'),$(txt 2 "Q2 $b" '[]' | jq -c '.bbox=[0,300,200,20]')]"
+  units "$TMP/tt.raw" --out "$TMP/tt.json" >/dev/null 2>&1
+  jq -e '[.units[]|select(.id=="main/text:q")][0].evidence.nodes == [1] and ([.units[]|select(.id=="main/text:q~2")][0].evidence.nodes == [2])' "$TMP/tt.json"
+}
+for pair in "2025 2025" "2026 2031" "1999 2040" "7 8" "2030 2022" "2024 2020"; do
+  # shellcheck disable=SC2086
+  check "text ties keep their position order ($pair)" tie_top_is_plain $pair
+done
+wrap='{"i":1,"parent":0,"tag":"p","role":"paragraph","name":"","own_text":"","visible":true,"interactive":false,"bbox":[0,0,10,10],"state_path":[]}'
+inner='{"i":2,"parent":1,"tag":"a","role":"link","name":"Docs","own_text":"Docs","visible":true,"interactive":true,"bbox":[0,0,10,10],"state_path":[]}'
+mini "$TMP/wrap.raw" "[$wrap,$inner]"
+expect_rc "a textless wrapper holding a link rolls up" 0 units "$TMP/wrap.raw" --out "$TMP/wrap.json"
+jqe "wrapper is counted as rolled up" "$TMP/wrap.json" '.coverage.rolled_up.main == 1 and (.coverage.unassigned|length) == 0 and .coverage.visible_nodes == (.coverage.assigned + 1)'
+mini "$TMP/leaf.raw" "[$wrap]"
+expect_rc "a textless leaf of unknown role stays unassigned" 3 units "$TMP/leaf.raw" --out "$TMP/leaf.json"
+jqe "the leaf is listed" "$TMP/leaf.json" '.coverage.unassigned[0].node == 1'
+mini "$TMP/hiddenkid.raw" "[$wrap,$(echo "$inner" | jq -c '.visible=false')]"
+expect_rc "a wrapper whose only descendant is hidden is unassigned" 3 units "$TMP/hiddenkid.raw" --out "$TMP/hiddenkid.json"
+mini "$TMP/unr.raw" "[$(btn 1 More 10)]" '.unexplored = [{"control":1,"why":"unreachable"}]'
+expect_rc "unreachable exits 3" 3 units "$TMP/unr.raw" --out "$TMP/unr.json"
+mini "$TMP/weird.raw" "[$(btn 1 More 10)]" '.unexplored = [{"control":1,"why":"something-new"}]'
+expect_rc "an unknown reason exits 3" 3 units "$TMP/weird.raw" --out "$TMP/weird.json"
+for why in submit input external-link; do
+  mini "$TMP/why.raw" "[$(btn 1 More 10)]" ".unexplored = [{\"control\":1,\"why\":\"$why\"}]"
+  expect_rc "$why alone exits 0" 0 units "$TMP/why.raw" --out "$TMP/why.json"
+done
+mini "$TMP/rk.raw" "[]" '.render.dialogs = [{"kind":"alert"}] | .render.clicks = 3 | .render.dom_unchanged = true'
+expect_rc "extra render keys are accepted" 0 units "$TMP/rk.raw" --out "$TMP/rk.json"
+jqe "render is copied whole" "$TMP/rk.json" '.render.dialogs == [{"kind":"alert"}] and .render.clicks == 3 and .render.dom_unchanged == true'
+
+# (6c) Lot A's recorded real-Chromium goldens
+expect_rc "recorded static exits 0" 0 units "$FX/static.raw.json" --out "$TMP/rs.json"
+jqe "recorded static is complete" "$TMP/rs.json" '.coverage.complete and (.coverage.unassigned|length) == 0'
+expect_rc "recorded static re-pin exits 0" 0 units "$FX/static.repin.raw.json" --out "$TMP/rr.json"
+check "recorded re-pin keeps the id set" test "$(jq -c '[.units[].id]' "$TMP/rs.json")" = "$(jq -c '[.units[].id]' "$TMP/rr.json")"
+expect_rc "recorded js-tabs exits 3 (MODULE_CONSTANT)" 3 units "$FX/js-tabs.raw.json" --out "$TMP/rj.json"
+jqe "only the unreachable constant makes js-tabs incomplete" "$TMP/rj.json" '.data_unreachable == ["MODULE_CONSTANT"] and (.coverage.unassigned|length) == 0 and ([.coverage.unexplored_controls[]|select(.why=="budget" or .why=="depth" or .why=="unreachable")]|length) == 0'
+jqe "tab panels are children of their tab controls" "$TMP/rj.json" '[.units[]|select(.kind=="region" and (.parent|test("control:")))] | length >= 1 and all(.[]; (.parent|test("control:[a-z0-9-]+$")))'
+jqe "dialog is revealed by Open details" "$TMP/rj.json" '[.units[]|select(.parent|test("control:open-details$"))] | length >= 1'
+
+# (6d) round 3: booleans and nulls are data, typed
+mini "$TMP/flags.raw" "[]" '.globals = {"FLAGS":{"enabled":true,"off":null,"n":3,"s":"x","empty":""}}'
+expect_rc "flags exit 0" 0 units "$TMP/flags.raw" --out "$TMP/flags.json"
+jqe "boolean is a data unit" "$TMP/flags.json" '[.units[]|select(.key=="FLAGS.enabled")][0] | .type == "boolean" and .sample == true and .source == "global:FLAGS"'
+jqe "null is a data unit" "$TMP/flags.json" '[.units[]|select(.key=="FLAGS.off")][0] | .type == "null" and .sample == null'
+jqe "number and string stay typed" "$TMP/flags.json" '([.units[]|select(.key=="FLAGS.n")][0].type == "number") and ([.units[]|select(.key=="FLAGS.s")][0].type == "string")'
+jqe "every data unit has a type" "$TMP/flags.json" '[.units[]|select(.kind=="data")] | length >= 4 and all(.[]; .type|IN("string","number","boolean","null"))'
+# unsupported reason and an unreadable shadow root
+mini "$TMP/unsup.raw" "[$(btn 1 More 10)]" '.unexplored = [{"control":1,"why":"unsupported"}]'
+expect_rc "unsupported exits 3" 3 units "$TMP/unsup.raw" --out "$TMP/unsup.json"
+shadow='{"i":1,"parent":0,"tag":"div","role":"shadow-host-unreadable","name":"","own_text":"","visible":true,"interactive":false,"bbox":[0,0,10,10],"state_path":[]}'
+mini "$TMP/shadow.raw" "[$shadow]"
+expect_rc "an unreadable shadow root exits 3" 3 units "$TMP/shadow.raw" --out "$TMP/shadow.json"
+jqe "the shadow host is listed, never rolled up" "$TMP/shadow.json" '.coverage.unassigned[0].node == 1 and (.coverage.rolled_up|length) == 0'
+mini "$TMP/shadow2.raw" "[$shadow,$(echo "$inner" | jq -c '.parent=1')]"
+expect_rc "a shadow host with readable content is still unassigned" 3 units "$TMP/shadow2.raw" --out "$TMP/shadow2.json"
+mini "$TMP/shadowhid.raw" "[$(echo "$shadow" | jq -c '.visible=false')]"
+expect_rc "a hidden shadow host is ignored" 0 units "$TMP/shadowhid.raw" --out "$TMP/shadowhid.json"
+
+# (6e) work is counted, not timed: shown_in does not rescan every text for every value
+big_probe() {
+  python3 -I - "$DIR" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import units, unitparts
+if not hasattr(unitparts, "WORK"):
+    sys.exit("no work counter")
+rows, fields = 3000, ("id", "customer", "total", "status", "city")
+nodes = [{"i": 0, "parent": None, "tag": "main", "role": "main", "name": "", "own_text": "", "visible": True,
+          "interactive": False, "bbox": [0, 0, 1, 1], "state_path": []}]
+def add(parent, tag, role, text, y):
+    i = len(nodes)
+    nodes.append({"i": i, "parent": parent, "tag": tag, "role": role, "name": "", "own_text": text,
+                  "visible": True, "interactive": False, "bbox": [0, y, 1, 1], "state_path": []})
+    return i
+table = add(0, "table", "table", "", 1)
+for r in range(rows):
+    row = add(table, "tr", "row", "", 2 + r)
+    for f in range(len(fields)):
+        add(row, "td", "cell", f"v{f}-{r}", 2 + r)
+for t in range(300):
+    add(0, "p", "paragraph", f"note {t} other{t}", 10000 + t)
+raw = {"schema": "artifact-raw/0", "source": {"sha256": "0"}, "render": {"status": "ok"}, "nodes": nodes,
+       "scripts": [], "globals": {"ROWS": [{f: f"v{k}-{r}" for k, f in enumerate(fields)} for r in range(rows)]},
+       "data_unreachable": [], "reveals": [], "unexplored": []}
+units.check_body(raw)
+doc, complete = units.convert(raw)
+work = unitparts.WORK["regex"]
+if not complete or work > 100000:
+    sys.exit(f"complete={complete} regex work={work}")
+shown = [u for u in doc["units"] if u["kind"] == "data"][0]["shown_in"]
+if len(shown) != 1:
+    sys.exit(f"shown_in={shown}")
+PY
+}
+check "shown_in work stays linear on 3000 rows x 5 fields" big_probe
+
+# (6f) deep globals and internal errors
+deep_raw() { # depth
+  python3 -I -c '
+import json, sys
+d = int(sys.argv[1])
+g = {"v": 1}
+for _ in range(d):
+    g = {"k": g}
+base = json.loads(sys.stdin.read())
+base["globals"] = {"DEEP": g}
+print(json.dumps(base))' "$1" <<<"$BASE"
+}
+deep_raw 900 >"$TMP/deep900.raw"
+expect_rc "a 900-deep global does not crash: incomplete" 3 units "$TMP/deep900.raw" --out "$TMP/deep900.json"
+jqe "too-deep global is listed as unreachable" "$TMP/deep900.json" '(.data_unreachable|length) == 1 and (.data_unreachable[0]|test("DEEP")) and (.coverage.complete|not)'
+deep_raw 20 >"$TMP/deep20.raw"
+expect_rc "a 20-deep global stays allowed" 0 units "$TMP/deep20.raw" --out "$TMP/deep20.json"
+jqe "its leaf is a data unit" "$TMP/deep20.json" '[.units[]|select(.kind=="data")][0].sample == 1'
+python3 -I -c 'import sys; sys.stdout.write("[" * 200000 + "]" * 200000)' >"$TMP/bomb.raw"
+expect_rc "a JSON recursion bomb exits 2, not 1" 2 units "$TMP/bomb.raw" --out "$TMP/bomb.json"
+check "internal error is one line" test "$(wc -l <"$TMP/stderr" | tr -d ' ')" = 1
+check "no file on internal error" test ! -e "$TMP/bomb.json"
+
+# (6g) round 4: bbox is optional; without it document order (`i`) places a tie
+nobox() { jq -c 'del(.nodes[].bbox)' "$1" >"$2"; }
+mini "$TMP/save-nb.raw" "[$(btn 1 Save 10),$(btn 2 Save 200)]" '.nodes |= map(del(.bbox))'
+mini "$TMP/save-nb-rev.raw" "[$(btn 2 Save 200),$(btn 1 Save 10)]" '.nodes |= map(del(.bbox))'
+expect_rc "bbox-less raw exits 0" 0 units "$TMP/save-nb.raw" --out "$TMP/save-nb.json"
+units "$TMP/save-nb-rev.raw" --out "$TMP/save-nb-rev.json" >/dev/null 2>&1
+check "bbox-less ties ignore node order" cmp "$TMP/save-nb.json" "$TMP/save-nb-rev.json"
+jqe "lowest i keeps the plain id" "$TMP/save-nb.json" '[.units[]|select(.id=="main/control:save")][0].evidence.nodes == [1] and ([.units[]|select(.id=="main/control:save~2")][0].evidence.nodes == [2])'
+mini "$TMP/badbox.raw" "[]" '.nodes[0].bbox = [1,2]'
+expect_rc "a malformed bbox is still refused" 2 units "$TMP/badbox.raw" --out "$TMP/badbox.json"
+
+# (6h) round 5: recorded probe pages, bbox stripped like the goldens
+# child_of <units.json> <control node> <text>: the unit showing <text> is a child of that control's unit
+child_of() {
+  jq -e --argjson n "$2" --arg t "$3" '
+    ([.units[]|select(.kind=="control" and .evidence.nodes==[$n])][0].id) as $c
+    | $c != null and ([.units[]|select(.evidence.text==$t and .parent==$c)]|length) >= 1' "$1"
+}
+rec() { # rec <fixture> <want rc>
+  expect_rc "recorded $1 exits $2" "$2" units "$FX/$1.raw.json" --out "$TMP/rec-$1.json"
+}
+rec custom-controls 0
+check "interactive li is a control with its detail below" child_of "$TMP/rec-custom-controls.json" 6 "Row one detail"
+check "custom switch reveals its text" child_of "$TMP/rec-custom-controls.json" 3 "Dark mode enabled"
+check "plain button still reveals its text" child_of "$TMP/rec-custom-controls.json" 9 "Button pressed"
+jqe "the li control lists what it reveals" "$TMP/rec-custom-controls.json" '[.units[]|select(.kind=="control" and .evidence.nodes==[6])][0] | .name == "Row one" and (.reveals|length) == 1'
+rec delegation 0
+check "the clicked card is a control with its details below" child_of "$TMP/rec-delegation.json" 5 "Apollo details"
+jqe "the card is not a text unit" "$TMP/rec-delegation.json" '[.units[]|select(.evidence.nodes==[5])][0].kind == "control" and ([.units[]|select(.kind=="control")]|length) == 1'
+jqe "the delegation root is no control" "$TMP/rec-delegation.json" '[.units[]|select(.kind=="control" and (.evidence.nodes==[1] or .evidence.nodes==[2]))]|length == 0'
+rec shared-panel 0
+for pair in "5:Beta text" "6:Gamma text"; do
+  check "shared panel: ${pair#*:} under its tab" child_of "$TMP/rec-shared-panel.json" "${pair%%:*}" "${pair#*:}"
+done
+jqe "shared panel: text visible at load stays under its panel" "$TMP/rec-shared-panel.json" '[.units[]|select(.evidence.text=="Alpha text")][0].parent | test("control:") | not'
+rec shift 0
+jqe "shift: every unit is a distinct content item" "$TMP/rec-shift.json" '(.units|length) == .coverage.assigned and (.units|map(.evidence.nodes)|flatten|unique|length) == (.units|length)'
+rec shadow 3
+jqe "shadow: open-root content is units" "$TMP/rec-shadow.json" '([.units[]|select(.evidence.text=="Revenue 9999 EUR")]|length) == 1 and ([.units[]|select(.kind=="control" and .name=="Delete")]|length) == 1'
+jqe "shadow: the closed host is unassigned" "$TMP/rec-shadow.json" '.coverage.unassigned|map(.tag) == ["x-sealed"]'
+rec filter-apply 0
+check "filter-apply: the result is under Apply" child_of "$TMP/rec-filter-apply.json" 4 "Results 42"
+check "filter-apply: the filter flag is under Filter" child_of "$TMP/rec-filter-apply.json" 3 "Filter on"
+
+# (6i) round 6: exactly one root; reveals never re-parent content visible at load
+mini "$TMP/noroot.raw" "[]" '.nodes = []'
+expect_rc "a successful raw with no node exits 2" 2 units "$TMP/noroot.raw" --out "$TMP/noroot.json"
+mini "$TMP/forest.raw" '[{"i":1,"parent":null,"tag":"p","role":"","name":"","own_text":"x","visible":true,"interactive":false,"state_path":[]}]'
+expect_rc "a forest (two roots) exits 2" 2 units "$TMP/forest.raw" --out "$TMP/forest.json"
+expect_rc "--check refuses a forest too" 2 units --check "$TMP/forest.raw"
+check "no file for a forest" test ! -e "$TMP/forest.json"
+mini "$TMP/failed-empty.raw" "[]" '.render.status = "failed" | .nodes = []'
+expect_rc "a failed render with no nodes still exits 1" 1 units "$TMP/failed-empty.raw" --out "$TMP/failed-empty.json"
+
+mini "$TMP/counter.raw" "[$(btn 1 Inc 10),$(txt 2 'Count 0' '[]'),$(txt 3 'Count 1' '[1]')]" '.reveals = [{"control":1,"path":[],"revealed":[3]},{"control":1,"path":[3],"revealed":[2]}]'
+expect_rc "counter exits 0" 0 units "$TMP/counter.raw" --out "$TMP/counter.json"
+jqe "content visible at load is not re-parented" "$TMP/counter.json" '[.units[]|select(.evidence.text=="Count 0")][0].parent == "main"'
+jqe "content that appeared after the click stays under it" "$TMP/counter.json" '[.units[]|select(.evidence.text=="Count 1")][0].parent == "main/control:inc"'
+mini "$TMP/short.raw" "[$(btn 1 A 10),$(btn 2 B 200),$(txt 3 Later '[2]')]" '.reveals = [{"control":1,"path":[2],"revealed":[3]},{"control":2,"path":[],"revealed":[3]}]'
+expect_rc "two revealers exit 0" 0 units "$TMP/short.raw" --out "$TMP/short.json"
+jqe "the revealer with the shortest path wins" "$TMP/short.json" '[.units[]|select(.evidence.text=="Later")][0].parent == "main/control:b"'
+
+# (6j) round 6: a control that was clicked and is an external link; a click listener the collector cannot activate
+link='{"i":1,"parent":0,"tag":"a","role":"link","name":"Docs","own_text":"Docs","visible":true,"interactive":true,"state_path":[]}'
+mini "$TMP/linkclick.raw" "[$link,$(txt 2 'Opened panel' '[1]')]" '.reveals = [{"control":1,"path":[],"revealed":[2]}] | .unexplored = [{"control":1,"why":"external-link"}]'
+expect_rc "a clicked external link exits 0" 0 units "$TMP/linkclick.raw" --out "$TMP/linkclick.json"
+jqe "its reveal attaches and navigates stays true" "$TMP/linkclick.json" '[.units[]|select(.kind=="control" and .name=="Docs")][0] | .navigates == true and (.reveals|length) == 1'
+listener='{"i":1,"parent":0,"tag":"div","role":"","name":"","own_text":"Card","visible":true,"interactive":true,"state_path":[]}'
+mini "$TMP/listener.raw" "[$listener]" '.unexplored = [{"control":1,"why":"unsupported"}]'
+expect_rc "an unsupported click listener exits 3" 3 units "$TMP/listener.raw" --out "$TMP/listener.json"
+jqe "it is still a control unit" "$TMP/listener.json" '[.units[]|select(.kind=="control")][0].name == "Card"'
+
+# (6k) round 6: dates and ISO strings are ordinary string data
+mini "$TMP/today.raw" "[]" '.globals = {"TODAY":"2024-01-01T00:00:00.000Z"}'
+expect_rc "an ISO date global exits 0" 0 units "$TMP/today.raw" --out "$TMP/today.json"
+jqe "it is a string data unit" "$TMP/today.json" '[.units[]|select(.key=="TODAY")][0] | .type == "string" and .sample == "2024-01-01T00:00:00.000Z"'
+
+# (6l) round 7: a document- or root-level click listener is a named limit, not a failure
+mini "$TMP/doclis.raw" "[]" '.render.document_click_listeners = true'
+expect_rc "document listener flag keeps exit 0" 0 units "$TMP/doclis.raw" --out "$TMP/doclis.json"
+jqe "the note is present and complete stays true" "$TMP/doclis.json" '.coverage.notes == ["document- or root-level click listener: its handlers cannot be enumerated, so content they reveal may be missing"] and .coverage.complete'
+mini "$TMP/doclis-inc.raw" "[$(btn 1 More 10)]" '.render.document_click_listeners = true | .unexplored = [{"control":1,"why":"budget"}]'
+expect_rc "the flag never rescues an incomplete run" 3 units "$TMP/doclis-inc.raw" --out "$TMP/doclis-inc.json"
+mini "$TMP/doclis-off.raw" "[]" '.render.document_click_listeners = false'
+expect_rc "flag false exits 0" 0 units "$TMP/doclis-off.raw" --out "$TMP/doclis-off.json"
+jqe "flag false gives no note" "$TMP/doclis-off.json" '.coverage.notes == []'
+jqe "flag absent gives no note" "$TMP/static.json" '.coverage.notes == []'
+mini "$TMP/doclis-str.raw" "[]" '.render.document_click_listeners = "yes"'
+expect_rc "a non-boolean flag exits 2" 2 units "$TMP/doclis-str.raw" --out "$TMP/doclis-str.json"
+
+# (7) failed render writes nothing; malformed input is a usage error
+mini "$TMP/failed.raw" "[]" '.render.status = "failed" | .render.reason = "empty root" | .nodes = []'
+expect_rc "failed render exits 1" 1 units "$TMP/failed.raw" --out "$TMP/failed.json"
+check "failed render writes no file" test ! -e "$TMP/failed.json"
+mini "$TMP/badparent.raw" '[{"i":1,"parent":99,"tag":"p","role":"","name":"","own_text":"x","visible":true,"interactive":false,"bbox":[0,0,1,1],"state_path":[]}]'
+expect_rc "missing parent exits 2" 2 units "$TMP/badparent.raw" --out "$TMP/badparent.json"
+check "one line on stderr" test "$(wc -l <"$TMP/stderr" | tr -d ' ')" = 1
+mini "$TMP/dup.raw" "[$(btn 1 A 10),$(btn 1 B 200)]"
+expect_rc "duplicate i exits 2" 2 units "$TMP/dup.raw" --out "$TMP/dup.json"
+mini "$TMP/schema.raw" "[]" '.schema = "artifact-raw/9"'
+expect_rc "unknown schema exits 2" 2 units "$TMP/schema.raw" --out "$TMP/schema.json"
+mini "$TMP/missing.raw" "[]" 'del(.reveals)'
+expect_rc "missing field exits 2" 2 units "$TMP/missing.raw" --out "$TMP/missing.json"
+mini "$TMP/type.raw" "[]" '.nodes[0].visible = "yes"'
+expect_rc "wrong type exits 2" 2 units "$TMP/type.raw" --out "$TMP/type.json"
+mini "$TMP/cycle.raw" '[{"i":1,"parent":2,"tag":"p","role":"","name":"","own_text":"x","visible":true,"interactive":false,"bbox":[0,0,1,1],"state_path":[]},{"i":2,"parent":1,"tag":"p","role":"","name":"","own_text":"y","visible":true,"interactive":false,"bbox":[0,0,1,1],"state_path":[]}]'
+expect_rc "parent cycle exits 2" 2 units "$TMP/cycle.raw" --out "$TMP/cycle.json"
+mini "$TMP/badref.raw" "[]" '.unexplored = [{"control":42,"why":"budget"}]'
+expect_rc "unknown control reference exits 2" 2 units "$TMP/badref.raw" --out "$TMP/badref.json"
+echo '{not json' >"$TMP/notjson.raw"
+expect_rc "invalid JSON exits 2" 2 units "$TMP/notjson.raw" --out "$TMP/notjson.json"
+expect_rc "no --out exits 2" 2 units "$FX/hand-static.raw.json"
+for f in badparent dup schema missing type cycle badref notjson; do
+  check "no file on exit 2 ($f)" test ! -e "$TMP/$f.json"
+done
+
+# (8) determinism
+units "$FX/hand-tabs.raw.json" --out "$TMP/tabs2.json" >/dev/null 2>&1
+check "two runs are byte-identical" cmp "$TMP/tabs.json" "$TMP/tabs2.json"
+check "output ends with a newline" test "$(tail -c1 "$TMP/tabs.json" | od -An -tx1 | tr -d ' ')" = 0a
+
+# (9) artifact-extract propagates every code, 4 never read as 0
+mkdir -p "$TMP/bin4" "$TMP/binok" "$TMP/bin1" "$TMP/binfail" "$TMP/bininc" "$TMP/empty"
+printf '#!/bin/sh\nexit 4\n' >"$TMP/bin4/node"
+printf '#!/bin/sh\nexit 1\n' >"$TMP/bin1/node"
+mkstub() { # dir fixture: a node that copies <fixture> to the path after --out
+  cat >"$1/node" <<STUB
+#!/bin/sh
+while [ \$# -gt 0 ]; do [ "\$1" = --out ] && out=\$2; shift; done
+cp "$2" "\$out"
+STUB
+}
+mkstub "$TMP/binok" "$FX/hand-static.raw.json"
+mkstub "$TMP/binfail" "$TMP/failed.raw"
+mkstub "$TMP/bininc" "$TMP/budget.raw"
+chmod +x "$TMP"/bin*/node
+EXTRACT="$DIR/artifact-extract"
+echo '<html></html>' >"$TMP/a.html"
+run_ex() { local d=$1; shift; PATH="$d:$PATH" sh "$EXTRACT" "$TMP/a.html" "$@"; }
+expect_rc "collect exit 4 stays 4" 4 run_ex "$TMP/bin4" --out "$TMP/ex4.json"
+check "exit 4 writes nothing" test ! -e "$TMP/ex4.json"
+expect_rc "collect exit 1 stays 1" 1 run_ex "$TMP/bin1" --out "$TMP/ex1.json"
+expect_rc "collect ok, units complete: 0" 0 run_ex "$TMP/binok" --out "$TMP/ex0.json" --raw "$TMP/kept.raw"
+check "extract output matches units.py" diff "$TMP/static.json" "$TMP/ex0.json"
+check "--raw keeps the raw file" test -s "$TMP/kept.raw"
+expect_rc "failed render raw: 1" 1 run_ex "$TMP/binfail" --out "$TMP/exf.json"
+check "failed render writes nothing" test ! -e "$TMP/exf.json"
+expect_rc "incomplete units: 3" 3 run_ex "$TMP/bininc" --out "$TMP/exi.json"
+check "incomplete units are written" test -s "$TMP/exi.json"
+expect_rc "no node on PATH: 4" 4 env PATH="$TMP/empty" /bin/sh "$EXTRACT" "$TMP/a.html" --out "$TMP/exn.json"
+expect_rc "missing --out: 2" 2 run_ex "$TMP/binok"
+expect_rc "unknown option: 2" 2 run_ex "$TMP/binok" --out "$TMP/x.json" --bogus
+ln -s "$EXTRACT" "$TMP/linked-extract"
+check "works through a symlink" bash -c 'PATH="$0:$PATH" sh "$1" "$2" --out "$3"' "$TMP/binok" "$TMP/linked-extract" "$TMP/a.html" "$TMP/exl.json"
+check "symlinked run matches" cmp "$TMP/ex0.json" "$TMP/exl.json"
+
+
+# (9b) round 6: the wrapper never lets its output overwrite its input
+mkdir -p "$TMP/binmark"
+printf '#!/bin/sh\ntouch "%s/node-ran"\nexit 4\n' "$TMP" >"$TMP/binmark/node"
+chmod +x "$TMP/binmark/node"
+echo '<html>original</html>' >"$TMP/in.html"
+ln -s "$TMP/in.html" "$TMP/in-symlink.html"
+ln "$TMP/in.html" "$TMP/in-hardlink.html"
+run_in() { local d=$1; shift; PATH="$d:$PATH" sh "$EXTRACT" "$@"; }
+expect_rc "--out equal to the artifact exits 2" 2 run_in "$TMP/binmark" "$TMP/in.html" --out "$TMP/in.html"
+expect_rc "--out a symlink to the artifact exits 2" 2 run_in "$TMP/binmark" "$TMP/in.html" --out "$TMP/in-symlink.html"
+expect_rc "--out a hard link of the artifact exits 2" 2 run_in "$TMP/binmark" "$TMP/in.html" --out "$TMP/in-hardlink.html"
+expect_rc "--raw equal to the artifact exits 2" 2 run_in "$TMP/binmark" "$TMP/in.html" --out "$TMP/o.json" --raw "$TMP/in.html"
+expect_rc "--raw a hard link of the artifact exits 2" 2 run_in "$TMP/binmark" "$TMP/in.html" --out "$TMP/o.json" --raw "$TMP/in-hardlink.html"
+expect_rc "--out equal to --raw exits 2" 2 run_in "$TMP/binmark" "$TMP/in.html" --out "$TMP/same.json" --raw "$TMP/same.json"
+expect_rc "a directory as artifact exits 2" 2 run_in "$TMP/binmark" "$TMP" --out "$TMP/o.json"
+expect_rc "a missing artifact exits 2" 2 run_in "$TMP/binmark" "$TMP/missing.html" --out "$TMP/o.json"
+check "one line for a missing artifact" test "$(wc -l <"$TMP/stderr" | tr -d ' ')" = 1
+check "node never ran for any refusal" test ! -e "$TMP/node-ran"
+check "the artifact is intact" grep -q original "$TMP/in.html"
+expect_rc "distinct --out and --raw stay allowed" 4 run_in "$TMP/binmark" "$TMP/in.html" --out "$TMP/o.json" --raw "$TMP/r.json"
+check "that run reached node" test -e "$TMP/node-ran"
+
+echo "units.test.sh: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

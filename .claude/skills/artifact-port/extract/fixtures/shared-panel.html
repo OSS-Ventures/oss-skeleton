@@ -1,0 +1,8 @@
+<!doctype html><html><body><main><h1>Shared panel</h1>
+<div role="tablist" aria-label="Sections"><button role="tab" id="t1">Alpha</button><button role="tab" id="t2">Beta</button><button role="tab" id="t3">Gamma</button></div>
+<div role="tabpanel" aria-label="Content"><p id="body">Alpha text</p></div>
+</main>
+<script>
+const TEXTS = { t1: 'Alpha text', t2: 'Beta text', t3: 'Gamma text' };
+for (const id of Object.keys(TEXTS)) document.getElementById(id).addEventListener('click', () => { document.getElementById('body').textContent = TEXTS[id]; });
+</script></body></html>

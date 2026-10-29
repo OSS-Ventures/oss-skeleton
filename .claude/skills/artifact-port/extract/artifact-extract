@@ -1,0 +1,81 @@
+#!/bin/sh
+# artifact-extract: turn one pinned artifact (a single HTML file) into semantic units.
+#
+# usage: artifact-extract <artifact.html> --out units.json [--raw raw.json]
+#                         [--viewport WxH] [--click-depth N] [--max-clicks N] [--playwright DIR]
+#
+# Runs collect.mjs (Node + Playwright) into a raw file (a temporary one unless --raw
+# names it), then units.py on it. The contract of both is SCHEMA.md.
+#
+# Exit codes: 0 units written and complete; 3 units written, coverage incomplete;
+# 1 the render failed (no units); 2 usage or internal error; 4 a dependency is missing
+# (no node, no python3, or collect.mjs's own 4). Codes of collect.mjs and units.py
+# pass through unchanged: 4 is never read as green.
+set -eu
+
+die() { echo "artifact-extract: $*" >&2; exit 2; }
+
+artifact="" out="" raw="" viewport="" depth="" clicks="" playwright=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out | --raw | --viewport | --click-depth | --max-clicks | --playwright)
+      [ $# -ge 2 ] || die "$1 needs a value"
+      case "$1" in
+        --out) out=$2 ;;
+        --raw) raw=$2 ;;
+        --viewport) viewport=$2 ;;
+        --click-depth) depth=$2 ;;
+        --max-clicks) clicks=$2 ;;
+        --playwright) playwright=$2 ;;
+      esac
+      shift 2 ;;
+    -*) die "unknown option $1" ;;
+    *) [ -z "$artifact" ] || die "one artifact only"; artifact=$1; shift ;;
+  esac
+done
+[ -n "$artifact" ] && [ -n "$out" ] || die "usage: artifact-extract <artifact.html> --out units.json [--raw raw.json] [--viewport WxH] [--click-depth N] [--max-clicks N] [--playwright DIR]"
+
+[ -f "$artifact" ] || die "$artifact is not a file"
+for target in "$out" "${raw:-}"; do
+  [ -n "$target" ] || continue
+  if [ "$target" = "$artifact" ] || [ "$target" -ef "$artifact" ]; then
+    die "$target is the artifact itself: refusing to overwrite it"
+  fi
+done
+if [ -n "$raw" ] && { [ "$raw" = "$out" ] || [ "$raw" -ef "$out" ]; }; then
+  die "--out and --raw are the same file"
+fi
+
+for tool in node python3; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "artifact-extract: $tool not found" >&2; exit 4; }
+done
+
+self=$0
+while [ -h "$self" ]; do
+  dir=$(cd "$(dirname "$self")" && pwd -P)
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$dir/$link ;; esac
+done
+here=$(cd "$(dirname "$self")" && pwd -P)
+
+tmp=""
+cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; }
+trap cleanup EXIT
+if [ -z "$raw" ]; then
+  tmp=$(mktemp -d)
+  raw=$tmp/raw.json
+fi
+
+set -- "$artifact" --out "$raw"
+[ -z "$viewport" ] || set -- "$@" --viewport "$viewport"
+[ -z "$depth" ] || set -- "$@" --click-depth "$depth"
+[ -z "$clicks" ] || set -- "$@" --max-clicks "$clicks"
+[ -z "$playwright" ] || set -- "$@" --playwright "$playwright"
+
+rc=0
+node "$here/collect.mjs" "$@" || rc=$?
+[ "$rc" -eq 0 ] || exit "$rc"
+
+rc=0
+python3 -I "$here/units.py" "$raw" --out "$out" || rc=$?
+exit "$rc"
