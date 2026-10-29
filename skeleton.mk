@@ -346,6 +346,31 @@ HARNESS_SUITES = \
 # starting hundreds of processes.
 HARNESS_RUN = bash .github/scripts/run-parallel
 
+# The suites that dominate the harness's wall time, started first so the long
+# tail does not begin last (longest-first scheduling under HARNESS_JOBS). Each
+# is one HARNESS_SUITES entry, spelled the same; an entry absent from the run
+# (its module is off) is ignored, and the set of suites run never changes, only
+# the order they are handed to run-parallel.
+HARNESS_SLOW_FIRST = \
+	"bash .skeleton/sync.test.sh" \
+	"bash .skeleton/render.test.sh" \
+	"bash .github/scripts/spec-check.test.sh" \
+	"bash .github/scripts/workflows.test.sh"
+
+# At most this many suites run at once (run-parallel's RUN_PARALLEL_JOBS, set
+# for this run only): starting all of them on a 2-vCPU runner made each crawl.
+# A project overrides it, `make harness HARNESS_JOBS=4`; 0 means all at once.
+HARNESS_JOBS ?= 8
+
+# Moves the HARNESS_SLOW_FIRST entries present in "$@" to its front, in that
+# order, the rest keeping theirs. POSIX sh: positional rotation, and the front
+# kept as newline-joined text so an entry holding spaces stays one argument.
+HARNESS_REORDER = nl=$$(printf '\nx'); nl=$${nl%x}; front=; \
+	for slow in $(HARNESS_SLOW_FIRST); do k=$$\#; \
+	while [ $$k -gt 0 ]; do a=$$1; shift; k=$$((k - 1)); \
+	if [ "$$a" = "$$slow" ]; then front="$$front$$slow$$nl"; else set -- "$$@" "$$a"; fi; done; done; \
+	set -f; oldifs=$$IFS; IFS=$$nl; set -- $$front "$$@"; IFS=$$oldifs; set +f
+
 ## harness: the guard suites — Git hooks, Claude hooks, the Codex launcher, the
 ## write boundary and the filing audits — plus the mechanical doc checks pipeline
 ## step 6 asks for, all at once through run-parallel, which prints a progress
@@ -366,7 +391,7 @@ ifeq ($(HARNESS_HANDED_OFF),1)
 	@echo "harness: gate.yml's make harness job runs the harness for this commit; not run twice"
 else
 	$(need_features)
-	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(HARNESS_SUITES)) || exit 1; eval "set -- $$list"; $(HARNESS_RUN) "$$@",$(HARNESS_RUN) $(HARNESS_SUITES))
+	@$(if $(FEATURES_PRESENT),list=$$(python3 -I $(FEATURES_CLI) suites -- $(HARNESS_SUITES)) || exit 1; eval "set -- $$list",set -- $(HARNESS_SUITES)); $(HARNESS_REORDER); RUN_PARALLEL_JOBS=$(HARNESS_JOBS) $(HARNESS_RUN) "$$@"
 endif
 
 ## harness-docs: the doc checks alone — what gate.yml's harness job runs when gate.route_harness finds

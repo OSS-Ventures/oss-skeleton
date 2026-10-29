@@ -799,6 +799,34 @@ mkdir -p "$TMP/listing" && cp "$ROOT/skeleton.mk" "$TMP/listing/" && printf 'inc
 inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count"
 check "make harness launches exactly the $listed suites HARNESS_SUITES lists, and nothing else" \
     '[ "$rc" = 0 ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ] && ! grep -q "REGRESSIONS" <<<"$out"'
+# Longest-first and capped: the slow suites lead the list, the set of suites is the same, an
+# absent slow entry is ignored, and HARNESS_JOBS reaches the launcher as RUN_PARALLEL_JOBS.
+# entries_of <block>: the quoted entries of a make variable block, one per line, quotes off.
+entries_of() { grep '^	"' <<<"$1" | sed 's/^	"//; s/"[[:space:]]*\\*$//; s/"$//'; }
+SLOW_BLOCK=$(awk '/^HARNESS_SLOW_FIRST =/ { on = 1 } on { print } on && !/\\$/ { exit }' "$ROOT/skeleton.mk")
+slow_list=$(entries_of "$SLOW_BLOCK"); slow_n=$(wc -l <<<"$slow_list" | tr -d ' ')
+suite_list=$(entries_of "$SUITES_BLOCK")
+inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count"
+ordered=$out
+check "make harness hands the HARNESS_SLOW_FIRST suites to the launcher first, in that order" \
+    '[ "$slow_n" -ge 1 ] && [ "$(head -n "$slow_n" <<<"$ordered")" = "$slow_list" ]'
+check "…the suites launched are exactly the HARNESS_SUITES set, none lost or repeated" \
+    '[ "$(sort <<<"$ordered")" = "$(sort <<<"$suite_list")" ]'
+check "…and the rest keep HARNESS_SUITES's own order" \
+    '[ "$(tail -n +"$((slow_n + 1))" <<<"$ordered")" = "$(grep -vxF -f <(printf "%s\n" "$slow_list") <<<"$suite_list")" ]'
+inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count" HARNESS_SLOW_FIRST='"bash .skeleton/render.test.sh" "no such suite" "bash .skeleton/sync.test.sh"'
+check "an entry of HARNESS_SLOW_FIRST that HARNESS_SUITES lacks is ignored, the named ones leading in the given order" \
+    '[ "$rc" = 0 ] && [ "$(sed -n 1p <<<"$out")" = "bash .skeleton/render.test.sh" ] && [ "$(sed -n 2p <<<"$out")" = "bash .skeleton/sync.test.sh" ] && [ "$(wc -l <<<"$out" | tr -d " ")" = "$listed" ] && ! grep -q "no such suite" <<<"$out"'
+inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count" HARNESS_SLOW_FIRST=
+check "an empty HARNESS_SLOW_FIRST keeps HARNESS_SUITES's order (must remain allowed)" \
+    '[ "$rc" = 0 ] && [ "$out" = "$suite_list" ]'
+printf '#!/bin/sh\necho "jobs=${RUN_PARALLEL_JOBS-unset}"\n' > "$TMP/launch/jobs"; chmod +x "$TMP/launch/jobs"
+inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/jobs"
+check "make harness caps the run at 8 by default" '[ "$out" = "jobs=8" ]'
+inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/jobs" HARNESS_JOBS=3
+check "HARNESS_JOBS overrides the cap" '[ "$out" = "jobs=3" ]'
+check "the cap is the harness's alone: nothing else in skeleton.mk sets RUN_PARALLEL_JOBS" \
+    '[ "$(grep -c "RUN_PARALLEL_JOBS=" "$ROOT/skeleton.mk")" = 1 ]'
 # gate.yml's make all job hands the harness to its make harness job: only both exact values skip.
 INNER_ENV=(SKELETON_HARNESS_JOB=1 GITHUB_ACTIONS=true)
 inner "$TMP/listing" -s harness HARNESS_RUN="$TMP/launch/count"

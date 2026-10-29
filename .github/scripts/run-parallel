@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Runs every argument as a shell command, all at once, each into its own log;
+# Runs every argument as a shell command, all at once (or, with
+# RUN_PARALLEL_JOBS set to a positive integer, at most that many at once, the
+# rest starting in the order given as running ones finish), each into its own log;
 # prints one `ok`/`FAIL` line per command with its wall time, and the whole
 # log of each that failed. Exits 1 if any failed, 130 if interrupted (INT,
 # TERM or HUP — a closed terminal must not orphan the suites; the logs are
 # kept and their directory named, so a killed run can be read). Every
 # RUN_PARALLEL_PROGRESS seconds (default 60, 0 for none) one line on stderr
-# says how many commands finished and which still run. A passing
+# says how many commands finished and which still run. One line on stderr opens
+# the run: commands, cpus and cap. A passing
 # command's log stays hidden except its skip lines, so a check that did not
 # run is never hidden behind an `ok`.
 # `make harness` runs its suites through it (skeleton.mk). The caller keeps
@@ -20,6 +23,14 @@ SKIP_PATTERN='^[[:space:]]*skip([^[:alnum:]]|$)|: skipped\)$|\.\.\. skipped'
 # dir over TMPDIR, and the caller's TMPDIR is where the logs belong.
 logs=$(mktemp -d "${TMPDIR:-/tmp}/run-parallel.XXXXXX") || exit 1
 pids=()
+# The cap: a positive integer, else (absent, empty, 0, invalid) none, which is
+# every command at once.
+cap=${RUN_PARALLEL_JOBS:-}
+case "$cap" in ''|*[!0-9]*) cap=0 ;; esac
+[ "$cap" -gt 0 ] 2>/dev/null || cap=0
+cpus=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null) || cpus=
+case "$cpus" in ''|*[!0-9]*) cpus='?' ;; esac
+echo "run-parallel: $# commands, $cpus cpu(s), cap $([ "$cap" -gt 0 ] && echo "$cap" || echo none)" >&2
 progress_secs=${RUN_PARALLEL_PROGRESS:-60}
 case "$progress_secs" in ''|*[!0-9]*) progress_secs=60 ;; esac
 ppid_=
@@ -48,9 +59,62 @@ interrupt() {
     exit 130
 }
 trap interrupt INT TERM HUP
+# running_n: how many launched commands have not finished (no status file and
+# a live wrapper: a wrapper that died without one is finished too, or a cap
+# would wait on it forever).
+running_n=0
+count_running() {
+    local pid k=0
+    running_n=0
+    for pid in ${pids[@]+"${pids[@]}"}; do
+        if [ ! -e "$logs/$k.rc" ] && kill -0 "$pid" 2>/dev/null; then running_n=$((running_n + 1)); fi
+        k=$((k + 1))
+    done
+}
 exec 3>&2 2>/dev/null
+# The progress loop starts before the launches, because under a cap they take
+# the whole run; it writes to fd 3 (the caller's stderr, still open here) and
+# is killed by stop_progress before this script closes it for good. Commands
+# still running are those started (a log exists) with no status file yet, shown
+# up to their first `;`, `&` or `|`, cut to 40 characters. It ends itself within
+# a second of this script dying by any means, SIGKILL included, so it never
+# outlives the run. Its sleep closes fd 3: a sleep that kept the caller's
+# stderr would hold `$(run-parallel … 2>&1)` open for a second after the exit.
+if [ "$progress_secs" -gt 0 ]; then
+    parent=$$
+    (
+        waited=0
+        while kill -0 "$parent" 2>/dev/null; do
+            sleep 1 </dev/null >/dev/null 2>&1 3>&-; waited=$((waited + 1))
+            [ "$waited" -ge "$progress_secs" ] || continue
+            waited=0
+            done_n=0; running=""; shown=0; j=0
+            for c in "$@"; do
+                if [ -e "$logs/$j.rc" ]; then
+                    done_n=$((done_n + 1))
+                elif [ -e "$logs/$j.log" ]; then
+                    shown=$((shown + 1))
+                    [ "$shown" -gt 5 ] || { w=${c%%[;&|]*}; running="$running ${w:0:40}"; }
+                fi
+                j=$((j + 1))
+            done
+            [ "$done_n" -lt "$#" ] || exit 0
+            [ "$shown" -le 5 ] || running="$running (+$((shown - 5)) more)"
+            echo "run-parallel: progress $done_n/$# done, $SECONDS""s elapsed, running:$running" >&3
+        done
+    ) < /dev/null &
+    ppid_=$!
+    disown "$ppid_"   # no "Killed: 9" job notice when it is stopped
+fi
 i=0
 for cmd in "$@"; do
+    if [ "$cap" -gt 0 ]; then
+        count_running
+        while [ "$running_n" -ge "$cap" ]; do
+            sleep 0.1 </dev/null
+            count_running
+        done
+    fi
     # stdin from /dev/null: under job control a background read from the
     # terminal would stop the suite, and wait with it.
     ( start=$SECONDS; bash -c "$cmd" < /dev/null > "$logs/$i.log" 2>&1; rc=$?
@@ -60,38 +124,6 @@ for cmd in "$@"; do
 done
 set +m
 exec 2>&3 3>&-
-# The progress loop's sleep holds none of the caller's descriptors, so
-# stop_progress ending the loop leaves nothing holding the caller's stderr. It
-# also ends itself within a second of this script dying by any means, SIGKILL
-# included, so it never outlives the run. Commands still running are those
-# with no status file yet, shown up to their first `;`, `&` or `|`, cut to 40
-# characters.
-if [ "$progress_secs" -gt 0 ]; then
-    parent=$$
-    (
-        waited=0
-        while kill -0 "$parent" 2>/dev/null; do
-            sleep 1 </dev/null >/dev/null 2>&1; waited=$((waited + 1))
-            [ "$waited" -ge "$progress_secs" ] || continue
-            waited=0
-            done_n=0; running=""; shown=0; j=0
-            for c in "$@"; do
-                if [ -e "$logs/$j.rc" ]; then
-                    done_n=$((done_n + 1))
-                else
-                    shown=$((shown + 1))
-                    [ "$shown" -gt 5 ] || { w=${c%%[;&|]*}; running="$running ${w:0:40}"; }
-                fi
-                j=$((j + 1))
-            done
-            [ "$done_n" -lt "$#" ] || exit 0
-            [ "$shown" -le 5 ] || running="$running (+$((shown - 5)) more)"
-            echo "run-parallel: progress $done_n/$# done, $SECONDS""s elapsed, running:$running" >&2
-        done
-    ) < /dev/null &
-    ppid_=$!
-    disown "$ppid_"   # no "Killed: 9" job notice when it is stopped
-fi
 wait "${pids[@]}"
 stop_progress
 failed=0

@@ -230,6 +230,8 @@ While the suites run, `run-parallel` prints a progress line to stderr every
 `make harness` keeps its logs and prints their directory, except off Linux,
 where `harness-linux`'s container takes them with it.
 
+`run-parallel` opens with one stderr line, `run-parallel: <n> commands, <cpus> cpu(s), cap <n|none>`, and takes an optional cap, `RUN_PARALLEL_JOBS` (a positive integer; absent, `0` or invalid means every command at once): never more than that many run together, the rest starting in the order given as running ones finish. `make harness` sets it to 8, wherever it runs, `harness-linux` included; `HARNESS_JOBS` overrides it (`make harness HARNESS_JOBS=4`; `0` for all at once) and `harness-linux` forwards it into the container. `make harness` also hands the suites of `HARNESS_SLOW_FIRST` to `run-parallel` first, so the longest start earliest; the set of suites never changes. `make all` runs its targets through `make -j`, not `run-parallel`, so the cap does not apply to it. Starting every suite at once on a 2-vCPU runner made each one crawl; `.skeleton/sync` also hashes with `sha256sum` when it exists, `shasum -a 256` otherwise, with the same stamps.
+
 **`make all` runs once per commit.** That is the run of record: a gate that
 passed before docs, review fixes or a rebase verified a tree that no longer
 exists, and a gate run three times per commit is a gate people start skipping.
