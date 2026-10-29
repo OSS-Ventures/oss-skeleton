@@ -479,7 +479,7 @@
     },
     "artifact-port": {
       "rev": 1,
-      "meaning": "5e4d485217853992bfe7bf5962d31a29941f671da649a4198fb7a60978a9eed3",
+      "meaning": "86e5e217381b5a4209c6a9efead45f6ad1140ea13265c9c01343ef1f26c2e264",
       "name_fr": "Maquette vers composant",
       "accroche": "d'un artefact Claude au vrai code",
       "c_est_quoi": "quand une maquette a été faite dans Claude (un « artefact » HTML), cette compétence la transforme en vrai composant du projet, branché sur les vraies données, avec une vérification visuelle automatique.",
