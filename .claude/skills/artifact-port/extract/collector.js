@@ -297,7 +297,7 @@
         if (depth === 0 && declaringOne && word !== "function" && word !== "async") { names.push(word); declaringOne = false; }
         else if (depth === 0 && expectName) { names.push(word); expectName = false; }
         else if (depth === 0 && lastWord === "default" && previous === "w") { /* export default <expression or name> */ }
-        else if (depth === 0 && previous !== "." && (word === "function" || word === "class") && !OPERATORS.includes(previous) && previous !== "(") declaringOne = true;
+        else if (depth === 0 && previous !== "." && (word === "function" || word === "class") && (previous === "" || !OPERATORS.includes(previous)) && previous !== "(") declaringOne = true; // an empty predecessor is the start of the file: a declaration
         else if (depth === 0 && word === "default" && lastWord === "export") names.push("default");
         else if (depth === 0 && previous !== "." && (word === "const" || word === "let" || word === "var")) { declaring = true; expectName = true; }
         previous = "w";
@@ -372,7 +372,8 @@
       const kind = type === "module" ? "module" : CLASSIC_TYPES.has(type) ? "classic" : null;
       if (!kind) continue;
       const src = el.getAttribute("src");
-      scripts.push({ index: scripts.length, kind, text: src ? null : el.textContent, src });
+      // `url` is the src as the browser resolved it (against <base>), which the raw src is not.
+      scripts.push({ index: scripts.length, kind, text: src ? null : el.textContent, src, url: src ? el.src : null });
       if (kind === "module" && !src) moduleNames.push(...topLevelNames(el.textContent));
     }
     const base = new Set(window[Symbol.for("ap.base")] || []);

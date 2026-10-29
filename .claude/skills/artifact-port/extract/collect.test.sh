@@ -671,7 +671,7 @@ node "$work/clock.mjs" "$here" >"$work/clock.out" 2>&1 && ok "explore: a far dea
 # modules reached only through static imports: their bindings are listed too, a cycle ends, a quiet one lists nothing
 bundle_copy rt-imports imports
 bprobe imports "an entry module that only imports: dependencies' names (two levels, a cycle) are data_unreachable, a quiet module none" \
-  "rc == 0 and t('main ran') and t('quiet ran') and raw['data_unreachable'] == ['A', 'B', 'DEEP', 'ROWS']"
+  "rc == 0 and t('main ran') and t('quiet ran') and set(raw['data_unreachable']) == {'A', 'B', 'DEEP', 'ROWS', 'module:./main.mjs', 'module:/main.mjs', 'module:/data.mjs', 'module:/deep.mjs', 'module:/a.mjs', 'module:/b.mjs', 'module:/quiet.mjs'}"
 "$here/artifact-extract" "$work/b-imports" --out "$work/u-imports.json" --raw "$work/r-imports.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
 check "imported bindings make coverage incomplete (exit 3)" chk units "rc == 3 and cov['complete'] is False" "$work/u-imports.json" "$rc"
 cat >"$work/imports.mjs" <<'JS'
@@ -690,8 +690,7 @@ const files = new Map([
 ]);
 const docUrl = "https://artifact.invalid/page.html";
 const got = reachableModuleSources({ scripts: [{ kind: "module", src: "./m.mjs" }], docUrl, files });
-// A commented-out import is followed too: that only over-reports, the safe direction.
-if (got.length !== 3) fail(`bare, foreign, missing and dynamic imports must be ignored, a commented one is followed: ${got.length}`);
+if (got.length !== 2) fail(`bare, foreign, missing, dynamic and commented imports must be ignored: ${got.length}`);
 if (JSON.stringify(staticImports('import a from "./x.mjs"; export * from "./y.mjs"')) !== '["./x.mjs","./y.mjs"]') fail("static import and re-export forms");
 const rel = reachableModuleSources({ scripts: [{ kind: "module", src: "/sub/r.mjs" }], docUrl, files });
 if (rel.length !== 4) fail(`relative, parent and rooted specifiers must resolve: ${rel.length}`);
@@ -708,9 +707,11 @@ const strs = 'document.title = "Rows of image/* uploads"; import {ROWS} from "./
 if (JSON.stringify(staticImports(strs)) !== '["./data.mjs"]') fail("a slash-star inside a string must not hide a later import");
 const json = new Map([["/m.mjs", file('import ROWS from "./rows.json" with { type: "json" };')], ["/rows.json", fileJson("[1]")]]);
 const j = reachableModules({ scripts: [{ kind: "module", src: "/m.mjs" }], docUrl, files: json });
-if (JSON.stringify(j.sentinels) !== '["module:/rows.json"]' || j.sources.length !== 1) fail(`a JSON module gets a sentinel and is not lexed as JavaScript: ${JSON.stringify(j)}`);
+if (JSON.stringify(j.sentinels) !== '["module:/m.mjs","module:/rows.json"]' || j.sources.length !== 1) fail(`a JSON module gets a sentinel and is not lexed as JavaScript: ${JSON.stringify(j)}`);
 const sideEffect = new Map([["/m.mjs", file('import "./q.mjs";')], ["/q.mjs", file("document.title = 'q';")]]);
-if (reachableModules({ scripts: [{ kind: "module", src: "/m.mjs" }], docUrl, files: sideEffect }).sentinels.length !== 0) fail("a quiet JavaScript module needs no sentinel (must remain allowed)");
+// Deliberate: a module cannot be proven free of data, so a quiet one is a sentinel too.
+if (JSON.stringify(reachableModules({ scripts: [{ kind: "module", src: "/m.mjs" }], docUrl, files: sideEffect }).sentinels) !== '["module:/m.mjs","module:/q.mjs"]') fail("every module reached is a sentinel, a quiet one included");
+if (JSON.stringify(reachableModules({ scripts: [{ kind: "classic", src: "/m.mjs" }], docUrl, files: sideEffect }).sentinels) !== "[]") fail("a classic script is no sentinel (must remain allowed)");
 if (!reachableModules({ scripts: [{ kind: "module", src: "/n0.mjs" }], docUrl, files: big }).sentinels.includes(SENTINEL_TRUNCATED)) fail("a depth cap that truncates the walk leaves a sentinel");
 if (!reachableModules({ scripts: [{ kind: "module", src: "/w.mjs" }], docUrl, files: wide }).sentinels.includes(SENTINEL_TRUNCATED)) fail("a module cap that truncates the walk leaves a sentinel");
 if (!reachableModules({ scripts: [], docUrl, files, importMap: true }).sentinels.includes(SENTINEL_IMPORTMAP)) fail("an import map leaves a sentinel");
@@ -778,6 +779,26 @@ a, b = (json.load(open(p)) for p in sys.argv[1:3])
 for d in (a, b): d["render"]["settle"]["rounds"] = 0
 sys.exit(0 if json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True) else 1)' "$work/dtu1.json" "$work/dtu2.json"
 
+# fail closed by construction: every module script is a sentinel, whatever the lexer could read
+bundle_copy rt-base base
+bprobe base "a <base href> page: the raw src and the resolved key are sentinels, and the names are listed" \
+  "rc == 0 and t('base module ran') and {'module:data.mjs', 'module:/src/data.mjs', 'ROWS'} <= set(raw['data_unreachable'])"
+bundle_copy rt-modules mod-quote
+printf '/* " */ import "./data.mjs";\n' >"$work/b-mod-quote/main.mjs"
+sed -i.bak 's#<script type="module" src="./data.mjs"></script>#<script type="module" src="./main.mjs"></script>#' "$work/b-mod-quote/page.html"; rm -f "$work/b-mod-quote/page.html.bak"
+python3 -I -c '
+import json, sys
+p = sys.argv[1] + "/bundle.json"; m = json.load(open(p)); m["files"].append("main.mjs"); json.dump(m, open(p, "w"))' "$work/b-mod-quote"
+bprobe mod-quote "a quote inside a comment before an import: the sentinels are there and the import is followed" \
+  "rc == 0 and {'module:./main.mjs', 'module:/main.mjs', 'module:/data.mjs', 'ROWS'} <= set(raw['data_unreachable'])"
+bundle_copy rt-modules mod-decl
+printf 'function render() {}\nclass Catalog {}\nexport const ROWS = [1];\n' >"$work/b-mod-decl/data.mjs"
+bprobe mod-decl "a module starting with a function and a class declaration: the sentinels and all three names" \
+  "rc == 0 and {'module:./data.mjs', 'module:/data.mjs', 'render', 'Catalog', 'ROWS'} <= set(raw['data_unreachable'])"
+printf '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Inline module</title></head><body><main aria-label="Inline"><h1>Inline module</h1><p>One</p><p>Two</p></main><script type="module">const X = 1;</script><script type="module">const Y = 2;</script></body></html>' >"$work/inline-module.html"
+collect "$work/inline-module.html" "$work/inline-module.json"; rc=$?
+check "inline modules are module:inline#1 and #2, with their names" chk expr "$work/inline-module.json" "rc == 0 and {'module:inline#1', 'module:inline#2', 'X', 'Y'} <= set(raw['data_unreachable'])" "$rc"
+
 # a settle that caps only after a click: the page was ready at first paint, yet the render is "unknown" and capped
 collect "$fx/click-cap.html" "$work/clickcap.json" --settle-deadline 600; rc=$?
 check "a settle that caps after a click: ok, capped, ready unknown (never ready true with capped)" chk expr "$work/clickcap.json" "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is True and raw['render']['ready'] == 'unknown'" "$rc"
@@ -797,13 +818,17 @@ check "a blob script runs, a revoked blob does not fail the render, a data: fetc
 # served ES modules: their top-level bindings cannot be read, so they are listed, never silently lost
 bundle_copy rt-modules modules
 bprobe modules "classic const is a global, a served module's top-level names are data_unreachable (a side-effect-only module adds none)" \
-  "rc == 0 and t('classic 1') and t('quiet ran') and raw['globals'].get('X') == 1 and raw['data_unreachable'] == ['Hidden', 'ROWS', 'helper', 'inner']"
+  "rc == 0 and t('classic 1') and t('quiet ran') and raw['globals'].get('X') == 1 and set(raw['data_unreachable']) == {'Hidden', 'ROWS', 'helper', 'inner', 'module:./data.mjs', 'module:/data.mjs', 'module:./quiet.mjs', 'module:/quiet.mjs'}"
 "$here/artifact-extract" "$work/b-modules" --out "$work/u-modules.json" --raw "$work/r-modules.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
 check "served module with top-level names: coverage incomplete (exit 3)" chk units "rc == 3 and cov['complete'] is False" "$work/u-modules.json" "$rc"
 bundle_copy rt-modules modules-quiet
 sed -i.bak '/data.mjs/d' "$work/b-modules-quiet/page.html"; rm -f "$work/b-modules-quiet/page.html.bak"
-bprobe modules-quiet "a served module with no top-level declaration lists nothing (must remain allowed)" \
-  "rc == 0 and t('quiet ran') and raw['data_unreachable'] == []"
+# Deliberate: a module cannot be proven free of data, so even a side-effect-only one is a sentinel.
+bprobe modules-quiet "a side-effect-only module still leaves its sentinel: module data cannot be read" \
+  "rc == 0 and t('quiet ran') and set(raw['data_unreachable']) == {'module:./quiet.mjs', 'module:/quiet.mjs'}"
+"$here/artifact-extract" "$work/b-modules-quiet" --out "$work/u-modq.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "any module script makes coverage incomplete (exit 3)" test "$rc" = 3
+bprobe react "a page with classic scripts only has no sentinel (must remain allowed)" "rc == 0 and raw['data_unreachable'] == []"
 
 # the page's own requestIdleCallback is faked by the clock; the settle's is the browser's, from an isolated world
 cat >"$work/idle.mjs" <<'JS'

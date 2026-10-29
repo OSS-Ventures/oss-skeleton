@@ -1,6 +1,7 @@
 {
   "data_unreachable": [
-    "MODULE_CONSTANT"
+    "MODULE_CONSTANT",
+    "module:inline#1"
   ],
   "globals": {
     "TABS": [

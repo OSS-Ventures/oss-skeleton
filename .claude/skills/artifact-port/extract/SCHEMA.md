@@ -191,7 +191,12 @@ request is aborted and listed in `render.blocked_requests`. `favicon.ico` is the
   only has side effects lists nothing. The same goes for every module reached by static
   `import` and `export ... from` of a path specifier (followed transitively, at most 64
   modules and depth 16; bare specifiers and anything outside the bundle are ignored).
-  Not scanned: dynamic `import()`, computed specifiers, and destructuring exports
+  **Any module script makes coverage incomplete**: module-scoped data cannot be read, so every
+  module script (inline: `module:inline#<n>`; external: `module:<src as written>` and `module:<key>`
+  when it resolves to a served file, against the document's base URL) and every file reached by
+  the static-import walk (`module:<key>`) is a sentinel in `data_unreachable`, whether or not
+  its names could be read; the name extraction and the walk are best-effort information, not a
+  guarantee. A page with only classic scripts stays complete. Not scanned: dynamic `import()`, computed specifiers, and destructuring exports
   (`export const {a} = x`), whose names are not listed. `bundle.files[].path` and `bundle.entry` are manifest keys.
 - A script, module or stylesheet of the artifact's own origin that is not in the
   bundle or fails to load fails the render (exit 1, the reason names the path); any

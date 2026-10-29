@@ -146,7 +146,7 @@ jqe "recorded static is complete" "$TMP/rs.json" '.coverage.complete and (.cover
 expect_rc "recorded static re-pin exits 0" 0 units "$FX/static.repin.raw.json" --out "$TMP/rr.json"
 check "recorded re-pin keeps the id set" test "$(jq -c '[.units[].id]' "$TMP/rs.json")" = "$(jq -c '[.units[].id]' "$TMP/rr.json")"
 expect_rc "recorded js-tabs exits 3 (MODULE_CONSTANT)" 3 units "$FX/js-tabs.raw.json" --out "$TMP/rj.json"
-jqe "only the unreachable constant makes js-tabs incomplete" "$TMP/rj.json" '.data_unreachable == ["MODULE_CONSTANT"] and (.coverage.unassigned|length) == 0 and ([.coverage.unexplored_controls[]|select(.why=="budget" or .why=="depth" or .why=="unreachable")]|length) == 0'
+jqe "only the unreachable constant makes js-tabs incomplete" "$TMP/rj.json" '.data_unreachable == ["MODULE_CONSTANT","module:inline#1"] and (.coverage.unassigned|length) == 0 and ([.coverage.unexplored_controls[]|select(.why=="budget" or .why=="depth" or .why=="unreachable")]|length) == 0'
 jqe "tab panels are children of their tab controls" "$TMP/rj.json" '[.units[]|select(.kind=="region" and (.parent|test("control:")))] | length >= 1 and all(.[]; (.parent|test("control:[a-z0-9-]+$")))'
 jqe "dialog is revealed by Open details" "$TMP/rj.json" '[.units[]|select(.parent|test("control:open-details$"))] | length >= 1'
 

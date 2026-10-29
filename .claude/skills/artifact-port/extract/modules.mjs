@@ -12,15 +12,19 @@ export const SENTINEL_IMPORTMAP = "module:importmap";
 const MAX_TOKENS_PER_STATEMENT = 4000;
 
 // A linear tokenizer: words, same-line strings (their value), and single punctuation
-// characters. Comments are NOT understood on purpose: an import inside a comment is followed
-// too, which only over-reports (the safe direction), while a quote or a slash inside a string
-// can never hide a later import. Template literals are scanned as code for the same reason.
+// characters; comments are skipped. This is best-effort information, never a guarantee: every
+// module script is reported as a sentinel whatever this reads. A quote or a slash inside a string
+// can never hide a later import (a string is read first when its quote comes first, a comment
+// when its slashes do). Template literals are scanned as code for the same reason.
 function tokenize(code) {
   const tokens = [];
   let i = 0;
   while (i < code.length) {
     const c = code[i];
     if (c === " " || c === "\n" || c === "\t" || c === "\r") { i += 1; continue; }
+    // Comments before strings: a quote inside a comment must not open a string.
+    if (c === "/" && code[i + 1] === "/") { while (i < code.length && code[i] !== "\n") i += 1; continue; }
+    if (c === "/" && code[i + 1] === "*") { const end = code.indexOf("*/", i + 2); i = end < 0 ? code.length : end + 2; continue; }
     if (c === '"' || c === "'") {
       let j = i + 1;
       let value = "";
@@ -99,6 +103,9 @@ function keyOf(spec, from, files) {
 
 const isJavaScript = (file) => /javascript|ecmascript/i.test(file.type);
 
+// The sentinels every module script owes, however much of it could be read: a module cannot be
+// proven free of data. Inline: `module:inline#<n>` (n counts inline modules in order); external:
+// `module:<src as written>`, plus `module:<key>` when it resolves to a served file.
 // What a page's module scripts reach, once each, within the caps: `sources` is the text of
 // every JavaScript module reachable from the external module scripts and from the static
 // imports of all module scripts (an inline module's own text is not returned: the collector
@@ -116,6 +123,7 @@ export function reachableModules({ scripts, docUrl, files, importMap = false }) 
     if (key === null || visited.has(key)) return;
     if (visited.size >= MAX_MODULES || depth > MAX_DEPTH) { sentinels.add(SENTINEL_TRUNCATED); return; }
     visited.add(key);
+    sentinels.add(`module:${key}`);
     queue.push({ key, depth });
   };
   const follow = (code, from, depth) => {
@@ -132,10 +140,20 @@ export function reachableModules({ scripts, docUrl, files, importMap = false }) 
       enqueue(key, depth);
     }
   };
+  let inline = 0;
   for (const s of scripts) {
     if (s.kind !== "module") continue;
-    if (s.src) enqueue(keyOf(s.src, docUrl, files), 0);
-    else if (typeof s.text === "string") follow(s.text, docUrl, 1);
+    if (s.src) {
+      // `url` is what the browser resolved (against <base>); the raw src resolved here is a fallback.
+      const key = keyOf(s.url || s.src, docUrl, files);
+      sentinels.add(`module:${s.src}`);
+      if (key !== null) sentinels.add(`module:${key}`);
+      enqueue(key, 0);
+    } else {
+      inline += 1;
+      sentinels.add(`module:inline#${inline}`);
+      if (typeof s.text === "string") follow(s.text, docUrl, 1);
+    }
   }
   const sources = [];
   for (let i = 0; i < queue.length; i += 1) {
