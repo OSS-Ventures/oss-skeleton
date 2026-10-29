@@ -310,6 +310,38 @@ if s256=$(command -v sha256sum); then
     check "sha256sum alone is enough" '[ $rc -eq 0 ] && (cd "$TMP/proj" && PATH=$NOSHA .skeleton/sync --check)'
 fi
 
+# Either tool alone is enough, and a lock written by one is checked by the other: both print
+# `<hex>  -` on stdin, so choosing sha256sum first changes no stamp.
+only_tool() {  # only_tool <dir> <tool>: a PATH dir with everything but the sha tools, plus <tool>
+    local d=$1 t=$2 f
+    rm -rf "$d"; mkdir -p "$d"
+    for f in /usr/bin/* /bin/*; do
+        case "${f##*/}" in shasum|sha256sum) continue ;; esac
+        [ -e "$d/${f##*/}" ] || ln -s "$f" "$d/${f##*/}"
+    done
+    ln -s "$(command -v "$t")" "$d/$t"
+}
+if command -v shasum >/dev/null 2>&1; then
+    only_tool "$TMP/only-shasum" shasum
+    make_project
+    PATH=$TMP/only-shasum "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+    check "shasum alone is enough" '[ $rc -eq 0 ] && (cd "$TMP/proj" && PATH=$TMP/only-shasum .skeleton/sync --check)'
+else
+    echo "  skip shasum alone: no shasum here"
+fi
+if command -v shasum >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1; then
+    for pair in "sha256sum shasum" "shasum sha256sum"; do
+        wr=${pair% *}; rd=${pair#* }
+        only_tool "$TMP/only-$wr" "$wr"; only_tool "$TMP/only-$rd" "$rd"
+        make_project
+        PATH=$TMP/only-$wr "$TMP/skel/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+        check "a lock written with $wr only is checked green with $rd only" \
+            '[ $rc -eq 0 ] && (cd "$TMP/proj" && PATH=$TMP/only-$rd .skeleton/sync --check)'
+    done
+else
+    echo "  skip cross-tool lock check: both sha256sum and shasum are needed"
+fi
+
 # The bytes and modes copied are the recorded commit's, not the working tree's:
 # git status cannot see a chmod under core.filemode=false, nor an edit under
 # assume-unchanged, and the lock would name a commit that never produced them.
