@@ -181,10 +181,10 @@
     {
       "i": 14,
       "interactive": false,
-      "name": "",
+      "name": "Filters",
       "own_text": "",
       "parent": 1,
-      "role": "generic",
+      "role": "form",
       "state_path": [],
       "tag": "form",
       "visible": true
@@ -599,7 +599,7 @@
     {
       "index": 0,
       "kind": "classic",
-      "sha256": "502cb9ab34c00efc0e28774170798b9e0210b8a81b95ac62e5cfe98fc5b10f2e"
+      "sha256": "0ded02a6938de118e7c3038ecd2fed6f45653bba041eac901231649e45d7bd67"
     },
     {
       "index": 1,
@@ -608,7 +608,7 @@
     }
   ],
   "source": {
-    "sha256": "e5daa902efd95258edccbbb6aa7be8288141aff54dc455597754a9d050fda61d"
+    "sha256": "8332ffe8bc4d70a76e208d4a761276c41083b19680e4ef6c7d61397e86d96984"
   },
   "unexplored": [
     {

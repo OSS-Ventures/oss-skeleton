@@ -185,6 +185,10 @@ elif cmd == "units":
     ns["revealed_by"] = lambda ctrl, text: any(x["kind"] == "text" and x["name"] == text and x["parent"] == c["id"]
                                                for c in ns["named"]("control", ctrl) for x in us)
     need(eval(args[0], ns), "units expr false: " + args[0])
+elif cmd == "namedforms":
+    # A nameless <form> is role generic in one Chromium and a form landmark in another.
+    bad = [n["i"] for n in raw["nodes"] if n["tag"] == "form" and n["visible"] and not n["name"]]
+    need(not bad, "visible nameless <form> nodes %s: give the form an aria-label" % bad)
 elif cmd == "golden":
     golden(args[0], args[1], args[2] == "1")
 PY
@@ -431,6 +435,7 @@ probe copy "clipboard, alert and download count as effects, not unsupported" \
 
 # 7. recorded goldens: the collector is deterministic
 for name in static js-tabs static.repin; do
+  check "$name has no visible nameless form (its role differs between Chromium versions)" chk namedforms "$work/$name.json"
   check "$name matches golden" chk golden "$work/$name.json" "$fx/$name.raw.json" "${UPDATE_GOLDEN:-0}"
 done
 

@@ -60,7 +60,7 @@
   modalButton.addEventListener("click", openModal);
   root.appendChild(modalButton);
 
-  const form = el("form", { action: "/save", method: "post" });
+  const form = el("form", { action: "/save", method: "post", "aria-label": "Filters" });
   form.appendChild(el("input", { type: "text", placeholder: "Search term" }));
   const select = el("select", { "aria-label": "Range" });
   for (const o of ["Day", "Week", "Month"]) select.appendChild(el("option", { value: o.toLowerCase() }, o));
