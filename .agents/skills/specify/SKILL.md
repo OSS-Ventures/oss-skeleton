@@ -1,9 +1,11 @@
 ---
 name: specify
-description: Turn a feature idea into a plan of delivery units and then into GitHub issues Maestro accepts — standalone issues by default, an epic only when its lots cannot merge alone — when you cannot spawn sub-agents. Use when the user asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
+description: Turn a feature idea into a plan of delivery units and then into GitHub issues Maestro accepts — standalone issues by default, an epic only when its lots cannot merge alone — when you cannot spawn sub-agents. Use when the user asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec). Attended sessions only — it waits on the human, so an unattended run (Maestro, CI, `claude -p`) never starts it.
 ---
 
 # Specify, for an agent with no sub-agents
+
+**Unattended run:** never started there; with no human to answer, stop and say it needs an attended session.
 
 **Never run this skill when the environment variable `CODEX_RUN_ACTIVE` is set** (`printenv CODEX_RUN_ACTIVE`): `.claude/bin/codex-run` launched you to review, answer or challenge, and that is the whole task. A skill started from inside a `codex-run` run is a Codex run launching itself.
 

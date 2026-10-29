@@ -1,9 +1,11 @@
 ---
 name: specify
-description: Turn a feature idea into a challenged, audited plan and then into GitHub issues — standalone issues by default, a shared seam first, and an epic with one issue per lot only where its lots cannot merge alone, each brief in the format Maestro accepts. Brainstorm with the human one question at a time, settle every open decision with them, have a planner agent write the plan in lots (AGENTS.md § Spec), have Codex challenge it, have a fresh auditor agent check nothing was forgotten, file the issues, audit them as filed, run the filing audit and repair what it refuses, and ask whether to label them `maestro:go`. Use when the user types /specify or asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec).
+description: Turn a feature idea into a challenged, audited plan and then into GitHub issues — standalone issues by default, a shared seam first, and an epic with one issue per lot only where its lots cannot merge alone, each brief in the format Maestro accepts. Brainstorm with the human one question at a time, settle every open decision with them, have a planner agent write the plan in lots (AGENTS.md § Spec), have Codex challenge it, have a fresh auditor agent check nothing was forgotten, file the issues, audit them as filed, run the filing audit and repair what it refuses, and ask whether to label them `maestro:go`. Use when the user types /specify or asks to spec, plan, or break down a feature into issues or lots. Not for a change small enough to need no issue (AGENTS.md § Spec). Attended sessions only — it waits on the human, so an unattended run (Maestro, CI, `claude -p`) never starts it.
 ---
 
 # Specify
+
+**Unattended run:** never started there; with no human to answer, stop and say it needs an attended session.
 
 From an idea to issues an agent can build. **Nothing is created on GitHub before step 7, and step 7 does not ask before creating**: every decision in the plan was already the human's at step 2, so filing it is the expected end of the run. The one thing the run asks at the end is whether to apply `maestro:go`, because that label spends model time on the body as it stands.
 
