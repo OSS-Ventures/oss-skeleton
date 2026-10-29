@@ -149,7 +149,7 @@ printf 'skeleton-only docs/decisions/\n' > "$TMP/skonlyproject/.skeleton/manifes
 check "a project backticking its own docs/decisions/ record passes" passes skonlyproject
 
 echo "docs-check AGENTS.md budgets:"
-# BLOCK_MAX 24000, OUTSIDE_MAX 8000, ROOT_MAX 32768 are the script's; every
+# BLOCK_MAX 22000, OUTSIDE_MAX 8000, ROOT_MAX 32768 are the script's; every
 # fixture straddles its budget by one byte.
 fill() {  # <name> <total bytes>: pad the fixture AGENTS.md to exactly that size
     local have; have=$(wc -c < "$TMP/$1/AGENTS.md" | tr -d ' ')
@@ -170,19 +170,19 @@ tree outsideover "$SCRIPT" 'short' 'readme'; fill outsideover 8001
 check "…one byte over fails, naming OUTSIDE_MAX, the bytes and the budget" \
     fails outsideover "8001 bytes outside the skeleton markers, over the OUTSIDE_MAX budget of 8000"
 check "…and names the remedy" fails outsideover "Move reference detail from § Project"
-padblock blockok 24000
+padblock blockok 22000
 check "a composed block of exactly BLOCK_MAX passes" passes blockok
-padblock blockover 24001
+padblock blockover 22001
 check "…one byte over fails, naming BLOCK_MAX, the bytes and the budget" \
-    fails blockover "the skeleton block is 24001 bytes, over the BLOCK_MAX budget of 24000"
+    fails blockover "the skeleton block is 22001 bytes, over the BLOCK_MAX budget of 22000"
 check "…and names the remedy" fails blockover "Move reference detail into the docs/ page or skill"
-# ROOT_MAX cannot be reached under the two budgets above (24000 + 8000 < 32768),
+# ROOT_MAX cannot be reached under the two budgets above (22000 + 8000 < 32768),
 # so a mutant with those two raised exercises it.
 LOOSE="$TMP/docs-check.loose"   # every budget raised: for fixtures about something else
-sed -e 's/^BLOCK_MAX=24000/BLOCK_MAX=999999/' -e 's/^OUTSIDE_MAX=8000/OUTSIDE_MAX=999999/' \
+sed -e 's/^BLOCK_MAX=22000/BLOCK_MAX=999999/' -e 's/^OUTSIDE_MAX=8000/OUTSIDE_MAX=999999/' \
     -e 's/^ROOT_MAX=32768/ROOT_MAX=999999/' "$SCRIPT" > "$LOOSE"
 RMUT="$TMP/docs-check.rootonly"
-sed -e 's/^BLOCK_MAX=24000/BLOCK_MAX=99999/' -e 's/^OUTSIDE_MAX=8000/OUTSIDE_MAX=99999/' "$SCRIPT" > "$RMUT"
+sed -e 's/^BLOCK_MAX=22000/BLOCK_MAX=99999/' -e 's/^OUTSIDE_MAX=8000/OUTSIDE_MAX=99999/' "$SCRIPT" > "$RMUT"
 check "the root-only mutant differs from the script (both constants were found)" \
     bash -c "! cmp -s '$SCRIPT' '$RMUT'; [ \$(diff '$SCRIPT' '$RMUT' | grep -c '^>') -eq 2 ]"
 tree rootok "$RMUT" 'short' 'readme'; fill rootok 32768
@@ -192,7 +192,7 @@ check "…one byte over fails, naming ROOT_MAX, the bytes and the budget" \
     fails rootover "the root AGENTS.md is 32769 bytes as a project holds it, over the ROOT_MAX budget of 32768"
 tree passline "$SCRIPT" 'short' 'readme'
 check "the passing line reports all three budgets" \
-    bash -c "bash '$TMP/passline/.claude/bin/docs-check' | grep -q 'block 0/24000, outside .*/8000, root .*/32768 bytes'"
+    bash -c "bash '$TMP/passline/.claude/bin/docs-check' | grep -q 'block 0/22000, outside .*/8000, root .*/32768 bytes'"
 
 echo "docs-check AGENTS.md budgets, derogated (docs_check in .skeleton/project.json):"
 SKEL="$(cd "$HERE/../.." && pwd)/.skeleton"
@@ -222,11 +222,11 @@ padblock dcrootover 20000; derog dcrootover "$(dcj 40000 30000)"; codexmax dcroo
 check "…one byte over the raised ROOT_MAX fails, naming it and the derogation" \
     fails dcrootover "the root AGENTS.md is 40001 bytes as a project holds it, over the ROOT_MAX budget of 40000"
 check "…naming it as derogated" fails dcrootover "ROOT_MAX is derogated: docs-check ceilings raised: root 40000, outside 30000"
-padblock dcblock 24001; derog dcblock "$(dcj 1048576 1048576)"; codexmax dcblock 1048576
-check "a derogation never raises BLOCK_MAX: a 24001-byte block still fails at 24000" \
-    fails dcblock "the skeleton block is 24001 bytes, over the BLOCK_MAX budget of 24000"
-padblock dcblockok 24000; derog dcblockok "$(dcj 1048576 1048576)"; codexmax dcblockok 1048576
-check "…while a 24000-byte block beside the same derogation passes (must remain allowed)" passes dcblockok
+padblock dcblock 22001; derog dcblock "$(dcj 1048576 1048576)"; codexmax dcblock 1048576
+check "a derogation never raises BLOCK_MAX: a 22001-byte block still fails at 22000" \
+    fails dcblock "the skeleton block is 22001 bytes, over the BLOCK_MAX budget of 22000"
+padblock dcblockok 22000; derog dcblockok "$(dcj 1048576 1048576)"; codexmax dcblockok 1048576
+check "…while a 22000-byte block beside the same derogation passes (must remain allowed)" passes dcblockok
 tree dccodex "$SCRIPT" 'short' 'readme'; derog dccodex "$(dcj 65536 40000)"
 check "a root_max past Codex's default project_doc_max_bytes fails, naming both numbers" \
     fails dccodex "raises ROOT_MAX to 65536, past the 32768 bytes Codex reads of AGENTS.md"
@@ -257,7 +257,7 @@ check "no derogation: a project.json without docs_check prints what no project.j
     bash -c "a=\$(bash '$TMP/dcnone/.claude/bin/docs-check' 2>&1); b=\$(bash '$TMP/dcnofile/.claude/bin/docs-check' 2>&1); [ \"\$a\" = \"\$b\" ] && grep -qF 'over the OUTSIDE_MAX budget of 8000' <<<\"\$a\" && ! grep -q derogat <<<\"\$a\""
 tree dcnonepass "$SCRIPT" 'short' 'readme'; derog dcnonepass ''
 check "…and its passing line says nothing of a derogation" \
-    bash -c "bash '$TMP/dcnonepass/.claude/bin/docs-check' | grep -q 'block 0/24000, outside .*/8000, root .*/32768 bytes\$'"
+    bash -c "bash '$TMP/dcnonepass/.claude/bin/docs-check' | grep -q 'block 0/22000, outside .*/8000, root .*/32768 bytes\$'"
 
 echo "docs-check wider scan:"
 tree rulesdangling "$SCRIPT" "$HEADINGS" 'plain'
@@ -272,7 +272,7 @@ mkdir -p "$TMP/nestedclaude/sub/deep" && printf 'See § Nowhere nested claude.\n
 check "a dangling § pointer inside a nested CLAUDE.md fails" \
     fails nestedclaude "dangling pointer: § Nowhere nested claude"
 tree nestedagents "$SCRIPT" $'See § Nested only.' 'plain'
-mkdir -p "$TMP/nestedagents/sub" && printf '## Nested only\n' > "$TMP/nestedagents/sub/AGENTS.md"
+mkdir -p "$TMP/nestedagents/sub" && printf '## Nested only\n' > "$TMP/nestedagents/sub/AGENTS.md"; printf '@AGENTS.md\n' > "$TMP/nestedagents/sub/CLAUDE.md"
 check "a pointer resolving only to a heading in a nested AGENTS.md passes" passes nestedagents
 tree nestedagentsbad "$SCRIPT" "$HEADINGS" 'plain'
 mkdir -p "$TMP/nestedagentsbad/sub" && printf 'See § Nowhere nested agents.\n' > "$TMP/nestedagentsbad/sub/AGENTS.md"
@@ -392,7 +392,7 @@ mkdir -p "$TMP/gvendor/vendor/x" && printf 'See § Nowhere vendored.\n' > "$TMP/
 git -C "$TMP/gvendor" add .
 check "an ignored vendor/x/AGENTS.md with a dangling pointer is not scanned" passes gvendor
 gittree gtracked $'# Index\n'
-mkdir -p "$TMP/gtracked/sub" && printf '## Only nested\n' > "$TMP/gtracked/sub/AGENTS.md"
+mkdir -p "$TMP/gtracked/sub" && printf '## Only nested\n' > "$TMP/gtracked/sub/AGENTS.md"; printf '@AGENTS.md\n' > "$TMP/gtracked/sub/CLAUDE.md"
 printf 'See § Only nested.\n' > "$TMP/gtracked/README.md"
 git -C "$TMP/gtracked" add .
 check "a tracked nested AGENTS.md is scanned: its heading resolves a pointer" passes gtracked
@@ -405,12 +405,12 @@ tree fworkt "$SCRIPT" "$HEADINGS" 'plain'
 mkdir -p "$TMP/fworkt/worktrees/x" "$TMP/fworkt/vendor/y" "$TMP/fworkt/sub"
 printf 'See § Nowhere worktree.\n' > "$TMP/fworkt/worktrees/x/AGENTS.md"
 printf 'See § Nowhere vendored.\n' > "$TMP/fworkt/vendor/y/AGENTS.md"
-printf '## Fallback nested\n' > "$TMP/fworkt/sub/AGENTS.md"
+printf '## Fallback nested\n' > "$TMP/fworkt/sub/AGENTS.md"; printf '@AGENTS.md\n' > "$TMP/fworkt/sub/CLAUDE.md"
 printf 'See § Fallback nested.\n' > "$TMP/fworkt/README.md"
 check "outside git, the find fallback prunes worktrees/ and vendor/ and scans the rest" passes fworkt
 tree dedup "$SCRIPT" $'# Index\n' 'plain'
 mkdir -p "$TMP/dedup/docs" "$TMP/dedup/.skeleton"
-printf '## Gate\n\nThe rule. <!-- rule:alpha -->\n' > "$TMP/dedup/docs/AGENTS.md"
+printf '## Gate\n\nThe rule. <!-- rule:alpha -->\n' > "$TMP/dedup/docs/AGENTS.md"; printf '@AGENTS.md\n' > "$TMP/dedup/docs/CLAUDE.md"
 printf '## Mirror\n' > "$TMP/dedup/docs/m.md"; : > "$TMP/dedup/tool.sh"
 printf '%s\nalpha\tdocs/AGENTS.md\tGate\tcore\talways\t-\t-\n' "$LHEAD" > "$TMP/dedup/.skeleton/rules.tsv"
 check "docs/AGENTS.md, matched by a docs glob and the nested scan, is counted once" passes dedup
@@ -688,13 +688,13 @@ STUB
 srccomposed() {  # <name> <exit> <composed bytes>
     srcledger "$1" "$REGION" "$LROW"; catalogue "$1" "$CAT_LOTS"; stubcompose "$1" "$2" "$3"
 }
-srccomposed sblockok 0 24000
+srccomposed sblockok 0 22000
 check "a source tree whose all-on composition is exactly BLOCK_MAX passes" passes sblockok
 check "…and compose was asked for every catalogue slug" \
     bash -c "grep -q -- '--features core lots terraform' '$TMP/sblockok/.skeleton/agents-block.args'"
-srccomposed sblockover 0 24001
+srccomposed sblockover 0 22001
 check "…one byte over fails, naming BLOCK_MAX and the composed bytes" \
-    fails sblockover "the skeleton block is 24001 bytes, over the BLOCK_MAX budget of 24000"
+    fails sblockover "the skeleton block is 22001 bytes, over the BLOCK_MAX budget of 22000"
 srccomposed scompfail 3 10
 check "a compose failure fails closed, with its words" \
     fails scompfail "agents-block compose failed, so the all-on block cannot be sized: agents-block: stub compose broke"
