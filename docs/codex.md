@@ -14,7 +14,7 @@ says otherwise. `codex doctor`'s `config.toml` row prints only
 the truth:
 
 ```bash
-cd <repo> && codex doctor | grep -A1 '✓ config'   # → gpt-5.6-sol, the project file
+cd <repo> && codex doctor | grep -A1 '✓ config'   # → gpt-6.1-sol, the project file
 cd ~       && codex doctor | grep -A1 '✓ config'   # → whatever ~/.codex sets
 ```
 
