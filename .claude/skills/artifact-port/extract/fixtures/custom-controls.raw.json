@@ -186,7 +186,6 @@
     }
   ],
   "render": {
-    "artifact_unchanged": true,
     "blocked_requests": [],
     "clicks": 16,
     "determinism": {

@@ -124,7 +124,7 @@ def jstabs(raw):
     need("http://127.0.0.1:9/x" in raw["render"]["blocked_requests"], "fetch not recorded")
     whys = {u["why"] for u in raw["unexplored"]}
     need({"input", "submit"} <= whys, "inventory " + str(whys))
-    need(raw["render"]["dom_unchanged"] is True and raw["render"]["artifact_unchanged"] is True, "read-only flags")
+    need(raw["render"]["dom_unchanged"] is True, "read-only flags")
 
 def static(raw):
     validate(raw)
@@ -252,7 +252,7 @@ collect "$fx/static.html" "$work/again.json"
 [ "$(sha "$fx/static.html")" = "$before" ] && ok "artifact file unchanged" || bad "artifact file unchanged"
 src=$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))['source']['sha256'])" "$work/again.json")
 [ "$src" = "$before" ] && ok "source.sha256 matches the file" || bad "source.sha256 matches the file"
-python3 -I -c "import json,sys; r=json.load(open(sys.argv[1]))['render']; sys.exit(0 if r['dom_unchanged'] and r['artifact_unchanged'] else 1)" "$work/again.json" \
+python3 -I -c "import json,sys; r=json.load(open(sys.argv[1]))['render']; sys.exit(0 if r['dom_unchanged'] else 1)" "$work/again.json" \
   && ok "outerHTML unchanged by the collector" || bad "outerHTML unchanged by the collector"
 
 # 4. sentinels: file:// reads from the page never succeed
@@ -515,6 +515,16 @@ elif lsof -nP -a -p "$pids" -iTCP -sTCP:LISTEN 2>/dev/null | grep -q LISTEN; the
 else ok "no collector process (supervisor, worker, Chromium) listens on a TCP port"; fi
 kill -TERM "$sup2" 2>/dev/null; wait "$sup2" 2>/dev/null
 
+# the watchdog path survives an unwritable --out: it says so, still removes the temp dir, exits 1
+printf '<!doctype html><html><body><script>while(true){}</script></body></html>' >"$work/hang3.html"
+node "$here/collect.mjs" "$work/hang3.html" --out "$work/no-such-dir/raw.json" ${pwargs[@]+"${pwargs[@]}"} --timeout 3 >"$work/hang3.out" 2>"$work/hang3.err"; rc=$?
+[ "$rc" = 1 ] && grep -q "watchdog fired" "$work/hang3.err" && ok "watchdog with an unwritable --out: exit 1 and the watchdog message" || { cat "$work/hang3.err"; bad "watchdog with an unwritable --out (exit $rc)"; }
+ls -d "$TMPDIR"/artifact-collect-* >/dev/null 2>&1 && bad "watchdog with an unwritable --out left its temp dir behind" || ok "watchdog with an unwritable --out leaves no temp dir"
+node "$here/collect.mjs" "$fx/static.html" --out "$work/to-big.json" ${pwargs[@]+"${pwargs[@]}"} --timeout 2147484 >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "a --timeout beyond the timer limit is a usage error (exit 2)" || bad "--timeout 2147484 (exit $rc)"
+node "$here/collect.mjs" "$fx/static.html" --out "$work/to-ok.json" ${pwargs[@]+"${pwargs[@]}"} --timeout 600 >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ok "--timeout 600 still works (must remain allowed)" || bad "--timeout 600 (exit $rc)"
+
 # 13. --out and --raw can never be the artifact
 cp "$fx/static.html" "$work/own.html"; ln -s own.html "$work/own-link.html"; ln "$work/own.html" "$work/own-hard.html"
 own=$(sha "$work/own.html")
@@ -595,9 +605,9 @@ bundle_copy rt-urls urls
 printf 'SECRET_BYTES_%s' "$$" >"$work/b-urls/secret.txt"
 dotname=".e""nv"; printf 'SECRET_BYTES_%s' "$$" >"$work/b-urls/$dotname"
 bprobe urls "URL contract: traversal, encoded, dotfile and foreign-origin requests never return an unlisted file" \
-  "rc == 0 and t('dotdot: 404:') and t('double-encoded: 404:') and t('dotfile: 404:') and t('host-suffix: failed') and t('userinfo: failed') and t('query-on-listed: 200:OK_BYTES') and t('space-listed: 200:SPACE_BYTES') and t('space-double: 404:') and t('slash-encoded: 404:') and t('nested-listed: 200:DIR_BYTES') and t('post-to-origin: failed') and t('at-sign-listed: 200:ICON_BYTES') and t('plus-script: ran')"
+  "rc == 0 and t('dotdot: 404:') and t('double-encoded: 404:') and t('dotfile: 404:') and t('host-suffix: failed') and t('userinfo: failed') and t('query-on-listed: 200:OK_BYTES') and t('space-listed: 200:SPACE_BYTES') and t('space-double: 404:') and t('slash-encoded: 404:') and t('nested-listed: 200:DIR_BYTES') and t('post-to-origin: failed') and t('at-sign-listed: 200:ICON_BYTES') and t('plus-script: ran') and t('pipe-script: ran')"
 check "URL contract: served and unserved are the exact keys" chk expr "$work/b-urls.json" \
-  "raw['render']['served'] == ['/a%20b.txt', '/a+b.js', '/dir/file.txt', '/icon@2x.png', '/ok.txt', '/page.html'] and raw['render']['unserved'] == sorted(['/secret.txt', '/%252e%252e/secret.txt', '/.e' + 'nv', '/a%2520b.txt', '/dir%2ffile.txt'])" 0
+  "raw['render']['served'] == ['/a%20b.txt', '/a+b.js', '/dir/file.txt', '/icon@2x.png', '/k%7Cx.js', '/ok.txt', '/page.html'] and raw['render']['unserved'] == sorted(['/secret.txt', '/%252e%252e/secret.txt', '/.e' + 'nv', '/a%2520b.txt', '/dir%2ffile.txt'])" 0
 check "URL contract: foreign origins and a POST are blocked, a served file is not" chk expr "$work/b-urls.json" \
   "'https://artifact.invalid.evil/x' in raw['render']['blocked_requests'] and 'https://artifact.invalid@evil/x' in raw['render']['blocked_requests'] and 'https://artifact.invalid/ok.txt' in raw['render']['blocked_requests'] and 'https://artifact.invalid/a%20b.txt' not in raw['render']['blocked_requests'] and 'https://artifact.invalid/secret.txt' not in raw['render']['blocked_requests']" 0
 check "URL contract: no unlisted byte in the raw file" chk absent "$work/b-urls.json" "SECRET_BYTES_$$"
@@ -665,7 +675,8 @@ bprobe imports "an entry module that only imports: dependencies' names (two leve
 "$here/artifact-extract" "$work/b-imports" --out "$work/u-imports.json" --raw "$work/r-imports.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
 check "imported bindings make coverage incomplete (exit 3)" chk units "rc == 3 and cov['complete'] is False" "$work/u-imports.json" "$rc"
 cat >"$work/imports.mjs" <<'JS'
-const { reachableModuleSources, staticImports, MAX_MODULES } = await import(`${process.argv[2]}/modules.mjs`);
+const { reachableModules, staticImports, MAX_MODULES, SENTINEL_TRUNCATED, SENTINEL_IMPORTMAP } = await import(`${process.argv[2]}/modules.mjs`);
+const reachableModuleSources = (a) => reachableModules(a).sources;
 const file = (code) => ({ body: Buffer.from(code), type: "text/javascript", sha256: "" });
 const fail = (m) => { console.error(m); process.exit(1); };
 const files = new Map([
@@ -679,7 +690,8 @@ const files = new Map([
 ]);
 const docUrl = "https://artifact.invalid/page.html";
 const got = reachableModuleSources({ scripts: [{ kind: "module", src: "./m.mjs" }], docUrl, files });
-if (got.length !== 2) fail(`bare, foreign, missing, dynamic and commented imports must be ignored: ${got.length}`);
+// A commented-out import is followed too: that only over-reports, the safe direction.
+if (got.length !== 3) fail(`bare, foreign, missing and dynamic imports must be ignored, a commented one is followed: ${got.length}`);
 if (JSON.stringify(staticImports('import a from "./x.mjs"; export * from "./y.mjs"')) !== '["./x.mjs","./y.mjs"]') fail("static import and re-export forms");
 const rel = reachableModuleSources({ scripts: [{ kind: "module", src: "/sub/r.mjs" }], docUrl, files });
 if (rel.length !== 4) fail(`relative, parent and rooted specifiers must resolve: ${rel.length}`);
@@ -689,8 +701,53 @@ const big = new Map(); for (let i = 0; i < 100; i += 1) big.set(`/n${i}.mjs`, fi
 if (reachableModuleSources({ scripts: [{ kind: "module", src: "/n0.mjs" }], docUrl, files: big }).length > 17) fail("depth cap 16 not applied");
 const wide = new Map([["/w.mjs", file(Array.from({ length: 100 }, (_, i) => `import "./x${i}.mjs";`).join(""))]]); for (let i = 0; i < 100; i += 1) wide.set(`/x${i}.mjs`, file(""));
 if (reachableModuleSources({ scripts: [{ kind: "module", src: "/w.mjs" }], docUrl, files: wide }).length > MAX_MODULES) fail("module cap not applied");
+const fileJson = (code) => ({ body: Buffer.from(code), type: "application/json", sha256: "" });
+const absolute = new Map([["/m.mjs", file('import "https://artifact.invalid/a.mjs"; import "https://elsewhere.invalid/b.mjs";')], ["/a.mjs", file("")]]);
+if (reachableModuleSources({ scripts: [{ kind: "module", src: "/m.mjs" }], docUrl, files: absolute }).length !== 2) fail("an absolute specifier of the virtual origin is followed, another origin is not");
+const strs = 'document.title = "Rows of image/* uploads"; import {ROWS} from "./data.mjs"; /** c */';
+if (JSON.stringify(staticImports(strs)) !== '["./data.mjs"]') fail("a slash-star inside a string must not hide a later import");
+const json = new Map([["/m.mjs", file('import ROWS from "./rows.json" with { type: "json" };')], ["/rows.json", fileJson("[1]")]]);
+const j = reachableModules({ scripts: [{ kind: "module", src: "/m.mjs" }], docUrl, files: json });
+if (JSON.stringify(j.sentinels) !== '["module:/rows.json"]' || j.sources.length !== 1) fail(`a JSON module gets a sentinel and is not lexed as JavaScript: ${JSON.stringify(j)}`);
+const sideEffect = new Map([["/m.mjs", file('import "./q.mjs";')], ["/q.mjs", file("document.title = 'q';")]]);
+if (reachableModules({ scripts: [{ kind: "module", src: "/m.mjs" }], docUrl, files: sideEffect }).sentinels.length !== 0) fail("a quiet JavaScript module needs no sentinel (must remain allowed)");
+if (!reachableModules({ scripts: [{ kind: "module", src: "/n0.mjs" }], docUrl, files: big }).sentinels.includes(SENTINEL_TRUNCATED)) fail("a depth cap that truncates the walk leaves a sentinel");
+if (!reachableModules({ scripts: [{ kind: "module", src: "/w.mjs" }], docUrl, files: wide }).sentinels.includes(SENTINEL_TRUNCATED)) fail("a module cap that truncates the walk leaves a sentinel");
+if (!reachableModules({ scripts: [], docUrl, files, importMap: true }).sentinels.includes(SENTINEL_IMPORTMAP)) fail("an import map leaves a sentinel");
+// Linear: the old pattern was cubic on this input; a tokenizer finishes (the suite's watchdog is the guard).
+if (staticImports("import" + " ".repeat(20000) + "x").length !== 0) fail("pathological whitespace input");
+if (staticImports("import ".repeat(20000)).length !== 0) fail("pathological repeated import input");
 JS
 node "$work/imports.mjs" "$here" >"$work/imports.out" 2>&1 && ok "module graph walker: bare, foreign, missing, dynamic and commented imports ignored; forms, caps and cycles" || { cat "$work/imports.out"; bad "module graph walker"; }
+
+# modules: a slash-star in a string does not hide an import; a JSON module and a truncating chain leave sentinels
+bundle_copy rt-modules mod-str
+printf 'document.title = "Rows of image/* uploads"; import { ROWS } from "./data.mjs"; /** c */\n' >"$work/b-mod-str/main.mjs"
+sed -i.bak 's#<script type="module" src="./data.mjs"></script>#<script type="module" src="./main.mjs"></script>#' "$work/b-mod-str/page.html"; rm -f "$work/b-mod-str/page.html.bak"
+python3 -I -c '
+import json, sys
+p = sys.argv[1] + "/bundle.json"; m = json.load(open(p)); m["files"].append("main.mjs"); json.dump(m, open(p, "w"))' "$work/b-mod-str"
+bprobe mod-str "an import after a string holding a slash-star is still followed: ROWS is listed" \
+  "rc == 0 and 'ROWS' in raw['data_unreachable']"
+bundle_copy rt-modules mod-json
+printf 'import ROWS from "./rows.json" with { type: "json" };\ndocument.getElementById("q").textContent = `json ${ROWS.length}`;\n' >"$work/b-mod-json/quiet.mjs"
+printf '[1,2]' >"$work/b-mod-json/rows.json"
+python3 -I -c '
+import json, sys
+p = sys.argv[1] + "/bundle.json"; m = json.load(open(p)); m["files"].append("rows.json"); json.dump(m, open(p, "w"))' "$work/b-mod-json"
+"$here/artifact-extract" "$work/b-mod-json" --out "$work/u-modjson.json" --raw "$work/r-modjson.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "a JSON module import leaves a sentinel in data_unreachable and exit 3" chk expr "$work/r-modjson.json" "'module:/rows.json' in raw['data_unreachable'] and t('json 2') is not None" "$rc"
+check "a JSON module import: coverage incomplete (exit 3)" test "$rc" = 3
+rm -rf "$work/b-chain"; mkdir "$work/b-chain"
+for i in $(seq 0 16); do printf 'import "./m%s.mjs";\n' $((i + 1)) >"$work/b-chain/m$i.mjs"; done
+printf 'export const ROWS = [1];\n' >"$work/b-chain/m17.mjs"
+printf '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Chain</title></head><body><main aria-label="Chain"><h1>Chain</h1><p>One</p><p>Two</p></main><script type="module" src="./m0.mjs"></script></body></html>' >"$work/b-chain/page.html"
+python3 -I -c '
+import json, sys
+files = ["page.html"] + ["m%d.mjs" % i for i in range(18)]
+json.dump({"entry": "page.html", "files": files}, open(sys.argv[1] + "/bundle.json", "w"))' "$work/b-chain"
+collect "$work/b-chain" "$work/b-chain.json"; rc=$?
+check "an 18-module chain is cut by the depth cap: a truncation sentinel, ROWS never named" chk expr "$work/b-chain.json" "rc == 0 and 'module:truncated-at-cap' in raw['data_unreachable'] and 'ROWS' not in raw['data_unreachable']" "$rc"
 
 # finite animations: one that only flips visibility holds the round until it ends; one longer than the horizon does not
 probe anim-hidden "a button a finite 400 ms animation reveals is visible, in the inventory and clicked, not capped" \

@@ -110,7 +110,6 @@
     }
   ],
   "render": {
-    "artifact_unchanged": true,
     "blocked_requests": [],
     "clicks": 4,
     "determinism": {

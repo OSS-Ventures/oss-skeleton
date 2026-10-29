@@ -393,7 +393,7 @@ check "symlinked run matches" cmp "$TMP/ex0.json" "$TMP/exl.json"
 
 # (9b) round 6: the wrapper never lets its output overwrite its input
 mkdir -p "$TMP/binmark"
-printf '#!/bin/sh\ntouch "%s/node-ran"\nexit 4\n' "$TMP" >"$TMP/binmark/node"
+printf '#!/bin/sh\ncase "$1" in *bundle.mjs) exit 0 ;; esac\ntouch "%s/node-ran"\nexit 4\n' "$TMP" >"$TMP/binmark/node"
 chmod +x "$TMP/binmark/node"
 echo '<html>original</html>' >"$TMP/in.html"
 ln -s "$TMP/in.html" "$TMP/in-symlink.html"
@@ -449,6 +449,8 @@ refuses file-raw-nonascii '.source.bundle.files += [{"path":"/é.js","sha256":("
 refuses file-lower-hex '.source.bundle.files += [{"path":"/%c3%a9.js","sha256":("ab" * 32),"bytes":1}]' path
 refuses file-bare-percent '.source.bundle.files += [{"path":"/50%.js","sha256":("ab" * 32),"bytes":1}]' path
 refuses file-bad-escape '.source.bundle.files += [{"path":"/a%zz.js","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-raw-pipe '.source.bundle.files += [{"path":"/k|x.js","sha256":("ab" * 32),"bytes":1}]' path
+accepts file-encoded-pipe '.source.bundle.files += [{"path":"/k%7Cx.js","sha256":("ab" * 32),"bytes":1}]'
 accepts file-canonical-escapes '.source.bundle.files += [{"path":"/%C3%A9.js","sha256":("ab" * 32),"bytes":1}]'
 accepts file-canonical-space '.source.bundle.files += [{"path":"/a%20b.html","sha256":("ab" * 32),"bytes":1}]'
 accepts file-at-and-plus '.source.bundle.files += [{"path":"/icon@2x.png","sha256":("ab" * 32),"bytes":1}]'

@@ -23,6 +23,8 @@ import { createSession, EGRESS_ARGS, FIXED_INSTANT, RANDOM_SEED, sha256 } from "
 const SELF = fileURLToPath(import.meta.url);
 const EXIT = { OK: 0, FAILED: 1, USAGE: 2, MISSING: 4 };
 const DEFAULTS = { viewport: "1440x900", clickDepth: 2, maxClicks: 150, timeout: 600, settleDeadline: 10000 };
+// One day: far above any run, far below the 2^31-1 ms a Node timer can hold.
+const MAX_TIMEOUT_S = 86400;
 const SNAPSHOT_FILE = "snapshot.json";
 const MIN_VISIBLE_NODES = 3;
 const SOFT_DEADLINE_SHARE = 0.75;
@@ -54,6 +56,7 @@ function parseArgs(argv) {
   if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S (watchdog, default 600; 75% of it is the click exploration's emergency stop)] [--settle-deadline MS (per settle, default 10000)] [--playwright <dir containing node_modules; default ./node_modules only>]");
   if (!/^\d+x\d+$/.test(opts.viewport)) throw new UsageError("--viewport needs WIDTHxHEIGHT");
   if (opts.timeout < 1) throw new UsageError("--timeout needs at least 1 second");
+  if (opts.timeout > MAX_TIMEOUT_S) throw new UsageError(`--timeout is at most ${MAX_TIMEOUT_S} seconds (a larger value overflows the timer)`);
   if (opts.settleDeadline < 1) throw new UsageError("--settle-deadline needs at least 1 millisecond");
   return opts;
 }
@@ -85,7 +88,7 @@ function buildRaw({ seam, opts, versions, status, reason, parts }) {
       clock: `playwright clock installed at ${FIXED_INSTANT}, then running in real time`,
       random_seed: RANDOM_SEED, timezone: "UTC", locale: "en-US", reduced_motion: true,
     },
-    dom_unchanged: true, artifact_unchanged: true, clicks: 0,
+    dom_unchanged: true, clicks: 0,
     ...parts?.render,
   };
   return {
@@ -181,7 +184,12 @@ function supervise(opts, argv, bundle) {
     clearTimeout(timer);
     if (stopping) return;
     if (!fired) { removeThenExit(tmp, code ?? EXIT.USAGE, child.pid); return; }
-    writeRaw(opts.out, buildRaw({ seam, opts, versions: { playwright: "", chromium: "" }, status: "failed", reason: "watchdog" }));
+    // An unwritable --out must not skip the message or the cleanup of the private temp dir.
+    try {
+      writeRaw(opts.out, buildRaw({ seam, opts, versions: { playwright: "", chromium: "" }, status: "failed", reason: "watchdog" }));
+    } catch (error) {
+      say(`cannot write ${opts.out}: ${error.message.split("\n")[0]}`);
+    }
     say(`watchdog fired after ${opts.timeout}s`);
     removeThenExit(tmp, EXIT.FAILED, child.pid);
   });
@@ -316,7 +324,6 @@ async function work(opts, playwright) {
     const raw = buildRaw({ seam, opts, versions, status: reason ? "failed" : "ok", reason, parts });
     const render = {
       ...raw.render,
-      artifact_unchanged: [...snapshot.files.values()].every((f) => sha256(f.body) === f.sha256),
       served: [...rec.served].sort(), unserved: [...rec.unserved].sort(),
       ready: reason ? "unknown" : ready, settle: { ...rec.settle },
       console_errors: Array.from(rec.errors).sort(), blocked_requests: Array.from(rec.blocked).sort(),

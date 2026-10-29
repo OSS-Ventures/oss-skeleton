@@ -1,33 +1,95 @@
 // The ES modules a page's module scripts pull in, found from the served bytes alone:
 // nothing is evaluated. A module's top-level bindings cannot be read by the collector, so
-// collector.js names them (op "modulenames") and they are listed as data_unreachable.
+// collector.js names them (op "modulenames") and they are listed as data_unreachable. What
+// this walk cannot follow or name is reported as a sentinel name (`module:...`) in the same
+// list, so coverage never reads complete over something the walk skipped.
 import { ORIGIN } from "./bundle.mjs";
 
 export const MAX_MODULES = 64;
 export const MAX_DEPTH = 16;
+export const SENTINEL_TRUNCATED = "module:truncated-at-cap";
+export const SENTINEL_IMPORTMAP = "module:importmap";
+const MAX_TOKENS_PER_STATEMENT = 4000;
 
-// A `//` right after a colon, a word or a quote is a URL inside a string, not a comment.
-const COMMENTS = /\/\*[\s\S]*?\*\/|(?<![:\w"'])\/\/[^\n]*/g;
-// import "x" | import a, {b} from "x" | import * as n from "x" | export * from "x" | export {a} from "x".
-// A dynamic import("x") has a parenthesis where these have a string or a binding: not matched.
-const STATIC_IMPORT = /\bimport(?![\w$])\s*(?:[\w$*{}\s,]+?\s*from\s*)?(["'])([^"'\n]+)\1/g;
-const STATIC_REEXPORT = /\bexport(?![\w$])\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(["'])([^"'\n]+)\1/g;
-
-// The specifiers of the static imports and re-exports of a module's source, in order.
-export function staticImports(code) {
-  const text = code.replace(COMMENTS, " ");
-  const found = [];
-  for (const pattern of [STATIC_IMPORT, STATIC_REEXPORT]) {
-    for (const m of text.matchAll(pattern)) found.push({ at: m.index, spec: m[2] });
+// A linear tokenizer: words, same-line strings (their value), and single punctuation
+// characters. Comments are NOT understood on purpose: an import inside a comment is followed
+// too, which only over-reports (the safe direction), while a quote or a slash inside a string
+// can never hide a later import. Template literals are scanned as code for the same reason.
+function tokenize(code) {
+  const tokens = [];
+  let i = 0;
+  while (i < code.length) {
+    const c = code[i];
+    if (c === " " || c === "\n" || c === "\t" || c === "\r") { i += 1; continue; }
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      let value = "";
+      while (j < code.length && code[j] !== c && code[j] !== "\n") {
+        if (code[j] === "\\" && j + 1 < code.length && code[j + 1] !== "\n") { value += code[j + 1]; j += 2; continue; }
+        value += code[j];
+        j += 1;
+      }
+      tokens.push({ t: "s", v: value, a: i });
+      i = code[j] === c ? j + 1 : j;
+      continue;
+    }
+    if (/[\w$]/.test(c)) {
+      let j = i + 1;
+      while (j < code.length && /[\w$]/.test(code[j])) j += 1;
+      tokens.push({ t: "w", v: code.slice(i, j), a: i, z: j });
+      i = j;
+      continue;
+    }
+    tokens.push({ t: "p", v: c, a: i, z: i + 1 });
+    i += 1;
   }
-  return found.sort((a, b) => a.at - b.at).map((f) => f.spec);
+  return tokens;
 }
 
-// Only a specifier that is a path (./, ../ or /) can name a file of the bundle; a bare one
-// ("lodash") or an absolute URL elsewhere is not looked for.
-const isPathSpecifier = (spec) => /^(\.{0,2}\/)/.test(spec);
+const isWord = (tok, v) => tok !== undefined && tok.t === "w" && tok.v === v;
+const isPunct = (tok, v) => tok !== undefined && tok.t === "p" && tok.v === v;
 
-// The manifest key a path specifier resolves to from an importing URL, or null.
+// After a module specifier: `with { type: "json" }` or `assert { ... }`. The type, or null.
+function attributeType(tokens, at) {
+  if (!(isWord(tokens[at], "with") || isWord(tokens[at], "assert")) || !isPunct(tokens[at + 1], "{")) return null;
+  for (let k = at + 2; k < tokens.length && !isPunct(tokens[k], "}"); k += 1) {
+    if (isWord(tokens[k], "type") && isPunct(tokens[k + 1], ":") && tokens[k + 2]?.t === "s") return tokens[k + 2].v;
+  }
+  return "";
+}
+
+// The static imports and re-exports of a module's source, in order:
+// {spec, binding: whether names are imported, attribute: the import attribute's type or null}.
+export function staticImportDetails(code) {
+  const tokens = tokenize(code);
+  const found = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok.t !== "w" || (tok.v !== "import" && tok.v !== "export") || (isPunct(tokens[i - 1], ".") && tokens[i - 1].z === tok.a)) continue; // x.import is a member, a comment ending in a dot is not
+    const next = tokens[i + 1];
+    if (tok.v === "import") {
+      if (next === undefined || isPunct(next, "(") || isPunct(next, ".")) continue;
+      if (next.t === "s") { found.push({ spec: next.v, binding: false, attribute: attributeType(tokens, i + 2) }); continue; }
+    } else if (!isPunct(next, "{") && !isPunct(next, "*")) continue;
+    // Bindings (or an export list) up to `from "x"`, within one statement.
+    for (let k = i + 1; k < tokens.length && k < i + MAX_TOKENS_PER_STATEMENT; k += 1) {
+      if (isPunct(tokens[k], ";") || (tokens[k].t === "w" && (tokens[k].v === "import" || tokens[k].v === "export"))) break;
+      if (isWord(tokens[k], "from") && tokens[k + 1]?.t === "s") {
+        found.push({ spec: tokens[k + 1].v, binding: true, attribute: attributeType(tokens, k + 2) });
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+// The specifiers alone.
+export const staticImports = (code) => staticImportDetails(code).map((d) => d.spec);
+
+// A path (./, ../, /) or an absolute URL of the virtual origin can name a file of the
+// bundle; a bare specifier ("lodash") or another origin is not looked for.
+const isLookedFor = (spec) => /^\.{0,2}\//.test(spec) || spec.startsWith(`${ORIGIN}/`);
+
 function keyOf(spec, from, files) {
   try {
     const u = new URL(spec, from);
@@ -35,21 +97,40 @@ function keyOf(spec, from, files) {
   } catch (error) { return null; }
 }
 
-// Source text of every module reachable from the page's external module scripts and from the
-// static imports of all module scripts (inline included), once each, within the caps. A module
-// that is not in the manifest is simply not found: the unserved rules cover its load.
-// `scripts` is the page's script list ({kind, src, text}); inline module text is NOT returned
-// (its own names are read by the collector), only what it imports.
-export function reachableModuleSources({ scripts, docUrl, files }) {
+const isJavaScript = (file) => /javascript|ecmascript/i.test(file.type);
+
+// What a page's module scripts reach, once each, within the caps: `sources` is the text of
+// every JavaScript module reachable from the external module scripts and from the static
+// imports of all module scripts (an inline module's own text is not returned: the collector
+// reads its names); `sentinels` names what could not be followed or named:
+//   module:<key>            a served JSON or CSS module (or any non-JavaScript file with a
+//                           binding or an import attribute): its bindings are unreadable
+//   module:truncated-at-cap a cap stopped the walk
+//   module:importmap        the page has an import map: bare specifiers resolve through it
+// A module that is not in the manifest is simply not found: the unserved rules cover its load.
+export function reachableModules({ scripts, docUrl, files, importMap = false }) {
   const visited = new Set();
   const queue = [];
+  const sentinels = new Set(importMap ? [SENTINEL_IMPORTMAP] : []);
   const enqueue = (key, depth) => {
-    if (key === null || visited.has(key) || visited.size >= MAX_MODULES || depth > MAX_DEPTH) return;
+    if (key === null || visited.has(key)) return;
+    if (visited.size >= MAX_MODULES || depth > MAX_DEPTH) { sentinels.add(SENTINEL_TRUNCATED); return; }
     visited.add(key);
     queue.push({ key, depth });
   };
   const follow = (code, from, depth) => {
-    for (const spec of staticImports(code)) if (isPathSpecifier(spec)) enqueue(keyOf(spec, from, files), depth);
+    for (const d of staticImportDetails(code)) {
+      if (!isLookedFor(d.spec)) continue;
+      const key = keyOf(d.spec, from, files);
+      if (key === null) continue;
+      if (!isJavaScript(files.get(key)) && !visited.has(key)) {
+        // Not JavaScript: never lexed as such; unreadable if anything is bound from it.
+        if (d.binding || d.attribute !== null) sentinels.add(`module:${key}`);
+        continue;
+      }
+      if (d.attribute) sentinels.add(`module:${key}`);
+      enqueue(key, depth);
+    }
   };
   for (const s of scripts) {
     if (s.kind !== "module") continue;
@@ -63,5 +144,5 @@ export function reachableModuleSources({ scripts, docUrl, files }) {
     sources.push(code);
     follow(code, `${ORIGIN}${key}`, depth + 1);
   }
-  return sources;
+  return { sources, sentinels: [...sentinels].sort() };
 }

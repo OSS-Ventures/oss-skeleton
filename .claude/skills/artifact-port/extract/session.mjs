@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ORIGIN } from "./bundle.mjs";
-import { reachableModuleSources } from "./modules.mjs";
+import { reachableModules } from "./modules.mjs";
 import { createSettler, initScript, lexicalNames, rolesAndNames, TIMER_HORIZON_MS } from "./page-support.mjs";
 
 const COLLECTOR_SOURCE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "collector.js"), "utf8").trim();
@@ -239,9 +239,9 @@ export function createSession({ browser, opts, snapshot, observeMarker }) {
     // A module's bindings are as unreadable as an inline one's: name them from the served bytes
     // of every module reachable by static imports (never evaluated), so coverage cannot read
     // complete over them.
-    const sources = reachableModuleSources({ scripts: meta.scripts, docUrl, files });
+    const { sources, sentinels } = reachableModules({ scripts: meta.scripts, docUrl, files, importMap: meta.importmap });
     const served = sources.length ? await evaluate(page, { op: "modulenames", sources }) : [];
-    const unreachable = [...meta.moduleNames, ...served, ...read.unreachable];
+    const unreachable = [...meta.moduleNames, ...served, ...sentinels, ...read.unreachable];
     for (const name of Object.keys(read.values).sort()) {
       try { globals[name] = JSON.parse(read.values[name]); } catch (error) { unreachable.push(name); }
     }

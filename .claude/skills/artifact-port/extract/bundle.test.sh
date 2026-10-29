@@ -170,7 +170,7 @@ fresh; put index.html; put 'icon@2x.png' a; put 'a+b.js' b; put 'k,=;&$:[]|.txt'
 mk "$TMP/b" index.html index.html 'icon@2x.png' 'a+b.js' 'k,=;&$:[]|.txt'
 OUT=$(drv read "$TMP/b")
 check "@ and + stay in the key" jq -e '.keys | index("/icon@2x.png") and index("/a+b.js")' <<<"$OUT"
-check ", = ; & \$ : [ ] | stay in the key" jq -e '.keys | index("/k,=;&$:[]|.txt")' <<<"$OUT"
+check ", = ; & $ : [ ] stay in the key and | is %7C (as Chromium requests it)" jq -e '.keys | index("/k,=;&$:[]%7C.txt")' <<<"$OUT"
 
 # --- a single HTML file
 fresh; put page.html '<p>solo</p>'; put secret.txt 'TOPSECRET'; put bundle.json '{"entry":"x","files":["secret.txt"]}'
@@ -225,10 +225,38 @@ check "bundle.json is still not served" bash -c '! node "$0" read "$1/b" | jq -e
 check "a single file: --out equal to it is refused" test "$(chk "$TMP/b/index.html" "$TMP/b/index.html")" = 2
 check "a single file: an output in its directory stays allowed" test "$(chk "$TMP/b/index.html" "$TMP/b/out.json")" = 0
 
+# --- the filesystem may fold case and Unicode normalisation: a listed name is exactly a directory entry
+touch "$TMP/ProbeCase"; FOLDS_CASE=no; [ -e "$TMP/probecase" ] && FOLDS_CASE=yes
+NFC=$(printf 'caf\303\251'); NFD=$(printf 'cafe\314\201'); touch "$TMP/$NFC"; FOLDS_NORM=no; [ -e "$TMP/$NFD" ] && FOLDS_NORM=yes
+echo "bundle.test: this filesystem folds case: $FOLDS_CASE; folds Unicode normalisation: $FOLDS_NORM" >&2
+fresh; put x.txt 'a'; put index.html 'i'; mk "$TMP/b" index.html index.html X.txt
+refuses "a listed name whose spelling differs from the directory entry (case)" "$TMP/b" X.txt
+fresh; put index.html 'i'; mk "$TMP/b" index.html index.html Bundle.json
+refuses "listing Bundle.json never serves the manifest" "$TMP/b" "Bundle.json"
+fresh; put index.html 'i'; mk "$TMP/b" index.html index.html bundle.json
+refuses "listing bundle.json itself is refused" "$TMP/b" "manifest"
+fresh; put index.html 'i'; put sub/deep/ok.txt 'o'; mk "$TMP/b" index.html index.html sub/deep/ok.txt
+allows "an exact-case listed name and a nested listed subdirectory stay allowed" "$TMP/b"
+if [ "$FOLDS_CASE" = yes ]; then
+  fresh; put index.html 'i'; printf 'OUTSIDE' >"$TMP/outside.txt"; ln "$TMP/outside.txt" "$TMP/b/x.txt"; mk "$TMP/b" index.html index.html x.txt X.txt
+  refuses "a hard link to an outside file listed under two case spellings" "$TMP/b" "X.txt"
+  fresh; put index.html 'i'; mk "$TMP/b" index.html index.html
+  refuse_out "--out inside the root through a different case spelling of the root" "$TMP/b" "$TMP/B/units.json"
+else
+  echo "bundle.test: SKIPPED the case-folding reproductions (this filesystem is case-sensitive)" >&2
+fi
+if [ "$FOLDS_NORM" = yes ]; then
+  fresh; put index.html 'i'; printf 'OUTSIDE' >"$TMP/outside2.txt"; ln "$TMP/outside2.txt" "$TMP/b/$NFC.txt"; mk "$TMP/b" index.html index.html "$NFC.txt" "$NFD.txt"
+  refuses "a hard link to an outside file listed in NFC and in NFD" "$TMP/b" ".txt"
+else
+  echo "bundle.test: SKIPPED the normalisation reproductions (this filesystem keeps Unicode forms apart)" >&2
+fi
+rm -f "$TMP/outside.txt" "$TMP/outside2.txt"
+
 # --- artifact-extract: a bundle refusal exits 2 before node runs, a file keeps working
 EXTRACT="$DIR/artifact-extract"
 mkdir -p "$TMP/binmark"
-printf '#!/bin/sh\ntouch "%s/node-ran"\nexit 4\n' "$TMP" >"$TMP/binmark/node"; chmod +x "$TMP/binmark/node"
+printf '#!/bin/sh\ncase "$1" in *bundle.mjs) exit 0 ;; esac\ntouch "%s/node-ran"\nexit 4\n' "$TMP" >"$TMP/binmark/node"; chmod +x "$TMP/binmark/node"
 REAL_NODE=$(command -v node)
 ex() { local rc=0; PATH="$TMP/binmark:$PATH" sh "$EXTRACT" "$@" >"$TMP/o" 2>"$TMP/e" || rc=$?; echo "$rc"; }
 ex_real() { local rc=0; sh "$EXTRACT" "$@" >"$TMP/o" 2>"$TMP/e" || rc=$?; echo "$rc"; }

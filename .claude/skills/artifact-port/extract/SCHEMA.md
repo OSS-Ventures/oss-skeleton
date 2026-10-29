@@ -102,7 +102,7 @@ same rules (it never sees code 4).
   units must not be used for a spec. `units.py` adds a coverage note and never calls it
   complete (exit 3).
 - `render` may carry more evidence than the fields above (`dialogs`, `popups`,
-  `downloads`, `determinism`, `dom_unchanged`, `artifact_unchanged`, `clicks`): the
+  `downloads`, `determinism`, `dom_unchanged`, `clicks`): the
   units file copies `render` whole and a reader ignores keys it does not know.
 
 ## The bundle seam (`artifact-raw/0`, additive)
@@ -122,6 +122,13 @@ more than 256 files, a file over 8 MiB, a total over 32 MiB. The supervisor read
 each file once, hashes the bytes it captured, and hands those bytes to the worker:
 the worker never reopens a live file. `--raw`, `--out` and the `<out>.tmp` file may
 not overlap a bundle file or an alias of one, nor sit inside the bundle root.
+
+Named residual: the intake (`readBundle`, and `bundle.mjs check` in `artifact-extract`) runs
+before the watchdog is armed and reads synchronously, so a stalled mount (a dead FUSE or
+network filesystem) can hang it; there is no portable way to bound it from a shell, so pin
+bundles on a local disk. A listed name must be byte for byte a directory entry (a filesystem
+that folds case or Unicode normalisation would otherwise open one file under several
+spellings), and a listed name may not be the manifest.
 
 Named residual: the intake opens each file with `O_NOFOLLOW`, which protects only the
 last path component, so a local actor that rewrites an intermediate directory of the

@@ -365,8 +365,10 @@
   const readScripts = () => {
     const scripts = [];
     const moduleNames = [];
+    let importmap = false;
     for (const el of document.scripts) {
       const type = (el.getAttribute("type") || "").trim().toLowerCase();
+      if (type === "importmap") importmap = true;
       const kind = type === "module" ? "module" : CLASSIC_TYPES.has(type) ? "classic" : null;
       if (!kind) continue;
       const src = el.getAttribute("src");
@@ -375,7 +377,7 @@
     }
     const base = new Set(window[Symbol.for("ap.base")] || []);
     const windowNames = Object.getOwnPropertyNames(window).filter((n) => !base.has(n));
-    return { scripts, moduleNames, windowNames };
+    return { scripts, moduleNames, windowNames, importmap };
   };
 
   // ------------------------------------------------------------------- ops

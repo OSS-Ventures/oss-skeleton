@@ -65,7 +65,7 @@ def _is_hex(v):
     return _is_str(v) and HEX64.fullmatch(v) is not None
 
 
-_KEY_ALLOWED = re.compile(r"/(?:[!$&'()*+,\-.0-9:;=@A-Z_a-z~|\[\]^]|%[0-9A-F]{2}|/)*")
+_KEY_ALLOWED = re.compile(r"/(?:[!$&'()*+,\-.0-9:;=@A-Z_a-z~\[\]^]|%[0-9A-F]{2}|/)*")
 _DOT_SEGMENT = re.compile(r"(?i)(?:\.|%2e){1,2}")
 
 

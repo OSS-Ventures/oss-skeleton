@@ -45,10 +45,10 @@ export function typeOf(file) {
 
 // The manifest key of a path: the pathname the URL parser gives its percent-encoded
 // segments, so the key is exactly what a request for the file parses to (the parser
-// leaves @ + , = ; & $ : [ ] | alone). Only the characters that would end or alter a
+// leaves @ + , = ; & $ : [ ] alone; Chromium requests `|` as %7C, so it is encoded). Only the characters that would end or alter a
 // path are encoded first: %, ?, #, controls and space.
 export function urlPathOf(segments) {
-  const encoded = segments.map((s) => s.replace(/[%?#\x00-\x20\x7f]/g, encodeURIComponent));
+  const encoded = segments.map((s) => s.replace(/[%?#|\x00-\x20\x7f]/g, encodeURIComponent));
   return new URL(`${ORIGIN}/${encoded.join("/")}`).pathname;
 }
 
@@ -128,6 +128,19 @@ function parseManifest(root) {
   return manifest;
 }
 
+// A listed name must be spelled byte for byte as its directory entry: a filesystem that folds
+// case or Unicode normalisation (APFS) would otherwise open one file under several spellings,
+// slip past the hard-link count, or serve the manifest as "Bundle.json".
+function assertExactNames(root, segments, p) {
+  let cur = root;
+  for (const segment of segments) {
+    if (!fs.readdirSync(cur).includes(segment)) {
+      throw new BundleError(`bundle path ${p}: ${segment} is not spelled as its directory entry (case or Unicode form differs)`);
+    }
+    cur = path.join(cur, segment);
+  }
+}
+
 // A hard link is allowed only when every one of its names is itself listed.
 function assertLinksListed(captured) {
   const seen = new Map();
@@ -182,6 +195,10 @@ export function readBundle(dir) {
     assertPlainDirs(root, segments, p);
     const abs = path.join(root, ...segments);
     const got = captureFile(abs, p, budget);
+    assertExactNames(root, segments, p);
+    if (got.dev === manifest.source.dev && got.ino === manifest.source.ino) {
+      throw new BundleError(`bundle file ${p} is the manifest (bundle.json), which is never served`);
+    }
     budget -= got.body.length;
     entries.push({ ...got, path: p, abs, urlPath: urlPathOf(segments), sha256: sha256Of(got.body) });
   }
@@ -240,14 +257,28 @@ function realish(p) {
   return cur;
 }
 
+// Inside the root by identity, not by spelling: some ancestor of the path (the deepest that
+// exists and every one above it) is the root's own dev:ino, so another spelling of the root
+// on a case-folding filesystem is caught.
+function insideRoot(where, rootStat) {
+  for (let cur = where; ; cur = path.dirname(cur)) {
+    try {
+      const st = fs.statSync(cur);
+      if (st.dev === rootStat.dev && st.ino === rootStat.ino) return true;
+    } catch { /* does not exist: look higher */ }
+    if (path.dirname(cur) === cur) return false;
+  }
+}
+
 export function assertOutputsClear(bundle, rootDir, outPaths) {
   const root = rootDir ? fs.realpathSync(rootDir) : null;
+  const rootStat = root ? fs.statSync(root) : null;
   const sources = bundle.sources ?? [];
   for (const out of outPaths) {
     if (!out) continue;
     for (const candidate of [out, `${out}.tmp`]) {
       const where = realish(candidate);
-      if (root && (where === root || where.startsWith(root + path.sep))) {
+      if (root && (where === root || where.startsWith(root + path.sep) || insideRoot(where, rootStat))) {
         throw new BundleError(`${candidate} is inside the bundle root ${root}`);
       }
       let st = null;

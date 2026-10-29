@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>URL probes</title><script src="./a+b.js"></script></head>
+<html lang="en"><head><meta charset="utf-8"><title>URL probes</title><script src="./a+b.js"></script><script src="./k|x.js"></script></head>
 <body><main aria-label="Probes"><h1>URL probes</h1><p>Every line is one request the page made</p><ul id="out"></ul></main>
 <script>
 // Each probe is one request; the line shows what the page got back: "status:body" or "failed".
@@ -22,6 +22,9 @@ const out = document.getElementById("out");
 const plus = document.createElement("li");
 plus.textContent = `plus-script: ${window.PLUS}`;
 out.append(plus);
+const pipe = document.createElement("li");
+pipe.textContent = `pipe-script: ${window.PIPE}`;
+out.append(pipe);
 for (const [label, url, init] of PROBES) {
   const li = document.createElement("li");
   li.textContent = `${label}: pending`;

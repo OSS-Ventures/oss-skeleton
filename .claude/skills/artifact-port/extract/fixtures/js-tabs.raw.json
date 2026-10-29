@@ -417,7 +417,6 @@
     }
   ],
   "render": {
-    "artifact_unchanged": true,
     "blocked_requests": [
       "http://127.0.0.1:9/x"
     ],
