@@ -139,6 +139,9 @@ def contains(raw, key, needle):
 
 def norm(raw):
     r = dict(raw["render"]); r.pop("playwright", None); r.pop("chromium", None)
+    # Chromium words a blocked request's console error differently between versions
+    # and platforms; what was blocked is pinned by render.blocked_requests instead.
+    r.pop("console_errors", None)
     out = dict(raw); out["render"] = r
     out["nodes"] = [{k: v for k, v in n.items() if k != "bbox"} for n in raw["nodes"]]
     return json.dumps(out, indent=2, sort_keys=True) + "\n"
@@ -148,7 +151,12 @@ def golden(raw_path, golden_path, update):
     if update:
         open(golden_path, "w", encoding="utf-8").write(text)
         return
-    need(text == open(golden_path, encoding="utf-8").read(), "differs from " + golden_path)
+    expected = open(golden_path, encoding="utf-8").read()
+    if text != expected:
+        import difflib
+        diff = list(difflib.unified_diff(expected.splitlines(), text.splitlines(), "golden", "collected", lineterm="", n=2))
+        print("\n".join(diff[:60]))
+    need(text == expected, "differs from " + golden_path)
 
 cmd, args = sys.argv[1], sys.argv[2:]
 raw = load(args[0]) if cmd not in ("golden", "units") else None

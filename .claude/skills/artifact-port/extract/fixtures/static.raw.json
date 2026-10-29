@@ -597,7 +597,6 @@
     "artifact_unchanged": true,
     "blocked_requests": [],
     "clicks": 2,
-    "console_errors": [],
     "determinism": {
       "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
       "locale": "en-US",

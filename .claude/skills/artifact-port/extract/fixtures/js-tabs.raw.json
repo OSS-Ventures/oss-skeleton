@@ -422,9 +422,6 @@
       "http://127.0.0.1:9/x"
     ],
     "clicks": 17,
-    "console_errors": [
-      "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT.Inspector"
-    ],
     "determinism": {
       "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
       "locale": "en-US",
