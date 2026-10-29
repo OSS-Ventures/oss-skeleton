@@ -1,0 +1,15 @@
+<!doctype html><html><body><main><h1>Settings</h1>
+<div role="switch" tabindex="0" aria-checked="false" id="sw">Dark mode</div>
+<p id="dark" hidden>Dark mode enabled</p>
+<ul><li id="row">Row one</li></ul>
+<p id="detail" hidden>Row one detail</p>
+<div tabindex="-1">Scroll area</div>
+<div tabindex="0" style="overflow:auto;height:24px;width:200px">Focusable log text that only scrolls</div>
+<div role="button" tabindex="0">Keyboard button</div>
+<button id="b">Plain button</button><p id="bt" hidden>Button pressed</p>
+</main>
+<script>
+document.getElementById('sw').addEventListener('click', () => { document.getElementById('dark').hidden = false; });
+document.getElementById('row').addEventListener('click', () => { document.getElementById('detail').hidden = false; });
+document.getElementById('b').addEventListener('click', () => { document.getElementById('bt').hidden = false; });
+</script></body></html>

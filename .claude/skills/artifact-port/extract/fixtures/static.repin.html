@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orders overview</title>
+<style>
+body{font-family:sans-serif;margin:0}
+header,nav,main,footer{padding:12px 24px}
+.cards{display:flex;gap:16px}
+.card{border:1px solid #ccc;padding:12px;width:200px}
+table{border-collapse:collapse}
+th,td{border:1px solid #999;padding:4px 8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Orders overview</h1>
+</header>
+<nav aria-label="Primary">
+  <a href="#orders">Orders</a>
+  <a href="#chart">Chart</a>
+</nav>
+<main>
+  <div class="wrap">
+    <section class="cards" aria-label="Summary">
+      <div class="card">
+        <h2>Revenue</h2>
+        <p>1500 EUR</p>
+      </div>
+      <div class="card">
+        <h2>Orders</h2>
+        <p>5 this week</p>
+      </div>
+      <div class="card">
+        <h2>Refunds</h2>
+        <p>2 pending</p>
+      </div>
+    </section>
+    <section id="orders" aria-label="Orders table">
+      <h2>Orders</h2>
+      <table id="orders-table">
+        <thead>
+          <tr><th>Id</th><th>Customer</th><th>Total</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section id="chart" aria-label="Weekly chart">
+      <h2>Weekly trend</h2>
+      <svg id="trend" role="img" aria-label="Weekly trend" width="320" height="160" viewBox="0 0 320 160">
+        <line x1="30" y1="130" x2="300" y2="130" stroke="#333"/>
+        <polyline points="30,90 110,60 190,70 270,30" fill="none" stroke="#1f77b4"/>
+        <polyline points="30,125 110,105 190,95 270,110" fill="none" stroke="#d62728"/>
+        <g class="legend">
+          <rect x="40" y="10" width="10" height="10" fill="#1f77b4"/>
+          <text x="55" y="19">Sales</text>
+          <rect x="120" y="10" width="10" height="10" fill="#d62728"/>
+          <text x="135" y="19">Returns</text>
+        </g>
+      </svg>
+    </section>
+    <p><a href="https://example.com">Documentation</a></p>
+  </div>
+</main>
+<footer>Fixture footer</footer>
+<script>
+  const ORDERS = [
+    { id: 201, customer: "Ada", total: 55 },
+    { id: 202, customer: "Grace", total: 90 },
+    { id: 203, customer: "Linus", total: 18 }
+  ];
+  const body = document.querySelector("#orders-table tbody");
+  for (const o of ORDERS) {
+    const tr = document.createElement("tr");
+    for (const v of [o.id, o.customer, o.total]) {
+      const td = document.createElement("td");
+      td.textContent = String(v);
+      tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
+</script>
+</body>
+</html>

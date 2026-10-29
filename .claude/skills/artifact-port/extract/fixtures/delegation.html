@@ -1,0 +1,11 @@
+<!doctype html><html><body>
+<div id="app"><main><h1>Projects</h1><p>Pick a card</p>
+<div class="card" id="card">Apollo</div>
+<section id="details" aria-label="Apollo details" hidden><p>Budget 48000 EUR</p></section></main></div>
+<script>
+// Framework-style delegation: the container listens, the card only carries a no-op onclick.
+const app = document.getElementById('app');
+for (const type of ['click', 'mousedown', 'mouseup', 'keydown', 'keyup', 'pointerdown']) app.addEventListener(type, () => {});
+app.addEventListener('click', (e) => { if (e.target.closest('#card')) document.getElementById('details').hidden = false; });
+document.getElementById('card').onclick = function () {};
+</script></body></html>

@@ -1,0 +1,24 @@
+{
+  "schema": "artifact-raw/0",
+  "source": {"sha256": "abababababababababababababababababababababababababababababababab"},
+  "render": {"viewport": "1440x900", "playwright": "1.50.0", "chromium": "131.0", "status": "ok", "reason": "", "console_errors": [], "blocked_requests": []},
+  "nodes": [
+    {"i": 0, "parent": null, "tag": "main", "role": "main", "name": "", "own_text": "", "visible": true, "interactive": false, "bbox": [0, 0, 1440, 900], "state_path": []},
+    {"i": 1, "parent": 0, "tag": "div", "role": "tablist", "name": "", "own_text": "", "visible": true, "interactive": false, "bbox": [0, 0, 300, 30], "state_path": []},
+    {"i": 2, "parent": 1, "tag": "button", "role": "tab", "name": "Overview", "own_text": "Overview", "visible": true, "interactive": true, "bbox": [0, 0, 100, 30], "state_path": []},
+    {"i": 3, "parent": 1, "tag": "button", "role": "tab", "name": "Details", "own_text": "Details", "visible": true, "interactive": true, "bbox": [100, 0, 100, 30], "state_path": []},
+    {"i": 4, "parent": 0, "tag": "div", "role": "tabpanel", "name": "Overview", "own_text": "", "visible": true, "interactive": false, "bbox": [0, 40, 600, 200], "state_path": []},
+    {"i": 5, "parent": 4, "tag": "p", "role": "paragraph", "name": "", "own_text": "Welcome back", "visible": true, "interactive": false, "bbox": [0, 40, 200, 20], "state_path": []},
+    {"i": 6, "parent": 0, "tag": "div", "role": "tabpanel", "name": "Details", "own_text": "", "visible": true, "interactive": false, "bbox": [0, 40, 600, 200], "state_path": [3]},
+    {"i": 7, "parent": 6, "tag": "p", "role": "paragraph", "name": "", "own_text": "Details body", "visible": true, "interactive": false, "bbox": [0, 40, 200, 20], "state_path": [3]},
+    {"i": 8, "parent": 0, "tag": "button", "role": "button", "name": "Open settings", "own_text": "Open settings", "visible": true, "interactive": true, "bbox": [500, 0, 120, 30], "state_path": []},
+    {"i": 9, "parent": 0, "tag": "div", "role": "dialog", "name": "Settings", "own_text": "", "visible": true, "interactive": false, "bbox": [300, 200, 400, 300], "state_path": [8]},
+    {"i": 10, "parent": 9, "tag": "h2", "role": "heading", "name": "Settings", "own_text": "Settings", "visible": true, "interactive": false, "bbox": [300, 200, 100, 30], "state_path": [8]},
+    {"i": 11, "parent": 9, "tag": "button", "role": "button", "name": "Close", "own_text": "Close", "visible": true, "interactive": true, "bbox": [600, 200, 80, 30], "state_path": [8]}
+  ],
+  "scripts": [{"index": 0, "kind": "classic", "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}],
+  "globals": {},
+  "data_unreachable": [],
+  "reveals": [{"control": 3, "path": [], "revealed": [6, 7]}, {"control": 8, "path": [], "revealed": [9, 10, 11]}],
+  "unexplored": [{"control": 2, "why": "submit"}]
+}

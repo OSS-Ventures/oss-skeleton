@@ -1,0 +1,5 @@
+<!doctype html><html><body><div id="app"><h1>Shop</h1><p>Intro paragraph</p><p>Second paragraph</p>
+<span class="btn" data-act="more">More</span><p id="x" hidden>Extra info</p></div>
+<script>
+document.getElementById('app').addEventListener('click',(e)=>{ if(e.target.dataset.act==='more') document.getElementById('x').hidden=false });
+</script></body></html>
