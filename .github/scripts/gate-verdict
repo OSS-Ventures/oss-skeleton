@@ -23,8 +23,8 @@
 #   VERDICT_HEAD_SHA        github.event.pull_request.head.sha
 #   VERDICT_HEAD_REPO       github.event.pull_request.head.repo.full_name
 #   VERDICT_BASE_REF        github.base_ref
-#   VERDICT_BASE_SHA        github.event.pull_request.base.sha: the base the event names, never the
-#                           moving default branch
+#   VERDICT_BASE_SHA        github.event.pull_request.base.sha: the base the event names; condition 4b
+#                           then requires it to be the base branch's live tip
 #   VERDICT_DEFAULT_BRANCH  github.event.repository.default_branch
 #   VERDICT_APP_ID          source (a): a GitHub App's numeric id, 1 to 2147483647 ...
 #   VERDICT_APP_CHECK       ... and the check name it posts, [A-Za-z0-9][A-Za-z0-9 ._/()-]{0,99}
@@ -52,6 +52,13 @@
 #   3. VERDICT_HEAD_REPO equals GITHUB_REPOSITORY: a fork is refused.
 #   4. GITHUB_REPOSITORY is owner/name, GITHUB_SHA, VERDICT_HEAD_SHA and VERDICT_BASE_SHA are 40
 #      lower-case hex, and GH_TOKEN is set.
+#   4b. The base branch's CURRENT tip is the event's base: VERDICT_BASE_REF is made of [A-Za-z0-9._/-]
+#      only (no `..`, `//`, leading `-` or `/`, trailing `/`), and GET repos/R/git/ref/heads/<VERDICT_BASE_REF>
+#      answers an `.object.sha` of 40 lower-case hex, `.object.type` commit, equal to VERDICT_BASE_SHA.
+#      The event's base is the base as of the pull request's last sync (a ready_for_review event
+#      does not refresh it, and the test merge commit may be as stale), so conditions 5 and 6 alone
+#      pass a head that never met the moved base. An API error, a malformed answer or a moved tip
+#      is refused: the full run. It sits before every source, (a) and (b) alike.
 #   5. GET repos/R/commits/GITHUB_SHA is that commit, with exactly two parents: the second is
 #      VERDICT_HEAD_SHA, the first VERDICT_BASE_SHA. A first parent other than the event's base
 #      (the default branch moved) is refused.
@@ -87,6 +94,7 @@ LC_ALL=C   # byte ranges in every bracket expression below
 
 CONTEXT='skeleton/local-gate'   # the status `gate-attest post` writes (its own copy of this string, gate-attest:31): move both together
 HEX40='^[0-9a-f]{40}$'
+REF_RE='^[A-Za-z0-9._][A-Za-z0-9._/-]*$'   # a branch name, nothing to encode, no leading - or /
 REPO_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$'
 APP_ID_RE='^[1-9][0-9]{0,9}$'
 APP_ID_MAX=2147483647
@@ -187,6 +195,16 @@ decide() {
   [[ $head =~ $HEX40 ]] || { no "4: VERDICT_HEAD_SHA is not a commit id"; return; }
   [[ $base =~ $HEX40 ]] || { no "4: VERDICT_BASE_SHA is not a commit id"; return; }
   [[ -n ${GH_TOKEN:-} ]] || { no "4: GH_TOKEN is not set"; return; }
+
+  [[ $base_ref =~ $REF_RE && $base_ref != *..* && $base_ref != */ && $base_ref != *//* ]] \
+    || { no "4b: the base branch name is not a plain branch name (letters, digits, . _ / -)"; return; }
+  out=$(gh api "repos/$repo/git/ref/heads/$base_ref" 2>/dev/null) || { no "4b: cannot read the base branch tip"; return; }
+  jq -e '(.object | type) == "object" and (.object.sha | type) == "string" and .object.type == "commit"' <<<"$out" >/dev/null 2>&1 \
+    || { no "4b: cannot read the base branch tip (the answer has no commit object)"; return; }
+  s=$(jq -r '.object.sha' <<<"$out")
+  [[ $s =~ $HEX40 ]] || { no "4b: cannot read the base branch tip (the answer is not a commit id)"; return; }
+  [[ $s == "$base" ]] \
+    || { no "4b: the base branch tip $s is not the event's base $base (the base moved since the pull request was last synced): the merge brings code the proof never saw"; return; }
 
   out=$(gh api "repos/$repo/commits/$merge" 2>/dev/null) || { no "5: cannot read the merge commit $merge"; return; }
   jq -e '(.parents | type) == "array"' <<<"$out" >/dev/null 2>&1 || { no "5: the merge commit answer has no parents list"; return; }

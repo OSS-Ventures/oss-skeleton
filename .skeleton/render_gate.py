@@ -529,6 +529,9 @@ def harness_head_lines(config):
     head = _job_head(config, SKIP_HARNESS_OUTPUT, decide_rendered(config))
     if config["gate"][SKIP_TESTED_TREE]:
         head += ("outputs:", "  tree: ${{ steps.tree.outputs.tree }}", "  full: ${{ steps.full.outputs.full }}")
+        if config["gate"][ROUTE_HARNESS] and not config["gate"][SKIP_MAKE_ALL_JOB]:
+            # What the router decided, for the recorder: a cut harness (none, docs) still leaves a `-route` record.
+            head += ("  scope: ${{ steps.route.outputs.scope }}",)
     return head
 
 

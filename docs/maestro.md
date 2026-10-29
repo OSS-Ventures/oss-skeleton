@@ -138,7 +138,8 @@ behaviour, not a setting to copy:
   is stricter: a behaviour lot or a bug-fix lot still names its cases there
   (`AGENTS.md` § TDD), and only a mechanical or docs-only lot may omit it,
   unless it changes untested code, which owes a characterization test. An
-  epic body with an exact `## Reproduction` that has content is refused: it
+  epic body with a Reproduction heading (`##` to `####`, any case) that has
+  content is refused: it
   belongs on the lot that fixes the bug.
 - **The body is frozen when `maestro:go` lands**, so an edit during the run is
   never read. `/specify` edits through `.github/scripts/issue-edit`, which

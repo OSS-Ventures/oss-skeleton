@@ -37,7 +37,7 @@ taken:
   `workflows.test.sh` refuses `!cancelled()` and a missing `always()`.
 - **The verdict classifies with the event's base commit** (`base.sha` as
   `VERDICT_BASE_SHA`, and the checkout of its scripts), never the moving default
-  branch: a merge between the event and the checkout would make a verdict about a
+  branch (condition 4b, amended below, also requires the event base to equal the live tip): a merge between the event and the checkout would make a verdict about a
   base the pull request was not tested against.
 - **The attester's right to write is `.permission`**, `admin` or `write`, never
   `role_name`: a custom role can carry any name.
@@ -85,6 +85,58 @@ a CI run of the harness:
   then stand for CI's amd64 one, and this follow-up narrows it to `app`.
   A tree only an attestation proved keeps its CI harness run on the push, so the
   attestation still saves the pull request's own run and nothing more.
+
+## Amended 2026-10-28: a cut harness leaves a `-route` record
+
+Found by reading one pull request's runs on a project with `route_harness` and
+`skip_tested_tree` both on: the router cut the pull request to scope `none`, the
+`harness` job ran only the router (about 6 seconds), `harness.outputs.full` stayed
+empty, so the recorder was skipped, and the push of that very tree ran `make all`
+in full (about 7 minutes) although the pull request's own `make all` had just
+proved that exact tree. Until then a harness cut by `route_harness` left no
+record at all (the rule of `docs/sync.md` § Skipping a tree already tested on
+main), which was safe but paid the most expensive job twice
+for every docs-only or no-input change.
+
+- **What changed.** The `harness` job exposes the router's `scope` as an output
+  (only with `route_harness`, `skip_tested_tree` and the `make all` job on; no byte changes otherwise). The recorder also fires
+  when the harness succeeded, `scope` is exactly `none` or `docs`, `action pins` and
+  `make all` (every leg) succeeded and, beside a proof switch, `decide` succeeded and
+  said `gated` exactly `false`. It writes `gate-tested-<tree>-a1-route`; `a0` is
+  never written with `-route` (the condition is not rendered with
+  `skip_make_all_job`, and the script refuses it). `tested-tree` accepts
+  `-(ci|app|route)`; `-attest` stays refused.
+- **What it skips: `make all` alone.** A `-a1-route` record sets
+  `skip_make_all=true` and never `skip=true`. The harness proved nothing on that
+  pull request (the router chose not to run it), so the push still runs the harness
+  and `action pins`, where the router decides again in seconds. The record is a
+  proof of `make all` only, and a `-a0-route` record skips nothing.
+- **Why it is not trusting a harness that never ran.** The only claim recorded is
+  the one that was measured: `make all` green on this tree, on CI's runner. The
+  scope is read from the harness job's output, never from the pull request, compared
+  to exactly `none` or `docs` (empty or junk records nothing), and C1 to C5 are
+  unchanged, so one live artifact still decides.
+- **What it costs.** A tree that lands after a cut harness has its harness
+  (router only) and pins run on the push rather than skipped: seconds, where the
+  skip of `make all` is the saving.
+
+## Amended 2026-10-28: the base must be the live tip
+
+Found live on a project: the base branch had moved 22 minutes before the pull
+request was marked ready, the head was not a descendant of the new tip, yet
+`gate-verdict` printed `gated by app` and a tree record was written for the
+head's tree. Cause: `github.event.pull_request.base.sha` on a `ready_for_review`
+event is the base as of the last sync, and the test merge commit can be stale
+too, so condition 5 (first parent equals the event's base) and the compare's
+`behind_by 0` both agreed with a stale base. The proof never saw head plus the
+current base, and the backend tests were skipped behind it.
+
+Condition 4b now reads the base branch's current tip (`git/ref/heads/<base>`)
+and refuses unless it equals `VERDICT_BASE_SHA`; an unreadable answer is a
+refusal. It sits before the sources, so the app and the attestation are both
+covered, and the workflows are unchanged (the check is in the script). Cost: a
+pull request whose base moved between its last sync and ready runs the full
+gate, which is correct.
 
 ## Why this shape
 

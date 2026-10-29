@@ -47,7 +47,7 @@
   {
     "code": "epic_reproduction_near_miss",
     "admission_only": true,
-    "summary": "epic refusal: a reproduction heading that is not exactly `## Reproduction`"
+    "summary": "epic refusal: a reproduction heading Maestro cannot read (the text names what it found)"
   },
   {
     "code": "epic_subissues_unreadable",
@@ -182,7 +182,7 @@
   {
     "code": "lot_reproduction_near_miss",
     "admission_only": false,
-    "summary": "lot skip: a reproduction heading that is not exactly `## Reproduction`"
+    "summary": "lot skip: a reproduction heading Maestro cannot read (the text names what it found)"
   },
   {
     "code": "owns_grammar",
@@ -237,7 +237,7 @@
   {
     "code": "reproduction_near_miss",
     "admission_only": false,
-    "summary": "refusal or strand: a reproduction heading that is not exactly `## Reproduction`"
+    "summary": "refusal or strand: a reproduction heading Maestro cannot read (the text names what it found)"
   },
   {
     "code": "snapshot_no_base",

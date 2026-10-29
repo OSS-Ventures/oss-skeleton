@@ -698,7 +698,9 @@ check "…and exits 0" eq "$RC" 0
 # a body is its job.
 shipped_checker() {  # <root>: skip in a project, else pass or refused for the body "x"
     bash "$HERE/is-skeleton" "$1" || { echo skip; return; }
-    if printf x | sh "$1/.skeleton/project-spec-check" --issue 1 --ref abc >/dev/null 2>&1; then echo pass; else echo refused; fi
+    # A here-string, not a pipe: the checker may exit without reading its input, and under pipefail a printf
+    # that loses that race dies of SIGPIPE and turns a pass into `refused` (seen once on a loaded CI runner).
+    if sh "$1/.skeleton/project-spec-check" --issue 1 --ref abc >/dev/null 2>&1 <<<x; then echo pass; else echo refused; fi
 }
 verdict=$(shipped_checker "$HERE/../..")
 if [ "$verdict" = skip ]; then echo "  skip the checker the skeleton ships: this tree's .skeleton/project-spec-check is the project's own"
