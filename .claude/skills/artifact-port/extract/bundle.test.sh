@@ -256,5 +256,16 @@ check "extract: the single file is intact" grep -q "solo bytes" "$TMP/b/solo.htm
 rm -f "$TMP/sout/u.json.tmp"
 check "extract: a single file with a plain --out reaches the collector (must remain allowed)" test "$(ex "$TMP/b/solo.html" --out "$TMP/sout/u.json")" = 4
 
+# --timeout is passed through to collect.mjs (the watchdog), and a bad value is the collector's usage error
+mkdir -p "$TMP/binargs"
+printf '#!/bin/sh\ncase "$1" in *bundle.mjs) exit 0 ;; esac\necho "$@" >"%s/collect-args"\nexit 4\n' "$TMP" >"$TMP/binargs/node"; chmod +x "$TMP/binargs/node"
+fresh; put solo.html 'solo'; rm -f "$TMP/collect-args"
+rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" --timeout 77 >/dev/null 2>&1 || rc=$?
+check "extract: --timeout 77 reaches collect.mjs" grep -q -- "--timeout 77" "$TMP/collect-args"
+rm -f "$TMP/collect-args"
+rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" >/dev/null 2>&1 || rc=$?
+check "extract: without --timeout none is passed (the collector's default of 600 s applies)" bash -c '! grep -q -- "--timeout" "$0"' "$TMP/collect-args"
+check "extract: --timeout needs a value" test "$(ex_real "$TMP/b/solo.html" --out "$TMP/to.json" --timeout)" = 2
+
 echo "bundle.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

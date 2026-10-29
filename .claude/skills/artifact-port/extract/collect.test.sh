@@ -84,7 +84,7 @@ def validate(raw):
     for rv in raw["reveals"]:
         need(all(k in rv for k in ("control", "path", "revealed")), "reveal shape")
     for u in raw["unexplored"]:
-        need(u["why"] in ("budget", "external-link", "submit", "input", "depth", "unreachable", "unsupported"), "why " + str(u))
+        need(u["why"] in ("budget", "deadline", "external-link", "submit", "input", "depth", "unreachable", "unsupported"), "why " + str(u))
     if raw["render"]["status"] == "ok":
         handled = {r["control"] for r in raw["reveals"]} | {u["control"] for u in raw["unexplored"]}
         def twin(n):
@@ -168,7 +168,7 @@ def golden(raw_path, golden_path, update):
     need(text == expected, "differs from " + golden_path)
 
 cmd, args = sys.argv[1], sys.argv[2:]
-raw = load(args[0]) if cmd not in ("golden", "units") else None
+raw = load(args[0]) if cmd not in ("golden", "units", "same") else None
 if cmd in ("validate", "jstabs", "static", "budget"):
     {"validate": validate, "jstabs": jstabs, "static": static, "budget": budget}[cmd](raw)
 elif cmd == "blocked":
@@ -200,6 +200,12 @@ elif cmd == "namedforms":
     need(not bad, "visible nameless <form> nodes %s: give the form an aria-label" % bad)
 elif cmd == "golden":
     golden(args[0], args[1], args[2] == "1")
+elif cmd == "same":
+    a, b = norm(load(args[0])), norm(load(args[1]))
+    if a != b:
+        import difflib
+        print("\n".join(list(difflib.unified_diff(a.splitlines(), b.splitlines(), "run1", "run2", lineterm="", n=1))[:40]))
+    need(a == b, "the two runs differ")
 PY
 
 # Preflight: a missing playwright or Chromium is exit 4, never a green.
@@ -307,8 +313,8 @@ probe obj100 "a deeply nested global is unreachable, not an internal error" \
   "rc == 0 and ('DATA' in raw['globals'] or 'DATA' in raw['data_unreachable']) and 'DEEP' in raw['data_unreachable']"
 probe nav105 "a navigation during the first render is a failed render" \
   "rc == 1 and raw['render']['status'] == 'failed' and raw['render']['reason']"
-probe faq60 "a page that never goes quiet (an endless animation) is captured as it stood: ok, capped, ready unknown, budget entries" \
-  "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is True and raw['render']['ready'] == 'unknown' and 'budget' in whys and any(n['own_text'] == 'FAQ' for n in nodes)" --timeout 30 --settle-deadline 1500
+probe faq60 "a page that never goes quiet (an endless animation) is captured as it stood: ok, capped, ready unknown, cut by the deadline" \
+  "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is True and raw['render']['ready'] == 'unknown' and 'deadline' in whys and 'budget' not in whys and raw['render']['deadline_cut'] is True and any(n['own_text'] == 'FAQ' for n in nodes)" --timeout 30 --settle-deadline 1500
 capped_units "$work/faq60.json" faq60
 probe faq60 "a never-idle page under a 10 s timeout: the soft deadline leaves room for the next path, the watchdog never fires" \
   "rc == 0 and raw['render']['status'] == 'ok' and raw['render'].get('reason') is None and raw['render']['settle']['capped'] is True" --timeout 10 --settle-deadline 1900
@@ -618,6 +624,40 @@ printf '<!doctype html><html><body><main><h1>a</h1><p>b</p><p>c</p></main><scrip
 collect "$work/poll.html" "$work/poll.json"; rc=$?
 check "a timer chain delays the settle at most the horizon, never caps it" chk expr "$work/poll.json" "rc == 0 and raw['render']['settle']['capped'] is False" "$rc"
 
+# the exploration with an injected counted clock: the machine's speed never decides which controls are clicked
+cat >"$work/clock.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const COST = 3; // what one settle may cost, in counted units
+const tree = () => [
+  { tag: "body", role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], parent: null, kind: null, state: "" },
+  ...Array.from({ length: 30 }, (_, k) => ({ tag: "button", role: "button", name: `B${k}`, own_text: `B${k}`, visible: true, interactive: true, bbox: [k, 0, 1, 1], parent: 0, kind: "candidate", loc: { k }, state: "" })),
+];
+// step = units one click advances the fake clock; the deadline is in the same units.
+async function run(step, deadline, maxClicks = 150) {
+  let now = 0;
+  const out = await explore({
+    registry: createRegistry(), nodes: tree(), clickDepth: 2, maxClicks, documentListener: false,
+    expired: (settles) => now + settles * COST > deadline,
+    clickFrom: async () => { now += step; return { nodes: tree() }; },
+  });
+  return { shape: JSON.stringify([out.reveals, out.unexplored, out.clicks]), out };
+}
+const fast = await run(1, 1e9);
+const slow = await run(3, 1e9);
+if (fast.shape !== slow.shape) fail("with a far deadline a slow clock changed the explored set");
+if (fast.out.clicks !== 30 || fast.out.deadlineCut) fail("far deadline: every control clicked, no deadline cut");
+const cutSlow = await run(3, 60);
+const cutFast = await run(1, 60);
+if (cutSlow.out.deadlineCut !== true) fail("the slow clock crossed the deadline: deadlineCut must be true");
+if (!cutSlow.out.unexplored.some((u) => u.why === "deadline") || cutSlow.out.unexplored.some((u) => u.why === "budget")) fail("a deadline cut is why deadline, never budget");
+if (cutFast.out.deadlineCut || cutFast.out.clicks !== 30) fail("the fast clock never crossed the deadline: nothing cut");
+const capped = await run(1, 1e9, 5);
+if (capped.out.deadlineCut || !capped.out.unexplored.some((u) => u.why === "budget") || capped.out.unexplored.some((u) => u.why === "deadline")) fail("max-clicks gives budget and no deadline cut");
+JS
+node "$work/clock.mjs" "$here" >"$work/clock.out" 2>&1 && ok "explore: a far deadline gives one explored set for any clock speed; a crossed deadline is why deadline + deadlineCut; max-clicks stays budget" \
+  || { cat "$work/clock.out"; bad "explore with an injected counted clock"; }
+
 # modules reached only through static imports: their bindings are listed too, a cycle ends, a quiet one lists nothing
 bundle_copy rt-imports imports
 bprobe imports "an entry module that only imports: dependencies' names (two levels, a cycle) are data_unreachable, a quiet module none" \
@@ -663,6 +703,23 @@ probe marker-click "a click inserts a dc-import in a replay page: ready unknown,
   "rc == 0 and raw['render']['ready'] == 'unknown' and raw['render']['settle']['capped'] is False"
 probe static "a page with no marker anywhere stays ready true (must remain allowed)" \
   "rc == 0 and raw['render']['ready'] is True"
+
+# the wall clock never decides the explored set: two runs, the second CPU-starved, are identical when max-clicks binds
+ncpu=$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) | head -1)
+collect "$fx/deadline-ties.html" "$work/dt1.json" --max-clicks 20 --timeout 300; rc1=$?
+busy=(); for _ in $(seq 1 $(( (ncpu * 12 + 9) / 10 ))); do ( while :; do :; done ) & busy+=($!); done
+collect "$fx/deadline-ties.html" "$work/dt2.json" --max-clicks 20 --timeout 300; rc2=$?
+kill "${busy[@]}" 2>/dev/null; wait "${busy[@]}" 2>/dev/null
+[ "$rc1" = 0 ] && [ "$rc2" = 0 ] && ok "delegated-click page collects twice (the second under CPU starvation)" || bad "deadline-ties runs exit $rc1 and $rc2"
+check "two runs, one CPU-starved: the normalised raw files are identical" chk same "$work/dt1.json" "$work/dt2.json"
+check "max-clicks binds first: budget entries, no deadline cut" chk expr "$work/dt1.json" "raw['render']['clicks'] == 20 and 'budget' in whys and 'deadline' not in whys and 'deadline_cut' not in raw['render']" 0
+python3 -I "$here/units.py" "$work/dt1.json" --out "$work/dtu1.json" 2>/dev/null; python3 -I "$here/units.py" "$work/dt2.json" --out "$work/dtu2.json" 2>/dev/null
+# the units are identical but for render.settle.rounds, a count paced by the browser's frames
+check "the units of the two runs are identical (settle.rounds, a timing-paced count, aside)" python3 -I -c '
+import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:3])
+for d in (a, b): d["render"]["settle"]["rounds"] = 0
+sys.exit(0 if json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True) else 1)' "$work/dtu1.json" "$work/dtu2.json"
 
 # a settle that caps only after a click: the page was ready at first paint, yet the render is "unknown" and capped
 collect "$fx/click-cap.html" "$work/clickcap.json" --settle-deadline 600; rc=$?

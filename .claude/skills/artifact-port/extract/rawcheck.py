@@ -163,6 +163,8 @@ def check_head(raw):
     _check_fields(raw.get("source"), {"sha256": _is_str}, "source")
     _check_fields(raw.get("render"), {"status": lambda v: v in ("ok", "failed")}, "render")
     check_render_seam(raw["render"], check_bundle(raw["source"]))
+    if "deadline_cut" in raw["render"] and not _is_bool(raw["render"]["deadline_cut"]):
+        raise RawError("render: wrong type or value for deadline_cut")
     flag = raw["render"].get("document_click_listeners", False)
     if not _is_bool(flag):
         raise RawError("render: wrong type or value for document_click_listeners")

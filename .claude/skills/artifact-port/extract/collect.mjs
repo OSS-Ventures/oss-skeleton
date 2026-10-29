@@ -7,7 +7,7 @@
 // blocked and recorded, a watchdog that kills the process.
 //
 //   node collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport 1440x900]
-//     [--click-depth 2] [--max-clicks 150] [--timeout 120] [--settle-deadline 10000]
+//     [--click-depth 2] [--max-clicks 150] [--timeout 600] [--settle-deadline 10000]
 //     [--playwright <dir containing node_modules>]   default: ./node_modules only, no parent walk
 // Exit: 0 collected, 1 render failed, 2 usage or internal error, 4 dependency missing.
 import { execFileSync, spawn } from "node:child_process";
@@ -22,7 +22,7 @@ import { createSession, EGRESS_ARGS, FIXED_INSTANT, RANDOM_SEED, sha256 } from "
 
 const SELF = fileURLToPath(import.meta.url);
 const EXIT = { OK: 0, FAILED: 1, USAGE: 2, MISSING: 4 };
-const DEFAULTS = { viewport: "1440x900", clickDepth: 2, maxClicks: 150, timeout: 120, settleDeadline: 10000 };
+const DEFAULTS = { viewport: "1440x900", clickDepth: 2, maxClicks: 150, timeout: 600, settleDeadline: 10000 };
 const SNAPSHOT_FILE = "snapshot.json";
 const MIN_VISIBLE_NODES = 3;
 const SOFT_DEADLINE_SHARE = 0.75;
@@ -51,7 +51,7 @@ function parseArgs(argv) {
     if (arg.startsWith("--") || opts.artifact !== null) throw new UsageError(`unexpected argument ${arg}`);
     opts.artifact = arg;
   }
-  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--settle-deadline MS (per settle, default 10000)] [--playwright <dir containing node_modules; default ./node_modules only>]");
+  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S (watchdog, default 600; 75% of it is the click exploration's emergency stop)] [--settle-deadline MS (per settle, default 10000)] [--playwright <dir containing node_modules; default ./node_modules only>]");
   if (!/^\d+x\d+$/.test(opts.viewport)) throw new UsageError("--viewport needs WIDTHxHEIGHT");
   if (opts.timeout < 1) throw new UsageError("--timeout needs at least 1 second");
   if (opts.settleDeadline < 1) throw new UsageError("--settle-deadline needs at least 1 millisecond");
@@ -279,7 +279,10 @@ async function explorePage({ session, first, nodes, opts, softDeadline, docClick
     expired: (settles) => Date.now() + settles * session.settleCostMs() > softDeadline, clickFrom: session.clickFrom, documentListener: docClick,
   });
   return {
-    render: { dom_unchanged: domUnchanged, document_click_listeners: docClick, clicks: explored.clicks },
+    render: {
+      dom_unchanged: domUnchanged, document_click_listeners: docClick, clicks: explored.clicks,
+      ...(explored.deadlineCut ? { deadline_cut: true } : {}),
+    },
     body: {
       nodes: registry.records, scripts: scriptEntries(scripts.scripts), globals: scripts.globals,
       data_unreachable: scripts.data_unreachable, reveals: explored.reveals, unexplored: explored.unexplored,

@@ -52,7 +52,7 @@ same rules (it never sees code 4).
   "globals": {"DATA": {"rows": [{"id": 1}]}},
   "data_unreachable": ["<name of a top-level constant the page defines but the collector could not read>"],
   "reveals": [{"control": 7, "path": [], "revealed": [12, 13]}],
-  "unexplored": [{"control": 9, "why": "budget | depth | unreachable | unsupported | external-link | submit | input"}]
+  "unexplored": [{"control": 9, "why": "budget | deadline | depth | unreachable | unsupported | external-link | submit | input"}]
 }
 ```
 
@@ -86,12 +86,21 @@ same rules (it never sees code 4).
   is interactive only because a framework registered its listener there, such as the
   app root) is not a control.
 - `unexplored` lists every control that was not clicked and why. `budget` means the
-  click or depth bound was hit; `unreachable` means a replayed click path could not
+  `--max-clicks` bound was hit, `depth` the depth bound; `deadline` means the wall-clock
+  soft deadline (75% of `--timeout`) skipped the control and the render carries
+  `deadline_cut: true`; `unreachable` means a replayed click path could not
   find its control or the click failed; `external-link`, `submit` and `input` are
   controls that are inventoried, never activated (`external-link` is a control whose
   activation navigates away from the file: the click may have been tried, the
   navigation is blocked and recorded, and the control keeps `navigates: true`). An unknown reason counts as
   `budget`: it makes coverage incomplete.
+- **`render.deadline_cut`** (optional boolean, `true` only when the soft deadline cut the
+  click exploration; refused when not a boolean). The default watchdog `--timeout` is 600 s
+  (`artifact-extract --timeout <seconds>` passes it to the collector), so `--max-clicks`
+  (150) normally binds first and the deadline is only an emergency stop. A deadline-cut run
+  is **not reproducible**: which controls were clicked depends on machine speed, so its
+  units must not be used for a spec. `units.py` adds a coverage note and never calls it
+  complete (exit 3).
 - `render` may carry more evidence than the fields above (`dialogs`, `popups`,
   `downloads`, `determinism`, `dom_unchanged`, `artifact_unchanged`, `clicks`): the
   units file copies `render` whole and a reader ignores keys it does not know.

@@ -536,6 +536,15 @@ expect_rc "a capped empty page (failed) exits 1" 1 units "$FX/hand-capped-failed
 check "capped failed writes no file" test ! -e "$TMP/capf.json"
 expect_rc "capped failed --check exits 1" 1 units --check "$FX/hand-capped-failed.raw.json"
 accepts capped-unknown-ok '.render.settle.capped = true | .render.ready = "unknown"'
+# a run cut by the wall-clock deadline is flagged, noted and never complete
+refuses deadline-cut-string '.render.deadline_cut = "yes"' deadline_cut
+accepts deadline-cut-false '.render.deadline_cut = false'
+mini "$TMP/dc.raw" "[$(btn 1 Go 10)]" '.render.deadline_cut = true | .unexplored = [{"control":1,"why":"deadline"}]'
+expect_rc "deadline_cut exits 3" 3 units "$TMP/dc.raw" --out "$TMP/dc.json"
+jqe "deadline_cut: the note says the result is not reproducible and blocks complete" "$TMP/dc.json" '(.coverage.complete|not) and ([.coverage.notes[]|select(test("wall-clock deadline") and test("not reproducible"))]|length) == 1 and ([.coverage.unexplored_controls[]|select(.why=="deadline")]|length) == 1'
+mini "$TMP/dc2.raw" "[$(btn 1 Go 10)]" '.render.deadline_cut = false | .unexplored = []'
+expect_rc "deadline_cut false stays complete (must remain allowed)" 0 units "$TMP/dc2.raw" --out "$TMP/dc2.json"
+jqe "no deadline note when not cut" "$TMP/dc2.json" '.coverage.notes == []'
 mini "$TMP/ready-ok.raw" "[]"
 expect_rc "ready true and nothing unserved stays complete" 0 units "$TMP/ready-ok.raw" --out "$TMP/ready-ok.json"
 jqe "no note when ready true" "$TMP/ready-ok.json" '.coverage.notes == []'

@@ -22,9 +22,11 @@ from unitparts import (chart_extra, control_extra, data_units, fingerprint,  # n
 
 UNITS_SCHEMA = "artifact-units/0"
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INCOMPLETE = 0, 1, 2, 3
-# Any other reason (budget, depth, unreachable, one not yet known) blocks `complete`.
+# Any other reason (budget, deadline, depth, unreachable, one not yet known) blocks `complete`.
 DOCUMENT_LISTENER_NOTE = ("document- or root-level click listener: its handlers cannot be enumerated, "
                           "so content they reveal may be missing")
+DEADLINE_NOTE = ("the click exploration was cut by the wall-clock deadline: the result depends on "
+                 "machine speed and is not reproducible")
 CAPPED_NOTE = "the page never stabilised before the settle deadline: captured as it stood"
 UNKNOWN_READY_NOTE = ('render.ready is "unknown": no positive check for a known runtime passed, '
                       "so the page may not have been rendered by its runtime")
@@ -276,10 +278,13 @@ def render_notes(render):
     capped = (render.get("settle") or {}).get("capped") is True
     if capped:
         notes.append(CAPPED_NOTE)
+    deadline_cut = render.get("deadline_cut") is True
+    if deadline_cut:
+        notes.append(DEADLINE_NOTE)
     unserved = render.get("unserved") or []
     if unserved:
         notes.append("paths of the artifact origin answered 404 and never served: " + ", ".join(unserved))
-    return notes, unknown or capped or bool(unserved)
+    return notes, unknown or capped or deadline_cut or bool(unserved)
 
 
 def build_coverage(m, owners, covered, rolled, unassigned, ids, ties, unread=False):
