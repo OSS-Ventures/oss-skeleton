@@ -50,8 +50,27 @@ check "…and not a run that reports a single-family review (must remain refused
     bash -c 'tr "\n" " " < "$1" | grep -q "reports a single-family review"' _ "$SKILL"
 check "…the skeleton does not read the bot's configuration to check the claim" \
     bash -c 'tr "\n" " " < "$1" | grep -q "does not read the bot.s configuration"' _ "$SKILL"
+# `## Autonomous agent` is a stub (`Off in this project: …`) when the maestro module is off: the section
+# carries no rule there, so it points at nothing. Any other state of the section must name the field.
+bot_section_points_at_field() {  # <AGENTS.md>: 0 when the section is a stub, or points at the field and no longer names the bot
+    local a f; a=$(awk '/^## Autonomous agent$/ {f=1; next} f && /^## / {exit} f' "$1")
+    grep -q "^Off in this project:" <<<"$a" && return 0
+    f=$(awk '/^### Before a bot pull request merges$/ {f=1; next} f && /^##/ {exit} f' "$1")
+    grep -q "Full-review doors" <<<"$f" && ! grep -q Maestro <<<"$f"
+}
+STUB_DIR=$(mktemp -d); trap 'rm -f "$REFS"; rm -rf "$STUB_DIR"' EXIT
+refused() { ! "$@"; }
+printf '## Autonomous agent\nOff in this project: module `maestro` is deselected.\n## Next\n' > "$STUB_DIR/off.md"
+printf '## Autonomous agent\n### Before a bot pull request merges\n- merging is the human'"'"'s\n## Next\n' > "$STUB_DIR/no-pointer.md"
+printf '## Autonomous agent\n### Before a bot pull request merges\n- see Full-review doors\n## Next\n' > "$STUB_DIR/pointer.md"
 check "AGENTS.md § Before a bot pull request merges points at the field, and no longer names the bot" \
-    bash -c 'f=$(awk "/^### Before a bot pull request merges\$/ {f=1; next} f && /^##/ {exit} f" "$1"); grep -q "Full-review doors" <<<"$f" && ! grep -q Maestro <<<"$f"' _ "$ROOT/AGENTS.md"
+    bot_section_points_at_field "$ROOT/AGENTS.md"
+check "…a project with maestro off renders the section as a stub, which is not a failure (must remain allowed)" \
+    bot_section_points_at_field "$STUB_DIR/off.md"
+check "…a section that is on and never points at the field is refused" \
+    refused bot_section_points_at_field "$STUB_DIR/no-pointer.md"
+check "…a section that is on and points at the field is accepted" \
+    bot_section_points_at_field "$STUB_DIR/pointer.md"
 check "…a row under both offer: and run: is an offer, and the field's own contradiction is reported" \
     bash -c 'tr "\n" " " < "$1" | grep -q "treated as an offer, and the report says the field contradicts itself"' _ "$SKILL"
 check "…the rows made offers are offers for a bot pull request too" \
@@ -70,7 +89,7 @@ project_field_checks() {  # <root>
         bash -c 'grep -q "^- \*\*Full-review doors\*\*" "$1"' _ "$1/AGENTS.md"
 }
 project_field_checks "$ROOT"
-FIELDLESS=$(mktemp -d); trap 'rm -f "$REFS"; rm -rf "$FIELDLESS"' EXIT
+FIELDLESS=$(mktemp -d); trap 'rm -f "$REFS"; rm -rf "$FIELDLESS" "$STUB_DIR"' EXIT
 git -C "$FIELDLESS" init -q && printf '# AGENTS.md\n\n## Project\n\n- **Stack**: Go\n' > "$FIELDLESS/AGENTS.md"
 out=$(project_field_checks "$FIELDLESS")
 check "a project that deleted the field is skipped, never failed" bash -c 'grep -q "^  skip" <<<"$1" && ! grep -q FAIL <<<"$1"' _ "$out"
