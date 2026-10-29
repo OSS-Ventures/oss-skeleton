@@ -217,7 +217,7 @@ through `.skeleton/sync`.
 
 `make harness` runs `docs-check`, which holds three byte budgets, because Codex
 reads only the first 32 768 bytes of the root `AGENTS.md` and drops the rest
-silently (§ Loader matrix). `BLOCK_MAX` (24 000) bounds the skeleton block
+silently (§ Loader matrix). `BLOCK_MAX` (22 000) bounds the skeleton block
 composed with every module on: in the skeleton's source `docs-check` composes it
 through `.skeleton/agents-block compose`, and a compose failure fails the check
 closed; in a composed tree it measures the block as it stands. `OUTSIDE_MAX`
@@ -228,6 +228,29 @@ section links. A project that cannot fit yet takes a signed derogation in
 `.skeleton/project.json`, which raises `OUTSIDE_MAX` and `ROOT_MAX`, never
 `BLOCK_MAX`, and is named in every message that uses it (`docs/sync.md`
 § Raising the `AGENTS.md` ceilings).
+
+`docs-check` also sizes what each agent reads beyond the root file
+(`.claude/bin/instruction-sizes.py`): Codex's one byte budget along the chain
+root to directory, on-demand files (path rules, nested `CLAUDE.md` and
+`AGENTS.md`, with `@imports`) over 40 000 characters or 200 lines, and a nested
+`AGENTS.md` no sibling `CLAUDE.md` imports. **These block by default**: each
+finding is a `FAIL`. `INSTRUCTION_CHECKS_ENFORCE=0`, a constant in `docs-check`
+edited only in a scratch copy for a run of your own, turns them into `WARN`
+lines, but `docs-check` is skeleton-owned, so a project cannot hold
+that value in its own copy, and the signed `docs_check` derogation above does
+not cover these checks (it raises `OUTSIDE_MAX` and `ROOT_MAX` only): trim the
+file or the import instead, or, where the Codex chain legitimately needs more,
+raise `project_doc_max_bytes` in the project's own seeded `.codex/config.toml`
+(that is the value Codex reads, and the chain check follows it).
+
+The size checks leave out two sets of directories. `node_modules`, `vendor`, `.venv` and
+`.git` are skipped at any depth, and `worktrees`, `build`, `dist` and `target`
+only as the first path segment (so `tools/build/` is checked); neither set
+applies under `.claude/` or `.codex/`. A third-party tree under another name,
+such as `third_party/` or `external/`, is not skipped: untrack or ignore it. The
+pointer and path checks of `docs-check` (items 1 to 4: referenced files, dangling pointers, documented scripts, rule markers) still read a tracked
+vendored instruction file, which the skip lists above do not reach: untrack or
+ignore such a tree too.
 
 `AGENTS.md` is a cross-tool
 convention — [agents.md](https://agents.md) lists Codex, Cursor, Gemini CLI,

@@ -2,8 +2,8 @@
 
     python3 -I instruction-sizes.py <repo root> <warn|report> <Codex bytes, or - to read the config>
 
-`warn` prints one line per finding (docs-check turns each into a WARN, or a FAIL
-under INSTRUCTION_CHECKS_ENFORCE=1); `report` prints the numbers behind them.
+`warn` prints one line per finding (docs-check turns each into a FAIL, or a WARN
+under INSTRUCTION_CHECKS_ENFORCE=0); `report` prints the numbers behind them.
 Reading never raises: a file or a git call that fails is itself a finding.
 
   chain      Codex reads one file per directory, root -> directory, under one
@@ -20,8 +20,22 @@ import sys
 
 ON_DEMAND_CHARS, ON_DEMAND_LINES, IMPORT_HOPS = 40000, 200, 4
 CODEX_DEFAULT = 32768  # Codex's default project_doc_max_bytes
-SKIP_DIRS = {"node_modules", "worktrees", ".git"}
-SPECIAL_DIRS = {".claude", ".codex"}  # their AGENTS.md is not a subtree instruction file
+# Directories the project did not write, skipped in the git listing and in the walk alike (a tracked
+# vendor/ carries other projects' instruction files, and a tracked tree cannot be ignored). Third-party
+# wherever they sit:
+ANY_DEPTH = {"node_modules", "vendor", ".venv", ".git"}
+# Build outputs and worktrees, skipped only as the first path segment (tools/build/ is the project's own):
+ROOT_ONLY = {"worktrees", "build", "dist", "target"}
+# Never skipped under these first segments: the project's own agent configuration.
+NEVER_SKIPPED_UNDER = {".claude", ".codex"}
+
+
+def skipped_dirs(dirs):
+    """Whether a file under these directory segments (relative to the root) is left out of every size check."""
+    if dirs and dirs[0] in NEVER_SKIPPED_UNDER:
+        return False
+    return bool(ANY_DEPTH.intersection(dirs)) or bool(dirs and dirs[0] in ROOT_ONLY)
+SPECIAL_DIRS = NEVER_SKIPPED_UNDER  # their AGENTS.md is not a subtree instruction file
 CODEX_NAMES = ["AGENTS.override.md", "AGENTS.md"]
 FIXED_NAMES = {"AGENTS.md", "AGENTS.override.md", "CLAUDE.md"}
 IMPORT_RE = re.compile(r"(?:^|(?<=\s))@([^\s`]+)")
@@ -89,21 +103,21 @@ def git_files():
 
 
 def walked_files():
-    """Without git: every file, pruned the way docs-check's find prunes, and a directory it cannot read is a problem."""
-    skip = SKIP_DIRS | {"vendor", ".venv", "dist", "build", "target"}
+    """Without git: every file, skipping ANY_DEPTH names at any depth, ROOT_ONLY names at the root and nothing under .claude/ or .codex/, and a directory it cannot read is a problem."""
     def refused(err):
         problem(err.filename, "unreadable %s: %s" % (os.path.relpath(err.filename, root), err.strerror))
     for here, dirs, files in os.walk(root, onerror=refused):
-        dirs[:] = sorted(d for d in dirs if d not in skip)
+        here_parts = [] if here == root else os.path.relpath(here, root).split(os.sep)
+        dirs[:] = sorted(d for d in dirs if not skipped_dirs(here_parts + [d]))
         for name in sorted(files):
             yield os.path.relpath(os.path.join(here, name), root)
 
 
 def instruction_files(fallbacks):
-    """The candidate files of the project: one derivation, git's when it can give it, never inside worktrees/."""
+    """The candidate files of the project: one derivation, git's when it can give it, never inside a skipped directory."""
     listed = git_files()
     found = listed if listed is not None else walked_files()
-    return [p for p in found if p.split("/")[0] != "worktrees" and is_candidate(p, fallbacks)
+    return [p for p in found if not skipped_dirs(p.split("/")[:-1]) and is_candidate(p, fallbacks)
             and os.path.lexists(os.path.join(root, p))]
 
 
