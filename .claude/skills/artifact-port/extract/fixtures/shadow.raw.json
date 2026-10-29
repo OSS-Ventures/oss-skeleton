@@ -1,1 +1,155 @@
-{"schema":"artifact-raw/0","source":{"sha256":"dd6d85b21c55ec2f57fef11a73fe37c0bab4f5ead64c34ef020beecaf4470292"},"render":{"viewport":"1440x900","playwright":"1.59.1","chromium":"147.0.7727.15","status":"ok","console_errors":[],"blocked_requests":[],"dialogs":[],"popups":[],"downloads":[],"determinism":{"clock":"playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time","random_seed":1,"timezone":"UTC","locale":"en-US","reduced_motion":true},"dom_unchanged":true,"artifact_unchanged":true,"clicks":1},"nodes":[{"i":0,"parent":null,"tag":"body","role":"","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":1,"parent":0,"tag":"main","role":"main","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":2,"parent":1,"tag":"h1","role":"heading","name":"Title","own_text":"Title","visible":true,"interactive":false,"state_path":[]},{"i":3,"parent":1,"tag":"p","role":"paragraph","name":"","own_text":"one","visible":true,"interactive":false,"state_path":[]},{"i":4,"parent":1,"tag":"x-card","role":"","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":5,"parent":4,"tag":"p","role":"paragraph","name":"","own_text":"Revenue 9999 EUR","visible":true,"interactive":false,"state_path":[]},{"i":6,"parent":4,"tag":"button","role":"button","name":"Delete","own_text":"Delete","visible":true,"interactive":true,"state_path":[]},{"i":7,"parent":1,"tag":"x-sealed","role":"shadow-host-unreadable","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]}],"scripts":[{"index":0,"kind":"classic","sha256":"67bde4213242767e259096e90e4119445a426e5c97f9075b28f2e94fb33e46aa"}],"globals":{},"data_unreachable":[],"reveals":[{"control":6,"path":[],"revealed":[]}],"unexplored":[]}
+{
+  "data_unreachable": [],
+  "globals": {},
+  "nodes": [
+    {
+      "i": 0,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": null,
+      "role": "",
+      "state_path": [],
+      "tag": "body",
+      "visible": true
+    },
+    {
+      "i": 1,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 0,
+      "role": "main",
+      "state_path": [],
+      "tag": "main",
+      "visible": true
+    },
+    {
+      "i": 2,
+      "interactive": false,
+      "name": "Title",
+      "own_text": "Title",
+      "parent": 1,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h1",
+      "visible": true
+    },
+    {
+      "i": 3,
+      "interactive": false,
+      "name": "",
+      "own_text": "one",
+      "parent": 1,
+      "role": "paragraph",
+      "state_path": [],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 4,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 1,
+      "role": "",
+      "state_path": [],
+      "tag": "x-card",
+      "visible": true
+    },
+    {
+      "i": 5,
+      "interactive": false,
+      "name": "",
+      "own_text": "Revenue 9999 EUR",
+      "parent": 4,
+      "role": "paragraph",
+      "state_path": [],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 6,
+      "interactive": true,
+      "name": "Delete",
+      "own_text": "Delete",
+      "parent": 4,
+      "role": "button",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 7,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 1,
+      "role": "shadow-host-unreadable",
+      "state_path": [],
+      "tag": "x-sealed",
+      "visible": true
+    }
+  ],
+  "render": {
+    "artifact_unchanged": true,
+    "blocked_requests": [],
+    "clicks": 1,
+    "determinism": {
+      "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
+      "locale": "en-US",
+      "random_seed": 1,
+      "reduced_motion": true,
+      "timezone": "UTC"
+    },
+    "dialogs": [],
+    "document_click_listeners": false,
+    "dom_unchanged": true,
+    "downloads": [],
+    "mode": "render",
+    "origin": "https://artifact.invalid",
+    "popups": [],
+    "ready": true,
+    "served": [
+      "/artifact.html"
+    ],
+    "settle": {
+      "capped": false,
+      "deadline_ms": 10000,
+      "rounds": 0
+    },
+    "status": "ok",
+    "unserved": [],
+    "viewport": "1440x900"
+  },
+  "reveals": [
+    {
+      "control": 6,
+      "path": [],
+      "revealed": []
+    }
+  ],
+  "schema": "artifact-raw/0",
+  "scripts": [
+    {
+      "index": 0,
+      "kind": "classic",
+      "sha256": "67bde4213242767e259096e90e4119445a426e5c97f9075b28f2e94fb33e46aa"
+    }
+  ],
+  "source": {
+    "bundle": {
+      "entry": "/artifact.html",
+      "files": [
+        {
+          "bytes": 493,
+          "path": "/artifact.html",
+          "sha256": "dd6d85b21c55ec2f57fef11a73fe37c0bab4f5ead64c34ef020beecaf4470292"
+        }
+      ],
+      "sha256": "e7312c1b811a6c96cdff79e355fb839bdf29e81b941afdfd3dacfa89f20597bf"
+    },
+    "sha256": "dd6d85b21c55ec2f57fef11a73fe37c0bab4f5ead64c34ef020beecaf4470292"
+  },
+  "unexplored": []
+}

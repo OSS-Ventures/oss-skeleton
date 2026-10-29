@@ -1,0 +1,7 @@
+<section aria-label="Salle {{salle}}">
+  <h2>Salle {{salle}}</h2>
+  <sc-if test="comp=='seg'"><p>Segment view for {{salle}}</p></sc-if>
+  <sc-if test="comp=='all'"><p>All tickets of another scope</p></sc-if>
+  <button type="button" data-toggle>Details</button>
+  <div hidden data-panel><p>Panel for {{salle}}</p></div>
+</section>

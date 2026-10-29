@@ -21,13 +21,36 @@
     "blocked_requests": [],
     "chromium": "131.0",
     "console_errors": [],
+    "mode": "render",
+    "origin": "https://artifact.invalid",
     "playwright": "1.50.0",
+    "ready": true,
     "reason": "",
+    "served": [
+      "/artifact.html"
+    ],
+    "settle": {
+      "capped": false,
+      "deadline_ms": 10000,
+      "rounds": 3
+    },
     "status": "ok",
+    "unserved": [],
     "viewport": "1440x900"
   },
   "schema": "artifact-units/0",
   "source": {
+    "bundle": {
+      "entry": "/artifact.html",
+      "files": [
+        {
+          "bytes": 2048,
+          "path": "/artifact.html",
+          "sha256": "abababababababababababababababababababababababababababababababab"
+        }
+      ],
+      "sha256": "2d0a95ff145c75a18a7194e0874c4ca95945ee7e39a62a4bc4cb22676f982612"
+    },
     "sha256": "abababababababababababababababababababababababababababababababab"
   },
   "units": [

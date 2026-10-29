@@ -18,8 +18,8 @@ Both schemas are **unstable until a real artifact has been run through them**
 | ---- | ------- |
 | 0 | units written, coverage complete |
 | 3 | units written, coverage **incomplete** (`coverage.complete` false): something visible, interactive or data-bearing is unassigned, a control was not explored, or a data constant is unreachable |
-| 1 | the render failed (empty `#root`, an uncaught error before first paint, the watchdog fired): no units |
-| 2 | usage error or an internal error |
+| 1 | the render failed (empty `#root`, an uncaught error before first paint, the watchdog fired, a script, module or stylesheet of the artifact's own origin missing from the bundle or failing to load): no units |
+| 2 | usage error, an internal error, or a bundle refused at intake (`BundleError`: a file not listed, a symlink or special file, a dot segment, a name starting with `.`, a path outside the root, a limit exceeded, an output overlapping a bundle file) |
 | 4 | a dependency is missing (no `node`, no `playwright`, no Chromium): nothing ran |
 
 A caller never reads "exit 4" as green. `units.py` alone exits 0, 3, 1 or 2 by the
@@ -30,8 +30,15 @@ same rules (it never sees code 4).
 ```json
 {
   "schema": "artifact-raw/0",
-  "source": {"sha256": "<hex of the artifact file as read>"},
+  "source": {
+    "sha256": "<hex of the entry file as read>",
+    "bundle": {"sha256": "<hex over the sorted lines key NUL filesha>", "entry": "/artifact.html",
+               "files": [{"path": "/artifact.html", "sha256": "<hex>", "bytes": 12345}]}
+  },
   "render": {
+    "origin": "https://artifact.invalid", "mode": "render",
+    "served": ["/artifact.html"], "unserved": [],
+    "ready": "unknown", "settle": {"rounds": 3, "deadline_ms": 10000, "capped": false},
     "viewport": "1440x900", "playwright": "1.x.y", "chromium": "<version>",
     "status": "ok | failed", "reason": "<why, when failed>",
     "console_errors": ["…"], "blocked_requests": ["http://…"]
@@ -88,6 +95,96 @@ same rules (it never sees code 4).
 - `render` may carry more evidence than the fields above (`dialogs`, `popups`,
   `downloads`, `determinism`, `dom_unchanged`, `artifact_unchanged`, `clicks`): the
   units file copies `render` whole and a reader ignores keys it does not know.
+
+## The bundle seam (`artifact-raw/0`, additive)
+
+An artifact is always a **bundle**: a directory plus a `bundle.json` listing the
+files to serve (`{"entry": "<path>", "files": ["<path>", ...]}`, paths relative to
+the root, POSIX, no leading `./`). A single HTML file is a one-file bundle keyed
+`/artifact.html`; its directory is never served. The pin step writes `bundle.json`;
+**the list is the authorisation**: nothing else in the directory is read.
+
+`bundle.mjs` exports `readBundle(dir)` returning
+`{origin, entryKey, files: Map<key, {body: Buffer, type, sha256}>, sha256}` and
+throws `BundleError` (exit 2) for: an entry or file not in `files`, a symlink, a
+special file, a hard link whose other name is outside the list, a name starting
+with `.`, a path with a dot segment or outside the root, a duplicate canonical key,
+more than 256 files, a file over 8 MiB, a total over 32 MiB. The supervisor reads
+each file once, hashes the bytes it captured, and hands those bytes to the worker:
+the worker never reopens a live file. `--raw`, `--out` and the `<out>.tmp` file may
+not overlap a bundle file or an alias of one, nor sit inside the bundle root.
+
+Named residual: the intake opens each file with `O_NOFOLLOW`, which protects only the
+last path component, so a local actor that rewrites an intermediate directory of the
+bundle while the intake runs could redirect a read. It needs write access to the bundle
+during intake.
+
+`bundle.json` is never served, but `--raw`/`--out` may not be it or an alias of it (symlink or
+hard link), like a listed file.
+
+A manifest key is the percent-encoded POSIX path with a leading `/`. A request is
+served only when its parsed origin is exactly `https://artifact.invalid` and its
+WHATWG-normalised pathname is an exact key (query and fragment ignored); any other
+path of that origin is answered 404 and listed in `render.unserved`; every other
+request is aborted and listed in `render.blocked_requests`. `favicon.ico` is the one
+404 that is not listed.
+
+- `source.sha256` stays the entry file's hash. `source.bundle.sha256` is the sha256
+  of the concatenation, over the keys sorted by code point, of `key`, a NUL byte, the file's sha256 (64 lowercase hex characters) and a newline (`\n`), UTF-8; `rawcheck.py` recomputes it from `source.bundle.files` and refuses a mismatch; extraction identity is
+  `(source.bundle.sha256, source.bundle.entry)`.
+- `render.served` is the sorted list of manifest keys that were fetched;
+  `render.unserved` is the sorted list of paths answered 404. `blocked_requests`
+  keeps only denied requests.
+- `render.mode` is `render` (JavaScript on, the default) or, in the template
+  issue, `template`.
+- `render.ready` is `"unknown"` whenever the document carries a known framework-runtime
+  marker or any settle capped, and adds a `coverage.notes` entry: it is never evidence
+  of hydration. With no marker, `ready: true` means only "settled by the counted loop",
+  not proof of hydration (a single-file artifact stays complete). Named gaps: a mount
+  driven by an interval, a timer due after 5 s, delays counted in frames, and a Design
+  runtime loaded under another name once its `<dc-import>` is replaced. The positive
+  check for the Design runtime is fixed from the acceptance run on the real bundle. The
+  marker is looked for on the first page and on every explored page after each click: a
+  marker seen on any of them makes `ready` `"unknown"`.
+  `render.settle` is `{rounds, deadline_ms,
+  capped}`: `capped: true` means a settle hit its Node-side deadline. A capped page
+  with visible content is a render `ok` captured as it stood: `ready` is `"unknown"`,
+  `coverage.notes` says the page never stabilised before the settle deadline, and
+  coverage is never complete (exit 3), so it is never a quiet success. The render
+  fails (exit 1) only when the page is empty. A capped "Loading..." shell also exits
+  3, and only that note tells it apart.
+- **The settle that decides `render.settle`** is counted in Node: a round is one real
+  frame and then the browser's real `requestIdleCallback` (both from a CDP isolated
+  world, because the page clock fakes the page's own), with no request in flight, no
+  DOM mutation observed since the previous round (a `MutationObserver` in the isolated
+  world, on the document and on every open shadow root reached), an unchanged
+  evidence hash (the boxes of an element under a never-ending animation, such as an
+  `infinite` CSS spinner, are left out of it; a rAF-driven move cannot be told apart
+  and stays a capped settle), and no pending near timer; three rounds in a row settle. The page's
+  `setTimeout`, `clearTimeout` and `clearInterval` are wrapped only to observe: a
+  one-shot timer due within 5000 ms counts as pending, but only during the first
+  5000 ms of a settle, so a self-rearming chain delays a settle by at most that and
+  never caps it. A finite animation still running and ending within the same 5000 ms
+  also holds a round (it may flip visibility without moving a box); a longer one does
+  not. Intervals, far timers and timers inside iframes and workers are not
+  counted. A script error after the first settle goes only to `console_errors`; it
+  does not fail the render. The top-level bindings of a module script, inline or served
+  from the bundle (`const`, `let`, `var`, `function`, `class`, `export`), are unreachable
+  to the collector: they are named from the source bytes by a conservative lexer (nothing
+  is evaluated) and listed in `data_unreachable`, so coverage is incomplete; a module that
+  only has side effects lists nothing. The same goes for every module reached by static
+  `import` and `export ... from` of a path specifier (followed transitively, at most 64
+  modules and depth 16; bare specifiers and anything outside the bundle are ignored).
+  Not scanned: dynamic `import()`, computed specifiers, and destructuring exports
+  (`export const {a} = x`), whose names are not listed. `bundle.files[].path` and `bundle.entry` are manifest keys.
+- A script, module or stylesheet of the artifact's own origin that is not in the
+  bundle or fails to load fails the render (exit 1, the reason names the path); any
+  other unserved path makes coverage incomplete (exit 3).
+- `rawcheck.py` fails closed: an unknown `mode` or `ready`, `settle` out of bounds
+  or `capped` with `ready: true`, a duplicate canonical key, a `files` entry with a
+  bad hash or length, a `served` key not in `bundle.files`, and a missing `bundle`
+  are all refused (exit 2). A `/0` raw file without `source.bundle` is refused: the
+  goldens regenerate.
 
 The collector never writes into the page: it injects no attribute and no node, and
 it keeps node identity outside the page's own objects it can enumerate (a

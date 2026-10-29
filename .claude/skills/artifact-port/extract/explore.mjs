@@ -127,7 +127,8 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
     for (const { i: control, loc, via, delegated, clicker } of controlsOf(state)) {
       if (delegated && triedDelegated.has(control)) continue;
       if (state.path.length >= clickDepth) { cutBy("depth", control); continue; }
-      if (clicks >= maxClicks || expired()) { cutBy("budget", control); continue; }
+      // A path costs a load, one settle per replayed step and one for the click.
+      if (clicks >= maxClicks || expired(state.steps.length + 2)) { cutBy("budget", control); continue; }
       clicks += 1;
       tried.add(control);
       if (delegated) triedDelegated.add(control);

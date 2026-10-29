@@ -1,1 +1,198 @@
-{"schema":"artifact-raw/0","source":{"sha256":"4a99a70d8ada5d7ae6e337570b2f739fa20614d7a82455d28c5890b00398c588"},"render":{"viewport":"1440x900","playwright":"1.59.1","chromium":"147.0.7727.15","status":"ok","console_errors":[],"blocked_requests":[],"dialogs":[],"popups":[],"downloads":[],"determinism":{"clock":"playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time","random_seed":1,"timezone":"UTC","locale":"en-US","reduced_motion":true},"dom_unchanged":true,"artifact_unchanged":true,"clicks":2},"nodes":[{"i":0,"parent":null,"tag":"body","role":"","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":1,"parent":0,"tag":"div","role":"generic","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":2,"parent":1,"tag":"main","role":"main","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":3,"parent":2,"tag":"h1","role":"heading","name":"Projects","own_text":"Projects","visible":true,"interactive":false,"state_path":[]},{"i":4,"parent":2,"tag":"p","role":"paragraph","name":"","own_text":"Pick a card","visible":true,"interactive":false,"state_path":[]},{"i":5,"parent":2,"tag":"div","role":"generic","name":"","own_text":"Apollo","visible":true,"interactive":true,"state_path":[]},{"i":6,"parent":2,"tag":"section","role":"","name":"","own_text":"","visible":false,"interactive":false,"state_path":[]},{"i":7,"parent":6,"tag":"p","role":"","name":"","own_text":"Budget 48000 EUR","visible":false,"interactive":false,"state_path":[]},{"i":8,"parent":2,"tag":"section","role":"region","name":"Apollo details","own_text":"","visible":true,"interactive":false,"state_path":[5]},{"i":9,"parent":8,"tag":"p","role":"paragraph","name":"","own_text":"Budget 48000 EUR","visible":true,"interactive":false,"state_path":[5]}],"scripts":[{"index":0,"kind":"classic","sha256":"54f33dc94ff632acab26ea3290370fd281186cc46e8187891cf1c1abbdecd5a1"}],"globals":{},"data_unreachable":[],"reveals":[{"control":5,"path":[],"revealed":[8,9]},{"control":5,"path":[5],"revealed":[]}],"unexplored":[]}
+{
+  "data_unreachable": [],
+  "globals": {},
+  "nodes": [
+    {
+      "i": 0,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": null,
+      "role": "",
+      "state_path": [],
+      "tag": "body",
+      "visible": true
+    },
+    {
+      "i": 1,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 0,
+      "role": "generic",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 2,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 1,
+      "role": "main",
+      "state_path": [],
+      "tag": "main",
+      "visible": true
+    },
+    {
+      "i": 3,
+      "interactive": false,
+      "name": "Projects",
+      "own_text": "Projects",
+      "parent": 2,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h1",
+      "visible": true
+    },
+    {
+      "i": 4,
+      "interactive": false,
+      "name": "",
+      "own_text": "Pick a card",
+      "parent": 2,
+      "role": "paragraph",
+      "state_path": [],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 5,
+      "interactive": true,
+      "name": "",
+      "own_text": "Apollo",
+      "parent": 2,
+      "role": "generic",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 6,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 2,
+      "role": "",
+      "state_path": [],
+      "tag": "section",
+      "visible": false
+    },
+    {
+      "i": 7,
+      "interactive": false,
+      "name": "",
+      "own_text": "Budget 48000 EUR",
+      "parent": 6,
+      "role": "",
+      "state_path": [],
+      "tag": "p",
+      "visible": false
+    },
+    {
+      "i": 8,
+      "interactive": false,
+      "name": "Apollo details",
+      "own_text": "",
+      "parent": 2,
+      "role": "region",
+      "state_path": [
+        5
+      ],
+      "tag": "section",
+      "visible": true
+    },
+    {
+      "i": 9,
+      "interactive": false,
+      "name": "",
+      "own_text": "Budget 48000 EUR",
+      "parent": 8,
+      "role": "paragraph",
+      "state_path": [
+        5
+      ],
+      "tag": "p",
+      "visible": true
+    }
+  ],
+  "render": {
+    "artifact_unchanged": true,
+    "blocked_requests": [],
+    "clicks": 3,
+    "determinism": {
+      "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
+      "locale": "en-US",
+      "random_seed": 1,
+      "reduced_motion": true,
+      "timezone": "UTC"
+    },
+    "dialogs": [],
+    "document_click_listeners": true,
+    "dom_unchanged": true,
+    "downloads": [],
+    "mode": "render",
+    "origin": "https://artifact.invalid",
+    "popups": [],
+    "ready": true,
+    "served": [
+      "/artifact.html"
+    ],
+    "settle": {
+      "capped": false,
+      "deadline_ms": 10000,
+      "rounds": 0
+    },
+    "status": "ok",
+    "unserved": [],
+    "viewport": "1440x900"
+  },
+  "reveals": [
+    {
+      "control": 5,
+      "path": [],
+      "revealed": [
+        8,
+        9
+      ]
+    },
+    {
+      "control": 5,
+      "path": [
+        5
+      ],
+      "revealed": []
+    },
+    {
+      "control": 8,
+      "path": [
+        5
+      ],
+      "revealed": []
+    }
+  ],
+  "schema": "artifact-raw/0",
+  "scripts": [
+    {
+      "index": 0,
+      "kind": "classic",
+      "sha256": "54f33dc94ff632acab26ea3290370fd281186cc46e8187891cf1c1abbdecd5a1"
+    }
+  ],
+  "source": {
+    "bundle": {
+      "entry": "/artifact.html",
+      "files": [
+        {
+          "bytes": 709,
+          "path": "/artifact.html",
+          "sha256": "4a99a70d8ada5d7ae6e337570b2f739fa20614d7a82455d28c5890b00398c588"
+        }
+      ],
+      "sha256": "02554384ce0a4a34df40a638066b485f082c1ce9c3340fcdb95d7041e1a3dda6"
+    },
+    "sha256": "4a99a70d8ada5d7ae6e337570b2f739fa20614d7a82455d28c5890b00398c588"
+  },
+  "unexplored": []
+}

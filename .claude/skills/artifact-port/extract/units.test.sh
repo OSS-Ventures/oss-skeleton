@@ -19,7 +19,26 @@ expect_rc() { # name want cmd...
 }
 jqe() { local name=$1 file=$2 expr=$3; check "$name" jq -e "$expr" "$file"; }
 
-BASE='{"schema":"artifact-raw/0","source":{"sha256":"00"},"render":{"viewport":"1440x900","playwright":"1","chromium":"1","status":"ok","reason":"","console_errors":[],"blocked_requests":[]},"nodes":[{"i":0,"parent":null,"tag":"main","role":"main","name":"","own_text":"","visible":true,"interactive":false,"bbox":[0,0,1440,900],"state_path":[]}],"scripts":[],"globals":{},"data_unreachable":[],"reveals":[],"unexplored":[]}'
+H64=$(printf 'ab%.0s' $(seq 32))
+# fixdigest <raw>: rewrite source.bundle.sha256 as the digest of source.bundle.files (never hand-typed);
+# a file it cannot digest (a deliberately malformed bundle) is left as it is
+fixdigest() {
+  python3 -I - "$DIR" "$1" <<'PY'
+import json, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+from rawcheck import bundle_digest
+try:
+    raw = json.load(open(sys.argv[2]))
+    raw["source"]["bundle"]["sha256"] = bundle_digest(raw["source"]["bundle"]["files"])
+    json.dump(raw, open(sys.argv[2], "w"))
+except Exception:
+    pass
+PY
+}
+B64=$(printf 'cd%.0s' $(seq 32)) # placeholder, replaced by fixdigest
+BASE='{"schema":"artifact-raw/0","source":{"sha256":"'$H64'","bundle":{"sha256":"'$B64'","entry":"/artifact.html","files":[{"path":"/artifact.html","sha256":"'$H64'","bytes":2048}]}},"render":{"viewport":"1440x900","playwright":"1","chromium":"1","status":"ok","reason":"","console_errors":[],"blocked_requests":[],"origin":"https://artifact.invalid","mode":"render","served":["/artifact.html"],"unserved":[],"ready":true,"settle":{"rounds":3,"deadline_ms":10000,"capped":false}},"nodes":[{"i":0,"parent":null,"tag":"main","role":"main","name":"","own_text":"","visible":true,"interactive":false,"bbox":[0,0,1440,900],"state_path":[]}],"scripts":[],"globals":{},"data_unreachable":[],"reveals":[],"unexplored":[]}'
+printf '%s' "$BASE" >"$TMP/base.json"; fixdigest "$TMP/base.json"; BASE=$(cat "$TMP/base.json")
 # mini <file> <extra nodes json array> [jq filter on the whole raw]
 mini() { printf '%s' "$BASE" | jq --argjson x "$2" ".nodes += \$x | ${3:-.}" >"$1"; }
 btn() { jq -nc --argjson i "$1" --arg n "$2" --argjson x "$3" '{i:$i,parent:0,tag:"button",role:"button",name:$n,own_text:$n,visible:true,interactive:true,bbox:[$x,10,80,30],state_path:[]}'; }
@@ -236,7 +255,7 @@ rec() { # rec <fixture> <want rc>
 rec custom-controls 0
 check "interactive li is a control with its detail below" child_of "$TMP/rec-custom-controls.json" 6 "Row one detail"
 check "custom switch reveals its text" child_of "$TMP/rec-custom-controls.json" 3 "Dark mode enabled"
-check "plain button still reveals its text" child_of "$TMP/rec-custom-controls.json" 9 "Button pressed"
+check "plain button still reveals its text" child_of "$TMP/rec-custom-controls.json" 11 "Button pressed"
 jqe "the li control lists what it reveals" "$TMP/rec-custom-controls.json" '[.units[]|select(.kind=="control" and .evidence.nodes==[6])][0] | .name == "Row one" and (.reveals|length) == 1'
 rec delegation 0
 check "the clicked card is a control with its details below" child_of "$TMP/rec-delegation.json" 5 "Apollo details"
@@ -335,11 +354,14 @@ check "output ends with a newline" test "$(tail -c1 "$TMP/tabs.json" | od -An -t
 
 # (9) artifact-extract propagates every code, 4 never read as 0
 mkdir -p "$TMP/bin4" "$TMP/binok" "$TMP/bin1" "$TMP/binfail" "$TMP/bininc" "$TMP/empty"
-printf '#!/bin/sh\nexit 4\n' >"$TMP/bin4/node"
-printf '#!/bin/sh\nexit 1\n' >"$TMP/bin1/node"
+# artifact-extract first runs `node bundle.mjs check` (the intake and the outputs): every stub lets it pass,
+# so each stub below tests the collector's exit code, not that check's.
+printf '#!/bin/sh\ncase "$1" in *bundle.mjs) exit 0;; esac\nexit 4\n' >"$TMP/bin4/node"
+printf '#!/bin/sh\ncase "$1" in *bundle.mjs) exit 0;; esac\nexit 1\n' >"$TMP/bin1/node"
 mkstub() { # dir fixture: a node that copies <fixture> to the path after --out
   cat >"$1/node" <<STUB
 #!/bin/sh
+case "\$1" in *bundle.mjs) exit 0;; esac
 while [ \$# -gt 0 ]; do [ "\$1" = --out ] && out=\$2; shift; done
 cp "$2" "\$out"
 STUB
@@ -390,6 +412,136 @@ check "node never ran for any refusal" test ! -e "$TMP/node-ran"
 check "the artifact is intact" grep -q original "$TMP/in.html"
 expect_rc "distinct --out and --raw stay allowed" 4 run_in "$TMP/binmark" "$TMP/in.html" --out "$TMP/o.json" --raw "$TMP/r.json"
 check "that run reached node" test -e "$TMP/node-ran"
+
+# (10) lot L2: the bundle seam, fail closed (SCHEMA.md § The bundle seam)
+# refuses <name> <jq edit> <field the message must name>: exit 2 from units and --check, a message naming the field
+refuses() {
+  mini "$TMP/r-$1.raw" "[]" "$2"; [ -n "${NODIGEST:-}" ] || fixdigest "$TMP/r-$1.raw"
+  expect_rc "$1: exits 2" 2 units "$TMP/r-$1.raw" --out "$TMP/r-$1.json"
+  check "$1: the message names $3" grep -q -- "$3" "$TMP/stderr"
+  check "$1: one line" test "$(wc -l <"$TMP/stderr" | tr -d ' ')" = 1
+  check "$1: no file written" test ! -e "$TMP/r-$1.json"
+  expect_rc "$1: --check exits 2" 2 units --check "$TMP/r-$1.raw"
+}
+accepts() { # accepts <name> <jq edit>
+  mini "$TMP/a-$1.raw" "[]" "$2"; fixdigest "$TMP/a-$1.raw"
+  expect_rc "$1: --check accepts" 0 units --check "$TMP/a-$1.raw"
+}
+refuses no-bundle 'del(.source.bundle)' bundle
+refuses bundle-not-object '.source.bundle = "x"' bundle
+NODIGEST=1 refuses bundle-sha-missing 'del(.source.bundle.sha256)' bundle.sha256
+NODIGEST=1 refuses bundle-sha-short '.source.bundle.sha256 = "abcd"' bundle.sha256
+NODIGEST=1 refuses bundle-sha-nonhex '.source.bundle.sha256 = ("zz" * 32)' bundle.sha256
+refuses entry-missing 'del(.source.bundle.entry)' entry
+refuses entry-no-slash '.source.bundle.entry = "artifact.html"' entry
+refuses entry-not-in-files '.source.bundle.entry = "/other.html"' entry
+refuses files-empty '.source.bundle.files = []' files
+refuses files-not-list '.source.bundle.files = {}' files
+refuses file-dup-key '.source.bundle.files += [.source.bundle.files[0]]' duplicate
+refuses file-dot-segment '.source.bundle.files += [{"path":"/a/../b.js","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-no-slash '.source.bundle.files += [{"path":"b.js","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-raw-space '.source.bundle.files += [{"path":"/a b.html","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-encoded-dotdot '.source.bundle.files += [{"path":"/a/%2e%2e/secret","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-upper-dotdot '.source.bundle.files += [{"path":"/%2E%2E","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-mixed-dot '.source.bundle.files += [{"path":"/.%2e","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-single-encoded-dot '.source.bundle.files += [{"path":"/%2e","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-raw-nonascii '.source.bundle.files += [{"path":"/é.js","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-lower-hex '.source.bundle.files += [{"path":"/%c3%a9.js","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-bare-percent '.source.bundle.files += [{"path":"/50%.js","sha256":("ab" * 32),"bytes":1}]' path
+refuses file-bad-escape '.source.bundle.files += [{"path":"/a%zz.js","sha256":("ab" * 32),"bytes":1}]' path
+accepts file-canonical-escapes '.source.bundle.files += [{"path":"/%C3%A9.js","sha256":("ab" * 32),"bytes":1}]'
+accepts file-canonical-space '.source.bundle.files += [{"path":"/a%20b.html","sha256":("ab" * 32),"bytes":1}]'
+accepts file-at-and-plus '.source.bundle.files += [{"path":"/icon@2x.png","sha256":("ab" * 32),"bytes":1}]'
+accepts file-plus '.source.bundle.files += [{"path":"/a+b.js","sha256":("ab" * 32),"bytes":1}]'
+accepts file-percent-name '.source.bundle.files += [{"path":"/p%25q.css","sha256":("ab" * 32),"bytes":1}]'
+accepts file-encoded-dot-name '.source.bundle.files += [{"path":"/%252e%252e","sha256":("ab" * 32),"bytes":1}]'
+accepts file-dots-in-name '.source.bundle.files += [{"path":"/a..b.js","sha256":("ab" * 32),"bytes":1}]'
+refuses file-bad-sha '.source.bundle.files[0].sha256 = "xyz"' sha256
+refuses file-neg-bytes '.source.bundle.files[0].bytes = -1' bytes
+refuses file-float-bytes '.source.bundle.files[0].bytes = 1.5' bytes
+refuses file-bool-bytes '.source.bundle.files[0].bytes = true' bytes
+refuses file-missing-bytes 'del(.source.bundle.files[0].bytes)' bytes
+refuses source-sha-differs '.source.sha256 = ("cd" * 32)' source.sha256
+refuses origin-wrong '.render.origin = "https://example.com"' origin
+refuses origin-missing 'del(.render.origin)' origin
+refuses origin-suffix '.render.origin = "https://artifact.invalid/"' origin
+refuses mode-bogus '.render.mode = "static"' mode
+refuses mode-number '.render.mode = 1' mode
+refuses mode-missing 'del(.render.mode)' mode
+refuses ready-yes '.render.ready = "yes"' ready
+refuses ready-false '.render.ready = false' ready
+refuses ready-string-true '.render.ready = "true"' ready
+refuses ready-missing 'del(.render.ready)' ready
+refuses served-unsorted '.source.bundle.files += [{"path":"/b.js","sha256":("ab" * 32),"bytes":1}] | .render.served = ["/b.js","/artifact.html"]' served
+refuses served-not-in-bundle '.render.served = ["/artifact.html","/nope.js"]' served
+refuses served-not-strings '.render.served = [1]' served
+refuses served-missing 'del(.render.served)' served
+refuses unserved-unsorted '.render.unserved = ["/b","/a"]' unserved
+refuses unserved-not-strings '.render.unserved = [3]' unserved
+refuses unserved-missing 'del(.render.unserved)' unserved
+refuses settle-missing 'del(.render.settle)' settle
+refuses settle-rounds-neg '.render.settle.rounds = -1' rounds
+refuses settle-rounds-float '.render.settle.rounds = 1.5' rounds
+refuses settle-deadline-zero '.render.settle.deadline_ms = 0' deadline_ms
+refuses settle-deadline-string '.render.settle.deadline_ms = "9"' deadline_ms
+refuses settle-capped-string '.render.settle.capped = "no"' capped
+refuses settle-capped-with-ready-true '.render.settle.capped = true' render.settle.capped
+refuses failed-without-bundle '.render.status = "failed" | del(.source.bundle)' bundle
+refuses failed-capped-bad-settle '.render.status = "failed" | .render.settle.rounds = -1' rounds
+# the bundle digest is recomputed, never trusted (refuses/accepts re-digest after their edit; these do not)
+mini "$TMP/dg-wrong.raw" "[]" '.source.bundle.sha256 = ("ee" * 32)'
+expect_rc "a wrong bundle digest exits 2" 2 units "$TMP/dg-wrong.raw" --out "$TMP/dg-wrong.json"
+check "the wrong digest message names source.bundle.sha256" grep -q "source.bundle.sha256" "$TMP/stderr"
+expect_rc "a wrong bundle digest exits 2 under --check" 2 units --check "$TMP/dg-wrong.raw"
+mini "$TMP/dg-extra.raw" "[]" '.source.bundle.files += [{"path":"/b.js","sha256":("cd" * 32),"bytes":1}]'
+expect_rc "a file added without re-digesting exits 2" 2 units --check "$TMP/dg-extra.raw"
+mini "$TMP/dg-case.raw" "[]" '.source.bundle.sha256 |= ascii_upcase'
+expect_rc "an upper-case digest exits 2" 2 units --check "$TMP/dg-case.raw"
+mini "$TMP/dg-order.raw" "[]" '.source.bundle.files += [{"path":"/b%C3%A9.js","sha256":("cd" * 32),"bytes":1},{"path":"/a.js","sha256":("ef" * 32),"bytes":2}]'
+fixdigest "$TMP/dg-order.raw"
+expect_rc "a correct digest over several files, one percent-encoded, is accepted" 0 units --check "$TMP/dg-order.raw"
+jq -c '.source.bundle.files |= reverse' "$TMP/dg-order.raw" >"$TMP/dg-rev.raw"
+expect_rc "the same files listed in another order keep the digest" 0 units --check "$TMP/dg-rev.raw"
+jq -c '.source.bundle.files |= (.[1:] + .[:1])' "$TMP/dg-order.raw" >"$TMP/dg-rot.raw"
+expect_rc "a rotated file list keeps the digest" 0 units --check "$TMP/dg-rot.raw"
+check "the digest is the sha256 of key NUL filesha LF lines" test "$(jq -r .source.bundle.sha256 "$TMP/dg-order.raw")" = "$(printf '/a.js\0%s\n/artifact.html\0%s\n/b%%C3%%A9.js\0%s\n' "$(printf 'ef%.0s' $(seq 32))" "$H64" "$(printf 'cd%.0s' $(seq 32))" | shasum -a 256 | cut -d' ' -f1)"
+
+# what must stay allowed
+accepts template-unknown '.render.mode = "template" | .render.ready = "unknown"'
+accepts several-files-subset '.source.bundle.files += [{"path":"/support.js","sha256":("cd" * 32),"bytes":9},{"path":"/Part.dc.html","sha256":("ef" * 32),"bytes":0}] | .render.served = ["/artifact.html","/support.js"]'
+accepts nothing-served '.render.served = []'
+accepts unserved-listed '.render.unserved = ["/a.json","/b.json"]'
+accepts encoded-key '.source.bundle.files += [{"path":"/a%20b.js","sha256":("ab" * 32),"bytes":1}]'
+accepts unknown-render-key '.render.something_new = {"x":1}'
+mini "$TMP/a-failed-capped.raw" "[]" '.render.status = "failed" | .render.settle.capped = true | .render.ready = "unknown" | .render.reason = "settle capped"'
+expect_rc "failed-capped: a failed render with capped settle is valid, exit 1" 1 units --check "$TMP/a-failed-capped.raw"
+accepts zero-rounds '.render.settle.rounds = 0'
+accepts empty-file '.source.bundle.files[0].bytes = 0'
+
+# (10b) units from the bundle seam: readiness, unserved paths, a capped settle
+expect_rc "ready unknown exits 3" 3 units "$FX/hand-unknown-ready.raw.json" --out "$TMP/unk.json"
+jqe "ready unknown: incomplete with a note" "$TMP/unk.json" '(.coverage.complete|not) and (.coverage.notes|length) == 1 and (.coverage.notes[0]|test("ready")) and (.coverage.notes[0]|test("unknown"))'
+check "ready unknown matches expected" diff "$FX/hand-unknown-ready.units.json" "$TMP/unk.json"
+jqe "ready unknown: render copied whole" "$TMP/unk.json" '.render.ready == "unknown" and .render.served == ["/artifact.html","/support.js"] and .source.bundle.entry == "/artifact.html"'
+expect_rc "template + unknown exits 3 too" 3 units "$FX/hand-template.raw.json" --out "$TMP/tpl.json"
+jqe "template mode is copied" "$TMP/tpl.json" '.render.mode == "template" and (.coverage.complete|not)'
+expect_rc "unserved paths exit 3" 3 units "$FX/hand-unserved.raw.json" --out "$TMP/uns.json"
+jqe "unserved: a note lists the paths, ready stays true" "$TMP/uns.json" '(.coverage.complete|not) and .render.ready == true and ([.coverage.notes[]|select(test("/missing/Part.dc.html") and test("/other.json"))]|length) == 1 and (.coverage.notes|length) == 1'
+check "unserved matches expected" diff "$FX/hand-unserved.units.json" "$TMP/uns.json"
+expect_rc "a capped page with content exits 3 (captured as it stood)" 3 units "$FX/hand-capped.raw.json" --out "$TMP/cap.json"
+jqe "capped: the note says the page never stabilised and blocks complete" "$TMP/cap.json" '(.coverage.complete|not) and ([.coverage.notes[]|select(test("never stabilised"))]|length) == 1 and .render.settle.capped == true and .render.ready == "unknown"'
+check "capped matches expected" diff "$FX/hand-capped.units.json" "$TMP/cap.json"
+expect_rc "capped with content, --check accepts" 0 units --check "$FX/hand-capped.raw.json"
+expect_rc "a capped empty page (failed) exits 1" 1 units "$FX/hand-capped-failed.raw.json" --out "$TMP/capf.json"
+check "capped failed writes no file" test ! -e "$TMP/capf.json"
+expect_rc "capped failed --check exits 1" 1 units --check "$FX/hand-capped-failed.raw.json"
+accepts capped-unknown-ok '.render.settle.capped = true | .render.ready = "unknown"'
+mini "$TMP/ready-ok.raw" "[]"
+expect_rc "ready true and nothing unserved stays complete" 0 units "$TMP/ready-ok.raw" --out "$TMP/ready-ok.json"
+jqe "no note when ready true" "$TMP/ready-ok.json" '.coverage.notes == []'
+mini "$TMP/both.raw" "[]" '.render.ready = "unknown" | .render.unserved = ["/x.json"] | .render.document_click_listeners = true'
+expect_rc "unknown and unserved together exit 3" 3 units "$TMP/both.raw" --out "$TMP/both.json"
+jqe "every reason keeps its own note" "$TMP/both.json" '(.coverage.notes|length) == 3'
 
 echo "units.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

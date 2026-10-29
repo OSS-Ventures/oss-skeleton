@@ -1,35 +1,31 @@
 #!/usr/bin/env node
 // Collects what a browser sees of ONE pinned artifact (artifact-raw/0, see
 // SCHEMA.md). The artifact is arbitrary third-party HTML, so the boundary is
-// mechanical (.claude/skills/artifact-port/SKILL.md § Security boundary): a
-// private temp copy loaded over file://, a fresh offline context per click path,
-// every other request blocked and recorded, a watchdog that kills the process.
+// mechanical (.claude/skills/artifact-port/SKILL.md § Security boundary): the
+// bundle is snapshotted once by the supervisor and served from memory on the virtual
+// origin (session.mjs), a fresh offline context per click path, every other request
+// blocked and recorded, a watchdog that kills the process.
 //
-//   node collect.mjs <artifact.html> --out raw.json [--viewport 1440x900]
-//     [--click-depth 2] [--max-clicks 150] [--timeout 120]
+//   node collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport 1440x900]
+//     [--click-depth 2] [--max-clicks 150] [--timeout 120] [--settle-deadline 10000]
 //     [--playwright <dir containing node_modules>]   default: ./node_modules only, no parent walk
 // Exit: 0 collected, 1 render failed, 2 usage or internal error, 4 dependency missing.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertOutputsClear, BundleError, ORIGIN, resolveBundle } from "./bundle.mjs";
 import { createRegistry, explore } from "./explore.mjs";
-import { createSession, FIXED_INSTANT, RANDOM_SEED, sha256 } from "./session.mjs";
+import { createSession, EGRESS_ARGS, FIXED_INSTANT, RANDOM_SEED, sha256 } from "./session.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const EXIT = { OK: 0, FAILED: 1, USAGE: 2, MISSING: 4 };
-const DEFAULTS = { viewport: "1440x900", clickDepth: 2, maxClicks: 150, timeout: 120 };
+const DEFAULTS = { viewport: "1440x900", clickDepth: 2, maxClicks: 150, timeout: 120, settleDeadline: 10000 };
+const SNAPSHOT_FILE = "snapshot.json";
 const MIN_VISIBLE_NODES = 3;
 const SOFT_DEADLINE_SHARE = 0.75;
-// Beyond `offline` and the route handler: WebRTC (STUN/TURN) opens its own sockets
-// and only these two close it. File URLs are never proxied, so the artifact still loads.
-const EGRESS_ARGS = [
-  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-  "--proxy-server=socks5://127.0.0.1:9",
-  "--proxy-bypass-list=<-loopback>",
-];
 
 class UsageError extends Error {}
 
@@ -38,7 +34,7 @@ const say = (message) => process.stderr.write(`collect: ${message}\n`);
 // ------------------------------------------------------------------ arguments
 function parseArgs(argv) {
   const opts = { ...DEFAULTS, artifact: null, out: null, playwright: null, worker: false, tmp: null };
-  const intFlags = { "--click-depth": "clickDepth", "--max-clicks": "maxClicks", "--timeout": "timeout" };
+  const intFlags = { "--click-depth": "clickDepth", "--max-clicks": "maxClicks", "--timeout": "timeout", "--settle-deadline": "settleDeadline" };
   const strFlags = { "--out": "out", "--viewport": "viewport", "--playwright": "playwright", "--tmp": "tmp" };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -55,18 +51,11 @@ function parseArgs(argv) {
     if (arg.startsWith("--") || opts.artifact !== null) throw new UsageError(`unexpected argument ${arg}`);
     opts.artifact = arg;
   }
-  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--playwright <dir containing node_modules; default ./node_modules only>]");
+  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--settle-deadline MS (per settle, default 10000)] [--playwright <dir containing node_modules; default ./node_modules only>]");
   if (!/^\d+x\d+$/.test(opts.viewport)) throw new UsageError("--viewport needs WIDTHxHEIGHT");
   if (opts.timeout < 1) throw new UsageError("--timeout needs at least 1 second");
+  if (opts.settleDeadline < 1) throw new UsageError("--settle-deadline needs at least 1 millisecond");
   return opts;
-}
-
-// The same file by path, symlink or hard link: an output must never be the artifact.
-function sameFile(a, b) {
-  if (!existsSync(a) || !existsSync(b)) return false;
-  const sa = statSync(a);
-  const sb = statSync(b);
-  return realpathSync(a) === realpathSync(b) || (sa.dev === sb.dev && sa.ino === sb.ino);
 }
 
 // node_modules of <dir> (or of the cwd) only: no walk up the directory tree.
@@ -84,10 +73,13 @@ function loadPlaywright(dir) {
 }
 
 // ----------------------------------------------------------------------- raw
-function buildRaw({ sha, opts, versions, status, reason, parts }) {
+// A failed file carries the whole seam too: rawcheck refuses less.
+function buildRaw({ seam, opts, versions, status, reason, parts }) {
   const render = {
     viewport: opts.viewport, playwright: versions.playwright, chromium: versions.chromium, status,
     ...(reason ? { reason } : {}),
+    origin: ORIGIN, mode: "render", served: [], unserved: [], ready: "unknown",
+    settle: { rounds: 0, deadline_ms: opts.settleDeadline, capped: false },
     console_errors: [], blocked_requests: [], dialogs: [], popups: [], downloads: [],
     determinism: {
       clock: `playwright clock installed at ${FIXED_INSTANT}, then running in real time`,
@@ -97,7 +89,7 @@ function buildRaw({ sha, opts, versions, status, reason, parts }) {
     ...parts?.render,
   };
   return {
-    schema: "artifact-raw/0", source: { sha256: sha }, render,
+    schema: "artifact-raw/0", source: { sha256: seam.entrySha256, bundle: seam.bundle }, render,
     nodes: [], scripts: [], globals: {}, data_unreachable: [], reveals: [], unexplored: [],
     ...parts?.body,
   };
@@ -160,11 +152,15 @@ function removeThenExit(dir, code, workerPid) {
 
 // ---------------------------------------------------------------- supervisor
 // The watchdog is a second process: a page stuck in a loop cannot stop it.
-function supervise(opts, argv) {
-  const source = readFileSync(opts.artifact);
-  const sha = sha256(source);
+function supervise(opts, argv, bundle) {
+  const seam = { bundle: bundle.bundle, entrySha256: bundle.files.get(bundle.entryKey).sha256 };
   const tmp = mkdtempSync(join(tmpdir(), "artifact-collect-"));
-  copyFileSync(opts.artifact, join(tmp, "artifact.html"));
+  // The only copy the worker gets: the bytes captured by readBundle, in a 0600 file inside
+  // the private temp dir; the worker reads it once and removes it, and never reopens a live file.
+  writeFileSync(join(tmp, SNAPSHOT_FILE), JSON.stringify({
+    seam, entryKey: bundle.entryKey,
+    files: [...bundle.files].map(([name, f]) => ({ name, type: f.type, sha256: f.sha256, body: f.body.toString("base64") })),
+  }), { mode: 0o600 });
   // The worker's own scratch (Chromium's profile) lives inside `tmp`, so a kill leaves nothing.
   const scratch = join(tmp, "scratch");
   mkdirSync(scratch);
@@ -185,20 +181,56 @@ function supervise(opts, argv) {
     clearTimeout(timer);
     if (stopping) return;
     if (!fired) { removeThenExit(tmp, code ?? EXIT.USAGE, child.pid); return; }
-    writeRaw(opts.out, buildRaw({ sha, opts, versions: { playwright: "", chromium: "" }, status: "failed", reason: "watchdog" }));
+    writeRaw(opts.out, buildRaw({ seam, opts, versions: { playwright: "", chromium: "" }, status: "failed", reason: "watchdog" }));
     say(`watchdog fired after ${opts.timeout}s`);
     removeThenExit(tmp, EXIT.FAILED, child.pid);
   });
 }
 
 // -------------------------------------------------------------------- worker
-function failureReason(state, nodes) {
+// A required file that failed (session.mjs) fails the render, wherever it happened: the
+// first render, a replay or after a click. A settle that hit its deadline does not: the
+// page is captured as it stood (settle.capped, ready "unknown", a coverage note), and
+// only an empty page fails.
+function sessionFailure(rec) {
+  const [fatal] = [...rec.fatal].sort();
+  return fatal ?? null;
+}
+
+function failureReason(state, nodes, rec) {
+  const fatal = sessionFailure(rec);
+  if (fatal) return fatal;
   if (state.loadError) return `load error: ${state.loadError}`;
   if (state.navigatedAway) return "navigated away during the first render";
   if (state.early.length) return `uncaught error before first paint: ${state.early[0]}`;
   const visible = nodes.filter((n) => n.visible).length;
   if (visible < MIN_VISIBLE_NODES) return `empty render: ${visible} visible nodes (need ${MIN_VISIBLE_NODES})`;
   return null;
+}
+
+// The ONE place readiness is decided. With a framework-runtime marker (a dc-import,
+// x-dc or sc-if element, or a script named support.js: the Design runtime) it is
+// "unknown": idle is not hydration. With no marker, `true` means only "settled by the
+// counted loop" (a single-file artifact stays complete): NOT proof of hydration. Gaps it
+// does not close are named in SCHEMA.md (a mount driven by an interval, a timer due after
+// 5 s, delays counted in frames, a Design runtime loaded under another name once its
+// <dc-import> is replaced). It is "unknown" whenever any settle capped. The positive
+// check for the Design runtime is fixed from the acceptance run on the real bundle
+// (issue 235); this is the function that will change then.
+const RUNTIME_MARKER_EXPR = `(() => {
+  if (document.querySelector("dc-import, x-dc, sc-if")) return true;
+  return Array.from(document.scripts).some((s) => {
+    try { return Boolean(s.src) && new URL(s.src).pathname.split("/").pop() === "support.js"; } catch (e) { return false; }
+  });
+})()`;
+
+// The marker test, run on the first page and (session.mjs) on every page after each click:
+// a click may insert a dc-import or load support.js in a replay page that is then closed.
+const hasRuntimeMarker = (page) => page.evaluate(RUNTIME_MARKER_EXPR).catch(() => true);
+
+async function readiness(page, rec) {
+  if (rec.settle.capped || rec.markerSeen) return "unknown";
+  return (await hasRuntimeMarker(page)) ? "unknown" : true;
 }
 
 const scriptEntries = (scripts) => scripts.map((s) => ({
@@ -209,10 +241,11 @@ const scriptEntries = (scripts) => scripts.map((s) => ({
 async function renderFirst(session) {
   const first = await session.openPage();
   const base = { first, nodes: [], domUnchanged: true, docClick: false, reason: null };
-  if (first.state.loadError) return { ...base, reason: failureReason(first.state, []) };
+  const { rec } = session;
+  if (first.state.loadError || rec.fatal.size) return { ...base, reason: failureReason(first.state, [], rec) };
   try {
     const snap = await session.firstRender(first.page);
-    const reason = failureReason(first.state, snap.nodes);
+    const reason = failureReason(first.state, snap.nodes, rec);
     return { ...base, nodes: snap.nodes, domUnchanged: snap.domUnchanged, docClick: snap.docClick, reason };
   } catch (error) {
     const reason = first.state.navigatedAway ? "navigated away during the first render" : `render error: ${error.message.split("\n")[0]}`;
@@ -229,41 +262,60 @@ async function launch(playwright) {
   }
 }
 
+// The supervisor's snapshot, read once and removed: the worker never opens a live file.
+function readSnapshot(dir) {
+  const path = join(dir, SNAPSHOT_FILE);
+  const raw = JSON.parse(readFileSync(path, "utf8"));
+  unlinkSync(path);
+  const files = new Map(raw.files.map(({ name, type, sha256: digest, body }) => [name, { body: Buffer.from(body, "base64"), type, sha256: digest }]));
+  return { seam: raw.seam, snapshot: { entryKey: raw.entryKey, files } };
+}
+
+async function explorePage({ session, first, nodes, opts, softDeadline, docClick, domUnchanged }) {
+  const scripts = await session.readScripts(first.page);
+  const registry = createRegistry();
+  const explored = await explore({
+    registry, nodes, clickDepth: opts.clickDepth, maxClicks: opts.maxClicks,
+    expired: (settles) => Date.now() + settles * session.settleCostMs() > softDeadline, clickFrom: session.clickFrom, documentListener: docClick,
+  });
+  return {
+    render: { dom_unchanged: domUnchanged, document_click_listeners: docClick, clicks: explored.clicks },
+    body: {
+      nodes: registry.records, scripts: scriptEntries(scripts.scripts), globals: scripts.globals,
+      data_unreachable: scripts.data_unreachable, reveals: explored.reveals, unexplored: explored.unexplored,
+    },
+  };
+}
+
 async function work(opts, playwright) {
   const started = Date.now();
-  const sha = sha256(readFileSync(join(opts.tmp, "artifact.html")));
+  const { seam, snapshot } = readSnapshot(opts.tmp);
   const browser = await launch(playwright);
   if (!browser) return EXIT.MISSING;
   const versions = { playwright: playwright.version, chromium: browser.version() };
-  const session = createSession({ browser, opts, tmpDir: opts.tmp });
+  const session = createSession({ browser, opts, snapshot, observeMarker: hasRuntimeMarker });
   const softDeadline = started + opts.timeout * 1000 * SOFT_DEADLINE_SHARE;
   try {
-    const { first, nodes, domUnchanged, docClick, reason } = await renderFirst(session);
+    const { first, nodes, domUnchanged, docClick, reason: firstReason } = await renderFirst(session);
+    const { rec } = session;
     let parts = { render: { dom_unchanged: domUnchanged, document_click_listeners: docClick }, body: { nodes: [] } };
-    if (reason) {
+    if (firstReason) {
       const registry = createRegistry();
       registry.initial(nodes);
       parts = { ...parts, body: { nodes: registry.records } };
     } else {
-      const scripts = await session.readScripts(first.page);
-      const registry = createRegistry();
-      const explored = await explore({
-        registry, nodes, clickDepth: opts.clickDepth, maxClicks: opts.maxClicks,
-        expired: () => Date.now() > softDeadline, clickFrom: session.clickFrom, documentListener: docClick,
-      });
-      parts = {
-        render: { dom_unchanged: domUnchanged, document_click_listeners: docClick, clicks: explored.clicks },
-        body: {
-          nodes: registry.records, scripts: scriptEntries(scripts.scripts), globals: scripts.globals,
-          data_unreachable: scripts.data_unreachable, reveals: explored.reveals, unexplored: explored.unexplored,
-        },
-      };
+      parts = await explorePage({ session, first, nodes, opts, softDeadline, docClick, domUnchanged });
     }
+    // Decided after the exploration: a click's settle may cap later than the first one.
+    const ready = firstReason ? "unknown" : await readiness(first.page, rec);
     await first.close();
-    const raw = buildRaw({ sha, opts, versions, status: reason ? "failed" : "ok", reason, parts });
-    const { rec } = session;
+    const reason = firstReason ?? sessionFailure(rec);
+    const raw = buildRaw({ seam, opts, versions, status: reason ? "failed" : "ok", reason, parts });
     const render = {
-      ...raw.render, artifact_unchanged: sha256(readFileSync(join(opts.tmp, "artifact.html"))) === sha,
+      ...raw.render,
+      artifact_unchanged: [...snapshot.files.values()].every((f) => sha256(f.body) === f.sha256),
+      served: [...rec.served].sort(), unserved: [...rec.unserved].sort(),
+      ready: reason ? "unknown" : ready, settle: { ...rec.settle },
       console_errors: Array.from(rec.errors).sort(), blocked_requests: Array.from(rec.blocked).sort(),
       dialogs: rec.dialogs, popups: rec.popups, downloads: rec.downloads,
     };
@@ -280,16 +332,22 @@ async function work(opts, playwright) {
 async function main() {
   const argv = process.argv.slice(2);
   let opts;
+  let bundle = null;
   try {
     opts = parseArgs(argv);
-    readFileSync(opts.artifact);
-    if (sameFile(opts.artifact, opts.out)) throw new UsageError("--out is the artifact itself");
+    if (!opts.worker) {
+      // Only the supervisor reads the artifact, once; the worker gets the snapshot.
+      bundle = resolveBundle(opts.artifact);
+      assertOutputsClear(bundle, statSync(opts.artifact).isDirectory() ? opts.artifact : null, [opts.out]);
+    }
   } catch (error) {
-    say(error instanceof UsageError ? error.message : `cannot read the artifact: ${error.message}`);
+    if (error instanceof UsageError) say(error.message);
+    else if (error instanceof BundleError) say(`bundle refused: ${error.message}`);
+    else say(`cannot read the artifact: ${error.message}`);
     return EXIT.USAGE;
   }
   const playwright = loadPlaywright(opts.playwright);
-  if (!opts.worker) { supervise(opts, argv); return null; }
+  if (!opts.worker) { supervise(opts, argv, bundle); return null; }
   try {
     return await work(opts, playwright);
   } catch (error) {

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>URL probes</title><script src="./a+b.js"></script></head>
+<body><main aria-label="Probes"><h1>URL probes</h1><p>Every line is one request the page made</p><ul id="out"></ul></main>
+<script>
+// Each probe is one request; the line shows what the page got back: "status:body" or "failed".
+const ROOT_DOT = String.fromCharCode(47, 46, 101, 110, 118); // a hidden file next to the bundle, never listed
+const PROBES = [
+  ["dotdot", "/project/%2e%2e/secret.txt"],
+  ["double-encoded", "/%252e%252e/secret.txt"],
+  ["dotfile", ROOT_DOT],
+  ["host-suffix", "//artifact.invalid.evil/x"],
+  ["userinfo", "https://artifact.invalid@evil/x"],
+  ["query-on-listed", "./ok.txt?v=1"],
+  ["space-listed", "/a%20b.txt"],
+  ["space-double", "/a%2520b.txt"],
+  ["slash-encoded", "/dir%2ffile.txt"],
+  ["nested-listed", "/dir/file.txt"],
+  ["at-sign-listed", "./icon@2x.png"],
+  ["post-to-origin", "./ok.txt", { method: "POST", body: "x" }],
+];
+const out = document.getElementById("out");
+const plus = document.createElement("li");
+plus.textContent = `plus-script: ${window.PLUS}`;
+out.append(plus);
+for (const [label, url, init] of PROBES) {
+  const li = document.createElement("li");
+  li.textContent = `${label}: pending`;
+  out.append(li);
+  fetch(url, init).then(async (r) => `${r.status}:${await r.text()}`, () => "failed")
+    .then((result) => { li.textContent = `${label}: ${result}`; });
+}
+</script></body></html>

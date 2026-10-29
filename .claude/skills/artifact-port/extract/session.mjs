@@ -1,22 +1,34 @@
 // One artifact, one browser: every page is a fresh offline context (the security
-// boundary of .claude/skills/artifact-port/SKILL.md), wired to block and record
-// whatever is not the artifact itself.
+// boundary of .claude/skills/artifact-port/SKILL.md) that serves the pinned bundle
+// from memory on the virtual origin and blocks and records whatever is not the
+// artifact itself.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { initScript, lexicalNames, rolesAndNames } from "./page-support.mjs";
+import { fileURLToPath } from "node:url";
+import { ORIGIN } from "./bundle.mjs";
+import { reachableModuleSources } from "./modules.mjs";
+import { createSettler, initScript, lexicalNames, rolesAndNames, TIMER_HORIZON_MS } from "./page-support.mjs";
 
 const COLLECTOR_SOURCE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "collector.js"), "utf8").trim();
 export const FIXED_INSTANT = "2024-01-01T00:00:00.000Z";
 export const RANDOM_SEED = 1;
-const QUIET_MS = 100;
-const FIRST_QUIET_MS = 300;
-const SETTLE_CAP_MS = 1000;
-const NOISY_CAP_MS = 250;
 const LOAD_TIMEOUT_MS = 30000;
 const CLICK_TIMEOUT_MS = 8000;
 const FRAME_WAIT_MS = 1000;
+const FAVICON_PATH = "/favicon.ico";
+const MIN_SETTLE_COST_MS = 1000;
+// A 404 or a load failure of one of these, on the artifact's own origin, fails the render.
+const REQUIRED_TYPES = new Set(["script", "stylesheet"]);
+
+// Beyond `offline` and the route handler: WebRTC (STUN/TURN) opens its own sockets
+// and only these two close it. The artifact is served by the route handler, never
+// proxied, so it still loads.
+export const EGRESS_ARGS = [
+  "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+  "--proxy-server=socks5://127.0.0.1:9",
+  "--proxy-bypass-list=<-loopback>",
+];
 
 export const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 
@@ -31,31 +43,95 @@ const isMainFrame = (request, page) => {
   try { return request.frame() === page.mainFrame(); } catch (error) { return false; }
 };
 
-export function createSession({ browser, opts, tmpDir }) {
-  const docUrl = pathToFileURL(join(tmpDir, "artifact.html")).href;
-  const tmpUrl = pathToFileURL(tmpDir).href;
-  const clean = (url) => (url.startsWith(tmpUrl) ? `file://[artifact-dir]${url.slice(tmpUrl.length)}` : url);
-  const rec = { blocked: new Set(), errors: new Set(), dialogs: [], popups: [], downloads: [] };
-  // A page that never goes quiet (an endless animation) gets a short settle.
-  const settleState = { capMs: SETTLE_CAP_MS };
+// What the virtual origin does with one request: serve a listed key, answer 404 to
+// another path of the origin, or deny. Only a GET to exactly the origin (no
+// credentials) is the artifact's own; the pathname is the WHATWG-normalised one, so
+// a query, a fragment and an encoded dot segment never reach a different entry.
+export function classify(url, method, files) {
+  let u;
+  try { u = new URL(url); } catch (error) { return { kind: "deny" }; }
+  if (u.origin !== ORIGIN || u.username || u.password || method !== "GET") return { kind: "deny" };
+  return files.has(u.pathname) ? { kind: "serve", path: u.pathname } : { kind: "missing", path: u.pathname };
+}
 
-  const evaluate = (page, arg) => page.evaluate(
-    `${COLLECTOR_SOURCE}(${JSON.stringify({ quietMs: QUIET_MS, capMs: settleState.capMs, ...arg })})`,
-  );
+// The path of a URL that is a request to the virtual origin. Only http(s): a blob: URL
+// carries the origin too but is the browser's own, never a file of the bundle.
+const ownPath = (url) => {
+  try {
+    const u = new URL(url);
+    return (u.protocol === "https:" || u.protocol === "http:") && u.origin === ORIGIN ? u.pathname : null;
+  } catch (error) { return null; }
+};
 
+// data: and blob: URLs are answered by the browser itself: not a denied request.
+const isBrowserLocal = (url) => /^(data|blob):/i.test(url);
+
+export function createSession({ browser, opts, snapshot, observeMarker }) {
+  // opts.offline is true unless a test driver turns it off to prove the route handler and
+  // the launch flags hold on their own (there is no CLI flag).
+  const { entryKey, files } = snapshot;
+  const docUrl = `${ORIGIN}${entryKey}`;
+  const rec = {
+    blocked: new Set(), errors: new Set(), dialogs: [], popups: [], downloads: [],
+    served: new Set(), unserved: new Set(), fatal: new Set(),
+    settle: { rounds: 0, deadline_ms: opts.settleDeadline, capped: false },
+    markerSeen: false,
+  };
+  let slowestSettleMs = 0;
+  let firstSettle = true;
+  // What the next settle may cost at worst, for the exploration's budget: the whole deadline
+  // once any settle has capped, else a few times the slowest one seen (never above it).
+  const settleCostMs = () => (rec.settle.capped
+    ? opts.settleDeadline
+    : Math.min(opts.settleDeadline, Math.max(MIN_SETTLE_COST_MS, 3 * slowestSettleMs)));
+  const noteSettle = (result) => {
+    slowestSettleMs = Math.max(slowestSettleMs, result.ms);
+    if (firstSettle) { rec.settle.rounds = result.rounds; firstSettle = false; }
+    if (result.capped) { rec.settle.capped = true; rec.settle.rounds = result.rounds; }
+    return result;
+  };
+
+  const evaluate = (page, arg) => page.evaluate(`${COLLECTOR_SOURCE}(${JSON.stringify(arg)})`);
+
+  const requireFile = (state, reason) => { state.fatal.push(reason); rec.fatal.add(reason); };
+
+  // The route handler is the one place that decides what the page may read. Even if it
+  // had a bug, the transport controls hold on their own: `offline: true` cuts the
+  // network under it, the launch flags (collect.mjs) close WebRTC's own UDP sockets and
+  // send any proxied traffic to a dead SOCKS5 port, routeWebSocket closes every
+  // WebSocket and service workers are blocked: nothing here opens a socket.
   const wire = async (context, page, state) => {
     await context.route(/.*/, (route) => {
       const request = route.request();
       const url = request.url();
-      if (url === docUrl) return route.continue();
-      if (request.isNavigationRequest() && isMainFrame(request, page)) state.navigatedAway = true;
-      rec.blocked.add(clean(url));
+      if (request.isNavigationRequest() && isMainFrame(request, page) && url !== docUrl) {
+        state.navigatedAway = true;
+        rec.blocked.add(url);
+        return route.abort("blockedbyclient");
+      }
+      const verdict = classify(url, request.method(), files);
+      if (verdict.kind === "serve") {
+        rec.served.add(verdict.path);
+        const file = files.get(verdict.path);
+        return route.fulfill({ status: 200, contentType: file.type, body: file.body });
+      }
+      if (verdict.kind === "missing") {
+        if (verdict.path !== FAVICON_PATH) rec.unserved.add(verdict.path);
+        if (REQUIRED_TYPES.has(request.resourceType())) requireFile(state, `required file ${verdict.path} is not in the bundle (404)`);
+        return route.fulfill({ status: 404, contentType: "text/plain", body: "" });
+      }
+      rec.blocked.add(url);
       return route.abort("blockedbyclient");
     });
-    await context.routeWebSocket(/.*/, (ws) => { rec.blocked.add(clean(ws.url())); ws.close(); });
+    context.on("requestfailed", (request) => {
+      const path = ownPath(request.url());
+      if (path === null || !REQUIRED_TYPES.has(request.resourceType())) return;
+      requireFile(state, `required file ${path} failed to load: ${request.failure()?.errorText ?? "unknown error"}`);
+    });
+    await context.routeWebSocket(/.*/, (ws) => { rec.blocked.add(ws.url()); ws.close(); });
     context.on("page", (popup) => {
       if (popup === page) return;
-      rec.popups.push(clean(popup.url()));
+      rec.popups.push(popup.url());
       popup.close().catch(() => {});
     });
     page.on("dialog", (d) => { rec.dialogs.push(`${d.type()}: ${d.message()}`); d.dismiss().catch(() => {}); });
@@ -71,24 +147,25 @@ export function createSession({ browser, opts, tmpDir }) {
   const openPage = async () => {
     const [width, height] = opts.viewport.split("x").map(Number);
     const context = await browser.newContext({
-      viewport: { width, height }, offline: true, serviceWorkers: "block", acceptDownloads: false,
+      viewport: { width, height }, offline: opts.offline !== false, serviceWorkers: "block", acceptDownloads: false,
       permissions: [], locale: "en-US", timezoneId: "UTC", reducedMotion: "reduce",
     });
     const page = await context.newPage();
-    const state = { loading: true, early: [], navigatedAway: false };
+    const state = { loading: true, early: [], navigatedAway: false, fatal: [] };
     await context.clock.install({ time: new Date(FIXED_INSTANT) });
-    await context.addInitScript(initScript, { seed: RANDOM_SEED, docUrl });
+    await context.addInitScript(initScript, { seed: RANDOM_SEED, docUrl, timerHorizonMs: TIMER_HORIZON_MS });
     await wire(context, page, state);
+    const settler = createSettler({ context, page, deadlineMs: opts.settleDeadline });
+    const settle = () => settler.settle().then(noteSettle);
     const close = () => context.close().catch(() => {});
     try {
       await page.goto(docUrl, { waitUntil: "load", timeout: LOAD_TIMEOUT_MS });
-      const capped = await evaluate(page, { op: "settle", quietMs: FIRST_QUIET_MS });
-      if (capped) settleState.capMs = NOISY_CAP_MS;
+      await settle();
     } catch (error) {
       state.loadError = error.message.split("\n")[0];
     }
     state.loading = false;
-    return { page, state, close };
+    return { page, state, close, settle };
   };
 
   // Let layout and the accessibility tree catch up with the last DOM change.
@@ -97,7 +174,7 @@ export function createSession({ browser, opts, tmpDir }) {
     FRAME_WAIT_MS,
   ).catch(() => false);
 
-  const snapshot = async (page) => {
+  const snapshotNodes = async (page) => {
     await frames(page);
     const raw = await evaluate(page, { op: "snapshot" });
     const ax = await rolesAndNames(page);
@@ -107,15 +184,19 @@ export function createSession({ browser, opts, tmpDir }) {
     });
   };
 
+  // Attempts the page made through fetch, XHR or a beacon. The origin's own answers
+  // (served or 404) are in rec.served and rec.unserved, never in blocked.
   const harvest = async (page) => {
     const attempts = await evaluate(page, { op: "attempts" }).catch(() => []);
-    for (const url of attempts) if (url !== docUrl) rec.blocked.add(clean(url));
+    for (const url of attempts) if (url !== docUrl && ownPath(url) === null && !isBrowserLocal(url)) rec.blocked.add(url);
   };
 
-  const click = async (page, loc) => {
+  const click = async (page, loc, settle) => {
     const result = await withTimeout(evaluate(page, { op: "click", loc }), CLICK_TIMEOUT_MS);
-    if (result.capped) settleState.capMs = NOISY_CAP_MS;
-    return result.ok;
+    if (!result.ok) return false;
+    await settle();
+    if (observeMarker && (await observeMarker(page))) rec.markerSeen = true;
+    return true;
   };
 
   // Dialogs, downloads, popups and clipboard writes seen so far: a click that moves
@@ -125,14 +206,19 @@ export function createSession({ browser, opts, tmpDir }) {
     return rec.dialogs.length + rec.downloads.length + rec.popups.length + copies;
   };
 
+  // A required file that failed, at the replay or after a click, fails the whole render
+  // (collect.mjs reads rec.fatal); this path is then unreachable.
   const clickFrom = async (steps, loc) => {
-    const { page, state, close } = await openPage();
+    const { page, state, close, settle } = await openPage();
     try {
-      for (const step of steps) if (!(await click(page, step))) return { failed: "unreachable" };
+      if (state.fatal.length) return { failed: "unreachable" };
+      for (const step of steps) {
+        if (!(await click(page, step, settle)) || state.fatal.length) return { failed: "unreachable" };
+      }
       const before = await visibleEffects(page);
-      if (!(await click(page, loc))) return { failed: "unreachable" };
+      if (!(await click(page, loc, settle)) || state.fatal.length) return { failed: "unreachable" };
       if (state.navigatedAway) return { failed: "external-link" };
-      const nodes = await snapshot(page);
+      const nodes = await snapshotNodes(page);
       await harvest(page);
       return { nodes, effect: before !== (await visibleEffects(page)) };
     } catch (error) {
@@ -150,7 +236,12 @@ export function createSession({ browser, opts, tmpDir }) {
     const names = Array.from(new Set([...(await lexicalNames(page)), ...meta.windowNames])).filter((n) => !ours.test(n)).sort();
     const read = await evaluate(page, { op: "globals", names });
     const globals = {};
-    const unreachable = [...meta.moduleNames, ...read.unreachable];
+    // A module's bindings are as unreadable as an inline one's: name them from the served bytes
+    // of every module reachable by static imports (never evaluated), so coverage cannot read
+    // complete over them.
+    const sources = reachableModuleSources({ scripts: meta.scripts, docUrl, files });
+    const served = sources.length ? await evaluate(page, { op: "modulenames", sources }) : [];
+    const unreachable = [...meta.moduleNames, ...served, ...read.unreachable];
     for (const name of Object.keys(read.values).sort()) {
       try { globals[name] = JSON.parse(read.values[name]); } catch (error) { unreachable.push(name); }
     }
@@ -159,12 +250,12 @@ export function createSession({ browser, opts, tmpDir }) {
 
   const firstRender = async (page) => {
     const before = sha256(await evaluate(page, { op: "html" }));
-    const nodes = await snapshot(page);
+    const nodes = await snapshotNodes(page);
     const after = sha256(await evaluate(page, { op: "html" }));
     await harvest(page);
     const docClick = await evaluate(page, { op: "docclick" });
     return { nodes, domUnchanged: before === after, docClick };
   };
 
-  return { docUrl, rec, openPage, firstRender, clickFrom, readScripts, settleState };
+  return { docUrl, rec, openPage, firstRender, clickFrom, readScripts, settleCostMs };
 }

@@ -900,6 +900,7 @@ done
 AP_DIR="$TMP/features/.claude/skills/artifact-port/extract"
 mkdir -p "$AP_DIR"
 printf '#!/bin/sh\necho ran-artifact-port-browser "$PLAYWRIGHT_DIR"\n' > "$AP_DIR/collect.test.sh"
+printf '#!/bin/sh\necho ran-bundle-suite\n' > "$AP_DIR/bundle.test.sh"
 select_modules "$TMP/features" "$(off_list artifact-port)"
 inner "$TMP/features" -s artifact-port-browser
 check "artifact-port off: make artifact-port-browser says the module is off, exits 0 and runs nothing" \
@@ -907,15 +908,24 @@ check "artifact-port off: make artifact-port-browser says the module is off, exi
 select_modules "$TMP/features" "$ALL_ON"
 inner "$TMP/features" -s artifact-port-browser PLAYWRIGHT_DIR=/pw
 check "artifact-port on: make artifact-port-browser runs the collect suite with PLAYWRIGHT_DIR (must remain allowed)" \
-    '[ "$rc" = 0 ] && grep -qx "ran-artifact-port-browser /pw" <<<"$out"'
+    '[ "$rc" = 0 ] && grep -qx "ran-artifact-port-browser /pw" <<<"$out" && grep -qx "ran-bundle-suite" <<<"$out"'
 printf '#!/bin/sh\nexit 3\n' > "$AP_DIR/collect.test.sh"
 inner "$TMP/features" -s artifact-port-browser
 check "artifact-port on: a failing collect suite fails the target, never silently" '[ "$rc" != 0 ] && [ "$rc" != 124 ]'
+printf '#!/bin/sh\necho ran-artifact-port-browser\n' > "$AP_DIR/collect.test.sh"
+printf '#!/bin/sh\nexit 3\n' > "$AP_DIR/bundle.test.sh"
+inner "$TMP/features" -s artifact-port-browser
+check "artifact-port on: a failing bundle intake suite fails the target, and the collect suite still ran" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qx "ran-artifact-port-browser" <<<"$out"'
+check "bundle.test.sh without node fails loudly, never skips" \
+    'out=$(PATH=/nonexistent /bin/bash "$ROOT/.claude/skills/artifact-port/extract/bundle.test.sh" 2>&1); rc=$?; [ "$rc" = 1 ] && grep -q "node" <<<"$out"'
 check "artifact-port-browser is a .PHONY target" 'grep -E "^\.PHONY:.* artifact-port-browser( |$)" "$ROOT/skeleton.mk" >/dev/null'
 check "make harness lists the extractor's units suite, so the module's off state drops it" \
     'grep -qF "\"bash .claude/skills/artifact-port/extract/units.test.sh\"" <<<"$SUITES_BLOCK"'
 check "the browser suite is in no gate list: not HARNESS_SUITES (must remain allowed to stay out)" \
     '! grep -q "collect.test.sh" <<<"$SUITES_BLOCK"'
+check "the bundle intake suite needs node, which the harness image lacks: not in HARNESS_SUITES" \
+    '! grep -q "bundle.test.sh" <<<"$SUITES_BLOCK"'
 select_modules "$TMP/features" "$(off_list maestro)"
 inner "$TMP/features" -s lot name=x n=1
 check "a gated target whose module is on runs while another module is off (must remain allowed)" \

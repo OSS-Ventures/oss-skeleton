@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Single file</title></head>
+<body><main aria-label="Single"><h1>Single file</h1><p>A neighbour file is never served</p><p id="r">pending</p></main>
+<script>
+// The directory this file sits in is not part of a one-file bundle: its neighbours are 404.
+fetch("./rt-single.secret.txt").then(async (r) => `${r.status}:${await r.text()}`, () => "failed")
+  .then((result) => { document.getElementById("r").textContent = `neighbour ${result}`; });
+</script></body></html>

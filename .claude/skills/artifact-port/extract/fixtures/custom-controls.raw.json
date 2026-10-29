@@ -1,1 +1,366 @@
-{"schema":"artifact-raw/0","source":{"sha256":"057f2fb62ff1ad65579e9ffaf31f36675459a6a707b98b5f70994465819f0f11"},"render":{"viewport":"1440x900","playwright":"1.59.1","chromium":"147.0.7727.15","status":"ok","console_errors":[],"blocked_requests":[],"dialogs":[],"popups":[],"downloads":[],"determinism":{"clock":"playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time","random_seed":1,"timezone":"UTC","locale":"en-US","reduced_motion":true},"dom_unchanged":true,"artifact_unchanged":true,"clicks":12},"nodes":[{"i":0,"parent":null,"tag":"body","role":"","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":1,"parent":0,"tag":"main","role":"main","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":2,"parent":1,"tag":"h1","role":"heading","name":"Settings","own_text":"Settings","visible":true,"interactive":false,"state_path":[]},{"i":3,"parent":1,"tag":"div","role":"switch","name":"Dark mode","own_text":"Dark mode","visible":true,"interactive":true,"state_path":[]},{"i":4,"parent":1,"tag":"p","role":"","name":"","own_text":"Dark mode enabled","visible":false,"interactive":false,"state_path":[]},{"i":5,"parent":1,"tag":"ul","role":"list","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":6,"parent":5,"tag":"li","role":"listitem","name":"","own_text":"Row one","visible":true,"interactive":true,"state_path":[]},{"i":7,"parent":1,"tag":"p","role":"","name":"","own_text":"Row one detail","visible":false,"interactive":false,"state_path":[]},{"i":8,"parent":1,"tag":"div","role":"generic","name":"","own_text":"Scroll area","visible":true,"interactive":false,"state_path":[]},{"i":9,"parent":1,"tag":"button","role":"button","name":"Plain button","own_text":"Plain button","visible":true,"interactive":true,"state_path":[]},{"i":10,"parent":1,"tag":"p","role":"","name":"","own_text":"Button pressed","visible":false,"interactive":false,"state_path":[]},{"i":11,"parent":1,"tag":"p","role":"paragraph","name":"","own_text":"Dark mode enabled","visible":true,"interactive":false,"state_path":[3]},{"i":12,"parent":1,"tag":"p","role":"paragraph","name":"","own_text":"Row one detail","visible":true,"interactive":false,"state_path":[6]},{"i":13,"parent":1,"tag":"p","role":"paragraph","name":"","own_text":"Button pressed","visible":true,"interactive":false,"state_path":[9]}],"scripts":[{"index":0,"kind":"classic","sha256":"d5d031b27efb847bfdaa6bd573ae112190a2e6affae7ebfc0acbb9d9b6dcba40"}],"globals":{},"data_unreachable":[],"reveals":[{"control":3,"path":[],"revealed":[11]},{"control":6,"path":[],"revealed":[12]},{"control":9,"path":[],"revealed":[13]},{"control":3,"path":[3],"revealed":[]},{"control":6,"path":[3],"revealed":[12]},{"control":9,"path":[3],"revealed":[13]},{"control":3,"path":[6],"revealed":[11]},{"control":6,"path":[6],"revealed":[]},{"control":9,"path":[6],"revealed":[13]},{"control":3,"path":[9],"revealed":[11]},{"control":6,"path":[9],"revealed":[12]},{"control":9,"path":[9],"revealed":[]}],"unexplored":[]}
+{
+  "data_unreachable": [],
+  "globals": {},
+  "nodes": [
+    {
+      "i": 0,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": null,
+      "role": "",
+      "state_path": [],
+      "tag": "body",
+      "visible": true
+    },
+    {
+      "i": 1,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 0,
+      "role": "main",
+      "state_path": [],
+      "tag": "main",
+      "visible": true
+    },
+    {
+      "i": 2,
+      "interactive": false,
+      "name": "Settings",
+      "own_text": "Settings",
+      "parent": 1,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h1",
+      "visible": true
+    },
+    {
+      "i": 3,
+      "interactive": true,
+      "name": "Dark mode",
+      "own_text": "Dark mode",
+      "parent": 1,
+      "role": "switch",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 4,
+      "interactive": false,
+      "name": "",
+      "own_text": "Dark mode enabled",
+      "parent": 1,
+      "role": "",
+      "state_path": [],
+      "tag": "p",
+      "visible": false
+    },
+    {
+      "i": 5,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 1,
+      "role": "list",
+      "state_path": [],
+      "tag": "ul",
+      "visible": true
+    },
+    {
+      "i": 6,
+      "interactive": true,
+      "name": "",
+      "own_text": "Row one",
+      "parent": 5,
+      "role": "listitem",
+      "state_path": [],
+      "tag": "li",
+      "visible": true
+    },
+    {
+      "i": 7,
+      "interactive": false,
+      "name": "",
+      "own_text": "Row one detail",
+      "parent": 1,
+      "role": "",
+      "state_path": [],
+      "tag": "p",
+      "visible": false
+    },
+    {
+      "i": 8,
+      "interactive": false,
+      "name": "",
+      "own_text": "Scroll area",
+      "parent": 1,
+      "role": "generic",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 9,
+      "interactive": false,
+      "name": "",
+      "own_text": "Focusable log text that only scrolls",
+      "parent": 1,
+      "role": "generic",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 10,
+      "interactive": true,
+      "name": "Keyboard button",
+      "own_text": "Keyboard button",
+      "parent": 1,
+      "role": "button",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 11,
+      "interactive": true,
+      "name": "Plain button",
+      "own_text": "Plain button",
+      "parent": 1,
+      "role": "button",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 12,
+      "interactive": false,
+      "name": "",
+      "own_text": "Button pressed",
+      "parent": 1,
+      "role": "",
+      "state_path": [],
+      "tag": "p",
+      "visible": false
+    },
+    {
+      "i": 13,
+      "interactive": false,
+      "name": "",
+      "own_text": "Dark mode enabled",
+      "parent": 1,
+      "role": "paragraph",
+      "state_path": [
+        3
+      ],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 14,
+      "interactive": false,
+      "name": "",
+      "own_text": "Row one detail",
+      "parent": 1,
+      "role": "paragraph",
+      "state_path": [
+        6
+      ],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 15,
+      "interactive": false,
+      "name": "",
+      "own_text": "Button pressed",
+      "parent": 1,
+      "role": "paragraph",
+      "state_path": [
+        11
+      ],
+      "tag": "p",
+      "visible": true
+    }
+  ],
+  "render": {
+    "artifact_unchanged": true,
+    "blocked_requests": [],
+    "clicks": 16,
+    "determinism": {
+      "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
+      "locale": "en-US",
+      "random_seed": 1,
+      "reduced_motion": true,
+      "timezone": "UTC"
+    },
+    "dialogs": [],
+    "document_click_listeners": false,
+    "dom_unchanged": true,
+    "downloads": [],
+    "mode": "render",
+    "origin": "https://artifact.invalid",
+    "popups": [],
+    "ready": true,
+    "served": [
+      "/artifact.html"
+    ],
+    "settle": {
+      "capped": false,
+      "deadline_ms": 10000,
+      "rounds": 0
+    },
+    "status": "ok",
+    "unserved": [],
+    "viewport": "1440x900"
+  },
+  "reveals": [
+    {
+      "control": 3,
+      "path": [],
+      "revealed": [
+        13
+      ]
+    },
+    {
+      "control": 6,
+      "path": [],
+      "revealed": [
+        14
+      ]
+    },
+    {
+      "control": 10,
+      "path": [],
+      "revealed": []
+    },
+    {
+      "control": 11,
+      "path": [],
+      "revealed": [
+        15
+      ]
+    },
+    {
+      "control": 3,
+      "path": [
+        3
+      ],
+      "revealed": []
+    },
+    {
+      "control": 6,
+      "path": [
+        3
+      ],
+      "revealed": [
+        14
+      ]
+    },
+    {
+      "control": 10,
+      "path": [
+        3
+      ],
+      "revealed": []
+    },
+    {
+      "control": 11,
+      "path": [
+        3
+      ],
+      "revealed": [
+        15
+      ]
+    },
+    {
+      "control": 3,
+      "path": [
+        6
+      ],
+      "revealed": [
+        13
+      ]
+    },
+    {
+      "control": 6,
+      "path": [
+        6
+      ],
+      "revealed": []
+    },
+    {
+      "control": 10,
+      "path": [
+        6
+      ],
+      "revealed": []
+    },
+    {
+      "control": 11,
+      "path": [
+        6
+      ],
+      "revealed": [
+        15
+      ]
+    },
+    {
+      "control": 3,
+      "path": [
+        11
+      ],
+      "revealed": [
+        13
+      ]
+    },
+    {
+      "control": 6,
+      "path": [
+        11
+      ],
+      "revealed": [
+        14
+      ]
+    },
+    {
+      "control": 10,
+      "path": [
+        11
+      ],
+      "revealed": []
+    },
+    {
+      "control": 11,
+      "path": [
+        11
+      ],
+      "revealed": []
+    }
+  ],
+  "schema": "artifact-raw/0",
+  "scripts": [
+    {
+      "index": 0,
+      "kind": "classic",
+      "sha256": "d5d031b27efb847bfdaa6bd573ae112190a2e6affae7ebfc0acbb9d9b6dcba40"
+    }
+  ],
+  "source": {
+    "bundle": {
+      "entry": "/artifact.html",
+      "files": [
+        {
+          "bytes": 906,
+          "path": "/artifact.html",
+          "sha256": "a246255ed5a1c6c411557b10bf991e4bf92dec43de7be41f9257945aec814e49"
+        }
+      ],
+      "sha256": "5a53ca60ca59a701d62f23ba560a5e9a4d2c8121db5c754d9e2c9e5a0aa31fad"
+    },
+    "sha256": "a246255ed5a1c6c411557b10bf991e4bf92dec43de7be41f9257945aec814e49"
+  },
+  "unexplored": []
+}
