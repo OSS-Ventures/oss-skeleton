@@ -114,7 +114,13 @@ if ! [[ $IMAGE_ID =~ ^sha256:[0-9a-f]{64}$ ]]; then
     exit 1
 fi
 
+# A project's HARNESS_JOBS cap reaches the container's `make harness`; unset, the
+# container uses skeleton.mk's default.
+jobs_env=()
+[ -z "${HARNESS_JOBS:-}" ] || jobs_env=(--env "HARNESS_JOBS=$HARNESS_JOBS")
+
 exec docker run --rm --init \
+    ${jobs_env[@]+"${jobs_env[@]}"} \
     --user "$(id -u):$(id -g)" \
     "${mounts[@]}" \
     --workdir "$ROOT" \

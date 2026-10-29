@@ -155,6 +155,13 @@ check $? "the container marks every directory safe, since the mount's owner is t
 [ "$(tail -n 1 "$TMP/docker.log" | sed 's/^ *//')" = "exec make harness" ]
 check $? "the container runs the native harness recipe, and only it"
 
+case "$line" in *"HARNESS_JOBS"*) r=1 ;; *) r=0 ;; esac
+check $r "no HARNESS_JOBS on the host: none is passed to the container (must remain allowed)"
+RUN_ENV=(HARNESS_JOBS=3); run Darwin "$MAIN"; rc=$?; RUN_ENV=()
+case "$(runline)" in *"--env HARNESS_JOBS=3 "*) r=0 ;; *) r=1 ;; esac
+check $r "a HARNESS_JOBS on the host reaches the container's make harness"
+fake_docker 0 0
+
 run Darwin "$WT"; rc=$?
 line=$(runline)
 case "$line" in *"-v $WT:$WT "*"-v $MAIN_GIT:$MAIN_GIT "*"--workdir $WT "*) r=0 ;; *) r=1 ;; esac

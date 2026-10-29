@@ -125,10 +125,12 @@ RENDER_HINT="edit $PROJECT_JSON and run \`make skeleton-render\`, never the file
 
 die() { echo "sync: $*" >&2; exit 1; }
 
-# Whichever sha256 tool exists, as .claude/bin/tf-apply picks it. None is a
-# refusal: an empty stamp would match an empty stamp, and pass every check.
-if command -v shasum >/dev/null 2>&1; then SHA256=(shasum -a 256)
-elif command -v sha256sum >/dev/null 2>&1; then SHA256=(sha256sum)
+# Whichever sha256 tool exists, sha256sum first (shasum is a Perl script, slower
+# per call, and sync hashes thousands of files). Both print `<hex>  -` on stdin,
+# so a stamp is the same bytes whichever wrote it. None is a refusal: an empty
+# stamp would match an empty stamp, and pass every check.
+if command -v sha256sum >/dev/null 2>&1; then SHA256=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then SHA256=(shasum -a 256)
 else die "no sha256 tool (shasum or sha256sum) — the lock cannot be written or checked"
 fi
 
