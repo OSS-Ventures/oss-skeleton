@@ -161,6 +161,10 @@ fi
 chmod 600 "$TMPROOT/badcfg/.git/config"
 
 STUB_MODE=ok run 'an unknown mode shows usage' nonzero -- frobnicate
+for sub in review ask challenge check; do
+    case "$LAST_OUT" in *"codex-run $sub"*) echo "  ok   usage names $sub"; PASS=$((PASS+1));;
+      *) echo "  FAIL usage does not name $sub: ${LAST_OUT:0:200}"; FAIL=$((FAIL+1));; esac
+done
 STUB_MODE=ok run 'ask with no prompt refuses' nonzero -- ask
 STUB_MODE=ok run 'challenge with no prompt refuses' nonzero -- challenge
 STUB_MODE=ok run 'review with a bogus scope refuses' nonzero -- review --sideways

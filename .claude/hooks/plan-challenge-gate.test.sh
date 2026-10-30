@@ -261,7 +261,9 @@ fi
 NOJQ="$TMPROOT/nojq"
 mkdir -p "$NOJQ"
 ln -sf /bin/cat "$NOJQ/cat"
-out=$(printf '{"session_id":"s11"}' | env PATH="$NOJQ" TMPDIR="$TMPROOT" /bin/bash "$HOOK" 2>&1)
+# CLAUDE_PROJECT_DIR is passed so the missing jq is the only reason to exit 0: without it
+# git is absent too, and the hook would fail open at the project-dir check instead.
+out=$(printf '{"session_id":"s11"}' | env PATH="$NOJQ" CLAUDE_PROJECT_DIR="$PROJECT_DIR" TMPDIR="$TMPROOT" /bin/bash "$HOOK" 2>&1)
 if [ -z "$out" ]; then
     echo "  ok   no jq allows"
     PASS=$((PASS + 1))
