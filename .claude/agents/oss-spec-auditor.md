@@ -90,8 +90,8 @@ marked as such.
   that no lot owns and no integrator path lists is a gap, since the lot that turns it red will
   edit a file it does not own.
 - **Every edge is real and every wave as wide as it can be.** For each `Blocked by`, name what
-  the later lot reads that the earlier creates (a file, a type, a route, a migration) or the test
-  it cannot run without it. An edge with no such answer is cuttable: say which seam (a fixture, a
+  the later lot reads that the earlier creates: a file in the dependant's Reads that the blocker
+  Creates. An edge with no such answer is cuttable: say which seam (a fixture, a
   stubbed signature) would cut it, and whether a later lot could then move earlier. An edge that
   only orders two writers of one file is a gap: inside an epic they are combined, given to one
   lot, or promoted to separate delivery units.

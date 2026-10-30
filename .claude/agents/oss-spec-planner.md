@@ -86,8 +86,10 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   seam, not at a step: a producer and its consumer are two lots once the payload is written
   into the plan. Pull a shared type or helper forward as a thin first lot. Push the serial tail
   (docs, the integration step) to the last wave.
-- **An edge between two lots must be real**: one reads a file the other creates, or cannot run
-  its tests without it, or reads the other's output in its how-to-test steps. "Easier after" is
+- **An edge between two lots must be real**: the dependant's Reads covers a file the blocker
+  Creates (`blocked-by-not-seam` otherwise; never invent a Creates line, in a test or a doc, to make
+  one real). A blocker that only adds a symbol to an existing file gives no legal edge: put both in
+  one unit, or file the dependant after the blocker merges. "Easier after" is
   not an edge, and neither is a shared file: two writers of one file are never ordered with
   `### Blocked by` (below).
 - **A human decision or business question is never an edge.** It goes in the issue's
@@ -103,8 +105,8 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   cannot be divided, and the plan says why. A layer is a package, a top-level directory, or a
   shared-library directory as the project's Build conventions name it.
 - **One owner per file.** Owns lists every file the lot modifies, the one it "only" mounts a
-  component in included, as a literal file or a directory ending in `/`, with no annotation, glob
-  or registry file. A view or page has one owner lot. Two lots that would both write one file
+  component in included, as a literal file or a directory ending in `/` (an existing directory
+  without its `/` is `owns-dir-slash`), with no annotation, glob or registry file. A view or page has one owner lot. Two lots that would both write one file
   are combined, or the change goes to one of them, or they become separate delivery units that
   each own it and meet in the resync; never ordered with `### Blocked by`. An existing test that
   ranges over what the plan adds (a loop over a registry, a part list, every binding or every node
@@ -117,7 +119,10 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   has none, say what the integration owes — each registry line, each docs row. A shared file that
   is not an integrator path still has exactly one owner lot.
 - **Migrations.** In a directory the run facts list as add-only, a lot owns only migrations, their
-  checksum lines and the list line there; the migration's test lives in the package that reads it.
+  checksum lines and the list line there, each file named as the run facts' migration line gives
+  (`width` digits, `_`, lowercase words joined by `_`, the `suffix`: `000007_add_x.up.sql` for
+  `width=6 suffix=.up.sql`; the shipped config has none, never invent a pattern), never the directory
+  or a parent of it (`migration-dir-foreign-file`); the migration's test lives in the package that reads it.
   Elsewhere, migrations and the registry files stay the integrator's.
 - **Data files land first.** Data that arrives as files from outside lands in a separate
   prerequisite PR, outside the epic and never a lot, at a path nothing reads yet; the human merges
@@ -126,13 +131,88 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   which functions change; a brief that lists only files sends the builder exploring.
 - **Seams** are decided in the plan and nowhere else: shared types and fields, signatures, paths,
   routes, payloads. A seam on code that exists opens its line, plain and once, with
-  ``exists: `<symbol>` in `<path>` `` — one file the lot owns or reads, never a directory. A seam a
-  lot of this plan creates is not tagged.
+  ``exists: `<symbol>` in `<path>` `` — one file listed itself under the lot's Owns or Reads (a file
+  inside an owned directory does not count: `seam-not-listed`), never a directory; one `exists:` claim
+  per line (`seam-multiple`). A seam a lot of this plan creates, or a blocker creates or adds, is not
+  tagged: tagged, it fails as `seam-symbol-missing`.
 - **Every guarantee lives inside its lot's Owns**: a lot that promises a behaviour owns the file
   that enforces it, or the promise is stated as a known limit.
 - **Contradictions.** Read each lot's seams, Owns and tests side by side and against the ledger.
 - **Reversing a landed contract.** A default that reverses a contract a closed epic landed needs an
   explicit ledger row.
+
+## The session manifest
+
+The skill runs `.github/scripts/spec-audit --session` on your bodies before filing; write them to pass it.
+A plan is a draft: each manifest id is a slug, one line `<slug> <epic|lot|standalone|decision> <epic slug or -> <body file>`,
+and a body names a blocker as `LOT-<slug>`. `--session` refuses an id written `#<n>` (`session-partial`);
+`--session --filed`, after filing, refuses a slug and any surviving `LOT-<slug>` (`session-partial`).
+
+```manifest
+schema-seam standalone - schema-seam.md
+schema-reader standalone - schema-reader.md
+```
+
+```body:schema-seam.md
+## Récap en français
+- **Pourquoi** : le lecteur a besoin d'un type partagé avant d'être écrit
+- **Ce que ça fera** : ajoute le type Schema
+- **Comment on saura que c'est fait** : le type Schema est défini dans src/schema.py
+- **À savoir** : rien
+
+## Brief
+
+Expected minimum reviewer tier: Sonnet — a data type with no behaviour
+Expected size: ~50 implement minutes, ~120 production lines
+
+### Owns
+- src/schema.py
+
+### Entry points
+- src/schema.py:Schema — starts here
+
+### Creates
+- src/schema.py
+
+### Blocked by
+- none
+```
+
+```body:schema-reader.md
+## Récap en français
+- **Pourquoi** : la lecture doit rendre un Schema
+- **Ce que ça fera** : étend la fonction parse
+- **Comment on saura que c'est fait** : le test de parse passe
+- **À savoir** : rien
+
+## Brief
+
+Expected minimum reviewer tier: Sonnet — extends one function
+Expected size: ~50 implement minutes, ~120 production lines
+
+### Owns
+- src/reader.py
+- tests/test_reader.py
+
+### Reads
+- src/schema.py
+
+### Entry points
+- src/reader.py:parse — changes
+
+### Creates
+- tests/test_reader.py
+
+### Seams
+- exists: `parse` in `src/reader.py` — the function to extend
+- `parse` returns a `Schema`, which the schema-seam unit creates
+
+### Blocked by
+- LOT-schema-seam
+
+## Tests to land
+- parse of a valid file → returns a Schema
+```
 
 ## Who can build a lot
 
