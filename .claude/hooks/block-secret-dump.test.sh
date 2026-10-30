@@ -370,6 +370,20 @@ for c in "cat prod.env" "cat config/staging.env" "head deploy/app-prod.env" \
          "cat ~/.config/gcloud/application_default_credentials.json"; do chk block "$c"; done
 for c in "cat src/env.ts" "cat environment.md" "grep -rn process.env src"; do chk allow "$c"; done
 
+echo "--- a regex's process\\.env is node's process.env; a credential operand beside it still counts"
+for c in 'grep -n -E "process\.env\|DATABASE" tests/db-setup.ts' 'grep -n -E "process\.env|DATABASE" tests/db-setup.ts' \
+         'grep -n -e "process\.env" src/a.ts' "rg 'process\.env\.[A-Z_]+' src" 'grep -i "PROCESS\.ENV" src/a.ts' \
+         'grep --regexp="process\.env" src/a.ts'; do chk allow "$c"; done
+for c in "grep -n DATABASE .env" "echo \"\`cat .env\`\"" "grep SECRET .env" 'grep -E "process\.env" .env' \
+         'grep -E "process\.env" -- .env.local' 'ls "$(grep -E "process\.env" .env)"' "grep -e '\.env' src" \
+         "rg 'obj\.key' src" 'grep "subprocess\.env" f' "grep .env -e DATABASE"; do chk block "$c"; done
+chk block "cat <<EOF
+\`cat .env\`
+EOF"
+chk block "python3 - <<EOF
+print('\`cat .env\`')
+EOF"
+
 echo "--- a Codex prompt and a gh title or body are sent, not printed"
 # Only that slot is text; a substitution inside it still runs and is still read.
 for c in ".claude/bin/codex-run challenge \"the plan copies .env into each worktree\"" \
