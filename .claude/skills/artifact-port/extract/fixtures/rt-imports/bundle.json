@@ -1,0 +1,4 @@
+{
+  "entry": "page.html",
+  "files": ["page.html", "main.mjs", "data.mjs", "deep.mjs", "a.mjs", "b.mjs", "quiet.mjs"]
+}

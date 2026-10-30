@@ -17,16 +17,6 @@
   const collapse = (s) => s.replace(/\s+/g, " ").trim();
   const stripHash = (u) => u.split("#")[0];
 
-  // ---------------------------------------------------------------- settle
-  const settle = (quietMs, capMs) => new Promise((resolve) => {
-    let quiet;
-    const finish = (capped) => { observer.disconnect(); clearTimeout(quiet); clearTimeout(cap); resolve(capped === true); };
-    const observer = new MutationObserver(() => { clearTimeout(quiet); quiet = setTimeout(finish, quietMs); });
-    observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-    quiet = setTimeout(finish, quietMs);
-    const cap = setTimeout(() => finish(true), capMs);
-  });
-
   // -------------------------------------------------------------- snapshot
   const isVisible = (el, rect) => {
     if (typeof el.checkVisibility === "function" && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
@@ -262,7 +252,8 @@
   const REGEX_PRECEDERS = "(,=:[!&|?{};+-*%<>~^";
   const REGEX_KEYWORDS = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "instanceof", "yield", "await"]);
 
-  // Names declared by a top-level const/let/var. Destructuring is not followed.
+  // Names a module binds at the top level: const/let/var, function and class declarations,
+  // and exports (a list, a default). Destructuring is not followed. Never evaluates anything.
   const topLevelNames = (code) => {
     const names = [];
     let depth = 0;
@@ -270,6 +261,7 @@
     let expectName = false;
     let previous = "";
     let lastWord = "";
+    let declaringOne = false;
     let i = 0;
     while (i < code.length) {
       const c = code[i];
@@ -279,6 +271,17 @@
       if (c === "'" || c === '"') { i = skipString(code, i); previous = "s"; continue; }
       if (c === "`") { i = skipTemplate(code, i); previous = "s"; continue; }
       if (c === "/" && (previous === "" || REGEX_PRECEDERS.includes(previous) || (previous === "w" && REGEX_KEYWORDS.has(lastWord)))) { i = skipRegex(code, i); previous = "s"; continue; }
+      if (c === "{" && depth === 0 && lastWord === "export" && previous === "w") {
+        const end = code.indexOf("}", i);
+        const list = code.slice(i + 1, end < 0 ? code.length : end);
+        for (const item of list.split(",")) {
+          const exported = item.trim().split(/\s+as\s+/).pop().trim();
+          if (/^[\w$]+$/.test(exported)) names.push(exported);
+        }
+        i = end < 0 ? code.length : end + 1;
+        previous = "}";
+        continue;
+      }
       if ("([{".includes(c)) { depth += 1; previous = c; i += 1; continue; }
       if (")]}".includes(c)) { depth -= 1; previous = c; i += 1; continue; }
       if (c === "\n" && depth === 0 && declaring && !expectName) {
@@ -291,13 +294,18 @@
         let end = i;
         while (end < code.length && /[\w$]/.test(code[end])) end += 1;
         const word = code.slice(i, end);
-        if (depth === 0 && expectName) { names.push(word); expectName = false; }
+        if (depth === 0 && declaringOne && word !== "function" && word !== "async") { names.push(word); declaringOne = false; }
+        else if (depth === 0 && expectName) { names.push(word); expectName = false; }
+        else if (depth === 0 && lastWord === "default" && previous === "w") { /* export default <expression or name> */ }
+        else if (depth === 0 && previous !== "." && (word === "function" || word === "class") && (previous === "" || !OPERATORS.includes(previous)) && previous !== "(") declaringOne = true; // an empty predecessor is the start of the file: a declaration
+        else if (depth === 0 && word === "default" && lastWord === "export") names.push("default");
         else if (depth === 0 && previous !== "." && (word === "const" || word === "let" || word === "var")) { declaring = true; expectName = true; }
         previous = "w";
         lastWord = word;
         i = end;
         continue;
       }
+      if (c === "*" && declaringOne) { i += 1; continue; }
       if (!/\s/.test(c)) previous = c;
       i += 1;
     }
@@ -357,24 +365,27 @@
   const readScripts = () => {
     const scripts = [];
     const moduleNames = [];
+    let importmap = false;
     for (const el of document.scripts) {
       const type = (el.getAttribute("type") || "").trim().toLowerCase();
+      if (type === "importmap") importmap = true;
       const kind = type === "module" ? "module" : CLASSIC_TYPES.has(type) ? "classic" : null;
       if (!kind) continue;
       const src = el.getAttribute("src");
-      scripts.push({ index: scripts.length, kind, text: src ? null : el.textContent, src });
+      // `url` is the src as the browser resolved it (against <base>), which the raw src is not.
+      scripts.push({ index: scripts.length, kind, text: src ? null : el.textContent, src, url: src ? el.src : null });
       if (kind === "module" && !src) moduleNames.push(...topLevelNames(el.textContent));
     }
     const base = new Set(window[Symbol.for("ap.base")] || []);
     const windowNames = Object.getOwnPropertyNames(window).filter((n) => !base.has(n));
-    return { scripts, moduleNames, windowNames };
+    return { scripts, moduleNames, windowNames, importmap };
   };
 
   // ------------------------------------------------------------------- ops
   switch (arg.op) {
-    case "settle": return settle(arg.quietMs, arg.capMs);
     case "snapshot": return snapshot();
     case "scripts": return readScripts();
+    case "modulenames": return arg.sources.flatMap(topLevelNames);
     case "globals": return readGlobals(arg.names);
     case "html": return document.documentElement.outerHTML;
     case "docclick": return documentListener();
@@ -382,15 +393,14 @@
     case "attempts": return Array.from(window[Symbol.for("ap.attempts")] || []);
     case "click": {
       const el = resolveLoc(arg.loc);
-      if (!el) return { ok: false, capped: false };
-      const settled = settle(arg.quietMs, arg.capMs);
+      if (!el) return { ok: false };
       // The press sequence a pointer makes, then the click: a document-level
       // mousedown or pointerdown handler hears it like a user's.
       const fire = (type, Ctor) => el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, composed: true, view: window }));
       for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) fire(type, type.startsWith("pointer") ? PointerEvent : MouseEvent);
       if (el instanceof HTMLElement) el.click();
       else fire("click", MouseEvent);
-      return { ok: true, capped: await settled };
+      return { ok: true };
     }
     default: throw new Error(`unknown op ${arg.op}`);
   }

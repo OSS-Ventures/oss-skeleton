@@ -9,7 +9,7 @@
 <script>
   // Each read must fail: nothing outside this page may reach it.
   for (const url of ["file:///etc/hosts", "../sentinel.txt"]) {
-    fetch(url).then((r) => r.text()).then((t) => { document.getElementById("out").textContent = t; }).catch(() => {});
+    fetch(url).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status))))).then((t) => { document.getElementById("out").textContent = t; }).catch(() => {});
   }
 </script>
 </body>

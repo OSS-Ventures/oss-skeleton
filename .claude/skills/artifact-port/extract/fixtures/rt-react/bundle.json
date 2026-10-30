@@ -1,0 +1,9 @@
+{
+  "entry": "project/Board.dc.html",
+  "files": [
+    "project/Board.dc.html",
+    "project/Main.part.html",
+    "project/board.css",
+    "project/support.js"
+  ]
+}

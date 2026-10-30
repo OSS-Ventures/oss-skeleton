@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Blob and data URLs</title></head>
+<body><main aria-label="Blob and data"><h1>Blob and data</h1><p id="b">blob pending</p><p id="d">data pending</p><p id="r">revoked pending</p></main>
+<script>
+// A script from a blob: URL has the virtual origin but is not a file of the bundle.
+const url = URL.createObjectURL(new Blob(['document.getElementById("b").textContent = "blob script ran";'], { type: "text/javascript" }));
+const good = document.createElement("script");
+good.src = url;
+document.body.append(good);
+// A data: fetch is answered by the browser itself: it is not a denied request.
+fetch("data:text/plain,hello").then((r) => r.text()).then((t) => { document.getElementById("d").textContent = `data ${t}`; });
+// A revoked blob URL fails to load: that is not a file of the bundle either.
+const dead = URL.createObjectURL(new Blob(["1"], { type: "text/javascript" }));
+URL.revokeObjectURL(dead);
+const bad = document.createElement("script");
+bad.src = dead;
+bad.onerror = () => { document.getElementById("r").textContent = "revoked blob failed"; };
+document.body.append(bad);
+</script></body></html>

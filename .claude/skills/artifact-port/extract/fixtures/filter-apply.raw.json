@@ -1,1 +1,195 @@
-{"schema":"artifact-raw/0","source":{"sha256":"63ab60996971a2f867ea568c5fe621694cd07bb3b7b7e1a5a4846fbe8725c6c5"},"render":{"viewport":"1440x900","playwright":"1.59.1","chromium":"147.0.7727.15","status":"ok","console_errors":[],"blocked_requests":[],"dialogs":[],"popups":[],"downloads":[],"determinism":{"clock":"playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time","random_seed":1,"timezone":"UTC","locale":"en-US","reduced_motion":true},"dom_unchanged":true,"artifact_unchanged":true,"clicks":4},"nodes":[{"i":0,"parent":null,"tag":"body","role":"","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":1,"parent":0,"tag":"main","role":"main","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":2,"parent":1,"tag":"h1","role":"heading","name":"Report","own_text":"Report","visible":true,"interactive":false,"state_path":[]},{"i":3,"parent":1,"tag":"button","role":"button","name":"Filter","own_text":"Filter","visible":true,"interactive":true,"state_path":[]},{"i":4,"parent":1,"tag":"button","role":"button","name":"Apply","own_text":"Apply","visible":true,"interactive":true,"state_path":[]},{"i":5,"parent":1,"tag":"span","role":"","name":"","own_text":"Filter on","visible":false,"interactive":false,"state_path":[]},{"i":6,"parent":1,"tag":"p","role":"","name":"","own_text":"Results 42","visible":false,"interactive":false,"state_path":[]},{"i":7,"parent":1,"tag":"span","role":"generic","name":"","own_text":"Filter on","visible":true,"interactive":false,"state_path":[3]},{"i":8,"parent":1,"tag":"p","role":"paragraph","name":"","own_text":"Results 42","visible":true,"interactive":false,"state_path":[3,4]}],"scripts":[{"index":0,"kind":"classic","sha256":"83b48af94348b2cfeeda6c6adaadacecab91a2a93754fe91e4396d40d6ef39de"}],"globals":{"filtered":false},"data_unreachable":[],"reveals":[{"control":3,"path":[],"revealed":[7]},{"control":4,"path":[],"revealed":[]},{"control":3,"path":[3],"revealed":[]},{"control":4,"path":[3],"revealed":[8]}],"unexplored":[]}
+{
+  "data_unreachable": [],
+  "globals": {
+    "filtered": false
+  },
+  "nodes": [
+    {
+      "i": 0,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": null,
+      "role": "",
+      "state_path": [],
+      "tag": "body",
+      "visible": true
+    },
+    {
+      "i": 1,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 0,
+      "role": "main",
+      "state_path": [],
+      "tag": "main",
+      "visible": true
+    },
+    {
+      "i": 2,
+      "interactive": false,
+      "name": "Report",
+      "own_text": "Report",
+      "parent": 1,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h1",
+      "visible": true
+    },
+    {
+      "i": 3,
+      "interactive": true,
+      "name": "Filter",
+      "own_text": "Filter",
+      "parent": 1,
+      "role": "button",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 4,
+      "interactive": true,
+      "name": "Apply",
+      "own_text": "Apply",
+      "parent": 1,
+      "role": "button",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 5,
+      "interactive": false,
+      "name": "",
+      "own_text": "Filter on",
+      "parent": 1,
+      "role": "",
+      "state_path": [],
+      "tag": "span",
+      "visible": false
+    },
+    {
+      "i": 6,
+      "interactive": false,
+      "name": "",
+      "own_text": "Results 42",
+      "parent": 1,
+      "role": "",
+      "state_path": [],
+      "tag": "p",
+      "visible": false
+    },
+    {
+      "i": 7,
+      "interactive": false,
+      "name": "",
+      "own_text": "Filter on",
+      "parent": 1,
+      "role": "generic",
+      "state_path": [
+        3
+      ],
+      "tag": "span",
+      "visible": true
+    },
+    {
+      "i": 8,
+      "interactive": false,
+      "name": "",
+      "own_text": "Results 42",
+      "parent": 1,
+      "role": "paragraph",
+      "state_path": [
+        3,
+        4
+      ],
+      "tag": "p",
+      "visible": true
+    }
+  ],
+  "render": {
+    "blocked_requests": [],
+    "clicks": 4,
+    "determinism": {
+      "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
+      "locale": "en-US",
+      "random_seed": 1,
+      "reduced_motion": true,
+      "timezone": "UTC"
+    },
+    "dialogs": [],
+    "document_click_listeners": false,
+    "dom_unchanged": true,
+    "downloads": [],
+    "mode": "render",
+    "origin": "https://artifact.invalid",
+    "popups": [],
+    "ready": true,
+    "served": [
+      "/artifact.html"
+    ],
+    "settle": {
+      "capped": false,
+      "deadline_ms": 10000,
+      "rounds": 0
+    },
+    "status": "ok",
+    "unserved": [],
+    "viewport": "1440x900"
+  },
+  "reveals": [
+    {
+      "control": 3,
+      "path": [],
+      "revealed": [
+        7
+      ]
+    },
+    {
+      "control": 4,
+      "path": [],
+      "revealed": []
+    },
+    {
+      "control": 3,
+      "path": [
+        3
+      ],
+      "revealed": []
+    },
+    {
+      "control": 4,
+      "path": [
+        3
+      ],
+      "revealed": [
+        8
+      ]
+    }
+  ],
+  "schema": "artifact-raw/0",
+  "scripts": [
+    {
+      "index": 0,
+      "kind": "classic",
+      "sha256": "83b48af94348b2cfeeda6c6adaadacecab91a2a93754fe91e4396d40d6ef39de"
+    }
+  ],
+  "source": {
+    "bundle": {
+      "entry": "/artifact.html",
+      "files": [
+        {
+          "bytes": 546,
+          "path": "/artifact.html",
+          "sha256": "63ab60996971a2f867ea568c5fe621694cd07bb3b7b7e1a5a4846fbe8725c6c5"
+        }
+      ],
+      "sha256": "cbf55ac3c4b76b022886f6e9258b224d7547233f4d372577f618c57c1368b31c"
+    },
+    "sha256": "63ab60996971a2f867ea568c5fe621694cd07bb3b7b7e1a5a4846fbe8725c6c5"
+  },
+  "unexplored": []
+}

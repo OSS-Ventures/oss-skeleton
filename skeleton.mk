@@ -426,13 +426,14 @@ agents-eval:
 	$(call need_module,agents-eval)
 	@.claude/bin/agents-eval $(args)
 
-## artifact-port-browser: the artifact-port extractor's browser suite — needs node, Playwright and
+## artifact-port-browser: the artifact-port extractor's browser suite and its bundle intake suite
+## (bundle.test.sh needs node, which the harness image lacks, so it runs here) — needs node, Playwright and
 ## Chromium (PLAYWRIGHT_DIR=<dir holding node_modules>), so it is in no gate list (not `all`, not
 ## `harness`, not PARALLEL); its own workflow runs it, advisory. With the module off it says so and
 ## exits 0: there is nothing to run.
 artifact-port-browser:
 	$(need_features)
-	@$(if $(call module_on,artifact-port),bash .claude/skills/artifact-port/extract/collect.test.sh,printf '%s\n' 'make $@: nothing to run: module `artifact-port` is deselected in .skeleton/project.json (docs/sync.md § Modules)')
+	@$(if $(call module_on,artifact-port),rc=0; bash .claude/skills/artifact-port/extract/collect.test.sh || rc=$$?; bash .claude/skills/artifact-port/extract/bundle.test.sh || rc=$$?; exit $$rc,printf '%s\n' 'make $@: nothing to run: module `artifact-port` is deselected in .skeleton/project.json (docs/sync.md § Modules)')
 
 ## spec-check: the filing audit on an issue already filed — issue=<n> [ref=<commit>];
 ## read-only, audits HEAD of this checkout, or the commit ref names (.github/scripts/spec-check)
