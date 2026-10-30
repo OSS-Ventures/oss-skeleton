@@ -244,6 +244,54 @@ GitHub's `contains()` may not, whose effect is the safe one, an issue left open.
   the closes fail and the run goes red — close those by hand. A close made with
   the job token starts no further run, so nested epics do not cascade.
 
+## Unattended runs
+
+A run is unattended when no human is in the session to answer: a Maestro run, a
+CI job, `claude -p`. **Unverified: which agent Maestro runs.** Nothing in
+`docs/maestro.md` or `.skeleton/maestro` says it; this section assumes it is
+Claude Code in a clone of the project, which loads every skill an attended
+session does. Nothing in the clone tells it nobody is there, so the rules say so
+(`AGENTS.md` § Autonomous agent). That sentence applies wherever the run's prompt
+says it is unattended; the repository has no such signal for `claude -p`, so
+there it rests on whoever launches the run saying so.
+
+- **The issue body answers only what it says.** `maestro:go` authorises that
+  body as it stands; it is not a standing "just go" for a question the body
+  leaves open. A step that waits for the human stops the run there, and the run
+  says what it was waiting for in its last message.
+- **Every skeleton-owned skill, the Codex adapters included, says what an
+  unattended run does**: an `**Unattended run:**` line above its first section
+  and the words "unattended run" in its description.
+  - `artifact-port` is runnable unattended: the issue body answers § 1, and what
+    it leaves open stops the port at § 1 with no component written (§ 0's pin
+    stays).
+  - `specify` and `skeleton-sync` are attended-only: the first questions the
+    human one decision at a time and asks before labelling, the second needs
+    the human's explicit consent before the sync. An unattended run never
+    starts them.
+  - `full-review` is scoped to Maestro: a Maestro run does not start it, since
+    it has its own review and the human-driven pass is the one § Before a bot
+    pull request merges requires; a human or CI job that asks for it is Door 1
+    and may run it.
+  - `land` states its own behaviour: § 10 holds and it never merges; whether the
+    runner or the skill pushes and opens the pull request is the runner's
+    contract, followed from the issue's brief. The agent files wait on nothing.
+- **A run does not enter plan mode.** What waits on a human is `ExitPlanMode`'s
+  plan approval. `.claude/hooks/plan-challenge-gate.sh` (the codex module's
+  file) denies it until a Codex challenge receipt exists; it fails open without
+  `jq` or a project directory, and an agent passes it by running
+  `codex-run challenge` itself. Passing the gate does not supply the approval,
+  so the issue body is the plan.
+- **Unverified: where Maestro surfaces a run that stopped on a question.** The
+  stop is in the run's last message and the pull request it opened, if any; this
+  repository does not check that a human sees either.
+- **A project's own skills cannot be annotated from here.** The skeleton ships
+  and owns only its own; the `AGENTS.md` sentence, a step that waits for a human
+  stops the run, is what covers the project's human-gated skills.
+- **`docs-check` holds the skeleton's own skills to it**, by the manifest's list
+  of owned files, so a project's own skills are never judged
+  (`docs/instructions.md` § Who reads `AGENTS.md`, and why it stays lean).
+
 ## Looking at a filed issue
 
 `make spec-check issue=<n>` runs the filing audit of the `specify` skill on an

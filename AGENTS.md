@@ -467,7 +467,7 @@ The ordinary single-reviewer cycle is the default. **Three doors:** <!-- rule:fu
 
 ## Autonomous agent
 
-**The `maestro:go` label authorises the issue body as it stands**: Maestro builds a pull request it never merges (`docs/agent-loop.md`); `/specify` asks first.
+**The `maestro:go` label authorises the issue body as it stands**: Maestro builds a pull request it never merges (`docs/agent-loop.md`); `/specify` asks first. **A run has no human to answer**: a step that waits for one stops the run there (`docs/agent-loop.md` § Unattended runs).
 
 ### Before a bot pull request merges
 

@@ -787,5 +787,135 @@ check "docs-check's own output says the clock is overridden" \
     grep -qxF "docs-check: clock overridden to 2030-01-01 (DOCS_CHECK_TODAY)" "$TMP/dcexpold.out"
 check "a derogation with no expires_on never expires (back-compat)" bash -c "[ \$(cat '$TMP/dcexpold.rc') -eq 0 ]"
 
+echo "docs-check unattended-run line (every skeleton-owned SKILL.md says what an unattended run does):"
+UMANIFEST=$'owned .github/scripts/\nowned .claude/skills/ask/\nowned .agents/skills/ask/'
+UNATT='**Unattended run:** a run never starts it; stop and say it needs an attended session.'
+UDESC='Asks. Attended sessions only, an unattended run never starts it.'
+# usk <name> <skill path> <description> <text before the first ##> <text after> [nolock]: a synced
+# project (a lock and a stand-in manifest owning the `ask` skills) holding one skill.
+usk() {
+    ptree "$1" "$UMANIFEST" "$PAGENTS" $'# Readme' "${6:-}"
+    mkdir -p "$TMP/$1/$(dirname "$2")"
+    printf -- '---\nname: ask\ndescription: %s\n---\n\n# Ask\n\n%s\n\n## Step\n\n%s\n' "$3" "$4" "$5" > "$TMP/$1/$2"
+    stage "$1"
+}
+ASK=.claude/skills/ask/SKILL.md; ADAPT=.agents/skills/ask/SKILL.md
+usk uok $ASK "$UDESC" "$UNATT" 'Ask with AskUserQuestion.'
+check "an owned skill with the line and the description clause passes" passes uok
+usk unone $ASK "$UDESC" "Intro." 'Run the gate, then commit and push.'
+check "an owned skill with no line fails, even one that waits on nothing (the rule has no keyword)" fails unone "Unattended run:** line"
+usk ulate $ASK "$UDESC" "Intro." "Ask with AskUserQuestion. $UNATT"
+check "the line placed after the first ## heading is not the line" fails ulate "Unattended run:** line"
+usk ufront $ASK "$UDESC **Unattended run:** x" "Intro." 'Step.'
+check "the line inside the frontmatter is not the line" fails ufront "Unattended run:** line"
+usk udesc $ASK "Asks, and never says it is for attended sessions." "$UNATT" 'Step.'
+check "an owned skill whose description lacks 'unattended run' fails" fails udesc "description does not say"
+usk ucase $ASK "Asks. Attended only, an Unattended Run never starts it." "$UNATT" 'Step.'
+check "…while the clause in another case passes (must remain allowed)" passes ucase
+usk uadapt $ADAPT "$UDESC" "Intro." 'Step.'
+check "an owned Codex adapter with no line fails" fails uadapt ".agents/skills/ask/SKILL.md has no"
+usk uadaptok $ADAPT "$UDESC" "$UNATT" 'Step.'
+check "…and one with the line passes" passes uadaptok
+usk uproj .claude/skills/deploy/SKILL.md "Deploys." "Intro." 'Ask with AskUserQuestion.'
+check "a project's own skill (not in the manifest) with no line passes (must remain allowed)" passes uproj
+usk uproj2 .claude/skills/deploy/SKILL.md "Deploys." "Intro." 'Ask with AskUserQuestion.' nolock
+printf '# AGENTS.md\n' > "$TMP/uproj2/AGENTS.md"; stage uproj2  # no lock: AGENTS.md is judged whole, so no dangling § Q
+check "…also in a template copy with no lock yet" passes uproj2
+usk ulist $ASK "$UDESC" "$UNATT" 'Step.'
+rm "$TMP/ulist/.skeleton/manifest"; printf '# AGENTS.md\n' > "$TMP/ulist/AGENTS.md"  # no dangling § Q: only the listing may fail
+check "with the manifest gone the listing failure is reported, not read as a pass" \
+    fails ulist "the owned files could not be listed"
+usk unolist $ASK "$UDESC" "$UNATT" 'Step.' ; rm -rf "$TMP/unolist/.git"; printf '# AGENTS.md\n' > "$TMP/unolist/AGENTS.md"
+check "…and with no git to list from" fails unolist "the owned files could not be listed"
+
+pad() { python3 -c 'import sys; b=sys.argv[1]; print(b + " " + "x" * (int(sys.argv[2]) - len(b) - 1))' "$UDESC" "$1"; }  # a description of exactly <n> characters
+usk ulong $ASK "$(pad 1025)" "$UNATT" 'Step.'
+check "a skill description of 1025 characters fails, naming the file and the length" fails ulong ".claude/skills/ask/SKILL.md: its description is 1025 characters"
+usk uexact $ASK "$(pad 1024)" "$UNATT" 'Step.'
+check "…while exactly 1024 passes (must remain allowed)" passes uexact
+usk ufold $ASK "x" "$UNATT" 'Step.'
+python3 - "$TMP/ufold/$ASK" "$UDESC" <<'PY'
+import sys
+half = "y" * 600
+text = "---\nname: ask\ndescription: >\n  %s\n  %s %s\n---\n\n# Ask\n\n**Unattended run:** x\n\n## Step\n" % (sys.argv[2], half, half)
+open(sys.argv[1], "w").write(text)
+PY
+stage ufold
+check "a folded description is measured joined as Claude Code reads it, so 1200 characters over two lines fails" fails ufold "its description is"
+# udf <name> <plain|quoted|folded|plainc|plaincolon|plainhash> <n>: a description of exactly <n> decoded characters, in that YAML form.
+udf() {
+    usk "$1" $ASK x "$UNATT" 'Step.'
+    python3 - "$TMP/$1/$ASK" "$2" "$3" "$UDESC" <<'PY'
+import sys
+path, form, n, base = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+text = base + " " + "x" * (n - len(base) - 1)
+if form == "plaincolon":
+    text = "a: " + text[3:]
+elif form == "plainhash":
+    text = "a #" + text[3:]
+elif form == "plainc":
+    text = "a:b " + text[4:]
+if form in ("esc", "single"):  # the last decoded characters are é written \u00e9, or apostrophes written ''
+    k = 40 if n > 400 else n - 70  # a short escaped description is nearly all escapes: raw text over 1024
+    text = text[:-k] + ("\u00e9" if form == "esc" else "'") * k
+value = {"quoted": '"%s"' % text, "folded": ">-\n  " + text,
+         "esc": '"%s"' % text.replace("\u00e9", "\\u00e9"), "single": "'%s'" % text.replace("'", "''")}.get(form, text)
+open(path, "w").write("---\nname: ask\ndescription: %s\n---\n\n# Ask\n\n**Unattended run:** x\n\n## Step\n" % value)
+PY
+    stage "$1"
+}
+udf uplain1024 plain 1024; udf uquote1024 quoted 1024; udf ufold1024 folded 1024
+check "exactly 1024 decoded characters as a plain scalar passes" passes uplain1024
+check "…as a double-quoted scalar passes (its quotes are not counted)" passes uquote1024
+check "…as a >- folded block passes (its leading newline is not counted)" passes ufold1024
+udf uplain1025 plain 1025; udf uquote1025 quoted 1025; udf ufold1025 folded 1025
+check "1025 as a plain scalar fails" fails uplain1025 "its description is 1025 characters"
+check "1025 as a double-quoted scalar fails" fails uquote1025 "its description is 1025 characters"
+check "1025 as a >- folded block fails" fails ufold1025 "its description is 1025 characters"
+udf uesc207 esc 207; udf uesc1024 esc 1024; udf uesc1025 esc 1025; udf usingle1024 single 1024; udf usingle1025 single 1025
+check "a 207-decoded-character double-quoted description of é escapes passes (its raw text is far longer)" passes uesc207
+check "…an escaped description of exactly 1024 decoded characters passes" passes uesc1024
+check "…and one of 1025 decoded characters fails" fails uesc1025 "its description is 1025 characters"
+check "a single-quoted description with '' escapes passes at exactly 1024 decoded characters" passes usingle1024
+check "…and fails at 1025" fails usingle1025 "its description is 1025 characters"
+udf uyamlcolon plaincolon 300; udf uyamlhash plainhash 300
+check "a plain description containing ': ' fails, as invalid YAML" fails uyamlcolon "not valid YAML"
+check "a plain description containing ' #' fails, saying YAML reads the rest as a comment" \
+    fails uyamlhash "has ' #', which YAML reads as a comment: the rest is dropped"
+udf uyamlq quoted 300; sed -i.bak 's/^description: "Asks\./description: "a: Asks./' "$TMP/uyamlq/$ASK"; stage uyamlq
+check "…the same text in double quotes passes" passes uyamlq
+udf uyamlf folded 300; sed -i.bak 's/^  Asks\./  a: Asks./' "$TMP/uyamlf/$ASK"; stage uyamlf
+check "…the same text as a > folded block passes" passes uyamlf
+udf uyamlnc plainc 300
+check "a plain description with a colon not followed by a space passes (must remain allowed)" passes uyamlnc
+# Mutants of the reader, each applied to a scratch copy of every fixture tree above: one fixture
+# must change its verdict, or the fixtures do not hold that line of the reader.
+UFIX="uesc207:pass uesc1024:pass uesc1025:fail usingle1024:pass usingle1025:fail uplain1024:pass uquote1024:pass ufold1024:pass uplain1025:fail uquote1025:fail ufold1025:fail uyamlcolon:fail uyamlhash:fail uyamlq:pass uyamlf:pass uyamlnc:pass ulong:fail uexact:pass ufold:fail uok:pass unone:fail ulate:fail ufront:fail udesc:fail ucase:pass uadapt:fail uadaptok:pass uproj:pass uproj2:pass ulist:fail unolist:fail"
+mutant_killed() {  # <label> <old text> <new text>
+    rm -f "$TMP/mutant.py"  # never reuse the last mutant
+    python3 - "$HERE/instruction-sizes.py" "$TMP/mutant.py" "$2" "$3" <<'PY' || return 1
+import sys
+src = open(sys.argv[1]).read()
+assert sys.argv[3] in src, "mutation target not found"
+open(sys.argv[2], "w").write(src.replace(sys.argv[3], sys.argv[4], 1))
+PY
+    local entry name want got changed=0
+    for entry in $UFIX; do
+        name=${entry%%:*}; want=${entry##*:}
+        rm -rf "$TMP/mut_$name"; cp -R "$TMP/$name" "$TMP/mut_$name"
+        cp "$TMP/mutant.py" "$TMP/mut_$name/.claude/bin/instruction-sizes.py"
+        if bash "$TMP/mut_$name/.claude/bin/docs-check" >/dev/null 2>&1; then got=pass; else got=fail; fi
+        [ "$got" = "$want" ] || changed=1
+    done
+    [ "$changed" -eq 1 ]
+}
+check "mutant: the manifest filter removed is caught" mutant_killed m1 'return [rel for rel in found if rel in owned]' 'return found'
+check "mutant: the case-insensitive description match dropped is caught" mutant_killed m2 'in text.lower()' 'in text'
+check "mutant: the line accepted in the frontmatter is caught" mutant_killed m3 'body.partition("\n## ")[0]' 'read(rel).partition("\n## ")[0]'
+check "mutant: a listing failure that judges nothing and says nothing is caught" mutant_killed m4 'problem("unattended-list",' '(lambda *a: 0)("unattended-list",'
+check "mutant: the Codex adapters not scanned is caught" mutant_killed m5 'SKILL_GLOBS = (".claude/skills", ".agents/skills")' 'SKILL_GLOBS = (".claude/skills",)'
+check "mutant: the double-quoted decode removed is caught" mutant_killed m8 'json.loads(text)' 'text[1:-1]'
+check "mutant: the length limit raised to 2000 is caught" mutant_killed m7 'DESC_MAX = 1024' 'DESC_MAX = 2000'
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -1,9 +1,11 @@
 ---
 name: skeleton-sync
-description: Import oss-skeleton into a project, or update a project to the skeleton's latest, choosing which modules of the feature catalogue it takes. Shows every module's card in plain French on one review screen with its pre-filled answer, asks only about the modules the human wants to review, checks the selection's dependencies, previews exactly what the sync would write, withhold, retire and remove from settings, and runs the real sync only after the human's explicit consent. Use when the user types /skeleton-sync, or asks to import, port, sync or update the skeleton into a project, or to turn a skeleton module on or off. Never applies anything without consent.
+description: Import oss-skeleton into a project, or update a project to the skeleton's latest, choosing which modules of the feature catalogue it takes. Shows every module's card in plain French on one review screen with its pre-filled answer, asks only about the modules the human wants to review, checks the selection's dependencies, previews exactly what the sync would write, withhold, retire and remove from settings, and runs the real sync only after the human's explicit consent. Use when the user types /skeleton-sync, or asks to import, port, sync or update the skeleton into a project, or to turn a skeleton module on or off. Never applies anything without consent. Attended sessions only — it waits on the human, so an unattended run (Maestro, CI, `claude -p`) never starts it.
 ---
 
 # Skeleton sync
+
+**Unattended run:** never started there; with no human to answer, stop and say it needs an attended session.
 
 From a skeleton checkout to a synced project, with the human choosing the modules. **Nothing is written inside the project or the skeleton checkout before step 9**, and step 9 is the sync itself, run only after the human said yes at step 8. Every earlier step reads, or writes to a scratch file outside both trees.
 
