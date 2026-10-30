@@ -35,7 +35,7 @@ The skill belongs to no project: everything a project decides is read at run tim
 
 ## 0. Preflight: the run facts
 
-Run from a checkout of the default branch, current with `origin` (`git fetch`, then compare). Gather, once, the facts every agent gets inline:
+Run from a checkout of the default branch, current with `origin` (`git fetch`, then compare). **Before any read-only agent is launched, fetch `origin` and fast-forward the checkout it reads (`git fetch`, then `git merge --ff-only`, never a reset or a checkout that discards work); when it cannot fast-forward, stop and tell the human; and tell the agent the commit it read.** Gather, once, the facts every agent gets inline:
 
 - **The write boundary**: `git show HEAD:.maestro.yml > <tmp>`, then `.github/agent-write-boundary --print <tmp>`, pasted in full.
 - **From that config**: `epic.enabled`, `epic.max_lots`, `epic.allow_lone_lot`, `epic.integrator_paths`, `add_only_paths`, and `ui_paths` if set. `epic.max_lots` is a per-run batch size, not a limit on the plan; Maestro builds at most 50 lots per epic, and the filing audit refuses more.

@@ -26,6 +26,7 @@ The `## Completeness check` section of the epic still records each gap and what 
 
 ## What never changes
 
+- **Before any read-only agent is launched, fetch `origin` and fast-forward the checkout it reads (`git fetch`, then `git merge --ff-only`, never a reset or a checkout that discards work); when it cannot fast-forward, stop and tell the human; and tell the agent the commit it read.**
 - Nothing is created on GitHub before step 7, and every body goes through a file and `--body-file`.
 - `epic`, `lot`, `standalone` and `decision` are the only labels set unasked: an epic is `epic`, a lot of an epic `lot`, a feature small enough to be one issue `standalone`, an open decision to settle `decision`; create a missing one first with `gh label create`. **`maestro:go` is applied only on the human's explicit yes**, and never to an issue with no agent-ready lot.
 - **`maestro:go` is asked on a body compared with the latest answers**: every closed `decision` issue, the newest answers of the session and each unit's `updatedAt` against the last run that built it; an answer the body lacks is folded in with `issue-edit` (a held issue follows the cancel and relaunch below), re-audited, and proposed to the human first when it changes scope or blockers.
