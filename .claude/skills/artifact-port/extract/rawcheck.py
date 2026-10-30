@@ -141,6 +141,27 @@ def _check_settle(render):
         raise RawError("render.settle.capped is true but render.ready is true")
 
 
+def _check_optional_lists(render):
+    """navigations and first_page_errors: optional sorted lists of strings."""
+    for name in ("navigations", "first_page_errors"):
+        if name in render and (not _list_of(_is_str)(render[name]) or render[name] != sorted(render[name])):
+            raise RawError(f"render.{name} is not a sorted list of strings")
+
+
+def _check_readiness(render):
+    """render.readiness {pages, holes, unresolved}: optional integers >= 0; ready true needs zero counts."""
+    if "readiness" not in render:
+        return
+    r = render["readiness"]
+    if not isinstance(r, dict):
+        raise RawError("render.readiness is not an object")
+    for key in ("pages", "holes", "unresolved"):
+        if not _is_int(r.get(key)) or r[key] < 0:
+            raise RawError(f"render.readiness.{key} is not an integer >= 0")
+    if render.get("ready") is True and (r["holes"] or r["unresolved"]):
+        raise RawError("render.ready is true but render.readiness counts holes or unresolved elements")
+
+
 def check_render_seam(render, paths):
     """origin, mode, served, unserved, ready and settle of the bundle seam (all required)."""
     if render.get("origin") != ORIGIN:
@@ -152,6 +173,8 @@ def check_render_seam(render, paths):
     if render.get("ready") is not True and render.get("ready") != "unknown":
         raise RawError('render.ready is not true or "unknown"')
     _check_settle(render)
+    _check_optional_lists(render)
+    _check_readiness(render)
 
 
 def check_head(raw):

@@ -66,7 +66,7 @@ const ownPath = (url) => {
 // data: and blob: URLs are answered by the browser itself: not a denied request.
 const isBrowserLocal = (url) => /^(data|blob):/i.test(url);
 
-export function createSession({ browser, opts, snapshot, observeMarker }) {
+export function createSession({ browser, opts, snapshot }) {
   // opts.offline is true unless a test driver turns it off to prove the route handler and
   // the launch flags hold on their own (there is no CLI flag).
   const { entryKey, files } = snapshot;
@@ -75,10 +75,14 @@ export function createSession({ browser, opts, snapshot, observeMarker }) {
     blocked: new Set(), errors: new Set(), dialogs: [], popups: [], downloads: [],
     served: new Set(), unserved: new Set(), fatal: new Set(),
     settle: { rounds: 0, deadline_ms: opts.settleDeadline, capped: false },
-    markerSeen: false,
+    navigations: new Set(), firstErrors: new Set(),
+    // Positive readiness over every explored page (see collector.js op readiness): the worst
+    // page's counts; `unchecked` is set when a page could not be checked.
+    readiness: { pages: 0, holes: 0, unresolved: 0, unchecked: false },
   };
   let slowestSettleMs = 0;
   let firstSettle = true;
+  let firstPageOpened = false;
   // What the next settle may cost at worst, for the exploration's budget: the whole deadline
   // once any settle has capped, else a few times the slowest one seen (never above it).
   const settleCostMs = () => (rec.settle.capped
@@ -100,13 +104,14 @@ export function createSession({ browser, opts, snapshot, observeMarker }) {
   // network under it, the launch flags (collect.mjs) close WebRTC's own UDP sockets and
   // send any proxied traffic to a dead SOCKS5 port, routeWebSocket closes every
   // WebSocket and service workers are blocked: nothing here opens a socket.
-  const wire = async (context, page, state) => {
+  const wire = async (context, page, state, isFirst) => {
     await context.route(/.*/, (route) => {
       const request = route.request();
       const url = request.url();
       if (request.isNavigationRequest() && isMainFrame(request, page) && url !== docUrl) {
+        // A navigation is refused but is not a denied request: it is its own list.
         state.navigatedAway = true;
-        rec.blocked.add(url);
+        rec.navigations.add(url);
         return route.abort("blockedbyclient");
       }
       const verdict = classify(url, request.method(), files);
@@ -136,8 +141,9 @@ export function createSession({ browser, opts, snapshot, observeMarker }) {
     });
     page.on("dialog", (d) => { rec.dialogs.push(`${d.type()}: ${d.message()}`); d.dismiss().catch(() => {}); });
     page.on("download", (d) => { rec.downloads.push(d.suggestedFilename()); d.cancel().catch(() => {}); });
-    page.on("console", (m) => { if (m.type() === "error") rec.errors.add(m.text()); });
-    page.on("pageerror", (e) => { rec.errors.add(e.message); if (state.loading) state.early.push(e.message); });
+    const noteError = (text) => { rec.errors.add(text); if (isFirst) rec.firstErrors.add(text); };
+    page.on("console", (m) => { if (m.type() === "error") noteError(m.text()); });
+    page.on("pageerror", (e) => { noteError(e.message); if (state.loading) state.early.push(e.message); });
     page.on("framenavigated", (frame) => {
       if (frame === page.mainFrame() && frame.url().split("#")[0] !== docUrl) state.navigatedAway = true;
     });
@@ -154,7 +160,9 @@ export function createSession({ browser, opts, snapshot, observeMarker }) {
     const state = { loading: true, early: [], navigatedAway: false, fatal: [] };
     await context.clock.install({ time: new Date(FIXED_INSTANT) });
     await context.addInitScript(initScript, { seed: RANDOM_SEED, docUrl, timerHorizonMs: TIMER_HORIZON_MS });
-    await wire(context, page, state);
+    const isFirst = !firstPageOpened;
+    firstPageOpened = true;
+    await wire(context, page, state, isFirst);
     const settler = createSettler({ context, page, deadlineMs: opts.settleDeadline });
     const settle = () => settler.settle().then(noteSettle);
     const close = () => context.close().catch(() => {});
@@ -191,11 +199,25 @@ export function createSession({ browser, opts, snapshot, observeMarker }) {
     for (const url of attempts) if (url !== docUrl && ownPath(url) === null && !isBrowserLocal(url)) rec.blocked.add(url);
   };
 
+  // One page's positive readiness counts, folded into the worst case over all pages. A page
+  // that cannot be read leaves the whole render "unknown".
+  const checkReadiness = async (page) => {
+    try {
+      const { holes, unresolved } = await withTimeout(evaluate(page, { op: "readiness" }), CLICK_TIMEOUT_MS);
+      const r = rec.readiness;
+      r.pages += 1;
+      r.holes = Math.max(r.holes, holes);
+      r.unresolved = Math.max(r.unresolved, unresolved);
+    } catch (error) {
+      rec.readiness.unchecked = true;
+    }
+  };
+
   const click = async (page, loc, settle) => {
     const result = await withTimeout(evaluate(page, { op: "click", loc }), CLICK_TIMEOUT_MS);
-    if (!result.ok) return false;
+    if (!result.ok) { rec.readiness.unchecked = true; return false; }
     await settle();
-    if (observeMarker && (await observeMarker(page))) rec.markerSeen = true;
+    await checkReadiness(page);
     return true;
   };
 
@@ -222,6 +244,7 @@ export function createSession({ browser, opts, snapshot, observeMarker }) {
       await harvest(page);
       return { nodes, effect: before !== (await visibleEffects(page)) };
     } catch (error) {
+      rec.readiness.unchecked = true;
       return { failed: state.navigatedAway ? "external-link" : "unreachable" };
     } finally {
       await close();
@@ -257,5 +280,5 @@ export function createSession({ browser, opts, snapshot, observeMarker }) {
     return { nodes, domUnchanged: before === after, docClick };
   };
 
-  return { docUrl, rec, openPage, firstRender, clickFrom, readScripts, settleCostMs };
+  return { docUrl, rec, openPage, firstRender, clickFrom, readScripts, settleCostMs, checkReadiness };
 }
