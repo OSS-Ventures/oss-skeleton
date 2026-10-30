@@ -347,11 +347,13 @@ echo "specify: the planner's manifest example is accepted by spec-audit --sessio
 PLANNER=$AGENTS/oss-spec-planner.md
 AUDIT=$ROOT/.github/scripts/spec-audit
 EXDIR=$REWRITTEN/example; mkdir -p "$EXDIR"
-# Fences whose info string is `manifest` or `body:<file>` are the example; each is written to EXDIR/<file>.
+# Fences whose info string is `manifest` or `body:<slug>.md` (spec-audit's slug grammar) are the example; each is
+# written to EXDIR/<file>. The opener is three or more backticks and the closer at least as long (CommonMark),
+# so a body holding a three-backtick block stays whole.
 python3 -I - "$PLANNER" "$EXDIR" <<'PY'
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
-for info, content in re.findall(r"^```(manifest|body:[A-Za-z0-9._-]+)\n(.*?)^```", text, re.S | re.M):
+for _, info, content in re.findall(r"^(`{3,})(manifest|body:[a-z0-9][a-z0-9-]*\.md)\n(.*?)^\1`*[ \t]*$", text, re.S | re.M):
     name = "manifest" if info == "manifest" else info.split(":", 1)[1]
     open(sys.argv[2] + "/" + name, "w", encoding="utf-8").write(content)
 PY
@@ -424,6 +426,71 @@ PY2
 for body in schema-seam.md schema-reader.md; do
     check "the example body $body passes recap.py --profile issue" python3 "$ROOT/.github/scripts/recap.py" --profile issue "$EXDIR/$body"
 done
+
+echo "specify: the planner returns bounded parts, one fresh planner per fold, and bodies as files main reads"
+# Each sentence is pinned by its own text: deleting it fails its check.
+CLUSTER='cut a feature into clusters of 3 to 5 tickets, up to 6 to 8 when they are linked'
+PARTS='**Return the plan in bounded parts, never in one message.**'
+FRESH='**One fresh planner per fold and per cluster, never a resumed one**'
+READONLY='The planner has no write tool and the agents stay read-only (a test pins it), so it returns its plan in bounded parts'
+FILES='**Main writes each fenced block verbatim to the file its info string names, and every later step reads those files, never a regex over a message.**'
+TITLE='the title of each issue is its manifest comment line `# title <slug>: <title>`'
+check "the skill says to cut a feature into clusters" phrase "$SKILL" "$CLUSTER"
+check "the planner says to cut a feature into clusters" phrase "$PLANNER" "$CLUSTER"
+check "the planner returns bounded parts" phrase "$PLANNER" "$PARTS"
+check "the planner part states its cap: one cluster, about 40 KB" phrase "$PLANNER" 'A part holds one cluster and stays under about 40 KB.'
+check "the skill says one fresh planner per fold" phrase "$SKILL" "$FRESH"
+check "the skill says why the planner returns parts (read-only agents)" phrase "$SKILL" "$READONLY"
+check "the skill says main writes each fenced block to a file and reads files, never a regex" phrase "$SKILL" "$FILES"
+check "the skill names the title carrier" phrase "$SKILL" "$TITLE"
+check "the planner names the title carrier" phrase "$PLANNER" "$TITLE"
+check "the planner example carries a title comment line per slug" eq "$(grep -c "^# title schema-" "$PLANNER")" 2
+check "the planner agents stay without Write (must remain refused)" none "$(fm "$PLANNER" tools | tr ',' '\n' | tr -d ' ' | grep -x Write || true)"
+check "the Codex adapter writes bodies to files too" phrase "$ADAPTER" 'write every body straight to its own file'
+
+PART0='**Part 0** is the plan without bodies (items 1, 3 and 4 below), a **cluster table** (each cluster and the slugs it writes, in wave order, every lot and standalone slug in exactly one cluster) and the one session manifest with every row and every `# title` line.'
+PARTK='**Part <k>**, a cluster, is given the run facts, part 0 and the slugs of its cluster, and returns only the `body:<slug>.md` blocks of exactly those slugs (item 2), with no manifest and no plan.'
+BATCH='A cluster is an output batch, never a delivery unit: each body keeps its own `Expected size`, an epic is one unit, and an epic'"'"'s lots span clusters only if part 0'"'"'s cluster table says so; two tickets are linked when one'"'"'s `### Blocked by` names the other or they share a seam.'
+INFO='An info string is `body:<slug>.md` with a slug of `[a-z0-9][a-z0-9-]*`, spec-audit'"'"'s own slug grammar, and nothing else; anything else, such as `body:../x`, `body:a/b.md`, an uppercase or a leading `-`, is refused.'
+S_PART0='**Spawn part 0 first**, then one fresh planner per cluster of its cluster table, each given the step-3 inputs (the human'"'"'s messages verbatim, the ledger, the research, and the run facts with the Spec checker field, the migration lines and the Demo data), part 0 inline and the slugs it writes.'
+S_WC='A part'"'"'s size is the whole text main received for it, measured with `wc -c` on that text saved as it came; an oversize cluster is re-spawned as two clusters and part 0 is re-folded by a fresh planner to update its table, while an oversize part 0 stops the run: tell the human to split the feature into two sessions.'
+S_FOLD='**One fold rule, for steps 4 and 5:** a fold spawn is given part 0 and the objections or findings, never bodies; it re-folds part 0, then only the clusters whose bodies change are re-spawned, and a fold that adds or renames a slug re-spawns its cluster, since the audit reads a file per slug.'
+S_AUDIT='Main audits only part 0'"'"'s session manifest, once every body is written, never a part alone, and takes each issue'"'"'s title from its `# title` line.'
+S_STEP4='Spawn `oss-spec-planner` again (`subagent_type: "oss-spec-planner"`) under the fold rule of step 3, passing part 0, the objections and the run facts'
+OWNER='The cluster table lists lot and standalone slugs only; epic and decision bodies, and their titles, are main'"'"'s, written before the session audit (`epic: <feature>`, `decision: <what is to be decided>`).'
+CHECK='Main compares each part'"'"'s info strings with that cluster'"'"'s slugs: an extra or a missing slug refuses the part and re-spawns that cluster, and main never overwrites a file another cluster wrote.'
+FENCE='The `manifest` and `body:<slug>.md` blocks are fenced with four backticks, so a body that holds a three-backtick block stays whole; the closing fence is at least as long as the opening one.'
+PATHNO='Main passes part 0 inline (under about 40 KB); a path is not used because a read-only agent'"'"'s Read of the scratchpad is unverified.'
+check "step 4 spawns under the one fold rule with part 0, not the whole plan" phrase "$SKILL" "$S_STEP4"
+check "the planner says the table lists lot and standalone slugs only, epic and decision bodies being main's" phrase "$PLANNER" "$OWNER"
+check "the skill says the same" phrase "$SKILL" "$OWNER"
+check "main checks each part's info strings against its cluster's slugs" phrase "$SKILL" "$CHECK"
+check "the planner fences blocks with four backticks" phrase "$PLANNER" "$FENCE"
+check "the skill fences blocks with four backticks" phrase "$SKILL" "$FENCE"
+check "the skill says why part 0 is passed inline and not by path" phrase "$SKILL" "$PATHNO"
+check "step 7.6 takes the title from its # title line" phrase "$SKILL" 'title from its `# title <slug>: <title>` line'
+check "the manifest is in part 0 only (planner)" phrase "$PLANNER" 'in part 0 only'
+check "the cluster part keeps to the table" phrase "$PLANNER" 'Keep to the table'
+check "the planner states spec-audit's slug grammar, read from spec-audit itself" bash -c 'g=$(sed -nE "s/^SLUG = re.compile\(r\"(.*)\"\)/\1/p" "$1"); [ -n "$g" ] && grep -qF -- "\`$g\`" <(tr -s " \n" " " < "$2")' _ "$AUDIT" "$PLANNER"
+check "an example body with an inner three-backtick block survives intact (two fence lines, the line after them kept)" \
+    bash -c '[ "$(grep -c "^\`\`\`$" "$1")" = 2 ] && grep -q "^parse of a valid file" "$1" && grep -q "^## Questions\|^## Tests to land" "$1"' _ "$EXDIR/schema-reader.md"
+check "the planner defines part 0 (plan, cluster table, the one session manifest)" phrase "$PLANNER" "$PART0"
+check "the planner defines a cluster part (inputs and slugs only, no manifest)" phrase "$PLANNER" "$PARTK"
+check "the planner says a cluster is an output batch, and what linked means" phrase "$PLANNER" "$BATCH"
+check "the planner limits an info string to body:<slug>.md" phrase "$PLANNER" "$INFO"
+check "the skill limits an info string and refuses body:../x" phrase "$SKILL" "$INFO"
+check "the skill spawns part 0 first, then one fresh planner per cluster with the step-3 inputs, part 0 and its slugs" phrase "$SKILL" "$S_PART0"
+check "the skill measures each part with wc -c and splits an oversize one" phrase "$SKILL" "$S_WC"
+check "the skill says how a fold asks for parts" phrase "$SKILL" "$S_FOLD"
+check "the skill audits only part 0's session manifest and takes titles from # title" phrase "$SKILL" "$S_AUDIT"
+check "the planner no longer says a part can be audited alone (must remain refused)" absent "$PLANNER" 'audited alone'
+check "the planner no longer says 'One answer, in this order' (must remain refused)" absent "$PLANNER" 'One answer, in this order'
+check "the Codex adapter says parts and clusters do not apply to a single context" phrase "$ADAPTER" 'Parts, clusters and one fresh planner per fold do not apply to a single-context agent.'
+check "the example info strings all fit the body:<slug>.md grammar" python3 -I - "$PLANNER" <<'PY3'
+import re, sys
+infos = re.findall(r"^`{3,}(body:\S*)$", open(sys.argv[1], encoding="utf-8").read(), re.M)
+sys.exit(0 if infos and all(re.fullmatch(r"body:[a-z0-9][a-z0-9-]*\.md", i) for i in infos) else 1)
+PY3
 
 echo
 echo "specify: $PASS passed, $FAIL failed"
