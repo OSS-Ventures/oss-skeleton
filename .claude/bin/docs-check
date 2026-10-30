@@ -28,21 +28,13 @@
 #      enforcement file `features withheld` names is skipped. Without
 #      `.skeleton/features` nothing is filtered.
 #
-#   5. AGENTS.md fits three byte budgets. It is loaded into every session, so
-#      its size is a tax on every task, and Codex reads only the first 32 768
-#      bytes of the root file, silently dropping the rest. BLOCK_MAX bounds the
-#      skeleton block composed with every catalogue module on (in the skeleton's
-#      source, composed through `.skeleton/agents-block compose`, failing closed
-#      when that fails; in a composed tree, the block as it stands), OUTSIDE_MAX
-#      the bytes outside the markers (§ Project), ROOT_MAX the whole root file as
-#      a project holds it (in the source: composed block + outside). A tree with
-#      no markers is all outside, no block. A signed `docs_check` derogation
-#      in .skeleton/project.json raises ROOT_MAX and OUTSIDE_MAX, never
-#      BLOCK_MAX, and fails when it raises ROOT_MAX past the bytes Codex reads
-#      (item 6's `project_doc_max_bytes`); one that does not validate fails,
-#      the defaults holding. Bytes, not characters: `wc -m` is locale-dependent, and bytes are always
-#      the larger, so the gate can ask for a trim just under the limit and never
-#      wave through a file over it.
+#   5. AGENTS.md fits three byte budgets, ROOT_MAX (the whole root file, which
+#      Codex reads only the first 32 768 bytes of), BLOCK_MAX (the skeleton block
+#      composed with every module on) and OUTSIDE_MAX (the bytes outside the
+#      markers). A signed `docs_check` derogation in .skeleton/project.json raises
+#      ROOT_MAX and OUTSIDE_MAX, never BLOCK_MAX. Bytes, not characters: `wc -m`
+#      is locale-dependent. The composition, the derogation and the failure
+#      messages: docs/instructions.md § Who reads `AGENTS.md`, and why it stays lean.
 #
 #   6. the path rules route: every `.claude/rules/skeleton-*.md` opens with a
 #      frontmatter block that parses as YAML (PyYAML, failing closed without
@@ -67,15 +59,11 @@
 #      row leaves with the file.
 #
 #   8. instruction sizes, blocking: each finding is a FAIL. INSTRUCTION_CHECKS_ENFORCE
-#      below is a constant in this file, not read from the environment; set to 0 in a
-#      scratch copy it makes them WARN lines, for a run of your own. There is no signed
-#      derogation for these checks, and docs-check is skeleton-owned, so a project
-#      cannot switch them off in its own copy. Done by .claude/bin/instruction-sizes.py:
-#      Codex's one byte budget along the
-#      chain root -> directory, on-demand files (path rules, nested CLAUDE.md and
-#      AGENTS.md with @imports) over 40,000 characters or 200 lines, and a nested
-#      AGENTS.md no sibling CLAUDE.md imports. `--instructions` runs item 5 and
-#      this alone; `--report` prints the sizes behind them and exits 0.
+#      below is a constant in this file, not read from the environment; 0 in a
+#      scratch copy makes them WARN lines. No signed derogation covers them.
+#      Done by .claude/bin/instruction-sizes.py (what it measures: docs/instructions.md
+#      § Who reads `AGENTS.md`, and why it stays lean). `--instructions` runs item 5
+#      and this alone; `--report` prints the sizes behind them and exits 0.
 #
 # A pointer written `<path> § Heading` resolves only against that file's own
 # headings, when the path is a scanned file; a bare `§ Heading` resolves against
