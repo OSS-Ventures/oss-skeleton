@@ -1,9 +1,11 @@
 ---
 name: artifact-port
-description: Use when a Claude artifact — one self-contained HTML file or an artifact URL, mock data, styles inline or Tailwind — has to become a real component inside an existing application and the result is expected to look like the artifact. Typical wording: "port this artifact", "integrate this mockup", "turn this HTML into a component", "wire this design into the app", or a handover where the design arrives as a single HTML file the project must re-render with its own data. Not for editing an artifact in place, not for a design arriving as an image or a Figma frame, and not for restyling a component the project already has.
+description: Use when a Claude artifact — one self-contained HTML file or an artifact URL, mock data, styles inline or Tailwind — has to become a real component inside an existing application and the result is expected to look like the artifact. Typical wording — "port this artifact", "integrate this mockup", "turn this HTML into a component", "wire this design into the app", or a handover where the design arrives as a single HTML file the project must re-render with its own data. Not for editing an artifact in place, not for a design arriving as an image or a Figma frame, and not for restyling a component the project already has. In an unattended run (Maestro, CI, `claude -p`) the issue body is §1's only answer, and what it leaves open stops the port before any component is written.
 ---
 
 # Artifact port
+
+**Unattended run:** with no human to answer, §1's answer is the issue body alone; `maestro:go` is not a standing "just go". A deviation, hard gap or missing state the body does not settle stops the port at §1, no component written, the §0 pin staying, the §1 report as the run's last message.
 
 An artifact is one HTML file with mock data. Porting it means the real
 component, in the place this project puts components of its kind, fed by the

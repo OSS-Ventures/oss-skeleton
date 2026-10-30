@@ -243,6 +243,17 @@ file or the import instead, or, where the Codex chain legitimately needs more,
 raise `project_doc_max_bytes` in the project's own seeded `.codex/config.toml`
 (that is the value Codex reads, and the chain check follows it).
 
+The same reader holds the skeleton's own skills to one more rule, blocking the
+same way: **every skeleton-owned `SKILL.md`**, under `.claude/skills/` and the
+Codex adapters under `.agents/skills/`, carries an `**Unattended run:**` line
+before its first `## ` heading and says "unattended run" in its description
+(`docs/agent-loop.md` § Unattended runs), and a description of at most 1024
+characters (a folded one measured joined). Ownership is
+`.github/scripts/owned-files --manifest`, so a project's own skills are never
+judged; when that listing cannot be had the reader says so and judges nothing,
+which `docs-check` reports as a `FAIL`. Under `INSTRUCTION_CHECKS_ENFORCE=0` its
+findings are counted in the "instruction-size" warnings line like the others.
+
 The size checks leave out two sets of directories. `node_modules`, `vendor`, `.venv` and
 `.git` are skipped at any depth, and `worktrees`, `build`, `dist` and `target`
 only as the first path segment (so `tools/build/` is checked); neither set

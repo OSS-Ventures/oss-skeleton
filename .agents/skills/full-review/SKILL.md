@@ -1,9 +1,11 @@
 ---
 name: full-review
-description: A second, adversarial review of one diff for a Codex agent, using only the repo's launcher. Run the Codex built-in reviewer with `codex-run review`, read the diff yourself as the second reviewer, have `codex-run ask` refute each side's findings, verify the survivors against the real code, fix them, run the gate and land them on the PR. Use when the user asked for a full, double or adversarial review, when the diff is on a run row of the threshold in `.claude/skills/full-review/SKILL.md`, or when your own judgement says the change warrants it. Name which door in the report.
+description: A second, adversarial review of one diff for a Codex agent, using only the repo's launcher. Run the Codex built-in reviewer with `codex-run review`, read the diff yourself as the second reviewer, have `codex-run ask` refute each side's findings, verify the survivors against the real code, fix them, run the gate and land them on the PR. Use when the user asked for a full, double or adversarial review, when the diff is on a run row of the threshold in `.claude/skills/full-review/SKILL.md`, or when your own judgement says the change warrants it. Name which door in the report. Attended sessions only unless explicitly asked — an unattended run under Maestro never starts it; its own review stands in until the human-driven pass.
 ---
 
 # Full review (Codex adapter)
+
+**Unattended run:** a Maestro run does not start it (its own review stands in until the human-driven pass, `AGENTS.md` § Before a bot pull request merges); a human or CI job that asks for it explicitly is Door 1 and may run it.
 
 **Never run this skill when the environment variable `CODEX_RUN_ACTIVE` is set** (`printenv CODEX_RUN_ACTIVE`): `.claude/bin/codex-run` launched you to review, answer or challenge, and that is the whole task. A skill started from inside a `codex-run` run is a Codex run launching itself.
 
