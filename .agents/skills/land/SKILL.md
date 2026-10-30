@@ -1,9 +1,11 @@
 ---
 name: land
-description: The procedure from a finished, gated change to a merged one — the commit, the push, the pull request body with its plain French recap, and after the human merges, the issue's state, checklist and comment, then the cleanup. Use when about to commit, push, open or edit a pull request or an issue body, or when the human has merged one. It never merges a pull request itself.
+description: The procedure from a finished, gated change to a merged one — the commit, the push, the pull request body with its plain French recap, and after the human merges, the issue's state, checklist and comment, then the cleanup. Use when about to commit, push, open or edit a pull request or an issue body, or when the human has merged one. It never merges a pull request itself. In an unattended run it never merges and follows the issue's brief for publishing.
 ---
 
 # Land — Codex
+
+**Unattended run:** § 10 holds: it never merges. Whether the runner or this skill pushes and opens the pull request is the runner's contract: follow the issue's brief and stop where it says.
 
 **Never run this skill when the environment variable `CODEX_RUN_ACTIVE` is set** (`printenv CODEX_RUN_ACTIVE`): `.claude/bin/codex-run` launched you to review, answer or challenge, and that is the whole task. A skill started from inside a `codex-run` run is a Codex run launching itself.
 

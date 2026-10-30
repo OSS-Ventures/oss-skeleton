@@ -12,7 +12,13 @@ Reading never raises: a file or a git call that fails is itself a finding.
              expanded to four hops: over 40,000 characters or 200 lines
   nested     Claude Code reads a subdirectory AGENTS.md only through a
              CLAUDE.md that imports it
+  unattended every skeleton-owned SKILL.md under .claude/skills and .agents/skills
+             (the `owned-files --manifest` list) carries `**Unattended run:**`
+             before its first `## ` heading and names "unattended run" in its
+             description (docs/agent-loop.md § Unattended runs), and a description
+             of at most 1024 characters; a project's own skills are not judged
 """
+import json
 import os
 import re
 import subprocess
@@ -300,6 +306,80 @@ def shared_cap():
     return int(run.stdout) if run.returncode == 0 and re.fullmatch(r"[0-9]{1,19}", run.stdout.strip()) else CODEX_DEFAULT
 
 
+UNATTENDED_LINE = "**Unattended run:**"
+DESC_MAX = 1024  # Claude Code truncates a skill description past this many characters
+SKILL_GLOBS = (".claude/skills", ".agents/skills")
+
+
+def skill_files():
+    """Every SKILL.md the two skill trees hold, project's own included."""
+    found = []
+    for tree in SKILL_GLOBS:
+        base = os.path.join(root, tree)
+        for name in (sorted(os.listdir(base)) if os.path.isdir(base) else []):
+            if os.path.isfile(os.path.join(base, name, "SKILL.md")):
+                found.append("%s/%s/SKILL.md" % (tree, name))
+    return found
+
+
+def owned_skills():
+    """The skill files the manifest marks skeleton-owned: a project's own are never judged.
+
+    The manifest list works with or without a lock. When it cannot be had, nothing is judged and the
+    failure is itself a finding, so a broken listing never reads as a pass."""
+    found = skill_files()
+    if not found:
+        return []
+    run = subprocess.run(["bash", ".github/scripts/owned-files", "--manifest"], cwd=root, capture_output=True, text=True)
+    if run.returncode != 0:
+        problem("unattended-list", "the owned files could not be listed (owned-files --manifest exit %d: %s), so no skill "
+                "was checked for its %s line" % (run.returncode, (run.stderr.strip().splitlines() or ["no message"])[-1], UNATTENDED_LINE))
+        return []
+    owned = set(run.stdout.split("\n"))
+    return [rel for rel in found if rel in owned]
+
+
+def decoded_description(desc, rel):
+    """The description as Claude Code reads it, so equivalent YAML forms get one verdict: a folded or literal
+    block joined with spaces and trimmed, a quoted value without its quotes. A plain scalar that YAML cannot
+    parse (": " or " #" inside it) is a finding of its own."""
+    if not desc:
+        return ""
+    lines = [part.strip() for part in desc.group(2).split("\n") if part.strip()]
+    text = " ".join(lines)
+    if desc.group(1):
+        return text
+    if len(text) > 1 and text[0] == text[-1] == '"':
+        try:
+            return json.loads(text)  # \uXXXX, \n, \" and \\ read as YAML reads them
+        except ValueError:
+            return text[1:-1]
+    if len(text) > 1 and text[0] == text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    if ": " in text:
+        problem("desc-yaml:" + rel, "%s: its description is a plain YAML scalar containing \": \", which is not valid YAML: "
+                "quote it or fold it with >" % rel)
+    elif " #" in text:
+        problem("desc-yaml:" + rel, "%s: its description has ' #', which YAML reads as a comment: the rest is dropped" % rel)
+    return text
+
+
+def check_unattended(rels):
+    """A skeleton-owned skill says what an unattended run does: the line before its first ## heading and a
+    description clause (docs/agent-loop.md § Unattended runs)."""
+    for rel in rels:
+        parts = re.match(r"---\n(.*?)\n---\n(.*)", read(rel), re.S)
+        front, body = parts.groups() if parts else ("", read(rel))
+        desc = re.search(r"^description:[ \t]*((?:>|\|)[-+]?)?(.*(?:\n[ \t]+.*)*)", front, re.M)
+        text = decoded_description(desc, rel)
+        if UNATTENDED_LINE not in body.partition("\n## ")[0]:
+            problem("unattended:" + rel, "%s has no %s line before its first ## heading (docs/agent-loop.md § Unattended runs)" % (rel, UNATTENDED_LINE))
+        if "unattended run" not in text.lower():
+            problem("unattended-desc:" + rel, "%s: its description does not say \"unattended run\" (docs/agent-loop.md § Unattended runs)" % rel)
+        if len(text) > DESC_MAX:
+            problem("desc-length:" + rel, "%s: its description is %d characters, over the %d a skill description may hold" % (rel, len(text), DESC_MAX))
+
+
 def main(argv):
     global root, mode, cap
     root, mode = argv[0], argv[1]
@@ -311,6 +391,7 @@ def main(argv):
         report(paths, docs)
         return 0
     found = list(warn_chain(docs)) + list(warn_on_demand(on_demand(paths))) + list(warn_nested(paths))
+    check_unattended(owned_skills())
     for line in found + list(warn_unreadable()):
         print(line)
     return 0

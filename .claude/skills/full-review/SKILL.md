@@ -1,9 +1,11 @@
 ---
 name: full-review
-description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when AGENTS.md § Review cycle owes one. Standing for anything built in lots: once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold in this skill's § The threshold (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Name which door in the report. Not the default review for a small change.
+description: Two independent reviews of the same diff — the project oss-reviewer, on Opus or on Sonnet as AGENTS.md § Reviewer tiers decides, and the Codex built-in reviewer — then each side's findings handed to the other model to refute, the survivors verified against the real code, fixed, gated, and pushed to the PR. One pass, with a second cycle only when AGENTS.md § Review cycle owes one. Standing for anything built in lots — once per lot at the lot's tier, once on the assembled diff on Opus. Otherwise use when the user explicitly asked for a full, double, adversarial, or Opus+Codex review, when the diff is on a run row of the threshold in this skill's § The threshold (a size row only offers it), or when your own judgement says the change warrants it — a key feature, a critical debug, a failure that would be expensive to find later. Not the default review for a small change. Attended sessions only unless asked — an unattended run under Maestro never starts it.
 ---
 
 # Full review
+
+**Unattended run:** a Maestro run does not start it (its own review stands in until the human-driven pass, `AGENTS.md` § Before a bot pull request merges); a human or CI job that asks for it explicitly is Door 1 and may run it.
 
 Two reviewers on one diff, each one's findings handed to the other to refute, and you referee what is left. **The review is not finished until the surviving fixes are committed and pushed to the PR** — §8, and the step a long run drops, because by then the interesting work feels done.
 
