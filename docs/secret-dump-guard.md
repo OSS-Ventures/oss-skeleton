@@ -158,8 +158,15 @@ whole path component: `cat .env.example` and `cat config/.env.sample` pass,
 
 **What counts as a credential path** is `SECRET` in the script. Beyond the
 dotenv family it includes any `<word>.env` file (`prod.env`, `staging.env`),
-except node's `process.env`, which is code far more often than a file, and
-gcloud's `application_default_credentials.json`.
+except node's `process.env`, plain or regex-escaped (`process\.env`, as in
+`grep -E "process\.env|DATABASE" f`), which is code far more often than a file,
+and gcloud's `application_default_credentials.json`.
+
+Only the `process.env` spelling is exempt: grep and rg move options around, so
+"treat the first operand as the pattern" is unsafe (`grep .env -e X` reads `.env`
+as a file). A real `.env` file operand beside the pattern is still refused
+(`grep -E "process\.env" .env`), and so is `grep -e '\.env' src`, a false
+positive kept on purpose.
 
 ## Text order is not execution order
 
@@ -272,7 +279,12 @@ construction, and stating them is the alternative to over-trusting it:
 - **A path the shell builds.** Globs and brace expansion are expanded after the
   guard reads the line: `cat .e*`, `cat .[e]nv` and `cat .e{n,}v` pass. So does
   an empty variable glued to a path, `cat $X.env.local` (bare `cat $X.env` is
-  caught as a `<word>.env` file).
+  caught as a `<word>.env` file). The `process.env` exemption has the same gap:
+  `X='process\.env'; cat "${X#process\\}"` and `cat "${X:8}"` resolve to the
+  dotfile, like `cat .e*`. A program that slices the string, or an exported
+  variable sliced inside an interpreter, is the same gap. On a Windows clone
+  `\` is also a directory separator, so the escaped spelling can name a real
+  `process\.env` file in a directory called `process`.
 - **A path that arrives another way than on the command line**: down a pipe
   (`find . -name .env | xargs cat`), from a directory walk (`grep -r KEY .`),
   relative to a `cd` (`cd ~/.aws && cat credentials`), or under a second name

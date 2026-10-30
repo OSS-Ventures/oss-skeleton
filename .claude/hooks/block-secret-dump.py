@@ -30,7 +30,8 @@ _R = rf"(?={_B}|$)"          # right boundary, not consumed
 # Bounded rather than anchored to a token: `dd if=.env` hides the path after an
 # `=`, and `python3 -c 'open(".env")'` buries it in a code string.
 SECRET = re.compile(
-    rf"""{_L}\.env(rc|[._-][A-Za-z0-9_.-]+)?{_R}     # .env .env.local .envrc .env_old
+    rf"""{_L}(?<!{_B}process\\)(?<!^process\\)       # not a regex's `process\.env`
+         \.env(rc|[._-][A-Za-z0-9_.-]+)?{_R}     # .env .env.local .envrc .env_old
        | {_L}(?!process\.)[A-Za-z0-9_-]+\.env{_R}   # prod.env staging.env — not
                                                    # node's `process.env`
        | {_L}cred(s|entials?)[A-Za-z0-9_.-]*\.json{_R}
