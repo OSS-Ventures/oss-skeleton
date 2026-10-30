@@ -55,13 +55,24 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
 § Delivery units):
 
 - **Standalone by default.** Use an epic only when merging any of its lots alone would leave the
-  default branch invalid or behaviourally incomplete in a way that cannot be made inert; a
+  default branch invalid or behaviourally incomplete in a way that cannot be made inert, or to group
+  independent tasks whose grouped standalone issue would exceed the per-step ceiling; a
   dependency or a preferred order alone gives standalone units. Say, for each epic, which lot
-  would break the default branch alone and why it cannot be made inert.
-- **A unit is not too small either.** A standalone unit carries at least one task of about 150
-  expected changed lines, tests included; a session's smaller standalone units in one area are
-  grouped into one unit, their tasks listed together. A shared seam other units are blocked by is
-  exempt (`docs/lots.md` § Delivery units).
+  would break the default branch alone and why it cannot be made inert; a grouping epic instead
+  names the per-step overflow (implement minutes) of the grouped standalone issue it replaces.
+- **A unit is not too small either.** A unit carries at least about 45 estimated implement minutes (a project sets it in the `delivery` block of `.skeleton/project.json`; under it is the warning `unit-below-floor`, never a refusal, and the fix is to group, never to re-estimate); a session's smaller
+  units in one area are grouped into one unit, their tasks listed together. A shared seam other
+  units are blocked by, and an issue carrying `## Reproduction`, are exempt (`docs/lots.md`
+  § Delivery units).
+- **Nor too big.** Over the project's ceiling (default 1000 production lines or 90 implement
+  minutes per step, 400 lines for a unit owning `.github/`, `terraform/`, `.githooks/`, `.claude/hooks/` or a
+  migration directory; the paths under "Cannot get wrong" are yours to judge, unchecked) it is an epic or two
+  units when the minutes overflow, two units when the lines do. An
+  epic groups independent tasks only when the grouped standalone issue would exceed the per-step
+  ceiling, as vertical slices of at least about 30 minutes, and keeps the human `full-review`.
+  Group by visible surface and by risk area; never fold in an issue with an open `## Questions`;
+  merge two units only when they change the same function or contract. Every change issue (an epic, a lot, a standalone issue; a decision issue none) gets
+  `Expected size: ~<N> implement minutes, ~<M> production lines` (`docs/lots.md` § Delivery units).
 - **A shared seam ships first, as one standalone issue** that the units reading it are blocked by.
 - **The units form one graph across the session**: the real-seam edges between them, and the order
   they ship in. Number nothing: a blocker is a `LOT-<slug>` placeholder the skill resolves.

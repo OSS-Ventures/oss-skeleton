@@ -484,3 +484,22 @@ gate-timeouts-all-three	gate.timeouts.harness: must be an integer number of minu
 gate-timeouts-pins-over-slim	gate.timeouts.action_pins: must be at most 15 with gate.small_runs_on
 gate-timeouts-pins-16-without-slim	gate.timeouts.action_pins: must be at most 15 with gate.small_runs_on
 gate-timeouts-others-over-slim	gate.timeouts.harness: must be an integer number of minutes from 1 to 360
+delivery-not-object	delivery: must be an object
+delivery-unknown-key	delivery: unknown key `max_files`
+delivery-min-bool	delivery.min_implement_minutes: must be an integer
+delivery-min-string	delivery.min_implement_minutes: must be an integer
+delivery-min-float	delivery.min_implement_minutes: must be an integer
+delivery-min-negative	delivery.min_implement_minutes: `min_implement_minutes` -1
+delivery-min-not-below-max	delivery.min_implement_minutes: `min_implement_minutes` 60 and `max_implement_minutes` 60
+delivery-min-over-default-max	delivery.min_implement_minutes: `min_implement_minutes` 90 and `max_implement_minutes` 90
+delivery-max-over-limit	delivery.max_implement_minutes: `min_implement_minutes` 45 and `max_implement_minutes` 121
+delivery-max-bool	delivery.max_implement_minutes: must be an integer
+delivery-lines-bool	delivery.max_production_lines: must be an integer
+delivery-lines-string	delivery.max_production_lines: must be an integer
+delivery-lines-float	delivery.max_production_lines: must be an integer
+delivery-lines-over-limit	delivery.max_production_lines: 2001 is outside 50..2000
+delivery-lines-under-floor	delivery.max_production_lines: 49 is outside 50..2000
+delivery-risk-over-max	delivery.max_risk_production_lines: 700 is over `max_production_lines` 600
+delivery-risk-over-default-max	delivery.max_risk_production_lines: 1001 is over `max_production_lines` 1000
+delivery-risk-under-floor	delivery.max_risk_production_lines: 49 is outside 50..2000
+delivery-risk-negative	delivery.max_risk_production_lines: -400 is outside 50..2000

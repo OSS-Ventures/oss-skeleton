@@ -142,6 +142,7 @@ STUB=$TMP/stub; mkdir -p "$STUB/.github/scripts"
 cp "$CHECK" "$STUB/.github/scripts/spec-check"
 cp "$HERE/../agent-issue-brief" "$HERE/../agent-write-boundary" "$STUB/.github/"
 cp "$HERE/recap.py" "$STUB/.github/scripts/"
+mkdir -p "$STUB/.skeleton"; cp "$HERE/../../.skeleton/render" "$HERE"/../../.skeleton/render_*.py "$STUB/.skeleton/"  # the reader loads render and its siblings
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$STUB/.github/scripts/spec-audit"; chmod +x "$STUB/.github/scripts/spec-audit"; }
 reset; lot 20 'src/a.py' ''; SCRIPT=$STUB/.github/scripts/spec-check
 stub 'echo "noise" >&2; exit 0'; run 20
@@ -403,6 +404,85 @@ reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; tier 10 'Sonnet 
 check "an epic whose line is not Opus is refused" has "^spec-check: #10: tier-malformed: .*Opus"
 epic 10 yes; tier 10 'Opus — the assembled diff'; tier 11 'Sonnet — mechanical'; run 10
 check "an epic on Opus with a Sonnet lot passes (must remain allowed)" eq "$RC" 0
+
+echo "spec-check: the expected size line and the delivery limits"
+szl() { printf '\nExpected size: %s\n' "$2" >> "$FIX/$1.md"; }  # <n> <rest of the line>
+reset; lot 20 'src/a.py' ''; run 20
+check "an already-filed change issue with no size line is not size-missing (the session audit owns it)" lacks "size-missing"
+check "…and still passes (must remain allowed)" eq "$RC" 0
+reset; lot 20 'src/a.py' ''; szl 20 '~60 implement minutes, ~300 production lines'; run 20
+check "a sound size line passes with no size warning (must remain allowed)" lacks "warning \(unit\|step\|delivery\)"
+lot 20 'src/a.py' ''; szl 20 '~60 implement minutes'; run 20
+check "a malformed size line is size-malformed" has "^spec-check: #20: size-malformed: "
+check "…and refused" eq "$RC" 1
+lot 20 'src/a.py' ''; szl 20 '~60 implement minutes, ~300 production lines'; szl 20 '~60 implement minutes, ~300 production lines'; run 20
+check "two size lines are size-malformed" has "^spec-check: #20: size-malformed: "
+for bad in 'big' 'TBD' '~<N> implement minutes, ~<M> production lines'; do
+    lot 20 'src/a.py' ''; szl 20 "$bad"; run 20
+    check "'Expected size: $bad' is a malformed claim, refused" has "^spec-check: #20: size-malformed: "
+done
+lot 20 'src/a.py' ''; printf '\n8. `Expected size: ~N implement minutes, ~M production lines` in every body: adopt\n' >> "$FIX/20.md"; run 20
+check "a list item quoting the template in a code span is prose, not malformed (must remain allowed)" lacks "size-malformed"
+lot 20 'src/a.py' ''; printf '\n```\nExpected size: big\n```\n' >> "$FIX/20.md"; run 20
+check "an Expected size line inside a fenced block is ignored, not malformed (must remain allowed)" lacks "size-malformed"
+lot 20 'src/a.py' ''; szl 20 '~20 implement minutes, ~120 production lines'; run 20
+check "20 minutes is a unit-below-floor warning" has "^spec-check: #20: warning unit-below-floor: "
+check "…which never refuses" eq "$RC" 0
+lot 20 'src/a.py' ''; szl 20 '~15 implement minutes, ~100 production lines'; printf '\n## Reproduction\n\nrun x\n' >> "$FIX/20.md"; run 20
+check "a 15-minute issue carrying a Reproduction has no floor warning (must remain allowed)" lacks "unit-below-floor"
+lot 20 'src/a.py' ''; szl 20 '~15 implement minutes, ~100 production lines'; sed -i.bak 's/^### Creates$/### Creates\n- src\/new.py/' "$FIX/20.md"; run 20
+check "a 15-minute seam (it creates files) has no floor warning (must remain allowed)" lacks "unit-below-floor"
+lot 20 'src/a.py' ''; szl 20 '~60 implement minutes, ~1200 production lines'; run 20
+check "1200 production lines is a unit-above-ceiling warning (default 1000)" has "^spec-check: #20: warning unit-above-ceiling: "
+lot 20 'src/a.py' ''; szl 20 '~60 implement minutes, ~800 production lines'; run 20
+check "800 production lines raises nothing against the default (must remain allowed)" lacks "unit-above-ceiling"
+lot 20 'src/a.py' ''; szl 20 '~100 implement minutes, ~300 production lines'; run 20
+check "a 100-minute unit is a step-above-ceiling warning" has "^spec-check: #20: warning step-above-ceiling: "
+lot 20 '.github/x.py' ''; szl 20 '~60 implement minutes, ~500 production lines'; run 20
+check "500 lines owning a risk path is a unit-above-ceiling warning (default 400)" has "warning unit-above-ceiling: .*risk"
+lot 20 '.github/x.py' ''; szl 20 '~60 implement minutes, ~380 production lines'; run 20
+check "380 lines owning a risk path stays under the risk ceiling (must remain allowed)" lacks "unit-above-ceiling"
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; szl 10 '~60 implement minutes, ~1500 production lines'; run 10
+check "an epic's size line is the unit total: 1500 lines flags the epic" has "^spec-check: #10: warning unit-above-ceiling: "
+epic 10 yes; szl 10 '~200 implement minutes, ~900 production lines'; szl 12 '~100 implement minutes, ~300 production lines'; run 10
+check "an epic's total minutes are no step (must remain allowed)" lacks "#10: warning step-above-ceiling"
+check "…while a lot of it over the step ceiling is flagged" has "^spec-check: #12: warning step-above-ceiling: "
+epic 10 yes; szl 11 '~50 implement minutes'; run 10
+check "a lot's malformed size line is size-malformed under the lot's number" has "^spec-check: #11: size-malformed: "
+reset; lot 11 'src/a.py' ''; lot 12 'src/b.py' ''; epic 10 yes; szl 10 '~15 implement minutes, ~100 production lines'; run 10
+check "a small epic none of whose lots creates a file warns under the floor" has "^spec-check: #10: warning unit-below-floor: "
+sed -i.bak 's/^### Creates$/### Creates\n- src\/new.py/' "$FIX/11.md"; run 10
+check "…while one whose lot creates a file is exempt: spec-check reads a seam off the lots' own Creates, a proxy the session audit replaces with its edges (must remain allowed)" lacks "#10: warning unit-below-floor"
+# A copy of the repo whose HEAD carries a project.json.
+PROJ=$TMP/proj
+projrun() {  # <project.json text> <issue>
+    rm -rf "$PROJ"; cp -R "$REPO" "$PROJ"; mkdir -p "$PROJ/.skeleton"; printf '%s\n' "$1" > "$PROJ/.skeleton/project.json"
+    git -C "$PROJ" add -A
+    git -C "$PROJ" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m project
+    RUNREPO=$PROJ run "$2"; RUNREPO=
+}
+reset; lot 20 'src/a.py' ''; szl 20 '~60 implement minutes, ~800 production lines'
+projrun '{"version": 3, "delivery": {"max_production_lines": 700}}' 20
+check "a project setting 700 lines flags an 800-line unit" has "^spec-check: #20: warning unit-above-ceiling: "
+lot 20 'src/a.py' ''; szl 20 '~60 implement minutes, ~650 production lines'
+projrun '{"version": 3, "delivery": {"max_production_lines": 700}}' 20
+check "…and passes a 650-line unit (must remain allowed)" lacks "unit-above-ceiling"
+lot 20 'src/a.py' ''; szl 20 '~60 implement minutes, ~800 production lines'
+projrun '{"version": 3, "delivery": {"max_production_lines": 5}}' 20
+check "an invalid delivery block is one warning naming it" eq "$(grep -c 'warning delivery-limits-invalid' <<<"$OUT" | tr -d ' ')" 1
+check "…with the defaults used, and no refusal" eq "$RC" 0
+check "…naming the file at the commit and the rule, not a temp path, uncut" has "warning delivery-limits-invalid: .skeleton/project.json at [A-Za-z0-9]*: delivery.max_production_lines: 5 is outside 50..2000; the default"
+check "…and no temp directory leaks into it" lacks "/var/folders\|/tmp/"
+projrun '{"version": 3}' 20
+# A project whose .github/agent-migrations lists db/migrate/: a unit owning one is a risk unit.
+MIGPROJ=$TMP/migproj
+rm -rf "$MIGPROJ"; cp -R "$REPO" "$MIGPROJ"; printf 'db/migrate/ width=3 suffix=.sql\n' > "$MIGPROJ/.github/agent-migrations"
+git -C "$MIGPROJ" add -A; git -C "$MIGPROJ" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m mig
+lot 20 'db/migrate/001_a.sql' ''; szl 20 '~60 implement minutes, ~500 production lines'; RUNREPO=$MIGPROJ run 20
+check "a unit owning a configured migration directory is a risk unit: 500 lines flags" has "warning unit-above-ceiling: .*risk"
+lot 20 'src/a.py' ''; szl 20 '~60 implement minutes, ~500 production lines'; RUNREPO=$MIGPROJ run 20
+check "…while 500 lines outside any risk path stays allowed (must remain allowed)" lacks "unit-above-ceiling"
+check "a project without a delivery block uses the defaults (must remain allowed)" lacks "warning \(unit\|step\|delivery\)"
 
 echo "spec-check: --ref reads the commit named, not HEAD"
 reset; lot 20 'src/a.py' ''

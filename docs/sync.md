@@ -36,7 +36,7 @@ Schema v3 is the header of `.skeleton/render`: a `toolchain.profiles` object —
 of shell lines or a `uses` action pinned by SHA with its tag — and optional
 keys: `runs_on` and `shards` (§ Runners and shards), the `gate` switches and
 `skip_paths` (§ Cheaper pull request runs), `gate.cache` (§ Restoring a toolchain
-cache in the gate), and the `preview`, `action_pins`, `docs_check` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
+cache in the gate), and the `preview`, `action_pins`, `docs_check`, `delivery` and `features` blocks, validated and never rendered (§ `project.json`, field by field). Nothing else is
 a key of the file. A hand edit of the rendered workflow fails `make harness`,
 which re-renders and compares, and the next sync would overwrite it anyway.
 `.skeleton/` is in the write boundary's deny core, so a Maestro run never edits
@@ -47,7 +47,7 @@ the config the workflow is rendered from.
 Schema v1 also carried the retired agent lane's keys: the `implementer`,
 `opencode` and `referee` profiles and `command_permissions`. The renderer
 refuses a v1 file (`version` 1 is the retired lane's schema) and a v2 file
-(`version` 2 predates `runs_on`, `shards`, `gate`, `preview`, `action_pins` and `docs_check`), and the sync migrates both
+(`version` 2 predates `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check` and `delivery`), and the sync migrates both
 instead of leaving that to the project:
 
 - **What it strips** is exactly those four keys, whatever they hold, and it sets
@@ -55,7 +55,7 @@ instead of leaving that to the project:
   validate as v3, so a malformed `base` or `gate` is refused, and a v1 `final`
   or `fallback` profile or an unknown key still is. A v2 file loses nothing:
   only `version` becomes 3.
-- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview`, `action_pins` or `docs_check` is refused**, since those
+- **A v1 or v2 file that holds `runs_on`, `shards`, `gate`, `preview`, `action_pins`, `docs_check` or `delivery` is refused**, since those
   keys exist only from v3: set `version` to 3 by hand to use them.
 - **It is shown, never silent.** The rewrite is a generated write like the
   merged settings: it is made before the first write, refused through a symlink,
@@ -120,6 +120,7 @@ described in its own rows below the profiles.
 | `preview` | object | no | nothing: read by the preview workflows from the default branch | per-PR previews; `.skeleton/render_preview.py` validates it and refuses an unknown key at every level. Its fields, bounds and the cpu/memory table are in `docs/previews.md` § The `preview` block, the one place they are written |
 | `action_pins` | object | no | nothing: read by `verify-action-pins.sh` | `accepted_unverifiable`, a list (empty allowed) of `{org, accepted_by, accepted_on, reason}`: `org` a GitHub owner name, unique ignoring case; `accepted_by` and `reason` non-blank; `accepted_on` a real `YYYY-MM-DD`; any other key refused. `.skeleton/render_pins.py` is the one validator and reader; § Getting a `uses` SHA says what an entry accepts |
 | `docs_check` | object | no | nothing: read by `docs-check` and `make doctor` | a signed derogation from two `AGENTS.md` budgets: `root_max` and `outside_max`, integers from `docs-check`'s defaults (32768 and 8000) up to 1048576, `outside_max` at most `root_max`; `reason` (at most 300 characters) and `accepted_by` (at most 100) non-blank, with no format character (bidi controls, zero-width characters); `accepted_on` a real `YYYY-MM-DD`. All five or no block; optional `expires_on` (a real date from `accepted_on` to at most 180 days after it; an expired one is refused like any invalid block, the defaults holding) and `remediation_owner` (non-blank, at most 100, same rule as `accepted_by`); any other key refused. `.skeleton/render_docs.py` is the one validator and reader; § Raising the `AGENTS.md` ceilings says what it accepts |
+| `delivery` | object | no | nothing: read by `/specify` and `spec-check` through `render_delivery.py --limits` | the size limits of a delivery unit, every key optional: `min_implement_minutes` (default 45), `max_implement_minutes` (90), integers with `0 <= min < max <= 120`; `max_production_lines` (1000) and `max_risk_production_lines` (400), integers from 50 to 2000, the risk one at most the other. A boolean, string or float is refused, and any other key. § Sizing a delivery unit |
 
 A step is a run step or a uses step, never both, and `RUN_STEP_KEYS` and
 `USES_STEP_KEYS` are the only keys either accepts. `FORBIDDEN_STEP_KEYS` (`env`,
@@ -1010,6 +1011,44 @@ those two in `.skeleton/project.json`:
   check then believes Codex reads more than it does and can pass a file Codex
   truncates. The file is unlikely, but the gap is real: keep the key at the top
   level of the file.
+
+### Sizing a delivery unit
+
+The optional `delivery` block of `project.json` sets the size a delivery unit (an
+issue, or an epic lot) is expected to stay within. It is validated and never
+rendered, and it only produces **warnings**, in `/specify`, `spec-audit` and
+`spec-check`: no refusal comes from its numbers (the `Expected size` line itself is
+refused when missing at the session audit, or malformed). Every key is optional, and an absent key or an absent block
+takes the default.
+
+| Key | Default | Rule |
+| --- | ------- | ---- |
+| `min_implement_minutes` | 45 | integer, `0 <= min < max` |
+| `max_implement_minutes` | 90 | integer, `max <= 120` |
+| `max_production_lines` | 1000 | integer, 50 to 2000 |
+| `max_risk_production_lines` | 400 | integer, 50 to 2000, at most `max_production_lines`; the ceiling of a unit owning a path under `.github/`, `terraform/`, `.githooks/`, `.claude/hooks/` or a configured migration directory |
+
+A boolean, a string or a float is refused, and so is any other key; each refusal
+names the key (`delivery.max_risk_production_lines: 700 is over ...`). The numbers
+are a project's own measurements: the skeleton's defaults are unverified here, and a
+project that measures otherwise sets its own.
+
+```json
+"delivery": {"max_production_lines": 700}
+```
+
+**`render_delivery.py` is the one validator and the one reader**, and holds the
+defaults; no other code spells them. Read the limits of a project with:
+
+```bash
+python3 -I .skeleton/render_delivery.py --limits <project.json>
+# MIN=45 MAX=90 LINES=1000 RISK_LINES=400
+```
+
+It prints the defaults when the file or the block is absent. A file that does not
+parse, a block that does not validate, and a block in a file whose `version` is not
+3 exit 2 with the problem on stderr and nothing on stdout. To read a project at a
+given ref, write `git show <ref>:.skeleton/project.json` to a file and pass it.
 
 ### What `make skeleton-render` writes
 
