@@ -17,10 +17,14 @@ import atexit
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import sys
 import tempfile
+import signal
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -331,7 +335,6 @@ class Fx:
         self.comment_fail = False
         self.extra = {"gh": [], "curl": [], "gcloud": []}
         self.cancelled = False
-        self.timeout = 120        # seconds per step, the harness default
 
     def neon_rules(self):
         rules = []
@@ -381,7 +384,7 @@ class Fx:
                   "event": dict({"repository": {"id": REPO_ID, "default_branch": "main"}}, **self.event)}
         return {"context": {"github": github, "vars": self.vars, "secrets": self.secrets, "matrix": {"pr": self.pr},
                             "needs": {"targets": {"outputs": {"prs": "[%s]" % self.pr}}}},
-                "files": {".skeleton/project.json": self.config}, "cancelled": self.cancelled, "timeout": self.timeout,
+                "files": {".skeleton/project.json": self.config}, "cancelled": self.cancelled,
                 "stubs": {"gh": self.gh_rules(), "curl": self.neon_rules() + self.extra["curl"], "gcloud": self.gcloud_rules()}}
 
 
@@ -605,7 +608,6 @@ case("sweeper: a 500 lookup still fails the run",
 def many_closed(fx):
     fx.neon = [[[branch("preview/777/pr-%d" % n) for n in range(1, 151)]]]
     fx.pulls = {n: "closed" for n in range(1, 151)}
-    fx.timeout = 600  # 150 stubbed lookups outran the 120 s default on a loaded CI runner
 
 
 case("sweeper: 150 closed pull requests emit the first 100 and a notice for the rest", many_closed,
@@ -966,6 +968,61 @@ one_copy = TEXT.replace('--path-as-is "${args[@]}"', '"${args[@]}"', 1)
 check(drifted(one_copy, DEPLOY_TEXT) == ["neon_api"], "a fix made in only one copy of neon_api is caught")
 one_validator = TEXT.replace('error("neon.project_id")', 'error("neon project id")', 1)
 check(drifted(one_validator, DEPLOY_TEXT) == ["config validator"], "a fix made in only one copy of the config validator is caught")
+
+print("== the harness's own guards: the stub call budget and the hang guard")
+
+
+def tiny_job(*scripts, **scenario):
+    """One job of one step per script, named s, s2, ...; every step runs even after a failed one."""
+    steps = "".join("      - name: %s\n        if: always()\n        run: |\n%s" % ("s" if n == 0 else "s%d" % (n + 1), "".join("          %s\n" % l for l in sc.splitlines()))
+                    for n, sc in enumerate(scripts))
+    wf = "name: t\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n" + steps
+    return harness.run_job(wf, "j", dict({"stubs": {"gh": [{"stdout": "x"}]}}, **scenario), workdir=TMP / ("tiny-" + hashlib.sha1((repr(scripts) + repr(scenario)).encode()).hexdigest()))
+
+
+def pid_gone(pid, tries=600):
+    for _ in range(tries):
+        try: os.kill(pid, 0)
+        except ProcessLookupError: return True
+        time.sleep(0.05)
+    return False
+
+
+three = "gh a; gh b; gh c"
+res = tiny_job(three, max_calls=3)
+check(res.ok and len(res.calls) == 3, "a budget of 3 lets exactly three stub calls pass")
+res = tiny_job(three + "; gh d", max_calls=3)
+check(not res.ok and res.step("s")["rc"] == 124 and len(res.calls) == 3 and "stub call budget exhausted" in res.logs["s"]
+      and not any(c["argv"] == ["d"] for c in res.calls), "a fourth stub call is refused with 124, the message, and is not logged")
+res = tiny_job("while gh a; do :; done", max_calls=3)
+check(not res.ok and res.step("s")["rc"] == 124, "a loop that tests a stub's status cannot end the step green on exhaustion")
+res = tiny_job("i=0; while [ $i -lt 5 ]; do gh a; i=$((i + 1)); done", max_calls=5)
+check(res.ok and len(res.calls) == 5, "a step that stays within its budget is untouched")
+res = tiny_job("while :; do :; done", hang_guard=2)
+check(not res.ok and res.step("s")["rc"] == 124 and "step hung past the hang guard" in res.logs["s"] and not res.calls,
+      "a step that spins without any stub call is killed by the hang guard")
+# The child holds the step's output pipe: a guard that killed only the step's shell would wait on it for ever,
+# so the job runs in a thread and a counted join says "stuck" (and the test then ends the child itself).
+child_pid_file = TMP / "hang-child.pid"
+box = []
+runner = threading.Thread(target=lambda: box.append(tiny_job("(while :; do sleep 1; done) &\necho $! > %s\nwhile :; do :; done" % child_pid_file, hang_guard=10)))
+runner.start()
+for _ in range(900):
+    runner.join(0.1)
+    if not runner.is_alive(): break
+child = int(child_pid_file.read_text()) if child_pid_file.exists() and child_pid_file.read_text() else None
+stuck = runner.is_alive()
+if stuck and child:
+    os.kill(child, signal.SIGKILL)
+    runner.join()
+check(not stuck and box and box[0].step("s")["rc"] == 124 and child is not None and pid_gone(child),
+      "the hang guard ends the child that holds the step's pipe, not only the step's shell")
+if child and not pid_gone(child, 1): os.kill(child, signal.SIGKILL)
+res = tiny_job("gh a; gh b; gh c; gh d || true", "echo second step", max_calls=3)
+check(res.step("s")["rc"] == 124 and res.step("s2")["rc"] == 0,
+      "a step that exhausted the budget does not make the next step of the job fail")
+res = tiny_job("i=0; while [ $i -lt 20000 ]; do i=$((i + 1)); done; gh a", hang_guard=1800)
+check(res.ok and len(res.calls) == 1, "a step that does real work under the default guard still passes")
 
 print("\n%d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

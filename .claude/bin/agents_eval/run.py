@@ -30,6 +30,7 @@ EVAL_DIR = os.path.join(ROOT, ".skeleton", "eval")
 CLIENTS = ("claude", "codex")
 CODEX_FLOOR = (0, 146, 0)  # the floor .claude/bin/codex-run enforces
 KILL_GRACE = 5  # seconds between SIGTERM and SIGKILL of a timed-out run
+REAP_TIMEOUT = 10  # seconds the pipes of a SIGKILLed run get to drain
 
 
 # --- scenarios -------------------------------------------------------------
@@ -212,7 +213,7 @@ def run_proc(cmd, cwd, env, timeout):
         kill_group(p.pid, signal.SIGKILL)
     if not done:
         try:
-            out, _ = p.communicate(timeout=10)
+            out, _ = p.communicate(timeout=REAP_TIMEOUT)
         except subprocess.TimeoutExpired:
             pass
     p.wait()
