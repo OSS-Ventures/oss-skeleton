@@ -199,6 +199,132 @@ check "plain names with dots, underscores and dashes still run (must remain allo
 inner "$TMP/dotted" -s gate-ready
 check "…and gate-ready calls them ready" '[ "$rc" = 0 ]'
 
+# A PARALLEL word with no rule behind it: a phony name with no recipe and no
+# prerequisite, which make all would pass over with "Nothing to be done".
+targets_file=$TMP/targets.out
+fixture ghost "include skeleton.mk
+.PHONY: a ghost
+PARALLEL = a ghost
+$TARGETS"
+fixture ghost_dep "include skeleton.mk
+.PHONY: a ghost
+PARALLEL = a ghost
+ghost: a
+$TARGETS"
+fixture ghost_nophony "include skeleton.mk
+PARALLEL = a ghost
+$TARGETS"
+fixture ruled_words "include skeleton.mk
+.PHONY: a agg
+PARALLEL = a agg harness-linux
+agg: a b
+$TARGETS"
+inner "$TMP/ghost" -s all
+check "a phony PARALLEL word with no rule: make all is refused, names the word and the fix, runs nothing" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "PARALLEL names ghost" <<<"$out" && grep -qF "give it an explicit recipe" <<<"$out" && ! grep -q "^ran-" <<<"$out" && ! grep -q "Nothing to be done" <<<"$out"'
+SKELETON_GATE_OUT=$targets_file inner "$TMP/ghost" -s gate-targets
+check "…gate-targets refuses it too" '[ "$rc" != 0 ] && grep -qF "PARALLEL names ghost" <<<"$out"'
+SKELETON_GATE_TARGETS=ghost inner "$TMP/ghost" -s gate-shard
+check "…and gate-shard, even for a shard holding only it" '[ "$rc" != 0 ] && grep -qF "PARALLEL names ghost" <<<"$out"'
+inner "$TMP/ghost" doctor
+check "…and make doctor reports it as a ✗ line and fails" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "✗ PARALLEL names ghost" <<<"$out"'
+inner "$TMP/ghost" -s gate-ready
+check "…while gate-ready stays 0, so CI runs make all and goes red rather than skipping it" '[ "$rc" = 0 ]'
+inner "$TMP/ghost_nophony" -s all
+check "a ghost not in .PHONY: make all fails on its own with no rule to make it" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q "No rule to make target" <<<"$out"'
+inner "$TMP/ghost_dep" -s all
+check "a phony word with only prerequisites is a rule, and runs (must remain allowed)" \
+    '[ "$rc" = 0 ] && grep -qx ran-a <<<"$out"'
+inner "$TMP/ruled_words" -s gate-ready
+check "a word with a recipe and a word with only prerequisites are not ghosts (must remain allowed)" '[ "$rc" = 0 ]'
+SKELETON_GATE_OUT=$targets_file inner "$TMP/ruled_words" -s gate-targets
+check "…and gate-targets lists them, harness-linux (defined in skeleton.mk) included" \
+    '[ "$rc" = 0 ] && [ "$(cat "$targets_file")" = "$(printf "a\nagg\nharness-linux")" ]'
+inner "$TMP/ruled_words" doctor
+check "…and make doctor raises no PARALLEL line for them" '! grep -q "PARALLEL names" <<<"$out"'
+
+# A word with no rule that names an existing path: make reports it up to date
+# and `make all` passes over it. Not phony, so only the path tells.
+fixture ghost_path "include skeleton.mk
+PARALLEL = a test
+$TARGETS"
+mkdir -p "$TMP/ghost_path/test"
+inner "$TMP/ghost_path" -s all
+check "a rule-less PARALLEL word naming an existing path: make all is refused, names it and the fix, runs nothing" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "PARALLEL names test" <<<"$out" && grep -qF "existing file or directory" <<<"$out" && ! grep -q "^ran-" <<<"$out" && ! grep -q "Nothing to be done" <<<"$out"'
+inner "$TMP/ghost_path" doctor
+check "…and make doctor reports it as a ✗ line" '[ "$rc" != 0 ] && grep -qF "✗ PARALLEL names test" <<<"$out"'
+fixture path_ruled "include skeleton.mk
+PARALLEL = a test
+test:
+	@echo ran-test
+$TARGETS"
+mkdir -p "$TMP/path_ruled/test"
+SKELETON_GATE_OUT=$targets_file inner "$TMP/path_ruled" -s gate-targets
+check "gate-targets accepts a word that has a rule and names an existing path (it only checks the rule exists)" '[ "$rc" = 0 ]'
+# The allowed input that does run: the same word declared phony.
+fixture path_phony "include skeleton.mk
+.PHONY: a test
+PARALLEL = a test
+test:
+	@echo ran-test
+$TARGETS"
+mkdir -p "$TMP/path_phony/test"
+inner "$TMP/path_phony" -s all
+check "a phony word with a recipe that names an existing directory runs (must remain allowed)" \
+    '[ "$rc" = 0 ] && grep -qx ran-a <<<"$out" && grep -qx ran-test <<<"$out"'
+# Known residual, not an allowed input: not phony, a recipe, an existing path.
+# make calls it up to date, so the gate step does not run and make all passes.
+inner "$TMP/path_ruled" -s all
+check "known residual: a non-phony word with a recipe naming an existing directory is skipped as up to date, uncaught" \
+    '[ "$rc" = 0 ] && grep -qx ran-a <<<"$out" && ! grep -qx ran-test <<<"$out"'
+
+# Phony with only a pattern rule behind it: the refusal says "explicit rule"
+# and offers the fix that works for it.
+fixture ghost_pattern "include skeleton.mk
+.PHONY: a lint-x
+PARALLEL = a lint-x
+lint-%:
+	@echo ran-pat-$*
+$TARGETS"
+inner "$TMP/ghost_pattern" -s all
+check "a phony name with only a pattern rule: refused as having no explicit rule, with the fix" \
+    '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qF "PARALLEL names lint-x" <<<"$out" && grep -qF "no explicit rule" <<<"$out" && grep -qF "take it out of .PHONY" <<<"$out"'
+
+# .RECIPEPREFIX (GNU make 4): recipe lines start with the prefix, not a tab.
+# A word whose recipe uses it has a rule and is not a ghost. Skipped, loudly,
+# where make does not support it.
+fixture recipeprefix "include skeleton.mk
+.RECIPEPREFIX = >
+.PHONY: a w d
+PARALLEL = a w d
+a:
+> @echo ran-a
+w:
+> @echo ran-w
+d: w
+"
+mkdir -p "$TMP/probe_rp"
+printf '.RECIPEPREFIX = >\nx:\n> @echo rp-ok\n' > "$TMP/probe_rp/Makefile"
+inner "$TMP/probe_rp" -s x
+if grep -qx rp-ok <<<"$out"; then
+    inner "$TMP/recipeprefix" -s all
+    check ".RECIPEPREFIX recipes count as rules: make all runs them, no ghost refusal (must remain allowed)" \
+        '[ "$rc" = 0 ] && grep -qx ran-a <<<"$out" && grep -qx ran-w <<<"$out" && ! grep -q "PARALLEL names" <<<"$out"'
+    fixture recipeprefix_todo "include skeleton.mk
+.RECIPEPREFIX = >
+PARALLEL = a
+a:
+> \$(call todo,<a cmd>)
+"
+    inner "$TMP/recipeprefix_todo" -s gate-ready
+    check ".RECIPEPREFIX: a placeholder recipe is still read as a placeholder" '[ "$rc" != 0 ] && grep -q "still placeholders: a" <<<"$out"'
+else
+    echo "  skip .RECIPEPREFIX cases: this make ($(make --version | head -1)) does not support it"
+fi
+
 # The input that must keep working: a filled PARALLEL.
 inner "$TMP/filled" -s all
 check "filled PARALLEL: make all runs every target and passes" \
@@ -352,8 +478,8 @@ check "a Makefile with placeholders: make gate-ready is unready on the one PARAL
 
 # A PARALLEL word make has no rule for at all: `make all` fails on it, so CI
 # goes red, and gate-ready, which answers placeholders only, never skips it.
-# A name still in .PHONY with no recipe is not caught: `make all` says "Nothing
-# to be done" and passes — a known bound, kept open for a later design.
+# A name still in .PHONY with no recipe, or a non-phony name that is an existing
+# path, is refused by make all itself (the cases after the dotted fixture).
 fixture ghost_plain "include skeleton.mk
 PARALLEL = a ghost
 $TARGETS"

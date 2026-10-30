@@ -44,7 +44,9 @@ FLAKE_PROBLEM = $(if $(call module_on,tdd),$(if $(filter S:$(FLAKE_TARGET),$(FLA
 OUTPUT_SYNC := $(shell $(MAKE) --help 2>/dev/null | grep -q output-sync && echo --output-sync=target)
 
 # Every target that reads PARALLEL refuses it empty, undefined, holding a word
-# that is not a plain target name, or naming `all` — all but gate-ready, below.
+# that is not a plain target name, naming `all`, or naming a word `make all`
+# would pass over doing nothing (a phony name with no explicit rule, an existing
+# path with no rule) — all but gate-ready, below.
 # `all` hands PARALLEL to a
 # recursive $(MAKE) as its goals: with none — empty, or only a variable
 # assignment or a flag like `X=1` or `-k` — that make runs the default goal,
@@ -60,7 +62,25 @@ PARALLEL_SELF = PARALLEL names all, so make all would run itself: list your gate
 NAME_CHARS = a b c d e f g h i j k l m n o p q r s t u v w x y z A B C D E F G H I J K L M N O P Q R S T U V W X Y Z 0 1 2 3 4 5 6 7 8 9 . _ -
 drop_chars = $(if $(2),$(call drop_chars,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,$(words $(2)),$(2))),$(1))
 not_plain = $(strip $(foreach w,$(1),$(if $(call drop_chars,$(w),$(NAME_CHARS))$(filter .% _% -%,$(w)),$(w))))
-PARALLEL_PROBLEM = $(if $(strip $(PARALLEL)),$(if $(call not_plain,$(PARALLEL)),$(PARALLEL_NOT_PLAIN),$(if $(filter all,$(PARALLEL)),$(PARALLEL_SELF))),$(PARALLEL_EMPTY))
+# Two rule-less words that `make all` passes over are certain, and refused:
+# a phony name with no recipe and no prerequisite (a ghost left in .PHONY: make
+# does no implicit-rule search for a phony name, so it prints "Nothing to be
+# done"), which gate-rules.awk says (G:) off the one RULE_SCAN; and a word with
+# no rule at all (no S: or G:) that names an existing path, which make reports
+# as up to date. $(wildcard) asks the file system, never make with the words as
+# goals: that would run any $(MAKE) or + recipe line. A word with no rule and
+# no such path is left to make, which fails on it unless a pattern rule or
+# .DEFAULT can run it. A non-phony word with a recipe that names an existing
+# path is an uncaught residual (make skips it as up to date). The verdicts are
+# exact for the rule database scanned with the goal `:`; a Makefile whose rules
+# depend on MAKECMDGOALS or MAKELEVEL can differ in the gate's own sub-make
+# (scanning with MAKECMDGOALS=': $(PARALLEL)' would narrow it, and is not done).
+# Read only once the words are plain, so the scan is handed nothing odd.
+PARALLEL_GHOSTS = $(patsubst G:%,%,$(filter G:%,$(RULE_SCAN)))
+PARALLEL_PATHS = $(strip $(foreach w,$(PARALLEL),$(if $(filter S:$(w) G:$(w),$(RULE_SCAN)),,$(if $(wildcard $(w)),$(w)))))
+PARALLEL_GHOST = PARALLEL names $(PARALLEL_GHOSTS), which has no explicit rule (phony, with no recipe and no prerequisite, or only a pattern rule behind it), so make all would pass over it doing nothing: give it an explicit recipe, or take it out of .PHONY or out of PARALLEL — AGENTS.md § Gate
+PARALLEL_PATH = PARALLEL names $(PARALLEL_PATHS), an existing file or directory with no explicit rule, so make all may call it up to date and pass over it: give it a recipe and list it in .PHONY, or take it out of PARALLEL — AGENTS.md § Gate
+PARALLEL_PROBLEM = $(if $(strip $(PARALLEL)),$(if $(call not_plain,$(PARALLEL)),$(PARALLEL_NOT_PLAIN),$(if $(filter all,$(PARALLEL)),$(PARALLEL_SELF),$(if $(PARALLEL_GHOSTS),$(PARALLEL_GHOST),$(if $(PARALLEL_PATHS),$(PARALLEL_PATH))))),$(PARALLEL_EMPTY))
 need_parallel = $(if $(PARALLEL_PROBLEM),@printf '%s\n' '$(PARALLEL_PROBLEM)' >&2; exit 1)
 
 # Set on the recursive make `all` starts, and so seen again only when that
