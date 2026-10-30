@@ -243,8 +243,15 @@ a gate target, or one it reaches, is still a placeholder, read off make's own ru
 -pq`, which runs no recipe). Put what the gate needs in `PARALLEL`, never in an extension of `all`
 itself: `gate-ready` reads `PARALLEL`, so an extension runs unchecked for placeholders. Move a target
 out of it the moment it contends for a real resource — a fixed port, a test database, a shared build
-directory, a lockfile. CI reads a `gate-ready` refusal as "unfilled, skip", so a broken
-`PARALLEL` is left to `make all`, and CI goes red on it, never green. A parallel failure reports every broken target
+directory, a lockfile. **Two more words are refused**, naming
+them: a phony word with no recipe and no prerequisites (a name left in `.PHONY` after its
+target was deleted, or one with only a pattern rule behind it), and a word with no rule at all that names an
+existing file or directory (make calls it up to date). A name with no rule and no such path is left to
+make: it fails on it, unless a pattern rule or `.DEFAULT` can run it. One residual is not caught: a
+non-phony word that has a recipe and names an existing file or directory is skipped as up to date, so
+list it in `.PHONY` (the usual cause is a `test/`, `docs/` or `build/` directory). CI reads a `gate-ready` refusal as "unfilled, skip", so a broken
+`PARALLEL` is left to `make all`, and CI goes red on it, never green: `gate-ready` stays 0 on those
+words as on any broken `PARALLEL`. A parallel failure reports every broken target
 rather than stopping at the first; `brew install make && gmake all` gives
 readable parallel output on a Mac.
 

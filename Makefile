@@ -30,10 +30,10 @@ include skeleton.mk
 
 # Deleting a target (a project with no Terraform deletes `iac`) takes three
 # edits: the target, its name in `.PHONY` below, and its name in PARALLEL. A
-# name left in PARALLEL and in `.PHONY` with no target behind it is silently
-# green: `make all` reports "Nothing to be done" for it and passes. Left in
-# PARALLEL alone, it makes `make all` fail with "No rule to make target". In
-# both cases `make gate-ready` still reports ready.
+# name left in PARALLEL and in `.PHONY` with no target behind it is refused by
+# `make all` and `make doctor`, naming it. Left in PARALLEL alone, it makes
+# `make all` fail with "No rule to make target". `make gate-ready` still
+# reports ready in both cases: CI then runs `make all` and goes red.
 .PHONY: lint types test coverage iac test-changed
 
 # --- parallelism ------------------------------------------------------------
