@@ -331,6 +331,95 @@ done
 check "docs/lots.md § Delivery units carries the phrase (the integrator's edit)" \
     bash -c 'tr -s " \n" " " < "$1" | grep -qF "$2"' _ "$ROOT/docs/lots.md" "$FLOOR"
 
+echo "specify: the checkout read-only agents read is current"
+FETCH_SENTENCE='Before any read-only agent is launched, fetch `origin` and fast-forward the checkout it reads (`git fetch`, then `git merge --ff-only`, never a reset or a checkout that discards work); when it cannot fast-forward, stop and tell the human; and tell the agent the commit it read.'
+for f in "$SKILL" "$ROOT/.agents/skills/specify/SKILL.md"; do
+    check "${f#$ROOT/} carries the fetch and fast-forward sentence" \
+        bash -c 'tr -s " \n" " " < "$1" | grep -qF "$2"' _ "$f" "$FETCH_SENTENCE"
+done
+
+echo "specify: the planner's manifest example is accepted by spec-audit --session, and its variants stay refused"
+PLANNER=$AGENTS/oss-spec-planner.md
+AUDIT=$ROOT/.github/scripts/spec-audit
+EXDIR=$REWRITTEN/example; mkdir -p "$EXDIR"
+# Fences whose info string is `manifest` or `body:<file>` are the example; each is written to EXDIR/<file>.
+python3 -I - "$PLANNER" "$EXDIR" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+for info, content in re.findall(r"^```(manifest|body:[A-Za-z0-9._-]+)\n(.*?)^```", text, re.S | re.M):
+    name = "manifest" if info == "manifest" else info.split(":", 1)[1]
+    open(sys.argv[2] + "/" + name, "w", encoding="utf-8").write(content)
+PY
+check "the planner file carries a manifest fence and at least two body fences" \
+    bash -c '[ -s "$1/manifest" ] && [ "$(ls "$1" | wc -l)" -ge 3 ]' _ "$EXDIR"
+EXREPO=$REWRITTEN/example-repo; mkdir -p "$EXREPO/src"
+git -C "$EXREPO" init -q
+printf 'epic:\n  integrator_paths: []\n' > "$EXREPO/.maestro.yml"
+printf 'def parse():\n    pass\n' > "$EXREPO/src/reader.py"
+printf '# one directory\ndb/migrations/  width=6  suffix=.up.sql\n' > "$EXREPO/.github-agent-migrations"
+mkdir -p "$EXREPO/.github" "$EXREPO/db/migrations"
+mv "$EXREPO/.github-agent-migrations" "$EXREPO/.github/agent-migrations"
+printf 'create table t (id int);\n' > "$EXREPO/db/migrations/000001_init.up.sql"
+git -C "$EXREPO" add -A
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t \
+    git -C "$EXREPO" -c commit.gpgsign=false commit -q -m base
+audit() { (cd "$EXREPO" && "$AUDIT" "$@" 2>&1); }
+# refusal_codes <output>: the codes of the refusal lines (`spec-audit: <lot>: <code>: …`), warnings excluded.
+refusal_codes() { sed -nE 's/^spec-audit: [^:]+: ([a-z-]+): .*/\1/p' <<<"$1" | sort -u | tr '\n' ' '; }
+mentions() { grep -qF -- "\`$1\`" <(tr -s " \n" " " < "$PLANNER"); }
+variant() {  # <label> <code> <body file> <sed -E expression>: the example with one edit must be refused with <code>
+    local label=$1 code=$2 file=$3 expr=$4 v out
+    v=$EXDIR/v-$code; rm -rf "$v"; mkdir -p "$v"
+    cp "$EXDIR/manifest" "$EXDIR"/schema-*.md "$v/"
+    sed -E "$expr" "$EXDIR/$file" > "$v/$file"
+    out=$(audit --session "$v/manifest")
+    check "$label is refused as $code" grep -qE "^spec-audit: [^:]+: $code: " <<<"$out"
+    check "…and the planner names $code" mentions "$code"
+}
+check "the example manifest passes spec-audit --session (rot guard)" audit --session "$EXDIR/manifest"
+# the numbered-id variant: every id and the blocker's placeholder written as the issue number
+mkdir -p "$EXDIR/numbered"
+sed -E '1s/^[a-z][a-z0-9-]*/#1/;2s/^[a-z][a-z0-9-]*/#2/' "$EXDIR/manifest" > "$EXDIR/numbered/manifest"
+cp "$EXDIR/schema-seam.md" "$EXDIR/numbered/"
+sed -E 's/LOT-schema-seam/#1/' "$EXDIR/schema-reader.md" > "$EXDIR/numbered/schema-reader.md"
+out=$(audit --session "$EXDIR/numbered/manifest")
+check "a #<n> id in the draft manifest is refused as session-partial, and as nothing else (must remain refused)" \
+    eq "$(refusal_codes "$out")" "session-partial "
+out=$(audit --session --filed "$EXDIR/manifest")
+check "a slug manifest under --filed is refused as session-partial (must remain refused)" \
+    grep -qE "^spec-audit: [^:]+: session-partial: an issue not filed yet" <<<"$out"
+check "the planner names session-partial" mentions session-partial
+variant "an existing directory owned without its slash" owns-dir-slash schema-reader.md 's#^- src/reader.py$#- src#'
+variant "a migration directory owned" migration-dir-foreign-file schema-reader.md 's#^- src/reader.py$#- src/reader.py\n- db/migrations/#'
+variant "an exists: on a symbol the file lacks" seam-symbol-missing schema-reader.md 's#exists: `parse`#exists: `Schema`#'
+variant "two exists: claims on one line" seam-multiple schema-reader.md 's#^(- exists: `parse` in `src/reader.py`)#\1, exists: `parse` in `src/reader.py`#'
+variant "an edge the dependant reads nothing of" blocked-by-not-seam schema-reader.md '/^### Reads$/,/^$/d'
+variant "an exists: on a file only inside an owned directory" seam-not-listed schema-reader.md 's#^- src/reader.py$#- src/#'
+phrase() {  # <file> <text>: the text, whitespace folded, is in the file
+    grep -qF -- "$2" <(tr -s " \n" " " < "$1")
+}
+absent() { ! phrase "$@"; }
+check "the planner's draft-id sentence is there" phrase "$PLANNER" '`--session` refuses an id written `#<n>` (`session-partial`)'
+check "the planner's filed-id sentence is there" phrase "$PLANNER" 'any surviving `LOT-<slug>` (`session-partial`)'
+for agent in oss-spec-planner oss-spec-auditor; do
+    check "$agent no longer instructs an edge spec-audit refuses (tests it cannot run)" absent "$AGENTS/$agent.md" 'cannot run its tests without it'
+    check "…nor the auditor's 'the test it cannot run without it'" absent "$AGENTS/$agent.md" 'the test it cannot run without it'
+    check "$agent states an edge as the dependant's Reads" phrase "$AGENTS/$agent.md" "the dependant's Reads"
+done
+check "the planner says what to do for a blocker that only adds to an existing file" phrase "$PLANNER" 'A blocker that only adds a symbol to an existing file gives no legal edge: put both in one unit, or file the dependant after the blocker merges.'
+check "the planner gives the migration name example" phrase "$PLANNER" '`000007_add_x.up.sql`'
+check "the schema-reader example lands its test in Tests to land" grep -q '^## Tests to land' "$EXDIR/schema-reader.md"
+check "…and owns and creates the test file it lands" bash -c 'grep -c "^- tests/test_reader.py$" "$1" | grep -qx 2' _ "$EXDIR/schema-reader.md"
+check "every code the planner names in backticks is a code of agent-issue-brief" python3 -I - "$PLANNER" "$ROOT/.github/agent-issue-brief" <<'PY2'
+import re, sys
+codes = set(re.findall(r'^    "([a-z-]+)":', open(sys.argv[2], encoding="utf-8").read(), re.M))
+named = set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", open(sys.argv[1], encoding="utf-8").read())) - {"full-review"}
+sys.exit(1 if named - codes else 0)
+PY2
+for body in schema-seam.md schema-reader.md; do
+    check "the example body $body passes recap.py --profile issue" python3 "$ROOT/.github/scripts/recap.py" --profile issue "$EXDIR/$body"
+done
+
 echo
 echo "specify: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
