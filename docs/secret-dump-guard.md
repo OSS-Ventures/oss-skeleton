@@ -323,3 +323,75 @@ commands that do. Do not weaken the matcher to silence these:
 
 Run the suite and read the count off its last line:
 `bash .claude/hooks/block-secret-dump.test.sh`.
+
+## The OS sandbox: an opt-in layer, not a replacement
+
+Claude Code's Bash sandbox (Seatbelt on macOS, bubblewrap on Linux) can deny a
+read at the OS, for a command and every child it starts. A person can add it
+under this hook; the skeleton does not ship it, and the hook stays the
+Bash-side guard. Checked against `code.claude.com/docs/en/sandboxing` and
+`/en/settings-reference` on 2026-10-30.
+
+**Why the skeleton ships no `sandbox` key:**
+
+- `make agents-eval` refuses a clone whose `.claude/settings.json` or
+  `settings.local.json` has a `sandbox` key (`refuse_project_sandbox`,
+  `.claude/bin/agents_eval/fixture.py`), and the next sync would carry the key
+  to every project.
+- `autoAllowBashIfSandboxed` defaults to `true`, so a sandboxed command that no
+  deny rule or content-scoped ask rule matches would run unprompted, and the
+  allow list and the permission mode would stop being the gate.
+  `.claude/bin/agents_eval/run.py` sets it `false` for that reason.
+- `make all` reaches Docker through `harness-linux`, and Docker is documented as
+  incompatible with the sandbox. An `excludedCommands` entry matches the text of
+  the call, so a `make` target that calls `docker` does not match an entry for
+  `docker`; excluding `make all` runs the whole gate unsandboxed, from a
+  Makefile the agent can edit.
+- On macOS, `git fetch`, `git pull` and `git push` over SSH fail inside the
+  sandbox, so they need entries too (on Linux and WSL2 they work once the host
+  is allowed). An excluded git command runs unsandboxed and can reach any host,
+  and so would the repository's own git hooks that it triggers.
+- The `dangerouslyDisableSandbox` retry is open by default
+  (`allowUnsandboxedCommands: true`). A `false` in user settings, `--settings`
+  or managed settings holds against a project's `true` (user settings: Claude
+  Code 2.1.285 or later). The docs do not say a `false` in a project file is a
+  lock, so nothing here counts on one.
+- On Linux and WSL2 a `denyRead` entry such as `/**/.env` covers nothing: a
+  wildcard works only after the first directory name of the full path. The
+  skeleton's `Read(//**/.env)` rules are merged into `denyRead`, but that they
+  land as `/**/.env` is inferred, not verified, so on Linux do not count on them
+  reaching the sandbox. They still bind the `Read` tool.
+
+**A recipe for one person**, in `~/.claude/settings.json`, or in the gitignored
+`.claude/settings.local.json` (`.gitignore` lists it, and the eval clones a HEAD
+bundle, so the file never reaches it):
+
+```json
+{"sandbox": {"enabled": true, "autoAllowBashIfSandboxed": false,
+  "allowUnsandboxedCommands": false, "failIfUnavailable": true,
+  "excludedCommands": ["make all", "make harness-linux", "git push *", "git fetch *", "git pull *"],
+  "filesystem": {"denyRead": ["~/**/.env", "~/**/.env.*", "~/.ssh", "~/.aws",
+    "~/.config/gh", "~/.netrc", "~/.git-credentials"]}}}
+```
+
+`~/` is the home directory. `./` or no prefix resolves to the project root in
+project settings and to `~/.claude` in user settings, so the recipe uses `~/`
+throughout. A project outside the home directory needs `./**/.env` and
+`./**/.env.*` in its own `settings.local.json` (that the local file resolves
+`./` to the project root is inferred from the docs' "project settings", not
+verified). Every key name is as the docs spell it.
+
+**What is still open:**
+
+- Excluded commands run unsandboxed, with no read restriction: `make all` is as
+  unguarded as before. An entry without a wildcard matches that exact call only,
+  so `make all PARALLEL=...` or a `cd … && make all` stays sandboxed and fails on
+  Docker.
+- Windows is not covered: native Windows runs commands unsandboxed.
+- The `Read`, `Grep` and `Glob` tools are outside the sandbox (`denyRead` does
+  not stop `Read`); `permissions.deny` is what closes them.
+- The network allowlist starts empty: `gh`, `npm` and `pip` prompt or are
+  refused until their hosts are allowed.
+- Hooks, local MCP servers and a command typed at the `!` prompt run outside it.
+- Not verified: a real probe of `.env.*` under `denyRead` on either OS (issue
+  76's probing task is still open; this section is documentation only).
