@@ -304,6 +304,11 @@ check "…the lot then carries the section and its spec in Owns, or the No reade
 check "the auditor makes a missing required section a gap" eq "$(flat "$AUDITOR" | grep -c 'how-to-test: required')" 1
 check "the skill says the section is optional unless the project requires it" eq "$(flat "$SKILL" | grep -c 'how-to-test: required')" 1
 check "an absent keyword leaves the section optional (must remain allowed)" eq "$(flat "$PLANNER" | grep -c 'Without the keyword, the section stays optional')" 1
+check "the planner says every lot that changes behaviour carries the required section" eq "$(flat "$PLANNER" | grep -c 'every lot that changes behaviour carries `## How to test`')" 1
+check "the auditor says every lot that changes behaviour without the section or the line is a gap" \
+    eq "$(flat "$AUDITOR" | grep -c 'then every lot that changes behaviour with neither')" 1
+check "docs/agent-loop.md says a project checker never narrows the keyword" \
+    eq "$(flat "$ROOT/docs/agent-loop.md" | grep -c 'of every lot that changes behaviour, never narrowed by path or by reader-visible surface')" 1
 # § Project is read only in the skeleton itself: in a project it is the
 # project's, free to rewrite or delete the Spec checker field.
 keyword_field_check() {  # <root>

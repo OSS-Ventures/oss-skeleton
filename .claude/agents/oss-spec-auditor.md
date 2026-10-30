@@ -55,7 +55,7 @@ marked as such.
 - **How to test, when present, is runnable on demo data**, never a real customer's; a check that
   needs real data sits in the post-merge section of the epic. A lot without one is not a gap: the
   recap's « Comment on saura que c'est fait » is the expectation every issue carries — unless the run
-  facts' Spec checker field says `how-to-test: required`: then a lot that changes behaviour with neither
+  facts' Spec checker field says `how-to-test: required`: then every lot that changes behaviour with neither
   the section nor a `No reader-visible change: <reason>` line is a gap.
 - **A decision a lot would have to invent is a `## Questions` entry**, never a blocker.
 - **A default that reverses a landed contract has a ledger row.**
