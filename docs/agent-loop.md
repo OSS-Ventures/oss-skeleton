@@ -365,6 +365,10 @@ as a lot but gets no `--epic` either, since there is no number to give, and
   any other code, a signal, a timeout or a failure to start** is
   `project-check-failed` (environment, `spec-check` exit 2), never a pass.
 
+- **The keyword is never narrowed.** A checker that enforces `how-to-test: required` from
+  § Project's *Spec checker* field requires `## How to test`, or a `No reader-visible change: <reason>` line,
+  of every lot that changes behaviour, never narrowed by path or by reader-visible surface.
+
 **This is trusted project code consuming untrusted issue text.** The body arrives
 on stdin only, never in an argument, so read it there and never put it in a
 command line, an `eval` or a filename. The isolation above limits what a mistake
