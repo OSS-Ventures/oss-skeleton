@@ -26,7 +26,9 @@ audited as an epic's, a standalone issue as its own integrator, and across the s
   - two lots of one epic never own a common file; across delivery units an overlap is allowed (the resync
     owns it) and only listed: stdout prints every file two or more lot or standalone bodies own without
     creating it, and three or more is a `hot-file` warning
-  - an epic, lot or standalone body carries one reviewer tier line, an epic's Opus
+  - an epic, lot or standalone body carries one reviewer tier line, an epic's Opus, and one `Expected size` line
+    (docs/sync.md § Sizing a delivery unit); the project's delivery limits, read at --ref (agent-issue-brief's
+    delivery_limits), only warn: unit-below-floor, unit-above-ceiling, step-above-ceiling
   - --filed: every id is `#<n>` and no placeholder survives; a draft manifest holds no `#<n>` id; either
     fault is `session-partial`
 stdout ends with the delivery units in the order they ship when there is no cycle.
@@ -70,7 +72,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -81,7 +82,6 @@ SEAM = re.compile(LINE_START + r"exists:\s*`([^`]+)`\s+in\s+`([^`]+)`", re.IGNOR
 TAG = re.compile(LINE_START + r"exists\s*:", re.IGNORECASE)
 CLAIM = re.compile(r"(?<![a-z])exists\s*:", re.IGNORECASE)
 MAESTRO_CONFIG = ".maestro.yml"
-MIGRATIONS_CONFIG = ".github/agent-migrations"
 # `path:<symbol or section>`, the path with no whitespace; backticks around the entry are dropped first.
 ENTRY_POINT = re.compile(r"^[\w.@+/-]+:\S")
 # What the commit to read is, set once by main(): every read of the tree goes through it.
@@ -203,22 +203,8 @@ def tracked_files():
 
 
 def migration_dirs():
-    """The directories .github/agent-migrations configures at REF, parsed by agent-migration-check's own
-    parser, as [{dir, width, suffix, checksums?, append?}]; none when the file is absent there."""
-    shown = subprocess.run(["git", "show", "%s:%s" % (REF, MIGRATIONS_CONFIG)], capture_output=True, env=LITERAL)
-    if shown.returncode:
-        return []
-    loader = importlib.machinery.SourceFileLoader("agent_migration_check", str(HERE.parent / "agent-migration-check"))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
-    with tempfile.TemporaryDirectory() as workdir:
-        path = Path(workdir) / "agent-migrations"
-        path.write_bytes(shown.stdout)
-        try:
-            specs = module.load_config(str(path))
-        except module.Refusal as refusal:
-            raise brief.EnvError("config-invalid", "%s at %s: %s" % (MIGRATIONS_CONFIG, REF, refusal)) from None
-    return [dict(spec, slug=module.SLUG) for spec in specs]
+    """The directories .github/agent-migrations configures at REF (agent-issue-brief owns the read)."""
+    return brief.migration_dirs(REF)
 
 
 def exists(entry, tracked):
@@ -558,8 +544,32 @@ def hot_files(rows):
     return table
 
 
-def session_audit(rows, filed, listed, tracked, migrations):
-    """(refusals, warnings, hot-file table, order or None), each refusal and warning (row id, (code, message))."""
+def is_seam(row, rows, edges):
+    """A row of another unit is blocked by this issue, by its epic, or (an epic) by one of its lots; edges inside
+    the unit (an epic's own lots) make no seam."""
+    names = {row["id"], row["epic"]} | {other["id"] for other in rows if other["epic"] == row["id"]}
+    return any(names & edges[other["id"]] for other in rows if unit_of(other) != unit_of(row))
+
+
+def size_checks(rows, limits, migrations, edges):
+    """(refusals, warnings), each (row id, (code, message)): every change issue owes an `Expected size` line, which
+    the delivery limits are read against. An epic's line is the unit total, its risk read off its lots' Owns; a
+    unit is exempt from the floor as a shared seam when the session's edges say another issue waits on it."""
+    refusals, warnings = [], []
+    for row in rows:
+        if row["kind"] not in CHANGES:
+            continue
+        lots = [other["body"] for other in rows if other["epic"] == row["id"]] if row["kind"] == "epic" else None
+        found, warned = brief.size_findings(row["body"], row["kind"], limits, [m["dir"] for m in migrations],
+                                            owed=True, risk_bodies=lots, seam=is_seam(row, rows, edges))
+        refusals += [(row["id"], p) for p in found]
+        warnings += [(row["id"], w) for w in warned]
+    return refusals, warnings
+
+
+def session_audit(rows, filed, listed, tracked, migrations, limits):
+    """(refusals, warnings, hot-file table, order or None), each refusal and warning (row id, (code, message)).
+    `limits` is brief.delivery_limits' pair: the limits, and the warning for a delivery block it refused."""
     refusals = [(row["id"], brief.problem("session-partial", "%s in a %s manifest" % (
                     "an issue not filed yet" if filed else "an issue already filed", "filed" if filed else "draft")))
                 for row in rows if bool(FILED_ID.fullmatch(row["id"])) != filed]
@@ -578,8 +588,11 @@ def session_audit(rows, filed, listed, tracked, migrations):
     refusals += edge_refusals + missing_edges(rows, edges)
     cycles = session_cycles(rows, edges)
     refusals += cycles
+    sized, size_warnings = size_checks(rows, limits[0], migrations, edges)
+    refusals += sized
     table = hot_files(rows)
     warnings = [(row["id"], w) for row in rows if row["kind"] in BUILDS for w in entry_point_warnings(row["body"])]
+    warnings += size_warnings + ([(rows[0]["id"], limits[1])] if limits[1] else [])
     warnings += [(owners[0], brief.warning("hot-file", "`%s` is owned by %d issues (%s); split it, or say in the plan why not"
                                            % (entry[:80], len(owners), ", ".join(owners))))
                  for entry, owners in table if len(owners) >= HOT]
@@ -618,8 +631,8 @@ def report(refusals, warnings):
         print("spec-audit: %s: warning %s: %s" % (name, code, reason), file=sys.stderr)
 
 
-def session_main(rows, filed, listed, tracked, migrations):
-    refusals, warnings, table, order = session_audit(rows, filed, listed, tracked, migrations)
+def session_main(rows, filed, listed, tracked, migrations, limits):
+    refusals, warnings, table, order = session_audit(rows, filed, listed, tracked, migrations, limits)
     report(refusals, warnings)
     if table:
         print("spec-audit: files owned by more than one issue (%d or more: split suggested)" % HOT)
@@ -647,6 +660,7 @@ def main(args):
         listed = integrator_paths(committed_config())  # validated in both modes
         integrator = set() if standalone else listed  # a standalone issue is its own integrator
         migrations = migration_dirs()
+        limits = brief.delivery_limits(REF) if rows else None
     except brief.EnvError as error:
         print("spec-audit: %s: %s" % (error.code, error), file=sys.stderr)
         return 2
@@ -659,7 +673,7 @@ def main(args):
         print("spec-audit: %s: %s" % (usage.code, usage), file=sys.stderr)
         return 2
     if rows:
-        return session_main(rows, mode == "filed", listed, tracked, migrations)
+        return session_main(rows, mode == "filed", listed, tracked, migrations, limits)
     all_creates = [c for _, body in lots for c in bullets(body, "Creates")]
     refusals = [(name, p) for name, body in lots for p in lot_problems(body, integrator, all_creates, tracked, migrations)]
     refusals += overlaps(lots) + blocking_problems(lots) + cycle_problems(lots)

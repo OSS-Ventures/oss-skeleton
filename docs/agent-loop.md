@@ -42,9 +42,11 @@ brief above plus `### Owns`, and the epic's body carries no Reproduction heading
 (§ Epic mode). **One `maestro:go` issue is one pull request.** A plan spanning
 several pull requests is several delivery units: standalone issues by default,
 and an epic only when merging any of its lots alone would leave the default
-branch invalid or behaviourally incomplete in a way that cannot be made inert; a
-dependency or a preferred order alone gives standalone units (`docs/lots.md`
-§ Delivery units).
+branch invalid or behaviourally incomplete in a way that cannot be made inert, or
+to group independent tasks whose grouped standalone issue would exceed the
+per-step size ceiling; a dependency or a preferred order alone gives standalone
+units. A lot of an epic may carry `## Reproduction`: the implement step is routed
+per lot, from the lot's own issue (read in Maestro's code, not run end to end) (`docs/lots.md` § Delivery units).
 
 **On a Maestro pull request the closing lines are Maestro's**, and after any
 merge `close-done-issues.yml` closes what GitHub's own keywords miss

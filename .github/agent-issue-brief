@@ -3,9 +3,9 @@
 
 `.github/agent-close-done-issues`, `.github/scripts/issue-edit`, the `specify` skill and
 `.github/scripts/spec-audit` all read an issue the same way, so they load this module
-rather than each other. Stdlib only, no I/O beyond fold() loading
-`agent-write-boundary`,
-and nothing runs on import; loaded by path, as python3 -I leaves a script's directory off sys.path.
+rather than each other. Stdlib only. The only I/O is fold() loading
+`agent-write-boundary` and, for the size checks, delivery_limits() and migration_dirs() (`git show`, the
+`.skeleton/render_delivery.py` reader); nothing runs on import; loaded by path, as python3 -I leaves a script's directory off sys.path.
 
   section(body, heading, level)   the lines under the first anchored heading
   owned_paths(body)               the `### Owns` bullets
@@ -17,6 +17,10 @@ and nothing runs on import; loaded by path, as python3 -I leaves a script's dire
   warning(code, message)          a warning as (code, message); an unknown code is a KeyError
   overlap(a, b)                   two owned entries claim a common file
   reviewer_tier(body)             (Sonnet | Opus | None, why the line is malformed or None)
+  expected_size(body)             ((minutes, lines), None) from the `Expected size` line, or (None, (code, message))
+  size_findings(...)              the size line's refusals and warnings for one body, against the project's limits
+  delivery_limits(ref)            (limits, warning or None) read at a commit; I/O: git, python3
+  migration_dirs(ref)             the migration directories .github/agent-migrations configures at a commit; I/O: git
   task_hints(epic_body)           {issue: hint} from the epic's `## Tasks`
   listed_refs(body, repo)         every same-repository number a `## Tasks` item references
   fold(path)                      the write boundary's comparison key, from agent-write-boundary
@@ -26,6 +30,9 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 
 # Maestro refuses a brace in an owned path as well as the glob characters path.Match reads.
 GLOB_CHARS = set("*?[]{}")
@@ -33,7 +40,7 @@ GLOB_CHARS = set("*?[]{}")
 TASK_LINE = re.compile(r"^\s*[-*]\s*\[[ xX]\]\s*#(\d+)\b(.*)$")
 ISSUE_REF = re.compile(r"(?<![\w/])#(\d+)\b")
 # An owned path, as a lot brief writes it: `- path` or `- \`path\``.
-BULLET = re.compile(r"^\s*[-*]\s+(.*?)\s*$")
+BULLET = re.compile(r"^\s*[-*]\s+(.*)$")  # callers strip the value: a trailing \s*$ backtracks quadratically
 
 
 # The one table of refusal codes `spec-audit` and `spec-check` print, as
@@ -84,6 +91,8 @@ CODES = {
     "session-dangling-ref": ("semantic", "a `### Blocked by` placeholder names no issue of the session"),
     "session-partial": ("human", "the session is part filed: an issue unnumbered after filing, a number before it, or a placeholder left"),
     "tier-malformed": ("mechanical", "the expected minimum reviewer tier line breaks its grammar or repeats, or an epic's is not Opus"),
+    "size-missing": ("mechanical", "an issue that describes a change carries no `Expected size` line"),
+    "size-malformed": ("mechanical", "the `Expected size` line breaks its grammar, has a zero or missing figure, or repeats"),
     "recap-missing": ("mechanical", "a body does not open with the plain French recap"),
     "recap-malformed": ("mechanical", "the recap breaks its grammar: labels, order, budget, a heading or backtick, a lot line"),
     "usage": ("environment", "the tool was called wrongly or a body could not be read"),
@@ -110,6 +119,10 @@ WARNINGS = {
     "blocker-free-text": "a human or blocked lot's `### Blocked by` is free text, a question that belongs in `## Questions`",
     "questions-open": "a body's `## Questions` section is open, which holds it back from `maestro:go`",
     "hot-file": "three or more issues of the session own one file they do not create; a split is suggested",
+    "unit-below-floor": "a delivery unit's expected implement minutes are under the project's floor",
+    "unit-above-ceiling": "a delivery unit's expected size is over the project's ceiling for a unit",
+    "step-above-ceiling": "one implement step's expected size is over the project's per-step ceiling",
+    "delivery-limits-invalid": "the `delivery` block of .skeleton/project.json at the commit does not validate, so the default limits were used",
     "recap-legacy": "a body in the English-then-French format, written before the recap; accepted",
 }
 
@@ -267,7 +280,9 @@ def blocked_by(body):
 TIER_LABEL = "Expected minimum reviewer tier"
 TIER_LINE = re.compile(r"^Expected minimum reviewer tier: (Sonnet|Opus) — (\S.*)$")
 # A line that claims to be the tier line, list marker, emphasis, case and spacing aside: held to TIER_LINE.
-TIER_CLAIM = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)?[*_`\s]*expected\s+minimum\s+reviewer\s+tier", re.IGNORECASE)
+# Matched on the line with its leading whitespace stripped, and with no \s* in front: two adjacent
+# whitespace runs backtrack quadratically on a long line of spaces.
+TIER_CLAIM = re.compile(r"^(?:(?:[-*+]|\d+[.)])(?=\s))?[*_`\s]*expected\s+minimum\s+reviewer\s+tier", re.IGNORECASE)
 RECAP_HEADING = re.compile(r"^## Récap en français[ \t]*$")
 
 
@@ -278,7 +293,7 @@ def reviewer_tier(body):
     for line in (body or "").replace("\r", "").split("\n"):
         if line.startswith("## "):
             in_recap = bool(RECAP_HEADING.match(line))
-        if not in_recap and TIER_CLAIM.match(line):
+        if not in_recap and TIER_CLAIM.match(line.lstrip()):
             claims.append(line)
     if not claims:
         return None, None
@@ -288,6 +303,239 @@ def reviewer_tier(body):
     if not match:
         return None, "`%s` is not `%s: Sonnet|Opus — <reason>`" % (claims[0].strip()[:80], TIER_LABEL)
     return match.group(1), None
+
+
+# One line in the English detail: `Expected size: ~45 implement minutes, ~300 production lines`.
+SIZE_LABEL = "Expected size"
+SIZE_LINE = re.compile(r"^expected size: ~?([0-9]{1,6}) implement minutes?, ~?([0-9]{1,6}) production lines?$", re.IGNORECASE)
+# A line that claims to be it, list marker, quote, emphasis, case and spacing aside, and with the colon after
+# the label: held to SIZE_LINE. `Expected sizes vary` and `Expected size of a file: 5 MB` are prose, not claims.
+SIZE_CLAIM = re.compile(r"^[*_`\s]*(expected\s+size)[*_`\s]*:", re.IGNORECASE)
+FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
+LIST_MARKER = re.compile(r"^(?:[-*+]|[0-9]+[.)])(?=\s)")
+BACKTICK_RUN = re.compile(r"`+")
+
+
+def container(line):
+    """(the line without its quote markers and list marker, (quoted, listed)): each marker is stripped in a
+    linear pass, with any run of blanks after it."""
+    text, quoted, listed = line.lstrip(), False, False
+    while text.startswith(">"):
+        quoted, text = True, text[1:].lstrip()
+    marker = LIST_MARKER.match(text)
+    if marker:
+        listed, text = True, text[marker.end():].lstrip()
+    return text, (quoted, listed)
+
+
+def quotes_template(text, found):
+    """The label of the SIZE_CLAIM match `found` sits in a code span that also holds its colon: a span opens on
+    a run of N backticks and closes on the next run of exactly N. A span closed before the colon
+    (`Expected size`: ...) or never closed is not a quote: the line is a claim, held to the grammar."""
+    opened = None
+    for run in BACKTICK_RUN.finditer(text):
+        if opened is None:
+            if run.start() >= found.start(1):
+                return False
+            opened = len(run.group())
+        elif len(run.group()) == opened:
+            if run.start() >= found.end() - 1:
+                return True
+            opened = None
+    return False
+
+
+def size_claim(line):
+    """The line claims to be the size line: after its quote and list markers it opens with the label and its
+    colon, and the label is not inside a code span quoting the template (issue text that describes the line).
+    Whatever follows the colon is held to SIZE_LINE: `Expected size: TBD` is a malformed claim."""
+    text = container(line)[0]
+    found = SIZE_CLAIM.match(text)
+    return bool(found) and not quotes_template(text, found)
+
+
+def fenced_lines(body):
+    """[(line, inside a fenced block)] for the body; a fence line itself counts as inside. A block opens on
+    three or more backticks or tildes (a backtick fence's info string holds no backtick, as recap.py reads
+    it) and closes on a line of only the same character, at least as many, carrying no container marker
+    unless the opener carried the same one (a list item's fence closes on an unmarked line)."""
+    out, fence = [], None
+    for line in (body or "").replace("\r", "").split("\n"):
+        text, marker = container(line)
+        mark = FENCE.match(text)
+        if mark and mark.group(1)[0] == "`" and "`" in mark.group(2):
+            mark = None
+        if fence is None and mark:
+            fence = (mark.group(1), marker)
+            out.append((line, True))
+        elif fence is not None and mark and mark.group(1)[0] == fence[0][0] and len(mark.group(1)) >= len(fence[0]) \
+                and not mark.group(2).strip() and marker in ((False, False), fence[1]):
+            fence = None
+            out.append((line, True))
+        else:
+            out.append((line, fence is not None))
+    return out
+
+
+def outside_fences(body):
+    """The body's lines with fenced code blocks left out."""
+    return [line for line, fenced in fenced_lines(body) if not fenced]
+
+
+def expected_size(body):
+    """((minutes, lines), None) from the body's `Expected size` line; (None, problem) when there is none
+    (size-missing) or a line starting `Expected size` is not the grammar, has a zero figure or repeats
+    (size-malformed). Read outside the recap, as the tier line is, and outside fenced code (a fence closes on
+    one at least as long as the one that opened it)."""
+    claims, in_recap = [], False
+    for line in outside_fences(body):
+        if line.startswith("## "):
+            in_recap = bool(RECAP_HEADING.match(line))
+        if not in_recap and size_claim(line):
+            claims.append(line)
+    if not claims:
+        return None, problem("size-missing", "no `%s: ~<N> implement minutes, ~<M> production lines` line in the English detail" % SIZE_LABEL)
+    if len(claims) > 1:
+        return None, problem("size-malformed", "the body carries %d `%s` lines; keep one" % (len(claims), SIZE_LABEL))
+    match = SIZE_LINE.match(claims[0].strip())
+    if not match or int(match.group(1)) < 1 or int(match.group(2)) < 1:
+        return None, problem("size-malformed", "`%s` is not `%s: ~<N> implement minutes, ~<M> production lines` with positive figures" % (claims[0].strip()[:80], SIZE_LABEL))
+    return (int(match.group(1)), int(match.group(2))), None
+
+
+# Where a delivery unit is a risk unit: the paths of the RUN row of `.claude/skills/full-review/SKILL.md`
+# § The threshold that a change under makes a full review mandatory, with the migration directories
+# `.github/agent-migrations` lists added by the caller. Prose there, so this is the one machine-readable copy.
+RISK_DIRS = (".github/", "terraform/", ".githooks/", ".claude/hooks/")
+GIT_LITERAL = dict(os.environ, GIT_LITERAL_PATHSPECS="1")
+PROJECT_JSON = ".skeleton/project.json"
+
+def here():
+    """This file's directory, from the code object: a module run with exec_module() on a bare module has no __file__."""
+    return Path(here.__code__.co_filename).resolve().parent
+
+
+LIMITS_LINE = re.compile(r"^MIN=(\d+) MAX=(\d+) LINES=(\d+) RISK_LINES=(\d+)$")
+LIMIT_KEYS = ("MIN", "MAX", "LINES", "RISK_LINES")
+REPRODUCTION = re.compile(r"^#{2,4}[ \t]+reproduction[ \t]*$", re.IGNORECASE)
+
+
+def has_reproduction(body):
+    """The body carries a `Reproduction` heading at `##` to `####`, any case, outside fenced code, with
+    content under it (a fenced command counts) before the next heading of its level or above."""
+    lines = fenced_lines(body)
+    for at, (line, fenced) in enumerate(lines):
+        if fenced or not REPRODUCTION.match(line):
+            continue
+        level, content = len(line) - len(line.lstrip("#")), []
+        for text, inside in lines[at + 1:]:
+            if not inside and re.match(r"^#{1,%d}[ \t]" % level, text):
+                break
+            content.append(text)
+        if has_content(content):
+            return True
+    return False
+
+
+def is_seam(body):
+    """The body creates files (`### Creates` has a bullet): the one mark a single body carries of a unit others
+    read. spec-check, which sees one issue, uses it; the session audit knows better (its edges) and passes `seam`."""
+    return any(BULLET.match(line) for line in section(body, "Creates", 3))
+
+
+def is_risk(bodies, migrations=()):
+    """Some body owns a path under a RISK_DIRS entry or a migration directory (an Owns entry equal to, inside
+    or covering one)."""
+    dirs = list(RISK_DIRS) + [d if d.endswith("/") else d + "/" for d in migrations]
+    return any(overlap(entry, d) for body in bodies for entry in owned_paths(body) for d in dirs)
+
+
+def size_findings(body, kind, limits, migrations=(), owed=False, risk_bodies=None, seam=None):
+    """(refusals, warnings), each (code, message), for one body's `Expected size` line against `limits`.
+
+    kind is `standalone`, `lot` or `epic`. A line that is there and bad is size-malformed always; one that is
+    absent is size-missing only when `owed` (the session audit). Warnings never refuse: below the floor
+    (a unit, not a shared seam or a `## Reproduction` issue), over the unit's line ceiling (the lower risk one
+    for a unit owning risk paths, read from `risk_bodies`, an epic's lots), over the per-step ceiling (an
+    issue or a lot, never an epic's total). `seam` says whether another issue is blocked by this one, when the
+    caller knows; None falls back to is_seam(body)."""
+    size, why = expected_size(body)
+    if why:
+        return ([why] if owed or why[0] != "size-missing" else []), []
+    minutes, lines = size
+    found = []
+    unit = kind in ("standalone", "epic")
+    if unit and minutes < limits["MIN"] and not (is_seam(body) if seam is None else seam) and not has_reproduction(body):
+        found.append(warning("unit-below-floor", "~%d implement minutes is under the floor of %d; group it with a "
+                             "neighbouring unit, never raise the estimate" % (minutes, limits["MIN"])))
+    risky = unit and is_risk(risk_bodies if risk_bodies is not None else [body], migrations)
+    cap = limits["RISK_LINES"] if risky else limits["LINES"]
+    if unit and lines > cap:
+        found.append(warning("unit-above-ceiling", "~%d production lines is over the %d%s ceiling for a unit"
+                             % (lines, cap, " risk" if risky else "")))
+    if kind != "epic" and minutes > limits["MAX"]:
+        found.append(warning("step-above-ceiling", "~%d implement minutes is over the per-step ceiling of %d; split it"
+                             % (minutes, limits["MAX"])))
+    return [], found
+
+
+def git_show(ref, path):
+    """The blob `ref:path` as bytes, or None when the commit holds none."""
+    shown = subprocess.run(["git", "show", "%s:%s" % (ref, path)], capture_output=True, env=GIT_LITERAL)
+    return None if shown.returncode else shown.stdout
+
+
+def read_limits(path, label=None):
+    """(limits, stderr's last line): what `render_delivery.py --limits <path>` printed, None when it refused.
+    The reason opens with `label` (and the reader's `:<line>`, if it gave one) where the reader named the path, so
+    a temp file never reaches a message."""
+    reader = here().parent / ".skeleton" / "render_delivery.py"
+    done = subprocess.run([sys.executable, "-I", str(reader), "--limits", str(path)],
+                          capture_output=True, text=True)
+    match = LIMITS_LINE.match(done.stdout.strip()) if done.returncode == 0 else None
+    reason = (done.stderr.strip().splitlines() or ["the limits reader failed"])[-1][:600]
+    reason = re.sub(r"^render_delivery: ", "", reason)
+    # the reader names the file it was handed, as `<path>: ...` or `<path>:<line>: ...`: name the commit's
+    # file instead, keeping the line pointer
+    reason = re.sub(re.escape(str(path)) + r"((?::[0-9]+)*): ", lambda m: "%s%s: " % (label or str(path), m.group(1)), reason)
+    return (dict(zip(LIMIT_KEYS, map(int, match.groups()))) if match else None), reason
+
+
+def delivery_limits(ref):
+    """(limits, warning or None) from the `delivery` block of the commit's project.json, through the one
+    reader, `.skeleton/render_delivery.py --limits`: the defaults when the file or the block is absent, and,
+    with a warning, when the reader refuses the block (render owns that refusal, not this)."""
+    data = git_show(ref, PROJECT_JSON)
+    with tempfile.TemporaryDirectory() as workdir:
+        path = Path(workdir) / "project.json"
+        if data is not None:
+            path.write_bytes(data)
+        found, reason = read_limits(path, "%s at %s" % (PROJECT_JSON, ref[:12]))
+        if found:
+            return found, None
+        defaults, _ = read_limits(Path(workdir) / "absent.json")
+    if not defaults:
+        raise EnvError("audit-failed", "the delivery limits reader printed nothing readable")
+    return defaults, warning("delivery-limits-invalid", "%s; the default limits apply" % reason)
+
+
+def migration_dirs(ref):
+    """The directories .github/agent-migrations configures at `ref`, parsed by agent-migration-check's own
+    parser, as [{dir, width, suffix, checksums?, append?}]; none when the file is absent there."""
+    data = git_show(ref, ".github/agent-migrations")
+    if data is None:
+        return []
+    loader = importlib.machinery.SourceFileLoader("agent_migration_check", str(here() / "agent-migration-check"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    with tempfile.TemporaryDirectory() as workdir:
+        path = Path(workdir) / "agent-migrations"
+        path.write_bytes(data)
+        try:
+            specs = module.load_config(str(path))
+        except module.Refusal as refusal:
+            raise EnvError("config-invalid", "%s at %s: %s" % (".github/agent-migrations", ref, refusal)) from None
+    return [dict(spec, slug=module.SLUG) for spec in specs]
 
 
 def task_hints(epic_body):

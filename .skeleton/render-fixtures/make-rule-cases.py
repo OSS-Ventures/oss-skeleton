@@ -866,6 +866,37 @@ gt_add("timeouts-pins-16-without-slim", TO + ".action_pins: must be at most 15 w
 gt_add("timeouts-others-over-slim", TO + ".harness" + TO_RULE, gt(small_runs_on="ubuntu-slim", timeouts={"harness": 361}),
        gt(small_runs_on="ubuntu-slim", timeouts={"harness": 360, "make_all": 360}))
 
+# --- delivery: every refusal beside the nearest config that must keep validating ----
+def dl(**kw):
+    return dict(base(), delivery=kw)
+def dl_add(rule, frag, bad, good):
+    add("delivery-" + rule, frag, bad, good)
+dl_add("not-object", "delivery: must be an object", dict(base(), delivery=[]), dl())
+dl_add("unknown-key", "delivery: unknown key `max_files`", dl(max_files=10), dl(max_production_lines=700))
+dl_add("min-bool", "delivery.min_implement_minutes: must be an integer", dl(min_implement_minutes=True), dl(min_implement_minutes=1))
+dl_add("min-string", "delivery.min_implement_minutes: must be an integer", dl(min_implement_minutes="45"), dl(min_implement_minutes=45))
+dl_add("min-float", "delivery.min_implement_minutes: must be an integer", dl(min_implement_minutes=45.0), dl(min_implement_minutes=45))
+dl_add("min-negative", "delivery.min_implement_minutes: `min_implement_minutes` -1", dl(min_implement_minutes=-1), dl(min_implement_minutes=0))
+dl_add("min-not-below-max", "delivery.min_implement_minutes: `min_implement_minutes` 60 and `max_implement_minutes` 60",
+       dl(min_implement_minutes=60, max_implement_minutes=60), dl(min_implement_minutes=59, max_implement_minutes=60))
+dl_add("min-over-default-max", "delivery.min_implement_minutes: `min_implement_minutes` 90 and `max_implement_minutes` 90",
+       dl(min_implement_minutes=90), dl(min_implement_minutes=89))
+dl_add("max-over-limit", "delivery.max_implement_minutes: `min_implement_minutes` 45 and `max_implement_minutes` 121",
+       dl(max_implement_minutes=121), dl(max_implement_minutes=120))
+dl_add("max-bool", "delivery.max_implement_minutes: must be an integer", dl(max_implement_minutes=False), dl(max_implement_minutes=90))
+dl_add("lines-bool", "delivery.max_production_lines: must be an integer", dl(max_production_lines=True), dl(max_production_lines=1000))
+dl_add("lines-string", "delivery.max_production_lines: must be an integer", dl(max_production_lines="1000"), dl(max_production_lines=1000))
+dl_add("lines-float", "delivery.max_production_lines: must be an integer", dl(max_production_lines=1000.5), dl(max_production_lines=1000))
+dl_add("lines-over-limit", "delivery.max_production_lines: 2001 is outside 50..2000", dl(max_production_lines=2001), dl(max_production_lines=2000))
+dl_add("lines-under-floor", "delivery.max_production_lines: 49 is outside 50..2000",
+       dl(max_production_lines=49, max_risk_production_lines=50), dl(max_production_lines=50, max_risk_production_lines=50))
+dl_add("risk-over-max", "delivery.max_risk_production_lines: 700 is over `max_production_lines` 600",
+       dl(max_production_lines=600, max_risk_production_lines=700), dl(max_production_lines=600, max_risk_production_lines=600))
+dl_add("risk-over-default-max", "delivery.max_risk_production_lines: 1001 is over `max_production_lines` 1000",
+       dl(max_risk_production_lines=1001), dl(max_risk_production_lines=1000))
+dl_add("risk-under-floor", "delivery.max_risk_production_lines: 49 is outside 50..2000", dl(max_risk_production_lines=49), dl(max_risk_production_lines=50))
+dl_add("risk-negative", "delivery.max_risk_production_lines: -400 is outside 50..2000", dl(max_risk_production_lines=-400), dl(max_risk_production_lines=400))
+
 idir, adir = os.path.join(root, "invalid"), os.path.join(root, "allowed")
 def dump(obj):
     return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=2) + "\n"

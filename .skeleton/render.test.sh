@@ -273,6 +273,59 @@ python3 -I "$DOCS" >"$TMP/out" 2>&1; rc=$?
 check "render_docs with neither --limits nor --notice is a usage error" '[ "$rc" -eq 2 ]'
 python3 -I "$DOCS" --limits "$TMP/docs.json" --notice "$TMP/docs.json" >"$TMP/out" 2>&1; rc=$?
 check "render_docs with both is a usage error" '[ "$rc" -eq 2 ]'
+
+# --- delivery: the validated block, and render_delivery.py's --limits reading of it -----
+DELIVERY=$ROOT/.skeleton/render_delivery.py
+delivery_json() { printf '{"version": 3, "toolchain": {"profiles": {"base": []}}%s}\n' "${1:+, \"delivery\": $1}" > "$2"; }
+DEFAULT_LIMITS="MIN=45 MAX=90 LINES=1000 RISK_LINES=400"
+delivery_json '{"min_implement_minutes": 30, "max_implement_minutes": 120, "max_production_lines": 700, "max_risk_production_lines": 300}' "$TMP/delivery-full.json"
+delivery_json '{"max_production_lines": 700}' "$TMP/delivery-partial.json"
+delivery_json '{}' "$TMP/delivery-empty.json"
+delivery_json '' "$TMP/delivery-none.json"
+for name in full partial empty; do
+    "$RENDER" validate --config "$TMP/delivery-$name.json" >/dev/null 2>&1; rc=$?
+    check "validate accepts a $name delivery block" '[ "$rc" -eq 0 ]'
+done
+render_to "$TMP/delivery-full.json" "$TMP/delivery-out"
+render_to "$TMP/delivery-none.json" "$TMP/delivery-bare"
+check "delivery is never rendered: the output equals the same config without it" 'diff -r "$TMP/delivery-out" "$TMP/delivery-bare" >/dev/null'
+python3 -I "$DELIVERY" --limits "$TMP/delivery-full.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_delivery --limits prints a full block's values" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "MIN=30 MAX=120 LINES=700 RISK_LINES=300" ] && [ ! -s "$TMP/err" ]'
+python3 -I "$DELIVERY" --limits "$TMP/delivery-partial.json" >"$TMP/out" 2>&1; rc=$?
+check "render_delivery --limits: a partial block takes the defaults for the rest (a project's 700 lines)" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "MIN=45 MAX=90 LINES=700 RISK_LINES=400" ]'
+for file in "$TMP/delivery-empty.json" "$TMP/delivery-none.json" "$FX/configs/node.json" "$TMP/absent.json"; do
+    python3 -I "$DELIVERY" --limits "$file" >"$TMP/out" 2>&1; rc=$?
+    check "render_delivery --limits: $(basename "$file") prints the defaults, exit 0" \
+        '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$DEFAULT_LIMITS" ]'
+done
+python3 -I "$DELIVERY" --limits "$FX/invalid/delivery-risk-over-max.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_delivery --limits: a refused block exits 2, names the key, prints no limits" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "delivery.max_risk_production_lines: 700 is over" "$TMP/err"'
+delivery_json '{"min_implement_minutes": 100}' "$TMP/delivery-minonly.json"
+python3 -I "$DELIVERY" --limits "$TMP/delivery-minonly.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_delivery --limits: a min the default max cannot hold names both and says which the file left out" \
+    '[ "$rc" -eq 2 ] && grep -qF "\`min_implement_minutes\` 100 and \`max_implement_minutes\` 90 must satisfy" "$TMP/err" && grep -qF "the file sets \`min_implement_minutes\` and leaves out \`max_implement_minutes\`, which takes its default: set both" "$TMP/err"'
+delivery_json '{"min_implement_minutes": -5}' "$TMP/delivery-negmin.json"
+python3 -I "$DELIVERY" --limits "$TMP/delivery-negmin.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_delivery --limits: a negative min is refused without the 'set both' hint (that is not the cause)" \
+    '[ "$rc" -eq 2 ] && grep -qF "must satisfy" "$TMP/err" && ! grep -qF "set both" "$TMP/err"'
+python3 -I "$DELIVERY" --limits "$FX/allowed/delivery-risk-over-max.json" >"$TMP/out" 2>&1; rc=$?
+check "render_delivery --limits: …while risk equal to the ceiling is read (must remain allowed)" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "MIN=45 MAX=90 LINES=600 RISK_LINES=600" ]'
+python3 -I "$DELIVERY" --limits "$TMP/pins-broken.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_delivery --limits: a file that does not parse fails, naming it" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "pins-broken.json" "$TMP/err"'
+sed 's/"version": 3/"version": 2/' "$TMP/delivery-full.json" > "$TMP/delivery-v2.json"
+python3 -I "$DELIVERY" --limits "$TMP/delivery-v2.json" >"$TMP/out" 2>"$TMP/err"; rc=$?
+check "render_delivery --limits: a version 2 file carrying the block fails" \
+    '[ "$rc" -eq 2 ] && [ ! -s "$TMP/out" ] && grep -qF "delivery" "$TMP/err" && grep -qF "version 2" "$TMP/err"'
+python3 -I "$DELIVERY" --limits "$TMP/pins-v2-none.json" >"$TMP/out" 2>&1; rc=$?
+check "render_delivery --limits: a version 2 file with no block prints the defaults" \
+    '[ "$rc" -eq 0 ] && [ "$(cat "$TMP/out")" = "$DEFAULT_LIMITS" ]'
+python3 -I "$DELIVERY" >"$TMP/out" 2>&1; rc=$?
+check "render_delivery without --limits is a usage error" '[ "$rc" -eq 2 ]'
 # expires_on and remediation_owner: optional, and an expired derogation is refused.
 dcx() {  # <extra keys, `, "k": "v"` form>: a derogation signed 2026-10-26 plus them
     printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "docs_check": {"root_max": 65536, "outside_max": 40000, "reason": "r", "accepted_by": "Joyd", "accepted_on": "2026-10-26"%s}}\n' "$1" > "$TMP/dcx.json"
@@ -631,6 +684,15 @@ check "migrate: a v2 file holding a valid gate block exits 2, naming the key and
     '[ "$rc" -eq 2 ] && grep -qF "unknown key \`gate\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v1gate '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$GT"'}'
 check "migrate: a v1 file holding a valid gate block exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`gate\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+DL='"delivery": {"max_production_lines": 700}'
+migrate_case v3delivery '{"version":3,"toolchain":{"profiles":{"base":[]}},'"$DL"'}'
+check "migrate: a v3 file holding a valid delivery block comes back byte for byte" \
+    '[ "$rc" -eq 0 ] && [ ! -s "$TMP/merr" ] && cmp -s "$TMP/mout" "$TMP/m-v3delivery.json"'
+migrate_case v2delivery '{"version": 2, "toolchain": {"profiles": {"base": []}}, '"$DL"'}'
+check "migrate: a v2 file holding a valid delivery block exits 2, naming the key and the version (it predates it)" \
+    '[ "$rc" -eq 2 ] && grep -qF "unknown key \`delivery\`" "$TMP/merr" && grep -qF "version 2" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
+migrate_case v1delivery '{"version": 1, "toolchain": {"profiles": {"base": []}}, '"$DL"'}'
+check "migrate: a v1 file holding a valid delivery block exits 2" '[ "$rc" -eq 2 ] && grep -qF "unknown key \`delivery\`" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case v3badshard '{"version": 3, "toolchain": {"profiles": {"base": []}}, "shards": [{"name": "a", "targets": ["all"]}]}'
 check "migrate: a v3 file that does not validate exits 2, nothing passed through" '[ "$rc" -eq 2 ] && grep -qF "shards[0].targets[0]" "$TMP/merr" && [ ! -s "$TMP/mout" ]'
 migrate_case cache '{"version": 1, "toolchain": {"profiles": {"base": [], "gate": [{"uses": "actions/cache", "sha": "49933ea5288caeca8642d1e84afbd3f7d6820020", "tag": "v4"}]}}}'

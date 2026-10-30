@@ -18,7 +18,8 @@ One line per refusal on stderr, `spec-check: #<n>: <code>: <message>`, the codes
 agent-issue-brief; a warning is `spec-check: #<n>: warning <code>: <message>` and never changes the exit
 code: spec-audit's, a lot that overlaps another open `lot` issue (information: the resync owns that
 conflict), a human or blocked lot whose `### Blocked by` is free text, an audited body with an open
-`## Questions` section, a body in the old format. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
+`## Questions` section, a body in the old format, a unit outside the project's delivery limits (unit-below-floor, unit-above-ceiling,
+step-above-ceiling), a `delivery` block that does not validate. Exit 0 no refusal, 1 refused, 2 usage or environment (`spec-check:
 <environment code>: <message>`). When the commit holds `.skeleton/project-spec-check`, each open lot audited is also
 run through it (project_check). Stdlib only."""
 import importlib.machinery
@@ -386,6 +387,26 @@ def tier_checks(number, body, lots):
     return found
 
 
+def size_checks(number, body, lots, standalone, sha):
+    """(refusals, warnings), each (number, code, message), for the `Expected size` lines (docs/sync.md § Sizing a
+    delivery unit): a line that is there and bad is size-malformed on every audited body; a body with no line
+    is the session audit's to refuse (size-missing), never this check's. The project's delivery limits are
+    read at the commit, and only ever warn. An epic's line is the unit total, its risk read off its lots; a
+    lot of an epic is compared with the per-step ceiling alone. One issue is all this sees, so a shared seam is
+    read off its own `### Creates`, an epic's off its lots' (the session audit uses the edges instead)."""
+    limits, limits_warning = brief.delivery_limits(sha)
+    migrations = [m["dir"] for m in brief.migration_dirs(sha)]
+    epic = number not in lots
+    audited = ([(number, body, "epic", list(lots.values()), any(map(brief.is_seam, lots.values())))] if epic else []) + [
+        (n, text, "standalone" if standalone else "lot", None, None) for n, text in lots.items()]
+    refusals, warnings = [], [(number, *limits_warning)] if limits_warning else []
+    for where, text, kind, risk_bodies, seam in audited:
+        found, warned = brief.size_findings(text, kind, limits, migrations, risk_bodies=risk_bodies, seam=seam)
+        refusals += [(where, *p) for p in found]
+        warnings += [(where, *w) for w in warned]
+    return refusals, warnings
+
+
 def checker_present(sha):
     """Whether the commit holds the project's checker: False when absent (no check), True when a regular
     100755 blob; anything else present there (a symlink, a plain file) is project-check-config. The one
@@ -707,6 +728,8 @@ def main(args):
         recap_refusals, warnings = recap_checks(number, body, lots, hints)
         warnings += parent_warnings
         refusals += recap_refusals + tier_checks(number, body, lots)
+        sized, size_warnings = size_checks(number, body, lots, standalone, resolve_ref(sha))
+        refusals, warnings = refusals + sized, warnings + size_warnings
         if lots:
             with tempfile.TemporaryDirectory() as workdir:
                 audited, audit_warnings = run_audit(lots, workdir, sha, standalone)
