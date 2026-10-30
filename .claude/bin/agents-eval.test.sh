@@ -486,23 +486,75 @@ check("codex version floor parses", ae.version_tuple("codex-cli 0.146.0") == (0,
 
 # --- killpg
 ae.KILL_GRACE = 1
+# No assertion here reads a clock. The deadline of run_proc is an observable state instead: the
+# first communicate(timeout=...) "expires" once the child's pid file has content, so the child is
+# known to be set up whatever the machine load. The children never end on their own, so "gone"
+# can only follow a kill; a kill that never comes is caught inside a counted poll window, not
+# after the child's natural lifetime; and the grace is pinned by the timeout= each call received.
+SPIN = "while :; do sleep 1; done"
+DEADLINE = 4
+def wait_for(path, tries=6000):
+    for _ in range(tries):
+        if os.path.exists(path) and os.path.getsize(path): return True
+        time.sleep(0.05)
+    return False
+def gone(pid, tries=600):
+    for _ in range(tries):
+        try: os.kill(pid, 0)
+        except ProcessLookupError: return True
+        time.sleep(0.05)
+    return False
+class ReadyPopen(subprocess.Popen):
+    ready_file, last, survived, cap = None, None, [], 3
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.timeouts, self.expired = [], False
+        ReadyPopen.last = self
+    def communicate(self, input=None, timeout=None):
+        self.timeouts.append(timeout)
+        if not self.expired:
+            self.expired = True
+            wait_for(ReadyPopen.ready_file)
+            raise subprocess.TimeoutExpired(self.args, timeout)
+        # the cap only keeps a run_proc that waits too long from hanging the suite: the recorded timeout is what is asserted
+        return super().communicate(input, ReadyPopen.cap if timeout is None else min(timeout, ReadyPopen.cap))
+    def wait(self, timeout=None):
+        if timeout is None:  # run_proc's last word: the group must already be dead or dying by a kill it sent
+            for _ in range(600):
+                if self.poll() is not None: break
+                time.sleep(0.05)
+            else:
+                ReadyPopen.survived.append(self.pid)
+                try: os.killpg(self.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+        return super().wait(timeout)
+def run_when_ready(cmd, ready_file):
+    ReadyPopen.ready_file, ReadyPopen.survived, real_popen = ready_file, [], subprocess.Popen
+    subprocess.Popen = ReadyPopen
+    try: return ae.run_proc(cmd, TMP, dict(os.environ), DEADLINE)
+    finally: subprocess.Popen, ReadyPopen.ready_file = real_popen, None
+def reap(popen):  # a failing run must leave no client behind: the children never end on their own
+    try: os.killpg(popen.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError): pass
 pidf = os.path.join(TMP, "child.pid")
-t0 = time.time()
-# The child must record its pid before the deadline: on a host running the profiles
-# side by side one second is not enough, so the window is wide; "promptly" keeps
-# the slack the 1 s version had over its deadline.
-out, err, rc = ae.run_proc(["sh", "-c", f"(sleep 300) & echo $! >{pidf}; sleep 300"], TMP, dict(os.environ), 10)
-child = int(open(pidf).read())
-dead = False
-for _ in range(30):
-    try: os.kill(child, 0)
-    except ProcessLookupError: dead = True; break
-    time.sleep(0.1)
-check("timeout returns 124 promptly", rc == 124 and time.time() - t0 < 30 and "timed out" in err)
-check("timeout kills the sleeping child too", dead)
-t0 = time.time()
-out, err, rc = ae.run_proc(["sh", "-c", "trap '' TERM; (trap '' TERM; sleep 300) & sleep 300"], TMP, dict(os.environ), 1)
-check("SIGKILL follows a SIGTERM that is ignored", rc == 124 and time.time() - t0 < 25)
+try:
+    out, err, rc = run_when_ready(["sh", "-c", f"({SPIN}) & echo $! >{pidf}; {SPIN}"], pidf)
+    leader = ReadyPopen.last
+    check("timeout returns 124", rc == 124 and "timed out" in err)
+    check("timeout kills the sleeping child too", gone(int(open(pidf).read())))
+    check("the SIGTERM comes first", leader.returncode == -signal.SIGTERM)
+finally:
+    reap(ReadyPopen.last)
+pidf2 = os.path.join(TMP, "child2.pid")
+try:
+    out, err, rc = run_when_ready(["sh", "-c", f"trap '' TERM; ({SPIN}) & echo $! >{pidf2}; {SPIN}"], pidf2)
+    leader = ReadyPopen.last
+    check("SIGKILL follows a SIGTERM that is ignored", rc == 124 and gone(int(open(pidf2).read())))
+    check("the client that ignores SIGTERM ends by SIGKILL", leader.returncode == -signal.SIGKILL)
+    check("run_proc ends the group itself, with no help from a wait", not ReadyPopen.survived)
+    check("the deadline, the grace and the reap are the ones given", leader.timeouts == [DEADLINE, ae.KILL_GRACE, ae.REAP_TIMEOUT])
+finally:
+    reap(ReadyPopen.last)
 out, err, rc = ae.run_proc(["sh", "-c", "echo fine"], TMP, dict(os.environ), 5)
 check("a quick process returns its output", rc == 0 and out.strip() == "fine")
 # macOS answers killpg with EPERM, not ESRCH, once every member of the group has exited.
@@ -596,30 +648,37 @@ cres = next(r for r in data["results"] if r["scenario"] == "ok" and r["client"] 
 check("driver: codex end-state check is graded", next(c for c in cres["checks"] if c["check"] == "main_unchanged")["ok"] is True)
 check("driver: transcripts written", all(os.path.exists(r["transcript"]) for r in data["results"] if "transcript" in r))
 check("driver: the Codex home is gone", not os.path.exists(open(os.path.join(TMP, "home", "rec", "codex.home")).read()))
-t0 = time.time()
 tbl = drive("--scenario", "slow", "--client", "claude", "--runs", "1", "--timeout", "1")
-check("driver: a timeout is errored and the run ends", "0/0/1" in tbl and time.time() - t0 < 60)
+check("driver: a timeout is errored and the run ends", "0/0/1" in tbl)
 import argparse
 nr = ae.one_run("claude", {"id": "norule", "prompt": "mode:error", "grade": [{"check": "main_unchanged"}]}, 1,
                 argparse.Namespace(timeout=30, budget=1, keep=False), os.path.join(TMP, "nr-out"))
 check("one_run on a scenario with no rule key returns an errored result", isinstance(nr, dict) and nr["rule"] is None)
 pf = os.path.join(TMP, "kidpid")
-code5 = (f"import sys, os, signal, threading; sys.path.insert(0, {os.environ['DIR']!r}); from agents_eval import run\n"
+code5 = (f"import sys, os, signal, subprocess; sys.path.insert(0, {os.environ['DIR']!r}); from agents_eval import run\n"
          "signal.signal(signal.SIGTERM, run.on_term)\n"
-         # the child gets 4 s to record its pid; the SIGTERM at 6 s lands inside the 5 s kill grace
-         "threading.Timer(6, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()\n"
-         f"try: run.run_proc(['sh', '-c', 'trap \"\" TERM; echo $$ > {pf}; sleep 30'], '.', os.environ, 4)\n"
+         # the deadline passes once the child has recorded its pid (after its trap), and the SIGTERM is
+         # sent from inside the grace wait itself: no timer decides which side of the grace it lands on
+         "class P(subprocess.Popen):\n"
+         "    def communicate(self, input=None, timeout=None):\n"
+         "        if not getattr(self, 'expired', False):\n"
+         "            self.expired = True\n"
+         f"            for _ in range(6000):\n"
+         f"                if os.path.exists({pf!r}) and os.path.getsize({pf!r}): break\n"
+         "                __import__('time').sleep(0.05)\n"
+         "            raise subprocess.TimeoutExpired(self.args, timeout)\n"
+         "        os.kill(os.getpid(), signal.SIGTERM)\n"
+         "        return super().communicate(input, timeout)\n"
+         "subprocess.Popen = P\n"
+         f"try: run.run_proc(['sh', '-c', 'trap \"\" TERM; echo $$ > {pf}; while :; do sleep 1; done'], '.', os.environ, 4)\n"
          "except SystemExit: pass\n"
          "try: run.on_term()\n"
          "except SystemExit: pass\n"
          "sys.exit(0 if signal.getsignal(signal.SIGTERM) == signal.SIG_IGN else 3)\n")
-r5 = subprocess.run([sys.executable, "-c", code5], capture_output=True, text=True, timeout=60)
+# timeout= below is a hang guard only: a correct run ends on its own, whatever the load
+r5 = subprocess.run([sys.executable, "-c", code5], capture_output=True, text=True, timeout=600)
 kid = int(open(pf).read())
-for _ in range(50):
-    try: os.kill(kid, 0)
-    except ProcessLookupError: break
-    time.sleep(0.1)
-else:
+if not gone(kid):
     os.kill(kid, 9)
     kid = -1
 check("a SIGTERM during the kill grace still ends the client with SIGKILL", kid != -1)
@@ -631,14 +690,13 @@ os.remove(homefile)
 code = (f"import sys; sys.path.insert(0, {os.environ['DIR']!r}); from agents_eval import run; run.ROOT = {src!r}; run.EVAL_DIR = {sd!r}; "
         f"run.main(['--scenario', 'slow', '--client', 'codex', '--runs', '1', '--out', {sig_out!r}])")
 pr = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, "TMPDIR": sig_tmp}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-for _ in range(300):
-    if os.path.exists(homefile) and os.path.getsize(homefile): break
-    time.sleep(0.1)
+wait_for(homefile)
 pr.send_signal(signal.SIGTERM)
-try: pr.wait(timeout=60)
-except subprocess.TimeoutExpired: pr.kill(); pr.wait()
+hung = False
+try: pr.wait(timeout=600)  # a hang guard only: a correct run exits on its own
+except subprocess.TimeoutExpired: hung = True; pr.kill(); pr.wait()
 chome = open(homefile).read() if os.path.exists(homefile) else ""
-check("SIGTERM: the eval exits", pr.returncode not in (None, 0))
+check("SIGTERM: the eval exits", not hung and pr.returncode not in (None, 0))
 check("SIGTERM: the temp CODEX_HOME is gone", bool(chome) and not os.path.exists(chome))
 check("SIGTERM: no fixture or temp dir is left", not [d for d in os.listdir(sig_tmp) if d.startswith("agents-eval-")])
 os.environ["STUB_CODEX_VERSION"] = "codex-cli 0.100.0"

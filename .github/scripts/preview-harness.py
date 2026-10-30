@@ -26,7 +26,12 @@ Interface (the seam .github/scripts/preview-workflows.test.sh and the lifecycle 
                and step env). Only PATH, HOME and LANG otherwise: no host variable leaks in.
       action_outputs  {"<step id>": {"k": "v"}}: outputs a skipped `uses:` step would have produced.
       cancelled       true makes cancelled() true (default false).
-      timeout  seconds per step (default 120).
+      max_calls  stub calls a job may make before its stubs refuse (exit 124, default 3000). A loop
+               that calls a stub ends on this count, never on a clock: a step's wall time depends on
+               machine load. A step during which a stub refused ends failed, whatever its own status.
+      hang_guard seconds a step may run before it is killed as hung (rc 124, default 1800): a guard
+               against a step that loops without calling any stub, never a measure of how long a step
+               takes (the slowest real step is seconds); the value is injectable so a test can use a small one.
       stubs    {"<command>": [rule, ...]}, see below. Commands stubbed by default, answering
                "no rule" (exit 97) until a rule matches: gh curl gcloud skopeo psql unzip docker sleep.
                `sleep` always succeeds instantly unless a rule says otherwise.
@@ -87,6 +92,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -97,6 +103,13 @@ import yaml
 
 DEFAULT_STUBS = ("gh", "curl", "gcloud", "skopeo", "psql", "unzip", "docker", "sleep")
 NO_RULE_RC = 97
+# A job's stub calls before the stubs refuse. The workflows' own loops are capped well below it: 100
+# branch pages, NEON_OPS_MAX_PAGES (50) operations pages, 60 polls of 2 calls each, NEON_POLL_ATTEMPTS
+# (12) teardown polls. Measure the busiest scenario of a suite with `wc -l` of its calls.jsonl, or
+# `max(len(res.calls))` over the Results of preview-lifecycle.test.sh and preview-workflows.test.sh.
+DEFAULT_MAX_CALLS = 3000
+DEFAULT_HANG_GUARD = 1800
+EXHAUSTED_MARK = "exhausted"
 
 # The one script every stub runs: log the call, find the first matching rule, answer it.
 STUB_SCRIPT = r'''
@@ -126,7 +139,17 @@ for i, rule in enumerate(rules):
     break
 entry = {"cmd": cmd, "argv": args, "stdin": stdin, "step": os.environ.get("HARNESS_STEP", ""),
          "unmatched": hit is None and cmd != "sleep"}
-with open(os.path.join(base, "calls.jsonl"), "a") as fh:
+calls_path = os.path.join(base, "calls.jsonl")
+try:
+    with open(calls_path) as fh:
+        made = sum(1 for _ in fh)
+except OSError:
+    made = 0
+if made >= int(os.environ["HARNESS_MAX_CALLS"]):
+    sys.stderr.write("harness: stub call budget exhausted (a runaway loop?)\n")
+    open(os.path.join(base, "EXHAUSTED_MARK_VALUE"), "w").close()
+    sys.exit(124)
+with open(calls_path, "a") as fh:
     fh.write(json.dumps(entry) + "\n")
 if hit is None:
     if cmd == "sleep":
@@ -160,7 +183,7 @@ elif "stdout" in rule:
 if rule.get("stderr"):
     sys.stderr.write(rule["stderr"])
 sys.exit(int(rule.get("rc", 0)))
-'''.replace("NO_RULE_RC_VALUE", str(NO_RULE_RC))
+'''.replace("NO_RULE_RC_VALUE", str(NO_RULE_RC)).replace("EXHAUSTED_MARK_VALUE", EXHAUSTED_MARK)
 
 
 # ---------------------------------------------------------------- expressions
@@ -531,6 +554,20 @@ def wrapper_dir(cmds):
         return _WRAPPER_DIRS[key]
 
 
+def run_step(script, workspace, env, hang_guard):
+    """-> (returncode, output). The guard kills the whole process group of a step that outlives it."""
+    proc = subprocess.Popen(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=workspace, env=env,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            start_new_session=True)
+    try:
+        out, _ = proc.communicate(timeout=hang_guard)
+        return proc.returncode, out
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        out, _ = proc.communicate()
+        return 124, out + "harness: step hung past the hang guard\n"
+
+
 def run_job(workflow, job, scenario=None, workdir=None):
     scenario = scenario or {}
     wf = load_workflow(workflow)
@@ -606,13 +643,11 @@ def run_job(workflow, job, scenario=None, workdir=None):
                    RUNNER_TEMP=str(temp), HARNESS_STEP=name)
         script = root / ("step-%d.sh" % index)
         script.write_text(str(step.get("run", "")))
-        try:
-            proc = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=workspace,
-                                  env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                                  timeout=scenario.get("timeout", 120))
-            rc, out = proc.returncode, proc.stdout + proc.stderr
-        except subprocess.TimeoutExpired:
-            rc, out = 124, "harness: step timed out"
+        env["HARNESS_MAX_CALLS"] = str(scenario.get("max_calls", DEFAULT_MAX_CALLS))
+        (hdir / EXHAUSTED_MARK).unlink(missing_ok=True)
+        rc, out = run_step(script, workspace, env, scenario.get("hang_guard", DEFAULT_HANG_GUARD))
+        if rc == 0 and (hdir / EXHAUSTED_MARK).exists():  # a loop that tests a stub's status must not end this step green
+            rc, out = 124, out + "harness: the step ran past the stub call budget\n"
         rec.update(ran=True, rc=rc)
         res.logs[name] = out
         res.masks += re.findall(r"^::add-mask::(.*)$", out, re.M)
