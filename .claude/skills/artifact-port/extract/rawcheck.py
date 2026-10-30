@@ -2,7 +2,13 @@
 
 Imported by units.py. Every failure is one RawError carrying one line of text.
 """
+import hashlib
+import re
+
 RAW_SCHEMA = "artifact-raw/0"
+ORIGIN = "https://artifact.invalid"  # the virtual origin every bundle is served from
+MODES = ("render", "template")
+HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
 class RawError(Exception):
@@ -55,6 +61,99 @@ def _check_fields(obj, types, where):
             raise RawError(f"{where}: wrong type or value for {key}")
 
 
+def _is_hex(v):
+    return _is_str(v) and HEX64.fullmatch(v) is not None
+
+
+_KEY_ALLOWED = re.compile(r"/(?:[!$&'()*+,\-.0-9:;=@A-Z_a-z~\[\]^]|%[0-9A-F]{2}|/)*")
+_DOT_SEGMENT = re.compile(r"(?i)(?:\.|%2e){1,2}")
+
+
+def _is_key(v):
+    """A manifest key in its one canonical form (what the URL parser gives the percent-encoded
+    path): a leading slash; ASCII only, no raw space or control, no `"<>` or backtick or
+    braces; every percent escape with two uppercase hex digits; no `?`, `#` or backslash; no
+    empty segment and no segment that is a dot segment in any spelling (`.`, `..`, `%2e`,
+    `.%2e`, `%2E%2E`). Being its own canonical form, exact-string uniqueness is canonical."""
+    if not _is_str(v) or _KEY_ALLOWED.fullmatch(v) is None:
+        return False
+    return all(seg != "" and _DOT_SEGMENT.fullmatch(seg) is None for seg in v[1:].split("/"))
+
+
+def _check_file(entry, where):
+    _check_fields(entry, {"path": _is_key, "sha256": _is_hex,
+                          "bytes": lambda v: _is_int(v) and v >= 0}, where)
+
+
+def bundle_digest(files):
+    """sha256 over `key NUL filesha LF` for the keys sorted by code point (SCHEMA.md)."""
+    lines = "".join(f"{f['path']}\0{f['sha256']}\n" for f in sorted(files, key=lambda f: f["path"]))
+    return hashlib.sha256(lines.encode("utf-8")).hexdigest()
+
+
+def check_bundle(source):
+    """source.bundle: the pinned files, and the entry whose hash is source.sha256."""
+    bundle = source.get("bundle")
+    if not isinstance(bundle, dict):
+        raise RawError("source.bundle is missing or not an object")
+    if not _is_hex(bundle.get("sha256")):
+        raise RawError("source.bundle.sha256 is not a hex sha256")
+    entry = bundle.get("entry")
+    if not _is_key(entry):
+        raise RawError("source.bundle.entry is not a key starting with /")
+    files = bundle.get("files")
+    if not isinstance(files, list) or not files:
+        raise RawError("source.bundle.files is not a non-empty list")
+    for n, f in enumerate(files):
+        _check_file(f, f"source.bundle.files[{n}]")
+    paths = [f["path"] for f in files]
+    if len(set(paths)) != len(paths):
+        raise RawError("source.bundle.files has a duplicate path")
+    if entry not in paths:
+        raise RawError(f"source.bundle.entry {entry} is not among source.bundle.files")
+    if bundle["sha256"] != bundle_digest(files):
+        raise RawError("source.bundle.sha256 is not the digest of source.bundle.files")
+    digest = next(f["sha256"] for f in files if f["path"] == entry)
+    if source["sha256"] != digest:
+        raise RawError("source.sha256 is not the sha256 of the source.bundle.entry file")
+    return set(paths)
+
+
+def _check_key_list(render, name, keys=None):
+    value = render.get(name)
+    if not _list_of(_is_str)(value) or value != sorted(value):
+        raise RawError(f"render.{name} is not a sorted list of key strings")
+    if keys is not None and any(k not in keys for k in value):
+        raise RawError(f"render.{name} names a key that is not in source.bundle.files")
+
+
+def _check_settle(render):
+    s = render.get("settle")
+    if not isinstance(s, dict):
+        raise RawError("render.settle is missing or not an object")
+    if not _is_int(s.get("rounds")) or s["rounds"] < 0:
+        raise RawError("render.settle.rounds is not an integer >= 0")
+    if not _is_int(s.get("deadline_ms")) or s["deadline_ms"] <= 0:
+        raise RawError("render.settle.deadline_ms is not an integer > 0")
+    if not _is_bool(s.get("capped")):
+        raise RawError("render.settle.capped is not a boolean")
+    if s["capped"] and render.get("ready") is True:
+        raise RawError("render.settle.capped is true but render.ready is true")
+
+
+def check_render_seam(render, paths):
+    """origin, mode, served, unserved, ready and settle of the bundle seam (all required)."""
+    if render.get("origin") != ORIGIN:
+        raise RawError(f"render.origin is not {ORIGIN}")
+    if not _is_str(render.get("mode")) or render["mode"] not in MODES:
+        raise RawError("render.mode is not render or template")
+    _check_key_list(render, "served", paths)
+    _check_key_list(render, "unserved")
+    if render.get("ready") is not True and render.get("ready") != "unknown":
+        raise RawError('render.ready is not true or "unknown"')
+    _check_settle(render)
+
+
 def check_head(raw):
     """Schema, source and render: enough to tell a failed render from a bad file."""
     if not isinstance(raw, dict):
@@ -63,6 +162,9 @@ def check_head(raw):
         raise RawError(f"unknown schema {raw.get('schema')!r}, expected {RAW_SCHEMA}")
     _check_fields(raw.get("source"), {"sha256": _is_str}, "source")
     _check_fields(raw.get("render"), {"status": lambda v: v in ("ok", "failed")}, "render")
+    check_render_seam(raw["render"], check_bundle(raw["source"]))
+    if "deadline_cut" in raw["render"] and not _is_bool(raw["render"]["deadline_cut"]):
+        raise RawError("render: wrong type or value for deadline_cut")
     flag = raw["render"].get("document_click_listeners", False)
     if not _is_bool(flag):
         raise RawError("render: wrong type or value for document_click_listeners")

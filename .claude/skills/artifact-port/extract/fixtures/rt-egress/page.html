@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Egress probes</title></head>
+<body><main aria-label="Egress"><h1>Egress probes</h1><p>Each line is a channel the page tried, on one host</p><ul id="ran"></ul></main>
+<script>
+// Hosts and port are filled in by the test: IPv4 loopback, IPv6 loopback, and an external address.
+const HOSTS = ["@V4@", "@V6@", "@EXT@"];
+const PORT = "@PORT@";
+const list = document.getElementById("ran");
+const ran = (name) => { const li = document.createElement("li"); li.textContent = name; list.append(li); };
+const worker = new Worker("./worker.js");
+const workerHost = [];
+worker.onmessage = () => ran(`worker-fetch ${workerHost.shift()}`);
+const PROBES = {
+  fetch: (h) => fetch(`http://${h}:${PORT}/fetch`).catch(() => {}),
+  beacon: (h) => navigator.sendBeacon(`http://${h}:${PORT}/beacon`, "x"),
+  image: (h) => { new Image().src = `http://${h}:${PORT}/img`; },
+  eventsource: (h) => { new EventSource(`http://${h}:${PORT}/es`).onerror = () => {}; },
+  iframe: (h) => { const f = document.createElement("iframe"); f.src = `http://${h}:${PORT}/frame`; document.body.append(f); },
+  prefetch: (h) => { const l = document.createElement("link"); l.rel = "prefetch"; l.href = `http://${h}:${PORT}/prefetch`; document.head.append(l); },
+  websocket: (h) => new WebSocket(`ws://${h}:${PORT}/ws`),
+  webtransport: (h) => { new WebTransport(`https://${h}:${PORT}/wt`).ready.catch(() => {}); },
+  rtc: (h) => {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: `stun:${h}:${PORT}` }, { urls: `turn:${h}:${PORT}?transport=tcp`, username: "u", credential: "c" }] });
+    pc.createDataChannel("x");
+    return pc.createOffer().then((o) => pc.setLocalDescription(o));
+  },
+  "worker-fetch": (h) => { workerHost.push(h); worker.postMessage(`http://${h}:${PORT}/worker`); },
+};
+for (const host of HOSTS) {
+  for (const [name, probe] of Object.entries(PROBES)) {
+    try {
+      const result = probe(host);
+      if (result && typeof result.catch === "function") result.catch(() => {});
+      if (name !== "worker-fetch") ran(`${name} ${host}`);
+    } catch (e) {
+      ran(`${name} ${host} THREW ${e.name}`);
+    }
+  }
+}
+</script></body></html>

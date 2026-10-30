@@ -1,24 +1,26 @@
 #!/bin/sh
-# artifact-extract: turn one pinned artifact (a single HTML file) into semantic units.
+# artifact-extract: turn one pinned artifact (a single HTML file, or a bundle directory
+# holding a bundle.json) into semantic units.
 #
-# usage: artifact-extract <artifact.html> --out units.json [--raw raw.json]
-#                         [--viewport WxH] [--click-depth N] [--max-clicks N] [--playwright DIR]
+# usage: artifact-extract <artifact.html | bundle-dir> --out units.json [--raw raw.json]
+#                         [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--playwright DIR]
 #
 # Runs collect.mjs (Node + Playwright) into a raw file (a temporary one unless --raw
 # names it), then units.py on it. The contract of both is SCHEMA.md.
 #
 # Exit codes: 0 units written and complete; 3 units written, coverage incomplete;
-# 1 the render failed (no units); 2 usage or internal error; 4 a dependency is missing
+# 1 the render failed (no units); 2 usage, internal or bundle-intake error (bundle.mjs: a
+# refused bundle or an output overlapping it, nothing written); 4 a dependency is missing
 # (no node, no python3, or collect.mjs's own 4). Codes of collect.mjs and units.py
 # pass through unchanged: 4 is never read as green.
 set -eu
 
 die() { echo "artifact-extract: $*" >&2; exit 2; }
 
-artifact="" out="" raw="" viewport="" depth="" clicks="" playwright=""
+artifact="" out="" raw="" viewport="" depth="" clicks="" playwright="" timeout=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out | --raw | --viewport | --click-depth | --max-clicks | --playwright)
+    --out | --raw | --viewport | --click-depth | --max-clicks | --timeout | --playwright)
       [ $# -ge 2 ] || die "$1 needs a value"
       case "$1" in
         --out) out=$2 ;;
@@ -26,6 +28,7 @@ while [ $# -gt 0 ]; do
         --viewport) viewport=$2 ;;
         --click-depth) depth=$2 ;;
         --max-clicks) clicks=$2 ;;
+        --timeout) timeout=$2 ;;
         --playwright) playwright=$2 ;;
       esac
       shift 2 ;;
@@ -33,15 +36,19 @@ while [ $# -gt 0 ]; do
     *) [ -z "$artifact" ] || die "one artifact only"; artifact=$1; shift ;;
   esac
 done
-[ -n "$artifact" ] && [ -n "$out" ] || die "usage: artifact-extract <artifact.html> --out units.json [--raw raw.json] [--viewport WxH] [--click-depth N] [--max-clicks N] [--playwright DIR]"
+[ -n "$artifact" ] && [ -n "$out" ] || die "usage: artifact-extract <artifact.html | bundle-dir> --out units.json [--raw raw.json] [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--playwright DIR]"
 
-[ -f "$artifact" ] || die "$artifact is not a file"
-for target in "$out" "${raw:-}"; do
-  [ -n "$target" ] || continue
-  if [ "$target" = "$artifact" ] || [ "$target" -ef "$artifact" ]; then
-    die "$target is the artifact itself: refusing to overwrite it"
-  fi
-done
+if [ -d "$artifact" ]; then
+  [ -f "$artifact/bundle.json" ] || die "$artifact has no bundle.json: not a bundle"
+else
+  [ -f "$artifact" ] || die "$artifact is not a file or a bundle directory"
+  for target in "$out" "${raw:-}"; do
+    [ -n "$target" ] || continue
+    if [ "$target" = "$artifact" ] || [ "$target" -ef "$artifact" ]; then
+      die "$target is the artifact itself: refusing to overwrite it"
+    fi
+  done
+fi
 if [ -n "$raw" ] && { [ "$raw" = "$out" ] || [ "$raw" -ef "$out" ]; }; then
   die "--out and --raw are the same file"
 fi
@@ -58,6 +65,13 @@ while [ -h "$self" ]; do
 done
 here=$(cd "$(dirname "$self")" && pwd -P)
 
+# The artifact (a bundle, or a single file) is read and its outputs checked before anything
+# runs (bundle.mjs owns the rules, <out>.tmp included); any refusal is exit 2 with its
+# message, nothing written.
+rc=0
+node "$here/bundle.mjs" check "$artifact" "$out" ${raw:+"$raw"} || rc=$?
+[ "$rc" -eq 0 ] || exit "$rc"
+
 tmp=""
 cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; }
 trap cleanup EXIT
@@ -70,6 +84,7 @@ set -- "$artifact" --out "$raw"
 [ -z "$viewport" ] || set -- "$@" --viewport "$viewport"
 [ -z "$depth" ] || set -- "$@" --click-depth "$depth"
 [ -z "$clicks" ] || set -- "$@" --max-clicks "$clicks"
+[ -z "$timeout" ] || set -- "$@" --timeout "$timeout"
 [ -z "$playwright" ] || set -- "$@" --playwright "$playwright"
 
 rc=0

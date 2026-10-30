@@ -22,9 +22,14 @@ from unitparts import (chart_extra, control_extra, data_units, fingerprint,  # n
 
 UNITS_SCHEMA = "artifact-units/0"
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INCOMPLETE = 0, 1, 2, 3
-# Any other reason (budget, depth, unreachable, one not yet known) blocks `complete`.
+# Any other reason (budget, deadline, depth, unreachable, one not yet known) blocks `complete`.
 DOCUMENT_LISTENER_NOTE = ("document- or root-level click listener: its handlers cannot be enumerated, "
                           "so content they reveal may be missing")
+DEADLINE_NOTE = ("the click exploration was cut by the wall-clock deadline: the result depends on "
+                 "machine speed and is not reproducible")
+CAPPED_NOTE = "the page never stabilised before the settle deadline: captured as it stood"
+UNKNOWN_READY_NOTE = ('render.ready is "unknown": no positive check for a known runtime passed, '
+                      "so the page may not have been rendered by its runtime")
 UNREADABLE_ROLE = "shadow-host-unreadable"
 INVENTORY_WHY = {"external-link", "submit", "input"}
 
@@ -264,17 +269,37 @@ def node_units(m, owners, parents, via, ids):
     return units
 
 
+def render_notes(render):
+    """Coverage notes owed to the render evidence; (notes, blocks_complete)."""
+    notes = [DOCUMENT_LISTENER_NOTE] if render.get("document_click_listeners") else []
+    unknown = render.get("ready") == "unknown"
+    if unknown:
+        notes.append(UNKNOWN_READY_NOTE)
+    capped = (render.get("settle") or {}).get("capped") is True
+    if capped:
+        notes.append(CAPPED_NOTE)
+    deadline_cut = render.get("deadline_cut") is True
+    if deadline_cut:
+        notes.append(DEADLINE_NOTE)
+    unserved = render.get("unserved") or []
+    if unserved:
+        notes.append("paths of the artifact origin answered 404 and never served: " + ", ".join(unserved))
+    return notes, unknown or capped or deadline_cut or bool(unserved)
+
+
 def build_coverage(m, owners, covered, rolled, unassigned, ids, ties, unread=False):
     unexplored = sorted(({"control": ids.get(u["control"], f"node:{u['control']}"), "why": u["why"]}
                          for u in m.raw["unexplored"]), key=lambda e: (e["control"], e["why"]))
     lost = [{"node": i, "tag": m.nodes[i]["tag"], "text": m.text(i)} for i in unassigned]
     blocked = any(e["why"] not in INVENTORY_WHY for e in unexplored)
+    notes, render_blocks = render_notes(m.raw["render"])
     return {"visible_nodes": len(m.visible), "assigned": len(owners) + len(covered),
             "rolled_up": {(ids[o] if o is not None else ""): c for o, c in rolled.items()},
             "unassigned": lost, "unexplored_controls": unexplored,
             "renumbered_ties": sorted(ties),
-            "notes": [DOCUMENT_LISTENER_NOTE] if m.raw["render"].get("document_click_listeners") else [],
-            "complete": not lost and not blocked and not m.raw["data_unreachable"] and not unread}
+            "notes": notes,
+            "complete": (not lost and not blocked and not m.raw["data_unreachable"] and not unread
+                         and not render_blocks)}
 
 
 def convert(raw):

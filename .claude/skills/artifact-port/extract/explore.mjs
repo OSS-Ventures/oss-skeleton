@@ -118,6 +118,9 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
   const listenerEffect = new Map();
   const reveals = [];
   let clicks = 0;
+  // Set when the wall-clock soft deadline (not max-clicks) skipped a control: the explored
+  // set then depends on machine speed, and the run says so.
+  let deadlineCut = false;
   const cutBy = (why, control) => cut.set(`${control}:${why}`, { control, why });
 
   for (let q = 0; q < queue.length; q += 1) {
@@ -127,7 +130,9 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
     for (const { i: control, loc, via, delegated, clicker } of controlsOf(state)) {
       if (delegated && triedDelegated.has(control)) continue;
       if (state.path.length >= clickDepth) { cutBy("depth", control); continue; }
-      if (clicks >= maxClicks || expired()) { cutBy("budget", control); continue; }
+      // A path costs a load, one settle per replayed step and one for the click.
+      if (clicks >= maxClicks) { cutBy("budget", control); continue; }
+      if (expired(state.steps.length + 2)) { deadlineCut = true; cutBy("deadline", control); continue; }
       clicks += 1;
       tried.add(control);
       if (delegated) triedDelegated.add(control);
@@ -171,5 +176,5 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
   }
   const unexplored = [...inventory.values(), ...cuts, ...failures.values()]
     .sort((a, b) => a.control - b.control || a.why.localeCompare(b.why));
-  return { reveals, unexplored, clicks };
+  return { reveals, unexplored, clicks, deadlineCut };
 }

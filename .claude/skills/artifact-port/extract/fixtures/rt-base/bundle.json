@@ -1,0 +1,4 @@
+{
+  "entry": "page.html",
+  "files": ["page.html", "src/data.mjs"]
+}

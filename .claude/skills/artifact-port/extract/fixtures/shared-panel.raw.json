@@ -1,1 +1,261 @@
-{"schema":"artifact-raw/0","source":{"sha256":"3de36450c64f6364a910871934c31665a1dd53a8152df9d2bb6a9333d6834b3d"},"render":{"viewport":"1440x900","playwright":"1.59.1","chromium":"147.0.7727.15","status":"ok","console_errors":[],"blocked_requests":[],"dialogs":[],"popups":[],"downloads":[],"determinism":{"clock":"playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time","random_seed":1,"timezone":"UTC","locale":"en-US","reduced_motion":true},"dom_unchanged":true,"artifact_unchanged":true,"clicks":9},"nodes":[{"i":0,"parent":null,"tag":"body","role":"","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":1,"parent":0,"tag":"main","role":"main","name":"","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":2,"parent":1,"tag":"h1","role":"heading","name":"Shared panel","own_text":"Shared panel","visible":true,"interactive":false,"state_path":[]},{"i":3,"parent":1,"tag":"div","role":"tablist","name":"Sections","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":4,"parent":3,"tag":"button","role":"tab","name":"Alpha","own_text":"Alpha","visible":true,"interactive":true,"state_path":[]},{"i":5,"parent":3,"tag":"button","role":"tab","name":"Beta","own_text":"Beta","visible":true,"interactive":true,"state_path":[]},{"i":6,"parent":3,"tag":"button","role":"tab","name":"Gamma","own_text":"Gamma","visible":true,"interactive":true,"state_path":[]},{"i":7,"parent":1,"tag":"div","role":"tabpanel","name":"Content","own_text":"","visible":true,"interactive":false,"state_path":[]},{"i":8,"parent":7,"tag":"p","role":"paragraph","name":"","own_text":"Alpha text","visible":true,"interactive":false,"state_path":[]},{"i":9,"parent":7,"tag":"p","role":"paragraph","name":"","own_text":"Beta text","visible":true,"interactive":false,"state_path":[5]},{"i":10,"parent":7,"tag":"p","role":"paragraph","name":"","own_text":"Gamma text","visible":true,"interactive":false,"state_path":[6]}],"scripts":[{"index":0,"kind":"classic","sha256":"e9b07ecb0684ed5ef402149ca1aad3e743e57997b6abb3fc5636f696b492d52c"}],"globals":{"TEXTS":{"t1":"Alpha text","t2":"Beta text","t3":"Gamma text"}},"data_unreachable":[],"reveals":[{"control":4,"path":[],"revealed":[]},{"control":5,"path":[],"revealed":[9]},{"control":6,"path":[],"revealed":[10]},{"control":4,"path":[5],"revealed":[8]},{"control":5,"path":[5],"revealed":[]},{"control":6,"path":[5],"revealed":[10]},{"control":4,"path":[6],"revealed":[8]},{"control":5,"path":[6],"revealed":[9]},{"control":6,"path":[6],"revealed":[]}],"unexplored":[]}
+{
+  "data_unreachable": [],
+  "globals": {
+    "TEXTS": {
+      "t1": "Alpha text",
+      "t2": "Beta text",
+      "t3": "Gamma text"
+    }
+  },
+  "nodes": [
+    {
+      "i": 0,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": null,
+      "role": "",
+      "state_path": [],
+      "tag": "body",
+      "visible": true
+    },
+    {
+      "i": 1,
+      "interactive": false,
+      "name": "",
+      "own_text": "",
+      "parent": 0,
+      "role": "main",
+      "state_path": [],
+      "tag": "main",
+      "visible": true
+    },
+    {
+      "i": 2,
+      "interactive": false,
+      "name": "Shared panel",
+      "own_text": "Shared panel",
+      "parent": 1,
+      "role": "heading",
+      "state_path": [],
+      "tag": "h1",
+      "visible": true
+    },
+    {
+      "i": 3,
+      "interactive": false,
+      "name": "Sections",
+      "own_text": "",
+      "parent": 1,
+      "role": "tablist",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 4,
+      "interactive": true,
+      "name": "Alpha",
+      "own_text": "Alpha",
+      "parent": 3,
+      "role": "tab",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 5,
+      "interactive": true,
+      "name": "Beta",
+      "own_text": "Beta",
+      "parent": 3,
+      "role": "tab",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 6,
+      "interactive": true,
+      "name": "Gamma",
+      "own_text": "Gamma",
+      "parent": 3,
+      "role": "tab",
+      "state_path": [],
+      "tag": "button",
+      "visible": true
+    },
+    {
+      "i": 7,
+      "interactive": false,
+      "name": "Content",
+      "own_text": "",
+      "parent": 1,
+      "role": "tabpanel",
+      "state_path": [],
+      "tag": "div",
+      "visible": true
+    },
+    {
+      "i": 8,
+      "interactive": false,
+      "name": "",
+      "own_text": "Alpha text",
+      "parent": 7,
+      "role": "paragraph",
+      "state_path": [],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 9,
+      "interactive": false,
+      "name": "",
+      "own_text": "Beta text",
+      "parent": 7,
+      "role": "paragraph",
+      "state_path": [
+        5
+      ],
+      "tag": "p",
+      "visible": true
+    },
+    {
+      "i": 10,
+      "interactive": false,
+      "name": "",
+      "own_text": "Gamma text",
+      "parent": 7,
+      "role": "paragraph",
+      "state_path": [
+        6
+      ],
+      "tag": "p",
+      "visible": true
+    }
+  ],
+  "render": {
+    "blocked_requests": [],
+    "clicks": 9,
+    "determinism": {
+      "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
+      "locale": "en-US",
+      "random_seed": 1,
+      "reduced_motion": true,
+      "timezone": "UTC"
+    },
+    "dialogs": [],
+    "document_click_listeners": false,
+    "dom_unchanged": true,
+    "downloads": [],
+    "mode": "render",
+    "origin": "https://artifact.invalid",
+    "popups": [],
+    "ready": true,
+    "served": [
+      "/artifact.html"
+    ],
+    "settle": {
+      "capped": false,
+      "deadline_ms": 10000,
+      "rounds": 0
+    },
+    "status": "ok",
+    "unserved": [],
+    "viewport": "1440x900"
+  },
+  "reveals": [
+    {
+      "control": 4,
+      "path": [],
+      "revealed": []
+    },
+    {
+      "control": 5,
+      "path": [],
+      "revealed": [
+        9
+      ]
+    },
+    {
+      "control": 6,
+      "path": [],
+      "revealed": [
+        10
+      ]
+    },
+    {
+      "control": 4,
+      "path": [
+        5
+      ],
+      "revealed": [
+        8
+      ]
+    },
+    {
+      "control": 5,
+      "path": [
+        5
+      ],
+      "revealed": []
+    },
+    {
+      "control": 6,
+      "path": [
+        5
+      ],
+      "revealed": [
+        10
+      ]
+    },
+    {
+      "control": 4,
+      "path": [
+        6
+      ],
+      "revealed": [
+        8
+      ]
+    },
+    {
+      "control": 5,
+      "path": [
+        6
+      ],
+      "revealed": [
+        9
+      ]
+    },
+    {
+      "control": 6,
+      "path": [
+        6
+      ],
+      "revealed": []
+    }
+  ],
+  "schema": "artifact-raw/0",
+  "scripts": [
+    {
+      "index": 0,
+      "kind": "classic",
+      "sha256": "e9b07ecb0684ed5ef402149ca1aad3e743e57997b6abb3fc5636f696b492d52c"
+    }
+  ],
+  "source": {
+    "bundle": {
+      "entry": "/artifact.html",
+      "files": [
+        {
+          "bytes": 574,
+          "path": "/artifact.html",
+          "sha256": "3de36450c64f6364a910871934c31665a1dd53a8152df9d2bb6a9333d6834b3d"
+        }
+      ],
+      "sha256": "2bd470925ce41e35e8e11b7a1afc5d4eea93f049d6ae5a0eff6dcf1764c948db"
+    },
+    "sha256": "3de36450c64f6364a910871934c31665a1dd53a8152df9d2bb6a9333d6834b3d"
+  },
+  "unexplored": []
+}

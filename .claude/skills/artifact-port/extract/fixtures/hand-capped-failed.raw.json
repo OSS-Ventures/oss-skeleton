@@ -1,0 +1,55 @@
+{
+  "schema": "artifact-raw/0",
+  "source": {
+    "sha256": "abababababababababababababababababababababababababababababababab",
+    "bundle": {
+      "sha256": "a0248e88460ccc1592077f88f02e4cacb8616cf89c659f512fb6da124c04e9ee",
+      "entry": "/artifact.html",
+      "files": [
+        {
+          "path": "/artifact.html",
+          "sha256": "abababababababababababababababababababababababababababababababab",
+          "bytes": 2048
+        },
+        {
+          "path": "/support.js",
+          "sha256": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+          "bytes": 4096
+        },
+        {
+          "path": "/part.html",
+          "sha256": "1212121212121212121212121212121212121212121212121212121212121212",
+          "bytes": 512
+        }
+      ]
+    }
+  },
+  "render": {
+    "viewport": "1440x900",
+    "playwright": "1.50.0",
+    "chromium": "131.0",
+    "status": "failed",
+    "reason": "settle capped at the 10000 ms deadline",
+    "console_errors": [],
+    "blocked_requests": [],
+    "origin": "https://artifact.invalid",
+    "mode": "render",
+    "served": [
+      "/artifact.html",
+      "/support.js"
+    ],
+    "unserved": [],
+    "ready": "unknown",
+    "settle": {
+      "rounds": 1,
+      "deadline_ms": 10000,
+      "capped": true
+    }
+  },
+  "nodes": [],
+  "scripts": [],
+  "globals": {},
+  "data_unreachable": [],
+  "reveals": [],
+  "unexplored": []
+}

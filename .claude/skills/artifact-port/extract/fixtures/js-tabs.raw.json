@@ -1,6 +1,7 @@
 {
   "data_unreachable": [
-    "MODULE_CONSTANT"
+    "MODULE_CONSTANT",
+    "module:inline#1"
   ],
   "globals": {
     "TABS": [
@@ -417,7 +418,6 @@
     }
   ],
   "render": {
-    "artifact_unchanged": true,
     "blocked_requests": [
       "http://127.0.0.1:9/x"
     ],
@@ -433,8 +433,20 @@
     "document_click_listeners": false,
     "dom_unchanged": true,
     "downloads": [],
+    "mode": "render",
+    "origin": "https://artifact.invalid",
     "popups": [],
+    "ready": true,
+    "served": [
+      "/artifact.html"
+    ],
+    "settle": {
+      "capped": false,
+      "deadline_ms": 10000,
+      "rounds": 0
+    },
     "status": "ok",
+    "unserved": [],
     "viewport": "1440x900"
   },
   "reveals": [
@@ -608,6 +620,17 @@
     }
   ],
   "source": {
+    "bundle": {
+      "entry": "/artifact.html",
+      "files": [
+        {
+          "bytes": 2887,
+          "path": "/artifact.html",
+          "sha256": "8332ffe8bc4d70a76e208d4a761276c41083b19680e4ef6c7d61397e86d96984"
+        }
+      ],
+      "sha256": "79ece041042bef89e21056721229f69ca812efe771f83ddb1d1a72981a0cfe85"
+    },
     "sha256": "8332ffe8bc4d70a76e208d4a761276c41083b19680e4ef6c7d61397e86d96984"
   },
   "unexplored": [

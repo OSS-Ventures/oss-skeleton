@@ -68,6 +68,26 @@ other half of that sentence.
 
 Note the viewport the artifact was designed at. §3 measures at that width.
 
+### A typed artifact (a Design canvas) is a bundle, not one file
+
+Some artifacts are several files: a canvas lists boards, each board a `.dc.html`
+that imports a shared component, rendered by the type's runtime. Pin the whole set
+the same way, never a URL:
+
+- List its published files with the `Artifact` tool (`list`, `scope: files`, the
+  artifact's `url`) and save each at its published path under one fixtures
+  directory (`read` with `paths`). Another organisation's artifact may refuse the
+  URL for your account: then the human saves the files.
+- The runtime is not always a published file. A board that loads `./support.js`
+  gets it from the type's own runtime file (`artifact-type/dc-runtime.js`): copy
+  it under the name the boards load, and say so in the pin.
+- Write `bundle.json` beside them: `{"entry": "<board path>", "files": ["<path>", ...]}`.
+  **That list is the authorisation**: `artifact-extract <dir>` serves exactly those
+  files from `https://artifact.invalid/…` and nothing else of the directory; a name
+  starting with `.`, a symlink, a path leaving the directory are refused (exit 2).
+- Only the boards in the ticket and the components they import belong in the list;
+  deciding which boards are in scope is §1's first step, before any unit.
+
 ## 1. Inventory — stops and waits
 
 Extract from the artifact: palette (each value and where it is used), type scale,
@@ -255,6 +275,28 @@ guarantee. WebRTC was tested under neither.
 §0's pass over the artifact's outbound references stays worth doing, and it is
 not what makes this safe: reading a minified file for `new WebSocket(…)` is
 exactly the "today's fixture" the rule refuses to accept as a control.
+
+### The extractor's own boundary (`artifact-extract`)
+
+`artifact-extract` renders in a context of its own, never the app's. A page loads
+from `https://artifact.invalid/<entry>`, an origin no socket serves: no server
+starts and no port opens. Every request of the context, workers included, goes to
+the route handler: an exact GET to that origin for a pinned file is answered from
+memory, any other path of that origin is answered 404 and listed in
+`render.unserved`, every other request is aborted and listed in
+`render.blocked_requests`. The transport controls hold on their own, even if the
+handler had a bug: `offline`, WebRTC limited to proxied UDP, every scheme sent to a
+dead SOCKS5 proxy, `routeWebSocket`, `serviceWorkers: 'block'`. What the page can
+read widens from one file to the files of `bundle.json`, and only to them.
+The bundle intake suite (`bundle.test.sh`) runs in `make artifact-port-browser`
+with the browser suite, not in `make harness`: it needs node. Measured on Chromium
+under Playwright: listeners on 127.0.0.1, `::1` and the machine's own non-loopback
+address (no remote host) saw zero hits from `fetch`,
+`sendBeacon`, `Image`, `EventSource`, an iframe, a prefetch, a WebSocket,
+WebTransport, `RTCPeerConnection` and a dedicated worker, with `offline` on and
+off, each probe shown to have run. **Not measured**: Firefox, WebKit, shared
+workers. The collector and the request recorder run in the page's own JavaScript
+world, so a hostile page can corrupt the evidence they record (not the egress).
 
 No real credential, token or customer record goes into the fixture. If the
 artifact shipped with something that looks real, replace it and say so in the

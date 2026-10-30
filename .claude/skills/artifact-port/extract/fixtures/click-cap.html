@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Click starts a ticker</title></head>
+<body><main aria-label="Page"><h1>Idle at first paint</h1><p>Quiet until the button is clicked</p><p>Then the DOM changes every 3 ms</p>
+<button type="button" aria-expanded="false" id="go">Go</button></main>
+<script>document.getElementById("go").addEventListener("click", () => { setInterval(() => document.body.setAttribute("x", String(Math.random())), 3); });</script></body></html>

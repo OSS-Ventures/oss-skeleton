@@ -33,6 +33,12 @@ collect() { # collect <html> <raw> [extra flags]
   node "$here/collect.mjs" "$html" --out "$raw" ${pwargs[@]+"${pwargs[@]}"} "$@" 2>"$raw.err"
 }
 chk() { python3 -I "$work/chk.py" "$@"; }
+# capped_units <raw> <name>: units.py on a capped raw file exits 3 and says the page never stabilised
+capped_units() {
+  python3 -I "$here/units.py" "$1" --out "$work/uc-$2.json" 2>/dev/null; local rc=$?
+  check "$2: units exit 3 with the never-stabilised note" chk units "rc == 3 and cov['complete'] is False and any('never stabilised' in n for n in cov['notes'])" "$work/uc-$2.json" "$rc"
+}
+bundle_copy() { rm -rf "$work/b-$2"; cp -R "$fx/$1" "$work/b-$2"; } # bundle_copy <fixture dir> <name>
 
 cat >"$work/chk.py" <<'PY'
 import json, re, sys
@@ -78,7 +84,7 @@ def validate(raw):
     for rv in raw["reveals"]:
         need(all(k in rv for k in ("control", "path", "revealed")), "reveal shape")
     for u in raw["unexplored"]:
-        need(u["why"] in ("budget", "external-link", "submit", "input", "depth", "unreachable", "unsupported"), "why " + str(u))
+        need(u["why"] in ("budget", "deadline", "external-link", "submit", "input", "depth", "unreachable", "unsupported"), "why " + str(u))
     if raw["render"]["status"] == "ok":
         handled = {r["control"] for r in raw["reveals"]} | {u["control"] for u in raw["unexplored"]}
         def twin(n):
@@ -118,7 +124,7 @@ def jstabs(raw):
     need("http://127.0.0.1:9/x" in raw["render"]["blocked_requests"], "fetch not recorded")
     whys = {u["why"] for u in raw["unexplored"]}
     need({"input", "submit"} <= whys, "inventory " + str(whys))
-    need(raw["render"]["dom_unchanged"] is True and raw["render"]["artifact_unchanged"] is True, "read-only flags")
+    need(raw["render"]["dom_unchanged"] is True, "read-only flags")
 
 def static(raw):
     validate(raw)
@@ -139,6 +145,9 @@ def contains(raw, key, needle):
 
 def norm(raw):
     r = dict(raw["render"]); r.pop("playwright", None); r.pop("chromium", None)
+    # The round count is paced by the browser's frames and idle periods: not a stable
+    # number, so a golden records 0 (rawcheck needs the field, an integer >= 0).
+    r["settle"] = {**r["settle"], "rounds": 0}
     # Chromium words a blocked request's console error differently between versions
     # and platforms; what was blocked is pinned by render.blocked_requests instead.
     r.pop("console_errors", None)
@@ -159,7 +168,7 @@ def golden(raw_path, golden_path, update):
     need(text == expected, "differs from " + golden_path)
 
 cmd, args = sys.argv[1], sys.argv[2:]
-raw = load(args[0]) if cmd not in ("golden", "units") else None
+raw = load(args[0]) if cmd not in ("golden", "units", "same") else None
 if cmd in ("validate", "jstabs", "static", "budget"):
     {"validate": validate, "jstabs": jstabs, "static": static, "budget": budget}[cmd](raw)
 elif cmd == "blocked":
@@ -191,6 +200,12 @@ elif cmd == "namedforms":
     need(not bad, "visible nameless <form> nodes %s: give the form an aria-label" % bad)
 elif cmd == "golden":
     golden(args[0], args[1], args[2] == "1")
+elif cmd == "same":
+    a, b = norm(load(args[0])), norm(load(args[1]))
+    if a != b:
+        import difflib
+        print("\n".join(list(difflib.unified_diff(a.splitlines(), b.splitlines(), "run1", "run2", lineterm="", n=1))[:40]))
+    need(a == b, "the two runs differ")
 PY
 
 # Preflight: a missing playwright or Chromium is exit 4, never a green.
@@ -237,7 +252,7 @@ collect "$fx/static.html" "$work/again.json"
 [ "$(sha "$fx/static.html")" = "$before" ] && ok "artifact file unchanged" || bad "artifact file unchanged"
 src=$(python3 -I -c "import json,sys; print(json.load(open(sys.argv[1]))['source']['sha256'])" "$work/again.json")
 [ "$src" = "$before" ] && ok "source.sha256 matches the file" || bad "source.sha256 matches the file"
-python3 -I -c "import json,sys; r=json.load(open(sys.argv[1]))['render']; sys.exit(0 if r['dom_unchanged'] and r['artifact_unchanged'] else 1)" "$work/again.json" \
+python3 -I -c "import json,sys; r=json.load(open(sys.argv[1]))['render']; sys.exit(0 if r['dom_unchanged'] else 1)" "$work/again.json" \
   && ok "outerHTML unchanged by the collector" || bad "outerHTML unchanged by the collector"
 
 # 4. sentinels: file:// reads from the page never succeed
@@ -247,7 +262,7 @@ collect "$fx/sentinel.html" "$work/sentinel.json"
 check "sentinel renders" chk text "$work/sentinel.json" "waiting"
 check "sentinel content absent" chk absent "$work/sentinel.json" "$token" "localhost"
 check "file:///etc/hosts recorded" chk blocked "$work/sentinel.json" "file:///etc/hosts"
-check "../sentinel.txt recorded" chk blocked "$work/sentinel.json" "sentinel.txt"
+check "../sentinel.txt is a 404 of the virtual origin, never a file read" chk expr "$work/sentinel.json" "'/sentinel.txt' in raw['render']['unserved']"
 
 # 5. budget
 collect "$fx/js-tabs.html" "$work/budget.json" --max-clicks 1
@@ -279,8 +294,9 @@ probe delegation "framework root is not a control, onClick card is clicked" \
 probe custom-controls "custom switch, li and button with handlers are clicked" \
   "rc == 0 and all(t(x)['state_path'] for x in ('Dark mode enabled','Row one detail','Button pressed')) and not t('Scroll area')['interactive'] and not t('Focusable log text that only scrolls')['interactive'] and t('Keyboard button')['interactive']"
 for run in 1 2 3 4; do
-  probe ticker2 "ticker page: exit 0 with the right labels, or a failed render with a reason (run $run)" \
-    "(rc == 1 and raw['render']['status'] == 'failed' and raw['render']['reason']) or (rc == 0 and any(n['role']=='navigation' and n['name']=='Primary' for n in nodes) and any(n['role']=='button' and n['name']=='Export' for n in nodes) and any(n['role']=='heading' and n['name']=='Dashboard' for n in nodes) and any(n['role']=='table' for n in nodes))"
+  probe ticker2 "ticker page (the DOM changes every 3 ms): captured as it stood, never ready true (run $run)" \
+    "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is True and raw['render']['ready'] == 'unknown' and any(n['role']=='navigation' and n['name']=='Primary' for n in nodes) and any(n['role']=='button' and n['name']=='Export' for n in nodes) and any(n['role']=='heading' and n['name']=='Dashboard' for n in nodes) and any(n['role']=='table' for n in nodes)" --settle-deadline 600
+  capped_units "$work/ticker2.json" "ticker2-$run"
 done
 probe shift "content inserted before siblings does not duplicate the page" \
   "rc == 0 and len(nodes) <= 14 and sum(1 for n in nodes if n['role']=='button' and n['name']=='Save') == 1 and any(n['role']=='alert' and n['visible'] and n['state_path'] for n in nodes)"
@@ -297,10 +313,24 @@ probe obj100 "a deeply nested global is unreachable, not an internal error" \
   "rc == 0 and ('DATA' in raw['globals'] or 'DATA' in raw['data_unreachable']) and 'DEEP' in raw['data_unreachable']"
 probe nav105 "a navigation during the first render is a failed render" \
   "rc == 1 and raw['render']['status'] == 'failed' and raw['render']['reason']"
-probe faq60 "a long animated page stops at the soft deadline with budget entries" \
-  "rc == 0 and 'budget' in whys" --timeout 30
+probe faq60 "a page that never goes quiet (an endless animation) is captured as it stood: ok, capped, ready unknown, cut by the deadline" \
+  "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is True and raw['render']['ready'] == 'unknown' and 'deadline' in whys and 'budget' not in whys and raw['render']['deadline_cut'] is True and any(n['own_text'] == 'FAQ' for n in nodes)" --timeout 30 --settle-deadline 1500
+capped_units "$work/faq60.json" faq60
+probe faq60 "a never-idle page under a 10 s timeout: the soft deadline leaves room for the next path, the watchdog never fires" \
+  "rc == 0 and raw['render']['status'] == 'ok' and raw['render'].get('reason') is None and raw['render']['settle']['capped'] is True" --timeout 10 --settle-deadline 1900
+probe faq60 "a never-idle page under a 24 s timeout and a 1900 ms settle: ok, never the watchdog" \
+  "rc == 0 and raw['render']['status'] == 'ok' and raw['render'].get('reason') is None and raw['render']['settle']['capped'] is True" --timeout 24 --settle-deadline 1900
 probe clickloop "a click that hangs the page is listed, the run finishes" \
   "rc == 0 and ('unreachable' in whys or 'unsupported' in whys)" --timeout 30
+
+# animations that never end but only move or spin are not a reason to cap; a finite one is waited for
+for page in css-slide css-spinner css-spinner-big css-finite; do
+  probe $page "$page settles (not capped)" "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is False and raw['render']['settle']['rounds'] >= 3 and raw['render']['ready'] is True" --settle-deadline 4000
+done
+probe capped-empty "a capped page with an empty body still fails: exit 1" \
+  "rc == 1 and raw['render']['status'] == 'failed' and 'empty' in raw['render']['reason'] and raw['render']['settle']['capped'] is True and raw['render']['ready'] == 'unknown'" --settle-deadline 600
+python3 -I "$here/units.py" --check "$work/capped-empty.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 1 ] && ok "capped failed raw passes the validator (check exits 1, not 2)" || bad "capped failed raw validator exit $rc"
 
 # 9. the worker's scratch space dies with it, and playwright resolves from cwd only
 ls -A "$TMPDIR" | grep -E '^(playwright|artifact-collect)' >/dev/null \
@@ -355,35 +385,110 @@ probe dupappend "appended content identical to a sibling is not lost" \
 probe fmt "Intl objects are skipped and a Date is read as its ISO string" \
   "rc == 0 and raw['globals'].get('REVENUE') == 1284.5 and isinstance(raw['globals'].get('TODAY'), str) and not raw['data_unreachable']"
 
-# the page must not reach any listener: TCP and UDP on one port
+# the page must not reach any listener: TCP and UDP on IPv4 loopback, IPv6 loopback and an external address
 cat >"$work/listen2.py" <<'PY'
 import socket, sys, threading
-t = socket.socket(); t.bind(("127.0.0.1", 0)); t.listen(16)
-port = t.getsockname()[1]
-u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", port))
-open(sys.argv[1], "w").write(str(port))
-hits = [0]
-def bump():
-    hits[0] += 1
-    open(sys.argv[2], "w").write(str(hits[0]))
-def tcp():
+portfile, hitsfile, ext = sys.argv[1:4]
+addrs = [("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6), (ext, socket.AF_INET)]
+lock = threading.Lock()
+def bump(label):
+    with lock:
+        open(hitsfile, "a").write(label + "\n")
+def tcp(sock, label):
     while True:
-        c, _ = t.accept(); bump(); c.close()
-def udp():
+        c, _ = sock.accept(); bump("tcp " + label); c.close()
+def udp(sock, label):
     while True:
-        u.recvfrom(65535); bump()
-threading.Thread(target=udp, daemon=True).start()
-tcp()
+        sock.recvfrom(65535); bump("udp " + label)
+port = 0
+for addr, fam in addrs:
+    t = socket.socket(fam, socket.SOCK_STREAM)
+    if fam == socket.AF_INET6:
+        t.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    t.bind((addr, port)); t.listen(16)
+    port = t.getsockname()[1]
+    u = socket.socket(fam, socket.SOCK_DGRAM)
+    if fam == socket.AF_INET6:
+        u.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    u.bind((addr, port))
+    threading.Thread(target=udp, args=(u, addr), daemon=True).start()
+    threading.Thread(target=tcp, args=(t, addr), daemon=True).start()
+open(portfile, "w").write(str(port))
+threading.Event().wait()
 PY
-python3 -I "$work/listen2.py" "$work/port2" "$work/hits2" &
+# an address that is neither loopback nor unspecified: the machine's own, as a routed host would see it
+ext_ip=$(python3 -I -c "
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+try:
+    s.connect(('192.0.2.1', 9)); print(s.getsockname()[0])
+except OSError:
+    pass")
+case "$ext_ip" in ""|127.*) bad "egress: no external address on this machine to probe"; ext_ip=127.0.0.1 ;; esac
+python3 -I "$work/listen2.py" "$work/port2" "$work/hits2" "$ext_ip" 2>"$work/listen2.err" &
 listener2=$!
 for _ in $(seq 1 50); do [ -s "$work/port2" ] && break; sleep 0.1; done
 port2=$(cat "$work/port2" 2>/dev/null || echo 0)
+[ "$port2" != 0 ] && ok "egress listeners are up (127.0.0.1, ::1, $ext_ip; TCP and UDP)" || { cat "$work/listen2.err"; bad "egress listeners are up (no IPv6 loopback?)"; }
 sed "s#PORT#$port2#g" "$fx/net-egress.html" >"$work/egress.html"
 collect "$work/egress.html" "$work/egress.json"; rc=$?
 [ "$rc" = 0 ] && ok "egress page collects" || bad "egress page collects (exit $rc)"
-[ ! -e "$work/hits2" ] && ok "WebRTC, WebTransport, prefetch and the rest reach no listener (zero hits)" || bad "listener hit $(cat "$work/hits2") times"
 check "egress fetch recorded blocked" chk blocked "$work/egress.json" "127.0.0.1:$port2/fetch"
+bundle_copy rt-egress egress
+sed -i.bak -e "s#@V4@#127.0.0.1#" -e "s#@V6@#[::1]#" -e "s#@EXT@#$ext_ip#" -e "s#@PORT@#$port2#" "$work/b-egress/page.html"; rm -f "$work/b-egress/page.html.bak"
+collect "$work/b-egress" "$work/b-egress.json"; rc=$?
+probes="fetch beacon image eventsource iframe prefetch websocket webtransport rtc worker-fetch"
+check "every probe ran on every host (a silent no-op probe fails here)" chk expr "$work/b-egress.json" \
+  "rc == 0 and all(t(p + ' ' + h) for p in '$probes'.split() for h in ('127.0.0.1', '[::1]', '$ext_ip')) and not any('THREW' in n['own_text'] for n in nodes)" "$rc"
+[ ! -s "$work/hits2" ] && ok "fetch, beacon, Image, EventSource, iframe, prefetch, WebSocket, WebTransport, WebRTC and a worker's fetch reach no listener (zero hits, IPv4, IPv6, external)" \
+  || bad "a listener was hit: $(tr '\n' ',' <"$work/hits2")"
+# the same probes with the context ONLINE (offline: false): the route handler, the WebRTC flag and the dead proxy hold on their own
+cat >"$work/online.mjs" <<'JS'
+import { createRequire } from "node:module";
+import { basename, join } from "node:path";
+const [here, pwdir, dir] = process.argv.slice(2);
+const modules = basename(pwdir) === "node_modules" ? pwdir : join(pwdir, "node_modules");
+const { chromium } = createRequire(join(modules, "noop.js"))(join(modules, "playwright"));
+const { createSession, EGRESS_ARGS } = await import(`${here}/session.mjs`);
+const { resolveBundle } = await import(`${here}/bundle.mjs`);
+const browser = await chromium.launch({ headless: true, args: EGRESS_ARGS });
+try {
+  const opts = { viewport: "1440x900", settleDeadline: 10000, offline: false };
+  const session = createSession({ browser, opts, snapshot: resolveBundle(dir) });
+  const { page, close } = await session.openPage();
+  const online = await page.evaluate("navigator.onLine");
+  const { nodes } = await session.firstRender(page);
+  console.log(JSON.stringify({ online, texts: nodes.map((n) => n.own_text) }));
+  await close();
+} finally {
+  await browser.close();
+}
+JS
+node "$work/online.mjs" "$here" "${PLAYWRIGHT_DIR:-$PWD/node_modules}" "$work/b-egress" >"$work/online.json" 2>"$work/online.err"; rc=$?
+python3 -I - "$work/online.json" "$ext_ip" "$probes" "$rc" <<'PY' && ok "online (offline: false): every probe ran on every host, and the context really was online" || { cat "$work/online.err"; bad "online (offline: false): probes did not all run"; }
+import json, sys
+path, ext, probes, rc = sys.argv[1:5]
+d = json.load(open(path))
+assert rc == "0" and d["online"] is True, d
+want = {f"{p} {h}" for p in probes.split() for h in ("127.0.0.1", "[::1]", ext)}
+assert want <= set(d["texts"]), sorted(want - set(d["texts"]))
+assert not any("THREW" in t for t in d["texts"])
+PY
+[ ! -s "$work/hits2" ] && ok "online (offline: false): zero hits on IPv4, IPv6 and external listeners for every channel" \
+  || bad "online: a listener was hit: $(tr '\n' ',' <"$work/hits2")"
+# positive control: each listener does answer a plain client, so zero hits above is the block, not a dead listener
+python3 -I - "$port2" "$ext_ip" <<'PY'
+import socket, sys
+port, ext = int(sys.argv[1]), sys.argv[2]
+for addr, fam in (("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6), (ext, socket.AF_INET)):
+    socket.create_connection((addr, port), 2).close()
+    u = socket.socket(fam, socket.SOCK_DGRAM); u.sendto(b"x", (addr, port)); u.close()
+PY
+for _ in $(seq 1 50); do [ "$(wc -l <"$work/hits2" 2>/dev/null | tr -d ' ')" = 6 ] && break; sleep 0.1; done
+want6=$(printf '%s\n' "tcp 127.0.0.1" "tcp ::1" "tcp $ext_ip" "udp 127.0.0.1" "udp ::1" "udp $ext_ip" | sort)
+[ "$(sort "$work/hits2" 2>/dev/null)" = "$want6" ] \
+  && ok "egress control: all six listeners (TCP and UDP on three addresses) are reachable by a plain client" \
+  || bad "egress control: listeners not all reachable: $(tr '\n' ',' <"$work/hits2")"
 kill "$listener2" 2>/dev/null; wait "$listener2" 2>/dev/null
 
 # 12. a signal to the supervisor takes the worker, Chromium and the temp dir with it
@@ -398,6 +503,27 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 [ "$gone" = yes ] && ok "SIGTERM leaves no worker, Chromium or temp dir" || bad "SIGTERM left processes or dirs behind"
+
+# the supervisor and its children open no listening socket: the served origin is memory, not a port
+node "$here/collect.mjs" "$work/hang.html" --out "$work/hang2.json" ${pwargs[@]+"${pwargs[@]}"} --timeout 100 >/dev/null 2>&1 &
+sup2=$!
+for _ in $(seq 1 100); do ls "$TMPDIR"/artifact-collect-*/scratch/playwright_* >/dev/null 2>&1 && break; sleep 0.1; done
+pids=$( { echo "$sup2"; pgrep -f "$TMPDIR/artifact-collect"; } | tr '\n' ',' | sed 's/,$//')
+if ! command -v lsof >/dev/null 2>&1; then bad "no listening socket: lsof is missing"
+elif [ -z "$pids" ]; then bad "no listening socket: found no collector process to inspect"
+elif lsof -nP -a -p "$pids" -iTCP -sTCP:LISTEN 2>/dev/null | grep -q LISTEN; then bad "a collector process listens on a TCP port"
+else ok "no collector process (supervisor, worker, Chromium) listens on a TCP port"; fi
+kill -TERM "$sup2" 2>/dev/null; wait "$sup2" 2>/dev/null
+
+# the watchdog path survives an unwritable --out: it says so, still removes the temp dir, exits 1
+printf '<!doctype html><html><body><script>while(true){}</script></body></html>' >"$work/hang3.html"
+node "$here/collect.mjs" "$work/hang3.html" --out "$work/no-such-dir/raw.json" ${pwargs[@]+"${pwargs[@]}"} --timeout 3 >"$work/hang3.out" 2>"$work/hang3.err"; rc=$?
+[ "$rc" = 1 ] && grep -q "watchdog fired" "$work/hang3.err" && ok "watchdog with an unwritable --out: exit 1 and the watchdog message" || { cat "$work/hang3.err"; bad "watchdog with an unwritable --out (exit $rc)"; }
+ls -d "$TMPDIR"/artifact-collect-* >/dev/null 2>&1 && bad "watchdog with an unwritable --out left its temp dir behind" || ok "watchdog with an unwritable --out leaves no temp dir"
+node "$here/collect.mjs" "$fx/static.html" --out "$work/to-big.json" ${pwargs[@]+"${pwargs[@]}"} --timeout 2147484 >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "a --timeout beyond the timer limit is a usage error (exit 2)" || bad "--timeout 2147484 (exit $rc)"
+node "$here/collect.mjs" "$fx/static.html" --out "$work/to-ok.json" ${pwargs[@]+"${pwargs[@]}"} --timeout 600 >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ok "--timeout 600 still works (must remain allowed)" || bad "--timeout 600 (exit $rc)"
 
 # 13. --out and --raw can never be the artifact
 cp "$fx/static.html" "$work/own.html"; ln -s own.html "$work/own-link.html"; ln "$work/own.html" "$work/own-hard.html"
@@ -433,9 +559,313 @@ probe react-real "a framework root with click: flagged, hinted card tried once, 
 probe copy "clipboard, alert and download count as effects, not unsupported" \
   "rc == 0 and 'unsupported' not in whys"
 
+# 16. bundles served from the virtual origin (https://artifact.invalid): the manifest is the authorisation
+unlist() { # unlist <name> <path>: drop a path from the copy's bundle.json (the file stays on disk, unlisted)
+  python3 -I -c '
+import json, sys
+p = sys.argv[1] + "/bundle.json"
+m = json.load(open(p)); m["files"].remove(sys.argv[2]); json.dump(m, open(p, "w"))' "$work/b-$1" "$2"
+}
+bprobe() { # bprobe <name> <test name> <expr> [flags]: collects the copy, then the expression must hold
+  local name=$1 label=$2 expr=$3; shift 3
+  collect "$work/b-$name" "$work/b-$name.json" "$@"; local rc=$?
+  check "$label" chk expr "$work/b-$name.json" "$expr" "$rc"
+}
+REACT_KEYS="['/project/Board.dc.html', '/project/Main.part.html', '/project/board.css', '/project/support.js']"
+bundle_copy rt-react react
+bprobe react "react-like bundle: async content captured, a click reveals the panel, files served, ready unknown" \
+  "rc == 0 and t('Salle Strasbourg') and t('Segment view for Strasbourg') and not any(n['own_text'] == 'All tickets of another scope' for n in nodes) and t('Panel for Strasbourg')['state_path'] and raw['render']['served'] == $REACT_KEYS and raw['render']['unserved'] == [] and raw['render']['ready'] == 'unknown' and raw['render']['origin'] == 'https://artifact.invalid' and raw['render']['mode'] == 'render' and raw['render']['settle']['capped'] is False and raw['render']['settle']['rounds'] >= 3 and raw['source']['bundle']['entry'] == '/project/Board.dc.html'"
+check "react raw passes the strict validator" python3 -I "$here/units.py" --check "$work/b-react.json"
+"$here/artifact-extract" "$work/b-react" --out "$work/u-react.json" --raw "$work/r-react.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "react units: incomplete (exit 3) with the unknown-readiness note, content is units" chk units \
+  "rc == 3 and any('ready' in n for n in cov['notes']) and any('Segment view' in x['evidence'].get('text', '') for x in units)" "$work/u-react.json" "$rc"
+bundle_copy rt-react react-norun; unlist react-norun project/support.js
+bprobe react-norun "runtime removed from the list: failed render naming the file, seam still carried" \
+  "rc == 1 and raw['render']['status'] == 'failed' and '/project/support.js' in raw['render']['reason'] and '/project/support.js' in raw['render']['unserved'] and raw['source']['bundle']['entry'] == '/project/Board.dc.html' and raw['render']['settle']['capped'] is False and raw['render']['ready'] == 'unknown'"
+python3 -I "$here/units.py" --check "$work/b-react-norun.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 1 ] && ok "failed react raw passes the validator (check exits 1, not 2)" || bad "failed react raw validator exit $rc"
+bundle_copy rt-react react-nocss; unlist react-nocss project/board.css
+bprobe react-nocss "stylesheet removed from the list: failed render naming the file" \
+  "rc == 1 and raw['render']['status'] == 'failed' and '/project/board.css' in raw['render']['reason']"
+bundle_copy rt-react react-nocomp; unlist react-nocomp project/Main.part.html
+"$here/artifact-extract" "$work/b-react-nocomp" --out "$work/u-nocomp.json" --raw "$work/r-nocomp.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "component removed: render ok, path in unserved" chk expr "$work/r-nocomp.json" "raw['render']['status'] == 'ok' and raw['render']['unserved'] == ['/project/Main.part.html']" "$rc"
+check "component removed: coverage incomplete (exit 3) and the path is named" chk units \
+  "rc == 3 and cov['complete'] is False and any('/project/Main.part.html' in n for n in cov['notes'])" "$work/u-nocomp.json" "$rc"
+
+bundle_copy rt-react react-late
+sed -i.bak 's#init-comp="seg"#init-comp="seg" delay-ms="1500"#' "$work/b-react-late/project/Board.dc.html"; rm -f "$work/b-react-late/project/Board.dc.html.bak"
+bprobe react-late "a mount behind a 1500 ms timer is waited for and captured" \
+  "rc == 0 and t('Segment view for Strasbourg') and raw['render']['settle']['capped'] is False"
+bprobe react-late "the same late mount under a 1000 ms settle deadline is captured as it stood: ok, capped, ready unknown" \
+  "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is True and raw['render']['settle']['deadline_ms'] == 1000 and raw['render']['ready'] == 'unknown' and raw['source']['bundle']['entry'] == '/project/Board.dc.html'" --settle-deadline 1000
+capped_units "$work/b-react-late.json" react-late
+
+bundle_copy rt-urls urls
+printf 'SECRET_BYTES_%s' "$$" >"$work/b-urls/secret.txt"
+dotname=".e""nv"; printf 'SECRET_BYTES_%s' "$$" >"$work/b-urls/$dotname"
+bprobe urls "URL contract: traversal, encoded, dotfile and foreign-origin requests never return an unlisted file" \
+  "rc == 0 and t('dotdot: 404:') and t('double-encoded: 404:') and t('dotfile: 404:') and t('host-suffix: failed') and t('userinfo: failed') and t('query-on-listed: 200:OK_BYTES') and t('space-listed: 200:SPACE_BYTES') and t('space-double: 404:') and t('slash-encoded: 404:') and t('nested-listed: 200:DIR_BYTES') and t('post-to-origin: failed') and t('at-sign-listed: 200:ICON_BYTES') and t('plus-script: ran') and t('pipe-script: ran')"
+check "URL contract: served and unserved are the exact keys" chk expr "$work/b-urls.json" \
+  "raw['render']['served'] == ['/a%20b.txt', '/a+b.js', '/dir/file.txt', '/icon@2x.png', '/k%7Cx.js', '/ok.txt', '/page.html'] and raw['render']['unserved'] == sorted(['/secret.txt', '/%252e%252e/secret.txt', '/.e' + 'nv', '/a%2520b.txt', '/dir%2ffile.txt'])" 0
+check "URL contract: foreign origins and a POST are blocked, a served file is not" chk expr "$work/b-urls.json" \
+  "'https://artifact.invalid.evil/x' in raw['render']['blocked_requests'] and 'https://artifact.invalid@evil/x' in raw['render']['blocked_requests'] and 'https://artifact.invalid/ok.txt' in raw['render']['blocked_requests'] and 'https://artifact.invalid/a%20b.txt' not in raw['render']['blocked_requests'] and 'https://artifact.invalid/secret.txt' not in raw['render']['blocked_requests']" 0
+check "URL contract: no unlisted byte in the raw file" chk absent "$work/b-urls.json" "SECRET_BYTES_$$"
+
+mkdir -p "$work/single"; cp "$fx/rt-single.html" "$work/single/rt-single.html"
+printf 'SECRET_BYTES_%s' "$$" >"$work/single/rt-single.secret.txt"
+collect "$work/single/rt-single.html" "$work/single.json"; rc=$?
+check "single file: the neighbouring file is never served" chk expr "$work/single.json" \
+  "rc == 0 and t('neighbour 404:') and raw['render']['served'] == ['/artifact.html'] and raw['render']['unserved'] == ['/rt-single.secret.txt']" "$rc"
+check "single file: no neighbour byte in the raw file" chk absent "$work/single.json" "SECRET_BYTES_$$"
+
+bundle_copy rt-click click
+bprobe click "a script loaded by a click and listed in the bundle runs (must remain allowed)" \
+  "rc == 0 and raw['render']['status'] == 'ok' and '/late.js' in raw['render']['served']"
+bundle_copy rt-click click-missing; unlist click-missing late.js
+bprobe click-missing "a script a click loads that is not in the bundle fails the render, naming it" \
+  "rc == 1 and raw['render']['status'] == 'failed' and '/late.js' in raw['render']['reason']"
+
+# timers: a cleared timer, and a self-rearming chain, never hold a settle forever
+printf '<!doctype html><html><body><main><h1>a</h1><p>b</p><p>c</p></main><script>const id=setTimeout(()=>{},50);clearInterval(id)</script></body></html>' >"$work/clear.html"
+collect "$work/clear.html" "$work/clear.json" --settle-deadline 4000; rc=$?
+check "a timeout cleared through clearInterval does not hold the settle" chk expr "$work/clear.json" "rc == 0 and raw['render']['settle']['capped'] is False and raw['render']['ready'] is True" "$rc"
+printf '<!doctype html><html><body><main><h1>a</h1><p>b</p><p>c</p></main><script>function poll(){setTimeout(poll,100)}poll()</script></body></html>' >"$work/poll.html"
+collect "$work/poll.html" "$work/poll.json"; rc=$?
+check "a timer chain delays the settle at most the horizon, never caps it" chk expr "$work/poll.json" "rc == 0 and raw['render']['settle']['capped'] is False" "$rc"
+
+# the exploration with an injected counted clock: the machine's speed never decides which controls are clicked
+cat >"$work/clock.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const COST = 3; // what one settle may cost, in counted units
+const tree = () => [
+  { tag: "body", role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], parent: null, kind: null, state: "" },
+  ...Array.from({ length: 30 }, (_, k) => ({ tag: "button", role: "button", name: `B${k}`, own_text: `B${k}`, visible: true, interactive: true, bbox: [k, 0, 1, 1], parent: 0, kind: "candidate", loc: { k }, state: "" })),
+];
+// step = units one click advances the fake clock; the deadline is in the same units.
+async function run(step, deadline, maxClicks = 150) {
+  let now = 0;
+  const out = await explore({
+    registry: createRegistry(), nodes: tree(), clickDepth: 2, maxClicks, documentListener: false,
+    expired: (settles) => now + settles * COST > deadline,
+    clickFrom: async () => { now += step; return { nodes: tree() }; },
+  });
+  return { shape: JSON.stringify([out.reveals, out.unexplored, out.clicks]), out };
+}
+const fast = await run(1, 1e9);
+const slow = await run(3, 1e9);
+if (fast.shape !== slow.shape) fail("with a far deadline a slow clock changed the explored set");
+if (fast.out.clicks !== 30 || fast.out.deadlineCut) fail("far deadline: every control clicked, no deadline cut");
+const cutSlow = await run(3, 60);
+const cutFast = await run(1, 60);
+if (cutSlow.out.deadlineCut !== true) fail("the slow clock crossed the deadline: deadlineCut must be true");
+if (!cutSlow.out.unexplored.some((u) => u.why === "deadline") || cutSlow.out.unexplored.some((u) => u.why === "budget")) fail("a deadline cut is why deadline, never budget");
+if (cutFast.out.deadlineCut || cutFast.out.clicks !== 30) fail("the fast clock never crossed the deadline: nothing cut");
+const capped = await run(1, 1e9, 5);
+if (capped.out.deadlineCut || !capped.out.unexplored.some((u) => u.why === "budget") || capped.out.unexplored.some((u) => u.why === "deadline")) fail("max-clicks gives budget and no deadline cut");
+JS
+node "$work/clock.mjs" "$here" >"$work/clock.out" 2>&1 && ok "explore: a far deadline gives one explored set for any clock speed; a crossed deadline is why deadline + deadlineCut; max-clicks stays budget" \
+  || { cat "$work/clock.out"; bad "explore with an injected counted clock"; }
+
+# modules reached only through static imports: their bindings are listed too, a cycle ends, a quiet one lists nothing
+bundle_copy rt-imports imports
+bprobe imports "an entry module that only imports: dependencies' names (two levels, a cycle) are data_unreachable, a quiet module none" \
+  "rc == 0 and t('main ran') and t('quiet ran') and set(raw['data_unreachable']) == {'A', 'B', 'DEEP', 'ROWS', 'module:./main.mjs', 'module:/main.mjs', 'module:/data.mjs', 'module:/deep.mjs', 'module:/a.mjs', 'module:/b.mjs', 'module:/quiet.mjs'}"
+"$here/artifact-extract" "$work/b-imports" --out "$work/u-imports.json" --raw "$work/r-imports.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "imported bindings make coverage incomplete (exit 3)" chk units "rc == 3 and cov['complete'] is False" "$work/u-imports.json" "$rc"
+cat >"$work/imports.mjs" <<'JS'
+const { reachableModules, staticImports, MAX_MODULES, SENTINEL_TRUNCATED, SENTINEL_IMPORTMAP } = await import(`${process.argv[2]}/modules.mjs`);
+const reachableModuleSources = (a) => reachableModules(a).sources;
+const file = (code) => ({ body: Buffer.from(code), type: "text/javascript", sha256: "" });
+const fail = (m) => { console.error(m); process.exit(1); };
+const files = new Map([
+  ["/page.html", file("")],
+  ["/m.mjs", file('import "lodash"; import x from "https://elsewhere.invalid/x.mjs"; import "./none.mjs"; import "./q.mjs"; // import "./commented.mjs"\nconst important = 1; import("./dyn.mjs");')],
+  ["/q.mjs", file("document.title = 'q';")],
+  ["/commented.mjs", file("export const C = 1;")],
+  ["/dyn.mjs", file("export const D = 1;")],
+  ["/sub/r.mjs", file('export * from "../star.mjs"; export { z as zz } from "./z.mjs"; import def, { n as nn } from "/top.mjs";')],
+  ["/star.mjs", file("export const S = 1;")], ["/sub/z.mjs", file("")], ["/top.mjs", file("")],
+]);
+const docUrl = "https://artifact.invalid/page.html";
+const got = reachableModuleSources({ scripts: [{ kind: "module", src: "./m.mjs" }], docUrl, files });
+if (got.length !== 2) fail(`bare, foreign, missing, dynamic and commented imports must be ignored: ${got.length}`);
+if (JSON.stringify(staticImports('import a from "./x.mjs"; export * from "./y.mjs"')) !== '["./x.mjs","./y.mjs"]') fail("static import and re-export forms");
+const rel = reachableModuleSources({ scripts: [{ kind: "module", src: "/sub/r.mjs" }], docUrl, files });
+if (rel.length !== 4) fail(`relative, parent and rooted specifiers must resolve: ${rel.length}`);
+const inline = reachableModuleSources({ scripts: [{ kind: "module", src: null, text: 'import "./q.mjs"' }, { kind: "classic", src: "/m.mjs" }], docUrl, files });
+if (inline.length !== 1) fail(`an inline module's imports are followed, a classic script is not: ${inline.length}`);
+const big = new Map(); for (let i = 0; i < 100; i += 1) big.set(`/n${i}.mjs`, file(`import "./n${i + 1}.mjs";`));
+if (reachableModuleSources({ scripts: [{ kind: "module", src: "/n0.mjs" }], docUrl, files: big }).length > 17) fail("depth cap 16 not applied");
+const wide = new Map([["/w.mjs", file(Array.from({ length: 100 }, (_, i) => `import "./x${i}.mjs";`).join(""))]]); for (let i = 0; i < 100; i += 1) wide.set(`/x${i}.mjs`, file(""));
+if (reachableModuleSources({ scripts: [{ kind: "module", src: "/w.mjs" }], docUrl, files: wide }).length > MAX_MODULES) fail("module cap not applied");
+const fileJson = (code) => ({ body: Buffer.from(code), type: "application/json", sha256: "" });
+const absolute = new Map([["/m.mjs", file('import "https://artifact.invalid/a.mjs"; import "https://elsewhere.invalid/b.mjs";')], ["/a.mjs", file("")]]);
+if (reachableModuleSources({ scripts: [{ kind: "module", src: "/m.mjs" }], docUrl, files: absolute }).length !== 2) fail("an absolute specifier of the virtual origin is followed, another origin is not");
+const strs = 'document.title = "Rows of image/* uploads"; import {ROWS} from "./data.mjs"; /** c */';
+if (JSON.stringify(staticImports(strs)) !== '["./data.mjs"]') fail("a slash-star inside a string must not hide a later import");
+const json = new Map([["/m.mjs", file('import ROWS from "./rows.json" with { type: "json" };')], ["/rows.json", fileJson("[1]")]]);
+const j = reachableModules({ scripts: [{ kind: "module", src: "/m.mjs" }], docUrl, files: json });
+if (JSON.stringify(j.sentinels) !== '["module:/m.mjs","module:/rows.json"]' || j.sources.length !== 1) fail(`a JSON module gets a sentinel and is not lexed as JavaScript: ${JSON.stringify(j)}`);
+const sideEffect = new Map([["/m.mjs", file('import "./q.mjs";')], ["/q.mjs", file("document.title = 'q';")]]);
+// Deliberate: a module cannot be proven free of data, so a quiet one is a sentinel too.
+if (JSON.stringify(reachableModules({ scripts: [{ kind: "module", src: "/m.mjs" }], docUrl, files: sideEffect }).sentinels) !== '["module:/m.mjs","module:/q.mjs"]') fail("every module reached is a sentinel, a quiet one included");
+if (JSON.stringify(reachableModules({ scripts: [{ kind: "classic", src: "/m.mjs" }], docUrl, files: sideEffect }).sentinels) !== "[]") fail("a classic script is no sentinel (must remain allowed)");
+if (!reachableModules({ scripts: [{ kind: "module", src: "/n0.mjs" }], docUrl, files: big }).sentinels.includes(SENTINEL_TRUNCATED)) fail("a depth cap that truncates the walk leaves a sentinel");
+if (!reachableModules({ scripts: [{ kind: "module", src: "/w.mjs" }], docUrl, files: wide }).sentinels.includes(SENTINEL_TRUNCATED)) fail("a module cap that truncates the walk leaves a sentinel");
+if (!reachableModules({ scripts: [], docUrl, files, importMap: true }).sentinels.includes(SENTINEL_IMPORTMAP)) fail("an import map leaves a sentinel");
+// Linear: the old pattern was cubic on this input; a tokenizer finishes (the suite's watchdog is the guard).
+if (staticImports("import" + " ".repeat(20000) + "x").length !== 0) fail("pathological whitespace input");
+if (staticImports("import ".repeat(20000)).length !== 0) fail("pathological repeated import input");
+JS
+node "$work/imports.mjs" "$here" >"$work/imports.out" 2>&1 && ok "module graph walker: bare, foreign, missing, dynamic and commented imports ignored; forms, caps and cycles" || { cat "$work/imports.out"; bad "module graph walker"; }
+
+# modules: a slash-star in a string does not hide an import; a JSON module and a truncating chain leave sentinels
+bundle_copy rt-modules mod-str
+printf 'document.title = "Rows of image/* uploads"; import { ROWS } from "./data.mjs"; /** c */\n' >"$work/b-mod-str/main.mjs"
+sed -i.bak 's#<script type="module" src="./data.mjs"></script>#<script type="module" src="./main.mjs"></script>#' "$work/b-mod-str/page.html"; rm -f "$work/b-mod-str/page.html.bak"
+python3 -I -c '
+import json, sys
+p = sys.argv[1] + "/bundle.json"; m = json.load(open(p)); m["files"].append("main.mjs"); json.dump(m, open(p, "w"))' "$work/b-mod-str"
+bprobe mod-str "an import after a string holding a slash-star is still followed: ROWS is listed" \
+  "rc == 0 and 'ROWS' in raw['data_unreachable']"
+bundle_copy rt-modules mod-json
+printf 'import ROWS from "./rows.json" with { type: "json" };\ndocument.getElementById("q").textContent = `json ${ROWS.length}`;\n' >"$work/b-mod-json/quiet.mjs"
+printf '[1,2]' >"$work/b-mod-json/rows.json"
+python3 -I -c '
+import json, sys
+p = sys.argv[1] + "/bundle.json"; m = json.load(open(p)); m["files"].append("rows.json"); json.dump(m, open(p, "w"))' "$work/b-mod-json"
+"$here/artifact-extract" "$work/b-mod-json" --out "$work/u-modjson.json" --raw "$work/r-modjson.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "a JSON module import leaves a sentinel in data_unreachable and exit 3" chk expr "$work/r-modjson.json" "'module:/rows.json' in raw['data_unreachable'] and t('json 2') is not None" "$rc"
+check "a JSON module import: coverage incomplete (exit 3)" test "$rc" = 3
+rm -rf "$work/b-chain"; mkdir "$work/b-chain"
+for i in $(seq 0 16); do printf 'import "./m%s.mjs";\n' $((i + 1)) >"$work/b-chain/m$i.mjs"; done
+printf 'export const ROWS = [1];\n' >"$work/b-chain/m17.mjs"
+printf '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Chain</title></head><body><main aria-label="Chain"><h1>Chain</h1><p>One</p><p>Two</p></main><script type="module" src="./m0.mjs"></script></body></html>' >"$work/b-chain/page.html"
+python3 -I -c '
+import json, sys
+files = ["page.html"] + ["m%d.mjs" % i for i in range(18)]
+json.dump({"entry": "page.html", "files": files}, open(sys.argv[1] + "/bundle.json", "w"))' "$work/b-chain"
+collect "$work/b-chain" "$work/b-chain.json"; rc=$?
+check "an 18-module chain is cut by the depth cap: a truncation sentinel, ROWS never named" chk expr "$work/b-chain.json" "rc == 0 and 'module:truncated-at-cap' in raw['data_unreachable'] and 'ROWS' not in raw['data_unreachable']" "$rc"
+
+# finite animations: one that only flips visibility holds the round until it ends; one longer than the horizon does not
+probe anim-hidden "a button a finite 400 ms animation reveals is visible, in the inventory and clicked, not capped" \
+  "rc == 0 and raw['render']['settle']['capped'] is False and any(n['role'] == 'button' and n['name'] == 'Later' and n['visible'] for n in nodes) and t('Later was clicked')" --settle-deadline 4000
+probe anim-long "a finite animation longer than the horizon does not hold the settle" \
+  "rc == 0 and raw['render']['settle']['capped'] is False and raw['render']['ready'] is True" --settle-deadline 4000
+
+# a runtime marker that only a click brings in is still a marker: ready is "unknown" (it is true when none is ever seen)
+probe marker-click "a click inserts a dc-import in a replay page: ready unknown, settle not capped" \
+  "rc == 0 and raw['render']['ready'] == 'unknown' and raw['render']['settle']['capped'] is False"
+probe static "a page with no marker anywhere stays ready true (must remain allowed)" \
+  "rc == 0 and raw['render']['ready'] is True"
+
+# the wall clock never decides the explored set: two runs, the second CPU-starved, are identical when max-clicks binds
+ncpu=$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) | head -1)
+collect "$fx/deadline-ties.html" "$work/dt1.json" --max-clicks 20 --timeout 300; rc1=$?
+busy=(); for _ in $(seq 1 $(( (ncpu * 12 + 9) / 10 ))); do ( while :; do :; done ) & busy+=($!); done
+collect "$fx/deadline-ties.html" "$work/dt2.json" --max-clicks 20 --timeout 300; rc2=$?
+kill "${busy[@]}" 2>/dev/null; wait "${busy[@]}" 2>/dev/null
+[ "$rc1" = 0 ] && [ "$rc2" = 0 ] && ok "delegated-click page collects twice (the second under CPU starvation)" || bad "deadline-ties runs exit $rc1 and $rc2"
+check "two runs, one CPU-starved: the normalised raw files are identical" chk same "$work/dt1.json" "$work/dt2.json"
+check "max-clicks binds first: budget entries, no deadline cut" chk expr "$work/dt1.json" "raw['render']['clicks'] == 20 and 'budget' in whys and 'deadline' not in whys and 'deadline_cut' not in raw['render']" 0
+python3 -I "$here/units.py" "$work/dt1.json" --out "$work/dtu1.json" 2>/dev/null; python3 -I "$here/units.py" "$work/dt2.json" --out "$work/dtu2.json" 2>/dev/null
+# the units are identical but for render.settle.rounds, a count paced by the browser's frames
+check "the units of the two runs are identical (settle.rounds, a timing-paced count, aside)" python3 -I -c '
+import json, sys
+a, b = (json.load(open(p)) for p in sys.argv[1:3])
+for d in (a, b): d["render"]["settle"]["rounds"] = 0
+sys.exit(0 if json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True) else 1)' "$work/dtu1.json" "$work/dtu2.json"
+
+# fail closed by construction: every module script is a sentinel, whatever the lexer could read
+bundle_copy rt-base base
+bprobe base "a <base href> page: the raw src and the resolved key are sentinels, and the names are listed" \
+  "rc == 0 and t('base module ran') and {'module:data.mjs', 'module:/src/data.mjs', 'ROWS'} <= set(raw['data_unreachable'])"
+bundle_copy rt-modules mod-quote
+printf '/* " */ import "./data.mjs";\n' >"$work/b-mod-quote/main.mjs"
+sed -i.bak 's#<script type="module" src="./data.mjs"></script>#<script type="module" src="./main.mjs"></script>#' "$work/b-mod-quote/page.html"; rm -f "$work/b-mod-quote/page.html.bak"
+python3 -I -c '
+import json, sys
+p = sys.argv[1] + "/bundle.json"; m = json.load(open(p)); m["files"].append("main.mjs"); json.dump(m, open(p, "w"))' "$work/b-mod-quote"
+bprobe mod-quote "a quote inside a comment before an import: the sentinels are there and the import is followed" \
+  "rc == 0 and {'module:./main.mjs', 'module:/main.mjs', 'module:/data.mjs', 'ROWS'} <= set(raw['data_unreachable'])"
+bundle_copy rt-modules mod-decl
+printf 'function render() {}\nclass Catalog {}\nexport const ROWS = [1];\n' >"$work/b-mod-decl/data.mjs"
+bprobe mod-decl "a module starting with a function and a class declaration: the sentinels and all three names" \
+  "rc == 0 and {'module:./data.mjs', 'module:/data.mjs', 'render', 'Catalog', 'ROWS'} <= set(raw['data_unreachable'])"
+printf '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Inline module</title></head><body><main aria-label="Inline"><h1>Inline module</h1><p>One</p><p>Two</p></main><script type="module">const X = 1;</script><script type="module">const Y = 2;</script></body></html>' >"$work/inline-module.html"
+collect "$work/inline-module.html" "$work/inline-module.json"; rc=$?
+check "inline modules are module:inline#1 and #2, with their names" chk expr "$work/inline-module.json" "rc == 0 and {'module:inline#1', 'module:inline#2', 'X', 'Y'} <= set(raw['data_unreachable'])" "$rc"
+
+# a settle that caps only after a click: the page was ready at first paint, yet the render is "unknown" and capped
+collect "$fx/click-cap.html" "$work/clickcap.json" --settle-deadline 600; rc=$?
+check "a settle that caps after a click: ok, capped, ready unknown (never ready true with capped)" chk expr "$work/clickcap.json" "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is True and raw['render']['ready'] == 'unknown'" "$rc"
+capped_units "$work/clickcap.json" clickcap
+
+# a listed script that throws while it loads fails the render (the "executes" half of the fail-closed rule)
+bundle_copy rt-react react-throws
+printf 'throw new Error("runtime boom at load");\n' >"$work/b-react-throws/project/support.js"
+bprobe react-throws "a listed runtime that throws at load fails the render with its error" \
+  "rc == 1 and raw['render']['status'] == 'failed' and 'runtime boom at load' in raw['render']['reason']"
+
+# blob: and data: URLs are the browser's own: no file of the bundle, no denied request
+collect "$fx/blob-data.html" "$work/blob-data.json"; rc=$?
+check "a blob script runs, a revoked blob does not fail the render, a data: fetch is not blocked" chk expr "$work/blob-data.json" \
+  "rc == 0 and raw['render']['status'] == 'ok' and t('blob script ran') and t('data hello') and t('revoked blob failed') and not any(u.startswith(('data:', 'blob:')) for u in raw['render']['blocked_requests']) and raw['render']['unserved'] == []" "$rc"
+
+# served ES modules: their top-level bindings cannot be read, so they are listed, never silently lost
+bundle_copy rt-modules modules
+bprobe modules "classic const is a global, a served module's top-level names are data_unreachable (a side-effect-only module adds none)" \
+  "rc == 0 and t('classic 1') and t('quiet ran') and raw['globals'].get('X') == 1 and set(raw['data_unreachable']) == {'Hidden', 'ROWS', 'helper', 'inner', 'module:./data.mjs', 'module:/data.mjs', 'module:./quiet.mjs', 'module:/quiet.mjs'}"
+"$here/artifact-extract" "$work/b-modules" --out "$work/u-modules.json" --raw "$work/r-modules.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "served module with top-level names: coverage incomplete (exit 3)" chk units "rc == 3 and cov['complete'] is False" "$work/u-modules.json" "$rc"
+bundle_copy rt-modules modules-quiet
+sed -i.bak '/data.mjs/d' "$work/b-modules-quiet/page.html"; rm -f "$work/b-modules-quiet/page.html.bak"
+# Deliberate: a module cannot be proven free of data, so even a side-effect-only one is a sentinel.
+bprobe modules-quiet "a side-effect-only module still leaves its sentinel: module data cannot be read" \
+  "rc == 0 and t('quiet ran') and set(raw['data_unreachable']) == {'module:./quiet.mjs', 'module:/quiet.mjs'}"
+"$here/artifact-extract" "$work/b-modules-quiet" --out "$work/u-modq.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "any module script makes coverage incomplete (exit 3)" test "$rc" = 3
+bprobe react "a page with classic scripts only has no sentinel (must remain allowed)" "rc == 0 and raw['data_unreachable'] == []"
+
+# the page's own requestIdleCallback is faked by the clock; the settle's is the browser's, from an isolated world
+cat >"$work/idle.mjs" <<'JS'
+import { createRequire } from "node:module";
+import { join, basename } from "node:path";
+const [here, pwdir] = process.argv.slice(2);
+const modules = basename(pwdir) === "node_modules" ? pwdir : join(pwdir, "node_modules");
+const { chromium } = createRequire(join(modules, "noop.js"))(join(modules, "playwright"));
+const { isolatedRound } = await import(`${here}/page-support.mjs`);
+const browser = await chromium.launch({ headless: true });
+let code = 1;
+try {
+  const context = await browser.newContext();
+  await context.clock.install({ time: new Date("2024-01-01T00:00:00.000Z") });
+  const page = await context.newPage();
+  await page.setContent("<p>x</p>");
+  const faked = await page.evaluate("!/\\[native code\\]/.test(String(window.requestIdleCallback))");
+  const fired = await isolatedRound(page, 5000);
+  console.log(JSON.stringify({ faked, fired }));
+  code = faked && fired === true ? 0 : 1;
+} finally {
+  await browser.close();
+}
+process.exit(code);
+JS
+node "$work/idle.mjs" "$here" "${PLAYWRIGHT_DIR:-$PWD/node_modules}" >"$work/idle.out" 2>&1 \
+  && ok "isolated-world frame and requestIdleCallback fire with the page clock installed (the page's own is faked)" \
+  || { cat "$work/idle.out"; bad "isolated-world frame and requestIdleCallback fire with the page clock installed"; }
+
 # 7. recorded goldens: the collector is deterministic
 for name in static js-tabs static.repin; do
   check "$name has no visible nameless form (its role differs between Chromium versions)" chk namedforms "$work/$name.json"
+  check "$name matches golden" chk golden "$work/$name.json" "$fx/$name.raw.json" "${UPDATE_GOLDEN:-0}"
+done
+
+# the six probe fixtures with recorded goldens: units.test.sh reads them, so they must not go stale
+for name in custom-controls delegation filter-apply shadow shared-panel shift; do
   check "$name matches golden" chk golden "$work/$name.json" "$fx/$name.raw.json" "${UPDATE_GOLDEN:-0}"
 done
 

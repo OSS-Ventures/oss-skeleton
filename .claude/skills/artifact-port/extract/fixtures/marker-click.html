@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Click inserts a runtime element</title></head>
+<body><main aria-label="Page"><h1>Static until clicked</h1><p>No runtime marker at first paint</p><p>A click inserts one</p>
+<button type="button" id="go" aria-expanded="false">Load part</button></main>
+<script>document.getElementById("go").addEventListener("click", () => { document.querySelector("main").append(document.createElement("dc-import")); });</script></body></html>

@@ -1,0 +1,5 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Finite animation hides a button</title>
+<style>@keyframes show{from{visibility:hidden}to{visibility:visible}}.late{animation:show 400ms steps(1,end) forwards}</style></head>
+<body><main aria-label="Page"><h1>Button appears after 400 ms</h1><p>No geometry moves meanwhile</p><p>Only visibility changes</p>
+<button type="button" class="late" aria-expanded="false" id="b">Later</button><p id="r" hidden>Later was clicked</p></main>
+<script>document.getElementById("b").addEventListener("click", () => { document.getElementById("r").hidden = false; });</script></body></html>
