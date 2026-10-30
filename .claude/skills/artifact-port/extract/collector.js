@@ -381,10 +381,34 @@
     return { scripts, moduleNames, windowNames, importmap };
   };
 
+  // Positive readiness: what a runtime leaves behind when it has NOT finished rendering.
+  // `holes` are {{...}} placeholders in text nodes and attribute values; `unresolved` are
+  // sc-if, x-dc and dc-import elements still present (a runtime replaces them). Walks the
+  // document and open shadow roots, script, style, template and noscript excluded, visible
+  // or not. Read-only.
+  const readiness = () => {
+    const HOLE = /\{\{[\s\S]*?\}\}/g;
+    const RUNTIME_TAGS = new Set(["sc-if", "x-dc", "dc-import"]);
+    let holes = 0;
+    let unresolved = 0;
+    const stack = [document.documentElement];
+    while (stack.length) {
+      const node = stack.pop();
+      if (node.nodeType === 3) { holes += (node.nodeValue.match(HOLE) || []).length; continue; }
+      if (node.nodeType !== 1 || SKIPPED_TAGS.has(node.localName)) continue;
+      if (RUNTIME_TAGS.has(node.localName)) unresolved += 1;
+      for (const attr of node.attributes) holes += (attr.value.match(HOLE) || []).length;
+      if (node.shadowRoot) stack.push(...node.shadowRoot.childNodes);
+      stack.push(...node.childNodes);
+    }
+    return { holes, unresolved };
+  };
+
   // ------------------------------------------------------------------- ops
   switch (arg.op) {
     case "snapshot": return snapshot();
     case "scripts": return readScripts();
+    case "readiness": return readiness();
     case "modulenames": return arg.sources.flatMap(topLevelNames);
     case "globals": return readGlobals(arg.names);
     case "html": return document.documentElement.outerHTML;

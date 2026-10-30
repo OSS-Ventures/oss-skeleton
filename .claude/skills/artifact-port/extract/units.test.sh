@@ -547,6 +547,20 @@ jqe "deadline_cut: the note says the result is not reproducible and blocks compl
 mini "$TMP/dc2.raw" "[$(btn 1 Go 10)]" '.render.deadline_cut = false | .unexplored = []'
 expect_rc "deadline_cut false stays complete (must remain allowed)" 0 units "$TMP/dc2.raw" --out "$TMP/dc2.json"
 jqe "no deadline note when not cut" "$TMP/dc2.json" '.coverage.notes == []'
+# navigations, first_page_errors and readiness: optional, validated when present
+refuses navigations-unsorted '.render.navigations = ["https://artifact.invalid/b","https://artifact.invalid/a"]' navigations
+refuses navigations-not-list '.render.navigations = "x"' navigations
+accepts navigations-sorted '.render.navigations = ["https://artifact.invalid/a","https://artifact.invalid/b"]'
+refuses first-errors-unsorted '.render.first_page_errors = ["b","a"]' first_page_errors
+refuses first-errors-number '.render.first_page_errors = [1]' first_page_errors
+accepts first-errors-sorted '.render.first_page_errors = ["a","b"]'
+refuses readiness-not-object '.render.readiness = 1' readiness
+refuses readiness-negative '.render.readiness = {"pages":1,"holes":-1,"unresolved":0}' holes
+refuses readiness-missing-key '.render.readiness = {"pages":1,"holes":0}' unresolved
+refuses ready-true-with-holes '.render.readiness = {"pages":1,"holes":2,"unresolved":0}' readiness
+refuses ready-true-with-unresolved '.render.readiness = {"pages":1,"holes":0,"unresolved":1}' readiness
+accepts ready-true-zero-counts '.render.readiness = {"pages":3,"holes":0,"unresolved":0}'
+accepts ready-unknown-with-holes '.render.ready = "unknown" | .render.readiness = {"pages":1,"holes":2,"unresolved":1}'
 mini "$TMP/ready-ok.raw" "[]"
 expect_rc "ready true and nothing unserved stays complete" 0 units "$TMP/ready-ok.raw" --out "$TMP/ready-ok.json"
 jqe "no note when ready true" "$TMP/ready-ok.json" '.coverage.notes == []'
