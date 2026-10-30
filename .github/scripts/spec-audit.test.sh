@@ -523,13 +523,14 @@ check "an unreadable body is a usage error" eq "$RC" 2
 echo "spec-audit --session: every draft of a session, as one graph"
 SES=$TMP/session; OPUS='Expected minimum reviewer tier: Opus — a seam others read'
 SONNET='Expected minimum reviewer tier: Sonnet — mechanical'
-# sbody <id> <owns> <reads> <creates> <blocked by> [tier line]: a session body, in $SES/<id>.md.
+SIZE='Expected size: ~60 implement minutes, ~300 production lines'
+# sbody <id> <owns> <reads> <creates> <blocked by> [tier line]: a session body, in $SES/<id>.md, carrying $SIZEL.
 sbody() {
     mkdir -p "$SES"
-    printf '## Brief\n\n%s\n\n### Owns\n%s\n\n### Reads\n%s\n\n### Creates\n%s\n\n### Blocked by\n%s\n' \
-        "${6-$SONNET}" "$2" "$3" "$4" "${5:-- none}" > "$SES/$1.md"
+    printf '## Brief\n\n%s\n%s\n\n### Owns\n%s\n\n### Reads\n%s\n\n### Creates\n%s\n\n### Blocked by\n%s\n' \
+        "${6-$SONNET}" "${SIZEL-$SIZE}" "$2" "$3" "$4" "${5:-- none}" > "$SES/$1.md"
 }
-ebody() { mkdir -p "$SES"; printf '## Plan\n\n%s\n\n## Tasks\n' "${2-$OPUS}" > "$SES/$1.md"; }  # <id> [tier line]
+ebody() { mkdir -p "$SES"; printf '## Plan\n\n%s\n%s\n\n## Tasks\n' "${2-$OPUS}" "${SIZEL-$SIZE}" > "$SES/$1.md"; }  # <id> [tier line]
 manifest() { mkdir -p "$SES"; printf '# id kind epic body\n' > "$SES/m.txt"; printf '%s\n' "$@" >> "$SES/m.txt"; }
 srun() { OUT=$(cd "$REPO" && "$AUDIT" --session "$SES/m.txt" "$@" 2>&1); RC=$?; }
 
@@ -607,6 +608,91 @@ ebody e "$SONNET"; sbody t '- src/old.py' '' '' ''
 manifest 'e epic - e.md' 't lot e t.md'; srun
 check "an epic whose tier is not Opus is refused" has "e: tier-malformed: .*Opus"
 
+echo "spec-audit --session: the expected size line and the delivery limits"
+# szrun <size line>: one standalone issue owning src/old.py, carrying that size line (none when empty).
+szrun() { SIZEL=$1 sbody z '- src/old.py' '' '' ''; manifest 'z standalone - z.md'; srun; }
+repo; put src/old.py x; commit; rm -rf "$SES"
+szrun ''
+check "a change issue with no size line is size-missing" has "z: size-missing: "
+check "…and is refused" refused
+szrun "$SIZE"
+check "a change issue with a sound size line passes (must remain allowed)" eq "$RC" 0
+check "…with no size warning" lacks "warning \(unit\|step\)-"
+printf '## Questions\n1. Which rate? — the owner\n' > "$SES/dec.md"
+manifest 'dec decision - dec.md'; srun
+check "a decision issue with no size line is not size-missing (must remain allowed)" lacks "size-missing"
+szrun 'Expected size: ~60 implement minutes'
+check "a malformed size line is size-malformed" has "z: size-malformed: "
+szrun $'```\n'"$SIZE"$'\n```'
+check "a size line only inside a fenced block counts as missing" has "z: size-missing: "
+szrun 'Expected size: ~20 implement minutes, ~120 production lines'
+check "20 minutes is a unit-below-floor warning" has "z: warning unit-below-floor: "
+check "…which never refuses" eq "$RC" 0
+SIZEL='Expected size: ~15 implement minutes, ~100 production lines' sbody z '- src/old.py' '' '' ''
+printf '\n## Reproduction\n\nrun x\n' >> "$SES/z.md"; manifest 'z standalone - z.md'; srun
+check "a 15-minute issue carrying a Reproduction has no floor warning (must remain allowed)" lacks "unit-below-floor"
+SIZEL='Expected size: ~15 implement minutes, ~100 production lines' sbody z '- src/s.py' '' '- src/s.py' ''
+manifest 'z standalone - z.md'; srun
+check "a 15-minute issue that merely creates files, with no issue blocked by it, is not a seam: floor warning" has "z: warning unit-below-floor: "
+SIZEL='Expected size: ~15 implement minutes, ~100 production lines' sbody z '- src/s.py' '' '- src/s.py' ''
+sbody user '- src/old.py' '- src/s.py' '' '- LOT-z'
+manifest 'z standalone - z.md' 'user standalone - user.md'; srun
+check "…while the same 15-minute issue another issue is blocked by is a seam: no floor warning (must remain allowed)" lacks "z: warning unit-below-floor"
+SIZEL='Expected size: ~15 implement minutes, ~100 production lines' ebody e
+SIZEL='Expected size: ~15 implement minutes, ~100 production lines' sbody l1 '- src/s.py' '' '- src/s.py' ''
+SIZEL='Expected size: ~15 implement minutes, ~100 production lines' sbody l2 '- src/t.py' '- src/s.py' '' '- LOT-l1'
+manifest 'e epic - e.md' 'l1 lot e l1.md' 'l2 lot e l2.md'; srun
+check "an epic whose only edge is between its own lots is no seam: floor warning" has "e: warning unit-below-floor: "
+SIZEL='Expected size: ~15 implement minutes, ~100 production lines' ebody e
+SIZEL='Expected size: ~15 implement minutes, ~100 production lines' sbody l1 '- src/s.py' '' '- src/s.py' ''
+sbody user '- src/old.py' '- src/s.py' '' '- LOT-l1'
+manifest 'e epic - e.md' 'l1 lot e l1.md' 'user standalone - user.md'; srun
+check "an issue blocked by a lot makes that lot's epic a seam too: no floor warning on the epic (must remain allowed)" lacks "e: warning unit-below-floor"
+szrun 'Expected size: ~60 implement minutes, ~1200 production lines'
+check "1200 production lines is a unit-above-ceiling warning (default 1000)" has "z: warning unit-above-ceiling: "
+szrun 'Expected size: ~60 implement minutes, ~800 production lines'
+check "800 production lines raises nothing against the default (must remain allowed)" lacks "unit-above-ceiling"
+szrun 'Expected size: ~100 implement minutes, ~300 production lines'
+check "a 100-minute unit is a step-above-ceiling warning" has "z: warning step-above-ceiling: "
+SIZEL='Expected size: ~60 implement minutes, ~500 production lines' sbody z '- .github/x.py' '' '' ''
+manifest 'z standalone - z.md'; srun
+check "500 lines owning a risk path is a unit-above-ceiling warning (default 400)" has "z: warning unit-above-ceiling: .*risk"
+SIZEL='Expected size: ~60 implement minutes, ~380 production lines' sbody z '- .github/x.py' '' '' ''
+srun
+check "380 lines owning a risk path stays under the risk ceiling (must remain allowed)" lacks "unit-above-ceiling"
+repo; put src/old.py x; put .github/agent-migrations $'db/migrate/ width=3 suffix=.sql'; commit; rm -rf "$SES"
+SIZEL='Expected size: ~60 implement minutes, ~500 production lines' sbody z '- db/migrate/001_a.sql' '' '- db/migrate/001_a.sql' ''
+manifest 'z standalone - z.md'; srun
+check "a migration directory is a risk path too" has "z: warning unit-above-ceiling: .*risk"
+repo; put src/old.py x; put .skeleton/project.json '{"version": 3, "delivery": {"max_production_lines": 700}}'; commit; rm -rf "$SES"
+szrun 'Expected size: ~60 implement minutes, ~800 production lines'
+check "a project setting 700 lines flags an 800-line unit" has "z: warning unit-above-ceiling: "
+szrun 'Expected size: ~60 implement minutes, ~650 production lines'
+check "…and passes a 650-line unit (must remain allowed)" lacks "unit-above-ceiling"
+repo; put src/old.py x; put .skeleton/project.json '{"version": 3, "delivery": {"max_production_lines": 5}}'; commit; rm -rf "$SES"
+szrun 'Expected size: ~60 implement minutes, ~800 production lines'
+check "an invalid delivery block is one warning naming it" eq "$(grep -c 'warning delivery-limits-invalid' <<<"$OUT" | tr -d ' ')" 1
+check "…and the default ceilings apply (800 lines passes, no refusal)" eq "$RC" 0
+check "…naming the file at the commit and the rule, not a temp path, uncut" has "warning delivery-limits-invalid: .skeleton/project.json at [A-Za-z0-9]*: delivery.max_production_lines: 5 is outside 50..2000; the default"
+check "…and no temp directory leaks into it" lacks "/var/folders\|/tmp/"
+repo; put src/old.py x; put .skeleton/project.json $'{"version": 3,\n "delivery": {"max_production_lines": 700,}}'; commit; rm -rf "$SES"
+szrun 'Expected size: ~60 implement minutes, ~800 production lines'
+check "a project.json that does not parse keeps the line number pointer, under the file's name at the commit" has "warning delivery-limits-invalid: .skeleton/project.json at [A-Za-z0-9]*:2: invalid JSON"
+check "…and still no refusal (must remain allowed)" eq "$RC" 0
+repo; put src/old.py x; put .skeleton/project.json '{"version": 3}'; commit; rm -rf "$SES"
+szrun 'Expected size: ~60 implement minutes, ~800 production lines'
+check "a project without a delivery block uses the defaults (must remain allowed)" lacks "warning \(unit\|step\|delivery\)"
+repo; put src/old.py x; commit; rm -rf "$SES"
+ebody e 'Expected minimum reviewer tier: Opus — x'; SIZEL='Expected size: ~60 implement minutes, ~1500 production lines' ebody e
+sbody l1 '- src/old.py' '' '' ''
+manifest 'e epic - e.md' 'l1 lot e l1.md'; srun
+check "an epic's size line is the unit total: 1500 lines flags the epic" has "e: warning unit-above-ceiling: "
+SIZEL='Expected size: ~200 implement minutes, ~1500 production lines' ebody e
+srun
+check "…and its total minutes are no step: no step-above-ceiling on the epic (must remain allowed)" lacks "e: warning step-above-ceiling"
+SIZEL='' sbody l1 '- src/old.py' '' '' ''; srun
+check "a lot with no size line is size-missing too" has "l1: size-missing: "
+
 echo "spec-audit --session: the filed graph, after the issues exist"
 sbody seam '- src/shared.py' '' '- src/shared.py' ''
 sbody user '- src/old.py' '- src/shared.py' '' '- #11'
@@ -647,7 +733,7 @@ check "…and warns at three owners" has "warning hot-file: .*3 issues"
 rm -rf "$SES"; ebody e
 sbody s '- src/shared.py' '' '- src/shared.py' ''
 sbody m '- src/old.py' '- src/shared.py' '' '- LOT-s'
-printf '## Plan\n\n%s\n\n## Tasks\n\n### Blocked by\n- LOT-s\n' "$OPUS" > "$SES/e.md"
+printf '## Plan\n\n%s\n%s\n\n## Tasks\n\n### Blocked by\n- LOT-s\n' "$OPUS" "$SIZE" > "$SES/e.md"
 manifest 's standalone - s.md' 'e epic - e.md' 'm lot e m.md'; srun
 check "an epic blocked by the issue its lots read from passes: the edge is a seam" eq "$RC" 0
 check "…and the seam ships first" has "session order: s, e"

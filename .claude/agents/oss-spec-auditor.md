@@ -63,12 +63,21 @@ marked as such.
 ## Seams and ownership
 
 - **Delivery units.** Every epic says which lot would leave the default branch invalid or
-  behaviourally incomplete if merged alone, in a way that cannot be made inert; an epic whose lots
-  could each merge alone is a gap, as several standalone issues. A seam several units read ships
-  first, as one standalone issue. Check the whole session: every epic and issue of the run.
-- **The size floor.** A standalone unit under about 150 expected changed lines, tests included, that
-  is not grouped with the session's other small units in its area is a gap; a shared seam other
-  units are blocked by is exempt (`docs/lots.md` § Delivery units).
+  behaviourally incomplete if merged alone, in a way that cannot be made inert, or is a grouping
+  epic whose grouped standalone issue would exceed the per-step ceiling; an epic whose lots could
+  each merge alone, under that ceiling, is a gap, as one grouped standalone issue. A seam several
+  units read ships first, as one standalone issue.
+  Check the whole session: every epic and issue of the run.
+- **The size floor.** A unit carries at least about 45 estimated implement minutes (a project sets
+  it in the `delivery` block of `.skeleton/project.json`; under it is the warning
+  `unit-below-floor`, never a refusal, and the fix is to group, never to re-estimate); one under it
+  that is not grouped with the session's other small units in its area is a gap. A shared seam other
+  units are blocked by and an issue carrying `## Reproduction` are exempt (`docs/lots.md`
+  § Delivery units). A unit over the project's ceiling (default 1000 production lines or 90
+  implement minutes per step, 400 lines on `.github/`, `terraform/`, `.githooks/`, `.claude/hooks/` or a
+  migration directory) that is not split as the ceiling asks (minutes: an epic or two units; lines: two
+  units) is a gap, so is an issue with an open `## Questions` folded into a ready unit, and a
+  body without its `Expected size` line.
 - **Hot files.** A file three or more standalone issues or lots own without creating it is in the
   plan's table with a split suggested, or the reason there is none; one missing from the table is
   a gap. Two lots of one epic owning one file is always a gap.

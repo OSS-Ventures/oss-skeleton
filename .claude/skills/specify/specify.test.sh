@@ -253,9 +253,11 @@ check "docs/standards.md owns the rule: the higher of the line and the diff's ti
     grep -q 'the higher of the line and the tier the real diff earns' <<<"$(flat "$ROOT/docs/standards.md")"
 
 echo "specify: delivery units, the session audit and the order of the labels"
-RULE='Use an epic only when merging any of its lots alone would leave the default branch invalid or behaviourally incomplete in a way that cannot be made inert; a dependency or a preferred order alone gives standalone units.'
+RULE='Use an epic only when merging any of its lots alone would leave the default branch invalid or behaviourally incomplete in a way that cannot be made inert, or to group independent tasks whose grouped standalone issue would exceed the per-step ceiling'
 for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$ROOT/docs/lots.md"; do
     check "${f#"$ROOT"/} states the operational definition of an epic" grep -qF "$RULE" <<<"$(flat "$f")"
+    check "${f#"$ROOT"/} still says a dependency or a preferred order alone gives standalone units" \
+        grep -qF 'a dependency or a preferred order alone gives standalone units' <<<"$(flat "$f")"
 done
 check "docs/agent-loop.md states it too" grep -qF 'and an epic only when merging any of its lots alone would leave the default branch invalid or behaviourally incomplete in a way that cannot be made inert' <<<"$(flat "$LOOP")"
 check "docs/agent-loop.md no longer says a multi-PR plan is an epic" \
@@ -320,7 +322,7 @@ out=$(keyword_field_check "$REWRITTEN")
 check "…while the skeleton's own § Project without the keyword still fails (must remain refused)" bash -c 'grep -q "^  FAIL" <<<"$1"' _ "$out"
 
 echo "specify: the size floor mirrors docs/lots.md § Delivery units"
-FLOOR='about 150 expected changed lines'
+FLOOR='at least about 45 estimated implement minutes'
 for f in "$SKILL" "$AGENTS/oss-spec-planner.md" "$AGENTS/oss-spec-auditor.md" "$AGENTS/oss-spec-filed-auditor.md"; do
     check "$(basename "$f") carries the phrase: $FLOOR" bash -c 'tr -s " \n" " " < "$1" | grep -qF "$2"' _ "$f" "$FLOOR"
     check "$(basename "$f") points at docs/lots.md § Delivery units" \
