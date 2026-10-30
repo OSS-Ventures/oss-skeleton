@@ -83,7 +83,8 @@ function buildRaw({ seam, opts, versions, status, reason, parts }) {
     ...(reason ? { reason } : {}),
     origin: ORIGIN, mode: "render", served: [], unserved: [], ready: "unknown",
     settle: { rounds: 0, deadline_ms: opts.settleDeadline, capped: false },
-    console_errors: [], blocked_requests: [], dialogs: [], popups: [], downloads: [],
+    console_errors: [], first_page_errors: [], navigations: [], blocked_requests: [],
+    readiness: { pages: 0, holes: 0, unresolved: 0 }, dialogs: [], popups: [], downloads: [],
     determinism: {
       clock: `playwright clock installed at ${FIXED_INSTANT}, then running in real time`,
       random_seed: RANDOM_SEED, timezone: "UTC", locale: "en-US", reduced_motion: true,
@@ -216,29 +217,16 @@ function failureReason(state, nodes, rec) {
   return null;
 }
 
-// The ONE place readiness is decided. With a framework-runtime marker (a dc-import,
-// x-dc or sc-if element, or a script named support.js: the Design runtime) it is
-// "unknown": idle is not hydration. With no marker, `true` means only "settled by the
-// counted loop" (a single-file artifact stays complete): NOT proof of hydration. Gaps it
-// does not close are named in SCHEMA.md (a mount driven by an interval, a timer due after
-// 5 s, delays counted in frames, a Design runtime loaded under another name once its
-// <dc-import> is replaced). It is "unknown" whenever any settle capped. The positive
-// check for the Design runtime is fixed from the acceptance run on the real bundle
-// (issue 235); this is the function that will change then.
-const RUNTIME_MARKER_EXPR = `(() => {
-  if (document.querySelector("dc-import, x-dc, sc-if")) return true;
-  return Array.from(document.scripts).some((s) => {
-    try { return Boolean(s.src) && new URL(s.src).pathname.split("/").pop() === "support.js"; } catch (e) { return false; }
-  });
-})()`;
-
-// The marker test, run on the first page and (session.mjs) on every page after each click:
-// a click may insert a dc-import or load support.js in a replay page that is then closed.
-const hasRuntimeMarker = (page) => page.evaluate(RUNTIME_MARKER_EXPR).catch(() => true);
-
-async function readiness(page, rec) {
-  if (rec.settle.capped || rec.markerSeen) return "unknown";
-  return (await hasRuntimeMarker(page)) ? "unknown" : true;
+// The ONE place readiness is decided, and it is positive: `true` only when no settle capped,
+// every explored page was checked (the first page and each page after every click) and none
+// showed what an unfinished runtime leaves behind: a {{...}} hole in a text or an attribute,
+// an sc-if or x-dc element, a dc-import element (the runtime replaces them). A page with no
+// runtime markers and no holes is ready: `true` still means "settled by the counted loop and
+// nothing unrendered seen", not proof of hydration; the gaps are named in SCHEMA.md.
+function readiness(rec) {
+  const r = rec.readiness;
+  const clean = !rec.settle.capped && !r.unchecked && r.pages >= 1 && r.holes === 0 && r.unresolved === 0;
+  return clean ? true : "unknown";
 }
 
 const scriptEntries = (scripts) => scripts.map((s) => ({
@@ -304,12 +292,13 @@ async function work(opts, playwright) {
   const browser = await launch(playwright);
   if (!browser) return EXIT.MISSING;
   const versions = { playwright: playwright.version, chromium: browser.version() };
-  const session = createSession({ browser, opts, snapshot, observeMarker: hasRuntimeMarker });
+  const session = createSession({ browser, opts, snapshot });
   const softDeadline = started + opts.timeout * 1000 * SOFT_DEADLINE_SHARE;
   try {
     const { first, nodes, domUnchanged, docClick, reason: firstReason } = await renderFirst(session);
     const { rec } = session;
     let parts = { render: { dom_unchanged: domUnchanged, document_click_listeners: docClick }, body: { nodes: [] } };
+    if (!firstReason) await session.checkReadiness(first.page);
     if (firstReason) {
       const registry = createRegistry();
       registry.initial(nodes);
@@ -318,7 +307,7 @@ async function work(opts, playwright) {
       parts = await explorePage({ session, first, nodes, opts, softDeadline, docClick, domUnchanged });
     }
     // Decided after the exploration: a click's settle may cap later than the first one.
-    const ready = firstReason ? "unknown" : await readiness(first.page, rec);
+    const ready = firstReason ? "unknown" : readiness(rec);
     await first.close();
     const reason = firstReason ?? sessionFailure(rec);
     const raw = buildRaw({ seam, opts, versions, status: reason ? "failed" : "ok", reason, parts });
@@ -327,6 +316,8 @@ async function work(opts, playwright) {
       served: [...rec.served].sort(), unserved: [...rec.unserved].sort(),
       ready: reason ? "unknown" : ready, settle: { ...rec.settle },
       console_errors: Array.from(rec.errors).sort(), blocked_requests: Array.from(rec.blocked).sort(),
+      first_page_errors: Array.from(rec.firstErrors).sort(), navigations: Array.from(rec.navigations).sort(),
+      readiness: { pages: rec.readiness.pages, holes: rec.readiness.holes, unresolved: rec.readiness.unresolved },
       dialogs: rec.dialogs, popups: rec.popups, downloads: rec.downloads,
     };
     writeRaw(opts.out, { ...raw, render });

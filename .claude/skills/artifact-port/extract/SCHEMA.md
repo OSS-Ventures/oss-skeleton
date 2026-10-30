@@ -142,8 +142,11 @@ A manifest key is the percent-encoded POSIX path with a leading `/`. A request i
 served only when its parsed origin is exactly `https://artifact.invalid` and its
 WHATWG-normalised pathname is an exact key (query and fragment ignored); any other
 path of that origin is answered 404 and listed in `render.unserved`; every other
-request is aborted and listed in `render.blocked_requests`. `favicon.ico` is the one
-404 that is not listed.
+request is aborted and listed in `render.blocked_requests`, except a main-frame
+navigation to any other URL: it is refused and listed in `render.navigations` (a sorted
+list of URLs, optional), never in `blocked_requests`; its control stays `external-link`
+and the navigation does not block coverage. `favicon.ico` is the one 404 that is not
+listed.
 
 - `source.sha256` stays the entry file's hash. `source.bundle.sha256` is the sha256
   of the concatenation, over the keys sorted by code point, of `key`, a NUL byte, the file's sha256 (64 lowercase hex characters) and a newline (`\n`), UTF-8; `rawcheck.py` recomputes it from `source.bundle.files` and refuses a mismatch; extraction identity is
@@ -153,15 +156,21 @@ request is aborted and listed in `render.blocked_requests`. `favicon.ico` is the
   keeps only denied requests.
 - `render.mode` is `render` (JavaScript on, the default) or, in the template
   issue, `template`.
-- `render.ready` is `"unknown"` whenever the document carries a known framework-runtime
-  marker or any settle capped, and adds a `coverage.notes` entry: it is never evidence
-  of hydration. With no marker, `ready: true` means only "settled by the counted loop",
-  not proof of hydration (a single-file artifact stays complete). Named gaps: a mount
-  driven by an interval, a timer due after 5 s, delays counted in frames, and a Design
-  runtime loaded under another name once its `<dc-import>` is replaced. The positive
-  check for the Design runtime is fixed from the acceptance run on the real bundle. The
-  marker is looked for on the first page and on every explored page after each click: a
-  marker seen on any of them makes `ready` `"unknown"`.
+- `render.ready` is `true` only when no settle capped, every explored page (the first page
+  and each page after every click's settle) was checked, and none showed what an unfinished
+  runtime leaves behind, counted by a read-only walk of the document and its open shadow
+  roots (script, style, template and noscript skipped, visible or not): **holes**, `{{...}}`
+  placeholders in text nodes or attribute values, and **unresolved** elements, `sc-if`,
+  `x-dc` and `dc-import` tags still present (a runtime replaces them). Otherwise, and when a
+  page could not be checked, it is `"unknown"` and `coverage.notes` says so. A page with no
+  runtime markers and no holes stays `true` (a single file stays complete): `true` means
+  "settled by the counted loop and nothing unrendered seen", not proof of hydration. Named
+  gaps: a mount driven by an interval, a timer due after 5 s, delays counted in frames.
+  `render.readiness` is `{pages, holes, unresolved}` (optional integers >= 0): `pages` is
+  how many pages were checked, `holes` and `unresolved` are the **maximum over those pages**
+  (the worst one), not a sum; `rawcheck.py` refuses `ready: true` with a non-zero count.
+  `render.first_page_errors` (optional, sorted strings) is the console errors of the first
+  page only, the captured frame; `console_errors` pools it with every replay page.
   `render.settle` is `{rounds, deadline_ms,
   capped}`: `capped: true` means a settle hit its Node-side deadline. A capped page
   with visible content is a render `ok` captured as it stood: `ready` is `"unknown"`,
@@ -202,7 +211,8 @@ request is aborted and listed in `render.blocked_requests`. `favicon.ico` is the
   bundle or fails to load fails the render (exit 1, the reason names the path); any
   other unserved path makes coverage incomplete (exit 3).
 - `rawcheck.py` fails closed: an unknown `mode` or `ready`, `settle` out of bounds
-  or `capped` with `ready: true`, a duplicate canonical key, a `files` entry with a
+  or `capped` with `ready: true`, an unsorted `navigations` or `first_page_errors`, a bad
+  `readiness`, a duplicate canonical key, a `files` entry with a
   bad hash or length, a `served` key not in `bundle.files`, and a missing `bundle`
   are all refused (exit 2). A `/0` raw file without `source.bundle` is refused: the
   goldens regenerate.

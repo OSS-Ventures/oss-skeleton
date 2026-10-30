@@ -124,8 +124,14 @@
     "dom_unchanged": true,
     "downloads": [],
     "mode": "render",
+    "navigations": [],
     "origin": "https://artifact.invalid",
     "popups": [],
+    "readiness": {
+      "holes": 0,
+      "pages": 7,
+      "unresolved": 0
+    },
     "ready": true,
     "served": [
       "/artifact.html"

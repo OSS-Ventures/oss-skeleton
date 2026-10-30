@@ -151,6 +151,7 @@ def norm(raw):
     # Chromium words a blocked request's console error differently between versions
     # and platforms; what was blocked is pinned by render.blocked_requests instead.
     r.pop("console_errors", None)
+    r.pop("first_page_errors", None)
     out = dict(raw); out["render"] = r
     out["nodes"] = [{k: v for k, v in n.items() if k != "bbox"} for n in raw["nodes"]]
     return json.dumps(out, indent=2, sort_keys=True) + "\n"
@@ -799,6 +800,29 @@ printf '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Inline
 collect "$work/inline-module.html" "$work/inline-module.json"; rc=$?
 check "inline modules are module:inline#1 and #2, with their names" chk expr "$work/inline-module.json" "rc == 0 and {'module:inline#1', 'module:inline#2', 'X', 'Y'} <= set(raw['data_unreachable'])" "$rc"
 
+# navigations are not blocked requests: an out-of-scope board is a navigation target, a missing one is unserved
+probe nav-links "a button navigating to another board: render.navigations, nothing blocked, the missing fetch only unserved" \
+  "rc == 0 and raw['render']['navigations'] == ['https://artifact.invalid/Second.dc.html'] and raw['render']['blocked_requests'] == [] and raw['render']['unserved'] == ['/Missing.dc.html'] and 'external-link' in whys"
+python3 -I "$here/units.py" --check "$work/nav-links.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ok "navigations: the raw file passes the validator" || bad "navigations: validator exit $rc"
+
+# positive readiness: holes left in a text or an attribute, or unresolved runtime elements, are "unknown"
+probe readiness-points "an unbound attribute hole (points=\"{{p}}\") left after load: ready unknown, one hole counted" \
+  "rc == 0 and raw['render']['ready'] == 'unknown' and raw['render']['readiness']['holes'] >= 1 and raw['render']['readiness']['pages'] >= 1"
+probe readiness-fill "holes inserted then filled one task later: ready true (must remain allowed)" \
+  "rc == 0 and raw['render']['ready'] is True and raw['render']['readiness']['holes'] == 0 and raw['render']['readiness']['unresolved'] == 0"
+probe marker-click "a click inserting a dc-import stays unknown, counted as unresolved" \
+  "rc == 0 and raw['render']['ready'] == 'unknown' and raw['render']['readiness']['unresolved'] >= 1"
+bundle_copy rt-react react-replace
+sed -i.bak 's#el.after(holder);#el.replaceWith(holder);#' "$work/b-react-replace/project/support.js"; rm -f "$work/b-react-replace/project/support.js.bak"
+bprobe react-replace "a runtime that REPLACES its dc-import (as the real one does) leaves nothing unresolved: ready true" \
+  "rc == 0 and t('Salle Strasbourg') and raw['render']['ready'] is True and raw['render']['readiness']['unresolved'] == 0"
+check "react-like (the dc-import stays in place): unresolved counted, ready unknown" chk expr "$work/b-react.json" "raw['render']['ready'] == 'unknown' and raw['render']['readiness']['unresolved'] >= 1" 0
+
+# the console errors of the first page only say something about the captured frame
+probe error-after-click "an error logged only after a click is in console_errors, not in first_page_errors" \
+  "rc == 0 and raw['render']['first_page_errors'] == ['early boom'] and 'late boom' in raw['render']['console_errors'] and 'early boom' in raw['render']['console_errors'] and 'late boom' not in raw['render']['first_page_errors']"
+
 # a settle that caps only after a click: the page was ready at first paint, yet the render is "unknown" and capped
 collect "$fx/click-cap.html" "$work/clickcap.json" --settle-deadline 600; rc=$?
 check "a settle that caps after a click: ok, capped, ready unknown (never ready true with capped)" chk expr "$work/clickcap.json" "rc == 0 and raw['render']['status'] == 'ok' and raw['render']['settle']['capped'] is True and raw['render']['ready'] == 'unknown'" "$rc"
@@ -819,6 +843,7 @@ check "a blob script runs, a revoked blob does not fail the render, a data: fetc
 bundle_copy rt-modules modules
 bprobe modules "classic const is a global, a served module's top-level names are data_unreachable (a side-effect-only module adds none)" \
   "rc == 0 and t('classic 1') and t('quiet ran') and raw['globals'].get('X') == 1 and set(raw['data_unreachable']) == {'Hidden', 'ROWS', 'helper', 'inner', 'module:./data.mjs', 'module:/data.mjs', 'module:./quiet.mjs', 'module:/quiet.mjs'}"
+check "readiness is decided apart from the module sentinels: no holes, nothing unresolved, ready true" chk expr "$work/b-modules.json" "raw['render']['ready'] is True and raw['render']['readiness']['holes'] == 0 and 'module:/data.mjs' in raw['data_unreachable']" 0
 "$here/artifact-extract" "$work/b-modules" --out "$work/u-modules.json" --raw "$work/r-modules.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
 check "served module with top-level names: coverage incomplete (exit 3)" chk units "rc == 3 and cov['complete'] is False" "$work/u-modules.json" "$rc"
 bundle_copy rt-modules modules-quiet
