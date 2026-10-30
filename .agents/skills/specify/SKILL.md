@@ -22,6 +22,10 @@ Claude's skill spawns three read-only agents. You have no such tool, so you play
 | 5 | `oss-spec-auditor`, a fresh pass | Read `.claude/agents/oss-spec-auditor.md` and run both of its sections on the finished plan, as a separate pass after you stop writing |
 | 8 | `oss-spec-filed-auditor` | Read `.claude/agents/oss-spec-filed-auditor.md` and run it on the bodies as filed, fetched with `gh issue view` |
 
+Where step 3 has the planner return fenced `manifest` and `body:<slug>.md` blocks, you write every body straight to its own file in the session scratchpad (the manifest with its `# title <slug>: <title>` comment lines beside it), never into your message.
+
+Parts, clusters and one fresh planner per fold do not apply to a single-context agent.
+
 The `## Completeness check` section of the epic still records each gap and what became of it; where the skill asks for the requested model and effort of the agents that ran, write "no independent auditor ran: the plan author audited it" instead.
 
 ## What never changes
