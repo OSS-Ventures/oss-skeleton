@@ -588,7 +588,7 @@ subject, and `git commit -m x --no-veri` is refused.
 `ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` widens
 the write boundary. Do not edit the script for that. A write is judged on the path as typed and on the
 path with `.`, `//` and `..` collapsed, and both must sit under a root at a directory boundary
-(`/tmp` allows `/tmp/x`, never `/tmpevil/x`); a relative `file_path` is refused. A configured
+(`/tmp` allows `/tmp/x`, never `/tmpevil/x`); a relative `file_path` is refused. So is a `file_path` with leading or trailing whitespace (what JavaScript `trim()` removes, NBSP and the Unicode spaces included), because Claude Code trims it before writing and the trimmed name may be a protected file; an interior space stays allowed. A configured
 root is compared as written, so it must be absolute and canonical: a root holding `//`, `.` or `..` allows
 nothing. A symlink inside an allowed root still takes a non-secret write anywhere, as before.
 

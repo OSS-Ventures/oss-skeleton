@@ -588,8 +588,55 @@ fi
 
 # === EDIT / WRITE ===
 if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
-    FILE_PATH=$(echo "$TOOL_INPUT" | jq -r '.file_path // empty')
+    # A trailing "x" rides through the command substitution, which would strip a
+    # trailing newline of the path itself; it is taken off right after.
+    FILE_PATH=$(echo "$TOOL_INPUT" | jq -r '(.file_path // empty) | tostring | select(. != "") | . + "x"')
     [[ -z "$FILE_PATH" ]] && exit 0
+    # Byte-wise: in a multibyte locale (SJIS, GBK, Big5) an "x" can be the trail
+    # byte of the character before it, and the strip would take nothing.
+    strip_sentinel() { local LC_ALL=C; FILE_PATH="${FILE_PATH%x}"; }
+    strip_sentinel
+
+    # ASCII-only name of a blank, U+XXXX, decoded from its UTF-8 bytes under
+    # LC_ALL=C so the refusal shows what %q prints raw for the multibyte ones.
+    blank_codepoint() {
+        local LC_ALL=C str="$1" cp b i
+        printf -v cp '%d' "'${str:0:1}"
+        if [[ ${#str} -eq 2 ]]; then
+            printf -v b '%d' "'${str:1:1}"; cp=$(( ((cp & 31) << 6) | (b & 63) ))
+        elif [[ ${#str} -eq 3 ]]; then
+            cp=$(( cp & 15 ))
+            for i in 1 2; do printf -v b '%d' "'${str:i:1}"; cp=$(( (cp << 6) | (b & 63) )); done
+        fi
+        printf 'U+%04X' "$cp"
+    }
+
+    # Claude Code trims what JavaScript trim() trims before it writes, so a path
+    # with such a blank at either end can name a protected file this hook's
+    # basename match never sees. Refused outright, bytes written as UTF-8 escapes
+    # because bash 3.2 has no \u. An interior blank is a legal file name.
+    # Byte-wise too (LC_ALL=C), so a blank is matched as the bytes it is and
+    # never re-aligned by the user's multibyte locale.
+    refuse_edge_blank() {
+    local LC_ALL=C blank where
+    for blank in $' ' $'\t' $'\n' $'\r' $'\v' $'\f' \
+        $'\xc2\xa0' $'\xef\xbb\xbf' $'\xe1\x9a\x80' \
+        $'\xe2\x80\x80' $'\xe2\x80\x81' $'\xe2\x80\x82' $'\xe2\x80\x83' \
+        $'\xe2\x80\x84' $'\xe2\x80\x85' $'\xe2\x80\x86' $'\xe2\x80\x87' \
+        $'\xe2\x80\x88' $'\xe2\x80\x89' $'\xe2\x80\x8a' $'\xe2\x80\xa8' \
+        $'\xe2\x80\xa9' $'\xe2\x80\xaf' $'\xe2\x81\x9f' $'\xe3\x80\x80'; do
+        where=""
+        if [[ "$FILE_PATH" == "$blank"* ]]; then where=leading
+        elif [[ "$FILE_PATH" == *"$blank" ]]; then where=trailing
+        fi
+        if [[ -n "$where" ]]; then
+            printf 'BLOCKED: write with leading or trailing whitespace in the path is forbidden (%s %s): %q\n' \
+                "$where" "$(blank_codepoint "$blank")" "$FILE_PATH" >&2
+            exit 2
+        fi
+    done
+    }
+    refuse_edge_blank
 
     # A relative path is judged against nothing this hook can name: its meaning
     # depends on the cwd and on symlinks the lexical collapse below cannot see.
