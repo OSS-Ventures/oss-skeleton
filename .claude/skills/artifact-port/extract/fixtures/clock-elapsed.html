@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Elapsed time</title></head>
+<body><main aria-label="Clock"><h1>Elapsed time</h1><p>The label shows what the page clock says</p>
+<button type="button" id="go" aria-expanded="false">Measure</button><p id="out" hidden>pending</p></main>
+<script>(() => {
+const t0 = Date.now();
+const p0 = performance.now();
+document.getElementById("go").addEventListener("click", () => {
+  const out = document.getElementById("out");
+  out.textContent = `elapsed ${Date.now() - t0} ms, ${Math.round(performance.now() - p0)} ms`;
+  out.hidden = false;
+});
+})();</script></body></html>

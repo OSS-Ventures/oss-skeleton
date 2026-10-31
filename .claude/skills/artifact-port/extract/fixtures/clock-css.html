@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Elapsed with a transition</title>
+<style>#bar{height:8px;width:10px;background:#888;transition:width 800ms linear}#bar.on{width:400px}</style></head>
+<body><main aria-label="Clock"><h1>Elapsed time</h1><div id="bar"></div>
+<button type="button" id="go" aria-expanded="false">Measure</button><p id="out" hidden>pending</p></main>
+<script>(() => {
+const t0 = Date.now();
+requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("bar").classList.add("on")));
+document.getElementById("go").addEventListener("click", () => {
+  const out = document.getElementById("out");
+  out.textContent = `elapsed ${Date.now() - t0} ms`;
+  out.hidden = false;
+});
+})();</script></body></html>

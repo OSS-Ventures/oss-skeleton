@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>actions</title></head><body><main><h1>Files</h1>
+<ul id="list"><li data-id="0" style="cursor:pointer"><span>Report 0</span> <span data-action="archive">Archive</span></li>
+<li data-id="1" style="cursor:pointer"><span>Report 1</span> <span data-action="restore">Restore</span></li></ul>
+<section id="detail"><p>None</p></section></main><script>
+document.getElementById("list").addEventListener("click", (e) => {
+  const out = document.getElementById("detail");
+  const a = e.target.closest("[data-action]");
+  const r = e.target.closest("[data-id]");
+  if (a) { out.innerHTML = a.dataset.action === "restore" ? "<p>Restore report " + r.dataset.id + " to which folder?</p>" : "<p>Archived report " + r.dataset.id + "</p>"; return; }
+  if (r) out.innerHTML = "<p>Opened report " + r.dataset.id + "</p>";
+});
+</script></body></html>

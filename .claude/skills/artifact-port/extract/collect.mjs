@@ -7,7 +7,7 @@
 // blocked and recorded, a watchdog that kills the process.
 //
 //   node collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport 1440x900]
-//     [--click-depth 2] [--max-clicks 150] [--timeout 600] [--settle-deadline 10000]
+//     [--click-depth 2] [--max-clicks 150] [--timeout 600] [--settle-deadline 10000] [--load-timeout 30000]
 //     [--playwright <dir containing node_modules>]   default: ./node_modules only, no parent walk
 // Exit: 0 collected, 1 render failed, 2 usage or internal error, 4 dependency missing.
 import { execFileSync, spawn } from "node:child_process";
@@ -18,13 +18,14 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertOutputsClear, BundleError, ORIGIN, resolveBundle } from "./bundle.mjs";
 import { createRegistry, explore } from "./explore.mjs";
-import { createSession, EGRESS_ARGS, FIXED_INSTANT, RANDOM_SEED, sha256 } from "./session.mjs";
+import { createSession, DEFAULT_LOAD_TIMEOUT_MS, EGRESS_ARGS, FIXED_INSTANT, RANDOM_SEED, sha256 } from "./session.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const EXIT = { OK: 0, FAILED: 1, USAGE: 2, MISSING: 4 };
-const DEFAULTS = { viewport: "1440x900", clickDepth: 2, maxClicks: 150, timeout: 600, settleDeadline: 10000 };
+const DEFAULTS = { viewport: "1440x900", clickDepth: 2, maxClicks: 150, timeout: 600, settleDeadline: 10000, loadTimeout: DEFAULT_LOAD_TIMEOUT_MS };
 // One day: far above any run, far below the 2^31-1 ms a Node timer can hold.
 const MAX_TIMEOUT_S = 86400;
+const MAX_TIMER_MS = 2147483647;
 const SNAPSHOT_FILE = "snapshot.json";
 const MIN_VISIBLE_NODES = 3;
 const SOFT_DEADLINE_SHARE = 0.75;
@@ -36,7 +37,7 @@ const say = (message) => process.stderr.write(`collect: ${message}\n`);
 // ------------------------------------------------------------------ arguments
 function parseArgs(argv) {
   const opts = { ...DEFAULTS, artifact: null, out: null, playwright: null, worker: false, tmp: null };
-  const intFlags = { "--click-depth": "clickDepth", "--max-clicks": "maxClicks", "--timeout": "timeout", "--settle-deadline": "settleDeadline" };
+  const intFlags = { "--click-depth": "clickDepth", "--max-clicks": "maxClicks", "--timeout": "timeout", "--settle-deadline": "settleDeadline", "--load-timeout": "loadTimeout" };
   const strFlags = { "--out": "out", "--viewport": "viewport", "--playwright": "playwright", "--tmp": "tmp" };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -53,11 +54,14 @@ function parseArgs(argv) {
     if (arg.startsWith("--") || opts.artifact !== null) throw new UsageError(`unexpected argument ${arg}`);
     opts.artifact = arg;
   }
-  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S (watchdog, default 600; 75% of it is the click exploration's emergency stop)] [--settle-deadline MS (per settle, default 10000)] [--playwright <dir containing node_modules; default ./node_modules only>]");
+  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S (watchdog, default 600; 75% of it is the click exploration's emergency stop)] [--settle-deadline MS (per settle, default 10000)] [--load-timeout MS (page load, default 30000)] [--playwright <dir containing node_modules; default ./node_modules only>]");
   if (!/^\d+x\d+$/.test(opts.viewport)) throw new UsageError("--viewport needs WIDTHxHEIGHT");
   if (opts.timeout < 1) throw new UsageError("--timeout needs at least 1 second");
   if (opts.timeout > MAX_TIMEOUT_S) throw new UsageError(`--timeout is at most ${MAX_TIMEOUT_S} seconds (a larger value overflows the timer)`);
   if (opts.settleDeadline < 1) throw new UsageError("--settle-deadline needs at least 1 millisecond");
+  if (opts.settleDeadline > MAX_TIMER_MS) throw new UsageError(`--settle-deadline is at most ${MAX_TIMER_MS} ms (a larger value overflows the timer)`);
+  if (opts.loadTimeout < 1) throw new UsageError("--load-timeout needs at least 1 millisecond");
+  if (opts.loadTimeout > MAX_TIMER_MS) throw new UsageError(`--load-timeout is at most ${MAX_TIMER_MS} ms (a larger value overflows the timer)`);
   return opts;
 }
 
@@ -83,10 +87,10 @@ function buildRaw({ seam, opts, versions, status, reason, parts }) {
     ...(reason ? { reason } : {}),
     origin: ORIGIN, mode: "render", served: [], unserved: [], ready: "unknown",
     settle: { rounds: 0, deadline_ms: opts.settleDeadline, capped: false },
-    console_errors: [], first_page_errors: [], navigations: [], blocked_requests: [],
+    console_errors: [], first_page_errors: [], navigations: [], runtime_globals: [], blocked_requests: [],
     readiness: { pages: 0, holes: 0, unresolved: 0 }, dialogs: [], popups: [], downloads: [],
     determinism: {
-      clock: `playwright clock installed at ${FIXED_INSTANT}, then running in real time`,
+      clock: `playwright clock installed at ${FIXED_INSTANT}, paused, advanced only by counted steps (16 ms per settle round, 34 ms per frame wait); CSS animations and transitions, font status and request lifetimes run on real time and can change the round count`,
       random_seed: RANDOM_SEED, timezone: "UTC", locale: "en-US", reduced_motion: true,
     },
     dom_unchanged: true, clicks: 0,
@@ -162,7 +166,7 @@ function supervise(opts, argv, bundle) {
   // The only copy the worker gets: the bytes captured by readBundle, in a 0600 file inside
   // the private temp dir; the worker reads it once and removes it, and never reopens a live file.
   writeFileSync(join(tmp, SNAPSHOT_FILE), JSON.stringify({
-    seam, entryKey: bundle.entryKey,
+    seam, entryKey: bundle.entryKey, runtime: bundle.runtime ?? [],
     files: [...bundle.files].map(([name, f]) => ({ name, type: f.type, sha256: f.sha256, body: f.body.toString("base64") })),
   }), { mode: 0o600 });
   // The worker's own scratch (Chromium's profile) lives inside `tmp`, so a kill leaves nothing.
@@ -264,7 +268,7 @@ function readSnapshot(dir) {
   const raw = JSON.parse(readFileSync(path, "utf8"));
   unlinkSync(path);
   const files = new Map(raw.files.map(({ name, type, sha256: digest, body }) => [name, { body: Buffer.from(body, "base64"), type, sha256: digest }]));
-  return { seam: raw.seam, snapshot: { entryKey: raw.entryKey, files } };
+  return { seam: raw.seam, snapshot: { entryKey: raw.entryKey, files, runtime: raw.runtime ?? [] } };
 }
 
 async function explorePage({ session, first, nodes, opts, softDeadline, docClick, domUnchanged }) {
@@ -278,6 +282,7 @@ async function explorePage({ session, first, nodes, opts, softDeadline, docClick
     render: {
       dom_unchanged: domUnchanged, document_click_listeners: docClick, clicks: explored.clicks,
       ...(explored.deadlineCut ? { deadline_cut: true } : {}),
+      runtime_globals: scripts.runtime_globals,
     },
     body: {
       nodes: registry.records, scripts: scriptEntries(scripts.scripts), globals: scripts.globals,

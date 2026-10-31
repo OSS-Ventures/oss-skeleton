@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Master detail</title></head><body><div id="root"><main><h1>Orders</h1><ul><li data-id="0"><span>Order 0</span> <span>40 EUR</span> <button type="button" class="voir">Voir</button></li><li data-id="1"><span>Order 1</span> <span>41 EUR</span> <button type="button" class="voir">Voir</button></li><li data-id="2"><span>Order 2</span> <span>42 EUR</span> <button type="button" class="voir">Voir</button></li><li data-id="3"><span>Order 3</span> <span>43 EUR</span> <button type="button" class="voir">Voir</button></li><li data-id="4"><span>Order 4</span> <span>44 EUR</span> <button type="button" class="voir">Voir</button></li><li data-id="5"><span>Order 5</span> <span>45 EUR</span> <button type="button" class="voir">Voir</button></li></ul><section id="detail"><p>Detail of order 0</p></section></main></div><script>
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+let sel = "0";
+root.addEventListener("click", (e) => { const b = e.target.closest(".voir"); if (!b) return; const id = b.closest("li").dataset.id; if (id === sel) return; sel = id; document.getElementById("detail").innerHTML = "<p>Detail of order " + id + "</p>"; });
+</script></body></html>

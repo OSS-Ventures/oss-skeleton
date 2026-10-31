@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>exp</title></head><body><main><h1>Reports</h1>
+<section class="card"><h2>Sales</h2><div class="foot"><button type="button" id="a">Export</button></div></section>
+<section class="card"><h2>Payroll</h2><div class="foot"><button type="button" id="b">Export</button></div></section>
+<section id="out"><p>Nothing</p></section></main><script>
+document.getElementById("a").addEventListener("click", () => { document.getElementById("out").innerHTML = "<p>Sales CSV ready</p>"; });
+document.getElementById("b").addEventListener("click", () => { document.body.classList.add("payroll-export-pending"); });
+</script></body></html>

@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React wrapper</title></head><body><div id="root"><div id="app"><main><h1>Board</h1><p><span data-status="paid">Paid</span> <span data-status="late">Late</span></p><button id="open" type="button">Open menu</button><div id="menu" hidden><p>Menu item one</p></div></main></div></div><script>
+const K = "__reactProps$xyz";
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+let open = false;
+for (const el of root.querySelectorAll("*")) el[K] = { className: el.className };
+document.getElementById("app")[K] = { onClick() { if (open) { open = false; document.getElementById("menu").hidden = true; } } };
+document.getElementById("open")[K] = { onClick(e) { e.stop = true; open = true; document.getElementById("menu").hidden = false; } };
+root.addEventListener("click", (e) => { const ev = { target: e.target, stop: false }; for (let n = e.target; n && n !== root && !ev.stop; n = n.parentElement) { const p = n[K]; if (p && p.onClick) p.onClick(ev); } });
+</script></body></html>

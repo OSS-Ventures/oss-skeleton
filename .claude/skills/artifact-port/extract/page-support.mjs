@@ -7,7 +7,7 @@
 // behaviour only to make a render repeatable and to observe: fetch, XHR and
 // beacons are recorded even when Chromium refuses them before the network, and
 // the event types registered per element tell a delegation root from a control.
-export function initScript({ seed, docUrl, timerHorizonMs }) {
+export function initScript({ seed, docUrl, timerHorizonMs, runtime }) {
   const DOC_TYPES = new Set(["click", "mousedown", "mouseup", "pointerdown", "pointerup", "touchstart"]);
   let state = seed >>> 0;
   Math.random = function random() {
@@ -66,6 +66,27 @@ export function initScript({ seed, docUrl, timerHorizonMs }) {
     timers.delete(id);
     return realClearInterval.call(this, id);
   };
+
+  // Names a runtime leaves: a capturing `load` listener on the document sees every script load and
+  // only observes. The names that appeared since the previous script load are attributed to the
+  // script that just loaded, kept only when its path is a runtime file named in bundle.json AND
+  // no other script could have run since the previous load: the document holds no inline script
+  // (nor any script that is not external) besides this one. Otherwise the names stay data, as
+  // before. (A script that ran and removed itself is not seen: a named limit.)
+  const runtimeNames = new Set();
+  Object.defineProperty(window, Symbol.for("ap.runtime"), { value: runtimeNames });
+  const seenNames = new Set(Object.getOwnPropertyNames(window));
+  // On the document, not the window: a `load` event of an element never reaches the window.
+  document.addEventListener("load", (event) => {
+    const el = event.target;
+    if (!(el instanceof HTMLScriptElement)) return;
+    const fresh = Object.getOwnPropertyNames(window).filter((n) => !seenNames.has(n));
+    for (const n of fresh) seenNames.add(n);
+    let path = null;
+    try { path = new URL(el.src).pathname; } catch (e) { /* inline or odd src */ }
+    const alone = Array.from(document.scripts).every((s) => s === el || s.hasAttribute("src"));
+    if (path !== null && alone && runtime.includes(path)) for (const n of fresh) runtimeNames.add(n);
+  }, true);
 
   const realFetch = window.fetch;
   window.fetch = function fetch(input, ...rest) {
@@ -173,6 +194,9 @@ export function lexicalNames(page) {
 // hit: it ends the round, and the loop ends capped when the total deadline passes.
 export const TIMER_HORIZON_MS = 5000;
 const STABLE_ROUNDS = 3;
+// The page clock is paused: each round steps it by one frame, so the page's time is counted
+// in rounds, never in the machine's milliseconds.
+const ROUND_STEP_MS = 16;
 const ROUND_EXPR = "new Promise((resolve) => requestAnimationFrame(() => requestIdleCallback(() => resolve(true))))";
 const TIMERS_EXPR = "(() => { const t = window[Symbol.for('ap.timers')]; return t ? t.size : 0; })()";
 
@@ -311,6 +335,7 @@ export function createSettler({ context, page, deadlineMs }) {
 
   const round = async (end, countTimers) => {
     const left = () => end - Date.now();
+    await withDeadline(page.clock.runFor(ROUND_STEP_MS), left(), "page clock");
     const w = await ensureWorld(left());
     await evalIn(cdp, w, ROUND_EXPR, left());
     const evidence = JSON.parse(await evalIn(cdp, w, EVIDENCE_EXPR(TIMER_HORIZON_MS), left()));
@@ -328,7 +353,7 @@ export function createSettler({ context, page, deadlineMs }) {
       if (page.isClosed()) throw new Error("page closed while settling");
       rounds += 1;
       try {
-        const now = await round(end, Date.now() - start < TIMER_HORIZON_MS);
+        const now = await round(end, rounds * ROUND_STEP_MS < TIMER_HORIZON_MS);
         stable = now.quiet && now.hash === last ? stable + 1 : 0;
         last = now.hash;
         if (stable >= STABLE_ROUNDS) return { rounds, capped: false, ms: Date.now() - start };
