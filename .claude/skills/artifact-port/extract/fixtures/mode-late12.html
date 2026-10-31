@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>mode</title></head><body><main><h1>Orders</h1>
+<ul id="list"><li><span>Order 0</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 0</span></li><li><span>Order 1</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 1</span></li><li><span>Order 2</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 2</span></li><li><span>Order 3</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 3</span></li><li><span>Order 4</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 4</span></li><li><span>Order 5</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 5</span></li><li><span>Order 6</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 6</span></li><li><span>Order 7</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 7</span></li><li><span>Order 8</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 8</span></li><li><span>Order 9</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 9</span></li><li><span>Order 10</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 10</span></li><li><span>Order 11</span> <span class="voir" data-x="1" style="cursor:pointer">Voir 11</span></li></ul>
+<button type="button" id="mode" aria-pressed="false">Select mode</button>
+<section id="detail"><p>None</p></section></main><script>(() => {
+let select = false; const picked = new Set();
+document.getElementById("mode").addEventListener("click", (e) => { select = !select; e.currentTarget.setAttribute("aria-pressed", String(select)); });
+document.getElementById("list").addEventListener("click", (e) => {
+  const v = e.target.closest(".voir"); if (!v) return;
+  const k = Array.from(document.querySelectorAll(".voir")).indexOf(v);
+  if (select) { picked.add(k); document.getElementById("detail").innerHTML = "<p>Bulk selection: " + picked.size + " orders</p>"; }
+  else document.getElementById("detail").innerHTML = "<p>Detail of order " + k + "</p>";
+});
+})();</script></body></html>

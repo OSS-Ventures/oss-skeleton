@@ -291,6 +291,9 @@ fresh; put solo.html 'solo'; rm -f "$TMP/collect-args"
 rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" --timeout 77 >/dev/null 2>&1 || rc=$?
 check "extract: --timeout 77 reaches collect.mjs" grep -q -- "--timeout 77" "$TMP/collect-args"
 rm -f "$TMP/collect-args"
+rm -f "$TMP/collect-args"
+rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" --load-timeout 4000 >/dev/null 2>&1 || rc=$?
+check "extract: --load-timeout 4000 reaches collect.mjs" grep -q -- "--load-timeout 4000" "$TMP/collect-args"
 rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" >/dev/null 2>&1 || rc=$?
 check "extract: without --timeout none is passed (the collector's default of 600 s applies)" bash -c '! grep -q -- "--timeout" "$0"' "$TMP/collect-args"
 check "extract: --timeout needs a value" test "$(ex_real "$TMP/b/solo.html" --out "$TMP/to.json" --timeout)" = 2

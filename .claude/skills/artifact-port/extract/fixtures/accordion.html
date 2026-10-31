@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>FAQ</title></head><body><main><h1>FAQ</h1>
+<div class="faq"><div class="head" aria-expanded="false"><span>Shipping</span></div><div class="body" hidden><p>Ships in 2 days</p></div></div>
+<div class="faq"><div class="head" aria-expanded="false"><span>Returns</span></div><div class="body" hidden><p>Refund within 30 days</p><button type="button">Start a return</button></div></div>
+</main><script>
+for (const h of document.querySelectorAll(".head")) h.addEventListener("click", () => { const open = h.getAttribute("aria-expanded") === "true"; h.setAttribute("aria-expanded", String(!open)); h.nextElementSibling.hidden = open; });
+</script></body></html>

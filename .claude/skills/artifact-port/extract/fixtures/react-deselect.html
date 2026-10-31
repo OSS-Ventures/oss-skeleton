@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React parent handler, deselect on background</title></head><body><div id="root"><main><h1>Orders</h1><ul id="list"><li data-id="a" style="cursor:pointer">Order A</li><li data-id="b" style="cursor:pointer">Order B</li><li data-id="c" style="cursor:pointer">Order C</li></ul><p id="sel">Detail of a</p></main></div><script>
+const K = "__reactProps$xyz";
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+for (const el of root.querySelectorAll("*")) el[K] = { className: el.className };
+// One handler on the list reads e.target: an item selects it, the list's own background clears the selection.
+const DETAIL = { a: "Detail of a: 40 EUR", b: "Detail of b: refund pending", c: "Detail of c: shipped to Lyon" };
+document.getElementById("list")[K] = { onClick(e) { const li = e.target.closest("[data-id]"); document.getElementById("sel").textContent = li ? DETAIL[li.dataset.id] : "Nothing selected"; } };
+root.addEventListener("click", (e) => { for (let n = e.target; n && n !== root; n = n.parentElement) { const p = n[K]; if (p && p.onClick) p.onClick({ target: e.target }); } });
+</script></body></html>

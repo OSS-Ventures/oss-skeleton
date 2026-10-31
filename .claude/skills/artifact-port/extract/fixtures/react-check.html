@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React panel with native checkboxes</title><style>label,input{cursor:pointer}</style></head><body><div id="root"><main><h1>Export</h1><div class="panel"><label><input type="checkbox" id="adv"> Advanced</label> <label><input type="checkbox" id="raw"> Show raw</label><section id="out"><p>Summary only</p></section></div></main></div><script>
+const K = "__reactProps$xyz";
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+for (const el of root.querySelectorAll("*")) el[K] = { className: el.className };
+// A React wrapper handler (closes menus); the checkboxes are native, heard through change.
+document.querySelector(".panel")[K] = { onClick() {} };
+const render = () => { const a = document.getElementById("adv").checked, r = document.getElementById("raw").checked;
+  document.getElementById("out").innerHTML = a && r ? "<p>Raw payload: id,total,currency</p>" : a ? "<p>Advanced summary</p>" : "<p>Summary only</p>"; };
+for (const id of ["adv", "raw"]) document.getElementById(id).addEventListener("change", render);
+root.addEventListener("click", (e) => { for (let n = e.target; n && n !== root; n = n.parentElement) { const p = n[K]; if (p && p.onClick) p.onClick({ target: e.target }); } });
+</script></body></html>

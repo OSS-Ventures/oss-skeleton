@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>cross</title></head><body><main><h1>Clients</h1>
+<ul id="list"><li data-id="0" style="cursor:pointer"><span>Client 0</span> <span>New</span></li>
+<li data-id="1" style="cursor:pointer"><span>Client 1</span></li></ul>
+<section id="detail"><p>None</p></section></main><script>(() => {
+document.getElementById("list").addEventListener("click", (e) => {
+  const out = document.getElementById("detail");
+  const r = e.target.closest("[data-id]"); if (!r) return;
+  if (e.target.closest("[data-action]")) { out.innerHTML = "<p>Delete client " + r.dataset.id + " for good?</p>"; return; }
+  out.innerHTML = "<p>Opened client " + r.dataset.id + "</p>";
+  if (r.dataset.id === "1" && !r.querySelector("[data-action]")) r.insertAdjacentHTML("beforeend", ' <span data-action="delete">Delete</span>');
+});
+})();</script></body></html>

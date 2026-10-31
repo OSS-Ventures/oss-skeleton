@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React props</title></head><body><div id="root"><main><h1>Items</h1><span data-x="1" class="it" id="i1">Item 1</span> <span data-x="2" class="it" id="i2">Item 2</span> <span data-x="3" class="it" id="i3">Item 3</span> <span data-x="4" class="it" id="i4">Item 4</span> <span data-x="5" class="it" id="i5">Item 5</span> <span data-x="6" class="it" id="i6">Item 6</span> <p id="sel">None</p></main></div><script>
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+// What React 17+ leaves on an element: its props, under __reactProps$<random>. Only Item 3 has a click handler.
+for (let k = 1; k <= 6; k += 1) {
+  const props = k === 3 ? { onClick() { document.getElementById("sel").textContent = "Picked 3"; } } : { className: "it" };
+  document.getElementById("i" + k)["__reactProps$abc123"] = props;
+}
+root.addEventListener("click", (e) => { const el = e.target.closest(".it"); const p = el && el["__reactProps$abc123"]; if (p && p.onClick) p.onClick(); });
+</script></body></html>

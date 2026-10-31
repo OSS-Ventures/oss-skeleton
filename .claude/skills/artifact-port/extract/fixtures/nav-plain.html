@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Nav</title></head><body><div id="root"><main><h1>App</h1>
+<nav><div class="item" data-k="dash" style="cursor:pointer"><span>Dashboard</span></div><div class="item" data-k="settings" style="cursor:pointer"><span>Settings</span></div><div class="item" data-k="reports" style="cursor:pointer"><span>Reports</span></div></nav>
+<section id="panel"><p>Welcome</p></section></main></div><script>
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+const PANELS = { dash: "<h2>Dashboard</h2><p>Revenue 1284</p>", settings: "<h2>Settings</h2><label>Danger zone</label><p>Delete account</p>", reports: "<h2>Reports</h2><p>Quarterly export</p>" };
+root.addEventListener("click", (e) => { const c = e.target.closest("[data-k]"); if (c) document.getElementById("panel").innerHTML = PANELS[c.dataset.k]; });
+</script></body></html>

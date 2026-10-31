@@ -1,0 +1,3 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Toolbar</title></head><body><main aria-label="Toolbar"><h1>Toolbar</h1><p>Two different buttons</p>
+<button type="button" id="e" aria-expanded="false">Export</button> <button type="button" id="p" aria-expanded="false">Print</button><p id="r" hidden>Done</p></main>
+<script>for (const id of ["e", "p"]) document.getElementById(id).addEventListener("click", () => { document.getElementById("r").hidden = false; });</script></body></html>

@@ -52,7 +52,7 @@ same rules (it never sees code 4).
   "globals": {"DATA": {"rows": [{"id": 1}]}},
   "data_unreachable": ["<name of a top-level constant the page defines but the collector could not read>"],
   "reveals": [{"control": 7, "path": [], "revealed": [12, 13]}],
-  "unexplored": [{"control": 9, "why": "budget | deadline | depth | unreachable | unsupported | external-link | submit | input"}]
+  "unexplored": [{"control": 9, "why": "budget | deadline | sampled | depth | unreachable | unsupported | external-link | submit | input"}]
 }
 ```
 
@@ -94,6 +94,83 @@ same rules (it never sees code 4).
   activation navigates away from the file: the click may have been tried, the
   navigation is blocked and recorded, and the control keeps `navigates: true`). An unknown reason counts as
   `budget`: it makes coverage incomplete.
+- **Control classes.** The controls of a state are grouped, in document order, by what a control
+  is apart from where it is: its tag, role and name, the text of its whole rendered subtree and
+  its state, and the tag and role (not the text) of its nearest four ancestors. The first control of a class is clicked; its twins are listed
+  `sampled` and do not block `complete` once that click succeeded; when any twin was sampled, one
+  coverage note says that where the result is complete it is **complete only up to sampling**:
+  controls of one class (same text, name and state) were not all clicked, only sampled, and
+  same-text controls with different effects are not told apart (the limit is named, not closed). If the first click failed,
+  the twins carry the same failure (they block, unless it is an inventory reason); if the first
+  was cut by `--max-clicks`, the deadline or the depth, the twins carry that cut. A `sampled`
+  entry for a control that was clicked in another state is dropped; a `budget` entry never is, so a
+  run that hit `--max-clicks` always shows it (and is never complete). A candidate under a
+  framework root is, where React's `__reactProps$*` is present on elements, a node whose props
+  hold a click-type handler (read through the property descriptor, never called); otherwise a
+  node that looks clickable, and only the topmost of a run of pointer-cursor elements. Whether a
+  click changed the page is decided against a **no-click replay** of the same path: the page just
+  before the click, not the state recorded earlier. That replay is taken before the click's own
+  settle, so a page that changes by itself *during* that settle (a ticker) is still read as the
+  click's doing: a control that does nothing can hide behind it. A control with neither name nor
+  subtree text is its own class. **Limit:** sampling only collapses controls whose rendered text,
+  name and state are identical (a constant "Voir"; for an element left out under an owner, the
+  names of its data-*, aria-*, class and role attributes too); rows whose data text differs are separate controls, spend the click
+  budget and can end in `budget` (exit 3), never in a false complete. A Design-like list of 30 rows
+  with an icon, a name and a meta line under a framework root spends the default budget (the
+  `budget` rows say which controls were left): at `--click-depth 1` it takes 208 clicks and is
+  complete; at the default depth every delegated control is clicked again in each of the 30
+  reached states, and 600 clicks were measured not to be enough. No presumption that two controls
+  are alike is made without evidence; raise `--max-clicks`, or lower `--click-depth`. Twins are sampled only
+  once a click of their class changed the page: while the clicks so far did nothing (a row already
+  open) the next twin is clicked, within the ordinary budget. A twin's own listener container
+  takes the outcome of a click that changed the page. A native control (checkbox, radio, link,
+  tab, `aria-expanded`) under a framework handler keeps its own kind and is clicked in every
+  state. An element left out as a candidate under a
+  chosen one (the topmost of a run of pointer elements, or a React parent handler) is clicked
+  like any delegated control and is judged by its own click. Its class is keyed by the
+  owner's shape (not the owner's text) and by what the element itself shows and carries (tag path
+  below the owner, name, subtree text, state, attribute names); an element with neither a name nor
+  text is never a twin. A control with its own click listener is never sampled (each twin is clicked), and
+  one is excused from `unsupported` only on its own evidence: some click of that very control, in
+  some state, changed the page. **Limit of the depth:** `--click-depth 1` can never include an
+  effect that needs two clicks (a mode switched by one control that changes what another does): such
+  a run can be complete without it, and the default depth of 2 has the same limit one click later.
+  A delegated control is clicked again in each state it is seen in (a mode
+  toggled by another click changes what it does); a class's outcome is never carried from one state
+  to another as inventory. It becomes a `control` unit only when its click reached a state its owner's click
+  did not. It is listed
+  `unsupported` only on the rules that apply to every control: a clicked listener-bearing control
+  is unsupported when no click of its own class (same key, never another) changed the page in any
+  state, unless a document or root listener exempts it; never by its owner's outcome.
+- **`render.runtime_globals`** (optional, sorted strings): the names that a runtime file left on
+  the window. `bundle.json` may carry `"runtime": ["<listed path>", ...]`; a capturing `load`
+  listener on the document, which only observes, attributes to such a script the window names
+  that appeared since the previous script load, and only when both hold, otherwise the names stay
+  data: the document holds no inline script (no script without a `src`) at that load, and the
+  runtime file's own served bytes define the name: a write on the global object (`window`,
+  `globalThis`, `self`, or the parameter or `this` of a wrapper called with the global object),
+  or a `var|let|const|function|class` declaration at the top level of the file (read by the
+  collector's own lexer, which skips regex literals and template expressions). For the writes,
+  comments and the contents of strings, templates and regex literals are blanked first; a `/`
+  that could be a regex or a division (after `)` closing an `if`, `while`, `for` or `with` head,
+  or after `}`) makes the whole file ambiguous and nothing is attributed. A bare read
+  (`window.DATA || null`), a property write on another object (`node.data = 1`) or a bracket form
+  (`globalThis["React"] = ...`, `defineProperty`) never counts: those names stay data. The real
+  UMD form of React 18 (`(function(c,x){...})(this,function(c){...})`, `(c=c||self,x(c.React={}))`)
+  is recognised. This does not prove that nothing else
+  ran in between (a task or handler can publish data meanwhile); the bytes check is what keeps
+  such names data. Named
+  limit: a script that ran and removed itself is not seen. They are not read as data and not in
+  `data_unreachable`.
+- **The page clock is frozen.** It starts at a fixed instant, is paused, and advances only by the
+  counted steps of the settle (16 ms per round) and of the frame waits (34 ms), never with the
+  machine's speed, so two runs read the same time. Limit: only the page's JavaScript clock is
+  frozen; CSS animations and transitions, `document.fonts` status and request lifetimes run on
+  real time and can change a settle's round count (the same page gave 53, 47 and 51 rounds). A
+  page that busy-waits on `Date` or `performance.now()` at load never ends under the paused
+  clock: the load times out (`--load-timeout`, default 30 s, at most 2147483647 ms) and the render fails with a reason
+  naming the page clock. `Date` is exact, and so are differences of
+  `performance.now()`; its absolute value at page start was seen to differ by 1 ms between two runs.
 - **`render.deadline_cut`** (optional boolean, `true` only when the soft deadline cut the
   click exploration; refused when not a boolean). The default watchdog `--timeout` is 600 s
   (`artifact-extract --timeout <seconds>` passes it to the collector), so `--max-clicks`
@@ -314,8 +391,9 @@ two different things:
   `Q2`, `Step 1` and `Step 2` are different things). Digits are dropped from the
   slug of `text` and `data` units only, whose numbers are the mock data that
   changes between pins.
-- Two siblings with the same id get `~2`, `~3`…, ordered by position (top, then
-  left, from `bbox`) and then by fingerprint, never by DOM traversal order, and every renumbered id is listed in
+- Two siblings with the same id get `~2`, `~3`…, ordered by document order
+  (the node index `i`: the first state's nodes in document order, later-revealed nodes after, in the
+  order the exploration found them), never by position on the page, and every renumbered id is listed in
   `coverage.renumbered_ties` (a note, not a failure).
 - `fingerprint` is the sha256 of the normalised `role` and `name`/`own_text`. It
   detects a change between two pins; it is never an identity.
@@ -324,16 +402,20 @@ two different things:
 ### Coverage
 
 `coverage.notes` is always present (`[]` by default) and lists limits the run could
-not close, in words. Today one exists: when the page registered a click-like listener
-on `document`, `window` or `body`, or when a framework root (a root listening to five
-event types or more) listens to `click` (`render.document_click_listeners: true` in the
-raw file), the note says its handlers cannot be enumerated, so content they reveal may
-be missing. A note does not change `complete`: it is a named, surfaced limit, and a
-reader must not treat `complete: true` as proof for such a page.
+not close, in words. Each note is defined where its evidence is, and `units.py` writes
+them (`render_notes`, `build_coverage`): the click-listener note below, `render.ready`
+`"unknown"`, a capped settle, `deadline_cut`, unserved paths (§ the bundle seam) and sampled
+twins (§ Control classes). When the page registered a click-like listener on `document`,
+`window` or `body`, or when a framework root (a root listening to five event types or more)
+listens to `click` (`render.document_click_listeners: true` in the raw file), the note says its
+handlers cannot be enumerated, so content they reveal may be missing. A note does not change
+`complete`, except where its own definition says it blocks it: it is a named, surfaced limit,
+and a reader must not treat `complete: true` as proof for such a page.
 
 `coverage.complete` is true only when **all** hold: no visible, interactive or
 data-bearing node is unassigned; no control is listed as `unexplored` for a reason
-of `budget`, `depth`, `unreachable`, `unsupported` or an unknown reason;
+of `budget`, `deadline`, `depth`, `unreachable`, `unsupported` or an unknown reason (`sampled` and the
+inventory reasons do not block);
 `data_unreachable` is empty. A decorative node (no text, no
 role, not interactive) rolls up into its nearest semantic ancestor and is counted
 in `rolled_up`, never listed as unassigned.

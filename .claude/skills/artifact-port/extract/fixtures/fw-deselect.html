@@ -1,0 +1,6 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Root list, deselect on background</title></head><body><div id="root"><main><h1>Orders</h1><ul style="cursor:pointer"><li data-id="a">Order A</li><li data-id="b">Order B</li><li data-id="c">Order C</li></ul><p id="sel">Detail of a</p></main></div><script>
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+const DETAIL = { a: "Detail of a: 40 EUR", b: "Detail of b: refund pending", c: "Detail of c: shipped to Lyon" };
+root.addEventListener("click", (e) => { if (!e.target.closest("ul")) return; const li = e.target.closest("[data-id]"); document.getElementById("sel").textContent = li ? DETAIL[li.dataset.id] : "Nothing selected"; });
+</script></body></html>

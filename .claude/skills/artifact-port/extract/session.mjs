@@ -8,14 +8,18 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ORIGIN } from "./bundle.mjs";
 import { reachableModules } from "./modules.mjs";
+import { blank, runtimeWrites } from "./runtimenames.mjs";
 import { createSettler, initScript, lexicalNames, rolesAndNames, TIMER_HORIZON_MS } from "./page-support.mjs";
 
 const COLLECTOR_SOURCE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "collector.js"), "utf8").trim();
 export const FIXED_INSTANT = "2024-01-01T00:00:00.000Z";
 export const RANDOM_SEED = 1;
-const LOAD_TIMEOUT_MS = 30000;
+// The one owner of the default page-load timeout (collect.mjs takes it from here).
+export const DEFAULT_LOAD_TIMEOUT_MS = 30000;
 const CLICK_TIMEOUT_MS = 8000;
 const FRAME_WAIT_MS = 1000;
+const CLOCK_START_OFFSET_MS = 1000;
+const FRAME_STEP_MS = 34;
 const FAVICON_PATH = "/favicon.ico";
 const MIN_SETTLE_COST_MS = 1000;
 // A 404 or a load failure of one of these, on the artifact's own origin, fails the render.
@@ -69,7 +73,7 @@ const isBrowserLocal = (url) => /^(data|blob):/i.test(url);
 export function createSession({ browser, opts, snapshot }) {
   // opts.offline is true unless a test driver turns it off to prove the route handler and
   // the launch flags hold on their own (there is no CLI flag).
-  const { entryKey, files } = snapshot;
+  const { entryKey, files, runtime = [] } = snapshot;
   const docUrl = `${ORIGIN}${entryKey}`;
   const rec = {
     blocked: new Set(), errors: new Set(), dialogs: [], popups: [], downloads: [],
@@ -158,8 +162,11 @@ export function createSession({ browser, opts, snapshot }) {
     });
     const page = await context.newPage();
     const state = { loading: true, early: [], navigatedAway: false, fatal: [] };
+    // The page clock is frozen: it starts at a fixed instant and advances only by the counted steps
+    // of the settle (and the frame waits), never with the machine's speed.
     await context.clock.install({ time: new Date(FIXED_INSTANT) });
-    await context.addInitScript(initScript, { seed: RANDOM_SEED, docUrl, timerHorizonMs: TIMER_HORIZON_MS });
+    await context.clock.pauseAt(new Date(Date.parse(FIXED_INSTANT) + CLOCK_START_OFFSET_MS));
+    await context.addInitScript(initScript, { seed: RANDOM_SEED, docUrl, timerHorizonMs: TIMER_HORIZON_MS, runtime });
     const isFirst = !firstPageOpened;
     firstPageOpened = true;
     await wire(context, page, state, isFirst);
@@ -167,20 +174,32 @@ export function createSession({ browser, opts, snapshot }) {
     const settle = () => settler.settle().then(noteSettle);
     const close = () => context.close().catch(() => {});
     try {
-      await page.goto(docUrl, { waitUntil: "load", timeout: LOAD_TIMEOUT_MS });
+      await page.goto(docUrl, { waitUntil: "load", timeout: opts.loadTimeout ?? DEFAULT_LOAD_TIMEOUT_MS });
       await settle();
     } catch (error) {
-      state.loadError = error.message.split("\n")[0];
+      const first = error.message.split("\n")[0];
+      // The page clock is paused: a script that busy-waits on Date or performance.now at load never
+      // ends, and the load times out. Say so (it fails closed either way).
+      state.loadError = /Timeout/i.test(first)
+        ? `${first} (the page did not finish loading: a script that waits on the page clock, such as a busy-wait on Date or performance.now, never ends under the paused page clock)`
+        : first;
     }
     state.loading = false;
     return { page, state, close, settle };
   };
 
   // Let layout and the accessibility tree catch up with the last DOM change.
-  const frames = (page) => withTimeout(
-    page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"),
-    FRAME_WAIT_MS,
-  ).catch(() => false);
+  // The page clock is paused, so its frames come from stepping it: two frames' worth.
+  const frames = async (page) => {
+    const waited = page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))");
+    try {
+      await withTimeout(page.clock.runFor(FRAME_STEP_MS), FRAME_WAIT_MS);
+      return await withTimeout(waited, FRAME_WAIT_MS);
+    } catch (error) {
+      waited.catch(() => {});
+      return false;
+    }
+  };
 
   const snapshotNodes = async (page) => {
     await frames(page);
@@ -237,12 +256,14 @@ export function createSession({ browser, opts, snapshot }) {
       for (const step of steps) {
         if (!(await click(page, step, settle)) || state.fatal.length) return { failed: "unreachable" };
       }
+      // The no-click replay: the page as it is just before the click, at the same page time.
+      const baseNodes = await snapshotNodes(page);
       const before = await visibleEffects(page);
       if (!(await click(page, loc, settle)) || state.fatal.length) return { failed: "unreachable" };
       if (state.navigatedAway) return { failed: "external-link" };
       const nodes = await snapshotNodes(page);
       await harvest(page);
-      return { nodes, effect: before !== (await visibleEffects(page)) };
+      return { nodes, baseNodes, effect: before !== (await visibleEffects(page)) };
     } catch (error) {
       rec.readiness.unchecked = true;
       return { failed: state.navigatedAway ? "external-link" : "unreachable" };
@@ -256,7 +277,19 @@ export function createSession({ browser, opts, snapshot }) {
   const readScripts = async (page) => {
     const meta = await evaluate(page, { op: "scripts" });
     const ours = /^__(pw|playwright)/;
-    const names = Array.from(new Set([...(await lexicalNames(page)), ...meta.windowNames])).filter((n) => !ours.test(n)).sort();
+    // Names a runtime file named in bundle.json left (observed at its load) are not data.
+    // Fail closed: a name is the runtime's only if a runtime file's own served bytes write it on the
+    // global object (runtimenames.mjs) or declare it at the top level (the collector's own lexer, in
+    // the page); otherwise it stays data.
+    const runtimeTexts = runtime.map((key) => files.get(key)?.body.toString("utf8") ?? "");
+    const written = new Set(runtimeTexts.flatMap((t) => [...runtimeWrites(t)]));
+    // The same ambiguity bail-out as for the writes: a text with a `/` that could be a regex or a
+    // division is not read for declarations either.
+    const readable = runtimeTexts.filter((t) => !blank(t).ambiguous);
+    const topLevel = new Set(readable.length ? await evaluate(page, { op: "modulenames", sources: readable }) : []);
+    const runtimeNames = new Set(meta.runtimeNames.filter((n) => !ours.test(n) && (written.has(n) || topLevel.has(n))));
+    const names = Array.from(new Set([...(await lexicalNames(page)), ...meta.windowNames]))
+      .filter((n) => !ours.test(n) && !runtimeNames.has(n)).sort();
     const read = await evaluate(page, { op: "globals", names });
     const globals = {};
     // A module's bindings are as unreadable as an inline one's: name them from the served bytes
@@ -268,7 +301,8 @@ export function createSession({ browser, opts, snapshot }) {
     for (const name of Object.keys(read.values).sort()) {
       try { globals[name] = JSON.parse(read.values[name]); } catch (error) { unreachable.push(name); }
     }
-    return { scripts: meta.scripts, globals, data_unreachable: Array.from(new Set(unreachable)).sort() };
+    const runtime_globals = [...runtimeNames].sort();
+    return { scripts: meta.scripts, globals, data_unreachable: Array.from(new Set(unreachable)).sort(), runtime_globals };
   };
 
   const firstRender = async (page) => {

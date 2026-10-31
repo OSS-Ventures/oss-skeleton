@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React active</title></head><body><div id="root"><main><h1>Inbox</h1><ul id="list"><li data-i="0" style="cursor:pointer"><span>Alice</span> <span>Lunch?</span></li><li data-i="1" style="cursor:pointer"><span>Bob</span> <span>Report</span></li><li data-i="2" style="cursor:pointer"><span>Carol</span> <span>Invoice</span></li></ul><section id="detail"><p>Message from Alice</p></section></main></div><script>
+const K = "__reactProps$xyz";
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+const NAMES = ["Alice", "Bob", "Carol"];
+let sel = 0;
+for (const el of root.querySelectorAll("*")) el[K] = { className: el.className };
+for (const li of root.querySelectorAll("li")) li[K] = { onClick() { const i = Number(li.dataset.i); if (i === sel) return; sel = i; document.getElementById("detail").innerHTML = "<p>Message from " + NAMES[i] + "</p>"; } };
+root.addEventListener("click", (e) => { for (let n = e.target; n && n !== root; n = n.parentElement) { const p = n[K]; if (p && p.onClick) p.onClick({ target: e.target }); } });
+</script></body></html>

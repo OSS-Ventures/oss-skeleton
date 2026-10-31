@@ -131,14 +131,44 @@
   const documentListener = () => Boolean(window[Symbol.for("ap.docclick")]) || Boolean(window[Symbol.for("ap.fwclick")]) ||
     [document, document.body, document.documentElement, window].some((t) => t && DOC_HANDLERS.some((h) => typeof t[h] === "function"));
 
+  // React keeps an element's props under __reactProps$<random>. A click handler there is read
+  // through the descriptor (a getter is never invoked) and never called.
+  const CLICK_PROPS = ["onClick", "onMouseDown", "onMouseUp", "onPointerDown", "onPointerUp", "onTouchStart", "onDoubleClick"];
+  const reactProps = (el) => {
+    const key = Object.getOwnPropertyNames(el).find((k) => k.startsWith("__reactProps$"));
+    if (!key) return null;
+    const holder = Object.getOwnPropertyDescriptor(el, key);
+    return holder && holder.value !== null && typeof holder.value === "object" ? holder.value : null;
+  };
+  const hasReactClick = (props) => props !== null && CLICK_PROPS.some((h) => {
+    const d = Object.getOwnPropertyDescriptor(props, h);
+    return d !== undefined && typeof d.value === "function";
+  });
+
   const assignDelegation = (nodes) => {
+    // Where React's props are present a candidate is a node whose props hold a click handler;
+    // otherwise what looks clickable, and only the topmost of a run of pointer-cursor
+    // elements (a child inherits its parent's cursor and is not a target of its own).
+    const react = nodes.some((m) => m.rp);
+    const candidate = (m) => (react ? m.rc : m.hint);
+    // The pointer-cursor ancestor (below `top`) that is itself a candidate, or -1. Not in React mode.
+    const coveringCandidate = (j, top) => {
+      if (react) return -1;
+      for (let p = nodes[j].parent; p !== null && p > top; p = nodes[p].parent) if (nodes[p].pointer && candidate(nodes[p])) return p;
+      return -1;
+    };
+    // An element left out as a candidate under another keeps the owner's index (`fallbackOf`):
+    // explore.mjs clicks it like a delegated control and keys its class by the owner's shape.
+    const excluded = (j, owner) => { nodes[j].fallbackOf = owner; };
     for (let idx = nodes.length - 1; idx >= 0; idx -= 1) {
       const n = nodes[idx];
       if (!n.clicker || !n.visible) continue;
       const hinted = [];
       for (let j = idx + 1; j < n.end; j += 1) {
         const m = nodes[j];
-        if (m.visible && !m.kind && m.hint && m.via === undefined) hinted.push(j);
+        if (!(m.visible && !m.kind && candidate(m) && m.via === undefined)) continue;
+        const cover = coveringCandidate(j, idx);
+        if (cover >= 0) excluded(j, cover); else hinted.push(j);
       }
       if (hinted.length === 0) continue;
       n.kind = "container";
@@ -153,11 +183,35 @@
       Object.defineProperty(window, Symbol.for("ap.fwclick"), { value: true, configurable: true });
       for (let j = idx + 1; j < root.end; j += 1) {
         const m = nodes[j];
-        if (m.visible && !m.kind && m.hint && m.via === undefined) m.kind = "delegated";
+        if (!(m.visible && !m.kind && candidate(m) && m.via === undefined)) continue;
+        const cover = coveringCandidate(j, idx);
+        if (cover >= 0) excluded(j, cover); else m.kind = "delegated";
       }
     });
+    if (react) {
+      // A parent's handler may read e.target: what is under a handler-holding node and looks
+      // clickable but holds no handler is listed under it.
+      nodes.forEach((n, idx) => {
+        if (!n.rc || !n.visible) return;
+        for (let j = idx + 1; j < n.end; j += 1) {
+          const m = nodes[j];
+          if (m.visible && !m.kind && !m.rc && (m.hint || m.pointer) && m.fallbackOf === undefined) excluded(j, idx);
+        }
+      });
+      return;
+    }
     if (!documentListener()) return;
-    for (const n of nodes) if (n.visible && n.pointer && n.own_text && !n.kind && n.via === undefined) n.kind = "delegated";
+    // Selected nodes are the topmost of a run: one under an already selected node is left out
+    // (an ancestor that is not selected, only pointer-styled, does not exclude it).
+    const selected = new Set(nodes.flatMap((n, j) => (n.kind === "delegated" ? [j] : [])));
+    nodes.forEach((n, j) => {
+      if (!(n.visible && n.pointer && n.own_text && !n.kind && n.via === undefined)) return;
+      let owner = -1;
+      for (let p = n.parent; p !== null; p = nodes[p].parent) if (selected.has(p)) { owner = p; break; }
+      if (owner >= 0) { excluded(j, owner); return; }
+      n.kind = "delegated";
+      selected.add(j);
+    });
   };
 
   // Nodes in walk order; `loc` is the child-index path from <body> ("s" marks an
@@ -181,6 +235,8 @@
         kind: visible ? controlKind(el) : null, clicker: visible && hasClickHandler(el) && !isRoot(el) && !isFrameworkRoot(el),
         fwclick: isFrameworkRoot(el) && Boolean(listenerTypes(el).has("click")),
         pointer: visible && getComputedStyle(el).cursor === "pointer", hint: false,
+        rp: reactProps(el) !== null, rc: hasReactClick(reactProps(el)),
+        attrs: Array.from(el.attributes).map((a) => a.name).filter((a) => /^(data-|aria-)/.test(a) || a === "class" || a === "role").sort().join(","),
       });
       const step = (prefix, k) => (loc ? `${loc}.` : "") + prefix + k;
       if (el.shadowRoot) Array.from(el.shadowRoot.children).forEach((c, k) => walk(c, idx, step("s", k)));
@@ -262,6 +318,8 @@
     let previous = "";
     let lastWord = "";
     let declaringOne = false;
+    // A destructuring pattern (`var {a} = data`, `var [a] = data`) and its initializer name nothing.
+    let skipDeclarator = false;
     let i = 0;
     while (i < code.length) {
       const c = code[i];
@@ -282,19 +340,21 @@
         previous = "}";
         continue;
       }
+      if ((c === "{" || c === "[") && depth === 0 && expectName) { expectName = false; skipDeclarator = true; }
       if ("([{".includes(c)) { depth += 1; previous = c; i += 1; continue; }
       if (")]}".includes(c)) { depth -= 1; previous = c; i += 1; continue; }
       if (c === "\n" && depth === 0 && declaring && !expectName) {
         const following = code.slice(i).trimStart()[0] || "";
-        if (!OPERATORS.includes(previous) && !OPERATORS.includes(following) && following !== ".") declaring = false;
+        if (!OPERATORS.includes(previous) && !OPERATORS.includes(following) && following !== ".") { declaring = false; skipDeclarator = false; }
       }
-      if (depth === 0 && c === ";") { declaring = false; expectName = false; previous = c; i += 1; continue; }
-      if (depth === 0 && c === "," && declaring) expectName = true;
+      if (depth === 0 && c === ";") { declaring = false; expectName = false; skipDeclarator = false; previous = c; i += 1; continue; }
+      if (depth === 0 && c === "," && declaring) { expectName = true; skipDeclarator = false; }
       if (/[\w$]/.test(c)) {
         let end = i;
         while (end < code.length && /[\w$]/.test(code[end])) end += 1;
         const word = code.slice(i, end);
-        if (depth === 0 && declaringOne && word !== "function" && word !== "async") { names.push(word); declaringOne = false; }
+        if (depth === 0 && skipDeclarator) { /* inside a destructuring declarator: its initializer is not a name */ }
+        else if (depth === 0 && declaringOne && word !== "function" && word !== "async") { names.push(word); declaringOne = false; }
         else if (depth === 0 && expectName) { names.push(word); expectName = false; }
         else if (depth === 0 && lastWord === "default" && previous === "w") { /* export default <expression or name> */ }
         else if (depth === 0 && previous !== "." && (word === "function" || word === "class") && (previous === "" || !OPERATORS.includes(previous)) && previous !== "(") declaringOne = true; // an empty predecessor is the start of the file: a declaration
@@ -378,7 +438,8 @@
     }
     const base = new Set(window[Symbol.for("ap.base")] || []);
     const windowNames = Object.getOwnPropertyNames(window).filter((n) => !base.has(n));
-    return { scripts, moduleNames, windowNames, importmap };
+    const runtimeNames = Array.from(window[Symbol.for("ap.runtime")] || []);
+    return { scripts, moduleNames, windowNames, importmap, runtimeNames };
   };
 
   // Positive readiness: what a runtime leaves behind when it has NOT finished rendering.

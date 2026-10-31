@@ -78,12 +78,71 @@ const stateHash = (nodes) => {
   return hash.digest("hex");
 };
 
+// What a control is, apart from where it is: its tag, role and name, the text of its whole
+// rendered subtree and its state, and the tag and role of its nearest ancestors (not their texts).
+// Sampling therefore collapses controls whose rendered text is identical (a constant "Voir");
+// rows whose data text differs are separate controls.
+const CLASS_ANCESTORS = 4;
+// The text a control shows is often in a child (`<div aria-expanded><span>Shipping</span></div>`):
+// its key uses the whole rendered subtree's text and its state. A control with neither a name nor
+// any subtree text has nothing that tells it from another: it is its own class, never sampled.
+const subtreeTexts = (nodes) => {
+  const children = nodes.map(() => []);
+  nodes.forEach((n, idx) => { if (n.parent !== null && n.parent !== undefined) children[n.parent].push(idx); });
+  const memo = new Map();
+  const text = (idx) => {
+    if (memo.has(idx)) return memo.get(idx);
+    const parts = [nodes[idx].own_text, ...children[idx].filter((c) => nodes[c].visible).map(text)];
+    const joined = parts.filter(Boolean).join(" ");
+    memo.set(idx, joined);
+    return joined;
+  };
+  return text;
+};
+const shapeOf = (nodes, idx) => {
+  const chain = [];
+  for (let p = nodes[idx].parent, d = 0; p !== null && p !== undefined && d < CLASS_ANCESTORS; p = nodes[p].parent, d += 1) {
+    chain.push(`${nodes[p].tag}|${nodes[p].role ?? ""}`);
+  }
+  return `${nodes[idx].tag}|${nodes[idx].role ?? ""}|${chain.join("<")}`;
+};
+// An element left out under an owner is keyed by the owner's SHAPE (not its text) and by what the
+// element itself shows and carries: its tag path below the owner, name, subtree text, state and the
+// names of its data-*, aria-*, class and role attributes. Twins are only elements that are identical
+// in all of these; an element with neither a name nor any text is never a twin.
+const leftOutKey = (nodes, idx, subtree) => {
+  const n = nodes[idx];
+  const shown = subtree(idx);
+  if (!n.name && !shown) return `#${idx}`;
+  const owner = n.fallbackOf;
+  const path = [];
+  for (let p = idx; p !== null && p !== undefined && p !== owner; p = nodes[p].parent) path.unshift(nodes[p].tag);
+  return `lo|${shapeOf(nodes, owner)}|${path.join(">")}|${n.name ?? ""}|${shown}|${n.state ?? ""}|${n.attrs ?? ""}`;
+};
+const classKeyOf = (nodes, idx, subtree) => {
+  const n = nodes[idx];
+  if (n.fallbackOf !== undefined) return leftOutKey(nodes, idx, subtree);
+  const shown = subtree(idx);
+  if (!n.name && !shown) return `#${idx}`;
+  return `${n.tag}|${n.role ?? ""}|${n.name ?? ""}|${shown}|${n.state ?? ""}|${shapeOf(nodes, idx).split("|").slice(2).join("|")}`;
+};
+
+// The state's controls in document order, each with its equivalence class: a pure function of
+// the snapshot. The first of a class is the one that gets clicked.
 const controlsOf = (state) => {
   const controls = [];
+  const subtree = subtreeTexts(state.nodes);
   state.nodes.forEach((n, idx) => {
-    if (!n.visible || (n.kind !== "candidate" && n.kind !== "delegated")) return;
+    // An element left out as a candidate under another (the topmost of a run of pointer elements,
+    // a React parent handler: `fallbackOf`) is clicked like any delegated control, judged by its own
+    // click, never by its owner's. A native control under a handler keeps its own kind instead.
+    const leftOut = n.fallbackOf !== undefined;
+    if (!n.visible || (n.kind !== "candidate" && n.kind !== "delegated" && !leftOut)) return;
     const via = n.via === undefined ? null : state.is[n.via];
-    controls.push({ i: state.is[idx], loc: n.loc, via, delegated: n.kind === "delegated", clicker: Boolean(n.clicker) });
+    controls.push({
+      i: state.is[idx], loc: n.loc, via, delegated: n.kind === "delegated" || leftOut, clicker: Boolean(n.clicker),
+      key: classKeyOf(state.nodes, idx, subtree), owner: leftOut ? state.is[n.fallbackOf] : null,
+    });
   });
   return controls;
 };
@@ -114,8 +173,10 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
   const cut = new Map();
   const failures = new Map();
   const containers = new Map();
-  const triedDelegated = new Set();
-  const listenerEffect = new Map();
+  // Listener-bearing controls: did any click of the control itself, in any state, change the page? A
+  // control is excused only on its own evidence, never because another control did something.
+  const listenerControl = new Map();
+  const resultHash = new Map();
   const reveals = [];
   let clicks = 0;
   // Set when the wall-clock soft deadline (not max-clicks) skipped a control: the explored
@@ -127,25 +188,63 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
     const state = queue[q];
     inventoryOf(state, inventory);
     noteContainers(state, containers);
-    for (const { i: control, loc, via, delegated, clicker } of controlsOf(state)) {
-      if (delegated && triedDelegated.has(control)) continue;
-      if (state.path.length >= clickDepth) { cutBy("depth", control); continue; }
+    // What became of the first control of each class in this state: its twins share it.
+    const classOutcome = new Map();
+    for (const { i: control, loc, via, delegated, clicker, key, owner } of controlsOf(state)) {
+      const outcome = classOutcome.get(key);
+      // A twin is sampled only once a click of its class changed the page; while the clicks so far did
+      // nothing (a row already open), the next twin is clicked, within the ordinary budget.
+      // A control with its own click listener is never sampled: each twin is clicked, so each has its own
+      // evidence that its listener does something.
+      if (outcome !== undefined && !(outcome.ok && (!outcome.changed || clicker))) {
+        if (outcome.ok) {
+          cutBy("sampled", control);
+          // The twin's own listener container behaves as the first one's did.
+          if (via !== null) containers.set(via, true);
+        }
+        else if (outcome.failed) failures.set(`${control}:${outcome.failed}`, { control, why: outcome.failed });
+        else cutBy(outcome.cut, control);
+        continue;
+      }
+      if (state.path.length >= clickDepth) { classOutcome.set(key, { cut: "depth" }); cutBy("depth", control); continue; }
       // A path costs a load, one settle per replayed step and one for the click.
-      if (clicks >= maxClicks) { cutBy("budget", control); continue; }
-      if (expired(state.steps.length + 2)) { deadlineCut = true; cutBy("deadline", control); continue; }
+      if (clicks >= maxClicks) { classOutcome.set(key, { cut: "budget" }); cutBy("budget", control); continue; }
+      if (expired(state.steps.length + 2)) {
+        deadlineCut = true;
+        classOutcome.set(key, { cut: "deadline" });
+        cutBy("deadline", control);
+        continue;
+      }
       clicks += 1;
       tried.add(control);
-      if (delegated) triedDelegated.add(control);
       const result = await clickFrom(state.steps, loc);
-      if (result.failed) { failures.set(`${control}:${result.failed}`, { control, why: result.failed }); continue; }
+      if (result.failed) {
+        failures.set(`${control}:${result.failed}`, { control, why: result.failed });
+        classOutcome.set(key, { failed: result.failed });
+        continue;
+      }
+      const outcomeOfClick = { ok: true, changed: false };
+      classOutcome.set(key, outcomeOfClick);
       const path = [...state.path, control];
       const { is, revealed } = registry.after(state, result.nodes, path);
-      reveals.push({ control, path: state.path, revealed });
       const hash = stateHash(result.nodes);
-      const changed = revealed.length > 0 || hash !== stateHash(state.nodes) || result.effect === true;
+      // An element left out under an owner is a control of its own (a reveal, an interactive node)
+      // only when its click reached a state the owner's click did not (the owner's click is known).
+      const reachedMore = owner === null || (resultHash.has(owner) && resultHash.get(owner) !== hash);
+      if (reachedMore) reveals.push({ control, path: state.path, revealed });
+      // Compared with the page just before the click (the no-click replay of the path), not with the
+      // state recorded earlier. The replay is taken before the click's own settle, so a page that
+      // changes by itself DURING that settle is still read as the click's doing: a named limit.
+      const changed = result.baseNodes
+        ? hash !== stateHash(result.baseNodes) || result.effect === true
+        : revealed.length > 0 || hash !== stateHash(state.nodes) || result.effect === true;
+      outcomeOfClick.changed = changed;
+      resultHash.set(control, hash);
       if (via !== null && delegated && changed) containers.set(via, true);
-      if (delegated && changed) registry.markInteractive(control);
-      if (clicker) listenerEffect.set(control, Boolean(listenerEffect.get(control)) || changed);
+      if (delegated && changed && reachedMore) registry.markInteractive(control);
+      if (clicker) {
+        listenerControl.set(control, Boolean(listenerControl.get(control)) || changed);
+      }
       if (seenStates.has(hash)) continue;
       const next = { path, steps: [...state.steps, loc], nodes: result.nodes, is };
       seenStates.set(hash, next);
@@ -158,8 +257,9 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
   // Fail closed: an element that listens for clicks, was clicked, and never changed
   // the page is a listener this tool could not exercise (unless the page listens at
   // the document, which the evidence flag reports instead).
-  for (const [control, effect] of listenerEffect) {
-    if (!effect && !documentListener) failures.set(`${control}:unsupported`, { control, why: "unsupported" });
+  for (const [control, effect] of listenerControl) {
+    if (effect || documentListener) continue;
+    failures.set(`${control}:unsupported`, { control, why: "unsupported" });
   }
   const twin = (i) => {
     const r = registry.records[i];
@@ -168,7 +268,15 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
     return `${of(r)}<${of(p)}`;
   };
   const triedTwins = new Set(Array.from(tried, twin));
-  const cuts = Array.from(cut.values()).filter((c) => c.why !== "depth" || (!tried.has(c.control) && !triedTwins.has(twin(c.control))));
+  // A depth cut matters only for a control never tried (nor a twin); a budget or sampled cut of a
+  // control that was clicked in another state says nothing.
+  const cuts = Array.from(cut.values()).filter((c) => {
+    if (c.why === "depth") return !tried.has(c.control) && !triedTwins.has(twin(c.control));
+    // A sampled entry for a control clicked in another state says nothing; a budget cut is never dropped
+    // (a spent budget must always show).
+    if (c.why === "sampled") return !tried.has(c.control);
+    return true;
+  });
   for (const [control, exercised] of containers) {
     if (exercised || documentListener) continue;
     registry.markInteractive(control);

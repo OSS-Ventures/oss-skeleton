@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React tabs</title><style>button{cursor:pointer}</style></head><body><div id="root"><main><h1>Report</h1><div role="tablist"><button type="button" role="tab" aria-selected="true" data-t="0"><svg width="12" height="12"><path d="M0 0h12v12H0z"/></svg><span>Overview</span></button><button type="button" role="tab" aria-selected="false" data-t="1"><svg width="12" height="12"><path d="M0 0h12v12H0z"/></svg><span>Details</span></button></div><section id="panel"><p>Overview body</p></section></main></div><script>
+const K = "__reactProps$xyz";
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+let tab = 0;
+for (const el of root.querySelectorAll("*")) el[K] = { className: el.className };
+const BODY = ["Overview body", "Details body"];
+for (const b of root.querySelectorAll("[data-t]")) b[K] = { onClick() { const t = Number(b.dataset.t); if (t === tab) return; tab = t; for (const x of root.querySelectorAll("[data-t]")) x.setAttribute("aria-selected", String(x === b)); document.getElementById("panel").innerHTML = "<p>" + BODY[t] + "</p>"; } };
+root.addEventListener("click", (e) => { for (let n = e.target; n && n !== root; n = n.parentElement) { const p = n[K]; if (p && p.onClick) p.onClick({ target: e.target }); } });
+</script></body></html>
