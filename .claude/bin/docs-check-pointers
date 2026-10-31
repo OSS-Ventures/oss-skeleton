@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""The pointer reader and judge of .claude/bin/docs-check: one interpreter for every file and every
+pointer (a shell loop that spawns per pointer took over a minute).
+
+    python3 -I docs-check-pointers <scan|judge> <args>, run from the repository root
+
+Modes:
+  scan <refs> <qrefs> <files>
+                          writes to <refs> every `§ Heading` of each file and to
+                          <qrefs> every `<path> § Heading` (newlines collapsed,
+                          as grep -o printed them)
+  judge <cands> <qrefs> <files>
+                          prints `G<TAB>line` for each line of <cands> that
+                          names no heading of any <file>, then `Q<TAB>path<TAB>rest`
+                          for each `path<TAB>rest` line of <qrefs> whose
+                          heading is not in the file it names, when that is
+                          one of <files>
+A heading is normalised the way a pointer writes it: no hashes, no step
+number, no tool marker, no em-dash tail, no backticks, lowercase. A pointer
+resolves when some heading is the whole of it or a prefix of it, as a whole
+word (the longest is only ever needed to print, so existence is enough).
+"""
+import re
+import sys
+
+LOWER = {c: c + 32 for c in range(65, 91)}
+# Emphasis and double quotes ride along with a pointer when it ends a bold
+# run or sits inside a Makefile recipe. Strip them, or the candidate is
+# `full-review**` and no heading can ever match it. NOT the apostrophe: a
+# heading keeps its own (`## CI on the lane's pull request`), so stripping
+# it from the pointer alone made that heading unreachable, and a single
+# quote closing the pointer (`'§ Gate'`) or a possessive (`§ Gate's`) is
+# already read by the boundary list below.
+STRIP_CHARS = "`*\""
+ENDERS = " ,.;:)]'"  # a pointer written as a markdown link, `[§ Heading](#anchor)`, ends at `]`
+# A byte that is not UTF-8 reads back as a lone surrogate (\udc80-\udcff): it
+# ends a pointer, as it ended the match of a UTF-8 grep, and never reaches the
+# locale-sensitive sort and grep downstream.
+TAIL = "[^§\\udc80-\\udcff]{0,70}"
+POINTER = re.compile("§ [A-Za-z]" + TAIL)
+QUALIFIED = re.compile(r"([A-Za-z0-9._/-]*[A-Za-z0-9_])(`?)(\*{0,2}) § ([A-Za-z]" + TAIL + ")")
+HEAD = re.compile(r"#{1,4} ")
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def collapsed(path):
+    text = read(path)
+    return None if text is None else re.sub(" +", " ", text.replace("\n", " "))
+
+
+def emit(lines):
+    sys.stdout.buffer.write("".join(line + "\n" for line in lines).encode("utf-8", "surrogateescape"))
+
+
+_headings = {}
+
+
+def headings(path):
+    if path in _headings:
+        return _headings[path]
+    found = set()
+    for line in (read(path) or "").split("\n"):
+        m = HEAD.match(line)
+        if not m:
+            continue
+        h = line[m.end():]
+        h = re.sub(r"^[0-9]{1,2}\. ", "", h)
+        h = re.sub(r" *`\[[^\]]*\]`", "", h)
+        h = re.sub(r" *—.*", "", h, count=1)
+        h = h.replace("`", "").translate(LOWER).rstrip(" ")
+        if h:
+            found.add(h)
+    _headings[path] = found
+    return found
+
+
+def resolves(rest, known):
+    lower = rest.translate(LOWER).translate({ord(c): None for c in STRIP_CHARS})
+    if lower in known:
+        return True
+    return any(c in ENDERS and lower[:i] in known for i, c in enumerate(lower))
+
+
+mode, args = sys.argv[1], sys.argv[2:]
+if mode == "scan":
+    with open(args[0], "w", encoding="utf-8", errors="surrogateescape") as refs, \
+         open(args[1], "w", encoding="utf-8", errors="surrogateescape") as qrefs:
+        for f in args[2:]:
+            text = collapsed(f)
+            if text is None:
+                continue
+            refs.writelines(m + "\n" for m in POINTER.findall(text))
+            qrefs.writelines(m.group(0) + "\n" for m in QUALIFIED.finditer(text))
+elif mode == "judge":
+    files = args[2:]
+    known = set()
+    for f in files:
+        known |= headings(f)
+    out = ["G\t" + r for r in (read(args[0]) or "").split("\n") if r and not resolves(r, known)]
+    scanned = set(files)
+    for line in (read(args[1]) or "").split("\n"):
+        path, _, rest = line.partition("\t")
+        rest = rest.strip("\t")
+        if not rest or path not in scanned or rest[:5] in ("above", "Above", "below", "Below"):
+            continue
+        if not resolves(rest, headings(path)):
+            out.append("Q\t" + path + "\t" + rest)
+    emit(out)

@@ -1,0 +1,323 @@
+#!/bin/bash
+# skeleton-only paths, spec checker, widened guards, settings-lift, path rules — one part of the self-check for .skeleton/sync; the helpers are in sync.test.lib.sh.
+# Run: bash .skeleton/sync-paths.test.sh
+
+source "$(dirname "${BASH_SOURCE[0]}")/sync.test.lib.sh"
+
+echo "skeleton sync (skeleton-only paths, spec checker, widened guards, settings-lift, path rules)"
+
+# --- skeleton-only: tracked upstream, never shipped ---------------------------
+# The skeleton's own history shares a conventional path (docs/decisions/) with
+# a project's: a sync must neither create it nor touch the project's own files,
+# and must delete a copy an earlier sync shipped when the lock proves it unchanged.
+make_skeleton
+printf 'owned docs/hist.md\nowned docs/log/\n' >> "$TMP/skel/.skeleton/manifest"
+mkdir -p "$TMP/skel/docs/log"; printf 'h\n' > "$TMP/skel/docs/hist.md"; printf 'l\n' > "$TMP/skel/docs/log/a.md"
+commit_all "$TMP/skel"
+make_project; SYNC "$TMP/proj"; commit_all "$TMP/proj"
+rm -rf "$TMP/proj.old"; cp -R "$TMP/proj" "$TMP/proj.old"
+sed -i.bak 's|^owned docs/hist.md$|skeleton-only docs/hist.md|; s|^owned docs/log/$|skeleton-only docs/log/|' "$TMP/skel/.skeleton/manifest" && rm "$TMP/skel/.skeleton/manifest.bak"
+commit_all "$TMP/skel"
+make_project; mkdir -p "$TMP/proj/docs/log"; printf 'mine\n' > "$TMP/proj/docs/log/0001-x.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a skeleton-only line is accepted" '[ $rc -eq 0 ]'
+check "a skeleton-only file is not shipped to a fresh project" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
+check "and a project's own file on a skeleton-only path survives (must remain allowed)" 'grep -qx mine "$TMP/proj/docs/log/0001-x.md"'
+check "the lock does not record it" '! grep -q "docs/hist.md\|docs/log" "$TMP/proj/.skeleton/lock"'
+check "and with nothing to remove, no reference warning is printed (must remain allowed)" '! grep -q "references to the removed paths" "$TMP/out"'
+rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"
+mkdir -p "$TMP/proj/docs/log"; printf 'mine\n' > "$TMP/proj/docs/log/0002-y.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project that was shipped it before: the sync succeeds" '[ $rc -eq 0 ]'
+check "an unchanged copy the lock records is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
+check "and the project's own file beside it stays" 'grep -qx mine "$TMP/proj/docs/log/0002-y.md"'
+check "and the sync tells the project to check its own references to removed paths" 'grep -q "check this project.s own files for references to the removed paths" "$TMP/out"'
+rm -rf "$TMP/proj"; cp -R "$TMP/proj.old" "$TMP/proj"; printf 'edited\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "an edited copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
+
+# A template copy has no lock, but carries the skeleton's own history: byte-equal
+# to the source it goes, an edited copy stays and is said, a project's own file
+# on a skeleton-only path is untouched.
+make_skeleton
+printf 'skeleton-only docs/hist.md\nskeleton-only docs/log/\n' >> "$TMP/skel/.skeleton/manifest"
+mkdir -p "$TMP/skel/docs/log"; printf 'h\n' > "$TMP/skel/docs/hist.md"; printf 'l\n' > "$TMP/skel/docs/log/a.md"
+commit_all "$TMP/skel"
+template_copy() {  # a lockless project already holding the skeleton's history
+    make_project; mkdir -p "$TMP/proj/docs/log"
+    printf 'h\n' > "$TMP/proj/docs/hist.md"; printf 'l\n' > "$TMP/proj/docs/log/a.md"
+    printf 'mine\n' > "$TMP/proj/docs/log/0001-x.md"; commit_all "$TMP/proj"
+}
+template_copy; SYNC "$TMP/proj"; rc=$?
+check "a lockless template copy syncs" '[ $rc -eq 0 ]'
+check "its byte-identical copy of the skeleton's history is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ ! -e "$TMP/proj/docs/log/a.md" ]'
+check "and the sync says which it removed" 'grep -q "docs/hist.md" "$TMP/out"'
+check "a project's own file on a skeleton-only path stays (must remain allowed)" 'grep -qx mine "$TMP/proj/docs/log/0001-x.md"'
+template_copy; printf 'edited\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "an edited copy on a template copy stays (must remain allowed)" 'grep -qx edited "$TMP/proj/docs/hist.md"'
+check "and is printed as the project's own, matching no version the skeleton shipped" 'grep -q "kept docs/hist.md: the project.s own file — it matches no version the skeleton shipped" "$TMP/out"'
+
+# A template copy made at an older skeleton commit holds bytes the source has
+# since moved past: any version the skeleton shipped goes, a project's own edit
+# matching none stays.
+make_skeleton
+printf 'skeleton-only docs/hist.md\n' >> "$TMP/skel/.skeleton/manifest"
+printf 'h\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
+printf 'h2\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
+make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an older-version template copy syncs" '[ $rc -eq 0 ]'
+check "its copy from an earlier skeleton commit is deleted" '[ ! -e "$TMP/proj/docs/hist.md" ]'
+check "and the sync tells the project to check its own references to removed paths" 'grep -q "check this project.s own files for references to the removed paths" "$TMP/out"'
+make_project; mkdir -p "$TMP/proj/docs"; printf 'my own notes\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a project's own edit matching no skeleton version stays (must remain allowed)" 'grep -qx "my own notes" "$TMP/proj/docs/hist.md"'
+check "and is said to be the project's own, matching no version the skeleton shipped" 'grep -q "kept docs/hist.md: the project.s own file — it matches no version the skeleton shipped" "$TMP/out"'
+
+# A shallow skeleton checkout cannot see older commits: a kept copy is unverified, not "matches no version".
+git clone -q --depth 1 "file://$TMP/skel" "$TMP/shallow" 2>/dev/null
+make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+"$TMP/shallow/.skeleton/sync" "$TMP/proj" >"$TMP/out" 2>&1
+check "a shallow checkout keeps a copy it cannot place" '[ -f "$TMP/proj/docs/hist.md" ]'
+check "and says the history scan was incomplete, not that no version matched" 'grep -q "kept docs/hist.md: .*shallow.*history scan was incomplete.*clone the skeleton fully and sync again" "$TMP/out" && ! grep -q "matches no version" "$TMP/out"'
+rm -rf "$TMP/shallow"
+make_project; mkdir -p "$TMP/proj/docs"; printf 'h\n' > "$TMP/proj/docs/hist.md"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"
+check "a full checkout deletes that same copy (must remain allowed)" '[ ! -e "$TMP/proj/docs/hist.md" ]'
+
+# The seeded half of the filter: a skeleton-only path a seeded pattern covers is not shipped.
+make_skeleton
+printf 'seeded docs/\nskeleton-only docs/hist.md\n' >> "$TMP/skel/.skeleton/manifest"
+printf 'h\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
+make_project; SYNC "$TMP/proj"; rc=$?
+check "a seeded pattern covering a skeleton-only path: the sync succeeds" '[ $rc -eq 0 ]'
+check "the skeleton-only file is not seeded, its seeded neighbour is" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ -f "$TMP/proj/docs/guide.md" ]'
+
+# A path both skeleton-only and covered by an owned pattern must not ship.
+make_skeleton
+printf 'owned docs/\nskeleton-only docs/hist.md\n' >> "$TMP/skel/.skeleton/manifest"
+printf 'h\n' > "$TMP/skel/docs/hist.md"; commit_all "$TMP/skel"
+make_project; SYNC "$TMP/proj"; rc=$?
+check "an owned pattern covering a skeleton-only path: the sync succeeds" '[ $rc -eq 0 ]'
+check "the skeleton-only file is not shipped, its owned neighbour is" '[ ! -e "$TMP/proj/docs/hist.md" ] && [ -f "$TMP/proj/docs/guide.md" ]'
+check "and the lock does not record it" '! grep -q "docs/hist.md" "$TMP/proj/.skeleton/lock"'
+
+# --- the project's spec checker is seeded, inside an owned directory ---------
+make_skeleton; make_project
+mkdir -p "$TMP/skel/.skeleton"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/skel/.skeleton/project-spec-check"; chmod 755 "$TMP/skel/.skeleton/project-spec-check"
+printf 'seeded .skeleton/project-spec-check\n' >> "$TMP/skel/.skeleton/manifest"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "an absent project spec checker is seeded" '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.skeleton/project-spec-check" "$TMP/proj/.skeleton/project-spec-check"'
+check "…keeping its executable bit" '[ -x "$TMP/proj/.skeleton/project-spec-check" ]'
+printf '#!/bin/sh\necho "project rule" >&2; exit 1\n' > "$TMP/proj/.skeleton/project-spec-check"; commit_all "$TMP/proj"
+printf '#!/bin/sh\n# skeleton v2\nexit 0\n' > "$TMP/skel/.skeleton/project-spec-check"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a project's own spec checker is left alone by a later sync" 'grep -q "project rule" "$TMP/proj/.skeleton/project-spec-check"'
+check "…and never listed for a hand diff, however it differs from the stub" '[ $rc -eq 0 ] && ! grep -q "project-spec-check" "$TMP/out"'
+
+# The real skeleton synced into a project with no decisions of its own: its
+# docs must still pass the project's docs-check (a backticked docs/<dir>/ must exist).
+if is_skeleton "$ROOT"; then
+    rm -rf "$TMP/real"; mkdir -p "$TMP/real"
+    git -C "$ROOT" ls-files -z | while IFS= read -r -d '' f; do
+        [ -f "$ROOT/$f" ] || continue
+        mkdir -p "$TMP/real/$(dirname "$f")"; cp -p "$ROOT/$f" "$TMP/real/$f"
+    done
+    git_q "$TMP/real" init -q && git_q "$TMP/real" add -A && git_q "$TMP/real" commit -qm real
+    # With a catalogue, every module answered on: the sync asks before it writes.
+    answers=()
+    if [ -f "$TMP/real/.skeleton/catalogue.json" ]; then
+        python3 -c 'import json,sys; print(json.dumps({s: True for s in json.load(open(sys.argv[1]))["modules"] if s != "core"}))' \
+            "$TMP/real/.skeleton/catalogue.json" > "$TMP/real-answers.json"
+        answers=(--features-from "$TMP/real-answers.json")
+    fi
+    make_project; "$TMP/real/.skeleton/sync" ${answers[@]+"${answers[@]}"} "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+    check "the real skeleton syncs into a fresh project" '[ $rc -eq 0 ]'
+    check "with no docs/decisions.md and no docs/decisions/ shipped" '[ ! -e "$TMP/proj/docs/decisions.md" ] && [ ! -e "$TMP/proj/docs/decisions" ]'
+    check "and that project's docs-check passes" '(cd "$TMP/proj" && bash .claude/bin/docs-check >"$TMP/dc" 2>&1)'
+fi
+
+# Every kind a manifest line can carry covers its paths: a rendered output and
+# a merged file are delivered as surely as an owned one.
+audit_manifest() {  # <root> → sets bad (entries matching nothing) and stray (files no entry covers)
+    local covered=$TMP/covered kind path hits
+    : > "$covered"; bad=""
+    while read -r kind path; do
+        case "$kind" in owned|seeded|rendered|merged-settings|merged-codex|merged-gitignore|skeleton-only) ;; *) continue ;; esac
+        hits=$(git -C "$1" ls-files -- "$path")
+        [ -n "$hits" ] || bad="$bad $path"
+        printf '%s\n' "$hits" >> "$covered"
+    done < "$1/.skeleton/manifest"
+    printf 'AGENTS.md\nREADME.md\n' >> "$covered"
+    stray=$(git -C "$1" ls-files | sort | comm -23 - <(sort -u "$covered"))
+}
+make_gen_skeleton; audit_manifest "$TMP/skel"
+check "the audit counts every manifest kind as coverage${stray:+ (missing: $stray)}" '[ -z "$stray" ] && [ -z "$bad" ]'
+printf 'nobody\n' > "$TMP/skel/unlisted.txt" && commit_all "$TMP/skel"; audit_manifest "$TMP/skel"
+check "and still names a tracked file no manifest line covers" '[ "$stray" = unlisted.txt ]'
+printf 'rendered wf/gone.yml\n' >> "$TMP/skel/.skeleton/manifest" && commit_all "$TMP/skel"; audit_manifest "$TMP/skel"
+check "and a generated entry matching nothing" '[ "$bad" = " wf/gone.yml" ]'
+
+# --- a widened skeleton guard through the real helper and the real sync -------------
+# The block's guard lines are the skeleton's own; the kept upstream copy is what tells
+# them from the project's (--previous), and only while it is skeleton bytes.
+RG_OLD='prefix_rule(pattern = [["tf-apply", "run"], ["./.claude/bin/tf-apply", "run"]], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
+RG_NEW='prefix_rule(pattern = [["tf-apply", "run"], ["./.claude/bin/tf-apply", "run"], ["../.claude/bin/tf-apply", "run"]], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
+RG_OWN='prefix_rule(pattern = ["terraform", "taint"], decision = "prompt", justification = "Applies a plan; a human confirms the digest")'
+make_realrules_skeleton() {   # synced once with RG_OLD, then the skeleton widens it
+    make_gen_skeleton
+    local s=$TMP/skel
+    cp "$ROOT/.skeleton/codex-block" "$s/.skeleton/codex-block"
+    printf '# skeleton:begin\n%s\n# skeleton:end\n' "$RG_OLD" > "$s/.codex/rules/default.rules"
+    commit_all "$s"
+    make_project
+    SYNC "$TMP/proj"; commit_all "$TMP/proj"
+    printf '# skeleton:begin\n%s\n# skeleton:end\n' "$RG_NEW" > "$s/.codex/rules/default.rules"
+    commit_all "$s"
+}
+make_realrules_skeleton
+SYNC "$TMP/proj"; rc=$?
+check "a guard the skeleton widened syncs through the real helper, the replacement noted (must remain allowed)" \
+    '[ $rc -eq 0 ] && grep -qF "../.claude/bin/tf-apply" "$TMP/proj/.codex/rules/default.rules" && grep -q "replaced in the block" "$TMP/out"'
+
+# An upstream copy edited to hold a project's guard is no skeleton bytes: no --previous, refused.
+make_realrules_skeleton
+RULES=$TMP/proj/.codex/rules/default.rules; UP=$TMP/proj/.skeleton/upstream/.codex/rules/default.rules
+printf '# skeleton:begin\n%s\n# skeleton:end\n' "$RG_OWN" > "$RULES"; cp "$RULES" "$UP"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an upstream copy edited to hold the project's own guard refuses the sync (no previous file is trusted)" \
+    '[ $rc -ne 0 ] && grep -q "non-allow" "$TMP/out" && grep -q "no previous skeleton file" "$TMP/out"'
+
+# A symlinked upstream copy is never read as the previous file.
+make_realrules_skeleton
+cp "$UP" "$TMP/real-upstream-copy"; rm "$UP"; ln -s "$TMP/real-upstream-copy" "$UP"
+printf '# skeleton:begin\n%s\n# skeleton:end\n' "$RG_OLD" > "$RULES"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+# The sync's own symlink check on owned paths (before the helper runs) refuses first, so the
+# `! -L` test at the helper call is a second line behind it, not separately reachable here.
+check "a symlinked upstream copy refuses the sync, no guard replaced" \
+    '[ $rc -ne 0 ] && grep -q "a symlink sits on its path" "$TMP/out" && ! grep -q "replaced in the block" "$TMP/out"'
+
+# --- the project's settings-lift: the real helper, a required deny it lifts -----
+make_lift_skeleton() {
+    make_skeleton
+    local s=$TMP/skel
+    cp "$ROOT/.skeleton/settings-merge" "$s/.skeleton/settings-merge"
+    cp "$ROOT/.skeleton/codex-block" "$s/.skeleton/codex-block"
+    printf '{"permissions": {"deny": ["Read(//**/*.tfvars)", "Read(//**/*.tfstate)"]}}\n' > "$s/.skeleton/required-settings.json"
+    printf '# lifts nothing\n' > "$s/.skeleton/settings-lift"
+    mkdir -p "$s/.claude" && printf '{}\n' > "$s/.claude/settings.json"
+    printf 'merged-settings .claude/settings.json\nseeded .skeleton/settings-lift\n' >> "$s/.skeleton/manifest"
+    commit_all "$s"
+}
+LIFT_ENTRY='Read(//**/*.tfvars)'
+make_lift_skeleton; make_project
+SYNC "$TMP/proj"; rc=$?
+check "no lift: the first sync adds every required deny" \
+    '[ $rc -eq 0 ] && grep -qF "$LIFT_ENTRY" "$TMP/proj/.claude/settings.json" && grep -qF "*.tfstate" "$TMP/proj/.claude/settings.json" && ! grep -q "lifted by" "$TMP/out"'
+check "the seeded lift file lands as the project's, lifting nothing" 'grep -q "lifts nothing" "$TMP/proj/.skeleton/settings-lift"'
+commit_all "$TMP/proj"
+make_lift_skeleton; make_project
+mkdir -p "$TMP/proj/.skeleton" "$TMP/proj/.claude"
+printf '# safe: tracked, non-secret\n%s\n' "$LIFT_ENTRY" > "$TMP/proj/.skeleton/settings-lift"
+printf '{"permissions": {"deny": ["Read(//**/mine)"]}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a lifted deny is left out of the merged settings; the other required deny and the project's own deny stay" \
+    '[ $rc -eq 0 ] && ! grep -qF "$LIFT_ENTRY" "$TMP/proj/.claude/settings.json" && grep -qF "*.tfstate" "$TMP/proj/.claude/settings.json" && grep -qF "Read(//**/mine)" "$TMP/proj/.claude/settings.json"'
+check "the sync prints each lifted entry" 'grep -qF "lifted by .skeleton/settings-lift: $LIFT_ENTRY" "$TMP/out"'
+check "the project's lift file is not overwritten by the sync" 'grep -q "safe: tracked" "$TMP/proj/.skeleton/settings-lift"'
+CHECK; rc=$?
+check "--check treats the lifted entry as satisfied" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the lift survives a second sync, which still prints it and changes nothing" \
+    '[ $rc -eq 0 ] && grep -qF "lifted by .skeleton/settings-lift: $LIFT_ENTRY" "$TMP/out" && ! grep -qF "$LIFT_ENTRY" "$TMP/proj/.claude/settings.json" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+printf '# typo\nRead(//**/*.tfvar)\n' > "$TMP/proj/.skeleton/settings-lift"; commit_all "$TMP/proj"
+printf '{"permissions": {"deny": []}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a lift line that is not a required deny refuses the sync, naming it" '[ $rc -ne 0 ] && grep -qF "*.tfvar)" "$TMP/out"'
+check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && ! grep -q tfstate "$TMP/proj/.claude/settings.json"'
+printf '{"permissions": {"deny": ["Read(//**/*.tfstate)"]}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+printf '# ok\n%s\n' "$LIFT_ENTRY" > "$TMP/proj/.skeleton/settings-lift"; commit_all "$TMP/proj"
+CHECK; rc=$?
+check "--check passes on a settings file holding every non-lifted required entry, beside a valid lift (must remain allowed)" '[ $rc -eq 0 ]'
+printf '# typo\nRead(//**/*.tfvar)\n' > "$TMP/proj/.skeleton/settings-lift"; commit_all "$TMP/proj"
+CHECK; rc=$?
+check "--check fails on the invalid lift alone, the settings holding every non-lifted entry" '[ $rc -ne 0 ] && grep -qF "*.tfvar)" "$TMP/out"'
+
+# A lift file reached through a link is refused by the sync and --check, and nothing is written.
+printf '# lifts it\n%s\n' "$LIFT_ENTRY" > "$TMP/proj/.skeleton/real-lift"
+rm "$TMP/proj/.skeleton/settings-lift"; ln -s real-lift "$TMP/proj/.skeleton/settings-lift"
+printf '{"permissions": {"deny": []}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a symlinked lift file refuses the sync, naming the path" '[ $rc -ne 0 ] && grep -qF ".skeleton/settings-lift" "$TMP/out" && grep -qi "symlink" "$TMP/out"'
+check "…and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && ! grep -q tfstate "$TMP/proj/.claude/settings.json"'
+CHECK; rc=$?
+check "--check fails on a symlinked lift file, naming it" '[ $rc -ne 0 ] && grep -qF "settings-lift" "$TMP/out" && grep -qi "symlink" "$TMP/out"'
+rm "$TMP/proj/.skeleton/settings-lift"; mv "$TMP/proj/.skeleton/real-lift" "$TMP/proj/.skeleton/settings-lift"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "the same file as a regular file works (must remain allowed)" '[ $rc -eq 0 ] && grep -qF "lifted by .skeleton/settings-lift: $LIFT_ENTRY (applies to every matching path on this machine)" "$TMP/out"'
+
+# An entry an earlier sync put in settings.json is lifted in name only.
+printf '{"permissions": {"deny": ["Read(//**/*.tfvars)", "Read(//**/*.tfstate)"]}}\n' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an entry still held in settings.json is reported as lifted but still held, to delete by hand" \
+    '[ $rc -eq 0 ] && grep -qF "still held in .claude/settings.json — delete it by hand to take effect" "$TMP/out"'
+
+# A settings.json that does not parse is its own fault, never reported as a bad lift list.
+printf '{not json' > "$TMP/proj/.claude/settings.json"; commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an unparseable settings.json under a valid lift names settings.json, not the lift list" \
+    '[ $rc -ne 0 ] && grep -qF ".claude/settings.json could not be read" "$TMP/out" && ! grep -qF "is not a valid lift list" "$TMP/out"'
+
+# --- path rules: the skeleton- prefix is the skeleton's, every other name the project's
+make_skeleton
+mkdir -p "$TMP/skel/.claude/rules"
+printf -- '---\npaths:\n  - "terraform/**"\n---\nrule v1\n' > "$TMP/skel/.claude/rules/skeleton-tf.md"
+printf 'owned .claude/rules/skeleton-*.md\n' >> "$TMP/skel/.skeleton/manifest"
+commit_all "$TMP/skel"
+make_project
+mkdir -p "$TMP/proj/.claude/rules"
+printf 'our own rule\n' > "$TMP/proj/.claude/rules/myproj-x.md"
+cp "$TMP/proj/.claude/rules/myproj-x.md" "$TMP/myproj-x.before"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "an owned .claude/rules/skeleton-*.md is delivered to a project" \
+    '[ $rc -eq 0 ] && cmp -s "$TMP/skel/.claude/rules/skeleton-tf.md" "$TMP/proj/.claude/rules/skeleton-tf.md"'
+check "a project's own .claude/rules/myproj-x.md survives a sync untouched (must remain allowed)" \
+    'cmp -s "$TMP/myproj-x.before" "$TMP/proj/.claude/rules/myproj-x.md"'
+commit_all "$TMP/proj"
+printf -- '---\npaths:\n  - "terraform/**"\n---\nrule v2\n' > "$TMP/skel/.claude/rules/skeleton-tf.md"; commit_all "$TMP/skel"
+SYNC "$TMP/proj"; rc=$?
+check "a later sync updates the skeleton's path rule" '[ $rc -eq 0 ] && grep -q "rule v2" "$TMP/proj/.claude/rules/skeleton-tf.md"'
+check "and still leaves the project's own rule alone (must remain allowed)" \
+    'cmp -s "$TMP/myproj-x.before" "$TMP/proj/.claude/rules/myproj-x.md"'
+(cd "$TMP/proj" && .skeleton/sync --check >/dev/null 2>&1); rc=$?
+check "--check is green with a project rule beside the skeleton's" '[ $rc -eq 0 ]'
+# A project file at a path the skeleton ships under its prefix is the
+# skeleton's: the sync refuses until it is moved aside, or --replace-owned.
+make_project
+mkdir -p "$TMP/proj/.claude/rules"
+printf 'ours under the reserved prefix\n' > "$TMP/proj/.claude/rules/skeleton-tf.md"
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a project file at a shipped skeleton-*.md path refuses the sync, nothing written" \
+    '[ $rc -ne 0 ] && grep -q ".claude/rules/skeleton-tf.md — the project'"'"'s own content" "$TMP/out" && grep -q "ours under" "$TMP/proj/.claude/rules/skeleton-tf.md" && untouched'
+SYNC --replace-owned "$TMP/proj"; rc=$?
+check "…and --replace-owned replaces it, the replacement named" \
+    '[ $rc -eq 0 ] && grep -q "rule v2" "$TMP/proj/.claude/rules/skeleton-tf.md" && grep -q "^sync: replaced the project'"'"'s own .claude/rules/skeleton-tf.md with the skeleton'"'"'s copy (--replace-owned)" "$TMP/out"'
+
+if is_skeleton "$ROOT"; then
+    audit_manifest "$ROOT"
+    check "every real manifest entry matches a tracked file" '[ -z "$bad" ]'
+    check "the real manifest seeds the project's spec checker, which ships executable" \
+        'grep -qx "seeded .skeleton/project-spec-check" "$ROOT/.skeleton/manifest" && git -C "$ROOT" ls-files -s .skeleton/project-spec-check | grep -q "^100755"'
+    check "every tracked skeleton file is in the manifest${stray:+ (missing: $stray)}" '[ -z "$stray" ]'
+    check "the skeleton's .gitignore, its required block included, ignores none of its tracked files" \
+        '[ -z "$(git -C "$ROOT" ls-files -ci --exclude-standard)" ]'
+fi
+
+
+sync_test_done

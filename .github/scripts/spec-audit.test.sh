@@ -26,7 +26,7 @@ repo() {  # fresh repo at $REPO
     git -C "$REPO" init -q
     put .maestro.yml $'epic:\n  integrator_paths: []'
 }
-put() { mkdir -p "$(dirname "$REPO/$1")"; printf '%s\n' "$2" > "$REPO/$1"; }
+put() { local dir=${REPO}/${1%/*}; [ "$1" = "${1%/*}" ] && dir=$REPO; mkdir -p "$dir"; printf '%s\n' "$2" > "$REPO/$1"; }
 commit() {
     git -C "$REPO" add -A
     git -C "$REPO" -c user.name=t -c user.email=t@t -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m base

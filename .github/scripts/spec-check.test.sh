@@ -36,6 +36,19 @@ case "$1 $2" in
   "issue list") [ -e "$FIX/list.fail" ] && { echo "gh: list boom" >&2; exit 1; }
     if [ -f "$FIX/open-lots.json" ]; then cat "$FIX/open-lots.json"; else echo '[]'; fi ;;
   "issue view") echo "$3" >> "$FIX/views.log"; [ -f "$FIX/$3.md" ] || { echo "gh: no issue $3" >&2; exit 1; }
+    # No python launch for the common case: a numeric issue whose files hold no control character beyond
+    # newline and tab (a CR reads differently through python's text mode) is spelled in bash; anything else takes the json.dumps path below.
+    if [[ $3 =~ ^[0-9]+$ ]]; then
+        t=t; st=OPEN; body=; ok=1
+        [ -f "$FIX/$3.title" ] && { IFS= read -r -d "" t < "$FIX/$3.title"; t=${t#"${t%%[![:space:]]*}"}; t=${t%"${t##*[![:space:]]}"}; }
+        [ -f "$FIX/$3.state" ] && { IFS= read -r -d "" st < "$FIX/$3.state"; st=${st#"${st%%[![:space:]]*}"}; st=${st%"${st##*[![:space:]]}"}; }
+        [ -e "$FIX/$3.null" ] || IFS= read -r -d "" body < "$FIX/$3.md"
+        esc() { local s=$1; s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/\\n}; s=${s//$'\t'/\\t}
+                [[ $s =~ [[:cntrl:]] ]] && ok=; ESC=$s; }
+        esc "$t"; jt=$ESC; esc "$st"; js=$ESC
+        if [ -e "$FIX/$3.null" ]; then jb=null; else esc "$body"; jb="\"$ESC\""; fi
+        if [ -n "$ok" ]; then printf '{"number": %s, "title": "%s", "body": %s, "state": "%s"}\n' "$((10#$3))" "$jt" "$jb" "$js"; exit 0; fi
+    fi
     python3 -c 'import json,os,sys
 n, fix = sys.argv[1], sys.argv[2]
 def read(name, default):
@@ -902,6 +915,15 @@ check "a cycle through exactly 40 outside issues is still refused" eq "$RC" 1
 cyc; chain 41; run 10
 check "a cycle through 41 outside issues stops the walk: nothing is refused" eq "$RC" 0
 check "…with one warning that the walk was truncated" eq "$(grep -c 'warning blockers-truncated' <<<"$OUT" | tr -d ' ')" 1
+
+echo "spec-check: one resolution of the commit per run"
+COUNT=$TMP/count; mkdir -p "$COUNT"
+printf '#!/bin/sh\ncase "$1" in rev-parse) echo "$*" >> "%s/revparse.log" ;; esac\nexec "%s" "$@"\n' "$COUNT" "$REALGIT" > "$COUNT/git"
+chmod +x "$COUNT/git"
+reset; lot 20 'src/a.py' ''; : > "$COUNT/revparse.log"
+OLDPATH=$PATH; PATH="$COUNT:$PATH"; run 20; PATH=$OLDPATH
+check "a run with a lot still passes under the counting git" eq "$RC" 0
+check "…and resolves HEAD once, not once per check that needs the hash" eq "$(grep -c -- '--verify' "$COUNT/revparse.log" | tr -d ' ')" 1
 
 echo "spec-check: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

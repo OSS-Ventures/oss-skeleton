@@ -26,7 +26,7 @@ check() {  # <label> <command...>
 tree() {
     mkdir -p "$TMP/$1/.claude/bin"
     cp "$2" "$TMP/$1/.claude/bin/docs-check"
-    cp "$HERE/instruction-sizes.py" "$TMP/$1/.claude/bin/" 2>/dev/null || true
+    cp "$HERE/instruction-sizes.py" "$HERE/docs-check-pointers" "$TMP/$1/.claude/bin/" 2>/dev/null || true
     printf '%s\n' "$3" > "$TMP/$1/AGENTS.md"
     printf '%s\n' "$4" > "$TMP/$1/README.md"
 }
@@ -48,17 +48,20 @@ fails() {
 }
 
 # The mutant: the apostrophe stripped from the pointer again, as it was.
-MUTANT="$TMP/docs-check.stripped"
-sed "s/tr -d '\`\*\"')/tr -d '\`*\"'\"'\")/" "$SCRIPT" > "$MUTANT"
-check "the mutant differs from the script (the stripping line was found)" \
-    bash -c "! cmp -s '$SCRIPT' '$MUTANT'"
+# The stripping is in the pointer reader, so the mutant is a copy of that file.
+POINTERS="$HERE/docs-check-pointers"
+MUTANT="$TMP/docs-check-pointers.stripped"
+sed -E "s/^(STRIP_CHARS = .*)\"\$/\\1'\"/" "$POINTERS" > "$MUTANT"
+check "the mutant differs from the reader (the stripping line was found)" \
+    bash -c "! cmp -s '$POINTERS' '$MUTANT'"
 
 HEADINGS=$'# Index\n\n## CI on the lane\'s pull request\n\n## Gate\n'
 
 echo "docs-check § pointers:"
 tree apostrophe "$SCRIPT" "$HEADINGS" $'See § CI on the lane\'s pull request for why.'
 check "a pointer to a heading carrying an apostrophe resolves" passes apostrophe
-tree apostrophemut "$MUTANT" "$HEADINGS" $'See § CI on the lane\'s pull request for why.'
+tree apostrophemut "$SCRIPT" "$HEADINGS" $'See § CI on the lane\'s pull request for why.'
+cp "$MUTANT" "$TMP/apostrophemut/.claude/bin/docs-check-pointers"
 check "…and the mutant stripping it from the pointer alone reports it dangling" \
     fails apostrophemut "dangling pointer: § CI on the lane"
 
@@ -77,6 +80,31 @@ check "a pointer written as a markdown link to an existing heading resolves" pas
 tree linkdangling "$SCRIPT" "$HEADINGS" $'See [§ Nowhere](#nowhere) for why.'
 check "a link-form pointer to a missing heading is still reported dangling" \
     fails linkdangling "dangling pointer: § Nowhere"
+
+# rawtree <name> <AGENTS.md> <README.md> [docs/z.md]: a scratch root whose files are
+# printf formats, so a fixture can hold bytes a shell string cannot (not UTF-8, CR).
+rawtree() {
+    tree "$1" "$SCRIPT" "" ""
+    printf "$2" > "$TMP/$1/AGENTS.md"; printf "$3" > "$TMP/$1/README.md"
+    [ $# -lt 4 ] || { mkdir -p "$TMP/$1/docs"; printf "$4" > "$TMP/$1/docs/z.md"; }
+}
+S2='\xc2\xa7'
+rawtree badbyte '# Index\n\n## Gate\n' "Voir $S2 Gate, caf\\xe9 inclus.\\n" "See $S2 Nowhere at all.\\n"
+check "a byte that is not UTF-8 in one file does not hide a dangling pointer in another" \
+    fails badbyte "dangling pointer: § Nowhere"
+rawtree badbyteok '# Index\n\n## Gate\n' "Voir $S2 Gate, caf\\xe9 inclus.\\n"
+check "…while a pointer followed by such a byte still resolves (must remain allowed)" passes badbyteok
+rawtree accent '# Index\n\n## Caf\xc3\xa9\n' "See $S2 Caf\\xc3\\xa9 for why.\\n"
+check "a pointer to a heading with an accented letter resolves" passes accent
+rawtree crlf '# Index\r\n\r\n## Gate\r\n\r\n## Other\r\n' "See $S2 Gate.\\r\\nAnd $S2 Other\\r\\nend\\r\\n"
+check "a CR is not a line break: a CRLF pointer is judged as the grep read it, and dangles" \
+    fails crlf "dangling pointer: § Gate."
+rawtree lf '# Index\n\n## Gate\n\n## Other\n' "See $S2 Gate.\\nAnd $S2 Other\\nend\\n"
+check "…while the same document with LF line ends passes (must remain allowed)" passes lf
+rawtree tabhead '# Index\n\n## Gate\t\n' "See $S2 Gate.\\n"
+check "a heading with a trailing tab is not the heading a pointer names" fails tabhead "dangling pointer: § Gate"
+rawtree dblspace '# Index\n\n##  Double space\n' "See $S2 Double space.\\n"
+check "a heading after two spaces is not the heading a pointer names" fails dblspace "dangling pointer: § Double space"
 
 echo "docs-check referenced docs:"
 tree docpath "$SCRIPT" "$HEADINGS" $'Detail in `docs/present.md`.'
