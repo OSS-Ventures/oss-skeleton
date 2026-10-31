@@ -582,7 +582,7 @@ tested, `make all` was not): the push skips the harness and the pins, and the
   still says pull requests and pushes only, and two switches: kept so that a
   project that sets none keeps its bytes. This section is the reference.
 - **In this repository** every added path counts as a harness input: a suite
-  adds an untracked file no manifest entry covers (`sync.test.sh`), and another
+  adds an untracked file no manifest entry covers (`sync-paths.test.sh`), and another
   reads any `**/.githooks/pre-commit.local`. That is harmless while this
   skeleton keeps `route_harness`, `skip_when_checked_by` and `skip_when_attested`
   off, and a retired owned doc added back later would route `docs`.

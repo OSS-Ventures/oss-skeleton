@@ -29,6 +29,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import functools
 import subprocess
 import sys
 import tempfile
@@ -687,6 +688,7 @@ def doctor():
     return 0
 
 
+@functools.lru_cache(maxsize=None)  # one rev-parse per ref per run; a refusal raises, and is never cached
 def resolve_ref(ref):
     found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], capture_output=True, text=True)
     if ref.startswith("-") or found.returncode:

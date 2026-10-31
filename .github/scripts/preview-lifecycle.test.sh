@@ -1002,10 +1002,12 @@ res = tiny_job("while :; do :; done", hang_guard=2)
 check(not res.ok and res.step("s")["rc"] == 124 and "step hung past the hang guard" in res.logs["s"] and not res.calls,
       "a step that spins without any stub call is killed by the hang guard")
 # The child holds the step's output pipe: a guard that killed only the step's shell would wait on it for ever,
-# so the job runs in a thread and a counted join says "stuck" (and the test then ends the child itself).
+# so the job runs in a thread and a counted join says "stuck" (and the test then ends the child itself). The
+# child spins and calls no stub, so nothing but the group kill can end it: a child that called a stub would
+# end by itself on the call budget and the test would prove nothing.
 child_pid_file = TMP / "hang-child.pid"
 box = []
-runner = threading.Thread(target=lambda: box.append(tiny_job("(while :; do sleep 1; done) &\necho $! > %s\nwhile :; do :; done" % child_pid_file, hang_guard=10)))
+runner = threading.Thread(target=lambda: box.append(tiny_job("(while :; do :; done) &\necho $! > %s\nwhile :; do :; done" % child_pid_file, hang_guard=10)))
 runner.start()
 for _ in range(900):
     runner.join(0.1)
@@ -1015,9 +1017,23 @@ stuck = runner.is_alive()
 if stuck and child:
     os.kill(child, signal.SIGKILL)
     runner.join()
-check(not stuck and box and box[0].step("s")["rc"] == 124 and child is not None and pid_gone(child),
+check(not stuck and box and box[0].step("s")["rc"] == 124 and child is not None and pid_gone(child)
+      and "stub call budget exhausted" not in box[0].logs["s"] and not box[0].calls,
       "the hang guard ends the child that holds the step's pipe, not only the step's shell")
 if child and not pid_gone(child, 1): os.kill(child, signal.SIGKILL)
+print("== the stub's own contract: its directory, its paths, its bytes")
+res = tiny_job("mkdir sub; cd sub; gh a", stubs={"gh": [{"writes": {"rel.txt": "r", "{RUNNER_TEMP}/abs.txt": "a"}}]})
+check(res.ok and (Path(res.workspace) / "sub/rel.txt").read_text() == "r" and (Path(res.runner_temp) / "abs.txt").read_text() == "a",
+      "a relative writes path lands in the calling step's directory and an absolute one stays allowed")
+res = tiny_job("gh a", stubs={"gh": [{"writes": {"{NOT_SET}/x.txt": "x"}}]})
+check(not res.ok and res.step("s")["rc"] == 125 and "unresolved {NAME}" in res.logs["s"] and not (Path(res.workspace) / "{NOT_SET}").exists(),
+      "a writes path still holding {NAME} is refused loudly and writes nothing")
+res = tiny_job("printf 'a\\0b' | gh x -", stubs={"gh": [{}]})
+check(res.ok and res.calls and res.calls[0]["stdin"] == "a\0b", "a NUL byte in a stub's standard input is logged, not truncated")
+res = tiny_job("gh x", stubs={"gh": [{"stdout": "a\0b"}]})
+check(not res.ok and res.step("s")["rc"] == 125 and "NUL" in res.logs["s"], "a stub reply holding a NUL byte is refused loudly")
+res = tiny_job("head -c 400000 /dev/zero | tr '\\0' 'x' | gh x - | wc -c", stubs={"gh": [{"stdout": "y" * 400000}]})
+check(res.ok and len(res.calls[0]["stdin"]) == 400000 and res.logs["s"].strip() == "400000", "a 400 KB standard input and reply round-trip")
 res = tiny_job("gh a; gh b; gh c; gh d || true", "echo second step", max_calls=3)
 check(res.step("s")["rc"] == 124 and res.step("s2")["rc"] == 0,
       "a step that exhausted the budget does not make the next step of the job fail")

@@ -166,19 +166,117 @@ check "validate exits 2 on an invalid config, naming the file" \
 
 # --- every schema refusal, beside the input that must remain allowed ------------
 listed=$TMP/listed; : > "$listed"
-while IFS=$'\t' read -r rule frag; do
-    case "$rule" in ''|'#'*) continue ;; esac
-    echo "$rule.json" >> "$listed"
-    "$RENDER" validate --config "$FX/invalid/$rule.json" >/dev/null 2>"$TMP/err"
-    rc=$?
-    check "refuses $rule (exit 2, names \"$frag\")" '[ "$rc" -eq 2 ] && grep -qF -- "$frag" "$TMP/err"'
-    render_to "$FX/allowed/$rule.json" "$TMP/allowed-$rule"
-    check "still renders the near miss of $rule" '[ "$rc" -eq 0 ]'
-done < "$FX/rules.tsv"
+# One interpreter runs every rule's pair (the refusal, then the near miss) in-process: the same render code, one
+# process instead of two per rule. It is the only reader of rules.tsv; a row it prints is
+#   ROW rule validate-exit names-fragment render-exit fragment
+# an exit status reads as CPython's would (SystemExit None 0, an int itself, anything else printed to the captured
+# stderr and 1), a crash fails its own rule only (1, traceback captured), a rule listed twice prints DUP, and the
+# pairs run a second time in reversed order: any row that changes prints UNSTABLE (state shared between cases).
+RULES_BATCH=$TMP/rules-batch.py
+cat > "$RULES_BATCH" <<'PYEOF'
+import contextlib, importlib.machinery, importlib.util, io, os, sys, traceback
+sys.dont_write_bytecode = True
+render_path, fx, tmp, rules_file = sys.argv[1:5]
+loader = importlib.machinery.SourceFileLoader("render", render_path)
+render = importlib.util.module_from_spec(importlib.util.spec_from_loader("render", loader))
+loader.exec_module(render)
+
+def exit_status(code, err):
+    if code is None:
+        return 0
+    if isinstance(code, int):
+        return code
+    err.write("%s\n" % (code,))
+    return 1
+
+def run(argv):
+    err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        try:
+            rc = exit_status(render.main(argv), err)
+        except SystemExit as exit_:
+            rc = exit_status(exit_.code, err)
+        except Exception:
+            traceback.print_exc(file=err)
+            rc = 1
+    return rc, err.getvalue()
+
+rows = []
+for line in open(rules_file, encoding="utf-8"):
+    line = line.rstrip("\n")
+    if not line.strip() or line.startswith("#"):
+        continue
+    rule, _, frag = line.partition("\t")
+    rows.append((rule, frag.strip("\t")))
+
+def pair(rule, frag, prefix):
+    rc1, err = run(["validate", "--config", "%s/invalid/%s.json" % (fx, rule)])
+    out = "%s/%sallowed-%s" % (tmp, prefix, rule)
+    os.makedirs(out, exist_ok=True)
+    rc2, _ = run(["--template-dir", "%s/templates" % fx, "--config", "%s/allowed/%s.json" % (fx, rule),
+                  "--output-dir", out])
+    named = 1 if frag in err and (frag or err) else 0
+    return (rule, rc1, named, rc2, frag)
+
+forward = [pair(r, f, "") for r, f in rows]
+backward = [pair(r, f, "rev-") for r, f in reversed(rows)][::-1]
+seen = set()
+for row, again in zip(forward, backward):
+    print("ROW\t%s\t%d\t%d\t%d\t%s" % row)
+    if row[0] in seen:
+        print("DUP\t%s" % row[0])
+    seen.add(row[0])
+    if row != again:
+        print("UNSTABLE\t%s" % row[0])
+PYEOF
+batch_rules() { python3 -I "$RULES_BATCH" "$1" "$2" "$3" "$4"; }
+batch_rules "$RENDER" "$FX" "$TMP" "$FX/rules.tsv" > "$TMP/rules-results"
+while IFS=$'\t' read -r kind rule rc1 named rc2 frag; do
+    case "$kind" in
+        ROW) echo "$rule.json" >> "$listed"
+             check "refuses $rule (exit 2, names \"$frag\")" '[ "$rc1" -eq 2 ] && [ "$named" -eq 1 ]'
+             check "still renders the near miss of $rule" '[ "$rc2" -eq 0 ]' ;;
+        DUP) nok "rules.tsv lists $rule once" ;;
+        UNSTABLE) nok "the pair of $rule reads the same run forwards and in reverse order" ;;
+    esac
+done < "$TMP/rules-results"
 orphans=$(cd "$FX/invalid" && ls | LC_ALL=C sort | comm -23 - <(LC_ALL=C sort "$listed"))
 check "every invalid fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[ -z "$orphans" ]'
 orphans=$(cd "$FX/allowed" && ls | LC_ALL=C sort | comm -23 - <(LC_ALL=C sort "$listed"))
 check "every allowed fixture is in rules.tsv${orphans:+ (orphans: $orphans)}" '[ -z "$orphans" ]'
+# The batch reader itself, on stub renderers and a two-row rules file: each stub's exit status must read as CPython's.
+STUB_FX=$TMP/stub-fx; mkdir -p "$STUB_FX/invalid" "$STUB_FX/allowed" "$STUB_FX/templates"
+printf '# header\nr1\tmust name this\n' > "$STUB_FX/rules.tsv"
+stub_rows() { # <stub body> [rules file] — prints the batch's rows, fragment last
+    printf 'import sys\n%s\n' "$1" > "$TMP/stub-render"
+    batch_rules "$TMP/stub-render" "$STUB_FX" "$TMP/stub-out" "${2:-$STUB_FX/rules.tsv}" 2>&1
+}
+stub_row() { stub_rows "$1" "$2" | awk -F'\t' '$1=="ROW" {print $3, $4, $5}'; }
+check "a stub that names the fragment and returns 2 reads 2 and names it" \
+    '[ "$(stub_row "def main(a):
+    print(\"must name this\", file=sys.stderr); return 2")" = "2 1 2" ]'
+check "a stub that names the fragment then raises a bare SystemExit reads 0 (the refusal fails)" \
+    '[ "$(stub_row "def main(a):
+    print(\"must name this\", file=sys.stderr); raise SystemExit")" = "0 1 0" ]'
+check "a stub that calls sys.exit with a message reads 1 and prints the message" \
+    '[ "$(stub_row "def main(a):
+    sys.exit(\"must name this\")")" = "1 1 1" ]'
+check "a stub that returns a string reads 1, not a crash of the batch" \
+    '[ "$(stub_row "def main(a):
+    return \"oops\"")" = "1 0 1" ]'
+check "a stub that raises an exception fails that case with 1 and a traceback, and the batch goes on" \
+    '[ "$(stub_row "def main(a):
+    raise RuntimeError(\"must name this\")")" = "1 1 1" ]'
+check "a stub that keeps module state across calls is reported UNSTABLE" \
+    'stub_rows "n = []
+def main(a):
+    n.append(1); return 2 if len(n) < 3 else 0" | grep -q "^UNSTABLE"'
+printf 'r1\tmust name this\nr1\tmust name this\n' > "$STUB_FX/rules-dup.tsv"
+check "a rule listed twice in rules.tsv is reported DUP" \
+    'stub_rows "def main(a): return 2" "$STUB_FX/rules-dup.tsv" | grep -q "^DUP"'
+check "an empty fragment is named only when stderr has something, as grep -qF would" \
+    '[ "$(printf "r1\t\n" > "$STUB_FX/rules-empty.tsv"; stub_row "def main(a): return 2" "$STUB_FX/rules-empty.tsv")" = "2 0 2" ]'
+check "the batch of the real renderer has no DUP and no UNSTABLE row" '! grep -qE "^(DUP|UNSTABLE)" "$TMP/rules-results"'
 
 # --- action_pins: the validated block, and render_pins.py's --orgs reading of it -----
 PINS=$ROOT/.skeleton/render_pins.py

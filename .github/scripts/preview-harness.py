@@ -49,8 +49,10 @@ Interface (the seam .github/scripts/preview-workflows.test.sh and the lifecycle 
                    changes between calls (a label removed after the decision).
       serve_file   path copied to the `-o`/`--output` target of a curl call (the artifact zip)
       writes       {"path": "content"} created before answering; `{RUNNER_TEMP}`, `{WORKSPACE}`
-                   and any `{NAME}` naming an environment variable of the calling step (a
-                   GITHUB_ENV value such as `{PREVIEW_STATE}`) are substituted in paths
+                   and any `{NAME}` naming a variable of the environment the harness builds for the
+                   step (a GITHUB_ENV value such as `{PREVIEW_STATE}`) are substituted in paths; a
+                   relative path is the calling step's directory; a path left holding a `{...}` is
+                   refused (rc 125, a message)
     A call no rule matches exits 97 and is logged with "unmatched": true.
 
     Result (attributes):
@@ -87,12 +89,14 @@ CLI: preview-harness.py WORKFLOW JOB SCENARIO.json prints the Result as JSON and
 step failed. Needs PyYAML.
 """
 import atexit
+import base64
 import json
 import math
 import os
 import re
 import shutil
 import signal
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -105,85 +109,135 @@ DEFAULT_STUBS = ("gh", "curl", "gcloud", "skopeo", "psql", "unzip", "docker", "s
 NO_RULE_RC = 97
 # A job's stub calls before the stubs refuse. The workflows' own loops are capped well below it: 100
 # branch pages, NEON_OPS_MAX_PAGES (50) operations pages, 60 polls of 2 calls each, NEON_POLL_ATTEMPTS
-# (12) teardown polls. Measure the busiest scenario of a suite with `wc -l` of its calls.jsonl, or
+# (12) teardown polls. Measure the busiest scenario of a suite with
 # `max(len(res.calls))` over the Results of preview-lifecycle.test.sh and preview-workflows.test.sh.
 DEFAULT_MAX_CALLS = 3000
 DEFAULT_HANG_GUARD = 1800
-EXHAUSTED_MARK = "exhausted"
 
-# The one script every stub runs: log the call, find the first matching rule, answer it.
-STUB_SCRIPT = r'''
-import json, os, re, shutil, sys
-cmd, args = sys.argv[1], sys.argv[2:]
-base = os.environ["HARNESS_DIR"]
-# Standard input is read only when the call asks for it (`--input -`, `-d @-`): a stub that drained a
-# loop's here-string would starve the loop, which the real tools never do.
-wants_stdin = any(a == "-" or a.endswith("@-") for a in args)
-stdin = sys.stdin.read() if wants_stdin and sys.stdin is not None and not sys.stdin.isatty() else ""
-joined = " ".join(args)
-with open(os.path.join(base, "stubs.json")) as fh:
-    rules = json.load(fh).get(cmd, [])
-counts_path = os.path.join(base, "counts.json")
-try:
-    with open(counts_path) as fh:
-        counts = json.load(fh)
-except (OSError, ValueError):
-    counts = {}
-hit = None
-for i, rule in enumerate(rules):
-    if "match" in rule and not re.search(rule["match"], joined):
-        continue
-    if "stdin" in rule and not re.search(rule["stdin"], stdin):
-        continue
-    hit = (i, rule)
-    break
-entry = {"cmd": cmd, "argv": args, "stdin": stdin, "step": os.environ.get("HARNESS_STEP", ""),
-         "unmatched": hit is None and cmd != "sleep"}
-calls_path = os.path.join(base, "calls.jsonl")
-try:
-    with open(calls_path) as fh:
-        made = sum(1 for _ in fh)
-except OSError:
-    made = 0
-if made >= int(os.environ["HARNESS_MAX_CALLS"]):
-    sys.stderr.write("harness: stub call budget exhausted (a runaway loop?)\n")
-    open(os.path.join(base, "EXHAUSTED_MARK_VALUE"), "w").close()
-    sys.exit(124)
-with open(calls_path, "a") as fh:
-    fh.write(json.dumps(entry) + "\n")
-if hit is None:
-    if cmd == "sleep":
-        sys.exit(0)
-    sys.stderr.write("harness: no stub rule for: %s %s\n" % (cmd, joined))
-    sys.exit(NO_RULE_RC_VALUE)
-i, rule = hit
-key = "%s:%d" % (cmd, i)
-n = counts.get(key, 0)
-counts[key] = n + 1
-with open(counts_path, "w") as fh:
-    json.dump(counts, fh)
-if "seq" in rule:
-    rule = rule["seq"][min(n, len(rule["seq"]) - 1)]
-subs = {"{RUNNER_TEMP}": os.environ.get("RUNNER_TEMP", ""), "{WORKSPACE}": os.environ.get("GITHUB_WORKSPACE", "")}
-for path, content in (rule.get("writes") or {}).items():
-    for k, v in subs.items():
-        path = path.replace(k, v)
-    path = re.sub(r"\{([A-Z][A-Z0-9_]*)\}", lambda m: os.environ.get(m.group(1), m.group(0)), path)
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w") as fh:
-        fh.write(content)
-if rule.get("serve_file"):
-    for j, a in enumerate(args):
-        if a in ("-o", "--output") and j + 1 < len(args):
-            shutil.copyfile(rule["serve_file"], args[j + 1])
-if "stdout_json" in rule:
-    sys.stdout.write(json.dumps(rule["stdout_json"]))
-elif "stdout" in rule:
-    sys.stdout.write(rule["stdout"])
-if rule.get("stderr"):
-    sys.stderr.write(rule["stderr"])
-sys.exit(int(rule.get("rc", 0)))
-'''.replace("NO_RULE_RC_VALUE", str(NO_RULE_RC)).replace("EXHAUSTED_MARK_VALUE", EXHAUSTED_MARK)
+# Every stub is a tiny bash client of ONE stub server per job, a thread of this process: a stubbed call costs
+# one bash start, never a Python start (a suite makes tens of thousands of calls). The client sends the
+# command, its working directory, its arguments and, only when the call asks for it, its standard input
+# (`--input -`, `-d @-`: a stub that drained a loop's here-string would starve the loop, which the real tools
+# never do) in base64, so that a NUL byte survives; the server logs the call, finds the first matching rule
+# and answers it with the rc, stderr and stdout to replay. A reply holding a NUL byte is refused (rc 125, a
+# message), never truncated.
+WRAPPER = r'''#!/bin/bash
+cmd=%s
+exec 3<>/dev/tcp/127.0.0.1/$HARNESS_PORT || { echo "harness: the stub server is unreachable" >&2; exit 125; }
+wants_stdin=0
+for a in "$@"; do case $a in -|*@-) wants_stdin=1;; esac; done
+si=
+[ $wants_stdin = 1 ] && si=$(base64)
+printf '%%s\0' "$cmd" "$PWD" "$#" "$@" "$wants_stdin" "$si" >&3
+IFS= read -r -d '' rc <&3 || exit 125
+IFS= read -r -d '' err <&3 || exit 125
+IFS= read -r -d '' out <&3 || exit 125
+printf '%%s' "$err" >&2
+printf '%%s' "$out"
+exit "${rc:-125}"
+'''
+
+
+class StubServer:
+    """The state of one job's stubs: the calls made, each rule's hit count, the call budget. One lock, so
+    stubs run from concurrent subshells of a step answer one at a time."""
+
+    def __init__(self, stubs):
+        self.rules, self.step_env, self.max_calls = stubs, {}, DEFAULT_MAX_CALLS
+        self.calls, self.counts, self.exhausted = [], {}, False
+        self.lock = threading.Lock()
+        outer = self
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                buf = bytearray()
+                while True:
+                    fields = buf.split(b"\0")
+                    if len(fields) > 3 and len(fields) > 5 + int(fields[2]):  # cmd, cwd, argc, args, flag, stdin, "".
+                        break
+                    chunk = self.request.recv(1 << 16)
+                    if not chunk:
+                        return
+                    buf += chunk
+                text = [f.decode("utf-8", "surrogateescape") for f in fields]
+                cmd, cwd, argc = text[0], text[1], int(text[2])
+                args, wants_stdin = text[3:3 + argc], text[3 + argc] == "1"
+                stdin = base64.b64decode(text[4 + argc]).decode("utf-8", "surrogateescape") if wants_stdin else ""
+                rc, out, err = outer.answer(cmd, cwd, args, stdin)
+                if "\0" in out or "\0" in err:
+                    rc, out, err = 125, "", "harness: a stub reply holding a NUL byte cannot be replayed\n"
+                reply = "%d\0%s\0%s\0" % (rc, err, out)
+                self.request.sendall(reply.encode("utf-8", "surrogateescape"))
+
+        class Server(socketserver.ThreadingTCPServer):
+            daemon_threads, allow_reuse_address, request_queue_size = True, True, 128
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def begin_step(self, env, max_calls):
+        with self.lock:
+            self.step_env, self.max_calls, self.exhausted = env, max_calls, False
+
+    def answer(self, cmd, cwd, args, stdin):
+        """-> (rc, stdout, stderr) of one stubbed call."""
+        joined = " ".join(args)
+        with self.lock:
+            hit = None
+            for i, rule in enumerate(self.rules.get(cmd, [])):
+                if "match" in rule and not re.search(rule["match"], joined):
+                    continue
+                if "stdin" in rule and not re.search(rule["stdin"], stdin):
+                    continue
+                hit = (i, rule)
+                break
+            if len(self.calls) >= self.max_calls:
+                self.exhausted = True
+                return 124, "", "harness: stub call budget exhausted (a runaway loop?)\n"
+            self.calls.append({"cmd": cmd, "argv": args, "stdin": stdin, "step": self.step_env.get("HARNESS_STEP", ""),
+                               "unmatched": hit is None and cmd != "sleep"})
+            if hit is None:
+                if cmd == "sleep":
+                    return 0, "", ""
+                return NO_RULE_RC, "", "harness: no stub rule for: %s %s\n" % (cmd, joined)
+            i, rule = hit
+            key = "%s:%d" % (cmd, i)
+            n = self.counts.get(key, 0)
+            self.counts[key] = n + 1
+            if "seq" in rule:
+                rule = rule["seq"][min(n, len(rule["seq"]) - 1)]
+            refused = self.write_files(rule, cwd, args)
+            if refused:
+                return 125, "", refused
+            out = json.dumps(rule["stdout_json"]) if "stdout_json" in rule else rule.get("stdout", "")
+            return int(rule.get("rc", 0)), out, rule.get("stderr") or ""
+
+    def write_files(self, rule, cwd, args):
+        """Create what the rule writes, a relative path against the calling step's directory. -> an error
+        message when a path still holds a `{...}` after the substitution (a typo that would write a file
+        named `{X}` and let the scenario pass on nothing), else None."""
+        env = self.step_env
+        subs = {"{RUNNER_TEMP}": env.get("RUNNER_TEMP", ""), "{WORKSPACE}": env.get("GITHUB_WORKSPACE", "")}
+        for path, content in (rule.get("writes") or {}).items():
+            for k, v in subs.items():
+                path = path.replace(k, v)
+            path = re.sub(r"\{([A-Z][A-Z0-9_]*)\}", lambda m: env.get(m.group(1), m.group(0)), path)
+            if re.search(r"\{[^{}]*\}", path):
+                return "harness: a writes path holds an unresolved {NAME}: %s\n" % path
+            path = os.path.join(cwd, path)
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(content)
+        if rule.get("serve_file"):
+            for j, a in enumerate(args):
+                if a in ("-o", "--output") and j + 1 < len(args):
+                    shutil.copyfile(os.path.join(cwd, rule["serve_file"]), os.path.join(cwd, args[j + 1]))
+        return None
 
 
 # ---------------------------------------------------------------- expressions
@@ -539,7 +593,7 @@ _WRAPPER_LOCK = threading.Lock()
 
 def wrapper_dir(cmds):
     """One directory of stub wrappers shared by every run in this process. A wrapper finds its run's
-    state through HARNESS_DIR, so it is the same file for every scenario: a fresh executable per run
+    state through HARNESS_PORT, so it is the same file for every scenario: a fresh executable per run
     costs the OS a first-exec check each, which serialised whole suites."""
     key = tuple(sorted(cmds))
     with _WRAPPER_LOCK:
@@ -548,7 +602,7 @@ def wrapper_dir(cmds):
             atexit.register(shutil.rmtree, d, ignore_errors=True)
             for cmd in key:
                 wrapper = d / cmd
-                wrapper.write_text('#!/bin/sh\nexec python3 -I "$HARNESS_DIR/stub.py" %s "$@"\n' % cmd)
+                wrapper.write_text(WRAPPER % cmd)
                 wrapper.chmod(0o755)
             _WRAPPER_DIRS[key] = d
         return _WRAPPER_DIRS[key]
@@ -574,8 +628,8 @@ def run_job(workflow, job, scenario=None, workdir=None):
     spec = (wf.get("jobs") or {})[job]
     root = Path(workdir or tempfile.mkdtemp(prefix="preview-harness-"))
     root.mkdir(parents=True, exist_ok=True)
-    workspace, temp, hdir = root / "workspace", root / "runner-temp", root / "state"
-    for d in (workspace, temp, hdir):
+    workspace, temp = root / "workspace", root / "runner-temp"
+    for d in (workspace, temp):
         d.mkdir(parents=True, exist_ok=True)
     res = Result()
     res.root, res.workspace, res.runner_temp = str(root), str(workspace), str(temp)
@@ -587,9 +641,16 @@ def run_job(workflow, job, scenario=None, workdir=None):
 
     stubs = {c: [] for c in DEFAULT_STUBS}
     stubs.update(scenario.get("stubs") or {})
-    (hdir / "stubs.json").write_text(json.dumps(stubs))
-    (hdir / "stub.py").write_text(STUB_SCRIPT)
     bindir = wrapper_dir(stubs)
+    server = StubServer(stubs)
+    try:
+        return _run_steps(workflow, job, scenario, wf, spec, root, (workspace, temp), res, stubs, server, bindir)
+    finally:
+        server.close()
+
+
+def _run_steps(workflow, job, scenario, wf, spec, root, dirs, res, stubs, server, bindir):
+    workspace, temp = dirs
 
     contexts = {k: dict(v) if isinstance(v, dict) else v for k, v in (scenario.get("context") or {}).items()}
     contexts.setdefault("github", {})["workspace"] = str(workspace)
@@ -609,7 +670,7 @@ def run_job(workflow, job, scenario=None, workdir=None):
         return res
 
     github_env, base_env = {}, {"PATH": "%s:%s" % (bindir, os.environ.get("PATH", "")),
-                                "HOME": str(root / "home"), "LANG": "C.UTF-8", "HARNESS_DIR": str(hdir)}
+                                "HOME": str(root / "home"), "LANG": "C.UTF-8", "HARNESS_PORT": str(server.port)}
     (root / "home").mkdir(exist_ok=True)
     base_env.update({k: str(v) for k, v in (scenario.get("env") or {}).items()})
     scoped = {}
@@ -643,10 +704,9 @@ def run_job(workflow, job, scenario=None, workdir=None):
                    RUNNER_TEMP=str(temp), HARNESS_STEP=name)
         script = root / ("step-%d.sh" % index)
         script.write_text(str(step.get("run", "")))
-        env["HARNESS_MAX_CALLS"] = str(scenario.get("max_calls", DEFAULT_MAX_CALLS))
-        (hdir / EXHAUSTED_MARK).unlink(missing_ok=True)
+        server.begin_step(env, scenario.get("max_calls", DEFAULT_MAX_CALLS))
         rc, out = run_step(script, workspace, env, scenario.get("hang_guard", DEFAULT_HANG_GUARD))
-        if rc == 0 and (hdir / EXHAUSTED_MARK).exists():  # a loop that tests a stub's status must not end this step green
+        if rc == 0 and server.exhausted:  # a loop that tests a stub's status must not end this step green
             rc, out = 124, out + "harness: the step ran past the stub call budget\n"
         rec.update(ran=True, rc=rc)
         res.logs[name] = out
@@ -663,9 +723,7 @@ def run_job(workflow, job, scenario=None, workdir=None):
             ev.failed, res.ok = True, False
 
     res.env = dict(github_env)
-    calls = hdir / "calls.jsonl"
-    if calls.exists():
-        res.calls = [json.loads(line) for line in calls.read_text().splitlines() if line]
+    res.calls = list(server.calls)
     return res
 
 
