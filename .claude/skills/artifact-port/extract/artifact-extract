@@ -3,7 +3,7 @@
 # holding a bundle.json) into semantic units.
 #
 # usage: artifact-extract <artifact.html | bundle-dir> --out units.json [--raw raw.json]
-#                         [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--playwright DIR]
+#                         [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--load-timeout MS] [--playwright DIR]
 #
 # Runs collect.mjs (Node + Playwright) into a raw file (a temporary one unless --raw
 # names it), then units.py on it. The contract of both is SCHEMA.md.
@@ -17,10 +17,10 @@ set -eu
 
 die() { echo "artifact-extract: $*" >&2; exit 2; }
 
-artifact="" out="" raw="" viewport="" depth="" clicks="" playwright="" timeout=""
+artifact="" out="" raw="" viewport="" depth="" clicks="" playwright="" timeout="" loadtimeout=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --out | --raw | --viewport | --click-depth | --max-clicks | --timeout | --playwright)
+    --out | --raw | --viewport | --click-depth | --max-clicks | --timeout | --load-timeout | --playwright)
       [ $# -ge 2 ] || die "$1 needs a value"
       case "$1" in
         --out) out=$2 ;;
@@ -29,6 +29,7 @@ while [ $# -gt 0 ]; do
         --click-depth) depth=$2 ;;
         --max-clicks) clicks=$2 ;;
         --timeout) timeout=$2 ;;
+        --load-timeout) loadtimeout=$2 ;;
         --playwright) playwright=$2 ;;
       esac
       shift 2 ;;
@@ -36,7 +37,7 @@ while [ $# -gt 0 ]; do
     *) [ -z "$artifact" ] || die "one artifact only"; artifact=$1; shift ;;
   esac
 done
-[ -n "$artifact" ] && [ -n "$out" ] || die "usage: artifact-extract <artifact.html | bundle-dir> --out units.json [--raw raw.json] [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--playwright DIR]"
+[ -n "$artifact" ] && [ -n "$out" ] || die "usage: artifact-extract <artifact.html | bundle-dir> --out units.json [--raw raw.json] [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S] [--load-timeout MS] [--playwright DIR]"
 
 if [ -d "$artifact" ]; then
   [ -f "$artifact/bundle.json" ] || die "$artifact has no bundle.json: not a bundle"
@@ -85,6 +86,7 @@ set -- "$artifact" --out "$raw"
 [ -z "$depth" ] || set -- "$@" --click-depth "$depth"
 [ -z "$clicks" ] || set -- "$@" --max-clicks "$clicks"
 [ -z "$timeout" ] || set -- "$@" --timeout "$timeout"
+[ -z "$loadtimeout" ] || set -- "$@" --load-timeout "$loadtimeout"
 [ -z "$playwright" ] || set -- "$@" --playwright "$playwright"
 
 rc=0

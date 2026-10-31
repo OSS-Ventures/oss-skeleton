@@ -551,6 +551,9 @@ jqe "no deadline note when not cut" "$TMP/dc2.json" '.coverage.notes == []'
 refuses navigations-unsorted '.render.navigations = ["https://artifact.invalid/b","https://artifact.invalid/a"]' navigations
 refuses navigations-not-list '.render.navigations = "x"' navigations
 accepts navigations-sorted '.render.navigations = ["https://artifact.invalid/a","https://artifact.invalid/b"]'
+refuses runtime-globals-unsorted '.render.runtime_globals = ["b","a"]' runtime_globals
+refuses runtime-globals-number '.render.runtime_globals = [1]' runtime_globals
+accepts runtime-globals-sorted '.render.runtime_globals = ["React","ReactDOM"]'
 refuses first-errors-unsorted '.render.first_page_errors = ["b","a"]' first_page_errors
 refuses first-errors-number '.render.first_page_errors = [1]' first_page_errors
 accepts first-errors-sorted '.render.first_page_errors = ["a","b"]'
@@ -561,6 +564,31 @@ refuses ready-true-with-holes '.render.readiness = {"pages":1,"holes":2,"unresol
 refuses ready-true-with-unresolved '.render.readiness = {"pages":1,"holes":0,"unresolved":1}' readiness
 accepts ready-true-zero-counts '.render.readiness = {"pages":3,"holes":0,"unresolved":0}'
 accepts ready-unknown-with-holes '.render.ready = "unknown" | .render.readiness = {"pages":1,"holes":2,"unresolved":1}'
+# tie order is document order (the node index), never the position on the page
+mini "$TMP/tie.raw" "[$(btn 1 Go 200),$(btn 2 Go 10)]"
+expect_rc "two equal controls: units are written" 0 units "$TMP/tie.raw" --out "$TMP/tie.json"
+jqe "the earlier node in the document keeps the bare id, the later gets ~2, whatever their x" "$TMP/tie.json" '([.units[]|select(.evidence.nodes==[1])][0].id | endswith("control:go")) and ([.units[]|select(.evidence.nodes==[2])][0].id | endswith("control:go~2"))'
+# a sampled twin does not block complete (its class was clicked); an unreachable one still does
+mini "$TMP/samp.raw" "[$(btn 1 Voir 10),$(btn 2 Voir 100)]" '.unexplored = [{"control":2,"why":"sampled"}]'
+expect_rc "a sampled twin keeps coverage complete" 0 units "$TMP/samp.raw" --out "$TMP/samp.json"
+jqe "the sampled twin is listed as inventory" "$TMP/samp.json" '([.coverage.unexplored_controls[]|select(.why=="sampled")]|length) == 1 and .coverage.complete'
+# a sampled twin class: the result is complete up to sampling, said once in the notes (complete stays true)
+mini "$TMP/samp3.raw" "[$(btn 1 Voir 10),$(btn 2 Voir 100),$(btn 3 Voir 200)]" '.unexplored = [{"control":2,"why":"sampled"},{"control":3,"why":"sampled"}]'
+expect_rc "two sampled twins: still complete (exit 0)" 0 units "$TMP/samp3.raw" --out "$TMP/samp3.json"
+jqe "one note says the result is complete only up to sampling, not all clicked, and names the limit" "$TMP/samp3.json" '([.coverage.notes[]|select(test("complete only up to sampling") and test("not all clicked") and test("same-text controls with different effects are not told apart"))]|length) == 1 and .coverage.complete'
+# a sampled twin next to a budget cut: the note is there and the result is not complete
+mini "$TMP/samp5.raw" "[$(btn 1 Voir 10),$(btn 2 Voir 100),$(btn 3 Export 200)]" '.unexplored = [{"control":2,"why":"sampled"},{"control":3,"why":"budget"}]'
+expect_rc "sampled and budget together: exit 3" 3 units "$TMP/samp5.raw" --out "$TMP/samp5.json"
+jqe "sampled with a budget cut: the sampling note is present and complete is false" "$TMP/samp5.json" '([.coverage.notes[]|select(test("complete only up to sampling"))]|length) == 1 and (.coverage.complete|not)'
+# a sampled twin that is no unit (listed as node:<i>) still gets the note
+mini "$TMP/samp6.raw" "[$(btn 1 Voir 10),{\"i\":2,\"parent\":0,\"tag\":\"div\",\"role\":\"\",\"name\":\"\",\"own_text\":\"\",\"visible\":true,\"interactive\":false,\"bbox\":[0,100,10,10],\"state_path\":[]}]" '.unexplored = [{"control":2,"why":"sampled"}]'
+expect_rc "a sampled node:<i> twin: exit 0" 0 units "$TMP/samp6.raw" --out "$TMP/samp6.json"
+jqe "a sampled node:<i> entry still carries the sampling note" "$TMP/samp6.json" '([.coverage.unexplored_controls[]|select(.control|startswith("node:"))]|length) == 1 and ([.coverage.notes[]|select(test("complete only up to sampling"))]|length) == 1'
+mini "$TMP/samp4.raw" "[$(btn 1 Voir 10),$(btn 2 Other 100)]"
+expect_rc "no sampled twin: complete (exit 0)" 0 units "$TMP/samp4.raw" --out "$TMP/samp4.json"
+jqe "no sampling means no note (unchanged)" "$TMP/samp4.json" '.coverage.notes == []'
+mini "$TMP/samp2.raw" "[$(btn 1 Voir 10),$(btn 2 Voir 100)]" '.unexplored = [{"control":2,"why":"unreachable"}]'
+expect_rc "an unreachable twin still blocks complete (must stay blocked)" 3 units "$TMP/samp2.raw" --out "$TMP/samp2.json"
 mini "$TMP/ready-ok.raw" "[]"
 expect_rc "ready true and nothing unserved stays complete" 0 units "$TMP/ready-ok.raw" --out "$TMP/ready-ok.json"
 jqe "no note when ready true" "$TMP/ready-ok.json" '.coverage.notes == []'

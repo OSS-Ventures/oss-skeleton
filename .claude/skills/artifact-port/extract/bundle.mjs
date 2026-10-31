@@ -123,6 +123,10 @@ function parseManifest(root) {
   if (!Array.isArray(manifest.files) || manifest.files.length === 0) throw new BundleError("bundle.json has no files list");
   if (manifest.files.length > MAX_FILES) throw new BundleError(`bundle lists ${manifest.files.length} files, more than ${MAX_FILES}`);
   if (!manifest.files.includes(manifest.entry)) throw new BundleError(`bundle entry ${manifest.entry} is not in files`);
+  if (manifest.runtime !== undefined) {
+    const ok = Array.isArray(manifest.runtime) && manifest.runtime.every((p) => typeof p === "string" && manifest.files.includes(p));
+    if (!ok) throw new BundleError("bundle.json runtime is not a list of listed paths");
+  }
   // The manifest is never served, but an output must not be it nor an alias of it.
   Object.defineProperty(manifest, "source", { value: { abs, dev, ino }, enumerable: false });
   return manifest;
@@ -203,7 +207,11 @@ export function readBundle(dir) {
     entries.push({ ...got, path: p, abs, urlPath: urlPathOf(segments), sha256: sha256Of(got.body) });
   }
   assertLinksListed(entries);
-  return assemble(entries, manifest.entry, [manifest.source]);
+  const bundle = assemble(entries, manifest.entry, [manifest.source]);
+  // The runtime file(s) the manifest names, as manifest keys: what lets the collector tell the
+  // names a runtime leaves from the page's own data.
+  bundle.runtime = (manifest.runtime ?? []).map((p) => urlPathOf(parseListedPath(p)));
+  return bundle;
 }
 
 export function singleFileBundle(file) {

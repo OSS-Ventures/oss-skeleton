@@ -1,0 +1,3 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Doc list</title></head><body><main><h1>Orders</h1><ul style="cursor:pointer"><li data-id="a">Order A</li><li data-id="b">Order B</li><li data-id="c">Order C</li></ul><p id="sel">None</p></main><script>
+document.addEventListener("click", (e) => { const li = e.target.closest("[data-id]"); if (li) document.getElementById("sel").textContent = "Detail of " + li.dataset.id; });
+</script></body></html>

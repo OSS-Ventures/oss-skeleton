@@ -33,6 +33,7 @@ collect() { # collect <html> <raw> [extra flags]
   node "$here/collect.mjs" "$html" --out "$raw" ${pwargs[@]+"${pwargs[@]}"} "$@" 2>"$raw.err"
 }
 chk() { python3 -I "$work/chk.py" "$@"; }
+ncpu=$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) | head -1)
 # capped_units <raw> <name>: units.py on a capped raw file exits 3 and says the page never stabilised
 capped_units() {
   python3 -I "$here/units.py" "$1" --out "$work/uc-$2.json" 2>/dev/null; local rc=$?
@@ -84,7 +85,7 @@ def validate(raw):
     for rv in raw["reveals"]:
         need(all(k in rv for k in ("control", "path", "revealed")), "reveal shape")
     for u in raw["unexplored"]:
-        need(u["why"] in ("budget", "deadline", "external-link", "submit", "input", "depth", "unreachable", "unsupported"), "why " + str(u))
+        need(u["why"] in ("budget", "deadline", "sampled", "external-link", "submit", "input", "depth", "unreachable", "unsupported"), "why " + str(u))
     if raw["render"]["status"] == "ok":
         handled = {r["control"] for r in raw["reveals"]} | {u["control"] for u in raw["unexplored"]}
         def twin(n):
@@ -669,6 +670,134 @@ JS
 node "$work/clock.mjs" "$here" >"$work/clock.out" 2>&1 && ok "explore: a far deadline gives one explored set for any clock speed; a crossed deadline is why deadline + deadlineCut; max-clicks stays budget" \
   || { cat "$work/clock.out"; bad "explore with an injected counted clock"; }
 
+# control equivalence classes: a repeated control is clicked once, its twins are "sampled"
+cat >"$work/classes.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const body = { tag: "body", role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], parent: null, kind: null, state: "" };
+const row = (k, label, extra = {}) => [
+  { tag: "div", role: "", name: "", own_text: `Row ${k}`, visible: true, interactive: false, bbox: [0, k, 1, 1], parent: 0, kind: null, state: "" },
+  { tag: "button", role: "button", name: label, own_text: label, visible: true, interactive: true, bbox: [0, k, 1, 1], parent: 1 + 2 * k, kind: "candidate", loc: { k }, state: "", ...extra },
+];
+const tree = (labels) => [body, ...labels.flatMap((l, k) => row(k, l))];
+// A click that changes the page: the body's state differs from the recorded one.
+const changedTree = (labels) => tree(labels).map((n, i) => (i === 0 ? { ...n, state: "clicked" } : n));
+async function run(labels, clickFrom = async () => ({ nodes: changedTree(labels) }), extra = {}) {
+  const clicked = [];
+  const out = await explore({
+    registry: createRegistry(), nodes: tree(labels), clickDepth: 1, maxClicks: 150, documentListener: false,
+    expired: () => false, ...extra,
+    clickFrom: async (steps, loc) => { clicked.push(loc.k); return clickFrom(steps, loc); },
+  });
+  return { out, clicked };
+}
+const count = (out, why) => out.unexplored.filter((u) => u.why === why).length;
+// 30 rows with the same "Voir" button: one click, 29 sampled.
+const rows = await run(Array.from({ length: 30 }, () => "Voir"));
+if (rows.clicked.length !== 1 || rows.clicked[0] !== 0) fail(`30 identical rows must give one click, the first: ${rows.clicked}`);
+if (count(rows.out, "sampled") !== 29) fail(`29 sampled expected: ${count(rows.out, "sampled")}`);
+// Twins are sampled only after a click that changed the page: while clicks change nothing, the next twin is clicked.
+const inert = await run(["Voir", "Voir", "Voir"], async () => ({ nodes: tree(["Voir", "Voir", "Voir"]) }));
+if (inert.clicked.length !== 3 || count(inert.out, "sampled") !== 0) fail(`clicks that change nothing leave no twin sampled: ${inert.clicked}`);
+const second = (() => { let n = 0; return async () => { n += 1; return { nodes: n === 1 ? tree(["Voir", "Voir", "Voir", "Voir"]) : changedTree(["Voir", "Voir", "Voir", "Voir"]) }; }; })();
+const open = await run(["Voir", "Voir", "Voir", "Voir"], second);
+if (open.clicked.length !== 2 || count(open.out, "sampled") !== 2) fail(`the first twin did nothing, the second changed the page: two clicks, two sampled: ${open.clicked} ${count(open.out, "sampled")}`);
+// Two different toolbar buttons are both clicked (must remain allowed).
+const bar = await run(["Export", "Print"]);
+if (bar.clicked.length !== 2 || count(bar.out, "sampled") !== 0) fail("two different buttons are both clicked, none sampled");
+// A failed first click: its twins fail with it, they never read as sampled.
+const bad = await run(["Voir", "Voir", "Voir"], async () => ({ failed: "unreachable" }));
+if (bad.clicked.length !== 1 || count(bad.out, "sampled") !== 0 || count(bad.out, "unreachable") !== 3) fail(`a failed class: its twins carry the failure: ${JSON.stringify(bad.out.unexplored)}`);
+// A class cut by max-clicks: the twins carry the cut (budget), never sampled.
+const cut = await run(["A", "Voir", "Voir"], undefined, { maxClicks: 1 });
+if (count(cut.out, "sampled") !== 0 || count(cut.out, "budget") !== 2) fail(`a cut class: twins carry the budget cut: ${JSON.stringify(cut.out.unexplored)}`);
+// A budget cut of a control already clicked in another state is dropped.
+let n = 0;
+const moved = await run(["A", "B"], async () => { n += 1; return { nodes: changedTree(n === 1 ? ["A", "B", "C"] : ["A", "B"]) }; }, { maxClicks: 2, clickDepth: 2 });
+// Deliberate reversal (pass 5): a budget cut is never dropped, even for a control clicked in another state:
+// nothing carries a class outcome across states any more, so a spent budget must always show.
+if (!moved.out.unexplored.some((u) => u.why === "budget" && u.control === 4)) fail(`a budget cut of a control clicked in another state is kept: ${JSON.stringify(moved.out.unexplored)}`);
+if (!moved.out.unexplored.some((u) => u.why === "budget")) fail("a control never clicked keeps its budget cut");
+JS
+node "$work/classes.mjs" "$here" >"$work/classes.out" 2>&1 && ok "explore: equivalence classes click one control, the twins are sampled or share its failure, a spent budget always shows its budget cut" \
+  || { cat "$work/classes.out"; bad "explore equivalence classes"; }
+
+# the page clock is frozen between settles: two runs, the second CPU-starved, read the same time
+collect "$fx/clock-elapsed.html" "$work/ce1.json"; rc1=$?
+busy=(); for _ in $(seq 1 $(( (ncpu * 12 + 9) / 10 ))); do ( while :; do :; done ) & busy+=($!); done
+collect "$fx/clock-elapsed.html" "$work/ce2.json"; rc2=$?
+kill "${busy[@]}" 2>/dev/null; wait "${busy[@]}" 2>/dev/null
+[ "$rc1" = 0 ] && [ "$rc2" = 0 ] && ok "clock-elapsed collects twice" || bad "clock-elapsed exits $rc1 and $rc2"
+check "the page clock reads the same elapsed time in both runs (frozen between counted steps)" chk same "$work/ce1.json" "$work/ce2.json"
+check "the elapsed label is there" chk expr "$work/ce1.json" "any(n['own_text'].startswith('elapsed ') for n in nodes)" 0
+
+# no-click replay: a drift that is not the click's is not "the click changed the page"
+cat >"$work/drift.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const tree = (counter) => [
+  { tag: "body", role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], parent: null, kind: null, state: "" },
+  { tag: "p", role: "", name: "", own_text: `Count ${counter}`, visible: true, interactive: false, bbox: [0, 1, 1, 1], parent: 0, kind: null, state: "" },
+  { tag: "button", role: "button", name: "Inert", own_text: "Inert", visible: true, interactive: true, bbox: [0, 2, 1, 1], parent: 0, kind: "candidate", clicker: true, loc: { k: 0 }, state: "" },
+];
+const run = async (clickFrom) => explore({ registry: createRegistry(), nodes: tree(0), clickDepth: 1, maxClicks: 5, documentListener: false, expired: () => false, clickFrom });
+// The page drifts by itself (a counter): the click did nothing, and the no-click replay shows it.
+const inert = await run(async () => ({ nodes: tree(7), baseNodes: tree(7) }));
+if (!inert.unexplored.some((u) => u.why === "unsupported")) fail(`a click that changed nothing beyond the drift fails closed: ${JSON.stringify(inert.unexplored)}`);
+// The click really changed the page: the replay without it is unchanged (must remain allowed).
+const real = await run(async () => ({ nodes: tree(7), baseNodes: tree(0) }));
+if (real.unexplored.some((u) => u.why === "unsupported")) fail("a click that changed the page relative to its no-click replay is exercised");
+JS
+node "$work/drift.mjs" "$here" >"$work/drift.out" 2>&1 && ok "explore: the click is compared with the page just before it (the no-click replay), not with a state taken at another time" || { cat "$work/drift.out"; bad "explore no-click replay"; }
+
+# what counts as a runtime defining a global: writes on the global object and top-level declarations only
+cat >"$work/rtnames.mjs" <<'JS'
+const { runtimeWrites } = await import(`${process.argv[2]}/runtimenames.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const yes = (code, name) => { if (!runtimeWrites(code).has(name)) fail(`must write ${name}: ${code}`); };
+const no = (code, name) => { if (runtimeWrites(code).has(name)) fail(`must not write ${name}: ${code}`); };
+yes("window.React = {};", "React");
+yes("globalThis.X = 1;", "X");
+yes("self . Y = 2;", "Y");
+yes("!function(e){e.Lib=1}(self);", "Lib");
+yes("(function (root) { root.Lib2 = 1; })(window);", "Lib2");
+yes("(function () { this.Lib3 = 1; }).call(this);", "Lib3");
+yes("(function (g) { g.Lib4 = 1; }).call(window, window);", "Lib4");
+yes("(function(g,f){f(g.React={})})(this,(function(e){e.v=1}));", "React");
+yes("(function(c,x){(c=c||self,x(c.React={}))})(this,function(c){c.v=1});", "React");
+yes("var t;t((e=e||self).React={});", "React");
+yes("const f = (a) => a / 2; window.After = 1;", "After");
+no("var cfg = window.DATA || null;", "DATA");
+no("// the app sets window.DATA before mounting", "DATA");
+no("/* window.DATA = 1 */", "DATA");
+no("var s = 'window.DATA = 1';", "DATA");
+no("node.data = 1; this.state = 2; hidden.value = 3;", "data");
+no("function f(){ window.DATA == 1; }", "DATA");
+no('globalThis["React"] = {};', "React");
+no('Object.defineProperty(window, "ReactDOM", { value: 1 });', "ReactDOM");
+no("!function(e){e.Lib=1}(other);", "Lib");
+no("this.Lib5 = 1;", "Lib5");
+// An alias counts only at the wrapper's own function level, never in a nested function, method or class.
+no("!function(e){function set(e,v){e.data=v}e.Runtime=1}(self);", "data");
+yes("!function(e){function set(e,v){e.data=v}e.Runtime=1}(self);", "Runtime");
+no("(function(){ function S(d){ this.data = d } this.Runtime = 1; }).call(this);", "data");
+yes("(function(){ function S(d){ this.data = d } this.Runtime = 1; }).call(this);", "Runtime");
+no("(function(){ class A { m(){ this.data = 1 } } this.R = 1 }).call(this);", "data");
+no("function outer(){ (function(){ this.X = 1 }).call(this) }", "X");
+no("!function(e){ var f = (e) => { e.data = 1 }; var g = function(e){ e.data2 = 1 }; }(self);", "data");
+no("!function(e){ var f = (e) => { e.data = 1 }; var g = function(e){ e.data2 = 1 }; }(self);", "data2");
+// A regex literal after an operator is unambiguous and read as one; one that follows `)` or `}` could be
+// a division or a regex, and then every confusion direction ends in "data": nothing is attributed.
+yes("var close = /\\}\\)/g; var data = {}; window.React = {};", "React");
+no("var close = /\\}\\)/g; var data = {}; window.React = {};", "data");
+yes("var q = /\"/, m = 'x'; window.After2 = 1;", "After2");
+yes("s.replace(/[&<>\"']/g, function (c) { return c; }); window.After3 = 1;", "After3");
+no("if (x) /re/.test(y); window.DATA = 1;", "DATA");
+no("function f(){} /re/.test(y); window.DATA = 1;", "DATA");
+JS
+node "$work/rtnames.mjs" "$here" >"$work/rtnames.out" 2>&1 && ok "runtime names: only global-object writes and top-level declarations count; reads, comments, strings, property writes and bracket forms do not" \
+  || { cat "$work/rtnames.out"; bad "runtime names driver"; }
+
 # modules reached only through static imports: their bindings are listed too, a cycle ends, a quiet one lists nothing
 bundle_copy rt-imports imports
 bprobe imports "an entry module that only imports: dependencies' names (two levels, a cycle) are data_unreachable, a quiet module none" \
@@ -764,7 +893,6 @@ probe static "a page with no marker anywhere stays ready true (must remain allow
   "rc == 0 and raw['render']['ready'] is True"
 
 # the wall clock never decides the explored set: two runs, the second CPU-starved, are identical when max-clicks binds
-ncpu=$( (nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) | head -1)
 collect "$fx/deadline-ties.html" "$work/dt1.json" --max-clicks 20 --timeout 300; rc1=$?
 busy=(); for _ in $(seq 1 $(( (ncpu * 12 + 9) / 10 ))); do ( while :; do :; done ) & busy+=($!); done
 collect "$fx/deadline-ties.html" "$work/dt2.json" --max-clicks 20 --timeout 300; rc2=$?
@@ -822,6 +950,182 @@ check "react-like (the dc-import stays in place): unresolved counted, ready unkn
 # the console errors of the first page only say something about the captured frame
 probe error-after-click "an error logged only after a click is in console_errors, not in first_page_errors" \
   "rc == 0 and raw['render']['first_page_errors'] == ['early boom'] and 'late boom' in raw['render']['console_errors'] and 'early boom' in raw['render']['console_errors'] and 'late boom' not in raw['render']['first_page_errors']"
+
+# control candidates and classes in a real page
+# Deliberate (pass 5): a control with its own click listener is never sampled: each twin is clicked, so
+# each has its own evidence that its listener does something (30 clicks at depth 1, no twin excused).
+probe rows-voir "30 rows with the same button: every twin is clicked, none excused" \
+  "rc == 0 and raw['render']['clicks'] == 30 and 'sampled' not in whys and 'unsupported' not in whys" --click-depth 1
+probe toolbar "two different toolbar buttons are both clicked, none sampled (must remain allowed)" \
+  "rc == 0 and raw['render']['clicks'] == 2 and 'sampled' not in whys" --click-depth 1
+# Deliberate: the card is still the one candidate; the spans left out under it are clicked like
+# delegated controls, one per class (3 clicks: the card and its two spans, which are different
+# siblings of one owner).
+probe nested-card "nested pointer spans in a card: the card is the candidate, its spans are clicked as fallbacks" \
+  "rc == 0 and raw['render']['clicks'] == 3 and t('Selected 1') is not None and 'unsupported' not in whys" --click-depth 1
+probe react-props "where React props are present, only the node whose props hold a click handler is a candidate" \
+  "rc == 0 and raw['render']['clicks'] == 1 and t('Picked 3') is not None" --click-depth 1
+
+# runtime globals: the names a runtime file named in bundle.json leaves are runtime_globals, not data
+bundle_copy rt-runtime runtime
+bprobe runtime "the runtime file's names are render.runtime_globals, out of data_unreachable; the page's own data stays" \
+  "rc == 0 and raw['render']['runtime_globals'] == ['React', 'ReactDOM', '__dcState'] and raw['data_unreachable'] == [] and raw['globals'].get('DATA') == [{'id': 1, 'total': 40}] and 'React' not in raw['globals']"
+check "the runtime_globals raw file passes the validator" python3 -I "$here/units.py" --check "$work/b-runtime.json"
+bundle_copy rt-runtime runtime-unnamed
+python3 -I -c '
+import json, sys
+p = sys.argv[1] + "/bundle.json"; m = json.load(open(p)); del m["runtime"]; json.dump(m, open(p, "w"))' "$work/b-runtime-unnamed"
+bprobe runtime-unnamed "without a runtime named in bundle.json nothing is attributed: a library holding a function stays unreachable data (must remain allowed)" \
+  "rc == 0 and raw['render']['runtime_globals'] == [] and 'ReactDOM' in raw['data_unreachable'] and raw['globals'].get('DATA') is not None"
+
+# pass 5: a control is excused only on its own evidence; a spent budget always shows
+probe export2 "two Export buttons in same-shape cards: the one that does nothing visible is unsupported (never excused by the other)" \
+  "rc == 0 and 'unsupported' in whys"
+probe idx-collide "a nameless dead button is unsupported, not excused by a nameless pin button that appears in the next state" \
+  "rc == 0 and 'unsupported' in whys"
+probe mode-late2 "a run that hit --max-clicks always carries a budget row (never a false complete)" \
+  "rc == 0 and raw['render']['clicks'] == 5 and 'budget' in whys" --max-clicks 5
+python3 -I "$here/units.py" "$work/mode-late2.json" --out "$work/mode-late2.units.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 3 ] && ok "mode-late2 with a spent budget is incomplete (exit 3)" || bad "mode-late2 units exit $rc"
+bundle_copy rt-axios runtime-axios
+bprobe runtime-axios "axios.min.js: its nested functions reusing the wrapper's parameter names do not take the page's data" \
+  "rc == 0 and 'data' in raw['globals'] and 'data' not in raw['render']['runtime_globals']"
+bundle_copy rt-preact runtime-preact
+bprobe runtime-preact "preact's UMD build: the page's data stays data" \
+  "rc == 0 and 'data' in raw['globals'] and 'data' not in raw['render']['runtime_globals']"
+bundle_copy rt-shadow runtime-shadow
+bprobe runtime-shadow "a nested function rebinding the wrapper's parameter: its write is not the global's, the wrapper's own write is" \
+  "rc == 0 and 'Runtime' in raw['render']['runtime_globals'] and 'data' in raw['globals'] and 'data' not in raw['render']['runtime_globals']"
+bundle_copy rt-callthis runtime-callthis
+bprobe runtime-callthis "this inside a nested constructor is not the global object; the top-level wrapper's this is" \
+  "rc == 0 and 'Runtime' in raw['render']['runtime_globals'] and 'data' in raw['globals'] and 'data' not in raw['render']['runtime_globals']"
+bundle_copy rt-destr runtime-destr
+bprobe runtime-destr "a destructuring declaration's initializer is not a declared name" \
+  "rc == 0 and 'data' in raw['globals'] and 'data' not in raw['render']['runtime_globals'] and 'Runtime' in raw['render']['runtime_globals']"
+bundle_copy rt-ifre runtime-ifre
+bprobe runtime-ifre "an ambiguous slash after an if head makes the declarations unreadable too: data stays data" \
+  "rc == 0 and 'data' in raw['globals'] and 'data' not in raw['render']['runtime_globals']"
+
+# cycle 4: no presumption without evidence
+probe lo-ul "rows left out under a list handler that branch on what they show (Archive, Restore) are different controls: Restore is reached" \
+  "rc == 0 and t('Restore report 1 to which folder?') is not None and 'sampled' not in whys" --click-depth 1
+probe lo-cross-ul "an action that appears only after another click is reached" \
+  "rc == 0 and t('Delete client 1 for good?') is not None"
+probe mode-ul "a delegated control is clicked again in a new state: the select mode's Bulk selection is reached" \
+  "rc == 0 and t('Bulk selection: 1 orders') is not None"
+probe rows-voir "identical twins at the default depth: no twin is unsupported just because its class's effect already holds" \
+  "rc == 0 and 'unsupported' not in whys and raw['render']['clicks'] > 1"
+python3 -I "$here/units.py" "$work/rows-voir.json" --out "$work/rows-voir.units.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ok "rows-voir at the default depth is complete (exit 0)" || bad "rows-voir default depth units exit $rc"
+bundle_copy rt-regexopen runtime-regex
+bprobe runtime-regex "a regex literal holding a closing brace and paren does not make a local named data a runtime global" \
+  "rc == 0 and 'data' in raw['globals'] and 'data' not in raw['render']['runtime_globals'] and 'React' in raw['render']['runtime_globals']"
+bundle_copy rt-umd runtime-umd
+bprobe runtime-umd "a UMD wrapper called with this and a factory function attributes React" \
+  "rc == 0 and 'React' in raw['render']['runtime_globals']"
+bundle_copy rt-react18 runtime-react18
+bprobe runtime-react18 "React 18's real UMD build attributes React and leaves the page's data alone" \
+  "rc == 0 and 'React' in raw['render']['runtime_globals'] and 'data' in raw['globals'] and 'data' not in raw['render']['runtime_globals']"
+bundle_copy rt-topdecl runtime-topdecl
+bprobe runtime-topdecl "a runtime's top-level var and function declarations are the runtime's (the declarations come from the collector's own lexer)" \
+  "rc == 0 and 'AppRuntime' in raw['render']['runtime_globals'] and 'bootApp' in raw['render']['runtime_globals'] and 'data' in raw['globals']"
+
+# cycle 3: native controls under a React handler, twins of a click that did nothing, budget on a Design-like list
+probe react-check "a native checkbox under a React wrapper handler stays a candidate in every state: Show raw is reached" \
+  "rc == 0 and t('Raw payload: id,total,currency') is not None"
+probe first-open "twins are sampled only after a click that changed the page: the open first row is clicked, the next one is too" \
+  "rc == 0 and raw['render']['clicks'] == 8 and whys.count('sampled') == 4 and t('Detail of order 1') is not None" --click-depth 1
+# Deliberate (cycle 4): no presumption that two controls are alike without evidence, and a delegated control
+# is clicked again in every state, so a 30-row list with an icon, a name and a meta line spends the budget:
+# it ends in `budget` (exit 3) and the way out is a bigger --max-clicks, or --click-depth 1 (208 clicks measured).
+probe design-fw "a Design-like list under a small budget ends in budget rows, never in a false complete" \
+  "rc == 0 and 'budget' in whys and raw['render']['clicks'] == 40" --max-clicks 40
+python3 -I "$here/units.py" "$work/design-fw.json" --out "$work/design-fw.units.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 3 ] && ok "design-fw under a small budget is incomplete (exit 3)" || bad "design-fw small budget units exit $rc"
+probe design-fw "the same list at depth 1 with a budget of 300 completes" \
+  "rc == 0 and 'budget' not in whys and raw['render']['clicks'] < 300" --click-depth 1 --max-clicks 300 --timeout 1200
+python3 -I "$here/units.py" "$work/design-fw.json" --out "$work/design-fw.units.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ok "design-fw at depth 1 is complete (exit 0)" || bad "design-fw depth 1 units exit $rc"
+probe nested-card-rows "ten nested cards at the default depth spend the budget: budget rows, never a false complete" \
+  "rc == 0 and raw['render']['clicks'] == 150 and 'budget' in whys"
+python3 -I "$here/units.py" "$work/nested-card-rows.json" --out "$work/nested-card-rows.units.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 3 ] && ok "nested-card-rows at the default depth is incomplete (exit 3)" || bad "nested-card-rows units exit $rc"
+probe nested-card-rows "ten nested cards at depth 1 stay complete (must remain allowed)" \
+  "rc == 0 and 'budget' not in whys and 'unsupported' not in whys" --click-depth 1
+python3 -I "$here/units.py" "$work/nested-card.json" --out "$work/nested-card.units.json" >/dev/null 2>&1; rc=$?
+check "left-out spans are not promoted to control units" chk units "len([x for x in units if x['kind'] == 'control']) == 1 and not any(x['evidence']['nodes'] in ([5], [6]) for x in units if x['kind'] == 'control')" "$work/nested-card.units.json" "$rc"
+bundle_copy rt-objprops runtime-objprops
+bprobe runtime-objprops "a runtime writing .data/.state/.props/.value on its own objects does not take the page's window.data" \
+  "rc == 0 and 'data' in raw['globals'] and 'data' not in raw['render']['runtime_globals'] and 'React' in raw['render']['runtime_globals']"
+bundle_copy rt-readvar runtime-readvar
+bprobe runtime-readvar "a bare read (var cfg = window.DATA || null) is not a declaration of DATA" \
+  "rc == 0 and 'DATA' in raw['globals'] and 'DATA' not in raw['render']['runtime_globals']"
+bundle_copy rt-comment runtime-comment
+bprobe runtime-comment "a comment naming window.DATA is not a declaration" \
+  "rc == 0 and 'DATA' in raw['globals'] and 'DATA' not in raw['render']['runtime_globals']"
+bundle_copy rt-assign-forms runtime-forms
+bprobe runtime-forms "globalThis[\"React\"]= and defineProperty stay data (fail closed); a UMD parameter write is the runtime's" \
+  "rc == 0 and raw['render']['runtime_globals'] == ['Lib'] and 'DATA' in raw['globals'] and 'React' in raw['globals']"
+
+# review fixes: a control's label may sit in a child; twins' containers; candidate rules; runtime attribution
+probe accordion "two accordion headers whose label sits in a child span are not twins: both are clicked, both panels render" \
+  "rc == 0 and raw['render']['clicks'] == 2 and t('Ships in 2 days') is not None and t('Refund within 30 days') is not None and 'sampled' not in whys" --click-depth 1
+# Deliberate: the label spans left out under each item are clicked too, and spans whose text differs
+# are different controls (a class needs identical text, name, state and attributes): 6 clicks, 3 items
+# and their 3 labels. Returning to 6 is not a weakening: 4 relied on a presumption that twins are alike.
+probe nav-plain "three nav items whose labels sit in child spans are three classes: all clicked" \
+  "rc == 0 and raw['render']['clicks'] == 6 and t('Revenue 1284') is not None and t('Quarterly export') is not None and t('Delete account') is not None" --click-depth 1
+probe row-containers "twin rows with their own click listener: the twin containers take the first click's outcome, none is unsupported" \
+  "rc == 0 and raw['render']['clicks'] == 1 and whys.count('sampled') == 4 and 'unsupported' not in whys and t('Row 0 opened') is not None" --click-depth 1
+probe doc-rows "a document listener and pointer rows whose cells inherit the cursor: the cells are clicked again" \
+  "rc == 0 and t('Detail of a') is not None and t('Detail of b') is not None" --click-depth 1
+probe doc-ul "a document listener and a pointer list: each item is clicked" \
+  "rc == 0 and t('Detail of a') is not None and t('Detail of c') is not None" --click-depth 1
+probe react-parent "a React parent handler that reads e.target: the items left out under it are clicked, each reaches its detail" \
+  "rc == 0 and t('Detail of a') is not None and t('Detail of b') is not None and t('Detail of c') is not None and 'unsupported' not in whys" --click-depth 1
+probe fw-ul "a framework root and a pointer list whose items inherit the cursor: the items are clicked" \
+  "rc == 0 and t('Detail of a') is not None and t('Detail of c') is not None and 'unsupported' not in whys" --click-depth 1
+# The owner's own click clears or keeps a selection: the children are judged by their own clicks.
+probe react-deselect "a parent click that clears a selection does not stand in for its items: Detail b and c are reached" \
+  "rc == 0 and t('Detail of b: refund pending') is not None and t('Detail of c: shipped to Lyon') is not None" --click-depth 1
+probe fw-deselect "the same under a framework root: Detail b and c are reached" \
+  "rc == 0 and t('Detail of b: refund pending') is not None and t('Detail of c: shipped to Lyon') is not None" --click-depth 1
+probe react-tabs "tabs whose active one is already selected: its icon and label children are not listed unsupported, the other tab is reached" \
+  "rc == 0 and 'unsupported' not in whys and t('Details body') is not None" --click-depth 1
+probe nav-active "a nav whose first item is already active: nothing is listed unsupported, the others are reached" \
+  "rc == 0 and 'unsupported' not in whys and t('Quarterly export') is not None" --click-depth 1
+probe react-active "a list whose first item is already selected: nothing is listed unsupported, the others are reached" \
+  "rc == 0 and 'unsupported' not in whys and t('Message from Bob') is not None" --click-depth 1
+probe react-wrapper "a React wrapper handler that closes a menu: its spans are not listed unsupported" \
+  "rc == 0 and 'unsupported' not in whys" --click-depth 1
+# Sampling only collapses controls whose rendered text is identical; rows with data text are separate controls.
+probe rows-click "rows whose data text differs are not sampled: they spend the click budget and end in budget, never complete" \
+  "rc == 0 and 'sampled' not in whys and 'budget' in whys and raw['render']['clicks'] == 6" --click-depth 1 --max-clicks 6
+python3 -I "$here/units.py" "$work/rows-click.json" --out "$work/rows-click.units.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 3 ] && ok "rows with differing data text and a spent budget are never complete (exit 3)" || bad "rows-click units exit $rc"
+bundle_copy rt-mc runtime-mc
+bprobe runtime-mc "data one task later is not the runtime's: DATA stays data" \
+  "rc == 0 and 'DATA' in raw['globals'] and 'DATA' not in raw['render']['runtime_globals']"
+bundle_copy rt-img runtime-img
+bprobe runtime-img "data set by a handler attribute is not the runtime's: DATA stays data" \
+  "rc == 0 and 'DATA' in raw['globals'] and 'DATA' not in raw['render']['runtime_globals']"
+bundle_copy rt-fetch runtime-fetch
+bprobe runtime-fetch "data fetched by the page's own script is not the runtime's: DATA stays data" \
+  "rc == 0 and 'DATA' in raw['globals'] and 'DATA' not in raw['render']['runtime_globals']"
+bundle_copy rt-before runtime-before
+bprobe runtime-before "an inline var DATA before the runtime script is data, never a runtime global" \
+  "rc == 0 and 'DATA' in raw['globals'] and 'DATA' not in raw['render']['runtime_globals'] and raw['render']['runtime_globals'] == []"
+bundle_copy rt-defer runtime-defer
+bprobe runtime-defer "a deferred runtime and an inline window.DATA that ran before it: DATA stays data" \
+  "rc == 0 and 'DATA' in raw['globals'] and 'DATA' not in raw['render']['runtime_globals']"
+node "$here/collect.mjs" "$fx/static.html" --out "$work/lt-big.json" ${pwargs[@]+"${pwargs[@]}"} --load-timeout 2147483648 >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "a --load-timeout beyond the timer limit is a usage error (exit 2)" || bad "--load-timeout 2147483648 (exit $rc)"
+node "$here/collect.mjs" "$fx/static.html" --out "$work/sd-big.json" ${pwargs[@]+"${pwargs[@]}"} --settle-deadline 2147483648 >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && ok "a --settle-deadline beyond the timer limit is a usage error (exit 2)" || bad "--settle-deadline 2147483648 (exit $rc)"
+collect "$fx/static.html" "$work/lt-ok.json" --load-timeout 5000; rc=$?
+[ "$rc" = 0 ] && ok "a normal page loads with --load-timeout set (must remain allowed)" || bad "--load-timeout 5000 (exit $rc)"
+collect "$fx/busywait.html" "$work/busywait.json" --load-timeout 1500; rc=$?
+check "a page that busy-waits on the page clock fails closed with a reason that names the clock" chk reason "$work/busywait.json" "page clock"
 
 # a settle that caps only after a click: the page was ready at first paint, yet the render is "unknown" and capped
 collect "$fx/click-cap.html" "$work/clickcap.json" --settle-deadline 600; rc=$?

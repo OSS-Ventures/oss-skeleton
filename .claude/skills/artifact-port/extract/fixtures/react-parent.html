@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React parent handler</title></head><body><div id="root"><main><h1>Orders</h1><ul id="list"><li data-id="a" style="cursor:pointer">Order A</li><li data-id="b" style="cursor:pointer">Order B</li><li data-id="c" style="cursor:pointer">Order C</li></ul><p id="sel">None</p></main></div><script>
+const K = "__reactProps$xyz";
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+// React sets props on every host element it renders; the handler sits on the list and reads e.target.
+for (const el of root.querySelectorAll("*")) el[K] = { className: el.className };
+document.getElementById("list")[K] = { onClick(e) { const li = e.target.closest("[data-id]"); if (li) document.getElementById("sel").textContent = "Detail of " + li.dataset.id; } };
+root.addEventListener("click", (e) => { for (let n = e.target; n && n !== root; n = n.parentElement) { const p = n[K]; if (p && p.onClick) p.onClick({ target: e.target }); } });
+</script></body></html>

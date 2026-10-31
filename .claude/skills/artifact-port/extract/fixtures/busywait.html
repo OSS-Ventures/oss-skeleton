@@ -1,0 +1,2 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Busy wait</title></head><body><main><h1>Splash</h1><p id="s">loading</p></main>
+<script>const t = performance.now(); while (performance.now() - t < 30) {} document.getElementById("s").textContent = "ready";</script></body></html>

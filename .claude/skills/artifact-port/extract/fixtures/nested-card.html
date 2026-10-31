@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Nested card</title></head><body><div id="root"><main><h1>Cards</h1>
+<div class="card" data-k="1" style="cursor:pointer"><span style="cursor:pointer">Title</span> <span style="cursor:pointer">Subtitle</span></div>
+<p id="sel">None</p></main></div><script>
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+root.addEventListener("click", (e) => { const c = e.target.closest("[data-k]"); if (c) document.getElementById("sel").textContent = "Selected " + c.dataset.k; });
+</script></body></html>

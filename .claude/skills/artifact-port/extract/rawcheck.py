@@ -142,8 +142,8 @@ def _check_settle(render):
 
 
 def _check_optional_lists(render):
-    """navigations and first_page_errors: optional sorted lists of strings."""
-    for name in ("navigations", "first_page_errors"):
+    """navigations, first_page_errors and runtime_globals: optional sorted lists of strings."""
+    for name in ("navigations", "first_page_errors", "runtime_globals"):
         if name in render and (not _list_of(_is_str)(render[name]) or render[name] != sorted(render[name])):
             raise RawError(f"render.{name} is not a sorted list of strings")
 

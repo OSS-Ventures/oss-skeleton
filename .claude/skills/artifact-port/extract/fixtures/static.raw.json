@@ -597,7 +597,7 @@
     "blocked_requests": [],
     "clicks": 2,
     "determinism": {
-      "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, then running in real time",
+      "clock": "playwright clock installed at 2024-01-01T00:00:00.000Z, paused, advanced only by counted steps (16 ms per settle round, 34 ms per frame wait); CSS animations and transitions, font status and request lifetimes run on real time and can change the round count",
       "locale": "en-US",
       "random_seed": 1,
       "reduced_motion": true,
@@ -617,6 +617,7 @@
       "unresolved": 0
     },
     "ready": true,
+    "runtime_globals": [],
     "served": [
       "/artifact.html"
     ],
