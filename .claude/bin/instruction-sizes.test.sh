@@ -25,6 +25,7 @@ tree() {  # <name> <script> <AGENTS.md text> <README.md text>
     mkdir -p "$TMP/$1/.claude/bin"
     cp "$2" "$TMP/$1/.claude/bin/docs-check"
     cp "$HERE/instruction-sizes.py" "$TMP/$1/.claude/bin/" 2>/dev/null || true
+    cp "$HERE/docs-check-pointers" "$TMP/$1/.claude/bin/"
     printf '%s\n' "$3" > "$TMP/$1/AGENTS.md"
     printf '%s\n' "$4" > "$TMP/$1/README.md"
 }

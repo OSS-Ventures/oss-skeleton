@@ -333,7 +333,7 @@ check "the skeleton's own default.rules, checked against itself, is a fixed poin
 check "its block no longer claims to append a generated mirror" '! grep -q "command_permissions — the prefixes\|appends one rule" "$OWN"'
 # Below the end marker the file is the project's: only in the skeleton itself
 # is that tail the skeleton's placeholder, so only there is it asserted. Which
-# repository is the skeleton is read off its remote, as sync.test.sh does.
+# repository is the skeleton is read off its remote, as sync.test.lib.sh does.
 is_skeleton() {
     case "$(git -C "$1" remote get-url origin 2>/dev/null)" in
         *[/:]OSS-Ventures/oss-skeleton|*[/:]OSS-Ventures/oss-skeleton.git) return 0 ;;

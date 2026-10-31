@@ -1,0 +1,488 @@
+#!/bin/bash
+# modules — one part of the self-check for .skeleton/sync; the helpers are in sync.test.lib.sh.
+# Run: bash .skeleton/sync-modules.test.sh
+
+source "$(dirname "${BASH_SOURCE[0]}")/sync.test.lib.sh"
+
+echo "skeleton sync (modules)"
+
+# --- modules: .skeleton/features, withheld files, the composed block --------
+# The catalogue's CLI, agents-block and settings-merge are other lots'; these
+# are stubs keeping their seams (docs/sync.md § Modules) and logging each call.
+# The sync must code against those seams only, so a stub is all it may need.
+write_module_stubs() {  # <skeleton .skeleton dir>
+    cat > "$1/features" <<'EOF'
+import fnmatch, json, os, sys
+args = sys.argv[1:]
+cmd = args.pop(0)
+opts, rest = {}, []
+while args:
+    a = args.pop(0)
+    if a.startswith("--") and a != "--":
+        opts[a] = args.pop(0) if a not in ("--",) else None
+    else:
+        rest.append(a)
+with open(os.environ.get("STUB_LOG", os.devnull), "a") as log:
+    log.write("features " + cmd + " " + " ".join(f"{k} {v}" for k, v in opts.items()) + "\n")
+here = os.path.dirname(os.path.abspath(sys.argv[0]))
+cat = json.load(open(opts.get("--catalogue", os.path.join(here, "catalogue.json"))))["modules"]
+cfg = json.load(open(opts.get("--config", ".skeleton/project.json")))
+feats = cfg.get("features")
+slugs = sorted(cat)
+def on(s):
+    return feats is None or feats.get(s, {}).get("on", False)
+def check():
+    if feats is not None and sorted(feats) != slugs:
+        sys.exit("features: all modules or none (partial keys)")
+    for s in slugs:
+        for r in cat[s].get("requires", []):
+            if on(s) and not on(r):
+                sys.exit(f"« {s} » nécessite « {r} », désactivé : activez {r} ou désactivez {s}.")
+if cmd == "check":
+    check()
+elif cmd == "selected":
+    check()
+    print(" ".join(["core"] + [s for s in slugs if on(s)]))
+elif cmd == "pending":
+    for s in slugs:
+        if feats is None or s not in feats:
+            print(s + "\tnew")
+elif cmd == "questions":
+    for s in slugs:
+        if feats is None or s not in feats:
+            print(f"Question: {s} ?")
+elif cmd == "apply":
+    ans = json.load(open(opts["--answers"]))
+    if sorted(ans) != slugs or not all(isinstance(v, bool) for v in ans.values()):
+        sys.exit("features: the answers file must hold every module, true or false")
+    cfg["features"] = {s: {"on": ans[s], "rev": 1} for s in slugs}
+    with open(opts["--config"], "w") as out:  # in place, as the real apply writes
+        out.write(json.dumps(cfg, indent=2) + "\n")
+elif cmd == "withheld":
+    for p in sys.stdin.read().splitlines():
+        for s in slugs:
+            if not on(s) and any(p.startswith(a) if a.endswith("/") else fnmatch.fnmatchcase(p, a) for a in cat[s].get("active", [])):
+                print(p)
+else:
+    sys.exit("features: unknown subcommand " + cmd)
+EOF
+    cat > "$1/agents-block" <<'EOF'
+#!/usr/bin/env python3
+import os, re, sys
+cmd, flag, on, path = sys.argv[1:5]
+with open(os.environ.get("STUB_LOG", os.devnull), "a") as log:
+    log.write(f"agents-block {cmd} {flag} {on}\n")
+on = on.split()
+lines = open(path).read().splitlines()
+b = next(i for i, l in enumerate(lines) if l.startswith("<!-- skeleton:begin"))
+e = next(i for i, l in enumerate(lines) if l.startswith("<!-- skeleton:end"))
+part = lines[b:e + 1] if cmd == "compose" else lines[1:b]
+keep = True
+for l in part:
+    m = re.match(r"<!-- module:(\S+) -->$", l)
+    if m:
+        keep = m.group(1) in on
+        continue
+    if l == "<!-- /module -->":
+        keep = True
+        continue
+    t = re.match(r"(.*) <!-- module:(\S+) -->$", l)
+    if t:
+        if keep and t.group(2) in on:
+            print(t.group(1))
+        continue
+    if keep:
+        print(l)
+EOF
+    chmod +x "$1/agents-block"
+    write_module_settings_stub "$1"
+    printf '%s\n' '{"version": 1, "modules": {
+  "codex":  {"requires": ["review"], "active": ["tools/codex/skill.md", "tools/config.json"], "files": ["tools/codex/"]},
+  "review": {"requires": [], "active": ["tools/review.md"], "files": ["tools/review.md"]},
+  "lots":   {"requires": [], "active": [], "files": []}}}' > "$1/catalogue.json"
+}
+# settings-merge with a codex module block (MODCODEX): required while codex is
+# on, or when no --features says otherwise; removed, and said, once it is off.
+write_module_settings_stub() {  # <dir>
+    cat > "$1/settings-merge" <<'EOF'
+#!/bin/bash
+echo "settings-merge $*" >> "${STUB_LOG:-/dev/null}"
+check=0 features=""
+while [ $# -gt 2 ]; do
+    case "$1" in --check) check=1; shift ;; --features) features=$2; shift 2 ;; --lift) shift 2 ;; *) break ;; esac
+done
+off=0; [ -n "$features" ] && case ",$features," in *,codex,*) ;; *) off=1 ;; esac
+# --check exits 1 on anything to add or remove; a merge prints the result.
+if [ "$check" = 1 ]; then
+    grep -q '"required"' "$2" || { echo "missing: required"; exit 1; }
+    [ "$off" = 1 ] && grep -q MODCODEX "$2" && { echo "off module entry: MODCODEX"; exit 1; }
+    [ "$off" = 0 ] && ! grep -q MODCODEX "$2" && { echo "missing: MODCODEX"; exit 1; }
+    exit 0
+fi
+if [ "$off" = 1 ]; then grep -v MODCODEX "$2"; else cat "$2"; fi | grep -v '^// merged'
+grep -q '"required"' "$2" || echo '"required"'
+if [ "$off" = 1 ]; then grep -q MODCODEX "$2" && echo "settings-merge: removed hooks entry MODCODEX of module codex, which is off" >&2
+elif ! grep -q MODCODEX "$2"; then echo '"MODCODEX"'; fi
+echo '// merged'
+EOF
+    chmod +x "$1/settings-merge"
+}
+
+# The plain skeleton plus a module's files, a seeded project.json, merged
+# settings and a project-fields stub — no catalogue yet: the files a skeleton
+# before modules ships too.
+make_mod_base() {
+    make_skeleton
+    local s=$TMP/skel
+    mkdir -p "$s/tools/codex" "$s/.claude" "$s/.github/scripts"
+    printf 'codex skill v1\n' > "$s/tools/codex/skill.md"
+    printf 'echo dormant\n' > "$s/tools/codex/dormant.sh"
+    printf 'review agent\n' > "$s/tools/review.md"
+    printf '{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$s/.skeleton/project.json"
+    printf '{"skeleton": "settings", "required": 1}\n' > "$s/.claude/settings.json"
+    printf '{"permissions": {}}\n' > "$s/.skeleton/required-settings.json"
+    write_module_settings_stub "$s/.skeleton"
+    cat > "$s/.github/scripts/project-fields" <<'EOF'
+import os, sys
+with open(os.environ.get("STUB_LOG", os.devnull), "a") as log:
+    log.write("project-fields " + " ".join(sys.argv[1:]) + "\n")
+EOF
+    printf 'owned .github/\nseeded .skeleton/project.json\nmerged-settings .claude/settings.json\n' >> "$s/.skeleton/manifest"
+    commit_all "$s"
+}
+# …then the catalogue, its CLI and the composition helper, and a block with a
+# codex region.
+add_modules() {
+    write_module_stubs "$TMP/skel/.skeleton"
+    commit_all "$TMP/skel"
+}
+add_codex_region() {
+    printf '# AGENTS.md\n\n## Project\n\n<stack>\n- **Codex floor**: `<x>` <!-- module:codex -->\n\n<!-- skeleton:begin -->\n## Rules\n\nrule v1\n<!-- module:codex -->\ncodex rule\n<!-- /module -->\n<!-- skeleton:end -->\n' \
+        > "$TMP/skel/AGENTS.md"
+    commit_all "$TMP/skel"
+}
+make_mod_skeleton() { make_mod_base; add_modules; add_codex_region; }
+answers() {  # <file> <codex> <review> <lots>
+    printf '{"codex": %s, "review": %s, "lots": %s}\n' "$2" "$3" "$4" > "$1"
+}
+ALL_ON=$TMP/all-on.json CODEX_OFF=$TMP/codex-off.json BAD_DEPS=$TMP/bad-deps.json
+answers "$ALL_ON" true true true; answers "$CODEX_OFF" false true true; answers "$BAD_DEPS" true false true
+lock_has() { grep -q " $1$" "$TMP/proj/.skeleton/lock"; }
+
+# Compatibility: a skeleton with no .skeleton/features is the sync of before.
+make_mod_base; make_project; : > "$STUB_LOG"
+SYNC "$TMP/proj"; rc=$?
+check "without .skeleton/features a sync needs no answers and ships every file (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/codex/skill.md" ] && [ -f "$TMP/proj/tools/review.md" ]'
+check "…writes no features entry to the lock" '! grep -q "features#skeleton" "$TMP/proj/.skeleton/lock"'
+check "…asks settings-merge with no --features and project-fields with no --off" \
+    'grep -q "^settings-merge " "$STUB_LOG" && ! grep -q -- "--features" "$STUB_LOG" && grep -q "^project-fields " "$STUB_LOG" && ! grep -q -- "--off" "$STUB_LOG"'
+check "…and copies AGENTS.md byte for byte" 'cmp -s "$TMP/skel/AGENTS.md" "$TMP/proj/AGENTS.md"'
+CHECK; rc=$?
+check "…and --check is green" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "without .skeleton/features, --features-from is refused, nothing written" \
+    '[ $rc -ne 0 ] && grep -q "no module catalogue" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+"$TMP/skel/.skeleton/sync" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "without .skeleton/features, --retire module-<slug> is refused" '[ $rc -ne 0 ] && grep -q "no module catalogue" "$TMP/out"'
+cp -R "$TMP/proj" "$TMP/proj-before-modules"
+
+# All on with the catalogue is the sync of before, apart from the lock entry
+# and the answers recorded in project.json.
+add_modules
+make_project; : > "$STUB_LOG"
+"$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "all modules on through --features-from syncs" '[ $rc -eq 0 ]'
+check "…naming no module's files as shipped unused (must remain allowed)" '! grep -q "is off:" "$TMP/out"'
+lock_body() { grep -v -e '^#' -e '^source ' -e ' features#skeleton$' -e ' .skeleton/features$' -e ' .skeleton/catalogue.json$' -e ' .skeleton/agents-block$' "$1/.skeleton/lock"; }
+check "all on: every file but the helpers, the lock and project.json equals the sync without the catalogue" \
+    'diff -r -x .git -x lock -x project.json -x features -x catalogue.json -x agents-block "$TMP/proj-before-modules" "$TMP/proj" >/dev/null'
+check "all on: the lock differs only by the features entry and the helpers' own stamps" \
+    '[ "$(lock_body "$TMP/proj-before-modules")" = "$(lock_body "$TMP/proj")" ]'
+want=$(printf '%s' "core codex lots review" | shasum -a 256 | cut -d" " -f1)
+check "the lock stamps the selection as <sha256 of selected>:- features#skeleton" \
+    'grep -qx "$want:- features#skeleton" "$TMP/proj/.skeleton/lock"'
+check "the answers are merged into project.json through features apply" \
+    'grep -q "^features apply .*--answers .*/all-on.json$" "$STUB_LOG" && python3 -c "import json,sys; f=json.load(open(sys.argv[1]))[\"features\"]; sys.exit(0 if f[\"codex\"][\"on\"] else 1)" "$TMP/proj/.skeleton/project.json"'
+check "and the sync says so" 'grep -q "module answers in .* were recorded" "$TMP/out"'
+check "settings-merge is asked with the on modules" 'grep -q "^settings-merge --check --features core,codex,lots,review " "$STUB_LOG"'
+CHECK; rc=$?
+check "--check is green right after a sync with modules" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a later sync with every answer stored needs no --features-from (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+
+# Pending: a module with no answer refuses the sync, writing nothing.
+make_project; : > "$STUB_LOG"
+SYNC "$TMP/proj"; rc=$?
+check "a module with no stored answer refuses the sync without --features-from" \
+    '[ $rc -ne 0 ] && grep -q "have no answer" "$TMP/out" && grep -q "codex (new), lots (new), review (new)" "$TMP/out"'
+check "the refusal prints the questions, as features questions --format text gives them" \
+    'grep -q "^Question: codex ?$" "$TMP/out" && grep -q "^features questions --project .*--format text" "$STUB_LOG"'
+check "and the answers file's shape: every module, true or false, no core" \
+    'grep -qF "{\"codex\": true|false, \"lots\": true|false, \"review\": true|false}" "$TMP/out" && grep -q -- "--features-from" "$TMP/out" && ! grep -q "\"core\"" "$TMP/out"'
+check "and nothing was written" '[ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ ! -e "$TMP/proj/AGENTS.md" ]'
+"$TMP/skel/.skeleton/sync" --features-from "$BAD_DEPS" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "answers features check refuses (a missing dependency) refuse the sync, nothing written" \
+    '[ $rc -ne 0 ] && grep -q "nécessite" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+
+# A module off from the first sync: its region composed out, its active file
+# withheld, its dormant file shipped, a seeded file untouched.
+add_codex_region
+make_project; : > "$STUB_LOG"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a first sync with codex off goes through" '[ $rc -eq 0 ]'
+check "its active file is withheld, never copied nor locked" '[ ! -e "$TMP/proj/tools/codex/skill.md" ] && ! lock_has tools/codex/skill.md'
+check "its dormant file still ships (must remain allowed)" '[ -f "$TMP/proj/tools/codex/dormant.sh" ] && lock_has tools/codex/dormant.sh'
+check "a seeded file the module names is seeded all the same (must remain allowed)" 'cmp -s "$TMP/skel/tools/config.json" "$TMP/proj/tools/config.json"'
+check "the first sync writes the composed block: no codex region, no module marker" \
+    'grep -q "rule v1" "$TMP/proj/AGENTS.md" && ! grep -q "codex rule" "$TMP/proj/AGENTS.md" && ! grep -q "<!-- /\{0,1\}module" "$TMP/proj/AGENTS.md"'
+check "…with the title and the composed § Project template" \
+    '[ "$(head -n1 "$TMP/proj/AGENTS.md")" = "# AGENTS.md" ] && grep -q "<stack>" "$TMP/proj/AGENTS.md" && ! grep -q "Codex floor" "$TMP/proj/AGENTS.md"'
+check "agents-block is asked with the on modules" 'grep -q "^agents-block compose --features core lots review$" "$STUB_LOG"'
+check "…and it says how many of the off module's files still ship, unused" \
+    'grep -q "^sync: module codex is off: 1 of its files still ship, unused" "$TMP/out"'
+CHECK; rc=$?
+check "--check is green with codex off" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+
+# An AGENTS.md without markers gets the composed template and block appended.
+make_project
+printf '# AGENTS.md\n\nOur own rules.\n' > "$TMP/proj/AGENTS.md" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "an AGENTS.md without markers gets the composed § Project and block appended" \
+    '[ $rc -eq 0 ] && grep -q "Our own rules." "$TMP/proj/AGENTS.md" && grep -q "rule v1" "$TMP/proj/AGENTS.md" && ! grep -q "codex rule\|module:" "$TMP/proj/AGENTS.md" && grep -q "<stack>" "$TMP/proj/AGENTS.md"'
+check "…and, with no module markup outside the block, lists none (must remain allowed)" \
+    '! grep -q "still carries the skeleton.s module markup" "$TMP/out"'
+
+# A template copy: its AGENTS.md is the skeleton's source, § Project tagged.
+# The sync composes the block, never writes § Project, and lists its markup.
+make_project
+printf '# AGENTS.md\n\n## Project\n\n- **Codex floor**: <x> <!-- module:codex -->\n\n<!-- skeleton:begin -->\n## Rules\n\nrule v1\n<!-- skeleton:end -->\n' \
+    > "$TMP/proj/AGENTS.md" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a template copy's tagged § Project line is listed after its sync, with the off modules" \
+    '[ $rc -eq 0 ] && grep -q "still carries the skeleton.s module markup.*(off: codex)" "$TMP/out" && grep -q "^      5: - \*\*Codex floor\*\*: <x> <!-- module:codex -->$" "$TMP/out"'
+check "…and § Project is left as it was" 'grep -q "^- \*\*Codex floor\*\*: <x> <!-- module:codex -->$" "$TMP/proj/AGENTS.md"'
+
+# The AGENTS.md budgets, read from the docs-check the skeleton ships, are said at
+# sync time: § Project over OUTSIDE_MAX is named, by --preview and by the sync.
+mkdir -p "$TMP/skel/.claude/bin"
+printf 'OUTSIDE_MAX=200 # stand-in\nROOT_MAX=100000\n' > "$TMP/skel/.claude/bin/docs-check" && commit_all "$TMP/skel"
+make_project
+{ printf '# AGENTS.md\n\n## Project\n\n'; head -c 300 /dev/zero | tr '\0' x; printf '\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n'; } \
+    > "$TMP/proj/AGENTS.md" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "--preview names a § Project over the outside budget, with the budget docs-check holds" \
+    'grep -q "^  would fail docs-check: AGENTS.md holds [0-9]* bytes outside the skeleton block (§ Project and any tail), over the 200 " "$TMP/out"'
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…and the sync writes all the same, then names it" \
+    '[ $rc -eq 0 ] && grep -q "rule v1" "$TMP/proj/AGENTS.md" && grep -q "^sync: AGENTS.md holds [0-9]* bytes outside the skeleton block .*over the 200 docs-check allows" "$TMP/out"'
+check "…and a whole file within ROOT_MAX draws no root line (must remain allowed)" '! grep -q "Codex reads of it" "$TMP/out"'
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a § Project within the budget draws no budget line (must remain allowed)" '! grep -q "bytes outside the skeleton block" "$TMP/out"'
+# A signed docs_check derogation in the project's project.json raises the
+# ceilings the sync measures against, through the reader the skeleton ships.
+cp "$ROOT/.skeleton/render" "$ROOT"/.skeleton/render_*.py "$TMP/skel/.skeleton/" && commit_all "$TMP/skel"
+# derog_project <§ Project bytes> <docs_check json, or empty for no project.json>
+derog_project() {
+    make_project
+    { printf '# AGENTS.md\n\n## Project\n\n'; head -c "$1" /dev/zero | tr '\0' x; printf '\n\n<!-- skeleton:begin -->\n<!-- skeleton:end -->\n'; } \
+        > "$TMP/proj/AGENTS.md"
+    if [ -n "$2" ]; then
+        mkdir -p "$TMP/proj/.skeleton"
+        printf '{"version": 3, "toolchain": {"profiles": {"base": []}}, "docs_check": %s}\n' "$2" > "$TMP/proj/.skeleton/project.json"
+    fi
+    commit_all "$TMP/proj"
+}
+dcj() { printf '{"root_max": %s, "outside_max": %s, "reason": "long project", "accepted_by": "Joyd", "accepted_on": "2026-10-26"}' "$1" "$2"; }
+derog_project 300 "$(dcj 32768 8000)"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a derogated § Project over the default but under its raised ceiling draws no --preview budget line" \
+    '! grep -q "bytes outside the skeleton block" "$TMP/out" && ! grep -q "docs_check" "$TMP/out"'
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…nor a line from the sync itself" '[ $rc -eq 0 ] && ! grep -q "bytes outside the skeleton block" "$TMP/out"'
+derog_project 8100 "$(dcj 32768 8000)"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "…while one over its own raised ceiling still draws one, naming the derogation" \
+    'grep -q "^sync: AGENTS.md holds [0-9]* bytes outside the skeleton block .*over the 8000 its docs_check derogation allows" "$TMP/out"'
+derog_project 300 "$(dcj 32768 100)"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a derogation that does not read is named, and the default budget holds under it" \
+    'grep -qF "would fail docs-check: .skeleton/project.json'"'"'s docs_check derogation does not read" "$TMP/out" && grep -qF "docs_check.outside_max: 100 is outside" "$TMP/out" && grep -q "bytes outside the skeleton block .*over the 200 docs-check allows" "$TMP/out"'
+derog_project 300 ''
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; grep -E 'bytes outside the skeleton block|AGENTS.md is [0-9]+ bytes|docs_check' "$TMP/out" > "$TMP/budget-nofile"
+derog_project 300 x; printf '{"version": 3, "toolchain": {"profiles": {"base": []}}}\n' > "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; grep -E 'bytes outside the skeleton block|AGENTS.md is [0-9]+ bytes|docs_check' "$TMP/out" > "$TMP/budget-noblock"
+check "no derogation: a project.json without docs_check gives the budget lines no project.json does, byte for byte" \
+    'cmp -s "$TMP/budget-nofile" "$TMP/budget-noblock" && grep -q "over the 200 docs-check allows" "$TMP/budget-noblock"'
+printf 'OUTSIDE_MAX=200 # stand-in\nROOT_MAX=1000\n' > "$TMP/skel/.claude/bin/docs-check" && commit_all "$TMP/skel"
+derog_project 5000 "$(dcj 32768 8000)"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a derogation raises the root ceiling too: a 5000-byte file under root_max 32768 draws no root line" '! grep -q "AGENTS.md is [0-9]* bytes" "$TMP/out"'
+derog_project 33000 "$(dcj 32768 32768)"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "…and a file over its raised root ceiling draws one, naming the derogation" \
+    'grep -q "^sync: AGENTS.md is [0-9]* bytes, over the 32768 its docs_check derogation allows" "$TMP/out"'
+derog_project 300 "$(dcj 65536 8000)"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a root_max past Codex's default project_doc_max_bytes draws docs-check's Codex line from --preview" \
+    'grep -qF "would fail docs-check: the docs_check derogation raises ROOT_MAX to 65536, past the 32768 bytes Codex reads of AGENTS.md" "$TMP/out" && grep -qF "Raise project_doc_max_bytes in .codex/config.toml to at least 65536 too" "$TMP/out"'
+derog_project 300 "$(dcj 65536 8000)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 65_536\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "…and none once project_doc_max_bytes reaches it (must remain allowed)" '! grep -q "Codex reads of AGENTS.md\|AGENTS.md is [0-9]* bytes" "$TMP/out"'
+derog_project 2000 "$(dcj 65536 8000)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 500\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "a Codex cap under docs-check's default is the figure the root line gives for what Codex reads, never the default" \
+    'grep -qF "past the 500 bytes Codex reads of AGENTS.md" "$TMP/out" && grep -q "AGENTS.md is [0-9]* bytes, over the 1000 docs-check allows (Codex reads only 500 of it)" "$TMP/out" && ! grep -q "over the 1000 Codex reads of it" "$TMP/out"'
+derog_project 33000 "$(dcj 65536 32768)"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "…while a cap above the default keeps the root line's wording (must remain allowed)" \
+    'grep -q "AGENTS.md is [0-9]* bytes, over the 32768 Codex reads of it" "$TMP/out"'
+derog_project 300 "$(dcj 65536 8000)"; mkdir -p "$TMP/proj/.codex"; printf 'project_doc_max_bytes = 0x10000\n' > "$TMP/proj/.codex/config.toml"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1
+check "…and a project_doc_max_bytes the reader refuses is named, not read as a number" \
+    'grep -qF "would fail docs-check: .codex/config.toml: " "$TMP/out" && grep -qF "docs-check cannot tell how many bytes Codex reads" "$TMP/out"'
+# A skeleton with modules refuses a symlinked project.json before measuring
+# anything; one without them reaches the budget lines, where a dangling link
+# reads as docs-check reads it: a derogation that does not read.
+derog_project 300 ''; mkdir -p "$TMP/proj/.skeleton"; ln -s nowhere.json "$TMP/proj/.skeleton/project.json"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a dangling symlink for project.json is refused by a skeleton with modules, never measured as no derogation" \
+    '[ $rc -ne 0 ] && grep -qF "a symlink sits on its path" "$TMP/out"'
+rm -rf "$TMP/skelnf"; cp -R "$TMP/skel" "$TMP/skelnf"
+git_q "$TMP/skelnf" rm -q .skeleton/features && commit_all "$TMP/skelnf"
+"$TMP/skelnf/.skeleton/sync" --preview "$TMP/proj" >"$TMP/out" 2>&1
+check "…and draws the does-not-read line from one without modules, as docs-check fails on it" \
+    'grep -qF "would fail docs-check: .skeleton/project.json'"'"'s docs_check derogation does not read" "$TMP/out"'
+derog_project 300 "$(dcj 32768 8000)"
+"$TMP/skelnf/.skeleton/sync" --preview "$TMP/proj" >"$TMP/out" 2>&1
+check "…while a regular project.json there is read, drawing no line (must remain allowed)" \
+    '! grep -q "docs_check\|bytes outside the skeleton block" "$TMP/out"'
+rm -rf "$TMP/skelnf"
+git -C "$TMP/skel" rm -q .skeleton/render .skeleton/render_*.py && commit_all "$TMP/skel"
+git -C "$TMP/skel" rm -q .claude/bin/docs-check && commit_all "$TMP/skel"
+
+# Turning codex off in a project that had it on.
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >/dev/null 2>&1; commit_all "$TMP/proj"
+printf '{"own": 1, "required": 1}\n' > "$TMP/proj/.claude/settings.json" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >/dev/null 2>&1; commit_all "$TMP/proj"
+check "with codex on, its settings entry is merged and its region kept, markers stripped" \
+    'grep -q MODCODEX "$TMP/proj/.claude/settings.json" && grep -q "codex rule" "$TMP/proj/AGENTS.md" && ! grep -q "module:" "$TMP/proj/AGENTS.md" && [ -f "$TMP/proj/tools/codex/skill.md" ]'
+git -C "$TMP/proj" branch -q codex-on
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "--preview without --retire writes nothing and says the real sync would refuse" \
+    '[ $rc -ne 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "would refuse" "$TMP/out"'
+check "…naming the locked active file and the --retire module-codex it needs, on one line" \
+    'grep -q "^  needs --retire module-codex: tools/codex/skill.md " "$TMP/out"'
+: > "$STUB_LOG"
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "--preview with --retire writes nothing, the tree untouched" \
+    '[ $rc -eq 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ -f "$TMP/proj/tools/codex/skill.md" ] && [ ! -e "$TMP/proj/.skeleton-sync."* ]'
+check "…lists what it would write, withhold, delete and remove from the settings" \
+    'grep -q "^  would write: .skeleton/project.json (the module answers recorded)" "$TMP/out" && grep -q "^  would write: AGENTS.md" "$TMP/out" && grep -q "^  would withhold: tools/codex/skill.md (module codex, present here)" "$TMP/out" && grep -q "^  would delete: tools/codex/skill.md (active file of module codex" "$TMP/out" && grep -q "^  would remove from settings: .*MODCODEX" "$TMP/out" && grep -q "^  modules off: codex$" "$TMP/out"'
+check "…and how many of the off module's files would still ship, unused" \
+    'grep -q "^  would ship unused: 1 file(s) of module codex, which is off" "$TMP/out"'
+check "…and never names a seeded file to delete or withhold (must remain allowed)" '! grep -q "would delete: tools/config.json\|needs --retire.*tools/config.json" "$TMP/out"'
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "turning codex off without --retire refuses, nothing written" \
+    '[ $rc -ne 0 ] && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "tools/codex/skill.md (module codex)" "$TMP/out" && grep -q -- "--retire module-codex" "$TMP/out"'
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-zzz "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "--retire naming a module that is not off is refused" '[ $rc -ne 0 ] && grep -q "module-zzz" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+: > "$STUB_LOG"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "with --retire module-codex the locked, unchanged active file is deleted" \
+    '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/codex/skill.md" ] && ! lock_has tools/codex/skill.md && grep -q "retired with module codex, which is off: tools/codex/skill.md" "$TMP/out"'
+check "…the dormant file and the seeded file stay (must remain allowed)" \
+    '[ -f "$TMP/proj/tools/codex/dormant.sh" ] && [ -f "$TMP/proj/tools/config.json" ]'
+check "…the region is composed out and the module's settings entry removed, said so" \
+    '! grep -q "codex rule" "$TMP/proj/AGENTS.md" && ! grep -q MODCODEX "$TMP/proj/.claude/settings.json" && grep -q "removed hooks entry MODCODEX" "$TMP/out"'
+check "…project-fields is told which modules are off" 'grep -q "^project-fields --off codex " "$STUB_LOG"'
+CHECK; rc=$?
+check "--check is green after turning a module off, its dormant file present" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+
+# --check: a hand edit of features, and a withheld file put back.
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["features"]["codex"]["on"]=True; open(p,"w").write(json.dumps(c))' "$TMP/proj/.skeleton/project.json"
+CHECK; rc=$?
+check "--check fails on a features key edited by hand since the sync" '[ $rc -ne 0 ] && grep -q "module selection in .skeleton/project.json changed" "$TMP/out"'
+git -C "$TMP/proj" checkout -q -- .skeleton/project.json
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["features"]["review"]["on"]=False; c["features"]["codex"]["on"]=True; open(p,"w").write(json.dumps(c))' "$TMP/proj/.skeleton/project.json"
+CHECK; rc=$?
+check "--check fails on a selection features check refuses, saying why" '[ $rc -ne 0 ] && grep -q "nécessite" "$TMP/out"'
+git -C "$TMP/proj" checkout -q -- .skeleton/project.json
+cp "$TMP/skel/tools/codex/skill.md" "$TMP/proj/tools/codex/skill.md" && commit_all "$TMP/proj"
+CHECK; rc=$?
+check "--check fails on a withheld active file still present, naming it and the flag" \
+    '[ $rc -ne 0 ] && grep -q "tools/codex/skill.md is an active file of module codex" "$TMP/out" && grep -q -- "--retire module-codex" "$TMP/out"'
+# The same file, unlocked but holding skeleton bytes: the flag deletes it too.
+SYNC "$TMP/proj"; rc=$?
+check "an unlocked active file holding skeleton bytes refuses the sync without the flag" \
+    '[ $rc -ne 0 ] && grep -q "tools/codex/skill.md (module codex)" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+"$TMP/skel/.skeleton/sync" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…and is deleted with it" '[ $rc -eq 0 ] && [ ! -e "$TMP/proj/tools/codex/skill.md" ]'
+CHECK; rc=$?
+check "…and --check is green again" '[ $rc -eq 0 ]'
+commit_all "$TMP/proj"
+
+# An edited active file refuses the off, flag or not.
+git -C "$TMP/proj" checkout -q codex-on
+printf 'our own codex notes\n' >> "$TMP/proj/tools/codex/skill.md" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "an edited active file refuses turning its module off, even with --retire, naming it" \
+    '[ $rc -ne 0 ] && grep -q "edited here" "$TMP/out" && grep -q "tools/codex/skill.md (module codex)" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && grep -q "our own" "$TMP/proj/tools/codex/skill.md"'
+"$TMP/skel/.skeleton/sync" --preview --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "--preview lists the edited file as refusing the off, one line" \
+    '[ $rc -ne 0 ] && grep -q "^  refuses to turn off module codex: tools/codex/skill.md was edited here" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+
+# BLOCK_EDITED reads the composed block: a block already holding what this
+# sync composes is no local edit, and any other edit still is.
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" "$TMP/proj" >/dev/null 2>&1; commit_all "$TMP/proj"
+sed -i.bak 's/rule v1/rule v2/' "$TMP/skel/AGENTS.md" && rm "$TMP/skel/AGENTS.md.bak" && commit_all "$TMP/skel"
+sed -i.bak 's/rule v1/rule v2/' "$TMP/proj/AGENTS.md" && rm "$TMP/proj/AGENTS.md.bak" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "a block already equal to the composed block is not called a local edit" \
+    '[ $rc -eq 0 ] && ! grep -q "discarded a local edit to the AGENTS.md block" "$TMP/out"'
+commit_all "$TMP/proj"
+sed -i.bak 's/rule v2/rule edited/' "$TMP/proj/AGENTS.md" && rm "$TMP/proj/AGENTS.md.bak" && commit_all "$TMP/proj"
+SYNC "$TMP/proj"; rc=$?
+check "but another edit of the block still is (must remain flagged)" \
+    '[ $rc -eq 0 ] && grep -q "discarded a local edit to the AGENTS.md block" "$TMP/out" && grep -q "rule v2" "$TMP/proj/AGENTS.md"'
+rm -rf "$TMP/proj-before-modules"
+
+# What --check reads, the sync reads: a project's own file under an off
+# module's active path refuses the off, flag or not, and a file elsewhere does not.
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["modules"]["codex"]["active"].append("tools/codex/own/"); open(p,"w").write(json.dumps(c))' "$TMP/skel/.skeleton/catalogue.json"
+commit_all "$TMP/skel"
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >/dev/null 2>&1; commit_all "$TMP/proj"
+mkdir -p "$TMP/proj/tools/codex/own" && printf 'our notes\n' > "$TMP/proj/tools/codex/own/notes.md" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "a project's own file under an off module's active path refuses the off, even with --retire, naming it" \
+    '[ $rc -ne 0 ] && grep -q "tools/codex/own/notes.md (the project.s own file, under the module.s path) (module codex)" "$TMP/out" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ] && [ -f "$TMP/proj/tools/codex/own/notes.md" ]'
+git -C "$TMP/proj" mv tools/codex/own/notes.md tools/notes.md && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "…moved out of that path, it no longer blocks the off, and stays (must remain allowed)" \
+    '[ $rc -eq 0 ] && [ -f "$TMP/proj/tools/notes.md" ] && [ ! -e "$TMP/proj/tools/codex/skill.md" ]'
+CHECK; rc=$?
+check "…and --check is green after it" '[ $rc -eq 0 ]'
+
+# A lockless tree: an active file it edited, or one that is a symlink, refuses
+# the off with --retire; nothing is deleted.
+make_project
+"$TMP/skel/.skeleton/sync" --features-from "$ALL_ON" "$TMP/proj" >/dev/null 2>&1
+rm "$TMP/proj/.skeleton/lock"; printf 'ours now\n' >> "$TMP/proj/tools/codex/skill.md"; commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "an unlocked active file edited here refuses the off even with --retire, its bytes kept" \
+    '[ $rc -ne 0 ] && grep -q "edited here" "$TMP/out" && grep -q "ours now" "$TMP/proj/tools/codex/skill.md" && [ -z "$(git -C "$TMP/proj" status --porcelain)" ]'
+rm "$TMP/proj/tools/codex/skill.md" && ln -s ../hook.sh "$TMP/proj/tools/codex/skill.md" && commit_all "$TMP/proj"
+"$TMP/skel/.skeleton/sync" --features-from "$CODEX_OFF" --retire module-codex "$TMP/proj" >"$TMP/out" 2>&1; rc=$?
+check "an active path that is a symlink refuses the off, the link kept" \
+    '[ $rc -ne 0 ] && grep -q "tools/codex/skill.md (not a tracked plain file) (module codex)" "$TMP/out" && [ -L "$TMP/proj/tools/codex/skill.md" ]'
+
+sync_test_done

@@ -100,7 +100,8 @@ INSTRUCTION_CHECKS_ENFORCE=1
 MODE=; case "${1:-}" in --report) MODE=report ;; --instructions) MODE=instructions ;; "") ;;
     *) echo "usage: docs-check [--report | --instructions]" >&2; exit 2 ;; esac
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
+HERE=${BASH_SOURCE[0]%/*}; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
+cd "$HERE/../.." || exit 1
 FAIL=0; WARNED=0
 # Item 8 and --report: <root> <warn|report> <Codex bytes, or - to read the
 # config>, one reader run from /, so a module in this checkout cannot stand in.
@@ -139,12 +140,15 @@ else
         -type f \( -name CLAUDE.md -o -name AGENTS.md \) -print 2>/dev/null | sort)
 fi
 # One entry per file: docs/AGENTS.md matches a docs glob and the nested scan.
-UNIQ=()
-while IFS= read -r f; do UNIQ+=("$f"); done < <(printf '%s\n' "${FILES[@]}" | awk '!seen[$0]++')
+UNIQ=(); SEEN=$'\n'
+for f in "${FILES[@]}"; do
+    case "$SEEN" in *$'\n'"$f"$'\n'*) ;; *) UNIQ+=("$f"); SEEN+="$f"$'\n' ;; esac
+done
 FILES=("${UNIQ[@]}")
 
-HEADINGS=$(mktemp); REFS=$(mktemp); QREFS=$(mktemp); AGENTS_BLOCK=$(mktemp)
-trap 'rm -f "$HEADINGS" "$REFS" "$QREFS" "$AGENTS_BLOCK"' EXIT
+# One scratch directory, one launch, however many files the checks below need.
+WORK=$(mktemp -d); REFS=$WORK/refs; QREFS=$WORK/qrefs; AGENTS_BLOCK=$WORK/agents-block
+trap 'rm -rf "$WORK"' EXIT
 
 # The files whose `§` pointers check 1 judges. Only a synced project has a
 # .skeleton/lock — the skeleton and an unsynced template copy never do — and
@@ -178,36 +182,10 @@ else
     done
 fi
 
-# Headings of the given files, normalised the way a pointer writes them: no
-# hashes, no step number, no tool marker, no em-dash tail, no backticks,
-# lowercase.
-norm_headings() {
-    grep -h '^#\{1,4\} ' "$@" 2>/dev/null \
-        | sed 's/^#\{1,4\} //; s/^[0-9]\{1,2\}\. //; s/ *`\[[^]]*\]`//g; s/ *—.*//' \
-        | tr -d '`' | tr '[:upper:]' '[:lower:]' | sed 's/ *$//' \
-        | grep -v '^$' | sort -u
-}
-# resolves <pointer text> <normalised headings file>: the longest heading that
-# is a prefix of the pointer, as a whole word, or nothing.
-resolves() {
-    # Emphasis and double quotes ride along with a pointer when it ends a bold
-    # run or sits inside a Makefile recipe. Strip them, or the candidate is
-    # `full-review**` and no heading can ever match it. NOT the apostrophe: a
-    # heading keeps its own (`## CI on the lane's pull request`), so stripping
-    # it from the pointer alone made that heading unreachable, and a single
-    # quote closing the pointer (`'§ Gate'`) or a possessive (`§ Gate's`) is
-    # already read by the `"$h'"*` arm below.
-    local lower h matched=""
-    lower=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -d '`*"')
-    # A pointer written as a markdown link, `[§ Heading](#anchor)`, ends at `]`.
-    while IFS= read -r h; do
-        case "$lower" in
-            "$h"|"$h "*|"$h,"*|"$h."*|"$h;"*|"$h:"*|"$h)"*|"$h]"*|"$h'"*)
-                if [ "${#h}" -gt "${#matched}" ]; then matched="$h"; fi ;;
-        esac
-    done < "$2"
-    [ -n "$matched" ]
-}
+# The reader is .claude/bin/docs-check-pointers, run from the repository root
+# (`python3 -I` keeps this directory off its import path); its modes and what
+# a heading is are in its header.
+POINTERS_PY="$PWD/.claude/bin/docs-check-pointers"; pointer_tool() { python3 -I "$POINTERS_PY" "$@"; }
 
 # Module markers (check 7) outside a fence inside the skeleton block make
 # AGENTS.md the skeleton's source, which holds every module whatever this tree
@@ -221,12 +199,21 @@ HAS_MODULES=$(awk -v re="$MODULE_RE" '/^<!-- skeleton:begin/ { inb = 1; next } /
 # A composed tree's selection is asked only when a filtered check needs it.
 FILTERED=; [ -f .skeleton/features ] && [ -z "$HAS_MODULES" ] && FILTERED=1
 
-# A pointer with a path in front, `docs/x.md` § Heading, names the file that
-# owns the heading: it resolves against that file alone, when it is scanned.
-for f in "${POINTER_FILES[@]}"; do
-    tr '\n' ' ' < "$f" | tr -s ' ' \
-        | grep -oE '[A-Za-z0-9._/-]*[A-Za-z0-9_]`?\*{0,2} § [A-Za-z][^§]{0,70}'
-done 2>/dev/null | sed -E "s/\`?\*{0,2} § /$(printf '\t')/" | sort -u > "$QREFS"
+# `§ ` plus a letter, and what follows, newlines collapsed first: these docs wrap
+# at ~80 columns, so a pointer is regularly split across a line break and a
+# line-based match reports the first half as dangling. Per file, so a pointer at
+# the end of one cannot absorb the start of the next. A letter of either case:
+# `§ full-review` points at a real lowercase heading. A `§` before a digit is a
+# skill's own numbered section, not a heading pointer. A pointer with a path in
+# front, `docs/x.md` § Heading, names the file that owns the heading and
+# resolves against that file alone, when it is scanned. A reader that fails is a
+# failure, never an empty list of pointers.
+: > "$REFS.raw"; : > "$QREFS.raw"
+if ! pointer_tool scan "$REFS.raw" "$QREFS.raw" "${POINTER_FILES[@]}"; then
+    echo "  FAIL the pointer reader crashed (scan), so no pointer was checked"
+    FAIL=$((FAIL + 1))
+fi
+sed -E "s/\`?\*{0,2} § /$(printf '\t')/" "$QREFS.raw" | sort -u > "$QREFS"
 # A pointer with a path in front names the file that owns the heading. In a
 # composed tree, one naming a file an off module withholds is checked by
 # neither loop: the file is absent by design.
@@ -241,44 +228,30 @@ fi
 
 if [ "$MODE" != instructions ]; then  # --instructions skips checks 1-4, 6 and 7
 # --- 1. section pointers ---------------------------------------------------
-# Headings from every doc, since a pointer may cross files.
-norm_headings "${FILES[@]}" > "$HEADINGS"
-
-# `§ ` plus a capital, and what follows. Newlines are collapsed first: these
-# docs wrap at ~80 columns, so a pointer is regularly split across a line break
-# and a line-based grep reports the first half as dangling. A `§` before a digit
-# is a skill's own numbered section, not a heading pointer.
-# Per file, so a pointer at the end of one cannot absorb the start of the next.
-# Case-insensitive on the first letter: `§ full-review` points at a real
-# lowercase heading, and an `[A-Z]` class skipped four of them silently.
-for f in "${POINTER_FILES[@]}"; do
-    tr '\n' ' ' < "$f" | tr -s ' ' | grep -oE '§ [A-Za-z][^§]{0,70}'
-done 2>/dev/null | sed 's/^§ //' \
+# A bare pointer resolves against the headings of every doc, since it may cross files.
+sed 's/^§ //' "$REFS.raw" \
     | grep -viE '^(above|below)\b' | sort -u > "$REFS"
 
+CANDS=$WORK/cands
 while IFS= read -r rest; do
     [ -n "$rest" ] || continue
     case "$WITHHELD_REFS" in *$'\n'"$rest"$'\n'*) continue ;; esac
-    if ! resolves "$rest" "$HEADINGS"; then
+    printf '%s\n' "$rest"
+done < "$REFS" > "$CANDS"
+if ! pointer_tool judge "$CANDS" "$QREFS" "${FILES[@]}" > "$WORK/judged"; then
+    echo "  FAIL the pointer reader crashed (judge), so no pointer was judged"
+    FAIL=$((FAIL + 1))
+fi
+while IFS= read -r line; do
+    kind=${line%%$'\t'*}; rest=${line#*$'\t'}
+    if [ "$kind" = G ]; then
         echo "  FAIL dangling pointer: § ${rest:0:60}"
-        FAIL=$((FAIL + 1))
-    fi
-done < "$REFS"
-
-SCANNED=$'\n'$(printf '%s\n' "${FILES[@]}")$'\n'
-OWNH=$(mktemp -d); CUR=""
-while IFS=$'\t' read -r path rest; do
-    [ -n "$rest" ] || continue
-    case "$SCANNED" in *$'\n'"$path"$'\n'*) ;; *) continue ;; esac
-    case "$rest" in [Aa]bove*|[Bb]elow*) continue ;; esac
-    # QREFS is sorted by path, so each file's headings are normalised once.
-    if [ "$path" != "$CUR" ]; then norm_headings "$path" > "$OWNH/h"; CUR=$path; fi
-    if ! resolves "$rest" "$OWNH/h"; then
+    else
+        path=${rest%%$'\t'*}; rest=${rest#*$'\t'}
         echo "  FAIL pointer not in $path: § ${rest:0:60}"
-        FAIL=$((FAIL + 1))
     fi
-done < "$QREFS"
-rm -rf "$OWNH"
+    FAIL=$((FAIL + 1))
+done < "$WORK/judged"
 
 # --- 2. referenced docs exist ---------------------------------------------
 # A backticked `docs/<dir>/` (trailing slash) is a directory reference.
@@ -359,7 +332,7 @@ mirror_files() {  # <mirrors field>: one mirror per line, `<path>` or `<path> §
     for m in "${MS[@]}"; do printf '%s\n' "${m//$'\x01'/, }"; done
 }
 in_list() { case "$2" in *$'\n'"$1"$'\n'*) return 0 ;; esac; return 1; }  # <item> <newline-wrapped list>
-RULES_OFF=$'\n'; WITHHELD=$'\n'; FEATURES_ERR=$(mktemp)
+RULES_OFF=$'\n'; WITHHELD=$'\n'; FEATURES_ERR=$WORK/features-err
 if [ -n "$FILTERED" ]; then
     if off=$(python3 -I .skeleton/features rules-off </dev/null 2>"$FEATURES_ERR"); then
         RULES_OFF=$'\n'$(printf '%s\n' "$off" | tr -s ' \t' '\n')$'\n'
@@ -382,7 +355,7 @@ heading_in() {  # <file> <heading>: the file has a ## or ### heading of exactly 
     grep -qxF -- "$2" < <(sed -n 's/^#\{1,4\} //p' "$1")
 }
 # Every marker: id, file, the nearest # to #### heading above it, in a fence (1/0).
-MARKS=$(mktemp); IDS=$(mktemp)
+MARKS=$WORK/marks; IDS=$WORK/ids; : > "$IDS"
 for f in "${FILES[@]}"; do
     awk -v f="$f" '/^```/ { fence = !fence; next }
         !fence && /^(# |## |### |#### )/ { h = $0; sub(/^#+ /, "", h) }
@@ -493,7 +466,7 @@ CODEX_DOC_MAX=32768   # Codex's default project_doc_max_bytes
 # meant; the default holds under it. Whatever it prints is checked to be digits
 # before any `[ -gt ]` sees it.
 if [ -f .codex/config.toml ] || [ -L .codex/config.toml ]; then
-    CERR=$(mktemp)
+    CERR=$WORK/cerr
     if ! cap=$(python3 -I .skeleton/render_docs.py --codex-cap .codex/config.toml 2>"$CERR"); then
         echo "  FAIL $(sed 's/^render_docs: //' "$CERR" | tr '\n' ' ')"
         echo "       so docs-check cannot tell how many bytes of AGENTS.md Codex reads. Write it as digits, e.g. 65536 or 65_536."
@@ -512,7 +485,7 @@ fi
 # derogation it cannot read is a failure, and the defaults hold.
 DEROGATION= ROOT_RAISED= OUTSIDE_RAISED=
 if [ -f .skeleton/project.json ] || [ -L .skeleton/project.json ]; then
-    DERR=$(mktemp)
+    DERR=$WORK/derr
     if ! LIMITS=$(python3 -I .skeleton/render_docs.py --limits .skeleton/project.json 2>"$DERR") \
         || ! NOTICE=$(python3 -I .skeleton/render_docs.py --notice .skeleton/project.json 2>"$DERR"); then
         echo "  FAIL the docs_check derogation in .skeleton/project.json cannot be read, so the default ceilings hold: $(tr '\n' ' ' < "$DERR")"
@@ -534,8 +507,8 @@ if [ -n "$ROOT_RAISED" ] && [ "$ROOT_MAX" -gt "$CODEX_DOC_MAX" ]; then
     echo "       Derogated: $DEROGATION"
     FAIL=$((FAIL + 1))
 fi
-AGENTS_LEN=$(wc -c < AGENTS.md | tr -d ' ')
-BLOCK_LEN=$(sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p' AGENTS.md | wc -c | tr -d ' ')
+AGENTS_LEN=$(wc -c < AGENTS.md); AGENTS_LEN=${AGENTS_LEN// /}
+BLOCK_LEN=$(sed -n '/^<!-- skeleton:begin/,/^<!-- skeleton:end/p' AGENTS.md | wc -c); BLOCK_LEN=${BLOCK_LEN// /}
 OUTSIDE_LEN=$((AGENTS_LEN - BLOCK_LEN))
 BUDGET_OK=1
 if [ -n "$HAS_MODULES" ]; then
@@ -544,7 +517,7 @@ if [ -n "$HAS_MODULES" ]; then
         echo "  FAIL cannot compose the all-on block to size it: .skeleton/agents-block or .skeleton/catalogue.json is missing"
         FAIL=$((FAIL + 1)); BUDGET_OK=
     else
-        BERR=$(mktemp)
+        BERR=$WORK/berr
         if ! SLUGS=$(python3 -I -c 'import json,sys; m = json.load(open(sys.argv[1]))["modules"]; print(" ".join(["core"] + [k for k in m if k != "core"]))' .skeleton/catalogue.json 2>"$BERR"); then
             echo "  FAIL cannot read the catalogue's modules to size the all-on block: $(tr '\n' ' ' < "$BERR")"
             FAIL=$((FAIL + 1)); BUDGET_OK=
@@ -666,7 +639,7 @@ if [ -z "$ROWS" ]; then
         FAIL=$((FAIL + 1))
     fi
 else
-    ROUTED=$(mktemp)
+    ROUTED=$WORK/routed; : > "$ROUTED"
     while IFS=$'\t' read -r _ row; do
         names=$(printf '%s\n' "$row" | grep -oE '`\.claude/rules/skeleton-[A-Za-z0-9._-]+\.md`' | tr -d '`')
         case "$(printf '%s' "$names" | grep -c .)" in
@@ -769,7 +742,7 @@ if [ -n "$HAS_MODULES" ]; then
         echo "  FAIL module markers exist in AGENTS.md but .skeleton/catalogue.json is missing"
         FAIL=$((FAIL + 1))
     else
-        RROWS=$(mktemp)
+        RROWS=$WORK/rrows
         printf '%s\n' "$ROWS" | sed '1,2d' | cut -f2- > "$RROWS"
         MOD=$(module_markup "$PWD/AGENTS.md" "$PWD/.skeleton/catalogue.json" "$RROWS"); rc=$?
         rm -f "$RROWS"

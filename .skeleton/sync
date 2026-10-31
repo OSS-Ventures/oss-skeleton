@@ -136,7 +136,8 @@ fi
 
 sha256() {  # stdin → 64 hex digits, or fail
     local h
-    h=$("${SHA256[@]}" | cut -d' ' -f1)
+    h=$("${SHA256[@]}")
+    h=${h%% *}   # `<hex>  -`: the digest is the first word, no `cut` to launch
     case "$h" in *[!0-9a-f]*|'') return 1 ;; esac
     [ ${#h} -eq 64 ] || return 1
     printf '%s' "$h"
@@ -150,6 +151,58 @@ stamp() {
     [ -f "$1" ] || die "$1 is not a regular file"
     h=$(sha256 < "$1") || die "could not hash $1"
     printf '%s:%s' "$h" "$(x_bit "$1")"
+}
+
+# `<stamp> <file>` lines for the files given under a directory, in order, equal to
+# calling stamp on each but one hash launch and one find per chunk of
+# BATCH_STAMP_MAX files, not several processes per file. A path holding a
+# newline, or any odd tool output (a digest count that is not the file count),
+# takes the per-file route.
+BATCH_STAMP_MAX=${BATCH_STAMP_MAX:-200}   # a test lowers it to exercise the chunk edges
+# Refused before anything is written: 0 or a leading zero breaks the arithmetic below mid-sync.
+case "$BATCH_STAMP_MAX" in
+''|*[!0-9]*|0*) die "BATCH_STAMP_MAX must be a positive integer without a leading zero (got '$BATCH_STAMP_MAX')" ;;
+esac
+
+# One chunk, hashed in one call: `<stamp> <file>` lines, or non-zero with nothing
+# printed when the tool's output is not exactly one 64-hex digest per file.
+batch_chunk_stamps() {  # <dir> <file>... (relative to <dir>)
+    local dir=$1 abs=() names=() lines=() f line h b x digests i=0
+    shift
+    names=("$@")
+    for f in "$@"; do abs+=("$dir/$f"); done
+    digests=$("${SHA256[@]}" -- "${abs[@]}" 2>/dev/null) || return 1
+    [ "$(printf '%s\n' "$digests" | wc -l)" -eq $# ] || return 1
+    x=$'\n'$(find "${abs[@]}" -prune -perm -0100 2>/dev/null)$'\n'
+    while IFS= read -r line; do
+        h=${line%% *}
+        case "$h" in *[!0-9a-f]*|'') return 1 ;; esac
+        [ ${#h} -eq 64 ] || return 1
+        case "$x" in *$'\n'"${abs[$i]}"$'\n'*) b=x ;; *) b=- ;; esac
+        lines+=("$h:$b ${names[$i]}")
+        i=$((i + 1))
+    done <<< "$digests"
+    [ $i -eq $# ] || return 1
+    printf '%s\n' "${lines[@]}"
+}
+
+stamps_of() {  # <dir> <file>... → one `<stamp> <file>` line per file, <file> relative to <dir>
+    local dir=$1 chunk=() f h out
+    shift
+    while [ $# -gt 0 ]; do
+        chunk=("${@:1:BATCH_STAMP_MAX}")
+        shift $(( $# < BATCH_STAMP_MAX ? $# : BATCH_STAMP_MAX ))
+        for f in "${chunk[@]}"; do
+            [ -f "$dir/$f" ] || die "$dir/$f is not a regular file"
+        done
+        case "${chunk[*]}" in *$'\n'*) ;; *)
+            if out=$(batch_chunk_stamps "$dir" "${chunk[@]}"); then printf '%s\n' "$out"; continue; fi ;;
+        esac
+        for f in "${chunk[@]}"; do
+            h=$(stamp "$dir/$f") || exit 1
+            printf '%s %s\n' "$h" "$f"
+        done
+    done
 }
 
 # The owner's execute bit off the mode, as git records it — never `[ -x ]`, which
@@ -1483,10 +1536,10 @@ STAGE=""
 
 echo "# Written by .skeleton/sync — do not edit. \`.skeleton/sync --check\` compares against it." > "$LOCK_TMP"
 echo "source $SOURCE_SHA" >> "$LOCK_TMP"
-for f in ${NEW_OWNED[@]+"${NEW_OWNED[@]}"}; do
-    st=$(stamp "$DST/$f")
-    echo "$st $f" >> "$LOCK_TMP"
-done
+if [ ${#NEW_OWNED[@]} -gt 0 ]; then
+    # Paths in the lock are relative to $DST; the hashes are of the files under it.
+    ( stamps_of "$DST" "${NEW_OWNED[@]}" ) >> "$LOCK_TMP" || die "could not stamp the owned files"
+fi
 
 # Owned last time, owned no more: the skeleton deleted it. Delete it here only
 # if it is still the bytes the skeleton put there; an edit may be the only copy.

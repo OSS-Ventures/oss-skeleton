@@ -341,6 +341,13 @@ HARNESS_SUITES = \
 	"bash .claude/skills/land/land.test.sh" \
 	"bash .claude/skills/artifact-port/extract/units.test.sh" \
 	"bash .skeleton/sync.test.sh" \
+	"bash .skeleton/sync-render.test.sh" \
+	"bash .skeleton/sync-migrate.test.sh" \
+	"bash .skeleton/sync-modules.test.sh" \
+	"bash .skeleton/sync-notices.test.sh" \
+	"bash .skeleton/sync-ledger.test.sh" \
+	"bash .skeleton/sync-paths.test.sh" \
+	"bash .skeleton/sync-parts.test.sh" \
 	"bash .skeleton/render.test.sh" \
 	"bash .skeleton/settings-merge.test.sh" \
 	"bash .skeleton/codex-block.test.sh" \
@@ -370,12 +377,22 @@ HARNESS_RUN = bash .github/scripts/run-parallel
 # tail does not begin last (longest-first scheduling under HARNESS_JOBS). Each
 # is one HARNESS_SUITES entry, spelled the same; an entry absent from the run
 # (its module is off) is ignored, and the set of suites run never changes, only
-# the order they are handed to run-parallel.
+# the order they are handed to run-parallel. Longest first by the seconds each
+# took in the Linux image, read off the seconds column of the ok lines of
+# `make harness-linux`, printed by .github/scripts/run-parallel (spec-check 95, sync-paths 77, workflows 51, render 33,
+# sync-modules 32, sync-notices 28, sync-render 26, sync-migrate 21, sync 17,
+# sync-ledger 15): re-measure when a suite is split or grows.
 HARNESS_SLOW_FIRST = \
-	"bash .skeleton/sync.test.sh" \
-	"bash .skeleton/render.test.sh" \
 	"bash .github/scripts/spec-check.test.sh" \
-	"bash .github/scripts/workflows.test.sh"
+	"bash .skeleton/sync-paths.test.sh" \
+	"bash .github/scripts/workflows.test.sh" \
+	"bash .skeleton/render.test.sh" \
+	"bash .skeleton/sync-modules.test.sh" \
+	"bash .skeleton/sync-notices.test.sh" \
+	"bash .skeleton/sync-render.test.sh" \
+	"bash .skeleton/sync-migrate.test.sh" \
+	"bash .skeleton/sync.test.sh" \
+	"bash .skeleton/sync-ledger.test.sh"
 
 # At most this many suites run at once (run-parallel's RUN_PARALLEL_JOBS, set
 # for this run only): starting all of them on a 2-vCPU runner made each crawl.
