@@ -586,7 +586,11 @@ value and not as an option: `git commit -m --no-veri` commits with that
 subject, and `git commit -m x --no-veri` is refused.
 
 `ALLOWED_PATHS="/path/a:/path/b"` under `env` in `.claude/settings.json` widens
-the write boundary. Do not edit the script for that.
+the write boundary. Do not edit the script for that. A write is judged on the path as typed and on the
+path with `.`, `//` and `..` collapsed, and both must sit under a root at a directory boundary
+(`/tmp` allows `/tmp/x`, never `/tmpevil/x`); a relative `file_path` is refused. A configured
+root is compared as written, so it must be absolute and canonical: a root holding `//`, `.` or `..` allows
+nothing. A symlink inside an allowed root still takes a non-secret write anywhere, as before.
 
 **A secret-bearing filename** (`.env` and its variants, `credentials.json`, an
 SSH key, `.netrc`, `secrets.yml`) is refused for `Edit` and `Write` — except
