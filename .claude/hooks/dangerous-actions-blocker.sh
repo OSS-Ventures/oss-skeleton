@@ -591,7 +591,40 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
     FILE_PATH=$(echo "$TOOL_INPUT" | jq -r '.file_path // empty')
     [[ -z "$FILE_PATH" ]] && exit 0
 
+    # A relative path is judged against nothing this hook can name: its meaning
+    # depends on the cwd and on symlinks the lexical collapse below cannot see.
+    # Refused, so no comparison below ever runs on one.
+    if [[ "$FILE_PATH" != /* ]]; then
+        echo "BLOCKED: write with a relative path is forbidden: $FILE_PATH — give the absolute path." >&2
+        exit 2
+    fi
+
     PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$(pwd)}"
+
+    # Collapse `.`, `//` and `..` before any comparison below: a prefix match on
+    # the raw text is climbed out of by `/tmp/../../etc/x`. Pure bash, so it does
+    # not depend on python3 or on the path existing. `..` at the root stays at the
+    # root. The path is absolute here (a relative one was refused above).
+    # Symlinks are not resolved here (the secret-file exemption below does it).
+    # The allow check below tests the raw text too, and a configured root that is
+    # not canonical (a trailing `..`, a symlink) is compared as written, so the
+    # collapse never allows a write the plain prefix match refused.
+    normalize_path() {
+        local raw="$1" seg out=() joined="" IFS='/'
+        set -f  # no glob expansion of the segments; local to this $(...) subshell
+        [[ "$raw" == /* ]] || { printf '%s' "$raw"; return; }
+        for seg in $raw; do
+            case "$seg" in
+                ""|".") ;;
+                "..") [[ ${#out[@]} -gt 0 ]] && unset 'out[${#out[@]}-1]' ;;
+                *) out+=("$seg") ;;
+            esac
+        done
+        for seg in "${out[@]}"; do joined+="/$seg"; done
+        printf '%s' "${joined:-/}"
+    }
+    RAW_FILE_PATH="$FILE_PATH"
+    FILE_PATH=$(normalize_path "$FILE_PATH")
 
     # A lot's worktree gets a copy of the env files at creation, and docs/lots.md
     # § Worktrees and isolation then requires giving each lot its own ports and database —
@@ -639,10 +672,18 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
         # never has. A parent that does not exist yet resolves to nothing and
         # gets no exemption: fail closed, and no existing secret file lives at a
         # path whose directory is not there.
-        parent_p=$(cd "$(dirname "$FILE_PATH")" 2>/dev/null && pwd -P)
-        [[ -z "$parent_p" || -L "$FILE_PATH" ]] && return 1
-        [[ "$parent_p" != "$exempt" && "$parent_p" != "$exempt"/* ]] && return 1
-        [[ -n "$(find "$FILE_PATH" -maxdepth 0 -links +1 2>/dev/null)" ]] && return 1
+        #
+        # The exemption must hold for the path as typed (what the kernel resolves,
+        # `..` after a symlink included) AND for its lexical collapse, so a path
+        # that is a lot file under one reading and the root file under the other
+        # gets none.
+        local candidate
+        for candidate in "$RAW_FILE_PATH" "$FILE_PATH"; do
+            parent_p=$(cd -P "$(dirname "$candidate")" 2>/dev/null && pwd -P)
+            [[ -z "$parent_p" || -L "$candidate" ]] && return 1
+            [[ "$parent_p" != "$exempt" && "$parent_p" != "$exempt"/* ]] && return 1
+            [[ -n "$(find "$candidate" -maxdepth 0 -links +1 2>/dev/null)" ]] && return 1
+        done
         return 0
     }
 
@@ -690,20 +731,37 @@ if [[ "$TOOL_NAME" == "Edit" || "$TOOL_NAME" == "Write" ]]; then
     fi
 
     # Stay inside the project. Widen with ALLOWED_PATHS="/a:/b" in settings.json env.
+    # A prefix matches at a path boundary: `$PROJECT_DIR-evil` and `/tmpevil` are
+    # siblings, not children. A trailing slash on the prefix is dropped first.
+    # It also keeps the original test (`$f` starts with the prefix as written),
+    # so this never allows more than the plain prefix match did: `/srv/data/`
+    # does not allow `/srv/data` itself.
+    under_prefix() {
+        local f="$1" p="$2" stripped="$2"
+        [[ -n "$p" && "$f" == "$p"* ]] || return 1
+        while [[ "$stripped" == */ ]]; do stripped="${stripped%/}"; done
+        [[ -n "$stripped" && ( "$f" == "$stripped" || "$f" == "$stripped"/* ) ]]
+    }
+    path_allowed() {
+        local f="$1" allowed_path EXTRA_PATHS
+        under_prefix "$f" "$PROJECT_DIR" && return 0
+        under_prefix "$f" "$HOME/.claude" && return 0
+        under_prefix "$f" /tmp/ && return 0
+        under_prefix "$f" /private/tmp/ && return 0
+        under_prefix "$f" "${TMPDIR:-/tmp}" && return 0
+        if [[ -n "${ALLOWED_PATHS:-}" ]]; then
+            IFS=':' read -ra EXTRA_PATHS <<< "$ALLOWED_PATHS"
+            for allowed_path in "${EXTRA_PATHS[@]}"; do
+                under_prefix "$f" "$allowed_path" && return 0
+            done
+        fi
+        return 1
+    }
     is_allowed=false
-    [[ "$FILE_PATH" == "$PROJECT_DIR"* ]] && is_allowed=true
-    [[ "$FILE_PATH" == "$HOME/.claude"* ]] && is_allowed=true
-    [[ "$FILE_PATH" == /tmp/* || "$FILE_PATH" == /private/tmp/* || "$FILE_PATH" == "${TMPDIR:-/tmp}"* ]] && is_allowed=true
-
-    if [[ -n "${ALLOWED_PATHS:-}" ]]; then
-        IFS=':' read -ra EXTRA_PATHS <<< "$ALLOWED_PATHS"
-        for allowed_path in "${EXTRA_PATHS[@]}"; do
-            [[ -n "$allowed_path" && "$FILE_PATH" == "$allowed_path"* ]] && is_allowed=true
-        done
-    fi
+    path_allowed "$FILE_PATH" && path_allowed "$RAW_FILE_PATH" && is_allowed=true
 
     if [[ "$is_allowed" == "false" ]]; then
-        echo "BLOCKED: writing outside the project is forbidden: $FILE_PATH" >&2
+        echo "BLOCKED: writing outside the project is forbidden: $RAW_FILE_PATH${FILE_PATH:+$([[ "$FILE_PATH" != "$RAW_FILE_PATH" ]] && printf ' (resolves to %s)' "$FILE_PATH")}" >&2
         echo "Allowed: $PROJECT_DIR, ~/.claude, temp dirs${ALLOWED_PATHS:+, $ALLOWED_PATHS}" >&2
         echo "Widen with ALLOWED_PATHS in .claude/settings.json if this is legitimate." >&2
         exit 2

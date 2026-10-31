@@ -41,10 +41,16 @@ bash_case() {
 # in force — the fixtures below point it at temp trees, because the symlink and
 # root-is-a-worktree shapes need real files on disk to be tested at all.
 write_case() {
-    local want="$1" path="$2" tool="${3:-Write}" out rc got
+    local want="$1" path="$2" tool="${3:-Write}" out rc got tmpenv
+    # WRITE_TMPDIR=UNSET runs the hook with no TMPDIR at all; WRITE_CWD is the
+    # hook's working directory, which only a relative path would depend on.
+    if [ "${WRITE_TMPDIR:-}" = UNSET ]; then tmpenv=(-u TMPDIR)
+    else tmpenv=("TMPDIR=${WRITE_TMPDIR:-/nonexistent-tmp}"); fi
     out=$(jq -n --arg p "$path" --arg t "$tool" \
         '{tool_name:$t, tool_input:{file_path:$p, content:"x"}}' \
-        | env CLAUDE_PROJECT_DIR="$WRITE_PROJECT" bash "$HOOK" 2>&1)
+        | (cd "${WRITE_CWD:-.}" && env "${tmpenv[@]}" CLAUDE_PROJECT_DIR="$WRITE_PROJECT" HOME="${WRITE_HOME:-/nonexistent-home}" \
+            ALLOWED_PATHS="${WRITE_ALLOWED:-}" \
+            bash "$HOOK" 2>&1))
     rc=$?
     if [ "$rc" -eq 2 ]; then got="block"; else got="allow"; fi
 
@@ -556,16 +562,20 @@ write_case block "/etc/hosts"
 # The exemption is anchored to this project's root. A worktrees/ tree belonging
 # to nobody — under a temp dir, which the write boundary allows on its own
 # account — is not a lot of ours.
-write_case block "${TMPDIR:-/tmp}/worktrees/lot-a/.env"
+mkdir -p /tmp/worktrees/lot-a   # real, so the refusal is the exemption's and not a missing parent
+write_case block "/tmp/worktrees/lot-a/.env"
+rmdir /tmp/worktrees/lot-a /tmp/worktrees 2>/dev/null
 
 # A worktree's copy is the whole point: AGENTS.md pipeline step 1 requires each
 # lot to get its own ports and database, which means editing the copy it was
 # handed. The tree is real on disk here because the escapes are symlinks, and a
 # lexical check passed all three of them.
 FIX=$(mktemp -d)
-mkdir -p "$FIX/worktrees/lot-a/apps/api"
+mkdir -p "$FIX/worktrees/lot-a/apps/api" "$FIX/worktrees/lot-a/sub"
+ln -s "$FIX/worktrees/lot-a/sub" "$FIX/sym"     # P/sym/.. reads as the lot to the kernel, as the root lexically
 : > "$FIX/.env"
 : > "$FIX/worktrees/lot-a/.env.local"
+: > "$FIX/worktrees/lot-a/.env.production"  # what sym/../ reaches physically; the root has none
 ln -s "$FIX" "$FIX/worktrees/lot-a/out"        # a directory link back out
 ln -s "$FIX/.env" "$FIX/worktrees/lot-a/.env"  # the leaf itself is a link out
 # The hard link gets its own source file. Linking $FIX/.env would raise *its*
@@ -583,6 +593,20 @@ write_case block "$FIX/worktrees/lot-a/.env"
 write_case block "$FIX/worktrees/lot-a/.env.staging"
 write_case block "$FIX/worktrees/../.env"
 write_case block "$FIX/worktrees/lot-a/../../.env"
+write_case block "$FIX/sym/../.env.production"
+write_case allow "$FIX/worktrees/lot-a/sub/.env.development"
+# pp/.. is the lot lexically and the root for the kernel: the raw reading and a
+# physical `cd -P` are what refuse it, so each is pinned by this one case.
+mkdir -p "$FIX/src"
+ln -s "$FIX/src" "$FIX/worktrees/lot-a/pp"
+write_case block "$FIX/worktrees/lot-a/pp/../.env.production"
+# A relative path is refused outright, whatever the cwd and ALLOWED_PATHS make of it.
+WRITE_CWD="$FIX"
+WRITE_ALLOWED=.
+write_case block "./sym/../.env.production"
+write_case block "worktrees/lot-a/.env.local"
+WRITE_ALLOWED=
+WRITE_CWD=
 rm -rf "$FIX"
 
 # The project root can itself be a lot worktree — step 1 says to run from inside
@@ -753,6 +777,87 @@ else
     echo "  ok   no module planted in the working directory ran inside the hook"; PASS=$((PASS + 1))
 fi
 rm -rf "$HIJ"
+
+# A lexical prefix match is climbed out of by `..` segments (issue 255). The
+# climb must be refused; `./` and `//` inside the prefix must stay allowed.
+# Block cases point outside every root the hook always allows (/tmp, and the HOME
+# and TMPDIR write_case pins to made-up places): mktemp lands under /tmp, and on
+# Linux so does HOME, so a fixture there would be allowed whatever the hook does.
+SAVED_PROJECT="$WRITE_PROJECT"
+WRITE_PROJECT=/nonexistent-root/proj
+write_case block "/private/tmp/../../Users/someone/.zshrc"
+write_case block "/tmp/x/../../etc/hosts"
+write_case block "/nonexistent-root/proj/../outside.txt"
+write_case block "/nonexistent-root/proj/src/../../outside.txt"
+write_case block "/tmp/../../../../../../etc/hosts"
+write_case allow "/tmp/./work//x.txt"
+write_case allow "/tmp/a/../b.txt"
+write_case allow "/nonexistent-root/proj/./src//config.ts"
+write_case allow "/nonexistent-root/proj/src/../lib/a.ts"
+
+# Segments are never glob-expanded, the lot exemption sees both readings of the
+# path, and a prefix matches at a path boundary.
+GL=$(mktemp -d)
+mkdir -p "$GL/proj/app/[id]" "$GL/proj/worktrees/lot-a/aa" "$GL/proj/worktrees/lot-a/bb" "$GL/proj-evil" "$GL/other" "$GL/tmpd/sub"
+: > "$GL/proj/.env"
+git init -q "$GL/proj" 2>/dev/null
+WRITE_PROJECT="$GL"
+pushd "$GL" >/dev/null
+# the glob matches several real entries, so an expanding hook adds segments and
+# the `..` no longer climbs out of /tmp
+write_case block "$GL/*/../../../etc/hosts"
+write_case allow "$GL/*/x.txt"
+write_case allow "$GL/proj/app/[id]/page.tsx"
+popd >/dev/null
+WRITE_PROJECT="$GL/proj"
+pushd "$GL/proj" >/dev/null
+write_case block "$GL/proj/worktrees/lot-a/[ab]*/../../../.env"
+popd >/dev/null
+write_case allow "$GL/proj/worktrees/lot-a/.env.local"
+WRITE_PROJECT=/nonexistent-root/proj
+# the raw reading must qualify too: collapsed, this is inside the project
+write_case block "/nonexistent-root/elsewhere/../proj/a.txt"
+write_case allow "/nonexistent-root/proj/sub/../a.txt"
+write_case block "/nonexistent-root/proj-evil/x.txt"
+write_case allow "/nonexistent-root/proj/x.txt"
+write_case block "/tmpevil/x.txt"
+write_case allow "/tmp/x.txt"
+write_case block "/tmp"
+WRITE_HOME=/nonexistent-home
+write_case block "/nonexistent-home/.claudeevil/x"
+write_case allow "/nonexistent-home/.claude/x"
+WRITE_PROJECT=/nonexistent-root/proj/
+write_case block "/nonexistent-root/proj-evil/x.txt"
+write_case allow "/nonexistent-root/proj/x.txt"
+write_case block "/nonexistent-root/proj"
+WRITE_PROJECT=/nonexistent-root/proj
+# ALLOWED_PATHS is bounded the same way; a trailing slash or a single file works
+WRITE_ALLOWED=/nonexistent-srv/data/
+write_case allow "/nonexistent-srv/data/x.txt"
+write_case block "/nonexistent-srv/data-evil/x.txt"
+write_case block "/nonexistent-srv/data"
+WRITE_ALLOWED=/nonexistent-srv/one.txt
+write_case allow "/nonexistent-srv/one.txt"
+write_case block "/nonexistent-srv/other.txt"
+WRITE_ALLOWED=/nonexistent-srv/data   # no trailing slash: the boundary is the hook's, not the value's
+write_case allow "/nonexistent-srv/data/x.txt"
+write_case block "/nonexistent-srv/data-evil/x.txt"
+WRITE_ALLOWED=
+# a TMPDIR with a trailing slash (the macOS shape), without one, and unset
+WRITE_TMPDIR=/nonexistent-T/
+write_case allow "/nonexistent-T/x.txt"
+write_case block "/nonexistent-T"
+write_case block "/nonexistent-Tevil/x.txt"
+WRITE_TMPDIR=/nonexistent-T
+write_case allow "/nonexistent-T/x.txt"
+write_case block "/nonexistent-Tevil/x.txt"
+WRITE_TMPDIR=UNSET
+write_case allow "/tmp/x.txt"
+write_case block "/tmpevil/x.txt"
+WRITE_TMPDIR=
+unset WRITE_HOME
+WRITE_PROJECT="$SAVED_PROJECT"
+rm -rf "$GL"
 
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
