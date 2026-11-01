@@ -319,6 +319,7 @@ HARNESS_SUITES = \
 	"bash .github/agent-close-done-issues.test.sh" \
 	"bash .github/scripts/harness-linux.test.sh" \
 	"bash .github/scripts/run-parallel.test.sh" \
+	"bash .github/scripts/ci-timings.test.sh" \
 	"bash .github/scripts/workflows.test.sh" \
 	"bash .github/scripts/preview-workflows.test.sh" \
 	"bash .github/scripts/preview-lifecycle.test.sh" \
