@@ -554,6 +554,113 @@ done
 write_case allow "$PLAIN/.env.example"
 mkdir -p "$PLAIN/docs"
 write_case allow "$PLAIN/docs/secrets.md"
+# A blank at either end of the path: Claude Code trims it (JavaScript trim())
+# before writing, so these can name the root credentials file. Multibyte blanks
+# are UTF-8 byte escapes, because bash 3.2 has no \u. The roots are the mktemp
+# $PLAIN tree, which the write boundary allows: on the base hook the first
+# four cases below are allowed (the name with a blank is not on the protected
+# list); the trailing-LF one is already blocked there, because the base read
+# lost the newline, and is kept for the fixed read.
+write_case block "$PLAIN/.env "
+write_case block "$PLAIN/.env"$'\t'
+write_case block "$PLAIN/.env"$'\xc2\xa0'
+write_case block "$PLAIN/.env"$'\n'
+write_case block "$PLAIN/credentials.json "
+mkdir -p "$PLAIN/proj"
+
+# blank_case <label> <path> <expected message part>: refused by the blank check
+# itself, read off the message. A leading blank also makes the path relative, which
+# is refused too, so the exit code alone cannot tell the two checks apart. A
+# trailing blank on a non-protected name is allowed by every other check, so
+# these also pin the read of the path (a trailing LF survives only through it).
+blank_case() {
+    local label="$1" path="$2" want="$3" out rc
+    out=$(jq -n --arg p "$path" '{tool_name:"Write", tool_input:{file_path:$p, content:"x"}}' \
+        | env TMPDIR=/nonexistent-tmp CLAUDE_PROJECT_DIR="$WRITE_PROJECT" HOME=/nonexistent-home \
+            ALLOWED_PATHS= bash "$HOOK" 2>&1)
+    rc=$?
+    if [ "$rc" -eq 2 ] && [[ "$out" == *"$want"* ]]; then
+        echo "  ok   block: $label ($want)"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL want block with '$want', got rc=$rc: $label"
+        echo "       ${out:0:130}"
+        FAIL=$((FAIL + 1))
+    fi
+}
+# The 25 code points JavaScript trim() removes, as UTF-8, each as bytes:label.
+TRIM_BLANKS=(
+    $'\t:U+0009' $'\n:U+000A' $'\v:U+000B' $'\f:U+000C' $'\r:U+000D' ' :U+0020'
+    $'\xc2\xa0:U+00A0' $'\xe1\x9a\x80:U+1680'
+    $'\xe2\x80\x80:U+2000' $'\xe2\x80\x81:U+2001' $'\xe2\x80\x82:U+2002' $'\xe2\x80\x83:U+2003'
+    $'\xe2\x80\x84:U+2004' $'\xe2\x80\x85:U+2005' $'\xe2\x80\x86:U+2006' $'\xe2\x80\x87:U+2007'
+    $'\xe2\x80\x88:U+2008' $'\xe2\x80\x89:U+2009' $'\xe2\x80\x8a:U+200A'
+    $'\xe2\x80\xa8:U+2028' $'\xe2\x80\xa9:U+2029' $'\xe2\x80\xaf:U+202F'
+    $'\xe2\x81\x9f:U+205F' $'\xe3\x80\x80:U+3000' $'\xef\xbb\xbf:U+FEFF'
+)
+for entry in "${TRIM_BLANKS[@]}"; do
+    cp="${entry##*:}"; blank="${entry%:*}"
+    blank_case "trailing $cp" "$PLAIN/proj/notes.md$blank" "trailing $cp"
+    blank_case "leading $cp" "$blank$PLAIN/proj/notes.md" "leading $cp"
+done
+# What must stay allowed: a blank inside a name, ASCII or multibyte, and the
+# unprotected name without one. The protected names without a blank are blocked
+# by their own rule, as on the base hook; the last two say so.
+write_case allow "$PLAIN/proj/my file.txt"
+write_case allow "$PLAIN/proj/my"$'\xe3\x80\x80'"file.txt"
+write_case allow "$PLAIN/proj/notes.md"
+write_case allow "$PLAIN/.env.example"
+write_case block "$PLAIN/.env"
+write_case block "$PLAIN/credentials.json"
+
+# Under a multibyte (CJK) locale the hook still sees bytes. An "x" can be the
+# trail byte of the character before it, so a character-wise strip of the read's
+# sentinel left it on the path and let `.ｅｎｖ` (fullwidth) through. Run the
+# hook under each when the machine has one; when none is installed (the Linux
+# harness image has C, C.UTF-8 and POSIX) say so: never a silent green.
+CJK_LOCALES=""
+# Captured first: `grep -q` closing a pipe early would fail it under pipefail.
+INSTALLED_LOCALES=$(locale -a 2>/dev/null || true)
+for cand in zh_CN.GBK ja_JP.SJIS zh_CN.GB18030 zh_TW.Big5; do
+    if grep -qx "$cand" <<<"$INSTALLED_LOCALES"; then CJK_LOCALES="$CJK_LOCALES $cand"; fi
+done
+if [ -z "$CJK_LOCALES" ]; then
+    echo "  skip CJK locale cases: none of zh_CN.GBK ja_JP.SJIS zh_CN.GB18030 zh_TW.Big5 in \`locale -a\`; not counted as passed"
+else
+  for CJK_LOCALE in $CJK_LOCALES; do
+    FW_E=$'\xef\xbd\x85'   # U+FF45 FULLWIDTH LATIN SMALL LETTER E
+    FW_V=$'\xef\xbd\x96'   # U+FF56 FULLWIDTH LATIN SMALL LETTER V
+    CJK_BLOCK=(
+        "$PLAIN/.${FW_E}${FW_N}${FW_V}"
+        "$PLAIN/credentials.jso${FW_N}"
+        "$PLAIN/.env"$'\xe2\x80\x83'
+        "$PLAIN/.env "
+        "$PLAIN/.env"$'\xc2\xa0'
+        "$PLAIN/.env"$'\xef\xbb\xbf\xe2\x80\x81\xe3\x80\x80'
+        "$PLAIN/.env"$'\xef\xbb\xbf\xe3\x80\x80'
+        "$PLAIN/.env"$'\xe2\x80\x81\xc2\xa0'
+    )
+    for entry in "${TRIM_BLANKS[@]}"; do CJK_BLOCK+=("$PLAIN/.env${entry%:*}"); done
+    CJK_ALLOW=("$PLAIN/proj/a"$'\xe2\x80\x81\xc2\xa0'"b.md" "$PLAIN/proj/my file.txt" "$PLAIN/proj/my"$'\xe3\x80\x80'"file.txt" "$PLAIN/proj/notes.md")
+    cjk_case() {
+        local want="$1" path="$2" rc got
+        jq -n --arg p "$path" '{tool_name:"Write", tool_input:{file_path:$p, content:"x"}}' \
+            | env LC_ALL="$CJK_LOCALE" TMPDIR=/nonexistent-tmp CLAUDE_PROJECT_DIR="$WRITE_PROJECT" \
+                HOME=/nonexistent-home ALLOWED_PATHS= bash "$HOOK" >/dev/null 2>&1
+        rc=$?
+        if [ "$rc" -eq 2 ]; then got=block; else got=allow; fi
+        if [ "$got" = "$want" ]; then
+            echo "  ok   $want under $CJK_LOCALE: $path"
+            PASS=$((PASS + 1))
+        else
+            echo "  FAIL want $want under $CJK_LOCALE, got $got: $path"
+            FAIL=$((FAIL + 1))
+        fi
+    }
+    for p in "${CJK_BLOCK[@]}"; do cjk_case block "$p"; done
+    for p in "${CJK_ALLOW[@]}"; do cjk_case allow "$p"; done
+  done
+fi
 rm -rf "$PLAIN"
 WRITE_PROJECT="$REPO"
 # The rest of the Edit/Write surface, unchanged by the exemption.
