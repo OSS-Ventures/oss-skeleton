@@ -52,7 +52,7 @@ same rules (it never sees code 4).
   "globals": {"DATA": {"rows": [{"id": 1}]}},
   "data_unreachable": ["<name of a top-level constant the page defines but the collector could not read>"],
   "reveals": [{"control": 7, "path": [], "revealed": [12, 13]}],
-  "unexplored": [{"control": 9, "why": "budget | deadline | sampled | depth | unreachable | unsupported | external-link | submit | input"}]
+  "unexplored": [{"control": 9, "why": "budget | deadline | sampled | sampled-span | depth | unreachable | unsupported | external-link | submit | input"}]
 }
 ```
 
@@ -86,7 +86,7 @@ same rules (it never sees code 4).
   is interactive only because a framework registered its listener there, such as the
   app root) is not a control.
 - `unexplored` lists every control that was not clicked and why. `budget` means the
-  `--max-clicks` bound was hit, `depth` the depth bound; `deadline` means the wall-clock
+  `--max-clicks` bound was hit, `depth` the depth bound; `sampled` and `sampled-span` are named in § Control classes; `deadline` means the wall-clock
   soft deadline (75% of `--timeout`) skipped the control and the render carries
   `deadline_cut: true`; `unreachable` means a replayed click path could not
   find its control or the click failed; `external-link`, `submit` and `input` are
@@ -96,7 +96,9 @@ same rules (it never sees code 4).
   `budget`: it makes coverage incomplete.
 - **Control classes.** The controls of a state are grouped, in document order, by what a control
   is apart from where it is: its tag, role and name, the text of its whole rendered subtree and
-  its state, and the tag and role (not the text) of its nearest four ancestors. The first control of a class is clicked; its twins are listed
+  its state, and the tag and role (not the text) of its nearest four ancestors. The role `generic` is read as no role there, in the
+  alignment of a state with the one it was reached from and in the state hash: Chromium flips a scrollable
+  wrapper between `generic` and none when a side panel opens, which must not rename its subtree. The first control of a class is clicked; its twins are listed
   `sampled` and do not block `complete` once that click succeeded; when any twin was sampled, one
   coverage note says that where the result is complete it is **complete only up to sampling**:
   controls of one class (same text, name and state) were not all clicked, only sampled, and
@@ -112,14 +114,16 @@ same rules (it never sees code 4).
   before the click, not the state recorded earlier. That replay is taken before the click's own
   settle, so a page that changes by itself *during* that settle (a ticker) is still read as the
   click's doing: a control that does nothing can hide behind it. A control with neither name nor
-  subtree text is its own class. **Limit:** sampling only collapses controls whose rendered text,
+  subtree text is its own class, never sampled. **Limit:** sampling collapses controls whose rendered text,
   name and state are identical (a constant "Voir"; for an element left out under an owner, the
-  names of its data-*, aria-*, class and role attributes too); rows whose data text differs are separate controls, spend the click
+  names of its data-*, aria-*, class and role attributes too), with ONE text-blind exception: the texts
+  under a native `button` or `a[href]` (below, reason `sampled-span`); other rows whose data text differs are separate controls, spend the click
   budget and can end in `budget` (exit 3), never in a false complete. A Design-like list of 30 rows
   with an icon, a name and a meta line under a framework root spends the default budget (the
   `budget` rows say which controls were left): at `--click-depth 1` it takes 208 clicks and is
   complete; at the default depth every delegated control is clicked again in each of the 30
-  reached states, and 600 clicks were measured not to be enough. No presumption that two controls
+  reached states, and 600 clicks were measured not to be enough (`fixtures/nested-card-rows.html`, thirty
+  nested cards, spends the whole default budget of 150: `collect.test.sh`, probe nested-card-rows). No presumption that two controls
   are alike is made without evidence; raise `--max-clicks`, or lower `--click-depth`. Twins are sampled only
   once a click of their class changed the page: while the clicks so far did nothing (a row already
   open) the next twin is clicked, within the ordinary budget. A twin's own listener container
@@ -130,8 +134,20 @@ same rules (it never sees code 4).
   like any delegated control and is judged by its own click. Its class is keyed by the
   owner's shape (not the owner's text) and by what the element itself shows and carries (tag path
   below the owner, name, subtree text, state, attribute names); an element with neither a name nor
-  text is never a twin. A control with its own click listener is never sampled (each twin is clicked), and
-  one is excused from `unsupported` only on its own evidence: some click of that very control, in
+  text is never a twin. **Text inside a native `button` or `a[href]`**: once the click of one such
+  element (a span under the owner) reached exactly the state its owner's click reached **in the same
+  state, and that owner click changed the page** (two no-op clicks prove nothing), the later ones at the
+  same owner shape, tag path and attribute names are listed `sampled-span`, whatever text they show (cell
+  values differ), and one coverage note says so (`text-blind sampling`). Owners that are not a button or
+  a link (a list or row with a handler that reads `e.target`) are untouched. **Limit:** a button whose
+  handler dispatches on which inner span was hit is not seen; the result is complete only up to that
+  sampling. A `sampled-span` control is as covered as a tried twin for the depth rows of the states reached
+  from it (it carries no `depth` row there); a span never sampled keeps its own. A control with its own click listener is never sampled (each twin is clicked); React's
+  no-op `onclick` (its runtime sets one on every element whose props carry onClick) is no such listener:
+  an element is a click listener of its own only for a real `click` listener, or an `onclick` on an
+  element whose React props hold no click handler. **Limit:** a page that sets its own `el.onclick` on an
+  element that also carries React onClick props is read as a React control and sampled. Such a control
+  is excused from `unsupported` only on its own evidence: some click of that very control, in
   some state, changed the page. **Limit of the depth:** `--click-depth 1` can never include an
   effect that needs two clicks (a mode switched by one control that changes what another does): such
   a run can be complete without it, and the default depth of 2 has the same limit one click later.
@@ -404,8 +420,8 @@ two different things:
 `coverage.notes` is always present (`[]` by default) and lists limits the run could
 not close, in words. Each note is defined where its evidence is, and `units.py` writes
 them (`render_notes`, `build_coverage`): the click-listener note below, `render.ready`
-`"unknown"`, a capped settle, `deadline_cut`, unserved paths (§ the bundle seam) and sampled
-twins (§ Control classes). When the page registered a click-like listener on `document`,
+`"unknown"`, a capped settle, `deadline_cut`, unserved paths (§ the bundle seam), sampled and text-blind sampled (`sampled-span`)
+controls (§ Control classes). When the page registered a click-like listener on `document`,
 `window` or `body`, or when a framework root (a root listening to five event types or more)
 listens to `click` (`render.document_click_listeners: true` in the raw file), the note says its
 handlers cannot be enumerated, so content they reveal may be missing. A note does not change
@@ -414,7 +430,7 @@ and a reader must not treat `complete: true` as proof for such a page.
 
 `coverage.complete` is true only when **all** hold: no visible, interactive or
 data-bearing node is unassigned; no control is listed as `unexplored` for a reason
-of `budget`, `deadline`, `depth`, `unreachable`, `unsupported` or an unknown reason (`sampled` and the
+of `budget`, `deadline`, `depth`, `unreachable`, `unsupported` or an unknown reason (`sampled`, `sampled-span` and the
 inventory reasons do not block);
 `data_unreachable` is empty. A decorative node (no text, no
 role, not interactive) rolls up into its nearest semantic ancestor and is counted

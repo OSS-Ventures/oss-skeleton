@@ -4,7 +4,11 @@
 
 const MAX_DP_CELLS = 4000000;
 
-export const sigOf = (n) => [n.tag, n.role, n.name, n.own_text, n.visible ? 1 : 0].join("\u0000");
+// Chromium reports a scrollable wrapper as `generic` or leaves it out of the accessibility tree, and the
+// two flip when a side panel opens: `generic` is read as no role, everywhere a role is compared.
+export const normRole = (role) => (role === "generic" ? "" : role);
+
+export const sigOf = (n) => [n.tag, normRole(n.role), n.name, n.own_text, n.visible ? 1 : 0].join("\u0000");
 
 const childrenOf = (nodes) => {
   const kids = nodes.map(() => []);
@@ -49,7 +53,7 @@ export function alignTrees(prev, next) {
   const psig = prev.map(sigOf);
   const nsig = next.map(sigOf);
   const match = new Array(next.length).fill(null);
-  const shape = (n) => `${n.tag}\u0000${n.role}`;
+  const shape = (n) => `${n.tag}\u0000${normRole(n.role)}`;
 
   const pair = (p, n, exact) => { match[n] = { prev: p, exact }; alignKids(p, n); };
   const weakPair = (as, bs) => {

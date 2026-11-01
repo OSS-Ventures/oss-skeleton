@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>select bar</title></head><body><main><h1>Orders</h1>
+<button type="button" id="mode">Select</button>
+<ul id="list"><li><span>Order 0</span> <span class="voir" data-x="1" style="cursor:pointer">Voir</span></li><li><span>Order 1</span> <span class="voir" data-x="1" style="cursor:pointer">Voir</span></li></ul>
+<section id="detail"><p>None</p></section></main><script>(() => {
+// "Select" hides itself and a floating bar with "Done" appears: the classic bulk-selection entry.
+let select = false; const picked = new Set();
+const mode = document.getElementById("mode");
+mode.addEventListener("click", () => {
+  select = true; mode.hidden = true;
+  const bar = document.createElement("div"); bar.className = "floating";
+  bar.innerHTML = '<span>0 selected</span> <button type="button" id="done">Done</button>';
+  document.querySelector("main").appendChild(bar);
+});
+document.getElementById("list").addEventListener("click", (e) => {
+  const v = e.target.closest(".voir"); if (!v) return;
+  const k = Array.from(document.querySelectorAll(".voir")).indexOf(v);
+  if (select) { picked.add(k); document.getElementById("detail").innerHTML = "<p>Bulk selection: " + picked.size + " orders</p>"; }
+  else document.getElementById("detail").innerHTML = "<p>Detail of order " + k + "</p>";
+});
+})();</script></body></html>

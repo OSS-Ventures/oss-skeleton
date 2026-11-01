@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React no-op onclick</title></head><body><div id="root"><main><h1>Rows</h1><div id="rows"></div><p id="sel">None</p></main></div><script>
+const K = "__reactProps$noop";
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+const rows = document.getElementById("rows");
+// React sets a no-op `onclick` on every element whose props carry onClick (its own runtime does
+// `d.onclick = kd`): it says nothing about the control, which is handled by the delegated root.
+const noop = () => {};
+for (let k = 0; k < 30; k += 1) {
+  const row = document.createElement("div");
+  row.innerHTML = "<span>Row " + k + "</span> <button type=\"button\">Voir</button>";
+  const b = row.querySelector("button");
+  b[K] = { onClick() { document.getElementById("sel").textContent = "Opened"; } };
+  b.onclick = noop;
+  rows.appendChild(row);
+}
+root.addEventListener("click", (e) => { const el = e.target.closest("button"); const p = el && el[K]; if (p && p.onClick) p.onClick(); });
+</script></body></html>

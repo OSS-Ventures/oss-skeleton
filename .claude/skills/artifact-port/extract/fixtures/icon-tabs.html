@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>directory</title></head><body><main><h1>Directory</h1>
+<div class="tabs"><button type="button" class="tab active" id="ta">Clients</button> <button type="button" class="tab" id="tb">Suppliers</button></div>
+<section id="panel"></section>
+<p id="out"></p></main><script>(() => {
+// Class-only tabs; each panel has one icon-only toolbar button (no aria-label, as lucide icons are often used)
+// with a different feature. One delegated listener on the panel.
+const panels = {
+  a: '<div class="tools"><button type="button" class="icon" data-act="refresh"><svg width="16" height="16"><rect width="16" height="16"></rect></svg></button> <span class="help" data-help="1" style="cursor:pointer">Help</span></div><p>3 clients</p>',
+  b: '<div class="tools"><button type="button" class="icon" data-act="purge"><svg width="16" height="16"><circle cx="8" cy="8" r="8"></circle></svg></button> <span class="help" data-help="1" style="cursor:pointer">Help</span></div><p>5 suppliers</p>',
+};
+const panel = document.getElementById("panel");
+const show = (k) => { panel.innerHTML = panels[k]; document.getElementById("ta").className = k === "a" ? "tab active" : "tab"; document.getElementById("tb").className = k === "b" ? "tab active" : "tab"; };
+document.getElementById("ta").addEventListener("click", () => show("a"));
+document.getElementById("tb").addEventListener("click", () => show("b"));
+panel.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (b && b.dataset.act === "refresh") document.getElementById("out").textContent = "Clients refreshed";
+  if (b && b.dataset.act === "purge") document.getElementById("out").textContent = "Delete every supplier for good?";
+  if (e.target.closest("[data-help]")) document.getElementById("out").textContent = "Pick a tab";
+});
+show("a");
+})();</script></body></html>
