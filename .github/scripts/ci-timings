@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Where a GitHub Actions run's time goes, per job: the wait from creation to start, setup, useful run time and
+the time no step accounts for, then the job's steps slowest first. Read-only: every `gh` call is a read.
+
+  ci-timings [--setup-pattern REGEX]... [RUN_ID]
+
+Without RUN_ID, the newest run of any workflow on the current branch, whatever its status. The accounting rule
+and what each figure means: docs/sync.md § Where a CI run's time goes. Exit 0 the report printed, 1 `gh` failed
+or the data has the wrong shape, 2 usage. Stdlib only."""
+import calendar
+import json
+import re
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+
+SETUP_PATTERNS = (r"^set up job$", r"^complete job$", r"^post ", r"checkout", r"^set up ", r"setup-", r"cache",
+                  r"install", r"download")
+RUN_ID = re.compile(r"[1-9][0-9]{0,19}")
+TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+NA = "n/a"
+# Control characters, the line and paragraph separators and lone surrogates (unprintable) in a name would forge or overwrite report lines.
+UNPRINTABLE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
+USAGE = "usage: ci-timings [--setup-pattern REGEX]... [RUN_ID]"
+NEED_RUN_ID = "no run id given and the current branch is unknown (not a git work tree, or a detached HEAD): pass a run id"
+
+
+class DataError(Exception):
+    """gh failed, or the data it returned has the wrong shape: exit 1."""
+
+
+class UsageError(Exception):
+    """A bad argument, or no way to pick a run: exit 2."""
+
+
+def gh(*args):
+    """The one boundary for outbound calls: an argv list, never a write flag (no -X, -f, -F, --input)."""
+    try:
+        done = subprocess.run(["gh", *args], capture_output=True, text=True)
+    except OSError:
+        raise DataError("the GitHub CLI (gh) was not found or cannot run: install it and log in")
+    if done.returncode != 0:
+        lines = done.stderr.strip().splitlines()
+        raise DataError(lines[0] if lines else "gh %s failed" % " ".join(args[:2]))
+    return done.stdout
+
+
+def parse_time(value, field):
+    """Epoch seconds of a UTC timestamp, None when absent; a wrong type or shape names the field."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not TIMESTAMP.fullmatch(value):
+        raise DataError("%s: not a %s timestamp: %r" % (field, TIME_FORMAT, value))
+    try:
+        return calendar.timegm(time.strptime(value, TIME_FORMAT))
+    except (ValueError, OverflowError):
+        raise DataError("%s: not a real %s timestamp: %r" % (field, TIME_FORMAT, value))
+
+
+def text(item, field, default=""):
+    value = item.get(field)
+    if value is None:
+        return default
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        raise DataError("%s: expected a string, got %r" % (field, value))
+    return UNPRINTABLE.sub(lambda match: match.group().encode("unicode_escape").decode(), str(value))
+
+
+def interval(start, end, finished, now):
+    """(seconds or None, still running, ended before it started). Missing data is never 0."""
+    if start is None:
+        return None, False, False
+    if end is None:
+        if finished:
+            return None, False, False
+        return max(0, now - start), True, False
+    if end < start:
+        return None, False, True
+    return end - start, False, False
+
+
+def show(duration):
+    seconds, plus, _ = duration
+    if seconds is None:
+        return NA
+    return "%ds%s" % (seconds, "+" if plus else "")
+
+
+def classify_step(name, patterns):
+    return "setup" if any(re.search(p, name, re.IGNORECASE) for p in patterns) else "run"
+
+
+def order(items, key):
+    """Seconds descending (a + figure by its seconds), n/a last, ties in API order."""
+    return sorted(items, key=lambda item: (key(item)[0] is None, -(key(item)[0] or 0)))
+
+
+class Counts:
+    def __init__(self):
+        self.backwards = 0
+        self.overrun = 0
+
+    def measure(self, start, end, finished, now):
+        duration = interval(start, end, finished, now)
+        self.backwards += duration[2]
+        return duration
+
+
+def measure_steps(job, patterns, now, counts):
+    steps = job.get("steps")
+    if steps is None:
+        steps = []
+    if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+        raise DataError("steps: expected a list of objects, got %r" % (steps,))
+    listed = []
+    for step in steps:
+        started = parse_time(step.get("started_at"), "started_at")
+        if text(step, "conclusion") == "skipped" or started is None:
+            continue
+        duration = counts.measure(started, parse_time(step.get("completed_at"), "completed_at"),
+                                  text(step, "status") == "completed", now)
+        name = text(step, "name")
+        listed.append((duration, classify_step(name, patterns), name))
+    return listed
+
+
+def kind_total(listed, kind):
+    """0s without a step of that kind, n/a when one of them is n/a, else their sum."""
+    durations = [d for d, k, _ in listed if k == kind]
+    if any(d[0] is None for d in durations):
+        return None, False, False
+    return sum(d[0] for d in durations), any(d[1] for d in durations), False
+
+
+def measure_job(job, patterns, now, counts):
+    finished = text(job, "status") == "completed"
+    started = parse_time(job.get("started_at"), "started_at")
+    total = counts.measure(started, parse_time(job.get("completed_at"), "completed_at"), finished, now)
+    wait = counts.measure(parse_time(job.get("created_at"), "created_at"), started, finished, now)
+    listed = measure_steps(job, patterns, now, counts)
+    other = setup = run = (None, False, False)
+    if listed:
+        setup, run = kind_total(listed, "setup"), kind_total(listed, "run")
+        plain = [d for d in (total, setup, run) if d[0] is not None and not d[1]]
+        if len(plain) == 3:
+            left = total[0] - setup[0] - run[0]
+            if left < 0:
+                counts.overrun += 1
+            else:
+                other = (left, False, False)
+    return {"name": text(job, "name"), "state": text(job, "conclusion") or text(job, "status"), "total": total,
+            "wait": wait, "setup": setup, "run": run, "other": other, "steps": order(listed, lambda s: s[0])}
+
+
+def job_lines(measured):
+    yield "%s: %s, total %s, creation-to-start %s, setup %s, run %s, other %s" % (
+        measured["name"], measured["state"], show(measured["total"]), show(measured["wait"]),
+        show(measured["setup"]), show(measured["run"]), show(measured["other"]))
+    for duration, kind, name in measured["steps"]:
+        yield "  %s  %s  %s" % (show(duration), kind, name)
+
+
+def render_report(run, jobs, patterns, now):
+    counts = Counts()
+    shown = [j for j in jobs if text(j, "conclusion") != "skipped"]
+    measured = order([measure_job(j, patterns, now, counts) for j in shown], lambda m: m["total"])
+    finished = text(run, "status") == "completed"
+    started = parse_time(run.get("run_started_at"), "run_started_at")
+    if started is None:
+        started = parse_time(run.get("created_at"), "created_at")
+    ends = [parse_time(j.get("completed_at"), "completed_at") for j in shown]
+    ends = [e for e in ends if e is not None]
+    wall = counts.measure(started, max(ends) if finished and ends else None, finished, now)
+    totals = [m["total"] for m in measured if m["total"][0] is not None]
+    missing = len(measured) - len(totals)
+    job_time = (sum(t[0] for t in totals), any(t[1] for t in totals), False)
+    conclusion = text(run, "conclusion")
+    lines = ["run %s: %s, %s on %s, attempt %s, %s%s" % (
+        text(run, "id"), text(run, "name"), text(run, "event"), text(run, "head_branch"),
+        text(run, "run_attempt"), text(run, "status"), " " + conclusion if conclusion else ""),
+        "wall %s, from the attempt's start, waits included" % show(wall),
+        "job time %s over %d job(s) shown, runner seconds, overlapping jobs each counted%s" % (
+            show(job_time), len(measured), ", %d without a total" % missing if missing else ""), ""]
+    for one in measured:
+        lines.extend(job_lines(one))
+    if len(shown) != len(jobs):
+        lines.append("skipped: %d job(s) not shown" % (len(jobs) - len(shown)))
+    if counts.backwards:
+        lines.append("warning: %d interval(s) ended before they started, shown as n/a" % counts.backwards)
+    if counts.overrun:
+        lines.append("warning: %d job(s) whose steps add up to more than their total, other shown as n/a"
+                     % counts.overrun)
+    return "\n".join(lines)
+
+
+def parse_args(argv):
+    patterns, run_id, i = list(SETUP_PATTERNS), None, 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--setup-pattern":
+            if i + 1 >= len(argv):
+                raise UsageError("--setup-pattern needs a regex; " + USAGE)
+            try:
+                re.compile(argv[i + 1])
+            except re.error as error:
+                raise UsageError("invalid --setup-pattern %r: %s" % (argv[i + 1], error))
+            patterns.append(argv[i + 1])
+            i += 2
+        elif RUN_ID.fullmatch(arg) and run_id is None:
+            run_id, i = arg, i + 1
+        else:
+            raise UsageError("bad argument %r; %s" % (arg, USAGE))
+    return patterns, run_id
+
+
+def newest_run(cwd):
+    try:
+        done = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True, cwd=cwd)
+    except OSError:
+        raise UsageError(NEED_RUN_ID)
+    branch = done.stdout.strip() if done.returncode == 0 else ""
+    if not branch:
+        raise UsageError(NEED_RUN_ID)
+    found = gh("run", "list", "--branch", branch, "--limit", "1", "--json", "databaseId",
+               "--jq", ".[0].databaseId").strip()
+    if found in ("", "null"):
+        raise DataError("no run found for branch %s" % branch)
+    if not RUN_ID.fullmatch(found):
+        raise DataError("databaseId: not a run id: %r" % found)
+    return found
+
+
+def load(run_id):
+    try:
+        run = json.loads(gh("api", "repos/{owner}/{repo}/actions/runs/" + run_id))
+        out = gh("api", "--paginate", "repos/{owner}/{repo}/actions/runs/%s/jobs?filter=latest&per_page=100" % run_id,
+                 "--jq", ".jobs[] | tojson")
+        jobs = [json.loads(line) for line in out.splitlines() if line.strip()]
+    except (ValueError, RecursionError) as error:
+        raise DataError("gh answered something that is not JSON, or nests too deep: %s" % str(error)[:80])
+    if not isinstance(run, dict) or not all(isinstance(job, dict) for job in jobs):
+        raise DataError("the run and each job must be JSON objects")
+    return {"id": run_id, **run}, jobs
+
+
+def main(argv):
+    try:
+        patterns, run_id = parse_args(argv)
+        run_id = run_id or newest_run(None)
+        run, jobs = load(run_id)
+        print(render_report(run, jobs, patterns, int(time.time())))
+    except UsageError as error:
+        print("ci-timings: %s" % error, file=sys.stderr)
+        return 2
+    except DataError as error:
+        print("ci-timings: %s" % error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

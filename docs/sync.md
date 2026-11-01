@@ -224,6 +224,60 @@ the key existed, and so does every project naming none.
   reads it; its `include` must be the project's shards, names and targets, in
   order, and the unsharded `make all` job carries no `strategy`.
 
+### Where a CI run's time goes
+
+`.github/scripts/ci-timings [--setup-pattern REGEX]... [RUN_ID]` reads one
+GitHub Actions run and prints where each job's time went, before a project turns
+on shards, `gate.cache` or a skip switch. It only reads: every `gh` call is a
+read, and it needs `gh` logged in with read access to the repository's Actions
+(`GH_REPO` names another repository). With no run id it takes the newest run of
+any workflow on the current branch, whatever its status, so a preview or
+close-done-issues run may come before the gate: pick a specific run by passing
+its id (`gh run list --workflow gate.yml --branch <branch>` lists them). A run
+id is digits; outside a git work tree, or on a detached HEAD, pass one.
+
+The header gives the run, `wall` (from the attempt's start, waits included) and
+`job time`, the sum of the shown jobs' totals: runner seconds, where jobs that
+overlap each count, so two 60 s jobs side by side give 120 s of job time over
+about 60 s of wall. Each shown job then prints:
+
+- **total**: its start to its end;
+- **creation-to-start**: from the job's creation to its start. For a job behind
+  `needs`: on two runs of the skeleton's own gate (not a GitHub guarantee),
+  GitHub created a `needs` job only once its needs had finished (one was created
+  1 s after the last of its needs completed), so its creation-to-start stayed at
+  a couple of seconds however long those needs ran. A long figure then points to
+  runner capacity, or an environment's protection rules or a job-level
+  concurrency group (not measured here);
+- **setup**: the steps whose name matches a setup pattern, **run**: the others;
+- **other**: total minus setup minus run, the time inside the job no step
+  accounts for, shown only when all three are plain numbers and the result is not
+  negative.
+
+Under each job its steps are listed slowest first. One rule gives every
+duration, whole seconds: both ends present and the end not before the start
+gives `<N>s`; a start with no end on an item that has not finished gives the time
+since the start, written `<N>s+` (at least that, still running); a missing start,
+or a missing end on a finished item, gives `n/a`; an end before the start gives
+`n/a`, counted in a warning line. Missing data is never 0. A job that is skipped
+is counted on a `skipped:` line and never measured, since GitHub reports
+timestamps for it that run backwards; a skipped step, or one with no start, is
+not listed.
+
+A step counts as setup when its name matches, case-insensitively, one of
+`^set up job$`, `^complete job$`, `^post `, `checkout`, `^set up `, `setup-`,
+`cache`, `install` and `download`; each `--setup-pattern REGEX` adds one, and an
+invalid regex is refused. Exit 0 is a printed report, an unfinished run included;
+1 is a failed `gh` call or data of the wrong shape; 2 is a usage error.
+
+What to read off it:
+
+- setup dominates: § Restoring a toolchain cache in the gate;
+- one leg is much longer than the others: § Runners and shards;
+- a long creation-to-start: runner capacity, or an environment's protection rules or a job-level concurrency group (not measured here), not the gate and, as observed above, not `needs`;
+- more parallel work than the runner has cores slows each part, so a job's run
+  time can grow when its parts are made to overlap.
+
 ### Cheaper pull request runs
 
 Every push to a pull request runs the whole gate, drafts included, and a run
