@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>bulk bar</title></head><body><main><h1>Orders</h1>
+<div id="bar"></div>
+<ul id="list"><li><span>Order 0</span> <span class="voir" data-x="1" style="cursor:pointer">Voir</span></li><li><span>Order 1</span> <span class="voir" data-x="1" style="cursor:pointer">Voir</span></li></ul>
+<section id="detail"><p>None</p></section></main><script>(() => {
+// The mode switch announces aria-pressed and keeps its text, but the toolbar is re-rendered as another element
+// (a header in browse mode, a nav in select mode), as a conditional toolbar component does.
+let select = false; const picked = new Set();
+const bar = document.getElementById("bar");
+const renderBar = () => {
+  bar.innerHTML = select
+    ? '<nav aria-label="Bulk actions"><span>Selecting</span> <button type="button" class="mode" aria-pressed="true">Select mode</button></nav>'
+    : '<header><button type="button" class="mode" aria-pressed="false">Select mode</button></header>';
+  bar.querySelector(".mode").addEventListener("click", () => { select = !select; renderBar(); });
+};
+renderBar();
+document.getElementById("list").addEventListener("click", (e) => {
+  const v = e.target.closest(".voir"); if (!v) return;
+  const k = Array.from(document.querySelectorAll(".voir")).indexOf(v);
+  if (select) { picked.add(k); document.getElementById("detail").innerHTML = "<p>Bulk selection: " + picked.size + " orders</p>"; }
+  else document.getElementById("detail").innerHTML = "<p>Detail of order " + k + "</p>";
+});
+})();</script></body></html>

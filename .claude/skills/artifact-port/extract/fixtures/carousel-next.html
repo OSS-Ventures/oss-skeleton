@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>carousel</title></head><body><main><h1>Tour</h1>
+<div id="tour"><h2 id="title">Step 1: Import your orders</h2><p id="body">Drop a CSV file to start.</p>
+<button type="button" class="next">Next</button> <span class="icon-like" data-like="1" style="cursor:pointer">Like</span></div>
+<p id="liked"></p></main><script>(() => {
+// One delegated listener on the tour; Next keeps its text and announces nothing.
+const steps = [["Step 1: Import your orders", "Drop a CSV file to start."], ["Step 2: Map the columns", "Match each column to a field."], ["Step 3: Invite your team", "Teammates get an email with a link."]];
+let k = 0;
+document.getElementById("tour").addEventListener("click", (e) => {
+  if (e.target.closest(".next")) { k = Math.min(k + 1, steps.length - 1); document.getElementById("title").textContent = steps[k][0]; document.getElementById("body").textContent = steps[k][1]; return; }
+  if (e.target.closest("[data-like]")) document.getElementById("liked").textContent = "Thanks for the feedback";
+});
+})();</script></body></html>

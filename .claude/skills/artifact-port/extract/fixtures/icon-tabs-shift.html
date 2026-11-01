@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>directory</title></head><body><main><h1>Directory</h1>
+<div class="tabs"><button type="button" class="tab active" id="ta">Clients</button> <button type="button" class="tab" id="tb">Suppliers</button></div>
+<section id="panel"></section>
+<span class="help" data-help="1" style="cursor:pointer">Help</span>
+<p id="out"></p></main><script>(() => {
+// Class-only tabs. Each panel holds one icon-only button (no aria-label) with its own feature; the suppliers
+// panel is another component (a nav, not a div), so its button is a new node, never aligned with the clients one.
+const panels = {
+  a: '<div class="tools"><button type="button" class="icon" data-act="refresh"><svg width="16" height="16"><rect width="16" height="16"></rect></svg></button></div><p>3 clients</p>',
+  b: '<i></i><nav class="tools"><button type="button" class="icon" data-act="purge"><svg width="16" height="16"><circle cx="8" cy="8" r="8"></circle></svg></button></nav><p>5 suppliers</p>',
+};
+const panel = document.getElementById("panel");
+const out = document.getElementById("out");
+const show = (k) => { panel.innerHTML = panels[k]; out.textContent = ""; };
+document.getElementById("ta").addEventListener("click", () => show("a"));
+document.getElementById("tb").addEventListener("click", () => show("b"));
+document.querySelector("main").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (b && b.dataset.act === "refresh") out.textContent = "Clients refreshed";
+  if (b && b.dataset.act === "purge") out.textContent = "Delete every supplier for good?";
+  if (e.target.closest("[data-help]")) out.textContent = "Pick a tab";
+});
+show("a");
+})();</script></body></html>

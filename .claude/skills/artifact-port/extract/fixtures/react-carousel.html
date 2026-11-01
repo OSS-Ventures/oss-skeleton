@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React tour</title></head><body><div id="root"><main><h1>Tour</h1><h2 id="title">Step 1: Import your orders</h2><p id="body">Drop a CSV file to start.</p><button type="button" id="next">Next</button></main></div><script>
+const K = "__reactProps$tour";
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+const steps = [["Step 1: Import your orders", "Drop a CSV file to start."], ["Step 2: Map the columns", "Match each column to a field."], ["Step 3: Invite your team", "Teammates get an email with a link."]];
+let k = 0;
+const next = document.getElementById("next");
+// React's runtime: the handler in the props, a no-op onclick on the element, one listener at the root.
+next[K] = { onClick() { k = Math.min(k + 1, steps.length - 1); document.getElementById("title").textContent = steps[k][0]; document.getElementById("body").textContent = steps[k][1]; } };
+next.onclick = () => {};
+root.addEventListener("click", (e) => { const p = e.target.closest("button") && e.target.closest("button")[K]; if (p && p.onClick) p.onClick(); });
+</script></body></html>

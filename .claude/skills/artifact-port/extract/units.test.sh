@@ -596,5 +596,9 @@ mini "$TMP/both.raw" "[]" '.render.ready = "unknown" | .render.unserved = ["/x.j
 expect_rc "unknown and unserved together exit 3" 3 units "$TMP/both.raw" --out "$TMP/both.json"
 jqe "every reason keeps its own note" "$TMP/both.json" '(.coverage.notes|length) == 3'
 
+# a stray `carried` reason (it no longer exists) is an unknown reason: it blocks complete, failing closed
+mini "$TMP/carr.raw" "[$(btn 1 Mode 10),$(btn 2 Act 100)]" '.unexplored = [{"control":2,"why":"carried"}]'
+expect_rc "an unknown reason carried blocks coverage (exit 3)" 3 units "$TMP/carr.raw" --out "$TMP/carr.json"
+
 echo "units.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

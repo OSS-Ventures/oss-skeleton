@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>details mode</title></head><body><main><h1>Orders</h1>
+<details id="bulk"><summary>Bulk edit</summary><p>Click orders to add them to the selection.</p></details>
+<ul id="list"><li><span>Order 0</span> <span class="voir" data-x="1" style="cursor:pointer">Voir</span></li><li><span>Order 1</span> <span class="voir" data-x="1" style="cursor:pointer">Voir</span></li></ul>
+<section id="detail"><p>None</p></section></main><script>(() => {
+// The mode is the native disclosure's own `open` state: Voir selects while "Bulk edit" is open.
+const picked = new Set();
+document.getElementById("list").addEventListener("click", (e) => {
+  const v = e.target.closest(".voir"); if (!v) return;
+  const k = Array.from(document.querySelectorAll(".voir")).indexOf(v);
+  if (document.getElementById("bulk").open) { picked.add(k); document.getElementById("detail").innerHTML = "<p>Bulk selection: " + picked.size + " orders</p>"; }
+  else document.getElementById("detail").innerHTML = "<p>Detail of order " + k + "</p>";
+});
+})();</script></body></html>

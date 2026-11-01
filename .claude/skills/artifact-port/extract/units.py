@@ -30,12 +30,15 @@ DEADLINE_NOTE = ("the click exploration was cut by the wall-clock deadline: the 
 SAMPLED_NOTE = ("sampling: where the result is complete, it is complete only up to sampling: controls of one class "
                 "(same text, name and state) were not all clicked, only sampled; same-text controls with different "
                 "effects are not told apart")
+SPAN_NOTE = ("text-blind sampling: texts inside a native button or link were sampled once one of them reached what its owner's "
+             "click reached, whatever they show; a button whose handler dispatches on which inner span was hit is not seen")
 CAPPED_NOTE = "the page never stabilised before the settle deadline: captured as it stood"
 UNKNOWN_READY_NOTE = ('render.ready is "unknown": no positive check for a known runtime passed, '
                       "so the page may not have been rendered by its runtime")
 UNREADABLE_ROLE = "shadow-host-unreadable"
+# `sampled-span`: a text under a native button or link, skipped once another reached its owner's state, whatever it shows.
 # `sampled`: a twin of a control that was clicked and succeeded (an equivalence class).
-INVENTORY_WHY = {"external-link", "submit", "input", "sampled"}
+INVENTORY_WHY = {"external-link", "submit", "input", "sampled", "sampled-span"}
 
 TABLE_ROLES = {"table", "grid", "treegrid"}
 CHART_TAGS, CHART_ROLES = {"svg", "canvas"}, {"chart", "graphics-document"}
@@ -299,6 +302,8 @@ def build_coverage(m, owners, covered, rolled, unassigned, ids, ties, unread=Fal
     notes, render_blocks = render_notes(m.raw["render"])
     if any(e["why"] == "sampled" for e in unexplored):
         notes = [*notes, SAMPLED_NOTE]
+    if any(e["why"] == "sampled-span" for e in unexplored):
+        notes = [*notes, SPAN_NOTE]
     return {"visible_nodes": len(m.visible), "assigned": len(owners) + len(covered),
             "rolled_up": {(ids[o] if o is not None else ""): c for o, c in rolled.items()},
             "unassigned": lost, "unexplored_controls": unexplored,

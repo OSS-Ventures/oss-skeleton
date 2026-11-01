@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>React spans in buttons</title></head><body><div id="root"><main><h1>Cells</h1><div id="cells"></div><p id="sel">None</p></main></div><script>
+const K = "__reactProps$cells";
+const root = document.getElementById("root");
+for (const t of ["click", "mousedown", "mouseup", "keydown", "keyup", "pointerdown"]) root.addEventListener(t, () => {});
+const cells = document.getElementById("cells");
+// Each cell is a native button whose text sits in a span: the span's click bubbles to the button's handler
+// and reaches exactly what the button's own click reaches.
+for (let k = 0; k < 6; k += 1) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.innerHTML = '<span style="cursor:pointer">Value ' + k + '</span>';
+  b[K] = { onClick() { document.getElementById("sel").textContent = "Opened " + k; } };
+  cells.appendChild(b);
+}
+root.addEventListener("click", (e) => { for (let n = e.target; n && n !== root; n = n.parentElement) { const p = n[K]; if (p && p.onClick) { p.onClick(); break; } } });
+</script></body></html>
