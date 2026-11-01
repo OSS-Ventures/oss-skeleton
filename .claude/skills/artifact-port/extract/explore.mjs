@@ -1,7 +1,7 @@
 // The node registry and the click exploration of collect.mjs. Pure bookkeeping:
 // every browser action is a callback, so nothing here can reach the network.
 import { createHash } from "node:crypto";
-import { alignTrees, sigOf } from "./align.mjs";
+import { alignTrees, normRole, sigOf } from "./align.mjs";
 
 const INVENTORY_KINDS = new Set(["external-link", "input", "submit", "unsupported"]);
 
@@ -102,29 +102,43 @@ const subtreeTexts = (nodes) => {
 const shapeOf = (nodes, idx) => {
   const chain = [];
   for (let p = nodes[idx].parent, d = 0; p !== null && p !== undefined && d < CLASS_ANCESTORS; p = nodes[p].parent, d += 1) {
-    chain.push(`${nodes[p].tag}|${nodes[p].role ?? ""}`);
+    chain.push(`${nodes[p].tag}|${normRole(nodes[p].role) ?? ""}`);
   }
-  return `${nodes[idx].tag}|${nodes[idx].role ?? ""}|${chain.join("<")}`;
+  return `${nodes[idx].tag}|${normRole(nodes[idx].role) ?? ""}|${chain.join("<")}`;
 };
 // An element left out under an owner is keyed by the owner's SHAPE (not its text) and by what the
 // element itself shows and carries: its tag path below the owner, name, subtree text, state and the
 // names of its data-*, aria-*, class and role attributes. Twins are only elements that are identical
 // in all of these; an element with neither a name nor any text is never a twin.
+// The owner's shape and the tag path from it down to `idx`: what an element left out under an owner
+// is, apart from what it shows.
+const ownerPathOf = (nodes, idx) => {
+  const owner = nodes[idx].fallbackOf;
+  const path = [];
+  for (let p = idx; p !== null && p !== undefined && p !== owner; p = nodes[p].parent) path.unshift(nodes[p].tag);
+  return `${shapeOf(nodes, owner)}|${path.join(">")}`;
+};
 const leftOutKey = (nodes, idx, subtree) => {
   const n = nodes[idx];
   const shown = subtree(idx);
   if (!n.name && !shown) return `#${idx}`;
-  const owner = n.fallbackOf;
-  const path = [];
-  for (let p = idx; p !== null && p !== undefined && p !== owner; p = nodes[p].parent) path.unshift(nodes[p].tag);
-  return `lo|${shapeOf(nodes, owner)}|${path.join(">")}|${n.name ?? ""}|${shown}|${n.state ?? ""}|${n.attrs ?? ""}`;
+  return `lo|${ownerPathOf(nodes, idx)}|${n.name ?? ""}|${shown}|${n.state ?? ""}|${n.attrs ?? ""}`;
+};
+// The text inside a native `button` or `a[href]` is not a control of its own until a click of it reached
+// a state its owner's click did not: `spanKey` groups such elements by owner shape and path, whatever
+// they show, null for any other owner (a list or a row with handlers that read e.target is untouched).
+const isNativeClickOwner = (o) => o.tag === "button" || (o.tag === "a" && o.role === "link");
+const spanKeyOf = (nodes, idx) => {
+  const owner = nodes[idx].fallbackOf;
+  if (owner === undefined || !isNativeClickOwner(nodes[owner])) return null;
+  return `span|${ownerPathOf(nodes, idx)}|${nodes[idx].attrs ?? ""}`;
 };
 const classKeyOf = (nodes, idx, subtree) => {
   const n = nodes[idx];
   if (n.fallbackOf !== undefined) return leftOutKey(nodes, idx, subtree);
   const shown = subtree(idx);
   if (!n.name && !shown) return `#${idx}`;
-  return `${n.tag}|${n.role ?? ""}|${n.name ?? ""}|${shown}|${n.state ?? ""}|${shapeOf(nodes, idx).split("|").slice(2).join("|")}`;
+  return `${n.tag}|${normRole(n.role) ?? ""}|${n.name ?? ""}|${shown}|${n.state ?? ""}|${shapeOf(nodes, idx).split("|").slice(2).join("|")}`;
 };
 
 // The state's controls in document order, each with its equivalence class: a pure function of
@@ -142,6 +156,7 @@ const controlsOf = (state) => {
     controls.push({
       i: state.is[idx], loc: n.loc, via, delegated: n.kind === "delegated" || leftOut, clicker: Boolean(n.clicker),
       key: classKeyOf(state.nodes, idx, subtree), owner: leftOut ? state.is[n.fallbackOf] : null,
+      spanKey: spanKeyOf(state.nodes, idx),
     });
   });
   return controls;
@@ -165,7 +180,7 @@ const inventoryOf = (state, inventory) => {
 // the bounds; each click is a fresh context replaying the click path (never an
 // undo). `clickFrom(steps, loc)` resolves to {nodes} or {failed: why}.
 export async function explore({ registry, nodes, clickDepth, maxClicks, expired, clickFrom, documentListener }) {
-  const first = { path: [], steps: [], nodes, is: registry.initial(nodes) };
+  const first = { path: [], steps: [], nodes, is: registry.initial(nodes), outcomes: new Map(), results: new Map(), exactSpans: new Set() };
   const queue = [first];
   const seenStates = new Map([[stateHash(nodes), first]]);
   const tried = new Set();
@@ -189,8 +204,8 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
     inventoryOf(state, inventory);
     noteContainers(state, containers);
     // What became of the first control of each class in this state: its twins share it.
-    const classOutcome = new Map();
-    for (const { i: control, loc, via, delegated, clicker, key, owner } of controlsOf(state)) {
+    const classOutcome = state.outcomes;
+    for (const { i: control, loc, via, delegated, clicker, key, owner, spanKey } of controlsOf(state)) {
       const outcome = classOutcome.get(key);
       // A twin is sampled only once a click of its class changed the page; while the clicks so far did
       // nothing (a row already open), the next twin is clicked, within the ordinary budget.
@@ -215,6 +230,15 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
         cutBy("deadline", control);
         continue;
       }
+      // Once one text under a native button or link reached exactly what its owner's click reached in this
+      // state (and that click changed the page), the others at the same owner shape, path and attribute
+      // names are sampled, whatever text they show (`sampled-span`, with its own note). Limit: a button whose handler
+      // dispatches on which inner span was hit is not seen.
+      if (spanKey !== null && state.exactSpans.has(spanKey)) {
+        cutBy("sampled-span", control);
+        if (via !== null) containers.set(via, true);
+        continue;
+      }
       clicks += 1;
       tried.add(control);
       const result = await clickFrom(state.steps, loc);
@@ -230,7 +254,8 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
       const hash = stateHash(result.nodes);
       // An element left out under an owner is a control of its own (a reveal, an interactive node)
       // only when its click reached a state the owner's click did not (the owner's click is known).
-      const reachedMore = owner === null || (resultHash.has(owner) && resultHash.get(owner) !== hash);
+      const ownerHash = owner === null ? undefined : (state.results.get(owner)?.hash ?? resultHash.get(owner));
+      const reachedMore = owner === null || (ownerHash !== undefined && ownerHash !== hash);
       if (reachedMore) reveals.push({ control, path: state.path, revealed });
       // Compared with the page just before the click (the no-click replay of the path), not with the
       // state recorded earlier. The replay is taken before the click's own settle, so a page that
@@ -240,13 +265,20 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
         : revealed.length > 0 || hash !== stateHash(state.nodes) || result.effect === true;
       outcomeOfClick.changed = changed;
       resultHash.set(control, hash);
+      state.results.set(control, { hash, changed });
+      // Proof only when the owner's own click changed the page here: two no-op clicks (the owner's and a
+      // label's) prove nothing about a handler that acts on another span.
+      const ownerResult = spanKey === null ? undefined : state.results.get(owner);
+      if (ownerResult !== undefined && ownerResult.changed && ownerResult.hash === hash) state.exactSpans.add(spanKey);
       if (via !== null && delegated && changed) containers.set(via, true);
       if (delegated && changed && reachedMore) registry.markInteractive(control);
       if (clicker) {
         listenerControl.set(control, Boolean(listenerControl.get(control)) || changed);
       }
       if (seenStates.has(hash)) continue;
-      const next = { path, steps: [...state.steps, loc], nodes: result.nodes, is };
+      const next = {
+        path, steps: [...state.steps, loc], nodes: result.nodes, is, outcomes: new Map(), results: new Map(), exactSpans: new Set(),
+      };
       seenStates.set(hash, next);
       queue.push(next);
     }
@@ -270,8 +302,11 @@ export async function explore({ registry, nodes, clickDepth, maxClicks, expired,
   const triedTwins = new Set(Array.from(tried, twin));
   // A depth cut matters only for a control never tried (nor a twin); a budget or sampled cut of a
   // control that was clicked in another state says nothing.
+  // A text sampled under a native button or link (`sampled-span`) is as covered as a tried twin: its owner
+  // reached the state its click reaches, in the state where it was sampled and in the states reached from it.
+  const spanSampled = new Set(Array.from(cut.values(), (c) => (c.why === "sampled-span" ? c.control : null)));
   const cuts = Array.from(cut.values()).filter((c) => {
-    if (c.why === "depth") return !tried.has(c.control) && !triedTwins.has(twin(c.control));
+    if (c.why === "depth") return !tried.has(c.control) && !triedTwins.has(twin(c.control)) && !spanSampled.has(c.control);
     // A sampled entry for a control clicked in another state says nothing; a budget cut is never dropped
     // (a spent budget must always show).
     if (c.why === "sampled") return !tried.has(c.control);

@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>filter chip</title></head><body><main><h1>Orders</h1>
+<div id="filters"><button type="button" class="chip" style="cursor:pointer"><span>Status: Open</span> <span class="x" aria-label="Remove filter">x</span></button> <span class="help-link" data-help="1" style="cursor:pointer">Help</span></div>
+<p id="hint"></p><ul id="list"></ul></main><script>(() => {
+// The chip's label does nothing, its x removes the filter: one delegated handler that reads e.target.
+const orders = [["Order 1", "open"], ["Order 2", "open"], ["Order 3", "closed"], ["Order 4", "closed"]];
+let filtered = true;
+const render = () => {
+  document.getElementById("list").innerHTML = orders.filter(([, s]) => !filtered || s === "open").map(([n, s]) => "<li>" + n + " (" + s + ")</li>").join("");
+  document.querySelector(".chip").style.display = filtered ? "" : "none";
+};
+document.getElementById("filters").addEventListener("click", (e) => {
+  if (e.target.closest(".x")) { filtered = false; render(); return; }
+  if (e.target.closest("[data-help]")) document.getElementById("hint").textContent = "Filters narrow the list";
+});
+render();
+})();</script></body></html>

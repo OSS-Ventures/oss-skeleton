@@ -722,6 +722,292 @@ JS
 node "$work/classes.mjs" "$here" >"$work/classes.out" 2>&1 && ok "explore: equivalence classes click one control, the twins are sampled or share its failure, a spent budget always shows its budget cut" \
   || { cat "$work/classes.out"; bad "explore equivalence classes"; }
 
+# Chromium's role for a scrollable wrapper flips between "generic" and none when a side panel opens:
+# `generic` is read as no role, so the flip neither renames the wrapper's subtree nor changes the state hash.
+cat >"$work/rolenorm.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const node = (o) => ({ role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], kind: null, state: "", ...o });
+// body > wrapper(role) > [button Open, ...]; opening adds a panel under the wrapper.
+const tree = (wrapperRole, panel) => [
+  node({ tag: "body", parent: null }),
+  node({ tag: "div", role: wrapperRole, parent: 0 }),
+  node({ tag: "button", role: "button", name: "Open", own_text: "Open", interactive: true, parent: 1, kind: "candidate", loc: { k: 0 } }),
+  node({ tag: "p", own_text: "Beta text beta", parent: 1 }),
+  ...(panel ? [node({ tag: "p", own_text: "Panel", parent: 1 })] : []),
+];
+const run = async (before, after) => {
+  const registry = createRegistry();
+  const out = await explore({
+    registry, nodes: tree(before, false), clickDepth: 1, maxClicks: 5, documentListener: false, expired: () => false,
+    clickFrom: async () => ({ nodes: tree(after, true), baseNodes: tree(before, false) }),
+  });
+  return { registry, out };
+};
+// generic -> none while the panel opens: only the panel is new (5 records, not the wrapper's subtree again).
+const flip = await run("generic", "");
+if (flip.registry.records.length !== 5) fail(`a role flip generic -> none re-registered nodes: ${flip.registry.records.length} records`);
+if (flip.out.reveals.length !== 1 || flip.out.reveals[0].revealed.length !== 1) fail(`only the panel is revealed: ${JSON.stringify(flip.out.reveals)}`);
+// A click that only flips the role is no change of the page (the state hash follows the normaliser).
+const only = await explore({
+  registry: createRegistry(), nodes: tree("generic", false), clickDepth: 1, maxClicks: 5, documentListener: false, expired: () => false,
+  clickFrom: async () => ({ nodes: tree("", false), baseNodes: tree("generic", false) }),
+});
+if (only.reveals.some((r) => r.revealed.length > 0)) fail("a click that only flips generic/none reveals nothing");
+// A real role change (navigation -> none) is still a different wrapper (must remain allowed).
+const real = await run("navigation", "");
+if (real.registry.records.length <= 5) fail(`a real role change still re-registers the wrapper: ${real.registry.records.length} records`);
+JS
+node "$work/rolenorm.mjs" "$here" >"$work/rolenorm.out" 2>&1 && ok "explore: a wrapper whose role flips between generic and none keeps its nodes and its state hash; a real role change is still a change" \
+  || { cat "$work/rolenorm.out"; bad "explore role normaliser"; }
+
+# the text inside a native button or link: once one span's click reached exactly its owner's state, the other spans
+# at the same owner shape and path are sampled; any other owner (a list or a row) is untouched
+cat >"$work/spans.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const node = (o) => ({ role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], kind: null, state: "", ...o });
+// body > three owners (tag `ownerTag`), each with one span left out under it (`fallbackOf`).
+const tree = (ownerTag, last) => {
+  const nodes = [node({ tag: "body", parent: null, state: last })];
+  for (let k = 0; k < 3; k += 1) {
+    const owner = nodes.length;
+    nodes.push(node({ tag: ownerTag, role: ownerTag === "button" ? "button" : "", name: `Cell ${k}`, own_text: "", interactive: true, parent: 0, kind: "candidate", loc: { k, s: 0 } }));
+    nodes.push(node({ tag: "span", own_text: `value ${k}`, parent: owner, fallbackOf: owner, loc: { k, s: 1 } }));
+  }
+  return nodes;
+};
+// `spanReaches(k)`: the state a span's click reaches; an owner's click always reaches `o<k>`.
+async function run(ownerTag, spanReaches) {
+  const clicked = [];
+  const out = await explore({
+    registry: createRegistry(), nodes: tree(ownerTag, ""), clickDepth: 1, maxClicks: 50, documentListener: false, expired: () => false,
+    clickFrom: async (steps, loc) => {
+      clicked.push(`${loc.k}${loc.s ? "s" : "o"}`);
+      return { nodes: tree(ownerTag, loc.s ? spanReaches(loc.k) : `o${loc.k}`) };
+    },
+  });
+  return { out, clicked, sampled: out.unexplored.filter((u) => u.why === "sampled-span").length };
+}
+// The first span reaches exactly its owner's state: the other two are sampled, the owners are all clicked.
+const same = await run("button", (k) => `o${k}`);
+if (same.clicked.join() !== "0o,0s,1o,2o") fail(`a span that reaches its owner's state samples the others: ${same.clicked}`);
+if (same.sampled !== 2) fail(`two spans sampled: ${same.sampled}`);
+// A sampled span is as covered as a tried twin: the states reached from it carry no depth row for it.
+if (same.out.unexplored.some((u) => u.why === "depth")) fail(`a sampled span carries no depth row: ${JSON.stringify(same.out.unexplored)}`);
+// A span that was never sampled (its owner only appears in a reached state) keeps its depth row.
+const fourth = (last) => [...tree("button", last), node({ tag: "button", role: "button", name: "Cell 3", interactive: true, parent: 0, kind: "candidate", loc: { k: 3, s: 0 }, visible: last === "o0" }),
+  node({ tag: "span", own_text: "value 3", parent: tree("button", last).length, fallbackOf: tree("button", last).length, loc: { k: 3, s: 1 }, visible: last === "o0" })];
+const reveal = createRegistry();
+const late = await explore({
+  registry: reveal, nodes: fourth(""), clickDepth: 1, maxClicks: 50, documentListener: false, expired: () => false,
+  clickFrom: async (steps, loc) => ({ nodes: fourth(loc.s ? `o${loc.k}` : `o${loc.k}`) }),
+});
+if (!late.unexplored.some((u) => u.why === "depth" && reveal.records[u.control].own_text === "value 3")) fail(`a span never sampled keeps its depth row: ${JSON.stringify(late.unexplored)}`);
+// The first span reaches more than its owner: nothing is sampled (must remain allowed).
+const more = await run("button", (k) => `s${k}`);
+if (more.clicked.length !== 6 || more.sampled !== 0) fail(`a span that reaches more than its owner: every span is clicked: ${more.clicked} ${more.sampled}`);
+// An owner whose own click changes nothing proves nothing: two no-op clicks never sample the others.
+const inert = await explore({
+  registry: createRegistry(), nodes: tree("button", ""), clickDepth: 1, maxClicks: 50, documentListener: false, expired: () => false,
+  clickFrom: async (steps, loc) => ({ nodes: tree("button", ""), baseNodes: tree("button", "") }),
+});
+if (inert.clicks !== 6 || inert.unexplored.some((u) => u.why === "sampled-span")) fail(`no-op owner and span clicks sample nothing: ${inert.clicks}`);
+// Owners that are not a button or a link (a list or row whose handler reads e.target) are untouched.
+const li = await run("li", (k) => `o${k}`);
+if (li.clicked.length !== 6 || li.sampled !== 0) fail(`spans under a li are all clicked: ${li.clicked} ${li.sampled}`);
+// The named limit: a button's handler that dispatches on which span was hit is not seen: span 2 is never clicked.
+if (same.clicked.includes("2s")) fail("the sampled span 2 is never clicked (the named limit)");
+JS
+node "$work/spans.mjs" "$here" >"$work/spans.out" 2>&1 && ok "explore: spans under a native button are sampled once one reached its owner's state; a span that reaches more, or another owner, is clicked" \
+  || { cat "$work/spans.out"; bad "explore spans under a native button"; }
+
+# a Next button: its second press shows Step 3
+cat >"$work/next.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const node = (o) => ({ role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], kind: null, state: "", ...o });
+const tree = (k, liked = false) => [
+  node({ tag: "body", parent: null }),
+  ...(liked ? [node({ tag: "p", own_text: "Thanks", parent: 0 })] : []),
+  node({ tag: "h2", role: "heading", name: `Step ${k + 1}`, own_text: `Step ${k + 1}`, parent: 0 }),
+  node({ tag: "button", role: "button", name: "Next", own_text: "Next", interactive: true, parent: 0, kind: "candidate", loc: { k: 0 } }),
+  node({ tag: "span", own_text: "Like", parent: 0, kind: "candidate", loc: { k: 1 } }),
+];
+const registry = createRegistry();
+const out = await explore({
+  registry, nodes: tree(0), clickDepth: 2, maxClicks: 150, documentListener: false, expired: () => false,
+  clickFrom: async (steps, loc) => {
+    const presses = [...steps, loc].filter((l) => l.k === 0).length;
+    const before = steps.filter((l) => l.k === 0).length;
+    const liked = (list) => list.some((l) => l.k === 1);
+    return { nodes: tree(Math.min(presses, 2), liked([...steps, loc])), baseNodes: tree(Math.min(before, 2), liked(steps)) };
+  },
+});
+if (!registry.records.some((r) => r.own_text === "Step 3")) fail(`the second press of Next is never skipped: ${out.clicks} clicks ${JSON.stringify(out.unexplored)}`);
+JS
+node "$work/next.mjs" "$here" >"$work/next.out" 2>&1 && ok "explore: the second press of Next is clicked (Step 3 is reached)" \
+  || { cat "$work/next.out"; bad "explore the control that reached the state"; }
+
+# the mode gate reads the WHOLE state: a toggle that hides itself, or is re-created, switches a mode all the same
+cat >"$work/selectbar.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const node = (o) => ({ role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], kind: null, state: "", ...o });
+// "Select" hides itself and a new bar with "Done" appears (unaligned); Voir then does a bulk selection.
+const tree = (select, detail) => [
+  node({ tag: "body", parent: null }),
+  node({ tag: "button", role: "button", name: select ? "" : "Select", own_text: "Select", interactive: true, parent: 0, kind: select ? null : "candidate", loc: { k: 0 }, visible: !select }),
+  node({ tag: "span", own_text: "Voir", parent: 0, kind: "candidate", loc: { k: 1 } }),
+  node({ tag: "p", own_text: detail, parent: 0 }),
+  ...(select ? [node({ tag: "div", parent: 0 }), node({ tag: "button", role: "button", name: "Done", own_text: "Done", interactive: true, parent: 4, kind: "candidate", loc: { k: 2 } })] : []),
+];
+const apply = (locs) => {
+  let select = false; let detail = "None";
+  for (const l of locs) { if (l.k === 0) select = true; if (l.k === 1) detail = select ? "Bulk selection" : "Detail"; if (l.k === 2) select = false; }
+  return tree(select, detail);
+};
+const run = async (apply) => {
+  const registry = createRegistry();
+  await explore({
+    registry, nodes: apply([]), clickDepth: 2, maxClicks: 150, documentListener: false, expired: () => false,
+    clickFrom: async (steps, loc) => ({ nodes: apply([...steps, loc]), baseNodes: apply(steps) }),
+  });
+  return registry.records.some((r) => r.own_text === "Bulk selection");
+};
+if (!(await run(apply))) fail("a control the click hid is a mode switch: Voir is clicked again and Bulk selection is seen");
+// A page with no mode switch has no Bulk selection to see (must remain allowed).
+const plain = (locs) => tree(false, locs.some((l) => l.k === 1) ? "Detail" : "None");
+if (await run(plain)) fail("without a switch Bulk selection does not exist");
+JS
+node "$work/selectbar.mjs" "$here" >"$work/selectbar.out" 2>&1 && ok "explore: a toggle that hides itself or is re-created switches a mode over the whole state" \
+  || { cat "$work/selectbar.out"; bad "explore whole-state mode gate"; }
+
+# a delegated handler that removes a filter only on its "x" span: the owner's and the label's clicks do nothing
+cat >"$work/chip.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const node = (o) => ({ role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], kind: null, state: "", ...o });
+const tree = (filtered) => [
+  node({ tag: "body", parent: null }),
+  node({ tag: "button", role: "button", name: "Status: Open Remove filter", interactive: true, parent: 0, kind: "candidate", loc: { k: 0 }, visible: filtered }),
+  node({ tag: "span", own_text: "Status: Open", parent: 1, fallbackOf: 1, loc: { k: 1 }, visible: filtered }),
+  node({ tag: "span", name: "Remove filter", own_text: "x", parent: 1, fallbackOf: 1, loc: { k: 2 }, visible: filtered, attrs: "aria-label,class" }),
+  node({ tag: "li", own_text: "Order 1 (open)", parent: 0 }),
+  ...(filtered ? [] : [node({ tag: "li", own_text: "Order 3 (closed)", parent: 0 })]),
+];
+const apply = (locs) => tree(!locs.some((l) => l.k === 2));
+const registry = createRegistry();
+const out = await explore({
+  registry, nodes: apply([]), clickDepth: 2, maxClicks: 150, documentListener: false, expired: () => false,
+  clickFrom: async (steps, loc) => ({ nodes: apply([...steps, loc]), baseNodes: apply(steps) }),
+});
+if (!registry.records.some((r) => r.own_text === "Order 3 (closed)")) fail(`the x span is clicked and removes the filter: ${out.clicks} clicks ${JSON.stringify(out.unexplored)}`);
+JS
+node "$work/chip.mjs" "$here" >"$work/chip.out" 2>&1 && ok "explore: a span is sampled only when its owner's click changed the page; a handler acting on the x span is reached" \
+  || { cat "$work/chip.out"; bad "explore no-op owner and span"; }
+
+# a nameless, textless control is its own class and the revealed controls are clicked or sampled
+cat >"$work/iconkey.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const node = (o) => ({ role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], kind: null, state: "", ...o });
+// Class-only tabs; each panel has one nameless, textless icon button (another feature in each panel).
+const tree = (tab, out) => [
+  node({ tag: "body", parent: null }),
+  node({ tag: "button", role: "button", name: "Clients", own_text: "Clients", interactive: true, parent: 0, kind: "candidate", loc: { k: 0 } }),
+  node({ tag: "button", role: "button", name: "Suppliers", own_text: "Suppliers", interactive: true, parent: 0, kind: "candidate", loc: { k: 1 } }),
+  node({ tag: tab === "a" ? "div" : "nav", parent: 0 }),
+  node({ tag: "button", role: "button", interactive: true, parent: 3, kind: "candidate", loc: { k: 2 } }),
+  node({ tag: "p", own_text: out, parent: 0 }),
+];
+const apply = (locs) => {
+  let tab = "a"; let out = "";
+  for (const l of locs) {
+    if (l.k === 0) { tab = "a"; out = ""; }
+    if (l.k === 1) { tab = "b"; out = ""; }
+    if (l.k === 2) out = tab === "a" ? "Clients refreshed" : "Delete every supplier for good?";
+  }
+  return tree(tab, out);
+};
+const registry = createRegistry();
+await explore({
+  registry, nodes: apply([]), clickDepth: 2, maxClicks: 150, documentListener: false, expired: () => false,
+  clickFrom: async (steps, loc) => ({ nodes: apply([...steps, loc]), baseNodes: apply(steps) }),
+});
+if (!registry.records.some((r) => r.own_text.startsWith("Delete every"))) fail("a nameless control is its own class: the purge button is clicked");
+JS
+node "$work/iconkey.mjs" "$here" >"$work/iconkey.out" 2>&1 && ok "explore: a nameless, textless control is its own class (the purge button is clicked)" \
+  || { cat "$work/iconkey.out"; bad "explore nameless control"; }
+cat >"$work/loadmore.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const node = (o) => ({ role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], kind: null, state: "", ...o });
+// One row with "Voir"; "Load more" appends two rows whose "Voir" is the same class.
+const tree = (more, detail) => {
+  const rows = more ? [0, 1, 2] : [0];
+  const nodes = [node({ tag: "body", parent: null }), node({ tag: "ul", role: "list", parent: 0 })];
+  for (const r of rows) {
+    const li = nodes.length;
+    nodes.push(node({ tag: "li", role: "listitem", parent: 1 }));
+    nodes.push(node({ tag: "span", own_text: `Order ${r}`, parent: li }));
+    nodes.push(node({ tag: "button", role: "button", name: "Voir", own_text: "Voir", interactive: true, parent: li, kind: "candidate", loc: { k: 10 + r } }));
+  }
+  nodes.push(node({ tag: "button", role: "button", name: "Load more", own_text: "Load more", interactive: true, parent: 0, kind: "candidate", loc: { k: 0 } }));
+  nodes.push(node({ tag: "p", own_text: detail, parent: 0 }));
+  return nodes;
+};
+const apply = (locs) => {
+  let more = false; let detail = "";
+  for (const l of locs) { if (l.k === 0) more = true; else detail = `Detail of order ${l.k - 10}`; }
+  return tree(more, detail);
+};
+const out = await explore({
+  registry: createRegistry(), nodes: apply([]), clickDepth: 2, maxClicks: 150, documentListener: false, expired: () => false,
+  clickFrom: async (steps, loc) => ({ nodes: apply([...steps, loc]), baseNodes: apply(steps) }),
+});
+// A control the click revealed was not in the parent snapshot: it is clicked, or listed `sampled` (which carries the note).
+if (!out.unexplored.some((u) => u.why === "sampled")) fail(`a revealed control is clicked or sampled: ${JSON.stringify(out.unexplored)}`);
+JS
+node "$work/loadmore.mjs" "$here" >"$work/loadmore.out" 2>&1 && ok "explore: a control the click revealed is clicked or listed sampled" \
+  || { cat "$work/loadmore.out"; bad "explore revealed control"; }
+
+# the gate reads the `open` state of a details (or dialog), which is no control node
+cat >"$work/detailsmode.mjs" <<'JS'
+const { createRegistry, explore } = await import(`${process.argv[2]}/explore.mjs`);
+const fail = (m) => { console.error(m); process.exit(1); };
+const node = (o) => ({ role: "", name: "", own_text: "", visible: true, interactive: false, bbox: [0, 0, 1, 1], kind: null, state: "", ...o });
+// "Bulk edit" is a details: Voir selects orders while it is open.
+const tree = (open, detail) => [
+  node({ tag: "body", parent: null }),
+  node({ tag: "details", role: "group", parent: 0, state: `open=${open}` }),
+  node({ tag: "summary", role: "button", name: "Bulk edit", own_text: "Bulk edit", interactive: true, parent: 1, kind: "candidate", loc: { k: 0 } }),
+  node({ tag: "span", own_text: "Voir", parent: 0, kind: "candidate", loc: { k: 1 } }),
+  node({ tag: "p", own_text: detail, parent: 0 }),
+];
+const apply = (locs, plain) => {
+  let open = false; let detail = "None";
+  for (const l of locs) {
+    if (l.k === 0) { if (!plain) open = !open; else detail = "Toggled"; }
+    if (l.k === 1) detail = open ? "Bulk selection" : "Detail";
+  }
+  return tree(open, detail);
+};
+const run = async (plain) => {
+  const registry = createRegistry();
+  await explore({
+    registry, nodes: apply([], plain), clickDepth: 2, maxClicks: 150, documentListener: false, expired: () => false,
+    clickFrom: async (steps, loc) => ({ nodes: apply([...steps, loc], plain), baseNodes: apply(steps, plain) }),
+  });
+  return registry.records.some((r) => r.own_text === "Bulk selection");
+};
+if (!(await run(false))) fail("a details whose open state flips is a mode switch: Voir is clicked again and Bulk selection is seen");
+// A details that never changes its state: there is no Bulk selection to see (must remain allowed).
+if (await run(true)) fail("with no open state change there is no Bulk selection");
+JS
+node "$work/detailsmode.mjs" "$here" >"$work/detailsmode.out" 2>&1 && ok "explore: a details whose open state flips switches a mode (read from the details, not from a control)" \
+  || { cat "$work/detailsmode.out"; bad "explore details open state"; }
+
 # the page clock is frozen between settles: two runs, the second CPU-starved, read the same time
 collect "$fx/clock-elapsed.html" "$work/ce1.json"; rc1=$?
 busy=(); for _ in $(seq 1 $(( (ncpu * 12 + 9) / 10 ))); do ( while :; do :; done ) & busy+=($!); done
@@ -956,6 +1242,10 @@ probe error-after-click "an error logged only after a click is in console_errors
 # each has its own evidence that its listener does something (30 clicks at depth 1, no twin excused).
 probe rows-voir "30 rows with the same button: every twin is clicked, none excused" \
   "rc == 0 and raw['render']['clicks'] == 30 and 'sampled' not in whys and 'unsupported' not in whys" --click-depth 1
+# React sets a no-op `onclick` on every element whose props carry onClick: that is no click listener of the
+# control's own, so its twins are sampled (1 click, 29 sampled); rows-voir above, with real listeners, stays at 30.
+probe react-noop "30 React rows whose buttons carry the no-op onclick: one click, the other 29 sampled" \
+  "rc == 0 and raw['render']['clicks'] == 1 and len([u for u in raw['unexplored'] if u['why'] == 'sampled']) == 29 and t('Opened') is not None" --click-depth 1
 probe toolbar "two different toolbar buttons are both clicked, none sampled (must remain allowed)" \
   "rc == 0 and raw['render']['clicks'] == 2 and 'sampled' not in whys" --click-depth 1
 # Deliberate: the card is still the one candidate; the spans left out under it are clicked like
@@ -963,6 +1253,32 @@ probe toolbar "two different toolbar buttons are both clicked, none sampled (mus
 # siblings of one owner).
 probe nested-card "nested pointer spans in a card: the card is the candidate, its spans are clicked as fallbacks" \
   "rc == 0 and raw['render']['clicks'] == 3 and t('Selected 1') is not None and 'unsupported' not in whys" --click-depth 1
+probe react-span-button "spans in React buttons that reach exactly their owner's state: one span clicked, the others sampled (7 clicks, not 12)" \
+  "rc == 0 and raw['render']['clicks'] == 7 and len([u for u in raw['unexplored'] if u['why'] == 'sampled-span']) == 5 and 'depth' not in whys and t('Opened 5') is not None" --click-depth 1
+python3 -I "$here/units.py" "$work/react-span-button.json" --out "$work/react-span-button.units.json" >/dev/null 2>&1; rc=$?
+check "react-span-button at depth 1 is complete (the sampled spans carry no depth row of their own)" chk units "rc == 0 and cov['complete']" "$work/react-span-button.units.json" "$rc"
+probe carousel-next "a Next button on a delegated handler: its second press is clicked, Step 3 is reached" \
+  "rc == 0 and t('Step 3: Invite your team') is not None"
+probe react-carousel "a React Next button (no-op onclick): its second press is clicked, Step 3 is reached" \
+  "rc == 0 and t('Step 3: Invite your team') is not None"
+probe carousel-own "a Next button with its own listener is clicked in every state (must remain allowed)" \
+  "rc == 0 and t('Step 3: Invite your team') is not None"
+probe select-bar "a Select button that hides itself while a bar with Done appears: the mode's Bulk selection is reached" \
+  "rc == 0 and t('Bulk selection: 1 orders') is not None"
+probe bulkbar-pressed "an aria-pressed flip while the toolbar header changes role: the mode's Bulk selection is reached" \
+  "rc == 0 and t('Bulk selection: 1 orders') is not None"
+probe bulkbar-same "the same page with the toolbar unchanged (must remain allowed)" \
+  "rc == 0 and t('Bulk selection: 1 orders') is not None"
+probe filter-chip "a delegated handler removes the filter only on the x span: it is clicked, the closed orders are seen" \
+  "rc == 0 and t('Order 3 (closed)') is not None"
+probe icon-tabs-new "class-only tabs, a nameless icon button revealed by the second tab: the purge confirmation is reached" \
+  "rc == 0 and t('Delete every supplier for good?') is not None"
+probe icon-tabs "class-only tabs with the same structure in both panels: the purge confirmation is reached" \
+  "rc == 0 and t('Delete every supplier for good?') is not None"
+probe icon-tabs-shift "class-only tabs where the purge button shifts position (must remain allowed)" \
+  "rc == 0 and t('Delete every supplier for good?') is not None"
+probe details-mode "a details as the mode: Voir selects while Bulk edit is open, Bulk selection is reached" \
+  "rc == 0 and t('Bulk selection: 1 orders') is not None"
 probe react-props "where React props are present, only the node whose props hold a click handler is a candidate" \
   "rc == 0 and raw['render']['clicks'] == 1 and t('Picked 3') is not None" --click-depth 1
 
@@ -1011,6 +1327,11 @@ probe lo-ul "rows left out under a list handler that branch on what they show (A
   "rc == 0 and t('Restore report 1 to which folder?') is not None and 'sampled' not in whys" --click-depth 1
 probe lo-cross-ul "an action that appears only after another click is reached" \
   "rc == 0 and t('Delete client 1 for good?') is not None"
+# Twelve rows behind an aria-pressed mode switch spend the whole default budget: honest, never a false complete.
+probe mode-late12 "twelve rows behind an aria-pressed mode switch spend the default budget: budget rows, never a false complete" \
+  "rc == 0 and raw['render']['clicks'] == 150 and 'budget' in whys"
+python3 -I "$here/units.py" "$work/mode-late12.json" --out "$work/mode-late12.units.json" >/dev/null 2>&1; rc=$?
+[ "$rc" = 3 ] && ok "mode-late12 with a spent budget is incomplete (exit 3)" || bad "mode-late12 units exit $rc"
 probe mode-ul "a delegated control is clicked again in a new state: the select mode's Bulk selection is reached" \
   "rc == 0 and t('Bulk selection: 1 orders') is not None"
 probe rows-voir "identical twins at the default depth: no twin is unsupported just because its class's effect already holds" \
@@ -1046,11 +1367,11 @@ probe design-fw "the same list at depth 1 with a budget of 300 completes" \
   "rc == 0 and 'budget' not in whys and raw['render']['clicks'] < 300" --click-depth 1 --max-clicks 300 --timeout 1200
 python3 -I "$here/units.py" "$work/design-fw.json" --out "$work/design-fw.units.json" >/dev/null 2>&1; rc=$?
 [ "$rc" = 0 ] && ok "design-fw at depth 1 is complete (exit 0)" || bad "design-fw depth 1 units exit $rc"
-probe nested-card-rows "ten nested cards at the default depth spend the budget: budget rows, never a false complete" \
+probe nested-card-rows "thirty nested cards at the default depth spend the budget: budget rows, never a false complete" \
   "rc == 0 and raw['render']['clicks'] == 150 and 'budget' in whys"
 python3 -I "$here/units.py" "$work/nested-card-rows.json" --out "$work/nested-card-rows.units.json" >/dev/null 2>&1; rc=$?
 [ "$rc" = 3 ] && ok "nested-card-rows at the default depth is incomplete (exit 3)" || bad "nested-card-rows units exit $rc"
-probe nested-card-rows "ten nested cards at depth 1 stay complete (must remain allowed)" \
+probe nested-card-rows "thirty nested cards at depth 1 stay complete (must remain allowed)" \
   "rc == 0 and 'budget' not in whys and 'unsupported' not in whys" --click-depth 1
 python3 -I "$here/units.py" "$work/nested-card.json" --out "$work/nested-card.units.json" >/dev/null 2>&1; rc=$?
 check "left-out spans are not promoted to control units" chk units "len([x for x in units if x['kind'] == 'control']) == 1 and not any(x['evidence']['nodes'] in ([5], [6]) for x in units if x['kind'] == 'control')" "$work/nested-card.units.json" "$rc"

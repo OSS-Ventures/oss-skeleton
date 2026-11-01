@@ -145,6 +145,17 @@
     return d !== undefined && typeof d.value === "function";
   });
 
+  // A `clicker` is an element with its own click listener. React sets a no-op `onclick`
+  // (`d.onclick = kd`) on every element whose props carry onClick, so an `onclick` on such an element
+  // says nothing: it is a clicker only for a real `click` listener, or an `onclick` on an element whose
+  // React props hold no click handler. Residual: a page that sets its own `el.onclick` on an element
+  // that also carries React onClick props is read as a React control (sampled).
+  const isClicker = (el) => {
+    const types = listenerTypes(el);
+    if (types && types.has("click")) return true;
+    return typeof el.onclick === "function" && !hasReactClick(reactProps(el));
+  };
+
   const assignDelegation = (nodes) => {
     // Where React's props are present a candidate is a node whose props hold a click handler;
     // otherwise what looks clickable, and only the topmost of a run of pointer-cursor
@@ -232,7 +243,7 @@
         parent, loc, tag: el.localName, own_text: ownText(el), visible,
         interactive: isInteractive(el), state: stateOf(el),
         bbox: [rect.x + scrollX, rect.y + scrollY, rect.width, rect.height].map(Math.round),
-        kind: visible ? controlKind(el) : null, clicker: visible && hasClickHandler(el) && !isRoot(el) && !isFrameworkRoot(el),
+        kind: visible ? controlKind(el) : null, clicker: visible && isClicker(el) && !isRoot(el) && !isFrameworkRoot(el),
         fwclick: isFrameworkRoot(el) && Boolean(listenerTypes(el).has("click")),
         pointer: visible && getComputedStyle(el).cursor === "pointer", hint: false,
         rp: reactProps(el) !== null, rc: hasReactClick(reactProps(el)),
