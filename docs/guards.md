@@ -563,7 +563,7 @@ says what counts as present). Settings outside the repository —
 `.claude/settings.local.json`, user and managed settings — are beyond that
 check.
 
-The two shell hooks **fail open** when `jq` is missing. Every tokenised Bash
+The two shell hooks **fail open** when `jq` is missing; `dangerous-actions-blocker.sh` fails **closed** (exit 2, a fixed message) when `jq` is present but its call fails (it cannot parse its input or cannot run), as with a lone high surrogate escape (`\ud800`), which jq refuses. Every tokenised Bash
 check in the blocker additionally needs `python3` and fails open without it,
 `rm -rf /` included, printing a `systemMessage` so the failure is visible rather
 than silent. The two substring lists — the SQL patterns and the fork bomb — keep

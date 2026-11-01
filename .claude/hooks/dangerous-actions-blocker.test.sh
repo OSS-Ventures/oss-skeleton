@@ -966,5 +966,37 @@ unset WRITE_HOME
 WRITE_PROJECT="$SAVED_PROJECT"
 rm -rf "$GL"
 
+# --- input jq cannot read: fail closed (#262) -------------------------------
+# raw <want> <label> <raw stdin>: the input is fed as written, no jq in between.
+raw_case() {
+    local want="$1" label="$2" input="$3" out rc got
+    out=$(printf '%s' "$input" | CLAUDE_PROJECT_DIR="$WRITE_PROJECT" bash "$HOOK" 2>&1)
+    rc=$?
+    if [ "$rc" -eq 2 ]; then got="block"; else got="allow"; fi
+    if [ "$got" = "$want" ] && { [ "$got" = allow ] || ! grep -q 'ud800\|rm -rf' <<<"$out"; }; then
+        echo "  ok   $want: $label"
+        PASS=$((PASS + 1))
+    else
+        echo "  FAIL want $want, got $got: $label"
+        echo "       ${out:0:130}"
+        FAIL=$((FAIL + 1))
+    fi
+}
+LONE_HIGH='\ud800'
+LONE_LOW='\udc00'
+raw_case block "destructive Bash with a lone high surrogate" \
+    '{"tool_name":"Bash","tool_input":{"command":"rm -rf / # '"$LONE_HIGH"'"}}'
+raw_case block "Write of .env with a lone high surrogate in its content" \
+    '{"tool_name":"Write","tool_input":{"file_path":"'"$WRITE_PROJECT"'/.env","content":"'"$LONE_HIGH"'"}}'
+raw_case block "garbage non-JSON input" 'not json {'
+raw_case allow "ordinary Bash call" '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+raw_case allow "ordinary Write" \
+    '{"tool_name":"Write","tool_input":{"file_path":"'"$WRITE_PROJECT"'/x.txt","content":"hi"}}'
+raw_case allow "lone LOW surrogate, which jq reads" \
+    '{"tool_name":"Bash","tool_input":{"command":"ls # '"$LONE_LOW"'"}}'
+raw_case allow "empty input (jq reads nothing, no tool)" ''
+raw_case block "destructive Bash with a lone low surrogate still blocked" \
+    '{"tool_name":"Bash","tool_input":{"command":"rm -rf / # '"$LONE_LOW"'"}}'
+
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
