@@ -290,7 +290,7 @@ matches one; a push, another base, a protected path (`.github/`, `.skeleton/`,
 decision step cannot prove runs the gate.
 A fourth, `cache`, empty by default, restores toolchain caches (home cache
 directories only, a closed key grammar) in that job on every run, and saves
-them only on a push to `main` after that job's run passed (with shards, each
+them only on a run of `main` (a push to `main` and, with `skip_tested_tree`, its nightly run) after that job's run passed (with shards, each
 leg's own, whatever the other legs do): a pull request's run reaches no save,
 and one that edits `gate.yml` to save writes only its own merge ref
 (`docs/sync.md` § Restoring a toolchain cache in the gate).
@@ -389,6 +389,42 @@ vitest and Go, whose test files map to their package directories). The job:
 **`make all` does not live in a Git hook.** The hooks stay fast and mechanical;
 the gate is a discipline the pipeline states. The oss-skeleton decision history (OSS-Ventures/oss-skeleton,
 docs/decisions.md) has the reasoning behind this section's rules.
+
+### TypeScript defaults for a new project
+
+The `Makefile`'s `lint` and `types` hints name Oxlint and TypeScript 7's native
+`tsc`. They are a new project's day-one choice, while they cost no migration.
+
+- **The figures are not measured here.** They are Owen Gretzinger's (Boardy),
+  "How I made our CI 20x faster": lint about 2 min with ESLint against 5 s with
+  Oxlint, a cold typecheck on one server 70 s with `tsc` against 13 s with
+  TypeScript 7. A project measures its own with `time make lint` and
+  `time make types`, before and after.
+- **TypeScript 7.0** (stable since July 2026:
+  https://infoq.com/news/2026/08/typescript-7-released/,
+  https://www.theregister.com/devops/speedier-type-checks-in-typescript-70-as-first-stable-go-release-ships/5268828)
+  makes the Go compiler the default `tsc`, installed as `typescript@7`;
+  `typescript@next` is the nightly channel (per InfoQ). 7.0 ships without a
+  stable programmatic API, so typescript-eslint, which loads the `typescript`
+  package's API, and the Vue, Svelte, Astro, MDX and Angular template tooling
+  stay on TypeScript 6 until 7.1. A project that keeps ESLint beside
+  `typescript@7` installs `@typescript/typescript6`, a `tsc6` binary that
+  re-exports the 6.0 API through npm aliases, for them (InfoQ).
+- **Oxlint 1.0** is stable since June 2025
+  (https://voidzero.dev/posts/announcing-oxlint-1-stable). `@oxlint/migrate`
+  converts an ESLint flat config; `eslint-plugin-oxlint` turns off ESLint's
+  overlapping rules while both run; type-aware rules such as
+  `no-floating-promises` need `--type-aware` and `oxlint-tsgolint`, labelled a preview in August 2025;
+  the current page no longer labels it
+  (https://oxc.rs/blog/2025-08-17-oxlint-type-aware).
+- **ESLint stays where it also formats**: Oxfmt, the formatter, is in beta
+  (https://oxc.rs/blog/2026-02-24-oxfmt-beta).
+- **Existing projects are not migrated.** A sync shows the two changed comment
+  lines as a hand diff (`docs/sync.md` § The bounds), with nothing to apply.
+- **With the maestro module on**, a project that adopts Oxlint adds
+  `.oxlintrc.json`, `.oxlintrc.jsonc`, `oxlint.config.ts` and
+  `oxlint.config.mts`, and any other config name its Oxlint version discovers,
+  to `.maestro.yml`'s `deny_paths`, beside the `eslint.config.*` names.
 
 ## TDD
 
