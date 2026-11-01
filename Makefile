@@ -61,14 +61,14 @@ PARALLEL = harness-linux lint types coverage iac
 ## lint: style and static checks
 lint:
 # Python: ruff check .
-# TypeScript: pnpm exec eslint .   (make does not put node_modules/.bin on PATH)
+# TypeScript: pnpm exec oxlint .   (a new project's default; ESLint where it also formats: docs/pipeline.md § TypeScript defaults for a new project. make does not put node_modules/.bin on PATH)
 # Go: go vet ./...
 	$(call todo,<lint cmd>)
 
 ## types: type checking
 types:
 # Python: mypy .
-# TypeScript: pnpm exec tsc --noEmit
+# TypeScript: pnpm exec tsc --noEmit   (TypeScript 7's native tsc, pnpm add -D typescript@7; typescript-eslint, Vue, Svelte, Astro, MDX and Angular templates stay on TypeScript 6 until 7.1: docs/pipeline.md § TypeScript defaults for a new project)
 # Go: go build ./...
 	$(call todo,<typecheck cmd>)
 

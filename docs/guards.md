@@ -42,7 +42,7 @@ Required, and it must be configured rather than merely switched on:
   listed glob, never on a push, another base, a protected path or a path
   outside printable ASCII (`docs/sync.md` § Skipping `make all` on listed
   paths). `gate.cache` changes no check: `make all` restores its caches and
-  only a push to `main` saves them, a guard `workflows.test.sh` holds by
+  only a run of `main` saves them (a push, and with `skip_tested_tree` the nightly run), a guard `workflows.test.sh` holds by
   comparing every cache step whole (`docs/sync.md` § Restoring a toolchain
   cache in the gate);
 - **`gate decision` and `tested tree` are never required checks.** They exist
