@@ -89,11 +89,11 @@ described in its own rows below the profiles.
 | `gate.cancel_superseded_pr_runs` | boolean | no, default `false` | `gate.yml`'s workflow-level `concurrency` | a newer push to a pull request cancels the run it supersedes; a push to `main` is never queued, replaced or cancelled |
 | `gate.skip_draft_gate` | boolean | no, default `false` | `pull_request.types`, the job-level `if` of the `make all` job (each `gate-shard` leg) and of the `harness`, `action pins` and `flake check` jobs, and the header's sentence on what runs on a draft | a draft pull request skips `make all`, `make harness`, `action pins` and `flake check` together, and marking it ready for review runs all four |
 | `gate.skip_paths` | list of globs | no, default `[]` | the `make all` job's checkout depth, its decision step, and the condition on its toolchain and final steps | a pull request whose every changed file matches a glob skips `make all`; at most `MAX_SKIP_PATHS`, each anchored and naming no protected path: § Skipping `make all` on listed paths |
-| `gate.cache` | list of objects | no, default `[]` | one `actions/cache/restore` step per entry after the `make all` job's readiness step, one `actions/cache/save` step per entry after its final run | at most `MAX_CACHE_ENTRIES`; each exactly `name`, `paths` and `key`. Restored on every run, saved by a push to `main` alone: § Restoring a toolchain cache in the gate |
+| `gate.cache` | list of objects | no, default `[]` | one `actions/cache/restore` step per entry after the `make all` job's readiness step, one `actions/cache/save` step per entry after its final run | at most `MAX_CACHE_ENTRIES`; each exactly `name`, `paths` and `key`. Restored on every run, saved by a run of `main` alone (a push to `main` and, with `gate.skip_tested_tree`, its nightly run): § Restoring a toolchain cache in the gate |
 | `gate.cache[].name` | string | yes | the steps' names | matches `CACHE_NAME_RE` (`[a-z0-9][a-z0-9-]{0,29}`), unique among the entries |
 | `gate.cache[].paths` | list of strings | yes | the steps' `path` | at least one, each exactly one of `CACHE_DIRS`, home cache directories only; no path in two places, within an entry or across them |
 | `gate.cache[].key` | string | yes | the steps' `key` and `restore-keys` | the prefix: literal `[A-Za-z0-9._-]`, opening with a letter or digit, and the tokens `{os}`, `{shard}` (only with `shards`) and `{hash:<glob>}`; at most `MAX_CACHE_KEY_LENGTH` characters and `MAX_KEY_HASHES` hashes, and at most `MAX_EXPANDED_KEY_LENGTH` (512, what `actions/cache` accepts) once expanded at its worst, run id included; unique among the entries |
-| `gate.skip_tested_tree` | boolean | no, default `false` | the `gate decision` job's push half, the `tested tree` job, a `schedule` trigger, and the `always()` condition of the `make harness`, `make all` and `action pins` jobs | a push to the default branch whose tree a pull request run already tested in full, or whose head an App check already proved, skips those jobs; the repository variable `SKELETON_SKIP_TESTED_TREE` says whether it skips at all, and is empty (shadow) until set by hand: § Skipping a tree already tested on main |
+| `gate.skip_tested_tree` | boolean | no, default `false` | the `gate decision` job's push half, the `tested tree` job, a `schedule` trigger, and the `always()` condition of the `make harness`, `make all` and `action pins` jobs | a push to the default branch whose tree a pull request run already tested in full, or whose head an App check already proved, skips those jobs, and the nightly run then also saves `gate.cache`; the repository variable `SKELETON_SKIP_TESTED_TREE` says whether it skips at all, and is empty (shadow) until set by hand: § Skipping a tree already tested on main |
 | `gate.skip_make_all_job` | boolean | no, default `false` | the `make all` job (the `gate` job, or each `gate-shard` leg) as `if: ${{ false }}` | the job stays and reports `skipped`, which a required check reads as passing, for a project that runs `make all` outside GitHub Actions. Refused beside `shards`, a non-empty `gate.skip_paths` and a non-empty `gate.cache`: § Jobs a project does not run in CI |
 | `gate.skip_flake_check_job` | boolean | no, default `false` | nothing: the `flake check` job is omitted | the job is not rendered at all, as it is never a required check: § Jobs a project does not run in CI |
 | `gate.small_runs_on` | string | no, default absent | `runs-on:` of the `gate decision`, `action pins`, `tested tree` and (with `shards`) aggregator jobs, and a `timeout-minutes` of 10 on the last two (`gate.timeouts.action_pins` replaces the 10 for `action pins`) | exactly `ubuntu-slim`, which `runs_on` never accepts: GitHub's one-CPU runner at about a third of the price per minute, for jobs of about a minute that need only bash, git, gh, jq and python3. `make harness` (it runs `harness-linux`, which needs Docker), the `make all` job and `flake check` stay on `runs_on`. **Experimental:** the image, its 15-minute limit and its unprivileged container are read from GitHub's documentation, and the first run of a project that sets it is the one to watch. `close-done-issues.yml` is not rendered and stays on `ubuntu-latest` |
@@ -735,7 +735,8 @@ of its own.
 A gate that downloads its modules and rebuilds its compiler cache on every run
 pays for both each time. `gate.cache` lets the `make all` job (each
 `gate-shard` leg) restore a cache on every run, pull requests included, while
-only a push to `main` ever writes one:
+only a run of `main` ever writes one, a push to `main` and, with
+`gate.skip_tested_tree`, the nightly run of the default branch:
 
 ```json
 "gate": {"cache": [
@@ -781,12 +782,18 @@ other cache step anywhere in `gate.yml`.
 so every save is a new one, `<prefix>-<run id>`. A restore asks for that exact
 key, which no earlier run saved, then falls back to `restore-keys`, the prefix
 and `-`, which GitHub answers with the newest entry whose key starts with it.
-Each run therefore restores what the latest green push to `main` saved under
+Each run therefore restores what the latest green run of `main` saved under
 the same prefix; there is no date token, the run id is what refreshes the
 cache. Put the lockfile's hash in the prefix (`{hash:…}`) and a dependency
 change misses and runs cold until `main` saves the new one; leave it out and
 the newest cache restores whatever changed, and the tool fetches the
 difference. A miss never fails the job: there is no `fail-on-cache-miss`.
+
+With `gate.skip_tested_tree` the save's condition ends in
+`github.event_name != 'pull_request'` instead: a push to `main` and the nightly
+`schedule` run of the default branch save, the latter only when its `make all`
+job runs (a skipped job saves nothing, and in shadow the nightly skips it). Both
+execute `main`'s code, so the trust boundary is unchanged.
 
 **The key is computed once, by the restore.** The save takes it from the
 restore's `cache-primary-key` output, through the restore's `id`
@@ -848,10 +855,12 @@ across every entry.
 - They run under the job's condition, the readiness and, with `skip_paths`,
   the decision's: an unfilled or skipped gate restores nothing.
 - The saves are the job's last steps, after `make all` (`make gate-shard`),
-  under that condition and `github.event_name == 'push'`. An `if` naming no
-  status function is `success() &&` it, so a job whose own run failed or was
-  cancelled saves nothing; `gate.yml` takes a push on `main` alone, and the
-  `skip_paths` decision never skips a push.
+  under that condition and `github.event_name == 'push'`, or, with
+  `gate.skip_tested_tree`, `github.event_name != 'pull_request'`. An `if` naming
+  no status function is `success() &&` it, so a job whose own run failed or was
+  cancelled saves nothing; `gate.yml` takes a push on `main` and, with
+  `skip_tested_tree`, the nightly run of the default branch, and the
+  `skip_paths` decision never skips either.
 - **With `shards`, a leg saves after this leg's run passed, not the whole
   gate's.** The matrix runs `fail-fast: false`, and each leg's `success()` is
   its own: a leg that passed saves although another leg, and with it the
@@ -868,7 +877,8 @@ across every entry.
 
 **The threat model.**
 
-- **Only a push to `main` saves, and that is the boundary.** The path list is
+- **Only a run of `main` saves (a push to `main`, the nightly run with
+  `skip_tested_tree`), and that is the boundary.** The path list is
   not: `~/.gradle/wrapper` holds the Gradle distribution a build runs and
   `~/.cache/go-build` compiled objects linked into the test binaries, so a
   cache is exactly as trusted as the run that wrote it. A pull request's run
@@ -878,14 +888,14 @@ across every entry.
   run executes its own copy, so it can save; GitHub scopes that save to
   `refs/pull/<n>/merge`, which only that pull request's own later runs
   restore, never `main` nor a sibling branch.
-- **What a run restores from.** A push run restores from its own branch, here
-  `main`. A `pull_request` run restores from its own merge ref, from its base
+- **What a run restores from.** A push or nightly run restores from its own
+  branch, here `main`. A `pull_request` run restores from its own merge ref, from its base
   branch and from the default branch; `gate.yml` takes pull requests into any base, but saves on
-  a push to `main` alone, so a base branch other than `main` holds nothing
+  a run of `main` alone, so a base branch other than `main` holds nothing
   this workflow wrote: its scope is empty here, unless another workflow saves
   there under the same prefix.
-- **A poisoned `main` cache needs code already on `main`.** Only a push to
-  `main`, after that job's (or leg's) run passed, saves, and what it saves is
+- **A poisoned `main` cache needs code already on `main`.** Only a run of
+  `main` (a push, or the nightly run), after that job's (or leg's) run passed, saves, and what it saves is
   what merged, reviewed code produced.
 - **Nothing is restored into the workspace**: every path is a home cache
   directory, so a restore cannot plant a file the checkout holds (a
@@ -900,7 +910,7 @@ trusted run, and that pull request's tests can read it, as they can read
 anything on the runner. No secret lives there; a project whose toolchain writes
 a credential into one of these directories must not list it.
 
-**What it costs**: every push to `main` uploads each entry anew, and the
+**What it costs**: every saving run, the nightly included, uploads each entry anew, and the
 repository's cache store is bounded (10 GB by default, entries unused for 7
 days evicted, least recently used first), so a large build cache saved per leg
 and per push can evict its own entries; key per shard only where the legs
@@ -911,7 +921,84 @@ job's cache access further, is not rendered.
 <key>` on a hit and `Cache not found for input keys: …` on a miss; a save
 step's log names the key it saved. Compare the job's duration, and the install
 steps' own (`go mod download`, `npm ci`), on runs before and after the first
-push to `main` that saves; a cache whose hit saves nothing is one to remove.
+run of `main` that saves; a cache whose hit saves nothing is one to remove.
+
+#### Ready-to-copy entries per toolchain
+
+Six toolchains have an entry to paste into `gate.cache`, each the object the
+section's example shows. `.github/scripts/gate-cache-models.test.sh` reads
+these blocks from this file and runs each through the renderer's own
+validation, so an entry the renderer would refuse is red in `make harness`.
+
+```json gate-cache-model
+{"name": "go", "paths": ["~/go/pkg/mod", "~/.cache/go-build"], "key": "go-{os}-{hash:**/go.sum}"}
+```
+
+```json gate-cache-model
+{"name": "golangci-lint", "paths": ["~/.cache/golangci-lint"], "key": "golangci-lint-{os}-{hash:**/go.sum}"}
+```
+
+```json gate-cache-model
+{"name": "npm", "paths": ["~/.npm"], "key": "npm-{os}-{hash:**/package-lock.json}"}
+```
+
+```json gate-cache-model
+{"name": "pnpm", "paths": ["~/.local/share/pnpm/store"], "key": "pnpm-{os}-{hash:**/pnpm-lock.yaml}"}
+```
+
+```json gate-cache-model
+{"name": "uv", "paths": ["~/.cache/uv"], "key": "uv-{os}-{hash:**/uv.lock}"}
+```
+
+```json gate-cache-model
+{"name": "cargo", "paths": ["~/.cargo/registry", "~/.cargo/git"], "key": "cargo-{os}-{hash:**/Cargo.lock}"}
+```
+
+The command in the table prints the directory the tool uses on the runner
+(`~` read as `$HOME`). It must be the entry's path or a directory inside it (a
+versioned subdirectory counts); for cargo it is the parent of both paths, and
+the entry fits when that is the printed directory.
+
+| Entry | Command | Prints, when the entry fits |
+|---|---|---|
+| go | `go env GOMODCACHE GOCACHE` | `$HOME/go/pkg/mod` and `$HOME/.cache/go-build` |
+| golangci-lint | `golangci-lint cache status` | `Dir: $HOME/.cache/golangci-lint` |
+| npm | `npm config get cache` | `$HOME/.npm` |
+| pnpm | `pnpm store path` | a path inside `$HOME/.local/share/pnpm/store`, such as its versioned `v10`; it moves with `PNPM_HOME`, `XDG_DATA_HOME` or an explicit `store-dir` |
+| uv | `uv cache dir` | `$HOME/.cache/uv` |
+| cargo | `echo "${CARGO_HOME:-$HOME/.cargo}"` | `$HOME/.cargo`, the parent of both paths |
+
+- Copy the entries the toolchain uses, at most `MAX_CACHE_ENTRIES`, any of them
+  together: no two share a name, a key or a path.
+- Another directory `CACHE_DIRS` admits (yarn, pip, Maven, Gradle) is written
+  by hand from the section's first example.
+- The suite proves an entry is admissible, not that the tool uses its
+  directory. When the command prints another directory, the entry restores and
+  saves a directory the tool never reads: at best nothing is cached, and once
+  it holds old contents every save uploads them again. The remedy: configure
+  the tool to use the entry's directory, or leave the entry out.
+- Every key hashes its lockfile. A dependency change restores nothing until the
+  next save by a run of `main`, and an entry never carries what an older
+  lockfile needed.
+- With shards, an entry as written is shared by every leg. Legs that build
+  different things insert `{shard}.` after `{os}-`
+  (`go-{os}-{shard}.{hash:**/go.sum}`).
+- `cargo` caches downloads, never `target/`: a workspace path, which the gate
+  never restores.
+- A job outside `gate.yml`, which may take pushes on any branch, gets the same
+  split by hand:
+  - `actions/cache/restore` on every run, pinned at `CACHE_ACTION_SHA` of
+    `.skeleton/render_cache.py`;
+  - `actions/cache/save` only under
+    `github.event_name == 'push' && github.ref == 'refs/heads/main'`, as the
+    job's last step, its `if` naming no status function (never `always()`), so
+    a failed run of `main` saves nothing;
+  - the save uses the key the restore computed, read from its
+    `cache-primary-key` output through the restore's `id`, never a second
+    `hashFiles` (the paragraph **The key is computed once, by the restore**,
+    above);
+  - a pull request's own save reaches only its merge ref (the paragraph **The
+    threat model**, above).
 
 ### Getting a `uses` SHA
 
@@ -1658,8 +1745,8 @@ case-folded (ASCII), so `a/X` and `a/x` are one path.
   known to cache by default unless the step turns it off. That last list
   (`CACHE_ON_BY_DEFAULT` in `.skeleton/render_cache.py`) is the defaults the renderer
   knows, a bound and not proof that no other action caches. The one exception
-  is the renderer's own: `gate.cache` restores on every run and saves on a push
-  to `main` alone, after that job's (with shards, that leg's) run passed
+  is the renderer's own: `gate.cache` restores on every run and saves on a run of
+  `main` alone (a push to `main`, and with `gate.skip_tested_tree` its nightly run), after that job's (with shards, that leg's) run passed
   (§ Restoring a toolchain cache in the gate).
 - **The `Makefile` and the seeded data stay the project's**, so a skeleton
   change to one arrives as a hand diff: the `PARALLEL` naming `harness-linux`
