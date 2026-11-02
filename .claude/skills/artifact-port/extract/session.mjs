@@ -27,15 +27,13 @@ const REQUIRED_TYPES = new Set(["script", "stylesheet"]);
 
 // Beyond `offline` and the route handler: WebRTC (STUN/TURN) opens its own sockets
 // and only these two close it. The artifact is served by the route handler, never
-// proxied, so it still loads. The last switch makes a GPU process that cannot sandbox
-// fatal: Chromium otherwise runs it unsandboxed with a warning, and the page's WebGL
-// reaches it (on Linux WebGL is then unavailable; macOS keeps it). Switches the launch
-// carries are this list alone: the sandbox test pins it exactly.
+// proxied, so it still loads. Switches the launch carries are this list alone: the sandbox
+// test pins it exactly. --gpu-sandbox-failures-fatal is deliberately absent (SKILL.md § The
+// extractor's own boundary): it cost about 3 s per Linux launch.
 export const EGRESS_ARGS = [
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
   "--proxy-server=socks5://127.0.0.1:9",
   "--proxy-bypass-list=<-loopback>",
-  "--gpu-sandbox-failures-fatal=yes",
 ];
 
 export const sha256 = (data) => createHash("sha256").update(data).digest("hex");

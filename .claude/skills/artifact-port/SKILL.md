@@ -323,25 +323,28 @@ runs only on linux/arm64 under Docker Desktop, never amd64 and never the ubuntu 
 | Process | macOS | Linux |
 | ------- | ----- | ----- |
 | renderer | sandboxed | sandboxed (`Seccomp: 2`) |
-| GPU | sandboxed | sandboxed only because the launch passes `--gpu-sandbox-failures-fatal=yes` (else Chromium runs it with no sandbox and a warning, `Seccomp: 0`); it then comes up at `Seccomp: 2` after three aborts of about 1.1 s each, so a Linux run takes about 2 to 4 s longer, and **WebGL is unavailable** |
+| GPU | sandboxed | **NOT sandboxed** (measured `Seccomp: 0` under `chromiumSandbox: true` on linux/arm64, Docker). The log warns `InitializeSandbox() called with multiple threads in process gpu-process` and Chromium continues unless `--gpu-sandbox-failures-fatal` is passed. This extractor does not pass it: it cost about 3 s per launch (three GPU processes abort before the fourth sandboxes) and broke the Linux CI browser job. Adding it is a measured trade: GPU sandboxed, WebGL unavailable, about 3 s slower per launch |
 | network service | unsandboxed (Chromium's default) | unsandboxed (Chromium's default); little is reachable, since every request is routed or aborted |
 | audio service (`new AudioContext()`, `enumerateDevices()`) | sandboxed | **unsandboxed** (`--service-sandbox-type=none`, `Seccomp: 0`); `--enable-features=AudioServiceSandbox` reportedly sandboxes it, but it is **not enabled here**: it is one more switch, and its interaction with Playwright's own `--enable-features` is unmeasured |
 | video capture service (`enumerateDevices()`, `getUserMedia({video:true})`) | **unsandboxed** | **unsandboxed**; no switch found |
 
-So "the sandbox" covers the renderer and the GPU process, nothing else: a page that
-reaches the network, audio or video capture service meets a process with no sandbox.
-**WebGL under Linux in the default mode**: `getContext("webgl")` is null (macOS keeps
-it). A page that asks for a WebGL context and gets none is recorded
+So "the sandbox" covers the renderer on Linux, and the renderer and GPU process on
+macOS, nothing else: a page that reaches the network, audio or video capture service
+meets a process with no sandbox, and **on Linux, page-reachable WebGL reaches an
+unsandboxed GPU process (ANGLE/SwiftShader)**. That is a named residual, like the
+network, audio (Linux) and video capture services: the human weighs it before running
+an untrusted artifact on Linux.
+**A page that asks for a WebGL context and gets none** (any host) is recorded
 (`render.webgl_unavailable`) and its result is **not complete** (exit 3, a coverage note):
-it may have rendered a fallback. Only the human may rerun it on macOS or with
-`--no-sandbox`, named in the report. The probe sees the top frame's `canvas` and
+it may have rendered a fallback. Only the human may rerun it on a host with WebGL or
+with `--no-sandbox`, named in the report. The probe sees the top frame's `canvas` and
 `OffscreenCanvas` `getContext` calls, not those of an iframe or a worker.
 
 **Named residual: the extractor checks no process state after launch.** On a Linux
 host without seccomp-BPF but with user namespaces (simulated only, never seen in the
-wild) the launch succeeds, the GPU process runs with no sandbox and the run reads
-green. The human decides before relying on the sandbox on an unusual kernel.
-**The Linux GPU check is manual**: `collect.test.sh` runs it only where docker and the
+wild) the launch succeeds, a process the host cannot sandbox may run with none (simulated
+only, not measured for the renderer) and the run reads green. The human decides before relying on the sandbox on an unusual kernel.
+**The Linux process-state check is manual**: `collect.test.sh` runs it only where docker and the
 `rv242-pw` image exist, so CI skips it (the skip line says "NOT verified in CI");
 never claim CI covers it.
 Under `--no-sandbox` a renderer exploit runs as the user, with every file and raw

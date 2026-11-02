@@ -198,20 +198,21 @@ same rules (it never sees code 4).
   `collect.mjs` and `artifact-extract`). By default Chromium launches with its sandbox
   (`chromiumSandbox: true`; Playwright otherwise adds `--no-sandbox`) and a host that
   cannot start it fails the launch (exit 4) instead of falling back. The sandbox covers
-  the renderer and the GPU process (`--gpu-sandbox-failures-fatal=yes`) and nothing else:
+  the renderer (and, on macOS, the GPU process) and nothing else:
   the network service (both platforms), the video capture service (both) and, on Linux,
-  the audio service run unsandboxed (SKILL.md § The extractor's own boundary lists every
-  process and its measured state). On Linux, WebGL is unavailable in the default mode
-  (measured on linux/arm64 under Docker Desktop only). The extractor checks no process
-  state after launch: a Linux host without seccomp-BPF but with user namespaces would run
-  green with an unsandboxed GPU process, a named residual. The opt-out runs
-  and blocks nothing; the key is its trace. A run without it has no key.
+  the audio service and the GPU process run unsandboxed (SKILL.md § The extractor's own
+  boundary lists every process and its measured state, and why the extractor does not pass
+  `--gpu-sandbox-failures-fatal`). On Linux, page-reachable WebGL therefore reaches an
+  unsandboxed GPU process, a named residual (measured on linux/arm64 under Docker Desktop
+  only). The extractor checks no process state after launch: a Linux host without
+  seccomp-BPF but with user namespaces would run green with processes the host cannot sandbox left unsandboxed (not measured for the
+  renderer), a named residual. The opt-out runs and blocks nothing; the key is its trace. A run without it has no key.
 - **`render.webgl_unavailable`** (optional, `true` only; refused otherwise). Set when a page
   asked `getContext` for `webgl`, `webgl2` or `experimental-webgl` (top frame, `canvas` or
-  `OffscreenCanvas`) and got `null`, on any page the run explored. The default Linux sandbox
-  leaves WebGL unavailable, and a page may then build a fallback DOM that differs from the one
-  a user sees. `units.py` adds a coverage note and never calls the result complete (exit 3):
-  rerun on macOS or with `--no-sandbox`, on the human's answer. A page that never asked
+  `OffscreenCanvas`) and got `null`, on any page the run explored. A page may then build a
+  fallback DOM that differs from the one a user sees. `units.py` adds a coverage note and
+  never calls the result complete (exit 3): rerun on a host with WebGL or with
+  `--no-sandbox`, on the human's answer. A page that never asked
   for WebGL has no key.
 - `render` may carry more evidence than the fields above (`dialogs`, `popups`,
   `downloads`, `determinism`, `dom_unchanged`, `clicks`): the

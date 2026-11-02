@@ -30,8 +30,8 @@ DEADLINE_NOTE = ("the click exploration was cut by the wall-clock deadline: the 
                  "machine speed and is not reproducible")
 SANDBOX_NOTE = ("Chromium ran without its sandbox (--no-sandbox): a renderer exploit would have run as the user, "
                 "so the egress controls of this run are not a boundary against a hostile page")
-WEBGL_NOTE = ("the page asked for a WebGL context and got none (WebGL is unavailable in the default Linux sandboxed mode): "
-              "it may have rendered a fallback; rerun on macOS or with --no-sandbox on the human's answer")
+WEBGL_NOTE = ("a page asked for WebGL and got none; it may have rendered a fallback: "
+              "rerun on a host with WebGL or with --no-sandbox on the human's answer")
 SAMPLED_NOTE = ("sampling: where the result is complete, it is complete only up to sampling: controls of one class "
                 "(same text, name and state) were not all clicked, only sampled; same-text controls with different "
                 "effects are not told apart")

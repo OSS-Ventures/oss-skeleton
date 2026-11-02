@@ -88,9 +88,8 @@ export function initScript({ seed, docUrl, timerHorizonMs, runtime }) {
     if (path !== null && alone && runtime.includes(path)) for (const n of fresh) runtimeNames.add(n);
   }, true);
 
-  // A page that asks for a WebGL context and gets none (the default Linux sandbox leaves WebGL
-  // unavailable) may build a fallback DOM: the count of such asks is read by the collector's
-  // `webgl` op. The wrappers only observe; the page gets the browser's own answer.
+  // A page that asks for a WebGL context and gets none (a host without WebGL) may build a
+  // fallback DOM: the count of such asks is read by the collector's `webgl` op. The wrappers only observe; the page gets the browser's own answer.
   const webgl = { asked: 0, failed: 0 };
   Object.defineProperty(window, Symbol.for("ap.webgl"), { value: webgl });
   const WEBGL_KINDS = new Set(["webgl", "webgl2", "experimental-webgl"]);

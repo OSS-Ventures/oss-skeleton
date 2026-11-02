@@ -1674,12 +1674,12 @@ keys = open(sys.argv[1]).read().splitlines()[0].split()
 sys.exit(0 if "PATH" in keys and "HOME" in keys and "ARTIFACT_TEST_SECRET" not in keys else 1)' "$work/env.log"
 # The launch args are EXACTLY the pinned list below, and EGRESS_ARGS (the one derivation) equals it:
 # any other switch (--no-sandbox=1, -no-sandbox, --renderer-cmd-prefix, --gpu-launcher,
-# --browser-subprocess-path) fails, and the GPU switch stays pinned.
+# --browser-subprocess-path) fails, and --gpu-sandbox-failures-fatal stays absent (a written limit).
 node --input-type=module -e 'const m = await import(process.argv[1]); console.log(JSON.stringify(m.EGRESS_ARGS));' "$here/session.mjs" >"$work/egress-args.json"
-check "default launch asks for the Chromium sandbox, its args and EGRESS_ARGS are exactly the pinned list, GPU sandbox failures fatal (exit 0)" python3 -I -c '
+check "default launch asks for the Chromium sandbox, its args and EGRESS_ARGS are exactly the pinned list (exit 0)" python3 -I -c '
 import json, sys
 pinned = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--proxy-server=socks5://127.0.0.1:9",
-          "--proxy-bypass-list=<-loopback>", "--gpu-sandbox-failures-fatal=yes"]
+          "--proxy-bypass-list=<-loopback>"]
 o = json.loads(open(sys.argv[1]).read().splitlines()[0])
 sys.exit(0 if sys.argv[2] == "0" and o.get("chromiumSandbox") is True and o.get("args") == pinned and json.load(open(sys.argv[3])) == pinned else 1)' "$work/launch.log" "$rc" "$work/egress-args.json"
 check "default render does not name a missing sandbox" chk expr "$work/sb-on.json" "'sandbox' not in raw['render']"
@@ -1747,9 +1747,9 @@ import sys
 err = open(sys.argv[2]).read()
 sys.exit(0 if sys.argv[1] == "4" and "GPU process isolation failure" in err and "Invalid file descriptor" not in err else 1)' "$rc" "$work/sb-pidfatal.err"
 
-# WebGL: the default Linux sandbox leaves it unavailable, so a page that asks and gets null may have
-# rendered a fallback. A stub playwright installs, before the collector's own init script, a getContext
-# that answers null (the Linux sandbox) or a fake context (a host with WebGL) for webgl kinds.
+# WebGL: a page that asks and gets null may have rendered a fallback. A stub playwright installs,
+# before the collector's own init script, a getContext that answers null (a host without WebGL) or a
+# fake context (a host with WebGL) for webgl kinds.
 mkglstub() { # mkglstub <dir> <null|fake>
   mkdir -p "$1/node_modules/playwright"
   echo '{"name":"playwright","version":"0.0.0-stub"}' >"$1/node_modules/playwright/package.json"
@@ -1803,12 +1803,12 @@ import json, sys
 raw = json.load(open(sys.argv[2]))
 sys.exit(0 if sys.argv[1] == "0" and "webgl_unavailable" not in raw["render"] else 1)' "$rc" "$work/gl-twod.json"
 
-# Linux GPU process: Chromium runs an unsandboxed GPU process with only a warning unless
-# --gpu-sandbox-failures-fatal is set. Measured in a container (image rv242-pw: Playwright, headless shell,
+# Linux processes: the launch does not pass --gpu-sandbox-failures-fatal (about 3 s per launch), so the GPU
+# process runs unsandboxed with a warning: its state is printed, never asserted as sandboxed. Measured in a container (image rv242-pw: Playwright, headless shell,
 # a non-root user); NOT verified in CI: the image is not built there, so the check is skipped (and not
 # counted) when docker or the image is absent, and SKILL.md calls it a manual check.
-# Seccomp mode 2 alone proves little (an outer filter sets it for every process), so each renderer and GPU
-# process must also carry more seccomp filters than the browser process itself.
+# Seccomp mode 2 alone proves little (an outer filter sets it for every process), so each renderer
+# must also carry more seccomp filters than the browser process itself.
 if command -v docker >/dev/null 2>&1 && docker image inspect rv242-pw:latest >/dev/null 2>&1; then
   mkdir -p "$work/gpu"
   cat >"$work/gpu/procs.mjs" <<'JS'
@@ -1836,7 +1836,7 @@ cp -r /root/.cache/ms-playwright /opt/pw-browsers && chown -R node:node /opt/pw-
 runuser -u node -- env HOME=/home/node PATH=/usr/local/bin:/usr/bin:/bin PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers node /s/procs.mjs 2>/dev/null | tail -1
 SH
   docker run --rm --security-opt seccomp=unconfined -v "$work/gpu:/s:ro" -v "$here:/x:ro" rv242-pw:latest bash /s/run.sh >"$work/gpu/out.json" 2>/dev/null
-  check "on Linux the default launch has a GPU process and a renderer, each seccomp-sandboxed with more filters than the browser process" python3 -I -c '
+  check "on Linux the default launch has a renderer at Seccomp 2 with more filters than the browser process (GPU process state printed, not asserted)" python3 -I -c '
 import json, sys
 try: o = json.loads(open(sys.argv[1]).read())
 except ValueError: sys.exit(1)
@@ -1844,10 +1844,10 @@ browser = o.get("browser", [])
 if not (o.get("renderer") and o.get("gpu-process") and len(browser) == 1):
     sys.exit(1)
 floor = browser[0]["filters"]
-sandboxed = o["renderer"] + o["gpu-process"]
-sys.exit(0 if all(p["seccomp"] == "2" and p["filters"] > floor for p in sandboxed) else 1)' "$work/gpu/out.json"
+print("GPU process state (informational, not asserted sandboxed):", o["gpu-process"], file=sys.stderr)
+sys.exit(0 if all(p["seccomp"] == "2" and p["filters"] > floor for p in o["renderer"]) else 1)' "$work/gpu/out.json"
 else
-  echo "skip the Linux GPU-sandbox check: NOT verified in CI (needs docker and the rv242-pw image)"
+  echo "skip the Linux renderer-sandbox check: NOT verified in CI (needs docker and the rv242-pw image)"
 fi
 
 # Both lots together: a template raw (JavaScript off, no WebGL probe installed) keeps render.mode and
