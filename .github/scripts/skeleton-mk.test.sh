@@ -1043,8 +1043,14 @@ printf '#!/bin/sh\nexit 3\n' > "$AP_DIR/bundle.test.sh"
 inner "$TMP/features" -s artifact-port-browser
 check "artifact-port on: a failing bundle intake suite fails the target, and the collect suite still ran" \
     '[ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -qx "ran-artifact-port-browser" <<<"$out"'
-check "bundle.test.sh without node fails loudly, never skips" \
-    'out=$(PATH=/nonexistent /bin/bash "$ROOT/.claude/skills/artifact-port/extract/bundle.test.sh" 2>&1); rc=$?; [ "$rc" = 1 ] && grep -q "node" <<<"$out"'
+# The suite is withheld when artifact-port is off in the project being checked: an
+# uncounted skip line then, the check wherever the file is on disk.
+if [ -f "$ROOT/.claude/skills/artifact-port/extract/bundle.test.sh" ]; then
+    check "bundle.test.sh without node fails loudly, never skips" \
+        'out=$(PATH=/nonexistent /bin/bash "$ROOT/.claude/skills/artifact-port/extract/bundle.test.sh" 2>&1); rc=$?; [ "$rc" = 1 ] && grep -q "node" <<<"$out"'
+else
+    echo "  skip bundle.test.sh without node fails loudly: artifact-port is off here, its suite is withheld"
+fi
 check "artifact-port-browser is a .PHONY target" 'grep -E "^\.PHONY:.* artifact-port-browser( |$)" "$ROOT/skeleton.mk" >/dev/null'
 check "make harness lists the extractor's units suite, so the module's off state drops it" \
     'grep -qF "\"bash .claude/skills/artifact-port/extract/units.test.sh\"" <<<"$SUITES_BLOCK"'
