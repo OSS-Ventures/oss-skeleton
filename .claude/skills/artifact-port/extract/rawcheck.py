@@ -39,14 +39,21 @@ def _is_bbox(v):
     return isinstance(v, list) and len(v) == 4 and all(_is_num(x) for x in v)
 
 
+def _is_attrs(v):
+    return isinstance(v, dict) and all(_is_str(k) and _is_str(x) for k, x in v.items())
+
+
 NODE_TYPES = {"i": _is_int, "parent": lambda v: v is None or _is_int(v), "tag": _is_str,
               "role": _is_str, "name": _is_str, "own_text": _is_str, "visible": _is_bool,
-              "interactive": _is_bool, "bbox": _is_bbox, "state_path": _list_of(_is_int)}
+              "interactive": _is_bool, "bbox": _is_bbox, "state_path": _list_of(_is_int),
+              "holes": _list_of(_is_str), "attrs": _is_attrs}
 REVEAL_TYPES = {"control": _is_int, "path": _list_of(_is_int), "revealed": _list_of(_is_int)}
 UNEXPLORED_TYPES = {"control": _is_int, "why": _is_str}
 
 
-OPTIONAL_FIELDS = {"bbox"}  # a node may carry no geometry
+# A node may carry no geometry, no template holes (`{{expr}}` read as data, never evaluated) and,
+# for a custom element, no attributes.
+OPTIONAL_FIELDS = {"bbox", "holes", "attrs"}
 
 
 def _check_fields(obj, types, where):
@@ -173,6 +180,8 @@ def check_render_seam(render, paths):
     if render.get("ready") is not True and render.get("ready") != "unknown":
         raise RawError('render.ready is not true or "unknown"')
     _check_settle(render)
+    if render["mode"] == "template" and render["ready"] is True:
+        raise RawError("render.mode is template but render.ready is true: a template page is never ready")
     _check_optional_lists(render)
     _check_readiness(render)
 
@@ -227,6 +236,9 @@ def check_body(raw):
             raise RawError(f"wrong type for {key}")
     for n in raw["nodes"]:
         _check_fields(n, NODE_TYPES, f"node {n.get('i') if isinstance(n, dict) else '?'}")
+        # One grammar for a hole: ready true is refused for a node hole as it is for the readiness count.
+        if raw["render"].get("ready") is True and n.get("holes"):
+            raise RawError(f"render.ready is true but node {n['i']} carries a template hole")
     ids = _check_parents(raw["nodes"])
     for r in raw["reveals"]:
         _check_fields(r, REVEAL_TYPES, "reveals entry")

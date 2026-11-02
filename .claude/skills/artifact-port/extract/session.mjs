@@ -74,6 +74,9 @@ export function createSession({ browser, opts, snapshot }) {
   // opts.offline is true unless a test driver turns it off to prove the route handler and
   // the launch flags hold on their own (there is no CLI flag).
   const { entryKey, files, runtime = [] } = snapshot;
+  // Template mode: JavaScript off, so no page script, clock, init script or settle exists; the page is the
+  // markup as served, loaded once and read.
+  const template = opts.template === true;
   const docUrl = `${ORIGIN}${entryKey}`;
   const rec = {
     blocked: new Set(), errors: new Set(), dialogs: [], popups: [], downloads: [],
@@ -158,20 +161,22 @@ export function createSession({ browser, opts, snapshot }) {
     const [width, height] = opts.viewport.split("x").map(Number);
     const context = await browser.newContext({
       viewport: { width, height }, offline: opts.offline !== false, serviceWorkers: "block", acceptDownloads: false,
-      permissions: [], locale: "en-US", timezoneId: "UTC", reducedMotion: "reduce",
+      permissions: [], locale: "en-US", timezoneId: "UTC", reducedMotion: "reduce", javaScriptEnabled: !template,
     });
     const page = await context.newPage();
     const state = { loading: true, early: [], navigatedAway: false, fatal: [] };
     // The page clock is frozen: it starts at a fixed instant and advances only by the counted steps
     // of the settle (and the frame waits), never with the machine's speed.
-    await context.clock.install({ time: new Date(FIXED_INSTANT) });
-    await context.clock.pauseAt(new Date(Date.parse(FIXED_INSTANT) + CLOCK_START_OFFSET_MS));
-    await context.addInitScript(initScript, { seed: RANDOM_SEED, docUrl, timerHorizonMs: TIMER_HORIZON_MS, runtime });
+    if (!template) {
+      await context.clock.install({ time: new Date(FIXED_INSTANT) });
+      await context.clock.pauseAt(new Date(Date.parse(FIXED_INSTANT) + CLOCK_START_OFFSET_MS));
+      await context.addInitScript(initScript, { seed: RANDOM_SEED, docUrl, timerHorizonMs: TIMER_HORIZON_MS, runtime });
+    }
     const isFirst = !firstPageOpened;
     firstPageOpened = true;
     await wire(context, page, state, isFirst);
-    const settler = createSettler({ context, page, deadlineMs: opts.settleDeadline });
-    const settle = () => settler.settle().then(noteSettle);
+    const settler = template ? null : createSettler({ context, page, deadlineMs: opts.settleDeadline });
+    const settle = () => (template ? Promise.resolve() : settler.settle().then(noteSettle));
     const close = () => context.close().catch(() => {});
     try {
       await page.goto(docUrl, { waitUntil: "load", timeout: opts.loadTimeout ?? DEFAULT_LOAD_TIMEOUT_MS });
@@ -191,6 +196,7 @@ export function createSession({ browser, opts, snapshot }) {
   // Let layout and the accessibility tree catch up with the last DOM change.
   // The page clock is paused, so its frames come from stepping it: two frames' worth.
   const frames = async (page) => {
+    if (template) return true;
     const waited = page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))");
     try {
       await withTimeout(page.clock.runFor(FRAME_STEP_MS), FRAME_WAIT_MS);

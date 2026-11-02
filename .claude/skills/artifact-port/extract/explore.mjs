@@ -18,6 +18,7 @@ export function createRegistry() {
     const record = {
       i: records.length, parent: parentI, tag: n.tag, role: n.role, name: n.name, own_text: n.own_text,
       visible: n.visible, interactive: n.interactive, bbox: n.bbox, state_path: [...path],
+      ...(n.ca ? { attrs: n.ca } : {}), ...(n.holes?.length ? { holes: n.holes } : {}),
     };
     records.push(record);
     return record.i;

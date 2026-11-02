@@ -527,6 +527,217 @@ check "ready unknown matches expected" diff "$FX/hand-unknown-ready.units.json" 
 jqe "ready unknown: render copied whole" "$TMP/unk.json" '.render.ready == "unknown" and .render.served == ["/artifact.html","/support.js"] and .source.bundle.entry == "/artifact.html"'
 expect_rc "template + unknown exits 3 too" 3 units "$FX/hand-template.raw.json" --out "$TMP/tpl.json"
 jqe "template mode is copied" "$TMP/tpl.json" '.render.mode == "template" and (.coverage.complete|not)'
+# (10c) template mode: holes are data, sc-if branches are units, nothing is ever complete
+# tnode <i> <parent> <tag> <own_text> <attrs json|null> <holes json> <visible> [accessible name]
+tnode() {
+  jq -nc --argjson i "$1" --argjson p "$2" --arg t "$3" --arg x "$4" --argjson a "$5" --argjson h "$6" --argjson v "$7" --arg n "${8:-}" \
+    '{i:$i,parent:$p,tag:$t,role:(if $t=="p" then "paragraph" else "" end),name:$n,own_text:$x,visible:$v,interactive:false,bbox:[0,($i*20),100,10],state_path:[]}
+     + (if $a != null then {attrs:$a} else {} end) + (if ($h|length) > 0 then {holes:$h} else {} end)'
+}
+TPL_NODES="[$(tnode 1 0 sc-if '' '{"test":"a=={{flag}}","init-board":"x"}' '["flag"]' true),$(tnode 2 1 p 'Hello {{who}}' null '["who"]' true),$(tnode 3 1 sc-if '' '{"test":"b"}' '[]' true),$(tnode 4 3 p Inner null '[]' true),$(tnode 5 0 dc-import '' '{"name":"Main","init-salle":"S","other":"x"}' '[]' false),$(tnode 6 0 sc-if '' '{"test":"a=={{flag}}","init-board":"y"}' '["flag"]' true),$(tnode 7 6 p 'Hello {{who}}' null '["who"]' true),$(tnode 8 0 p '{{only}}' null '["only"]' true),$(tnode 9 0 p Total null '[]' true),$(tnode 10 0 p Greeting null '["zzz"]' true 'Greeting {{zzz}}')]"
+TPL_EDIT='.render.mode = "template" | .render.ready = "unknown"'
+mini "$TMP/tpl-raw.json" "$TPL_NODES" "$TPL_EDIT"
+expect_rc "a template raw exits 3, never complete" 3 units "$TMP/tpl-raw.json" --out "$TMP/tpl2.json"
+tplj() { jq "$1" "$TMP/tpl2.json"; }
+E_BRANCH='[.units[]|select(.kind=="branch")|.id] == ["main/branch:a-x","main/branch:a-x/branch:b","main/branch:a-y"] and ([.units[]|select(.id=="main/branch:a-x/branch:b")][0].parent == "main/branch:a-x") and ([.units[]|select(.id=="main/branch:a-x/text:hello")][0].parent == "main/branch:a-x")'
+jqe "each sc-if is a branch unit, a nested one is a child, a branch holds its units" "$TMP/tpl2.json" "$E_BRANCH"
+E_COND='[.units[]|select(.id=="main/branch:a-x")][0].condition == {"tag":"sc-if","attrs":{"test":"a=={{flag}}","init-board":"x"}}'
+jqe "a branch carries its condition as tag and attributes, data as it was read" "$TMP/tpl2.json" "$E_COND"
+E_HOLES='([.units[]|select(.id=="main/branch:a-x/text:hello")][0].holes) == ["who"] and ([.units[]|select(.id=="main/branch:a-x")][0].holes) == ["flag"] and ([.units[]|select(.id=="main/text:paragraph")][0].holes) == ["only"]'
+jqe "holes are copied onto the unit that shows them" "$TMP/tpl2.json" "$E_HOLES"
+E_LABEL='([.units[]|(.id, .name)|select(contains("{{") or contains("only") or contains("zzz"))]|length) == 0 and ([.units[]|select(.id=="main/text:total")][0].name == "Total")'
+jqe "a hole is never a label or a slug, and a plain text still is" "$TMP/tpl2.json" "$E_LABEL"
+E_IDENT='([.units[]|select(.kind=="branch")|.fingerprint]|unique|length) == 3 and ([.units[]|select(.id=="main/branch:a-x" or .id=="main/branch:a-y")|.id]|length) == 2'
+jqe "boards sharing a condition and labels but not init-* are distinct units (fingerprint and id)" "$TMP/tpl2.json" "$E_IDENT"
+E_NEVER='(.coverage.complete|not) and ([.coverage.notes[]|select(test("not rendered by its runtime"))]|length) == 1'
+jqe "template coverage is never complete and the note says the runtime did not render the page" "$TMP/tpl2.json" "$E_NEVER"
+E_COUNT='.coverage.holes == 6'
+jqe "coverage.holes counts the holes of every node" "$TMP/tpl2.json" "$E_COUNT"
+E_IMPORT='([.coverage.notes[]|select(test("dc-import") and test("init-salle=\"S\"") and test("name=\"Main\"") and (test("other")|not))]|length) == 1'
+jqe "an unresolved dc-import is listed in the notes with its name and init-* only" "$TMP/tpl2.json" "$E_IMPORT"
+# must remain allowed: the same markup under a runtime render is not template (no branch, no import note, no holes count)
+mini "$TMP/tpl-render.raw" "$TPL_NODES" '.render.ready = "unknown"'
+expect_rc "the same nodes in render mode: units are written" 3 units "$TMP/tpl-render.raw" --out "$TMP/tpl-render.json"
+jqe "render mode has no branch unit, no coverage.holes and no import note" "$TMP/tpl-render.json" '([.units[].kind]|index("branch")|not) and (.coverage|has("holes")|not) and ([.coverage.notes[]|select(test("dc-import"))]|length) == 0'
+mini "$TMP/tpl-clean.raw" "[$(tnode 1 0 p Total null '[]' true)]" "$TPL_EDIT"
+expect_rc "a template with no hole and no import is still exit 3" 3 units "$TMP/tpl-clean.raw" --out "$TMP/tpl-clean.json"
+jqe "no hole, no import: coverage.holes is 0 and only the template note stands" "$TMP/tpl-clean.json" '.coverage.holes == 0 and (.coverage.notes|length) == 1'
+mini "$TMP/tpl-ids.raw" "$TPL_NODES" "$TPL_EDIT"
+units "$TMP/tpl-ids.raw" --out "$TMP/tpl-ids.json" 2>/dev/null
+check "a re-run is byte-identical" cmp -s "$TMP/tpl2.json" "$TMP/tpl-ids.json"
+# rawcheck: what a template raw file may claim, and the shape of holes and attrs
+refuses template-ready-true '.render.mode = "template" | .render.ready = true' template
+accepts template-ready-unknown-with-holes '.render.mode = "template" | .render.ready = "unknown" | .render.readiness = {"pages":1,"holes":3,"unresolved":2}'
+accepts render-ready-true '.render.mode = "render" | .render.ready = true'
+refuses holes-string '.nodes[0].holes = "x"' holes
+refuses holes-number-item '.nodes[0].holes = ["a", 1]' holes
+refuses holes-object '.nodes[0].holes = {"a":"b"}' holes
+accepts holes-strings '.render.ready = "unknown" | .nodes[0].holes = ["a", "b c"]'
+accepts holes-empty '.nodes[0].holes = []'
+refuses attrs-list '.nodes[0].attrs = ["a"]' attrs
+refuses attrs-number-value '.nodes[0].attrs = {"a": 1}' attrs
+accepts attrs-strings '.nodes[0].attrs = {"test": "x", "init-a": ""}'
+# (10d) review of the template lot: boxless branches, one grammar for a hole, labels, owners, ancestors' init-*
+# xnode <i> <parent> <tag> <role> <name> <own_text> <visible> <interactive> <attrs json|null> <holes json>
+xnode() {
+  jq -nc --argjson i "$1" --argjson p "$2" --arg t "$3" --arg r "$4" --arg n "$5" --arg x "$6" --argjson v "$7" --argjson ia "$8" --argjson a "$9" --argjson h "${10}" \
+    '{i:$i,parent:$p,tag:$t,role:$r,name:$n,own_text:$x,visible:$v,interactive:$ia,bbox:[0,($i*20),100,10],state_path:[]}
+     + (if $a != null then {attrs:$a} else {} end) + (if ($h|length) > 0 then {holes:$h} else {} end)'
+}
+# a branch with no box of its own (display: contents, only out-of-flow children, an empty inline) is still a branch
+BOX_NODES="[$(tnode 1 0 sc-if '' '{"test":"a"}' '[]' false),$(tnode 2 1 p 'Abs branch' null '[]' true),$(tnode 3 0 sc-if '' '{"class":"c","test":"b"}' '[]' false),$(tnode 4 3 p 'Contents branch' null '[]' true),$(tnode 5 0 sc-if '' '{"test":"d"}' '[]' true),$(tnode 6 5 p 'Normal branch' null '[]' true),$(tnode 7 0 p 'Static text' null '[]' true),$(tnode 8 0 dc-import '' '{"name":"M","init-a":"S\" init-b=\"forged"}' '[]' false)]"
+mini "$TMP/tpl-box.raw" "$BOX_NODES" "$TPL_EDIT"
+expect_rc "boxless branches: exit 3" 3 units "$TMP/tpl-box.raw" --out "$TMP/tpl-box.json"
+E_BOX='([.units[]|select(.kind=="branch")|.id]|sort) == ["main/branch:a","main/branch:b","main/branch:d"] and ([.units[]|select(.kind=="text")|{(.name):.parent}]|add) == {"Abs branch":"main/branch:a","Contents branch":"main/branch:b","Normal branch":"main/branch:d","Static text":"main"} and (.coverage.visible_nodes == (.coverage.assigned + ([.coverage.rolled_up[]]|add // 0) + (.coverage.unassigned|length)))'
+jqe "an sc-if with no box of its own is a branch like a visible one, and its content sits under it" "$TMP/tpl-box.json" "$E_BOX"
+E_FORGE='([.coverage.notes[]|select(contains("init-a=\"S\\\" init-b=\\\"forged\""))]|length) == 1 and ([.coverage.notes[]|select(contains(" init-b=\"forged\""))]|length) == 0'
+jqe "a dc-import value holding a quote cannot forge an attribute in its note" "$TMP/tpl-box.json" "$E_FORGE"
+# labels: the first source that is not only a hole, a hole ends at the first }}, no tail of a hole is a label
+LAB_NODES="[$(xnode 1 0 button button '{{t.close}}' Close true true null '["t.close"]'),$(tnode 2 0 p 'Cut {{unfinished' null '["unfinished"]' true),$(tnode 3 0 p 'Mixed {{a {{b}} c}} end {{{html}}}' null '["a {{b","{html"]' true),$(tnode 4 0 p '{{a {{b}} c}}' null '["a {{b"]' true),$(tnode 5 0 p 'Plain } brace' null '[]' true),$(tnode 6 0 sc-if '' '{"test":"t"}' '[]' true),$(xnode 7 6 div '' '' '' true false null '["tip"]'),$(xnode 8 6 input '' '' '' false false null '["id"]'),$(xnode 9 6 img img '' '' true false null '["x"]')]"
+mini "$TMP/tpl-lab.raw" "$LAB_NODES" "$TPL_EDIT"
+expect_rc "labels and owners: exit 3" 3 units "$TMP/tpl-lab.raw" --out "$TMP/tpl-lab.json"
+E_LAB='([.units[]|select(.id=="main/control:close")][0].name == "Close") and ([.units[]|select(.id=="main/text:cut")][0].name == "Cut") and ([.units[]|select(.id=="main/text:mixed-end")][0].name == "Mixed end") and ([.units[]|select(.id=="main/text:paragraph")][0].name == "") and ([.units[]|select(.id=="main/text:plain-brace")][0].name == "Plain } brace") and ([.units[]|(.id, .name)|select(contains("{{") or contains("c}}") or . == "}")]|length) == 0'
+jqe "a name takes the first source that is not only a hole, the slug agrees, a hole ends at its first }} and leaves no tail, a plain brace stays" "$TMP/tpl-lab.json" "$E_LAB"
+E_OWN='([.units[]|select(.id=="main/branch:t")][0].holes) == ["tip","id","x"] and ([.units[]|select(.id=="main/control:close")][0].holes) == ["t.close"] and ([.units[].holes // []|length]|add) == .coverage.holes and ([.coverage.notes[]|select(test("no unit owns"))]|length) == 0'
+jqe "the holes of a rolled-up, hidden or unassigned node go to the unit above it and the units add up to coverage.holes" "$TMP/tpl-lab.json" "$E_OWN"
+# a hole under no unit at all (the root is no unit) is named in a note
+mini "$TMP/tpl-unowned.raw" "[$(xnode 1 0 div '' '' '' true false null '["tip"]'),$(tnode 2 0 p Hi null '[]' true)]" "$TPL_EDIT | .nodes[0].tag = \"body\" | .nodes[0].role = \"\""
+expect_rc "a hole under no unit: exit 3" 3 units "$TMP/tpl-unowned.raw" --out "$TMP/tpl-unowned.json"
+E_UNOWNED='.coverage.holes == 1 and ([.units[].holes // []|length]|add // 0) == 0 and ([.coverage.notes[]|select(test("1 of the 1 holes are on nodes that no unit owns"))]|length) == 1'
+jqe "holes that no unit can carry are named in a note" "$TMP/tpl-unowned.json" "$E_UNOWNED"
+# two boards that differ only in an init-* of a wrapper that is no branch get two ids, never a ~2; own init-* wins; a branch under a branch stays plain
+ANC_NODES="[$(tnode 1 0 x-board '' '{"init-board":"a"}' '[]' true),$(tnode 2 1 sc-if '' '{"test":"t"}' '[]' true),$(tnode 3 2 p Same null '[]' true),$(tnode 4 0 x-board '' '{"init-board":"b"}' '[]' true),$(tnode 5 4 sc-if '' '{"test":"t"}' '[]' true),$(tnode 6 5 p Same null '[]' true),$(tnode 7 1 sc-if '' '{"test":"u","init-board":"c"}' '[]' true),$(tnode 8 7 p Other null '[]' true)]"
+mini "$TMP/tpl-anc.raw" "$ANC_NODES" "$TPL_EDIT"
+expect_rc "ancestor init-*: exit 3" 3 units "$TMP/tpl-anc.raw" --out "$TMP/tpl-anc.json"
+E_ANC_ID='([.units[]|select(.kind=="branch")|.id]|sort) == ["main/branch:t-a","main/branch:t-b","main/branch:u-c"] and .coverage.renumbered_ties == []'
+jqe "an init-* read from a wrapper is in the branch id, the branch's own init-* wins" "$TMP/tpl-anc.json" "$E_ANC_ID"
+E_ANC_FP='([.units[]|select(.id=="main/branch:t-a" or .id=="main/branch:t-b")|.fingerprint]|unique|length) == 2'
+jqe "the same two branches differ in fingerprint by their ancestor's init-*" "$TMP/tpl-anc.json" "$E_ANC_FP"
+# one grammar for a hole in a rendered page: it is not rendered, whatever render.ready says
+RH_NODES="[$(tnode 1 0 p 'Hello {{who}}' null '["who"]' true)]"
+mini "$TMP/rh-hole.raw" "$RH_NODES" '.render.ready = true'
+mini "$TMP/rh-clean.raw" "[$(tnode 1 0 p 'Hello world' null '[]' true)]" '.render.ready = true'
+render_complete() { # render_complete <dir of the Python> <raw>: what units.py decides when rawcheck is out of the way
+  python3 -I - "$1" "$2" <<'PY'
+import json, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import units
+print(units.convert(json.load(open(sys.argv[2])))[1])
+PY
+}
+check "a rendered page with a node hole is not complete in units.py, whatever render.ready says" test "$(render_complete "$DIR" "$TMP/rh-hole.raw")" = False
+check "a rendered page with no hole stays complete (must remain allowed)" test "$(render_complete "$DIR" "$TMP/rh-clean.raw")" = True
+mini "$TMP/rh-unknown.raw" "$RH_NODES" '.render.ready = "unknown"'
+expect_rc "a rendered page with a hole and ready unknown: exit 3" 3 units "$TMP/rh-unknown.raw" --out "$TMP/rh-unknown.json"
+E_RH='([.coverage.notes[]|select(test("1 template hole.* stand in the rendered page"))]|length) == 1 and ([.units[]|select(.name=="Hello")][0].holes == ["who"]) and (.coverage|has("holes")|not)'
+jqe "a render-mode hole is noted and keeps coverage.holes a template-only field" "$TMP/rh-unknown.json" "$E_RH"
+refuses render-ready-hole '.render.ready = true | .nodes[0].holes = ["x"]' hole
+accepts render-unknown-hole '.render.ready = "unknown" | .nodes[0].holes = ["x"]'
+
+# (10e) second review of the template lot
+# an sc-if the HTML parser emptied (a table context): one note per branch with no child and no text, naming its condition
+EMPTY_NODES="[$(tnode 1 0 sc-if '' '{"test":"a"}' '[]' true),$(tnode 2 0 sc-if '' '{"test":"b"}' '[]' true),$(tnode 3 0 sc-if '' '{"test":"c"}' '[]' true),$(tnode 4 3 p Kept null '[]' true),$(tnode 5 0 sc-if 'Own text' '{"test":"d"}' '[]' true)]"
+mini "$TMP/tpl-empty.raw" "$EMPTY_NODES" "$TPL_EDIT"
+expect_rc "childless branches: exit 3" 3 units "$TMP/tpl-empty.raw" --out "$TMP/tpl-empty.json"
+E_EMPTY='([.coverage.notes[]|select(test("no content in the page the browser parsed"))]) as $n | ($n|length) == 2 and ($n|map(select(test("\"test\": \"a\"")))|length) == 1 and ($n|map(select(test("\"test\": \"b\"")))|length) == 1'
+jqe "a branch with no child node and no text gets a note naming its condition, one with a child or its own text none" "$TMP/tpl-empty.json" "$E_EMPTY"
+jqe "no childless branch in the boxless fixture: no such note (must remain allowed)" "$TMP/tpl-box.json" '([.coverage.notes[]|select(test("no content in the page"))]|length) == 0'
+mini "$TMP/tpl-empty-render.raw" "$EMPTY_NODES" '.render.ready = "unknown"'
+units "$TMP/tpl-empty-render.raw" --out "$TMP/tpl-empty-render.json" 2>/dev/null
+jqe "the same nodes in render mode: no branch note (must remain allowed)" "$TMP/tpl-empty-render.json" '([.coverage.notes[]|select(test("no content in the page"))]|length) == 0'
+# content hidden by CSS (sc-if:not(:defined){display:none}, hidden, aria-hidden) is still the branch's: a box says nothing in a template
+HIDE_NODES="[$(tnode 1 0 sc-if '' '{"class":"h","test":"a"}' '[]' false),$(tnode 2 1 p 'Branch A content' null '[]' false),$(tnode 3 1 sc-if '' '{"test":"b"}' '[]' false),$(xnode 4 3 button button Act Act false true null '[]'),$(tnode 5 0 sc-if '' '{"test":"c","aria-hidden":"true"}' '[]' false),$(tnode 6 5 p 'Branch C content' null '[]' false),$(tnode 7 0 p 'Hidden outside' null '[]' false),$(tnode 8 0 p Shown null '[]' true)]"
+mini "$TMP/tpl-hide.raw" "$HIDE_NODES" "$TPL_EDIT"
+expect_rc "branches hiding their content: exit 3" 3 units "$TMP/tpl-hide.raw" --out "$TMP/tpl-hide.json"
+E_HIDE='([.units[]|select(.kind=="branch")|.id]|sort) == ["main/branch:a","main/branch:a/branch:b","main/branch:c"] and ([.units[]|select(.name=="Branch A content")][0].parent == "main/branch:a") and ([.units[]|select(.name=="Act")][0] | .kind == "control" and .parent == "main/branch:a/branch:b") and ([.units[]|select(.name=="Branch C content")][0].parent == "main/branch:c") and (([.units[].name]|index("Hidden outside"))|not) and ([.units[].name]|index("Shown") != null) and ([.coverage.notes[]|select(test("no content in the page"))]|length) == 0 and (.coverage.visible_nodes == (.coverage.assigned + ([.coverage.rolled_up[]]|add // 0) + (.coverage.unassigned|length)))'
+jqe "a branch counts its descendants whatever their visibility, a hidden node outside any branch stays out" "$TMP/tpl-hide.json" "$E_HIDE"
+# init-*: the union along the whole chain of ancestors, the nearest value winning per key
+INIT_NODES="[$(tnode 1 0 x-wrap '' '{"init-board":"a"}' '[]' true),$(tnode 2 1 sc-if '' '{"test":"w","init-x":"1"}' '[]' true),$(tnode 3 2 p Same null '[]' true),$(tnode 4 0 x-wrap '' '{"init-board":"b"}' '[]' true),$(tnode 5 4 sc-if '' '{"test":"w","init-x":"1"}' '[]' true),$(tnode 6 5 p Same null '[]' true),$(tnode 7 0 x-app '' '{"init-salle":"S"}' '[]' true),$(tnode 8 7 x-board '' '{"init-board":"q"}' '[]' true),$(tnode 9 8 sc-if '' '{"test":"v"}' '[]' true),$(tnode 10 9 p Inner null '[]' true),$(tnode 11 0 x-app '' '{"init-salle":"T"}' '[]' true),$(tnode 12 11 x-board '' '{"init-board":"q"}' '[]' true),$(tnode 13 12 sc-if '' '{"test":"v"}' '[]' true),$(tnode 14 13 p Inner null '[]' true),$(tnode 15 0 x-app '' '{"init-board":"z"}' '[]' true),$(tnode 16 15 x-board '' '{"init-board":"q"}' '[]' true),$(tnode 17 16 sc-if '' '{"test":"n"}' '[]' true),$(tnode 18 17 p Near null '[]' true)]"
+mini "$TMP/tpl-init.raw" "$INIT_NODES" "$TPL_EDIT"
+expect_rc "init-* chains: exit 3" 3 units "$TMP/tpl-init.raw" --out "$TMP/tpl-init.json"
+E_INIT='([.units[]|select(.kind=="branch")|.id]|sort) == ["main/branch:n-q","main/branch:v-q-s","main/branch:v-q-t","main/branch:w-a-1","main/branch:w-b-1"] and .coverage.renumbered_ties == [] and ([.units[]|select(.kind=="branch")|.fingerprint]|unique|length) == 5'
+jqe "boards differing in an init-* of the nearest or of a farther wrapper get two ids and two fingerprints, never a ~2; the nearest value wins" "$TMP/tpl-init.json" "$E_INIT"
+# an sc-if with role or tabindex is a branch, its condition kept; a real button stays a control
+ROLE_NODES="[$(xnode 1 0 sc-if button '' '' true true '{"test":"t","role":"button","tabindex":"0"}' '[]'),$(tnode 2 1 p Inside null '[]' true),$(xnode 3 0 button button Go Go true true null '[]')]"
+mini "$TMP/tpl-role.raw" "$ROLE_NODES" "$TPL_EDIT"
+expect_rc "an interactive sc-if: exit 3" 3 units "$TMP/tpl-role.raw" --out "$TMP/tpl-role.json"
+E_ROLE='([.units[]|select(.id=="main/branch:t")][0] | .kind == "branch" and .condition.attrs.role == "button" and .condition.attrs.test == "t") and ([.units[]|select(.kind=="control")|.id] == ["main/control:go"]) and ([.units[]|select(.kind=="text" and .name=="Inside")][0].parent == "main/branch:t")'
+jqe "an sc-if with role=button is a branch with its condition, the button next to it still a control" "$TMP/tpl-role.json" "$E_ROLE"
+# the slug is the condition and the init-* only: a restyle renames neither the branch nor what is under it, the fingerprint still moves
+mini "$TMP/tpl-restyle.raw" "$BOX_NODES" "$TPL_EDIT | (.nodes[] | select(.tag == \"sc-if\") | .attrs) += {\"style\": \"color:red\", \"id\": \"zz\"} | (.nodes[] | select(.attrs.class == \"c\") | .attrs.class) = \"other\""
+expect_rc "restyled branches: exit 3" 3 units "$TMP/tpl-restyle.raw" --out "$TMP/tpl-restyle.json"
+E_RESTYLE='([.units[]|select(.kind=="branch")|.id]|sort) == ["main/branch:a","main/branch:b","main/branch:d"] and ([.units[]|select(.kind=="text")|{(.name):.parent}]|add) == {"Abs branch":"main/branch:a","Contents branch":"main/branch:b","Normal branch":"main/branch:d","Static text":"main"}'
+jqe "class, style and id change no branch id" "$TMP/tpl-restyle.json" "$E_RESTYLE"
+check "a restyle moves the branch fingerprint" test "$(fp "$TMP/tpl-box.json" main/branch:b)" != "$(fp "$TMP/tpl-restyle.json" main/branch:b)"
+# a lone {{ is plain text on a node that carries no hole: a rendered page keeps its base name and id
+mini "$TMP/lone.raw" "[$(tnode 1 0 p 'Type {{ to open a variable' null '[]' true)]" '.render.ready = true'
+expect_rc "a lone {{ on a complete render page: exit 0" 0 units "$TMP/lone.raw" --out "$TMP/lone.json"
+E_LONE='([.units[]|select(.kind=="text")][0] | .id == "main/text:type-to-open" and .name == "Type {{ to open a variable") and .coverage.complete == true'
+jqe "a node with no hole keeps its text as its name and its id (must remain allowed)" "$TMP/lone.json" "$E_LONE"
+mini "$TMP/lone-hole.raw" "[$(tnode 1 0 p 'Type {{ then {{ run' null '["run"]' true)]" "$TPL_EDIT"
+units "$TMP/lone-hole.raw" --out "$TMP/lone-hole.json" 2>/dev/null
+jqe "a node that carries a hole still has an unterminated {{ run to the end of its label" "$TMP/lone-hole.json" '[.units[]|select(.kind=="text")][0] | .name == "Type" and .id == "main/text:type"'
+
+# one mutant per rule: a copy of the Python with the rule undone, and the check that pins it must fail
+# mutant <name> <file> <old> <new>: $MUT is a copy of the extractor's Python with that one text replaced exactly once
+mutant() {
+  MUT="$TMP/mut-$1"; rm -rf "$MUT"; mkdir "$MUT"; cp "$DIR"/*.py "$MUT"/
+  python3 -I - "$MUT/$2" "$3" "$4" <<'PY' || { bad "mutant $1: the text to undo was not found exactly once"; return 1; }
+import sys
+path, old, new = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+sys.exit(0 if text.count(old) == 1 and open(path, "w", encoding="utf-8").write(text.replace(old, new)) else 1)
+PY
+}
+# kills_units <name> <file> <old> <new> <jq expr that holds on the real output>
+# kills_on <raw> <name> <file> <old> <new> <jq expr that holds on the real output>: the mutant must WRITE its output
+# (exit 0 or 3, a units document) before the expression is judged, so a mutant that merely crashes is never a kill
+kills_on() {
+  local raw=$1; shift
+  mutant "$1" "$2" "$3" "$4" || return 0
+  rm -f "$TMP/mut-$1.json"
+  python3 -I "$MUT/units.py" "$raw" --out "$TMP/mut-$1.json" >/dev/null 2>&1; local rc=$?
+  check "mutant $1: the mutant ran and wrote its output" bash -c '{ [ "$0" = 0 ] || [ "$0" = 3 ]; } && jq -e ".schema == \"artifact-units/0\"" "$1"' "$rc" "$TMP/mut-$1.json"
+  check "mutant $1: the check that pins the rule fails" bash -c '! jq -e "$0" "$1" >/dev/null 2>&1' "$5" "$TMP/mut-$1.json"
+}
+kills_units() { kills_on "$TMP/tpl-raw.json" "$@"; }
+# kills_check <name> <file> <old> <new> <raw>: the refusal of the raw file is gone, --check accepts it
+kills_check() {
+  mutant "$1" "$2" "$3" "$4" || return 0
+  check "mutant $1: the raw file is no longer refused" bash -c 'python3 -I "$0/units.py" --check "$1" >/dev/null 2>&1' "$MUT" "$5"
+}
+kills_units no-branch units.py 'if template and tag == BRANCH_TAG:' 'if False:' "$E_BRANCH"
+kills_units no-condition units.py 'return {"condition": condition_of(m.nodes[i])}' 'return {}' "$E_COND"
+kills_units no-holes-copy units.py '            unit["holes"] = holes[i]' '            pass' "$E_HOLES"
+kills_units hole-label units.py 'return next((s for s in (strip_holes(c, m.carries_holes(node)) for c, node in sources) if s), "")' 'return next((c for c, _ in sources if c), "")' "$E_LABEL"
+kills_units hole-slug units.py '        return strip_holes(text, m.carries_holes(node))' '        return text' "$E_LABEL"
+kills_units no-identity unitparts.py 'ident = [m.raw["source"]["bundle"]["entry"], init_state(m, i), condition_of(m.nodes[i])]' 'ident = [m.raw["source"]["bundle"]["entry"], [], {}]' "$E_IDENT"
+# the units layer on its own: a template raw that claims ready (rawcheck refuses it) must still not read complete
+tpl_complete() {
+  python3 -I - "$1" "$TMP/tpl-clean.raw" <<'PY'
+import json, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import units
+raw = json.load(open(sys.argv[2]))
+raw["render"]["ready"] = True
+print(units.convert(raw)[1])
+PY
+}
+check "a template raw claiming ready is still not complete in units.py" test "$(tpl_complete "$DIR")" = False
+mutant template-complete units.py 'return notes, template or unknown or' 'return notes, unknown or' && check "mutant template-complete: the claim reads complete" test "$(tpl_complete "$MUT")" = True
+kills_units template-note units.py '        notes.append(TEMPLATE_NOTE)' '        pass' "$E_NEVER"
+kills_units no-hole-count units.py 'extra["holes"] = holes' 'extra["holes"] = 0 * holes' "$E_COUNT"
+kills_units no-import-note units.py 'notes = [*notes, *import_notes(m), *empty_branch_notes(m)]' 'notes = [*notes, *empty_branch_notes(m)]' "$E_IMPORT"
+mini "$TMP/m-ready.raw" "[]" '.render.mode = "template" | .render.ready = true'; fixdigest "$TMP/m-ready.raw"
+kills_check template-ready rawcheck.py 'if render["mode"] == "template" and render["ready"] is True:' 'if False:' "$TMP/m-ready.raw"
+mini "$TMP/m-holes.raw" "[]" '.render.ready = "unknown" | .nodes[0].holes = ["a", 1]'; fixdigest "$TMP/m-holes.raw"
+kills_check holes-shape rawcheck.py '"holes": _list_of(_is_str), "attrs": _is_attrs}' '"attrs": _is_attrs}' "$TMP/m-holes.raw"
+mini "$TMP/m-attrs.raw" "[]" '.nodes[0].attrs = {"a": 1}'; fixdigest "$TMP/m-attrs.raw"
+kills_check attrs-shape rawcheck.py '"holes": _list_of(_is_str), "attrs": _is_attrs}' '"holes": _list_of(_is_str)}' "$TMP/m-attrs.raw"
+mini "$TMP/m-mode.raw" "[]" '.render.mode = "static"'; fixdigest "$TMP/m-mode.raw"
+kills_check mode rawcheck.py 'if not _is_str(render.get("mode")) or render["mode"] not in MODES:' 'if False:' "$TMP/m-mode.raw"
 expect_rc "unserved paths exit 3" 3 units "$FX/hand-unserved.raw.json" --out "$TMP/uns.json"
 jqe "unserved: a note lists the paths, ready stays true" "$TMP/uns.json" '(.coverage.complete|not) and .render.ready == true and ([.coverage.notes[]|select(test("/missing/Part.dc.html") and test("/other.json"))]|length) == 1 and (.coverage.notes|length) == 1'
 check "unserved matches expected" diff "$FX/hand-unserved.units.json" "$TMP/uns.json"
@@ -599,6 +810,35 @@ jqe "every reason keeps its own note" "$TMP/both.json" '(.coverage.notes|length)
 # a stray `carried` reason (it no longer exists) is an unknown reason: it blocks complete, failing closed
 mini "$TMP/carr.raw" "[$(btn 1 Mode 10),$(btn 2 Act 100)]" '.unexplored = [{"control":2,"why":"carried"}]'
 expect_rc "an unknown reason carried blocks coverage (exit 3)" 3 units "$TMP/carr.raw" --out "$TMP/carr.json"
+
+# review of the template lot: each rule below is undone once, on the raw file whose output pins it (kills_on writes the mutant's
+# output before the expression is judged: a mutant that merely crashes is not a kill)
+kills_on "$TMP/tpl-box.raw" boxless-branch units.py ' or (self.template and self.in_branch(i))}' '}' "$E_BOX"
+kills_on "$TMP/tpl-box.raw" import-quoting units.py 'f"{k}={json.dumps(v, ensure_ascii=False)}"' "f'{k}=\"{v}\"'" "$E_FORGE"
+kills_on "$TMP/tpl-lab.raw" first-label units.py 'return next((s for s in (strip_holes(c, m.carries_holes(node)) for c, node in sources) if s), "")' 'return strip_holes(next((c for c, _ in sources if c), ""), True)' "$E_LAB"
+kills_on "$TMP/tpl-lab.raw" unterminated-hole unitparts.py '(?:\}\}|$)' '\}\}' "$E_LAB"
+kills_on "$TMP/tpl-lab.raw" hole-tail unitparts.py '(?:[^{}]*\}\})*\}*' '' "$E_LAB"
+kills_on "$TMP/tpl-lab.raw" owner-above units.py 'owner = next((a for a in m.ancestors(i) if a in owners), None)' 'owner = None' "$E_OWN"
+kills_on "$TMP/tpl-unowned.raw" unowned-note units.py 'notes = [*notes, UNOWNED_HOLES_NOTE % (holes - owned_holes, holes)]' 'notes = [*notes]' "$E_UNOWNED"
+kills_on "$TMP/tpl-anc.raw" ancestor-init-slug units.py '*(v for _, v in sorted(init_attrs(m, i, below_branch=True).items()))]' ']' "$E_ANC_ID"
+kills_on "$TMP/tpl-anc.raw" ancestor-init-print unitparts.py 'init_state(m, i), condition_of(m.nodes[i])]' '[], condition_of(m.nodes[i])]' "$E_ANC_FP"
+kills_on "$TMP/rh-unknown.raw" render-hole-note units.py 'notes = [*notes, RENDER_HOLES_NOTE % holes]' 'notes = [*notes]' "$E_RH"
+mutant render-hole-blocks units.py '        render_blocks = True' '        pass' && {
+  got=$(render_complete "$MUT" "$TMP/rh-hole.raw" 2>/dev/null)
+  check "mutant render-hole-blocks: the mutant ran and decided" bash -c '[ "$0" = True ] || [ "$0" = False ]' "$got"
+  check "mutant render-hole-blocks: the page with a node hole reads complete" test "$got" = True
+}
+mini "$TMP/m-rhole.raw" "[]" '.render.ready = true | .nodes[0].holes = ["x"]'; fixdigest "$TMP/m-rhole.raw"
+kills_check ready-hole rawcheck.py 'if raw["render"].get("ready") is True and n.get("holes"):' 'if False:' "$TMP/m-rhole.raw"
+
+kills_on "$TMP/tpl-empty.raw" empty-branch-note units.py 'notes = [*notes, *import_notes(m), *empty_branch_notes(m)]' 'notes = [*notes, *import_notes(m)]' "$E_EMPTY"
+kills_on "$TMP/tpl-hide.raw" branch-content-hidden units.py ' or (self.template and self.in_branch(i))}' ' or (self.template and self.nodes[i]["tag"].lower() == BRANCH_TAG)}' "$E_HIDE"
+kills_on "$TMP/tpl-init.raw" init-chain unitparts.py 'for j in (i, *m.ancestors(i)):' 'for j in (i,):' "$E_INIT"
+kills_on "$TMP/tpl-init.raw" init-nearest-wins unitparts.py 'found.setdefault(k, v)' 'found[k] = v' "$E_INIT"
+kills_units init-stops-at-branch unitparts.py 'if below_branch and j != i and' 'if False and j != i and' "$E_BRANCH"
+kills_on "$TMP/tpl-role.raw" branch-before-control units.py 'if template and tag == BRANCH_TAG:' 'if template and tag == BRANCH_TAG and not n["interactive"]:' "$E_ROLE"
+kills_on "$TMP/tpl-restyle.raw" slug-every-attribute units.py 'return [*([test] if test is not None else []), *(v for' 'return [*m.nodes[i].get("attrs", {}).values(), *(v for' "$E_RESTYLE"
+kills_on "$TMP/lone.raw" lone-brace unitparts.py 'end = r"(?:\}\}|$)" if unterminated else r"\}\}"' 'end = r"(?:\}\}|$)"' "$E_LONE"
 
 echo "units.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

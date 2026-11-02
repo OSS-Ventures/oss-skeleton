@@ -1508,6 +1508,126 @@ node "$work/idle.mjs" "$here" "${PLAYWRIGHT_DIR:-$PWD/node_modules}" >"$work/idl
   && ok "isolated-world frame and requestIdleCallback fire with the page clock installed (the page's own is faked)" \
   || { cat "$work/idle.out"; bad "isolated-world frame and requestIdleCallback fire with the page clock installed"; }
 
+# 17. template mode (--template): JavaScript off, nothing clicked, holes read as data and never as labels
+bundle_copy rt-template tpl
+TPL_RAW="rc == 0 and raw['render']['mode'] == 'template' and raw['render']['ready'] == 'unknown' and raw['render']['clicks'] == 0 and raw['reveals'] == [] and raw['unexplored'] == [] and raw['render']['served'] == ['/page.html'] and raw['source']['bundle']['entry'] == '/page.html'"
+TPL_NOJS="not any('RAN BY SCRIPT' in n['own_text'] for n in nodes) and t('Board {{title}}')"
+TPL_LONG="[n for n in nodes if n['own_text'].startswith('Quarterly')][0]['holes'] == ['lateHole'] and not any('{{' in n['own_text'] for n in nodes if n['own_text'].startswith('Quarterly')) and len([n for n in nodes if n['own_text'].startswith('Quarterly')][0]['own_text']) <= 200"
+TPL_ATTR="[n for n in nodes if n['tag'] == 'input'][0]['holes'] == ['hint']"
+TPL_COND="[n for n in nodes if n['tag'] == 'sc-if' and n['attrs'].get('test') == 'seen=={{flag}}'][0]['holes'] == ['flag'] and sorted({h for n in nodes for h in n.get('holes', [])}) == ['a {{b', 'cutHole', 'flag', 'hint', 'lateHole', 'title', 'who', 'who2', '{html']"
+TPL_ATTRS="[n for n in nodes if n['tag'] == 'sc-if' and n['attrs'].get('init-board') == 'a'][0]['attrs'] == {'test': \"comp=='seg'\", 'init-board': 'a'} and [n for n in nodes if n['tag'] == 'dc-import'][0]['attrs'] == {'name': 'Main', 'init-salle': 'Strasbourg', 'init-comp': 'seg'} and 'attrs' not in [n for n in nodes if n['tag'] == 'p'][0]"
+TPL_NEST="(lambda inner: nodes[inner['parent']]['tag'] == 'sc-if' and nodes[inner['parent']]['attrs']['init-board'] == 'a')([n for n in nodes if n['tag'] == 'sc-if' and n['attrs'].get('test') == \"tab=='notes'\"][0])"
+# the 200-character cut lands inside a hole (own_text ends in `{{cu`, the hole is whole), a hole ends at its first }},
+# a hole split by a comment is one hole, and readiness counts exactly the holes the nodes carry
+TPL_CUT="(lambda n: n['own_text'].endswith('{{cu') and len(n['own_text']) == 200 and n['holes'] == ['cutHole'])([n for n in nodes if n['own_text'].startswith('Cutting')][0]) and [n for n in nodes if n['own_text'].startswith('Nested')][0]['holes'] == ['a {{b', '{html'] and [n for n in nodes if n['own_text'].startswith('Split')][0]['holes'] == ['who2']"
+TPL_READY="raw['render']['readiness']['holes'] == sum(len(n.get('holes', [])) for n in nodes) == 9"
+TPL_DET="raw['render']['determinism']['random_seed'] is None and 'JavaScript is off' in raw['render']['determinism']['clock'] and 'installed at' not in raw['render']['determinism']['clock']"
+TPL_ALL="$TPL_RAW and $TPL_NOJS and $TPL_LONG and $TPL_ATTR and $TPL_COND and $TPL_ATTRS and $TPL_NEST and $TPL_CUT and $TPL_READY and $TPL_DET"
+bprobe tpl "template mode: no script ran, nothing clicked, holes read untruncated, in attributes and in an sc-if condition, custom attributes kept, a nested sc-if under its parent" "$TPL_ALL" --template
+check "the template raw passes the strict validator" python3 -I "$here/units.py" --check "$work/b-tpl.json"
+"$here/artifact-extract" "$work/b-tpl" --template --out "$work/u-tpl.json" --raw "$work/r-tpl.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "template units: exit 3, branches nested, no hole as a label, the dc-import listed, holes counted" chk units \
+  "rc == 3 and cov['complete'] is False and cov['holes'] == 9 and sum(1 for x in units if x['kind'] == 'branch') == 4 and not any('{{' in x['id'] or '{{' in x['name'] or 'lateHole' in x['id'] for x in units) and any('not rendered by its runtime' in n for n in cov['notes']) and any('dc-import' in n and 'init-salle=\"Strasbourg\"' in n for n in cov['notes']) and any(x['kind'] == 'branch' and x['id'].count('branch:') == 2 for x in units) and any(x['name'] == 'Nested and' and x['holes'] == ['a {{b', '{html'] for x in units) and any(x['name'] == 'Split' and x['holes'] == ['who2'] for x in units) and not any('{{' in x['name'] or '}}' in x['name'] for x in units) and sum(len(x.get('holes', [])) for x in units) == cov['holes']" "$work/u-tpl.json" "$rc"
+bprobe tpl "the same bundle without --template runs the page (must remain allowed): mode render, the script ran, no template note" \
+  "rc == 0 and raw['render']['mode'] == 'render' and t('RAN BY SCRIPT')"
+cat >"$work/template-empty.html" <<'HTML'
+<!doctype html><title>Empty</title><body><sc-if test="a"></sc-if></body>
+HTML
+collect "$work/template-empty.html" "$work/template-empty.json" --template; rc=$?
+check "an empty template is still a failed render (exit 1)" chk expr "$work/template-empty.json" "rc == 1 and raw['render']['status'] == 'failed' and raw['render']['mode'] == 'template' and 'empty render' in raw['render']['reason']" "$rc"
+# review of the template lot. An sc-if with no box of its own is still a branch.
+bundle_copy rt-template-boxless tplbox
+BOX_RAW="rc == 0 and raw['render']['mode'] == 'template' and len([n for n in nodes if n['tag'] == 'sc-if']) == 3 and not [n for n in nodes if n['tag'] == 'sc-if' and n['attrs'].get('test') in ('a', 'b') and n['visible']]"
+bprobe tplbox "boxless template: three sc-if, the absolute and the display: contents ones have no box of their own" "$BOX_RAW" --template
+"$here/artifact-extract" "$work/b-tplbox" --template --out "$work/u-tplbox.json" --raw "$work/r-tplbox.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+BOX_UNITS="rc == 3 and sorted(x['id'] for x in units if x['kind'] == 'branch') == ['main/branch:a', 'main/branch:b', 'main/branch:d'] and {x['name']: x['parent'] for x in units if x['kind'] == 'text'} == {'Abs branch': 'main/branch:a', 'Contents branch': 'main/branch:b', 'Normal branch': 'main/branch:d', 'Board': 'main', 'Static text of the board': 'main'} and [n for n in cov['notes'] if 'not rendered by its runtime' in n and 'every sc-if' in n]"
+check "boxless template units: every sc-if is a branch whatever its own box, its content under it, the visible one still a branch" chk units "$BOX_UNITS" "$work/u-tplbox.json" "$rc"
+# a rendered page: one grammar for a hole. `{{<!---->who}}` is one hole in the node and in the readiness count.
+cat >"$work/render-split.html" <<'HTML'
+<!doctype html><title>Split</title><body><main aria-label="Board"><h1>Title</h1><p>Hello {{<!---->who}}</p><p>Other text</p></main></body>
+HTML
+cat >"$work/render-clean.html" <<'HTML'
+<!doctype html><title>Clean</title><body><main aria-label="Board"><h1>Title</h1><p>Hello world</p><p>Other text</p></main></body>
+HTML
+"$here/artifact-extract" "$work/render-split.html" --out "$work/u-split.json" --raw "$work/r-split.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+SPLIT_RAW="raw['render']['mode'] == 'render' and raw['render']['readiness']['holes'] == 1 and raw['render']['ready'] == 'unknown' and [n for n in nodes if n['own_text'] == 'Hello {{who}}'][0]['holes'] == ['who']"
+SPLIT_UNITS="rc == 3 and cov['complete'] is False and any('1 template hole' in n for n in cov['notes']) and [x for x in units if x['name'] == 'Hello'][0]['holes'] == ['who'] and 'holes' not in cov"
+check "a hole split by a comment: readiness counts it, the page is not ready" chk expr "$work/r-split.json" "$SPLIT_RAW" "$rc"
+check "a rendered page with a hole is incomplete and says so" chk units "$SPLIT_UNITS" "$work/u-split.json" "$rc"
+"$here/artifact-extract" "$work/render-clean.html" --out "$work/u-rclean.json" --raw "$work/r-rclean.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+check "a rendered page with no hole stays ready and complete (must remain allowed)" chk units "rc == 0 and cov['complete'] is True and not any('hole' in n for n in cov['notes'])" "$work/u-rclean.json" "$rc"
+# one mutant of the units on a collected raw file: it must write its units before the expression is judged
+unitmutant() { # unitmutant <name> <file> <old> <new> <raw> <units expression>
+  local name=$1 file=$2 old=$3 new=$4 raw=$5 expr=$6 mut="$work/umut-$1"
+  rm -rf "$mut"; mkdir "$mut"; cp "$here"/*.py "$mut"/
+  python3 -I - "$mut/$file" "$old" "$new" <<'PY' || { bad "unit mutant $name: the text to undo was not found exactly once"; return 0; }
+import sys
+path, old, new = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+sys.exit(0 if text.count(old) == 1 and open(path, "w", encoding="utf-8").write(text.replace(old, new)) else 1)
+PY
+  rm -f "$work/umut-$name.json"
+  python3 -I "$mut/units.py" "$raw" --out "$work/umut-$name.json" >/dev/null 2>&1; local rc=$?
+  check "unit mutant $name: the mutant ran and wrote its units" chk units "rc in (0, 3) and True" "$work/umut-$name.json" "$rc"
+  check "unit mutant $name: the expression that pins the rule fails" bash -c '! python3 -I "$0" units "$1" "$2" "$3" >/dev/null 2>&1' "$work/chk.py" "$expr" "$work/umut-$name.json" "$rc"
+}
+unitmutant unterminated-hole unitparts.py '(?:\}\}|$)' '\}\}' "$work/r-tpl.json" "not any('{{' in x['name'] for x in units)"
+unitmutant hole-tail unitparts.py '(?:[^{}]*\}\})*\}*' '' "$work/r-tpl.json" "any(x['name'] == 'Nested and' for x in units)"
+unitmutant boxless-branch units.py ' or (self.template and self.in_branch(i))}' '}' "$work/r-tplbox.json" "$BOX_UNITS"
+unitmutant render-hole-note units.py 'notes = [*notes, RENDER_HOLES_NOTE % holes]' 'notes = [*notes]' "$work/r-split.json" "$SPLIT_UNITS"
+# one mutant per rule of the collector: a copy of its sources with one text undone, and the expression that pins the rule must fail
+jsmutant() { # jsmutant <name> <file> <old> <new> <expr> [flags]
+  local name=$1 file=$2 old=$3 new=$4 expr=$5 mut="$work/mut-$1"; shift 5
+  local bundle=${MUT_BUNDLE:-tpl} # the bundle the mutant collects
+  rm -rf "$mut"; mkdir "$mut"; cp "$here"/*.mjs "$here"/collector.js "$here"/*.py "$mut"/
+  python3 -I - "$mut/$file" "$old" "$new" <<'PY' || { bad "mutant $name: the text to undo was not found exactly once"; return 0; }
+import sys
+path, old, new = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+sys.exit(0 if text.count(old) == 1 and open(path, "w", encoding="utf-8").write(text.replace(old, new)) else 1)
+PY
+  rm -f "$work/mut-$name.json"
+  node "$mut/collect.mjs" "$work/b-$bundle" --template --out "$work/mut-$name.json" ${pwargs[@]+"${pwargs[@]}"} "$@" >/dev/null 2>&1; local rc=$?
+  # the mutant must WRITE its raw file (status ok) before the expression is judged: a mutant that crashes is not a kill
+  check "mutant $name: the mutant ran and wrote its raw file" chk expr "$work/mut-$name.json" "raw['render']['status'] == 'ok'" "$rc"
+  check "mutant $name: the expression that pins the rule fails" bash -c '! python3 -I "$0" expr "$1" "$2" "$3" >/dev/null 2>&1' "$work/chk.py" "$work/mut-$name.json" "$expr" "$rc"
+}
+jsmutant no-template-flag collect.mjs 'if (arg === "--template") { opts.template = true; continue; }' 'if (arg === "--template") { continue; }' "$TPL_RAW"
+jsmutant js-on session.mjs 'javaScriptEnabled: !template' 'javaScriptEnabled: true' "$TPL_NOJS"
+jsmutant cut-text-holes collector.js 'return [collapse(joinText(el)), ...attrs]' 'return [collapse(joinText(el)).slice(0, MAX_TEXT), ...attrs]' "$TPL_LONG"
+jsmutant attr-holes collector.js 'const HOLE_ATTRS = ["value", "alt", "title", "placeholder", "aria-label"];' 'const HOLE_ATTRS = ["value"];' "$TPL_ATTR"
+jsmutant condition-holes collector.js 'const attrs = el.localName === "sc-if" ?' 'const attrs = false ?' "$TPL_COND"
+jsmutant no-custom-attrs collector.js 'el.localName.includes("-") && el.attributes.length ?' 'false ?' "$TPL_ATTRS"
+jsmutant no-record-holes explore.mjs ' ...(n.holes?.length ? { holes: n.holes } : {}),' '' "$TPL_COND"
+jsmutant explores collect.mjs 'if (firstReason || opts.template) {' 'if (firstReason) {' "$TPL_RAW"
+jsmutant readiness-per-text collector.js 'holes += countIn(joinText(node));' 'holes += Array.from(node.childNodes).filter((c) => c.nodeType === 3).reduce((n, c) => n + countIn(c.nodeValue), 0);' "$TPL_READY"
+jsmutant template-determinism collect.mjs 'random_seed: opts.template ? null : RANDOM_SEED' 'random_seed: RANDOM_SEED' "$TPL_DET"
+
+# second review of the template lot: what the HTML parser moves, what CSS hides, init-* chains, a lone {{, one hole grammar
+bundle_copy rt-template-review tplrev
+bundle_copy rt-template-clean tplclean
+REV_DUP="[n for n in nodes if n['tag'] == 'sc-if' and n['attrs'].get('test') == 'z'][0]['holes'] == ['dup'] and raw['render']['readiness']['holes'] == sum(len(n.get('holes', [])) for n in nodes) == 1"
+REV_PARSED="raw['render']['mode'] == 'template' and all(not any(c['parent'] == n['i'] for c in nodes) for n in nodes if n['tag'] == 'sc-if' and n['attrs']['test'] in ('ta', 'tb')) and [n['visible'] for n in nodes if n['own_text'] in ('Branch A content', 'Act')] == [False, False]"
+bprobe tplrev "template review page: the parser empties an sc-if in a table, CSS hides a branch's content, an sc-if title hole is read once and counted once" "rc == 0 and $REV_DUP and $REV_PARSED" --template
+"$here/artifact-extract" "$work/b-tplrev" --template --out "$work/u-tplrev.json" --raw "$work/r-tplrev.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+REV_UNITS="rc == 3 and sorted(x['id'] for x in units if x['kind'] == 'branch') == ['main/branch:ha', 'main/branch:ha/branch:hb', 'main/branch:rb', 'main/branch:ta', 'main/branch:tb', 'main/branch:w-a-1', 'main/branch:w-b-1', 'main/branch:z'] and cov['renumbered_ties'] == [] and cov['holes'] == 1 and [x['parent'] for x in named('text', 'Branch A content')] == ['main/branch:ha'] and [x['parent'] for x in named('control', 'Act')] == ['main/branch:ha/branch:hb'] and len([n for n in cov['notes'] if 'no content in the page the browser parsed' in n and ('\"test\": \"ta\"' in n or '\"test\": \"tb\"' in n)]) == 2 and [x['condition']['attrs']['role'] for x in units if x['id'] == 'main/branch:rb'] == ['button']"
+check "template review units: a childless branch is noted by condition, hidden content is the branch's, the two boards and the role=button branch keep their ids" chk units "$REV_UNITS" "$work/u-tplrev.json" "$rc"
+bprobe tplclean "template with no hole and no sc-if: still ready unknown, readiness counts nothing" "rc == 0 and raw['render']['mode'] == 'template' and raw['render']['ready'] == 'unknown' and raw['render']['readiness']['holes'] == 0 and raw['render']['readiness']['unresolved'] == 0 and len(nodes) > 2" --template
+cat >"$work/render-lone.html" <<'HTML'
+<!doctype html><title>Lone</title><body><main aria-label="Board"><h1>Title</h1><p>Type {{ to open a variable</p></main></body>
+HTML
+"$here/artifact-extract" "$work/render-lone.html" --out "$work/u-lone.json" --raw "$work/r-lone.json" ${pwargs[@]+"${pwargs[@]}"} >/dev/null 2>&1; rc=$?
+LONE_UNITS="rc == 0 and cov['complete'] is True and [x['id'] for x in named('text', 'Type {{ to open a variable')] == ['main/text:type-to-open']"
+check "a lone {{ on a complete render page keeps its name and its id (must remain allowed)" chk units "$LONE_UNITS" "$work/u-lone.json" "$rc"
+unitmutant lone-brace unitparts.py 'end = r"(?:\}\}|$)" if unterminated else r"\}\}"' 'end = r"(?:\}\}|$)"' "$work/r-lone.json" "$LONE_UNITS"
+unitmutant hidden-content units.py ' or (self.template and self.in_branch(i))}' ' or (self.template and self.nodes[i]["tag"].lower() == BRANCH_TAG)}' "$work/r-tplrev.json" "$REV_UNITS"
+unitmutant empty-branch-note units.py 'notes = [*notes, *import_notes(m), *empty_branch_notes(m)]' 'notes = [*notes, *import_notes(m)]' "$work/r-tplrev.json" "$REV_UNITS"
+unitmutant branch-before-control units.py 'if template and tag == BRANCH_TAG:' 'if template and tag == BRANCH_TAG and not n["interactive"]:' "$work/r-tplrev.json" "$REV_UNITS"
+unitmutant init-chain unitparts.py 'for j in (i, *m.ancestors(i)):' 'for j in (i,):' "$work/r-tplrev.json" "$REV_UNITS"
+MUT_BUNDLE=tplrev jsmutant sc-if-attrs-twice collector.js 'const attrs = el.localName === "sc-if" ? Array.from(el.attributes, (a) => a.value) : HOLE_ATTRS.map((a) => el.getAttribute(a) || "");' 'const attrs = [...HOLE_ATTRS.map((a) => el.getAttribute(a) || ""), ...(el.localName === "sc-if" ? Array.from(el.attributes, (a) => a.value) : [])];' "$REV_DUP"
+MUT_BUNDLE=tplclean jsmutant template-ready collect.mjs 'const ready = firstReason || opts.template ? "unknown" : readiness(rec);' 'const ready = firstReason ? "unknown" : readiness(rec);' "raw['render']['ready'] == 'unknown'"
+jsmutant hole-grammar collector.js '/\{\{[\s\S]*?\}\}/g' '/\{\{[\s\S]*\}\}/g' "$TPL_CUT"
+
 # 7. recorded goldens: the collector is deterministic
 for name in static js-tabs static.repin; do
   check "$name has no visible nameless form (its role differs between Chromium versions)" chk namedforms "$work/$name.json"
