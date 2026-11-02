@@ -235,12 +235,26 @@ rm -rf "$tmp"
 
 # Ctrl-C from a terminal: the INT reaches the trap even while a capped run waits in its
 # foreground poll, at cap 1 (saturated), cap 2 and none. Run under a real pty, the runner
-# a session leader, ^C typed once the first command has started.
-if command -v python3 >/dev/null 2>&1; then
+# a session leader, ^C typed once the first command has started. The child resets INT and
+# QUIT to default first: a parent started in the background by a non-interactive shell
+# (Maestro's gate VM, no controlling tty) hands them down ignored, and bash cannot trap an
+# inherited-ignored INT, so the check would depend on how the suite was launched.
+# When no pty can be allocated (RUN_PARALLEL_TEST_NO_PTY=1 forces that) the check is a visible skip.
+pty_problem() {
+    python3 -I -c '
+import os, pty, sys
+if os.environ.get("RUN_PARALLEL_TEST_NO_PTY"):
+    sys.exit("forced by RUN_PARALLEL_TEST_NO_PTY")
+pty.openpty()' 2>&1 | tail -n 1
+    return "${PIPESTATUS[0]}"
+}
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "  skip ^C on a pty: no python3"
+elif why=$(pty_problem); then
     for jobs in 1 2 ""; do
         tmp=$(mktemp -d)
         rc=$(python3 -I - "$RUN" "$tmp" "$jobs" <<'PY'
-import os, pty, sys, time
+import os, pty, signal, sys, time
 run, tmp, jobs = sys.argv[1:4]
 env = dict(os.environ)
 env["RUN_PARALLEL_JOBS"] = jobs
@@ -248,6 +262,8 @@ cmds = ["touch %s/a; sleep 30; touch %s/late" % (tmp, tmp), "touch %s/b; sleep 3
        ["touch %s/a; sleep 30; touch %s/late" % (tmp, tmp), "touch %s/queued" % tmp]
 pid, fd = pty.fork()
 if pid == 0:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGQUIT, signal.SIG_DFL)
     os.execvpe("bash", ["bash", run] + cmds, env)
 for _ in range(600):
     if os.path.exists(tmp + "/a") and (jobs == "1" or os.path.exists(tmp + "/b")):
@@ -279,7 +295,12 @@ PY
         rm -rf "$tmp"
     done
 else
-    echo "  skip ^C on a pty: no python3"
+    echo "  skip ^C on a pty: no pty can be allocated here ($why)"
+fi
+if command -v python3 >/dev/null 2>&1; then
+    why=$(RUN_PARALLEL_TEST_NO_PTY=1 pty_problem); rc=$?
+    check "the pty probe fails with its reason when no pty can be allocated, and passes when one can" \
+        '[ $rc != 0 ] && [ "$why" = "forced by RUN_PARALLEL_TEST_NO_PTY" ] && RUN_PARALLEL_TEST_NO_PTY= pty_problem >/dev/null'
 fi
 
 echo "  $passed passed, $failed failed"
