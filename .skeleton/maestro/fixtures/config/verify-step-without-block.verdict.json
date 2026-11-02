@@ -1,5 +1,5 @@
 {
   "verdict": "refused",
   "reason": "steps.verify and the verify block go together: both or neither",
-  "maestro": "e79f4a4"
+  "maestro": "0fd9289"
 }
