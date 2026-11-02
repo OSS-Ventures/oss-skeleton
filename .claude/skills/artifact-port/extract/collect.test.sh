@@ -1628,6 +1628,234 @@ MUT_BUNDLE=tplrev jsmutant sc-if-attrs-twice collector.js 'const attrs = el.loca
 MUT_BUNDLE=tplclean jsmutant template-ready collect.mjs 'const ready = firstReason || opts.template ? "unknown" : readiness(rec);' 'const ready = firstReason ? "unknown" : readiness(rec);' "raw['render']['ready'] == 'unknown'"
 jsmutant hole-grammar collector.js '/\{\{[\s\S]*?\}\}/g' '/\{\{[\s\S]*\}\}/g' "$TPL_CUT"
 
+# Chromium's sandbox: Playwright adds --no-sandbox unless chromiumSandbox is true. A stub
+# playwright records the launch options of the real one; the default must ask for the
+# sandbox, and only --no-sandbox may run without it, saying so in render.sandbox.
+real=${PLAYWRIGHT_DIR:-$PWD/node_modules}
+[ "$(basename "$real")" = node_modules ] || real=$real/node_modules
+mkdir -p "$work/stub/node_modules/playwright"
+echo '{"name":"playwright","version":"0.0.0-stub"}' >"$work/stub/node_modules/playwright/package.json"
+cat >"$work/stub/node_modules/playwright/index.js" <<JS
+const real = require("$real/playwright");
+const { chromium } = real;
+const launch = chromium.launch.bind(chromium);
+chromium.launch = (options) => {
+  require("node:fs").appendFileSync("$work/launch.log", JSON.stringify(options) + "\\n");
+  require("node:fs").appendFileSync("$work/env.log", Object.keys(process.env).join(" ") + "\\n");
+  return launch(options);
+};
+module.exports = real;
+JS
+# A host that cannot sandbox: launch rejects whenever the sandbox is asked for (the stub's own
+# code decides, no variable), with the message Playwright gives ($2), and succeeds without it.
+mkstub() { # mkstub <dir> <rejection message>
+  mkdir -p "$1/node_modules/playwright"
+  echo '{"name":"playwright","version":"0.0.0-stub"}' >"$1/node_modules/playwright/package.json"
+  cat >"$1/node_modules/playwright/index.js" <<JS
+const real = require("$real/playwright");
+const { chromium } = real;
+const launch = chromium.launch.bind(chromium);
+chromium.launch = async (options) => {
+  require("node:fs").appendFileSync("$1/launch.log", JSON.stringify(options) + "\\n");
+  require("node:fs").appendFileSync("$1/env.log", Object.keys(process.env).join(" ") + "\\n");
+  if (options.chromiumSandbox === true) throw new Error("$2");
+  return launch(options);
+};
+module.exports = real;
+JS
+}
+mkstub "$work/nosb" 'browserType.launch: Failed to launch the browser process.\nBrowser logs:\n\nChromium sandboxing failed!\n  extra line'
+mkstub "$work/missing" "browserType.launch: Executable doesn't exist at /x\\n  extra line"
+sandboxed() { env ARTIFACT_TEST_SECRET=x ${SBENV:+"$SBENV"} node "$here/collect.mjs" "$fx/static.html" --out "$work/sb-$1.json" --playwright "${PWSTUB:-$work/stub/node_modules}" "${@:2}" >/dev/null 2>"$work/sb-$1.err"; }
+sandboxed on; rc=$?
+check "the worker gets PATH and HOME, and not a variable of the caller's shell" python3 -I -c '
+import sys
+keys = open(sys.argv[1]).read().splitlines()[0].split()
+sys.exit(0 if "PATH" in keys and "HOME" in keys and "ARTIFACT_TEST_SECRET" not in keys else 1)' "$work/env.log"
+# The launch args are EXACTLY the pinned list below, and EGRESS_ARGS (the one derivation) equals it:
+# any other switch (--no-sandbox=1, -no-sandbox, --renderer-cmd-prefix, --gpu-launcher,
+# --browser-subprocess-path) fails, and the GPU switch stays pinned.
+node --input-type=module -e 'const m = await import(process.argv[1]); console.log(JSON.stringify(m.EGRESS_ARGS));' "$here/session.mjs" >"$work/egress-args.json"
+check "default launch asks for the Chromium sandbox, its args and EGRESS_ARGS are exactly the pinned list, GPU sandbox failures fatal (exit 0)" python3 -I -c '
+import json, sys
+pinned = ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "--proxy-server=socks5://127.0.0.1:9",
+          "--proxy-bypass-list=<-loopback>", "--gpu-sandbox-failures-fatal=yes"]
+o = json.loads(open(sys.argv[1]).read().splitlines()[0])
+sys.exit(0 if sys.argv[2] == "0" and o.get("chromiumSandbox") is True and o.get("args") == pinned and json.load(open(sys.argv[3])) == pinned else 1)' "$work/launch.log" "$rc" "$work/egress-args.json"
+check "default render does not name a missing sandbox" chk expr "$work/sb-on.json" "'sandbox' not in raw['render']"
+sandboxed off --no-sandbox; rc=$?
+check "--no-sandbox launches without it and render.sandbox says false" python3 -I -c '
+import json, sys
+o = json.loads(open(sys.argv[1]).read().splitlines()[1]); r = json.load(open(sys.argv[3]))["render"]
+sys.exit(0 if sys.argv[2] == "0" and o.get("chromiumSandbox") is False and r.get("sandbox") is False else 1)' "$work/launch.log" "$rc" "$work/sb-off.json"
+# No silent fallback: a host that cannot sandbox fails the launch (exit 4), writes nothing,
+# tries once, and names --no-sandbox; with --no-sandbox the same host runs.
+PWSTUB=$work/nosb/node_modules sandboxed rej; rc=$?
+check "a host that cannot sandbox exits 4, writes no --out, launches once and names --no-sandbox" python3 -I -c '
+import os, sys
+log = open(sys.argv[1]).read().splitlines(); err = open(sys.argv[3]).read()
+sys.exit(0 if sys.argv[2] == "4" and not os.path.exists(sys.argv[4]) and len(log) == 1 and "--no-sandbox" in err else 1)' "$work/nosb/launch.log" "$rc" "$work/sb-rej.err" "$work/sb-rej.json"
+check "a sandbox failure prints the hint alone, not Playwright's first line or its logs" bash -c '! grep -q "sandboxing failed\|Failed to launch\|extra line" "$0"' "$work/sb-rej.err"
+check "a sandbox failure says --no-sandbox is the human's call, and that root cannot sandbox" python3 -I -c '
+import sys
+err = open(sys.argv[1]).read()
+sys.exit(0 if "only on the human" in err and "renderer exploit" in err and "non-root" in err else 1)' "$work/sb-rej.err"
+# The worker keeps CHROME_DEVEL_SANDBOX (a path, not a secret) and still drops the caller's other variables.
+SBENV=CHROME_DEVEL_SANDBOX=/x/chrome-sandbox PWSTUB=$work/nosb/node_modules sandboxed envx
+check "the worker keeps CHROME_DEVEL_SANDBOX when set, and not the caller's secret" python3 -I -c '
+import sys
+keys = open(sys.argv[1]).read().splitlines()[-1].split()
+sys.exit(0 if "CHROME_DEVEL_SANDBOX" in keys and "ARTIFACT_TEST_SECRET" not in keys and "PATH" in keys else 1)' "$work/nosb/env.log"
+PWSTUB=$work/nosb/node_modules sandboxed rejoff --no-sandbox; rc=$?
+check "--no-sandbox on that host runs (exit 0, must remain allowed)" test "$rc" = 0
+PWSTUB=$work/missing/node_modules sandboxed miss; rc=$?
+check "any other launch failure keeps its first line and the install hint (exit 4)" python3 -I -c '
+import sys
+err = open(sys.argv[2]).read()
+sys.exit(0 if sys.argv[1] == "4" and "Executable doesn" in err and "playwright install chromium" in err and "extra line" not in err and "--no-sandbox" not in err else 1)' "$rc" "$work/sb-miss.err"
+
+# A failed setuid helper is a sandbox failure too: the hint names --no-sandbox, never the reinstall.
+mkstub "$work/suid1" 'browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n[1:1:0101/000000:FATAL:sandbox_linux.cc(1)] The SUID sandbox helper binary is missing: /nonexistent Aborting now.'
+mkstub "$work/suid2" 'browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n[1:1:0101/000000:FATAL:sandbox_linux.cc(1)] The SUID sandbox helper binary was found, but is not configured correctly. Rather than run without sandboxing I will now die.'
+for n in suid1 suid2; do
+  PWSTUB=$work/$n/node_modules sandboxed $n; rc=$?
+  check "a failed setuid sandbox helper ($n) exits 4 with the sandbox hint and no reinstall hint" python3 -I -c '
+import sys
+err = open(sys.argv[2]).read()
+sys.exit(0 if sys.argv[1] == "4" and "only on the human" in err and "non-root" in err and "playwright install" not in err else 1)' "$rc" "$work/sb-$n.err"
+done
+# Any other launch failure prints the browser's own FATAL or ERROR line, not the generic first line.
+mkstub "$work/fatal" 'browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n[1:1:0101/000000:ERROR:zygote_host.cc(1)] Some other thing broke'
+PWSTUB=$work/fatal/node_modules sandboxed fatal; rc=$?
+check "a launch failure with a browser ERROR line prints that line and keeps the install hint (exit 4)" python3 -I -c '
+import sys
+err = open(sys.argv[2]).read()
+sys.exit(0 if sys.argv[1] == "4" and "Some other thing broke" in err and "playwright install chromium" in err and "--no-sandbox" not in err else 1)' "$rc" "$work/sb-fatal.err"
+
+# Playwright prefixes every browser log line with `[pid=N][err] `: the reason keeps the FATAL line
+# over an earlier ERROR line, accepts the prefix, and an install failure keeps its hint.
+mkstub "$work/pidlog" 'browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n[pid=31][err] [1102/101010.123:ERROR:base/i18n/icu_util.cc:237] Invalid file descriptor to ICU data received.\nCall log:\n  - <launching> /x/chrome'
+PWSTUB=$work/pidlog/node_modules sandboxed pidlog; rc=$?
+check "a prefixed [pid=N][err] ERROR line is printed, with the install hint (exit 4)" python3 -I -c '
+import sys
+err = open(sys.argv[2]).read()
+sys.exit(0 if sys.argv[1] == "4" and "Invalid file descriptor" in err and "icu_util" in err and "Target page" not in err and "playwright install chromium" in err else 1)' "$rc" "$work/sb-pidlog.err"
+mkstub "$work/pidfatal" 'browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n[pid=31][err] [1102/101010.123:ERROR:base/i18n/icu_util.cc:237] Invalid file descriptor to ICU data received.\n[pid=31][err] [1102/101010.456:FATAL:gpu_data_manager_impl_private.cc:42] GPU process isolation failure\nCall log:\n  - <launching> /x/chrome'
+PWSTUB=$work/pidfatal/node_modules sandboxed pidfatal; rc=$?
+check "a FATAL line after an ERROR line is the one printed" python3 -I -c '
+import sys
+err = open(sys.argv[2]).read()
+sys.exit(0 if sys.argv[1] == "4" and "GPU process isolation failure" in err and "Invalid file descriptor" not in err else 1)' "$rc" "$work/sb-pidfatal.err"
+
+# WebGL: the default Linux sandbox leaves it unavailable, so a page that asks and gets null may have
+# rendered a fallback. A stub playwright installs, before the collector's own init script, a getContext
+# that answers null (the Linux sandbox) or a fake context (a host with WebGL) for webgl kinds.
+mkglstub() { # mkglstub <dir> <null|fake>
+  mkdir -p "$1/node_modules/playwright"
+  echo '{"name":"playwright","version":"0.0.0-stub"}' >"$1/node_modules/playwright/package.json"
+  cat >"$1/node_modules/playwright/index.js" <<JS
+const real = require("$real/playwright");
+const { chromium } = real;
+const launch = chromium.launch.bind(chromium);
+chromium.launch = async (options) => {
+  const browser = await launch(options);
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (o) => {
+    const context = await newContext(o);
+    await context.addInitScript((mode) => {
+      const real = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function getContext(kind, ...rest) {
+        if (/webgl/.test(String(kind))) return mode === "null" ? null : { fake: true };
+        return real.call(this, kind, ...rest);
+      };
+    }, "$2");
+    return context;
+  };
+  return browser;
+};
+module.exports = real;
+JS
+}
+mkglstub "$work/glnull" null
+mkglstub "$work/glfake" fake
+glrun() { # glrun <name> <stubdir> <html>
+  node "$here/collect.mjs" "$3" --out "$work/gl-$1.json" --playwright "$2/node_modules" >/dev/null 2>"$work/gl-$1.err"
+}
+glrun null "$work/glnull" "$fx/webgl-fallback.html"; rc=$?
+check "a page that asked for WebGL and got none records render.webgl_unavailable, and was read from its fallback (exit 0)" python3 -I -c '
+import json, sys
+raw = json.load(open(sys.argv[2]))
+text = json.dumps(raw["nodes"])
+sys.exit(0 if sys.argv[1] == "0" and raw["render"].get("webgl_unavailable") is True and "Fallback list" in text else 1)' "$rc" "$work/gl-null.json"
+python3 -I "$here/units.py" "$work/gl-null.json" --out "$work/gl-null.units.json" 2>/dev/null; rc=$?
+check "its units are not complete (exit 3) and carry the WebGL note" python3 -I -c '
+import json, sys
+cov = json.load(open(sys.argv[2]))["coverage"]
+sys.exit(0 if sys.argv[1] == "3" and cov["complete"] is False and any("WebGL" in n for n in cov["notes"]) else 1)' "$rc" "$work/gl-null.units.json"
+glrun fake "$work/glfake" "$fx/webgl-fallback.html"; rc=$?
+check "a page whose WebGL context works records no webgl_unavailable and reads the real scene (must remain allowed)" python3 -I -c '
+import json, sys
+raw = json.load(open(sys.argv[2]))
+sys.exit(0 if sys.argv[1] == "0" and "webgl_unavailable" not in raw["render"] and "Rendered scene" in json.dumps(raw["nodes"]) else 1)' "$rc" "$work/gl-fake.json"
+glrun twod "$work/glnull" "$fx/canvas-2d.html"; rc=$?
+check "a page that never asked for WebGL records none even where WebGL is unavailable (must remain allowed)" python3 -I -c '
+import json, sys
+raw = json.load(open(sys.argv[2]))
+sys.exit(0 if sys.argv[1] == "0" and "webgl_unavailable" not in raw["render"] else 1)' "$rc" "$work/gl-twod.json"
+
+# Linux GPU process: Chromium runs an unsandboxed GPU process with only a warning unless
+# --gpu-sandbox-failures-fatal is set. Measured in a container (image rv242-pw: Playwright, headless shell,
+# a non-root user); NOT verified in CI: the image is not built there, so the check is skipped (and not
+# counted) when docker or the image is absent, and SKILL.md calls it a manual check.
+# Seccomp mode 2 alone proves little (an outer filter sets it for every process), so each renderer and GPU
+# process must also carry more seccomp filters than the browser process itself.
+if command -v docker >/dev/null 2>&1 && docker image inspect rv242-pw:latest >/dev/null 2>&1; then
+  mkdir -p "$work/gpu"
+  cat >"$work/gpu/procs.mjs" <<'JS'
+import { createRequire } from "node:module";
+import { readFileSync, readdirSync } from "node:fs";
+const { chromium } = createRequire("/pw/node_modules/noop.js")("/pw/node_modules/playwright");
+const { EGRESS_ARGS } = await import("/x/session.mjs");
+const browser = await chromium.launch({ headless: true, chromiumSandbox: true, args: EGRESS_ARGS });
+const page = await browser.newPage();
+await page.setContent("<p>x</p>");
+await page.evaluate(() => document.createElement("canvas").getContext("webgl"));
+const field = (status, name) => (status.match(new RegExp(`^${name}:\\s*(\\d+)`, "m")) || [])[1];
+const procs = {};
+for (const pid of readdirSync("/proc").filter((d) => /^\d+$/.test(d))) {
+  let raw; let status;
+  try { raw = readFileSync(`/proc/${pid}/cmdline`, "utf8"); status = readFileSync(`/proc/${pid}/status`, "utf8"); } catch { continue; }
+  const type = (raw.match(/--type=(gpu-process|renderer)/) || [])[1] ?? (/--remote-debugging-pipe/.test(raw) && !/--type=/.test(raw) ? "browser" : null);
+  if (type) procs[type] = [...(procs[type] ?? []), { seccomp: field(status, "Seccomp"), filters: Number(field(status, "Seccomp_filters")) }];
+}
+console.log(JSON.stringify(procs));
+await browser.close();
+JS
+  cat >"$work/gpu/run.sh" <<'SH'
+cp -r /root/.cache/ms-playwright /opt/pw-browsers && chown -R node:node /opt/pw-browsers
+runuser -u node -- env HOME=/home/node PATH=/usr/local/bin:/usr/bin:/bin PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers node /s/procs.mjs 2>/dev/null | tail -1
+SH
+  docker run --rm --security-opt seccomp=unconfined -v "$work/gpu:/s:ro" -v "$here:/x:ro" rv242-pw:latest bash /s/run.sh >"$work/gpu/out.json" 2>/dev/null
+  check "on Linux the default launch has a GPU process and a renderer, each seccomp-sandboxed with more filters than the browser process" python3 -I -c '
+import json, sys
+try: o = json.loads(open(sys.argv[1]).read())
+except ValueError: sys.exit(1)
+browser = o.get("browser", [])
+if not (o.get("renderer") and o.get("gpu-process") and len(browser) == 1):
+    sys.exit(1)
+floor = browser[0]["filters"]
+sandboxed = o["renderer"] + o["gpu-process"]
+sys.exit(0 if all(p["seccomp"] == "2" and p["filters"] > floor for p in sandboxed) else 1)' "$work/gpu/out.json"
+else
+  echo "skip the Linux GPU-sandbox check: NOT verified in CI (needs docker and the rv242-pw image)"
+fi
+
+# Both lots together: a template raw (JavaScript off, no WebGL probe installed) keeps render.mode and
+# render.sandbox side by side and never carries render.webgl_unavailable.
+bundle_copy rt-template tplsb
+collect "$work/b-tplsb" "$work/tplsb.json" --template --no-sandbox; rc=$?
+check "template mode with --no-sandbox: mode template, sandbox false, no webgl_unavailable" chk expr "$work/tplsb.json" "rc == 0 and raw['render']['mode'] == 'template' and raw['render']['sandbox'] is False and 'webgl_unavailable' not in raw['render']" "$rc"
+
 # 7. recorded goldens: the collector is deterministic
 for name in static js-tabs static.repin; do
   check "$name has no visible nameless form (its role differs between Chromium versions)" chk namedforms "$work/$name.json"

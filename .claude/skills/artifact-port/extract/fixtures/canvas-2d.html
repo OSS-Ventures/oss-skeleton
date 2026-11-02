@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Chart</title></head>
+<body>
+<h1>Chart</h1>
+<main id="app"><p>Plain chart page</p></main>
+<script>
+  const ctx = document.createElement("canvas").getContext("2d");
+  document.getElementById("app").appendChild(document.createElement("p")).textContent = ctx ? "2d ready" : "no 2d";
+</script>
+</body>
+</html>

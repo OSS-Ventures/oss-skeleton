@@ -20,7 +20,7 @@ Both schemas are **unstable until a real artifact has been run through them**
 | 3 | units written, coverage **incomplete** (`coverage.complete` false): something visible, interactive or data-bearing is unassigned, a control was not explored, or a data constant is unreachable |
 | 1 | the render failed (empty `#root`, an uncaught error before first paint, the watchdog fired, a script, module or stylesheet of the artifact's own origin missing from the bundle or failing to load): no units |
 | 2 | usage error, an internal error, or a bundle refused at intake (`BundleError`: a file not listed, a symlink or special file, a dot segment, a name starting with `.`, a path outside the root, a limit exceeded, an output overlapping a bundle file) |
-| 4 | a dependency is missing (no `node`, no `playwright`, no Chromium): nothing ran |
+| 4 | a dependency is missing (no `node`, no `playwright`, no Chromium) or the sandbox could not start: nothing ran |
 
 A caller never reads "exit 4" as green. `units.py` alone exits 0, 3, 1 or 2 by the
 same rules (it never sees code 4).
@@ -194,6 +194,25 @@ same rules (it never sees code 4).
   is **not reproducible**: which controls were clicked depends on machine speed, so its
   units must not be used for a spec. `units.py` adds a coverage note and never calls it
   complete (exit 3).
+- **`render.sandbox`** (optional, `false` only when the run used `--no-sandbox`, a flag of
+  `collect.mjs` and `artifact-extract`). By default Chromium launches with its sandbox
+  (`chromiumSandbox: true`; Playwright otherwise adds `--no-sandbox`) and a host that
+  cannot start it fails the launch (exit 4) instead of falling back. The sandbox covers
+  the renderer and the GPU process (`--gpu-sandbox-failures-fatal=yes`) and nothing else:
+  the network service (both platforms), the video capture service (both) and, on Linux,
+  the audio service run unsandboxed (SKILL.md § The extractor's own boundary lists every
+  process and its measured state). On Linux, WebGL is unavailable in the default mode
+  (measured on linux/arm64 under Docker Desktop only). The extractor checks no process
+  state after launch: a Linux host without seccomp-BPF but with user namespaces would run
+  green with an unsandboxed GPU process, a named residual. The opt-out runs
+  and blocks nothing; the key is its trace. A run without it has no key.
+- **`render.webgl_unavailable`** (optional, `true` only; refused otherwise). Set when a page
+  asked `getContext` for `webgl`, `webgl2` or `experimental-webgl` (top frame, `canvas` or
+  `OffscreenCanvas`) and got `null`, on any page the run explored. The default Linux sandbox
+  leaves WebGL unavailable, and a page may then build a fallback DOM that differs from the one
+  a user sees. `units.py` adds a coverage note and never calls the result complete (exit 3):
+  rerun on macOS or with `--no-sandbox`, on the human's answer. A page that never asked
+  for WebGL has no key.
 - `render` may carry more evidence than the fields above (`dialogs`, `popups`,
   `downloads`, `determinism`, `dom_unchanged`, `clicks`): the
   units file copies `render` whole and a reader ignores keys it does not know.
@@ -487,7 +506,7 @@ two different things:
 `coverage.notes` is always present (`[]` by default) and lists limits the run could
 not close, in words. Each note is defined where its evidence is, and `units.py` writes
 them (`render_notes`, `build_coverage`): the click-listener note below, `render.ready`
-`"unknown"`, a capped settle, `deadline_cut`, unserved paths (§ the bundle seam), sampled and text-blind sampled (`sampled-span`)
+`"unknown"`, a capped settle, `deadline_cut`, `webgl_unavailable`, unserved paths (§ the bundle seam), sampled and text-blind sampled (`sampled-span`)
 controls (§ Control classes). When the page registered a click-like listener on `document`,
 `window` or `body`, or when a framework root (a root listening to five event types or more)
 listens to `click` (`render.document_click_listeners: true` in the raw file), the note says its

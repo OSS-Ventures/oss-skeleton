@@ -88,6 +88,25 @@ export function initScript({ seed, docUrl, timerHorizonMs, runtime }) {
     if (path !== null && alone && runtime.includes(path)) for (const n of fresh) runtimeNames.add(n);
   }, true);
 
+  // A page that asks for a WebGL context and gets none (the default Linux sandbox leaves WebGL
+  // unavailable) may build a fallback DOM: the count of such asks is read by the collector's
+  // `webgl` op. The wrappers only observe; the page gets the browser's own answer.
+  const webgl = { asked: 0, failed: 0 };
+  Object.defineProperty(window, Symbol.for("ap.webgl"), { value: webgl });
+  const WEBGL_KINDS = new Set(["webgl", "webgl2", "experimental-webgl"]);
+  for (const proto of [window.HTMLCanvasElement && HTMLCanvasElement.prototype, window.OffscreenCanvas && OffscreenCanvas.prototype]) {
+    const realGetContext = proto && proto.getContext;
+    if (typeof realGetContext !== "function") continue;
+    proto.getContext = function getContext(kind, ...rest) {
+      const context = realGetContext.call(this, kind, ...rest);
+      if (WEBGL_KINDS.has(String(kind))) {
+        webgl.asked += 1;
+        if (context === null) webgl.failed += 1;
+      }
+      return context;
+    };
+  }
+
   const realFetch = window.fetch;
   window.fetch = function fetch(input, ...rest) {
     record(input instanceof Request ? input.url : input);

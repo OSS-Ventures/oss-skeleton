@@ -758,6 +758,21 @@ jqe "deadline_cut: the note says the result is not reproducible and blocks compl
 mini "$TMP/dc2.raw" "[$(btn 1 Go 10)]" '.render.deadline_cut = false | .unexplored = []'
 expect_rc "deadline_cut false stays complete (must remain allowed)" 0 units "$TMP/dc2.raw" --out "$TMP/dc2.json"
 jqe "no deadline note when not cut" "$TMP/dc2.json" '.coverage.notes == []'
+# render.webgl_unavailable: true (the page asked for WebGL and got none) blocks complete with a note; only true is accepted
+refuses webgl-false '.render.webgl_unavailable = false' webgl_unavailable
+refuses webgl-string '.render.webgl_unavailable = "yes"' webgl_unavailable
+mini "$TMP/gl.raw" "[$(btn 1 Go 10)]" '.render.webgl_unavailable = true | .unexplored = []'
+expect_rc "webgl_unavailable exits 3" 3 units "$TMP/gl.raw" --out "$TMP/gl.json"
+jqe "webgl_unavailable: one note names the fallback and the rerun, and complete is false" "$TMP/gl.json" '(.coverage.complete|not) and ([.coverage.notes[]|select(test("WebGL") and test("fallback") and test("--no-sandbox"))]|length) == 1'
+jqe "no webgl_unavailable key: no WebGL note, stays complete (must remain allowed)" "$TMP/dc2.json" '.coverage.complete and ([.coverage.notes[]|select(test("WebGL"))]|length) == 0'
+
+# render.sandbox: false (--no-sandbox) is noted but never blocks complete; any other value is refused
+refuses sandbox-string '.render.sandbox = "false"' sandbox
+refuses sandbox-true '.render.sandbox = true' sandbox
+mini "$TMP/sb.raw" "[$(btn 1 Go 10)]" '.render.sandbox = false | .unexplored = []'
+expect_rc "sandbox false stays complete" 0 units "$TMP/sb.raw" --out "$TMP/sb.json"
+jqe "sandbox false: one note says the run was unsandboxed" "$TMP/sb.json" '.coverage.complete and ([.coverage.notes[]|select(test("without its sandbox"))]|length) == 1'
+jqe "no sandbox key: no sandbox note (must remain allowed)" "$TMP/dc2.json" '([.coverage.notes[]|select(test("sandbox"))]|length) == 0'
 # navigations, first_page_errors and readiness: optional, validated when present
 refuses navigations-unsorted '.render.navigations = ["https://artifact.invalid/b","https://artifact.invalid/a"]' navigations
 refuses navigations-not-list '.render.navigations = "x"' navigations
