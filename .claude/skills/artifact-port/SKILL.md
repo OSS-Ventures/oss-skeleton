@@ -303,6 +303,54 @@ WebTransport, `RTCPeerConnection` and a dedicated worker, with `offline` on and
 off, each probe shown to have run. **Not measured**: Firefox, WebKit, shared
 workers. The collector and the request recorder run in the page's own JavaScript
 world, so a hostile page can corrupt the evidence they record (not the egress).
+Chromium runs with its own sandbox (`chromiumSandbox: true`), so a renderer
+bug does not run as the user; the worker gets only `PATH`, `HOME`, `USER`,
+`LANG`, `LC_ALL`, `PLAYWRIGHT_BROWSERS_PATH`, `XDG_CACHE_HOME`,
+`PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS`, `DEBUG` and `CHROME_DEVEL_SANDBOX` (a
+path to the setuid sandbox helper, not a secret) of the caller's environment. **Limit**: it needs a host that lets Chromium sandbox (macOS does,
+measured; ubuntu 24.04 CI is expected to need
+`kernel.apparmor_restrict_unprivileged_userns=0`, not measured here, the first CI
+run proves it; an unprivileged container cannot under Docker's default seccomp
+profile, measured as a non-root user: `No usable sandbox!`, exit 4 with the sandbox
+hint). There the launch fails (exit 4) and never falls back. **A host
+that cannot sandbox is a hard gap for the human**: pass `--no-sandbox` only on
+their answer, and name it in the report. The run then goes on, blocks nothing, and
+`render.sandbox` is `false` (`units.py` adds a coverage note).
+
+**Every Chromium process a page can start, and its state**, as measured (the Linux
+runs only on linux/arm64 under Docker Desktop, never amd64 and never the ubuntu runner):
+
+| Process | macOS | Linux |
+| ------- | ----- | ----- |
+| renderer | sandboxed | sandboxed (`Seccomp: 2`) |
+| GPU | sandboxed | **NOT sandboxed** (measured `Seccomp: 0` under `chromiumSandbox: true` on linux/arm64, Docker). The log warns `InitializeSandbox() called with multiple threads in process gpu-process` and Chromium continues unless `--gpu-sandbox-failures-fatal` is passed. This extractor does not pass it: it cost about 3 s per launch (three GPU processes abort before the fourth sandboxes) and broke the Linux CI browser job. Adding it is a measured trade: GPU sandboxed, WebGL unavailable, about 3 s slower per launch |
+| network service | unsandboxed (Chromium's default) | unsandboxed (Chromium's default); little is reachable, since every request is routed or aborted |
+| audio service (`new AudioContext()`, `enumerateDevices()`) | sandboxed | **unsandboxed** (`--service-sandbox-type=none`, `Seccomp: 0`); `--enable-features=AudioServiceSandbox` reportedly sandboxes it, but it is **not enabled here**: it is one more switch, and its interaction with Playwright's own `--enable-features` is unmeasured |
+| video capture service (`enumerateDevices()`, `getUserMedia({video:true})`) | **unsandboxed** | **unsandboxed**; no switch found |
+
+So "the sandbox" covers the renderer on Linux, and the renderer and GPU process on
+macOS, nothing else: a page that reaches the network, audio or video capture service
+meets a process with no sandbox, and **on Linux, page-reachable WebGL reaches an
+unsandboxed GPU process (ANGLE/SwiftShader)**. That is a named residual, like the
+network, audio (Linux) and video capture services: the human weighs it before running
+an untrusted artifact on Linux.
+**A page that asks for a WebGL context and gets none** (any host) is recorded
+(`render.webgl_unavailable`) and its result is **not complete** (exit 3, a coverage note):
+it may have rendered a fallback. Only the human may rerun it on a host with WebGL or
+with `--no-sandbox`, named in the report. The probe sees the top frame's `canvas` and
+`OffscreenCanvas` `getContext` calls, not those of an iframe or a worker.
+
+**Named residual: the extractor checks no process state after launch.** On a Linux
+host without seccomp-BPF but with user namespaces (simulated only, never seen in the
+wild) the launch succeeds, a process the host cannot sandbox may run with none (simulated
+only, not measured for the renderer) and the run reads green. The human decides before relying on the sandbox on an unusual kernel.
+**The Linux process-state check is manual**: `collect.test.sh` runs it only where docker and the
+`rv242-pw` image exist, so CI skips it (the skip line says "NOT verified in CI");
+never claim CI covers it.
+Under `--no-sandbox` a renderer exploit runs as the user, with every file and raw
+sockets, so every in-browser egress control is void against it (and on Linux the
+supervisor's `/proc/<pid>/environ` is readable by the same uid): the sandbox, not the
+environment, is the control.
 
 No real credential, token or customer record goes into the fixture. If the
 artifact shipped with something that looks real, replace it and say so in the

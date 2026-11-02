@@ -296,6 +296,9 @@ rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.
 check "extract: --load-timeout 4000 reaches collect.mjs" grep -q -- "--load-timeout 4000" "$TMP/collect-args"
 rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" >/dev/null 2>&1 || rc=$?
 check "extract: without --timeout none is passed (the collector's default of 600 s applies)" bash -c '! grep -q -- "--timeout" "$0"' "$TMP/collect-args"
+check "extract: without --no-sandbox none is passed (the collector's sandbox default applies)" bash -c '! grep -q -- "--no-sandbox" "$0"' "$TMP/collect-args"
+rc=0; PATH="$TMP/binargs:$PATH" sh "$EXTRACT" "$TMP/b/solo.html" --out "$TMP/to.json" --no-sandbox >/dev/null 2>&1 || rc=$?
+check "extract: --no-sandbox reaches collect.mjs" grep -q -- "--no-sandbox" "$TMP/collect-args"
 check "extract: --timeout needs a value" test "$(ex_real "$TMP/b/solo.html" --out "$TMP/to.json" --timeout)" = 2
 
 echo "bundle.test.sh: $PASS passed, $FAIL failed"

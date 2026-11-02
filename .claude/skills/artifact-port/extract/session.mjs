@@ -27,7 +27,9 @@ const REQUIRED_TYPES = new Set(["script", "stylesheet"]);
 
 // Beyond `offline` and the route handler: WebRTC (STUN/TURN) opens its own sockets
 // and only these two close it. The artifact is served by the route handler, never
-// proxied, so it still loads.
+// proxied, so it still loads. Switches the launch carries are this list alone: the sandbox
+// test pins it exactly. --gpu-sandbox-failures-fatal is deliberately absent (SKILL.md § The
+// extractor's own boundary): it cost about 3 s per Linux launch.
 export const EGRESS_ARGS = [
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
   "--proxy-server=socks5://127.0.0.1:9",
@@ -86,6 +88,8 @@ export function createSession({ browser, opts, snapshot }) {
     // Positive readiness over every explored page (see collector.js op readiness): the worst
     // page's counts; `unchecked` is set when a page could not be checked.
     readiness: { pages: 0, holes: 0, unresolved: 0, unchecked: false },
+    // True once a page asked for a WebGL context and got none (page-support.mjs, op webgl).
+    webglFailed: false,
   };
   let slowestSettleMs = 0;
   let firstSettle = true;
@@ -233,6 +237,12 @@ export function createSession({ browser, opts, snapshot }) {
       r.pages += 1;
       r.holes = Math.max(r.holes, holes);
       r.unresolved = Math.max(r.unresolved, unresolved);
+      // The WebGL probe is an init script, and template mode installs none (JavaScript is off):
+      // nothing was asked, so nothing can have failed, and a template raw never carries webgl_unavailable.
+      if (!template) {
+        const gl = await withTimeout(evaluate(page, { op: "webgl" }), CLICK_TIMEOUT_MS);
+        if (gl.failed > 0) rec.webglFailed = true;
+      }
     } catch (error) {
       rec.readiness.unchecked = true;
     }
