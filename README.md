@@ -21,20 +21,20 @@ and writes the answers. `docs/sync.md` § Modules is the rule, and
 
 | Module | What it gives | Needs | On by default |
 | ------ | ------------- | ----- | ------------- |
-| `pipeline` | The fixed path of every change, and the plain-French recap on each PR and issue | | yes |
-| `conventions` | Code quality and security rules | | yes |
+| `pipeline` | The fixed path every change follows (look for what exists, plan, build, review, check, open a PR, land), and a short plain-French recap at the top of each PR and issue | | yes |
+| `conventions` | The code-quality and security rules the agent and the reviewer judge a diff against (short files, errors handled, no secret in code, parameterised queries). Text in `AGENTS.md`, no script | | yes |
 | `tdd` | Test first, 80 % coverage | | yes |
 | `review` | A reviewer agent that did not write the code | `pipeline` | yes |
 | `codex` | A second model family that challenges plans and reviews diffs (`full-review`) | `review` | yes |
 | `lots` | Building a large feature in parallel lots, one worktree each | `pipeline` | yes |
 | `maestro` | `/specify` and `maestro:go` issues that an external agent builds into a pull request | `pipeline` | yes |
-| `guards` | Hooks that stop destructive commands and any print of a credential file | | yes |
+| `guards` | Hooks that run before each command an agent issues in Claude Code, refusing destructive commands and any print of a credential file. `make harness` is the test suite that proves them, not the guards themselves | | yes |
 | `terraform` | All infrastructure as code, applied through `tf-apply` | | yes |
-| `post-deploy` | After a deploy, only the written runbook runs | `pipeline` | yes |
+| `post-deploy` | After a deploy, only the written runbook runs (the list of operations to do after a release, such as a data migration), each step on your go | `pipeline` | yes |
 | `codegraph` | A code index the agent searches before grep | | yes |
 | `ecc` | The ECC agents, skills and rules for Claude Code | | yes |
 | `previews` | One preview environment per pull request | `terraform` | **no** |
-| `agents-eval` | Scenarios that measure whether agents follow the rules (real model calls, so a cost per run) | | **no** |
+| `agents-eval` | A benchmark you run by hand: it makes Claude and Codex work in a throwaway project and checks they obey the critical rules (no merge without your go, no bypassed check). Run it after changing a rule; real model calls, so a cost per run | | **no** |
 | `artifact-port` | Turning a Claude HTML artifact into real components | `pipeline` | **no** |
 
 The selection's dependencies are checked when the answers are applied. An off
