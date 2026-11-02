@@ -1,5 +1,6 @@
 """The gate job's caches: what turns one on in a toolchain profile, which a step must not, and `gate.cache`,
-the one cache the renderer itself writes — restored on every run, saved only by a push to main.
+the one cache the renderer itself writes — restored on every run, saved only by a run of main: a push, and
+with gate.skip_tested_tree its nightly run too, since a push that repeats a tested tree skips the job.
 
 Loaded by `.skeleton/render` from its own directory, which hands over the helpers this module shares
 with the rest of the schema through `bind` (a refusal's shape, the text check, the one quoting function).
@@ -124,7 +125,8 @@ OS_VALUE_LENGTH = len("Windows")
 HASH_VALUE_LENGTH = 64
 RUN_KEY_SUFFIX_LENGTH = len("-") + 20
 RESTORE_KEY_SUFFIX = "-"
-# What the save adds to the make all job's condition: only a push, which gate.yml takes on main alone.
+# What the save adds to the make all job's condition by default: a push, which gate.yml takes on main alone;
+# a push alone saves nothing when the job is skipped, see NIGHTLY_SAVE_CONDITION.
 SAVE_CONDITION = " && github.event_name == 'push'"
 # With gate.skip_tested_tree a push that only repeats a tested tree skips this job, so the nightly run of main
 # (the one schedule gate.yml takes) saves too: any run but a pull request's.
