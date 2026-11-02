@@ -87,6 +87,12 @@ the same way, never a URL:
   starting with `.`, a symlink, a path leaving the directory are refused (exit 2).
 - Only the boards in the ticket and the components they import belong in the list;
   deciding which boards are in scope is §1's first step, before any unit.
+- **`artifact-extract <dir> --template` is the explicit second pass over a canvas**: JavaScript off,
+  nothing clicked, every `sc-if` branch a `branch` unit and every `{{...}}` hole of a text, a `value`, `alt`, `title`,
+  `placeholder` or `aria-label` attribute or an `sc-if` attribute recorded as a `holes` entry, never as a label (a hole
+  in another attribute, `href`, `src`, `class`, `data-*`, is only counted in `render.readiness.holes`). It only inventories the entry (each `dc-import` is listed in
+  `coverage.notes`), is never complete (exit 3) and does not replace the runtime pass: read it for
+  the states of the whole component, never for what a board shows (the Template mode section of `extract/SCHEMA.md`).
 
 ## 1. Inventory — stops and waits
 

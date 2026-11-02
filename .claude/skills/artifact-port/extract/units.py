@@ -17,8 +17,9 @@ import sys
 sys.dont_write_bytecode = True  # no __pycache__ next to the skill
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I drops the script dir
 from rawcheck import RawError, check_body, check_head  # noqa: E402
-from unitparts import (chart_extra, control_extra, data_units, fingerprint,  # noqa: E402
-                       fold, list_extra, number_ties, table_extra)
+from unitparts import (BRANCH_TAG, CONDITION_ATTR, branch_fingerprint, chart_extra, condition_of,  # noqa: E402
+                       control_extra, data_units, fingerprint, fold, init_attrs, list_extra,
+                       number_ties, strip_holes, table_extra)
 
 UNITS_SCHEMA = "artifact-units/0"
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INCOMPLETE = 0, 1, 2, 3
@@ -35,6 +36,19 @@ SPAN_NOTE = ("text-blind sampling: texts inside a native button or link were sam
 CAPPED_NOTE = "the page never stabilised before the settle deadline: captured as it stood"
 UNKNOWN_READY_NOTE = ('render.ready is "unknown": no positive check for a known runtime passed, '
                       "so the page may not have been rendered by its runtime")
+TEMPLATE_NOTE = ("template mode: JavaScript was off and nothing was clicked, so the page was not rendered by its "
+                 "runtime; every sc-if of the markup is a branch unit and the holes of a text, of a value, alt, title, "
+                 "placeholder or aria-label attribute and of an sc-if attribute are inventoried, none is resolved; a hole "
+                 "in any other attribute (href, src, class, data-*, a dc-import's init-*) is on no node: "
+                 "render.readiness.holes in the raw file counts every attribute")
+RENDER_HOLES_NOTE = ("%d template hole(s) `{{...}}` stand in the rendered page: its runtime did not fill them, "
+                     "so the page may not be fully rendered")
+UNOWNED_HOLES_NOTE = ("%d of the %d holes are on nodes that no unit owns or covers (no unit is above them): "
+                      "they are in coverage.holes only")
+IMPORT_NOTE = "dc-import not resolved without JavaScript, only the entry is inventoried"
+EMPTY_BRANCH_NOTE = ("template branch with no content in the page the browser parsed: the HTML parser may have moved or "
+                     "dropped what the markup holds inside it (an sc-if in a table context, a template or a noscript "
+                     "element), so its content may be missing and may stand outside the branch as always shown")
 UNREADABLE_ROLE = "shadow-host-unreadable"
 # `sampled-span`: a text under a native button or link, skipped once another reached its owner's state, whatever it shows.
 # `sampled`: a twin of a control that was clicked and succeeded (an equivalence class).
@@ -57,17 +71,28 @@ class Model:
 
     def __init__(self, raw):
         self.raw = raw
+        self.template = raw["render"].get("mode") == "template"
         self.nodes = {n["i"]: n for n in raw["nodes"]}
         self.children = {}
         for i in sorted(self.nodes):
             self.children.setdefault(self.nodes[i]["parent"], []).append(i)
-        self.visible = [i for i in sorted(self.nodes) if self.nodes[i]["visible"]]
+        # Template mode: every sc-if is a branch, and everything inside one is shown, whatever its box or its
+        # visibility. The page was not rendered, so a box says nothing about whether a branch or its content exists
+        # in the markup: a branch left out would put its content under the parent and its condition nowhere, and
+        # content hidden by CSS (`sc-if:not(:defined){display:none}`, which is the state of every sc-if with
+        # JavaScript off, `hidden`, `aria-hidden`) would be on no unit and in no note. Counting it cannot drop content.
+        self.shown = {i for i in self.nodes if self.nodes[i]["visible"] or (self.template and self.in_branch(i))}
+        self.visible = sorted(self.shown)
         self.revealed_by = {}
         # Content visible at load is never re-parented; the shortest click path wins.
         for r in sorted(raw["reveals"], key=lambda r: (len(r["path"]), r["control"], r["path"])):
             for i in r["revealed"]:
                 if self.nodes[i]["state_path"]:
                     self.revealed_by.setdefault(i, r["control"])
+
+    def in_branch(self, i):
+        """The node is an sc-if or is below one."""
+        return any(self.nodes[j]["tag"].lower() == BRANCH_TAG for j in (i, *self.ancestors(i)))
 
     def pos(self, i):
         """Sort key: top then left from bbox, else document order (`i`)."""
@@ -91,28 +116,42 @@ class Model:
         out, stack = [], list(self.children.get(i, []))
         while stack:
             cur = stack.pop()
-            if not only_visible or self.nodes[cur]["visible"]:
+            if not only_visible or cur in self.shown:
                 out.append(cur)
             stack.extend(self.children.get(cur, []))
         return sorted(out, key=self.pos)
 
-    def text(self, i):
+    def text_node(self, i):
+        """The node whose text is i's text: i itself, or for an interactive node with none the first
+        descendant that has some."""
         n = self.nodes[i]
-        text = n["own_text"] or n["name"]
-        if text or not n["interactive"]:
-            return text
-        return next((self.nodes[d]["own_text"] for d in self.descendants(i) if self.nodes[d]["own_text"]), "")
+        if n["own_text"] or n["name"] or not n["interactive"]:
+            return i
+        return next((d for d in self.descendants(i) if self.nodes[d]["own_text"]), i)
 
-    def heading(self, i):
+    def text(self, i):
+        n = self.nodes[self.text_node(i)]
+        return n["own_text"] or n["name"]
+
+    def heading_node(self, i):
         for d in self.descendants(i):
             n = self.nodes[d]
             if (n["role"] == "heading" or re.fullmatch(r"h[1-6]", n["tag"])) and self.text(d):
-                return self.text(d)
-        return ""
+                return d
+        return None
+
+    def heading(self, i):
+        d = self.heading_node(i)
+        return self.text(d) if d is not None else ""
+
+    def carries_holes(self, i):
+        return bool(self.nodes[i].get("holes"))
 
 
-def classify(n):
+def classify(n, template=False):
     tag, role = n["tag"].lower(), n["role"].lower()
+    if template and tag == BRANCH_TAG:
+        return "branch"  # before the control test: an sc-if with role="button" is still a condition
     if n["interactive"]:
         return "control"  # whatever its role or tag: a clicked li, a card, a custom switch
     if tag == "table" or role in TABLE_ROLES:
@@ -146,8 +185,8 @@ def assign(m):
             unassigned.append(i)  # a shadow root the collector could not read
         elif m.nodes[i]["state_path"] and i not in m.revealed_by:
             unassigned.append(i)  # first seen after a click that no reveals entry explains
-        elif classify(m.nodes[i]):
-            kinds[i] = classify(m.nodes[i])
+        elif classify(m.nodes[i], m.template):
+            kinds[i] = classify(m.nodes[i], m.template)
     semantic = dict(kinds)
     for i in m.visible:
         if i in kinds or i in unassigned:
@@ -168,11 +207,24 @@ def assign(m):
 
 def slug_for(m, i, kind):
     n, keep = m.nodes[i], kind != "text"
-    cands = [n["name"]]
+    def cut(text, node):
+        return strip_holes(text, m.carries_holes(node))
+
+    cands = [cut(n["name"], i)]
     if kind in HEADING_KINDS:
-        cands.append(m.heading(i))
-    cands += [" ".join(m.text(i).split()[:4]), n["role"], n["tag"]]
+        h = m.heading_node(i)
+        cands.append(cut(m.heading(i), h) if h is not None else "")
+    if kind == "branch":
+        cands.append(" ".join(cut(v, i) for v in branch_identity(m, i)))
+    cands += [" ".join(cut(m.text(i), m.text_node(i)).split()[:4]), n["role"], n["tag"]]
     return next((s for s in (fold(c, keep) for c in cands) if s), kind)
+
+
+def branch_identity(m, i):
+    """What a branch's slug says: its condition (`test`) and the init-* attributes in force, sorted by name.
+    Never its class, style or id: a restyle must not rename the branch and every id under it."""
+    test = m.nodes[i].get("attrs", {}).get(CONDITION_ATTR)
+    return [*([test] if test is not None else []), *(v for _, v in sorted(init_attrs(m, i, below_branch=True).items()))]
 
 
 def parent_unit(m, owners, i):
@@ -255,22 +307,50 @@ def kind_fields(m, i, kind, uid, revealed, navigating):
         return list_extra(m, i)
     if kind == "control":
         return control_extra(m, i, revealed.get(uid, []), i in navigating)
+    if kind == "branch":
+        return {"condition": condition_of(m.nodes[i])}
     return {"item_fields": []} if kind == "region" else {}
 
 
-def node_units(m, owners, parents, via, ids):
+def holes_by_owner(m, owners, covered):
+    """The holes of each unit's node, of the nodes it covers and of the nodes rolled up or left out under it
+    (a decorative div with a title, a hidden input's value), in node order: the owner is the unit the node
+    is counted against, else the nearest unit above it. A node with no unit above it has none."""
+    found = {i: [] for i in owners}
+    for i in sorted(m.nodes):
+        holes = m.nodes[i].get("holes", [])
+        owner = i if i in owners else covered.get(i)
+        if owner is None and holes:
+            owner = next((a for a in m.ancestors(i) if a in owners), None)
+        if owner is not None:
+            found[owner] += holes
+    return found
+
+
+def first_label(*sources, m):
+    """The first source, (text, the node it comes from), that still says something once its holes are
+    stripped (as slug_for picks its slug); empty when every source is only a hole."""
+    return next((s for s in (strip_holes(c, m.carries_holes(node)) for c, node in sources) if s), "")
+
+
+def node_units(m, owners, covered, parents, via, ids):
     revealed = {}
     for i, c in via.items():
         if c is not None and parents[i] == c:
             revealed.setdefault(ids[c], []).append(ids[i])
     navigating = {u["control"] for u in m.raw["unexplored"] if u["why"] == "external-link"}
+    holes = holes_by_owner(m, owners, covered)
     units = []
     for i, kind in owners.items():
         n = m.nodes[i]
-        name = n["name"] or m.text(i) or (m.heading(i) if kind in HEADING_KINDS else "")
+        h = m.heading_node(i) if kind in HEADING_KINDS else None
+        name = first_label((n["name"], i), (m.text(i), m.text_node(i)), (m.heading(i), h) if h is not None else ("", i), m=m)
+        print_ = branch_fingerprint(m, i) if kind == "branch" else fingerprint(n["role"], m.text(i))
         unit = {"id": ids[i], "kind": kind, "parent": ids[parents[i]] if parents[i] is not None else "",
-                "name": name, "role": n["role"], "fingerprint": fingerprint(n["role"], m.text(i)),
+                "name": name, "role": n["role"], "fingerprint": print_,
                 "evidence": {"tag": n["tag"], "text": m.text(i), "bbox": n.get("bbox"), "nodes": [i]}}
+        if holes[i]:
+            unit["holes"] = holes[i]
         unit.update(kind_fields(m, i, kind, ids[i], revealed, navigating))
         units.append(unit)
     return units
@@ -279,8 +359,11 @@ def node_units(m, owners, parents, via, ids):
 def render_notes(render):
     """Coverage notes owed to the render evidence; (notes, blocks_complete)."""
     notes = [DOCUMENT_LISTENER_NOTE] if render.get("document_click_listeners") else []
+    template = render.get("mode") == "template"
     unknown = render.get("ready") == "unknown"
-    if unknown:
+    if template:
+        notes.append(TEMPLATE_NOTE)
+    elif unknown:
         notes.append(UNKNOWN_READY_NOTE)
     capped = (render.get("settle") or {}).get("capped") is True
     if capped:
@@ -291,10 +374,28 @@ def render_notes(render):
     unserved = render.get("unserved") or []
     if unserved:
         notes.append("paths of the artifact origin answered 404 and never served: " + ", ".join(unserved))
-    return notes, unknown or capped or deadline_cut or bool(unserved)
+    return notes, template or unknown or capped or deadline_cut or bool(unserved)
 
 
-def build_coverage(m, owners, covered, rolled, unassigned, ids, ties, unread=False):
+def import_notes(m):
+    """One note per dc-import left in a template page: its name and init-* attributes, in document order."""
+    notes = []
+    for i in sorted(m.nodes):
+        if m.nodes[i]["tag"].lower() == "dc-import":
+            shown = {k: v for k, v in m.nodes[i].get("attrs", {}).items() if k == "name" or k.startswith("init-")}
+            # json.dumps: a value holding a quote cannot forge another attribute in the note
+            notes.append(f"{IMPORT_NOTE}: " + " ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in sorted(shown.items())))
+    return notes
+
+
+def empty_branch_notes(m):
+    """One note per sc-if with no child node and no text of its own, in document order, naming its condition."""
+    return [f"{EMPTY_BRANCH_NOTE}: " + json.dumps(m.nodes[i].get("attrs", {}), sort_keys=True, ensure_ascii=False)
+            for i in sorted(m.nodes)
+            if m.nodes[i]["tag"].lower() == BRANCH_TAG and not m.children.get(i) and not m.nodes[i]["own_text"]]
+
+
+def build_coverage(m, owners, covered, rolled, unassigned, ids, ties, owned_holes, unread=False):
     unexplored = sorted(({"control": ids.get(u["control"], f"node:{u['control']}"), "why": u["why"]}
                          for u in m.raw["unexplored"]), key=lambda e: (e["control"], e["why"]))
     lost = [{"node": i, "tag": m.nodes[i]["tag"], "text": m.text(i)} for i in unassigned]
@@ -304,7 +405,18 @@ def build_coverage(m, owners, covered, rolled, unassigned, ids, ties, unread=Fal
         notes = [*notes, SAMPLED_NOTE]
     if any(e["why"] == "sampled-span" for e in unexplored):
         notes = [*notes, SPAN_NOTE]
-    return {"visible_nodes": len(m.visible), "assigned": len(owners) + len(covered),
+    extra = {}
+    holes = sum(len(n.get("holes", [])) for n in m.nodes.values())
+    if m.template:
+        notes = [*notes, *import_notes(m), *empty_branch_notes(m)]
+        extra["holes"] = holes
+        if owned_holes < holes:
+            notes = [*notes, UNOWNED_HOLES_NOTE % (holes - owned_holes, holes)]
+    elif holes:
+        # One grammar for a hole: a rendered page with a node hole is not rendered, whatever render.ready says.
+        notes = [*notes, RENDER_HOLES_NOTE % holes]
+        render_blocks = True
+    return {**extra, "visible_nodes": len(m.visible), "assigned": len(owners) + len(covered),
             "rolled_up": {(ids[o] if o is not None else ""): c for o, c in rolled.items()},
             "unassigned": lost, "unexplored_controls": unexplored,
             "renumbered_ties": sorted(ties),
@@ -320,8 +432,9 @@ def convert(raw):
     parents, via = attach(m, owners)
     ids, ties = build_ids(m, owners, parents, unit_depths(owners, parents))
     data, data_ties, notes = data_units(m, match_texts(m, owners, covered, ids))
-    units = sorted(node_units(m, owners, parents, via, ids) + data, key=lambda u: u["id"])
-    coverage = build_coverage(m, owners, covered, rolled, unassigned, ids, ties + data_ties, bool(notes))
+    units = sorted(node_units(m, owners, covered, parents, via, ids) + data, key=lambda u: u["id"])
+    owned_holes = sum(len(u.get("holes", [])) for u in units)
+    coverage = build_coverage(m, owners, covered, rolled, unassigned, ids, ties + data_ties, owned_holes, bool(notes))
     doc = {"schema": UNITS_SCHEMA, "source": raw["source"], "render": raw["render"],
            "units": units, "data_unreachable": sorted(set(raw["data_unreachable"]) | set(notes)),
            "coverage": coverage}

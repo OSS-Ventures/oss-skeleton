@@ -247,13 +247,13 @@ listed.
 - `render.served` is the sorted list of manifest keys that were fetched;
   `render.unserved` is the sorted list of paths answered 404. `blocked_requests`
   keeps only denied requests.
-- `render.mode` is `render` (JavaScript on, the default) or, in the template
-  issue, `template`.
+- `render.mode` is `render` (JavaScript on, the default) or `template` (`artifact-extract --template`):
+  see § Template mode below.
 - `render.ready` is `true` only when no settle capped, every explored page (the first page
   and each page after every click's settle) was checked, and none showed what an unfinished
   runtime leaves behind, counted by a read-only walk of the document and its open shadow
   roots (script, style, template and noscript skipped, visible or not): **holes**, `{{...}}`
-  placeholders in text nodes or attribute values, and **unresolved** elements, `sc-if`,
+  placeholders in an element's text (its text nodes joined) or attribute values, and **unresolved** elements, `sc-if`,
   `x-dc` and `dc-import` tags still present (a runtime replaces them). Otherwise, and when a
   page could not be checked, it is `"unknown"` and `coverage.notes` says so. A page with no
   runtime markers and no holes stays `true` (a single file stays complete): `true` means
@@ -303,7 +303,25 @@ listed.
 - A script, module or stylesheet of the artifact's own origin that is not in the
   bundle or fails to load fails the render (exit 1, the reason names the path); any
   other unserved path makes coverage incomplete (exit 3).
-- `rawcheck.py` fails closed: an unknown `mode` or `ready`, `settle` out of bounds
+- **Template mode** (`--template`): JavaScript is off in the context (no page script, no clock, no
+  settle: the markup as served, loaded once), nothing is clicked, `reveals` and `unexplored` are `[]` (a
+  visible control is not listed: nothing was exercised), `scripts`, `globals` and `data_unreachable`
+  are empty, and `render.ready` is `"unknown"`. `render.determinism` says so: no clock is installed and `random_seed` is `null`
+  (no page script runs). It is for a Design canvas whose raw markup holds every
+  `sc-if` branch and `{{...}}` holes. Undefined custom elements (a tag with a `-`: `sc-if`, `dc-import`)
+  keep their attributes in the node's optional `attrs` object (`{name: value}`, strings, untruncated).
+  A node's optional `holes` is the list of `{{expr}}` expressions (the text between the braces, trimmed)
+  found, in this order, in its untruncated own text (its text nodes joined: `Hello {{<!---->who}}` is one hole), in its `value`, `alt`, `title`, `placeholder` and
+  `aria-label` attributes and, on an `sc-if`, in every attribute (its condition, each read once, a `title` included): data, never evaluated;
+  **a hole ends at the first `}}`** (`{{a {{b}} c}}` is the one hole `a {{b`, `{{{x}}}` the one hole `{x`);
+  a hole in any other attribute (`href`, `src`, `class`, `data-*`, a `dc-import`'s `init-*`) is on no node and is
+  counted only by `render.readiness.holes`;
+  `own_text` stays cut at 200 characters, a hole beyond the cut is still in `holes`. Both fields exist
+  in `render` mode too, whenever the page shows them. A `dc-import` is not resolved: only the entry is
+  inventoried. An empty template is still a failed render (exit 1).
+- `rawcheck.py` fails closed: an unknown `mode` or `ready`, a template raw file with `ready: true`, `ready: true` with a node that carries
+  a hole (the node holes and `render.readiness.holes` read one grammar), a `holes` that is not a
+  list of strings, an `attrs` that is not an object of strings, `settle` out of bounds
   or `capped` with `ready: true`, an unsorted `navigations` or `first_page_errors`, a bad
   `readiness`, a duplicate canonical key, a `files` entry with a
   bad hash or length, a `served` key not in `bundle.files`, and a missing `bundle`
@@ -353,8 +371,14 @@ Kinds and their fields (every unit has `id`, `kind`, `parent`, `name`, `role`,
 | `table` | `columns` (`[{header, sample}]`), `rows` (count) |
 | `chart` | `render` (`svg` or `canvas`), `series`, `axes` (`{x, y}`), `legend`, `opaque` (true for canvas) |
 | `control` | `control` (button, link, tab, input, select…), `reveals` (unit ids), `navigates`, `options` |
+| `branch` (template mode: an `sc-if`) | `condition` (`{tag, attrs}`: the element's attributes as read, a hole in one stays as written) |
 | `text` | none: data-bearing or visible text that belongs to no richer unit |
 | `data` | `key` (JSON path inside `globals`), `type` (`string`, `number`, `boolean` or `null`), `sample`, `source` (`global:<NAME>`), `shown_in` (unit ids whose text carries the value) |
+
+A unit whose node, a node it covers or a node counted against it (rolled up, hidden or unassigned, with no unit of its
+own) carries holes also has `holes` (the expressions, in node order); it is absent otherwise. A `table`'s `columns`, `control`'s `options`, a
+`chart`'s `series`, `legend` and `axes` and a `list`'s `item_fields` are data as read: a hole in them stays as written;
+only `name` and the id are free of holes.
 
 ### Choices the schema fixes
 
@@ -394,6 +418,49 @@ Kinds and their fields (every unit has `id`, `kind`, `parent`, `name`, `role`,
   `complete`; a control that is no unit
   appears as `node:<i>`.
 
+### Template mode
+
+`render.mode: "template"` raw files become units like any other, with these differences. **It is never
+complete** (exit 3): one `coverage.notes` entry says the page was not rendered by its runtime, and it
+replaces the `ready: "unknown"` note. Each `sc-if` is a `branch` unit whose children are the units
+inside it, nested branches being child branches; **every `sc-if` is a branch whatever its own box** (a
+`display: contents` one, one with only out-of-flow children or an empty inline has no width and height, and the
+page was not rendered, so a box says nothing about the branch); **everything inside a branch is shown
+whatever its visibility** (CSS such as `sc-if:not(:defined){display:none}` hides the content of every `sc-if` with JavaScript
+off, `hidden` and `aria-hidden` do too: counting it cannot drop content), while a hidden node outside any branch stays
+out. An `sc-if` with `role="button"` or a `tabindex` is a branch, not a control: its condition is kept. Its slug is its
+accessible name when it has one (a `title`, an `aria-label` or, with `role="button"`, its text: a known limit, the name wins
+over what follows and two boards that differ only in an init-* then tie as `~2`), otherwise its
+condition (the `test` attribute) then the init-* values in force, sorted by attribute name: the union of the init-*
+attributes along the whole chain of ancestors, the nearest value winning per key (`<x-app init-salle="S"><x-board
+init-board="q"><sc-if test="v">` is `branch:v-q-s`), the walk stopping at a branch above it whose own id already carries
+what it read. Nothing else is in the slug (not `class`, `style` or `id`: a restyle renames neither the branch nor what is under
+it; the fingerprint still moves). Two boards that differ only in an init-* of any wrapper get two ids, not a `~2`, when their branch has no accessible name. Text units
+that are in no branch and share a label tie by document order like any other text, whatever the init-* above them. Its
+`fingerprint` is the sha256 of the entry, the same union of init-* attributes and the condition (every attribute of the
+`sc-if`): it detects a change between two pins and, like every fingerprint,
+is never an identity. **A hole is never a label or a slug**: `{{...}}` (a hole ends at the first `}}`; on a node that carries holes a
+trailing unterminated `{{...`, own text being cut at 200, runs to the end, while a lone `{{` on a node with no hole is plain
+text, in `render` mode too: `Type {{ to open a variable` keeps its name and its id; a stray `}}` or extra `}` right after a
+hole goes with it) is removed from every name and slug source. **Known limit**: the fragments of a hole split across
+elements (`<span>{{left</span><span>right}}</span>`, `<b>{{</b>who<b>}}</b>`) are on no node as a hole and can
+still become a label (`right}}`, `}}`); a text with an orphan `{{` or `}}` is never rewritten, because plain text
+may hold one. A `name` is the first source (accessible name,
+text, heading) that is not only a hole; when every source is only a hole the name is empty and the slug is the
+role or tag. `coverage.holes` (template mode only) is the number of hole expressions over every node; when the
+units' holes add up to less, a note says how many belong to no unit (nodes with no unit above them). **Every `sc-if`
+with no child node and no text of its own gets a note naming its condition**: the HTML parser moves or drops what the
+markup holds in some contexts (an `sc-if` inside a `table`, `tbody` or `tr` is moved out in front of the table, a `template`
+or a `noscript` is not walked), template mode reads the parsed page, not the markup, so the content may be missing and
+may stand outside the branch as always shown.
+Each `dc-import` left in the raw file adds one note, `dc-import not resolved without JavaScript, only the
+entry is inventoried: ` followed by its `name` and `init-*` attributes (other attributes are left out), each
+value quoted as JSON. The template note says which holes are inventoried (text, `value`, `alt`, `title`,
+`placeholder`, `aria-label`, an `sc-if`'s attributes) and that the others are only in `render.readiness.holes`.
+
+In `render` mode a node that carries a hole blocks `complete` with a note: the runtime did not fill it, whatever
+`render.ready` says (it cannot be `true` then). A page with no hole stays complete.
+
 ### Stable ids
 
 An id is `parent_id/kind:slug`, `parent_id` empty at the root. Rules, because an id
@@ -411,8 +478,8 @@ two different things:
   (the node index `i`: the first state's nodes in document order, later-revealed nodes after, in the
   order the exploration found them), never by position on the page, and every renumbered id is listed in
   `coverage.renumbered_ties` (a note, not a failure).
-- `fingerprint` is the sha256 of the normalised `role` and `name`/`own_text`. It
-  detects a change between two pins; it is never an identity.
+- `fingerprint` is the sha256 of the normalised `role` and `name`/`own_text` (a template branch's: § Template mode).
+  It detects a change between two pins; it is never an identity.
 - A unit revealed by a click is a child of the control that revealed it.
 
 ### Coverage
