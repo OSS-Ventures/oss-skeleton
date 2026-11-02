@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Template</title>
+<script src="./support.js"></script>
+</head><body>
+<main aria-label="Board">
+<h1>Board {{title}}</h1>
+<p>Quarterly figures for the whole region are summarised in this paragraph of static text that runs on well past the two hundred character cut that the collector applies to own text so that the hole after it is only reachable untruncated: {{lateHole}}</p>
+<p>Cutting a long paragraph of static text padded with filler words so that the two hundred character cut of own text lands inside the hole after it: zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz{{cutHole}} and the rest</p>
+<p>Nested {{a {{b}} c}} and {{{html}}}</p>
+<p>Split {{<!---->who2}}</p>
+<input aria-label="Search" placeholder="Find {{hint}}">
+<button type="button">Open</button>
+<sc-if test="comp=='seg'" init-board="a">
+  <p>Segment view</p>
+  <sc-if test="tab=='notes'"><p>Notes for {{who}}</p></sc-if>
+</sc-if>
+<sc-if test="comp=='all'" init-board="b"><p>All tickets</p></sc-if>
+<sc-if test="seen=={{flag}}"><p>Flagged view</p></sc-if>
+<dc-import name="Main" init-salle="Strasbourg" init-comp="seg"></dc-import>
+</main>
+</body></html>

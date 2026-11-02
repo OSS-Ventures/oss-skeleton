@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Review</title>
+<style>sc-if:not(:defined){display:none}</style>
+</head><body>
+<main aria-label="Board">
+<h1>Review board</h1>
+<sc-if test="z" title="{{dup}}"><p>Dup branch</p></sc-if>
+<table><tbody><sc-if test="ta"><tr><td>Open ticket row</td></tr></sc-if><sc-if test="tb"><tr><td>Closed ticket row</td></tr></sc-if></tbody></table>
+<sc-if test="ha"><p>Branch A content</p><sc-if test="hb"><button type="button">Act</button></sc-if></sc-if>
+<x-wrap init-board="a"><sc-if test="w" init-x="1"><p>Board text</p></sc-if></x-wrap>
+<x-wrap init-board="b"><sc-if test="w" init-x="1"><p>Board text</p></sc-if></x-wrap>
+<sc-if test="rb" role="button" tabindex="0"><p>Role branch</p></sc-if>
+</main>
+</body></html>

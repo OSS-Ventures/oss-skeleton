@@ -117,11 +117,24 @@
     return "";
   };
 
-  const ownText = (el) => {
+  // Template holes, `{{expr}}`, read as data from the UNTRUNCATED own text, the attributes that show
+  // text and, on an sc-if, every attribute (its condition, each read once). Never evaluated. ONE grammar
+  // (HOLE) and ONE join of a parent's text nodes (joinText) serve the nodes and the readiness count.
+  const HOLE = /\{\{[\s\S]*?\}\}/g;
+  const HOLE_ATTRS = ["value", "alt", "title", "placeholder", "aria-label"];
+  const joinText = (parent) => {
     let text = "";
-    for (const child of el.childNodes) if (child.nodeType === 3) text += child.nodeValue;
-    return collapse(`${collapse(text)} ${describeField(el)}`).slice(0, MAX_TEXT);
+    for (const child of parent.childNodes) if (child.nodeType === 3) text += child.nodeValue;
+    return text;
   };
+  const holesOf = (el) => {
+    const attrs = el.localName === "sc-if" ? Array.from(el.attributes, (a) => a.value) : HOLE_ATTRS.map((a) => el.getAttribute(a) || "");
+    return [collapse(joinText(el)), ...attrs].flatMap((s) => s.match(HOLE) || []).map((h) => collapse(h.slice(2, -2)));
+  };
+  // An undefined custom element that has attributes keeps them in the raw file (an sc-if's condition, a dc-import's init-*).
+  const customAttrs = (el) => (el.localName.includes("-") && el.attributes.length ? Object.fromEntries(Array.from(el.attributes, (a) => [a.name, a.value])) : null);
+
+  const ownText = (el) => collapse(`${collapse(joinText(el))} ${describeField(el)}`).slice(0, MAX_TEXT);
 
   // A click listener on a container is tried through what in it looks like a click
   // target (kind "delegated", `via` = the container). A listener with nothing like
@@ -248,6 +261,7 @@
         pointer: visible && getComputedStyle(el).cursor === "pointer", hint: false,
         rp: reactProps(el) !== null, rc: hasReactClick(reactProps(el)),
         attrs: Array.from(el.attributes).map((a) => a.name).filter((a) => /^(data-|aria-)/.test(a) || a === "class" || a === "role").sort().join(","),
+        holes: holesOf(el), ca: customAttrs(el),
       });
       const step = (prefix, k) => (loc ? `${loc}.` : "") + prefix + k;
       if (el.shadowRoot) Array.from(el.shadowRoot.children).forEach((c, k) => walk(c, idx, step("s", k)));
@@ -454,24 +468,28 @@
   };
 
   // Positive readiness: what a runtime leaves behind when it has NOT finished rendering.
-  // `holes` are {{...}} placeholders in text nodes and attribute values; `unresolved` are
+  // `holes` are {{...}} placeholders in the text of an element (its text nodes joined, the grammar of
+  // holesOf: `Hello {{<!---->who}}` is one hole) and in any attribute value; `unresolved` are
   // sc-if, x-dc and dc-import elements still present (a runtime replaces them). Walks the
   // document and open shadow roots, script, style, template and noscript excluded, visible
   // or not. Read-only.
   const readiness = () => {
-    const HOLE = /\{\{[\s\S]*?\}\}/g;
     const RUNTIME_TAGS = new Set(["sc-if", "x-dc", "dc-import"]);
     let holes = 0;
     let unresolved = 0;
+    const countIn = (s) => (s.match(HOLE) || []).length;
     const stack = [document.documentElement];
     while (stack.length) {
       const node = stack.pop();
-      if (node.nodeType === 3) { holes += (node.nodeValue.match(HOLE) || []).length; continue; }
       if (node.nodeType !== 1 || SKIPPED_TAGS.has(node.localName)) continue;
       if (RUNTIME_TAGS.has(node.localName)) unresolved += 1;
-      for (const attr of node.attributes) holes += (attr.value.match(HOLE) || []).length;
-      if (node.shadowRoot) stack.push(...node.shadowRoot.childNodes);
-      stack.push(...node.childNodes);
+      holes += countIn(joinText(node));
+      for (const attr of node.attributes) holes += countIn(attr.value);
+      if (node.shadowRoot) {
+        holes += countIn(joinText(node.shadowRoot));
+        stack.push(...node.shadowRoot.children);
+      }
+      stack.push(...node.children);
     }
     return { holes, unresolved };
   };

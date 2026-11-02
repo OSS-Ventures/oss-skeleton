@@ -19,9 +19,55 @@ def fold(s, keep_digits):
     return re.sub(r"[^a-z0-9]+" if keep_digits else r"[^a-z]+", "-", ascii_s).strip("-")
 
 
+CONDITION_ATTR = "test"  # the attribute of an sc-if that holds its condition
+BRANCH_TAG = "sc-if"  # template mode: each conditional branch of the markup is a unit of its own
+HOLE_TAIL = r"(?:[^{}]*\}\})*\}*"  # what a hole leaves behind: a stray `}}` (`{{a {{b}} c}}`) and extra braces (`{{{x}}}`)
+
+
+def strip_holes(s, unterminated=False):
+    """A label never carries a template hole. A hole ends at the first `}}` (the collector's rule). With
+    `unterminated` (the text is of a node that carries holes: its own text is cut at 200, so a hole can be
+    cut) a `{{...` with no end runs to the end of the text. Without it a lone `{{` is plain text, as on a page
+    that has no hole (`Type {{ to open a variable`)."""
+    if "{{" not in s:
+        return s
+    end = r"(?:\}\}|$)" if unterminated else r"\}\}"
+    return " ".join(re.sub(r"\{\{.*?" + end + HOLE_TAIL, "", s, flags=re.S).split())
+
+
 def fingerprint(role, text):
     norm = f"{role.strip().lower()}\n{' '.join(text.split()).lower()}"
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+def condition_of(n):
+    return {"tag": n["tag"], "attrs": n.get("attrs", {})}
+
+
+def init_attrs(m, i, below_branch=False):
+    """The init-* attributes in force at node i: the union along the whole chain of ancestors, the nearest
+    value winning per key (`<x-app init-salle=S><x-board init-board=q><sc-if>` is salle and board, not board
+    alone). With `below_branch` the walk stops at the nearest branch above i, whose own id already carries
+    what it read."""
+    found = {}
+    for j in (i, *m.ancestors(i)):
+        if below_branch and j != i and m.nodes[j]["tag"].lower() == BRANCH_TAG:
+            break
+        for k, v in m.nodes[j].get("attrs", {}).items():
+            if k.startswith("init-"):
+                found.setdefault(k, v)
+    return found
+
+
+def init_state(m, i):
+    return sorted(init_attrs(m, i).items())
+
+
+def branch_fingerprint(m, i):
+    """A branch is the entry's, under its initialisation state, with its condition: boards that share
+    labels but not init-* are not one unit."""
+    ident = [m.raw["source"]["bundle"]["entry"], init_state(m, i), condition_of(m.nodes[i])]
+    return hashlib.sha256(json.dumps(ident, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def control_kind(n):
@@ -53,7 +99,7 @@ def table_extra(m, i):
     rows = [d for d in desc if is_row(d) and not has_head(d)]
     cells = []
     if rows:
-        cells = sorted((c for c in m.children.get(rows[0], []) if m.nodes[c]["visible"]),
+        cells = sorted((c for c in m.children.get(rows[0], []) if c in m.shown),
                        key=m.pos)
     columns = []
     for k, h in enumerate(sorted(heads, key=lambda d: (m.left(d), d))):
@@ -80,7 +126,7 @@ def chart_extra(m, i):
 
 def list_extra(m, i):
     items = [c for c in m.children.get(i, [])
-             if m.nodes[c]["visible"] and (m.nodes[c]["role"] == "listitem" or m.nodes[c]["tag"] == "li")]
+             if c in m.shown and (m.nodes[c]["role"] == "listitem" or m.nodes[c]["tag"] == "li")]
     items.sort(key=m.pos)
     fields = []
     if items:

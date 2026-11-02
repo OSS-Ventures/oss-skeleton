@@ -8,7 +8,8 @@
 //
 //   node collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport 1440x900]
 //     [--click-depth 2] [--max-clicks 150] [--timeout 600] [--settle-deadline 10000] [--load-timeout 30000]
-//     [--playwright <dir containing node_modules>]   default: ./node_modules only, no parent walk
+//     [--template] [--playwright <dir containing node_modules>]   default: ./node_modules only, no parent walk
+//   --template: JavaScript off, nothing clicked; render.mode is "template" (SCHEMA.md § Template mode).
 // Exit: 0 collected, 1 render failed, 2 usage or internal error, 4 dependency missing.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -36,12 +37,13 @@ const say = (message) => process.stderr.write(`collect: ${message}\n`);
 
 // ------------------------------------------------------------------ arguments
 function parseArgs(argv) {
-  const opts = { ...DEFAULTS, artifact: null, out: null, playwright: null, worker: false, tmp: null };
+  const opts = { ...DEFAULTS, artifact: null, out: null, playwright: null, worker: false, template: false, tmp: null };
   const intFlags = { "--click-depth": "clickDepth", "--max-clicks": "maxClicks", "--timeout": "timeout", "--settle-deadline": "settleDeadline", "--load-timeout": "loadTimeout" };
   const strFlags = { "--out": "out", "--viewport": "viewport", "--playwright": "playwright", "--tmp": "tmp" };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--worker") { opts.worker = true; continue; }
+    if (arg === "--template") { opts.template = true; continue; }
     if (arg in intFlags || arg in strFlags) {
       const value = argv[i + 1];
       if (value === undefined) throw new UsageError(`${arg} needs a value`);
@@ -54,7 +56,7 @@ function parseArgs(argv) {
     if (arg.startsWith("--") || opts.artifact !== null) throw new UsageError(`unexpected argument ${arg}`);
     opts.artifact = arg;
   }
-  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S (watchdog, default 600; 75% of it is the click exploration's emergency stop)] [--settle-deadline MS (per settle, default 10000)] [--load-timeout MS (page load, default 30000)] [--playwright <dir containing node_modules; default ./node_modules only>]");
+  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S (watchdog, default 600; 75% of it is the click exploration's emergency stop)] [--settle-deadline MS (per settle, default 10000)] [--load-timeout MS (page load, default 30000)] [--template (JavaScript off, nothing clicked)] [--playwright <dir containing node_modules; default ./node_modules only>]");
   if (!/^\d+x\d+$/.test(opts.viewport)) throw new UsageError("--viewport needs WIDTHxHEIGHT");
   if (opts.timeout < 1) throw new UsageError("--timeout needs at least 1 second");
   if (opts.timeout > MAX_TIMEOUT_S) throw new UsageError(`--timeout is at most ${MAX_TIMEOUT_S} seconds (a larger value overflows the timer)`);
@@ -85,13 +87,16 @@ function buildRaw({ seam, opts, versions, status, reason, parts }) {
   const render = {
     viewport: opts.viewport, playwright: versions.playwright, chromium: versions.chromium, status,
     ...(reason ? { reason } : {}),
-    origin: ORIGIN, mode: "render", served: [], unserved: [], ready: "unknown",
+    origin: ORIGIN, mode: opts.template ? "template" : "render", served: [], unserved: [], ready: "unknown",
     settle: { rounds: 0, deadline_ms: opts.settleDeadline, capped: false },
     console_errors: [], first_page_errors: [], navigations: [], runtime_globals: [], blocked_requests: [],
     readiness: { pages: 0, holes: 0, unresolved: 0 }, dialogs: [], popups: [], downloads: [],
+    // Template mode runs no page script: no clock is installed and no seed is set (it would have nothing to seed).
     determinism: {
-      clock: `playwright clock installed at ${FIXED_INSTANT}, paused, advanced only by counted steps (16 ms per settle round, 34 ms per frame wait); CSS animations and transitions, font status and request lifetimes run on real time and can change the round count`,
-      random_seed: RANDOM_SEED, timezone: "UTC", locale: "en-US", reduced_motion: true,
+      clock: opts.template
+        ? "none installed: JavaScript is off in template mode, no page script runs, nothing is settled"
+        : `playwright clock installed at ${FIXED_INSTANT}, paused, advanced only by counted steps (16 ms per settle round, 34 ms per frame wait); CSS animations and transitions, font status and request lifetimes run on real time and can change the round count`,
+      random_seed: opts.template ? null : RANDOM_SEED, timezone: "UTC", locale: "en-US", reduced_motion: true,
     },
     dom_unchanged: true, clicks: 0,
     ...parts?.render,
@@ -304,7 +309,8 @@ async function work(opts, playwright) {
     const { rec } = session;
     let parts = { render: { dom_unchanged: domUnchanged, document_click_listeners: docClick }, body: { nodes: [] } };
     if (!firstReason) await session.checkReadiness(first.page);
-    if (firstReason) {
+    // Template mode explores nothing: the first page, as served, is the whole inventory.
+    if (firstReason || opts.template) {
       const registry = createRegistry();
       registry.initial(nodes);
       parts = { ...parts, body: { nodes: registry.records } };
@@ -312,7 +318,7 @@ async function work(opts, playwright) {
       parts = await explorePage({ session, first, nodes, opts, softDeadline, docClick, domUnchanged });
     }
     // Decided after the exploration: a click's settle may cap later than the first one.
-    const ready = firstReason ? "unknown" : readiness(rec);
+    const ready = firstReason || opts.template ? "unknown" : readiness(rec);
     await first.close();
     const reason = firstReason ?? sessionFailure(rec);
     const raw = buildRaw({ seam, opts, versions, status: reason ? "failed" : "ok", reason, parts });
@@ -327,7 +333,7 @@ async function work(opts, playwright) {
     };
     writeRaw(opts.out, { ...raw, render });
     if (reason) say(reason);
-    else process.stdout.write(`collect: ${parts.body.nodes.length} nodes, ${parts.render.clicks} clicks -> ${opts.out}\n`);
+    else process.stdout.write(`collect: ${parts.body.nodes.length} nodes, ${raw.render.clicks} clicks -> ${opts.out}\n`);
     return reason ? EXIT.FAILED : EXIT.OK;
   } finally {
     await browser.close().catch(() => {});
