@@ -197,6 +197,10 @@ def check_head(raw):
     check_render_seam(raw["render"], check_bundle(raw["source"]))
     if "deadline_cut" in raw["render"] and not _is_bool(raw["render"]["deadline_cut"]):
         raise RawError("render: wrong type or value for deadline_cut")
+    if "webgl_unavailable" in raw["render"] and raw["render"]["webgl_unavailable"] is not True:
+        raise RawError("render: wrong type or value for webgl_unavailable")
+    if "sandbox" in raw["render"] and raw["render"]["sandbox"] is not False:
+        raise RawError("render: wrong type or value for sandbox")
     flag = raw["render"].get("document_click_listeners", False)
     if not _is_bool(flag):
         raise RawError("render: wrong type or value for document_click_listeners")

@@ -79,6 +79,11 @@ jobs:
         run: npm install --no-save --prefix "$RUNNER_TEMP/pw" "playwright@$PLAYWRIGHT_VERSION"
       - if: steps.scope.outputs.run == 'true'
         run: npx --prefix "$RUNNER_TEMP/pw" playwright install --with-deps chromium
+      # ubuntu 24.04 is expected to refuse the unprivileged user namespaces Chromium's sandbox
+      # needs (AppArmor; not measured here, the first CI run proves it); the extractor launches
+      # with the sandbox, never --no-sandbox. A runner without that sysctl skips the step.
+      - if: steps.scope.outputs.run == 'true'
+        run: '[ ! -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0'
       - if: steps.scope.outputs.run == 'true'
         run: make artifact-port-browser
         env:

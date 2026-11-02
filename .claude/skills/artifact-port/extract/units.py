@@ -28,6 +28,10 @@ DOCUMENT_LISTENER_NOTE = ("document- or root-level click listener: its handlers 
                           "so content they reveal may be missing")
 DEADLINE_NOTE = ("the click exploration was cut by the wall-clock deadline: the result depends on "
                  "machine speed and is not reproducible")
+SANDBOX_NOTE = ("Chromium ran without its sandbox (--no-sandbox): a renderer exploit would have run as the user, "
+                "so the egress controls of this run are not a boundary against a hostile page")
+WEBGL_NOTE = ("a page asked for WebGL and got none; it may have rendered a fallback: "
+              "rerun on a host with WebGL or with --no-sandbox on the human's answer")
 SAMPLED_NOTE = ("sampling: where the result is complete, it is complete only up to sampling: controls of one class "
                 "(same text, name and state) were not all clicked, only sampled; same-text controls with different "
                 "effects are not told apart")
@@ -371,10 +375,15 @@ def render_notes(render):
     deadline_cut = render.get("deadline_cut") is True
     if deadline_cut:
         notes.append(DEADLINE_NOTE)
+    webgl = render.get("webgl_unavailable") is True
+    if webgl:
+        notes.append(WEBGL_NOTE)
+    if render.get("sandbox") is False:
+        notes.append(SANDBOX_NOTE)
     unserved = render.get("unserved") or []
     if unserved:
         notes.append("paths of the artifact origin answered 404 and never served: " + ", ".join(unserved))
-    return notes, template or unknown or capped or deadline_cut or bool(unserved)
+    return notes, template or unknown or capped or deadline_cut or webgl or bool(unserved)
 
 
 def import_notes(m):

@@ -504,6 +504,7 @@
     case "html": return document.documentElement.outerHTML;
     case "docclick": return documentListener();
     case "effects": return window[Symbol.for("ap.effects")] ? window[Symbol.for("ap.effects")].n : 0;
+    case "webgl": return { ...(window[Symbol.for("ap.webgl")] || { asked: 0, failed: 0 }) };
     case "attempts": return Array.from(window[Symbol.for("ap.attempts")] || []);
     case "click": {
       const el = resolveLoc(arg.loc);

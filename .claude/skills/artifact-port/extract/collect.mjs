@@ -9,8 +9,9 @@
 //   node collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport 1440x900]
 //     [--click-depth 2] [--max-clicks 150] [--timeout 600] [--settle-deadline 10000] [--load-timeout 30000]
 //     [--template] [--playwright <dir containing node_modules>]   default: ./node_modules only, no parent walk
+//     [--no-sandbox]   launch Chromium without its sandbox (default: with); render.sandbox says false
 //   --template: JavaScript off, nothing clicked; render.mode is "template" (SCHEMA.md § Template mode).
-// Exit: 0 collected, 1 render failed, 2 usage or internal error, 4 dependency missing.
+// Exit: 0 collected, 1 render failed, 2 usage or internal error, 4 dependency missing or the sandbox could not start.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -37,12 +38,13 @@ const say = (message) => process.stderr.write(`collect: ${message}\n`);
 
 // ------------------------------------------------------------------ arguments
 function parseArgs(argv) {
-  const opts = { ...DEFAULTS, artifact: null, out: null, playwright: null, worker: false, template: false, tmp: null };
+  const opts = { ...DEFAULTS, artifact: null, out: null, playwright: null, worker: false, noSandbox: false, template: false, tmp: null };
   const intFlags = { "--click-depth": "clickDepth", "--max-clicks": "maxClicks", "--timeout": "timeout", "--settle-deadline": "settleDeadline", "--load-timeout": "loadTimeout" };
   const strFlags = { "--out": "out", "--viewport": "viewport", "--playwright": "playwright", "--tmp": "tmp" };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--worker") { opts.worker = true; continue; }
+    if (arg === "--no-sandbox") { opts.noSandbox = true; continue; }
     if (arg === "--template") { opts.template = true; continue; }
     if (arg in intFlags || arg in strFlags) {
       const value = argv[i + 1];
@@ -56,7 +58,7 @@ function parseArgs(argv) {
     if (arg.startsWith("--") || opts.artifact !== null) throw new UsageError(`unexpected argument ${arg}`);
     opts.artifact = arg;
   }
-  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S (watchdog, default 600; 75% of it is the click exploration's emergency stop)] [--settle-deadline MS (per settle, default 10000)] [--load-timeout MS (page load, default 30000)] [--template (JavaScript off, nothing clicked)] [--playwright <dir containing node_modules; default ./node_modules only>]");
+  if (!opts.artifact || !opts.out) throw new UsageError("usage: collect.mjs <artifact.html | bundle-dir> --out raw.json [--viewport WxH] [--click-depth N] [--max-clicks N] [--timeout S (watchdog, default 600; 75% of it is the click exploration's emergency stop)] [--settle-deadline MS (per settle, default 10000)] [--load-timeout MS (page load, default 30000)] [--template (JavaScript off, nothing clicked)] [--playwright <dir containing node_modules; default ./node_modules only>] [--no-sandbox (Chromium without its sandbox; default: with)]");
   if (!/^\d+x\d+$/.test(opts.viewport)) throw new UsageError("--viewport needs WIDTHxHEIGHT");
   if (opts.timeout < 1) throw new UsageError("--timeout needs at least 1 second");
   if (opts.timeout > MAX_TIMEOUT_S) throw new UsageError(`--timeout is at most ${MAX_TIMEOUT_S} seconds (a larger value overflows the timer)`);
@@ -87,6 +89,7 @@ function buildRaw({ seam, opts, versions, status, reason, parts }) {
   const render = {
     viewport: opts.viewport, playwright: versions.playwright, chromium: versions.chromium, status,
     ...(reason ? { reason } : {}),
+    ...(opts.noSandbox ? { sandbox: false } : {}),
     origin: ORIGIN, mode: opts.template ? "template" : "render", served: [], unserved: [], ready: "unknown",
     settle: { rounds: 0, deadline_ms: opts.settleDeadline, capped: false },
     console_errors: [], first_page_errors: [], navigations: [], runtime_globals: [], blocked_requests: [],
@@ -164,6 +167,15 @@ function removeThenExit(dir, code, workerPid) {
 }
 
 // ---------------------------------------------------------------- supervisor
+// What the worker (and Chromium under it) needs to start and find its browser cache; no
+// token or key of the caller's shell reaches code a renderer bug could run.
+const WORKER_ENV = [
+  "PATH", "HOME", "USER", "LANG", "LC_ALL", "PLAYWRIGHT_BROWSERS_PATH", "XDG_CACHE_HOME",
+  "PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS", "DEBUG", // read at launch / the way to diagnose it
+  "CHROME_DEVEL_SANDBOX", // a path, not a secret: a Linux host without unprivileged userns sandboxes through the setuid helper
+];
+const workerEnv = (env) => Object.fromEntries(WORKER_ENV.filter((name) => name in env).map((name) => [name, env[name]]));
+
 // The watchdog is a second process: a page stuck in a loop cannot stop it.
 function supervise(opts, argv, bundle) {
   const seam = { bundle: bundle.bundle, entrySha256: bundle.files.get(bundle.entryKey).sha256 };
@@ -178,7 +190,7 @@ function supervise(opts, argv, bundle) {
   const scratch = join(tmp, "scratch");
   mkdirSync(scratch);
   const child = spawn(process.execPath, [SELF, ...argv, "--worker", "--tmp", tmp], {
-    stdio: "inherit", detached: true, env: { ...process.env, TMPDIR: scratch },
+    stdio: "inherit", detached: true, env: { ...workerEnv(process.env), TMPDIR: scratch },
   });
   let fired = false;
   let stopping = false;
@@ -258,11 +270,27 @@ async function renderFirst(session) {
   }
 }
 
-async function launch(playwright) {
+// Playwright adds --no-sandbox unless chromiumSandbox is true: a renderer bug would
+// then run as the user. No silent fallback: a host that cannot sandbox fails the
+// launch, and only --no-sandbox (named in render.sandbox) runs without it.
+const SANDBOX_FAILURE = /Chromium sandboxing failed!|No usable sandbox|SUID sandbox helper/;
+// Playwright prefixes each browser log line with `[pid=N][err] ` (and `  - ` under "Call log:").
+const BROWSER_LINE = (level) => new RegExp(`^(?:\\s*-\\s*)?(?:\\[pid=\\d+\\]\\[\\w+\\]\\s*)?\\[?[\\d:./]*\\s*${level}\\b.*$`, "m");
+// The browser's own FATAL line (else its first ERROR line) when its logs carry one, else the message's first line.
+const launchReason = (message) => {
+  const logs = message.split("Browser logs:")[1] ?? "";
+  const line = logs.match(BROWSER_LINE("FATAL")) ?? logs.match(BROWSER_LINE("ERROR"));
+  return (line?.[0] ?? message.split("\n")[0]).trim();
+};
+async function launch(playwright, opts) {
   try {
-    return await playwright.chromium.launch({ headless: true, args: EGRESS_ARGS });
+    return await playwright.chromium.launch({ headless: true, chromiumSandbox: !opts.noSandbox, args: EGRESS_ARGS });
   } catch (error) {
-    say(`chromium could not start (${error.message.split("\n")[0]}); run: npx playwright install chromium`);
+    if (!opts.noSandbox && SANDBOX_FAILURE.test(error.message)) {
+      say("chromium's sandbox could not start (a container, an unprivileged-userns restriction, or running as root: use a non-root user); fix the host. Pass --no-sandbox only on the human's answer, because a renderer exploit then runs as the user");
+      return null;
+    }
+    say(`chromium could not start (${launchReason(error.message)}); run: npx playwright install chromium`);
     return null;
   }
 }
@@ -299,7 +327,7 @@ async function explorePage({ session, first, nodes, opts, softDeadline, docClick
 async function work(opts, playwright) {
   const started = Date.now();
   const { seam, snapshot } = readSnapshot(opts.tmp);
-  const browser = await launch(playwright);
+  const browser = await launch(playwright, opts);
   if (!browser) return EXIT.MISSING;
   const versions = { playwright: playwright.version, chromium: browser.version() };
   const session = createSession({ browser, opts, snapshot });
@@ -328,6 +356,7 @@ async function work(opts, playwright) {
       ready: reason ? "unknown" : ready, settle: { ...rec.settle },
       console_errors: Array.from(rec.errors).sort(), blocked_requests: Array.from(rec.blocked).sort(),
       first_page_errors: Array.from(rec.firstErrors).sort(), navigations: Array.from(rec.navigations).sort(),
+      ...(rec.webglFailed ? { webgl_unavailable: true } : {}),
       readiness: { pages: rec.readiness.pages, holes: rec.readiness.holes, unresolved: rec.readiness.unresolved },
       dialogs: rec.dialogs, popups: rec.popups, downloads: rec.downloads,
     };
