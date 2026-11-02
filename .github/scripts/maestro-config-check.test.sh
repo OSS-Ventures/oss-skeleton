@@ -677,14 +677,22 @@ out=$(run "$d"); rc=$?
 check "the gate's variables refuse a list value, by the additionalProperties schema" \
     '[ $rc = 1 ] && grep -q "gate.env.A: must be string or number or boolean or null" <<<"$out"'
 
-for n in 9 0; do
+for n in 13 0; do
     d=$(fixture "schema-runs-$n"); fill "$d" "c[\"caps\"][\"concurrent_runs\"] = $n"
     out=$(run "$d"); rc=$?
     check "caps.concurrent_runs $n is refused" '[ $rc = 1 ] && grep -q "caps.concurrent_runs: must be at \(most\|least\)" <<<"$out"'
 done
-d=$(fixture schema-runs-8); fill "$d" 'c["caps"]["concurrent_runs"] = 8'
+for n in 8 12; do
+    d=$(fixture "schema-runs-ok-$n"); fill "$d" "c[\"caps\"][\"concurrent_runs\"] = $n"
+    out=$(run "$d"); rc=$?
+    check "caps.concurrent_runs $n is accepted (must remain allowed; 12 is the ceiling)" '[ $rc = 0 ] || { echo "$out"; false; }'
+done
+d=$(fixture schema-prs-51); fill "$d" 'c["caps"]["open_prs"] = 51'
 out=$(run "$d"); rc=$?
-check "caps.concurrent_runs 8 is accepted" '[ $rc = 0 ] || { echo "$out"; false; }'
+check "caps.open_prs 51 is refused" '[ $rc = 1 ] && grep -q "caps.open_prs: must be at most 50" <<<"$out"'
+d=$(fixture schema-prs-50); fill "$d" 'c["caps"]["open_prs"] = 50'
+out=$(run "$d"); rc=$?
+check "caps.open_prs 50 is accepted (the ceiling, must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
 d=$(fixture schema-runs-null); fill "$d" 'c["caps"]["concurrent_runs"] = None'
 out=$(run "$d"); rc=$?
 check "caps.concurrent_runs null is accepted (a type array with null)" '[ $rc = 0 ] || { echo "$out"; false; }'
@@ -702,10 +710,10 @@ d=$(fixture schema-howto-ok); fill "$d" 'c["how_to_test_path"] = "docs/howto.md"
 out=$(run "$d"); rc=$?
 check "a literal how_to_test_path is accepted, present or not (must remain allowed)" '[ $rc = 0 ] || { echo "$out"; false; }'
 
-d=$(fixture schema-doctor); fill "$d" 'c["surprise"] = 1; c["caps"]["concurrent_runs"] = 9'
+d=$(fixture schema-doctor); fill "$d" 'c["surprise"] = 1; c["caps"]["concurrent_runs"] = 13'
 out=$(doctor "$d"); rc=$?
 check "doctor shows the schema problems as cross lines, from the same list as the normal run" \
-    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml: surprise: is not a key Maestro knows" <<<"$out" && grep -q "^✗ .maestro.yml: caps.concurrent_runs: must be at most 8" <<<"$out"'
+    '[ $rc = 1 ] && grep -q "^✗ .maestro.yml: surprise: is not a key Maestro knows" <<<"$out" && grep -q "^✗ .maestro.yml: caps.concurrent_runs: must be at most 12" <<<"$out"'
 
 d=$(fixture schema-doctor-missing); fill "$d"; rm -r "$d/.skeleton/maestro"
 out=$(doctor "$d"); rc=$?

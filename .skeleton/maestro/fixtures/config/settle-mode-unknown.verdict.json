@@ -1,0 +1,5 @@
+{
+  "verdict": "refused",
+  "reason": "review_settle.mode: \"auto\", want on, shadow or off",
+  "maestro": "0fd9289"
+}
