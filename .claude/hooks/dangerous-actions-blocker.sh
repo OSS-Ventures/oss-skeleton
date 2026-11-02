@@ -44,7 +44,14 @@
 INPUT=$(cat)
 command -v jq >/dev/null 2>&1 || exit 0
 
-TOOL_NAME=$(echo "$INPUT" | jq -r '.tool_name // empty')
+# Fail CLOSED when jq cannot read the input at all (a lone high surrogate escape
+# makes jq refuse the whole document; an empty TOOL_NAME then exited 0 for every
+# tool). Distinct from the fail-open above, which is a missing jq. The message
+# names no input.
+TOOL_NAME=$(echo "$INPUT" | jq -r '.tool_name // empty') || {
+    echo "BLOCKED: dangerous-actions-blocker: the jq call failed, it could not parse its input or could not run (fail closed)" >&2
+    exit 2
+}
 TOOL_INPUT=$(echo "$INPUT" | jq -c '.tool_input // {}')
 
 # === BASH ===
