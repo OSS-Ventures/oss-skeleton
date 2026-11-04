@@ -173,6 +173,15 @@ separate on purpose:** `toHaveScreenshot` compares a render against a committed
 baseline — it is not a way to compare two live renders, and using it as one puts
 two writers on one file.
 
+The template's browser runs sandboxed by default (`chromiumSandbox: true`, the
+untrusted artifact being loaded through it): on a host that cannot, say so and
+leave the choice of deleting that line to the human, with its consequence,
+written in § The extractor's own boundary (`artifact-extract`) below. The line
+REPLACES the project's own `use.launchOptions` for the spec, it does not merge
+with them: a project that sets some (proxy or host-resolver args, an executable
+path, a channel) spreads them into the same line, or its isolation args are
+silently lost.
+
 1. **The artifact asserts against the reference, every run.** On the first run
    the reference does not exist, so this writes it and fails saying so: **open
    the PNG and confirm it is the artifact** before trusting anything — one

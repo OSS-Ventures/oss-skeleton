@@ -116,6 +116,19 @@ const REFERENCE = 'product-card.png';
  *  own REFERENCE name and its own copy of the baseline describe. */
 test.use({ viewport: { width: 1280, height: 900 } });
 
+/** The artifact is untrusted HTML, so its browser keeps Chromium's sandbox:
+ *  Playwright Test adds `--no-sandbox` unless `chromiumSandbox` is true. The
+ *  limits, and the unprivileged user namespaces Linux needs (an ubuntu CI is
+ *  expected to need the same AppArmor step as `artifact-port.yml`): SKILL.md
+ *  § The extractor's own boundary. Dropping this line is a human's explicit
+ *  choice: a renderer exploit then runs as the user.
+ *  This line REPLACES the project's `use.launchOptions` for this spec, it does
+ *  not merge with it (measured on Playwright Test 1.59.1: `args` and `slowMo`
+ *  of the config vanish). A project that sets its own `launchOptions` (proxy or
+ *  `--host-resolver-rules` args, `executablePath`, `channel`) must spread them
+ *  here: `launchOptions: { ...projectLaunchOptions, chromiumSandbox: true }`. */
+test.use({ launchOptions: { chromiumSandbox: true } });
+
 /** Serial, for two reasons. Nothing races two workers onto one snapshot file;
  *  and after step 1 fails on a MISMATCH the assertion throws, so step 2 does not
  *  run — which is what makes "a red step 2 is the component or the fixture"
