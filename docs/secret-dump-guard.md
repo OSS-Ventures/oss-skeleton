@@ -263,7 +263,13 @@ name with an extension after `.tfstate`. Compare the two when either changes.
 
 **It fails open, visibly.** Any exception, including a malformed payload,
 prints a `systemMessage` naming the failure and lets the call through, because a
-crashing guard must not brick a session. That matches the fail-open stance in
+crashing guard must not brick a session. The one exception is a payload the
+locale codec cannot decode: that is refused, never failed open. The payload is
+read with the locale codec on purpose, because under a legacy multibyte locale
+bash reads the same bytes differently from a UTF-8 reading (`ls <kanji>|;cat
+<secret>` is one command to bash). The cost: under such a locale with Python
+before 3.15, a non-ASCII `description` the codec cannot decode makes the call
+denied with "rewrite it in ASCII"; an ASCII description is the way through. That matches the fail-open stance in
 `docs/guards.md`. Without `python3` the hook cannot start at all. Claude Code
 reports a non-blocking hook error and the command runs, so `make doctor` is
 where a missing interpreter gets noticed. It runs as `python3 -I`
@@ -276,6 +282,8 @@ It is a lexical guard on one command string. These are outside it by
 construction, and stating them is the alternative to over-trusting it:
 
 - **A value already in the environment.** `echo $DATABASE_URL` names no path.
+- **A substitution glued to a word.** `cat $(echo x)ls <secret>` reads as one
+  token, so the name behind it goes unseen; the suite pins it as allowed.
 - **A path the shell builds.** Globs and brace expansion are expanded after the
   guard reads the line: `cat .e*`, `cat .[e]nv` and `cat .e{n,}v` pass. So does
   an empty variable glued to a path, `cat $X.env.local` (bare `cat $X.env` is
