@@ -406,4 +406,5 @@ verified). Every key name is as the docs spell it.
   refused until their hosts are allowed.
 - Hooks, local MCP servers and a command typed at the `!` prompt run outside it.
 - Not verified: a real probe of `.env.*` under `denyRead` on either OS (issue
-  76's probing task is still open; this section is documentation only).
+  76 was closed as decided, so the probe is for whoever adopts this recipe;
+  this section is documentation only).
