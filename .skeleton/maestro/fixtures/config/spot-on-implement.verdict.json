@@ -1,5 +1,5 @@
 {
   "verdict": "refused",
   "reason": "steps.implement.provisioning: only gate, qa, recap run on Spot",
-  "maestro": "0fd9289"
+  "maestro": "7d32e86"
 }

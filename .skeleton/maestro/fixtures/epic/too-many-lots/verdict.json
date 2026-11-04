@@ -58,5 +58,5 @@
   "verdict": "refused",
   "code": "epic_too_many_lots",
   "reason": "**Not ready:** `epic #100: it lists 51 lots, at most 50`. Nothing was built. Fix the issue, then take the `maestro:go` label off and put it back.",
-  "maestro": "0fd9289"
+  "maestro": "7d32e86"
 }
