@@ -227,13 +227,19 @@ function sessionFailure(rec) {
   return fatal ?? null;
 }
 
-function failureReason(state, nodes, rec) {
+// Template mode: a node at or under an sc-if counts whatever its visibility, as Model.shown in units.py does.
+function inBranch(nodes, n) {
+  for (let cur = n; cur; cur = nodes[cur.parent]) if (cur.tag.toLowerCase() === "sc-if") return true;
+  return false;
+}
+
+function failureReason(state, nodes, rec, template) {
   const fatal = sessionFailure(rec);
   if (fatal) return fatal;
   if (state.loadError) return `load error: ${state.loadError}`;
   if (state.navigatedAway) return "navigated away during the first render";
   if (state.early.length) return `uncaught error before first paint: ${state.early[0]}`;
-  const visible = nodes.filter((n) => n.visible).length;
+  const visible = nodes.filter((n) => n.visible || (template && inBranch(nodes, n))).length;
   if (visible < MIN_VISIBLE_NODES) return `empty render: ${visible} visible nodes (need ${MIN_VISIBLE_NODES})`;
   return null;
 }
@@ -255,14 +261,14 @@ const scriptEntries = (scripts) => scripts.map((s) => ({
 }));
 
 // The first context: a render that cannot be read is a failed render, never a crash.
-async function renderFirst(session) {
+async function renderFirst(session, template) {
   const first = await session.openPage();
   const base = { first, nodes: [], domUnchanged: true, docClick: false, reason: null };
   const { rec } = session;
   if (first.state.loadError || rec.fatal.size) return { ...base, reason: failureReason(first.state, [], rec) };
   try {
     const snap = await session.firstRender(first.page);
-    const reason = failureReason(first.state, snap.nodes, rec);
+    const reason = failureReason(first.state, snap.nodes, rec, template);
     return { ...base, nodes: snap.nodes, domUnchanged: snap.domUnchanged, docClick: snap.docClick, reason };
   } catch (error) {
     const reason = first.state.navigatedAway ? "navigated away during the first render" : `render error: ${error.message.split("\n")[0]}`;
@@ -333,7 +339,7 @@ async function work(opts, playwright) {
   const session = createSession({ browser, opts, snapshot });
   const softDeadline = started + opts.timeout * 1000 * SOFT_DEADLINE_SHARE;
   try {
-    const { first, nodes, domUnchanged, docClick, reason: firstReason } = await renderFirst(session);
+    const { first, nodes, domUnchanged, docClick, reason: firstReason } = await renderFirst(session, opts.template);
     const { rec } = session;
     let parts = { render: { dom_unchanged: domUnchanged, document_click_listeners: docClick }, body: { nodes: [] } };
     if (!firstReason) await session.checkReadiness(first.page);

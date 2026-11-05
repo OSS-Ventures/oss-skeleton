@@ -131,7 +131,7 @@
     const attrs = el.localName === "sc-if" ? Array.from(el.attributes, (a) => a.value) : HOLE_ATTRS.map((a) => el.getAttribute(a) || "");
     return [collapse(joinText(el)), ...attrs].flatMap((s) => s.match(HOLE) || []).map((h) => collapse(h.slice(2, -2)));
   };
-  // An undefined custom element that has attributes keeps them in the raw file (an sc-if's condition, a dc-import's init-*).
+  // Every custom element (a `-` in its tag name, defined or not) that has attributes keeps them in the raw file (an sc-if's condition, a dc-import's init-*).
   const customAttrs = (el) => (el.localName.includes("-") && el.attributes.length ? Object.fromEntries(Array.from(el.attributes, (a) => [a.name, a.value])) : null);
 
   const ownText = (el) => collapse(`${collapse(joinText(el))} ${describeField(el)}`).slice(0, MAX_TEXT);

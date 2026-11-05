@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Moved</title></head><body>
+<main aria-label="Board">
+<h1>Moved branches</h1>
+<table><tbody><sc-if test="mv"><span>Kept span</span><tr><td>Row one</td></tr></sc-if></tbody></table>
+<table><tbody><tr><td><sc-if test="intd"><p>Inside a cell</p></sc-if></td></tr></tbody></table>
+<sc-if test="legit"><p>Legit banner</p></sc-if>
+<table><tbody><tr><td>Legit row</td></tr></tbody></table>
+<table><tbody><sc-if test="dcmv"><span>Kept dc</span><tr><td>Row dc</td></tr></sc-if><dc-import name="Row"></dc-import></tbody></table>
+<p><sc-if test="pclose">Intro<div>Block escaped</div></sc-if></p>
+<sc-if test="plain"><p>Plain branch</p></sc-if>
+<p>After</p>
+</main>
+</body></html>

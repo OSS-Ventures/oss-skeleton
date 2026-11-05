@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Holes</title>
+<style>sc-if:not(:defined){display:none}</style></head><body>
+<main aria-label="Board">
+<h1>Hole conditions</h1>
+<x-board init-board="a"><sc-if test="{{isOpen}}" title="Open"><p>Open list</p></sc-if><sc-if test="{{isClosed}}" title="Closed"><p>Closed list</p></sc-if></x-board>
+<x-board init-board="b"><sc-if test="seen=={{a}}" title="Seen first"><p>Seen first list</p></sc-if><sc-if test="seen=={{b}}" title="Seen second"><p>Seen second list</p></sc-if></x-board>
+<sc-if test="isAdmin" title="Admin tools"><p>Admin tools list</p></sc-if><sc-if test="isAdmin" title="Admin footer"><p>Admin footer list</p></sc-if>
+<sc-if test="a {{ b" title="Braces"><p>Lone brace</p></sc-if>
+<sc-if test="{{solo}}" title="Solo title"><p>Solo content</p></sc-if>
+</main>
+</body></html>

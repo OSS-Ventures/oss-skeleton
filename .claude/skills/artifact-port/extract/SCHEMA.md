@@ -328,8 +328,8 @@ listed.
   visible control is not listed: nothing was exercised), `scripts`, `globals` and `data_unreachable`
   are empty, and `render.ready` is `"unknown"`. `render.determinism` says so: no clock is installed and `random_seed` is `null`
   (no page script runs). It is for a Design canvas whose raw markup holds every
-  `sc-if` branch and `{{...}}` holes. Undefined custom elements (a tag with a `-`: `sc-if`, `dc-import`)
-  keep their attributes in the node's optional `attrs` object (`{name: value}`, strings, untruncated).
+  `sc-if` branch and `{{...}}` holes. Every custom element (a tag with a `-`: `sc-if`, `dc-import`, `x-board`, defined or not)
+  keeps its attributes in the node's optional `attrs` object (`{name: value}`, strings, untruncated).
   A node's optional `holes` is the list of `{{expr}}` expressions (the text between the braces, trimmed)
   found, in this order, in its untruncated own text (its text nodes joined: `Hello {{<!---->who}}` is one hole), in its `value`, `alt`, `title`, `placeholder` and
   `aria-label` attributes and, on an `sc-if`, in every attribute (its condition, each read once, a `title` included): data, never evaluated;
@@ -448,14 +448,12 @@ inside it, nested branches being child branches; **every `sc-if` is a branch wha
 page was not rendered, so a box says nothing about the branch); **everything inside a branch is shown
 whatever its visibility** (CSS such as `sc-if:not(:defined){display:none}` hides the content of every `sc-if` with JavaScript
 off, `hidden` and `aria-hidden` do too: counting it cannot drop content), while a hidden node outside any branch stays
-out. An `sc-if` with `role="button"` or a `tabindex` is a branch, not a control: its condition is kept. Its slug is its
-accessible name when it has one (a `title`, an `aria-label` or, with `role="button"`, its text: a known limit, the name wins
-over what follows and two boards that differ only in an init-* then tie as `~2`), otherwise its
-condition (the `test` attribute) then the init-* values in force, sorted by attribute name: the union of the init-*
+out (the collector's empty-render check counts them the same way, so a canvas whose content is only in hidden branches is read, not refused, in template mode only). **Hidden content outside every branch is counted in a note**: the number of hidden nodes with text, a name or a control and no `sc-if` above them (`:not(:defined){display:none}` hides undefined custom elements, the usual cause); they are on no unit. The options of a shown control (a unit reads them) and an `input type=hidden` are not counted; hidden text under a shown button or link (`<button>Inbox <x-badge>3 new</x-badge></button>`) is counted. **Known limit**: a hidden element carrying only `alt`, `aria-label` or `title` (a hidden `<img alt="Revenue chart">`) is in no count, the raw file keeps those attributes for custom elements only, and an `aria-hidden` decorative node (an icon-font ligature, in a control or not) is counted like any hidden text, and a hidden element whose content is only attributes (`<x-kpi label="Revenue">`) is in no count. An `sc-if` with `role="button"` or a `tabindex` is a branch, not a control: its condition is kept. Its slug is its
+condition (the `test` attribute) then the init-* values in force, sorted by attribute name (the name, the accessible name or, when the `sc-if` is hidden and has none, its own `aria-label` then `title`, or with `role="button"` its text, is only the fallback when those give nothing, so a retitle never renames the branch). **Two exceptions, where the name leads** (then the init-* values): **a condition that carries a hole** (its text is removed from the slug: `test="{{isOpen}}"` and `test="{{isClosed}}"` under one init-* stay apart when each has a title; a lone `{{` is no hole and follows the ordinary rule), and **sibling branches with the same condition and init-* values** (`<sc-if test="isAdmin" title="Admin tools">` and `title="Admin footer"` are `admin-tools` and `admin-footer`, so a retitle of either renames it). `<sc-if test="{{solo}}" title="Solo title">` with no init-* is therefore renamed by a retitle. **Known limit**: two untitled branches whose conditions are all hole under one init-* still tie as `~2`; a pair of titled branches whose conditions differ only by punctuation that the slug folds (`isOpen` and `!isOpen`) (siblings included: `isOpen` / `!isOpen` is the commonest pair) tie too (`~2`, listed in `renumbered_ties`). Adding a twin renames the existing branch to its title. The union of the init-*
 attributes along the whole chain of ancestors, the nearest value winning per key (`<x-app init-salle="S"><x-board
 init-board="q"><sc-if test="v">` is `branch:v-q-s`), the walk stopping at a branch above it whose own id already carries
 what it read. Nothing else is in the slug (not `class`, `style` or `id`: a restyle renames neither the branch nor what is under
-it; the fingerprint still moves). Two boards that differ only in an init-* of any wrapper get two ids, not a `~2`, when their branch has no accessible name. Text units
+it; the fingerprint still moves). Two boards that differ only in an init-* of any wrapper get two ids, not a `~2`, whatever the title of their branch. Text units
 that are in no branch and share a label tie by document order like any other text, whatever the init-* above them. Its
 `fingerprint` is the sha256 of the entry, the same union of init-* attributes and the condition (every attribute of the
 `sc-if`): it detects a change between two pins and, like every fingerprint,
@@ -469,10 +467,17 @@ may hold one. A `name` is the first source (accessible name,
 text, heading) that is not only a hole; when every source is only a hole the name is empty and the slug is the
 role or tag. `coverage.holes` (template mode only) is the number of hole expressions over every node; when the
 units' holes add up to less, a note says how many belong to no unit (nodes with no unit above them). **Every `sc-if`
-with no child node and no text of its own gets a note naming its condition**: the HTML parser moves or drops what the
+with no child node and no text of its own gets a note naming its condition**; **every other `sc-if` just before a `table`** (its next element sibling,
+other `sc-if` skipped: where the parser puts one it moved, even when it kept some content) gets a separate note saying so, which an `sc-if` authored
+there gets too: the HTML parser moves or drops what the
 markup holds in some contexts (an `sc-if` inside a `table`, `tbody` or `tr` is moved out in front of the table, a `template`
 or a `noscript` is not walked), template mode reads the parsed page, not the markup, so the content may be missing and
-may stand outside the branch as always shown.
+may stand outside the branch as always shown. **Known limits** of those notes, pinned by the extractor's tests and not widened (it would multiply the
+before-table notes): a moved `sc-if` followed by another element the parser also moved (`<sc-if>…</sc-if><dc-import>` in a `tbody`), and an `sc-if` closed
+early by a block in a `p` (`<p><sc-if>text<div>…</div></sc-if></p>`), get no note; anything the HTML parser moves or closes is in this class, and the fix is
+to compare against the served markup, not planned until a real artifact shows one (issue #288, closed).
+**Also known, not planned** (no issue; reopen one if a real canvas shows it): an `input type=hidden` inside a branch becomes noise units; the condition attribute `test` was never checked
+against a real canvas; `coverage.holes` can be below `render.readiness.holes` for holes in `<title>` or directly in a shadow root, with no note; an `sc-if` inside a `<template>` leaves no trace.
 Each `dc-import` left in the raw file adds one note, `dc-import not resolved without JavaScript, only the
 entry is inventoried: ` followed by its `name` and `init-*` attributes (other attributes are left out), each
 value quoted as JSON. The template note says which holes are inventoried (text, `value`, `alt`, `title`,
