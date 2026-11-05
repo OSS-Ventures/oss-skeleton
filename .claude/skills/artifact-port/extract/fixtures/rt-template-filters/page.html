@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Filters</title>
+<style>sc-if:not(:defined){display:none}</style>
+</head><body><main aria-label="Board"><h1>Orders</h1>
+<form aria-label="Filters"><label>Range <select aria-label="Range"><option>Day</option><option>Week</option><option>Month</option></select></label>
+<input type="hidden" name="csrf" value="{{token}}">
+<button type="button"><span aria-hidden="true">search</span> Search</button></form>
+<sc-if test="hasOrders"><p>{{count}} orders</p></sc-if>
+<div hidden><img alt="Revenue chart"></div>
+</main></body></html>

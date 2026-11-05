@@ -729,7 +729,7 @@ check "a template raw claiming ready is still not complete in units.py" test "$(
 mutant template-complete units.py 'return notes, template or unknown or' 'return notes, unknown or' && check "mutant template-complete: the claim reads complete" test "$(tpl_complete "$MUT")" = True
 kills_units template-note units.py '        notes.append(TEMPLATE_NOTE)' '        pass' "$E_NEVER"
 kills_units no-hole-count units.py 'extra["holes"] = holes' 'extra["holes"] = 0 * holes' "$E_COUNT"
-kills_units no-import-note units.py 'notes = [*notes, *import_notes(m), *empty_branch_notes(m)]' 'notes = [*notes, *empty_branch_notes(m)]' "$E_IMPORT"
+kills_units no-import-note units.py 'notes = [*notes, *import_notes(m), *empty_branch_notes(m), *hidden_outside_notes(m)]' 'notes = [*notes, *empty_branch_notes(m), *hidden_outside_notes(m)]' "$E_IMPORT"
 mini "$TMP/m-ready.raw" "[]" '.render.mode = "template" | .render.ready = true'; fixdigest "$TMP/m-ready.raw"
 kills_check template-ready rawcheck.py 'if render["mode"] == "template" and render["ready"] is True:' 'if False:' "$TMP/m-ready.raw"
 mini "$TMP/m-holes.raw" "[]" '.render.ready = "unknown" | .nodes[0].holes = ["a", 1]'; fixdigest "$TMP/m-holes.raw"
@@ -835,7 +835,7 @@ kills_on "$TMP/tpl-lab.raw" unterminated-hole unitparts.py '(?:\}\}|$)' '\}\}' "
 kills_on "$TMP/tpl-lab.raw" hole-tail unitparts.py '(?:[^{}]*\}\})*\}*' '' "$E_LAB"
 kills_on "$TMP/tpl-lab.raw" owner-above units.py 'owner = next((a for a in m.ancestors(i) if a in owners), None)' 'owner = None' "$E_OWN"
 kills_on "$TMP/tpl-unowned.raw" unowned-note units.py 'notes = [*notes, UNOWNED_HOLES_NOTE % (holes - owned_holes, holes)]' 'notes = [*notes]' "$E_UNOWNED"
-kills_on "$TMP/tpl-anc.raw" ancestor-init-slug units.py '*(v for _, v in sorted(init_attrs(m, i, below_branch=True).items()))]' ']' "$E_ANC_ID"
+kills_on "$TMP/tpl-anc.raw" ancestor-init-slug units.py '[v for _, v in sorted(init_attrs(m, i, below_branch=True).items())]' '[]' "$E_ANC_ID"
 kills_on "$TMP/tpl-anc.raw" ancestor-init-print unitparts.py 'init_state(m, i), condition_of(m.nodes[i])]' '[], condition_of(m.nodes[i])]' "$E_ANC_FP"
 kills_on "$TMP/rh-unknown.raw" render-hole-note units.py 'notes = [*notes, RENDER_HOLES_NOTE % holes]' 'notes = [*notes]' "$E_RH"
 mutant render-hole-blocks units.py '        render_blocks = True' '        pass' && {
@@ -846,14 +846,53 @@ mutant render-hole-blocks units.py '        render_blocks = True' '        pass'
 mini "$TMP/m-rhole.raw" "[]" '.render.ready = true | .nodes[0].holes = ["x"]'; fixdigest "$TMP/m-rhole.raw"
 kills_check ready-hole rawcheck.py 'if raw["render"].get("ready") is True and n.get("holes"):' 'if False:' "$TMP/m-rhole.raw"
 
-kills_on "$TMP/tpl-empty.raw" empty-branch-note units.py 'notes = [*notes, *import_notes(m), *empty_branch_notes(m)]' 'notes = [*notes, *import_notes(m)]' "$E_EMPTY"
+kills_on "$TMP/tpl-empty.raw" empty-branch-note units.py 'notes = [*notes, *import_notes(m), *empty_branch_notes(m), *hidden_outside_notes(m)]' 'notes = [*notes, *import_notes(m), *hidden_outside_notes(m)]' "$E_EMPTY"
 kills_on "$TMP/tpl-hide.raw" branch-content-hidden units.py ' or (self.template and self.in_branch(i))}' ' or (self.template and self.nodes[i]["tag"].lower() == BRANCH_TAG)}' "$E_HIDE"
 kills_on "$TMP/tpl-init.raw" init-chain unitparts.py 'for j in (i, *m.ancestors(i)):' 'for j in (i,):' "$E_INIT"
 kills_on "$TMP/tpl-init.raw" init-nearest-wins unitparts.py 'found.setdefault(k, v)' 'found[k] = v' "$E_INIT"
 kills_units init-stops-at-branch unitparts.py 'if below_branch and j != i and' 'if False and j != i and' "$E_BRANCH"
 kills_on "$TMP/tpl-role.raw" branch-before-control units.py 'if template and tag == BRANCH_TAG:' 'if template and tag == BRANCH_TAG and not n["interactive"]:' "$E_ROLE"
-kills_on "$TMP/tpl-restyle.raw" slug-every-attribute units.py 'return [*([test] if test is not None else []), *(v for' 'return [*m.nodes[i].get("attrs", {}).values(), *(v for' "$E_RESTYLE"
+kills_on "$TMP/tpl-restyle.raw" slug-every-attribute units.py 'return ([test] if test is not None else []), [v for' 'return list(m.nodes[i].get("attrs", {}).values()), [v for' "$E_RESTYLE"
 kills_on "$TMP/lone.raw" lone-brace unitparts.py 'end = r"(?:\}\}|$)" if unterminated else r"\}\}"' 'end = r"(?:\}\}|$)"' "$E_LONE"
+
+# cycle 4: what the hidden-outside note counts, the slug of a branch whose condition has whitespace or a lone {{, and
+# the name of a hidden holed or twin branch that has both an aria-label and a title
+HO_NODES="[$(xnode 1 0 button button Inbox Inbox true true null '[]'),$(tnode 2 1 x-badge '3 new' null '[]' false),$(xnode 3 0 a link Orders Orders true true null '[]'),$(tnode 4 3 span Orders null '[]' true),$(tnode 5 3 x-stat '42 pending' null '[]' false),$(xnode 6 0 button button Save Save true true null '[]'),$(tnode 7 6 span Saving null '[]' false),$(xnode 8 0 select combobox Range '[select options=Day|Week]' true true null '[]'),$(xnode 9 8 option option Day Day false false null '[]'),$(tnode 10 0 input '[input type=hidden]' null '[]' false),$(xnode 11 0 select combobox Hid '[select options=A]' false true null '[]'),$(xnode 12 11 option option A A false false null '[]')]"
+mini "$TMP/ho.raw" "$HO_NODES" "$TPL_EDIT"
+expect_rc "hidden-outside raw: exit 3" 3 units "$TMP/ho.raw" --out "$TMP/ho.json"
+E_HO='([.coverage.notes[]|select(test("hidden and outside any branch"))]) as $n | ($n|length) == 1 and ($n[0]|startswith("5 node(s)"))'
+jqe "hidden text under a shown button or link and a hidden control outside a shown one are counted; a hidden option of a shown select and input type=hidden are not" "$TMP/ho.json" "$E_HO"
+HO2_NODES="[$(xnode 1 0 select combobox Range '[select options=Day|Week]' true true null '[]'),$(xnode 2 1 option option Day Day false false null '[]'),$(tnode 3 0 input '[input type=hidden]' null '[]' false)]"
+mini "$TMP/ho2.raw" "$HO2_NODES" "$TPL_EDIT"
+units "$TMP/ho2.raw" --out "$TMP/ho2.json" >/dev/null 2>&1
+jqe "only a hidden option of a shown select and input type=hidden: no hidden-outside note (must remain allowed)" "$TMP/ho2.json" '([.coverage.notes[]|select(test("hidden and outside any branch"))]|length) == 0'
+kills_on "$TMP/ho.raw" ho-option-only units.py 'return (n["role"] == "option" or n["tag"] == "option") and any(' 'return any(' "$E_HO"
+kills_on "$TMP/ho.raw" ho-input-hidden units.py 'and not n["own_text"].startswith("[input type=hidden]") and not read_elsewhere(i))' 'and not read_elsewhere(i))' "$E_HO"
+kills_on "$TMP/ho.raw" ho-option-read units.py 'and not n["own_text"].startswith("[input type=hidden]") and not read_elsewhere(i))' 'and not n["own_text"].startswith("[input type=hidden]"))' "$E_HO"
+kills_on "$TMP/ho.raw" ho-shown-parent units.py 'm.nodes[a]["visible"] and m.nodes[a]["interactive"] for a in m.ancestors(i))' 'm.nodes[a]["interactive"] for a in m.ancestors(i))' "$E_HO"
+WS_BRANCHES() { # WS_BRANCHES <title of the first>: a condition with a trailing space, one with a newline, one with a lone {{
+  echo "[$(tnode 1 0 sc-if '' "$(jq -nc '{test:"ready "}')" '[]' true "$1"),$(tnode 2 1 p One null '[]' true),$(tnode 3 0 sc-if '' "$(jq -nc '{test:"other\n"}')" '[]' true 'Other title'),$(tnode 4 3 p Two null '[]' true),$(tnode 5 0 sc-if '' '{"test":"a {{ b"}' '[]' true Braces),$(tnode 6 5 p Three null '[]' true)]"
+}
+E_WS='[.units[]|select(.kind=="branch")|.id]|sort == ["main/branch:a-b","main/branch:other","main/branch:ready"]'
+for t in "First title" "Retitled"; do
+  mini "$TMP/ws.raw" "$(WS_BRANCHES "$t")" "$TPL_EDIT"
+  units "$TMP/ws.raw" --out "$TMP/ws.json" >/dev/null 2>&1
+  jqe "a hole-free condition with a trailing space or a newline keeps its slug whatever the title ($t), a lone {{ reads as no hole" "$TMP/ws.json" "$E_WS"
+done
+kills_on "$TMP/ws.raw" ws-holed-spaces units.py 'holed = any(" ".join(cut(t, i).split()) != " ".join(t.split()) for t in test)' 'holed = any(cut(t, i) != " ".join(t.split()) for t in test)' "$E_WS"
+kills_on "$TMP/ws.raw" ws-lone-brace units.py 'holed = any(" ".join(cut(t, i).split()) != " ".join(t.split()) for t in test)' 'holed = any("{{" in t for t in test)' "$E_WS"
+AL_BRANCHES() { # AL_BRANCHES <visible true|false> <accessible name or empty>: a holed branch and a twin pair, each with an aria-label and a title
+  local v=$1 n=$2
+  echo "[$(tnode 1 0 x-board '' '{"init-board":"a"}' '[]' true),$(tnode 2 1 sc-if '' '{"test":"{{x}}","title":"Title","aria-label":"Label"}' '[]' "$v" "$n"),$(tnode 3 2 p One null '[]' true),$(tnode 4 0 sc-if '' '{"test":"same","title":"A title","aria-label":"A label"}' '[]' "$v" "${n:+A label}"),$(tnode 5 4 p Two null '[]' true),$(tnode 6 0 sc-if '' '{"test":"same","title":"B title","aria-label":"B label"}' '[]' "$v" "${n:+B label}"),$(tnode 7 6 p Three null '[]' true)]"
+}
+E_AL='[.units[]|select(.kind=="branch")|.id]|sort == ["main/branch:a-label","main/branch:b-label","main/branch:label-a"]'
+mini "$TMP/al-hidden.raw" "$(AL_BRANCHES false '')" "$TPL_EDIT"
+units "$TMP/al-hidden.raw" --out "$TMP/al-hidden.json" >/dev/null 2>&1
+jqe "a hidden holed or twin branch with an aria-label and a title is named by the aria-label" "$TMP/al-hidden.json" "$E_AL"
+mini "$TMP/al-shown.raw" "$(AL_BRANCHES true Label)" "$TPL_EDIT"
+units "$TMP/al-shown.raw" --out "$TMP/al-shown.json" >/dev/null 2>&1
+jqe "the same branches with their accessible name (aria-label first) get the same ids (must remain allowed)" "$TMP/al-shown.json" "$E_AL"
+kills_on "$TMP/al-hidden.raw" al-order units.py 'for a in ("aria-label", "title")) if c), "")' 'for a in ("title", "aria-label")) if c), "")' "$E_AL"
 
 echo "units.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
