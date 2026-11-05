@@ -99,7 +99,7 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   one real). A blocker that only adds a symbol to an existing file gives no legal edge: put both in
   one unit, or file the dependant after the blocker merges. "Easier after" is
   not an edge, and neither is a shared file: two writers of one file are never ordered with
-  `### Blocked by` (below).
+  `### Blocked by` (below), unless the dependant also lists the file under `### Reads` (§ The session manifest).
 - **A human decision or business question is never an edge.** It goes in the issue's
   `## Questions` section, one numbered line each, naming who closes it. An open question holds
   the issue back from `maestro:go`; it never appears under `### Blocked by`, where Maestro would
@@ -116,7 +116,7 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
   component in included, as a literal file or a directory ending in `/` (an existing directory
   without its `/` is `owns-dir-slash`), with no annotation, glob or registry file. A view or page has one owner lot. Two lots that would both write one file
   are combined, or the change goes to one of them, or they become separate delivery units that
-  each own it and meet in the resync; never ordered with `### Blocked by`. An existing test that
+  each own it and meet in the resync; never ordered with `### Blocked by` (unless the dependant also Reads the file its blocker creates: § The session manifest). An existing test that
   ranges over what the plan adds (a loop over a registry, a part list, every binding or every node
   of a tenant) is a file the plan changes: grep for it and put it in the Owns of the lot whose
   addition turns it red (Reads grants no write), or list it as an integrator path.
@@ -151,12 +151,12 @@ standalone issue (one pull request) or an epic (its lots, one pull request) (`do
 
 ## The session manifest
 
-The skill runs `.github/scripts/spec-audit --session` on your bodies before filing; write them to pass it.
+The skill runs `.github/scripts/spec-audit --session` on your bodies before filing; write them to pass it. A lot that owns a file its declared blocker creates also lists it under `### Reads`: a `Blocked by` edge is a real seam only through Reads.
 Every body is its own fenced block `body:<slug>.md` and the slugs are listed in one fenced `manifest` block, in part 0 only, so the caller
 writes each block verbatim to a file and never parses a body out of prose. An info string is `body:<slug>.md` with a slug of `[a-z0-9][a-z0-9-]*`, spec-audit's own slug grammar, and nothing else; anything else, such as `body:../x`, `body:a/b.md`, an uppercase or a leading `-`, is refused. The manifest keeps spec-audit's
 four columns, so the title of each issue is its manifest comment line `# title <slug>: <title>`, one per row, after the rows
 (spec-audit reads a `#` that is no issue number as a comment). The `manifest` and `body:<slug>.md` blocks are fenced with four backticks, so a body that holds a three-backtick block stays whole; the closing fence is at least as long as the opening one.
-A plan is a draft: each manifest id is a slug, one line `<slug> <epic|lot|standalone|decision> <epic slug or -> <body file>`,
+A plan is a draft: each manifest id is a slug, one line `<slug> <epic|lot|standalone|decision> <epic slug or -> <slug>.md`,
 and a body names a blocker as `LOT-<slug>`. `--session` refuses an id written `#<n>` (`session-partial`);
 `--session --filed`, after filing, refuses a slug and any surviving `LOT-<slug>` (`session-partial`).
 
