@@ -204,7 +204,7 @@ the vectors.
 Every one reproduced executing a command. Round 3 also caught round 2 *creating*
 a false positive: scanning every token for `--upload-pack` refused
 `git commit -m "--upload-pack=x"`, the guard firing on its own documentation
-again.
+again. (#286 later made that refusal deliberate again, as a cost of refusing what the guard cannot read: `git commit -m "--upload-pack=x"` is a block case, `git commit -F` its allow partner.)
 
 **So the design changed instead of the list growing a fourth time.** `git -c` is
 now an allowlist: only keys that cannot name a program pass, everything else is

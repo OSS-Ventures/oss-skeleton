@@ -765,7 +765,7 @@ holds a character the codec cannot decode is refused whole, with "rewrite it in
 ASCII"; an ASCII description is the way through. The suite pins the refusal with
 a strict ASCII codec, and the legacy-locale reading of a dump with a real
 `zh_CN.GBK` and the system Python when both exist (an uncounted skip line says
-when they do not); issue #270 stays open for the other legacy locales.
+when they do not); the other legacy locales (Big5, SJIS, GB18030) and a real-locale pin are not covered; issue #270 was closed as not planned.
 
 **A cost of the new readings: single-quoted prose is read too.** The substitution
 reading and the `$'` rule do not know that bash never runs single-quoted text, so
