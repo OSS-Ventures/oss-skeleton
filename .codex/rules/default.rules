@@ -1,6 +1,10 @@
 # skeleton:begin
 # Codex command permissions: the Bash entries of the skeleton's own
-# ../.claude/settings.json permissions.allow, as Codex prefix rules.
+# ../.claude/settings.json permissions.allow, as Codex prefix rules, except three
+# that Claude Code grants only as exact entries or not at all (`terraform init
+# -backend=false` is exact there, so unmirrored here): `rg` (its --pre
+# runs a program) and `git fetch` (its --upload-pack does), which a prefix_rule
+# cannot make exact and Codex has no hook behind. Those two prompt.
 #
 # Codex runs on the agent's own initiative here (AGENTS.md § Codex), so without
 # these rules it stops for approval on every command. Keep this file in sync
@@ -9,7 +13,10 @@
 #
 # Everything between the skeleton markers is oss-skeleton's: .skeleton/sync
 # replaces it, and refuses to when that would drop a forbidden or prompt rule
-# put inside it. A rule only this project needs goes below the end marker,
+# put inside it. The skeleton grants Codex no rg or git fetch allow; a project's own
+# rules below the end marker are its own and allowlist-reach --check does not judge
+# them for rg or git fetch; an unmarked file keeps its old grants (delete them by hand).
+# A rule only this project needs goes below the end marker,
 # where the sync never touches it. The read-only Git/GitHub/search/IaC set is
 # all a fresh skeleton can honestly allow.
 
@@ -19,10 +26,8 @@ prefix_rule(pattern = ["git", "log"], decision = "allow", justification = "Repos
 prefix_rule(pattern = ["git", "show"], decision = "allow", justification = "Repository Git workflow is allowed")
 prefix_rule(pattern = ["git", "branch"], decision = "allow", justification = "Repository Git workflow is allowed")
 prefix_rule(pattern = ["git", "rev-parse"], decision = "allow", justification = "Repository Git workflow is allowed")
-prefix_rule(pattern = ["git", "fetch"], decision = "allow", justification = "Repository Git workflow is allowed")
 prefix_rule(pattern = ["gh", "pr"], decision = "allow", justification = "Repository pull request workflow is allowed")
 prefix_rule(pattern = ["gh", "issue"], decision = "allow", justification = "Repository pull request workflow is allowed")
-prefix_rule(pattern = ["rg"], decision = "allow", justification = "Repository search is allowed")
 
 # The only Codex entry point here, and deliberately the only one allowlisted.
 # `codex exec` itself is NOT allowed: .codex/config.toml sets sandbox_mode =

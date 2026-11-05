@@ -363,6 +363,17 @@ REQ=$ROOT/.skeleton/required-settings.json
 REAL=$ROOT/.claude/settings.json
 check "the required file carries only permissions.allow, permissions.ask, permissions.deny, retired and modules" \
     'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if set(d)=={\"permissions\",\"retired\",\"modules\"} and set(d[\"permissions\"])=={\"allow\",\"ask\",\"deny\"} else 1)" "$REQ"'
+# The allowlist was narrowed: rg (Claude Code has its own Grep tool; --pre runs a
+# program) and the git fetch wildcard (--upload-pack runs one) are retired, and
+# a project that synced earlier loses them on its next sync.
+check "the required file no longer allows Bash(rg:*) or Bash(git fetch:*), and retires both" \
+    'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); a=d[\"permissions\"][\"allow\"]; r=d[\"retired\"][\"allow\"]; sys.exit(0 if all(e not in a and e in r for e in (\"Bash(rg:*)\", \"Bash(git fetch:*)\")) else 1)" "$REQ"'
+check "the required file still allows the exact git fetch forms (must remain allowed)" \
+    'python3 -c "import json,sys; a=json.load(open(sys.argv[1]))[\"permissions\"][\"allow\"]; sys.exit(0 if all(e in a for e in (\"Bash(git fetch)\", \"Bash(git fetch origin)\")) else 1)" "$REQ"'
+echo '{"permissions": {"allow": ["Bash(rg:*)", "Bash(git fetch:*)", "Bash(own:*)"]}}' >"$TMP/old-allow.json"
+run "$REQ" "$TMP/old-allow.json"
+check "a project holding the old rg and git fetch wildcard entries loses them, and keeps its own" \
+    'python3 -c "import json,sys; a=json.load(open(sys.argv[1]))[\"permissions\"][\"allow\"]; sys.exit(0 if \"Bash(rg:*)\" not in a and \"Bash(git fetch:*)\" not in a and \"Bash(own:*)\" in a and \"Bash(git fetch origin)\" in a else 1)" "$TMP/out"'
 # A project's real settings follow its module selection, an off module's
 # entries absent by design: they are checked against that selection, as the
 # sync checks them.
