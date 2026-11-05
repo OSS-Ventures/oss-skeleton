@@ -14,11 +14,16 @@ Owns entry is refused for naming one.
 (docs/lots.md § Delivery units). The manifest holds one issue per line, `<id> <kind> <epic> <body file>`:
 the id a slug before filing (`LOT-<slug>` under a body's `### Blocked by` names that row) and `#<n>` after;
 the kind `epic`, `lot`, `standalone` or `decision`; the epic the id of a lot's epic row, `-` otherwise; the
-body relative to the manifest. Blank lines and lines whose `#` is no issue number are comments. A lot is
+body a file directly in the manifest's directory (`<id>.md` for a slug id); a path that resolves outside it
+(.., absolute, a subdirectory, a symlink out) is refused, and under --filed so are two rows with one body file.
+Blank lines and lines whose `#` is no issue number are comments. A lot is
 audited as an epic's, a standalone issue as its own integrator, and across the session:
   - a Reads entry resolves against the tree or any Creates of a lot or standalone body of the session (an
     epic's or a decision's own Creates are no producer), and one another issue creates
-    needs that issue (or its epic) under `### Blocked by`
+    needs that issue (or its epic) under `### Blocked by`; an Owns entry that does not exist is accepted when
+    this body's own Creates, or those of an issue it names under `### Blocked by`, bring it in (that edge is
+    a seam only if the body also lists the path under Reads, so a lot that owns a file its blocker creates
+    lists it under Reads too)
   - a `### Blocked by` edge to an issue of the session is a real seam: the body reads what that issue
     creates (an epic's are its lots', and it reads what they read); an edge to a decision, to a lot's own
     epic, free text there (a question) and a placeholder naming no row are refused
@@ -286,7 +291,7 @@ def migration_problems(owns, creates, specs):
     return found
 
 
-def lot_problems(body, integrator, all_creates, tracked, migrations):
+def lot_problems(body, integrator, all_creates, tracked, migrations, blocker_creates=()):
     owns, reads, creates = bullets(body, "Owns"), bullets(body, "Reads"), bullets(body, "Creates")
     problems = [] if owns else [brief.problem("no-owns", "the brief declares no `### Owns` paths")]
     def isdir(entry):
@@ -296,7 +301,8 @@ def lot_problems(body, integrator, all_creates, tracked, migrations):
     problems += [brief.problem("creates-not-owned", "a Creates entry is not covered by this lot's Owns (`%s`)" % c[:80])
                  for c in creates if not covered(c, owns)]
     problems += [brief.problem("owns-missing-creates", "an Owns entry does not exist and no Creates brings it in (`%s`)" % e[:80])
-                 for e in owns if not exists(e, tracked) and not covered(e, creates, owned_dir=e.endswith("/"))]
+                 for e in owns if not exists(e, tracked)
+                 and not covered(e, list(creates) + list(blocker_creates), owned_dir=e.endswith("/"))]
     problems += [brief.problem("reads-missing", "a Reads entry does not exist and no lot creates it (`%s`)" % e[:80])
                  for e in reads if not exists(e, tracked) and not covered(e, all_creates, owned_dir=e.endswith("/"))]
     return problems + seam_problems(body, owns, reads, tracked) + migration_problems(owns, creates, migrations)
@@ -373,11 +379,12 @@ BUILDS = ("lot", "standalone")
 HOT = 3
 
 
-def read_manifest(path):
+def read_manifest(path, filed=False):
     """[{id, kind, epic, body}] from a session manifest, in its order; ValueError on a usage fault. A line is
-    `<id> <kind> <epic or -> <body file>`, the body relative to the manifest's directory; blank lines and
-    lines whose `#` is not an issue number are comments."""
-    base, rows = Path(path).resolve().parent, []
+    `<id> <kind> <epic or -> <body file>`, the body a file directly in the manifest's directory (a slug id's
+    is `<id>.md`; a path resolving outside it, symlink included, is refused, and under `filed` so is one
+    file shared by two rows); blank lines and lines whose `#` is not an issue number are comments."""
+    base, rows, files = Path(path).resolve().parent, [], {}
     for number, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
         if not line or re.match(r"#(?!\d)", line):
@@ -388,12 +395,21 @@ def read_manifest(path):
         ident, kind, epic, body = fields
         if not (SLUG.fullmatch(ident) or FILED_ID.fullmatch(ident)):
             raise ValueError("manifest line %d: id `%s` is neither a slug nor `#<n>`" % (number, ident[:40]))
+        if SLUG.fullmatch(ident) and body != ident + ".md":
+            raise ValueError("manifest line %d: the body file of `%s` is `%s.md`, not `%s`" % (number, ident, ident, body[:40]))
+        target = (base / body).resolve()
+        if target.parent != base:
+            raise ValueError("manifest line %d: body file `%s` is outside the manifest's directory" % (number, body[:40]))
         if kind not in KINDS:
             raise ValueError("manifest line %d: kind `%s` is not one of %s" % (number, kind[:40], ", ".join(KINDS)))
         if (kind == "lot") == (epic == "-"):
             raise ValueError("manifest line %d: a lot names its epic's id, and nothing else does" % number)
+        identity = (target.stat().st_dev, target.stat().st_ino)
+        if filed and identity in files:
+            raise ValueError("manifest line %d: `%s` and `%s` share the body file `%s`" % (number, files[identity], ident, target.name[:40]))
+        files[identity] = ident
         rows.append({"id": ident, "kind": kind, "epic": None if epic == "-" else epic,
-                     "body": (base / body).read_text(encoding="utf-8")})
+                     "body": target.read_text(encoding="utf-8")})
     ids = [row["id"] for row in rows]
     if not rows or len(set(ids)) != len(ids):
         raise ValueError("the manifest lists no issue, or one id twice")
@@ -404,6 +420,17 @@ def read_manifest(path):
     if empty:
         raise ValueError("epic `%s` has no lot in the manifest: an epic with no lot builds nothing" % empty[0])
     return rows
+
+
+def blocker_creates_of(row, rows):
+    """What the issues this row declares under `### Blocked by` create (a `#n` or `LOT-<slug>` that names a row
+    of the session): a file a declared blocker brings in is one this row may own and modify. Never another
+    issue's of the session that the row does not name."""
+    by_id = {other["id"]: other for other in rows}
+    numbers, free = brief.blocked_by(row["body"])
+    targets = ["#%d" % n for n in numbers] + [slug for entry in free for slug in PLACEHOLDER.findall(entry)]
+    return [c for t in dict.fromkeys(targets) if t in by_id and t != row["id"] and by_id[t]["kind"] != "decision"
+            for c in creates_of(by_id[t], rows)]
 
 
 def unit_of(row):
@@ -580,7 +607,8 @@ def session_audit(rows, filed, listed, tracked, migrations, limits):
     for row in rows:
         if row["kind"] in BUILDS:
             integrator = listed if row["kind"] == "lot" else set()
-            refusals += [(row["id"], p) for p in lot_problems(row["body"], integrator, all_creates, tracked, migrations)]
+            refusals += [(row["id"], p) for p in lot_problems(row["body"], integrator, all_creates, tracked, migrations,
+                                                                  blocker_creates_of(row, rows))]
         refusals += [(row["id"], p) for p in tier_problems(row)]
     for epic in [row["id"] for row in rows if row["kind"] == "epic"]:
         refusals += overlaps([(row["id"], row["body"]) for row in rows if row["epic"] == epic])
@@ -651,7 +679,7 @@ def main(args):
     try:
         ref, mode, files = parse_args(args)
         standalone = mode == "standalone"
-        rows = read_manifest(files[0]) if mode in ("session", "filed") else None
+        rows = read_manifest(files[0], mode == "filed") if mode in ("session", "filed") else None
         lots = [] if rows else [(arg, Path(arg).resolve().read_text(encoding="utf-8")) for arg in files]
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True)
         os.chdir(top.stdout.strip())

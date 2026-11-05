@@ -778,5 +778,84 @@ check "an id twice is a usage error" eq "$RC" 2
 OUT=$(cd "$REPO" && "$AUDIT" --session "$SES/m.txt" "$BODIES/a.md" 2>&1); RC=$?
 check "--session with body files beside it is a usage error" eq "$RC" 2
 
+echo "spec-audit --session: the manifest's body file column"
+sbody a '- src/old.py' '' '' ''; sbody b '- src/old.py' '' '' ''
+manifest 'a standalone - b.md'; srun
+check "a slug id whose body file is another issue's file is a usage error" eq "$RC" 2
+check "…naming the expected file" has "body file of .a. is .a.md"
+manifest 'a standalone - ./a.md'; srun
+check "a slug id whose body file is not exactly <id>.md is a usage error" eq "$RC" 2
+manifest 'a standalone - a.md'; srun
+check "a slug id with its own <id>.md passes (must remain allowed)" eq "$RC" 0
+mkdir -p "$SES/sub" "$TMP/out"; cp "$SES/a.md" "$TMP/out/a.md"; cp "$SES/a.md" "$SES/sub/a.md"
+manifest '#11 standalone - ../out/a.md'; srun --filed
+check "a body path with .. leaving the manifest directory is a usage error" eq "$RC" 2
+check "…naming the confinement" has "outside the manifest's directory"
+manifest "#11 standalone - $TMP/out/a.md"; srun --filed
+check "an absolute body path is a usage error" eq "$RC" 2
+manifest '#11 standalone - sub/a.md'; srun --filed
+check "a body in a subdirectory of the manifest's is outside the directory too" eq "$RC" 2
+manifest '#11 standalone - a.md'; srun --filed
+check "a filed id with a body file beside the manifest passes (must remain allowed)" eq "$RC" 0
+
+echo "spec-audit --session: Owns of a file a declared blocker creates"
+repo; put src/old.py x; commit; rm -rf "$SES"
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/shared.py' '- src/shared.py' '' '- LOT-seam'
+manifest 'seam standalone - seam.md' 'user standalone - user.md'; srun
+check "owning a file a declared blocker creates passes" eq "$RC" 0
+sbody user '- src/shared.py' '- src/shared.py' '' ''; srun
+check "owning the same file with no declared blocker is owns-missing-creates" has "user: owns-missing-creates: "
+sbody other '- src/other.py' '' '- src/other.py' ''
+sbody user '- src/other.py' '- src/shared.py' '' '- LOT-seam'
+manifest 'seam standalone - seam.md' 'other standalone - other.md' 'user standalone - user.md'; srun
+check "owning a file only an undeclared issue creates stays owns-missing-creates" has "user: owns-missing-creates: .*src/other.py"
+sbody user '- src/new.py' '- src/shared.py' '' '- LOT-seam'; srun
+check "owning a file nobody creates stays owns-missing-creates" has "user: owns-missing-creates: .*src/new.py"
+
+echo "spec-audit --session: Owns of a blocker's file needs a Read, filed blocker, shared body file"
+repo; put src/old.py x; commit; rm -rf "$SES"
+sbody seam '- src/shared.py' '' '- src/shared.py' ''
+sbody user '- src/shared.py' '- src/shared.py' '' '- LOT-seam'
+manifest 'seam standalone - seam.md' 'user standalone - user.md'; srun
+check "a dependent that owns and reads the blocker's file passes" eq "$RC" 0
+sbody user '- src/shared.py' '' '' '- LOT-seam'; srun
+check "an Owns-only dependent of a declared blocker is blocked-by-not-seam" has "user: blocked-by-not-seam: "
+sbody user '- src/old.py' '' '' '- LOT-seam'; srun
+check "a blocker whose Creates the body neither reads nor owns is blocked-by-not-seam" has "user: blocked-by-not-seam: "
+sbody user '- src/shared.py' '- src/shared.py' '' ''; srun
+check "owning and reading it without the declared blocker is refused" has "user: reads-needs-blocked-by: "
+sbody user '- src/shared.py' '' '' ''; srun
+check "owning it with no Reads and no blocker stays owns-missing-creates" has "user: owns-missing-creates: "
+sbody user '- src/shared.py' '- src/shared.py' '' '- #11'
+manifest '#11 standalone - seam.md' '#12 standalone - user.md'; srun --filed
+check "a filed #n blocker's Creates is accepted for Owns with a Read" eq "$RC" 0
+sbody user '- src/shared.py' '- src/shared.py' '' ''; srun --filed
+check "…and refused without the #n blocker (must remain refused)" has "#12: owns-missing-creates: "
+sbody user '- src/old.py' '' '' ''
+manifest '#11 standalone - seam.md' '#12 standalone - user.md'; srun --filed
+check "two filed rows with distinct body files pass (must remain allowed)" eq "$RC" 0
+manifest '#11 standalone - seam.md' '#12 standalone - seam.md'; srun --filed
+check "two filed rows naming one body file are a usage error" eq "$RC" 2
+check "…naming both ids" has "#11. and .#12. share the body file"
+manifest '#11 standalone - seam.md' '#12 standalone - ./seam.md'; srun --filed
+check "…a ./ spelling of it too" has "share the body file"
+ln -sf seam.md "$SES/link.md"
+manifest '#11 standalone - seam.md' '#12 standalone - link.md'; srun --filed
+check "a body symlinked to a sibling counts as the same file" has "share the body file"
+ln -f "$SES/seam.md" "$SES/hard.md"
+manifest '#11 standalone - seam.md' '#12 standalone - hard.md'; srun --filed
+check "a hard link to a sibling counts as the same file" has "share the body file"
+if [ -e "$SES/SEAM.MD" ] && [ "$(stat -f %i "$SES/seam.md" 2>/dev/null || stat -c %i "$SES/seam.md")" = "$(stat -f %i "$SES/SEAM.MD" 2>/dev/null || stat -c %i "$SES/SEAM.MD")" ]; then
+    manifest '#11 standalone - seam.md' '#12 standalone - SEAM.MD'; srun --filed
+    check "a case variant of the same file counts as the same file" has "share the body file"
+else
+    echo "  skip a case variant of the same file: this filesystem is case-sensitive"
+fi
+mkdir -p "$TMP/elsewhere"; cp "$SES/user.md" "$TMP/elsewhere/ext.md"; ln -sf "$TMP/elsewhere/ext.md" "$SES/ext.md"
+manifest 'ext standalone - ext.md'; srun
+check "a draft slug id whose <id>.md is a symlink out of the directory is refused" eq "$RC" 2
+check "…naming the confinement" has "outside the manifest's directory"
+
 echo "spec-audit: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
